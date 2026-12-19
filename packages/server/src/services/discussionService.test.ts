@@ -984,7 +984,385 @@ describe('DiscussionService and researchCompletionEmail', () => {
         isLivingLinked: false,
       })
     ).toBe(`${ORIGIN}/person/arthur-alder?discussion=1&thread=thr_123`);
+    expect(
+      buildDiscussionThreadDeepLink({
+        siteOrigin: ORIGIN,
+        entityType: 'narrative',
+        entityId: 'nar_living',
+        entitySlug: 'maya-alder-living',
+        targetPersonId: 'per_living',
+        threadId: 'thr_123',
+        isLivingLinked: true,
+      })
+    ).toBe(`${ORIGIN}/person/per_living?discussion=1&thread=thr_123`);
+    expect(
+      buildDiscussionThreadDeepLink({
+        siteOrigin: ORIGIN,
+        entityType: 'narrative',
+        entityId: 'nar_living',
+        entitySlug: 'maya-alder-living',
+        threadId: 'thr_123',
+        isLivingLinked: true,
+      })
+    ).toBe(`${ORIGIN}/?discussion=1&thread=thr_123`);
+    expect(
+      buildDiscussionThreadDeepLink({
+        siteOrigin: ORIGIN,
+        entityType: 'narrative',
+        entityId: 'nar_unlinked',
+        entitySlug: 'nar_unlinked',
+        threadId: 'thr_123',
+        isLivingLinked: false,
+      })
+    ).toBe(`${ORIGIN}/?discussion=1&thread=thr_123`);
+    expect(
+      buildDiscussionThreadDeepLink({
+        siteOrigin: ORIGIN,
+        entityType: 'narrative',
+        entityId: 'nar_1',
+        entitySlug: 'nar_1',
+        targetPersonId: 'per_deceased',
+        threadId: 'thr_123',
+        isLivingLinked: false,
+      })
+    ).toBe(`${ORIGIN}/person/per_deceased?discussion=1&thread=thr_123`);
     expect(asRevisionId(1)).toBe(1);
+  });
+
+  it('resolves narrative research queue slugs and completion email deep links to subject person routes or archive root', async () => {
+    const { service, ports } = await seedFixtureArchive();
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-02T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_deceased_subject',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased narrative with subject_person_id',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_deceased_subject',
+            slug: 'arthur-mill-story',
+            title: 'Arthur and the Timber Mill',
+            body_md: 'How Arthur built Cedar Creek Mill.',
+            subject_person_id: 'per_deceased',
+            person_ids: ['per_deceased'],
+            place_ids: ['plc_mill'],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_deceased_person_ids',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased narrative linked via person_ids only',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_deceased_person_ids',
+            slug: 'mill-ledger-notes',
+            title: 'Mill Ledger Notes',
+            body_md: 'Notes from the 1908 timber ledger.',
+            person_ids: ['per_deceased'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_unlinked',
+          expected_parent_revision_id: null,
+          summary: 'Seed personless narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_unlinked',
+            slug: 'orphan-chronicle',
+            title: 'Orphan Chronicle',
+            body_md: 'A general valley history without linked people.',
+            person_ids: [],
+            place_ids: ['plc_mill'],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+      ],
+    });
+
+    const deceasedSubjectThread = await service.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_deceased_subject',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Which county recorded the mill deed?',
+        notify_on_complete: true,
+      },
+    });
+    const deceasedPersonIdsThread = await service.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_deceased_person_ids',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Is the original 1908 ledger preserved?',
+        notify_on_complete: true,
+      },
+    });
+    const livingThread = await service.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_living',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Which month was the reunion held?',
+        notify_on_complete: true,
+      },
+    });
+    const unlinkedThread = await service.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_unlinked',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Who compiled this valley chronicle?',
+        notify_on_complete: true,
+      },
+    });
+
+    const queue = await service.listResearchRequests({ principal: EDITOR_PRINCIPAL });
+    const byId = new Map(queue.items.map((item) => [item.thread_id, item]));
+
+    expect(byId.get(deceasedSubjectThread.thread_id)).toMatchObject({
+      entity_type: 'narrative',
+      entity_id: 'nar_deceased_subject',
+      entity_title: 'Arthur and the Timber Mill',
+      entity_slug: 'arthur-alder',
+      is_living_linked: false,
+    });
+    expect(byId.get(deceasedPersonIdsThread.thread_id)).toMatchObject({
+      entity_type: 'narrative',
+      entity_id: 'nar_deceased_person_ids',
+      entity_title: 'Mill Ledger Notes',
+      entity_slug: 'arthur-alder',
+      is_living_linked: false,
+    });
+    expect(byId.get(livingThread.thread_id)).toMatchObject({
+      entity_type: 'narrative',
+      entity_id: 'nar_living',
+      entity_title: 'Family Reunion 2020',
+      entity_slug: 'per_living',
+      is_living_linked: true,
+    });
+    expect(byId.get(unlinkedThread.thread_id)).toMatchObject({
+      entity_type: 'narrative',
+      entity_id: 'nar_unlinked',
+      entity_title: 'Orphan Chronicle',
+      entity_slug: 'nar_unlinked',
+      is_living_linked: false,
+    });
+
+    await service.completeResearchRequest({
+      threadId: deceasedSubjectThread.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: {
+        resolution_summary: 'Recorded in Linn County deed book 14.',
+        linked_sources: [],
+        send_email: true,
+      },
+    });
+    const deceasedEmail = ports.emailSender.sentEmails.at(-1)!;
+    expect(deceasedEmail.text).toContain(
+      `${ORIGIN}/person/arthur-alder?discussion=1&thread=${deceasedSubjectThread.thread_id}`
+    );
+    expect(deceasedEmail.text).not.toContain('arthur-mill-story');
+
+    await service.completeResearchRequest({
+      threadId: livingThread.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Held in August 2020.', linked_sources: [], send_email: true },
+    });
+    const livingEmail = ports.emailSender.sentEmails.at(-1)!;
+    expect(livingEmail.text).toContain(
+      `${ORIGIN}/person/per_living?discussion=1&thread=${livingThread.thread_id}`
+    );
+    expect(livingEmail.text).not.toContain('maya-alder-living');
+    expect(livingEmail.text).not.toContain('family-reunion-2020');
+    expect(livingEmail.text).not.toContain('nar_living');
+
+    await service.completeResearchRequest({
+      threadId: unlinkedThread.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: {
+        resolution_summary: 'Compiled by the local historical society.',
+        linked_sources: [],
+        send_email: true,
+      },
+    });
+    const unlinkedEmail = ports.emailSender.sentEmails.at(-1)!;
+    expect(unlinkedEmail.text).toContain(`${ORIGIN}/?discussion=1&thread=${unlinkedThread.thread_id}`);
+    expect(unlinkedEmail.text).not.toContain('/person/nar_unlinked');
+    expect(unlinkedEmail.text).not.toContain('orphan-chronicle');
+
+    // Following /person/arthur-alder?discussion=1&thread=<narThreadId> calls listDiscussions('person', 'per_deceased')
+    // and MUST return narrative threads linked to per_deceased alongside entity_revisions while hiding living-linked narratives from anonymous public callers.
+    const personDiscussions = await service.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+    });
+    const personThreadIds = personDiscussions.threads.map((t) => t.thread_id);
+    expect(personThreadIds).toContain(deceasedSubjectThread.thread_id);
+    expect(personThreadIds).toContain(deceasedPersonIdsThread.thread_id);
+    expect(personThreadIds).not.toContain(unlinkedThread.thread_id);
+    expect(personDiscussions.entity_revisions?.['narrative.nar_deceased_subject']).toBeGreaterThanOrEqual(1);
+
+    // Living-linked narrative mentioning BOTH per_deceased and per_living: hidden from anonymous public callers,
+    // visible to signed-in members, and completion email uses opaque per_deceased ID (never slug).
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-02T12:15:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_mixed_living',
+          expected_parent_revision_id: null,
+          summary: 'Seed mixed deceased+living narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_mixed_living',
+            slug: 'mixed-living-story',
+            title: 'Mixed Family Letter',
+            body_md: 'Mentions both deceased ancestor and living descendant.',
+            subject_person_id: 'per_deceased',
+            person_ids: ['per_deceased', 'per_living'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_deleted_subject_only',
+          expected_parent_revision_id: null,
+          summary: 'Seed narrative pointing at missing subject person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_deleted_subject_only',
+            slug: 'missing-subject-story',
+            title: 'Missing Subject Chronicle',
+            body_md: 'Subject person was removed.',
+            subject_person_id: 'per_missing_removed',
+            person_ids: ['per_missing_removed'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+      ],
+    });
+    const mixedThread = await service.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_mixed_living',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Verify letter date.',
+        notify_on_complete: true,
+      },
+    });
+    const missingSubjectThread = await service.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_deleted_subject_only',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Verify chronicle origin.',
+        notify_on_complete: true,
+      },
+    });
+
+    const publicService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: ports.discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+    const publicPersonDiscussions = await publicService.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: { kind: 'anonymous' },
+    });
+    expect(publicPersonDiscussions.threads.map((t) => t.thread_id)).toContain(
+      deceasedSubjectThread.thread_id
+    );
+    expect(publicPersonDiscussions.threads.map((t) => t.thread_id)).not.toContain(mixedThread.thread_id);
+
+    const memberPersonDiscussions = await publicService.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+    });
+    expect(memberPersonDiscussions.threads.map((t) => t.thread_id)).toContain(mixedThread.thread_id);
+
+    await service.completeResearchRequest({
+      threadId: mixedThread.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Verified privately.', linked_sources: [], send_email: true },
+    });
+    const mixedEmail = ports.emailSender.sentEmails.at(-1)!;
+    expect(mixedEmail.text).toContain(
+      `${ORIGIN}/person/per_deceased?discussion=1&thread=${mixedThread.thread_id}`
+    );
+    expect(mixedEmail.text).not.toContain('arthur-alder');
+    expect(mixedEmail.text).not.toContain('maya-alder-living');
+
+    await service.completeResearchRequest({
+      threadId: missingSubjectThread.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Archived safely.', linked_sources: [], send_email: true },
+    });
+    const missingSubjectEmail = ports.emailSender.sentEmails.at(-1)!;
+    expect(missingSubjectEmail.text).toContain(
+      `${ORIGIN}/?discussion=1&thread=${missingSubjectThread.thread_id}`
+    );
+    expect(missingSubjectEmail.text).not.toContain('missing-subject-story');
   });
 
   it('covers entity display metadata, malformed living fail-closed checks, error paths, email edge cases, and InMemoryDiscussionStore edges', async () => {

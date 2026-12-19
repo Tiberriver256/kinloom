@@ -967,15 +967,6 @@ button.discussion-kind-chip:focus-visible {
 }
 
 /* Lightbox Photo Region Annotator */
-.lightbox-region-stage-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  max-inline-size: 100%;
-  max-block-size: 100%;
-}
-
 .lightbox-region-overlay {
   position: absolute;
   inset: 0;

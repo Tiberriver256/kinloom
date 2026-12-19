@@ -677,7 +677,6 @@
   }
 
   .year-readout,
-  :global(.mobile-sources-btn),
   .topbar-right,
   :global(.nav-pill-desktop-only),
   .topbar .topbar-guide-desktop-only {
@@ -726,8 +725,6 @@
   }
 }
 
-.mobile-sources-btn,
-.mobile-decade-strip,
 .topbar-mobile-icon-btn,
 .topbar-account-mobile-only,
 .topbar-account-item-mobile-only {

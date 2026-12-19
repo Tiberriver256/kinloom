@@ -134,6 +134,7 @@ export function applySecurityHeaders(response: Response, options: ApplySecurityH
     const existingCsp = headers.get('content-security-policy');
     if (
       existingCsp === null ||
+      hasExplicitPdfFrameCsp ||
       (options.contentSecurityPolicy !== undefined && existingCsp === DEFAULT_CONTENT_SECURITY_POLICY)
     ) {
       headers.set('content-security-policy', targetCsp);

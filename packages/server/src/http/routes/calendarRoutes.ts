@@ -9,7 +9,7 @@ export interface CalendarRouteHandlerDeps {
 }
 
 function requireSignedInUserEmail(ctx: HttpRequestContext): string {
-  requireMinRole(ctx.auth.principal, 'editor', {
+  requireMinRole(ctx.auth.principal, 'viewer', {
     telemetry: ctx.telemetry,
     bearerRejected: ctx.auth.bearerRejected,
   });

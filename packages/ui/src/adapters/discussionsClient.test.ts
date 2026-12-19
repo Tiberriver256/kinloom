@@ -403,6 +403,30 @@ describe('discussionModel pure helpers & markdown plain-text projection', () => 
         thread_id: 'thr_6',
       })
     ).toBe('/person/clara-alder?discussion=1&thread=thr_6');
+    expect(
+      buildDiscussionEntityHref({
+        entity_type: 'narrative',
+        entity_slug: 'per_living',
+        entity_id: 'nar_living',
+        thread_id: 'thr_7',
+      })
+    ).toBe('/person/per_living?discussion=1&thread=thr_7');
+    expect(
+      buildDiscussionEntityHref({
+        entity_type: 'narrative',
+        entity_slug: 'nar_unlinked',
+        entity_id: 'nar_unlinked',
+        thread_id: 'thr_8',
+      })
+    ).toBe('/?discussion=1&thread=thr_8');
+    expect(
+      buildDiscussionEntityHref({
+        entity_type: 'narrative',
+        entity_slug: '   ',
+        entity_id: 'nar_unlinked',
+        thread_id: 'thr_9',
+      })
+    ).toBe('/?discussion=1&thread=thr_9');
   });
 
   it('clamps selection popover coordinates, extracts revision snapshot text, and projects Markdown plain text', () => {

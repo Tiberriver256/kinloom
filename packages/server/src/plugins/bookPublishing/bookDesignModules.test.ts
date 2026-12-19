@@ -7,6 +7,7 @@ import {
   cleanPersonDisplayName,
   cleanPlateTitle,
   compressPageRanges,
+  createBookCitationRegistry,
   formatArchivalDate,
   formatBindingProse,
   formatConfidenceBadge,
@@ -18,12 +19,16 @@ import {
   formatUniquePlateMeta,
   isDraftPlaceholderSource,
   isRenderableImageUri,
+  normalizeSingleNewlineMarkdownParagraphs,
   pluralize,
   renderMarkdownBlocksWithProofs,
+  sanitizePortraitRailText,
+  splitOversizedOpeningMarkdownParagraph,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
   toRomanLower,
   toRomanUpper,
+  trimTextToClauseBoundary,
   typographize,
 } from './bookFormatting.js';
 import {
@@ -1662,5 +1667,138 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
       expect(res.svg).toContain('<svg');
       expect(res.svg).toContain('LOWER MICHIGAN');
     }
+  });
+
+  it('sanitizes portrait rail text and normalizes single-newline markdown paragraphs', () => {
+    const dirtyRail =
+      '  **Sidney Jones** -> Oakwood Studio (https://archive.example.com/item/1) | https://archive.example.com/img.jpg, IO_abcdef0123456789abcdef012345 ;  ';
+    expect(sanitizePortraitRailText(dirtyRail)).toBe('Sidney Jones — Oakwood Studio');
+
+    const longLine1 =
+      'Sidney Jones settled along the river valley in 1842 and established a timber mill that supplied framing lumber to neighboring townships across three adjoining counties.[^src_1]';
+    const longLine2 =
+      'Zhang Wei recorded the original plat survey the following spring and deposited a certified copy at the county courthouse.';
+    const normalized = normalizeSingleNewlineMarkdownParagraphs(`${longLine1}\n${longLine2}`);
+    expect(normalized).toBe(`${longLine1}\n\n${longLine2}`);
+
+    const shortWrapped = 'Short wrapped line.\nNext wrapped line.';
+    expect(normalizeSingleNewlineMarkdownParagraphs(shortWrapped)).toBe(shortWrapped);
+  });
+
+  it('trims text to clause boundaries in both editorial and basic modes', () => {
+    // Under maxChars: editorial enforces trailing period when requested; basic leaves unchanged
+    expect(trimTextToClauseBoundary('County register entry', 60, true, { mode: 'editorial' })).toBe(
+      'County register entry.'
+    );
+    expect(trimTextToClauseBoundary('County register entry', 60, true, { mode: 'basic' })).toBe(
+      'County register entry'
+    );
+
+    // Abbreviation guard in editorial mode skips "Dr." and cuts at a clean boundary
+    const abbrevText =
+      'Certified by Dr. Alex Garcia on 14 May 1852. Recorded in the Oakwood Township ledger for permanent archival reference.';
+    const editorialCut = trimTextToClauseBoundary(abbrevText, 55, true, { mode: 'editorial' });
+    expect(editorialCut).toBe('Certified by Dr. Alex Garcia on 14 May 1852.');
+
+    // Trailing stopword & abbreviated title stripping with ellipsis fallback in editorial mode
+    const stopwordText =
+      'Inventory of household goods appraised by Wm. Zhang Wei of Oakwood Township County District';
+    const editorialStopword = trimTextToClauseBoundary(stopwordText, 52, false, { mode: 'editorial' });
+    expect(editorialStopword.endsWith('…')).toBe(true);
+    expect(editorialStopword).not.toMatch(/\s+(?:by|of|Wm\.?)…$/);
+
+    // Basic mode cuts at semicolon/comma clause without ellipsis and closes unbalanced parens
+    const basicText =
+      'Oakwood Township census return; recorded with full household enumeration (including ages and occupations';
+    expect(trimTextToClauseBoundary(basicText, 54, true, { mode: 'basic' })).toBe(
+      'Oakwood Township census return.'
+    );
+    expect(trimTextToClauseBoundary(basicText, 82, false, { mode: 'basic' })).toBe(
+      'Oakwood Township census return; recorded with full household enumeration'
+    );
+  });
+
+  it('splits oversized opening markdown paragraphs in raw-period and balanced-markdown modes', () => {
+    const s1 =
+      'Sidney Jones arrived in Oakwood Township in 1842 and built the first gristmill along the north bend of the creek with assistance from Dr. Alex Garcia.';
+    const s2 =
+      'Within five years the settlement expanded to include a schoolhouse, blacksmith shop, and county road linking the river landing to the ridge farms.';
+    const rawMd = `# Heading\n\n${s1} ${s2}`;
+
+    // raw-period mode (IR/Typst compiler) skips "Dr." and splits at the sentence boundary period
+    const rawSplit = splitOversizedOpeningMarkdownParagraph(rawMd, 190, { mode: 'raw-period' });
+    expect(rawSplit).toContain(`${s1}\n\n${s2}`);
+
+    // balanced-markdown mode (HTML/EPUB compiler) measures plain length & skips unbalanced markdown
+    const unbalancedPart =
+      'Sidney Jones documented (**bold opening that continues across a sentence. Still bold** and [bracketed note. Closed bracket]) in the 1850 register with detailed estate valuations across the entire valley.';
+    const tailPart =
+      'Zhang Wei later certified the transcript for the county historical society and deposited an indexed copy in the municipal archive vault for future researchers.';
+    const balancedMd = `${unbalancedPart} ${tailPart}`;
+    const balancedSplit = splitOversizedOpeningMarkdownParagraph(balancedMd, 260, {
+      mode: 'balanced-markdown',
+    });
+    expect(balancedSplit).toContain(`${unbalancedPart}\n\n${tailPart}`);
+  });
+
+  it('deduplicates canonical NAID and Internet Archive citations in createBookCitationRegistry', () => {
+    const makeSource = (id: string, title: string, citation: string): SourceRecord =>
+      ({
+        id,
+        title,
+        citation,
+        source_type: 'original',
+        information_type: 'primary',
+        evidence_type: 'direct',
+        url: null,
+        notes: '',
+      }) as unknown as SourceRecord;
+
+    const srcNaidShort = makeSource('src_naid_1', '1850 Census', 'NARA NAID 123456, image 42.');
+    const srcNaidLong = makeSource(
+      'src_naid_2',
+      '1850 U.S. Federal Census, Oakwood Township',
+      '1850 U.S. census, Oakwood County, population schedule, NAID 123456, image 42, Sidney Jones household.'
+    );
+    const srcIa1 = makeSource('src_ia_1', 'Oakwood History', 'History of Oakwood (oakwood1890x), leaf n15.');
+    const srcIa2 = makeSource(
+      'src_ia_2',
+      'Oakwood History Full',
+      'Complete History of Oakwood County (oakwood1890x), leaf n15, chapter 3.'
+    );
+    const srcDraft = makeSource(
+      'src_draft',
+      'Draft Research Note',
+      'Pending primary verification — local research queue.'
+    );
+
+    const sourceById = new Map<string, SourceRecord>([
+      [srcNaidShort.id, srcNaidShort],
+      [srcNaidLong.id, srcNaidLong],
+      [srcIa1.id, srcIa1],
+      [srcIa2.id, srcIa2],
+      [srcDraft.id, srcDraft],
+    ]);
+
+    const registry = createBookCitationRegistry({ sourceById });
+
+    expect(registry.canonicalSourceKey(srcNaidShort)).toBe('naid:123456:img:42');
+    expect(registry.canonicalSourceKey(srcIa1)).toBe('ia:oakwood1890x:leaf:n15');
+
+    // Missing and draft placeholder sources return null
+    expect(registry.registerSource('src_missing')).toBeNull();
+    expect(registry.registerSource('src_draft')).toBeNull();
+
+    // First NAID source registers as #1; second with same NAID+image reuses #1 and upgrades to longer record
+    expect(registry.registerSource('src_naid_1')).toBe(1);
+    expect(registry.registerSource('src_naid_1')).toBe(1);
+    expect(registry.registerSource('src_naid_2')).toBe(1);
+    expect(registry.citedSourcesOrdered[0]?.id).toBe('src_naid_2');
+
+    // IA leaf duplicates collapse to #2 and keep the longer citation
+    expect(registry.registerSource('src_ia_1')).toBe(2);
+    expect(registry.registerSource('src_ia_2')).toBe(2);
+    expect(registry.citedSourcesOrdered).toHaveLength(2);
+    expect(registry.citedSourcesOrdered[1]?.id).toBe('src_ia_2');
   });
 });

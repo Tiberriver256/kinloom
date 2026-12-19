@@ -10,6 +10,10 @@ import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import type { FixedClock } from '../../adapters/systemClock.js';
 import { KinloomHttpError } from '../../errors.js';
 import { createKinloomServer } from '../../http/router.js';
+import {
+  DEFAULT_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
+} from '../../http/securityHeaders.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_ROUTE,
@@ -580,17 +584,37 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     const coverUrl = new URL(compileJson.artifacts.cover_pdf_url, 'https://archive.example').toString();
     expect(interiorUrl).toContain(BOOK_PUBLISHING_ARTIFACTS_ROUTE);
 
-    // Valid token downloads PDF with no-store & noindex headers
+    // Valid token serves inline PDF with private, no-store, noindex, and same-origin framing headers
     const pdfRes = await server.fetch(new Request(interiorUrl));
     expect(pdfRes.status).toBe(200);
     expect(pdfRes.headers.get('content-type')).toBe('application/pdf');
+    expect(pdfRes.headers.get('content-disposition')).toMatch(/^inline; filename=".*\.pdf"$/);
+    expect(pdfRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(pdfRes.headers.get('x-content-type-options')).toBe('nosniff');
     expect(pdfRes.headers.get('x-robots-tag')).toContain('noindex');
+    expect(pdfRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(pdfRes.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
     const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
     expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe('%PDF-');
 
-    // Tampered signature -> 401
+    // ?download=1 forces attachment disposition with strict framing denial headers
+    const pdfDownloadUrl = new URL(interiorUrl);
+    pdfDownloadUrl.searchParams.set('download', '1');
+    const pdfDownloadRes = await server.fetch(new Request(pdfDownloadUrl.toString()));
+    expect(pdfDownloadRes.status).toBe(200);
+    expect(pdfDownloadRes.headers.get('content-type')).toBe('application/pdf');
+    expect(pdfDownloadRes.headers.get('content-disposition')).toMatch(/^attachment; filename=".*\.pdf"$/);
+    expect(pdfDownloadRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(pdfDownloadRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(pdfDownloadRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(pdfDownloadRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
+
+    // Tampered signature -> 401 with default framing denial headers
     const tamperedUrl = `${interiorUrl.slice(0, -4)}XXXX`;
-    expect((await server.fetch(new Request(tamperedUrl))).status).toBe(401);
+    const tamperedRes = await server.fetch(new Request(tamperedUrl));
+    expect(tamperedRes.status).toBe(401);
+    expect(tamperedRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(tamperedRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
 
     // Create a print job, then test invalid webhook HMAC (401) and valid webhook updating existing job (200)
     const jobRes = await server.fetch(
@@ -1859,13 +1883,17 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     expect(epubCompile1.renderer).toBe('kinloom-epub3');
     expect(epubCompile1.artifacts.epub_bytes).toBeGreaterThan(500);
 
-    // Downloading the EPUB artifact returns application/epub+zip with attachment disposition
+    // Downloading the EPUB artifact returns application/epub+zip with attachment disposition and strict framing denial
     const epubDownloadRes = await epubOnlyServer.fetch(
       new Request(new URL(epubCompile1.artifacts.epub_url, 'https://archive.example').toString())
     );
     expect(epubDownloadRes.status).toBe(200);
     expect(epubDownloadRes.headers.get('content-type')).toBe('application/epub+zip');
     expect(epubDownloadRes.headers.get('content-disposition')).toMatch(/^attachment; filename=".*\.epub"$/);
+    expect(epubDownloadRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(epubDownloadRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(epubDownloadRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(epubDownloadRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
 
     // Second EPUB compile hits cache
     const epubCompile2 = (await (

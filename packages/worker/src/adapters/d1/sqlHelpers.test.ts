@@ -6,6 +6,8 @@ import {
   buildCommittedRevisionRecord,
   chunkJsonArrayWithRanges,
   extractErrorMessages,
+  isMissingColumnError,
+  isMissingTableError,
   isSqliteConstraintError,
   isTransientD1Error,
   isTransientSqliteBusyError,
@@ -31,6 +33,75 @@ describe('d1 sqlHelpers seam', () => {
       expectedStart += chunk.count;
     }
     expect(reconstructed).toEqual(items);
+  });
+
+  it('detects missing-table and missing-column errors across direct, primitive, nested cause, and cyclic errors', () => {
+    // Direct Error instances (case-insensitive)
+    expect(isMissingTableError(new Error('D1_ERROR: no such table: page_visit_daily'))).toBe(true);
+    expect(isMissingTableError(new Error('SQLITE_ERROR: NO SUCH TABLE: plugin_settings'))).toBe(true);
+    expect(isMissingTableError(new Error('D1_ERROR: no such column: worker_version_id'))).toBe(false);
+    expect(isMissingTableError(new Error('SQLITE_BUSY: database is locked'))).toBe(false);
+
+    expect(isMissingColumnError(new Error('D1_ERROR: no such column: source_url'))).toBe(true);
+    expect(isMissingColumnError(new Error('SQLITE_ERROR: NO SUCH COLUMN: worker_version_id'))).toBe(true);
+    expect(isMissingColumnError(new Error('table pronunciation_lexicon has no column named region'))).toBe(
+      true
+    );
+    expect(isMissingColumnError(new Error('TABLE x HAS NO COLUMN NAMED y'))).toBe(true);
+    expect(isMissingColumnError(new Error('D1_ERROR: no such table: site_update_runs'))).toBe(false);
+
+    // Primitive string throws and non-matching values
+    expect(isMissingTableError('no such table: plugin_setting_secrets')).toBe(true);
+    expect(isMissingColumnError('no such column: variants_json')).toBe(true);
+    expect(isMissingColumnError('table site_update_checkpoints has no column named worker_version_id')).toBe(
+      true
+    );
+    expect(isMissingTableError('SQLITE_CONSTRAINT')).toBe(false);
+    expect(isMissingColumnError('SQLITE_CONSTRAINT')).toBe(false);
+    expect(isMissingTableError(null)).toBe(false);
+    expect(isMissingTableError(undefined)).toBe(false);
+    expect(isMissingColumnError(null)).toBe(false);
+    expect(isMissingColumnError(undefined)).toBe(false);
+
+    // Multi-level nested Error.cause chains (including depth > 1 and primitive leaf causes)
+    const deepTableErr = new Error('layer 1', {
+      cause: new Error('layer 2', {
+        cause: new Error('layer 3', {
+          cause: new Error('SQLITE_ERROR: no such table: site_update_policy'),
+        }),
+      }),
+    });
+    expect(isMissingTableError(deepTableErr)).toBe(true);
+    expect(isMissingColumnError(deepTableErr)).toBe(false);
+
+    const deepColumnErr = new Error('layer 1', {
+      cause: new Error('layer 2', {
+        cause: new Error('layer 3', {
+          cause: 'table site_update_checkpoints has no column named worker_version_id',
+        }),
+      }),
+    });
+    expect(isMissingColumnError(deepColumnErr)).toBe(true);
+    expect(isMissingTableError(deepColumnErr)).toBe(false);
+
+    // Cyclic Error.cause chains terminate cleanly via cycle protection
+    const cycleA = new Error('outer error');
+    const cycleB = new Error('inner error', { cause: cycleA });
+    Object.defineProperty(cycleA, 'cause', { value: cycleB, configurable: true });
+    expect(isMissingTableError(cycleA)).toBe(false);
+    expect(isMissingColumnError(cycleA)).toBe(false);
+
+    const matchingCycleA = new Error('outer error');
+    const matchingCycleB = new Error('no such table: user_onboarding', { cause: matchingCycleA });
+    Object.defineProperty(matchingCycleA, 'cause', { value: matchingCycleB, configurable: true });
+    expect(isMissingTableError(matchingCycleA)).toBe(true);
+
+    const matchingColumnCycleA = new Error('outer error');
+    const matchingColumnCycleB = new Error('no such column: worker_version_id', {
+      cause: matchingColumnCycleA,
+    });
+    Object.defineProperty(matchingColumnCycleA, 'cause', { value: matchingColumnCycleB, configurable: true });
+    expect(isMissingColumnError(matchingColumnCycleA)).toBe(true);
   });
 
   it('detects SQLite constraint errors and resolves slugs for atomic mutations', () => {

@@ -1416,13 +1416,6 @@ export function inspectPdfPrepress(bytes: Uint8Array): InspectedPdfPrepress {
 
 export const CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE = '2026-03-24';
 
-/**
- * @deprecated `https://browser.cloudflare.internal/pdf` is not a valid Cloudflare Browser Run
- * endpoint. `createCloudflareBrowserBindingPdfRenderer` calls `binding.quickAction('pdf', payload)`
- * directly (requires Workers `compatibility_date >= "2026-03-24"`).
- */
-export const CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT = 'https://browser.cloudflare.internal/pdf';
-
 export interface CloudflareBrowserBinding {
   quickAction(action: 'pdf', payload: Record<string, unknown>): Promise<Response>;
   fetch?(input: Request | string | URL, init?: RequestInit): Promise<Response>;
@@ -1430,8 +1423,6 @@ export interface CloudflareBrowserBinding {
 
 export interface CloudflareBrowserBindingPdfRendererOptions {
   readonly binding: CloudflareBrowserBinding;
-  /** @deprecated Ignored; `createCloudflareBrowserBindingPdfRenderer` uses `binding.quickAction('pdf', ...)`. */
-  readonly endpointUrl?: string;
 }
 
 export function isCloudflareBrowserQuickActionBinding(value: unknown): value is CloudflareBrowserBinding {

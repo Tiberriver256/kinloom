@@ -7,12 +7,14 @@ import {
   type Narrative,
   type Person,
   type Place,
+  resolveEffectiveLiving,
 } from '@kinloom/core';
 import {
   cleanPersonDisplayName,
   formatInlineProofCaption,
   type RenderedNarrativeBlock,
   restoreNordicPlaceDiacritics,
+  typographize,
 } from './bookFormatting.js';
 
 export const ARCHIVAL_BRANCH_PALETTE = [
@@ -117,6 +119,42 @@ export interface ParsedEdtfSortDate {
   readonly day: number | null;
 }
 
+function stripRepeatedEdgeDots(value: string): string {
+  let start = 0;
+  while (start < value.length && value.charCodeAt(start) === 46) {
+    start += 1;
+  }
+  const trimmedStart = start >= 2 ? start : 0;
+
+  let end = value.length;
+  while (end > trimmedStart && value.charCodeAt(end - 1) === 46) {
+    end -= 1;
+  }
+  const trimmedEnd = value.length - end >= 2 ? end : value.length;
+
+  return value.slice(trimmedStart, trimmedEnd);
+}
+
+function replaceAsciiArrows(value: string): string {
+  if (!value.includes('->')) {
+    return value;
+  }
+  const parts = value.split('->');
+  const lastIndex = parts.length - 1;
+  return parts
+    .map((part, index) => {
+      let next = part;
+      if (index > 0) {
+        next = next.trimStart();
+      }
+      if (index < lastIndex) {
+        next = next.trimEnd();
+      }
+      return next;
+    })
+    .join(' → ');
+}
+
 /**
  * Parses an ISO or EDTF date string into a numeric `(year, month, day)` sort tuple.
  * Handles approximate/uncertain qualifiers (`~`, `?`, `%`), open-interval prefixes
@@ -141,12 +179,7 @@ export function parseEdtfSortDate(edtf?: string | null): ParsedEdtfSortDate | nu
     candidate = left && left !== '..' ? left : right;
   }
 
-  const cleaned = candidate
-    .replace(/^\.\.+/, '')
-    .replace(/\.\.+$/, '')
-    .replaceAll(/[~?%]/g, '')
-    .split('T')[0]
-    ?.trim();
+  const cleaned = stripRepeatedEdgeDots(candidate).replaceAll(/[~?%]/g, '').split('T')[0]?.trim();
 
   if (!cleaned) {
     return null;
@@ -2950,4 +2983,430 @@ export function paginateBiographyContinuationPages(params: {
   }
 
   return plans;
+}
+
+/**
+ * Computes an oldest-to-youngest chronological sort year for every person in an
+ * archive, inferring generation-aligned years from spouses, parents, children, or
+ * earliest dated life events when a person's exact birth year is unrecorded so
+ * undated spouses stay alongside their family in the same volume.
+ */
+export function buildChronologicalSortYears(
+  people: readonly Person[],
+  kinship: readonly KinshipEdge[],
+  events: readonly ArchiveEvent[]
+): Map<string, number> {
+  const directYears = new Map<string, number>();
+  for (const person of people) {
+    const direct =
+      typeof person.birth_year === 'number' && Number.isFinite(person.birth_year)
+        ? person.birth_year
+        : extractEdtfYear(person.birth_edtf);
+    if (direct !== null) {
+      directYears.set(person.id, direct);
+    }
+  }
+
+  const spousesOf = new Map<string, string[]>();
+  const parentsOf = new Map<string, string[]>();
+  const childrenOf = new Map<string, string[]>();
+  const pushEdge = (map: Map<string, string[]>, key: string, val: string): void => {
+    const list = map.get(key);
+    if (list) {
+      list.push(val);
+    } else {
+      map.set(key, [val]);
+    }
+  };
+
+  for (const edge of kinship) {
+    if (edge.relation === 'spouse') {
+      pushEdge(spousesOf, edge.from, edge.to);
+      pushEdge(spousesOf, edge.to, edge.from);
+    } else if (edge.relation === 'parent') {
+      pushEdge(parentsOf, edge.to, edge.from);
+      pushEdge(childrenOf, edge.from, edge.to);
+    }
+  }
+
+  const earliestEventYear = new Map<string, number>();
+  for (const event of events) {
+    const y =
+      (typeof event.year === 'number' && Number.isFinite(event.year) ? event.year : null) ??
+      extractEdtfYear(event.edtf_date);
+    if (y === null) {
+      continue;
+    }
+    for (const pt of event.participants ?? []) {
+      const prev = earliestEventYear.get(pt.person_id);
+      if (prev === undefined || y < prev) {
+        earliestEventYear.set(pt.person_id, y);
+      }
+    }
+  }
+
+  const resolved = new Map<string, number>(directYears);
+  for (const person of people) {
+    if (resolved.has(person.id)) {
+      continue;
+    }
+    // 1. Spouse's birth year keeps married couples together in the same era/volume
+    const spouseYears = (spousesOf.get(person.id) ?? [])
+      .map((sid) => directYears.get(sid))
+      .filter((y): y is number => y !== undefined);
+    if (spouseYears.length > 0) {
+      resolved.set(person.id, Math.min(...spouseYears));
+      continue;
+    }
+    // 2. Parent birth year + 28
+    const parentYears = (parentsOf.get(person.id) ?? [])
+      .map((pid) => directYears.get(pid))
+      .filter((y): y is number => y !== undefined);
+    if (parentYears.length > 0) {
+      resolved.set(person.id, Math.max(...parentYears) + 28);
+      continue;
+    }
+    // 3. Child birth year - 28
+    const childYears = (childrenOf.get(person.id) ?? [])
+      .map((cid) => directYears.get(cid))
+      .filter((y): y is number => y !== undefined);
+    if (childYears.length > 0) {
+      resolved.set(person.id, Math.min(...childYears) - 28);
+      continue;
+    }
+    // 4. Earliest life event year or death year - 55
+    const evtY = earliestEventYear.get(person.id);
+    if (evtY !== undefined) {
+      resolved.set(person.id, evtY);
+      continue;
+    }
+    const deathY =
+      typeof person.death_year === 'number' && Number.isFinite(person.death_year)
+        ? person.death_year
+        : extractEdtfYear(person.death_edtf);
+    if (deathY !== null) {
+      resolved.set(person.id, deathY - 55);
+      continue;
+    }
+    resolved.set(person.id, 9999);
+  }
+
+  return resolved;
+}
+
+/**
+ * Sorts people strictly from oldest to youngest using resolved chronological birth/era years.
+ */
+export function sortPeopleOldestToYoungest(
+  people: readonly Person[],
+  kinship: readonly KinshipEdge[],
+  events: readonly ArchiveEvent[]
+): { readonly sorted: Person[]; readonly sortYears: ReadonlyMap<string, number> } {
+  const sortYears = buildChronologicalSortYears(people, kinship, events);
+  const sorted = [...people].sort((a, b) => comparePeopleChronologically(a, b, sortYears));
+  return { sorted, sortYears };
+}
+
+export interface SelectScopedPeopleParams {
+  /** Pre-filtered person list (e.g. from `runBookPrivacyGate`). */
+  readonly people: readonly Person[];
+  readonly kinship: readonly KinshipEdge[];
+  readonly events: readonly ArchiveEvent[];
+  readonly siteConfig: KinloomSiteConfig;
+  readonly branchId?: string | undefined;
+  readonly rootPersonId?: string | undefined;
+}
+
+/**
+ * Filters a privacy-filtered person list by optional `branchId` (matching branch id,
+ * `lineage_group`, configured branch `lineageGroups`, or `surnames`) and optional
+ * `rootPersonId` (BFS ancestor traversal over `parent` kinship edges), then sorts
+ * oldest-to-youngest.
+ */
+export function selectScopedPeople(params: SelectScopedPeopleParams): {
+  readonly people: readonly Person[];
+  readonly sortYears: ReadonlyMap<string, number>;
+} {
+  const { kinship, events, siteConfig, branchId, rootPersonId } = params;
+  let people = [...params.people];
+
+  if (branchId?.trim()) {
+    const normalizedBranch = branchId.trim().toLowerCase();
+    const configuredBranch = (siteConfig.branches ?? []).find((b) => b.id.toLowerCase() === normalizedBranch);
+    const allowedGroups = new Set((configuredBranch?.lineageGroups ?? []).map((g) => g.toLowerCase()));
+    const allowedSurnames = new Set((configuredBranch?.surnames ?? []).map((s) => s.toLowerCase()));
+
+    people = people.filter((person) => {
+      if (person.branch?.toLowerCase() === normalizedBranch) {
+        return true;
+      }
+      if ((person.lineage_group ?? '').toLowerCase() === normalizedBranch) {
+        return true;
+      }
+      if (allowedGroups.has((person.lineage_group ?? '').toLowerCase())) {
+        return true;
+      }
+      if (person.surname && allowedSurnames.has(person.surname.toLowerCase())) {
+        return true;
+      }
+      return false;
+    });
+  }
+
+  if (rootPersonId?.trim()) {
+    const targetId = rootPersonId.trim();
+    const parentsByChild = new Map<string, string[]>();
+    for (const edge of kinship ?? []) {
+      if (edge.relation === 'parent') {
+        const list = parentsByChild.get(edge.to) ?? [];
+        list.push(edge.from);
+        parentsByChild.set(edge.to, list);
+      }
+    }
+    const ancestorIds = new Set<string>([targetId]);
+    const queue = [targetId];
+    while (queue.length > 0) {
+      const current = queue.shift();
+      if (!current) continue;
+      for (const parentId of parentsByChild.get(current) ?? []) {
+        if (!ancestorIds.has(parentId)) {
+          ancestorIds.add(parentId);
+          queue.push(parentId);
+        }
+      }
+    }
+    people = people.filter((p) => ancestorIds.has(p.id));
+  }
+
+  const { sorted, sortYears } = sortPeopleOldestToYoungest(people, kinship ?? [], events ?? []);
+  return { people: sorted, sortYears };
+}
+
+export interface BookChapterGroup {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly people: readonly Person[];
+}
+
+export interface GroupScopedPeopleIntoChaptersOptions {
+  /**
+   * When provided and `siteConfig.lineageSections` is empty, groups people by
+   * `lineage_group` with `${minimalConfigFallbackFamilyName} Biographical Chronicles`
+   * for single-group archives (used by `bookIrCompiler.ts`).
+   * When omitted, falls through to a single `'chronicle'` chapter (used by `compiler.ts`).
+   */
+  readonly minimalConfigFallbackFamilyName?: string | undefined;
+  /**
+   * When true, derives a section's subtitle from the matching `siteConfig.branches`
+   * description when `section.subtitle` is omitted (used by `bookIrCompiler.ts`).
+   */
+  readonly useBranchDescriptionFallback?: boolean | undefined;
+}
+
+/**
+ * Groups privacy-filtered scoped people into chapters using configured `lineageSections`
+ * (respecting shared lineage groups across distinct branches), with an optional
+ * minimal-config fallback when no `lineageSections` are configured.
+ */
+export function groupScopedPeopleIntoChapters(
+  people: readonly Person[],
+  siteConfig: KinloomSiteConfig,
+  options?: GroupScopedPeopleIntoChaptersOptions
+): readonly BookChapterGroup[] {
+  const lineageSections = Array.isArray(siteConfig.lineageSections) ? siteConfig.lineageSections : [];
+  if (lineageSections.length === 0 && options?.minimalConfigFallbackFamilyName !== undefined) {
+    // Fallback for synthetic/minimal configs without explicit lineageSections
+    const branchLabelById = new Map<string, string>();
+    for (const br of siteConfig.branches ?? []) {
+      branchLabelById.set(br.id, br.label);
+    }
+    const grouped = new Map<string, Person[]>();
+    for (const person of people) {
+      const key = person.lineage_group?.trim() || 'main-lineage';
+      const list = grouped.get(key) ?? [];
+      list.push(person);
+      grouped.set(key, list);
+    }
+    const sortedGroups = Array.from(grouped.entries()).sort(
+      (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])
+    );
+    return sortedGroups.map(([groupKey, members], idx) => ({
+      id: `chapter-${idx + 1}-${groupKey}`,
+      title:
+        sortedGroups.length === 1
+          ? `${options.minimalConfigFallbackFamilyName} Biographical Chronicles`
+          : typographize(branchLabelById.get(groupKey) ?? groupKey),
+      subtitle: 'Biographical dossiers and archival records',
+      people: members,
+    }));
+  }
+
+  const chapters: BookChapterGroup[] = [];
+  const assigned = new Set<string>();
+
+  for (const section of lineageSections) {
+    const sectionGroups = new Set((section.lineageGroups ?? []).map((g) => g.toLowerCase()));
+    const sectionBranch = section.branchId?.toLowerCase();
+    const members = people.filter((p) => {
+      if (assigned.has(p.id)) {
+        return false;
+      }
+      const pGroup = (p.lineage_group ?? '').toLowerCase();
+      const pBranch = p.branch?.toLowerCase();
+      if (sectionGroups.size > 0) {
+        if (!sectionGroups.has(pGroup)) {
+          return false;
+        }
+        const groupSharedAcrossBranches = Boolean(
+          sectionBranch &&
+            lineageSections.some(
+              (other) =>
+                other.id !== section.id &&
+                other.branchId?.toLowerCase() &&
+                other.branchId.toLowerCase() !== sectionBranch &&
+                (other.lineageGroups ?? []).some((g) => g.toLowerCase() === pGroup)
+            )
+        );
+        if (groupSharedAcrossBranches && pBranch && pBranch !== sectionBranch) {
+          return false;
+        }
+        return true;
+      }
+      return Boolean(sectionBranch && pBranch === sectionBranch);
+    });
+
+    if (members.length > 0) {
+      for (const member of members) {
+        assigned.add(member.id);
+      }
+      const matchingBranch =
+        options?.useBranchDescriptionFallback && sectionBranch
+          ? (siteConfig.branches ?? []).find((b) => b.id === sectionBranch)
+          : undefined;
+      const derivedSubtitle =
+        section.subtitle ??
+        (matchingBranch?.description ? matchingBranch.description : undefined) ??
+        'Biographical dossiers and archival records';
+      chapters.push({
+        id: section.id,
+        title: typographize(replaceAsciiArrows(section.title)),
+        subtitle: typographize(derivedSubtitle),
+        people: members,
+      });
+    }
+  }
+
+  const remaining = people.filter((p) => !assigned.has(p.id));
+  if (remaining.length > 0) {
+    chapters.push({
+      id: chapters.length === 0 ? 'chronicle' : 'collateral-and-additional',
+      title: chapters.length === 0 ? 'Documented Family Lineage' : 'Additional & Collateral Relatives',
+      subtitle: 'Biographical dossiers, kinship ties, and original records',
+      people: remaining,
+    });
+  }
+  return chapters;
+}
+
+export interface BuildSafeAncestralKinshipMapsParams {
+  /** Raw full-archive person records (pre-redaction); living records are excluded unless `includeLiving` is true. */
+  readonly rawFullPeople: readonly Person[];
+  /** Raw full-archive kinship edges (pre-redaction); only `parent` edges whose endpoints survive into `safeFullPersonById` are indexed. */
+  readonly rawFullKinship: readonly KinshipEdge[];
+  /** Pre-filtered Tier-2-sanitized people from `runBookPrivacyGate`; prioritized when `includeLiving && preferRedactedPeopleWhenIncludingLiving`. */
+  readonly redactedPeople?: readonly Person[] | undefined;
+  readonly includeLiving: boolean;
+  /**
+   * When true and `includeLiving` is enabled, populates `safeFullPersonById` from
+   * Tier-2-sanitized `redactedPeople` first and only supplements with non-living records
+   * from `rawFullPeople` so unsanitized living fields never leak (`bookIrCompiler.ts`).
+   * When false, populates directly from `rawFullPeople` when `includeLiving` is true (`compiler.ts`).
+   */
+  readonly preferRedactedPeopleWhenIncludingLiving: boolean;
+  readonly privacyConfig?: KinloomSiteConfig['privacy'] | undefined;
+  readonly referenceYear: number;
+}
+
+export interface SafeAncestralKinshipMaps {
+  /** IDs of raw full-archive people identified as living and excluded when `includeLiving` is false. */
+  readonly redactedFullLivingIds: ReadonlySet<string>;
+  readonly safeFullPersonById: ReadonlyMap<string, Person>;
+  readonly safeFullParentsOf: ReadonlyMap<string, readonly Person[]>;
+  readonly safeFullChildrenOf: ReadonlyMap<string, readonly Person[]>;
+}
+
+/**
+ * Builds privacy-safe full-archive ancestral lookup and parent/child adjacency maps.
+ * Enforces living-person exclusion when `includeLiving` is false (using `is_living` and
+ * `resolveEffectiveLiving`), and optionally prefers Tier-2-sanitized `redactedPeople`
+ * when `includeLiving` is enabled.
+ */
+export function buildSafeAncestralKinshipMaps(
+  params: BuildSafeAncestralKinshipMapsParams
+): SafeAncestralKinshipMaps {
+  const {
+    rawFullPeople,
+    rawFullKinship,
+    redactedPeople,
+    includeLiving,
+    preferRedactedPeopleWhenIncludingLiving,
+    privacyConfig,
+    referenceYear,
+  } = params;
+
+  const isEffectivelyLiving = (person: Person): boolean =>
+    Boolean(
+      person.is_living ||
+        (privacyConfig ? resolveEffectiveLiving(person, privacyConfig, referenceYear) : false)
+    );
+
+  const redactedFullLivingIds = new Set<string>(
+    includeLiving ? [] : rawFullPeople.filter((p) => isEffectivelyLiving(p)).map((p) => p.id)
+  );
+
+  const safeFullPersonById = new Map<string, Person>();
+  if (includeLiving && preferRedactedPeopleWhenIncludingLiving) {
+    // Always populate from Tier-2-sanitized redacted.people first so unsanitized living fields never leak.
+    for (const rp of redactedPeople ?? []) {
+      safeFullPersonById.set(rp.id, rp);
+    }
+    for (const fp of rawFullPeople) {
+      if (!safeFullPersonById.has(fp.id) && !isEffectivelyLiving(fp)) {
+        safeFullPersonById.set(fp.id, fp);
+      }
+    }
+  } else {
+    for (const fp of rawFullPeople) {
+      if (!redactedFullLivingIds.has(fp.id)) {
+        safeFullPersonById.set(fp.id, fp);
+      }
+    }
+  }
+
+  const safeFullParentsOf = new Map<string, Person[]>();
+  const safeFullChildrenOf = new Map<string, Person[]>();
+  for (const edge of rawFullKinship) {
+    if (edge.relation !== 'parent') continue;
+    const parentP = safeFullPersonById.get(edge.from);
+    const childP = safeFullPersonById.get(edge.to);
+    if (!parentP || !childP) continue;
+    const pArr = safeFullParentsOf.get(childP.id) ?? [];
+    if (!pArr.some((x) => x.id === parentP.id)) {
+      pArr.push(parentP);
+      safeFullParentsOf.set(childP.id, pArr);
+    }
+    const cArr = safeFullChildrenOf.get(parentP.id) ?? [];
+    if (!cArr.some((x) => x.id === childP.id)) {
+      cArr.push(childP);
+      safeFullChildrenOf.set(parentP.id, cArr);
+    }
+  }
+
+  return {
+    redactedFullLivingIds,
+    safeFullPersonById,
+    safeFullParentsOf,
+    safeFullChildrenOf,
+  };
 }

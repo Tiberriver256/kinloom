@@ -1,5 +1,8 @@
 import { type ArchiveBundle, getMediaPersonIds, type KinloomSiteConfig, type Person } from '@kinloom/core';
-import { comparePeopleChronologically, extractEdtfYear } from './bookDataModel.js';
+import { buildChronologicalSortYears, extractEdtfYear, sortPeopleOldestToYoungest } from './bookDataModel.js';
+
+export { buildChronologicalSortYears, sortPeopleOldestToYoungest };
+
 import {
   cleanPersonDisplayName,
   isRenderableImageUri,
@@ -274,128 +277,6 @@ export function doesPersonMatchLineageSection(
   }
 
   return Boolean(sectionBranch && personBranch === sectionBranch);
-}
-
-/**
- * Computes an oldest-to-youngest chronological sort year for every person in an
- * archive, inferring generation-aligned years from spouses, parents, children, or
- * earliest dated life events when a person's exact birth year is unrecorded so
- * undated spouses stay alongside their family in the same volume.
- */
-export function buildChronologicalSortYears(
-  people: readonly Person[],
-  kinship: readonly ArchiveBundle['kinship'][number][],
-  events: readonly ArchiveBundle['events'][number][]
-): Map<string, number> {
-  const directYears = new Map<string, number>();
-  for (const person of people) {
-    const direct =
-      typeof person.birth_year === 'number' && Number.isFinite(person.birth_year)
-        ? person.birth_year
-        : extractEdtfYear(person.birth_edtf);
-    if (direct !== null) {
-      directYears.set(person.id, direct);
-    }
-  }
-
-  const spousesOf = new Map<string, string[]>();
-  const parentsOf = new Map<string, string[]>();
-  const childrenOf = new Map<string, string[]>();
-  const pushEdge = (map: Map<string, string[]>, key: string, val: string): void => {
-    const list = map.get(key);
-    if (list) {
-      list.push(val);
-    } else {
-      map.set(key, [val]);
-    }
-  };
-
-  for (const edge of kinship) {
-    if (edge.relation === 'spouse') {
-      pushEdge(spousesOf, edge.from, edge.to);
-      pushEdge(spousesOf, edge.to, edge.from);
-    } else if (edge.relation === 'parent') {
-      pushEdge(parentsOf, edge.to, edge.from);
-      pushEdge(childrenOf, edge.from, edge.to);
-    }
-  }
-
-  const earliestEventYear = new Map<string, number>();
-  for (const event of events) {
-    const y =
-      (typeof event.year === 'number' && Number.isFinite(event.year) ? event.year : null) ??
-      extractEdtfYear(event.edtf_date);
-    if (y === null) {
-      continue;
-    }
-    for (const pt of event.participants ?? []) {
-      const prev = earliestEventYear.get(pt.person_id);
-      if (prev === undefined || y < prev) {
-        earliestEventYear.set(pt.person_id, y);
-      }
-    }
-  }
-
-  const resolved = new Map<string, number>(directYears);
-  for (const person of people) {
-    if (resolved.has(person.id)) {
-      continue;
-    }
-    // 1. Spouse's birth year keeps married couples together in the same era/volume
-    const spouseYears = (spousesOf.get(person.id) ?? [])
-      .map((sid) => directYears.get(sid))
-      .filter((y): y is number => y !== undefined);
-    if (spouseYears.length > 0) {
-      resolved.set(person.id, Math.min(...spouseYears));
-      continue;
-    }
-    // 2. Parent birth year + 28
-    const parentYears = (parentsOf.get(person.id) ?? [])
-      .map((pid) => directYears.get(pid))
-      .filter((y): y is number => y !== undefined);
-    if (parentYears.length > 0) {
-      resolved.set(person.id, Math.max(...parentYears) + 28);
-      continue;
-    }
-    // 3. Child birth year - 28
-    const childYears = (childrenOf.get(person.id) ?? [])
-      .map((cid) => directYears.get(cid))
-      .filter((y): y is number => y !== undefined);
-    if (childYears.length > 0) {
-      resolved.set(person.id, Math.min(...childYears) - 28);
-      continue;
-    }
-    // 4. Earliest life event year or death year - 55
-    const evtY = earliestEventYear.get(person.id);
-    if (evtY !== undefined) {
-      resolved.set(person.id, evtY);
-      continue;
-    }
-    const deathY =
-      typeof person.death_year === 'number' && Number.isFinite(person.death_year)
-        ? person.death_year
-        : extractEdtfYear(person.death_edtf);
-    if (deathY !== null) {
-      resolved.set(person.id, deathY - 55);
-      continue;
-    }
-    resolved.set(person.id, 9999);
-  }
-
-  return resolved;
-}
-
-/**
- * Sorts people strictly from oldest to youngest using resolved chronological birth/era years.
- */
-export function sortPeopleOldestToYoungest(
-  people: readonly Person[],
-  kinship: readonly ArchiveBundle['kinship'][number][],
-  events: readonly ArchiveBundle['events'][number][]
-): { readonly sorted: Person[]; readonly sortYears: ReadonlyMap<string, number> } {
-  const sortYears = buildChronologicalSortYears(people, kinship, events);
-  const sorted = [...people].sort((a, b) => comparePeopleChronologically(a, b, sortYears));
-  return { sorted, sortYears };
 }
 
 function centuryOrdinalTitle(centuryStart: number): string {

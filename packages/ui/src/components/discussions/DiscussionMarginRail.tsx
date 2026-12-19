@@ -872,6 +872,35 @@ function useDesktopDraftAutoFocus(
   }, [activeDraftAnchor, desktopDraftWrapRef, isCompactViewport]);
 }
 
+function useActiveThreadAutoScroll(
+  activeThreadId: string | null,
+  resolvedThreads: readonly ResolvedDiscussionThread[],
+  isDiscussionMode: boolean
+): void {
+  const lastScrolledIdRef = useRef<string | null>(null);
+  const hasActiveThread = Boolean(
+    activeThreadId && resolvedThreads.some((item) => item.thread.thread_id === activeThreadId)
+  );
+
+  useEffect(() => {
+    if (!isDiscussionMode || !activeThreadId || !hasActiveThread) {
+      if (!activeThreadId) {
+        lastScrolledIdRef.current = null;
+      }
+      return;
+    }
+    if (lastScrolledIdRef.current === activeThreadId) {
+      return;
+    }
+    const cardEl = document.getElementById(`discussion-thread-${activeThreadId}`);
+    if (!cardEl) {
+      return;
+    }
+    lastScrolledIdRef.current = activeThreadId;
+    cardEl.scrollIntoView?.({ behavior: scrollBehaviorForMotion(), block: 'nearest' });
+  }, [activeThreadId, hasActiveThread, isDiscussionMode]);
+}
+
 function findThreadById(
   resolvedThreads: readonly ResolvedDiscussionThread[],
   threadId: string | null
@@ -922,6 +951,11 @@ export const DiscussionMarginRail: React.FC = () => {
 
   const activeDraftAnchor = discussion?.isDiscussionMode ? discussion.draftAnchor : null;
   useDesktopDraftAutoFocus(desktopDraftWrapRef, activeDraftAnchor, isCompactViewport);
+  useActiveThreadAutoScroll(
+    discussion?.isDiscussionMode ? discussion.activeThreadId : null,
+    discussion?.resolvedThreads ?? [],
+    Boolean(discussion?.isDiscussionMode)
+  );
 
   if (!discussion || !discussion.isAvailable || !discussion.isDiscussionMode) {
     return null;

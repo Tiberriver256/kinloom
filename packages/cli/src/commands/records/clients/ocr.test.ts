@@ -4,12 +4,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createRecordContext,
-  createSyntheticPng,
-  type ExecFileFn,
-  type RecordCommandContext,
-} from '../runtime/index.js';
+import { createRecordContext, type ExecFileFn, type RecordCommandContext } from '../runtime/index.js';
+import { createSyntheticPng } from '../testing/imageTestHelpers.js';
 import {
   modeSlug,
   parseTesseractTsv,

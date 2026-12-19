@@ -53,41 +53,6 @@ export function extractFormHiddenInputs($: CheerioDocument, formSelector = 'form
   return result;
 }
 
-export interface ParsedHtmlTable {
-  readonly headers: readonly string[];
-  readonly rows: readonly (readonly string[])[];
-}
-
-export function extractHtmlTables($: CheerioDocument, tableSelector = 'table'): ParsedHtmlTable[] {
-  const tables: ParsedHtmlTable[] = [];
-  $(tableSelector).each((_tIdx, tableEl) => {
-    const headers: string[] = [];
-    const rows: string[][] = [];
-    $(tableEl)
-      .find('tr')
-      .each((rowIdx, trEl) => {
-        const ths = $(trEl).find('th');
-        if (rowIdx === 0 && ths.length > 0) {
-          ths.each((_i, th) => {
-            headers.push(collapseWhitespace($(th).text()));
-          });
-          return;
-        }
-        const cells: string[] = [];
-        $(trEl)
-          .find('td, th')
-          .each((_i, cell) => {
-            cells.push(collapseWhitespace($(cell).text()));
-          });
-        if (cells.length > 0) {
-          rows.push(cells);
-        }
-      });
-    tables.push({ headers, rows });
-  });
-  return tables;
-}
-
 export function parseXml(xml: string, options: Partial<X2jOptions> = {}): unknown {
   const parser = new XMLParser({
     ignoreAttributes: false,
@@ -107,8 +72,4 @@ export function unzipEntries(zipBytes: Uint8Array): Record<string, Uint8Array> {
 
 export function gunzipBytes(gzipBytes: Uint8Array): Buffer {
   return gunzipSync(gzipBytes);
-}
-
-export function gunzipText(gzipBytes: Uint8Array, encoding: BufferEncoding = 'utf8'): string {
-  return gunzipSync(gzipBytes).toString(encoding);
 }

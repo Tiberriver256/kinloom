@@ -5,36 +5,25 @@ import {
   cleanHtmlText,
   collapseWhitespace,
   extractFormHiddenInputs,
-  extractHtmlTables,
-  gunzipText,
+  gunzipBytes,
   loadHtml,
   parseXml,
   unzipEntries,
 } from './parse.js';
 
 describe('records runtime parse helpers', () => {
-  it('parses HTML tables and hidden ASP.NET inputs via cheerio', () => {
+  it('parses hidden ASP.NET inputs and collapses whitespace via cheerio', () => {
     const html = `
       <form id="searchForm">
         <input type="hidden" name="__VIEWSTATE" value="abc123" />
         <input type="hidden" name="__EVENTVALIDATION" value="xyz789" />
       </form>
-      <table class="results">
-        <tr><th>Name</th><th>Year</th></tr>
-        <tr><td>  Alder,   John </td><td>1870</td></tr>
-      </table>
     `;
     const $ = loadHtml(html);
     expect(extractFormHiddenInputs($, '#searchForm')).toEqual({
       __VIEWSTATE: 'abc123',
       __EVENTVALIDATION: 'xyz789',
     });
-    expect(extractHtmlTables($, 'table.results')).toEqual([
-      {
-        headers: ['Name', 'Year'],
-        rows: [['Alder, John', '1870']],
-      },
-    ]);
     expect(collapseWhitespace('  hello \n\t world  ')).toBe('hello world');
   });
 
@@ -48,7 +37,7 @@ describe('records runtime parse helpers', () => {
     expect(Buffer.from(entries['hello.txt']!).toString('utf8')).toBe('world');
 
     const gz = gzipSync(Buffer.from('ocr-payload', 'utf8'));
-    expect(gunzipText(gz)).toBe('ocr-payload');
+    expect(gunzipBytes(gz).toString('utf8')).toBe('ocr-payload');
   });
 
   it('strips scripts with whitespace in end tags and handles adversarial inputs in linear time', () => {

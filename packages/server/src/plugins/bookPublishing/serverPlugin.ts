@@ -28,7 +28,10 @@ import {
 import { KinloomHttpError } from '../../errors.js';
 import { jsonResponse } from '../../http/httpPrimitives.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../../http/pluginLifecycle.js';
-import { MEDIA_CONTENT_SECURITY_POLICY } from '../../http/securityHeaders.js';
+import {
+  MEDIA_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
+} from '../../http/securityHeaders.js';
 import { isMediaBlobLinkedToLiving, isSafeRelativeMediaKey } from '../../services/mediaService.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { createBookBackendControlPlaneRoutes, resolveCachedBookContentHash } from './backendControlPlane.js';
@@ -3853,12 +3856,15 @@ export function createBookPublishingServerPlugin(
             );
           }
           const isEpub = verified.fileName.endsWith('.epub') || verified.artifactId.endsWith('_epub');
+          const forceDownload = ctx.url.searchParams.get('download') === '1';
+          const isAttachment = isEpub || forceDownload;
           return new Response(stored.body, {
             status: 200,
             headers: {
               'content-type': isEpub ? 'application/epub+zip' : 'application/pdf',
-              'content-disposition': `${isEpub ? 'attachment' : 'inline'}; filename="${verified.fileName}"`,
-              'cache-control': 'no-store',
+              'content-disposition': `${isAttachment ? 'attachment' : 'inline'}; filename="${verified.fileName}"`,
+              ...(isAttachment ? {} : { 'content-security-policy': PDF_MEDIA_CONTENT_SECURITY_POLICY }),
+              'cache-control': 'private, no-store',
               'x-robots-tag': 'noindex, nofollow',
             },
           });

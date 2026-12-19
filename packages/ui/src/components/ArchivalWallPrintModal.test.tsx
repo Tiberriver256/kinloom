@@ -26,6 +26,15 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 window.scrollTo = () => {};
 
+function createSpecWindowOpenImpl(targetWin: Window | null) {
+  return (_url?: string | URL, _target?: string, features?: string): Window | null => {
+    if (typeof features === 'string' && /\b(?:noopener|noreferrer)\b/i.test(features)) {
+      return null;
+    }
+    return targetWin;
+  };
+}
+
 const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
   site: {
     title: 'Mercer Archive',
@@ -514,21 +523,44 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     });
     expect(container.textContent).toContain('Downloaded kinloom-spacetime-tapestry-blueprint-a2.svg');
 
-    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(createSpecWindowOpenImpl(null));
     act(() => {
       pdfBtn?.click();
     });
     expect(container.textContent).toContain('Allow pop-ups');
 
+    const callOrder: string[] = [];
+    let openerValue: Window | null = window as Window | null;
     const mockPrintWin = {
-      document: { open: vi.fn(), write: vi.fn(), close: vi.fn() },
+      get opener(): Window | null {
+        return openerValue;
+      },
+      set opener(value: Window | null) {
+        openerValue = value;
+        callOrder.push('opener=null');
+      },
+      closed: false,
+      document: {
+        open: vi.fn(() => {
+          callOrder.push('document.open');
+        }),
+        write: vi.fn(() => {
+          callOrder.push('document.write');
+        }),
+        close: vi.fn(() => {
+          callOrder.push('document.close');
+        }),
+      },
       focus: vi.fn(),
       print: vi.fn(),
     };
-    openSpy.mockReturnValue(mockPrintWin as unknown as Window);
+    openSpy.mockImplementation(createSpecWindowOpenImpl(mockPrintWin as unknown as Window));
     act(() => {
       pdfBtn?.click();
     });
+    expect(openSpy).toHaveBeenCalledWith('', '_blank');
+    expect(mockPrintWin.opener).toBeNull();
+    expect(callOrder.slice(0, 3)).toEqual(['opener=null', 'document.open', 'document.write']);
     expect(mockPrintWin.print).toHaveBeenCalledTimes(1);
     expect(mockPrintWin.document.write).toHaveBeenCalledWith(expect.stringContaining('420mm 594mm'));
     expect(container.textContent).toContain('Opened print dialog');
@@ -789,6 +821,8 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     });
     let writtenHtml = '';
     const mockPrintWin = {
+      opener: window as Window | null,
+      closed: false,
       document: {
         open: vi.fn(),
         write: vi.fn((html: string) => {
@@ -800,7 +834,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       focus: vi.fn(),
       print: vi.fn(),
     };
-    vi.spyOn(window, 'open').mockReturnValue(mockPrintWin as unknown as Window);
+    vi.spyOn(window, 'open').mockImplementation(createSpecWindowOpenImpl(mockPrintWin as unknown as Window));
 
     const status = openWallPrintPdfWindow({
       preset: 'spacetime-tapestry',
@@ -821,6 +855,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       },
     });
     expect(status).toContain('Opened print dialog');
+    expect(mockPrintWin.opener).toBeNull();
     expect(writtenHtml).toContain('@font-face{');
     expect(writtenHtml).toContain('data:font/woff2;base64,');
     expect(mockPrintWin.print).not.toHaveBeenCalled();
@@ -832,6 +867,8 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
 
     // 4. PDF print window falls back after bounded timeout if document.fonts.ready never settles
     const hangingPrintWin = {
+      opener: window as Window | null,
+      closed: false,
       document: {
         open: vi.fn(),
         write: vi.fn(),
@@ -841,7 +878,9 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       focus: vi.fn(),
       print: vi.fn(),
     };
-    vi.spyOn(window, 'open').mockReturnValue(hangingPrintWin as unknown as Window);
+    vi.spyOn(window, 'open').mockImplementation(
+      createSpecWindowOpenImpl(hangingPrintWin as unknown as Window)
+    );
     openWallPrintPdfWindow(
       {
         preset: 'spacetime-tapestry',
@@ -863,9 +902,97 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       },
       { fontReadyTimeoutMs: 25 }
     );
+    expect(hangingPrintWin.opener).toBeNull();
     expect(hangingPrintWin.print).not.toHaveBeenCalled();
     await new Promise((r) => setTimeout(r, 50));
     expect(hangingPrintWin.print).toHaveBeenCalledTimes(1);
+
+    // 5. PDF print window skips writing and printing if the tab is already closed
+    const closedPrintWin = {
+      opener: window as Window | null,
+      closed: true,
+      document: {
+        open: vi.fn(),
+        write: vi.fn(),
+        close: vi.fn(),
+      },
+      focus: vi.fn(),
+      print: vi.fn(),
+    };
+    vi.spyOn(window, 'open').mockImplementation(
+      createSpecWindowOpenImpl(closedPrintWin as unknown as Window)
+    );
+    openWallPrintPdfWindow({
+      preset: 'spacetime-tapestry',
+      palette: 'parchment',
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"></svg>',
+      widthPx: 4800,
+      heightPx: 3000,
+      physicalSize: '48x30',
+      physicalSizeLabel: '48″ × 30″ Gallery',
+      stats: {
+        peopleCount: 3,
+        generationsCount: 2,
+        placesCount: 2,
+        spansCount: 1,
+        eventsCount: 1,
+        portraitsCount: 0,
+        redactedCount: 1,
+      },
+    });
+    expect(closedPrintWin.opener).toBeNull();
+    expect(closedPrintWin.document.open).not.toHaveBeenCalled();
+    expect(closedPrintWin.document.write).not.toHaveBeenCalled();
+    expect(closedPrintWin.document.close).not.toHaveBeenCalled();
+    expect(closedPrintWin.focus).not.toHaveBeenCalled();
+    expect(closedPrintWin.print).not.toHaveBeenCalled();
+
+    // 6. PDF print window skips print() if the tab closes while awaiting document.fonts.ready
+    let resolveDelayedFonts: (() => void) | undefined;
+    const delayedFontsPromise = new Promise<void>((resolve) => {
+      resolveDelayedFonts = resolve;
+    });
+    const closedLaterPrintWin = {
+      opener: window as Window | null,
+      closed: false,
+      document: {
+        open: vi.fn(),
+        write: vi.fn(),
+        close: vi.fn(),
+        fonts: { ready: delayedFontsPromise },
+      },
+      focus: vi.fn(),
+      print: vi.fn(),
+    };
+    vi.spyOn(window, 'open').mockImplementation(
+      createSpecWindowOpenImpl(closedLaterPrintWin as unknown as Window)
+    );
+    openWallPrintPdfWindow(
+      {
+        preset: 'spacetime-tapestry',
+        palette: 'parchment',
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"></svg>',
+        widthPx: 4800,
+        heightPx: 3000,
+        physicalSize: '48x30',
+        physicalSizeLabel: '48″ × 30″ Gallery',
+        stats: {
+          peopleCount: 3,
+          generationsCount: 2,
+          placesCount: 2,
+          spansCount: 1,
+          eventsCount: 1,
+          portraitsCount: 0,
+          redactedCount: 1,
+        },
+      },
+      { fontReadyTimeoutMs: 5000 }
+    );
+    closedLaterPrintWin.closed = true;
+    resolveDelayedFonts?.();
+    await delayedFontsPromise;
+    await Promise.resolve();
+    expect(closedLaterPrintWin.print).not.toHaveBeenCalled();
   });
 
   it('reveals CanvasPanControls when zoomed above 100%, pans by 48px within bounds, isolates pointerdown, and announces reset', () => {

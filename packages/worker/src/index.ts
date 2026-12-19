@@ -76,7 +76,7 @@ import type {
   ScheduledController,
 } from './types.js';
 
-export const KINLOOM_WORKER_VERSION = '0.159.9';
+export const KINLOOM_WORKER_VERSION = '0.159.12';
 
 export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -157,7 +157,6 @@ export {
   type BookTrimPresetSpec,
   buildDonationPlatformUrl,
   buildOpenFinancePublicSummary,
-  CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT,
   CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
   CLOUDFLARE_WEB_ANALYTICS_BEACON_URL,
   CLOUDFLARE_WEB_ANALYTICS_CONNECT_ORIGIN,
