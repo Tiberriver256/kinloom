@@ -323,7 +323,6 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
           spans: annotatedField.spans,
           cursor: { offset: 0 },
           activeThreadId: annotatedField.activeThreadId,
-          hoveredThreadId: annotatedField.hoveredThreadId,
           onSelectThread: annotatedField.onSelectThread,
           onHoverThread: annotatedField.onHoverThread,
         }

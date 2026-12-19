@@ -9,7 +9,11 @@ import { useEffect, useRef, useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import { formatDiscussionAuthorRoleLabel, formatDiscussionStatusLabel } from '../../lib/discussionModel.js';
 import { CopyThreadLinkButton } from './CopyThreadLinkButton.js';
-import { type DiscussionModeContextValue, useOptionalDiscussionMode } from './DiscussionModeContext.js';
+import {
+  type DiscussionModeContextValue,
+  useHoveredThreadId,
+  useOptionalDiscussionMode,
+} from './DiscussionModeContext.js';
 import styles from './Discussions.module.css';
 
 export const DEFAULT_KEYBOARD_PHOTO_REGION: NormalizedRect = {
@@ -94,6 +98,68 @@ function getMediaRegionThreads(
     (thread) => thread.anchor.kind === 'media_region' && thread.anchor.media_id === mediaId
   );
 }
+
+interface LightboxRegionPinProps {
+  readonly thread: DiscussionThread;
+  readonly index: number;
+  readonly region: NormalizedRect;
+  readonly isSelected: boolean;
+  readonly onHoverThread: (threadId: string | null) => void;
+  readonly onSelectThread: (threadId: string) => void;
+}
+
+const LightboxRegionPin: React.FC<LightboxRegionPinProps> = ({
+  thread,
+  index,
+  region,
+  isSelected,
+  onHoverThread,
+  onSelectThread,
+}) => {
+  const hoveredThreadId = useHoveredThreadId();
+  const isActive = isSelected || hoveredThreadId === thread.thread_id;
+  return (
+    <div
+      data-region-thread-id={thread.thread_id}
+      data-region-active={isActive ? 'true' : 'false'}
+      className={cx(
+        styles,
+        `lightbox-region-box${thread.thread_kind === 'research_request' ? ' lightbox-region-box-research' : ''}${isActive ? ' lightbox-region-box-active' : ''}`
+      )}
+      style={{
+        left: `${region.x * 100}%`,
+        top: `${region.y * 100}%`,
+        width: `${region.w * 100}%`,
+        height: `${region.h * 100}%`,
+      }}
+    >
+      <button
+        type="button"
+        className={cx(styles, 'discussion-pin-btn')}
+        aria-label={`Photo annotation ${index + 1}`}
+        aria-pressed={isSelected}
+        onMouseEnter={() => {
+          onHoverThread(thread.thread_id);
+        }}
+        onMouseLeave={() => {
+          onHoverThread(null);
+        }}
+        onFocus={() => {
+          onHoverThread(thread.thread_id);
+        }}
+        onBlur={() => {
+          onHoverThread(null);
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelectThread(thread.thread_id);
+        }}
+      >
+        {index + 1}
+      </button>
+    </div>
+  );
+};
 
 /**
  * Renders normalized `0..1` dashed bounding boxes + numbered pins over an archival photo
@@ -289,49 +355,16 @@ export const LightboxRegionAnnotator: React.FC<LightboxRegionAnnotatorProps> = (
           w: thread.anchor.w,
           h: thread.anchor.h,
         });
-        const isActive =
-          discussion.activeThreadId === thread.thread_id || discussion.hoveredThreadId === thread.thread_id;
         return (
-          <div
+          <LightboxRegionPin
             key={thread.thread_id}
-            data-region-thread-id={thread.thread_id}
-            data-region-active={isActive ? 'true' : 'false'}
-            className={cx(
-              styles,
-              `lightbox-region-box${thread.thread_kind === 'research_request' ? ' lightbox-region-box-research' : ''}${isActive ? ' lightbox-region-box-active' : ''}`
-            )}
-            style={{
-              left: `${region.x * 100}%`,
-              top: `${region.y * 100}%`,
-              width: `${region.w * 100}%`,
-              height: `${region.h * 100}%`,
-            }}
-          >
-            <button
-              type="button"
-              className={cx(styles, 'discussion-pin-btn')}
-              aria-label={`Photo annotation ${idx + 1}`}
-              aria-pressed={discussion.activeThreadId === thread.thread_id}
-              onMouseEnter={() => {
-                discussion.setHoveredThreadId(thread.thread_id);
-              }}
-              onMouseLeave={() => {
-                discussion.setHoveredThreadId(null);
-              }}
-              onFocus={() => {
-                discussion.setHoveredThreadId(thread.thread_id);
-              }}
-              onBlur={() => {
-                discussion.setHoveredThreadId(null);
-              }}
-              onClick={(event) => {
-                event.stopPropagation();
-                discussion.selectThread(thread.thread_id);
-              }}
-            >
-              {idx + 1}
-            </button>
-          </div>
+            thread={thread}
+            index={idx}
+            region={region}
+            isSelected={discussion.activeThreadId === thread.thread_id}
+            onHoverThread={discussion.setHoveredThreadId}
+            onSelectThread={discussion.selectThread}
+          />
         );
       })}
 

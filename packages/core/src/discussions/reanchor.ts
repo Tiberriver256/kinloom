@@ -233,13 +233,18 @@ function pickBestContextMatch(
   return bestStart;
 }
 
-interface NormalizedTextMap {
+export interface NormalizedTextIndex {
   readonly text: string;
   readonly origStarts: readonly number[];
   readonly origEnds: readonly number[];
 }
 
-function normalizeWithIndexMap(input: string): NormalizedTextMap {
+/**
+ * Normalizes field text (collapsed whitespace + lowercase) with UTF-16 offset maps back to the
+ * original string so multiple fallback `reanchorTextQuote` calls against the same field can reuse
+ * one precomputed index.
+ */
+export function createNormalizedTextIndex(input: string): NormalizedTextIndex {
   const chars: string[] = [];
   const origStarts: number[] = [];
   const origEnds: number[] = [];
@@ -281,7 +286,8 @@ function normalizeWithIndexMap(input: string): NormalizedTextMap {
 export function reanchorTextQuote(
   fullText: string,
   anchor: TextQuoteAnchor,
-  currentRevisionId?: number
+  currentRevisionId?: number,
+  normalizedFullText?: NormalizedTextIndex | (() => NormalizedTextIndex)
 ): TextQuoteAnchorResolution {
   const revisionState = resolveRevisionState(anchor.revision_id, currentRevisionId);
 
@@ -315,31 +321,36 @@ export function reanchorTextQuote(
     };
   }
 
-  const normExact = normalizeWithIndexMap(anchor.exact).text.trim();
-  const normFull = normalizeWithIndexMap(fullText);
-  const normMatches = findAllMatches(normFull.text, normExact);
-  const firstNorm = normMatches[0];
-  if (firstNorm !== undefined) {
-    const bestNormStart =
-      normMatches.length === 1
-        ? firstNorm
-        : pickBestContextMatch(
-            normFull.text,
-            [firstNorm, ...normMatches.slice(1)],
-            normExact.length,
-            normalizeWithIndexMap(anchor.prefix).text,
-            normalizeWithIndexMap(anchor.suffix).text
-          );
-    const origStart = Number(normFull.origStarts[bestNormStart]);
-    const origEnd = Number(normFull.origEnds[bestNormStart + normExact.length - 1]);
-    return {
-      status: 'anchored',
-      strategy: 'normalized_fallback',
-      start: origStart,
-      end: origEnd,
-      revisionState,
-      originRevisionId: anchor.revision_id,
-    };
+  const normExact = createNormalizedTextIndex(anchor.exact).text.trim();
+  if (normExact.length > 0) {
+    const normFull =
+      typeof normalizedFullText === 'function'
+        ? normalizedFullText()
+        : (normalizedFullText ?? createNormalizedTextIndex(fullText));
+    const normMatches = findAllMatches(normFull.text, normExact);
+    const firstNorm = normMatches[0];
+    if (firstNorm !== undefined) {
+      const bestNormStart =
+        normMatches.length === 1
+          ? firstNorm
+          : pickBestContextMatch(
+              normFull.text,
+              [firstNorm, ...normMatches.slice(1)],
+              normExact.length,
+              createNormalizedTextIndex(anchor.prefix).text,
+              createNormalizedTextIndex(anchor.suffix).text
+            );
+      const origStart = Number(normFull.origStarts[bestNormStart]);
+      const origEnd = Number(normFull.origEnds[bestNormStart + normExact.length - 1]);
+      return {
+        status: 'anchored',
+        strategy: 'normalized_fallback',
+        start: origStart,
+        end: origEnd,
+        revisionState,
+        originRevisionId: anchor.revision_id,
+      };
+    }
   }
 
   return {
