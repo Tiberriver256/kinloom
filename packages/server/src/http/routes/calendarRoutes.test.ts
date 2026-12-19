@@ -943,4 +943,91 @@ describe('built-in /api/calendar routes', () => {
     expect(cachedCalRes.headers.get('etag')).toContain('cal-v2-r3-');
     expect(raceLoadSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('uses siteConfig.privacy.referenceYear over clock.currentYear() when filtering living people from calendar milestones', async () => {
+    // Person born in 1924 with no death date:
+    // - At clock year 2026 (2026 - 1924 = 102 >= 101): would look deceased.
+    // - At configured siteConfig.privacy.referenceYear 2020 (2020 - 1924 = 96 < 101): MUST be treated as living.
+    const pinnedYearConfig: KinloomSiteConfig = KinloomSiteConfigSchema.parse({
+      site: {
+        id: 'test-family',
+        title: 'Test Family Archive',
+        familyName: 'Test Family',
+        gedcomSourceName: 'KINLOOM_TEST',
+      },
+      privacy: {
+        livingCutoffYears: 101,
+        referenceYear: 2020,
+      },
+    });
+    const ports = createInMemoryServerPorts(pinnedYearConfig, {
+      initialIso: '2026-06-01T12:00:00.000Z',
+    });
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward Admin', author_type: 'human' },
+      nowIso: '2026-06-01T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-deceased',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-deceased',
+            slug: 'sidney-jones',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            alt_names: [],
+            sex: 'M',
+            is_living: false,
+            lineage_group: 'direct',
+            birth_edtf: '1884-02-12',
+            death_edtf: '1958-10-03',
+            portrait_url: null,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-cutoff',
+          expected_parent_revision_id: null,
+          summary: 'Seed person born in 1924 with no death date',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-cutoff',
+            slug: 'morgan-lee-1924',
+            full_name: 'Morgan Lee',
+            given_name: 'Morgan',
+            surname: 'Lee',
+            alt_names: [],
+            sex: 'U',
+            is_living: false,
+            lineage_group: 'direct',
+            birth_edtf: '1924-04-15',
+            death_edtf: '',
+            portrait_url: null,
+          },
+        },
+      ],
+    });
+    const server = createKinloomServer({
+      siteConfig: pinnedYearConfig,
+      ports,
+      sessionSecret: SESSION_SECRET,
+      mode: 'public',
+    });
+
+    const res = await server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('etag')).toContain('-2020"');
+    const body = await res.text();
+    expect(body).toContain('Sidney Jones');
+    expect(body).not.toContain('Morgan Lee');
+  });
 });

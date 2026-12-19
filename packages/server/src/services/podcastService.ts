@@ -51,6 +51,16 @@ import {
   computeOgBrandConfigHash,
   DEFAULT_OG_RASTERIZE_TIMEOUT_MS,
 } from '../http/routes/privacyAndOgRoutes.js';
+import {
+  createFeedRevisionCache,
+  createFeedTokenErrors,
+  createFeedTokenLifecycle,
+  type FeedRevisionCache,
+  type FeedTokenLifecycle,
+  parseCommaSeparatedEnumFilter,
+  resolveFeedReferenceYear,
+  stripTrailingSlashes,
+} from './feedHelpers.js';
 import type { MediaService } from './mediaService.js';
 import { signPodcastToken, verifyPodcastToken } from './podcastToken.js';
 
@@ -107,7 +117,6 @@ export interface PodcastAudioResult {
 
 const VALID_KIND_SET = new Set<string>(PODCAST_EPISODE_KINDS);
 const PODCAST_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'narrative'];
-const MAX_IN_FLIGHT_PODCAST_LOADS = 8;
 const SAFE_STORY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
 
 function isValidPngBytes(bytes: Uint8Array): boolean {
@@ -151,36 +160,12 @@ async function rasterizePodcastArtworkWithTimeout(
 }
 
 interface CachedPodcastArchiveData {
-  readonly headRevisionId: RevisionId;
-  readonly referenceYear: number;
   readonly episodes: readonly PodcastEpisode[];
   readonly eligibleAudioKeys: ReadonlySet<string>;
 }
 
 export function parseRequestedPodcastKinds(raw: string | null): readonly PodcastEpisodeKind[] {
-  if (!raw || raw.trim().length === 0) {
-    return PODCAST_EPISODE_KINDS;
-  }
-  const parsed: PodcastEpisodeKind[] = [];
-  for (const part of raw.split(',')) {
-    const normalized = part.trim().toLowerCase();
-    if (VALID_KIND_SET.has(normalized)) {
-      const kind = normalized as PodcastEpisodeKind;
-      if (!parsed.includes(kind)) {
-        parsed.push(kind);
-      }
-    }
-  }
-  return parsed.length > 0 ? parsed : PODCAST_EPISODE_KINDS;
-}
-
-function stripTrailingSlashes(value: string): string {
-  const trimmed = value.trim();
-  let end = trimmed.length;
-  while (end > 0 && trimmed.charCodeAt(end - 1) === 47) {
-    end -= 1;
-  }
-  return trimmed.slice(0, end);
+  return parseCommaSeparatedEnumFilter(raw, PODCAST_EPISODE_KINDS, VALID_KIND_SET);
 }
 
 function buildPodcastUrls(origin: string, token: string): { feedUrl: string; podcastUrl: string } {
@@ -211,14 +196,12 @@ export class PodcastService {
   private readonly mediaService: MediaService;
   private readonly clock: Clock;
   private readonly siteConfig: KinloomSiteConfig;
-  private readonly sessionSecret: string;
-  private readonly previousSessionSecret: string | undefined;
   private readonly mode: 'public' | 'private';
   private readonly assetHandler: AssetHandler | undefined;
   private readonly ogImageRasterizer: OgImageRasterizer | undefined;
   private readonly ogImageCache: OgImageCache | undefined;
-  private episodeCache: CachedPodcastArchiveData | null = null;
-  private readonly inFlightEpisodeLoads = new Map<string, Promise<CachedPodcastArchiveData>>();
+  private readonly tokenLifecycle: FeedTokenLifecycle;
+  private readonly episodeCache: FeedRevisionCache<CachedPodcastArchiveData, string>;
   private artworkPngCache: Uint8Array | null = null;
 
   constructor(deps: PodcastServiceDeps) {
@@ -226,35 +209,55 @@ export class PodcastService {
     this.mediaService = deps.mediaService;
     this.clock = deps.clock;
     this.siteConfig = deps.siteConfig;
-    this.sessionSecret = deps.sessionSecret;
-    this.previousSessionSecret = deps.previousSessionSecret;
     this.mode = deps.mode;
     this.assetHandler = deps.assetHandler;
     this.ogImageRasterizer = deps.ogImageRasterizer;
     this.ogImageCache = deps.ogImageCache;
+    this.tokenLifecycle = createFeedTokenLifecycle({
+      repository: deps.repository,
+      clock: deps.clock,
+      sessionSecret: deps.sessionSecret,
+      previousSessionSecret: deps.previousSessionSecret,
+      signToken: signPodcastToken,
+      verifyToken: verifyPodcastToken,
+      getUserNonce: (user) => user.podcast_token_nonce,
+      withUserNonce: (user, nonce) => ({ ...user, podcast_token_nonce: nonce }),
+      tryBumpUserNonce: (repository, email) =>
+        typeof repository.bumpUserPodcastTokenNonce === 'function'
+          ? repository.bumpUserPodcastTokenNonce(email)
+          : undefined,
+      errors: createFeedTokenErrors('Podcast', {
+        invalid: 'INVALID_PODCAST_TOKEN',
+        revoked: 'REVOKED_PODCAST_TOKEN',
+      }),
+    });
+    this.episodeCache = createFeedRevisionCache({
+      repository: deps.repository,
+      entityTypes: PODCAST_ENTITY_TYPES,
+      loadExtra: (origin: string) => this.loadDocumentaryStories(origin),
+      buildData: ({ entities, referenceYear, extra: stories }) => {
+        const collections = extractCollectionsFromEntityRows(entities, PODCAST_ENTITY_TYPES);
+        // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives/stories).
+        const episodes = extractPodcastEpisodes({
+          people: collections.people,
+          narratives: collections.narratives,
+          stories,
+          privacy: this.siteConfig.privacy,
+          referenceYear,
+        });
+        return {
+          episodes,
+          eligibleAudioKeys: new Set(episodes.map((ep) => ep.mediaKey)),
+        };
+      },
+    });
   }
 
   async getPodcastToken(params: {
     readonly email: string;
     readonly origin: string;
   }): Promise<PodcastTokenResponse> {
-    const normalizedEmail = params.email.trim().toLowerCase();
-    const user = await this.repository.getUser(normalizedEmail);
-    if (!user) {
-      throw new KinloomHttpError(401, 'UNAUTHORIZED', 'Signed-in user account was not found.');
-    }
-
-    const nonce = user.podcast_token_nonce ?? 1;
-    const nowUnixSeconds = Math.floor(this.clock.now().getTime() / 1000);
-    const token = await signPodcastToken(
-      {
-        canonicalOrigin: params.origin,
-        email: user.email,
-        nonce,
-        issuedAtUnix: nowUnixSeconds,
-      },
-      this.sessionSecret
-    );
+    const token = await this.tokenLifecycle.issueToken(params);
     const { feedUrl, podcastUrl } = buildPodcastUrls(params.origin, token);
 
     return {
@@ -269,36 +272,7 @@ export class PodcastService {
     readonly email: string;
     readonly origin: string;
   }): Promise<PodcastTokenResponse> {
-    const normalizedEmail = params.email.trim().toLowerCase();
-    let nextNonce: number | null = null;
-
-    if (typeof this.repository.bumpUserPodcastTokenNonce === 'function') {
-      nextNonce = await this.repository.bumpUserPodcastTokenNonce(normalizedEmail);
-    } else {
-      const existing = await this.repository.getUser(normalizedEmail);
-      if (existing) {
-        nextNonce = (existing.podcast_token_nonce ?? 1) + 1;
-        await this.repository.upsertUser({
-          ...existing,
-          podcast_token_nonce: nextNonce,
-        });
-      }
-    }
-
-    if (nextNonce === null) {
-      throw new KinloomHttpError(401, 'UNAUTHORIZED', 'Signed-in user account was not found.');
-    }
-
-    const nowUnixSeconds = Math.floor(this.clock.now().getTime() / 1000);
-    const token = await signPodcastToken(
-      {
-        canonicalOrigin: params.origin,
-        email: normalizedEmail,
-        nonce: nextNonce,
-        issuedAtUnix: nowUnixSeconds,
-      },
-      this.sessionSecret
-    );
+    const token = await this.tokenLifecycle.rotateToken(params);
     const { feedUrl, podcastUrl } = buildPodcastUrls(params.origin, token);
 
     return {
@@ -313,50 +287,7 @@ export class PodcastService {
     readonly token: string;
     readonly expectedOrigin: string;
   }): Promise<{ readonly email: string; readonly nonce: number }> {
-    const nowUnixSeconds = Math.floor(this.clock.now().getTime() / 1000);
-    const verified = await verifyPodcastToken({
-      token: params.token,
-      expectedOrigin: params.expectedOrigin,
-      primarySecret: this.sessionSecret,
-      previousSecret: this.previousSessionSecret,
-      nowUnixSeconds,
-    });
-    if (!verified.ok) {
-      throw new KinloomHttpError(401, 'INVALID_PODCAST_TOKEN', 'Podcast feed token is invalid or malformed.');
-    }
-
-    const user = await this.repository.getUser(verified.claims.email);
-    if (!user) {
-      throw new KinloomHttpError(
-        401,
-        'REVOKED_PODCAST_TOKEN',
-        'Podcast feed token is no longer valid because the user account does not exist.'
-      );
-    }
-
-    const expectedNonce = user.podcast_token_nonce ?? 1;
-    if (verified.claims.nonce !== expectedNonce) {
-      throw new KinloomHttpError(
-        401,
-        'REVOKED_PODCAST_TOKEN',
-        'Podcast feed token has been rotated and is no longer valid.'
-      );
-    }
-
-    const addedAtMs = Date.parse(user.added_at);
-    if (Number.isFinite(addedAtMs) && verified.claims.issuedAtUnix < Math.floor(addedAtMs / 1000)) {
-      throw new KinloomHttpError(
-        401,
-        'REVOKED_PODCAST_TOKEN',
-        'Podcast feed token was issued prior to the current user account.'
-      );
-    }
-
-    return { email: user.email, nonce: expectedNonce };
-  }
-
-  private resolveReferenceYear(): number {
-    return this.siteConfig.privacy.referenceYear ?? this.clock.currentYear();
+    return this.tokenLifecycle.verifyToken(params);
   }
 
   private async loadDocumentaryStories(origin: string): Promise<readonly DocumentaryStory[]> {
@@ -405,72 +336,13 @@ export class PodcastService {
     }
   }
 
-  private async loadCachedPodcastData(
-    headRevisionId: RevisionId,
-    referenceYear: number,
-    origin: string
-  ): Promise<CachedPodcastArchiveData> {
-    if (
-      this.episodeCache !== null &&
-      this.episodeCache.headRevisionId === headRevisionId &&
-      this.episodeCache.referenceYear === referenceYear
-    ) {
-      return this.episodeCache;
-    }
-
-    const cacheKey = `${headRevisionId}:${referenceYear}`;
-    const existing = this.inFlightEpisodeLoads.get(cacheKey);
-    if (existing) {
-      return existing;
-    }
-
-    const loadPromise = (async (): Promise<CachedPodcastArchiveData> => {
-      const [loaded, stories] = await Promise.all([
-        typeof this.repository.loadActiveEntitiesByTypes === 'function'
-          ? this.repository.loadActiveEntitiesByTypes(PODCAST_ENTITY_TYPES)
-          : this.repository.loadActiveSnapshot(),
-        this.loadDocumentaryStories(origin),
-      ]);
-      const collections = extractCollectionsFromEntityRows(loaded.entities, PODCAST_ENTITY_TYPES);
-      // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives/stories).
-      const episodes = extractPodcastEpisodes({
-        people: collections.people,
-        narratives: collections.narratives,
-        stories,
-        privacy: this.siteConfig.privacy,
-        referenceYear,
-      });
-      const data: CachedPodcastArchiveData = {
-        headRevisionId: loaded.head_revision_id,
-        referenceYear,
-        episodes,
-        eligibleAudioKeys: new Set(episodes.map((ep) => ep.mediaKey)),
-      };
-      if (this.episodeCache === null || data.headRevisionId >= this.episodeCache.headRevisionId) {
-        this.episodeCache = data;
-      }
-      return data;
-    })();
-
-    if (this.inFlightEpisodeLoads.size < MAX_IN_FLIGHT_PODCAST_LOADS) {
-      this.inFlightEpisodeLoads.set(cacheKey, loadPromise);
-      const cleanup = (): void => {
-        if (this.inFlightEpisodeLoads.get(cacheKey) === loadPromise) {
-          this.inFlightEpisodeLoads.delete(cacheKey);
-        }
-      };
-      loadPromise.then(cleanup, cleanup);
-    }
-    return loadPromise;
-  }
-
   private async getEligibleAudioAllowlist(
     referenceYear: number,
     origin: string
   ): Promise<ReadonlySet<string>> {
     const headRevisionId = await this.repository.getHeadRevisionId();
-    const cached = await this.loadCachedPodcastData(headRevisionId, referenceYear, origin);
-    return cached.eligibleAudioKeys;
+    const cached = await this.episodeCache.load(headRevisionId, referenceYear, origin);
+    return cached.data.eligibleAudioKeys;
   }
 
   async getFeedXml(params: {
@@ -499,7 +371,7 @@ export class PodcastService {
     }
 
     const kinds = parseRequestedPodcastKinds(params.kindsParam);
-    const referenceYear = this.resolveReferenceYear();
+    const referenceYear = resolveFeedReferenceYear(this.siteConfig, this.clock);
 
     const headRevisionId = await this.repository.getHeadRevisionId();
     const kindsKey = [...kinds].toSorted().join('.');
@@ -516,11 +388,11 @@ export class PodcastService {
       };
     }
 
-    const cached = await this.loadCachedPodcastData(headRevisionId, referenceYear, params.origin);
+    const cached = await this.episodeCache.load(headRevisionId, referenceYear, params.origin);
     const episodes =
       kinds.length === PODCAST_EPISODE_KINDS.length
-        ? cached.episodes
-        : cached.episodes.filter((ep) => kinds.includes(ep.kind));
+        ? cached.data.episodes
+        : cached.data.episodes.filter((ep) => kinds.includes(ep.kind));
 
     const podcastTitle = `${this.siteConfig.site.title} Podcast`;
     const podcastDescription =
@@ -695,7 +567,7 @@ export class PodcastService {
 
     // Restrict /api/podcast/audio/* strictly to audio files referenced by eligible (non-living) narratives/stories.
     // Cached by (headRevisionId, referenceYear) so 206 byte-range chunk requests never reload the full snapshot.
-    const referenceYear = this.resolveReferenceYear();
+    const referenceYear = resolveFeedReferenceYear(this.siteConfig, this.clock);
     const eligibleAudioKeys = await this.getEligibleAudioAllowlist(referenceYear, params.origin);
     if (!eligibleAudioKeys.has(normalizedKey)) {
       throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast audio enclosure was not found.');
