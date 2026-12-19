@@ -1,6 +1,6 @@
 {
   "name": "@kinloom/worker",
-  "version": "0.162.0",
+  "version": "0.163.0",
   "type": "module",
   "license": "MIT",
   "description": "Cloudflare Worker API, D1 revision ledger, R2 media and bundle cache, and auth/RBAC layer for Kinloom family archives.",
@@ -43,9 +43,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@kinloom/book-backend-github-actions": "^0.162.0",
-    "@kinloom/core": "^0.162.0",
-    "@kinloom/server": "^0.162.0",
+    "@kinloom/book-backend-github-actions": "^0.163.0",
+    "@kinloom/core": "^0.163.0",
+    "@kinloom/server": "^0.163.0",
     "@resvg/resvg-wasm": "^2.6.2",
     "zod": "^4.6.7"
   },
