@@ -7,7 +7,9 @@ import {
   getStringOption,
   type OptionSpec,
   parseCommandArgs,
+  resolveSearchQuery,
   resolveSubcommandAlias,
+  validateYearStringOption,
 } from '../runtime/args.js';
 import {
   DEFAULT_USER_AGENT,
@@ -153,31 +155,6 @@ export function renderDigitalCommonwealthRootHelp(): string {
   });
 }
 
-function resolveQuery(positionals: readonly string[], queryOpt: string | undefined): string {
-  const parts = positionals.map((p) => p.trim()).filter(Boolean);
-  if (queryOpt?.trim()) {
-    parts.unshift(queryOpt.trim());
-  }
-  const query = parts.join(' ').trim();
-  if (!query) {
-    throw new CliValidationError(
-      'Missing search query. Example: kinloom digital-commonwealth search "Boston"'
-    );
-  }
-  return query;
-}
-
-function validateYearOpt(value: string | undefined, flag: string): string | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  if (!/^\d{4}$/.test(trimmed)) {
-    throw new CliValidationError(`Invalid ${flag} value '${value}' (expected 4-digit YYYY).`);
-  }
-  return trimmed;
-}
-
 export function normalizeCountyFacet(county: string): string {
   const cleaned = county
     .trim()
@@ -246,8 +223,8 @@ export function buildDigitalCommonwealthSearchUrl(options: {
       'Missing search query. Example: kinloom digital-commonwealth search "Boston"'
     );
   }
-  const startYear = validateYearOpt(options.startYear, '--start-year');
-  const endYear = validateYearOpt(options.endYear, '--end-year');
+  const startYear = validateYearStringOption(options.startYear, '--start-year');
+  const endYear = validateYearStringOption(options.endYear, '--end-year');
   if (startYear && endYear && Number.parseInt(startYear, 10) > Number.parseInt(endYear, 10)) {
     throw new CliValidationError(
       `Invalid year range: --start-year (${startYear}) cannot exceed --end-year (${endYear}).`
@@ -451,7 +428,11 @@ async function runDcSearch(
     };
   }
 
-  const query = resolveQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'));
+  const query = resolveSearchQuery(
+    parsed.positionals,
+    getStringOption(parsed, 'queryOpt'),
+    'kinloom digital-commonwealth search "Boston"'
+  );
   const county = getStringOption(parsed, 'county');
   const place = getStringOption(parsed, 'place');
   const startYear = getStringOption(parsed, 'startYear');

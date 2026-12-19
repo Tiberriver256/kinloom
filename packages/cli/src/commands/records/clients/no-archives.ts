@@ -15,7 +15,7 @@ import {
   looksLikeHtmlErrorPage,
   type UrlSecurityPolicy,
 } from '../runtime/http.js';
-import { collapseWhitespace, loadHtml } from '../runtime/parse.js';
+import { collapseWhitespace, loadHtml, resolveSafeUrlAgainst } from '../runtime/parse.js';
 import { handleRecordCommandError, isPlainRecord } from '../runtime/primitives.js';
 import {
   emitJsonStdout,
@@ -317,27 +317,6 @@ export function renderNoArchivesRootHelp(): string {
   });
 }
 
-function resolveUrlAgainst(href: string | undefined, base: string): string | null {
-  const trimmed = href?.trim() ?? '';
-  if (
-    !trimmed ||
-    trimmed.startsWith('#') ||
-    trimmed.toLowerCase().startsWith('javascript:') ||
-    trimmed.toLowerCase().startsWith('mailto:')
-  ) {
-    return null;
-  }
-  try {
-    const resolved = new URL(trimmed, `${base}/`);
-    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
-      return null;
-    }
-    return resolved.toString();
-  } catch {
-    return null;
-  }
-}
-
 function normalizeHttpsPort(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
@@ -574,7 +553,7 @@ export function parseDigitalarkivetPersonsHtml(html: string, limit: number): NoD
   const total = Number.isFinite(parsedTotal) ? parsedTotal : null;
 
   const nextHref = $('.pagination a[title="Next"], .pagination a[rel="next"]').first().attr('href');
-  const nextUrl = resolveUrlAgainst(nextHref, NO_DIGITALARKIVET_BASE);
+  const nextUrl = resolveSafeUrlAgainst(nextHref, NO_DIGITALARKIVET_BASE);
 
   const results: NoDigitalarkivetPersonHit[] = [];
   const seen = new Set<string>();
@@ -585,7 +564,7 @@ export function parseDigitalarkivetPersonsHtml(html: string, limit: number): NoD
     }
     const card = $(el);
     const linkEl = card.find('.name a[href]').first();
-    const url = resolveUrlAgainst(linkEl.attr('href'), NO_DIGITALARKIVET_BASE);
+    const url = resolveSafeUrlAgainst(linkEl.attr('href'), NO_DIGITALARKIVET_BASE);
     if (!url) {
       return;
     }
@@ -627,7 +606,7 @@ export function parseDigitalarkivetPersonsHtml(html: string, limit: number): NoD
 
     const sourceLink = card.find('.source a[href]').first();
     const sourceTitle = collapseWhitespace(sourceLink.text()) || null;
-    const sourceUrl = resolveUrlAgainst(sourceLink.attr('href'), NO_DIGITALARKIVET_BASE);
+    const sourceUrl = resolveSafeUrlAgainst(sourceLink.attr('href'), NO_DIGITALARKIVET_BASE);
     const recordId = /\/view\/([^?#]+)/i.exec(url)?.[1] ?? null;
 
     results.push({
