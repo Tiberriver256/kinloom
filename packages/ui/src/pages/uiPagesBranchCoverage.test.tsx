@@ -2590,7 +2590,9 @@ describe('SourceReaderDrawer, SourceCitationTag, and LocalSurveyMap branch cover
         <SourceCitationTag sources={[]} sourcesById={sourcesById} />
       </ArchiveProvider>
     );
-    expect(emptyMount.container.innerHTML).toBe('');
+    expect(
+      emptyMount.container.querySelectorAll(':scope > :not([data-testid="onboarding-live-region"])')
+    ).toHaveLength(0);
 
     // Populated with scan, singular & plural conflicts
     const mounted = mountEl(

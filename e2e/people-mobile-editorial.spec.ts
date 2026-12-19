@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('People landing mobile editorial layout (#89, #90)', () => {
-  test('omits collapsed Reader guide strip and shows above-the-fold ancestors on fresh 390x844 and 360x800 visits with zero pre-dismissal', async ({
+  test('renders collapsed Reader guide strip and above-the-fold ancestors on fresh 390x844 and 360x800 visits with zero pre-dismissal', async ({
     browser,
   }) => {
     for (const vp of [
@@ -18,7 +18,8 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         expect(storageLen, `fresh visitor localStorage at ${vp.name}`).toBe(0);
 
         const guideStrip = page.getByTestId('onboarding-checklist-card');
-        await expect(guideStrip).toHaveCount(0);
+        await expect(guideStrip).toBeVisible();
+        await expect(guideStrip).toContainText('Reader guide');
 
         const metrics = await page.evaluate(() => {
           const strip = document.querySelector('[data-testid="onboarding-checklist-card"]');
@@ -35,7 +36,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
           const aboutBody = document.querySelector('.index-banner-about');
           return {
             docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
-            hasGuideStrip: Boolean(strip),
+            guideStripHeight: strip ? Math.round(strip.getBoundingClientRect().height) : 9999,
             firstCardTop: firstCard ? Math.round(firstCard.getBoundingClientRect().top) : 9999,
             visibleAboveFold,
             headingTitle: firstHeading?.querySelector('.index-section-heading-title')?.textContent ?? '',
@@ -51,8 +52,15 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         });
 
         expect(metrics.docOverflowX, `docOverflowX at ${vp.name}`).toBeLessThanOrEqual(1);
-        expect(metrics.hasGuideStrip, `guideStrip omitted on fresh landing at ${vp.name}`).toBe(false);
-        expect(metrics.firstCardTop, `firstCardTop at ${vp.name}`).toBeLessThan(360);
+        expect(
+          metrics.guideStripHeight,
+          `guideStrip compact height on fresh landing at ${vp.name}`
+        ).toBeGreaterThan(0);
+        expect(
+          metrics.guideStripHeight,
+          `guideStrip compact height on fresh landing at ${vp.name}`
+        ).toBeLessThanOrEqual(48);
+        expect(metrics.firstCardTop, `firstCardTop at ${vp.name}`).toBeLessThan(420);
         expect(metrics.visibleAboveFold, `visibleAboveFold at ${vp.name}`).toBeGreaterThanOrEqual(3);
         expect(metrics.headingTitle).toBe('Before 1700(8)');
         expect(metrics.snapshotLink).toBe('1665 snapshot →');

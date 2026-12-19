@@ -1128,7 +1128,9 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
         </ArchiveProvider>
       </MemoryRouter>
     );
-    expect(closedMount.innerHTML).toBe('');
+    expect(
+      closedMount.querySelectorAll(':scope > :not([data-testid="onboarding-live-region"])')
+    ).toHaveLength(0);
 
     let uploaderClosed = 0;
     const uploaderEl = mountEl(

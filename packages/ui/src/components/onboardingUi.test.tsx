@@ -137,6 +137,11 @@ const LauncherRegistrar: React.FC<{ readonly onLaunch: (chapterId?: string) => v
   return null;
 };
 
+const OnboardingChecklistCountProbe: React.FC = () => {
+  const { checklist } = useOnboarding();
+  return <span data-testid="onboarding-checklist-total">{checklist.totalCount}</span>;
+};
+
 async function mountComponent(node: React.ReactElement): Promise<{
   container: HTMLDivElement;
   unmount: () => Promise<void>;
@@ -425,18 +430,23 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       />
     );
 
-    // Fresh landing on / omits the collapsed Reader guide strip; users open the checklist from the Guide menu
-    expect(firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
+    // Fresh landing on / renders the collapsed Reader guide strip with progress, Open, and Dismiss
+    expect(await waitForLazyText(firstMount.container, 'Reader guide')).toBe(true);
+    const collapsedCard = firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]');
+    expect(collapsedCard).toBeTruthy();
+    expect(collapsedCard?.textContent).toContain('Reader guide');
+    expect(collapsedCard?.textContent).toContain('0/6');
+    expect(collapsedCard?.textContent).not.toContain('Explore this family archive');
     expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
     await act(async () => {
-      findButtonByText(firstMount.container, 'Guide')?.click();
-    });
-    await act(async () => {
-      findButtonByText(firstMount.container, 'Getting Started Checklist')?.click();
+      findButtonByText(firstMount.container, 'Open')?.click();
     });
     const card = firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]');
     expect(card?.textContent).toContain('Explore this family archive');
     expect(card?.textContent).toContain('0 of 6 steps completed');
+    expect(firstMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
+      'Getting Started checklist expanded.'
+    );
     expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
 
     // Overflow plugin step is collapsed under "More plugin guides (+1)"
@@ -460,17 +470,23 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     });
     expect(firstMount.container.textContent).toContain('1 of 6 steps completed');
 
-    // Collapse removes the inline strip on /, Guide -> Getting Started Checklist expands it again, and Dismiss persists across remount
+    // Collapse shrinks back to the inline strip on / without unmounting it and announces via persistent live region
     await act(async () => {
       findButtonByText(firstMount.container, 'Collapse')?.click();
     });
-    expect(firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
+    const collapsedAfterClick = firstMount.container.querySelector(
+      '[data-testid="onboarding-checklist-card"]'
+    );
+    expect(collapsedAfterClick).toBeTruthy();
+    expect(collapsedAfterClick?.textContent).toContain('Reader guide');
+    expect(collapsedAfterClick?.textContent).toContain('1/6');
+    expect(collapsedAfterClick?.textContent).not.toContain('Explore this family archive');
+    expect(firstMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
+      'Getting Started checklist collapsed.'
+    );
     expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
     await act(async () => {
-      findButtonByText(firstMount.container, 'Guide')?.click();
-    });
-    await act(async () => {
-      findButtonByText(firstMount.container, 'Getting Started Checklist')?.click();
+      findButtonByText(firstMount.container, 'Open')?.click();
     });
     expect(
       firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')?.textContent
@@ -479,6 +495,9 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       findButtonByText(firstMount.container, 'Dismiss checklist')?.click();
     });
     expect(firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
+    expect(firstMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
+      'Getting Started checklist dismissed.'
+    );
     await firstMount.unmount();
 
     const secondMount = await mountComponent(
@@ -524,18 +543,26 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     // Topbar Guide trigger stays persistent while inline checklist is open
     expect(findButtonByText(secondMount.container, 'Guide')).toBeTruthy();
 
-    // Collapse removes the inline strip, then reopen via Guide menu
+    // Collapse shrinks to the collapsed strip, then reopen via Guide menu
     await act(async () => {
       findButtonByText(secondMount.container, 'Collapse')?.click();
     });
-    expect(secondMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
+    const recollapsedCard = secondMount.container.querySelector('[data-testid="onboarding-checklist-card"]');
+    expect(recollapsedCard).toBeTruthy();
+    expect(recollapsedCard?.textContent).toContain('Reader guide');
+    expect(recollapsedCard?.textContent).not.toContain('Explore this family archive');
+    expect(secondMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
+      'Getting Started checklist collapsed.'
+    );
     await act(async () => {
       findButtonByText(secondMount.container, 'Guide')?.click();
     });
     await act(async () => {
       findButtonByText(secondMount.container, 'Getting Started Checklist')?.click();
     });
-    expect(secondMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeTruthy();
+    expect(
+      secondMount.container.querySelector('[data-testid="onboarding-checklist-card"]')?.textContent
+    ).toContain('Explore this family archive');
 
     // Open Keyboard Shortcuts dialog directly via persistent Guide menu while checklist is open
     await act(async () => {
@@ -635,13 +662,13 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       </ArchiveProvider>
     );
 
-    expect(mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
+    expect(await waitForLazyText(mounted.container, 'Contributor guide')).toBe(true);
+    const editorCollapsed = mounted.container.querySelector('[data-testid="onboarding-checklist-card"]');
+    expect(editorCollapsed).toBeTruthy();
+    expect(editorCollapsed?.textContent).toContain('Contributor guide');
     expect(mounted.container.textContent).not.toContain('Make your first archival contribution');
     await act(async () => {
-      findButtonByText(mounted.container, 'Guide')?.click();
-    });
-    await act(async () => {
-      findButtonByText(mounted.container, 'Getting Started Checklist')?.click();
+      findButtonByText(mounted.container, 'Open')?.click();
       await Promise.resolve();
     });
     expect(mounted.container.textContent).toContain('Make your first archival contribution');
@@ -656,13 +683,18 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     });
     expect(launcherSpy).toHaveBeenCalledTimes(1);
 
-    // Collapse removes the inline strip on / and Guide -> Getting Started Checklist expands it again
+    // Collapse shrinks to the inline Contributor guide strip on / and announces via persistent live region
     await act(async () => {
       findButtonByText(mounted.container, 'Collapse')?.click();
       await Promise.resolve();
     });
-    expect(mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
+    const editorRecollapsed = mounted.container.querySelector('[data-testid="onboarding-checklist-card"]');
+    expect(editorRecollapsed).toBeTruthy();
+    expect(editorRecollapsed?.textContent).toContain('Contributor guide');
     expect(mounted.container.textContent).not.toContain('Make your first archival contribution');
+    expect(mounted.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
+      'Getting Started checklist collapsed.'
+    );
     expect(findButtonByText(mounted.container, 'Guide')).toBeTruthy();
     await act(async () => {
       findButtonByText(mounted.container, 'Guide')?.click();
@@ -681,6 +713,141 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(updateSpy).toHaveBeenCalledWith({ checklist_visibility: 'open' });
     expect(updateSpy).toHaveBeenCalledWith({ complete_step_ids: ['core:editor:review-changes'] });
     await mounted.unmount();
+  });
+
+  it('shows collapsed strip for invite_viewer, announces dismiss via persistent live region, and skips checklist model when dismissed', async () => {
+    const inviteMount = await mountComponent(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={createSeededBundle(false)}
+        session={{
+          authenticated: true,
+          principal_kind: 'invite_viewer',
+          inviteLabel: 'Shared by Clara Alder',
+          role: 'viewer',
+        }}
+      >
+        <MemoryRouter initialEntries={['/']}>
+          <IndexPage />
+          <OnboardingChecklistCountProbe />
+        </MemoryRouter>
+      </ArchiveProvider>
+    );
+
+    expect(await waitForLazyText(inviteMount.container, 'Reader guide')).toBe(true);
+    const strip = inviteMount.container.querySelector('[data-testid="onboarding-checklist-card"]');
+    expect(strip).toBeTruthy();
+    expect(strip?.textContent).toContain('Reader guide');
+    expect(findButtonByText(inviteMount.container, 'Open')).toBeTruthy();
+    expect(findButtonByText(inviteMount.container, 'Dismiss')).toBeTruthy();
+
+    await act(async () => {
+      findButtonByText(inviteMount.container, 'Dismiss')?.click();
+    });
+    expect(inviteMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
+    const liveRegion = inviteMount.container.querySelector('[data-testid="onboarding-live-region"]');
+    expect(liveRegion?.tagName).toBe('OUTPUT');
+    expect(liveRegion?.getAttribute('aria-live')).toBe('polite');
+    expect(liveRegion?.textContent).toBe('Getting Started checklist dismissed.');
+    await inviteMount.unmount();
+
+    // Remounting with dismissed state persisted in localStorage skips mounting checklist and keeps model unloaded
+    const dismissedMount = await mountComponent(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={createSeededBundle(false)}
+        session={{
+          authenticated: true,
+          principal_kind: 'invite_viewer',
+          inviteLabel: 'Shared by Clara Alder',
+          role: 'viewer',
+        }}
+      >
+        <MemoryRouter initialEntries={['/']}>
+          <IndexPage />
+          <OnboardingChecklistCountProbe />
+        </MemoryRouter>
+      </ArchiveProvider>
+    );
+    expect(dismissedMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
+    expect(
+      dismissedMount.container.querySelector('[data-testid="onboarding-checklist-total"]')?.textContent
+    ).toBe('0');
+    await dismissedMount.unmount();
+  });
+
+  it('keeps the live region mounted across repeated identical announcements and hides admin checklist chrome on IndexPage', async () => {
+    const viewerMount = await mountComponent(
+      <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={createSeededBundle(false)}>
+        <MemoryRouter initialEntries={['/']}>
+          <IndexPage />
+        </MemoryRouter>
+      </ArchiveProvider>
+    );
+
+    const liveRegionBefore = viewerMount.container.querySelector('[data-testid="onboarding-live-region"]');
+    expect(liveRegionBefore?.tagName).toBe('OUTPUT');
+    expect(liveRegionBefore?.getAttribute('aria-live')).toBe('polite');
+    expect(liveRegionBefore?.textContent).toBe('');
+
+    expect(await waitForLazyText(viewerMount.container, 'Reader guide')).toBe(true);
+    expect(viewerMount.container.textContent).not.toContain('Admin setup');
+    expect(viewerMount.container.textContent).not.toContain('Verify your Kinloom archive');
+
+    await act(async () => {
+      findButtonByText(viewerMount.container, 'Open')?.click();
+    });
+
+    const stepButtons = Array.from(
+      viewerMount.container.querySelectorAll<HTMLButtonElement>('button')
+    ).filter((btn) => (btn.getAttribute('aria-label') ?? '').startsWith('Mark "'));
+    expect(stepButtons.length).toBeGreaterThanOrEqual(2);
+
+    await act(async () => {
+      stepButtons[0]?.click();
+    });
+    const liveRegionAfterFirst = viewerMount.container.querySelector(
+      '[data-testid="onboarding-live-region"]'
+    );
+    const firstChildSpan = liveRegionAfterFirst?.firstElementChild;
+    expect(liveRegionAfterFirst).toBe(liveRegionBefore);
+    expect(liveRegionAfterFirst?.textContent).toBe('Onboarding step marked complete.');
+    expect(firstChildSpan?.tagName).toBe('SPAN');
+
+    await act(async () => {
+      stepButtons[1]?.click();
+    });
+    const liveRegionAfterSecond = viewerMount.container.querySelector(
+      '[data-testid="onboarding-live-region"]'
+    );
+    const secondChildSpan = liveRegionAfterSecond?.firstElementChild;
+    expect(liveRegionAfterSecond).toBe(liveRegionBefore);
+    expect(liveRegionAfterSecond?.textContent).toBe('Onboarding step marked complete.');
+    expect(secondChildSpan?.tagName).toBe('SPAN');
+    expect(secondChildSpan).not.toBe(firstChildSpan);
+    await viewerMount.unmount();
+
+    const adminOnIndexMount = await mountComponent(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={createSeededBundle(false)}
+        session={{
+          authenticated: true,
+          principal_kind: 'user',
+          email: 'admin@archive.example',
+          displayName: 'Archive Admin',
+          role: 'admin',
+        }}
+        capabilities={{ canEdit: true, canManageSite: true, hasRevisionHistory: true }}
+      >
+        <MemoryRouter initialEntries={['/']}>
+          <IndexPage />
+        </MemoryRouter>
+      </ArchiveProvider>
+    );
+    expect(adminOnIndexMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
+    expect(adminOnIndexMount.container.textContent).not.toContain('Admin setup');
+    await adminOnIndexMount.unmount();
   });
 
   it('renders contextual empty states with role-appropriate CTAs on IndexPage, TreePage, TimePage, EvidencePage, and AdminPage', async () => {

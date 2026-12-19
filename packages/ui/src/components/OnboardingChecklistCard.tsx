@@ -382,10 +382,6 @@ export const OnboardingChecklistCard: React.FC<OnboardingChecklistCardProps> = (
           onRequestSignIn={onRequestSignIn}
         />
       )}
-
-      <output className={'visually-hidden'} aria-live="polite">
-        {onboarding.lastAnnouncement}
-      </output>
     </section>
   );
 };

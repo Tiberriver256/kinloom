@@ -60,6 +60,7 @@ export interface UseOnboardingPersistenceResult {
   readonly firstLoginPending: boolean;
   readonly hydrated: boolean;
   readonly lastAnnouncement: string;
+  readonly announcementSeq: number;
   readonly stateRef: React.RefObject<UserOnboardingState>;
   readonly firstLoginPendingRef: React.RefObject<boolean>;
   readonly completeStep: (stepId: string) => void;
@@ -93,7 +94,10 @@ export function useOnboardingPersistence({
     isAuthenticatedUser && initialOnboarding ? initialOnboarding.is_first_login : false
   );
   const [hydrated, setHydrated] = useState<boolean>(!isAuthenticatedUser || initialOnboarding !== undefined);
-  const [lastAnnouncement, setLastAnnouncement] = useState<string>('');
+  const [announcementState, setAnnouncementState] = useState<{
+    readonly text: string;
+    readonly seq: number;
+  }>({ text: '', seq: 0 });
 
   const stateRef = useRef<UserOnboardingState>(state);
   const firstLoginPendingRef = useRef<boolean>(firstLoginPending);
@@ -175,7 +179,7 @@ export function useOnboardingPersistence({
       setState(next.state);
       setFirstLoginPending(next.first_login_pending);
       if (announcement) {
-        setLastAnnouncement(announcement);
+        setAnnouncementState((prev) => ({ text: announcement, seq: prev.seq + 1 }));
       }
 
       if (isAuthenticatedUser && dataSource.updateOnboardingState) {
@@ -283,7 +287,8 @@ export function useOnboardingPersistence({
     state,
     firstLoginPending,
     hydrated,
-    lastAnnouncement,
+    lastAnnouncement: announcementState.text,
+    announcementSeq: announcementState.seq,
     stateRef,
     firstLoginPendingRef,
     completeStep,
