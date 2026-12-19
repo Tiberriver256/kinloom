@@ -18,6 +18,7 @@ import type { D1Database, R2Bucket } from '../types.js';
 import { type D1SiteUpdateApplyHook, isAllowedReleaseUrl } from './cloudflareWorkersSelfUpdate.js';
 import { ensureSiteUpdateCheckpointsWorkerVersionColumn } from './d1/runtimeConfigStore.js';
 import { probeD1SchemaMigrationLevel } from './d1/schemaProbe.js';
+import { isMissingColumnError, isMissingTableError } from './d1/sqlHelpers.js';
 
 interface CheckpointRow {
   checkpoint_id: string;
@@ -103,16 +104,6 @@ export interface D1SiteUpdateAdapterOptions {
   readonly deployHook?: D1SiteUpdateApplyHook;
   readonly customServerPluginIds?: readonly string[];
   readonly hasCustomDeployHook?: boolean;
-}
-
-function isMissingTableError(error: unknown): boolean {
-  const msg = error instanceof Error ? `${error.message} ${String(error.cause ?? '')}` : String(error);
-  return msg.toLowerCase().includes('no such table');
-}
-
-function isMissingColumnError(error: unknown): boolean {
-  const msg = error instanceof Error ? `${error.message} ${String(error.cause ?? '')}` : String(error);
-  return msg.toLowerCase().includes('no such column') || msg.toLowerCase().includes('has no column named');
 }
 
 function parseReleaseHighlights(body: string): string[] {

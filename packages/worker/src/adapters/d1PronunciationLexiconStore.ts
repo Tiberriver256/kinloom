@@ -5,7 +5,7 @@ import {
 } from '@kinloom/core';
 import type { D1Database } from '../types.js';
 import { parseDbPronunciationLexiconRow, type RawDbPronunciationLexiconRow } from './d1/rowMappers.js';
-import { withTransientD1Retry } from './d1/sqlHelpers.js';
+import { isMissingColumnError, isMissingTableError, withTransientD1Retry } from './d1/sqlHelpers.js';
 
 function parseVariantsJson(raw: string | null | undefined): Pronunciation['variants'] {
   if (!raw?.trim()) {
@@ -39,30 +39,6 @@ function rowToPronunciation(row: RawDbPronunciationLexiconRow): Pronunciation {
   const variants = parseVariantsJson(row.variants_json);
   if (variants) entry.variants = variants;
   return entry;
-}
-
-function collectErrorMessages(error: unknown): string[] {
-  const parts: string[] = [];
-  if (error instanceof Error) {
-    parts.push(error.message);
-    if ('cause' in error && error.cause !== undefined) {
-      parts.push(error.cause instanceof Error ? error.cause.message : String(error.cause));
-    }
-  } else {
-    parts.push(String(error));
-  }
-  return parts;
-}
-
-function isMissingTableError(error: unknown): boolean {
-  return collectErrorMessages(error).some((text) => text.toLowerCase().includes('no such table'));
-}
-
-function isMissingColumnError(error: unknown): boolean {
-  return collectErrorMessages(error).some((text) => {
-    const lower = text.toLowerCase();
-    return lower.includes('no such column') || lower.includes('has no column named');
-  });
 }
 
 /**
