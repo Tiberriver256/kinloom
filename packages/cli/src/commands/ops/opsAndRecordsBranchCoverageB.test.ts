@@ -119,7 +119,7 @@ import {
 } from '../records/clients/prepScan/rasterCommands.js';
 import { cmdSheetStrip, cmdStitch } from '../records/clients/prepScan/sheetAndStitchCommands.js';
 import type { OptionalBrowser, OptionalBrowserPage } from '../records/runtime/browser.js';
-import { createSyntheticPng } from '../records/runtime/image.js';
+import { createSyntheticPng } from '../records/runtime/imageTestHelpers.js';
 import { JPEG_MAGIC } from '../records/runtime/primitives.js';
 import {
   createRecordContext,

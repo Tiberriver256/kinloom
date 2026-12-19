@@ -101,7 +101,6 @@ import {
 } from './runtime/args.js';
 import {
   BrowserTimeoutError,
-  findSystemChromium,
   forceTerminateBrowserProcess,
   isExecutableFile,
   launchOptionalChromium,
@@ -131,17 +130,12 @@ import {
   httpRequest,
 } from './runtime/http.js';
 import {
-  applyBlackBoxes,
-  buildBlackBoxesSvg,
-  buildLabeledContactStrip,
-  chooseDefaultGridStep,
-  createSyntheticPng,
   downscaleForCursiveOcr,
   downscaleForOcr,
   encodeCompactJpegBuffer,
   orientedDimensions,
-  readImageInfo,
 } from './runtime/image.js';
+import { createSyntheticPng } from './runtime/imageTestHelpers.js';
 import {
   atomicCopyFileSync,
   fetchWithTimeout,
@@ -1987,36 +1981,11 @@ describe('NARA 1950 Census search and image behavioral coverage', () => {
 // ============================================================================
 
 describe('records runtime image helpers', () => {
-  it('covers channel modes, orientation swap, SVG boxes, grid steps, horizontal strip, and OCR downscaling', async () => {
+  it('covers orientation swap, compact JPEG fallback, and OCR downscaling', async () => {
     const dir = await makeTempDir('kinloom-rt-img-');
 
-    // Grayscale (L), grayscale+alpha (LA), and RGBA modes
-    const grayPath = path.join(dir, 'gray.png');
-    const rawGray = Buffer.alloc(30 * 20, 100);
-    await sharp(rawGray, { raw: { width: 30, height: 20, channels: 1 } })
-      .toColourspace('b-w')
-      .png()
-      .toFile(grayPath);
-    expect((await readImageInfo(grayPath)).mode).toBe('L');
-
-    const cmykPath = path.join(dir, 'cmyk.jpg');
-    await sharp({
-      create: { width: 10, height: 10, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } },
-    })
-      .toColourspace('cmyk')
-      .jpeg()
-      .toFile(cmykPath);
-    expect((await readImageInfo(cmykPath)).mode).toBe('CMYK');
-
-    const rgbaPath = path.join(dir, 'rgba.png');
-    await sharp({
-      create: { width: 12, height: 12, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } },
-    })
-      .png()
-      .toFile(rgbaPath);
-    expect((await readImageInfo(rgbaPath)).mode).toBe('RGBA');
-
-    const baseMeta = await sharp(grayPath).metadata();
+    const noisy = await createSyntheticPng(120, 80, { r: 40, g: 80, b: 120 });
+    const baseMeta = await sharp(noisy).metadata();
     expect(orientedDimensions({ ...baseMeta, width: 100, height: 200, orientation: 6 })).toEqual({
       width: 200,
       height: 100,
@@ -2027,39 +1996,9 @@ describe('records runtime image helpers', () => {
     });
 
     // Compact JPEG fallback when budget cannot be met in 1 attempt
-    const noisy = await createSyntheticPng(120, 80, { r: 40, g: 80, b: 120 });
     const compact = await encodeCompactJpegBuffer(noisy, { maxKb: 0.001, scales: [1.0], qualities: [90] });
     expect(compact.width).toBe(120);
     expect(compact.height).toBe(80);
-
-    // Black boxes SVG & no-op applyBlackBoxes
-    const svg = buildBlackBoxesSvg(100, 100, [{ x0: -5, y0: 10, x1: 50, y1: 120 }]).toString('utf8');
-    expect(svg).toBe(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect x="0" y="10" width="50" height="90" fill="#000000"/></svg>'
-    );
-    expect(await applyBlackBoxes(noisy, 120, 80, [])).toBe(noisy);
-    expect(await applyBlackBoxes(noisy, 120, 80, [{ x0: 200, y0: 200, x1: 210, y1: 210 }])).toBe(noisy);
-
-    // Grid steps
-    expect(chooseDefaultGridStep(400, 300)).toBe(100);
-    expect(chooseDefaultGridStep(1200, 800)).toBe(200);
-    expect(chooseDefaultGridStep(2200, 1200)).toBe(250);
-    expect(chooseDefaultGridStep(3600, 2000)).toBe(500);
-
-    // Horizontal contact strip without labels
-    const p1 = await createSyntheticPng(40, 30, { r: 200, g: 50, b: 50 });
-    const p2 = await createSyntheticPng(50, 30, { r: 50, g: 200, b: 50 });
-    const stripDest = path.join(dir, 'horiz.jpg');
-    const strip = await buildLabeledContactStrip(
-      [
-        { buffer: p1, width: 40, height: 30 },
-        { buffer: p2, width: 50, height: 30 },
-      ],
-      stripDest,
-      { direction: 'horizontal', gap: 10 }
-    );
-    expect(strip.width).toBe(100);
-    expect(strip.height).toBe(30);
 
     // downscaleForOcr no-op & downscaleForCursiveOcr both branches
     const smallPath = path.join(dir, 'small.png');
@@ -2148,11 +2087,6 @@ describe('records runtime urlPolicy, browser, cache, args, http, and primitives'
     expect(isExecutableFile(nonExecPath)).toBe(false);
     expect(isExecutableFile(dir)).toBe(false);
     expect(isExecutableFile(path.join(dir, 'missing'))).toBe(false);
-
-    expect(findSystemChromium({ MY_BROWSER: execPath, PATH: '' }, 'MY_BROWSER')).toBe(execPath);
-    expect(findSystemChromium({ PATH: `${path.delimiter}${dir}` }, undefined, (p) => p === execPath)).toBe(
-      execPath
-    );
 
     await expect(withBrowserDeadline(Promise.resolve('late'), 0, 'step')).rejects.toThrow(
       BrowserTimeoutError
