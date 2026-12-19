@@ -163,6 +163,17 @@ export function extractErrorMessages(error: unknown): string[] {
   return parts;
 }
 
+export function isMissingTableError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => text.toLowerCase().includes('no such table'));
+}
+
+export function isMissingColumnError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return lower.includes('no such column') || lower.includes('has no column named');
+  });
+}
+
 export function isSqliteConstraintError(error: unknown): boolean {
   return extractErrorMessages(error).some(
     (message) =>
