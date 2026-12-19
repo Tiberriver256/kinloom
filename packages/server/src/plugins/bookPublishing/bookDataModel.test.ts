@@ -1826,4 +1826,42 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(htmlPrivateMaps.safeFullPersonById.has('p-raw-liv')).toBe(true);
     expect(htmlPrivateMaps.safeFullChildrenOf.get('p-dec')?.map((p) => p.id)).toEqual(['p-liv', 'p-raw-liv']);
   });
+
+  it('handles repeated edge dots and section arrows in linear time without ReDoS', () => {
+    expect(parseEdtfSortDate('..1895')).toEqual({ year: 1895, month: null, day: null });
+    expect(parseEdtfSortDate('1895..')).toEqual({ year: 1895, month: null, day: null });
+    expect(parseEdtfSortDate('..1895-04..')).toEqual({ year: 1895, month: 4, day: null });
+    expect(parseEdtfSortDate('...')).toBeNull();
+    expect(parseEdtfSortDate(`a${'.'.repeat(40_000)}b`)).toBeNull();
+
+    const person = makePerson('p1', 'Alex Garcia', '1880', 'north', {
+      branch: 'north',
+      lineage_group: 'shared-group',
+    });
+    const siteConfig = {
+      branches: [{ id: 'north', label: 'North Branch' }],
+      lineageSections: [
+        {
+          id: 'sec-arrows',
+          title: '  Oakwood  ->   Riverbend->Harbor  ',
+          branchId: 'north',
+          lineageGroups: ['shared-group'],
+        },
+        {
+          id: 'sec-spaces',
+          title: `${' '.repeat(40_000)}x`,
+          branchId: 'south',
+          lineageGroups: ['other'],
+        },
+      ],
+    } as unknown as KinloomSiteConfig;
+
+    const otherPerson = makePerson('p2', 'Sidney Jones', '1885', 'south', {
+      branch: 'south',
+      lineage_group: 'other',
+    });
+    const chapters = groupScopedPeopleIntoChapters([person, otherPerson], siteConfig);
+    expect(chapters[0]?.title).toBe('  Oakwood → Riverbend → Harbor  ');
+    expect(chapters[1]?.title).toBe(`${' '.repeat(40_000)}x`);
+  });
 });

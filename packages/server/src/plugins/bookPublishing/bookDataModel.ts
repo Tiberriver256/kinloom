@@ -119,6 +119,42 @@ export interface ParsedEdtfSortDate {
   readonly day: number | null;
 }
 
+function stripRepeatedEdgeDots(value: string): string {
+  let start = 0;
+  while (start < value.length && value.charCodeAt(start) === 46) {
+    start += 1;
+  }
+  const trimmedStart = start >= 2 ? start : 0;
+
+  let end = value.length;
+  while (end > trimmedStart && value.charCodeAt(end - 1) === 46) {
+    end -= 1;
+  }
+  const trimmedEnd = value.length - end >= 2 ? end : value.length;
+
+  return value.slice(trimmedStart, trimmedEnd);
+}
+
+function replaceAsciiArrows(value: string): string {
+  if (!value.includes('->')) {
+    return value;
+  }
+  const parts = value.split('->');
+  const lastIndex = parts.length - 1;
+  return parts
+    .map((part, index) => {
+      let next = part;
+      if (index > 0) {
+        next = next.trimStart();
+      }
+      if (index < lastIndex) {
+        next = next.trimEnd();
+      }
+      return next;
+    })
+    .join(' → ');
+}
+
 /**
  * Parses an ISO or EDTF date string into a numeric `(year, month, day)` sort tuple.
  * Handles approximate/uncertain qualifiers (`~`, `?`, `%`), open-interval prefixes
@@ -143,12 +179,7 @@ export function parseEdtfSortDate(edtf?: string | null): ParsedEdtfSortDate | nu
     candidate = left && left !== '..' ? left : right;
   }
 
-  const cleaned = candidate
-    .replace(/^\.\.+/, '')
-    .replace(/\.\.+$/, '')
-    .replaceAll(/[~?%]/g, '')
-    .split('T')[0]
-    ?.trim();
+  const cleaned = stripRepeatedEdgeDots(candidate).replaceAll(/[~?%]/g, '').split('T')[0]?.trim();
 
   if (!cleaned) {
     return null;
@@ -3259,7 +3290,7 @@ export function groupScopedPeopleIntoChapters(
         'Biographical dossiers and archival records';
       chapters.push({
         id: section.id,
-        title: typographize(section.title.replace(/\s*->\s*/g, ' → ')),
+        title: typographize(replaceAsciiArrows(section.title)),
         subtitle: typographize(derivedSubtitle),
         people: members,
       });
