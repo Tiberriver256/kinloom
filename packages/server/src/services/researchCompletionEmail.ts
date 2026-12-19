@@ -200,6 +200,7 @@ export function buildDiscussionThreadDeepLink(params: {
   readonly entityType: DiscussionEntityType;
   readonly entityId: string;
   readonly entitySlug: string;
+  readonly targetPersonId?: string | undefined;
   readonly threadId: string;
   readonly isLivingLinked: boolean;
 }): string {
@@ -222,8 +223,23 @@ export function buildDiscussionThreadDeepLink(params: {
       return `${origin}/evidence${qs}`;
     case 'media':
       return `${origin}/evidence${qs}`;
-    case 'narrative':
-      return `${origin}/person/${pathSegment}${qs}`;
+    case 'narrative': {
+      const trimmedEntityId = params.entityId.trim();
+      const trimmedEntitySlug = params.entitySlug.trim();
+      const trimmedTargetPersonId = params.targetPersonId?.trim() ?? '';
+      if (params.isLivingLinked) {
+        return trimmedTargetPersonId.length > 0
+          ? `${origin}/person/${encodeURIComponent(trimmedTargetPersonId)}${qs}`
+          : `${origin}/${qs}`;
+      }
+      const resolvedTarget =
+        trimmedEntitySlug.length > 0 && trimmedEntitySlug !== trimmedEntityId
+          ? trimmedEntitySlug
+          : trimmedTargetPersonId;
+      return resolvedTarget.length > 0
+        ? `${origin}/person/${encodeURIComponent(resolvedTarget)}${qs}`
+        : `${origin}/${qs}`;
+    }
     default: {
       const _exhaustive: never = params.entityType;
       return _exhaustive;
@@ -245,6 +261,7 @@ export interface RenderResearchCompletionEmailInput {
   readonly entityType: DiscussionEntityType;
   readonly entityId: string;
   readonly entitySlug: string;
+  readonly targetPersonId?: string | undefined;
   readonly entityTitle: string;
   readonly threadId: string;
   readonly anchor: DiscussionAnchor;
@@ -326,6 +343,7 @@ export function renderResearchCompletionEmail(
     entityType: input.entityType,
     entityId: input.entityId,
     entitySlug: input.entitySlug,
+    targetPersonId: input.targetPersonId,
     threadId: input.threadId,
     isLivingLinked: input.isLivingLinked,
   });
