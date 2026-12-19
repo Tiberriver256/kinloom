@@ -24,20 +24,26 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       waitUntil: 'networkidle',
     });
     const card = page.getByTestId('onboarding-checklist-card');
-    await expect(card).toHaveCount(0);
+    const liveRegion = page.getByTestId('onboarding-live-region');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Reader guide');
+    await expect(card.getByRole('button', { name: 'Open Reader guide' })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Dismiss Reader guide' })).toBeVisible();
+
+    const mobileCollapsedHeight = await card.evaluate((el) => Math.round(el.getBoundingClientRect().height));
+    expect(mobileCollapsedHeight).toBeLessThanOrEqual(48);
 
     const mobileOverflowCollapsed = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
     expect(mobileOverflowCollapsed).toBeLessThanOrEqual(1);
 
-    // Open checklist on demand via Archive menu -> Getting Started Checklist
-    await page.getByRole('button', { name: 'Archive menu' }).click();
-    await expect(page.getByRole('button', { name: 'Getting Started Checklist' })).toBeVisible();
-    await page.getByRole('button', { name: 'Getting Started Checklist' }).click();
+    // Open checklist from the collapsed strip on mobile
+    await card.getByRole('button', { name: 'Open Reader guide' }).click();
     await expect(card).toBeVisible();
     await expect(card).toContainText('Reader Guide');
     await expect(card).toContainText('Listen to a narrated story');
+    await expect(liveRegion).toHaveText('Getting Started checklist expanded.');
 
     const mobileOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
@@ -109,6 +115,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
 
     await page.getByRole('button', { name: 'Dismiss checklist' }).click();
     await expect(card).toHaveCount(0);
+    await expect(liveRegion).toHaveText('Getting Started checklist dismissed.');
 
     await page.reload({ waitUntil: 'networkidle' });
     await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
@@ -124,13 +131,20 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toBeVisible();
 
-    // Guide button remains visible while checklist is open, and Collapse removes the inline strip
+    // Guide button remains visible while checklist is open, and Collapse returns to the collapsed strip without unmounting
     await expect(guideBtn).toBeVisible();
     await page.getByRole('button', { name: 'Collapse' }).click();
-    await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
+    await expect(page.getByTestId('onboarding-checklist-card')).toBeVisible();
+    await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Reader guide');
+    await expect(page.getByTestId('onboarding-checklist-card')).not.toContainText(
+      'Explore this family archive'
+    );
+    await expect(liveRegion).toHaveText('Getting Started checklist collapsed.');
     await expect(guideBtn).toBeVisible();
-    await guideBtn.click();
-    await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
+    await page
+      .getByTestId('onboarding-checklist-card')
+      .getByRole('button', { name: 'Open Reader guide' })
+      .click();
     await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Explore this family archive');
 
     await guideBtn.click();
@@ -205,9 +219,12 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       page.getByRole('button', { name: 'Review plugin settings and backup tokens completed' })
     ).toBeDisabled();
 
-    // Dismiss admin checklist and verify no legacy FirstRunChecklist or CLI copy appears
+    // Dismiss admin checklist and verify persistent live region announcement and no legacy copy
     await card.getByRole('button', { name: 'Dismiss checklist' }).click();
     await expect(card).toHaveCount(0);
+    await expect(page.getByTestId('onboarding-live-region')).toHaveText(
+      'Getting Started checklist dismissed.'
+    );
     await expect(page.locator('main')).not.toContainText('npx kinloom slice-gedcom');
 
     // Navigate to a non-Access tab (/admin?tab=updates) and reopen checklist via Guide menu

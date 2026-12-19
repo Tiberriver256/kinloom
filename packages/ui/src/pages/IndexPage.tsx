@@ -136,7 +136,7 @@ function isIndexOnboardingChecklistVisible(onboarding: OnboardingContextValue | 
   return Boolean(
     onboarding &&
       (onboarding.role === 'viewer' || onboarding.role === 'editor') &&
-      onboarding.state.checklist_visibility === 'open'
+      onboarding.state.checklist_visibility !== 'dismissed'
   );
 }
 
