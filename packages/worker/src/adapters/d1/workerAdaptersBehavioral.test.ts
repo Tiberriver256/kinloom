@@ -32,6 +32,7 @@ import {
   parseDbAgentTokenRow,
   parseDbAuthorNameRow,
   parseDbCountRow,
+  parseDbEntityTypeCountRow,
   parseDbInviteRow,
   parseDbLivingPersonProjectionRow,
   parseDbMagicLinkRow,
@@ -1216,5 +1217,59 @@ describe('D1AccessAndTalkStore and D1EntityReadStore edge and query behaviors', 
         expect(updateStmt.bindings[2]).toBe(entry.ops.length - 1);
       }
     }
+  });
+
+  it('D1EntityReadStore.getActiveEntityCounts batches grouped count SQL with HEAD_REV_SQL, handles empty archives, and ignores unknown entity_type rows', async () => {
+    expect(() => parseDbEntityTypeCountRow(null)).toThrow(/entity type count row/);
+
+    const { db, recorded } = createStubD1Database({
+      onBatch: (stmts) => [
+        makeD1Result([
+          { entity_type: 'person', count: 12 },
+          { entity_type: 'event', count: 7 },
+          { entity_type: 'place', count: 3 },
+          { entity_type: 'source', count: 5 },
+          { entity_type: 'media', count: 2 },
+          { entity_type: 'narrative', count: 4 },
+          { entity_type: 'unknown_future_type', count: 99 },
+        ]),
+        makeD1Result(stmts.length === 2 ? [{ head_revision_id: 42 }] : []),
+      ],
+    });
+
+    const readStore = new D1EntityReadStore(db, undefined, new FixedClock(new Date(NOW_ISO)));
+    const counts = await readStore.getActiveEntityCounts();
+    expect(counts).toEqual({
+      head_revision_id: asRevisionId(42),
+      person: 12,
+      event: 7,
+      place: 3,
+      source: 5,
+      media: 2,
+      narrative: 4,
+    });
+    expect(recorded).toHaveLength(2);
+    expect(recorded[0]?.sql).toContain('SELECT entity_type, COUNT(*) AS count');
+    expect(recorded[0]?.sql).toContain('FROM entities');
+    expect(recorded[0]?.sql).toContain('WHERE deleted_at IS NULL');
+    expect(recorded[0]?.sql).toContain('GROUP BY entity_type');
+    expect(recorded[0]?.sql).not.toContain('data_json');
+    expect(recorded[0]?.sql).not.toContain('kinship_edges');
+    expect(recorded[1]?.sql).toContain('head_revision_id');
+
+    // Empty database returns zero for all 6 types and head_revision_id 0.
+    const { db: emptyDb } = createStubD1Database({
+      onBatch: () => [makeD1Result([]), makeD1Result([])],
+    });
+    const emptyStore = new D1EntityReadStore(emptyDb, undefined, new FixedClock(new Date(NOW_ISO)));
+    expect(await emptyStore.getActiveEntityCounts()).toEqual({
+      head_revision_id: asRevisionId(0),
+      person: 0,
+      event: 0,
+      place: 0,
+      source: 0,
+      media: 0,
+      narrative: 0,
+    });
   });
 });
