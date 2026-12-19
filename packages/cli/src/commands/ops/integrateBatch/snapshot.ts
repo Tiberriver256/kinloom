@@ -1,19 +1,10 @@
-import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeFileAtomicBuffer } from '../shared/atomicIo.js';
 import { detectMediaLayout } from '../shared/integrateEngine/media.js';
 import { INTEGRATE_YAML_FILES, INTEGRATION_RECEIPT_FILENAME } from '../shared/integrateEngine/types.js';
 import type { BatchSnapshot, RollbackStats } from './types.js';
-
-function writeFileAtomicBuffer(filePath: string, content: Buffer): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const suffix = randomBytes(6).toString('hex');
-  const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp.${process.pid}.${suffix}`);
-  fs.writeFileSync(tmpPath, content);
-  fs.renameSync(tmpPath, filePath);
-}
 
 export function captureBatchSnapshot(repoDir: string, personIds: readonly string[]): BatchSnapshot {
   const dataDir = path.join(repoDir, 'data');

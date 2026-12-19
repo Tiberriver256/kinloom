@@ -8,8 +8,9 @@ import {
 } from '@kinloom/core';
 import { CliValidationError } from '../../../../errors.js';
 import { parseValidDeathEdtf } from '../stagedPackages.js';
-import { canonicalJsonStringify, dedupeStrings, isPlainObject } from './primitives.js';
-import { type NormalizedPatch, SAFE_PERSON_ID_RE, SAFE_SLUG_RE, type UpsertCounts } from './types.js';
+import { upsertPeopleRecords } from './personMerge.js';
+import { dedupeStrings, isPlainObject } from './primitives.js';
+import { type NormalizedPatch, SAFE_SLUG_RE, type UpsertCounts } from './types.js';
 
 export const ALLOWED_PERSON_UPDATE_KEYS = new Set([
   'id',
@@ -247,62 +248,24 @@ function assertPersonAllowedForPatch(
   }
 }
 
-function mergeStagedPersonWithExisting(
-  existing: RawPerson,
-  rawObj: Record<string, unknown>,
-  parsedIncoming: RawPerson,
-  label: string,
-  privacyConfig: Partial<PrivacyConfig>
-): RawPerson {
-  const next: Record<string, unknown> = structuredClone(existing);
-  const directFields = [
-    'slug',
-    'gedcom_xref',
-    'full_name',
-    'given_name',
-    'surname',
-    'sex',
-    'is_living',
-    'lineage_group',
-    'branch',
-    'birth_edtf',
-    'death_edtf',
-    'portrait_url',
-    'thumb_url',
-    'pronunciation',
-    'has_primary_source',
-  ] as const;
-
-  for (const field of directFields) {
-    if (Object.hasOwn(rawObj, field) && rawObj[field] !== undefined) {
-      next[field] = structuredClone(parsedIncoming[field]);
+function mergeStagedPersonExtensions(
+  existingExtInput: RawPerson['extensions'],
+  incomingExtInput: RawPerson['extensions']
+): Record<string, unknown> {
+  const existingExt: Record<string, unknown> = isPlainObject(existingExtInput)
+    ? structuredClone(existingExtInput)
+    : {};
+  for (const [k, v] of Object.entries(incomingExtInput ?? {})) {
+    if (k === 'sources' && Array.isArray(v)) {
+      existingExt['sources'] = dedupeExtensionSources(
+        Array.isArray(existingExt['sources']) ? existingExt['sources'] : [],
+        v
+      );
+    } else {
+      existingExt[k] = structuredClone(v);
     }
   }
-
-  if (Object.hasOwn(rawObj, 'alt_names') && rawObj['alt_names'] !== undefined) {
-    next['alt_names'] = dedupeStrings(existing.alt_names, parsedIncoming.alt_names);
-  }
-
-  if (Object.hasOwn(rawObj, 'extensions') && rawObj['extensions'] !== undefined) {
-    const existingExt: Record<string, unknown> = isPlainObject(existing.extensions)
-      ? structuredClone(existing.extensions)
-      : {};
-    for (const [k, v] of Object.entries(parsedIncoming.extensions ?? {})) {
-      if (k === 'sources' && Array.isArray(v)) {
-        existingExt['sources'] = dedupeExtensionSources(
-          Array.isArray(existingExt['sources']) ? existingExt['sources'] : [],
-          v
-        );
-      } else {
-        existingExt[k] = structuredClone(v);
-      }
-    }
-    next['extensions'] = existingExt;
-  }
-
-  const parsedMerged = RawPersonSchema.parse(next);
-  assertPersonAllowedForPatch(parsedMerged, label, privacyConfig);
-  return parsedMerged;
+  return existingExt;
 }
 
 function upsertPatchPeople(
@@ -315,105 +278,41 @@ function upsertPatchPeople(
   slugToId: Map<string, string>;
   counts: UpsertCounts;
 } {
-  const items = [...existingPeople];
-  const idxById = new Map<string, number>();
-  const slugToId = new Map<string, string>();
-  for (let i = 0; i < items.length; i += 1) {
-    const person = items[i];
-    if (person === undefined) continue;
-    idxById.set(person.id, i);
-    slugToId.set(person.slug, person.id);
-  }
-
-  let added = 0;
-  let updated = 0;
-  let unchanged = 0;
-  const seenPatchIds = new Set<string>();
-
-  for (let i = 0; i < incomingPeople.length; i += 1) {
-    const label = `patch.people[${i}]`;
-    const raw = incomingPeople[i];
-    if (!isPlainObject(raw)) {
-      throw new CliValidationError(`${label} must be a JSON object.`);
-    }
-    if (raw['is_living'] === true || raw['living'] === true) {
-      throw new CliValidationError(
-        `PRIVACY REFUSAL: ${label} ('${String(raw['id'] ?? 'unknown')}') cannot insert or mark a person as living.`
-      );
-    }
-    if (
-      typeof raw['id'] !== 'string' ||
-      !SAFE_PERSON_ID_RE.test(raw['id']) ||
-      raw['id'] !== raw['id'].trim()
-    ) {
-      throw new CliValidationError(
-        `${label} has invalid id '${String(raw['id'])}'. Only ASCII letters, digits, _, and - are allowed.`
-      );
-    }
-    if (seenPatchIds.has(raw['id'])) {
-      throw new CliValidationError(`Duplicate person id '${raw['id']}' in patch.people.`);
-    }
-    seenPatchIds.add(raw['id']);
-
-    const parsedResult = RawPersonSchema.safeParse(raw);
-    if (!parsedResult.success) {
-      const detail = parsedResult.error.issues
-        .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)
-        .join('; ');
-      throw new CliValidationError(`Invalid person in ${label}: ${detail}`);
-    }
-    const parsed = parsedResult.data;
-    assertPersonAllowedForPatch(parsed, label, privacyConfig);
-
-    const existingIdx = idxById.get(parsed.id);
-    if (existingIdx === undefined) {
-      const slugOwner = slugToId.get(parsed.slug);
-      if (slugOwner !== undefined && slugOwner !== parsed.id) {
+  return upsertPeopleRecords({
+    existingPeople,
+    incomingPeople,
+    mergeExtensions: mergeStagedPersonExtensions,
+    objectDescription: 'a JSON object',
+    onRawEntry: (raw, label) => {
+      if (raw['is_living'] === true || raw['living'] === true) {
         throw new CliValidationError(
-          `Slug collision: ${label} ('${parsed.id}') reuses slug '${parsed.slug}' already owned by '${slugOwner}'.`
+          `PRIVACY REFUSAL: ${label} ('${String(raw['id'] ?? 'unknown')}') cannot insert or mark a person as living.`
         );
       }
-      idxById.set(parsed.id, items.length);
-      slugToId.set(parsed.slug, parsed.id);
-      items.push(parsed);
-      added += 1;
-      continue;
-    }
-
-    const existing = items[existingIdx];
-    if (!existing) continue;
-    if (
-      existing.is_living ||
-      resolveEffectiveLiving(
-        existing,
-        privacyConfig,
-        privacyConfig.referenceYear ?? getCurrentReferenceYear()
-      )
-    ) {
-      throw new CliValidationError(
-        `PRIVACY REFUSAL: ${label} cannot modify existing living person '${existing.id}'.`
-      );
-    }
-    const merged = mergeStagedPersonWithExisting(existing, raw, parsed, label, privacyConfig);
-    const slugOwner = slugToId.get(merged.slug);
-    if (slugOwner !== undefined && slugOwner !== merged.id) {
-      throw new CliValidationError(
-        `Slug collision: ${label} ('${merged.id}') reuses slug '${merged.slug}' already owned by '${slugOwner}'.`
-      );
-    }
-    if (canonicalJsonStringify(existing) === canonicalJsonStringify(merged)) {
-      unchanged += 1;
-    } else {
-      if (existing.slug !== merged.slug && slugToId.get(existing.slug) === existing.id) {
-        slugToId.delete(existing.slug);
+    },
+    onParsedIncoming: (parsed, label) => {
+      assertPersonAllowedForPatch(parsed, label, privacyConfig);
+    },
+    onBeforeMergeExisting: (existing, label) => {
+      if (
+        existing.is_living ||
+        resolveEffectiveLiving(
+          existing,
+          privacyConfig,
+          privacyConfig.referenceYear ?? getCurrentReferenceYear()
+        )
+      ) {
+        throw new CliValidationError(
+          `PRIVACY REFUSAL: ${label} cannot modify existing living person '${existing.id}'.`
+        );
       }
-      slugToId.set(merged.slug, merged.id);
-      items[existingIdx] = merged;
-      updated += 1;
-    }
-  }
-
-  return { items, idxById, slugToId, counts: { added, updated, unchanged } };
+    },
+    onValidateCandidate: (candidate, existing, label) => {
+      if (existing !== undefined) {
+        assertPersonAllowedForPatch(candidate, label, privacyConfig);
+      }
+    },
+  });
 }
 
 export function applyPeoplePatch(
