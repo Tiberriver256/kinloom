@@ -283,7 +283,7 @@ export const SiteUpdatesReleaseCard: React.FC<SiteUpdatesReleaseCardProps> = ({
       ) : (
         <p className={cx(styles, 'updates-summary')}>
           You are running the latest verified release (<span translate="no">v{updates.current_version}</span>
-          ). Click <strong>Check for Updates</strong> anytime to scan for new verified releases.
+          ). Select <strong>Check for Updates</strong> anytime to scan for new verified releases.
         </p>
       )}
 

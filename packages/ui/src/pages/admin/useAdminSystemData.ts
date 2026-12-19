@@ -14,6 +14,7 @@ import type {
 import { useCallback, useEffect, useState } from 'react';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
+import { ADMIN_COPY } from './adminCopy.js';
 
 export interface UseAdminSystemDataOptions {
   readonly client: AdminDataSource | null;
@@ -142,7 +143,7 @@ export function useAdminSystemData({
   const handleUpdatePluginSettings = useCallback(
     async (pluginId: string, input: PluginSettingsUpdateRequest): Promise<PluginSettingsSnapshot> => {
       if (!client?.updatePluginSettings) {
-        throw new Error('The active admin data source does not support plugin settings updates.');
+        throw new Error(ADMIN_COPY.pluginSettingsUpdateUnsupported);
       }
       const updated = await client.updatePluginSettings(pluginId, input);
       setPluginSettings((prev) =>
@@ -215,7 +216,7 @@ export function useAdminSystemData({
   const handleApplySiteUpdate = useCallback(
     async (input: ApplySiteUpdateRequest): Promise<SiteUpdateMutationResponse> => {
       if (!client?.applySiteUpdate) {
-        throw new Error('The active admin data source does not support site updates.');
+        throw new Error(ADMIN_COPY.siteUpdatesUnsupported);
       }
       const result = await client.applySiteUpdate(input);
       setSiteUpdates(result.status);
@@ -228,7 +229,7 @@ export function useAdminSystemData({
   const handleRollbackSiteUpdate = useCallback(
     async (input: RollbackSiteUpdateRequest): Promise<SiteUpdateMutationResponse> => {
       if (!client?.rollbackSiteUpdate) {
-        throw new Error('The active admin data source does not support site rollbacks.');
+        throw new Error(ADMIN_COPY.siteRollbacksUnsupported);
       }
       const result = await client.rollbackSiteUpdate(input);
       setSiteUpdates(result.status);

@@ -994,7 +994,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(adminMount.container.textContent).toContain('Verify your Kinloom archive');
     expect(findButtonByText(adminMount.container, 'Guide')).toBeTruthy();
     expect(adminMount.container.textContent).toContain('No family invite links yet');
-    expect(adminMount.container.textContent).toContain('No scoped agent or backup tokens yet');
+    expect(adminMount.container.textContent).toContain('No access tokens yet');
     await adminMount.unmount();
   });
 

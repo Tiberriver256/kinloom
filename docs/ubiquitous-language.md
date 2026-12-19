@@ -139,6 +139,7 @@ Kinloom stores historical dates as Extended Date/Time Format (EDTF) strings rath
 | **Family Notes** | UI, Docs | Talk page, Record discussion (in visible headings) | The collaborative discussion thread attached to a **Person Profile** or **Place Profile** (internal API and schema name: `talk`). |
 | **Living Privacy Rule** | UI, CLI, Docs, Code | Redaction guard | Policy that strips portraits, exact birth dates, street addresses, residence spans, and pronunciations from living people and redacts them in public builds. |
 | **Archive Sync** | CLI, Docs | Push, Publish | The `kinloom sync` operation that diffs and pushes local YAML and R2 media to a live Kinloom deployment. |
+| **Access Token** | UI, CLI, Docs, Code | Access key, Agent token, Scoped AI Agent & Backup Token | A scoped credential issued in Site Administration for automated archive backups or auditable research assistant updates (internal API and anchor name: `agent-tokens`). Plural: **Access Tokens**. |
 
 ### Synthetic personas for docs and test fixtures
 

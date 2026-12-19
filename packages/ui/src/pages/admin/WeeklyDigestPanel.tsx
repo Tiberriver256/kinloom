@@ -1,5 +1,11 @@
 import { useId, useState } from 'react';
 import { ArchivalTabPanel, ArchivalTabs } from '../../components/ArchivalPrimitives.js';
+import {
+  formatDigestCronStatus,
+  formatDigestDeliveryProvider,
+  type WeeklyDigestCronStatus,
+  type WeeklyDigestDeliveryProvider,
+} from './adminCopy.js';
 
 export interface WeeklyDigestPreviewData {
   readonly subject: string;
@@ -14,9 +20,9 @@ export interface WeeklyDigestPreviewData {
 
 export interface WeeklyDigestDiagnosticsData {
   readonly enabled: boolean;
-  readonly delivery_provider: 'resend' | 'cloudflare_email';
+  readonly delivery_provider: WeeklyDigestDeliveryProvider;
   readonly subscriber_count: number;
-  readonly cron_status: 'active' | 'awaiting_first_tick';
+  readonly cron_status: WeeklyDigestCronStatus;
   readonly warnings: readonly string[];
 }
 
@@ -66,8 +72,8 @@ function WeeklyDigestHeader({
         {diagnostics && (
           <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
             {diagnostics.enabled ? 'Enabled' : 'Disabled'} &middot; {diagnostics.subscriber_count}{' '}
-            {subscriberLabel} &middot; Provider: {diagnostics.delivery_provider} &middot; Cron:{' '}
-            {diagnostics.cron_status}
+            {subscriberLabel} &middot; Delivery: {formatDigestDeliveryProvider(diagnostics.delivery_provider)}{' '}
+            &middot; Schedule: {formatDigestCronStatus(diagnostics.cron_status)}
           </p>
         )}
       </div>

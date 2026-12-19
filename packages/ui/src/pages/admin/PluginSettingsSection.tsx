@@ -15,6 +15,7 @@ import {
 } from '../../lib/pluginSettingsForm.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
+import { ADMIN_COPY, formatPluginRuntimeStatus } from './adminCopy.js';
 import { formatTabularIsoDate } from './adminHelpers.js';
 import { PluginSettingsField } from './PluginSettingsField.js';
 import styles from './PluginSettingsSection.module.css';
@@ -137,8 +138,8 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
           <div className={cx(styles, 'plugin-card-meta')}>
             <span translate="no">{snapshot.plugin_id}</span>
             <span translate="no">v{snapshot.plugin_version}</span>
-            <span className={cx(styles, `plugin-status-pill is-${snapshot.status}`)} translate="no">
-              {snapshot.status}
+            <span className={cx(styles, `plugin-status-pill is-${snapshot.status}`)}>
+              {formatPluginRuntimeStatus(snapshot.status)}
             </span>
             {dirty && <span className={cx(styles, 'plugin-status-pill is-dirty')}>Unsaved Changes</span>}
           </div>
@@ -261,11 +262,7 @@ export const PluginSettingsSection: React.FC<PluginSettingsSectionProps> = ({
         <h2 id="admin-plugin-settings-heading" className={cx(wikiPanelStyles, 'wiki-section-title')}>
           Plugins &amp; Publishing
         </h2>
-        <p className={cx(styles, 'plugin-settings-subtitle')}>
-          Configure active archive extensions and external integrations. We store API keys and secrets as
-          write-only values, mask them in the browser, and leave them untouched when you update other
-          settings.
-        </p>
+        <p className={cx(styles, 'plugin-settings-subtitle')}>{ADMIN_COPY.pluginSettingsSubtitle}</p>
       </div>
       {supported && (
         <button
@@ -282,9 +279,7 @@ export const PluginSettingsSection: React.FC<PluginSettingsSectionProps> = ({
     </div>
 
     {!supported && (
-      <p className={cx(controlStyles, 'empty-ring-note')}>
-        The active admin data source does not provide a plugin settings endpoint.
-      </p>
+      <p className={cx(controlStyles, 'empty-ring-note')}>{ADMIN_COPY.pluginSettingsUnsupported}</p>
     )}
 
     {error && (
@@ -298,9 +293,7 @@ export const PluginSettingsSection: React.FC<PluginSettingsSectionProps> = ({
     )}
 
     {supported && !loading && !error && plugins.length === 0 && (
-      <p className={cx(controlStyles, 'empty-ring-note')}>
-        No registered server plugins declare configurable settings.
-      </p>
+      <p className={cx(controlStyles, 'empty-ring-note')}>{ADMIN_COPY.pluginSettingsEmpty}</p>
     )}
 
     {plugins.length > 0 && (
