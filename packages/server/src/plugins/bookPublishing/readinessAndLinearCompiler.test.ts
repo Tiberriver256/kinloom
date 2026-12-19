@@ -20,9 +20,9 @@ import {
   BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
   BOOK_PUBLISHING_STATUS_ROUTE,
   createBookPublishingServerPlugin,
-  createDeterministicPdfRenderer,
 } from '../bookPublishing.js';
 import { compileArchivalBook } from './compiler.js';
+import { createDeterministicPdfRenderer } from './pdfEngine.js';
 
 const SESSION_SECRET = 'test-readiness-linear-compiler-secret-32c!!';
 const ORIGIN = 'https://archive.example';
@@ -156,7 +156,7 @@ function buildSyntheticLargeBundle(personCount: number, livingCount: number): Ar
 describe('Lightweight status readiness and linear compiler regressions', () => {
   it('verifies admin and member status route handlers contain zero compileArchivalBook calls', () => {
     const dir = path.dirname(fileURLToPath(import.meta.url));
-    const source = fs.readFileSync(path.join(dir, 'serverPlugin.ts'), 'utf8');
+    const source = fs.readFileSync(path.join(dir, 'httpRoutes.ts'), 'utf8');
 
     const adminStart = source.indexOf('pathPrefix: BOOK_PUBLISHING_STATUS_ROUTE');
     const adminEnd = source.indexOf('pathPrefix: BOOK_PUBLISHING_COMPILE_ROUTE', adminStart);

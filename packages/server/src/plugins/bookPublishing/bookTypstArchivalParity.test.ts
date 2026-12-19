@@ -17,7 +17,7 @@ import {
 } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import { runTypstBoundedSync } from '../../testing/typstTestRunner.js';
-import { parseImageBytesDimensions } from '../bookPublishing.js';
+import { parseImageBytesDimensions } from './bookDataModel.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
 import {

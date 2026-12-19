@@ -19,6 +19,7 @@ import {
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { InMemorySiteUpdateAdapter } from '../../services/siteUpdateService.js';
 import { createSyntheticHistoricalPerson } from '../../testing/contract/harness.js';
+import { BOOK_PUBLISHING_PLUGIN_ID, createBookPublishingServerPlugin } from '../bookPublishing.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
   BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE,
@@ -34,18 +35,14 @@ import {
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
   BOOK_PUBLISHING_BUNDLE_ROUTE,
   BOOK_PUBLISHING_CI_MEDIA_ROUTE,
-  BOOK_PUBLISHING_DATABASE_NAMESPACE,
-  BOOK_PUBLISHING_PLUGIN_ID,
-  BOOK_PUBLISHING_PLUGIN_MIGRATIONS,
   BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE,
   BOOK_PUBLISHING_PREBUILT_ROUTE,
-  createBookPublishingServerPlugin,
-  InMemoryBookPublishingStateStore,
+  createBookBackendControlPlaneRoutes,
   resolveCachedBookContentHash,
-  SqlBookPublishingStateStore,
-} from '../bookPublishing.js';
-import { createBookBackendControlPlaneRoutes } from './backendControlPlane.js';
-import { validateContainerEndpointUrlSetting } from './serverPlugin.js';
+} from './backendControlPlane.js';
+import { BOOK_PUBLISHING_DATABASE_NAMESPACE, BOOK_PUBLISHING_PLUGIN_MIGRATIONS } from './jobsStore.js';
+import { validateContainerEndpointUrlSetting } from './pluginSettings.js';
+import { InMemoryBookPublishingStateStore, SqlBookPublishingStateStore } from './stateStore.js';
 
 const SESSION_SECRET = 'test-book-control-plane-secret-at-least-32-chars!!';
 const CI_TOKEN = 'ci-secret-token-for-book-builds-12345';
