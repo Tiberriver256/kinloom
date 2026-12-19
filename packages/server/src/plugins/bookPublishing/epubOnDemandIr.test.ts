@@ -738,9 +738,53 @@ describe('Book IR EPUB raster covers & on-demand member compilation', () => {
         maxWidthIn: 4,
         aspectRatio: 1.5,
       },
+      pedigreePlatesByTrim: {
+        'us-letter-landscape': [
+          {
+            plateId: 'ped-clean',
+            heading: 'Alder Pedigree',
+            subtitle: 'Synthetic ancestry chart',
+            chartCodes: ['C1'],
+            svg: '<svg viewBox="0 0 600 400"><text class="legend"><tspan class="k">p. n</tspan> = Biographical dossier · <tspan>Keep</tspan></text><text class="empty">   </text></svg>',
+          },
+          {
+            plateId: 'ped-adversarial-tspan',
+            heading: 'Adversarial tspan',
+            subtitle: 'ReDoS test',
+            chartCodes: ['C2'],
+            svg: `${'<tspan'.repeat(12000)}${'<text'.repeat(12000)}`,
+          },
+          {
+            plateId: 'ped-adversarial-svg',
+            heading: 'Adversarial svg',
+            subtitle: 'ReDoS test',
+            chartCodes: ['C3'],
+            svg: `${'<svg '.repeat(12000)}`,
+          },
+          {
+            plateId: 'ped-adversarial-viewbox',
+            heading: 'Adversarial viewBox',
+            subtitle: 'ReDoS test',
+            chartCodes: ['C4'],
+            svg: `<svg viewBox="${' '.repeat(12000)}">`,
+          },
+        ],
+      },
     };
     const epub = emitEpubFromBookIr(adversarialIr);
     expect(epub.bytes.byteLength).toBeGreaterThan(0);
+    const adversarialEntries = readZipEntries(epub.bytes);
+    const cleanedPedigreeEntry = [...adversarialEntries.entries()].find(([k]) =>
+      k.endsWith('-pedigree-1.svg')
+    );
+    expect(cleanedPedigreeEntry).toBeDefined();
+    if (cleanedPedigreeEntry) {
+      const cleanedSvg = new TextDecoder().decode(cleanedPedigreeEntry[1].data);
+      expect(cleanedSvg).toContain('width="600" height="400"');
+      expect(cleanedSvg).toContain('<tspan>Keep</tspan>');
+      expect(cleanedSvg).not.toContain('Biographical dossier');
+      expect(cleanedSvg).not.toContain('class="empty"');
+    }
 
     // 3. resolveVolumeDisplayTitle correctness + adversarial volume titles
     const firstVol = baseIr.volumes[0];

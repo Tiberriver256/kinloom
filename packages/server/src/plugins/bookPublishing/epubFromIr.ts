@@ -609,11 +609,190 @@ function sanitizeCitationXhtml(formattedHtml: string | undefined, fallbackText: 
   return parts.join('');
 }
 
+function isWhitespaceCode(code: number): boolean {
+  return (
+    code === 0x20 ||
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d ||
+    code === 0x0c ||
+    code === 0x0b ||
+    code === 0xa0
+  );
+}
+
+function skipWhitespace(input: string, start: number): number {
+  let pos = start;
+  while (pos < input.length && isWhitespaceCode(input.charCodeAt(pos))) {
+    pos += 1;
+  }
+  return pos;
+}
+
+function isAsciiWordCode(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95
+  );
+}
+
+function stripDossierLegendTspanLinear(input: string): string {
+  const parts: string[] = [];
+  let cursor = 0;
+  while (cursor < input.length) {
+    const openIdx = input.indexOf('<tspan', cursor);
+    if (openIdx === -1) {
+      parts.push(input.slice(cursor));
+      break;
+    }
+    const openEnd = input.indexOf('>', openIdx + 6);
+    if (openEnd === -1) {
+      parts.push(input.slice(cursor));
+      break;
+    }
+    let pos = openEnd + 1;
+    let matched = false;
+    if (input.startsWith('p.', pos)) {
+      pos = skipWhitespace(input, pos + 2);
+      if (input.startsWith('n</tspan>', pos)) {
+        pos = skipWhitespace(input, pos + 9);
+        if (input[pos] === '=') {
+          pos = skipWhitespace(input, pos + 1);
+          if (input.startsWith('Biographical dossier', pos)) {
+            pos = skipWhitespace(input, pos + 'Biographical dossier'.length);
+            if (input[pos] === '·') {
+              pos = skipWhitespace(input, pos + 1);
+            }
+            matched = true;
+          }
+        }
+      }
+    }
+    if (matched) {
+      parts.push(input.slice(cursor, openIdx));
+      cursor = pos;
+    } else {
+      parts.push(input.slice(cursor, openEnd + 1));
+      cursor = openEnd + 1;
+    }
+  }
+  return parts.join('');
+}
+
+function stripEmptyTextElementsLinear(input: string): string {
+  const parts: string[] = [];
+  let cursor = 0;
+  while (cursor < input.length) {
+    const openIdx = input.indexOf('<text', cursor);
+    if (openIdx === -1) {
+      parts.push(input.slice(cursor));
+      break;
+    }
+    const openEnd = input.indexOf('>', openIdx + 5);
+    if (openEnd === -1) {
+      parts.push(input.slice(cursor));
+      break;
+    }
+    const pos = skipWhitespace(input, openEnd + 1);
+    if (input.startsWith('</text>', pos)) {
+      parts.push(input.slice(cursor, openIdx));
+      cursor = pos + 7;
+    } else {
+      parts.push(input.slice(cursor, openEnd + 1));
+      cursor = openEnd + 1;
+    }
+  }
+  return parts.join('');
+}
+
+function readSvgAttrValueLinear(attrs: string, attrName: string): string | undefined {
+  let searchFrom = 0;
+  while (searchFrom < attrs.length) {
+    const idx = attrs.indexOf(attrName, searchFrom);
+    if (idx === -1) {
+      return undefined;
+    }
+    const beforeOk = idx === 0 || !isAsciiWordCode(attrs.charCodeAt(idx - 1));
+    const afterName = idx + attrName.length;
+    if (beforeOk && (afterName >= attrs.length || !isAsciiWordCode(attrs.charCodeAt(afterName)))) {
+      let pos = skipWhitespace(attrs, afterName);
+      if (attrs[pos] === '=') {
+        pos = skipWhitespace(attrs, pos + 1);
+        if (attrs[pos] === '"') {
+          const closeQuote = attrs.indexOf('"', pos + 1);
+          if (closeQuote === -1) {
+            return undefined;
+          }
+          return attrs.slice(pos + 1, closeQuote);
+        }
+      }
+    }
+    searchFrom = afterName;
+  }
+  return undefined;
+}
+
+function hasSvgAttrLinear(attrs: string, attrName: string): boolean {
+  let searchFrom = 0;
+  while (searchFrom < attrs.length) {
+    const idx = attrs.indexOf(attrName, searchFrom);
+    if (idx === -1) {
+      return false;
+    }
+    const beforeOk = idx === 0 || !isAsciiWordCode(attrs.charCodeAt(idx - 1));
+    const afterName = idx + attrName.length;
+    if (beforeOk && (afterName >= attrs.length || !isAsciiWordCode(attrs.charCodeAt(afterName)))) {
+      const pos = skipWhitespace(attrs, afterName);
+      if (attrs[pos] === '=') {
+        return true;
+      }
+    }
+    searchFrom = afterName;
+  }
+  return false;
+}
+
+function ensureSvgIntrinsicDimsLinear(rawSvg: string): string {
+  let searchFrom = 0;
+  while (searchFrom < rawSvg.length) {
+    const openIdx = rawSvg.indexOf('<svg', searchFrom);
+    if (openIdx === -1) {
+      return rawSvg;
+    }
+    const afterTag = openIdx + 4;
+    if (afterTag < rawSvg.length && isAsciiWordCode(rawSvg.charCodeAt(afterTag))) {
+      searchFrom = afterTag;
+      continue;
+    }
+    const openEnd = rawSvg.indexOf('>', afterTag);
+    if (openEnd === -1) {
+      return rawSvg;
+    }
+    const attrs = rawSvg.slice(afterTag, openEnd);
+    const hasWidth = hasSvgAttrLinear(attrs, 'width');
+    const hasHeight = hasSvgAttrLinear(attrs, 'height');
+    if (hasWidth && hasHeight) {
+      return rawSvg;
+    }
+    const viewBox = readSvgAttrValueLinear(attrs, 'viewBox');
+    if (!viewBox) {
+      return rawSvg;
+    }
+    const vbParts = viewBox.trim().split(/\s+/);
+    const vbW = vbParts[2];
+    const vbH = vbParts[3];
+    if (!vbW || !vbH || !/^[0-9.]+$/.test(vbW) || !/^[0-9.]+$/.test(vbH)) {
+      return rawSvg;
+    }
+    const addW = hasWidth ? '' : ` width="${vbW}"`;
+    const addH = hasHeight ? '' : ` height="${vbH}"`;
+    return `${rawSvg.slice(0, openEnd)}${addW}${addH}${rawSvg.slice(openEnd)}`;
+  }
+  return rawSvg;
+}
+
 function cleanPedigreeSvgForEpub(rawSvg: string): string {
   // Strip print-only `{{PG:...}}` / `{{CHART_PG:...}}` tokens and remove `p. n = Biographical dossier` legend
-  return resolvePedigreeSvgTokens(rawSvg)
-    .replace(/<tspan[^>]*>p\.\s*n<\/tspan>\s*=\s*Biographical dossier\s*(?:·\s*)?/g, '')
-    .replace(/<text[^>]*>\s*<\/text>/g, '');
+  return stripEmptyTextElementsLinear(stripDossierLegendTspanLinear(resolvePedigreeSvgTokens(rawSvg)));
 }
 
 function wrapSvgSubtitleLines(subtitle: string, maxChars = 50, maxLines = 6): readonly string[] {
@@ -899,18 +1078,7 @@ function buildEpubIrPackage(
   const registerSvgPlate = (slug: string, rawSvg: string, properties?: string): string => {
     const idx = assetItems.length + 1;
     const href = `plates/${String(idx).padStart(2, '0')}-${slug}.svg`;
-    const withIntrinsicDims = rawSvg.replace(/<svg\b([^>]*)>/, (full, attrs: string) => {
-      if (/\bwidth\s*=/.test(attrs) && /\bheight\s*=/.test(attrs)) {
-        return full;
-      }
-      const vb = /\bviewBox\s*=\s*"[^"]*?\s+[^"]*?\s+([0-9.]+)\s+([0-9.]+)"/.exec(attrs);
-      if (!vb?.[1] || !vb[2]) {
-        return full;
-      }
-      const addW = /\bwidth\s*=/.test(attrs) ? '' : ` width="${vb[1]}"`;
-      const addH = /\bheight\s*=/.test(attrs) ? '' : ` height="${vb[2]}"`;
-      return `<svg${attrs}${addW}${addH}>`;
-    });
+    const withIntrinsicDims = ensureSvgIntrinsicDimsLinear(rawSvg);
     const xmlPrefixed = withIntrinsicDims.trim().startsWith('<?xml')
       ? withIntrinsicDims
       : `<?xml version="1.0" encoding="UTF-8"?>\n${withIntrinsicDims}`;
