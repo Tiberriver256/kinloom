@@ -1,5 +1,5 @@
 import { assertSafeUrl, SsrfBlockedError } from '../../runtime/http.js';
-import { collapseWhitespace } from '../../runtime/parse.js';
+import { collapseWhitespace, loadHtml } from '../../runtime/parse.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import {
   FAMILYSEARCH_ENDPOINTS,
@@ -72,19 +72,36 @@ export function readFiniteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+const BLOCK_HTML_TAGS = new Set(['br', 'p', 'div', 'li']);
+
 export function stripHtmlTags(raw: string): string {
-  const withoutTags = raw
-    .replace(/<(?:br|\/p|\/div|\/li|p|div|li)(?:\s[^>]*)?\/?>/gi, ' ')
-    .replace(/<[^>]*>/g, '');
-  const decoded = withoutTags
-    .replaceAll('&nbsp;', ' ')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&apos;', "'")
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&amp;', '&');
-  return collapseWhitespace(decoded);
+  const $ = loadHtml(`<body>${raw}</body>`);
+  const chunks: string[] = [];
+  const rootContents = $('body').contents();
+  const collectText = (nodes: typeof rootContents): void => {
+    nodes.each((_idx, node) => {
+      if (node.type === 'text') {
+        if (node.data) {
+          chunks.push(node.data);
+        }
+        return;
+      }
+      if (node.type === 'tag' || node.type === 'script' || node.type === 'style') {
+        const isBlock = BLOCK_HTML_TAGS.has(node.name.toLowerCase());
+        if (isBlock) {
+          chunks.push(' ');
+        }
+        if (node.children.length > 0) {
+          collectText($(node).contents());
+        }
+        if (isBlock) {
+          chunks.push(' ');
+        }
+      }
+    });
+  };
+  collectText(rootContents);
+  return collapseWhitespace(chunks.join(''));
 }
 
 export function cleanCitationText(raw: string | null): string | null {

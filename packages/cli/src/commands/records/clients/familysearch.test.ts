@@ -4850,8 +4850,15 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
   });
 
   it('satisfies property-based invariants for HTML stripping, year ranges, name splitting, search params, and spouse filtering', () => {
-    // 1. stripHtmlTags never leaves angle-bracketed tags and never double-unescapes &amp;lt;
+    // 1. stripHtmlTags never leaves angle-bracketed tags (including nested tags) and never double-unescapes &amp;lt;
     expect(stripHtmlTags('<i>FamilySearch</i> &amp;lt;b&amp;gt;')).toBe('FamilySearch &lt;b&gt;');
+    expect(stripHtmlTags('<script<br>alert(1)')).toBe('alert(1)');
+    expect(stripHtmlTags('<scr<script>ipt>alert(1)</scr</script>ipt>')).not.toContain('<script');
+    expect(
+      extractCatalogOnlineUrls({
+        online_urls: ['<a href="https://example.org/item?q=&amp;quot;test&amp;quot;&amp;p=1">Link</a>'],
+      })
+    ).toEqual(['https://example.org/item?q=&quot;test&quot;&p=1']);
     fc.assert(
       fc.property(
         fc.array(fc.stringMatching(/^[A-Za-z0-9 ,.:;()'"/-]{1,12}$/), { minLength: 1, maxLength: 6 }),

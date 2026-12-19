@@ -975,13 +975,19 @@ const HTML_HREF_RE = /href\s*=\s*(?:"([^"]+)"|'([^']+)'|(https?:\/\/[^\s"'<>]+))
 
 const BARE_HTTP_URL_RE = /https?:\/\/[^\s<>"']+/gi;
 
+const CATALOG_URL_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  '&amp;': '&',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+};
+
+const CATALOG_URL_HTML_ENTITY_RE = /&(?:amp|quot|#39|apos);/g;
+
 function normalizeCatalogOnlineUrl(raw: string): string | null {
   const decoded = raw
     .trim()
-    .replaceAll('&amp;', '&')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&apos;', "'")
+    .replace(CATALOG_URL_HTML_ENTITY_RE, (entity) => CATALOG_URL_HTML_ENTITIES[entity] ?? entity)
     .replace(/[),.;:]+$/g, '');
   if (!decoded) {
     return null;
