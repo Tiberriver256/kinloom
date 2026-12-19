@@ -83,6 +83,10 @@ const PlacesIndexPage = lazyImport(async () => {
   const module = await import('./pages/PlacesIndexPage.js');
   return { default: module.PlacesIndexPage };
 });
+const PrivacyPage = lazyImport(async () => {
+  const module = await import('./pages/PrivacyPage.js');
+  return { default: module.PrivacyPage };
+});
 const RecentChangesPage = lazyImport(async () => {
   const module = await import('./pages/RecentChangesPage.js');
   return { default: module.RecentChangesPage };
@@ -196,6 +200,7 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
   { path: '/research', pageTitle: KINLOOM_VOCABULARY.nav.researchQueue },
   { path: '/admin', pageTitle: KINLOOM_VOCABULARY.nav.siteSettings },
   { path: '/ai-assistants', pageTitle: 'Use with an AI Assistant' },
+  { path: '/privacy', pageTitle: 'Privacy Policy' },
 ];
 
 type ResolvedRouteTitle =
@@ -385,6 +390,7 @@ const ArchiveRoutes: React.FC = () => {
       <Route path="/research" element={<ResearchQueuePage />} />
       <Route path="/admin" element={<AdminPage />} />
       <Route path="/ai-assistants" element={<AiAssistantsPage />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
       {pluginRoutes.map((route) => {
         const PluginComponent = route.component;
         return (
@@ -414,22 +420,29 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   });
   const sessionKey = session?.principal_kind === 'user' ? (session.email ?? 'user') : 'anon';
 
+  const isGated = gateOutcome?.kind === 'gate';
+  const isPrivacyRoute = Boolean(matchPath('/privacy', location.pathname));
+
   useRouteOnboardingSignals(location.pathname);
-  useTutorialAutoOpen(sessionKey, searchOpen);
+  useTutorialAutoOpen(sessionKey, searchOpen || isGated);
   useTutorialQueryParamSync();
 
   if (gateOutcome?.kind === 'redirect') {
     return <Navigate to={gateOutcome.to} replace />;
   }
-  if (gateOutcome?.kind === 'gate') {
+  if (isGated) {
     return (
       <>
         <BlankScreenWatchdog />
         <Suspense fallback={null}>
-          <LazyPrivateArchiveGate
-            inviteToken={gateOutcome.inviteToken}
-            inviteNextPath={gateOutcome.inviteNextPath}
-          />
+          {isPrivacyRoute ? (
+            <PrivacyPage gated />
+          ) : (
+            <LazyPrivateArchiveGate
+              inviteToken={gateOutcome.inviteToken}
+              inviteNextPath={gateOutcome.inviteNextPath}
+            />
+          )}
         </Suspense>
       </>
     );

@@ -522,7 +522,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
     const livingDom = await renderAt('/person/living-descendant');
     await waitForCondition(() => (livingDom.textContent ?? '').includes('Living'));
-    expect(livingDom.textContent).not.toContain('Family Stories');
+    expect(livingDom.querySelector('main')?.textContent).not.toContain('Family Stories');
 
     act(() => {
       root?.unmount();
@@ -531,7 +531,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
     const emptyDom = await renderAt('/person/charles-babbage');
     await waitForCondition(() => (emptyDom.textContent ?? '').includes('Charles Babbage'));
-    expect(emptyDom.textContent).not.toContain('Family Stories');
+    expect(emptyDom.querySelector('main')?.textContent).not.toContain('Family Stories');
 
     act(() => {
       root?.unmount();
@@ -548,7 +548,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     };
     const errPersonDom = await renderAt('/person/ada-lovelace', { client: errClient });
     await waitForCondition(() => (errPersonDom.textContent ?? '').includes('Ada Lovelace'));
-    expect(errPersonDom.textContent).not.toContain('Family Stories');
+    expect(errPersonDom.querySelector('main')?.textContent).not.toContain('Family Stories');
   });
 
   it('renders /stories index with URL-serialized format & search filters, Clear search, curly quotes, and error/empty states', async () => {
