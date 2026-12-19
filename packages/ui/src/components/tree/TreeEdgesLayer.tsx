@@ -3,9 +3,7 @@ import type {
   DiagramGenBand,
   DiagramHangingGridRail,
   DiagramOrthogonalBus,
-  DiagramUnionHub,
 } from '../../lib/archivalTreeModel.js';
-import { toRomanNumeral } from '../../lib/archivalTreeModel.js';
 import {
   isBusDropLit,
   resolveBusClassName,
@@ -229,56 +227,3 @@ export const HangingRailItem: React.FC<{
     </g>
   );
 }, areHangingRailsEqual);
-
-export const UnionHubItem: React.FC<{
-  readonly hub: DiagramUnionHub;
-  readonly isLit: boolean;
-}> = React.memo(({ hub, isLit }) => {
-  const isRemarriage = hub.union.totalMarriagesForPrimary > 1;
-  const strokeColor = 'var(--accent-primary)';
-  return (
-    // biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative SVG union hub
-    <g
-      className={`tree-couple tree-union-hub${isLit ? ' is-lit' : ''}`}
-      data-union-id={hub.union.id}
-      aria-hidden="true"
-    >
-      {hub.union.kind === 'couple' && (
-        <line
-          x1={hub.leftX}
-          y1={hub.connectorY}
-          x2={hub.rightX}
-          y2={hub.connectorY}
-          stroke={strokeColor}
-          strokeWidth={isLit ? 2.6 : 2}
-        />
-      )}
-      <circle
-        cx={hub.x}
-        cy={hub.y}
-        r={isRemarriage ? 9 : 6}
-        fill={isLit ? 'var(--accent-primary)' : 'var(--surface-card)'}
-        stroke={strokeColor}
-        strokeWidth={isLit ? 2.2 : 1.8}
-      />
-      {isRemarriage && (
-        <text
-          x={hub.x}
-          y={hub.y + 3.2}
-          textAnchor="middle"
-          fontSize="8.5"
-          fontWeight="700"
-          fontFamily="var(--font-mono)"
-          style={TABULAR_NUMS_STYLE}
-          paintOrder="stroke fill"
-          stroke={isLit ? 'var(--accent-primary)' : 'var(--surface-card)'}
-          strokeWidth="2"
-          strokeLinejoin="round"
-          fill={isLit ? 'var(--text-inverse)' : 'var(--accent-primary)'}
-        >
-          {toRomanNumeral(hub.union.marriageOrder)}
-        </text>
-      )}
-    </g>
-  );
-});
