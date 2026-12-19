@@ -200,22 +200,21 @@ export {
   type DiscussionRouteHandlerDeps,
 } from './http/routes/discussionRoutes.js';
 export {
-  computeOgBrandConfigHash,
   createDynamicOgRouteHandler,
   createOgPreviewKeyRouteHandler,
   createPrivacyAndOgRouteHandler,
   type DynamicOgRequestOptions,
   type DynamicOgRouteHandlerDeps,
   handleDynamicOgRequest,
-  MAX_OG_VIGNETTE_BYTES,
   type OgPreviewKeyRouteHandlerDeps,
   PRIVATE_OG_CACHE_CONTROL,
   type PrivacyAndOgRouteHandlerDeps,
   PUBLIC_OG_CACHE_CONTROL,
+} from './http/routes/ogRoutes.js';
+export {
   type RenderPrivacyPolicyOptions,
   renderPrivacyPolicyHtml,
-  resolveVignetteDataUri,
-} from './http/routes/privacyAndOgRoutes.js';
+} from './http/routes/privacyRoutes.js';
 export {
   buildPublicPwaFallbackResponse,
   createPublicPwaRouteHandler,
@@ -800,6 +799,11 @@ export {
   parseHttpByteRange,
   parseHttpByteRangeSpec,
 } from './services/mediaService.js';
+export {
+  computeOgBrandConfigHash,
+  MAX_OG_VIGNETTE_BYTES,
+  resolveVignetteDataUri,
+} from './services/ogImageHelpers.js';
 export {
   DEFAULT_PLUGIN_IMAGE_MIMES,
   DEFAULT_PLUGIN_MEDIA_MAX_BYTES,

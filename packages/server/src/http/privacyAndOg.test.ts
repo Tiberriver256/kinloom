@@ -17,6 +17,7 @@ import { sha256Hex } from '../crypto.js';
 import { FixedClock } from '../index.js';
 import { InMemoryRecipesRepository } from '../plugins/recipes/inMemoryRecipesRepository.js';
 import { createRecipesServerPlugin } from '../plugins/recipes/serverPlugin.js';
+import { bytesToBase64, MAX_OG_VIGNETTE_BYTES, resolveVignetteDataUri } from '../services/ogImageHelpers.js';
 import { parseOgHtmlRoute } from './ogHeadRewrite.js';
 import {
   appendOgPreviewKeyToUrl,
@@ -29,14 +30,12 @@ import {
 import type { OgImageCache, OgImageRasterizer } from './pluginLifecycle.js';
 import { createKinloomServer } from './router.js';
 import {
-  bytesToBase64,
+  createPrivacyAndOgRouteHandler,
   handleDynamicOgRequest,
-  MAX_OG_VIGNETTE_BYTES,
   PRIVATE_OG_CACHE_CONTROL,
   PUBLIC_OG_CACHE_CONTROL,
-  renderPrivacyPolicyHtml,
-  resolveVignetteDataUri,
-} from './routes/privacyAndOgRoutes.js';
+} from './routes/ogRoutes.js';
+import { renderPrivacyPolicyHtml } from './routes/privacyRoutes.js';
 import {
   applySecurityHeaders,
   DEFAULT_CONTENT_SECURITY_POLICY,
@@ -657,7 +656,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     const { hasPrivateArchiveViewerAccess, parseOgHtmlRoute, toAbsoluteOriginUrl } = await import(
       './ogHeadRewrite.js'
     );
-    const { handleDynamicOgRequest } = await import('./routes/privacyAndOgRoutes.js');
+    const { handleDynamicOgRequest } = await import('./routes/ogRoutes.js');
 
     expect(
       hasPrivateArchiveViewerAccess({
@@ -3857,5 +3856,47 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       new Request(`${origin}/og/time.png?year=1920&${oversizedSuffix}&og=${timeYearKey}`)
     );
     expect(normalizedTimeRes.status).toBe(200);
+  });
+
+  it('preserves createPrivacyAndOgRouteHandler compatibility for /privacy, /og/site.png, and unmatched paths', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    const handler = createPrivacyAndOgRouteHandler({
+      siteConfig,
+      entityStore: ports.repository,
+      clock: new FixedClock('2026-06-01T00:00:00Z'),
+      mode: 'public',
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return new Uint8Array(TINY_PNG_BYTES);
+        },
+      },
+    });
+
+    const privacyRes = await handler({
+      pathname: '/privacy',
+      origin: 'https://archive.example.test',
+      method: 'GET',
+      isSecure: true,
+    });
+    expect(privacyRes?.status).toBe(200);
+    expect(await privacyRes?.text()).toContain('Privacy Policy');
+
+    const siteOgRes = await handler({
+      pathname: '/og/site.png',
+      origin: 'https://archive.example.test',
+      method: 'GET',
+      isSecure: true,
+    });
+    expect(siteOgRes?.status).toBe(200);
+    expect(siteOgRes?.headers.get('content-type')).toBe('image/png');
+
+    const unmatchedRes = await handler({
+      pathname: '/api/health',
+      origin: 'https://archive.example.test',
+      method: 'GET',
+      isSecure: true,
+    });
+    expect(unmatchedRes).toBeNull();
   });
 });
