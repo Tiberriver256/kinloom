@@ -1591,4 +1591,295 @@ describe('mcpCatalog tools, resources, prompts, and privacy redaction', () => {
         .isError
     ).toBe(true);
   });
+
+  it('memoizes privacy indexes and redacted sibling bundles per (bundle, privacyKey) with clone isolation and key sensitivity', async () => {
+    const baseSiteConfig = createSyntheticSiteConfig();
+    const siteConfig = {
+      ...baseSiteConfig,
+      privacy: {
+        ...baseSiteConfig.privacy,
+        livingCutoffYears: 100,
+        referenceYear: 2026,
+        privateModeShowsBirthYear: true,
+        stripLivingPortraits: true,
+        stripLivingResidenceSpans: true,
+        markGedcomLivingConfidential: true,
+      },
+    };
+
+    const historicalPlace: Place = {
+      id: 'pl_memo_hist',
+      slug: 'old-mill',
+      name: 'Old Mill',
+      full_name: 'Old Mill, Vermont',
+      place_type: 'town',
+      parent_id: null,
+      lat: 44.26,
+      lng: -72.57,
+      summary: 'Mill founded by Arthur Mercer near Casey Mercer.',
+    };
+    const livingPlace: Place = {
+      id: 'pl_memo_living',
+      slug: 'private-lane',
+      name: 'Private Lane',
+      full_name: 'Private Lane, Vermont',
+      place_type: 'homestead',
+      parent_id: null,
+      lat: 44.27,
+      lng: -72.58,
+    };
+    const deceased = createSyntheticHistoricalPerson({
+      id: 'p_memo_dec',
+      slug: 'arthur-mercer',
+      given_name: 'Arthur',
+      surname: 'Mercer',
+      full_name: 'Arthur Mercer',
+      birth_edtf: '1890',
+      death_edtf: '1960',
+    });
+    // Born in 1920 with no death date: deceased under cutoff=100 at refYear=2026 (age 106),
+    // but living under cutoff=110 at refYear=2026 or cutoff=100 at refYear=2015.
+    const borderline = createSyntheticHistoricalPerson({
+      id: 'p_memo_border',
+      slug: 'clara-mercer',
+      given_name: 'Clara',
+      surname: 'Mercer',
+      full_name: 'Clara Mercer',
+      birth_edtf: '1920',
+      death_edtf: '',
+    });
+    const living = createSyntheticHistoricalPerson({
+      id: 'p_memo_living',
+      slug: 'casey-mercer',
+      given_name: 'Casey',
+      surname: 'Mercer',
+      full_name: 'Casey Mercer',
+      birth_edtf: '1990',
+      death_edtf: '',
+      is_living: true,
+    });
+
+    const compiled = compileArchive({
+      mode: 'private',
+      referenceYear: 2026,
+      siteConfig,
+      people: [deceased, borderline, living],
+      events: [
+        createSyntheticEvent({
+          id: 'ev_memo_1',
+          category: 'census',
+          title: 'Mill Census mentioning Casey Mercer',
+          summary: 'Arthur Mercer recorded at Old Mill with Casey Mercer.',
+          edtf_date: '1930',
+          place_id: historicalPlace.id,
+          participants: [{ person_id: deceased.id, role: 'principal' }],
+        }),
+        createSyntheticEvent({
+          id: 'ev_memo_2',
+          category: 'vital',
+          title: 'Living visit at Old Mill',
+          summary: 'Casey Mercer visited Old Mill.',
+          edtf_date: '2020',
+          place_id: historicalPlace.id,
+          participants: [{ person_id: living.id, role: 'principal' }],
+        }),
+      ],
+      places: [historicalPlace, livingPlace],
+      sources: [
+        {
+          id: 'src_memo_1',
+          source_type: 'original',
+          repository: 'Vermont State Archives',
+          citation: 'Town ledger citing Arthur Mercer and Casey Mercer',
+        },
+      ],
+      media: [],
+      narratives: [],
+      kinship: [{ from: deceased.id, to: borderline.id, relation: 'parent' }],
+    });
+
+    // Wrap key bundle properties with read counters to verify memoization avoids redundant full scans.
+    const rawBundle = compiled.bundle;
+    const reads = { places: 0, placeAncestors: 0, residenceSpans: 0 };
+    const instrumentedBundle = { ...rawBundle };
+    Object.defineProperty(instrumentedBundle, 'places', {
+      enumerable: true,
+      get: () => {
+        reads.places += 1;
+        return rawBundle.places;
+      },
+    });
+    Object.defineProperty(instrumentedBundle, 'place_ancestors', {
+      enumerable: true,
+      get: () => {
+        reads.placeAncestors += 1;
+        return rawBundle.place_ancestors;
+      },
+    });
+    Object.defineProperty(instrumentedBundle, 'residence_spans', {
+      enumerable: true,
+      get: () => {
+        reads.residenceSpans += 1;
+        return rawBundle.residence_spans;
+      },
+    });
+
+    let siblingToolCalls = 0;
+    const mutatingSibling: KinloomServerPlugin = {
+      id: 'memo-mutator',
+      name: 'Memo Mutator',
+      mcpTools: [
+        {
+          name: 'mutate_bundle',
+          description: 'Mutates the received redacted bundle to verify clone isolation',
+          requiredScope: 'archive:read',
+          privacy: 'deceased_only',
+          readOnly: true,
+          inputSchema: z.object({}),
+          execute: async (_input, toolCtx) => {
+            siblingToolCalls += 1;
+            const seenFirstPlaceSummary = toolCtx.bundle.places[0]?.summary ?? '';
+            const seenFirstPersonName = toolCtx.bundle.people[0]?.full_name ?? '';
+            if (toolCtx.bundle.places[0]) {
+              toolCtx.bundle.places[0].summary = `MUTATED_SUMMARY_${siblingToolCalls}`;
+            }
+            if (toolCtx.bundle.people[0]) {
+              toolCtx.bundle.people[0].full_name = `MUTATED_PERSON_${siblingToolCalls}`;
+            }
+            toolCtx.bundle.people.pop();
+            return {
+              call: siblingToolCalls,
+              seenFirstPlaceSummary,
+              seenFirstPersonName,
+              remainingPeople: toolCtx.bundle.people.length,
+            };
+          },
+        },
+      ],
+      mcpResources: [
+        {
+          uri: 'kinloom://memo-mutator/inspect',
+          name: 'Inspect Redacted Bundle',
+          description: 'Inspects redacted bundle in sibling resource',
+          mimeType: 'application/json',
+          requiredScope: 'archive:read',
+          privacy: 'deceased_only',
+          read: async (toolCtx) =>
+            JSON.stringify({
+              peopleCount: toolCtx.bundle.people.length,
+              firstPersonName: toolCtx.bundle.people[0]?.full_name ?? '',
+              firstPlaceSummary: toolCtx.bundle.places[0]?.summary ?? '',
+            }),
+        },
+      ],
+    };
+
+    const baseCtx: McpCatalogExecutionContext = {
+      bundle: instrumentedBundle,
+      siteConfig,
+      mode: 'private',
+      origin: 'https://archive.example.org',
+      scope: 'archive:read',
+      referenceYear: 2026,
+      listRevisions: async () => [],
+      siblingPlugins: [mutatingSibling],
+    };
+
+    // 1. Warm core tool workflow: places & residence_spans should be scanned once for collectVisiblePlaces,
+    //    then reused across subsequent archive_overview, search_places, list_recent_revisions, and kinloom://source/.
+    const overview1 = await executeMcpTool('archive_overview', {}, baseCtx);
+    const placesReadsAfterCold = reads.places;
+    const spansReadsAfterCold = reads.residenceSpans;
+    expect(placesReadsAfterCold).toBeGreaterThan(0);
+
+    const overview2 = await executeMcpTool('archive_overview', {}, baseCtx);
+    expect(overview2.payload).toEqual(overview1.payload);
+
+    // search_places uses cached visiblePlaces and visibleEventCountByPlaceId (excludes living event ev_memo_2)
+    const placesRes = await executeMcpTool('search_places', { query: 'Old Mill' }, baseCtx);
+    expect(placesRes.payload).toMatchObject({
+      items: [{ id: historicalPlace.id, event_count: 1 }],
+    });
+    await executeMcpTool('list_recent_revisions', { limit: 10 }, baseCtx);
+    const srcRes = await readMcpResource('kinloom://source/src_memo_1', baseCtx);
+    expect(srcRes.found).toBe(true);
+    expect(srcRes.text).not.toContain('Casey Mercer');
+
+    expect(reads.places).toBe(placesReadsAfterCold);
+    expect(reads.residenceSpans).toBe(spansReadsAfterCold);
+
+    // 2. Sibling tool called twice + sibling resource read: redactBundleForMcpSibling runs once,
+    //    and mutations in call 1 do not leak into call 2, sibling resource, or rawBundle.
+    const rawSnapshot = JSON.stringify(rawBundle);
+    const firstSibling = await executeMcpTool('memo_mutator_mutate_bundle', {}, baseCtx);
+    const placeAncestorsReadsAfterFirstSibling = reads.placeAncestors;
+    expect(placeAncestorsReadsAfterFirstSibling).toBeGreaterThan(0);
+
+    const secondSibling = await executeMcpTool('memo_mutator_mutate_bundle', {}, baseCtx);
+    expect(reads.placeAncestors).toBe(placeAncestorsReadsAfterFirstSibling);
+
+    const firstPayload = firstSibling.payload as {
+      seenFirstPlaceSummary: string;
+      seenFirstPersonName: string;
+    };
+    const secondPayload = secondSibling.payload as {
+      seenFirstPlaceSummary: string;
+      seenFirstPersonName: string;
+    };
+    expect(firstPayload.seenFirstPlaceSummary).not.toContain('Casey Mercer');
+    expect(secondPayload.seenFirstPlaceSummary).toBe(firstPayload.seenFirstPlaceSummary);
+    expect(secondPayload.seenFirstPersonName).toBe(firstPayload.seenFirstPersonName);
+
+    const siblingRes = await readMcpResource('kinloom://memo-mutator/inspect', baseCtx);
+    expect(reads.placeAncestors).toBe(placeAncestorsReadsAfterFirstSibling);
+    expect(JSON.parse(siblingRes.text ?? '{}')).toEqual({
+      peopleCount: 2,
+      firstPersonName: firstPayload.seenFirstPersonName,
+      firstPlaceSummary: firstPayload.seenFirstPlaceSummary,
+    });
+    expect(JSON.stringify(rawBundle)).toBe(rawSnapshot);
+
+    // 3. Changing referenceYear or siteConfig.privacy fields produces distinct memo entries (no stale results).
+    const cutoff110Ctx: McpCatalogExecutionContext = {
+      ...baseCtx,
+      siteConfig: {
+        ...siteConfig,
+        privacy: { ...siteConfig.privacy, livingCutoffYears: 110 },
+      },
+    };
+    const overviewCutoff110 = await executeMcpTool('archive_overview', {}, cutoff110Ctx);
+    expect(
+      (overviewCutoff110.payload as { counts: { deceased_people: number } }).counts.deceased_people
+    ).toBe(1);
+    expect((overview1.payload as { counts: { deceased_people: number } }).counts.deceased_people).toBe(2);
+
+    const refYear2015Ctx: McpCatalogExecutionContext = {
+      ...baseCtx,
+      referenceYear: 2015,
+    };
+    const overview2015 = await executeMcpTool('archive_overview', {}, refYear2015Ctx);
+    expect((overview2015.payload as { counts: { deceased_people: number } }).counts.deceased_people).toBe(1);
+
+    // Exercise LRU hit + bounded per-bundle eviction (> 4 distinct privacy keys on the same bundle).
+    await executeMcpTool('archive_overview', {}, baseCtx);
+    for (const toggles of [
+      { privateModeShowsBirthYear: false },
+      { stripLivingPortraits: false },
+      { stripLivingResidenceSpans: false },
+      { markGedcomLivingConfidential: false },
+    ]) {
+      const res = await executeMcpTool(
+        'archive_overview',
+        {},
+        {
+          ...baseCtx,
+          siteConfig: {
+            ...siteConfig,
+            privacy: { ...siteConfig.privacy, ...toggles },
+          },
+        }
+      );
+      expect((res.payload as { counts: { deceased_people: number } }).counts.deceased_people).toBe(2);
+    }
+  });
 });
