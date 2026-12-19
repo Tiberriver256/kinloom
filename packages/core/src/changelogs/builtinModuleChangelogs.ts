@@ -19,6 +19,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.159.9',
+        date: '2026-12-19',
+        summary: 'Kinloom v0.159.9 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.9.',
+          },
+        ],
+      },
+      {
         version: '0.159.8',
         date: '2026-12-19',
         summary:
@@ -2690,6 +2701,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.159.9',
+        date: '2026-12-19',
+        summary: 'Kinloom v0.159.9 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.9.',
+          },
+        ],
+      },
       {
         version: '0.159.8',
         date: '2026-12-19',
@@ -5411,6 +5433,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.159.9',
+        date: '2026-12-19',
+        summary:
+          'Persisted entity-phase D1 backfill cursors and added bounded once-per-isolate background catch-up.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Added migration 0019_backfill_entity_cursors.sql to store entity_cursor_type and entity_cursor_id on media_url_references_meta and entity_cursor_id on portrait_media_links_meta so multi-batch backfills resume across ticks.',
+          },
+          {
+            category: 'changed',
+            text: 'Updated D1 auto-bootstrap to add 0019 cursor columns idempotently on existing archives and kept backfill queries compatible with pre-0019 schemas.',
+          },
+          {
+            category: 'changed',
+            text: 'Scheduled once-per-isolate ctx.waitUntil catch-up backfills (batchSize 500, maxBatches 20) in the Worker fetch handler and raised scheduled cron backfills to the same bound.',
+          },
+        ],
+      },
+      {
         version: '0.159.8',
         date: '2026-12-19',
         summary:
@@ -8052,6 +8094,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.159.9',
+        date: '2026-12-19',
+        summary: 'Kinloom v0.159.9 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.9.',
+          },
+        ],
+      },
       {
         version: '0.159.8',
         date: '2026-12-19',
@@ -10732,6 +10785,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.159.9',
+        date: '2026-12-19',
+        summary: 'Kinloom v0.159.9 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.9.',
+          },
+        ],
+      },
+      {
         version: '0.159.8',
         date: '2026-12-19',
         summary: 'Kinloom v0.159.8 release.',
@@ -13396,6 +13460,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.159.9',
+        date: '2026-12-19',
+        summary: 'Kinloom v0.159.9 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.9.',
+          },
+        ],
+      },
       {
         version: '0.159.8',
         date: '2026-12-19',
