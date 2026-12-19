@@ -95,17 +95,79 @@ function unescapeHtml(raw: string): string {
   return raw.replace(/&(?:nbsp|#160|amp|lt|gt|quot|#39);/g, (ent) => HTML_ENTITY_DEC_MAP[ent] ?? ent);
 }
 
+function trimEdgeChar(raw: string, ch: string): string {
+  let start = 0;
+  let end = raw.length;
+  while (start < end && raw[start] === ch) {
+    start += 1;
+  }
+  while (end > start && raw[end - 1] === ch) {
+    end -= 1;
+  }
+  return raw.slice(start, end);
+}
+
+function trimTrailingChars(raw: string, chars: string): string {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1];
+    if (!ch || !chars.includes(ch)) {
+      break;
+    }
+    end -= 1;
+  }
+  return raw.slice(0, end);
+}
+
+function stripHtmlTagsLinear(input: string): string {
+  let result = '';
+  let pos = 0;
+  while (pos < input.length) {
+    const open = input.indexOf('<', pos);
+    if (open === -1) {
+      result += input.slice(pos);
+      break;
+    }
+    const close = input.indexOf('>', open + 1);
+    if (close === -1) {
+      result += input.slice(pos);
+      break;
+    }
+    result += input.slice(pos, open);
+    if (close === open + 1) {
+      result += '<>';
+    }
+    pos = close + 1;
+  }
+  return result;
+}
+
+function indexOfAsciiCaseInsensitive(haystack: string, needleLower: string, fromIndex: number): number {
+  const needleLen = needleLower.length;
+  const limit = haystack.length - needleLen;
+  for (let i = fromIndex; i <= limit; i += 1) {
+    let matched = true;
+    for (let j = 0; j < needleLen; j += 1) {
+      const code = haystack.charCodeAt(i + j);
+      const lowered = code >= 65 && code <= 90 ? code + 32 : code;
+      if (lowered !== needleLower.charCodeAt(j)) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 function slugify(raw: string): string {
-  return (
-    raw
-      .toLowerCase()
-      .replaceAll(/[^a-z0-9]+/g, '-')
-      .replaceAll(/^-+|-+$/g, '') || 'kinloom-book'
-  );
+  return trimEdgeChar(raw.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-'), '-') || 'kinloom-book';
 }
 
 function safeXmlId(prefix: string, raw: string): string {
-  const clean = raw.replace(/[^A-Za-z0-9_-]/g, '_').replace(/^_+|_+$/g, '');
+  const clean = trimEdgeChar(raw.replace(/[^A-Za-z0-9_-]/g, '_'), '_');
   if (clean === raw && clean.length > 0) {
     return `${prefix}-${clean}`;
   }
@@ -515,27 +577,34 @@ function sanitizeCitationXhtml(formattedHtml: string | undefined, fallbackText: 
     return styleCircaXhtml(escapeXml(fallbackText));
   }
   if (!formattedHtml.includes('<em>')) {
-    return styleCircaXhtml(escapeXml(unescapeHtml(formattedHtml.replace(/<[^>]+>/g, ''))));
+    return styleCircaXhtml(escapeXml(unescapeHtml(stripHtmlTagsLinear(formattedHtml))));
   }
   const parts: string[] = [];
-  const emRe = /<em>([\s\S]*?)<\/em>/gi;
   let cursor = 0;
 
-  for (const m of formattedHtml.matchAll(emRe)) {
-    const idx = m.index ?? 0;
-    if (idx > cursor) {
+  while (cursor < formattedHtml.length) {
+    const openIdx = indexOfAsciiCaseInsensitive(formattedHtml, '<em>', cursor);
+    if (openIdx === -1) {
+      break;
+    }
+    const contentStart = openIdx + 4;
+    const closeIdx = indexOfAsciiCaseInsensitive(formattedHtml, '</em>', contentStart);
+    if (closeIdx === -1) {
+      break;
+    }
+    if (openIdx > cursor) {
       parts.push(
-        styleCircaXhtml(escapeXml(unescapeHtml(formattedHtml.slice(cursor, idx).replace(/<[^>]+>/g, ''))))
+        styleCircaXhtml(escapeXml(unescapeHtml(stripHtmlTagsLinear(formattedHtml.slice(cursor, openIdx)))))
       );
     }
-    const italicTxt = unescapeHtml((m[1] ?? '').replace(/<[^>]+>/g, ''));
+    const italicTxt = unescapeHtml(stripHtmlTagsLinear(formattedHtml.slice(contentStart, closeIdx)));
     if (italicTxt) {
       parts.push(`<em>${escapeXml(italicTxt)}</em>`);
     }
-    cursor = idx + m[0].length;
+    cursor = closeIdx + 5;
   }
   if (cursor < formattedHtml.length) {
-    parts.push(styleCircaXhtml(escapeXml(unescapeHtml(formattedHtml.slice(cursor).replace(/<[^>]+>/g, '')))));
+    parts.push(styleCircaXhtml(escapeXml(unescapeHtml(stripHtmlTagsLinear(formattedHtml.slice(cursor))))));
   }
   return parts.join('');
 }
@@ -585,10 +654,11 @@ function renderStyledPlateTextXhtml(raw: string): string {
 }
 
 function joinSeamlessPlateCaption(plateNumber: number, title: string, context: string): string {
-  const cleanT = title
-    .replace(/[.,]+$/, '')
-    .replace(/,(?=[”"]$)/, '')
-    .trim();
+  let cleanT = trimTrailingChars(title, '.,');
+  if (cleanT.length >= 2 && cleanT.at(-2) === ',' && (cleanT.at(-1) === '”' || cleanT.at(-1) === '"')) {
+    cleanT = `${cleanT.slice(0, -2)}${cleanT.at(-1)}`;
+  }
+  cleanT = cleanT.trim();
   const cleanC = context.trim();
   if (!cleanC) {
     return `<strong>Plate ${plateNumber}: ${renderStyledPlateTextXhtml(cleanT)}.</strong>`;

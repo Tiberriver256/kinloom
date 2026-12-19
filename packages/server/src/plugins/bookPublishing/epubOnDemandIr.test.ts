@@ -24,6 +24,7 @@ import {
 } from './epubFromIr.js';
 import { createBookPublishingServerPlugin } from './serverPlugin.js';
 import { BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE, BOOK_PUBLISHING_MEMBER_STATUS_ROUTE } from './types.js';
+import { resolvePedigreeSvgTokens, resolveVolumeDisplayTitle } from './typstEmitter.js';
 
 const SESSION_SECRET = 'test-epub-ir-session-secret-0123456789abcdef';
 
@@ -665,5 +666,124 @@ describe('Book IR EPUB raster covers & on-demand member compilation', () => {
     expect(mediaKeys).toContain('OEBPS/media/cover.png');
     expect(mediaKeys.some((k) => k.includes('sidney-alder-portrait'))).toBe(false);
     expect(mediaKeys.some((k) => k.includes('alder-homestead'))).toBe(true);
+  });
+
+  it('handles adversarial repeated-character inputs in linear time across EPUB and Typst emitters', async () => {
+    const startMs = performance.now();
+
+    // 1. resolvePedigreeSvgTokens correctness + adversarial input
+    expect(
+      resolvePedigreeSvgTokens(
+        'Chart ({{CHART_PG:A}}–{{CHART_PG:B}}) and ({{CHART_PG:C}}) and ({{PG:p1}}) and ({{PG:missing}})',
+        { A: 'ii', B: 'iv', C: 'v' },
+        { p1: 42 }
+      )
+    ).toBe('Chart (pp.\u00A0ii–iv) and (p.\u00A0v) and (p.\u00A042) and');
+    const adversarialSvg = '{{{{CHART_PG:|'.repeat(5000);
+    expect(resolvePedigreeSvgTokens(adversarialSvg)).toBe(adversarialSvg);
+
+    // 2. EPUB emitter with adversarial title, citation HTML, and plate caption
+    const siteConfig = makeSyntheticSiteConfig();
+    const { bundle } = compileArchive({
+      people: [
+        {
+          id: 'alder-sidney',
+          slug: 'sidney-alder',
+          full_name: 'Sidney Alder',
+          given_name: 'Sidney',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'direct',
+          birth_edtf: '1885-03-14',
+          death_edtf: '1962-11-02',
+          portrait_url: null,
+        },
+      ],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+      siteConfig,
+      mode: 'public',
+      generatedAt: '2026-12-10T00:00:00.000Z',
+      referenceYear: 2026,
+    });
+    const baseIr = await compileBookIr({
+      bundle,
+      siteConfig,
+      options: { edition: 'public', generatedAtIso: '2026-12-10T00:00:00.000Z' },
+    });
+    const adversarialIr = {
+      ...baseIr,
+      title: `a${'-'.repeat(15000)}a`,
+      endnotes: [
+        {
+          index: 1,
+          sourceId: `a${'_'.repeat(15000)}a`,
+          title: 'Synthetic Register',
+          formattedText: 'Fallback citation',
+          formattedHtml: `${'<em>a'.repeat(3000)}${'<'.repeat(10000)}`,
+        },
+      ],
+      frontispiece: {
+        mediaId: 'med-front',
+        file: 'front.png',
+        title: `${','.repeat(15000)}a`,
+        caption: 'Synthetic caption',
+        metaParts: [],
+        maxWidthIn: 4,
+        aspectRatio: 1.5,
+      },
+    };
+    const epub = emitEpubFromBookIr(adversarialIr);
+    expect(epub.bytes.byteLength).toBeGreaterThan(0);
+
+    // 3. resolveVolumeDisplayTitle correctness + adversarial volume titles
+    const firstVol = baseIr.volumes[0];
+    if (!firstVol) {
+      throw new Error('Expected at least one volume in BookIr');
+    }
+    const namedIr = { ...baseIr, title: 'Alder Family Archive' };
+    expect(
+      resolveVolumeDisplayTitle(namedIr, {
+        ...firstVol,
+        totalVolumes: 4,
+        volumeNumber: 3,
+        volumeTitle: 'Volume III — Ancestors',
+      })
+    ).toEqual({
+      mainTitle: 'Alder Family Archive',
+      volumeSubtitle: 'Volume III · Ancestors',
+    });
+    expect(
+      resolveVolumeDisplayTitle(namedIr, {
+        ...firstVol,
+        totalVolumes: 4,
+        volumeNumber: 4,
+        volumeTitle: 'Alder Chronicle — Volume IV of IV',
+      })
+    ).toEqual({
+      mainTitle: 'Alder Chronicle',
+      volumeSubtitle: 'Volume IV of IV',
+    });
+    resolveVolumeDisplayTitle(namedIr, {
+      ...firstVol,
+      totalVolumes: 4,
+      volumeNumber: 1,
+      volumeTitle: `volume 0-${' '.repeat(15000)}`,
+    });
+    resolveVolumeDisplayTitle(namedIr, {
+      ...firstVol,
+      totalVolumes: 4,
+      volumeNumber: 2,
+      volumeTitle: `a - volume ${' '.repeat(15000)}`,
+    });
+
+    const elapsedMs = performance.now() - startMs;
+    expect(elapsedMs).toBeLessThan(2000);
   });
 });
