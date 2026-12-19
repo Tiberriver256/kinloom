@@ -24,7 +24,7 @@ const verifiedDiscussionsAndViewerRoleSchemaDbs = new WeakSet<D1Database>();
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0018_portrait_media_links.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0019_backfill_entity_cursors.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -359,7 +359,9 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     id INTEGER PRIMARY KEY CHECK (id = 1),
     backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
     backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    entity_cursor_type TEXT,
+    entity_cursor_id TEXT
   )`,
   // 0017_discussion_threads_and_viewer_role.sql
   `CREATE TABLE IF NOT EXISTS discussion_threads (
@@ -428,7 +430,8 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     id INTEGER PRIMARY KEY CHECK (id = 1),
     backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
     backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    entity_cursor_id TEXT
   )`,
 ];
 
@@ -597,7 +600,9 @@ const MEDIA_URL_REFERENCES_DDL: readonly string[] = [
     id INTEGER PRIMARY KEY CHECK (id = 1),
     backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
     backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    entity_cursor_type TEXT,
+    entity_cursor_id TEXT
   )`,
   // 0017_discussion_threads_and_viewer_role.sql
   `CREATE TABLE IF NOT EXISTS discussion_threads (
@@ -656,9 +661,35 @@ const MEDIA_URL_REFERENCES_DDL: readonly string[] = [
     WHERE deleted_at IS NULL`,
 ];
 
+async function ensureAdditiveColumns(
+  db: D1Database,
+  tableName: string,
+  columns: readonly { readonly name: string; readonly alterSql: string }[]
+): Promise<boolean> {
+  const info = await db.prepare(`PRAGMA table_info(${tableName})`).all<{ name?: unknown }>();
+  const rows = Array.isArray(info.results) ? info.results : [];
+  if (rows.length === 0) {
+    return false;
+  }
+  const existingNames = new Set(rows.map((col) => String(col.name)));
+  for (const col of columns) {
+    if (!existingNames.has(col.name)) {
+      try {
+        await db.prepare(col.alterSql).run();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!msg.toLowerCase().includes('duplicate column name')) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 /**
- * Idempotently ensures the `media_url_references` tables, indexes, and initial meta watermark row
- * exist for fresh bootstraps and sites upgrading from pre-`0015_media_url_references.sql` schemas.
+ * Idempotently ensures the `media_url_references` tables, indexes, 0019 cursor columns,
+ * and initial meta watermark row exist for fresh bootstraps and pre-0015/pre-0019 upgrades.
  */
 export async function ensureMediaUrlReferencesSchema(db: D1Database): Promise<boolean> {
   if (verifiedMediaUrlReferencesSchemaDbs.has(db)) {
@@ -678,6 +709,19 @@ export async function ensureMediaUrlReferencesSchema(db: D1Database): Promise<bo
       for (const ddl of MEDIA_URL_REFERENCES_DDL) {
         await db.prepare(ddl).run();
       }
+    }
+    const cursorColsReady = await ensureAdditiveColumns(db, 'media_url_references_meta', [
+      {
+        name: 'entity_cursor_type',
+        alterSql: 'ALTER TABLE media_url_references_meta ADD COLUMN entity_cursor_type TEXT',
+      },
+      {
+        name: 'entity_cursor_id',
+        alterSql: 'ALTER TABLE media_url_references_meta ADD COLUMN entity_cursor_id TEXT',
+      },
+    ]);
+    if (!cursorColsReady) {
+      return false;
     }
     await db.prepare(MEDIA_URL_REFERENCES_INIT_META_SQL).bind(new Date().toISOString()).run();
     setD1SchemaCapability(db, 'mediaUrlReferencesTable', true);
@@ -934,13 +978,14 @@ const PORTRAIT_MEDIA_LINKS_DDL: readonly string[] = [
     id INTEGER PRIMARY KEY CHECK (id = 1),
     backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
     backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    entity_cursor_id TEXT
   )`,
 ];
 
 /**
- * Idempotently ensures the `portrait_media_links` tables, index, and initial meta watermark row
- * exist for fresh bootstraps and sites upgrading from pre-`0018_portrait_media_links.sql` schemas.
+ * Idempotently ensures the `portrait_media_links` tables, index, 0019 cursor column,
+ * and initial meta watermark row exist for fresh bootstraps and pre-0018/pre-0019 upgrades.
  */
 export async function ensurePortraitMediaLinksSchema(db: D1Database): Promise<boolean> {
   if (verifiedPortraitMediaLinksSchemaDbs.has(db)) {
@@ -960,6 +1005,15 @@ export async function ensurePortraitMediaLinksSchema(db: D1Database): Promise<bo
       for (const ddl of PORTRAIT_MEDIA_LINKS_DDL) {
         await db.prepare(ddl).run();
       }
+    }
+    const cursorColReady = await ensureAdditiveColumns(db, 'portrait_media_links_meta', [
+      {
+        name: 'entity_cursor_id',
+        alterSql: 'ALTER TABLE portrait_media_links_meta ADD COLUMN entity_cursor_id TEXT',
+      },
+    ]);
+    if (!cursorColReady) {
+      return false;
     }
     await db.prepare(PORTRAIT_MEDIA_LINKS_INIT_META_SQL).bind(new Date().toISOString()).run();
     setD1SchemaCapability(db, 'portraitMediaLinksTable', true);

@@ -11,6 +11,7 @@ export interface PortraitMediaLinkRow {
 export interface PortraitMediaLinksMetaRow {
   readonly backfilledRevisionId: number;
   readonly backfillComplete: boolean;
+  readonly entityCursor?: string;
 }
 
 export interface BackfillPortraitMediaLinksOptions {
@@ -48,6 +49,9 @@ export const PORTRAIT_MEDIA_LINKS_LOOKUP_SQL = `SELECT e.data_json
 
 export const PORTRAIT_MEDIA_LINKS_META_SQL =
   'SELECT backfilled_revision_id, backfill_complete FROM portrait_media_links_meta WHERE id = 1';
+
+const PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL =
+  'SELECT backfilled_revision_id, backfill_complete, entity_cursor_id FROM portrait_media_links_meta WHERE id = 1';
 
 /**
  * Seeds `portrait_media_links_meta` once on bootstrap or before the first atomic media mutation:
@@ -94,6 +98,38 @@ const UPSERT_PORTRAIT_MEDIA_LINKS_META_SQL = `INSERT INTO portrait_media_links_m
    END,
    updated_at = excluded.updated_at`;
 
+const UPSERT_PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL = `INSERT INTO portrait_media_links_meta (
+   id, backfilled_revision_id, backfill_complete, updated_at, entity_cursor_id
+ ) VALUES (1, ?, ?, ?, ?)
+ ON CONFLICT(id) DO UPDATE SET
+   backfilled_revision_id = CASE
+     WHEN excluded.backfilled_revision_id > portrait_media_links_meta.backfilled_revision_id
+       THEN excluded.backfilled_revision_id
+     ELSE portrait_media_links_meta.backfilled_revision_id
+   END,
+   backfill_complete = CASE
+     WHEN portrait_media_links_meta.backfill_complete = 1 OR excluded.backfill_complete = 1
+       THEN 1
+     ELSE 0
+   END,
+   updated_at = excluded.updated_at,
+   entity_cursor_id = CASE
+     WHEN portrait_media_links_meta.backfill_complete = 1 OR excluded.backfill_complete = 1
+       THEN NULL
+     WHEN excluded.entity_cursor_id IS NOT NULL
+       AND (
+         portrait_media_links_meta.entity_cursor_id IS NULL
+         OR excluded.entity_cursor_id > portrait_media_links_meta.entity_cursor_id
+       )
+       THEN excluded.entity_cursor_id
+     ELSE portrait_media_links_meta.entity_cursor_id
+   END`;
+
+function isMissingEntityCursorColumnError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return msg.includes('no such column') && msg.includes('entity_cursor_id');
+}
+
 export function parsePortraitMediaLinksMetaRow(rawRow: unknown): PortraitMediaLinksMetaRow | null {
   if (rawRow === null || rawRow === undefined || typeof rawRow !== 'object') {
     return null;
@@ -101,9 +137,12 @@ export function parsePortraitMediaLinksMetaRow(rawRow: unknown): PortraitMediaLi
   const rec = rawRow as Record<string, unknown>;
   const revId = Number(rec['backfilled_revision_id'] ?? 0);
   const complete = Number(rec['backfill_complete'] ?? 0) === 1;
+  const rawCursor = rec['entity_cursor_id'];
+  const entityCursor = typeof rawCursor === 'string' && rawCursor.length > 0 ? rawCursor : undefined;
   return {
     backfilledRevisionId: Number.isFinite(revId) && revId > 0 ? Math.floor(revId) : 0,
     backfillComplete: complete,
+    ...(entityCursor !== undefined ? { entityCursor } : {}),
   };
 }
 
@@ -213,7 +252,17 @@ export async function backfillPortraitMediaLinks(
         : 1;
   const nowIso = options?.nowIso ?? new Date().toISOString();
 
-  const metaRaw = await prepareD1Statement(db, PORTRAIT_MEDIA_LINKS_META_SQL).first<unknown>();
+  let hasEntityCursorColumn = true;
+  let metaRaw: unknown;
+  try {
+    metaRaw = await prepareD1Statement(db, PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL).first<unknown>();
+  } catch (error) {
+    if (!isMissingEntityCursorColumnError(error)) {
+      throw error;
+    }
+    hasEntityCursorColumn = false;
+    metaRaw = await prepareD1Statement(db, PORTRAIT_MEDIA_LINKS_META_SQL).first<unknown>();
+  }
   const meta = parsePortraitMediaLinksMetaRow(metaRaw);
   if (meta?.backfillComplete) {
     setD1SchemaCapability(db, 'portraitMediaLinks', true);
@@ -228,7 +277,7 @@ export async function backfillPortraitMediaLinks(
   }
 
   let watermarkRevId = meta?.backfilledRevisionId ?? 0;
-  let cursor = options?.entityCursor ?? '';
+  let cursor = options?.entityCursor ?? meta?.entityCursor ?? '';
   let entitiesScanned = 0;
   let linksInserted = 0;
   let batchesRun = 0;
@@ -279,11 +328,18 @@ export async function backfillPortraitMediaLinks(
       statements.push(prepareD1Statement(db, INSERT_PORTRAIT_MEDIA_LINKS_BATCH_SQL).bind(rowsJson));
     }
     statements.push(
-      prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_SQL).bind(
-        watermarkRevId,
-        isFinalBatch ? 1 : 0,
-        nowIso
-      )
+      hasEntityCursorColumn
+        ? prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL).bind(
+            watermarkRevId,
+            isFinalBatch ? 1 : 0,
+            nowIso,
+            isFinalBatch ? null : cursor
+          )
+        : prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_SQL).bind(
+            watermarkRevId,
+            isFinalBatch ? 1 : 0,
+            nowIso
+          )
     );
     await db.batch(statements);
 
@@ -314,7 +370,13 @@ export async function backfillPortraitMediaLinks(
     };
   }
 
-  await prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_SQL).bind(watermarkRevId, 1, nowIso).run();
+  if (hasEntityCursorColumn) {
+    await prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL)
+      .bind(watermarkRevId, 1, nowIso, null)
+      .run();
+  } else {
+    await prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_SQL).bind(watermarkRevId, 1, nowIso).run();
+  }
   setD1SchemaCapability(db, 'portraitMediaLinks', true);
   setD1SchemaCapability(db, 'portraitMediaLinksTable', true);
   setD1SchemaCapability(db, 'portraitMediaLinksMetaSeeded', true);

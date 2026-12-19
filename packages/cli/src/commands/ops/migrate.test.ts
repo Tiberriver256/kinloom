@@ -240,6 +240,8 @@ function createFullyMigratedCoreState(): MockD1State {
       ['revisions', new Set(['change_kind', 'include_in_digest'])],
       ['magic_links', new Set(['next_path'])],
       ['users', new Set(['calendar_token_nonce', 'podcast_token_nonce'])],
+      ['media_url_references_meta', new Set(['entity_cursor_type', 'entity_cursor_id'])],
+      ['portrait_media_links_meta', new Set(['entity_cursor_id'])],
     ]),
     trackedMigrations: new Set(),
     pluginLedger: [],
@@ -271,6 +273,7 @@ describe('kinloom migrate', () => {
       '0016_user_podcast_token_nonce.sql',
       '0017_discussion_threads_and_viewer_role.sql',
       '0018_portrait_media_links.sql',
+      '0019_backfill_entity_cursors.sql',
     ]);
     expect(migrations[0]!.requirements.isInitialSchema).toBe(true);
     expect(migrations[0]!.requirements.createdTables).toContain('revisions');
@@ -372,6 +375,7 @@ database_name = "example-toml-db" # archive database
       '0016_user_podcast_token_nonce.sql',
       '0017_discussion_threads_and_viewer_role.sql',
       '0018_portrait_media_links.sql',
+      '0019_backfill_entity_cursors.sql',
     ]);
     expect(calls.every((c) => !c.args.includes('--file'))).toBe(true);
     expect(calls.every((c) => c.args.includes('--remote'))).toBe(true);
@@ -431,6 +435,7 @@ database_name = "example-toml-db" # archive database
       '0016_user_podcast_token_nonce.sql',
       '0017_discussion_threads_and_viewer_role.sql',
       '0018_portrait_media_links.sql',
+      '0019_backfill_entity_cursors.sql',
     ]);
     expect(first.applied.map((m) => [m.id, m.satisfiedBy])).toEqual([
       ['0001_initial.sql', 'schema'],
@@ -451,10 +456,11 @@ database_name = "example-toml-db" # archive database
       ['0016_user_podcast_token_nonce.sql', 'applied_now'],
       ['0017_discussion_threads_and_viewer_role.sql', 'applied_now'],
       ['0018_portrait_media_links.sql', 'applied_now'],
+      ['0019_backfill_entity_cursors.sql', 'applied_now'],
     ]);
 
     const fileExecs = calls.filter((c) => c.args.includes('--file'));
-    expect(fileExecs).toHaveLength(17);
+    expect(fileExecs).toHaveLength(18);
     expect(path.basename(fileExecs[0]!.args[fileExecs[0]!.args.indexOf('--file') + 1]!)).toBe(
       '0002_pronunciations.sql'
     );
@@ -489,7 +495,7 @@ database_name = "example-toml-db" # archive database
     expect(second.verified).toBe(true);
     expect(second.executed).toEqual([]);
     expect(second.pending).toEqual([]);
-    expect(second.applied).toHaveLength(18);
+    expect(second.applied).toHaveLength(19);
     const secondCalls = calls.slice(callCountBeforeSecond);
     expect(secondCalls.every((c) => !c.args.includes('--file'))).toBe(true);
   });
@@ -554,6 +560,8 @@ database_name = "example-toml-db" # archive database
         ['revisions', new Set(['change_kind', 'include_in_digest'])],
         ['magic_links', new Set(['next_path'])],
         ['users', new Set(['calendar_token_nonce', 'podcast_token_nonce'])],
+        ['media_url_references_meta', new Set(['entity_cursor_type', 'entity_cursor_id'])],
+        ['portrait_media_links_meta', new Set(['entity_cursor_id'])],
       ]),
       trackedMigrations: new Set(),
     };
@@ -729,6 +737,8 @@ database_name = "example-toml-db" # archive database
         ['revisions', new Set(['change_kind', 'include_in_digest'])],
         ['magic_links', new Set(['next_path'])],
         ['users', new Set(['calendar_token_nonce', 'podcast_token_nonce'])],
+        ['media_url_references_meta', new Set(['entity_cursor_type', 'entity_cursor_id'])],
+        ['portrait_media_links_meta', new Set(['entity_cursor_id'])],
       ]),
       trackedMigrations: new Set(),
       pluginLedger: [],
@@ -1183,7 +1193,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       });
       expect(first.ok).toBe(true);
       expect(first.verified).toBe(true);
-      expect(first.executed).toHaveLength(18);
+      expect(first.executed).toHaveLength(19);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
         'book_publishing/0002_book_publishing_state',

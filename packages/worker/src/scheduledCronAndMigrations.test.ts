@@ -100,6 +100,7 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
       DB_LAZY_ACTIVATE: 'p2a3-lazy-activate',
       DB_LAZY_CRON: 'p2a3-lazy-cron',
       DB_MIGRATOR_UNIT: 'p2a3-migrator-unit',
+      DB_BG_CATCHUP: 'p2a3-bg-catchup',
     },
     r2Buckets: ['MEDIA_BUCKET'],
   });
@@ -496,6 +497,102 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
       expect(await migrator(db, plugins, clock)).toBe(false);
       expect(prepareSpy).not.toHaveBeenCalled();
       prepareSpy.mockRestore();
+    });
+  });
+
+  describe('post-deploy background backfill catch-up on fetch()', () => {
+    it('runs bounded catch-up via ctx.waitUntil at most once per isolate per D1Database when backfills are incomplete', async () => {
+      const db = (await mf.getD1Database('DB_BG_CATCHUP')) as unknown as D1Database;
+      await ensureD1SchemaBootstrapped(db);
+
+      // Simulate an upgraded archive with pre-existing entities and stuck backfill_complete = 0
+      await db
+        .prepare(
+          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+           VALUES ('media', 'med_bg_1', NULL, '{"id":"med_bg_1","kind":"portrait","person_id":"per_bg_1","file":"/media/bg1.jpg","caption":"BG"}', 1, 1, NULL, '2026-12-06T12:00:00Z')`
+        )
+        .run();
+      await db
+        .prepare(
+          `UPDATE media_url_references_meta SET backfill_complete = 0, entity_cursor_type = NULL, entity_cursor_id = NULL WHERE id = 1`
+        )
+        .run();
+      await db
+        .prepare(
+          `UPDATE portrait_media_links_meta SET backfill_complete = 0, entity_cursor_id = NULL WHERE id = 1`
+        )
+        .run();
+
+      // Use a fresh wrapper object for D1Database so schema capabilities start fresh as on a new isolate deploy
+      const isolateDb: D1Database = {
+        prepare: (query) => db.prepare(query),
+        batch: (statements) => db.batch(statements),
+        exec: (query) => db.exec(query),
+      };
+
+      const worker = createCloudflareWorker({
+        siteConfig: makeSiteConfig(),
+        clock: new FixedClock('2026-12-06T15:00:00Z'),
+        autoBootstrapD1: true,
+      });
+      const env: KinloomWorkerEnv = {
+        DB: isolateDb,
+        MEDIA_BUCKET: bucket,
+        SESSION_SECRET: 'test-session-secret-at-least-32-chars-long',
+        ARCHIVE_MODE: 'public',
+      };
+
+      // Request without ctx stays clean and does not poison the WeakSet
+      const noCtxRes = await worker.fetch(new Request('https://alder.example.org/api/health'), env);
+      expect(noCtxRes.status).toBe(200);
+
+      // First request with ctx schedules exactly one background catch-up task
+      const waitUntilCalls: Promise<unknown>[] = [];
+      const ctx: ExecutionContext = {
+        waitUntil(promise) {
+          waitUntilCalls.push(promise);
+        },
+        passThroughOnException: vi.fn(),
+      };
+      const res1 = await worker.fetch(new Request('https://alder.example.org/api/health'), env, ctx);
+      expect(res1.status).toBe(200);
+      expect(waitUntilCalls).toHaveLength(1);
+      await Promise.all(waitUntilCalls);
+
+      // Both meta rows are now complete with NULL cursors and projected rows populated
+      const mediaMeta = await db
+        .prepare(
+          'SELECT backfill_complete, entity_cursor_type, entity_cursor_id FROM media_url_references_meta WHERE id = 1'
+        )
+        .first<{
+          backfill_complete: number;
+          entity_cursor_type: string | null;
+          entity_cursor_id: string | null;
+        }>();
+      expect(mediaMeta).toEqual({
+        backfill_complete: 1,
+        entity_cursor_type: null,
+        entity_cursor_id: null,
+      });
+
+      const portraitMeta = await db
+        .prepare('SELECT backfill_complete, entity_cursor_id FROM portrait_media_links_meta WHERE id = 1')
+        .first<{ backfill_complete: number; entity_cursor_id: string | null }>();
+      expect(portraitMeta).toEqual({
+        backfill_complete: 1,
+        entity_cursor_id: null,
+      });
+
+      const linkRow = await db
+        .prepare('SELECT person_id, media_entity_id FROM portrait_media_links WHERE person_id = ?')
+        .bind('per_bg_1')
+        .first<{ person_id: string; media_entity_id: string }>();
+      expect(linkRow).toEqual({ person_id: 'per_bg_1', media_entity_id: 'med_bg_1' });
+
+      // Second request on the same isolate schedules zero additional catch-up tasks
+      const res2 = await worker.fetch(new Request('https://alder.example.org/api/health'), env, ctx);
+      expect(res2.status).toBe(200);
+      expect(waitUntilCalls).toHaveLength(1);
     });
   });
 });

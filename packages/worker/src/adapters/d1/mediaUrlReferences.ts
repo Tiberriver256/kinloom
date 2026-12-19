@@ -42,6 +42,12 @@ export interface BackfillMediaUrlReferencesEntityCursor {
   readonly entityId: string;
 }
 
+export interface MediaUrlReferencesMetaRow {
+  readonly backfilledRevisionId: number;
+  readonly backfillComplete: boolean;
+  readonly entityCursor?: BackfillMediaUrlReferencesEntityCursor;
+}
+
 export interface BackfillMediaUrlReferencesOptions {
   /** Number of revision/entity rows processed per D1 batch (default: 200). */
   readonly batchSize?: number;
@@ -82,6 +88,9 @@ export const MEDIA_URL_REFERENCES_LOOKUP_SQL = `SELECT r.source_kind,
 
 export const MEDIA_URL_REFERENCES_META_SQL =
   'SELECT backfilled_revision_id, backfill_complete FROM media_url_references_meta WHERE id = 1';
+
+const MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL =
+  'SELECT backfilled_revision_id, backfill_complete, entity_cursor_type, entity_cursor_id FROM media_url_references_meta WHERE id = 1';
 
 /**
  * Seeds `media_url_references_meta` once on bootstrap or before the first atomic mutation:
@@ -129,6 +138,57 @@ const UPSERT_MEDIA_URL_REFERENCES_META_SQL = `INSERT INTO media_url_references_m
      ELSE 0
    END,
    updated_at = excluded.updated_at`;
+
+const UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL = `INSERT INTO media_url_references_meta (
+   id, backfilled_revision_id, backfill_complete, updated_at, entity_cursor_type, entity_cursor_id
+ ) VALUES (1, ?, ?, ?, ?, ?)
+ ON CONFLICT(id) DO UPDATE SET
+   backfilled_revision_id = CASE
+     WHEN excluded.backfilled_revision_id > media_url_references_meta.backfilled_revision_id
+       THEN excluded.backfilled_revision_id
+     ELSE media_url_references_meta.backfilled_revision_id
+   END,
+   backfill_complete = CASE
+     WHEN media_url_references_meta.backfill_complete = 1 OR excluded.backfill_complete = 1
+       THEN 1
+     ELSE 0
+   END,
+   updated_at = excluded.updated_at,
+   entity_cursor_type = CASE
+     WHEN media_url_references_meta.backfill_complete = 1 OR excluded.backfill_complete = 1
+       THEN NULL
+     WHEN excluded.entity_cursor_type IS NOT NULL
+       AND (
+         media_url_references_meta.entity_cursor_type IS NULL
+         OR excluded.entity_cursor_type > media_url_references_meta.entity_cursor_type
+         OR (
+           excluded.entity_cursor_type = media_url_references_meta.entity_cursor_type
+           AND COALESCE(excluded.entity_cursor_id, '') > COALESCE(media_url_references_meta.entity_cursor_id, '')
+         )
+       )
+       THEN excluded.entity_cursor_type
+     ELSE media_url_references_meta.entity_cursor_type
+   END,
+   entity_cursor_id = CASE
+     WHEN media_url_references_meta.backfill_complete = 1 OR excluded.backfill_complete = 1
+       THEN NULL
+     WHEN excluded.entity_cursor_type IS NOT NULL
+       AND (
+         media_url_references_meta.entity_cursor_type IS NULL
+         OR excluded.entity_cursor_type > media_url_references_meta.entity_cursor_type
+         OR (
+           excluded.entity_cursor_type = media_url_references_meta.entity_cursor_type
+           AND COALESCE(excluded.entity_cursor_id, '') > COALESCE(media_url_references_meta.entity_cursor_id, '')
+         )
+       )
+       THEN excluded.entity_cursor_id
+     ELSE media_url_references_meta.entity_cursor_id
+   END`;
+
+function isMissingEntityCursorColumnError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return msg.includes('no such column') && msg.includes('entity_cursor');
+}
 
 function collectNormalizedUrls(values: readonly unknown[]): string[] {
   const seen = new Set<string>();
@@ -300,18 +360,26 @@ export function buildInsertMediaUrlReferenceStatements(
   );
 }
 
-export function parseMediaUrlReferenceMetaRow(
-  raw: unknown
-): { readonly backfilledRevisionId: number; readonly backfillComplete: boolean } | null {
+export function parseMediaUrlReferenceMetaRow(raw: unknown): MediaUrlReferencesMetaRow | null {
   if (raw === null || typeof raw !== 'object') {
     return null;
   }
   const rec = raw as Record<string, unknown>;
   const rev = Number(rec['backfilled_revision_id'] ?? 0);
   const complete = Number(rec['backfill_complete'] ?? 0) === 1;
+  const cursorType = rec['entity_cursor_type'];
+  const cursorId = rec['entity_cursor_id'];
+  const entityCursor =
+    typeof cursorType === 'string' &&
+    cursorType.length > 0 &&
+    typeof cursorId === 'string' &&
+    cursorId.length > 0
+      ? { entityType: cursorType, entityId: cursorId }
+      : undefined;
   return {
     backfilledRevisionId: Number.isFinite(rev) ? rev : 0,
     backfillComplete: complete,
+    ...(entityCursor !== undefined ? { entityCursor } : {}),
   };
 }
 
@@ -448,7 +516,17 @@ export async function backfillMediaUrlReferences(
         : 1;
   const nowIso = options?.nowIso ?? new Date().toISOString();
 
-  const metaRaw = await prepareD1Statement(db, MEDIA_URL_REFERENCES_META_SQL).first<unknown>();
+  let hasEntityCursorColumns = true;
+  let metaRaw: unknown;
+  try {
+    metaRaw = await prepareD1Statement(db, MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL).first<unknown>();
+  } catch (error) {
+    if (!isMissingEntityCursorColumnError(error)) {
+      throw error;
+    }
+    hasEntityCursorColumns = false;
+    metaRaw = await prepareD1Statement(db, MEDIA_URL_REFERENCES_META_SQL).first<unknown>();
+  }
   const meta = parseMediaUrlReferenceMetaRow(metaRaw);
   if (meta?.backfillComplete) {
     setD1SchemaCapability(db, 'mediaUrlReferences', true);
@@ -468,7 +546,8 @@ export async function backfillMediaUrlReferences(
   let entitiesScanned = 0;
   let referencesInserted = 0;
   let batchesRun = 0;
-  let finishedRevisions = options?.entityCursor !== undefined;
+  const initialEntityCursor = options?.entityCursor ?? meta?.entityCursor;
+  let finishedRevisions = initialEntityCursor !== undefined;
 
   while (!finishedRevisions && batchesRun < maxBatches) {
     const revRes = await prepareD1Statement(
@@ -545,8 +624,8 @@ export async function backfillMediaUrlReferences(
   }
 
   // Scan `entities` (including soft-deleted rows) to ensure rows created outside `revisions` are indexed.
-  let lastEntityType = options?.entityCursor?.entityType ?? '';
-  let lastEntityId = options?.entityCursor?.entityId ?? '';
+  let lastEntityType = initialEntityCursor?.entityType ?? '';
+  let lastEntityId = initialEntityCursor?.entityId ?? '';
   let finishedEntities = false;
 
   while (batchesRun < maxBatches) {
@@ -591,10 +670,22 @@ export async function backfillMediaUrlReferences(
     }
 
     const deduped = dedupeMediaUrlReferenceRows(extracted);
-    if (deduped.length > 0) {
-      await db.batch(buildInsertMediaUrlReferenceStatements(db, deduped));
-      referencesInserted += deduped.length;
+    const statements = buildInsertMediaUrlReferenceStatements(db, deduped);
+    if (hasEntityCursorColumns && lastEntityType.length > 0 && lastEntityId.length > 0) {
+      statements.push(
+        prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL).bind(
+          watermarkRevId,
+          0,
+          nowIso,
+          lastEntityType,
+          lastEntityId
+        )
+      );
     }
+    if (statements.length > 0) {
+      await db.batch(statements);
+    }
+    referencesInserted += deduped.length;
     entitiesScanned += entRows.length;
     batchesRun += 1;
 
@@ -625,7 +716,13 @@ export async function backfillMediaUrlReferences(
       : 0;
   const finalWatermark = Math.max(watermarkRevId, Number.isFinite(headRev) ? headRev : 0);
 
-  await prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_SQL).bind(finalWatermark, 1, nowIso).run();
+  if (hasEntityCursorColumns) {
+    await prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL)
+      .bind(finalWatermark, 1, nowIso, null, null)
+      .run();
+  } else {
+    await prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_SQL).bind(finalWatermark, 1, nowIso).run();
+  }
 
   setD1SchemaCapability(db, 'mediaUrlReferences', true);
   setD1SchemaCapability(db, 'mediaUrlReferencesTable', true);

@@ -29,6 +29,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       LEGACY_0013_DB: 'test-auto-bootstrap-legacy-0013',
       LEGACY_0014_DB: 'test-auto-bootstrap-legacy-0014',
       LEGACY_0017_DB: 'test-auto-bootstrap-legacy-0017',
+      LEGACY_0018_DB: 'test-auto-bootstrap-legacy-0018',
       LEGACY_MAGIC_FALLBACK_DB: 'test-auto-bootstrap-legacy-magic-fallback',
       PARITY_DB: 'test-auto-bootstrap-schema-parity',
     },
@@ -432,6 +433,99 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       backfilled_revision_id: 0,
       backfill_complete: 0,
     });
+    expect(await ensurePortraitMediaLinksSchema(legacyDb)).toBe(true);
+  });
+
+  it('heals pre-0019 databases missing entity_cursor columns on meta tables idempotently', async () => {
+    const legacyDb = (await mf.getD1Database('LEGACY_0018_DB')) as unknown as D1Database;
+    for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
+      if (sql.includes('CREATE TABLE IF NOT EXISTS media_url_references_meta')) {
+        await legacyDb
+          .prepare(
+            `CREATE TABLE IF NOT EXISTS media_url_references_meta (
+              id INTEGER PRIMARY KEY CHECK (id = 1),
+              backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+              backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+              updated_at TEXT NOT NULL
+            )`
+          )
+          .run();
+      } else if (sql.includes('CREATE TABLE IF NOT EXISTS portrait_media_links_meta')) {
+        await legacyDb
+          .prepare(
+            `CREATE TABLE IF NOT EXISTS portrait_media_links_meta (
+              id INTEGER PRIMARY KEY CHECK (id = 1),
+              backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+              backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+              updated_at TEXT NOT NULL
+            )`
+          )
+          .run();
+      } else {
+        await legacyDb.prepare(sql).run();
+      }
+    }
+
+    await legacyDb
+      .prepare(
+        `INSERT INTO media_url_references_meta (id, backfilled_revision_id, backfill_complete, updated_at)
+         VALUES (1, 120, 0, '2026-12-04T12:00:00Z')`
+      )
+      .run();
+    await legacyDb
+      .prepare(
+        `INSERT INTO portrait_media_links_meta (id, backfilled_revision_id, backfill_complete, updated_at)
+         VALUES (1, 120, 0, '2026-12-04T12:00:00Z')`
+      )
+      .run();
+
+    const fastBoot = await ensureD1SchemaBootstrapped(legacyDb);
+    expect(fastBoot.bootstrapped).toBe(false);
+
+    const mediaMetaCols = await legacyDb
+      .prepare('PRAGMA table_info(media_url_references_meta)')
+      .all<{ name: string }>();
+    expect(mediaMetaCols.results.map((c) => c.name)).toContain('entity_cursor_type');
+    expect(mediaMetaCols.results.map((c) => c.name)).toContain('entity_cursor_id');
+
+    const portraitMetaCols = await legacyDb
+      .prepare('PRAGMA table_info(portrait_media_links_meta)')
+      .all<{ name: string }>();
+    expect(portraitMetaCols.results.map((c) => c.name)).toContain('entity_cursor_id');
+
+    const mediaMeta = await legacyDb
+      .prepare(
+        'SELECT backfilled_revision_id, backfill_complete, entity_cursor_type, entity_cursor_id FROM media_url_references_meta WHERE id = 1'
+      )
+      .first<{
+        backfilled_revision_id: number;
+        backfill_complete: number;
+        entity_cursor_type: string | null;
+        entity_cursor_id: string | null;
+      }>();
+    expect(mediaMeta).toEqual({
+      backfilled_revision_id: 120,
+      backfill_complete: 0,
+      entity_cursor_type: null,
+      entity_cursor_id: null,
+    });
+
+    const portraitMeta = await legacyDb
+      .prepare(
+        'SELECT backfilled_revision_id, backfill_complete, entity_cursor_id FROM portrait_media_links_meta WHERE id = 1'
+      )
+      .first<{
+        backfilled_revision_id: number;
+        backfill_complete: number;
+        entity_cursor_id: string | null;
+      }>();
+    expect(portraitMeta).toEqual({
+      backfilled_revision_id: 120,
+      backfill_complete: 0,
+      entity_cursor_id: null,
+    });
+
+    expect(await ensureMediaUrlReferencesSchema(legacyDb)).toBe(true);
     expect(await ensurePortraitMediaLinksSchema(legacyDb)).toBe(true);
   });
 });

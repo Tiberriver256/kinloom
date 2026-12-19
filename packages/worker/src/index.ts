@@ -56,6 +56,7 @@ import {
   type PersistedWorkerRuntimeOptions,
   persistSiteRuntimeConfig,
 } from './adapters/d1/runtimeConfigStore.js';
+import { getD1SchemaCapability } from './adapters/d1/schemaCapabilities.js';
 import { probeD1SchemaMigrationLevel } from './adapters/d1/schemaProbe.js';
 import { D1PageVisitStatsStore } from './adapters/d1PageVisitStatsStore.js';
 import { createLazyD1PluginMigrator, D1PluginDatabaseFactory } from './adapters/d1PluginDatabase.js';
@@ -518,6 +519,60 @@ function resolveHealthCheckOrigin(
 }
 
 const d1PluginSettingsStoreByDb = new WeakMap<D1Database, D1PluginSettingsStore>();
+const BACKGROUND_BACKFILL_BATCH_SIZE = 500;
+const BACKGROUND_BACKFILL_MAX_BATCHES = 20;
+const mediaUrlRefsCatchupScheduledDbs = new WeakSet<D1Database>();
+const portraitMediaLinksCatchupScheduledDbs = new WeakSet<D1Database>();
+
+function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: ExecutionContext): void {
+  if (!ctx || db === null || (typeof db !== 'object' && typeof db !== 'function')) {
+    return;
+  }
+  const runMediaRefs =
+    !mediaUrlRefsCatchupScheduledDbs.has(db) &&
+    getD1SchemaCapability(db, 'mediaUrlReferencesTable') === true &&
+    getD1SchemaCapability(db, 'mediaUrlReferences') !== true;
+  const runPortraitLinks =
+    !portraitMediaLinksCatchupScheduledDbs.has(db) &&
+    getD1SchemaCapability(db, 'portraitMediaLinksTable') === true &&
+    getD1SchemaCapability(db, 'portraitMediaLinks') !== true;
+  if (!runMediaRefs && !runPortraitLinks) {
+    return;
+  }
+  if (runMediaRefs) {
+    mediaUrlRefsCatchupScheduledDbs.add(db);
+  }
+  if (runPortraitLinks) {
+    portraitMediaLinksCatchupScheduledDbs.add(db);
+  }
+  const nowIso = clock.nowIso();
+  ctx.waitUntil(
+    (async () => {
+      if (runMediaRefs) {
+        try {
+          await backfillMediaUrlReferences(db, {
+            batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+            maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
+            nowIso,
+          });
+        } catch {
+          // Non-fatal: pre-0015 schemas or transient D1 errors fall back safely to legacy lookup.
+        }
+      }
+      if (runPortraitLinks) {
+        try {
+          await backfillPortraitMediaLinks(db, {
+            batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+            maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
+            nowIso,
+          });
+        } catch {
+          // Non-fatal: pre-0018 schemas or transient D1 errors fall back safely to legacy lookup.
+        }
+      }
+    })()
+  );
+}
 
 /**
  * Memoizes one stateless {@link D1PluginSettingsStore} per `D1Database` binding inside a
@@ -879,7 +934,12 @@ export function createCloudflareWorker(
         },
       });
 
-      return server.fetch(request, ctx ? { waitUntil: (promise) => ctx.waitUntil(promise) } : undefined);
+      const response = await server.fetch(
+        request,
+        ctx ? { waitUntil: (promise) => ctx.waitUntil(promise) } : undefined
+      );
+      maybeScheduleBackgroundBackfill(env.DB, clock, ctx);
+      return response;
     },
 
     async scheduled(
@@ -894,7 +954,8 @@ export function createCloudflareWorker(
       const clock = options.clock ?? new SystemClock();
       try {
         await backfillMediaUrlReferences(env.DB, {
-          maxBatches: 10,
+          batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+          maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
           nowIso: clock.nowIso(),
         });
       } catch {
@@ -902,7 +963,8 @@ export function createCloudflareWorker(
       }
       try {
         await backfillPortraitMediaLinks(env.DB, {
-          maxBatches: 10,
+          batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+          maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
           nowIso: clock.nowIso(),
         });
       } catch {

@@ -44,6 +44,14 @@ const MEDIA_URL_REFERENCES_MIGRATION_SQL = readFileSync(
   resolve(THIS_DIR, '../../../migrations/0015_media_url_references.sql'),
   'utf8'
 );
+const PORTRAIT_MEDIA_LINKS_MIGRATION_SQL = readFileSync(
+  resolve(THIS_DIR, '../../../migrations/0018_portrait_media_links.sql'),
+  'utf8'
+);
+const BACKFILL_ENTITY_CURSORS_MIGRATION_SQL = readFileSync(
+  resolve(THIS_DIR, '../../../migrations/0019_backfill_entity_cursors.sql'),
+  'utf8'
+);
 
 const TEST_SITE_CONFIG: KinloomSiteConfig = KinloomSiteConfigSchema.parse({
   site: {
@@ -1509,6 +1517,166 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       expect(bf.complete).toBe(true);
       expect(getD1SchemaCapability(db, 'mediaUrlReferences')).toBe(true);
       expect(getD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded')).toBe(true);
+    } finally {
+      await mf.dispose();
+    }
+  });
+
+  it('persists Phase-2 entity cursors across bounded backfillMediaUrlReferences calls without passing entityCursor and converges to backfill_complete = 1', async () => {
+    expect(validateAdditiveMigrationSql(BACKFILL_ENTITY_CURSORS_MIGRATION_SQL).ok).toBe(true);
+
+    const mf = createMiniflareWorker({
+      d1Databases: { DB: 'kinloom-persisted-entity-cursor-db' },
+    });
+    try {
+      const db = (await mf.getD1Database('DB')) as unknown as D1Database;
+      await applySqlScript(db, INITIAL_MIGRATION_SQL);
+      await applySqlScript(db, STEWARD_REVIEWS_MIGRATION_SQL);
+      await applySqlScript(db, REVISION_BATCHES_MIGRATION_SQL);
+      await applySqlScript(db, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+      await applySqlScript(db, PORTRAIT_MEDIA_LINKS_MIGRATION_SQL);
+      await applySqlScript(db, BACKFILL_ENTITY_CURSORS_MIGRATION_SQL);
+
+      const clock = new FixedClock(new Date('2026-12-10T14:00:00.000Z'));
+      const repo = createD1ArchiveRepository(db, {
+        privacyConfig: TEST_SITE_CONFIG.privacy,
+        clock,
+      });
+
+      const pLiving = createSyntheticHistoricalPerson({
+        id: 'per_c_liv',
+        slug: 'sidney-cursor',
+        full_name: 'Sidney Jones',
+        birth_edtf: '1995-05-05',
+        is_living: true,
+        portrait_url: '/media/cursor-liv-portrait.jpg',
+      });
+      const pDec1 = createSyntheticHistoricalPerson({
+        id: 'per_c_dec1',
+        slug: 'zhang-cursor-1',
+        full_name: 'Zhang Wei',
+        birth_edtf: '1880-01-01',
+        death_edtf: '1950-01-01',
+        is_living: false,
+      });
+      const pDec2 = createSyntheticHistoricalPerson({
+        id: 'per_c_dec2',
+        slug: 'alex-cursor-2',
+        full_name: 'Alex Garcia',
+        birth_edtf: '1890-01-01',
+        death_edtf: '1960-01-01',
+        is_living: false,
+      });
+      const evt1 = createSyntheticEvent({
+        id: 'evt_c_01',
+        title: 'Family Gathering',
+        participants: [{ person_id: pLiving.id, role: 'principal' }],
+        photo_url: '/media/cursor-evt1.jpg',
+      });
+      const evt2 = createSyntheticEvent({
+        id: 'evt_c_02',
+        title: 'Census Record',
+        participants: [{ person_id: pDec1.id, role: 'principal' }],
+      });
+      const med1 = {
+        id: 'med_c_01',
+        kind: 'portrait',
+        person_id: pLiving.id,
+        file: '/media/cursor-med1.jpg',
+        caption: 'Living photo',
+      };
+      const med2 = {
+        id: 'med_c_02',
+        kind: 'portrait',
+        person_id: pDec1.id,
+        file: '/media/cursor-med2.jpg',
+        caption: 'Deceased photo',
+      };
+
+      // Seed 7 entities directly across event, media, and person plus a revision watermark at head_rev = 50
+      // with backfill_complete = 0 to reproduce the exact stuck Phase-2 production state.
+      const entitySeeds: Array<['event' | 'media' | 'person', string, string | null, unknown]> = [
+        ['event', evt1.id, null, evt1],
+        ['event', evt2.id, null, evt2],
+        ['media', med1.id, null, med1],
+        ['media', med2.id, null, med2],
+        ['person', pDec1.id, pDec1.slug, pDec1],
+        ['person', pDec2.id, pDec2.slug, pDec2],
+        ['person', pLiving.id, pLiving.slug, pLiving],
+      ];
+      for (const [entityType, entityId, slug, payload] of entitySeeds) {
+        await db
+          .prepare(
+            `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, updated_at)
+             VALUES (?, ?, ?, ?, 50, 1, '2026-12-10T12:00:00.000Z')`
+          )
+          .bind(entityType, entityId, slug, JSON.stringify(payload))
+          .run();
+      }
+      await db
+        .prepare(
+          `INSERT INTO media_url_references_meta (id, backfilled_revision_id, backfill_complete, updated_at)
+           VALUES (1, 50, 0, '2026-12-10T12:00:00.000Z')`
+        )
+        .run();
+
+      const observedCursors: Array<{ type: string | null; id: string | null }> = [];
+      let latest = { complete: false };
+      let ticks = 0;
+      while (!latest.complete && ticks < 10) {
+        latest = await backfillMediaUrlReferences(db, {
+          batchSize: 2,
+          maxBatches: 1,
+          nowIso: clock.nowIso(),
+        });
+        const metaRow = await db
+          .prepare(
+            'SELECT backfill_complete, entity_cursor_type, entity_cursor_id FROM media_url_references_meta WHERE id = 1'
+          )
+          .first<{
+            backfill_complete: number;
+            entity_cursor_type: string | null;
+            entity_cursor_id: string | null;
+          }>();
+        observedCursors.push({
+          type: metaRow?.entity_cursor_type ?? null,
+          id: metaRow?.entity_cursor_id ?? null,
+        });
+        ticks += 1;
+      }
+
+      expect(latest.complete).toBe(true);
+      expect(ticks).toBe(4);
+      expect(observedCursors).toEqual([
+        { type: 'event', id: 'evt_c_02' },
+        { type: 'media', id: 'med_c_02' },
+        { type: 'person', id: 'per_c_dec2' },
+        { type: null, id: null },
+      ]);
+
+      const finalMeta = await db
+        .prepare(
+          'SELECT backfilled_revision_id, backfill_complete, entity_cursor_type, entity_cursor_id FROM media_url_references_meta WHERE id = 1'
+        )
+        .first<{
+          backfilled_revision_id: number;
+          backfill_complete: number;
+          entity_cursor_type: string | null;
+          entity_cursor_id: string | null;
+        }>();
+      expect(finalMeta).toEqual({
+        backfilled_revision_id: 50,
+        backfill_complete: 1,
+        entity_cursor_type: null,
+        entity_cursor_id: null,
+      });
+      expect(getD1SchemaCapability(db, 'mediaUrlReferences')).toBe(true);
+
+      // Indexed lookups now cover all 3 entity types including the last entity scanned on tick 4
+      expect(await repo.isMediaUrlLinkedToLiving!('/media/cursor-evt1.jpg')).toBe(true);
+      expect(await repo.isMediaUrlLinkedToLiving!('/media/cursor-med1.jpg')).toBe(true);
+      expect(await repo.isMediaUrlLinkedToLiving!('/media/cursor-liv-portrait.jpg')).toBe(true);
+      expect(await repo.isMediaUrlLinkedToLiving!('/media/cursor-med2.jpg')).toBe(false);
     } finally {
       await mf.dispose();
     }

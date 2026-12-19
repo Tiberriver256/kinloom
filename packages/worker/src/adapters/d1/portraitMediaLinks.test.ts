@@ -31,6 +31,7 @@ const MIGRATION_FILES = [
   '0016_user_podcast_token_nonce.sql',
   '0017_discussion_threads_and_viewer_role.sql',
   '0018_portrait_media_links.sql',
+  '0019_backfill_entity_cursors.sql',
 ] as const;
 
 async function applySqlFile(db: D1Database, fileName: string): Promise<void> {
@@ -63,6 +64,8 @@ describe('portrait_media_links projection table (Miniflare D1)', () => {
       MIGRATED_DB: 'test-portrait-links-migrated',
       LIFECYCLE_DB: 'test-portrait-links-lifecycle',
       BACKFILL_DB: 'test-portrait-links-backfill',
+      PERSISTED_CURSOR_DB: 'test-portrait-links-persisted-cursor',
+      PRE_0019_DB: 'test-portrait-links-pre-0019',
       LEGACY_PRE_0018_DB: 'test-portrait-links-pre-0018',
     },
   });
@@ -71,7 +74,7 @@ describe('portrait_media_links projection table (Miniflare D1)', () => {
     await mf.dispose();
   });
 
-  it('EXPLAIN QUERY PLAN across migrations 0001-0018 uses portrait_media_links primary key search with zero scan of entities', async () => {
+  it('EXPLAIN QUERY PLAN across migrations 0001-0019 uses portrait_media_links primary key search with zero scan of entities', async () => {
     const db = (await mf.getD1Database('MIGRATED_DB')) as unknown as D1Database;
     for (const file of MIGRATION_FILES) {
       await applySqlFile(db, file);
@@ -365,5 +368,95 @@ describe('portrait_media_links projection table (Miniflare D1)', () => {
 
     const portraits = await (repo.listPortraitMediaForPerson?.('per_stale_person') ?? Promise.resolve([]));
     expect(portraits).toEqual([]);
+  });
+
+  it('persists entity_cursor_id across bounded backfillPortraitMediaLinks calls without passing entityCursor and converges to backfill_complete = 1', async () => {
+    const db = (await mf.getD1Database('PERSISTED_CURSOR_DB')) as unknown as D1Database;
+    for (const file of MIGRATION_FILES) {
+      await applySqlFile(db, file);
+    }
+    const clock = new FixedClock('2026-12-10T13:00:00Z');
+    const repo = createD1ArchiveRepository(db, { clock });
+
+    const mediaRows = [
+      { id: 'med_c01', kind: 'portrait', person_id: 'per_1', file: '/media/c01.jpg', caption: 'C1' },
+      { id: 'med_c02', kind: 'portrait', person_id: 'per_1', file: '/media/c02.jpg', caption: 'C2' },
+      { id: 'med_c03', kind: 'portrait', person_id: 'per_2', file: '/media/c03.jpg', caption: 'C3' },
+      { id: 'med_c04', kind: 'document', person_id: 'per_1', file: '/media/c04.pdf', caption: 'Doc' },
+      { id: 'med_c05', kind: 'portrait', person_id: 'per_1', file: '/media/c05.jpg', caption: 'C5' },
+      { id: 'med_c06', kind: 'portrait', person_id: 'per_2', file: '/media/c06.jpg', caption: 'C6' },
+    ];
+    for (const payload of mediaRows) {
+      await db
+        .prepare(
+          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+           VALUES ('media', ?, NULL, ?, 10, 1, NULL, '2026-12-01T00:00:00Z')`
+        )
+        .bind(payload.id, JSON.stringify(payload))
+        .run();
+    }
+
+    const observedCursors: Array<string | null> = [];
+    let latest = { complete: false };
+    let ticks = 0;
+    while (!latest.complete && ticks < 10) {
+      latest = await backfillPortraitMediaLinks(db, {
+        batchSize: 2,
+        maxBatches: 1,
+        nowIso: clock.nowIso(),
+      });
+      const metaRow = await db
+        .prepare('SELECT backfill_complete, entity_cursor_id FROM portrait_media_links_meta WHERE id = 1')
+        .first<{ backfill_complete: number; entity_cursor_id: string | null }>();
+      observedCursors.push(metaRow?.entity_cursor_id ?? null);
+      ticks += 1;
+    }
+
+    expect(latest.complete).toBe(true);
+    expect(ticks).toBe(4);
+    expect(observedCursors).toEqual(['med_c02', 'med_c04', 'med_c06', null]);
+
+    const finalMeta = await db
+      .prepare(
+        'SELECT backfilled_revision_id, backfill_complete, entity_cursor_id FROM portrait_media_links_meta WHERE id = 1'
+      )
+      .first<{
+        backfilled_revision_id: number;
+        backfill_complete: number;
+        entity_cursor_id: string | null;
+      }>();
+    expect(finalMeta).toEqual({
+      backfilled_revision_id: 10,
+      backfill_complete: 1,
+      entity_cursor_id: null,
+    });
+    expect(getD1SchemaCapability(db, 'portraitMediaLinks')).toBe(true);
+    expect(
+      (await (repo.listPortraitMediaForPerson?.('per_1') ?? Promise.resolve([]))).map((m) => m.id)
+    ).toEqual(['med_c01', 'med_c02', 'med_c05']);
+    expect(
+      (await (repo.listPortraitMediaForPerson?.('per_2') ?? Promise.resolve([]))).map((m) => m.id)
+    ).toEqual(['med_c03', 'med_c06']);
+  });
+
+  it('falls back cleanly during backfillPortraitMediaLinks on pre-0019 schemas without entity_cursor_id', async () => {
+    const db = (await mf.getD1Database('PRE_0019_DB')) as unknown as D1Database;
+    for (const file of MIGRATION_FILES.slice(0, -1)) {
+      await applySqlFile(db, file);
+    }
+    await db
+      .prepare(
+        `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+         VALUES ('media', 'med_pre19', NULL, '{"id":"med_pre19","kind":"portrait","person_id":"per_pre19","file":"/media/pre19.jpg","caption":"Pre19"}', 5, 1, NULL, '2026-12-01T00:00:00Z')`
+      )
+      .run();
+
+    const result = await backfillPortraitMediaLinks(db, { nowIso: '2026-12-10T13:05:00Z' });
+    expect(result).toEqual({
+      complete: true,
+      backfilledRevisionId: 5,
+      entitiesScanned: 1,
+      linksInserted: 1,
+    });
   });
 });
