@@ -18,6 +18,8 @@ export interface SerializePodcastFeedOptions {
   readonly buildDate?: Date | undefined;
   /** Optional capability token appended to each `/api/podcast/audio/...` enclosure URL. */
   readonly token?: string | null | undefined;
+  /** Optional square cover artwork URL emitted as `<itunes:image>` and `<image>` at the channel level. */
+  readonly artworkUrl?: string | null | undefined;
 }
 
 function escapeXml(value: string): string {
@@ -89,6 +91,19 @@ export function buildPodcastEnclosureUrl(params: {
   return baseUrl;
 }
 
+export function buildPodcastArtworkUrl(params: {
+  readonly siteOrigin: string;
+  readonly token?: string | null | undefined;
+}): string {
+  const cleanOrigin = stripTrailingSlashes(params.siteOrigin);
+  const baseUrl = `${cleanOrigin}/api/podcast/artwork.png`;
+  const trimmedToken = params.token?.trim();
+  if (trimmedToken) {
+    return `${baseUrl}?token=${encodeURIComponent(trimmedToken)}`;
+  }
+  return baseUrl;
+}
+
 /**
  * Serializes extracted {@link PodcastEpisode} records into a standards-compliant
  * RSS 2.0 + iTunes + Podcast Index XML document.
@@ -101,6 +116,7 @@ export function serializePodcastFeedXml(
   const buildDate = options.buildDate ?? new Date();
   const language = options.language?.trim() || 'en';
   const author = options.author?.trim() || options.title.trim();
+  const channelArtworkUrl = options.artworkUrl?.trim() || null;
 
   const lines: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -118,6 +134,15 @@ export function serializePodcastFeedXml(
     '    <itunes:explicit>false</itunes:explicit>',
   ];
 
+  if (channelArtworkUrl) {
+    lines.push(`    <itunes:image href="${escapeXml(channelArtworkUrl)}" />`);
+    lines.push('    <image>');
+    lines.push(`      <url>${escapeXml(channelArtworkUrl)}</url>`);
+    lines.push(`      <title>${escapeXml(options.title)}</title>`);
+    lines.push(`      <link>${escapeXml(cleanOrigin)}</link>`);
+    lines.push('    </image>');
+  }
+
   for (const episode of episodes) {
     const enclosureUrl = buildPodcastEnclosureUrl({
       siteOrigin: cleanOrigin,
@@ -126,6 +151,7 @@ export function serializePodcastFeedXml(
     });
     const itemLink = `${cleanOrigin}${episode.canonicalPath}`;
     const pubDate = resolveEpisodePubDate(episode.pubDateIso, buildDate);
+    const itemArtworkUrl = episode.artworkUrl?.trim() || null;
 
     lines.push('    <item>');
     lines.push(`      <title>${escapeXml(episode.title)}</title>`);
@@ -143,6 +169,9 @@ export function serializePodcastFeedXml(
     }
     if (episode.author) {
       lines.push(`      <itunes:author>${escapeXml(episode.author)}</itunes:author>`);
+    }
+    if (itemArtworkUrl) {
+      lines.push(`      <itunes:image href="${escapeXml(itemArtworkUrl)}" />`);
     }
     lines.push('    </item>');
   }

@@ -312,6 +312,14 @@ export type {
 export { useRovingTabIndex } from './hooks/keyboardNav.js';
 export type { UseDocumentTitleOptions } from './hooks/useDocumentTitle.js';
 export { formatDocumentTitle, useDocumentTitle } from './hooks/useDocumentTitle.js';
+export type {
+  BuildSafeMediaSessionArtworkOptions,
+  MediaSessionActionHandlers,
+  MediaSessionArtworkItem,
+  SupportedMediaSessionAction,
+  UseMediaSessionOptions,
+} from './hooks/useMediaSession.js';
+export { buildSafeMediaSessionArtwork, useMediaSession } from './hooks/useMediaSession.js';
 export type { ThemePreferenceState } from './hooks/useThemePreference.js';
 export {
   applyThemeToDocument,

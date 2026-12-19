@@ -3,7 +3,13 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseKinloomConfig, type RawPerson, renderOgCardSvg } from '@kinloom/core';
+import {
+  KINLOOM_PODCAST_ARTWORK_SIZE,
+  parseKinloomConfig,
+  type RawPerson,
+  renderOgCardSvg,
+  renderPodcastArtworkSvg,
+} from '@kinloom/core';
 import { handleDynamicOgRequest, signOgPreviewKey } from '@kinloom/server';
 import { build as esbuildBuild } from 'esbuild';
 import type { Miniflare } from 'miniflare';
@@ -114,6 +120,23 @@ describe('worker dynamic OG WASM PNG rasterizer and cache', () => {
     expect(PNG_MAGIC.every((b, idx) => png[idx] === b)).toBe(true);
     expect(readPngDimensions(png)).toEqual({ width: 1200, height: 630 });
     expect(png.byteLength).toBeGreaterThan(5_000);
+  });
+
+  it('rasterizes 1400x1400 podcast cover artwork PNG via @resvg/resvg-wasm', async () => {
+    const rasterizer = createResvgOgImageRasterizer();
+    const svg = renderPodcastArtworkSvg({
+      title: 'Alder Family Archive',
+      subtitle: 'Narratives, oral histories, and documentaries',
+      accent: '#2F5245',
+    });
+
+    const png = await rasterizer.rasterizeSvgToPng(svg, {
+      width: KINLOOM_PODCAST_ARTWORK_SIZE,
+      height: KINLOOM_PODCAST_ARTWORK_SIZE,
+    });
+    expect(PNG_MAGIC.every((b, idx) => png[idx] === b)).toBe(true);
+    expect(readPngDimensions(png)).toEqual({ width: 1400, height: 1400 });
+    expect(png.byteLength).toBeGreaterThan(10_000);
   });
 
   it('serves /og/site.png, /og/person/:id.png, and caches public PNGs without re-running WASM', async () => {

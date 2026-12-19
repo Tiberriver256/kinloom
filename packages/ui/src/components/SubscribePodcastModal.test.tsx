@@ -62,7 +62,7 @@ describe('buildPodcastFeedUrls', () => {
 
     const fallback = buildPodcastFeedUrls({
       baseFeedUrl: ':::invalid-url:::',
-      kinds: ['biography', 'family_story', 'memoir'],
+      kinds: ['biography', 'family_story', 'memoir', 'documentary'],
     });
     expect(fallback.httpsUrl).toContain('/api/podcast/feed.xml');
     expect(fallback.httpsUrl).not.toContain('kinds=');
@@ -113,15 +113,16 @@ describe('SubscribePodcastModal', () => {
     expect(modal?.textContent).toContain('Subscribe to Family Podcast');
     expect(modal?.textContent).toContain('Public archive feed: living relatives are automatically excluded');
 
-    // Uncheck Memoirs
+    // Verify all 4 categories including Documentaries, then uncheck Memoirs
     const checkboxes = Array.from(modal!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
-    expect(checkboxes).toHaveLength(3);
+    expect(checkboxes).toHaveLength(4);
+    expect(modal?.textContent).toContain('Documentaries');
     await act(async () => {
       checkboxes[2]!.click();
     });
 
     const input = modal!.querySelector<HTMLInputElement>('input[type="text"]')!;
-    expect(input.value).toContain('kinds=biography%2Cfamily_story');
+    expect(input.value).toContain('kinds=biography%2Cfamily_story%2Cdocumentary');
 
     const copyBtn = Array.from(modal!.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Copy Link')
@@ -381,6 +382,7 @@ describe('SubscribePodcastModal', () => {
     await act(async () => {
       checkboxes[1]!.click();
       checkboxes[2]!.click();
+      checkboxes[3]!.click();
       // Attempting to uncheck the final checked box keeps it checked
       checkboxes[0]!.click();
     });

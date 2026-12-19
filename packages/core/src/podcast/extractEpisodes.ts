@@ -21,8 +21,9 @@ import {
 } from '../privacy/policy.js';
 import type { PrivacyConfig } from '../schemas/config.js';
 import type { Narrative, RawPerson } from '../schemas/entities.js';
+import type { DocumentaryStory } from '../schemas/stories.js';
 
-export const PODCAST_EPISODE_KINDS = ['biography', 'family_story', 'memoir'] as const;
+export const PODCAST_EPISODE_KINDS = ['biography', 'family_story', 'memoir', 'documentary'] as const;
 export type PodcastEpisodeKind = (typeof PODCAST_EPISODE_KINDS)[number];
 
 export interface PodcastAudioMeta {
@@ -48,14 +49,17 @@ export interface PodcastEpisode {
   readonly sizeBytes: number;
   readonly durationSeconds: number | null;
   readonly pubDateIso: string | null;
+  readonly artworkUrl?: string | null | undefined;
 }
 
 export interface ExtractPodcastEpisodesInput {
   readonly people: readonly RawPerson[];
   readonly narratives: readonly Narrative[];
+  /** Optional narrated documentary stories to index as `documentary` episodes. */
+  readonly stories?: readonly DocumentaryStory[] | undefined;
   readonly privacy?: Partial<PrivacyConfig> | undefined;
   readonly referenceYear: number;
-  /** Subset of episode kinds to include (defaults to all three). */
+  /** Subset of episode kinds to include (defaults to all four). */
   readonly kinds?: readonly PodcastEpisodeKind[] | undefined;
 }
 
@@ -259,11 +263,13 @@ export function extractPodcastEpisodes(input: ExtractPodcastEpisodesInput): Podc
   );
 
   const peopleById = new Map<string, RawPerson>();
+  const peopleBySlug = new Map<string, RawPerson>();
   const livingPersonIds = new Set<string>();
   const effectivePeople: Pick<RawPerson, 'is_living' | 'full_name' | 'alt_names'>[] = [];
 
   for (const person of input.people) {
     peopleById.set(person.id, person);
+    peopleBySlug.set(person.slug, person);
     const isLiving =
       resolveEffectiveLiving(person, input.privacy, input.referenceYear) ||
       person.full_name.trim().toLowerCase() === 'living';
@@ -280,6 +286,18 @@ export function extractPodcastEpisodes(input: ExtractPodcastEpisodesInput): Podc
   const livingNames = collectLivingNames(effectivePeople, { excludeDeceasedNamesakes: true });
   const livingPattern = compileLivingNamePattern(livingNames);
 
+  const livingNarrativeIds = new Set<string>();
+  const livingNarrativeSlugs = new Set<string>();
+  for (const narrative of input.narratives) {
+    const linksLiving =
+      (narrative.subject_person_id && livingPersonIds.has(narrative.subject_person_id)) ||
+      narrative.person_ids.some((pid) => livingPersonIds.has(pid));
+    if (linksLiving) {
+      livingNarrativeIds.add(narrative.id);
+      livingNarrativeSlugs.add(narrative.slug);
+    }
+  }
+
   const episodes: PodcastEpisode[] = [];
 
   for (const narrative of input.narratives) {
@@ -293,10 +311,7 @@ export function extractPodcastEpisodes(input: ExtractPodcastEpisodesInput): Podc
       continue;
     }
 
-    if (narrative.subject_person_id && livingPersonIds.has(narrative.subject_person_id)) {
-      continue;
-    }
-    if (narrative.person_ids.some((pid) => livingPersonIds.has(pid))) {
+    if (livingNarrativeIds.has(narrative.id)) {
       continue;
     }
 
@@ -329,6 +344,64 @@ export function extractPodcastEpisodes(input: ExtractPodcastEpisodesInput): Podc
       durationSeconds: audioMeta.durationSeconds ?? null,
       pubDateIso: narrative.updated_at?.trim() || null,
     });
+  }
+
+  if (activeKinds.has('documentary') && input.stories && input.stories.length > 0) {
+    for (const story of input.stories) {
+      if (story.format !== 'documentary' || !story.audio?.asset) {
+        continue;
+      }
+      const mediaKey = normalizePodcastMediaKey(story.audio.asset);
+      if (!mediaKey) {
+        continue;
+      }
+      if (livingNarrativeIds.has(story.id) || livingNarrativeSlugs.has(story.slug)) {
+        continue;
+      }
+      const subjectPerson = peopleById.get(story.personId) ?? peopleBySlug.get(story.personId);
+      if (
+        livingPersonIds.has(story.personId) ||
+        (subjectPerson && livingPersonIds.has(subjectPerson.id)) ||
+        story.personName?.trim().toLowerCase() === 'living'
+      ) {
+        continue;
+      }
+
+      const rawTitle = story.title.trim();
+      const title = livingPattern ? scrubLivingNames(rawTitle, livingPattern) : rawTitle;
+      const rawSummary = story.summary.trim();
+      const scrubbedSummary = livingPattern ? scrubLivingNames(rawSummary, livingPattern) : rawSummary;
+      const description =
+        scrubbedSummary.length <= MAX_DESCRIPTION_LENGTH
+          ? scrubbedSummary
+          : `${scrubbedSummary.slice(0, MAX_DESCRIPTION_LENGTH - 1).trimEnd()}…`;
+      const rawAuthor = subjectPerson?.full_name.trim() || story.author?.trim() || '';
+      const author = rawAuthor
+        ? (livingPattern ? scrubLivingNames(rawAuthor, livingPattern).trim() : rawAuthor) || null
+        : null;
+      const durationSeconds =
+        typeof story.audio.durationMs === 'number' &&
+        Number.isFinite(story.audio.durationMs) &&
+        story.audio.durationMs > 0
+          ? Math.round(story.audio.durationMs / 1000)
+          : null;
+
+      episodes.push({
+        guid: `kinloom:podcast:story:${story.id}:${mediaKey}`,
+        narrativeId: story.id,
+        narrativeSlug: story.slug,
+        kind: 'documentary',
+        title,
+        description,
+        author,
+        canonicalPath: `/stories/${encodeURIComponent(story.slug)}`,
+        mediaKey,
+        mimeType: resolveAudioMimeTypeFromPath(mediaKey),
+        sizeBytes: 0,
+        durationSeconds,
+        pubDateIso: story.publishedAt?.trim() || null,
+      });
+    }
   }
 
   episodes.sort((a, b) => {

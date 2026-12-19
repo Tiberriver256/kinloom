@@ -8,6 +8,7 @@ import {
   KINLOOM_BRAND_PALETTE,
   KINLOOM_ICON_SIZES,
   KINLOOM_OG_DIMENSIONS,
+  KINLOOM_PODCAST_ARTWORK_SIZE,
   normalizeHex,
   type RenderFaviconSvgOptions,
   relativeLuminance,
@@ -17,6 +18,7 @@ import {
   renderKinloomMarkPaths,
   renderLightFaviconSvg,
   renderOgCardSvg,
+  renderPodcastArtworkSvg,
 } from './brandkitSvg.js';
 import { edtfYear } from './edtf.js';
 import { isPersonLivingPublic, resolveEffectiveLiving } from './privacy.js';
@@ -40,6 +42,7 @@ export {
   KINLOOM_BRAND_PALETTE,
   KINLOOM_ICON_SIZES,
   KINLOOM_OG_DIMENSIONS,
+  KINLOOM_PODCAST_ARTWORK_SIZE,
   type RenderFaviconSvgOptions,
   relativeLuminance,
   renderDarkFaviconSvg,
@@ -48,6 +51,7 @@ export {
   renderKinloomMarkPaths,
   renderLightFaviconSvg,
   renderOgCardSvg,
+  renderPodcastArtworkSvg,
 };
 
 export interface ResolvedBrandSpec {

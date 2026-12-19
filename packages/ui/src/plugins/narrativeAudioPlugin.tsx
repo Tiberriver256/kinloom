@@ -197,6 +197,8 @@ export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions 
     if (!meta) {
       return null;
     }
+    const rawPortrait = ctx.person ? (ctx.person.thumb_url ?? ctx.person.portrait_url ?? null) : null;
+    const isVerifiedDeceasedPerson = Boolean(ctx.person && !isLivingPerson(ctx.person));
     const track: ActiveNarrativeAudioTrack = {
       narrativeId: ctx.narrative.id,
       narrativeSlug: ctx.narrative.slug,
@@ -211,6 +213,8 @@ export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions 
       editorNotesStart: meta.editor_notes_start_seconds ?? null,
       storyVoice: meta.story_voice ?? defaultStoryVoice,
       notesVoice: meta.notes_voice ?? defaultNotesVoice,
+      artworkUrl: isVerifiedDeceasedPerson && rawPortrait ? resolveAssetUrl(rawPortrait, ctx.baseUrl) : null,
+      isLivingSubject: isVerifiedDeceasedPerson ? false : undefined,
     };
     return <NarrativeAudioMarginBar track={track} onboardingStepId={listenStepId} />;
   };

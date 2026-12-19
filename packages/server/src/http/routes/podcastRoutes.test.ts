@@ -892,4 +892,294 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
     expect(cachedPodRes.headers.get('etag')).toContain('pod-r3-');
     expect(raceLoadSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('serves 1400x1400 podcast artwork PNG with rasterizer, fallback to /icon-512.png, and private auth enforcement', async () => {
+    const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    const rasterizeSpy = vi.fn().mockResolvedValue(fakePng);
+    const cacheMap = new Map<string, Uint8Array>();
+
+    // 1. Public archive with rasterizer and cache
+    const pubEnv = await setupArchive('public');
+    const pubServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: {
+        ...pubEnv.ports,
+        ogImageRasterizer: { rasterizeSvgToPng: rasterizeSpy },
+        ogImageCache: {
+          async get(key) {
+            return cacheMap.get(key) ?? null;
+          },
+          async put(key, bytes) {
+            cacheMap.set(key, bytes);
+          },
+        },
+      },
+      sessionSecret: SESSION_SECRET,
+      mode: 'public',
+    });
+
+    const feedRes = await pubServer.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    expect(feedRes.status).toBe(200);
+    const feedXml = await feedRes.text();
+    expect(feedXml).toContain(`<itunes:image href="${ORIGIN}/api/podcast/artwork.png" />`);
+    expect(feedXml).toContain(`<url>${ORIGIN}/api/podcast/artwork.png</url>`);
+
+    const artRes = await pubServer.fetch(new Request(`${ORIGIN}/api/podcast/artwork.png`));
+    expect(artRes.status).toBe(200);
+    expect(artRes.headers.get('content-type')).toBe('image/png');
+    expect(new Uint8Array(await artRes.arrayBuffer())).toEqual(fakePng);
+    expect(rasterizeSpy).toHaveBeenCalledTimes(1);
+    expect(rasterizeSpy).toHaveBeenCalledWith(expect.stringContaining('viewBox="0 0 1400 1400"'), {
+      width: 1400,
+      height: 1400,
+    });
+
+    // HEAD request reuses in-memory cache without re-rasterizing
+    const headArtRes = await pubServer.fetch(
+      new Request(`${ORIGIN}/api/podcast/artwork.png`, { method: 'HEAD' })
+    );
+    expect(headArtRes.status).toBe(200);
+    expect(headArtRes.headers.get('content-type')).toBe('image/png');
+    expect(headArtRes.headers.get('content-length')).toBe(String(fakePng.byteLength));
+    expect((await headArtRes.arrayBuffer()).byteLength).toBe(0);
+    expect(rasterizeSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Private archive enforces 401 without token/session, 200 with valid token or session
+    const privEnv = await setupArchive('private');
+    const privServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: {
+        ...privEnv.ports,
+        ogImageRasterizer: { rasterizeSvgToPng: rasterizeSpy },
+      },
+      sessionSecret: SESSION_SECRET,
+      mode: 'private',
+    });
+
+    const unauthArt = await privServer.fetch(new Request(`${ORIGIN}/api/podcast/artwork.png`));
+    expect(unauthArt.status).toBe(401);
+
+    const sessionCookie = await privEnv.makeUserCookie('steward@example.org', 'admin');
+    const tokRes = await privServer.fetch(
+      new Request(`${ORIGIN}/api/podcast/token`, { headers: { cookie: sessionCookie } })
+    );
+    const tokJson = (await tokRes.json()) as { token: string };
+
+    const privFeedRes = await privServer.fetch(
+      new Request(`${ORIGIN}/api/podcast/feed.xml?token=${encodeURIComponent(tokJson.token)}`)
+    );
+    expect(privFeedRes.status).toBe(200);
+    const privFeedXml = await privFeedRes.text();
+    expect(privFeedXml).toContain(
+      `<itunes:image href="${ORIGIN}/api/podcast/artwork.png?token=${encodeURIComponent(tokJson.token)}" />`
+    );
+
+    const tokenArt = await privServer.fetch(
+      new Request(`${ORIGIN}/api/podcast/artwork.png?token=${encodeURIComponent(tokJson.token)}`)
+    );
+    expect(tokenArt.status).toBe(200);
+    expect(tokenArt.headers.get('content-type')).toBe('image/png');
+    expect(tokenArt.headers.get('cache-control')).toBe('private, no-store');
+
+    const sessionArt = await privServer.fetch(
+      new Request(`${ORIGIN}/api/podcast/artwork.png`, { headers: { cookie: sessionCookie } })
+    );
+    expect(sessionArt.status).toBe(200);
+
+    // 3. Fallback to /icon-512.png via assetHandler when rasterizer is omitted
+    const iconBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 8, 7]);
+    const fallbackAssetServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: {
+        ...pubEnv.ports,
+        assetHandler: {
+          async fetch(req: Request): Promise<Response> {
+            if (new URL(req.url).pathname === '/icon-512.png') {
+              return new Response(req.method === 'HEAD' ? null : iconBytes, {
+                status: 200,
+                headers: { 'content-type': 'image/png' },
+              });
+            }
+            return new Response('Not Found', { status: 404 });
+          },
+        },
+      },
+      sessionSecret: SESSION_SECRET,
+      mode: 'public',
+    });
+
+    const fallbackArt = await fallbackAssetServer.fetch(new Request(`${ORIGIN}/api/podcast/artwork.png`));
+    expect(fallbackArt.status).toBe(200);
+    expect(fallbackArt.headers.get('content-type')).toBe('image/png');
+    expect(new Uint8Array(await fallbackArt.arrayBuffer())).toEqual(iconBytes);
+
+    // 4. Fallback 302 redirect to /icon-512.png when neither rasterizer nor assetHandler serves PNG
+    const redirectArt = await pubEnv.server.fetch(new Request(`${ORIGIN}/api/podcast/artwork.png`));
+    expect(redirectArt.status).toBe(302);
+    expect(redirectArt.headers.get('location')).toBe('/icon-512.png');
+  });
+
+  it('indexes non-living documentary stories into RSS and audio allowlist while excluding living documentaries', async () => {
+    const pubEnv = await setupArchive('public');
+    const docAudioBytes = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 10, 20, 30, 40, 50]);
+    const livingDocAudioBytes = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 99, 98, 97]);
+    await pubEnv.ports.mediaStore.put({
+      key: 'media/audio/sidney-homestead-doc.mp3',
+      body: docAudioBytes.buffer,
+      contentType: 'audio/mpeg',
+      sha256: await sha256Hex(docAudioBytes),
+    });
+    await pubEnv.ports.mediaStore.put({
+      key: 'media/audio/alex-living-doc.mp3',
+      body: livingDocAudioBytes.buffer,
+      contentType: 'audio/mpeg',
+      sha256: await sha256Hex(livingDocAudioBytes),
+    });
+
+    const manifest = {
+      version: 1,
+      updatedAt: '2026-06-01T12:00:00.000Z',
+      stories: [
+        {
+          id: 'doc-sidney',
+          slug: 'sidney-homestead',
+          personId: 'p-deceased',
+          personName: 'Sidney Jones',
+          title: 'Sidney Homestead Documentary',
+          summary: 'A narrated documentary remembering Sidney Jones with Alex Garcia.',
+          format: 'documentary',
+          beatCount: 1,
+          durationMs: 125_000,
+          citationCount: 0,
+          publishedAt: '2026-05-20T12:00:00.000Z',
+        },
+        {
+          id: 'doc-living',
+          slug: 'alex-living-story',
+          personId: 'p-living',
+          personName: 'Alex Garcia',
+          title: 'Alex Garcia Living Documentary',
+          summary: 'Private living documentary.',
+          format: 'documentary',
+          beatCount: 1,
+          durationMs: 60_000,
+          citationCount: 0,
+          publishedAt: '2026-05-21T12:00:00.000Z',
+        },
+      ],
+    };
+
+    const deceasedStoryJson = {
+      schemaVersion: 1,
+      id: 'doc-sidney',
+      slug: 'sidney-homestead',
+      personId: 'p-deceased',
+      personName: 'Sidney Jones',
+      title: 'Sidney Homestead Documentary',
+      summary: 'A narrated documentary remembering Sidney Jones with Alex Garcia.',
+      publishedAt: '2026-05-20T12:00:00.000Z',
+      citations: [],
+      format: 'documentary',
+      aspectRatio: '16:9',
+      audio: {
+        asset: '/media/audio/sidney-homestead-doc.mp3',
+        durationMs: 125_000,
+      },
+      beats: [
+        {
+          id: 'b-1',
+          title: 'Arrival',
+          startMs: 0,
+          durationMs: 125_000,
+          narration: 'Sidney arrived in 1898.',
+          caption: '1898 arrival',
+          citationIds: [],
+        },
+      ],
+    };
+
+    const livingStoryJson = {
+      schemaVersion: 1,
+      id: 'doc-living',
+      slug: 'alex-living-story',
+      personId: 'p-living',
+      personName: 'Alex Garcia',
+      title: 'Alex Garcia Living Documentary',
+      summary: 'Private living documentary.',
+      publishedAt: '2026-05-21T12:00:00.000Z',
+      citations: [],
+      format: 'documentary',
+      aspectRatio: '16:9',
+      audio: {
+        asset: '/media/audio/alex-living-doc.mp3',
+        durationMs: 60_000,
+      },
+      beats: [
+        {
+          id: 'b-1',
+          title: 'Today',
+          startMs: 0,
+          durationMs: 60_000,
+          narration: 'Living person narration.',
+          caption: 'Living caption',
+          citationIds: [],
+        },
+      ],
+    };
+
+    const docServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: {
+        ...pubEnv.ports,
+        assetHandler: {
+          async fetch(req: Request): Promise<Response> {
+            const path = new URL(req.url).pathname;
+            if (path === '/stories/stories-manifest.json') {
+              return new Response(JSON.stringify(manifest), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              });
+            }
+            if (path === '/stories/sidney-homestead.story.json') {
+              return new Response(JSON.stringify(deceasedStoryJson), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              });
+            }
+            if (path === '/stories/alex-living-story.story.json') {
+              return new Response(JSON.stringify(livingStoryJson), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              });
+            }
+            return new Response('Not Found', { status: 404 });
+          },
+        },
+      },
+      sessionSecret: SESSION_SECRET,
+      mode: 'public',
+    });
+
+    const docOnlyRes = await docServer.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml?kinds=documentary`));
+    expect(docOnlyRes.status).toBe(200);
+    const docXml = await docOnlyRes.text();
+    expect(docXml).toContain('Sidney Homestead Documentary');
+    expect(docXml).toContain('/api/podcast/audio/audio/sidney-homestead-doc.mp3');
+    expect(docXml).not.toContain('Alex Garcia');
+    expect(docXml).not.toContain('alex-living-doc.mp3');
+    expect(docXml).not.toContain('Sidney Jones Biography');
+
+    // Non-living documentary audio streams cleanly
+    const okAudio = await docServer.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/sidney-homestead-doc.mp3`)
+    );
+    expect(okAudio.status).toBe(200);
+    expect(new Uint8Array(await okAudio.arrayBuffer())).toEqual(docAudioBytes);
+
+    // Living-person documentary audio returns 404
+    const blockedAudio = await docServer.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/alex-living-doc.mp3`)
+    );
+    expect(blockedAudio.status).toBe(404);
+  });
 });

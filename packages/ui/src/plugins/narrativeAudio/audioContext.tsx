@@ -1,5 +1,7 @@
 import type React from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
+import { buildSafeMediaSessionArtwork, useMediaSession } from '../../hooks/useMediaSession.js';
 import { cx } from '../../lib/cx.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 
@@ -34,6 +36,8 @@ export interface ActiveNarrativeAudioTrack {
   readonly editorNotesStart: number | null;
   readonly storyVoice: string;
   readonly notesVoice: string;
+  readonly artworkUrl?: string | null | undefined;
+  readonly isLivingSubject?: boolean | undefined;
 }
 
 const NARRATIVE_AUDIO_KIND_LABELS: Readonly<Record<NarrativeAudioKind, NarrativeAudioLabels>> = {
@@ -121,6 +125,7 @@ const AUDIO_LOAD_ERROR_MESSAGE =
   'Audio narration could not be loaded. Check your connection or sign-in session and try again.';
 
 export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const archiveData = useContext(ArchiveDataContext);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [activeTrack, setActiveTrack] = useState<ActiveNarrativeAudioTrack | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -270,6 +275,55 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
     setCurrentTime(0);
     setMeasuredDuration(null);
   }, [safePause]);
+
+  const archiveTitle = archiveData?.siteConfig.site.title || 'Kinloom';
+  const mediaSessionArtwork = useMemo(
+    () =>
+      buildSafeMediaSessionArtwork({
+        candidateUrl: activeTrack?.artworkUrl,
+        isLivingSubject: activeTrack?.isLivingSubject,
+        baseUrl: archiveData?.baseUrl,
+      }),
+    [activeTrack?.artworkUrl, activeTrack?.isLivingSubject, archiveData?.baseUrl]
+  );
+
+  useMediaSession({
+    active: activeTrack !== null,
+    title: activeTrack?.narrativeTitle ?? '',
+    artist:
+      activeTrack && activeTrack.isLivingSubject !== true && activeTrack.personName
+        ? activeTrack.personName
+        : archiveTitle,
+    album: archiveTitle,
+    artwork: mediaSessionArtwork,
+    playbackState: activeTrack === null ? 'none' : isPlaying ? 'playing' : 'paused',
+    duration,
+    position: currentTime,
+    playbackRate,
+    handlers: {
+      play: () => {
+        if (!activeTrack) {
+          return;
+        }
+        setPlaybackError(null);
+        setIsPlaying(true);
+      },
+      pause: () => {
+        setIsPlaying(false);
+      },
+      seekbackward: (details) => {
+        skip(-(details?.seekOffset ?? 15));
+      },
+      seekforward: (details) => {
+        skip(details?.seekOffset ?? 15);
+      },
+      seekto: (details) => {
+        if (typeof details?.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+          seek(details.seekTime);
+        }
+      },
+    },
+  });
 
   const ctxValue = useMemo<NarrativeAudioContextValue>(
     () => ({
