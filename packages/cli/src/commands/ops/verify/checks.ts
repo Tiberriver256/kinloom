@@ -168,7 +168,8 @@ function isPlainYamlRecord(value: unknown): value is Record<string, unknown> {
  * (never field values) so living-person PII is never surfaced.
  */
 export function checkUnknownYamlKeys(
-  yamlTexts: ReadonlyArray<{ name: string; content: string }>
+  yamlTexts: ReadonlyArray<{ name: string; content: string }>,
+  parsedCollections?: ReadonlyMap<string, unknown>
 ): VerifyUnknownKeysResult {
   const textByBaseName = new Map<string, string>();
   for (const file of yamlTexts) {
@@ -182,12 +183,17 @@ export function checkUnknownYamlKeys(
   const hits: VerifyUnknownKeyHit[] = [];
 
   for (const spec of UNKNOWN_KEY_COLLECTION_SPECS) {
-    const content = textByBaseName.get(spec.baseName);
-    if (content === undefined) {
-      continue;
+    let parsed: unknown;
+    if (parsedCollections?.has(spec.baseName)) {
+      parsed = parsedCollections.get(spec.baseName);
+    } else {
+      const content = textByBaseName.get(spec.baseName);
+      if (content === undefined) {
+        continue;
+      }
+      parsed = parseYaml(content);
     }
     filesChecked += 1;
-    const parsed = parseYaml(content);
     if (!Array.isArray(parsed)) {
       continue;
     }

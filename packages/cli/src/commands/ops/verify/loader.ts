@@ -7,6 +7,7 @@ export async function loadVerifyArchive(rawRepoDir?: string): Promise<LoadedVeri
     requireConfig: true,
     includeEnrichments: true,
     includeYamlTexts: true,
+    includeParsedYaml: true,
   });
   if (!loaded.siteConfig) {
     throw new CliValidationError(`Missing kinloom.config.yaml at ${loaded.configPath}.`);
@@ -24,5 +25,6 @@ export async function loadVerifyArchive(rawRepoDir?: string): Promise<LoadedVeri
     narratives: loaded.narratives,
     enrichments: loaded.enrichments,
     yamlTexts: loaded.yamlTexts,
+    parsedYamlCollections: loaded.parsedYamlCollections,
   };
 }

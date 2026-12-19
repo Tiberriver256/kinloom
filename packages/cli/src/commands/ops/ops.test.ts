@@ -16,6 +16,7 @@ import {
   parsePeopleYaml,
   parsePlacesYaml,
   parseSourcesYaml,
+  parseYaml,
   type RawEvent,
   type RawPerson,
   type SourceRecord,
@@ -31,6 +32,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../cli.js';
 import { CliValidationError, EXIT_ERROR, EXIT_OK, EXIT_USAGE } from '../../errors.js';
+import { loadLocalArchiveRepo } from '../dataFiles.js';
 import {
   analyzeTreeHygiene,
   buildSanitizedLocalEntries,
@@ -6478,6 +6480,121 @@ describe('ops/verify', () => {
     expect(cleanVerify.checks.unknownKeys.ok).toBe(true);
     expect(cleanVerify.checks.unknownKeys.hits).toEqual([]);
     expect(cleanVerify.errors).toEqual([]);
+  });
+
+  it('reuses pre-parsed YAML collections in checkUnknownYamlKeys with identical diagnostics and empty/missing semantics', async () => {
+    const yamlTexts = [
+      {
+        name: 'data/people.yaml',
+        content: `- id: per_alder
+  slug: alder
+  full_name: Sidney Jones
+  given_name: Sidney
+  surname: Jones
+  birth_date: "1890"
+  CUSTOM_NOTE: keep-me
+`,
+      },
+      {
+        name: 'data/places.yaml',
+        content: `- id: plc_oak
+  slug: oak
+  name: Oak
+  full_name: Oak, Ohio
+  place_type: town
+  parent_id: null
+  lat: 40.1
+  lng: -82.5
+  latitude: 40.1
+`,
+      },
+      {
+        name: 'data/narratives.yaml',
+        content: '',
+      },
+    ];
+
+    const parsedCollections = new Map<string, unknown>([
+      ['people.yaml', parseYaml(yamlTexts[0]?.content ?? '')],
+      ['places.yaml', parseYaml(yamlTexts[1]?.content ?? '')],
+      ['narratives.yaml', null],
+    ]);
+
+    const fromRaw = checkUnknownYamlKeys(yamlTexts);
+    const fromPreParsed = checkUnknownYamlKeys(yamlTexts, parsedCollections);
+    expect(fromPreParsed).toEqual(fromRaw);
+    expect(fromPreParsed.filesChecked).toBe(3);
+    expect(fromPreParsed.entriesChecked).toBe(2);
+    expect(fromPreParsed.hits).toEqual([
+      {
+        collection: 'people',
+        file: 'data/people.yaml',
+        entityId: 'per_alder',
+        key: 'birth_date',
+        suggestion: 'birth_edtf',
+      },
+      {
+        collection: 'people',
+        file: 'data/people.yaml',
+        entityId: 'per_alder',
+        key: 'CUSTOM_NOTE',
+        suggestion: null,
+      },
+      {
+        collection: 'places',
+        file: 'data/places.yaml',
+        entityId: 'plc_oak',
+        key: 'latitude',
+        suggestion: 'lat',
+      },
+    ]);
+
+    // When a collection is present in parsedCollections, checkUnknownYamlKeys must not re-parse its raw text.
+    const unparseableRawTexts = [
+      { name: 'data/people.yaml', content: ':\n  - [unclosed_yaml' },
+      { name: 'data/places.yaml', content: ':\n  - [unclosed_yaml' },
+      { name: 'data/narratives.yaml', content: ':\n  - [unclosed_yaml' },
+    ];
+    expect(checkUnknownYamlKeys(unparseableRawTexts, parsedCollections)).toEqual(fromRaw);
+
+    // Partial parsedCollections falls back to parseYaml for collection files only present in yamlTexts.
+    const partialParsed = new Map<string, unknown>([['people.yaml', parsedCollections.get('people.yaml')]]);
+    expect(checkUnknownYamlKeys(yamlTexts, partialParsed)).toEqual(fromRaw);
+
+    // End-to-end: loadLocalArchiveRepo with includeParsedYaml captures present files (null for empty, omits missing).
+    const repo = await createSyntheticRepo();
+    await writeFile(path.join(repo, 'data', 'narratives.yaml'), '', 'utf8');
+    await rm(path.join(repo, 'data', 'media.yaml'), { force: true });
+    const peopleRaw = await readFile(path.join(repo, 'data', 'people.yaml'), 'utf8');
+    await writeFile(
+      path.join(repo, 'data', 'people.yaml'),
+      `${peopleRaw.trimEnd()}\n  birth_date: "1842"\n`,
+      'utf8'
+    );
+
+    const loaded = await loadLocalArchiveRepo(repo, {
+      requireConfig: true,
+      includeYamlTexts: true,
+      includeParsedYaml: true,
+    });
+    expect(loaded.parsedYamlCollections).toBeDefined();
+    expect(loaded.parsedYamlCollections?.has('people.yaml')).toBe(true);
+    expect(loaded.parsedYamlCollections?.has('narratives.yaml')).toBe(true);
+    expect(loaded.parsedYamlCollections?.get('narratives.yaml')).toBeNull();
+    expect(loaded.parsedYamlCollections?.has('media.yaml')).toBe(false);
+
+    const verified = await runVerifyCommand({ repoDir: repo, json: true, plugins: [] });
+    expect(verified.checks.unknownKeys.ok).toBe(false);
+    expect(verified.checks.unknownKeys.filesChecked).toBe(5);
+    expect(verified.checks.unknownKeys.hits).toEqual([
+      {
+        collection: 'people',
+        file: 'data/people.yaml',
+        entityId: expect.any(String),
+        key: 'birth_date',
+        suggestion: 'birth_edtf',
+      },
+    ]);
   });
 
   it('flags a living First Surname in a public narrative and skips a deceased namesake', async () => {
