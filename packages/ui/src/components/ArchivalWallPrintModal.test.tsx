@@ -472,7 +472,8 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('triggers SVG download (with palette suffix when non-default), PNG export, and A2/inch Print PDF actions', () => {
+  it('triggers SVG download (with palette suffix when non-default), PNG export, and A2/inch Print PDF actions', async () => {
+    await loadWallPrintFonts();
     const bundle = createTestBundle(true);
     const createObjectURL = vi.fn(() => 'blob:mock-url');
     const revokeObjectURL = vi.fn();
