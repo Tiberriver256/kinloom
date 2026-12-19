@@ -15,15 +15,15 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         id: 'nav-top-bar-axes',
         title: 'Switch across primary archival views',
         instructions:
-          'Use the top navigation bar to switch between People, Places, Evidence & Sources, Time, Family Tree, and Migration Map.',
+          'Use the top navigation bar to switch between People, Places, Evidence, Time, Tree, and Map.',
         transcript:
-          'The top navigation bar organizes your archive into core axes: People, Places, Evidence and Sources, Time, Family Tree, and Migration Map. You can switch views at any time without losing your place.',
+          'The top navigation bar organizes your archive into core axes: People, Places, Evidence, Time, Family Tree, and Migration Map. You can switch views at any time without losing your place.',
         targetRoute: '/',
         targetRouteLabel: 'Browse People',
         highlights: [
           'People lists relatives by generation, surname, or family branch.',
           'Places groups towns, counties, and historic residences.',
-          'Sources opens original and derivative record transcriptions from any page.',
+          'Evidence opens Evidence & Sources, where you can audit citations and launch the Source Reader drawer for original and derivative transcriptions.',
         ],
       },
       {

@@ -24,6 +24,7 @@ export const EvidencePage: React.FC = () => {
     peopleById,
     sourcesById,
     readableSourceIds,
+    featuredDocumentId,
     capabilities,
     loadMediaChecklist,
     loading,
@@ -54,6 +55,8 @@ export const EvidencePage: React.FC = () => {
           linkedRecordScanCount={state.linkedRecordScanCount}
           mediaCount={state.allMedia.length}
           unverifiedCount={state.unverifiedEvents.length}
+          featuredDocumentId={readableSourceIds.size > 0 ? featuredDocumentId : null}
+          onOpenSourceReader={openSourceReader}
           legendTrigger={
             <EvidenceLegendTrigger
               open={legendOpen}

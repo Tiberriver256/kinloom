@@ -39,7 +39,17 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: 6px;
+}
+
+.evidence-source-reader-btn {
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.evidence-source-reader-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .evidence-banner-metrics {
@@ -676,6 +686,14 @@
 
   .evidence-banner-lead {
     display: none;
+  }
+
+  .evidence-banner-side {
+    align-items: flex-start;
+  }
+
+  .evidence-source-reader-btn {
+    min-height: var(--control-height-touch);
   }
 
   .evidence-banner .evidence-banner-metrics {

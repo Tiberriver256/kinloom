@@ -45,6 +45,7 @@ export const KINLOOM_VOCABULARY = {
     evidence: 'Evidence',
     evidenceFull: 'Evidence & Sources',
     sources: 'Sources',
+    sourceReader: 'Source Reader',
     searchDesktop: 'Search (/)',
     searchAria: 'Search archive',
     searchTooltip: 'Search people, places, events, and source pages (/ or ⌘K)',

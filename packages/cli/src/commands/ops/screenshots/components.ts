@@ -82,7 +82,9 @@ export function buildComponentCaptureTargets(
       pronunciationRoute,
       'pronunciation-badge-variant'
     ),
-    spec('source-reader', 'open', 'Source Reader Drawer', '/', 'source-reader-open', { fullPage: false }),
+    spec('source-reader', 'open', 'Source Reader Drawer', '/evidence', 'source-reader-open', {
+      fullPage: false,
+    }),
     spec('media-lightbox', 'open', 'Media Lightbox', personRoute, 'media-lightbox-open', { fullPage: false }),
     spec('tree-controls', 'default', 'Family Tree Controls', '/tree', 'tree-controls'),
     spec('tree-focus-card', 'open', 'Family Tree Focus Card', '/tree', 'tree-focus-card', {
@@ -223,9 +225,9 @@ async function prepareSourceReaderOpen(
   ctx: ComponentPrepareContext
 ): Promise<PreparedComponentCapture> {
   const trigger = await findFirstVisible(page, [
-    'header button:has-text("Sources")',
-    'button:has-text("Read Source")',
     'button:has-text("Open Source Reader")',
+    'button:has-text("Read Source")',
+    'header button:has-text("Sources")',
   ]);
   if (!trigger) {
     return { kind: 'skip', reason: 'No visible Sources reader trigger on current viewport' };

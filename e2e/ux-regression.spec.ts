@@ -244,7 +244,7 @@ test.describe('Wave 50B UX regression suite', () => {
     const menuItems = page.locator('.topbar-account-menu ul li > a, .topbar-account-menu ul li > button');
     await expect(menuItems).toHaveCount(5);
     await expect(
-      page.locator('.topbar-account-menu').getByRole('button', { name: 'Sources', exact: true })
+      page.locator('.topbar-account-menu').getByRole('button', { name: 'Source Reader', exact: true })
     ).toBeVisible();
     await expect(
       page
@@ -417,7 +417,8 @@ test.describe('Wave 50B UX regression suite', () => {
     expect(crumbContrast ?? 0).toBeGreaterThanOrEqual(4.5);
 
     // 9. P2-2: SourceReaderDrawer transcript sheet starts at y <= 280px on 1280x800
-    await page.getByRole('button', { name: 'Sources', exact: true }).click();
+    await page.goto('/evidence');
+    await page.getByRole('button', { name: 'Open Source Reader', exact: true }).click();
     await expect(page.locator('.transcript-sheet')).toBeVisible();
     const sheetBox = await page.locator('.transcript-sheet').boundingBox();
     expect(sheetBox?.y ?? 999).toBeLessThanOrEqual(280);
@@ -799,9 +800,10 @@ test.describe('Wave 50B UX regression suite', () => {
     expect(searchRestored).toBe(true);
 
     // SourceReaderDrawer: aria-modal, Tab trap, tablist ArrowRight without turning pages, Escape restore
-    const sourcesBtn = page.locator('header.topbar button', { hasText: 'Sources' });
-    await sourcesBtn.focus();
-    await sourcesBtn.click();
+    await page.goto('/evidence');
+    const sourceReaderBtn = page.getByRole('button', { name: 'Open Source Reader', exact: true });
+    await sourceReaderBtn.focus();
+    await sourceReaderBtn.click();
     const readerDialog = page.locator('dialog.source-reader-backdrop[open]');
     await expect(readerDialog).toBeVisible();
     await expect(readerDialog).toHaveAttribute('aria-modal', 'true');
@@ -830,12 +832,11 @@ test.describe('Wave 50B UX regression suite', () => {
     await page.keyboard.press('Escape');
     await expect(readerDialog).toHaveCount(0);
     const sourcesRestored = await page.evaluate(() =>
-      document.activeElement?.textContent?.includes('Sources')
+      document.activeElement?.textContent?.includes('Open Source Reader')
     );
     expect(sourcesRestored).toBe(true);
 
     // EvidencePage tablist keyboard navigation (ArrowRight/ArrowLeft/Home/End)
-    await page.goto('/evidence');
     const evTabs = page.locator('.evidence-tabs[role="tablist"] [role="tab"]');
     await expect(evTabs).toHaveCount(4);
     await evTabs.first().focus();

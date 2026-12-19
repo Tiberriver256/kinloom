@@ -221,8 +221,7 @@ const PROSE_RULES = [
     rule: 'kinloom/ubiquitous-language',
     severity: 'warning',
     pattern: /\b(reading\s+room)\b/gi,
-    formatMessage: (match) =>
-      `Use canonical Kinloom term 'Sources' (navigation) or 'Source Reader' (reader drawer) instead of '${match[0]}'.`,
+    formatMessage: (match) => `Use canonical Kinloom term 'Source Reader' instead of '${match[0]}'.`,
   },
   {
     rule: 'kinloom/ubiquitous-language',

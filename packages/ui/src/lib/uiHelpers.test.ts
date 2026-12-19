@@ -277,6 +277,7 @@ describe('canonical UI vocabulary helpers', () => {
     assert.equal(KINLOOM_VOCABULARY.tree.directLine, 'Direct Line');
     assert.equal(KINLOOM_VOCABULARY.tree.diedYoung, 'Died young');
     assert.equal(KINLOOM_VOCABULARY.nav.sources, 'Sources');
+    assert.equal(KINLOOM_VOCABULARY.nav.sourceReader, 'Source Reader');
 
     assert.equal(formatPronunciationScopePrefix('full'), undefined);
     assert.equal(formatPronunciationScopePrefix('surname'), 'Surname');

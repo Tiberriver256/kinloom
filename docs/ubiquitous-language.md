@@ -68,11 +68,10 @@ Kinloom classifies archival material using the Genealogical Proof Standard (GPS)
 
 | Canonical term | Where used | Avoid (deprecated synonyms) | Description |
 | --- | --- | --- | --- |
-| **Sources** | UI, Docs | Primary Sources (in mobile nav when desktop says Sources) | Top-level navigation action (desktop and mobile) that opens the **Source Reader**. |
 | **Source Inspector** | UI, Docs | Source bibliographic inspector | The drawer displaying bibliographic metadata, formatted citation, record scan preview, and every archive usage of a **Source**. |
-| **Source Reader** | UI, Docs | Archival Source Reader, Primary Text Reader | The drawer for reading transcribed source pages and original scans in **Text**, **Side-by-Side**, or **Original Scan** modes. |
+| **Source Reader** | UI, Docs | Sources (as a menu label), Archival Source Reader, Primary Text Reader | The drawer for reading transcribed source pages and original scans in **Text**, **Side-by-Side**, or **Original Scan** modes, opened from **Evidence & Sources** (`/evidence`), mobile **Archive menu**, and citation links. |
 | **Source Page** | UI, Docs | Primary Source Page, Reading item | A single transcribed or scanned page inside the **Source Reader** (`readings.json`). |
-| **Evidence & Sources** | UI, Docs | Evidence, Citations & Archival Media Ledger; Proof Ledger | The audit and catalog page (`/evidence`) with three tabs: **Source Discrepancies**, **Sources & Citations**, and **Photos & Documents**. |
+| **Evidence & Sources** | UI, Docs | Evidence, Citations & Archival Media Ledger; Proof Ledger | The audit and catalog page (`/evidence`) with tabs for **Source Discrepancies**, **Sources & Citations**, **Needs Citation**, and **Photos & Documents**, plus a direct **Open Source Reader** trigger. |
 | **Source Discrepancy** | UI, Docs | Date & Fact Conflict (prefer Discrepancy for historical records) | A preserved difference in date, place, or fact across two or more historical sources. Distinct from a wiki **Edit Conflict**. |
 | **Cited** | UI, Docs, Code | Verified, Proven | Badge indicating a record or edit is backed by an original or corroborated archival source. |
 | **Family memory** | UI, Docs, Code | Unverified (for oral family edits) | Badge indicating a record or edit comes from family knowledge without a documentary source citation yet. |
