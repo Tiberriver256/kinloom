@@ -21,6 +21,7 @@ import {
   entityLookupCompositeKey,
   type KinloomSiteConfig,
   type RawEvent,
+  type ResearchQueueCounts,
   type ResearchQueueItem,
   resolveBrandSpec,
   resolveEffectiveLiving,
@@ -62,12 +63,7 @@ export interface ListEntityDiscussionsResult {
   readonly threads: readonly DiscussionThread[];
 }
 
-export interface ResearchQueueCounts {
-  readonly all: number;
-  readonly open: number;
-  readonly in_progress: number;
-  readonly answered: number;
-}
+export type { ResearchQueueCounts };
 
 export interface ListResearchQueueResult {
   readonly items: readonly ResearchQueueItem[];
@@ -444,7 +440,8 @@ export class DiscussionService {
     wave1Items: ReadonlyArray<{ readonly entityType: DiscussionEntityType; readonly row: StoredEntityRow }>,
     livingIds: ReadonlySet<string>,
     rowCache: EntityRowCache,
-    includeAllKinds: boolean
+    includeAllKinds: boolean,
+    extraPersonKeys?: readonly DiscussionEntityKey[]
   ): Promise<void> {
     // Wave 2: transitive event references from loaded media (and narrative in public anonymous mode) rows
     const eventKeys: DiscussionEntityKey[] = [];
@@ -456,7 +453,7 @@ export class DiscussionService {
     }
 
     // Wave 3: transitive person rows referenced by Wave 1 and Wave 2 rows not in livingIds or cached
-    const personKeys: DiscussionEntityKey[] = [];
+    const personKeys: DiscussionEntityKey[] = extraPersonKeys ? [...extraPersonKeys] : [];
     for (const item of wave1Items) {
       this.collectTransitivePersonKeysFromRow(
         item.entityType,
@@ -485,9 +482,10 @@ export class DiscussionService {
 
   private async loadActiveEntityRow(
     entityType: DiscussionEntityType,
-    entityId: string
+    entityId: string,
+    rowCache?: EntityRowCache
   ): Promise<StoredEntityRow | null> {
-    const row = await this.loadEntityRowIncludingDeleted(entityType, entityId);
+    const row = await this.loadEntityRowIncludingDeleted(entityType, entityId, rowCache);
     if (!row || row.deleted_at !== null) {
       return null;
     }
@@ -517,7 +515,8 @@ export class DiscussionService {
   }
 
   private async resolveNarrativeTargetPerson(
-    row: StoredEntityRow
+    row: StoredEntityRow,
+    rowCache?: EntityRowCache
   ): Promise<{ readonly personId: string; readonly slug: string } | null> {
     const data = row.data;
     const candidateIds: string[] = [];
@@ -543,7 +542,7 @@ export class DiscussionService {
     }
 
     for (const personId of candidateIds) {
-      const personRow = await this.loadActiveEntityRow('person', personId);
+      const personRow = await this.loadActiveEntityRow('person', personId, rowCache);
       if (!personRow) {
         continue;
       }
@@ -563,7 +562,8 @@ export class DiscussionService {
     entityType: DiscussionEntityType,
     entityId: string,
     row: StoredEntityRow | null,
-    isLivingLinked: boolean
+    isLivingLinked: boolean,
+    rowCache?: EntityRowCache
   ): Promise<{
     readonly title: string;
     readonly slug: string;
@@ -574,7 +574,7 @@ export class DiscussionService {
       return baseMeta;
     }
 
-    const targetPerson = await this.resolveNarrativeTargetPerson(row);
+    const targetPerson = await this.resolveNarrativeTargetPerson(row, rowCache);
     if (!targetPerson) {
       return { title: baseMeta.title, slug: entityId };
     }
@@ -690,6 +690,8 @@ export class DiscussionService {
     readonly anchor?: DiscussionAnchor | undefined;
     readonly linkedSources?: readonly DiscussionLinkedSource[] | undefined;
     readonly livingIds?: ReadonlySet<string> | undefined;
+    readonly rowCache?: EntityRowCache | undefined;
+    readonly rowLivingCache?: RowLivingCache | undefined;
   }): Promise<boolean> {
     const livingIds = params.livingIds ?? (await this.repository.getLivingPersonIds());
 
@@ -698,12 +700,21 @@ export class DiscussionService {
     }
 
     const row =
-      params.entityRow ?? (await this.loadEntityRowIncludingDeleted(params.entityType, params.entityId));
+      params.entityRow ??
+      (await this.loadEntityRowIncludingDeleted(params.entityType, params.entityId, params.rowCache));
     if (!row) {
       return true;
     }
 
-    if (await this.isRowLinkedToLiving(params.entityType, row, livingIds)) {
+    if (
+      await this.isRowLinkedToLiving(
+        params.entityType,
+        row,
+        livingIds,
+        params.rowCache,
+        params.rowLivingCache
+      )
+    ) {
       return true;
     }
 
@@ -713,6 +724,8 @@ export class DiscussionService {
       anchor: params.anchor,
       linkedSources: params.linkedSources,
       livingIds,
+      rowCache: params.rowCache,
+      rowLivingCache: params.rowLivingCache,
     });
   }
 
@@ -1391,6 +1404,15 @@ export class DiscussionService {
   }
 
   /**
+   * Returns aggregated status counts for the Researcher Queue without hydrating
+   * threads, comments, or entities. Restricted to `editor` and `admin`.
+   */
+  async getResearchRequestCounts(principal: CallerPrincipal): Promise<ResearchQueueCounts> {
+    requireEditorOrAdmin(principal, 'Researcher queue access requires editor or administrator privileges.');
+    return this.discussionStore.countResearchRequestsByStatus();
+  }
+
+  /**
    * Lists Researcher Queue items ordered newest-first, enriched with entity metadata,
    * living-link status, opening preview, and queue status counts.
    * Restricted to `editor` and `admin`.
@@ -1404,29 +1426,108 @@ export class DiscussionService {
       'Researcher queue access requires editor or administrator privileges.'
     );
 
-    const allRequests = await this.discussionStore.listResearchRequests();
-    const counts = {
-      all: allRequests.length,
-      open: 0,
-      in_progress: 0,
-      answered: 0,
-    };
-    for (const req of allRequests) {
-      if (req.status === 'open') {
-        counts.open += 1;
-      } else if (req.status === 'in_progress') {
-        counts.in_progress += 1;
-      } else if (req.status === 'answered') {
-        counts.answered += 1;
+    let filtered: readonly StoredDiscussionThreadWithComments[];
+    let counts: ResearchQueueCounts;
+    if (params.status === undefined) {
+      filtered = await this.discussionStore.listResearchRequests();
+      let open = 0;
+      let inProgress = 0;
+      let answered = 0;
+      for (const req of filtered) {
+        if (req.status === 'open') {
+          open += 1;
+        } else if (req.status === 'in_progress') {
+          inProgress += 1;
+        } else if (req.status === 'answered') {
+          answered += 1;
+        }
+      }
+      counts = { all: filtered.length, open, in_progress: inProgress, answered };
+    } else {
+      [filtered, counts] = await Promise.all([
+        this.discussionStore.listResearchRequests(params.status),
+        this.discussionStore.countResearchRequestsByStatus(),
+      ]);
+    }
+    if (filtered.length === 0) {
+      return { items: [], counts };
+    }
+
+    const livingIds = await this.repository.getLivingPersonIds();
+    const rowCache: EntityRowCache = new Map();
+    const rowLivingCache: RowLivingCache = new Map();
+
+    // Wave 1: target entities, anchor sub-entities, and linked sources (including all 4 candidate kinds for untyped sources).
+    const wave1Keys: DiscussionEntityKey[] = [];
+    for (const stored of filtered) {
+      wave1Keys.push({ entityType: stored.entity_type, entityId: stored.entity_id });
+      const subRef = this.resolveReferencedAnchorEntity(stored.entity_type, stored.entity_id, stored.anchor);
+      if (subRef) {
+        wave1Keys.push({ entityType: subRef.entityType, entityId: subRef.entityId });
+      }
+      for (const source of stored.linked_sources) {
+        if (livingIds.has(source.id)) {
+          continue;
+        }
+        if (source.kind !== undefined) {
+          wave1Keys.push({ entityType: source.kind, entityId: source.id });
+        } else {
+          for (const candidateKind of UNTYPED_SOURCE_CANDIDATE_KINDS) {
+            wave1Keys.push({ entityType: candidateKind, entityId: source.id });
+          }
+        }
       }
     }
 
-    const filtered = params.status ? allRequests.filter((req) => req.status === params.status) : allRequests;
-    const livingIds = await this.repository.getLivingPersonIds();
+    await this.fetchEntityRowsIntoCache(wave1Keys, rowCache);
+
+    // Waves 2 & 3: transitive referenced events and persons (plus narrative display target persons).
+    const resolvedWave1: Array<{
+      readonly entityType: DiscussionEntityType;
+      readonly row: StoredEntityRow;
+    }> = [];
+    const seenWave1 = new Set<string>();
+    const narrativeDisplayPersonKeys: DiscussionEntityKey[] = [];
+    for (const key of wave1Keys) {
+      const composite = entityLookupCompositeKey(key.entityType, key.entityId);
+      if (seenWave1.has(composite)) {
+        continue;
+      }
+      seenWave1.add(composite);
+      const cachedRow = rowCache.get(composite);
+      if (cachedRow) {
+        resolvedWave1.push({ entityType: key.entityType, row: cachedRow });
+      }
+    }
+    for (const stored of filtered) {
+      if (stored.entity_type !== 'narrative') {
+        continue;
+      }
+      const narRow = rowCache.get(entityLookupCompositeKey('narrative', stored.entity_id));
+      if (!narRow || narRow.deleted_at !== null) {
+        continue;
+      }
+      const subjectId = narRow.data['subject_person_id'];
+      if (typeof subjectId === 'string' && subjectId.trim().length > 0) {
+        narrativeDisplayPersonKeys.push({ entityType: 'person', entityId: subjectId.trim() });
+      }
+      const personIds = narRow.data['person_ids'];
+      if (Array.isArray(personIds)) {
+        for (const pid of personIds) {
+          if (typeof pid === 'string' && pid.trim().length > 0) {
+            narrativeDisplayPersonKeys.push({ entityType: 'person', entityId: pid.trim() });
+          }
+        }
+      }
+    }
+
+    if (resolvedWave1.length > 0 || narrativeDisplayPersonKeys.length > 0) {
+      await this.prefetchTransitiveRows(resolvedWave1, livingIds, rowCache, true, narrativeDisplayPersonKeys);
+    }
 
     const items: ResearchQueueItem[] = [];
     for (const stored of filtered) {
-      const entityRow = await this.loadActiveEntityRow(stored.entity_type, stored.entity_id);
+      const entityRow = await this.loadActiveEntityRow(stored.entity_type, stored.entity_id, rowCache);
       const isLivingLinked = await this.isEntityLivingLinked({
         entityType: stored.entity_type,
         entityId: stored.entity_id,
@@ -1434,12 +1535,15 @@ export class DiscussionService {
         anchor: stored.anchor,
         linkedSources: stored.linked_sources,
         livingIds,
+        rowCache,
+        rowLivingCache,
       });
       const displayMeta = await this.resolveEntityDisplayMeta(
         stored.entity_type,
         stored.entity_id,
         entityRow,
-        isLivingLinked
+        isLivingLinked,
+        rowCache
       );
       const publicThread = toPublicThread(stored);
       items.push({

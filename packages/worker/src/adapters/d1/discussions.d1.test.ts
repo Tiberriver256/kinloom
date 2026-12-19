@@ -1053,6 +1053,161 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
     expect(publicWideIds.has('thr_living_media_d1')).toBe(false);
     expect(publicWideIds.has('thr_wide_89')).toBe(true);
     expect(publicWideRes.threads).toHaveLength(181);
+
+    // Verify D1DiscussionStore.countResearchRequestsByStatus uses idx_discussion_threads_research_queue
+    const planRes = await rawDb
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT status, COUNT(*) AS cnt
+           FROM discussion_threads
+           WHERE deleted_at IS NULL
+             AND thread_kind = 'research_request'
+           GROUP BY status`
+      )
+      .all<{ detail?: string }>();
+    const planText = planRes.results.map((r) => String(r.detail ?? '')).join(' ');
+    expect(planText).toContain('idx_discussion_threads_research_queue');
+
+    // Verify getResearchRequestCounts executes in exactly 1 D1 round-trip
+    const editorPrincipal: CallerPrincipal = {
+      kind: 'user',
+      email: 'thomas@example.com',
+      display_name: 'Thomas Alder',
+      role: 'editor',
+    };
+    d1RoundTrips = 0;
+    const queueCounts = await stripService.getResearchRequestCounts(editorPrincipal);
+    expect(d1RoundTrips).toBe(1);
+    expect(queueCounts).toEqual({ all: 100, open: 0, in_progress: 0, answered: 100 });
+
+    // Verify listResearchRequests with 100 answered threads (batched comment chunks + wave entity lookups)
+    // executes in bounded O(1) D1 round-trips and respects <= 75 bind params per statement.
+    d1RoundTrips = 0;
+    maxBindParamCount = 0;
+    const allQueueRes = await stripService.listResearchRequests({ principal: editorPrincipal });
+    expect(allQueueRes.items).toHaveLength(100);
+    expect(allQueueRes.counts).toEqual({ all: 100, open: 0, in_progress: 0, answered: 100 });
+    expect(d1RoundTrips).toBeLessThanOrEqual(7);
+    expect(maxBindParamCount).toBeLessThanOrEqual(75);
+
+    // Verify exact parity between getResearchRequestCounts and listResearchRequests across mixed statuses,
+    // soft-deleted research requests, plain comments, and living-linked targets, plus RBAC rejection.
+    await expect(stripService.getResearchRequestCounts({ kind: 'anonymous' })).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(
+      stripService.getResearchRequestCounts({
+        kind: 'user',
+        email: 'clara@example.com',
+        display_name: 'Clara Alder',
+        role: 'viewer',
+      })
+    ).rejects.toMatchObject({ status: 403 });
+
+    await discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_queue_open_living',
+      entity_type: 'person',
+      entity_id: 'per_living',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'research_request',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      created_at: '2026-06-15T13:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_queue_open_living',
+        thread_id: 'thr_queue_open_living',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Living relative research question',
+        is_resolution: false,
+        created_at: '2026-06-15T13:00:00.000Z',
+      },
+    });
+    await discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_queue_claimed',
+      entity_type: 'person',
+      entity_id: 'per_deceased',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'research_request',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      created_at: '2026-06-15T13:01:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_queue_claimed',
+        thread_id: 'thr_queue_claimed',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Claimed request',
+        is_resolution: false,
+        created_at: '2026-06-15T13:01:00.000Z',
+      },
+    });
+    await discussionStore.claimResearchRequest({
+      thread_id: 'thr_queue_claimed',
+      claimed_by_email: 'thomas@example.com',
+      claimed_by_name: 'Thomas Alder',
+      updated_at: '2026-06-15T13:02:00.000Z',
+    });
+    await discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_queue_deleted',
+      entity_type: 'person',
+      entity_id: 'per_deceased',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'research_request',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      created_at: '2026-06-15T13:03:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_queue_deleted',
+        thread_id: 'thr_queue_deleted',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Deleted request must be excluded from counts and list',
+        is_resolution: false,
+        created_at: '2026-06-15T13:03:00.000Z',
+      },
+    });
+    await discussionStore.softDeleteComment('cmt_queue_deleted', '2026-06-15T13:04:00.000Z');
+
+    const mixedCounts = await stripService.getResearchRequestCounts(editorPrincipal);
+    const mixedList = await stripService.listResearchRequests({ principal: editorPrincipal });
+    const openOnly = await stripService.listResearchRequests({ status: 'open', principal: editorPrincipal });
+    const inProgressOnly = await stripService.listResearchRequests({
+      status: 'in_progress',
+      principal: editorPrincipal,
+    });
+    const answeredOnly = await stripService.listResearchRequests({
+      status: 'answered',
+      principal: editorPrincipal,
+    });
+
+    expect(mixedCounts).toEqual({ all: 102, open: 1, in_progress: 1, answered: 100 });
+    expect(mixedList.counts).toEqual(mixedCounts);
+    expect(mixedList.items).toHaveLength(102);
+    expect(openOnly.items).toHaveLength(1);
+    expect(openOnly.items[0]?.thread_id).toBe('thr_queue_open_living');
+    expect(openOnly.items[0]?.is_living_linked).toBe(true);
+    expect(openOnly.items[0]?.entity_title).toBe('Living relative');
+    expect(openOnly.counts).toEqual(mixedCounts);
+    expect(inProgressOnly.items).toHaveLength(1);
+    expect(inProgressOnly.items[0]?.thread_id).toBe('thr_queue_claimed');
+    expect(answeredOnly.items).toHaveLength(100);
+    expect(mixedList.items.some((item) => item.thread_id === 'thr_queue_deleted')).toBe(false);
   });
 
   it('applies migration 0020 cleanly on 0001..0019 databases, uses COVERING INDEX for rate limits, and provisions index via autoBootstrap', async () => {

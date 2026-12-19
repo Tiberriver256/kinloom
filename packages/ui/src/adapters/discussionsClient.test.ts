@@ -113,6 +113,11 @@ describe('createHttpDiscussionsClient & createUnavailableDiscussionsClient', () 
           data: { biography: 'Clara Alder taught music in Cedar Falls until 1912.' },
         });
       }
+      if (url === '/api/research-requests/counts' && method === 'GET') {
+        return jsonRes({
+          counts: { all: 1, open: 1, in_progress: 0, answered: 0 },
+        });
+      }
       if (url === '/api/research-requests' && method === 'GET') {
         return jsonRes({
           items: [SAMPLE_QUEUE_ITEM],
@@ -174,6 +179,9 @@ describe('createHttpDiscussionsClient & createUnavailableDiscussionsClient', () 
     expect(snap.revision_id).toBe(4);
     expect(snap.summary).toBe('Added Cedar Falls teaching note');
 
+    const queueCounts = await client.getResearchRequestCounts();
+    expect(queueCounts?.counts).toEqual({ all: 1, open: 1, in_progress: 0, answered: 0 });
+
     const allQueue = await client.listResearchRequests();
     expect(allQueue?.counts.open).toBe(1);
 
@@ -197,7 +205,7 @@ describe('createHttpDiscussionsClient & createUnavailableDiscussionsClient', () 
     const updatedPrefs = await client.setPreferences({ research_email_opt_out: true });
     expect(updatedPrefs).toEqual({ research_email_opt_out: true });
 
-    expect(calls.length).toBe(11);
+    expect(calls.length).toBe(12);
   });
 
   it('returns null on 404 for read probes and propagates non-404 API errors', async () => {
@@ -206,6 +214,7 @@ describe('createHttpDiscussionsClient & createUnavailableDiscussionsClient', () 
     const client404 = createHttpDiscussionsClient({ fetchImpl: fetch404 });
 
     expect(await client404.listDiscussions('person', 'per_clara')).toBeNull();
+    expect(await client404.getResearchRequestCounts()).toBeNull();
     expect(await client404.listResearchRequests('open')).toBeNull();
     expect(await client404.getPreferences()).toBeNull();
 
@@ -214,6 +223,7 @@ describe('createHttpDiscussionsClient & createUnavailableDiscussionsClient', () 
     const client500 = createHttpDiscussionsClient({ fetchImpl: fetch500 });
 
     await expect(client500.listDiscussions('person', 'per_clara')).rejects.toBeInstanceOf(ApiClientError);
+    await expect(client500.getResearchRequestCounts()).rejects.toBeInstanceOf(ApiClientError);
     await expect(client500.listResearchRequests()).rejects.toBeInstanceOf(ApiClientError);
     await expect(client500.getPreferences()).rejects.toBeInstanceOf(ApiClientError);
   });
@@ -225,6 +235,7 @@ describe('createHttpDiscussionsClient & createUnavailableDiscussionsClient', () 
     expect(unavailable.isAvailable).toBe(false);
 
     expect(await unavailable.listDiscussions('person', 'per_clara')).toBeNull();
+    expect(await unavailable.getResearchRequestCounts()).toBeNull();
     expect(await unavailable.listResearchRequests()).toBeNull();
     expect(await unavailable.getPreferences()).toBeNull();
     await expect(
@@ -550,6 +561,12 @@ describe('discussionModel pure helpers & markdown plain-text projection', () => 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       seenSignals.push(init?.signal);
       const url = String(input);
+      if (url.includes('/api/research-requests/counts')) {
+        return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Missing' } }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
       if (url.includes('/api/research-requests?status=open')) {
         return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Missing' } }), {
           status: 404,
@@ -620,6 +637,7 @@ describe('discussionModel pure helpers & markdown plain-text projection', () => 
     await client.addReply('thr_1', { body_md: 'Reply' }, { signal: controller.signal });
     await client.deleteComment('cmt_1', { signal: controller.signal });
     await client.getRevisionSnapshot(4, { signal: controller.signal });
+    expect(await client.getResearchRequestCounts({ signal: controller.signal })).toBeNull();
     expect(await client.listResearchRequests('open', { signal: controller.signal })).toBeNull();
     await client.claimResearchRequest('thr_1', { signal: controller.signal });
     await client.completeResearchRequest(

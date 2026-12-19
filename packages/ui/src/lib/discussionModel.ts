@@ -49,6 +49,10 @@ export interface ResearchQueueCounts {
   readonly answered: number;
 }
 
+export interface ResearchQueueCountsResponse {
+  readonly counts: ResearchQueueCounts;
+}
+
 export interface ResearchQueueListResponse {
   readonly items: readonly ResearchQueueItem[];
   readonly counts: ResearchQueueCounts;
@@ -102,6 +106,7 @@ export interface DiscussionsClient {
     revisionId: number,
     options?: DiscussionRequestOptions
   ): Promise<RevisionSnapshotResponse>;
+  getResearchRequestCounts(options?: DiscussionRequestOptions): Promise<ResearchQueueCountsResponse | null>;
   listResearchRequests(
     status?: DiscussionThreadStatus,
     options?: DiscussionRequestOptions

@@ -18,6 +18,7 @@ import {
   type InsertStoredDiscussionCommentInput,
   type RecordCompletionEmailSentInput,
   type ReleaseCompletionEmailClaimInput,
+  type ResearchQueueCounts,
   type SoftDeleteDiscussionCommentResult,
   type StoredDiscussionComment,
   type StoredDiscussionThread,
@@ -28,6 +29,11 @@ import type { D1Database, D1PreparedStatement, D1Result } from '../../types.js';
 import { prepareD1Statement, withTransientD1Retry } from './sqlHelpers.js';
 
 const LinkedSourcesArraySchema = z.array(DiscussionLinkedSourceSchema);
+
+const RawStatusCountRowSchema = z.object({
+  status: DiscussionThreadStatusSchema,
+  cnt: z.number(),
+});
 
 const RawThreadRowSchema = z.object({
   thread_id: z.string(),
@@ -149,20 +155,23 @@ export class D1DiscussionStore implements DiscussionStore {
     }
 
     const chunkSize = 75;
+    const statements: D1PreparedStatement[] = [];
     for (let i = 0; i < threadIds.length; i += chunkSize) {
       const chunk = threadIds.slice(i, i + chunkSize);
       const placeholders = chunk.map(() => '?').join(', ');
-      const res = await withTransientD1Retry(() =>
+      statements.push(
         prepareD1Statement(
           this.db,
           `SELECT ${COMMENT_SELECT_COLUMNS}
              FROM discussion_comments
              WHERE thread_id IN (${placeholders}) AND deleted_at IS NULL
              ORDER BY created_at ASC`
-        )
-          .bind(...chunk)
-          .all<unknown>()
+        ).bind(...chunk)
       );
+    }
+
+    const batchResults = await withTransientD1Retry(() => this.db.batch<unknown>(statements));
+    for (const res of batchResults) {
       for (const raw of res.results) {
         const comment = mapCommentRow(raw);
         const list = byThread.get(comment.thread_id) ?? [];
@@ -456,6 +465,39 @@ export class D1DiscussionStore implements DiscussionStore {
     const deleted = (results[0]?.meta.changes ?? 0) > 0;
     const threadDeleted = (results[1]?.meta.changes ?? 0) > 0;
     return { deleted, threadDeleted };
+  }
+
+  async countResearchRequestsByStatus(): Promise<ResearchQueueCounts> {
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT status, COUNT(*) AS cnt
+           FROM discussion_threads
+           WHERE deleted_at IS NULL
+             AND thread_kind = 'research_request'
+           GROUP BY status`
+      ).all<unknown>()
+    );
+
+    let all = 0;
+    let open = 0;
+    let inProgress = 0;
+    let answered = 0;
+
+    for (const raw of res.results) {
+      const row = RawStatusCountRowSchema.parse(raw);
+      const count = Number(row.cnt);
+      all += count;
+      if (row.status === 'open') {
+        open = count;
+      } else if (row.status === 'in_progress') {
+        inProgress = count;
+      } else if (row.status === 'answered') {
+        answered = count;
+      }
+    }
+
+    return { all, open, in_progress: inProgress, answered };
   }
 
   async listResearchRequests(
