@@ -741,6 +741,21 @@
     color: var(--surface-header);
   }
 
+  .topbar-invite-signin-btn {
+    height: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    padding: 0 10px;
+    border-color: var(--border-mat);
+    background: var(--surface-subtle);
+    color: var(--surface-header);
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  .topbar-invite-signin-suffix {
+    display: none;
+  }
+
   .topbar-mobile-icon-btn {
     position: relative;
     display: inline-flex;
@@ -867,6 +882,10 @@
 
   .topbar-theme-btn {
     display: none;
+  }
+
+  .topbar-invite-signin-btn {
+    padding: 0 8px;
   }
 }
 

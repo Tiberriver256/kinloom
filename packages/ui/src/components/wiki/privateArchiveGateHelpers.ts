@@ -1,6 +1,5 @@
 import type { ArchiveDataSource, InvitePreviewDestinationKind, InvitePreviewResponse } from '@kinloom/core';
 import { useCallback, useEffect, useState } from 'react';
-import { getInviteStripDismissKey } from './AuthStatusBanner.js';
 import {
   type AuthFeedback,
   formatInviteExpiryDate,
@@ -13,14 +12,6 @@ import {
 
 export function defaultStartGuestPreview(url: string): void {
   window.location.assign(url);
-}
-
-export function dismissInviteBannerForGuestPreview(inviteLabel?: string | null): void {
-  try {
-    window.sessionStorage.setItem(getInviteStripDismissKey(inviteLabel ?? undefined), '1');
-  } catch {
-    // Ignore restricted sessionStorage environments.
-  }
 }
 
 export function resolveInviteRouteContext(

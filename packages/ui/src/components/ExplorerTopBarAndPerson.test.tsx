@@ -285,6 +285,31 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(container.querySelector('.wiki-auth-banner')).toBeNull();
     expect(window.sessionStorage.getItem(getInviteStripDismissKey('Summer Reunion'))).toBe('1');
 
+    // Top-bar fallback sign-in button appears immediately and stays visible on mobile (not desktop-only)
+    const topbarSignInAfterDismiss = container.querySelector<HTMLButtonElement>(
+      'header button[aria-label="Sign in to edit"]'
+    );
+    expect(topbarSignInAfterDismiss).not.toBeNull();
+    expect(topbarSignInAfterDismiss?.className).toContain('topbar-invite-signin-btn');
+    expect(topbarSignInAfterDismiss?.className).not.toContain('nav-pill-desktop-only');
+
+    topbarSignInAfterDismiss?.focus();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      topbarSignInAfterDismiss?.click();
+    });
+    const topbarDialog = await waitForLazySelector(
+      container,
+      'dialog[aria-label="Sign in to family archive"]'
+    );
+    expect(topbarDialog).not.toBeNull();
+    expect(topbarDialog?.textContent).toContain('Summer Reunion');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('dialog[aria-label="Sign in to family archive"]')).toBeNull();
+    expect(document.activeElement).toBe(topbarSignInAfterDismiss);
+
     // Mobile/archive menu still provides Sign in to edit and opens SignInModal
     const menuBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Archive menu"]');
     act(() => {

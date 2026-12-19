@@ -728,11 +728,11 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   const meBeforeClick = await (await page.request.get(`${wiki.baseUrl}/api/auth/me`)).json();
   expect(meBeforeClick.session.principal_kind).toBe('anonymous');
 
-  // 2. Clicking "Open shared page" starts temporary guest session & navigates cleanly with zero nagging banners
+  // 2. Clicking "Open shared page" starts temporary guest session & displays the dismissible invite status strip
   await guestBtn.click();
   await expect(page).toHaveURL(new RegExp(`${targetPath}$`));
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Invite access notice' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Invite access notice' })).toBeVisible();
 
   // 2b. Active invite_viewer visiting a second invite link bypasses the gate straight to the target page
   await page.goto(secondInviteUrl);
@@ -775,4 +775,88 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   await expect(expiredPage.getByRole('button', { name: 'Open shared page' })).toHaveCount(0);
   await expect(expiredPage.getByRole('button', { name: 'Open family archive' })).toHaveCount(0);
   await expiredContext.close();
+});
+
+test('mobile 390px invite guest sees invite status banner on arrival and compact top-bar Sign in button after dismissal', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${wiki.baseUrl}/invite/${wiki.inviteToken}`);
+
+  const openArchiveBtn = page.getByRole('button', { name: 'Open family archive' });
+  await expect(openArchiveBtn).toBeVisible();
+  await openArchiveBtn.click();
+
+  await expect(page).toHaveURL(new RegExp(`^${wiki.baseUrl}/?$`));
+
+  const inviteBanner = page.getByRole('region', { name: 'Invite access notice' });
+  await expect(inviteBanner).toBeVisible();
+  await expect(inviteBanner).toContainText('Family invite (Reunion Cousins)');
+
+  const bannerSignInBtn = inviteBanner.getByRole('button', { name: 'Sign in for lasting access' });
+  const bannerDismissBtn = inviteBanner.getByRole('button', { name: 'Dismiss family invite notice' });
+  await expect(bannerSignInBtn).toBeVisible();
+  await expect(bannerDismissBtn).toBeVisible();
+
+  // Touch targets on banner controls must stay at least 44px high and --auth-banner-height must sync
+  const bannerMetrics = await page.evaluate(() => {
+    const signIn = document.querySelector<HTMLElement>('.wiki-auth-banner-link');
+    const dismiss = document.querySelector<HTMLElement>('.wiki-auth-banner-dismiss');
+    return {
+      signInHeight: signIn ? Math.round(signIn.getBoundingClientRect().height) : 0,
+      dismissHeight: dismiss ? Math.round(dismiss.getBoundingClientRect().height) : 0,
+      bannerHeightVar: document.documentElement.style.getPropertyValue('--auth-banner-height'),
+      dismissedKey: window.sessionStorage.getItem('kinloom:invite-strip-dismissed:Reunion Cousins'),
+    };
+  });
+  expect(bannerMetrics.signInHeight).toBeGreaterThanOrEqual(44);
+  expect(bannerMetrics.dismissHeight).toBeGreaterThanOrEqual(44);
+  expect(Number.parseInt(bannerMetrics.bannerHeightVar, 10)).toBeGreaterThanOrEqual(44);
+  expect(bannerMetrics.dismissedKey).toBeNull();
+
+  // Dismissing the banner persists dismissal and reveals the compact mobile top-bar Sign in button
+  await bannerDismissBtn.click();
+  await expect(inviteBanner).toHaveCount(0);
+
+  const topbarSignInBtn = page.locator('header').getByRole('button', { name: 'Sign in to edit' });
+  await expect(topbarSignInBtn).toBeVisible();
+
+  const postDismissMetrics = await page.evaluate(() => {
+    const header = document.querySelector('header');
+    const brand = header?.querySelector<HTMLElement>('a');
+    const signIn = header?.querySelector<HTMLElement>('button[aria-label="Sign in to edit"]');
+    const search = header?.querySelector<HTMLElement>('button[aria-label="Search archive"]');
+    const menu = header?.querySelector<HTMLElement>('button[aria-label="Archive menu"]');
+    return {
+      dismissedKey: window.sessionStorage.getItem('kinloom:invite-strip-dismissed:Reunion Cousins'),
+      bannerHeightVar: document.documentElement.style.getPropertyValue('--auth-banner-height'),
+      signInText: signIn?.innerText.trim() ?? '',
+      signInRect: signIn?.getBoundingClientRect().toJSON(),
+      brandTop: brand ? Math.round(brand.getBoundingClientRect().top) : -1,
+      signInTop: signIn ? Math.round(signIn.getBoundingClientRect().top) : -1,
+      searchTop: search ? Math.round(search.getBoundingClientRect().top) : -1,
+      menuTop: menu ? Math.round(menu.getBoundingClientRect().top) : -1,
+      headerRight: header ? Math.round(header.getBoundingClientRect().right) : 0,
+      menuRight: menu ? Math.round(menu.getBoundingClientRect().right) : 0,
+    };
+  });
+  expect(postDismissMetrics.dismissedKey).toBe('1');
+  expect(postDismissMetrics.bannerHeightVar).toBe('0px');
+  expect(postDismissMetrics.signInText).toBe('Sign in');
+  expect(Math.round(postDismissMetrics.signInRect.height)).toBeGreaterThanOrEqual(44);
+  // Brand, Sign in, Search, and Menu must stay aligned on the first row without wrapping
+  expect(Math.abs(postDismissMetrics.brandTop - postDismissMetrics.signInTop)).toBeLessThanOrEqual(4);
+  expect(Math.abs(postDismissMetrics.signInTop - postDismissMetrics.searchTop)).toBeLessThanOrEqual(4);
+  expect(Math.abs(postDismissMetrics.signInTop - postDismissMetrics.menuTop)).toBeLessThanOrEqual(4);
+  expect(postDismissMetrics.menuRight).toBeLessThanOrEqual(postDismissMetrics.headerRight + 1);
+
+  // Activating the mobile top-bar Sign in button opens SignInModal and closing via Escape restores focus cleanly
+  await topbarSignInBtn.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Sign in to family archive' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Reunion Cousins');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(topbarSignInBtn).toBeFocused();
 });
