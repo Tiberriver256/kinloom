@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
 import { sha256Hex } from '../crypto.js';
 import { createKinloomServer } from '../http/router.js';
-import { renderPrivacyPolicyHtml } from '../http/routes/privacyAndOgRoutes.js';
+import { renderPrivacyPolicyHtml } from '../http/routes/privacyRoutes.js';
 import {
   buildContentSecurityPolicy,
   DEFAULT_CONTENT_SECURITY_POLICY,

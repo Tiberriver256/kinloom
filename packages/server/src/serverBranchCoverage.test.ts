@@ -58,7 +58,8 @@ import {
   normalizeServerRouteTemplate,
 } from './http/pluginLifecycle.js';
 import { createKinloomServer, validateAndCompilePluginRoutes } from './http/router.js';
-import { handleDynamicOgRequest, renderPrivacyPolicyHtml } from './http/routes/privacyAndOgRoutes.js';
+import { handleDynamicOgRequest } from './http/routes/ogRoutes.js';
+import { renderPrivacyPolicyHtml } from './http/routes/privacyRoutes.js';
 import type { ServerSecurityEvent } from './http/securityEvents.js';
 import {
   getOAuthCookieName,

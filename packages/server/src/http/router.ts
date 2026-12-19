@@ -58,12 +58,13 @@ import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
 import { createDiscussionRouteHandler } from './routes/discussionRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
-import { createPodcastRouteHandler } from './routes/podcastRoutes.js';
 import {
   createDynamicOgRouteHandler,
   createOgPreviewKeyRouteHandler,
-  createPrivacyAndOgRouteHandler,
-} from './routes/privacyAndOgRoutes.js';
+  createPublicSiteOgRouteHandler,
+} from './routes/ogRoutes.js';
+import { createPodcastRouteHandler } from './routes/podcastRoutes.js';
+import { createPrivacyRouteHandler } from './routes/privacyRoutes.js';
 import { createPronunciationRouteHandler } from './routes/pronunciationRoutes.js';
 import { createPublicPwaRouteHandler } from './routes/pwaRoutes.js';
 import { createWikiRouteHandler } from './routes/wikiRoutes.js';
@@ -416,7 +417,13 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     pluginSettingsStore: config.ports.pluginSettingsStore,
   });
 
-  const handlePublicPrivacyOrOg = createPrivacyAndOgRouteHandler({
+  const handlePublicPrivacy = createPrivacyRouteHandler({
+    siteConfig: config.siteConfig,
+    mode,
+    privacyDisclosures: documentContributions?.privacyDisclosures,
+  });
+
+  const handlePublicSiteOg = createPublicSiteOgRouteHandler({
     siteConfig: config.siteConfig,
     entityStore: config.ports.repository,
     clock: config.ports.clock,
@@ -425,7 +432,6 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     assetHandler: config.ports.assetHandler,
     ogImageRasterizer: config.ports.ogImageRasterizer,
     ogImageCache: config.ports.ogImageCache,
-    privacyDisclosures: documentContributions?.privacyDisclosures,
   });
 
   const handlePublicPwaAsset = createPublicPwaRouteHandler({
@@ -740,15 +746,23 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       });
     }
 
-    const publicDocResponse = await handlePublicPrivacyOrOg({
+    const publicPrivacyResponse = handlePublicPrivacy({
+      pathname,
+      method,
+    });
+    if (publicPrivacyResponse !== null) {
+      return publicPrivacyResponse;
+    }
+
+    const publicSiteOgResponse = await handlePublicSiteOg({
       pathname,
       origin: url.origin,
       method,
       isSecure,
       waitUntil,
     });
-    if (publicDocResponse !== null) {
-      return publicDocResponse;
+    if (publicSiteOgResponse !== null) {
+      return publicSiteOgResponse;
     }
 
     const publicPwaResponse = await handlePublicPwaAsset({ request, pathname, method });
