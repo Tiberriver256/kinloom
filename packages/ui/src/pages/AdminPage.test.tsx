@@ -337,7 +337,7 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
 
     expect(container.textContent).toContain('1 enrolled member');
     expect(container.textContent).toContain('1 active invite');
-    expect(container.textContent).toContain('1 active agent token');
+    expect(container.textContent).toContain('1 active access token');
     expect(container.textContent).toContain('Research updates');
     expect(container.textContent).toContain('No expiry');
 

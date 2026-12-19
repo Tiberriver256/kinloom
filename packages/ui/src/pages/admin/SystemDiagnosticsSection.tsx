@@ -4,6 +4,7 @@ import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
+import { ADMIN_COPY } from './adminCopy.js';
 import { SystemDiagnosticsActions, SystemDiagnosticsSummaryCards } from './SystemDiagnosticsCards.js';
 import diagStyles from './SystemDiagnosticsSection.module.css';
 import { SystemDiagnosticsTables } from './SystemDiagnosticsTables.js';
@@ -59,9 +60,7 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
       </div>
 
       {!supported && (
-        <p className={cx(controlStyles, 'empty-ring-note')}>
-          The active admin data source does not provide a system diagnostics endpoint.
-        </p>
+        <p className={cx(controlStyles, 'empty-ring-note')}>{ADMIN_COPY.systemDiagnosticsUnsupported}</p>
       )}
 
       {error && (
@@ -77,7 +76,7 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
       {state.bugReportLink && !state.bugReportLink.diagnosticsIncludedInUrl && (
         <div className={cx(wikiPanelStyles, 'wiki-status-banner is-info')} role="note">
           <p>
-            The diagnostics bundle is too long to pre-fill in the GitHub URL. Click{' '}
+            The diagnostics bundle is too long to pre-fill in the GitHub URL. Select{' '}
             <strong>Copy Diagnostics for GitHub Issue</strong> first, then paste it into the GitHub issue
             form.
           </p>

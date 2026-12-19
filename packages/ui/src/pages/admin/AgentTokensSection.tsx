@@ -59,7 +59,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
     aria-labelledby="admin-tokens-heading"
   >
     <h2 id="admin-tokens-heading" className={cx(wikiPanelStyles, 'wiki-section-title')}>
-      Scoped AI Agent &amp; Backup Tokens
+      Access Tokens
     </h2>
     <form
       className={cx(wikiFormStyles, 'wiki-inline-form')}
@@ -156,8 +156,8 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
         <EmptyStateNotice
           role="note"
           eyebrow="Automation & Backups"
-          title="No scoped agent or backup tokens yet"
-          body="Use a read-only archive backup key for scheduled exports, or a research assistant key for auditable batch updates."
+          title="No access tokens yet"
+          body="Use a read-only archive backup access token for scheduled exports, or a research assistant access token for auditable batch updates."
         />
       </div>
     ) : (

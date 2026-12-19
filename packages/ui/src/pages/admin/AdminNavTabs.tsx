@@ -32,7 +32,7 @@ export const AdminBanner: React.FC<AdminBannerProps> = ({
     <div>
       <h1>Site Administration</h1>
       <p>
-        Manage enrolled family members, create read-only invite links, and issue access keys for research
+        Manage enrolled family members, create read-only invite links, and issue access tokens for research
         helpers or archive backups.
       </p>
     </div>
@@ -46,7 +46,7 @@ export const AdminBanner: React.FC<AdminBannerProps> = ({
       </div>
       <div>
         <strong translate="no">{activeTokenCount}</strong>{' '}
-        {activeTokenCount === 1 ? 'active agent token' : 'active agent tokens'}
+        {activeTokenCount === 1 ? 'active access token' : 'active access tokens'}
       </div>
     </div>
   </section>
@@ -71,7 +71,7 @@ export const AdminUnauthorizedView: React.FC<AdminUnauthorizedViewProps> = ({
       <section className="kl-stack">
         <h1>Site Administration</h1>
         <p className={cx(controlStyles, 'empty-ring-note')}>
-          Administrator permissions are required to manage members, invite links, and agent tokens.
+          Administrator permissions are required to manage members, invite links, and access tokens.
         </p>
         <div className="kl-cluster">
           {canSignIn && (

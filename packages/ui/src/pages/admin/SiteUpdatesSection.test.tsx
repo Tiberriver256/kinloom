@@ -307,6 +307,8 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
       />
     );
     expect(upToDateEl.textContent).toContain('Kinloom Is Up to Date');
+    expect(upToDateEl.textContent).toContain('Select Check for Updates anytime');
+    expect(upToDateEl.textContent).not.toContain('Click Check for Updates');
     expect(upToDateEl.textContent).toContain('Update to v0.91.1 stopped safely');
     await act(async () => {
       Array.from(upToDateEl.querySelectorAll('button'))

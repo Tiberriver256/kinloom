@@ -154,7 +154,9 @@ describe('SystemDiagnosticsSection behavioral branch coverage', () => {
         </KinloomPluginProvider>
       );
     });
-    expect(host.textContent).toMatch(/does not provide/i);
+    expect(host.textContent).toContain('System diagnostics are unavailable in this archive mode.');
+    expect(host.textContent).not.toContain('active admin data source');
+    expect(host.textContent).not.toContain('endpoint');
 
     act(() => {
       root?.render(
@@ -196,6 +198,22 @@ describe('SystemDiagnosticsSection behavioral branch coverage', () => {
         </KinloomPluginProvider>
       );
     });
+
+    expect(host.textContent).toContain('Select Copy Diagnostics for GitHub Issue first');
+    expect(host.textContent).not.toContain('Click Copy Diagnostics for GitHub Issue');
+    const statusPills = [...host.querySelectorAll('[class*="diag-status-pill"]')];
+    expect(statusPills.map((pill) => pill.textContent)).toEqual([
+      'Healthy',
+      'Warning',
+      'Unavailable',
+      'Active',
+      'Active',
+    ]);
+    expect(statusPills.every((pill) => pill.getAttribute('translate') === null)).toBe(true);
+    expect(statusPills[0]?.className).toContain('is-pass');
+    expect(statusPills[1]?.className).toContain('is-warn');
+    expect(statusPills[2]?.className).toContain('is-fail');
+    expect(statusPills[3]?.className).toContain('is-active');
 
     const copyBtn = [...host.querySelectorAll('button')].find((b) => /copy/i.test(b.textContent ?? ''));
     expect(copyBtn).toBeDefined();
