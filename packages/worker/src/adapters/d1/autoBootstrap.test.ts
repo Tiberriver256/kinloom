@@ -89,6 +89,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(indexNames.has('idx_media_url_references_dedupe')).toBe(true);
     expect(indexNames.has('idx_media_url_references_url')).toBe(true);
     expect(indexNames.has('idx_portrait_media_links_media')).toBe(true);
+    expect(indexNames.has('idx_discussion_comments_author_created')).toBe(true);
 
     // Fresh bootstrap must seed media_url_references_meta and portrait_media_links_meta with backfill_complete = 1
     const seededMeta = await db

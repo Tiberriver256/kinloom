@@ -2625,6 +2625,64 @@ describe('DiscussionService and researchCompletionEmail', () => {
       })
     ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
 
+    // addReply must not call getThreadById before insertComment, while still returning 404 NOT_FOUND for missing or soft-deleted threads
+    let getThreadByIdCalls = 0;
+    const noPrecheckStore: typeof ports.discussionStore = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.discussionStore)),
+      ports.discussionStore,
+      {
+        getThreadById: async (threadId: string) => {
+          getThreadByIdCalls += 1;
+          return ports.discussionStore.getThreadById(threadId);
+        },
+      }
+    );
+    const noPrecheckService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: noPrecheckStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+    });
+    const activeReplyThread = await noPrecheckService.createThread({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'comment',
+        body_md: 'Active thread for direct insertComment test',
+        notify_on_complete: false,
+      },
+    });
+    getThreadByIdCalls = 0;
+    const directReply = await noPrecheckService.addReply({
+      threadId: activeReplyThread.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      input: { body_md: 'Direct reply without getThreadById' },
+    });
+    expect(directReply.body_md).toBe('Direct reply without getThreadById');
+    expect(getThreadByIdCalls).toBe(0);
+
+    await expect(
+      noPrecheckService.addReply({
+        threadId: 'thr_does_not_exist',
+        principal: EDITOR_PRINCIPAL,
+        input: { body_md: 'Reply to missing thread' },
+      })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(getThreadByIdCalls).toBe(0);
+
+    await expect(
+      noPrecheckService.addReply({
+        threadId: replyRaceThread.thread_id,
+        principal: EDITOR_PRINCIPAL,
+        input: { body_md: 'Reply to soft-deleted thread' },
+      })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(getThreadByIdCalls).toBe(0);
+
     // Defect 6: deterministic retry payload across >=1s delay + different retrying researcher + pre-send concurrency lock
     const capturedPayloads: TransactionalEmailMessage[] = [];
     let failFirstSend = true;
