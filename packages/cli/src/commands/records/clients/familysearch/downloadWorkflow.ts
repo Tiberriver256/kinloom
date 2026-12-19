@@ -1,9 +1,6 @@
 import {
   assertAllowedFamilySearchOrigin,
-  assertAllowedFamilySearchUrl,
   type DasFrameIdentity,
-  extractArkFromText,
-  extractArtifactUrlFromMemoryPayload,
   extractDasFrameIdentityFromName,
   extractDasFrameIdentityFromNode,
   extractDasNodeArk,
@@ -14,7 +11,9 @@ import {
   resolveAdjacentRecordImageArkByLinks,
   resolveDasNodeDownload,
   resolveRecordImageDownload,
-} from './domain.js';
+} from './dasFilm.js';
+import { extractArtifactUrlFromMemoryPayload } from './gedcomxNormalizers.js';
+import { assertAllowedFamilySearchUrl, extractArkFromText } from './identifiers.js';
 import { type FamilySearchEnv, FamilySearchError } from './types.js';
 
 export interface FamilySearchDownloadBytesResult {

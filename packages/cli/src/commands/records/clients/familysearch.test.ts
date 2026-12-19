@@ -10,129 +10,19 @@ import { getCliPackageVersion } from '../../../version.js';
 import { detectAntiBotChallenge } from '../runtime/http.js';
 import { detectBotChallengeHtml } from '../runtime/primitives.js';
 import { createRecordContext, type RecordCommandContext, RecordRuntimeError } from '../runtime/types.js';
-import {
-  assembleFilmResult,
-  assertAllowedFamilySearchUrl,
-  assertDasFilmFramesAvailable,
-  assertDasFilmNodeAccessible,
-  assertValidBinaryDownloadResponse,
-  assertValidRecordsSearchParams,
-  buildAuthorizationUrl,
-  buildCatalogItemRequestUrl,
-  buildCatalogRequestUrl,
-  buildCatalogSearchQuery,
-  buildCatalogWebUrl,
-  buildDasFilmErrorHint,
-  buildFilmFrameViewerUrl,
-  buildFilmViewerUrl,
-  buildGedcomXSearchQuery,
-  buildRecordImageDirectDownloadUrl,
-  buildRecordRequestUrl,
-  buildSearchQueryParams,
-  buildSearchWebUrl,
-  checkDownloadExtensionMismatch,
-  classifyDasErrorPayload,
-  computeDossierPrivacyWarning,
-  computeDossierSourceMemoryIds,
-  computeRateLimitDelayMs,
-  computeRecordPrivacyWarning,
-  createBrowserTransport,
-  createFamilySearchCommand,
-  createOAuthTransport,
-  DEFAULT_CDP_CONNECT_TIMEOUT_MS,
-  defaultHeadedBrowserFactory,
-  defaultOpenSystemBrowser,
-  deriveCodeChallenge,
-  detectFamilySearchChallenge,
-  detectFamilySearchLoginRedirect,
-  extractAccessControlRestriction,
-  extractArtifactUrlFromMemoryPayload,
-  extractCatalogOnlineUrls,
-  extractCollectionId,
-  extractDasFrameIdentityFromName,
-  extractDasFrameIdentityFromNode,
-  extractDasNodeArk,
-  extractForwardedPersonPid,
-  extractMarcTitleAuthor,
-  extractRecordFilmMetadata,
-  extractRecordImageNavigation,
-  extractRecordPrimaryEvent,
-  extractSearchHitImageArk,
-  extractSourceMemoryId,
-  FAMILYSEARCH_DOSSIER_PRIVACY_WARNING,
-  FAMILYSEARCH_LIVING_WARNING,
-  FAMILYSEARCH_MAX_BATCH_SIZE,
-  FAMILYSEARCH_RATE_LIMIT_MAX_DELAY_MS,
-  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
-  FAMILYSEARCH_RECORD_PRIVACY_WARNING,
-  FamilySearchError,
-  type FamilySearchOverrides,
-  getDefaultDevToolsActivePortPaths,
-  type HeadedBrowserFactory,
-  type HeadedBrowserFetchResponse,
-  type HeadedBrowserHandle,
-  isOAuthSessionExpired,
-  isPlausiblePersonalNameQuery,
-  isReusableFamilySearchPageUrl,
-  loadSession,
-  MAX_DIRECT_OFFSET_LINK_HOPS,
-  normalizeAncestryResponse,
-  normalizeCatalogFilmNumber,
-  normalizeCatalogItemResponse,
-  normalizeCatalogResponse,
-  normalizeCurrentUser,
-  normalizeDgsNumber,
-  normalizeMemoriesResponse,
-  normalizeMemoryType,
-  normalizePersonResponse,
-  normalizePlaceText,
-  normalizeRecordResponse,
-  normalizeSearchDgs,
-  normalizeSearchEventType,
-  normalizeSearchResponse,
-  normalizeServiceAncestryResponse,
-  normalizeServiceMemoriesResponse,
-  normalizeServicePersonResponse,
-  normalizeServiceSourcesResponse,
-  normalizeSourcesResponse,
-  type PlaywrightHeadedModule,
-  parseArkOrUrl,
-  parseCatalogIdTarget,
-  parseDasFilmChildrenResponse,
-  parseDasFilmNodeResponse,
-  parseDasParentsResponse,
-  parseFilmTarget,
-  parseMemoryDownloadTarget,
-  parseRecordTarget,
-  parseYearOrRange,
-  redactFamilySearchSecrets,
-  resolveAdjacentRecordImageArkByLinks,
-  resolveBrowserProfileDir,
-  resolveCatalogFilmNumbers,
-  resolveCdpEndpoint,
-  resolveConfigDir,
-  resolveDasNodeDownload,
-  resolveDownloadFrameIdentity,
-  resolveDownloadTargetWithImage,
-  resolveFamilySearchEnv,
-  resolveFamilySearchFilm,
-  resolveFilmNoteOnlineAvailability,
-  resolveRecordImageDownload,
-  resolveSearchFilmFilters,
-  runFamilySearchCommand,
-  saveSession,
-  scrubSsnText,
-  splitCombinedName,
-  startLoopbackCallbackServer,
-  stripHtmlTags,
-  stripLeadingCatalogArticle,
-  suggestFamilySearchOption,
-  suggestPluralCatalogKeyword,
-  validateCdpUrl,
-  validateCollectionId,
-  validatePid,
-  verifyOAuthState,
-} from './familysearch.js';
+import { createFamilySearchCommand, type FamilySearchOverrides, runFamilySearchCommand } from './familysearch.js';
+import { createBrowserTransport, DEFAULT_CDP_CONNECT_TIMEOUT_MS, defaultHeadedBrowserFactory, getDefaultDevToolsActivePortPaths, isReusableFamilySearchPageUrl, type PlaywrightHeadedModule, resolveCdpEndpoint, validateCdpUrl } from './familysearch/browserTransport.js';
+import { suggestFamilySearchOption } from './familysearch/commands.js';
+import { assembleFilmResult, assertDasFilmFramesAvailable, assertDasFilmNodeAccessible, buildDasFilmErrorHint, buildFilmFrameViewerUrl, buildFilmViewerUrl, buildRecordImageDirectDownloadUrl, classifyDasErrorPayload, extractAccessControlRestriction, extractDasFrameIdentityFromName, extractDasFrameIdentityFromNode, extractDasNodeArk, extractRecordImageNavigation, MAX_DIRECT_OFFSET_LINK_HOPS, parseDasFilmChildrenResponse, parseDasFilmNodeResponse, parseDasParentsResponse, parseFilmTarget, parseMemoryDownloadTarget, resolveAdjacentRecordImageArkByLinks, resolveDasNodeDownload, resolveDownloadFrameIdentity, resolveDownloadTargetWithImage, resolveFamilySearchFilm, resolveRecordImageDownload } from './familysearch/dasFilm.js';
+import { computeDossierPrivacyWarning, computeDossierSourceMemoryIds, computeRecordPrivacyWarning, extractArtifactUrlFromMemoryPayload, extractCollectionId, extractRecordFilmMetadata, extractRecordPrimaryEvent, extractSearchHitImageArk, normalizeAncestryResponse, normalizeCurrentUser, normalizeMemoriesResponse, normalizeMemoryType, normalizePersonResponse, normalizePlaceText, normalizeRecordResponse, normalizeSearchResponse, normalizeSourcesResponse } from './familysearch/gedcomxNormalizers.js';
+import { assertAllowedFamilySearchUrl, buildRecordRequestUrl, extractForwardedPersonPid, normalizeDgsNumber, parseArkOrUrl, parseRecordTarget, scrubSsnText, stripHtmlTags, validatePid } from './familysearch/identifiers.js';
+import { extractCatalogOnlineUrls, extractMarcTitleAuthor, normalizeCatalogItemResponse, normalizeCatalogResponse, parseCatalogIdTarget, resolveFilmNoteOnlineAvailability, stripLeadingCatalogArticle, suggestPluralCatalogKeyword } from './familysearch/marcCatalog.js';
+import { buildAuthorizationUrl, buildCatalogItemRequestUrl, buildCatalogRequestUrl, createOAuthTransport, defaultOpenSystemBrowser, deriveCodeChallenge, startLoopbackCallbackServer, verifyOAuthState } from './familysearch/oauth.js';
+import { assertValidBinaryDownloadResponse, checkDownloadExtensionMismatch, computeRateLimitDelayMs, detectFamilySearchChallenge, detectFamilySearchLoginRedirect, FAMILYSEARCH_RATE_LIMIT_MAX_DELAY_MS, FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES } from './familysearch/rateLimitAndBinary.js';
+import { assertValidRecordsSearchParams, buildCatalogSearchQuery, buildCatalogWebUrl, buildGedcomXSearchQuery, buildSearchQueryParams, buildSearchWebUrl, extractSourceMemoryId, isPlausiblePersonalNameQuery, normalizeCatalogFilmNumber, normalizeSearchDgs, normalizeSearchEventType, parseYearOrRange, resolveCatalogFilmNumbers, resolveSearchFilmFilters, splitCombinedName, validateCollectionId } from './familysearch/searchQuery.js';
+import { isOAuthSessionExpired, loadSession, redactFamilySearchSecrets, resolveBrowserProfileDir, resolveConfigDir, resolveFamilySearchEnv, saveSession } from './familysearch/session.js';
+import { FAMILYSEARCH_DOSSIER_PRIVACY_WARNING, FAMILYSEARCH_LIVING_WARNING, FAMILYSEARCH_MAX_BATCH_SIZE, FAMILYSEARCH_RECORD_PRIVACY_WARNING, FamilySearchError, type HeadedBrowserFactory, type HeadedBrowserFetchResponse, type HeadedBrowserHandle } from './familysearch/types.js';
+import { normalizeServiceAncestryResponse, normalizeServiceMemoriesResponse, normalizeServicePersonResponse, normalizeServiceSourcesResponse } from './familysearch/webServiceNormalizers.js';
 
 const tempDirs: string[] = [];
 
@@ -4960,8 +4850,15 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
   });
 
   it('satisfies property-based invariants for HTML stripping, year ranges, name splitting, search params, and spouse filtering', () => {
-    // 1. stripHtmlTags never leaves angle-bracketed tags and never double-unescapes &amp;lt;
+    // 1. stripHtmlTags never leaves angle-bracketed tags (including nested tags) and never double-unescapes &amp;lt;
     expect(stripHtmlTags('<i>FamilySearch</i> &amp;lt;b&amp;gt;')).toBe('FamilySearch &lt;b&gt;');
+    expect(stripHtmlTags('<script<br>alert(1)')).toBe('alert(1)');
+    expect(stripHtmlTags('<scr<script>ipt>alert(1)</scr</script>ipt>')).not.toContain('<script');
+    expect(
+      extractCatalogOnlineUrls({
+        online_urls: ['<a href="https://example.org/item?q=&amp;quot;test&amp;quot;&amp;p=1">Link</a>'],
+      })
+    ).toEqual(['https://example.org/item?q=&quot;test&quot;&p=1']);
     fc.assert(
       fc.property(
         fc.array(fc.stringMatching(/^[A-Za-z0-9 ,.:;()'"/-]{1,12}$/), { minLength: 1, maxLength: 6 }),

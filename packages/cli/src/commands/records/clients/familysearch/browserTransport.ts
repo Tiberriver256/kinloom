@@ -13,41 +13,45 @@ import {
   isTransientBridgeOrCdpError,
 } from './bridge.js';
 import {
-  assertAllowedFamilySearchUrl,
-  assertValidBinaryDownloadResponse,
   buildDasFilmErrorHint,
   buildRecordImageDirectDownloadUrl,
-  buildRecordRequestUrl,
-  buildSearchQueryParams,
-  computeRateLimitDelayMs,
   type DasFrameIdentity,
-  detectFamilySearchChallenge,
-  detectFamilySearchLoginRedirect,
-  extractForwardedPersonPid,
-  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
+  parseFilmTarget,
+  resolveFamilySearchFilm,
+} from './dasFilm.js';
+import { runFamilySearchDownloadWorkflow } from './downloadWorkflow.js';
+import {
   isExplicitlySignedOutUserPayload,
   normalizeAncestryResponse,
-  normalizeCatalogItemResponse,
-  normalizeCatalogResponse,
   normalizeCurrentUser,
   normalizeMemoriesResponse,
   normalizePersonResponse,
   normalizeRecordResponse,
   normalizeSearchResponse,
-  normalizeServiceAncestryResponse,
-  normalizeServiceMemoriesResponse,
-  normalizeServicePersonResponse,
-  normalizeServiceSourcesResponse,
   normalizeSourcesResponse,
-  parseCatalogIdTarget,
-  parseFilmTarget,
+} from './gedcomxNormalizers.js';
+import {
+  assertAllowedFamilySearchUrl,
+  buildRecordRequestUrl,
+  extractForwardedPersonPid,
   parseRecordTarget,
-  resolveFamilySearchFilm,
   validatePid,
-} from './domain.js';
-import { runFamilySearchDownloadWorkflow } from './downloadWorkflow.js';
+} from './identifiers.js';
+import {
+  normalizeCatalogItemResponse,
+  normalizeCatalogResponse,
+  parseCatalogIdTarget,
+} from './marcCatalog.js';
 import { performFamilySearchNodeHttp } from './nodeHttp.js';
 import { buildCatalogItemRequestUrl, buildCatalogRequestUrl } from './oauth.js';
+import {
+  assertValidBinaryDownloadResponse,
+  computeRateLimitDelayMs,
+  detectFamilySearchChallenge,
+  detectFamilySearchLoginRedirect,
+  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
+} from './rateLimitAndBinary.js';
+import { buildSearchQueryParams } from './searchQuery.js';
 import {
   assertInteractiveHuman,
   ensurePrivateDir,
@@ -71,6 +75,12 @@ import {
   type HeadedBrowserHandle,
   type StoredBrowserSession,
 } from './types.js';
+import {
+  normalizeServiceAncestryResponse,
+  normalizeServiceMemoriesResponse,
+  normalizeServicePersonResponse,
+  normalizeServiceSourcesResponse,
+} from './webServiceNormalizers.js';
 
 const GEDCOMX_JSON_ACCEPT = 'application/x-gedcomx-v1+json';
 const GEDCOMX_ATOM_ACCEPT = 'application/x-gedcomx-atom+json';

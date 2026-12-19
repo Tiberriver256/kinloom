@@ -5,15 +5,15 @@ import {
   httpRequest,
 } from '../../runtime/http.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
+import { buildDasFilmErrorHint } from './dasFilm.js';
+import { assertAllowedFamilySearchUrl } from './identifiers.js';
 import {
-  assertAllowedFamilySearchUrl,
   assertValidBinaryDownloadResponse,
-  buildDasFilmErrorHint,
   computeRateLimitDelayMs,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
-} from './domain.js';
+} from './rateLimitAndBinary.js';
 import { INTERACTIVE_LOGIN_ACTION } from './session.js';
 import { FAMILYSEARCH_URL_POLICY, FamilySearchError } from './types.js';
 

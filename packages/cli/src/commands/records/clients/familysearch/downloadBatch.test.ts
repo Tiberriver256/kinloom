@@ -4,17 +4,19 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FAMILYSEARCH_GUIDE } from '../../../../guides/records/familysearch.js';
 import { createRecordContext } from '../../runtime/types.js';
+import { createFamilySearchCommand, runFamilySearchCommand } from '../familysearch.js';
 import {
-  buildDownloadOutputFilename,
-  createFamilySearchCommand,
-  FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE,
-  inferDownloadExtension,
   parseDownloadImageSpec,
   parseMemoryDownloadTarget,
   resolveDownloadTargetsWithImages,
-  runFamilySearchCommand,
-} from '../familysearch.js';
-import { FamilySearchError, type HeadedBrowserFetchResponse, type HeadedBrowserHandle } from './types.js';
+} from './dasFilm.js';
+import { buildDownloadOutputFilename, inferDownloadExtension } from './rateLimitAndBinary.js';
+import {
+  FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE,
+  FamilySearchError,
+  type HeadedBrowserFetchResponse,
+  type HeadedBrowserHandle,
+} from './types.js';
 
 const tempDirs: string[] = [];
 

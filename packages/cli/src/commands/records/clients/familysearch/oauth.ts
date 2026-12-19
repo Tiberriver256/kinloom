@@ -10,31 +10,31 @@ import {
 } from '../../runtime/http.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
+import { type DasFrameIdentity, parseFilmTarget, resolveFamilySearchFilm } from './dasFilm.js';
+import { runFamilySearchDownloadWorkflow } from './downloadWorkflow.js';
 import {
-  buildCatalogSearchQuery,
-  buildRecordRequestUrl,
-  buildSearchQueryParams,
-  type DasFrameIdentity,
-  detectFamilySearchChallenge,
-  extractForwardedPersonPid,
   normalizeAncestryResponse,
-  normalizeCatalogItemResponse,
-  normalizeCatalogResponse,
   normalizeCurrentUser,
   normalizeMemoriesResponse,
   normalizePersonResponse,
   normalizeRecordResponse,
   normalizeSearchResponse,
   normalizeSourcesResponse,
-  parseCatalogIdTarget,
-  parseFilmTarget,
+} from './gedcomxNormalizers.js';
+import {
+  buildRecordRequestUrl,
+  extractForwardedPersonPid,
   parseRecordTarget,
-  resolveCatalogFilmNumbers,
-  resolveFamilySearchFilm,
   validatePid,
-} from './domain.js';
-import { runFamilySearchDownloadWorkflow } from './downloadWorkflow.js';
+} from './identifiers.js';
+import {
+  normalizeCatalogItemResponse,
+  normalizeCatalogResponse,
+  parseCatalogIdTarget,
+} from './marcCatalog.js';
 import { performFamilySearchNodeHttp } from './nodeHttp.js';
+import { detectFamilySearchChallenge } from './rateLimitAndBinary.js';
+import { buildCatalogSearchQuery, buildSearchQueryParams, resolveCatalogFilmNumbers } from './searchQuery.js';
 import { assertInteractiveHuman, saveSession } from './session.js';
 import {
   FAMILYSEARCH_ENDPOINTS,
