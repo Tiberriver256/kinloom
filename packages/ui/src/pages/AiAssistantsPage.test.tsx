@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ArchiveCapabilities, ArchiveDataProvider } from '../context/ArchiveDataContext.js';
+import { ArchiveUiProvider } from '../context/ArchiveUiContext.js';
 import {
   AI_CLIENT_GUIDES,
   getAiClientGuides,
@@ -88,7 +89,9 @@ async function renderAiAssistantsPage(options: {
             ...options.capabilities,
           }}
         >
-          <AiAssistantsPage />
+          <ArchiveUiProvider>
+            <AiAssistantsPage />
+          </ArchiveUiProvider>
         </ArchiveDataProvider>
       </MemoryRouter>
     );
@@ -155,6 +158,13 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     const main = container.querySelector('main#main-content');
     expect(main).not.toBeNull();
     expect(main?.getAttribute('tabindex')).toBe('-1');
+    expect(container.querySelector('header')).not.toBeNull();
+    expect(container.querySelector('nav')).not.toBeNull();
+    expect(container.querySelector('footer')).not.toBeNull();
+    expect(container.textContent).not.toContain('← Back to');
+    const adminPluginsLink = container.querySelector<HTMLAnchorElement>('a[href="/admin?tab=plugins"]');
+    expect(adminPluginsLink).not.toBeNull();
+    expect(adminPluginsLink?.textContent).toBe('Admin → Plugins & Publishing');
     expect(document.title).toContain('Alder Family Archive');
     expect(container.textContent).toMatch(/not currently enabled/i);
     expect(container.querySelector('[role="tablist"]')).toBeNull();

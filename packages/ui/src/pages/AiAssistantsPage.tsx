@@ -2,6 +2,8 @@ import type { ArchiveMcpAuthMode } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
+import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import {
@@ -10,6 +12,8 @@ import {
   getAiClientGuides,
   resolveAiAssistantEndpointUrl,
 } from '../lib/aiOnboardingModel.js';
+import { cx } from '../lib/cx.js';
+import layoutStyles from '../styles/Layout.module.css';
 import styles from './AiAssistantsPage.module.css';
 
 type CopyTarget = 'url' | 'message' | 'cli';
@@ -198,117 +202,119 @@ export const AiAssistantsPage: React.FC = () => {
   };
 
   return (
-    <main className={styles['page']} id="main-content" tabIndex={-1}>
-      <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
-        {copyStatusMessage}
-      </span>
-      <Link to="/" className={styles['backLink']}>
-        ← Back to {archiveTitle}
-      </Link>
-      <h1 className={styles['title']}>Use This Archive with an AI Assistant</h1>
-      <p className={styles['lead']}>
-        You can connect {archiveTitle} to Claude, ChatGPT, Grok, Meta Muse, or Gemini CLI to ask questions
-        about ancestors, historical places, and original or derivative sources in plain English.
-      </p>
+    <div className={cx(layoutStyles, 'page-shell')}>
+      <ExplorerTopBar />
+      <main className={styles['page']} id="main-content" tabIndex={-1}>
+        <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+          {copyStatusMessage}
+        </span>
+        <h1 className={styles['title']}>Use This Archive with an AI Assistant</h1>
+        <p className={styles['lead']}>
+          You can connect {archiveTitle} to Claude, ChatGPT, Grok, Meta Muse, or Gemini CLI to ask questions
+          about ancestors, historical places, and original or derivative sources in plain English.
+        </p>
 
-      <div className={styles['privacyCallout']} role="note">
-        <strong>Privacy guarantee:</strong> Only deceased historical records are shared. Living family members
-        stay private, and your AI assistant can only read — it cannot edit or delete anything in the archive.
-      </div>
+        <div className={styles['privacyCallout']} role="note">
+          <strong>Privacy guarantee:</strong> Only deceased historical records are shared. Living family
+          members stay private, and your AI assistant can only read — it cannot edit or delete anything in the
+          archive.
+        </div>
 
-      {!capabilities.hasMcp ? (
-        <section className={styles['disabledBox']}>
-          <p className={styles['disabledText']}>
-            AI assistant connections are not currently enabled for this archive. Site administrators can turn
-            this on under <strong>Admin → Plugins &amp; Publishing</strong>.
-          </p>
-        </section>
-      ) : (
-        <>
-          <section className={styles['addressBox']} aria-label="Archive connection address">
-            <span className={styles['addressLabel']}>Archive Connection Address</span>
-            <div className={styles['addressRow']}>
-              <code
-                className={styles['addressCode']}
-                role="region"
-                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region must be keyboard-focusable (WCAG 2.1.1)
-                tabIndex={0}
-                aria-label="Archive connection address URL"
-              >
-                {endpointUrl}
-              </code>
-              <button
-                type="button"
-                className={styles['primaryButton']}
-                onClick={() => handleCopy('url', endpointUrl)}
-              >
-                {copiedTarget === 'url' ? 'Copied' : 'Copy Address'}
-              </button>
-            </div>
-            {authMode === 'bearer' && (
-              <p className={styles['note']}>
-                <strong>Access token required:</strong> This archive uses a read-only <code>klm_</code> token
-                (<code>read_backup</code> scope).{' '}
-                {capabilities.canManageSite ? (
-                  <>
-                    Mint one in <Link to="/admin">Admin → Agent &amp; Backup Tokens</Link>.
-                  </>
-                ) : (
-                  'Ask your archive administrator for a read-only token.'
-                )}
-              </p>
-            )}
-            {authMode === 'oauth' && (
-              <p className={styles['note']}>
-                <strong>Archive sign-in required:</strong> Your AI assistant will prompt you to sign in with
-                your normal Kinloom archive account — no manual access token is needed.
-              </p>
-            )}
-            {authMode === 'public_anonymous' && (
-              <p className={styles['note']}>
-                <strong>Open public archive:</strong> No sign-in or access token is required. Anyone can
-                connect read-only to ask about deceased historical records.
-              </p>
-            )}
+        {!capabilities.hasMcp ? (
+          <section className={styles['disabledBox']}>
+            <p className={styles['disabledText']}>
+              AI assistant connections are not currently enabled for this archive. Site administrators can
+              turn this on under <Link to="/admin?tab=plugins">Admin → Plugins &amp; Publishing</Link>.
+            </p>
           </section>
-
-          <div className={styles['tabList']} role="tablist" aria-label="Choose your AI assistant">
-            {guides.map((guide, index) => {
-              const isSelected = guide.id === selectedClient;
-              return (
-                <button
-                  key={guide.id}
-                  ref={(node) => {
-                    tabRefs.current[guide.id] = node;
-                  }}
-                  id={`ai-client-tab-${guide.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  aria-controls={`ai-client-panel-${guide.id}`}
-                  tabIndex={isSelected ? 0 : -1}
-                  className={isSelected ? `${styles['tab']} ${styles['tabActive']}` : styles['tab']}
-                  onClick={() => selectClientTab(guide.id)}
-                  onKeyDown={(event) => handleTabKeyDown(event, index)}
+        ) : (
+          <>
+            <section className={styles['addressBox']} aria-label="Archive connection address">
+              <span className={styles['addressLabel']}>Archive Connection Address</span>
+              <div className={styles['addressRow']}>
+                <code
+                  className={styles['addressCode']}
+                  role="region"
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region must be keyboard-focusable (WCAG 2.1.1)
+                  tabIndex={0}
+                  aria-label="Archive connection address URL"
                 >
-                  {guide.name}
+                  {endpointUrl}
+                </code>
+                <button
+                  type="button"
+                  className={styles['primaryButton']}
+                  onClick={() => handleCopy('url', endpointUrl)}
+                >
+                  {copiedTarget === 'url' ? 'Copied' : 'Copy Address'}
                 </button>
-              );
-            })}
-          </div>
+              </div>
+              {authMode === 'bearer' && (
+                <p className={styles['note']}>
+                  <strong>Access token required:</strong> This archive uses a read-only <code>klm_</code>{' '}
+                  token (<code>read_backup</code> scope).{' '}
+                  {capabilities.canManageSite ? (
+                    <>
+                      Mint one in <Link to="/admin">Admin → Agent &amp; Backup Tokens</Link>.
+                    </>
+                  ) : (
+                    'Ask your archive administrator for a read-only token.'
+                  )}
+                </p>
+              )}
+              {authMode === 'oauth' && (
+                <p className={styles['note']}>
+                  <strong>Archive sign-in required:</strong> Your AI assistant will prompt you to sign in with
+                  your normal Kinloom archive account — no manual access token is needed.
+                </p>
+              )}
+              {authMode === 'public_anonymous' && (
+                <p className={styles['note']}>
+                  <strong>Open public archive:</strong> No sign-in or access token is required. Anyone can
+                  connect read-only to ask about deceased historical records.
+                </p>
+              )}
+            </section>
 
-          {activeGuide && (
-            <AiClientGuidePanel
-              guide={activeGuide}
-              archiveTitle={archiveTitle}
-              endpointUrl={endpointUrl}
-              authMode={authMode}
-              copiedTarget={copiedTarget}
-              onCopy={handleCopy}
-            />
-          )}
-        </>
-      )}
-    </main>
+            <div className={styles['tabList']} role="tablist" aria-label="Choose your AI assistant">
+              {guides.map((guide, index) => {
+                const isSelected = guide.id === selectedClient;
+                return (
+                  <button
+                    key={guide.id}
+                    ref={(node) => {
+                      tabRefs.current[guide.id] = node;
+                    }}
+                    id={`ai-client-tab-${guide.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-controls={`ai-client-panel-${guide.id}`}
+                    tabIndex={isSelected ? 0 : -1}
+                    className={isSelected ? `${styles['tab']} ${styles['tabActive']}` : styles['tab']}
+                    onClick={() => selectClientTab(guide.id)}
+                    onKeyDown={(event) => handleTabKeyDown(event, index)}
+                  >
+                    {guide.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeGuide && (
+              <AiClientGuidePanel
+                guide={activeGuide}
+                archiveTitle={archiveTitle}
+                endpointUrl={endpointUrl}
+                authMode={authMode}
+                copiedTarget={copiedTarget}
+                onCopy={handleCopy}
+              />
+            )}
+          </>
+        )}
+      </main>
+      <KinloomFooter />
+    </div>
   );
 };

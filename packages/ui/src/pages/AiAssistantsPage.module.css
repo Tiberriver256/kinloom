@@ -5,23 +5,6 @@
   color: var(--text-primary);
 }
 
-.backLink {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  margin-bottom: 1rem;
-  font-size: 0.875rem;
-  color: var(--accent-primary);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-@media (pointer: coarse) {
-  .backLink {
-    min-height: var(--control-height-touch);
-  }
-}
-
 .title {
   margin: 0 0 0.5rem;
   font-family: var(--font-serif, Georgia, serif);
@@ -202,4 +185,10 @@
 
 .disabledText {
   margin: 0;
+}
+
+.disabledText a {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
