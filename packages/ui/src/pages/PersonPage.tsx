@@ -44,6 +44,7 @@ import {
 } from './person/personViewModel.js';
 import {
   resolveCitationMediaLightboxState,
+  resolveMediaRegionLightboxState,
   usePersonArchiveData,
   usePersonRadarData,
   usePersonUiState,
@@ -200,6 +201,28 @@ export const PersonPage: React.FC = () => {
     [data.personMedia, ui.setLightbox]
   );
 
+  const handleOpenMediaRegion = useCallback(
+    (mediaId: string) => {
+      if (!bundle) {
+        return;
+      }
+      const next = resolveMediaRegionLightboxState(data.personMedia, bundle.media, mediaId);
+      if (!next) {
+        return;
+      }
+      ui.setLightbox((prev) => {
+        if (
+          (prev.kind === 'gallery' && data.personMedia[prev.index]?.id === mediaId) ||
+          (prev.kind === 'single' && prev.media.id === mediaId)
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    },
+    [bundle, data.personMedia, ui.setLightbox]
+  );
+
   const resolveCitationMediaUrl = useCallback(
     (media: MediaItem): string | null => resolveAssetUrl(media.thumb_file || media.file, baseUrl) || null,
     [baseUrl]
@@ -259,6 +282,7 @@ export const PersonPage: React.FC = () => {
       entityType="person"
       entityId={person.id}
       fallbackRevisionId={bundle.meta.max_revision_id ?? 1}
+      onOpenMediaRegion={handleOpenMediaRegion}
     >
       <div>
         <ExplorerTopBar />

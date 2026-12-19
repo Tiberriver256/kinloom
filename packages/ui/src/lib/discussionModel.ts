@@ -159,6 +159,29 @@ export function buildDiscussionUrlSearch(
   return serialized ? `?${serialized}` : '';
 }
 
+export function buildDiscussionThreadUrl(params: {
+  readonly pathname: string;
+  readonly search: string;
+  readonly threadId: string;
+  readonly baseUrl?: string | undefined;
+  readonly origin?: string | undefined;
+}): string {
+  const nextSearch = buildDiscussionUrlSearch(params.search, {
+    isDiscussionMode: true,
+    threadId: params.threadId,
+  });
+  const trimmedBase = params.baseUrl?.trim() ?? '';
+  const strippedBase = trimmedBase.replace(/^\/+|\/+$/g, '');
+  const basePrefix = strippedBase ? `/${strippedBase}` : '';
+  const cleanPath = params.pathname.startsWith('/') ? params.pathname : `/${params.pathname}`;
+  const fullPath =
+    basePrefix && cleanPath !== basePrefix && !cleanPath.startsWith(`${basePrefix}/`)
+      ? `${basePrefix}${cleanPath}`
+      : cleanPath;
+  const origin = params.origin?.trim() ?? '';
+  return `${origin}${fullPath}${nextSearch}`;
+}
+
 export interface DiscussionPermissions {
   readonly isAvailable: boolean;
   readonly canView: boolean;
