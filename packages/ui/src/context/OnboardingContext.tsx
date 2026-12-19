@@ -404,7 +404,19 @@ export const OnboardingProvider: React.FC<{
     ]
   );
 
-  return <OnboardingContext.Provider value={value}>{children}</OnboardingContext.Provider>;
+  return (
+    <OnboardingContext.Provider value={value}>
+      {children}
+      <output
+        className="visually-hidden"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="onboarding-live-region"
+      >
+        {lastAnnouncement}
+      </output>
+    </OnboardingContext.Provider>
+  );
 };
 
 export function useOptionalOnboarding(): OnboardingContextValue | null {
