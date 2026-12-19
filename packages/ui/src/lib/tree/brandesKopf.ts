@@ -119,11 +119,13 @@ function buildPreparedPassGraph(graph: LayeredGraph): PreparedPassGraph {
     if (srcIdx === undefined || tgtIdx === undefined) {
       continue;
     }
-    if (!items[srcIdx] || !items[tgtIdx]) {
+    const srcItem = items[srcIdx];
+    const tgtItem = items[tgtIdx];
+    if (!srcItem || !tgtItem) {
       continue;
     }
-    const srcPortX = edge.sourcePortOffsetX;
-    const tgtPortX = edge.targetPortOffsetX;
+    const srcPortX = Number.isFinite(edge.sourcePortOffsetX) ? edge.sourcePortOffsetX : srcItem.width / 2;
+    const tgtPortX = Number.isFinite(edge.targetPortOffsetX) ? edge.targetPortOffsetX : tgtItem.width / 2;
 
     lowerNeighbors[srcIdx]?.push({
       neighborIdx: tgtIdx,
@@ -524,12 +526,58 @@ function runVerticalAlignmentAndCompaction(
   }
 }
 
+const PAVA_MAX_SWEEPS = 25;
+const PAVA_CONVERGENCE_EPSILON_PX = 0.5;
+const PAVA_UNIT_UP_WEIGHT = 1.0;
+const PAVA_UNIT_DOWN_WEIGHT = 1.6;
+const PAVA_DUMMY_INNER_WEIGHT = 12.0;
+const PAVA_DUMMY_OUTER_WEIGHT = 1.6;
+const PAVA_BK_ANCHOR_WEIGHT = 1.0;
+const PAVA_ISOLATED_WEIGHT = 0.05;
+const EMPTY_NEIGHBORS: readonly IndexedNeighbor[] = [];
+
+export interface PavaConvergenceStats {
+  sweepsRun: number;
+  converged: boolean;
+  finalMaxDelta: number;
+  readonly sweepMaxDeltas: number[];
+}
+
 /**
  * Brandes-Kopf 4-pass directional horizontal coordinate assignment (`BKNodePlacer`) in O(V + E).
  * Honors full UnitFootprint widths, virtual dummy-channel widths, and marriage port offsets
  * while strictly guaranteeing zero horizontal overlap in every generation band.
  */
 export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): ReadonlyMap<string, number> {
+  return assignBrandesKopfXCore(graph, leftPad, undefined);
+}
+
+/**
+ * Variant of `assignBrandesKopfX` that also returns PAVA relaxation convergence diagnostics
+ * for regression testing and performance verification.
+ */
+export function assignBrandesKopfXWithStats(
+  graph: LayeredGraph,
+  leftPad: number
+): {
+  readonly coords: ReadonlyMap<string, number>;
+  readonly pavaStats: PavaConvergenceStats;
+} {
+  const pavaStats: PavaConvergenceStats = {
+    sweepsRun: 0,
+    converged: true,
+    finalMaxDelta: 0,
+    sweepMaxDeltas: [],
+  };
+  const coords = assignBrandesKopfXCore(graph, leftPad, pavaStats);
+  return { coords, pavaStats };
+}
+
+function assignBrandesKopfXCore(
+  graph: LayeredGraph,
+  leftPad: number,
+  pavaStats: PavaConvergenceStats | undefined
+): ReadonlyMap<string, number> {
   const result = new Map<string, number>();
   const numLayers = graph.layers.length;
   let totalItems = 0;
@@ -649,20 +697,16 @@ export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): Readon
   // Exact O(k) Pool Adjacent Violators (PAVA) isotonic regression on a single layer:
   // minimizes sum_r w[r] * (x[r] - desired[r])^2 subject to x[r] - x[r-1] >= prev.width + sep.
   const maxRowLen = prepared.layers.reduce((m, row) => Math.max(m, row.length), 1);
-  const pavaPrefix = new Float64Array(maxRowLen);
   const pavaBlockVal = new Float64Array(maxRowLen);
   const pavaBlockW = new Float64Array(maxRowLen);
   const pavaBlockCount = new Int32Array(maxRowLen);
 
   const { upperNeighbors, lowerNeighbors, conflictedEdges } = prepared;
 
-  const spanMidpointTarget = (nbrs: readonly IndexedNeighbor[], ignoreConflicted = false): number => {
+  const spanMidpointTarget = (nbrs: readonly IndexedNeighbor[]): number => {
     let lo = Number.POSITIVE_INFINITY;
     let hi = Number.NEGATIVE_INFINITY;
     for (const ref of nbrs) {
-      if (ignoreConflicted && conflictedEdges[ref.edgeIdx] === 1) {
-        continue;
-      }
       const t = (finalX[ref.neighborIdx] as number) + ref.neighborPortX - ref.selfPortX;
       if (t < lo) lo = t;
       if (t > hi) hi = t;
@@ -670,65 +714,156 @@ export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): Readon
     return (lo + hi) / 2;
   };
 
-  const relaxLayerPava = (row: readonly number[], dir: 'up' | 'down'): void => {
-    const k = row.length;
-    if (k === 0) return;
-    pavaPrefix[0] = 0;
-    for (let r = 1; r < k; r += 1) {
-      const prevItem = leftItems[row[r - 1] as number] as LayerItem;
-      const curItem = leftItems[row[r] as number] as LayerItem;
-      pavaPrefix[r] = (pavaPrefix[r - 1] as number) + prevItem.width + minItemSeparation(prevItem, curItem);
+  // Precompute sweep-invariant cumulative separation prefixes once per layer in a flat buffer.
+  const pavaPrefixes = new Float64Array(totalItems);
+  const layerPrefixOffset = new Int32Array(numLayers);
+  let prefixCursor = 0;
+  for (let l = 0; l < numLayers; l += 1) {
+    layerPrefixOffset[l] = prefixCursor;
+    const row = prepared.layers[l] as readonly number[];
+    if (row.length > 0) {
+      pavaPrefixes[prefixCursor] = 0;
+      for (let r = 1; r < row.length; r += 1) {
+        const prevItem = leftItems[row[r - 1] as number] as LayerItem;
+        const curItem = leftItems[row[r] as number] as LayerItem;
+        pavaPrefixes[prefixCursor + r] =
+          (pavaPrefixes[prefixCursor + r - 1] as number) +
+          prevItem.width +
+          minItemSeparation(prevItem, curItem);
+      }
+      prefixCursor += row.length;
     }
+  }
+
+  // Precompute sweep-invariant per-item active neighbor subsets, symmetric weights, and BK-median anchor terms once.
+  const relaxUpNbrs: (readonly IndexedNeighbor[])[] = new Array(totalItems);
+  const relaxDownNbrs: (readonly IndexedNeighbor[])[] = new Array(totalItems);
+  const relaxUpWeight = new Float64Array(totalItems);
+  const relaxDownWeight = new Float64Array(totalItems);
+  const relaxAnchorTerm = new Float64Array(totalItems);
+  const relaxTotalWeight = new Float64Array(totalItems);
+
+  for (let idx = 0; idx < totalItems; idx += 1) {
+    const item = leftItems[idx] as LayerItem;
+    const ups = upperNeighbors[idx] as readonly IndexedNeighbor[];
+    const downs = lowerNeighbors[idx] as readonly IndexedNeighbor[];
+
+    if (item.kind === 'dummy') {
+      let wUp = 0;
+      if (ups.length > 0) {
+        let hasInnerUp = false;
+        for (const ref of ups) {
+          if (ref.isInnerSegment) {
+            hasInnerUp = true;
+            break;
+          }
+        }
+        wUp = hasInnerUp ? PAVA_DUMMY_INNER_WEIGHT : PAVA_DUMMY_OUTER_WEIGHT;
+        relaxUpNbrs[idx] = ups;
+      } else {
+        relaxUpNbrs[idx] = EMPTY_NEIGHBORS;
+      }
+
+      let wDown = 0;
+      if (downs.length > 0) {
+        let hasInnerDown = false;
+        for (const ref of downs) {
+          if (ref.isInnerSegment) {
+            hasInnerDown = true;
+            break;
+          }
+        }
+        wDown = hasInnerDown ? PAVA_DUMMY_INNER_WEIGHT : PAVA_DUMMY_OUTER_WEIGHT;
+        relaxDownNbrs[idx] = downs;
+      } else {
+        relaxDownNbrs[idx] = EMPTY_NEIGHBORS;
+      }
+
+      const wSum = wUp + wDown;
+      relaxUpWeight[idx] = wUp;
+      relaxDownWeight[idx] = wDown;
+      if (wSum > 0) {
+        relaxAnchorTerm[idx] = (finalX[idx] as number) * PAVA_BK_ANCHOR_WEIGHT;
+        relaxTotalWeight[idx] = wSum + PAVA_BK_ANCHOR_WEIGHT;
+      } else {
+        relaxTotalWeight[idx] = PAVA_ISOLATED_WEIGHT;
+      }
+    } else if (ups.length > 0 || downs.length > 0) {
+      let activeUpCount = 0;
+      for (const ref of ups) {
+        if (conflictedEdges[ref.edgeIdx] === 0) activeUpCount += 1;
+      }
+      let activeDownCount = 0;
+      for (const ref of downs) {
+        if (conflictedEdges[ref.edgeIdx] === 0) activeDownCount += 1;
+      }
+
+      const useIgnore = activeUpCount > 0 || activeDownCount > 0;
+      let effUps: readonly IndexedNeighbor[];
+      if (!useIgnore || activeUpCount === ups.length) {
+        effUps = ups;
+      } else if (activeUpCount === 0) {
+        effUps = EMPTY_NEIGHBORS;
+      } else {
+        const filtered: IndexedNeighbor[] = [];
+        for (const ref of ups) {
+          if (conflictedEdges[ref.edgeIdx] === 0) filtered.push(ref);
+        }
+        effUps = filtered;
+      }
+
+      let effDowns: readonly IndexedNeighbor[];
+      if (!useIgnore || activeDownCount === downs.length) {
+        effDowns = downs;
+      } else if (activeDownCount === 0) {
+        effDowns = EMPTY_NEIGHBORS;
+      } else {
+        const filtered: IndexedNeighbor[] = [];
+        for (const ref of downs) {
+          if (conflictedEdges[ref.edgeIdx] === 0) filtered.push(ref);
+        }
+        effDowns = filtered;
+      }
+
+      const wUp = effUps.length * PAVA_UNIT_UP_WEIGHT;
+      const wDown = effDowns.length * PAVA_UNIT_DOWN_WEIGHT;
+      relaxUpNbrs[idx] = effUps;
+      relaxDownNbrs[idx] = effDowns;
+      relaxUpWeight[idx] = wUp;
+      relaxDownWeight[idx] = wDown;
+      relaxAnchorTerm[idx] = (finalX[idx] as number) * PAVA_BK_ANCHOR_WEIGHT;
+      relaxTotalWeight[idx] = wUp + wDown + PAVA_BK_ANCHOR_WEIGHT;
+    } else {
+      relaxUpNbrs[idx] = EMPTY_NEIGHBORS;
+      relaxDownNbrs[idx] = EMPTY_NEIGHBORS;
+      relaxUpWeight[idx] = 0;
+      relaxDownWeight[idx] = 0;
+      relaxTotalWeight[idx] = PAVA_ISOLATED_WEIGHT;
+    }
+  }
+
+  const relaxLayerPava = (layerIdx: number): number => {
+    const row = prepared.layers[layerIdx] as readonly number[];
+    const k = row.length;
+    if (k === 0) return 0;
+    const prefixBase = layerPrefixOffset[layerIdx] as number;
 
     let top = 0;
     for (let r = 0; r < k; r += 1) {
       const idx = row[r] as number;
-      const item = leftItems[idx] as LayerItem;
-      const ups = upperNeighbors[idx] as readonly IndexedNeighbor[];
-      const downs = lowerNeighbors[idx] as readonly IndexedNeighbor[];
+      const wUp = relaxUpWeight[idx] as number;
+      const wDown = relaxDownWeight[idx] as number;
+      const weight = relaxTotalWeight[idx] as number;
       let desired = finalX[idx] as number;
-      let weight = 0.05;
 
-      if (item.kind === 'dummy') {
-        let sum = 0;
-        let wSum = 0;
-        if (ups.length > 0) {
-          const hasInnerUp = ups.some((ref) => ref.isInnerSegment);
-          const w = hasInnerUp ? 12.0 : dir === 'down' ? 2.0 : 1.2;
-          sum += spanMidpointTarget(ups) * w;
-          wSum += w;
-        }
-        if (downs.length > 0) {
-          const hasInnerDown = downs.some((ref) => ref.isInnerSegment);
-          const w = hasInnerDown ? 12.0 : dir === 'up' ? 2.0 : 1.2;
-          sum += spanMidpointTarget(downs) * w;
-          wSum += w;
-        }
-        if (wSum > 0) {
-          desired = sum / wSum;
-          weight = wSum;
-        }
-      } else if (ups.length > 0 || downs.length > 0) {
-        let activeUpCount = 0;
-        for (const ref of ups) {
-          if (conflictedEdges[ref.edgeIdx] === 0) activeUpCount += 1;
-        }
-        let activeDownCount = 0;
-        for (const ref of downs) {
-          if (conflictedEdges[ref.edgeIdx] === 0) activeDownCount += 1;
-        }
-        const useIgnore = activeUpCount > 0 || activeDownCount > 0;
-        const effUp = useIgnore ? activeUpCount : ups.length;
-        const effDown = useIgnore ? activeDownCount : downs.length;
-        const wUp = effUp * (dir === 'down' ? 1.2 : 0.75);
-        const wDown = effDown * (dir === 'up' ? 1.8 : 1.35);
-        const upTarget = effUp > 0 ? spanMidpointTarget(ups, useIgnore) : 0;
-        const downTarget = effDown > 0 ? spanMidpointTarget(downs, useIgnore) : 0;
-        desired = (upTarget * wUp + downTarget * wDown) / (wUp + wDown);
-        weight = wUp + wDown;
+      if (wUp > 0 || wDown > 0) {
+        const upTarget = wUp > 0 ? spanMidpointTarget(relaxUpNbrs[idx] as readonly IndexedNeighbor[]) : 0;
+        const downTarget =
+          wDown > 0 ? spanMidpointTarget(relaxDownNbrs[idx] as readonly IndexedNeighbor[]) : 0;
+        desired = (upTarget * wUp + downTarget * wDown + (relaxAnchorTerm[idx] as number)) / weight;
       }
 
-      let curVal = desired - (pavaPrefix[r] as number);
+      let curVal = desired - (pavaPrefixes[prefixBase + r] as number);
       let curW = weight;
       let curCount = 1;
 
@@ -746,27 +881,62 @@ export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): Readon
       top += 1;
     }
 
+    let layerMaxDelta = 0;
     let cursor = 0;
     for (let b = 0; b < top; b += 1) {
       const val = pavaBlockVal[b] as number;
       const count = pavaBlockCount[b] as number;
       for (let c = 0; c < count; c += 1) {
-        finalX[row[cursor] as number] = val + (pavaPrefix[cursor] as number);
+        const itemIdx = row[cursor] as number;
+        const nextX = val + (pavaPrefixes[prefixBase + cursor] as number);
+        const delta = Math.abs(nextX - (finalX[itemIdx] as number));
+        if (delta > layerMaxDelta) {
+          layerMaxDelta = delta;
+        }
+        finalX[itemIdx] = nextX;
         cursor += 1;
       }
     }
+    return layerMaxDelta;
   };
 
-  for (let iter = 0; iter < 12; iter += 1) {
-    for (let l = numLayers - 2; l >= 0; l -= 1) {
-      relaxLayerPava(prepared.layers[l] as readonly number[], 'up');
+  if (numLayers > 1) {
+    let converged = false;
+    let finalMaxDelta = 0;
+    let sweepsRun = 0;
+
+    for (let sweep = 0; sweep < PAVA_MAX_SWEEPS; sweep += 1) {
+      let sweepMaxDelta = 0;
+      if (sweep % 2 === 0) {
+        for (let l = numLayers - 2; l >= 0; l -= 1) {
+          const d = relaxLayerPava(l);
+          if (d > sweepMaxDelta) sweepMaxDelta = d;
+        }
+      } else {
+        for (let l = 1; l < numLayers; l += 1) {
+          const d = relaxLayerPava(l);
+          if (d > sweepMaxDelta) sweepMaxDelta = d;
+        }
+      }
+
+      sweepsRun = sweep + 1;
+      finalMaxDelta = sweepMaxDelta;
+      if (pavaStats) {
+        pavaStats.sweepMaxDeltas.push(sweepMaxDelta);
+      }
+
+      // Require at least one up sweep and one down sweep so every layer is relaxed before exiting.
+      if (sweep >= 1 && sweepMaxDelta < PAVA_CONVERGENCE_EPSILON_PX) {
+        converged = true;
+        break;
+      }
     }
-    for (let l = 1; l < numLayers; l += 1) {
-      relaxLayerPava(prepared.layers[l] as readonly number[], 'down');
+
+    if (pavaStats) {
+      pavaStats.sweepsRun = sweepsRun;
+      pavaStats.converged = converged;
+      pavaStats.finalMaxDelta = finalMaxDelta;
     }
-  }
-  for (let l = numLayers - 2; l >= 0; l -= 1) {
-    relaxLayerPava(prepared.layers[l] as readonly number[], 'up');
   }
 
   const computeGlobalBounds = (): { minX: number; maxRight: number } => {
@@ -945,7 +1115,8 @@ export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): Readon
     }
   }
 
-  const normalizeShift = Math.round(leftPad - globalMinX);
+  const safeLeftPad = Number.isFinite(leftPad) ? leftPad : 0;
+  const normalizeShift = Math.round(safeLeftPad - globalMinX);
   for (const [i, item] of leftItems.entries()) {
     result.set(item.id, Math.round((finalX[i] as number) + normalizeShift));
   }
