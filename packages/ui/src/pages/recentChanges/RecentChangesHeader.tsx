@@ -47,10 +47,7 @@ export const RecentChangesBanner: React.FC<RecentChangesBannerProps> = ({
   <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(changesStyles, 'changes-banner'))}>
     <div>
       <h1>{KINLOOM_VOCABULARY.stewardship.fieldReportsHeading}</h1>
-      <p>
-        Plain-English ledger of family edits, research batches, and initial archive imports. Stewards can
-        inspect field changes, verify reports with a review stamp, or revert any entry without losing history.
-      </p>
+      <p>Plain-English record of family edits, research batches, and archive imports.</p>
     </div>
     {totalRevisionsCount > 0 && (
       <div
@@ -191,7 +188,7 @@ export const RecentChangesToolbar: React.FC<RecentChangesToolbarProps> = ({
             )}
             onClick={onToggleHideMaintenance}
           >
-            Hide internal maintenance
+            Hide maintenance
           </button>
         )}
 
