@@ -233,13 +233,6 @@ export interface SyncCommandResult {
   rendered: string;
 }
 
-export interface MintedTempToken {
-  tokenId: string;
-  rawToken: string;
-  tokenHash: string;
-  scope: 'read_backup' | 'write_batch';
-}
-
 export interface LocalArchiveFiles {
   siteConfig: KinloomSiteConfig;
   places: Place[];

@@ -16,6 +16,7 @@ export type {
   DiscussionRequestOptions,
   DiscussionsClient,
   HttpDiscussionsClientOptions,
+  ResearchQueueCountsResponse,
   ResearchQueueListResponse,
   RevisionSnapshotResponse,
 } from './adapters/discussionsClient.js';

@@ -7,9 +7,13 @@ import {
   getNumberOption,
   getStringListOption,
   getStringOption,
+  mergeSearchQuery,
   normalizeCommaSplitArgs,
   parseCommandArgs,
+  resolveSearchQuery,
   resolveSubcommandAlias,
+  validateYearNumberOption,
+  validateYearStringOption,
 } from './args.js';
 
 describe('records runtime args parser', () => {
@@ -109,5 +113,52 @@ describe('records runtime args parser', () => {
     expect(usage).toContain('Usage: kinloom sample [options]');
     expect(usage).toContain('--exact, --no-exact');
     expect(usage).toContain('search');
+  });
+
+  it('merges and resolves search queries from positionals and --query flag', () => {
+    expect(mergeSearchQuery(['  Concord  ', '', '  NH '], undefined)).toBe('Concord NH');
+    expect(mergeSearchQuery(['NH'], '  Concord  ')).toBe('Concord NH');
+    expect(mergeSearchQuery([], '   ')).toBe('');
+
+    expect(resolveSearchQuery(['Lincoln'], 'Abraham', 'kinloom sample search "Abraham Lincoln"')).toBe(
+      'Abraham Lincoln'
+    );
+    expect(resolveSearchQuery(["O'Connor & Sons", 'café'], 'query=1', 'kinloom sample search "test"')).toBe(
+      "query=1 O'Connor & Sons café"
+    );
+    expect(() => resolveSearchQuery(['  ', ''], undefined, 'kinloom sample search "Concord"')).toThrowError(
+      new CliValidationError('Missing search query. Example: kinloom sample search "Concord"')
+    );
+  });
+
+  it('validates four-digit YYYY year options for both string and number return types', () => {
+    expect(validateYearStringOption(undefined, '--from')).toBeUndefined();
+    expect(validateYearStringOption(' 1880 ', '--from')).toBe('1880');
+    expect(validateYearStringOption('', '--from')).toBeUndefined();
+    expect(() => validateYearStringOption('   ', '--from')).toThrowError(
+      new CliValidationError("Invalid --from value '   ' (expected 4-digit YYYY).")
+    );
+
+    expect(validateYearStringOption('   ', '--year', { emptyBehavior: 'ignore-blank' })).toBeUndefined();
+    expect(validateYearStringOption('', '--year', { emptyBehavior: 'ignore-blank' })).toBeUndefined();
+
+    expect(() =>
+      validateYearStringOption('', '--start-year', { emptyBehavior: 'reject-empty' })
+    ).toThrowError(new CliValidationError("Invalid --start-year value '' (expected 4-digit YYYY)."));
+
+    expect(() => validateYearStringOption('189', '--from')).toThrow(CliValidationError);
+    expect(() => validateYearStringOption('18901', '--from')).toThrow(CliValidationError);
+    expect(() => validateYearStringOption('abcd', '--from')).toThrow(CliValidationError);
+    expect(() => validateYearStringOption('NaN', '--from')).toThrow(CliValidationError);
+    expect(() => validateYearStringOption('-1900', '--from')).toThrow(CliValidationError);
+    expect(() => validateYearStringOption('19.5', '--from')).toThrow(CliValidationError);
+
+    expect(validateYearNumberOption(undefined, '--start-year')).toBeUndefined();
+    expect(validateYearNumberOption('', '--start-year')).toBeUndefined();
+    expect(validateYearNumberOption(' 1905 ', '--start-year')).toBe(1905);
+    expect(() => validateYearNumberOption('19x5', '--start-year')).toThrowError(
+      new CliValidationError("Invalid --start-year value '19x5' (expected 4-digit YYYY).")
+    );
+    expect(() => validateYearNumberOption('NaN', '--start-year')).toThrow(CliValidationError);
   });
 });

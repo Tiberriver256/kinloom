@@ -15,11 +15,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyWorkerNetemRequest, WORKER_HEGEL_SETTINGS, workerNetemStepGen } from './hegelNetem.test.js';
 import {
   createCloudflareWorker,
+  createD1ArchiveRepository,
   createOpenFinancePlugin,
   createPageVisitStatsPlugin,
   createPronunciationPlugin,
   createRecipesServerPlugin,
-  D1ArchiveRepository,
   type D1Database,
   ensureD1SchemaBootstrapped,
   type Fetcher,
@@ -142,7 +142,7 @@ describe('Worker D1/R2 HTTP API & auto-bootstrap under Hegel + netem fault injec
       await applySqlScript(db, sql);
     }
 
-    const repo = new D1ArchiveRepository(db, { privacyConfig: siteConfig.privacy, clock });
+    const repo = createD1ArchiveRepository(db, { privacyConfig: siteConfig.privacy, clock });
     await repo.upsertUser({
       email: 'admin@example.test',
       display_name: 'Admin Netem',

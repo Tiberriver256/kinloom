@@ -76,7 +76,7 @@ import type {
   ScheduledController,
 } from './types.js';
 
-export const KINLOOM_WORKER_VERSION = '0.166.1';
+export const KINLOOM_WORKER_VERSION = '0.166.2';
 
 export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -369,7 +369,6 @@ export { D1PluginSettingsStore } from './adapters/d1PluginSettingsStore.js';
 export { D1PronunciationLexiconStore } from './adapters/d1PronunciationLexiconStore.js';
 export {
   createD1ArchiveRepository,
-  D1ArchiveRepository,
   type D1ArchiveRepositoryOptions,
 } from './adapters/d1Repository.js';
 export {

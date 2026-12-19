@@ -48,10 +48,6 @@ import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
 import type { OgImageCache, OgImageRasterizer } from '../http/pluginLifecycle.js';
 import {
-  computeOgBrandConfigHash,
-  DEFAULT_OG_RASTERIZE_TIMEOUT_MS,
-} from '../http/routes/privacyAndOgRoutes.js';
-import {
   createFeedRevisionCache,
   createFeedTokenErrors,
   createFeedTokenLifecycle,
@@ -62,6 +58,7 @@ import {
   stripTrailingSlashes,
 } from './feedHelpers.js';
 import type { MediaService } from './mediaService.js';
+import { computeOgBrandConfigHash, DEFAULT_OG_RASTERIZE_TIMEOUT_MS } from './ogImageHelpers.js';
 import { signPodcastToken, verifyPodcastToken } from './podcastToken.js';
 
 export interface PodcastServiceDeps {

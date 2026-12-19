@@ -5,6 +5,7 @@ import { cx } from '../../lib/cx.js';
 import {
   AnnotatedFieldContext,
   type AnnotatedFieldContextValue,
+  useHoveredThreadId,
   useOptionalDiscussionMode,
 } from './DiscussionModeContext.js';
 import styles from './Discussions.module.css';
@@ -14,11 +15,84 @@ export interface RenderHighlightedTextOptions {
   readonly spans: readonly HighlightSpanInput[];
   readonly keyPrefix: string;
   readonly activeThreadId: string | null;
-  readonly hoveredThreadId: string | null;
+  readonly hoveredThreadId?: string | null | undefined;
   readonly insideInteractive?: boolean | undefined;
   readonly onSelectThread: (threadId: string) => void;
   readonly onHoverThread: (threadId: string | null) => void;
 }
+
+interface HighlightedSegmentMarkProps {
+  readonly text: string;
+  readonly threadId: string;
+  readonly threadIds: readonly string[];
+  readonly hasResearchRequest: boolean;
+  readonly activeThreadId: string | null;
+  readonly hoveredThreadIdOverride?: string | null | undefined;
+  readonly insideInteractive: boolean;
+  readonly onSelectThread: (threadId: string) => void;
+  readonly onHoverThread: (threadId: string | null) => void;
+}
+
+const HighlightedSegmentMark: React.FC<HighlightedSegmentMarkProps> = ({
+  text,
+  threadId,
+  threadIds,
+  hasResearchRequest,
+  activeThreadId,
+  hoveredThreadIdOverride,
+  insideInteractive,
+  onSelectThread,
+  onHoverThread,
+}) => {
+  const contextHoveredThreadId = useHoveredThreadId();
+  const effectiveHoveredThreadId =
+    hoveredThreadIdOverride !== undefined ? hoveredThreadIdOverride : contextHoveredThreadId;
+  const isSelected = activeThreadId !== null && threadIds.includes(activeThreadId);
+  const isActive =
+    isSelected || (effectiveHoveredThreadId !== null && threadIds.includes(effectiveHoveredThreadId));
+  const markClass = cx(
+    styles,
+    `discussion-mark${hasResearchRequest ? ' discussion-mark-research' : ''}${isActive ? ' discussion-mark-active' : ''}`
+  );
+
+  if (insideInteractive) {
+    return (
+      <mark
+        className={markClass}
+        data-discussion-thread-id={threadId}
+        data-discussion-active={isActive ? 'true' : 'false'}
+      >
+        {text}
+      </mark>
+    );
+  }
+
+  return (
+    <mark
+      className={markClass}
+      data-discussion-thread-id={threadId}
+      data-discussion-active={isActive ? 'true' : 'false'}
+    >
+      <button
+        type="button"
+        className={cx(styles, 'discussion-mark-btn')}
+        aria-pressed={isSelected}
+        onMouseEnter={() => {
+          onHoverThread(threadId);
+        }}
+        onMouseLeave={() => {
+          onHoverThread(null);
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelectThread(threadId);
+        }}
+      >
+        {text}
+      </button>
+    </mark>
+  );
+};
 
 /**
  * Pure React segment renderer backed by `@kinloom/core`'s `resolveHighlightSegments`.
@@ -49,53 +123,19 @@ export function renderHighlightedTextNodes(options: RenderHighlightedTextOptions
     if (seg.primaryThreadId === null) {
       return <span key={segKey}>{seg.text}</span>;
     }
-    const threadId = seg.primaryThreadId;
-    const isActive =
-      (activeThreadId !== null && seg.threadIds.includes(activeThreadId)) ||
-      (hoveredThreadId !== null && seg.threadIds.includes(hoveredThreadId));
-    const markClass = cx(
-      styles,
-      `discussion-mark${seg.hasResearchRequest ? ' discussion-mark-research' : ''}${isActive ? ' discussion-mark-active' : ''}`
-    );
-
-    if (insideInteractive) {
-      return (
-        <mark
-          key={segKey}
-          className={markClass}
-          data-discussion-thread-id={threadId}
-          data-discussion-active={isActive ? 'true' : 'false'}
-        >
-          {seg.text}
-        </mark>
-      );
-    }
-
     return (
-      <mark
+      <HighlightedSegmentMark
         key={segKey}
-        className={markClass}
-        data-discussion-thread-id={threadId}
-        data-discussion-active={isActive ? 'true' : 'false'}
-      >
-        <button
-          type="button"
-          className={cx(styles, 'discussion-mark-btn')}
-          aria-pressed={activeThreadId !== null && seg.threadIds.includes(activeThreadId)}
-          onMouseEnter={() => {
-            onHoverThread(threadId);
-          }}
-          onMouseLeave={() => {
-            onHoverThread(null);
-          }}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelectThread(threadId);
-          }}
-        >
-          {seg.text}
-        </button>
-      </mark>
+        text={seg.text}
+        threadId={seg.primaryThreadId}
+        threadIds={seg.threadIds}
+        hasResearchRequest={seg.hasResearchRequest}
+        activeThreadId={activeThreadId}
+        hoveredThreadIdOverride={hoveredThreadId}
+        insideInteractive={insideInteractive}
+        onSelectThread={onSelectThread}
+        onHoverThread={onHoverThread}
+      />
     );
   });
 }
@@ -156,7 +196,6 @@ export const AnnotatedTextRegion: React.FC<AnnotatedTextRegionProps> = ({
       field,
       spans: fieldSpans,
       activeThreadId: discussion.activeThreadId,
-      hoveredThreadId: discussion.hoveredThreadId,
       onSelectThread: (threadId: string) => {
         discussion.selectThread(threadId, { openMobileSheet: true });
       },
@@ -188,7 +227,6 @@ export const AnnotatedTextRegion: React.FC<AnnotatedTextRegionProps> = ({
           spans: fieldSpans,
           keyPrefix: field,
           activeThreadId: discussion.activeThreadId,
-          hoveredThreadId: discussion.hoveredThreadId,
           onSelectThread: handleSelectMarkThread,
           onHoverThread: discussion.setHoveredThreadId,
         })}

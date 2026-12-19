@@ -1,6 +1,6 @@
 import type { EmailSender, KinloomSiteConfig } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
-import { InMemoryArchiveRepository, InMemoryMediaStore } from '../../adapters/inMemory.js';
+import { createInMemoryArchiveRepository, InMemoryMediaStore } from '../../adapters/inMemory.js';
 import { FixedClock } from '../../adapters/systemClock.js';
 import { sha256Hex } from '../../crypto.js';
 import { createKinloomServer } from '../../http/router.js';
@@ -73,7 +73,7 @@ describe('sanitizeNextPath strict validation (P2a.2)', () => {
 
 describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', () => {
   it('persists validated next_path on request and redirects to it on verify even when ?next= is stripped from URL', async () => {
-    const repo = new InMemoryArchiveRepository();
+    const repo = createInMemoryArchiveRepository();
     const clock = new FixedClock('2026-12-05T18:00:00.000Z');
     const { sender, sent } = createRecordingEmailSender();
 
@@ -252,7 +252,7 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
   });
 
   it('drops invalid next values on magic-link request and redirects to /', async () => {
-    const repo = new InMemoryArchiveRepository();
+    const repo = createInMemoryArchiveRepository();
     const clock = new FixedClock('2026-12-05T18:00:00.000Z');
     const { sender, sent } = createRecordingEmailSender();
 
@@ -291,7 +291,7 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
   });
 
   it('handles multipart/form-data POST verify, empty siteTitle fallback, and non-string JSON payloads', async () => {
-    const repo = new InMemoryArchiveRepository();
+    const repo = createInMemoryArchiveRepository();
     const clock = new FixedClock('2026-12-05T18:00:00.000Z');
     const { sender, sent } = createRecordingEmailSender();
 
@@ -421,7 +421,7 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
   });
 
   it('threads configured magicLinkTtlMinutes into the confirmation interstitial copy', async () => {
-    const repo = new InMemoryArchiveRepository();
+    const repo = createInMemoryArchiveRepository();
     const clock = new FixedClock('2026-12-05T18:00:00.000Z');
     const { sender } = createRecordingEmailSender();
 

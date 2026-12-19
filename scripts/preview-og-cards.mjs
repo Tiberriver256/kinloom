@@ -27,7 +27,8 @@ const DEMO_SESSION_SECRET = 'synthetic-og-preview-workbench-secret-0123456789';
 const WATCHED_PATHS = [
   'packages/core/src/brandkit.ts',
   'packages/core/src/brandkitSvg.ts',
-  'packages/server/src/http/routes/privacyAndOgRoutes.ts',
+  'packages/server/src/http/routes/ogRoutes.ts',
+  'packages/server/src/services/ogImageHelpers.ts',
   'packages/server/src/http/ogContentResolvers.ts',
   'packages/server/src/http/ogHeadRewrite.ts',
   'packages/worker/src/adapters/resvgOgRasterizer.ts',
@@ -80,7 +81,7 @@ export async function buildSyntheticPortraitJpeg(options = {}) {
 /**
  * Deterministic high-entropy archival portrait texture whose lossless PNG output inside
  * the 294x430 card frame exceeds KINLOOM_OG_DIMENSIONS.recommendedMaxBytes (300 KiB),
- * reproducing the silent portrait-to-pedigree fallback in privacyAndOgRoutes.ts.
+ * reproducing the silent portrait-to-pedigree fallback in ogRoutes.ts.
  */
 export async function buildSyntheticHighDetailPortraitJpeg() {
   const width = 420;

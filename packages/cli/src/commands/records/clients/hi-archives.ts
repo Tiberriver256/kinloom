@@ -7,6 +7,7 @@ import {
   getStringOption,
   type OptionSpec,
   parseCommandArgs,
+  resolveSearchQuery,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
@@ -152,22 +153,6 @@ export function renderHiArchivesRootHelp(): string {
       },
     ],
   });
-}
-
-function resolveQuery(
-  positionals: readonly string[],
-  queryOpt: string | undefined,
-  exampleCmd: string
-): string {
-  const parts = positionals.map((p) => p.trim()).filter(Boolean);
-  if (queryOpt?.trim()) {
-    parts.unshift(queryOpt.trim());
-  }
-  const query = parts.join(' ').trim();
-  if (!query) {
-    throw new CliValidationError(`Missing search query. Example: ${exampleCmd}`);
-  }
-  return query;
 }
 
 export function buildHiEvolsSearchUrl(options: {
@@ -425,7 +410,7 @@ async function runHiEvols(argv: readonly string[], ctx: RecordCommandContext): P
     };
   }
 
-  const query = resolveQuery(
+  const query = resolveSearchQuery(
     parsed.positionals,
     getStringOption(parsed, 'queryOpt'),
     'kinloom hi-archives evols "Honolulu"'
@@ -511,7 +496,7 @@ async function runHiDigitalArchives(
     };
   }
 
-  const query = resolveQuery(
+  const query = resolveSearchQuery(
     parsed.positionals,
     getStringOption(parsed, 'queryOpt'),
     'kinloom hi-archives digital-archives "Honolulu"'

@@ -1,5 +1,6 @@
 import {
   type ActiveEntitiesByTypesResult,
+  type ActiveEntityCountsResult,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
   type AtomicMutationStore,
@@ -395,6 +396,51 @@ export class InMemoryEntityAndMutationStore
     return {
       head_revision_id: await this.getHeadRevisionId(),
       entities: activeEntities,
+    };
+  }
+
+  async getActiveEntityCounts(): Promise<ActiveEntityCountsResult> {
+    let person = 0;
+    let event = 0;
+    let place = 0;
+    let source = 0;
+    let media = 0;
+    let narrative = 0;
+
+    for (const row of this.entities.values()) {
+      if (row.deleted_at !== null) {
+        continue;
+      }
+      switch (row.entity_type) {
+        case 'person':
+          person += 1;
+          break;
+        case 'event':
+          event += 1;
+          break;
+        case 'place':
+          place += 1;
+          break;
+        case 'source':
+          source += 1;
+          break;
+        case 'media':
+          media += 1;
+          break;
+        case 'narrative':
+          narrative += 1;
+          break;
+      }
+    }
+
+    return {
+      head_revision_id: await this.getHeadRevisionId(),
+      person,
+      event,
+      place,
+      source,
+      media,
+      narrative,
     };
   }
 

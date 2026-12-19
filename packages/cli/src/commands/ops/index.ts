@@ -466,11 +466,8 @@ export {
 } from './status.js';
 export {
   buildSanitizedLocalEntries,
-  buildTempTokenCleanupSql,
-  buildTempTokenInsertSql,
   computeSyncPlan,
   formatSyncReport,
-  generateTempToken,
   indexRemoteSnapshot,
   loadWranglerBindings,
   normalizeSyncEntityType,

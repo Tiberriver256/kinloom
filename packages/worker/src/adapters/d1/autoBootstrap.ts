@@ -24,7 +24,7 @@ const verifiedDiscussionsAndViewerRoleSchemaDbs = new WeakSet<D1Database>();
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0019_backfill_entity_cursors.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0020_discussion_comments_author_created_index.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -418,6 +418,9 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_discussion_comments_thread
     ON discussion_comments (thread_id, created_at ASC)
     WHERE deleted_at IS NULL`,
+  // 0020_discussion_comments_author_created_index.sql
+  `CREATE INDEX IF NOT EXISTS idx_discussion_comments_author_created
+    ON discussion_comments (author_id, created_at)`,
   // 0018_portrait_media_links.sql
   `CREATE TABLE IF NOT EXISTS portrait_media_links (
     person_id TEXT NOT NULL,
@@ -659,6 +662,9 @@ const MEDIA_URL_REFERENCES_DDL: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_discussion_comments_thread
     ON discussion_comments (thread_id, created_at ASC)
     WHERE deleted_at IS NULL`,
+  // 0020_discussion_comments_author_created_index.sql
+  `CREATE INDEX IF NOT EXISTS idx_discussion_comments_author_created
+    ON discussion_comments (author_id, created_at)`,
 ];
 
 async function ensureAdditiveColumns(
@@ -898,6 +904,8 @@ const DISCUSSIONS_DDL: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_discussion_comments_thread
     ON discussion_comments (thread_id, created_at ASC)
     WHERE deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_comments_author_created
+    ON discussion_comments (author_id, created_at)`,
 ];
 
 /**

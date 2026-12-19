@@ -27,6 +27,7 @@ const DEFAULT_UNAVAILABLE_CLIENT: DiscussionsClient = {
   addReply: rejectUnavailable,
   deleteComment: rejectUnavailable,
   getRevisionSnapshot: rejectUnavailable,
+  getResearchRequestCounts: async () => null,
   listResearchRequests: async () => null,
   claimResearchRequest: rejectUnavailable,
   completeResearchRequest: rejectUnavailable,
@@ -104,7 +105,7 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
     }
     const reqId = ++openCountReqRef.current;
     try {
-      const result = await client.listResearchRequests('open');
+      const result = await client.getResearchRequestCounts();
       if (reqId !== openCountReqRef.current) {
         return;
       }

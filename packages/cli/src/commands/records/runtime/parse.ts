@@ -53,6 +53,83 @@ export function extractFormHiddenInputs($: CheerioDocument, formSelector = 'form
   return result;
 }
 
+export interface SectionGuideLink {
+  readonly section: string;
+  readonly title: string;
+  readonly url: string;
+}
+
+export interface ExtractSectionGuideLinksOptions {
+  readonly baseUrl: string;
+  readonly defaultSection: string;
+  readonly filter?: string | undefined;
+  readonly limit?: number | undefined;
+}
+
+export function resolveSafeUrlAgainst(href: string | undefined, base: string): string | null {
+  const trimmed = href?.trim() ?? '';
+  if (!trimmed || trimmed.startsWith('#')) {
+    return null;
+  }
+  try {
+    const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+    const resolved = new URL(trimmed, normalizedBase);
+    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
+      return null;
+    }
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function extractSectionGuideLinks(
+  html: string,
+  options: ExtractSectionGuideLinksOptions
+): readonly SectionGuideLink[] {
+  const $ = loadHtml(html);
+  const scope = $('main').length > 0 ? $('main').first() : $('body');
+  const filterLower = options.filter?.trim().toLowerCase() ?? '';
+  const results: SectionGuideLink[] = [];
+  const seen = new Set<string>();
+  let currentSection = options.defaultSection;
+
+  scope.find('h2, h3, a[href]').each((_idx, el) => {
+    if (options.limit !== undefined && results.length >= options.limit) {
+      return;
+    }
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'h2' || tag === 'h3') {
+      const heading = collapseWhitespace($(el).text());
+      if (heading) {
+        currentSection = heading;
+      }
+      return;
+    }
+    const anchor = $(el);
+    const title = collapseWhitespace(anchor.text());
+    const url = resolveSafeUrlAgainst(anchor.attr('href'), options.baseUrl);
+    if (!title || !url || seen.has(url)) {
+      return;
+    }
+    if (
+      filterLower &&
+      !title.toLowerCase().includes(filterLower) &&
+      !currentSection.toLowerCase().includes(filterLower)
+    ) {
+      return;
+    }
+    seen.add(url);
+    results.push({
+      section: currentSection,
+      title,
+      url,
+    });
+  });
+
+  return results;
+}
+
 export function parseXml(xml: string, options: Partial<X2jOptions> = {}): unknown {
   const parser = new XMLParser({
     ignoreAttributes: false,

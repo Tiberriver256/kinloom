@@ -8,6 +8,7 @@ import {
   type OptionSpec,
   parseCommandArgs,
   resolveSubcommandAlias,
+  validateYearStringOption,
 } from '../runtime/args.js';
 import { httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
 import { collapseWhitespace, loadHtml } from '../runtime/parse.js';
@@ -193,20 +194,6 @@ export function renderWvArchivesRootHelp(): string {
   });
 }
 
-function validateYear(raw: string | undefined): string | undefined {
-  if (raw === undefined) {
-    return undefined;
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-  if (!/^\d{4}$/.test(trimmed)) {
-    throw new CliValidationError(`Invalid --year value '${raw}' (expected 4-digit YYYY).`);
-  }
-  return trimmed;
-}
-
 function chooseNumRec(limit: number): string {
   if (limit <= 25) {
     return '25';
@@ -227,7 +214,7 @@ export function buildWvVrrUrls(query: WvSearchQuery): {
   const brideSurname = query.brideSurname?.trim() ?? '';
   const brideGiven = query.brideGiven?.trim() ?? '';
   const county = query.county?.trim() || 'All';
-  const year = validateYear(query.year) ?? 'All';
+  const year = validateYearStringOption(query.year, '--year', { emptyBehavior: 'ignore-blank' }) ?? 'All';
   const hasAnyFilter =
     surname.length > 0 ||
     given.length > 0 ||

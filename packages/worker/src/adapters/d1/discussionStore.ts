@@ -18,16 +18,22 @@ import {
   type InsertStoredDiscussionCommentInput,
   type RecordCompletionEmailSentInput,
   type ReleaseCompletionEmailClaimInput,
+  type ResearchQueueCounts,
   type SoftDeleteDiscussionCommentResult,
   type StoredDiscussionComment,
   type StoredDiscussionThread,
   type StoredDiscussionThreadWithComments,
 } from '@kinloom/core';
 import { z } from 'zod';
-import type { D1Database } from '../../types.js';
+import type { D1Database, D1PreparedStatement, D1Result } from '../../types.js';
 import { prepareD1Statement, withTransientD1Retry } from './sqlHelpers.js';
 
 const LinkedSourcesArraySchema = z.array(DiscussionLinkedSourceSchema);
+
+const RawStatusCountRowSchema = z.object({
+  status: DiscussionThreadStatusSchema,
+  cnt: z.number(),
+});
 
 const RawThreadRowSchema = z.object({
   thread_id: z.string(),
@@ -149,20 +155,23 @@ export class D1DiscussionStore implements DiscussionStore {
     }
 
     const chunkSize = 75;
+    const statements: D1PreparedStatement[] = [];
     for (let i = 0; i < threadIds.length; i += chunkSize) {
       const chunk = threadIds.slice(i, i + chunkSize);
       const placeholders = chunk.map(() => '?').join(', ');
-      const res = await withTransientD1Retry(() =>
+      statements.push(
         prepareD1Statement(
           this.db,
           `SELECT ${COMMENT_SELECT_COLUMNS}
              FROM discussion_comments
              WHERE thread_id IN (${placeholders}) AND deleted_at IS NULL
              ORDER BY created_at ASC`
-        )
-          .bind(...chunk)
-          .all<unknown>()
+        ).bind(...chunk)
       );
+    }
+
+    const batchResults = await withTransientD1Retry(() => this.db.batch<unknown>(statements));
+    for (const res of batchResults) {
       for (const raw of res.results) {
         const comment = mapCommentRow(raw);
         const list = byThread.get(comment.thread_id) ?? [];
@@ -206,36 +215,42 @@ export class D1DiscussionStore implements DiscussionStore {
     return this.hydrateThreads(threads);
   }
 
-  async getThreadById(threadId: string): Promise<StoredDiscussionThreadWithComments | null> {
-    const rawThread = await withTransientD1Retry(() =>
-      prepareD1Statement(
-        this.db,
-        `SELECT ${THREAD_SELECT_COLUMNS}
-           FROM discussion_threads
-           WHERE thread_id = ? AND deleted_at IS NULL`
-      )
-        .bind(threadId)
-        .first<unknown>()
-    );
+  private prepareSelectThreadStatements(threadId: string): [D1PreparedStatement, D1PreparedStatement] {
+    const threadStmt = prepareD1Statement(
+      this.db,
+      `SELECT ${THREAD_SELECT_COLUMNS}
+         FROM discussion_threads
+         WHERE thread_id = ? AND deleted_at IS NULL`
+    ).bind(threadId);
+    const commentsStmt = prepareD1Statement(
+      this.db,
+      `SELECT ${COMMENT_SELECT_COLUMNS}
+         FROM discussion_comments
+         WHERE thread_id = ? AND deleted_at IS NULL
+         ORDER BY created_at ASC`
+    ).bind(threadId);
+    return [threadStmt, commentsStmt];
+  }
+
+  private mapThreadBatchResults(
+    threadRes: D1Result<unknown> | undefined,
+    commentsRes: D1Result<unknown> | undefined
+  ): StoredDiscussionThreadWithComments | null {
+    const rawThread = threadRes?.results[0] ?? null;
     if (rawThread === null) {
       return null;
     }
     const thread = mapThreadRow(rawThread);
-    const commentsRes = await withTransientD1Retry(() =>
-      prepareD1Statement(
-        this.db,
-        `SELECT ${COMMENT_SELECT_COLUMNS}
-           FROM discussion_comments
-           WHERE thread_id = ? AND deleted_at IS NULL
-           ORDER BY created_at ASC`
-      )
-        .bind(thread.thread_id)
-        .all<unknown>()
-    );
     return {
       ...thread,
-      comments: commentsRes.results.map(mapCommentRow),
+      comments: (commentsRes?.results ?? []).map(mapCommentRow),
     };
+  }
+
+  async getThreadById(threadId: string): Promise<StoredDiscussionThreadWithComments | null> {
+    const [threadStmt, commentsStmt] = this.prepareSelectThreadStatements(threadId);
+    const results = await withTransientD1Retry(() => this.db.batch<unknown>([threadStmt, commentsStmt]));
+    return this.mapThreadBatchResults(results[0], results[1]);
   }
 
   async getCommentById(commentId: string): Promise<StoredDiscussionComment | null> {
@@ -452,6 +467,39 @@ export class D1DiscussionStore implements DiscussionStore {
     return { deleted, threadDeleted };
   }
 
+  async countResearchRequestsByStatus(): Promise<ResearchQueueCounts> {
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT status, COUNT(*) AS cnt
+           FROM discussion_threads
+           WHERE deleted_at IS NULL
+             AND thread_kind = 'research_request'
+           GROUP BY status`
+      ).all<unknown>()
+    );
+
+    let all = 0;
+    let open = 0;
+    let inProgress = 0;
+    let answered = 0;
+
+    for (const raw of res.results) {
+      const row = RawStatusCountRowSchema.parse(raw);
+      const count = Number(row.cnt);
+      all += count;
+      if (row.status === 'open') {
+        open = count;
+      } else if (row.status === 'in_progress') {
+        inProgress = count;
+      } else if (row.status === 'answered') {
+        answered = count;
+      }
+    }
+
+    return { all, open, in_progress: inProgress, answered };
+  }
+
   async listResearchRequests(
     status?: DiscussionThreadStatus
   ): Promise<readonly StoredDiscussionThreadWithComments[]> {
@@ -486,29 +534,29 @@ export class D1DiscussionStore implements DiscussionStore {
   async claimResearchRequest(
     input: ClaimStoredResearchRequestInput
   ): Promise<StoredDiscussionThreadWithComments | null> {
-    const res = await withTransientD1Retry(
-      () =>
-        prepareD1Statement(
-          this.db,
-          `UPDATE discussion_threads
-             SET status = 'in_progress',
-                 claimed_by_email = ?,
-                 claimed_by_name = ?,
-                 updated_at = ?
-             WHERE thread_id = ?
-               AND deleted_at IS NULL
-               AND thread_kind = 'research_request'
-               AND status = 'open'`
-        )
-          .bind(input.claimed_by_email, input.claimed_by_name, input.updated_at, input.thread_id)
-          .run(),
+    const updateStmt = prepareD1Statement(
+      this.db,
+      `UPDATE discussion_threads
+         SET status = 'in_progress',
+             claimed_by_email = ?,
+             claimed_by_name = ?,
+             updated_at = ?
+         WHERE thread_id = ?
+           AND deleted_at IS NULL
+           AND thread_kind = 'research_request'
+           AND status = 'open'`
+    ).bind(input.claimed_by_email, input.claimed_by_name, input.updated_at, input.thread_id);
+    const [threadStmt, commentsStmt] = this.prepareSelectThreadStatements(input.thread_id);
+
+    const results = await withTransientD1Retry(
+      () => this.db.batch<unknown>([updateStmt, threadStmt, commentsStmt]),
       { retryTransportErrors: false }
     );
 
-    if ((res.meta.changes ?? 0) === 0) {
+    if ((results[0]?.meta.changes ?? 0) === 0) {
       return null;
     }
-    return this.getThreadById(input.thread_id);
+    return this.mapThreadBatchResults(results[1], results[2]);
   }
 
   async completeResearchRequest(
@@ -561,15 +609,17 @@ export class D1DiscussionStore implements DiscussionStore {
       input.thread_id
     );
 
+    const [threadStmt, commentsStmt] = this.prepareSelectThreadStatements(input.thread_id);
+
     const results = await withTransientD1Retry(
-      () => this.db.batch([insertResolutionStmt, updateThreadStmt]),
+      () => this.db.batch<unknown>([insertResolutionStmt, updateThreadStmt, threadStmt, commentsStmt]),
       { retryTransportErrors: false }
     );
 
     if ((results[1]?.meta.changes ?? 0) === 0) {
       return null;
     }
-    return this.getThreadById(input.thread_id);
+    return this.mapThreadBatchResults(results[2], results[3]);
   }
 
   async claimCompletionEmailDispatch(input: ClaimCompletionEmailDispatchInput): Promise<boolean> {

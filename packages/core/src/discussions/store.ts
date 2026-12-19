@@ -122,6 +122,13 @@ export interface SoftDeleteDiscussionCommentResult {
   readonly threadDeleted: boolean;
 }
 
+export interface ResearchQueueCounts {
+  readonly all: number;
+  readonly open: number;
+  readonly in_progress: number;
+  readonly answered: number;
+}
+
 /**
  * Thrown by {@link DiscussionStore.insertComment} when the target thread does not exist or was soft-deleted.
  */
@@ -153,6 +160,7 @@ export interface DiscussionStore {
   ): Promise<StoredDiscussionThreadWithComments>;
   insertComment(input: InsertStoredDiscussionCommentInput): Promise<StoredDiscussionComment>;
   softDeleteComment(commentId: string, deletedAt: string): Promise<SoftDeleteDiscussionCommentResult>;
+  countResearchRequestsByStatus(): Promise<ResearchQueueCounts>;
   listResearchRequests(
     status?: DiscussionThreadStatus
   ): Promise<readonly StoredDiscussionThreadWithComments[]>;

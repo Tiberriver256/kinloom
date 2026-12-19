@@ -5,6 +5,7 @@ import {
   CreateDiscussionReplyInputSchema,
   CreateDiscussionThreadInputSchema,
   clampMediaRegion,
+  createNormalizedTextIndex,
   DiscussionAnchorSchema,
   DiscussionCommentSchema,
   DiscussionEntityTypeSchema,
@@ -758,6 +759,65 @@ describe('reanchorTextQuote', () => {
       prefix: 'Clara Mercer ',
       suffix: ' in 1906.',
     });
+  });
+
+  it('reuses precomputed or lazily created NormalizedTextIndex without altering results', () => {
+    const edited = 'Clara Mercer spent autumn building  the\noak bookcases in Alder Creek.';
+    const exactAnchor: TextQuoteAnchor = {
+      kind: 'text_quote',
+      field: 'biography',
+      exact: 'Clara Mercer',
+      prefix: '',
+      suffix: ' spent autumn',
+      revision_id: 7,
+    };
+    const fallbackAnchor: TextQuoteAnchor = {
+      kind: 'text_quote',
+      field: 'biography',
+      exact: 'Building the oak bookcases',
+      prefix: 'autumn ',
+      suffix: ' in Alder',
+      revision_id: 7,
+    };
+    const outdatedAnchor: TextQuoteAnchor = {
+      kind: 'text_quote',
+      field: 'biography',
+      exact: 'completely removed sentence',
+      prefix: '',
+      suffix: '',
+      revision_id: 7,
+    };
+
+    const precomputed = createNormalizedTextIndex(edited);
+    expect(reanchorTextQuote(edited, fallbackAnchor, 9, precomputed)).toEqual(
+      reanchorTextQuote(edited, fallbackAnchor, 9)
+    );
+    expect(reanchorTextQuote(edited, outdatedAnchor, 9, precomputed)).toEqual(
+      reanchorTextQuote(edited, outdatedAnchor, 9)
+    );
+
+    let computeCount = 0;
+    let cached: ReturnType<typeof createNormalizedTextIndex> | undefined;
+    const getLazyIndex = () => {
+      if (!cached) {
+        computeCount += 1;
+        cached = createNormalizedTextIndex(edited);
+      }
+      return cached;
+    };
+
+    // Exact match does not invoke lazy normalizer
+    expect(reanchorTextQuote(edited, exactAnchor, 9, getLazyIndex).status).toBe('anchored');
+    expect(computeCount).toBe(0);
+
+    // First fallback thread computes once; subsequent fallback and outdated threads reuse it
+    const firstFallback = reanchorTextQuote(edited, fallbackAnchor, 9, getLazyIndex);
+    const secondFallback = reanchorTextQuote(edited, fallbackAnchor, 9, getLazyIndex);
+    const outdated = reanchorTextQuote(edited, outdatedAnchor, 9, getLazyIndex);
+    expect(firstFallback).toEqual(reanchorTextQuote(edited, fallbackAnchor, 9));
+    expect(secondFallback).toEqual(firstFallback);
+    expect(outdated.status).toBe('outdated');
+    expect(computeCount).toBe(1);
   });
 });
 

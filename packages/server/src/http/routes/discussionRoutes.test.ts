@@ -293,7 +293,38 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
     expect(viewerDelOwnComment.status).toBe(200);
     expect(await viewerDelOwnComment.json()).toEqual({ deleted: true, thread_deleted: false });
 
-    // 4. Researcher Queue: editor lists, claims, completes -> sends email with Idempotency-Key
+    // 4. Researcher Queue: counts endpoint (RBAC + headers) and editor lists, claims, completes -> sends email with Idempotency-Key
+    const anonCountsRes = await server.fetch(authedRequest('/api/research-requests/counts'));
+    expect(anonCountsRes.status).toBe(401);
+
+    const viewerCountsRes = await server.fetch(
+      authedRequest('/api/research-requests/counts', { cookie: viewerCookie })
+    );
+    expect(viewerCountsRes.status).toBe(403);
+
+    const inviteCountsRes = await server.fetch(
+      authedRequest('/api/research-requests/counts', { cookie: inviteCookie })
+    );
+    expect(inviteCountsRes.status).toBe(403);
+
+    const editorCountsRes = await server.fetch(
+      authedRequest('/api/research-requests/counts', { cookie: editorCookie })
+    );
+    expect(editorCountsRes.status).toBe(200);
+    expect(editorCountsRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(await editorCountsRes.json()).toEqual({
+      counts: { all: 1, open: 1, in_progress: 0, answered: 0 },
+    });
+
+    const adminCountsRes = await server.fetch(
+      authedRequest('/api/research-requests/counts', { cookie: adminCookie })
+    );
+    expect(adminCountsRes.status).toBe(200);
+    expect(adminCountsRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(await adminCountsRes.json()).toEqual({
+      counts: { all: 1, open: 1, in_progress: 0, answered: 0 },
+    });
+
     const queueRes = await server.fetch(
       authedRequest('/api/research-requests?status=open', { cookie: editorCookie })
     );
@@ -623,6 +654,7 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
         })
       ),
       server.fetch(authedRequest('/api/research-requests', { cookie: inviteCookie })),
+      server.fetch(authedRequest('/api/research-requests/counts', { cookie: inviteCookie })),
     ]);
     for (const res of inviteForbidden) {
       expect(res.status).toBe(403);
@@ -819,6 +851,32 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       can_upload: false,
       can_star: false,
       can_comment: false,
+    });
+
+    // Public-mode archive still strictly enforces editor/admin RBAC and non-cacheable headers on /api/research-requests/counts
+    const publicCtx = await setupServer('public');
+    expect((await publicCtx.server.fetch(authedRequest('/api/research-requests/counts'))).status).toBe(401);
+    expect(
+      (
+        await publicCtx.server.fetch(
+          authedRequest('/api/research-requests/counts', { cookie: publicCtx.viewerCookie })
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await publicCtx.server.fetch(
+          authedRequest('/api/research-requests/counts', { cookie: publicCtx.inviteCookie })
+        )
+      ).status
+    ).toBe(403);
+    const publicEditorCounts = await publicCtx.server.fetch(
+      authedRequest('/api/research-requests/counts', { cookie: publicCtx.editorCookie })
+    );
+    expect(publicEditorCounts.status).toBe(200);
+    expect(publicEditorCounts.headers.get('cache-control')).toBe('private, no-store');
+    expect(await publicEditorCounts.json()).toEqual({
+      counts: { all: 0, open: 0, in_progress: 0, answered: 0 },
     });
   });
 });

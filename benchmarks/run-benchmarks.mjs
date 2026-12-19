@@ -52,7 +52,7 @@ import {
   stringifyYaml,
 } from '@kinloom/core';
 import { BundleReadService, FixedClock, WikiWriteService } from '@kinloom/server';
-import { D1ArchiveRepository, R2IncrementalPatchBundleCache } from '@kinloom/worker';
+import { createD1ArchiveRepository, R2IncrementalPatchBundleCache } from '@kinloom/worker';
 import { Miniflare } from 'miniflare';
 import {
   buildArchivalTreeModel,
@@ -915,7 +915,7 @@ async function main() {
     const bucket = await mf.getR2Bucket('MEDIA_BUCKET');
     await applySqlScript(db, INITIAL_D1_MIGRATION);
     const clock = new FixedClock('2026-11-27T12:00:00.000Z');
-    const repository = new D1ArchiveRepository(db, { privacyConfig: dataset.siteConfig.privacy, clock });
+    const repository = createD1ArchiveRepository(db, { privacyConfig: dataset.siteConfig.privacy, clock });
     const bundleCache = new R2IncrementalPatchBundleCache({
       bucket,
       siteConfig: dataset.siteConfig,
