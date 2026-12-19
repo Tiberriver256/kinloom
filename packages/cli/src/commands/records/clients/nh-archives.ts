@@ -7,7 +7,9 @@ import {
   getStringOption,
   type OptionSpec,
   parseCommandArgs,
+  resolveSearchQuery,
   resolveSubcommandAlias,
+  validateYearNumberOption,
 } from '../runtime/args.js';
 import {
   DEFAULT_USER_AGENT,
@@ -15,7 +17,7 @@ import {
   looksLikeHtmlErrorPage,
   type UrlSecurityPolicy,
 } from '../runtime/http.js';
-import { collapseWhitespace, loadHtml } from '../runtime/parse.js';
+import { extractSectionGuideLinks, resolveSafeUrlAgainst } from '../runtime/parse.js';
 import { handleRecordCommandError, isPlainRecord } from '../runtime/primitives.js';
 import {
   emitJsonStdout,
@@ -208,45 +210,6 @@ export function renderNhArchivesRootHelp(): string {
   });
 }
 
-function resolveQuery(positionals: readonly string[], queryOpt: string | undefined): string {
-  const parts = positionals.map((p) => p.trim()).filter(Boolean);
-  if (queryOpt?.trim()) {
-    parts.unshift(queryOpt.trim());
-  }
-  const query = parts.join(' ').trim();
-  if (!query) {
-    throw new CliValidationError('Missing search query. Example: kinloom nh-archives search "Concord"');
-  }
-  return query;
-}
-
-function validateYearOpt(value: string | undefined, flag: string): number | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  if (!/^\d{4}$/.test(trimmed)) {
-    throw new CliValidationError(`Invalid ${flag} value '${value}' (expected 4-digit YYYY).`);
-  }
-  return Number.parseInt(trimmed, 10);
-}
-
-function resolveSafeUrlAgainst(href: string | undefined, base: string): string | null {
-  const trimmed = href?.trim() ?? '';
-  if (!trimmed || trimmed.startsWith('#') || trimmed.toLowerCase().startsWith('javascript:')) {
-    return null;
-  }
-  try {
-    const resolved = new URL(trimmed, `${base}/`);
-    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
-      return null;
-    }
-    return resolved.toString();
-  } catch {
-    return null;
-  }
-}
-
 export function buildNhOfflineArchiveGuide(county?: string): NhOfflineArchiveGuide {
   const normalizedCounty = county?.trim() || null;
   let recommended: string | null = null;
@@ -307,8 +270,8 @@ export function buildNhhsCatalogRequestBody(options: {
   if (!query) {
     throw new CliValidationError('Missing search query. Example: kinloom nh-archives search "Concord"');
   }
-  const startYear = validateYearOpt(options.startYear, '--start-year');
-  const endYear = validateYearOpt(options.endYear, '--end-year');
+  const startYear = validateYearNumberOption(options.startYear, '--start-year');
+  const endYear = validateYearNumberOption(options.endYear, '--end-year');
   if (startYear !== undefined && endYear !== undefined && startYear > endYear) {
     throw new CliValidationError(
       `Invalid year range: --start-year (${startYear}) cannot exceed --end-year (${endYear}).`
@@ -437,47 +400,12 @@ export function parseNhhsResearchHtml(
   html: string,
   options: { readonly filter?: string | undefined; readonly limit: number }
 ): readonly NhhsResearchGuide[] {
-  const $ = loadHtml(html);
-  const scope = $('main').length > 0 ? $('main').first() : $('body');
-  const filterLower = options.filter?.trim().toLowerCase() ?? '';
-  const results: NhhsResearchGuide[] = [];
-  const seen = new Set<string>();
-  let currentSection = 'NHHS Research';
-
-  scope.find('h2, h3, a[href]').each((_idx, el) => {
-    if (results.length >= options.limit) {
-      return;
-    }
-    const tag = el.tagName.toLowerCase();
-    if (tag === 'h2' || tag === 'h3') {
-      const heading = collapseWhitespace($(el).text());
-      if (heading) {
-        currentSection = heading;
-      }
-      return;
-    }
-    const anchor = $(el);
-    const title = collapseWhitespace(anchor.text());
-    const url = resolveSafeUrlAgainst(anchor.attr('href'), NHHS_BASE);
-    if (!title || !url || seen.has(url)) {
-      return;
-    }
-    if (
-      filterLower &&
-      !title.toLowerCase().includes(filterLower) &&
-      !currentSection.toLowerCase().includes(filterLower)
-    ) {
-      return;
-    }
-    seen.add(url);
-    results.push({
-      section: currentSection,
-      title,
-      url,
-    });
+  return extractSectionGuideLinks(html, {
+    baseUrl: NHHS_BASE,
+    defaultSection: 'NHHS Research',
+    filter: options.filter,
+    limit: options.limit,
   });
-
-  return results;
 }
 
 async function runNhSearch(
@@ -500,7 +428,11 @@ async function runNhSearch(
     };
   }
 
-  const query = resolveQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'));
+  const query = resolveSearchQuery(
+    parsed.positionals,
+    getStringOption(parsed, 'queryOpt'),
+    'kinloom nh-archives search "Concord"'
+  );
   const category = (getStringOption(parsed, 'category') ?? 'all') as NhhsCatalogCategory;
   const startYear = getStringOption(parsed, 'startYear');
   const endYear = getStringOption(parsed, 'endYear');

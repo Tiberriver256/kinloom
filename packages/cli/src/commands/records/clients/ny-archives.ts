@@ -7,7 +7,9 @@ import {
   getStringOption,
   type OptionSpec,
   parseCommandArgs,
+  resolveSearchQuery,
   resolveSubcommandAlias,
+  validateYearStringOption,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
 import { collapseWhitespace, loadHtml } from '../runtime/parse.js';
@@ -130,29 +132,6 @@ export function renderNyArchivesRootHelp(): string {
   });
 }
 
-function resolveQuery(positionals: readonly string[], queryOpt: string | undefined): string {
-  const parts = positionals.map((p) => p.trim()).filter(Boolean);
-  if (queryOpt?.trim()) {
-    parts.unshift(queryOpt.trim());
-  }
-  const query = parts.join(' ').trim();
-  if (!query) {
-    throw new CliValidationError('Missing search query. Example: kinloom ny-archives search "Albany"');
-  }
-  return query;
-}
-
-function validateYearOpt(value: string | undefined, flag: string): string | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  if (!/^\d{4}$/.test(trimmed)) {
-    throw new CliValidationError(`Invalid ${flag} value '${value}' (expected 4-digit YYYY).`);
-  }
-  return trimmed;
-}
-
 export function buildNysNewspapersUrl(options: {
   readonly query: string;
   readonly from?: string | undefined;
@@ -167,8 +146,8 @@ export function buildNysNewspapersUrl(options: {
     searchType: 'advanced',
     proxdistance: '5',
   });
-  const fromYear = validateYearOpt(options.from, '--from');
-  const toYear = validateYearOpt(options.to, '--to');
+  const fromYear = validateYearStringOption(options.from, '--from');
+  const toYear = validateYearStringOption(options.to, '--to');
   if (fromYear) {
     params.set('date1', fromYear);
   }
@@ -320,7 +299,11 @@ async function runNyNewspapers(
       ),
     };
   }
-  const query = resolveQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'));
+  const query = resolveSearchQuery(
+    parsed.positionals,
+    getStringOption(parsed, 'queryOpt'),
+    'kinloom ny-archives search "Albany"'
+  );
   const from = getStringOption(parsed, 'from');
   const to = getStringOption(parsed, 'to');
   const county = getStringOption(parsed, 'county');
@@ -400,7 +383,11 @@ async function runNyDigitalSearch(
       ),
     };
   }
-  const query = resolveQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'));
+  const query = resolveSearchQuery(
+    parsed.positionals,
+    getStringOption(parsed, 'queryOpt'),
+    'kinloom ny-archives search "Albany"'
+  );
   const limit = getNumberOption(parsed, 'limit') ?? 10;
   const asJson = getBooleanOption(parsed, 'asJson');
 
@@ -457,7 +444,11 @@ function runNyUrls(argv: readonly string[], ctx: RecordCommandContext): RecordCo
       ),
     };
   }
-  const query = resolveQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'));
+  const query = resolveSearchQuery(
+    parsed.positionals,
+    getStringOption(parsed, 'queryOpt'),
+    'kinloom ny-archives search "Albany"'
+  );
   const from = getStringOption(parsed, 'from');
   const to = getStringOption(parsed, 'to');
   const county = getStringOption(parsed, 'county');

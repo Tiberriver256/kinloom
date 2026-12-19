@@ -5,12 +5,14 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  mergeSearchQuery,
   type OptionSpec,
   parseCommandArgs,
+  resolveSearchQuery,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
-import { collapseWhitespace, loadHtml, parseXml } from '../runtime/parse.js';
+import { collapseWhitespace, loadHtml, parseXml, resolveSafeUrlAgainst } from '../runtime/parse.js';
 import { handleRecordCommandError, isPlainRecord } from '../runtime/primitives.js';
 import {
   emitJsonStdout,
@@ -353,36 +355,6 @@ export function renderNlArchivesRootHelp(): string {
   });
 }
 
-function resolveUrlAgainst(href: string | undefined, base: string): string | null {
-  const trimmed = href?.trim() ?? '';
-  if (
-    !trimmed ||
-    trimmed.startsWith('#') ||
-    trimmed.toLowerCase().startsWith('javascript:') ||
-    trimmed.toLowerCase().startsWith('mailto:') ||
-    trimmed.toLowerCase().startsWith('tel:')
-  ) {
-    return null;
-  }
-  try {
-    const resolved = new URL(trimmed, `${base}/`);
-    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
-      return null;
-    }
-    return resolved.toString();
-  } catch {
-    return null;
-  }
-}
-
-function collectQueryText(positionals: readonly string[], queryOpt: string | undefined): string {
-  const parts = positionals.map((p) => p.trim()).filter(Boolean);
-  if (queryOpt?.trim()) {
-    parts.unshift(queryOpt.trim());
-  }
-  return parts.join(' ').trim();
-}
-
 function validateYearRange(from: number | undefined, to: number | undefined): void {
   if (from !== undefined && to !== undefined && from > to) {
     throw new CliValidationError(`--from (${from}) must be <= --to (${to}).`);
@@ -447,7 +419,7 @@ export function parseMaisFlexisHtml(html: string, baseUrl: string, limit: number
     }
     const container = $(el);
     const linkEl = container.find('a[href]').first();
-    const url = resolveUrlAgainst(linkEl.attr('href'), baseUrl);
+    const url = resolveSafeUrlAgainst(linkEl.attr('href'), baseUrl);
     const title = collapseWhitespace(
       container.find('.mi_title, .mi_result_title, h2, h3, h4').first().text() || linkEl.text()
     );
@@ -495,7 +467,7 @@ export function parseMaisFlexisHtml(html: string, baseUrl: string, limit: number
       if (!/[?&](?:mires|misysid|miid|mivast=\d+&[^#]*miview=(?:inv|ldt|det))/i.test(href)) {
         return;
       }
-      const url = resolveUrlAgainst(href, baseUrl);
+      const url = resolveSafeUrlAgainst(href, baseUrl);
       const title = collapseWhitespace(anchor.text());
       if (!url || !title || title.length < 3 || seen.has(url)) {
         return;
@@ -549,7 +521,7 @@ export function parseRotterdamSearchHtml(html: string, limit: number): NlRotterd
     }
     const container = $(el);
     const titleLink = container.find('h3.search-result__title a[href], h2 a[href], h3 a[href]').first();
-    const url = resolveUrlAgainst(titleLink.attr('href'), NL_ROTTERDAM_BASE);
+    const url = resolveSafeUrlAgainst(titleLink.attr('href'), NL_ROTTERDAM_BASE);
     const title = collapseWhitespace(titleLink.text());
     if (!title || !url || seen.has(url)) {
       return;
@@ -1011,12 +983,11 @@ async function runNlZeeland(
     };
   }
 
-  const query = collectQueryText(parsed.positionals, getStringOption(parsed, 'queryOpt'));
-  if (!query) {
-    throw new CliValidationError(
-      'Missing search query. Example: kinloom nl-archives zeeland "Hendrik Bakker"'
-    );
-  }
+  const query = resolveSearchQuery(
+    parsed.positionals,
+    getStringOption(parsed, 'queryOpt'),
+    'kinloom nl-archives zeeland "Hendrik Bakker"'
+  );
   const source = getStringOption(parsed, 'source') as NlZeelandSource;
   const archiveId = getNumberOption(parsed, 'archiveId') as number;
   const place = getStringOption(parsed, 'place');
@@ -1103,12 +1074,11 @@ async function runNlRotterdam(
     };
   }
 
-  const query = collectQueryText(parsed.positionals, getStringOption(parsed, 'queryOpt'));
-  if (!query) {
-    throw new CliValidationError(
-      'Missing search query. Example: kinloom nl-archives rotterdam "Hendrik Bakker"'
-    );
-  }
+  const query = resolveSearchQuery(
+    parsed.positionals,
+    getStringOption(parsed, 'queryOpt'),
+    'kinloom nl-archives rotterdam "Hendrik Bakker"'
+  );
   const page = getNumberOption(parsed, 'page') as number;
   const limit = getNumberOption(parsed, 'limit') as number;
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -1187,7 +1157,7 @@ async function runNlNationaal(
   const identifier = getStringOption(parsed, 'identifier');
   const explicitVerb = getStringOption(parsed, 'verb') as NlOaiVerb | undefined;
   const verb: NlOaiVerb = explicitVerb ?? (identifier?.trim() ? 'GetRecord' : 'ListRecords');
-  const query = collectQueryText(parsed.positionals, getStringOption(parsed, 'queryOpt')) || undefined;
+  const query = mergeSearchQuery(parsed.positionals, getStringOption(parsed, 'queryOpt')) || undefined;
   const prefix = getStringOption(parsed, 'prefix');
   const set = getStringOption(parsed, 'set');
   const from = getStringOption(parsed, 'from');
