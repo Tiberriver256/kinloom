@@ -1032,4 +1032,43 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
     const epubNoneText = new TextDecoder().decode(epubNone.bytes);
     expect(epubNoneText).not.toContain('class="archive-link"');
   });
+
+  it('strips trailing (Living Redacted) edition suffix in linear time without regex backtracking', async () => {
+    const bundle: ArchiveBundle = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-09T12:00:00Z',
+      people: [makePerson('p-suffix', 'Sidney Alder', 1840, 1912, 'main')],
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      kinship: [],
+      residence_spans: [],
+    } as unknown as ArchiveBundle;
+
+    const ir = await compileBookIr({
+      bundle,
+      siteConfig: makeSiteConfig(),
+      options: { edition: 'public', generatedAtIso: '2026-12-09T12:00:00Z' },
+    });
+
+    const typWithSuffix = emitTypstVolumeFromIr(
+      { ...ir, editionLabel: 'Public Archival Edition   (living redacted)  ' },
+      ir.volumes[0]!,
+      { trimPreset: 'quarto-8.5x11' }
+    );
+    expect(typWithSuffix).toContain('*Edition:* Public Archival Edition\\');
+    expect(typWithSuffix).not.toContain('(living redacted)');
+
+    const t0 = performance.now();
+    const typWhitespace = emitTypstVolumeFromIr(
+      { ...ir, editionLabel: `${' '.repeat(50_000)}Custom Edition` },
+      ir.volumes[0]!,
+      { trimPreset: 'quarto-8.5x11' }
+    );
+    const elapsedMs = performance.now() - t0;
+    expect(typWhitespace).toContain('Custom Edition');
+    expect(elapsedMs).toBeLessThan(1000);
+  });
 });

@@ -215,6 +215,16 @@ function bindTrailingParentheticalMarkup(escapedMarkup: string): string {
   return escapedMarkup.replace(/\s+(\([^()]+\))$/, ' #box[$1]');
 }
 
+const LIVING_REDACTED_SUFFIX = '(living redacted)';
+
+function stripLivingRedactedSuffix(label: string): string {
+  const trimmedEnd = label.trimEnd();
+  if (trimmedEnd.toLowerCase().endsWith(LIVING_REDACTED_SUFFIX)) {
+    return trimmedEnd.slice(0, trimmedEnd.length - LIVING_REDACTED_SUFFIX.length).trimEnd();
+  }
+  return label;
+}
+
 function escapeTypstPathLiteral(raw: string): string {
   return raw.replaceAll('\\', '/').replaceAll('"', '\\"');
 }
@@ -2646,7 +2656,7 @@ function emitFrontMatter(
       }`
     : '';
   lines.push(
-    `    *Archive:* ${escapeTypst(ir.familyName)}\\ *Edition:* ${escapeTypst((ir.editionLabel ?? editionDisplay).replace(/\s*\(Living Redacted\)\s*$/i, ''))}\\ *Compiled:* ${escapeTypst(compiledDate)}${copyrightArchiveLine}`
+    `    *Archive:* ${escapeTypst(ir.familyName)}\\ *Edition:* ${escapeTypst(stripLivingRedactedSuffix(ir.editionLabel ?? editionDisplay))}\\ *Compiled:* ${escapeTypst(compiledDate)}${copyrightArchiveLine}`
   );
   lines.push(`    #parbreak()`);
   const versoPrivacyClean = ir.privacyNotice.replace(
