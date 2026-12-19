@@ -48,6 +48,10 @@ describe('WeeklyDigestPanel & WeeklyDigestOptInBanner (P2b.5)', () => {
 
     expect(container.textContent).toContain('Weekly Archive Updates — Dec 1–6');
     expect(container.textContent).toContain('8 subscribers');
+    expect(container.textContent).toContain('Delivery: Resend');
+    expect(container.textContent).toContain('Schedule: Active');
+    expect(container.textContent).not.toContain('Provider: resend');
+    expect(container.textContent).not.toContain('Cron: active');
     expect(container.textContent).toContain('MISCONFIGURED_SITE_ORIGIN');
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -67,6 +71,29 @@ describe('WeeklyDigestPanel & WeeklyDigestOptInBanner (P2b.5)', () => {
     });
     expect(onSendTest).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[role="status"]')?.textContent).toContain('Test email sent');
+
+    unmount();
+  });
+
+  it('formats Cloudflare Email and awaiting_first_tick in plain language', () => {
+    const { container, unmount } = mount(
+      <WeeklyDigestPanel
+        preview={null}
+        diagnostics={{
+          enabled: true,
+          delivery_provider: 'cloudflare_email',
+          subscriber_count: 1,
+          cron_status: 'awaiting_first_tick',
+          warnings: [],
+        }}
+      />
+    );
+
+    expect(container.textContent).toContain('1 subscriber');
+    expect(container.textContent).toContain('Delivery: Cloudflare Email');
+    expect(container.textContent).toContain('Schedule: Waiting for first scheduled run');
+    expect(container.textContent).not.toContain('cloudflare_email');
+    expect(container.textContent).not.toContain('awaiting_first_tick');
 
     unmount();
   });

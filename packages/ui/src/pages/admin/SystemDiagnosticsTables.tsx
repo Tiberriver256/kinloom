@@ -3,6 +3,7 @@ import type React from 'react';
 import type { mergePluginDiagnostics } from '../../lib/adminDiagnostics.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { formatHealthCheckStatus, formatPluginRuntimeStatus } from './adminCopy.js';
 import { formatTabularIsoDate } from './adminHelpers.js';
 import diagStyles from './SystemDiagnosticsSection.module.css';
 
@@ -73,8 +74,8 @@ export const SystemDiagnosticsTables: React.FC<SystemDiagnosticsTablesProps> = (
                   {check.name}
                 </th>
                 <td data-label="Status">
-                  <span className={cx(diagStyles, `diag-status-pill is-${check.status}`)} translate="no">
-                    {check.status}
+                  <span className={cx(diagStyles, `diag-status-pill is-${check.status}`)}>
+                    {formatHealthCheckStatus(check.status)}
                   </span>
                 </td>
                 <td data-label="Latency" className={cx(diagStyles, 'diag-table-num')} translate="no">
@@ -134,8 +135,8 @@ export const SystemDiagnosticsTables: React.FC<SystemDiagnosticsTablesProps> = (
                     {plugin.version}
                   </td>
                   <td data-label="Status">
-                    <span className={cx(diagStyles, `diag-status-pill is-${plugin.status}`)} translate="no">
-                      {plugin.status}
+                    <span className={cx(diagStyles, `diag-status-pill is-${plugin.status}`)}>
+                      {formatPluginRuntimeStatus(plugin.status)}
                     </span>
                   </td>
                   <td data-label="Routes" className={cx(diagStyles, 'diag-table-num')} translate="no">

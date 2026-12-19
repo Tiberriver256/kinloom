@@ -294,6 +294,10 @@ describe('Admin Settings & SystemDiagnosticsSection behavioral flows', () => {
     expect(container.textContent).toContain('Observability Extension Panel');
     expect(container.textContent).toContain(KINLOOM_UI_VERSION);
     expect(container.textContent).toContain('NOT_FOUND');
+    expect(container.textContent).toContain('Healthy');
+    expect(container.textContent).toContain('Warning');
+    expect(container.textContent).toContain('Unavailable');
+    expect(container.textContent).toContain('Needs attention');
     expect(container.querySelector('[data-testid="plugin-admin-settings-slot"]')?.textContent).toBe(
       'Plugin Settings Slot'
     );

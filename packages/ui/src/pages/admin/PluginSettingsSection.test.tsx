@@ -341,6 +341,11 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
 
     const pronCard = container.querySelector('[data-testid="plugin-settings-card-kinloom-pronunciation"]');
     expect(pronCard).not.toBeNull();
+    const pronStatusPill = pronCard?.querySelector('[class*="plugin-status-pill"]');
+    expect(pronStatusPill?.textContent).toBe('Active');
+    expect(pronStatusPill?.className).toContain('is-active');
+    expect(pronStatusPill?.getAttribute('translate')).toBeNull();
+    expect(section?.textContent).not.toContain('write-only values');
     const voiceInput = pronCard?.querySelector<HTMLInputElement>('input[name="default_voice"]');
     expect(voiceInput?.value).toBe('Charon');
 
@@ -620,6 +625,14 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     await flushUi();
     expect(container.textContent).toContain('Endpoint rejected by policy.');
 
+    const readonlyCard = container.querySelector(
+      '[data-testid="plugin-settings-card-kinloom-readonly-check"]'
+    );
+    const readonlyStatusPill = readonlyCard?.querySelector('[class*="plugin-status-pill"]');
+    expect(readonlyStatusPill?.textContent).toBe('Disabled');
+    expect(readonlyStatusPill?.className).toContain('is-disabled');
+    expect(readonlyStatusPill?.getAttribute('translate')).toBeNull();
+
     const loadingEl = mountEl(
       <PluginSettingsSection
         plugins={[]}
@@ -642,9 +655,8 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
         onUpdatePlugin={async () => PRONUNCIATION_SNAPSHOT}
       />
     );
-    expect(supportedEmptyEl.textContent).toContain(
-      'No registered server plugins declare configurable settings.'
-    );
+    expect(supportedEmptyEl.textContent).toContain('No installed plugins have configurable settings yet.');
+    expect(supportedEmptyEl.textContent).not.toContain('registered server plugins');
 
     const emptyContainer = mountEl(
       <PluginSettingsSection
@@ -656,7 +668,9 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
         onUpdatePlugin={async () => PRONUNCIATION_SNAPSHOT}
       />
     );
-    expect(emptyContainer.textContent).toContain('does not provide a plugin settings endpoint');
+    expect(emptyContainer.textContent).toContain('Plugin settings are unavailable in this archive mode.');
+    expect(emptyContainer.textContent).not.toContain('active admin data source');
+    expect(emptyContainer.textContent).not.toContain('endpoint');
     expect(emptyContainer.textContent).toContain(
       'Could not load plugin settings: Timeout loading plugin settings'
     );
