@@ -148,7 +148,7 @@ export class D1DiscussionStore implements DiscussionStore {
       return byThread;
     }
 
-    const chunkSize = 80;
+    const chunkSize = 75;
     for (let i = 0; i < threadIds.length; i += chunkSize) {
       const chunk = threadIds.slice(i, i + chunkSize);
       const placeholders = chunk.map(() => '?').join(', ');

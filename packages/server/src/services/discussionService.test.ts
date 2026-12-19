@@ -4,7 +4,7 @@ import {
   parseKinloomConfig,
   type TransactionalEmailMessage,
 } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { deriveActorKey, deriveUserActorKey } from '../actorKey.js';
 import { createInMemoryServerPorts, InMemoryDiscussionStore } from '../adapters/inMemory.js';
 import { KinloomHttpError } from '../errors.js';
@@ -2913,5 +2913,645 @@ describe('DiscussionService and researchCompletionEmail', () => {
     expect(afterBlipRetry.email_sent).toBe(false);
     expect(afterBlipRetry.email_skipped_reason).toBe('already_sending');
     expect(postSendCount).toBe(1);
+  });
+
+  it('batches privacy checks in bounded waves via getEntitiesBatch, falls back to parallel getEntity, and preserves all privacy edge cases', async () => {
+    const { ports } = await seedFixtureArchive();
+
+    // Seed additional privacy edge-case entities:
+    // - soft-deleted living person
+    // - deceased media referencing event with soft-deleted living person
+    // - deceased place/source/media/person for 4-kind untyped linked source probing
+    // - malformed event & media rows
+    // - deceased narrative & event for anchored sub-entities and entity_revisions
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-05T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_soft_deleted_living',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person to soft-delete',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_soft_deleted_living',
+            slug: 'deleted-living-relative',
+            full_name: 'Jordan Alder',
+            given_name: 'Jordan',
+            surname: 'Alder',
+            is_living: true,
+            birth_edtf: '1998-01-01',
+            death_edtf: '',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_soft_deleted_living',
+          expected_parent_revision_id: null,
+          summary: 'Event with soft-deleted living participant',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'evt_soft_deleted_living',
+            title: 'Private Gathering',
+            scope: 'family',
+            event_kind: 'point_event',
+            edtf_date: '2019-06-01',
+            place_id: 'plc_mill',
+            summary: 'Private gathering.',
+            participants: [
+              { person_id: 'per_deceased', role: 'honoree' },
+              { person_id: 'per_soft_deleted_living', role: 'attendee' },
+            ],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_via_soft_deleted_event',
+          expected_parent_revision_id: null,
+          summary: 'Media referencing event with soft-deleted living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_via_soft_deleted_event',
+            kind: 'family_photo',
+            person_ids: ['per_deceased'],
+            event_id: 'evt_soft_deleted_living',
+            file: '/media/private-gathering.jpg',
+            caption: 'Gathering photo',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_malformed_batch',
+          expected_parent_revision_id: null,
+          summary: 'Malformed media row',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { invalid_media: true },
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_malformed_batch',
+          expected_parent_revision_id: null,
+          summary: 'Malformed event row',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { invalid_event: true },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_deceased_batch',
+          expected_parent_revision_id: null,
+          summary: 'Deceased narrative for sub-entity anchor',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_deceased_batch',
+            slug: 'mill-story',
+            title: 'Mill Story',
+            body_md: 'Story of the historic timber mill.',
+            subject_person_id: 'per_deceased',
+            person_ids: ['per_deceased'],
+            event_ids: ['evt_deceased'],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_with_soft_deleted_living',
+          expected_parent_revision_id: null,
+          summary: 'Place referencing soft-deleted living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_with_soft_deleted_living',
+            slug: 'private-home',
+            name: 'Private Home',
+            full_name: 'Private Home, Oregon',
+            place_type: 'town',
+            parent_id: null,
+            person_id: 'per_soft_deleted_living',
+          },
+        },
+      ],
+    });
+
+    // Soft-delete per_soft_deleted_living so it is excluded from getLivingPersonIds()
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-05T13:00:00.000Z',
+      operations: [
+        {
+          action: 'delete',
+          entity_type: 'person',
+          entity_id: 'per_soft_deleted_living',
+          expected_parent_revision_id: null,
+          summary: 'Soft delete living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: null,
+          soft_delete: true,
+        },
+      ],
+    });
+
+    const authorKey = await deriveUserActorKey(VIEWER_PRINCIPAL.email);
+    const seedThread = async (input: {
+      readonly id: string;
+      readonly entityType?: 'person' | 'place';
+      readonly entityId?: string;
+      readonly anchor:
+        | { readonly kind: 'whole_entity'; readonly revision_id: number }
+        | {
+            readonly kind: 'text_quote';
+            readonly field: string;
+            readonly exact: string;
+            readonly prefix: string;
+            readonly suffix: string;
+            readonly revision_id: number;
+          }
+        | {
+            readonly kind: 'media_region';
+            readonly media_id: string;
+            readonly x: number;
+            readonly y: number;
+            readonly w: number;
+            readonly h: number;
+            readonly revision_id: number;
+          };
+      readonly linkedSources?: ReadonlyArray<{
+        readonly id: string;
+        readonly title: string;
+        readonly kind?: 'person' | 'place' | 'media' | 'source';
+      }>;
+    }) => {
+      await ports.discussionStore.createThreadWithOpeningComment({
+        thread_id: input.id,
+        entity_type: input.entityType ?? 'person',
+        entity_id: input.entityId ?? 'per_deceased',
+        revision_id: 1,
+        anchor: input.anchor,
+        thread_kind: 'research_request',
+        author_id: VIEWER_PRINCIPAL.email,
+        author_key: authorKey,
+        author_name: VIEWER_PRINCIPAL.display_name,
+        notify_on_complete: false,
+        created_at: '2026-06-06T12:00:00.000Z',
+        opening_comment: {
+          comment_id: `cmt_${input.id}`,
+          thread_id: input.id,
+          author_id: VIEWER_PRINCIPAL.email,
+          author_key: authorKey,
+          author_name: VIEWER_PRINCIPAL.display_name,
+          author_role: 'viewer',
+          body_md: `Comment for ${input.id}`,
+          is_resolution: false,
+          created_at: '2026-06-06T12:00:00.000Z',
+        },
+      });
+      if (input.linkedSources && input.linkedSources.length > 0) {
+        await ports.discussionStore.completeResearchRequest({
+          thread_id: input.id,
+          resolution_summary: `Resolved ${input.id}`,
+          linked_sources: input.linkedSources,
+          resolution_comment: {
+            comment_id: `cmt_res_${input.id}`,
+            thread_id: input.id,
+            author_id: EDITOR_PRINCIPAL.email,
+            author_key: await deriveUserActorKey(EDITOR_PRINCIPAL.email),
+            author_name: EDITOR_PRINCIPAL.display_name,
+            author_role: 'editor',
+            body_md: `Resolution for ${input.id}`,
+            is_resolution: true,
+            created_at: '2026-06-06T12:01:00.000Z',
+          },
+          completed_at: '2026-06-06T12:01:00.000Z',
+        });
+      }
+    };
+
+    // Zero-thread fast return on plc_mill (no stored threads): zero getEntitiesBatch calls, 1 getEntity (parent)
+    const getEntitySpyZero = vi.spyOn(ports.repository, 'getEntity');
+    const getEntitiesBatchSpyZero = vi.spyOn(ports.repository, 'getEntitiesBatch');
+    const publicService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: ports.discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+    const zeroResult = await publicService.listEntityDiscussions({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: { kind: 'anonymous' },
+    });
+    expect(zeroResult.threads).toEqual([]);
+    expect(getEntitySpyZero).toHaveBeenCalledTimes(1);
+    expect(getEntitiesBatchSpyZero).toHaveBeenCalledTimes(0);
+    getEntitySpyZero.mockRestore();
+    getEntitiesBatchSpyZero.mockRestore();
+
+    // Seed privacy edge-case threads on per_deceased:
+    // 1. Visible: untyped linked sources across all 4 candidate kinds (person, media, place, source)
+    await seedThread({
+      id: 'thr_visible_four_kinds',
+      anchor: {
+        kind: 'text_quote',
+        field: 'timeline.evt_deceased.summary',
+        exact: 'Arthur opened',
+        prefix: '',
+        suffix: '',
+        revision_id: 1,
+      },
+      linkedSources: [
+        { id: 'per_deceased', title: 'Arthur (untyped person)' },
+        { id: 'med_deceased', title: 'Mill photo (untyped media)' },
+        { id: 'plc_mill', title: 'Mill (untyped place)' },
+        { id: 'src_1910_census', title: '1910 Census (untyped source)' },
+      ],
+    });
+    // 2. Visible: anchored to deceased media_region & narrative
+    await seedThread({
+      id: 'thr_visible_media_anchor',
+      anchor: {
+        kind: 'media_region',
+        media_id: 'med_deceased',
+        x: 0.1,
+        y: 0.1,
+        w: 0.2,
+        h: 0.2,
+        revision_id: 1,
+      },
+    });
+    await seedThread({
+      id: 'thr_visible_narrative_anchor',
+      anchor: {
+        kind: 'text_quote',
+        field: 'narrative.nar_deceased_batch.body_md',
+        exact: 'historic timber mill',
+        prefix: '',
+        suffix: '',
+        revision_id: 1,
+      },
+    });
+    // 3. Hidden in public + stripLivingPortraits: media_region referencing soft-deleted living person via event
+    await seedThread({
+      id: 'thr_hidden_soft_deleted_living_media',
+      anchor: {
+        kind: 'media_region',
+        media_id: 'med_via_soft_deleted_event',
+        x: 0.1,
+        y: 0.1,
+        w: 0.2,
+        h: 0.2,
+        revision_id: 1,
+      },
+    });
+    // 4. Hidden in public only: linked source referencing place with soft-deleted living person
+    await seedThread({
+      id: 'thr_hidden_soft_deleted_living_place',
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      linkedSources: [{ id: 'plc_with_soft_deleted_living', title: 'Private home', kind: 'place' }],
+    });
+    // 5. Hidden in public only: missing typed linked source
+    await seedThread({
+      id: 'thr_hidden_missing_typed_source',
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      linkedSources: [{ id: 'src_missing_xyz', title: 'Missing source', kind: 'source' }],
+    });
+    // 6. Hidden in public only: missing untyped linked source
+    await seedThread({
+      id: 'thr_hidden_missing_untyped_source',
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      linkedSources: [{ id: 'unknown_id_xyz', title: 'Missing untyped' }],
+    });
+    // 7. Hidden in public + stripLivingPortraits: malformed media_region anchor
+    await seedThread({
+      id: 'thr_hidden_malformed_media',
+      anchor: {
+        kind: 'media_region',
+        media_id: 'med_malformed_batch',
+        x: 0.1,
+        y: 0.1,
+        w: 0.2,
+        h: 0.2,
+        revision_id: 1,
+      },
+    });
+    // 8. Hidden in public only: malformed timeline event anchor
+    await seedThread({
+      id: 'thr_hidden_malformed_event',
+      anchor: {
+        kind: 'text_quote',
+        field: 'timeline.evt_malformed_batch.summary',
+        exact: 'bad',
+        prefix: '',
+        suffix: '',
+        revision_id: 1,
+      },
+    });
+    // 9. Hidden in public + stripLivingPortraits: typed living media linked source
+    await seedThread({
+      id: 'thr_hidden_typed_living_media_source',
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      linkedSources: [{ id: 'med_living', title: 'Living portrait', kind: 'media' }],
+    });
+    // 10. Hidden in public + stripLivingPortraits: untyped living media linked source
+    await seedThread({
+      id: 'thr_hidden_untyped_living_media_source',
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      linkedSources: [{ id: 'med_living', title: 'Living portrait untyped' }],
+    });
+
+    // Build fallback repository without getEntitiesBatch to assert byte-equivalent results
+    const fallbackRepo = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.repository)),
+      ports.repository,
+      { getEntitiesBatch: undefined }
+    );
+
+    const noStripConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: SITE_CONFIG.site,
+      brand: SITE_CONFIG.brand,
+      privacy: { livingCutoffYears: 110, stripLivingPortraits: false, referenceYear: 2026 },
+    });
+
+    const modes = [
+      {
+        name: 'public_anonymous',
+        mode: 'public' as const,
+        config: SITE_CONFIG,
+        principal: { kind: 'anonymous' as const },
+      },
+      {
+        name: 'private_auth_strip_portraits',
+        mode: 'private' as const,
+        config: SITE_CONFIG,
+        principal: VIEWER_PRINCIPAL,
+      },
+      {
+        name: 'private_auth_no_strip',
+        mode: 'private' as const,
+        config: noStripConfig,
+        principal: VIEWER_PRINCIPAL,
+      },
+    ];
+
+    for (const m of modes) {
+      const getEntitySpy = vi.spyOn(ports.repository, 'getEntity');
+      const getEntitiesBatchSpy = vi.spyOn(ports.repository, 'getEntitiesBatch');
+
+      const batchedService = new DiscussionService({
+        repository: ports.repository,
+        discussionStore: ports.discussionStore,
+        emailSender: ports.emailSender,
+        clock: ports.clock,
+        siteConfig: m.config,
+        sessionSecret: TEST_SECRET,
+        mode: m.mode,
+      });
+      const fallbackService = new DiscussionService({
+        repository: fallbackRepo,
+        discussionStore: ports.discussionStore,
+        emailSender: ports.emailSender,
+        clock: ports.clock,
+        siteConfig: m.config,
+        sessionSecret: TEST_SECRET,
+        mode: m.mode,
+      });
+
+      const batchedResult = await batchedService.listEntityDiscussions({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        principal: m.principal,
+      });
+
+      // Regression assertion: only 1 getEntity call (parent row) and bounded <= 3 getEntitiesBatch calls
+      expect(getEntitySpy).toHaveBeenCalledTimes(1);
+      expect(getEntitiesBatchSpy.mock.calls.length).toBeGreaterThanOrEqual(1);
+      expect(getEntitiesBatchSpy.mock.calls.length).toBeLessThanOrEqual(3);
+
+      getEntitySpy.mockRestore();
+      getEntitiesBatchSpy.mockRestore();
+
+      const fallbackResult = await fallbackService.listEntityDiscussions({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        principal: m.principal,
+      });
+
+      // Byte-equivalent results between batched and parallel fallback paths
+      expect(batchedResult).toEqual(fallbackResult);
+
+      const visibleIds = batchedResult.threads.map((t) => t.thread_id);
+      if (m.name === 'public_anonymous') {
+        expect(visibleIds.sort()).toEqual([
+          'thr_visible_four_kinds',
+          'thr_visible_media_anchor',
+          'thr_visible_narrative_anchor',
+        ]);
+        expect(batchedResult.entity_revisions).toEqual({
+          'timeline.evt_deceased': expect.any(Number),
+          'media.med_deceased': expect.any(Number),
+          'narrative.nar_deceased_batch': expect.any(Number),
+        });
+      } else if (m.name === 'private_auth_strip_portraits') {
+        expect(visibleIds).toContain('thr_visible_four_kinds');
+        expect(visibleIds).toContain('thr_visible_media_anchor');
+        expect(visibleIds).toContain('thr_hidden_soft_deleted_living_place');
+        expect(visibleIds).toContain('thr_hidden_missing_typed_source');
+        expect(visibleIds).not.toContain('thr_hidden_soft_deleted_living_media');
+        expect(visibleIds).not.toContain('thr_hidden_malformed_media');
+        expect(visibleIds).not.toContain('thr_hidden_typed_living_media_source');
+        expect(visibleIds).not.toContain('thr_hidden_untyped_living_media_source');
+      } else {
+        expect(visibleIds).toHaveLength(11);
+      }
+    }
+  });
+
+  it('scopes row/living caches strictly per call so mutations immediately take effect and enforces batched privacy on linked narrative threads', async () => {
+    const { ports } = await seedFixtureArchive();
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-05T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_public_bio',
+          expected_parent_revision_id: null,
+          summary: 'Seed public narrative for deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_public_bio',
+            title: 'Public Mill Sketch',
+            subject_person_id: 'per_deceased',
+            body_md: 'Built the mill in 1892.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_living_coauthor',
+          expected_parent_revision_id: null,
+          summary: 'Seed narrative mentioning both deceased and living persons',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_living_coauthor',
+            title: 'Family Interview',
+            subject_person_id: 'per_deceased',
+            person_ids: ['per_living'],
+            body_md: 'Oral history note.',
+          },
+        },
+      ],
+    });
+
+    const publicService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: ports.discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+
+    await publicService.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_public_bio',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        thread_kind: 'comment',
+        anchor: {
+          kind: 'text_quote',
+          field: 'body_md',
+          exact: 'Built the mill',
+          prefix: '',
+          suffix: ' in 1892.',
+          revision_id: 1,
+        },
+        body_md: 'Verify mill year.',
+        notify_on_complete: false,
+      },
+    });
+    const viewerActorKey = await deriveUserActorKey(VIEWER_PRINCIPAL.email);
+    await ports.discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_nar_living_media',
+      entity_type: 'narrative',
+      entity_id: 'nar_public_bio',
+      revision_id: 1,
+      anchor: {
+        kind: 'media_region',
+        media_id: 'med_living',
+        x: 0.1,
+        y: 0.1,
+        w: 0.2,
+        h: 0.2,
+        revision_id: 1,
+      },
+      thread_kind: 'comment',
+      author_id: VIEWER_PRINCIPAL.email,
+      author_key: viewerActorKey,
+      author_name: VIEWER_PRINCIPAL.display_name,
+      notify_on_complete: false,
+      created_at: '2026-06-05T12:01:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_nar_living_media',
+        thread_id: 'thr_nar_living_media',
+        author_id: VIEWER_PRINCIPAL.email,
+        author_key: viewerActorKey,
+        author_name: VIEWER_PRINCIPAL.display_name,
+        author_role: VIEWER_PRINCIPAL.role,
+        body_md: 'Living photo anchor on public narrative.',
+        is_resolution: false,
+        created_at: '2026-06-05T12:01:00.000Z',
+      },
+    });
+    await publicService.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_living_coauthor',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        thread_kind: 'comment',
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        body_md: 'Question on living-linked narrative.',
+        notify_on_complete: false,
+      },
+    });
+
+    const firstRead = await publicService.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: { kind: 'anonymous' },
+    });
+    expect(firstRead.threads.map((t) => t.comments[0]?.body_md)).toEqual(['Verify mill year.']);
+    expect(firstRead.threads.some((t) => t.thread_id === 'thr_nar_living_media')).toBe(false);
+
+    // Mutate nar_public_bio to reference a living person; the SAME service instance must immediately fail closed.
+    const existingNar = await ports.repository.getEntity('narrative', 'nar_public_bio');
+    expect(existingNar && !('edge' in existingNar)).toBe(true);
+    const narRow = existingNar && !('edge' in existingNar) ? existingNar : null;
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-06T12:00:00.000Z',
+      operations: [
+        {
+          action: 'update',
+          entity_type: 'narrative',
+          entity_id: 'nar_public_bio',
+          expected_parent_revision_id: narRow?.current_revision_id ?? null,
+          summary: 'Link living relative to narrative',
+          has_primary_source: true,
+          before_json: narRow?.data ?? null,
+          after_json: {
+            ...(narRow?.data ?? {}),
+            person_ids: ['per_living'],
+          },
+        },
+      ],
+    });
+
+    const secondRead = await publicService.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: { kind: 'anonymous' },
+    });
+    expect(secondRead.threads).toEqual([]);
   });
 });
