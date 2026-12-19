@@ -27,12 +27,17 @@ export interface EvidenceLegendTriggerProps {
   readonly onToggle: () => void;
   readonly inline?: boolean;
   readonly className?: string;
+  readonly triggerRef?: React.RefObject<HTMLButtonElement | null> | undefined;
 }
 
 export interface EvidenceLegendPanelProps {
   readonly panelId: string;
   readonly showRegistryLink?: boolean;
   readonly className?: string;
+  readonly asDialog?: boolean;
+  readonly onClose?: (() => void) | undefined;
+  readonly closeButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+  readonly dialogRef?: React.RefObject<HTMLDialogElement | null> | undefined;
 }
 
 const OPEN_QUESTION_NODES: ReadonlyArray<{ readonly id: string; readonly cx: string; readonly cy: string }> =
@@ -112,8 +117,10 @@ export const EvidenceLegendTrigger: React.FC<EvidenceLegendTriggerProps> = ({
   onToggle,
   inline = false,
   className,
+  triggerRef,
 }) => (
   <button
+    ref={triggerRef}
     type="button"
     className={cx(
       styles,
@@ -136,43 +143,85 @@ export const EvidenceLegendPanel: React.FC<EvidenceLegendPanelProps> = ({
   panelId,
   showRegistryLink = false,
   className,
-}) => (
-  <section
-    id={panelId}
-    aria-label={KINLOOM_VOCABULARY.epistemic.legendTitle}
-    className={cx(styles, `evidence-legend-panel print-hide${className ? ` ${className}` : ''}`)}
-  >
-    <ul className={cx(styles, 'evidence-legend-grid')}>
-      {EPISTEMIC_TIER_ORDER.map((tier) => {
-        const descriptor = EPISTEMIC_TIER_CATALOG[tier];
-        return (
-          <li key={tier} className={cx(styles, `evidence-legend-item tier-${tier}`)}>
-            <div className={cx(styles, 'evidence-legend-item-head')}>
-              <EpistemicSwatchGlyph tier={tier} />
-              <strong className={cx(styles, 'evidence-legend-label')}>{descriptor.label}</strong>
-            </div>
-            <p className={cx(styles, 'evidence-legend-desc')}>{GPS_LEGEND_DESCRIPTIONS[tier]}</p>
-          </li>
-        );
-      })}
-    </ul>
-    <dl className={cx(styles, 'evidence-gps-taxonomy')}>
-      {GPS_TAXONOMY_ROWS.map((row) => (
-        <div key={row.term} className={cx(styles, 'evidence-gps-row')}>
-          <dt>{row.term}</dt>
-          <dd>{row.definition}</dd>
+  asDialog = false,
+  onClose,
+  closeButtonRef,
+  dialogRef,
+}) => {
+  const titleId = `${panelId}-title`;
+  const panelClassName = cx(styles, `evidence-legend-panel print-hide${className ? ` ${className}` : ''}`);
+  const body = (
+    <>
+      {asDialog && (
+        <div className={cx(styles, 'evidence-legend-sheet-header')}>
+          <h2 id={titleId} className={cx(styles, 'evidence-legend-sheet-title')}>
+            {KINLOOM_VOCABULARY.epistemic.legendTitle}
+          </h2>
+          {onClose && (
+            <button
+              ref={closeButtonRef}
+              type="button"
+              className={cx(styles, 'evidence-legend-sheet-close')}
+              onClick={onClose}
+            >
+              Close
+            </button>
+          )}
         </div>
-      ))}
-    </dl>
-    {showRegistryLink && (
-      <div className={cx(styles, 'evidence-legend-footer')}>
-        <Link to="/evidence" className={cx(styles, 'evidence-legend-link')}>
-          {KINLOOM_VOCABULARY.epistemic.inspectRegistryCta}
-        </Link>
-      </div>
-    )}
-  </section>
-);
+      )}
+      <ul className={cx(styles, 'evidence-legend-grid')}>
+        {EPISTEMIC_TIER_ORDER.map((tier) => {
+          const descriptor = EPISTEMIC_TIER_CATALOG[tier];
+          return (
+            <li key={tier} className={cx(styles, `evidence-legend-item tier-${tier}`)}>
+              <div className={cx(styles, 'evidence-legend-item-head')}>
+                <EpistemicSwatchGlyph tier={tier} />
+                <strong className={cx(styles, 'evidence-legend-label')}>{descriptor.label}</strong>
+              </div>
+              <p className={cx(styles, 'evidence-legend-desc')}>{GPS_LEGEND_DESCRIPTIONS[tier]}</p>
+            </li>
+          );
+        })}
+      </ul>
+      <dl className={cx(styles, 'evidence-gps-taxonomy')}>
+        {GPS_TAXONOMY_ROWS.map((row) => (
+          <div key={row.term} className={cx(styles, 'evidence-gps-row')}>
+            <dt>{row.term}</dt>
+            <dd>{row.definition}</dd>
+          </div>
+        ))}
+      </dl>
+      {showRegistryLink && (
+        <div className={cx(styles, 'evidence-legend-footer')}>
+          <Link to="/evidence" className={cx(styles, 'evidence-legend-link')}>
+            {KINLOOM_VOCABULARY.epistemic.inspectRegistryCta}
+          </Link>
+        </div>
+      )}
+    </>
+  );
+
+  if (asDialog) {
+    return (
+      <dialog
+        ref={dialogRef}
+        open
+        id={panelId}
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className={panelClassName}
+      >
+        {body}
+      </dialog>
+    );
+  }
+
+  return (
+    <section id={panelId} aria-label={KINLOOM_VOCABULARY.epistemic.legendTitle} className={panelClassName}>
+      {body}
+    </section>
+  );
+};
 
 /**
  * Compact toggleable "How we weigh evidence" legend explaining Kinloom's 3-tier reader vocabulary

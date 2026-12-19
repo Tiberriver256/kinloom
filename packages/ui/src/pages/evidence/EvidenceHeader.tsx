@@ -36,6 +36,7 @@ export interface EvidenceBannerProps {
   readonly mediaCount: number;
   readonly unverifiedCount: number;
   readonly legendTrigger?: React.ReactNode;
+  readonly isMobile?: boolean;
 }
 
 export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
@@ -45,15 +46,51 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
   mediaCount,
   unverifiedCount,
   legendTrigger,
+  isMobile = false,
 }) => (
   <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(evidenceStyles, 'evidence-banner'))}>
-    <div>
+    <div className={cx(evidenceStyles, 'evidence-banner-title')}>
       <h1>{KINLOOM_VOCABULARY.evidence.heading}</h1>
       <p className={cx(evidenceStyles, 'evidence-banner-lead')}>
         Original sources, preserved discrepancies, and archival scans
       </p>
     </div>
     <div className={cx(evidenceStyles, 'evidence-banner-side')}>
+      {isMobile ? (
+        legendTrigger
+      ) : (
+        <div
+          className={joinClasses(
+            cx(atomStyles, 'folio-metrics'),
+            cx(evidenceStyles, 'evidence-banner-metrics')
+          )}
+        >
+          <div>
+            <strong>{sourceCount}</strong> {sourceCount === 1 ? 'cataloged source' : 'cataloged sources'}
+          </div>
+          <div>
+            <strong>{detailedCitationCount}</strong>{' '}
+            {detailedCitationCount === 1 ? 'page/roll citation' : 'page/roll citations'} ·{' '}
+            <strong>{linkedRecordScanCount}</strong>{' '}
+            {linkedRecordScanCount === 1 ? 'linked record scan' : 'linked record scans'}
+          </div>
+          <div className={cx(evidenceStyles, 'evidence-banner-accent-line')}>
+            <strong>{mediaCount}</strong> {mediaCount === 1 ? 'photo or document' : 'photos & documents'} ·{' '}
+            <span>
+              <strong>{unverifiedCount}</strong> {unverifiedCount === 1 ? 'entry' : 'entries'} needing
+              citation
+            </span>
+            {legendTrigger && (
+              <>
+                {' · '}
+                {legendTrigger}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+    {isMobile && (
       <div
         className={joinClasses(
           cx(atomStyles, 'folio-metrics'),
@@ -61,28 +98,13 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
         )}
       >
         <div>
-          <strong>{sourceCount}</strong> {sourceCount === 1 ? 'cataloged source' : 'cataloged sources'}
-        </div>
-        <div>
           <strong>{detailedCitationCount}</strong>{' '}
           {detailedCitationCount === 1 ? 'page/roll citation' : 'page/roll citations'} ·{' '}
           <strong>{linkedRecordScanCount}</strong>{' '}
           {linkedRecordScanCount === 1 ? 'linked record scan' : 'linked record scans'}
         </div>
-        <div className={cx(evidenceStyles, 'evidence-banner-accent-line')}>
-          <strong>{mediaCount}</strong> {mediaCount === 1 ? 'photo or document' : 'photos & documents'} ·{' '}
-          <span>
-            <strong>{unverifiedCount}</strong> {unverifiedCount === 1 ? 'entry' : 'entries'} needing citation
-          </span>
-          {legendTrigger && (
-            <>
-              {' · '}
-              {legendTrigger}
-            </>
-          )}
-        </div>
       </div>
-    </div>
+    )}
   </section>
 );
 

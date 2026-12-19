@@ -16,6 +16,7 @@ import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { OnboardingProvider } from '../context/OnboardingContext.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { EvidencePage } from './EvidencePage.js';
+import { KinshipPage } from './KinshipPage.js';
 import { PlacesIndexPage } from './PlacesIndexPage.js';
 import { TimePage } from './TimePage.js';
 
@@ -340,6 +341,210 @@ describe('Compact archive headers and top bar disclosures', () => {
         document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       });
       expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+    }
+  });
+
+  it('collapses /kinship selectors into a pair summary bar on mobile and expands on Change or Filter', () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Historical Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_KINSHIP_MOBILE_TEST',
+      },
+    });
+    const people = Array.from({ length: 14 }, (_, i) => ({
+      id: `per_${i + 1}`,
+      slug: `alder-person-${i + 1}`,
+      full_name: `Relative ${i + 1} Alder`,
+      given_name: `Relative ${i + 1}`,
+      surname: 'Alder',
+      alt_names: [],
+      sex: (i % 2 === 0 ? 'F' : 'M') as 'F' | 'M',
+      is_living: false,
+      lineage_group: 'ancestor' as const,
+      birth_edtf: String(1800 + i * 5),
+      death_edtf: String(1865 + i * 5),
+      portrait_url: null,
+    }));
+    const { bundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      places: [],
+      sources: [],
+      people,
+      events: [],
+      kinship: [
+        { from: 'per_1', to: 'per_2', relation: 'parent' },
+        { from: 'per_2', to: 'per_1', relation: 'child' },
+      ],
+    });
+
+    try {
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/kinship?from=alder-person-1&to=alder-person-2']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <KinshipPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      // Collapsed by default on mobile (<= 768px) when a valid pair is selected
+      const summary = container.querySelector('.kinship-pair-summary');
+      expect(summary).not.toBeNull();
+      expect(summary?.textContent).toContain('Relative 1 Alder');
+      expect(summary?.textContent).toContain('Relative 2 Alder');
+      expect(container.querySelector('.kinship-selector-grid')).toBeNull();
+      expect(container.querySelector('input[aria-label="Filter relatives by name or year"]')).toBeNull();
+
+      // Swap inside collapsed summary bar updates the pair
+      const swapBtn = summary?.querySelector<HTMLButtonElement>('button[aria-label="Swap relatives"]');
+      expect(swapBtn).not.toBeNull();
+      act(() => {
+        swapBtn?.click();
+      });
+      expect(summary?.querySelector('.kinship-pair-summary-names')?.textContent).toMatch(
+        /Relative 2 Alder\s*⇄\s*Relative 1 Alder/
+      );
+
+      // Tapping Change reveals both selects and the filter input
+      const changeBtn = summary?.querySelector<HTMLButtonElement>('button.kinship-pair-toggle-btn');
+      expect(changeBtn?.textContent?.trim()).toBe('Change');
+      expect(changeBtn?.getAttribute('aria-expanded')).toBe('false');
+      act(() => {
+        changeBtn?.click();
+      });
+      expect(changeBtn?.textContent?.trim()).toBe('Done');
+      expect(changeBtn?.getAttribute('aria-expanded')).toBe('true');
+      expect(container.querySelector('.kinship-field-a select')).not.toBeNull();
+      expect(container.querySelector('.kinship-field-b select')).not.toBeNull();
+      expect(container.querySelector('input[aria-label="Filter relatives by name or year"]')).not.toBeNull();
+      expect(container.querySelectorAll('button[aria-label="Swap relatives"]')).toHaveLength(1);
+
+      // Tapping Done collapses again
+      act(() => {
+        changeBtn?.click();
+      });
+      expect(container.querySelector('.kinship-selector-grid')).toBeNull();
+
+      // Tapping Filter in banner expands both filter input and selects
+      const filterBtn = container.querySelector<HTMLButtonElement>('button.kinship-filter-toggle-btn');
+      expect(filterBtn).not.toBeNull();
+      act(() => {
+        filterBtn?.click();
+      });
+      expect(container.querySelector('.kinship-selector-grid')).not.toBeNull();
+      expect(container.querySelector('input[aria-label="Filter relatives by name or year"]')).not.toBeNull();
+
+      // Resizing to desktop restores expanded selector layout without summary bar
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(container.querySelector('.kinship-pair-summary')).toBeNull();
+      expect(container.querySelector('.kinship-selector-grid')).not.toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+    }
+  });
+
+  it('hides duplicate tab counts in mobile /evidence banner and opens legend as a dismissible overlay sheet', () => {
+    const { siteConfig, bundle } = createFixture();
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+
+    try {
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/evidence']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <EvidencePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      expect(container.querySelector('.evidence-legend-bar')).toBeNull();
+      const banner = container.querySelector('.evidence-banner');
+      const metrics = banner?.querySelector('.evidence-banner-metrics');
+      expect(metrics).not.toBeNull();
+      expect(metrics?.textContent).toContain('page/roll citation');
+      expect(metrics?.textContent).toContain('linked record scan');
+      expect(metrics?.textContent).not.toContain('cataloged source');
+      expect(metrics?.textContent).not.toContain('photo');
+      expect(metrics?.textContent).not.toContain('needing citation');
+
+      const trigger = banner?.querySelector<HTMLButtonElement>('button.evidence-legend-toggle');
+      expect(trigger).not.toBeNull();
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+
+      // Open mobile overlay sheet
+      act(() => {
+        trigger?.click();
+      });
+      expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+      const panel = container.querySelector<HTMLElement>('.evidence-legend-panel');
+      expect(panel).not.toBeNull();
+      expect(panel?.tagName).toBe('DIALOG');
+      expect(panel?.getAttribute('aria-modal')).toBe('true');
+      expect(container.querySelector('[data-evidence-legend-backdrop="true"]')).not.toBeNull();
+      expect(document.documentElement.style.overflow).toBe('hidden');
+
+      // Close via Close button
+      const closeBtn = panel?.querySelector<HTMLButtonElement>('button.evidence-legend-sheet-close');
+      expect(closeBtn?.textContent?.trim()).toBe('Close');
+      act(() => {
+        closeBtn?.click();
+      });
+      expect(container.querySelector('.evidence-legend-panel')).toBeNull();
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+      expect(document.documentElement.style.overflow).toBe('');
+
+      // Reopen and close via Escape key
+      act(() => {
+        trigger?.click();
+      });
+      expect(container.querySelector('.evidence-legend-panel')).not.toBeNull();
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(container.querySelector('.evidence-legend-panel')).toBeNull();
+
+      // Reopen and close via backdrop click
+      act(() => {
+        trigger?.click();
+      });
+      const backdrop = container.querySelector<HTMLDivElement>('[data-evidence-legend-backdrop="true"]');
+      act(() => {
+        backdrop?.click();
+      });
+      expect(container.querySelector('.evidence-legend-panel')).toBeNull();
+
+      // Resizing to desktop restores all five banner metrics and inline panel semantics
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      const desktopMetrics = banner?.querySelector('.evidence-banner-metrics');
+      expect(desktopMetrics?.textContent).toContain('cataloged source');
+      expect(desktopMetrics?.textContent).toContain('needing citation');
+      act(() => {
+        banner?.querySelector<HTMLButtonElement>('button.evidence-legend-toggle')?.click();
+      });
+      const desktopPanel = container.querySelector<HTMLElement>('.evidence-legend-panel');
+      expect(desktopPanel).not.toBeNull();
+      expect(desktopPanel?.getAttribute('role')).toBeNull();
+      expect(container.querySelector('[data-evidence-legend-backdrop="true"]')).toBeNull();
     } finally {
       Object.defineProperty(window, 'innerWidth', {
         configurable: true,

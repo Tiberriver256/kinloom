@@ -62,6 +62,47 @@
   box-sizing: border-box;
 }
 
+.evidence-legend-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
+}
+
+.evidence-legend-sheet-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--surface-header);
+}
+
+.evidence-legend-sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-touch);
+  min-width: var(--control-height-touch);
+  padding: 0 12px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.evidence-legend-sheet-close:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
 .evidence-legend-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

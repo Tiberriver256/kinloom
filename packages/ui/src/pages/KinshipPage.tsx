@@ -6,6 +6,7 @@ import { EmptyStateNotice } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
+import { useIsMobileViewport } from '../hooks/useIsMobileViewport.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
@@ -35,11 +36,81 @@ const KinshipLoadingSkeleton: React.FC = () => (
   </div>
 );
 
+function useKinshipFilterControls(params: {
+  readonly isMobile: boolean;
+  readonly canFilter: boolean;
+  readonly normalizedFilter: string;
+  readonly setPersonFilter: React.Dispatch<React.SetStateAction<string>>;
+  readonly filterInputRef: React.RefObject<HTMLInputElement | null>;
+}) {
+  const { isMobile, canFilter, normalizedFilter, setPersonFilter, filterInputRef } = params;
+  const [filterOpen, setFilterOpen] = useState<boolean>(false);
+  const [mobileSelectorOpen, setMobileSelectorOpen] = useState<boolean>(false);
+
+  const isMobileSelectorExpanded = mobileSelectorOpen || filterOpen || Boolean(normalizedFilter);
+  const isFilterExpanded =
+    canFilter && (isMobile ? isMobileSelectorExpanded : filterOpen || Boolean(normalizedFilter));
+
+  useEffect(() => {
+    if (filterOpen) {
+      filterInputRef.current?.focus();
+    }
+  }, [filterOpen, filterInputRef]);
+
+  const handleToggleFilter = useCallback(() => {
+    if (normalizedFilter) {
+      setFilterOpen(true);
+      if (isMobile) {
+        setMobileSelectorOpen(true);
+      }
+      filterInputRef.current?.focus();
+      return;
+    }
+    if (isMobile) {
+      const next = !isMobileSelectorExpanded;
+      setFilterOpen(next);
+      setMobileSelectorOpen(next);
+      return;
+    }
+    setFilterOpen((prev) => !prev);
+  }, [filterInputRef, isMobile, isMobileSelectorExpanded, normalizedFilter]);
+
+  const handleToggleMobileSelector = useCallback(() => {
+    if (isMobileSelectorExpanded) {
+      setMobileSelectorOpen(false);
+      setFilterOpen(false);
+      if (normalizedFilter) {
+        setPersonFilter('');
+      }
+      return;
+    }
+    setMobileSelectorOpen(true);
+  }, [isMobileSelectorExpanded, normalizedFilter, setPersonFilter]);
+
+  const handlePersonFilterChange = useCallback(
+    (next: string) => {
+      setPersonFilter(next);
+      if (isMobile && next.trim()) {
+        setMobileSelectorOpen(true);
+      }
+    },
+    [isMobile, setPersonFilter]
+  );
+
+  return {
+    isMobileSelectorExpanded,
+    isFilterExpanded,
+    handleToggleFilter,
+    handleToggleMobileSelector,
+    handlePersonFilterChange,
+  };
+}
+
 export const KinshipPage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, peopleById, peopleBySlug, placesById, loading } = useArchiveData();
   const [searchParams, setSearchParams] = useSearchParams();
   const [personFilter, setPersonFilter] = useState<string>('');
-  const [filterOpen, setFilterOpen] = useState<boolean>(false);
+  const isMobile = useIsMobileViewport();
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const resultSectionRef = useRef<HTMLElement | null>(null);
 
@@ -64,22 +135,19 @@ export const KinshipPage: React.FC = () => {
   );
 
   const canFilter = view.selectablePeople.length > 12;
-  const isFilterExpanded = canFilter && (filterOpen || Boolean(view.normalizedFilter));
-
-  useEffect(() => {
-    if (filterOpen) {
-      filterInputRef.current?.focus();
-    }
-  }, [filterOpen]);
-
-  const handleToggleFilter = useCallback(() => {
-    if (view.normalizedFilter) {
-      setFilterOpen(true);
-      filterInputRef.current?.focus();
-      return;
-    }
-    setFilterOpen((prev) => !prev);
-  }, [view.normalizedFilter]);
+  const {
+    isMobileSelectorExpanded,
+    isFilterExpanded,
+    handleToggleFilter,
+    handleToggleMobileSelector,
+    handlePersonFilterChange,
+  } = useKinshipFilterControls({
+    isMobile,
+    canFilter,
+    normalizedFilter: view.normalizedFilter,
+    setPersonFilter,
+    filterInputRef,
+  });
 
   const syncPairToUrl = useCallback(
     (nextFromId: string, nextToId: string) => {
@@ -172,9 +240,14 @@ export const KinshipPage: React.FC = () => {
               filteredCount={view.filteredPeople.length}
               effectiveFromId={view.effectiveFromId}
               effectiveToId={view.effectiveToId}
+              personA={view.personA}
+              personB={view.personB}
               fromOptions={view.fromOptions}
               toOptions={view.toOptions}
-              onPersonFilterChange={setPersonFilter}
+              isMobile={isMobile}
+              mobileSelectorExpanded={isMobileSelectorExpanded}
+              onToggleMobileSelector={handleToggleMobileSelector}
+              onPersonFilterChange={handlePersonFilterChange}
               onSyncPair={syncPairToUrl}
             />
 
