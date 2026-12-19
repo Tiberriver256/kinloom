@@ -377,6 +377,7 @@ export { NotFoundPage } from './pages/NotFoundPage.js';
 export { PersonPage } from './pages/PersonPage.js';
 export { PlacePage } from './pages/PlacePage.js';
 export { PlacesIndexPage } from './pages/PlacesIndexPage.js';
+export { PrivacyPage } from './pages/PrivacyPage.js';
 export type { RecentChangesPageProps } from './pages/RecentChangesPage.js';
 export { RecentChangesPage } from './pages/RecentChangesPage.js';
 export { ResearchQueuePage } from './pages/research/ResearchQueuePage.js';

@@ -279,6 +279,76 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     expect(kinshipLink?.getAttribute('aria-current')).toBeNull();
     expect(evidenceLink?.getAttribute('aria-current')).toBe('page');
 
+    const { bundle: bundleWithStories } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      people: [
+        {
+          id: 'p-alex',
+          slug: 'alex-garcia-1865',
+          full_name: 'Alex Garcia',
+          given_name: 'Alex',
+          surname: 'Garcia',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'core',
+          birth_edtf: '1865',
+          death_edtf: '1938',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [
+        {
+          id: 'n-alex-1',
+          slug: 'mill-story',
+          title: 'The Mill Story',
+          person_ids: ['p-alex'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Recollection of the river mill.',
+          summary: 'Recollection of the river mill.',
+        },
+      ],
+    });
+
+    act(() => {
+      root.render(
+        <MemoryRouter key="stories-fallback" initialEntries={['/person/alex-garcia-1865']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundleWithStories}>
+            <KinloomFooter />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+    const fallbackStoriesLink = container.querySelector<HTMLAnchorElement>(
+      'footer a[href="/person/alex-garcia-1865#person-family-stories"]'
+    );
+    expect(fallbackStoriesLink?.textContent).toBe('Stories: Alex Garcia');
+    expect(fallbackStoriesLink?.getAttribute('aria-current')).toBeNull();
+
+    act(() => {
+      root.render(
+        <MemoryRouter key="stories-plugin" initialEntries={['/stories']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={bundleWithStories}
+            plugins={[createStoriesUiPlugin({ staticStories: [] })]}
+          >
+            <KinloomFooter />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+    const activeStoriesLink = container.querySelector<HTMLAnchorElement>('footer a[href="/stories"]');
+    expect(activeStoriesLink?.textContent).toBe('Family Stories');
+    expect(activeStoriesLink?.getAttribute('aria-current')).toBe('page');
+
     act(() => {
       root.unmount();
     });

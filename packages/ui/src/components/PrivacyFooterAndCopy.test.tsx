@@ -1,17 +1,19 @@
 /** @vitest-environment jsdom */
-import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
-import { parseKinloomConfig } from '@kinloom/core';
+import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig } from '@kinloom/core';
+import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { KinloomApp } from '../KinloomApp.js';
 import { buildPeopleDirectoryModel } from '../lib/peopleDirectoryModel.js';
 import { isGenericFamilyName, normalizeFamilyPrefix } from '../lib/vocabulary.js';
 import { IndexDirectoryContent } from '../pages/index/IndexDirectoryContent.js';
 import { IndexFilterBar } from '../pages/index/IndexFilterBar.js';
 import { MapPage } from '../pages/MapPage.js';
+import { createStoriesUiPlugin } from '../plugins/storiesPlugin.js';
 import { KinloomFooter } from './KinloomFooter.js';
 import { PrivateArchiveGate } from './wiki/PrivateArchiveGate.js';
 
@@ -143,6 +145,206 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
     const privacyLink = container.querySelector<HTMLAnchorElement>('footer a[href="/privacy"]');
     expect(privacyLink).not.toBeNull();
     expect(privacyLink?.textContent).toBe('Privacy Policy');
+  });
+
+  it('renders PrivacyPage at /privacy in KinloomApp for public archives and sets aria-current on the footer link', async () => {
+    const config = makeConfig('Alder Family', 'Alder Historical Archive');
+    const container = renderElement(
+      <KinloomApp siteConfig={config} initialBundle={EMPTY_BUNDLE} initialEntries={['/privacy']} />
+    );
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('main h1')?.textContent).toBe('Privacy Policy');
+    });
+
+    expect(document.title).toBe('Privacy Policy — Alder Historical Archive');
+    expect(container.textContent).toContain(
+      'Alder Historical Archive is a non-commercial, public family history archive maintained for the Alder family.'
+    );
+    expect(container.textContent).toContain('Information Used for Sign-In');
+    expect(container.textContent).toContain('Protection of Living Relatives');
+    expect(container.textContent).toContain('No Advertising or Third-Party Sharing');
+    expect(container.textContent).toContain('Account Removal and Questions');
+    expect(container.querySelector<HTMLAnchorElement>('main a[href="/"]')?.textContent).toContain(
+      'Return to Alder Historical Archive'
+    );
+    const footerPrivacyLink = container.querySelector<HTMLAnchorElement>('footer a[href="/privacy"]');
+    expect(footerPrivacyLink?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('allows /privacy to bypass PrivateArchiveGate when bundle is null and renders private-mode policy copy', async () => {
+    const config = makeConfig('Family', 'Alder Private Archive');
+    const gatedDataSource: ArchiveDataSource = {
+      loadArchive: async () => {
+        throw new Error('Authentication required');
+      },
+      loadReadings: async () => null,
+      requestMagicLink: async () => ({ sent: true }),
+    };
+
+    const container = renderElement(
+      <KinloomApp
+        siteConfig={config}
+        dataSource={gatedDataSource}
+        initialBundle={null}
+        initialAuthState={{
+          session: {
+            authenticated: false,
+            principal_kind: 'anonymous',
+            role: 'viewer',
+          },
+          authProviders: { google: false, magicLink: true },
+          capabilities: {
+            canEdit: false,
+            canManageSite: false,
+            canUploadMedia: false,
+            hasRevisionHistory: false,
+            hasTalk: false,
+            hasMcp: false,
+          },
+        }}
+        initialEntries={['/privacy']}
+      />
+    );
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('main h1')?.textContent).toBe('Privacy Policy');
+    });
+
+    expect(container.textContent).toContain(
+      'Alder Private Archive is a non-commercial, private family history archive maintained for members of the family.'
+    );
+    expect(container.textContent).toContain(
+      'Access to this archive is restricted to invited family members and administrators.'
+    );
+    expect(container.textContent).toContain(
+      'contact the archive administrator who provided your invitation.'
+    );
+  });
+
+  it('links Family Stories to /stories when storiesUiPlugin is active and falls back to #person-family-stories without aria-current otherwise', () => {
+    const config = makeConfig('Alder');
+    const { bundle: bundleWithNarratives } = compileArchive({
+      siteConfig: config,
+      mode: 'public',
+      people: [
+        {
+          id: 'p-sidney',
+          slug: 'sidney-jones-1840',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'core',
+          birth_edtf: '1840',
+          death_edtf: '1912',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [
+        {
+          id: 'n-1',
+          slug: 'winter-crossing',
+          title: 'The Winter Crossing',
+          person_ids: ['p-sidney'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'A family recollection.',
+          summary: 'A family recollection.',
+        },
+      ],
+    });
+
+    const withStoriesPlugin = renderElement(
+      <MemoryRouter initialEntries={['/stories']}>
+        <ArchiveProvider
+          siteConfig={config}
+          initialBundle={bundleWithNarratives}
+          plugins={[createStoriesUiPlugin({ staticStories: [] })]}
+        >
+          <KinloomFooter />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const pluginStoriesLink = withStoriesPlugin.querySelector<HTMLAnchorElement>('footer a[href="/stories"]');
+    expect(pluginStoriesLink).not.toBeNull();
+    expect(pluginStoriesLink?.textContent).toBe('Family Stories');
+    expect(pluginStoriesLink?.getAttribute('aria-current')).toBe('page');
+    expect(
+      withStoriesPlugin.querySelector('footer a[href="/person/sidney-jones-1840#person-family-stories"]')
+    ).toBeNull();
+
+    const withoutStoriesPlugin = renderElement(
+      <MemoryRouter initialEntries={['/person/sidney-jones-1840']}>
+        <ArchiveProvider siteConfig={config} initialBundle={bundleWithNarratives}>
+          <KinloomFooter />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const fallbackLink = withoutStoriesPlugin.querySelector<HTMLAnchorElement>(
+      'footer a[href="/person/sidney-jones-1840#person-family-stories"]'
+    );
+    expect(fallbackLink).not.toBeNull();
+    expect(fallbackLink?.textContent).toBe('Stories: Sidney Jones');
+    expect(fallbackLink?.getAttribute('aria-current')).toBeNull();
+
+    const withoutNarratives = renderElement(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={config} initialBundle={EMPTY_BUNDLE}>
+          <KinloomFooter />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(withoutNarratives.querySelector('footer a[href*="#person-family-stories"]')).toBeNull();
+    expect(withoutNarratives.querySelector('footer a[href="/stories"]')).toBeNull();
+
+    const { bundle: bundleWithOnlyUnlinkedNarrative } = compileArchive({
+      siteConfig: config,
+      mode: 'public',
+      people: [],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [
+        {
+          id: 'n-unlinked',
+          slug: 'general-note',
+          title: 'General Note',
+          person_ids: [],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Archive note.',
+          summary: 'Archive note.',
+        },
+      ],
+    });
+    const unlinkedNarratives = renderElement(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={config} initialBundle={bundleWithOnlyUnlinkedNarrative}>
+          <KinloomFooter />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(unlinkedNarratives.querySelector('footer a[href*="#person-family-stories"]')).toBeNull();
+
+    const doubledFamilyConfig = makeConfig('Family Family', 'Shared Archive');
+    const doubledFamilyPrivacy = renderElement(
+      <KinloomApp
+        siteConfig={doubledFamilyConfig}
+        initialBundle={EMPTY_BUNDLE}
+        initialEntries={['/privacy']}
+      />
+    );
+    expect(doubledFamilyPrivacy.textContent).toContain('Shared Archive');
   });
 
   it('uses relative-facing copy in EmptyArchiveNotice for both viewers and admins', () => {

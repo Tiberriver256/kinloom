@@ -1,10 +1,13 @@
 import type React from 'react';
-import { NavLink, useInRouterContext } from 'react-router-dom';
+import { Link, NavLink, useInRouterContext } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
-import { PluginSlot } from '../plugins/PluginContext.js';
+import { PluginSlot, useKinloomPlugins } from '../plugins/PluginContext.js';
 import footerStyles from './KinloomFooter.module.css';
+
+const STORIES_UI_PLUGIN_ID = 'kinloom-stories-ui';
+const STORIES_DEFAULT_PATH = '/stories';
 
 export const KinloomMark: React.FC<{ size?: number }> = ({ size = 18 }) => (
   <svg
@@ -38,57 +41,71 @@ export const KinloomMark: React.FC<{ size?: number }> = ({ size = 18 }) => (
   </svg>
 );
 
-export const KinloomFooter: React.FC<{ hideNav?: boolean }> = ({ hideNav = false }) => {
+function findFeaturedStoryPerson(bundle: ReturnType<typeof useArchiveData>['bundle']) {
+  if (!bundle?.narratives?.length) return null;
+  const counts = new Map<string, number>();
+  for (const n of bundle.narratives) {
+    for (const pid of n.person_ids ?? []) {
+      counts.set(pid, (counts.get(pid) ?? 0) + 1);
+    }
+  }
+  let bestId: string | null = null;
+  let bestCount = 0;
+  for (const [pid, count] of counts) {
+    if (count > bestCount) {
+      bestCount = count;
+      bestId = pid;
+    }
+  }
+  return bestId ? (bundle.people.find((person) => person.id === bestId && !person.is_living) ?? null) : null;
+}
+
+export const KinloomFooter: React.FC<{ hideNav?: boolean; isPrivacyPage?: boolean }> = ({
+  hideNav = false,
+  isPrivacyPage = false,
+}) => {
   const { siteConfig, capabilities, session, bundle } = useArchiveData();
+  const { routes: pluginRoutes } = useKinloomPlugins();
   const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
-  const featuredStoryPerson = (() => {
-    if (!bundle || !bundle.narratives || bundle.narratives.length === 0) return null;
-    const counts = new Map<string, number>();
-    for (const n of bundle.narratives) {
-      for (const pid of n.person_ids ?? []) {
-        counts.set(pid, (counts.get(pid) ?? 0) + 1);
-      }
-    }
-    let bestId: string | null = null;
-    let bestCount = 0;
-    for (const [pid, count] of counts.entries()) {
-      if (count > bestCount) {
-        bestCount = count;
-        bestId = pid;
-      }
-    }
-    if (!bestId) return null;
-    const p = bundle.people.find((person) => person.id === bestId && !person.is_living);
-    return p ?? null;
-  })();
+  const storiesRoute =
+    pluginRoutes.find(
+      (route) =>
+        !route.path.includes(':') &&
+        (route.pluginId === STORIES_UI_PLUGIN_ID || route.path === STORIES_DEFAULT_PATH)
+    ) ?? null;
+  const featuredStoryPerson = storiesRoute ? null : findFeaturedStoryPerson(bundle);
   const inRouter = useInRouterContext();
   const credit = siteConfig.site.footerCredit || 'Built with Kinloom';
+  const linkClass = cx(footerStyles, 'kinloom-footer-link');
 
   return (
     <footer className={cx(footerStyles, 'kinloom-footer print-hide')}>
       {inRouter && !hideNav && (
         <nav className={cx(footerStyles, 'kinloom-footer-nav')} aria-label="Archive tools">
-          <NavLink to="/kinship" end className={cx(footerStyles, 'kinloom-footer-link')}>
+          <NavLink to="/kinship" end className={linkClass}>
             {KINLOOM_VOCABULARY.nav.kinshipFull}
           </NavLink>
-          <NavLink to="/evidence" end className={cx(footerStyles, 'kinloom-footer-link')}>
+          <NavLink to="/evidence" end className={linkClass}>
             {KINLOOM_VOCABULARY.nav.evidenceFull}
           </NavLink>
-          {featuredStoryPerson && (
-            <NavLink
-              to={`/person/${featuredStoryPerson.slug}`}
-              className={cx(footerStyles, 'kinloom-footer-link')}
-            >
+          {storiesRoute ? (
+            <NavLink to={storiesRoute.path} end className={linkClass}>
               Family Stories
             </NavLink>
+          ) : (
+            featuredStoryPerson && (
+              <Link to={`/person/${featuredStoryPerson.slug}#person-family-stories`} className={linkClass}>
+                Stories: {featuredStoryPerson.full_name}
+              </Link>
+            )
           )}
           {isSignedInMember && (
-            <NavLink to="/changes" end className={cx(footerStyles, 'kinloom-footer-link')}>
+            <NavLink to="/changes" end className={linkClass}>
               {KINLOOM_VOCABULARY.nav.recentChanges}
             </NavLink>
           )}
           {capabilities.hasMcp === true && (
-            <NavLink to="/ai-assistants" end className={cx(footerStyles, 'kinloom-footer-link')}>
+            <NavLink to="/ai-assistants" end className={linkClass}>
               Use with an AI assistant
             </NavLink>
           )}
@@ -96,7 +113,7 @@ export const KinloomFooter: React.FC<{ hideNav?: boolean }> = ({ hideNav = false
         </nav>
       )}
       <div className={cx(footerStyles, 'kinloom-footer-meta')}>
-        <a href="/privacy" className={cx(footerStyles, 'kinloom-footer-link')}>
+        <a href="/privacy" aria-current={isPrivacyPage ? 'page' : undefined} className={linkClass}>
           Privacy Policy
         </a>
         <span className={cx(footerStyles, 'kinloom-footer-credit')}>
