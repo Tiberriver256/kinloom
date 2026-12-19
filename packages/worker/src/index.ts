@@ -517,6 +517,25 @@ function resolveHealthCheckOrigin(
   return 'https://localhost';
 }
 
+const d1PluginSettingsStoreByDb = new WeakMap<D1Database, D1PluginSettingsStore>();
+
+/**
+ * Memoizes one stateless {@link D1PluginSettingsStore} per `D1Database` binding inside a
+ * Worker isolate so isolate-level plugin settings caches (such as `workersObservability` 10s TTL)
+ * keep stable store identity across warm requests.
+ */
+export function getOrCreateD1PluginSettingsStore(db: D1Database): D1PluginSettingsStore {
+  if (db === null || (typeof db !== 'object' && typeof db !== 'function')) {
+    return new D1PluginSettingsStore(db);
+  }
+  let store = d1PluginSettingsStoreByDb.get(db);
+  if (!store) {
+    store = new D1PluginSettingsStore(db);
+    d1PluginSettingsStoreByDb.set(db, store);
+  }
+  return store;
+}
+
 export function resolveDefaultEmailSender(
   options: Pick<CreateCloudflareWorkerOptions, 'emailSender'>,
   env: Pick<KinloomWorkerEnv, 'RESEND_API_KEY' | 'EMAIL_FROM' | 'SEND_EMAIL'>,
@@ -783,7 +802,7 @@ export function createCloudflareWorker(
           : undefined;
       const pronunciationLexiconStore =
         options.pronunciationLexiconStore ?? new D1PronunciationLexiconStore(env.DB);
-      const pluginSettingsStore = options.pluginSettingsStore ?? new D1PluginSettingsStore(env.DB);
+      const pluginSettingsStore = options.pluginSettingsStore ?? getOrCreateD1PluginSettingsStore(env.DB);
       const pluginDatabaseFactory = options.pluginDatabaseFactory ?? new D1PluginDatabaseFactory(env.DB);
       const pageVisitStatsStore = options.pageVisitStatsStore ?? new D1PageVisitStatsStore(env.DB);
       const userOnboardingStore = options.userOnboardingStore ?? new D1UserOnboardingStore(env.DB);
@@ -893,7 +912,7 @@ export function createCloudflareWorker(
       const persistedRuntime =
         !options.siteUpdateHealthOrigin && !env.SITE_ORIGIN ? await loadSiteRuntimeConfig(env.DB) : null;
       const persistedSiteOrigin = persistedRuntime?.workerOptions.siteOrigin ?? null;
-      const pluginSettingsStore = options.pluginSettingsStore ?? new D1PluginSettingsStore(env.DB);
+      const pluginSettingsStore = options.pluginSettingsStore ?? getOrCreateD1PluginSettingsStore(env.DB);
       const cronExpr = controller?.cron ?? 'unknown';
 
       async function runScheduledSiteUpdate(): Promise<void> {

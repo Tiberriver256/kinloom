@@ -11,11 +11,13 @@ import {
   KinloomSiteConfigSchema,
   type MediaByteRange,
   MediaItemSchema,
+  MediaRangeNotSatisfiableError,
   type MediaStore,
   NarrativeSchema,
   PlaceSchema,
   RawEventSchema,
   RawPersonSchema,
+  resolveMediaByteRange,
   type StoredMediaObject,
 } from './index.js';
 
@@ -254,9 +256,13 @@ describe('Extension & plugin seam schemas and contracts', () => {
         if (key !== 'media/sample.mp4') {
           return null;
         }
-        const offset = options?.range?.offset ?? 0;
-        const length = options?.range?.length ?? payload.byteLength - offset;
-        const slice = payload.slice(offset, offset + length);
+        const resolved = options?.range
+          ? resolveMediaByteRange(options.range, payload.byteLength)
+          : { start: 0, end: payload.byteLength - 1, length: payload.byteLength };
+        if (!resolved) {
+          throw new MediaRangeNotSatisfiableError(payload.byteLength);
+        }
+        const slice = payload.slice(resolved.start, resolved.end + 1);
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(slice);
@@ -270,7 +276,7 @@ describe('Extension & plugin seam schemas and contracts', () => {
           sha256: ZERO_SHA,
           body,
           ...(options?.range
-            ? { range: { start: offset, end: offset + slice.byteLength - 1, total: payload.byteLength } }
+            ? { range: { start: resolved.start, end: resolved.end, total: payload.byteLength } }
             : {}),
         };
       },
@@ -280,6 +286,23 @@ describe('Extension & plugin seam schemas and contracts', () => {
     expect(ranged).not.toBeNull();
     expect(ranged?.range).toEqual({ start: 4, end: 9, total: 16 });
     expect(ranged?.sizeBytes).toBe(6);
+
+    const suffixRanged = await store.get('media/sample.mp4', { range: { suffix: 4 } });
+    expect(suffixRanged?.range).toEqual({ start: 12, end: 15, total: 16 });
+    expect(suffixRanged?.sizeBytes).toBe(4);
+    await expect(store.get('media/sample.mp4', { range: { offset: 99, length: 4 } })).rejects.toBeInstanceOf(
+      MediaRangeNotSatisfiableError
+    );
+
+    // Exhaustive resolveMediaByteRange boundary checks
+    expect(resolveMediaByteRange({ offset: 0, length: 4 }, 0)).toBeNull();
+    expect(resolveMediaByteRange({ suffix: 0 }, 16)).toBeNull();
+    expect(resolveMediaByteRange({ suffix: 100 }, 16)).toEqual({ start: 0, end: 15, length: 16 });
+    expect(resolveMediaByteRange({ offset: -1 }, 16)).toBeNull();
+    expect(resolveMediaByteRange({ offset: 16 }, 16)).toBeNull();
+    expect(resolveMediaByteRange({ offset: 2, length: 0 }, 16)).toBeNull();
+    expect(resolveMediaByteRange({ offset: 10 }, 16)).toEqual({ start: 10, end: 15, length: 6 });
+    expect(resolveMediaByteRange({ offset: 12, length: 20 }, 16)).toEqual({ start: 12, end: 15, length: 4 });
 
     const route: KinloomServerPluginRoute = {
       method: 'GET',

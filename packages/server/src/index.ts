@@ -785,11 +785,16 @@ export {
   stripImageMetadata,
 } from './services/imageMetadataStripper.js';
 export {
+  formatCanonicalMediaEtag,
+  type MediaHeadResult,
+  type MediaHttpGetResult,
   MediaService,
   type MediaServiceDeps,
+  type MediaSpanRecorder,
   type MediaUploadRejectionInfo,
   matchesMagicBytesForMime,
   parseHttpByteRange,
+  parseHttpByteRangeSpec,
 } from './services/mediaService.js';
 export {
   DEFAULT_PLUGIN_IMAGE_MIMES,

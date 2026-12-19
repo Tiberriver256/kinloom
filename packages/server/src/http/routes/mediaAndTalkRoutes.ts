@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
-import type { MediaService } from '../../services/mediaService.js';
+import { formatCanonicalMediaEtag, type MediaService } from '../../services/mediaService.js';
 import type { TalkService } from '../../services/talkService.js';
 import {
   KINLOOM_CHANGESET_VERSION_HEADER,
@@ -181,7 +181,11 @@ export function createMediaAndTalkRouteHandler(deps: MediaAndTalkRouteHandlerDep
       );
     }
 
-    if (method === 'GET' && segments.length >= 2 && (segments[0] === 'media' || segments[0] === 'sources')) {
+    if (
+      (method === 'GET' || method === 'HEAD') &&
+      segments.length >= 2 &&
+      (segments[0] === 'media' || segments[0] === 'sources')
+    ) {
       if (mode !== 'public') {
         requireMinRole(auth.principal, 'viewer', {
           allowAgentScopes: ['write_batch', 'read_backup'],
@@ -192,27 +196,87 @@ export function createMediaAndTalkRouteHandler(deps: MediaAndTalkRouteHandlerDep
       const prefix = segments[0];
       const key = segments.slice(1).map(decodeSegment).join('/');
       const isDownload = prefix === 'media' && url.searchParams.get('download') === '1';
-      const result = await timeSpan(telemetry, 'r2', () =>
-        mediaService.getMedia({
+      const rangeHeader = isDownload ? null : request.headers.get('range');
+      const ifNoneMatch = request.headers.get('if-none-match');
+      const cacheControl = 'private, max-age=31536000, immutable';
+
+      if (method === 'HEAD') {
+        const headResult = await mediaService.headMedia({
           prefix,
           key,
-          rangeHeader: isDownload ? null : request.headers.get('range'),
-        })
-      );
+          rangeHeader,
+          ifNoneMatch,
+          spanRecorder: telemetry,
+        });
+
+        if (headResult.status === 304) {
+          telemetry?.setCacheStatus('not_modified');
+          return new Response(null, {
+            status: 304,
+            headers: {
+              etag: headResult.etag,
+              'accept-ranges': 'bytes',
+              'cache-control': cacheControl,
+            },
+          });
+        }
+
+        const headers = new Headers({
+          'content-type': headResult.contentType,
+          'content-length': String(headResult.sizeBytes),
+          'accept-ranges': 'bytes',
+          'cache-control': cacheControl,
+        });
+        if (isDownload) {
+          const safeName = sanitizeDownloadFilename(url.searchParams.get('filename'), key);
+          headers.set('content-disposition', `attachment; filename="${safeName}"`);
+        }
+        if (headResult.etag) {
+          headers.set('etag', headResult.etag);
+        }
+        if (headResult.status === 206 && headResult.range) {
+          const { start, end, total } = headResult.range;
+          headers.set('content-range', `bytes ${start}-${end}/${total}`);
+        }
+        return new Response(null, {
+          status: headResult.status,
+          headers,
+        });
+      }
+
+      const result = await mediaService.getMediaForHttp({
+        prefix,
+        key,
+        rangeHeader,
+        ifNoneMatch,
+        spanRecorder: telemetry,
+      });
+
+      if (result.status === 304) {
+        telemetry?.setCacheStatus('not_modified');
+        return new Response(null, {
+          status: 304,
+          headers: {
+            etag: result.etag,
+            'accept-ranges': 'bytes',
+            'cache-control': cacheControl,
+          },
+        });
+      }
 
       const headers = new Headers({
         'content-type': result.object.contentType,
         'content-length': String(result.object.sizeBytes),
         'accept-ranges': 'bytes',
-        'cache-control': 'private, max-age=31536000, immutable',
+        'cache-control': cacheControl,
       });
       if (isDownload) {
         const safeName = sanitizeDownloadFilename(url.searchParams.get('filename'), key);
         headers.set('content-disposition', `attachment; filename="${safeName}"`);
       }
-      const rawEtag = result.object.sha256 ?? result.object.etag;
-      if (rawEtag) {
-        headers.set('etag', rawEtag.startsWith('"') ? rawEtag : `"${rawEtag}"`);
+      const canonicalEtag = formatCanonicalMediaEtag(result.object.sha256 ?? result.object.etag);
+      if (canonicalEtag) {
+        headers.set('etag', canonicalEtag);
       }
       if (result.status === 206 && result.object.range) {
         const { start, end, total } = result.object.range;

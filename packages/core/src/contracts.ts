@@ -316,9 +316,58 @@ export interface BundleCache {
   tryApplyMutationsFromMemo?(mutations: readonly RevisionRecord[]): Promise<CachedBundleObject | null>;
 }
 
-export interface MediaByteRange {
-  offset: number;
-  length?: number;
+export type MediaByteRange = { offset: number; length?: number } | { suffix: number };
+
+export interface ResolvedMediaByteRange {
+  readonly start: number;
+  readonly end: number;
+  readonly length: number;
+}
+
+/**
+ * Resolves a syntactic {@link MediaByteRange} against an object's total byte length.
+ * Returns `null` when the object is empty or the range is unsatisfiable per RFC 9110.
+ */
+export function resolveMediaByteRange(
+  range: MediaByteRange,
+  totalBytes: number
+): ResolvedMediaByteRange | null {
+  if (!Number.isSafeInteger(totalBytes) || totalBytes <= 0) {
+    return null;
+  }
+  if ('suffix' in range) {
+    if (!Number.isSafeInteger(range.suffix) || range.suffix <= 0) {
+      return null;
+    }
+    const start = Math.max(0, totalBytes - range.suffix);
+    const end = totalBytes - 1;
+    return { start, end, length: end - start + 1 };
+  }
+  if (!Number.isSafeInteger(range.offset) || range.offset < 0 || range.offset >= totalBytes) {
+    return null;
+  }
+  if (range.length !== undefined) {
+    if (!Number.isSafeInteger(range.length) || range.length <= 0) {
+      return null;
+    }
+    const end = Math.min(totalBytes - 1, range.offset + range.length - 1);
+    return { start: range.offset, end, length: end - range.offset + 1 };
+  }
+  const end = totalBytes - 1;
+  return { start: range.offset, end, length: end - range.offset + 1 };
+}
+
+/**
+ * Thrown by {@link MediaStore.get} when a requested byte range cannot be satisfied for the stored object.
+ */
+export class MediaRangeNotSatisfiableError extends Error {
+  readonly totalBytes: number;
+
+  constructor(totalBytes: number, message = 'Requested byte range is not satisfiable.') {
+    super(message);
+    this.name = 'MediaRangeNotSatisfiableError';
+    this.totalBytes = totalBytes;
+  }
 }
 
 export interface StoredMediaObject {
@@ -343,7 +392,13 @@ export interface MediaMultipartUploadedPart {
 
 export interface MediaStore {
   readonly adapterKind?: string;
-  head(key: string): Promise<{ exists: boolean; sizeBytes?: number; contentType?: string }>;
+  head(key: string): Promise<{
+    exists: boolean;
+    sizeBytes?: number;
+    contentType?: string;
+    sha256?: Sha256Hex;
+    etag?: string;
+  }>;
   put(params: {
     key: string;
     body: ArrayBuffer | Uint8Array | ReadableStream<Uint8Array>;

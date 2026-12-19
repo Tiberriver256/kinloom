@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
 import { sha256Hex } from '../crypto.js';
-import { createKinloomServer, signSessionToken } from '../index.js';
+import { createKinloomServer, createWorkersObservabilityPlugin, signSessionToken } from '../index.js';
 import {
   CONTRACT_SESSION_SECRET,
   CONTRACT_TEST_ORIGIN,
   createSyntheticSiteConfig,
 } from '../testing/adapterContractSuite.js';
 import { computeCrc32, stripImageMetadata } from './imageMetadataStripper.js';
-import { MediaService, type MediaUploadRejectionInfo } from './mediaService.js';
+import { MediaService, type MediaUploadRejectionInfo, parseHttpByteRangeSpec } from './mediaService.js';
 import { WikiWriteService } from './wikiWriteService.js';
 
 const ORIGIN = CONTRACT_TEST_ORIGIN;
@@ -643,5 +643,322 @@ describe('MediaService core upload EXIF/metadata stripping', () => {
         author,
       })
     ).rejects.toMatchObject({ status: 409, code: 'ENTITY_EXISTS' });
+  });
+
+  it('supports single-RPC ranged GET, HEAD, canonical SHA-256 If-None-Match 304, living-privacy 404 precedence, and split d1/r2 Server-Timing', async () => {
+    // Pure syntactic range parser checks
+    expect(parseHttpByteRangeSpec('bytes=0-1023')).toEqual({ offset: 0, length: 1024 });
+    expect(parseHttpByteRangeSpec('bytes=50-')).toEqual({ offset: 50 });
+    expect(parseHttpByteRangeSpec('bytes=-64')).toEqual({ suffix: 64 });
+    expect(parseHttpByteRangeSpec('bytes=-0')).toBeNull();
+    expect(parseHttpByteRangeSpec('bytes=20-10')).toBeNull();
+    expect(parseHttpByteRangeSpec('bytes=0-1,2-3')).toBeNull();
+    expect(parseHttpByteRangeSpec('items=0-5')).toBeNull();
+    expect(parseHttpByteRangeSpec('bytes=bad')).toBeNull();
+
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.upsertUser({
+      email: 'editor@example.com',
+      display_name: 'Sidney Jones',
+      role: 'editor',
+      added_by: 'bootstrap',
+      added_at: ports.clock.nowIso(),
+      last_login_at: ports.clock.nowIso(),
+    });
+
+    // Seed a living person + living-linked media blob, plus a non-living blob
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'editor@example.com', author_name: 'Sidney Jones', author_type: 'human' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_living_media_test',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person for media fence test',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_living_media_test',
+            slug: 'living-media-test',
+            full_name: 'Living Person',
+            given_name: 'Living',
+            surname: 'Person',
+            is_living: true,
+            birth_edtf: '1995-01-01',
+            death_edtf: '',
+            portrait_url: '/media/living-secret.bin',
+          },
+        },
+      ],
+    });
+
+    const publicBytes = ascii('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+    const publicSha = await sha256Hex(publicBytes);
+    const publicKey = `media/${publicSha}.bin`;
+    await ports.mediaStore.put({
+      key: publicKey,
+      body: publicBytes,
+      contentType: 'application/octet-stream',
+      sha256: publicSha,
+    });
+    const livingBytes = ascii('PRIVATE_LIVING_PORTRAIT_BYTES');
+    const livingSha = await sha256Hex(livingBytes);
+    await ports.mediaStore.put({
+      key: 'media/living-secret.bin',
+      body: livingBytes,
+      contentType: 'application/octet-stream',
+      sha256: livingSha,
+    });
+
+    let headCount = 0;
+    let getCount = 0;
+    const countedMediaStore = {
+      adapterKind: 'in-memory',
+      head: (k: string) => {
+        headCount += 1;
+        return ports.mediaStore.head(k);
+      },
+      put: (p: Parameters<typeof ports.mediaStore.put>[0]) => ports.mediaStore.put(p),
+      get: (k: string, o?: Parameters<typeof ports.mediaStore.get>[1]) => {
+        getCount += 1;
+        return ports.mediaStore.get(k, o);
+      },
+      delete: (k: string) => ports.mediaStore.delete(k),
+    };
+
+    const server = createKinloomServer({
+      siteConfig,
+      sessionSecret: CONTRACT_SESSION_SECRET,
+      ports: {
+        ...ports,
+        mediaStore: countedMediaStore,
+        plugins: [
+          createWorkersObservabilityPlugin({
+            enabled: true,
+            emitServerTiming: true,
+            sink: () => {},
+          }),
+        ],
+      },
+    });
+    const token = await signSessionToken({
+      secret: CONTRACT_SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 86_400,
+      payload: {
+        kind: 'user',
+        email: 'editor@example.com',
+        display_name: 'Sidney Jones',
+        role: 'editor',
+      },
+    });
+    const cookie = `__Host-kinloom_session=${token}`;
+
+    // 1. Single-RPC ranged GET: 0 head() calls, 1 get() call, split d1 + r2 Server-Timing
+    const rangeRes = await server.fetch(
+      new Request(`${ORIGIN}/${publicKey}`, {
+        headers: { cookie, range: 'bytes=10-19' },
+      })
+    );
+    expect(rangeRes.status).toBe(206);
+    expect(rangeRes.headers.get('content-range')).toBe(`bytes 10-19/${publicBytes.byteLength}`);
+    expect(rangeRes.headers.get('etag')).toBe(`"${publicSha}"`);
+    expect(await rangeRes.text()).toBe('ABCDEFGHIJ');
+    expect(headCount).toBe(0);
+    expect(getCount).toBe(1);
+    const rangeTiming = rangeRes.headers.get('server-timing') ?? '';
+    expect(rangeTiming).toContain('d1;dur=');
+    expect(rangeTiming).toContain('r2;dur=');
+
+    // 2. HEAD /media/* returns 200 with metadata headers and empty body (no get() call)
+    const headRes = await server.fetch(
+      new Request(`${ORIGIN}/${publicKey}`, {
+        method: 'HEAD',
+        headers: { cookie },
+      })
+    );
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get('content-length')).toBe(String(publicBytes.byteLength));
+    expect(headRes.headers.get('content-type')).toBe('application/octet-stream');
+    expect(headRes.headers.get('accept-ranges')).toBe('bytes');
+    expect(headRes.headers.get('etag')).toBe(`"${publicSha}"`);
+    expect(headRes.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    expect((await headRes.arrayBuffer()).byteLength).toBe(0);
+    expect(getCount).toBe(1);
+    const headTiming = headRes.headers.get('server-timing') ?? '';
+    expect(headTiming).toContain('d1;dur=');
+    expect(headTiming).toContain('r2;dur=');
+
+    // 3. Ranged HEAD returns 206 and invalid ranged HEAD returns 416
+    const rangedHead = await server.fetch(
+      new Request(`${ORIGIN}/${publicKey}`, {
+        method: 'HEAD',
+        headers: { cookie, range: 'bytes=0-4' },
+      })
+    );
+    expect(rangedHead.status).toBe(206);
+    expect(rangedHead.headers.get('content-range')).toBe(`bytes 0-4/${publicBytes.byteLength}`);
+    expect(rangedHead.headers.get('content-length')).toBe('5');
+
+    const badRangedHead = await server.fetch(
+      new Request(`${ORIGIN}/${publicKey}`, {
+        method: 'HEAD',
+        headers: { cookie, range: 'bytes=999-1005' },
+      })
+    );
+    expect(badRangedHead.status).toBe(416);
+    expect(badRangedHead.headers.get('content-range')).toBe(`bytes */${publicBytes.byteLength}`);
+
+    // 4. Matching If-None-Match returns 304 on GET and HEAD without reading body
+    const get304 = await server.fetch(
+      new Request(`${ORIGIN}/${publicKey}`, {
+        headers: { cookie, 'if-none-match': `"${publicSha}"` },
+      })
+    );
+    expect(get304.status).toBe(304);
+    expect(get304.headers.get('etag')).toBe(`"${publicSha}"`);
+    expect(getCount).toBe(1);
+
+    const head304 = await server.fetch(
+      new Request(`${ORIGIN}/${publicKey}`, {
+        method: 'HEAD',
+        headers: { cookie, 'if-none-match': `W/"${publicSha}"` },
+      })
+    );
+    expect(head304.status).toBe(304);
+
+    // Non-matching If-None-Match serves 200
+    const getMismatch = await server.fetch(
+      new Request(`${ORIGIN}/${publicKey}`, {
+        headers: { cookie, 'if-none-match': '"stale-etag"' },
+      })
+    );
+    expect(getMismatch.status).toBe(200);
+    expect(getCount).toBe(2);
+
+    // 5. Living-person privacy fence ALWAYS returns 404 BEFORE 200/206/304/416
+    const livingCases: Array<{ method: string; headers: Record<string, string> }> = [
+      { method: 'GET', headers: { cookie } },
+      { method: 'GET', headers: { cookie, range: 'bytes=0-5' } },
+      { method: 'GET', headers: { cookie, range: 'bytes=999-1005' } },
+      { method: 'GET', headers: { cookie, 'if-none-match': `"${livingSha}"` } },
+      { method: 'HEAD', headers: { cookie } },
+      { method: 'HEAD', headers: { cookie, 'if-none-match': `"${livingSha}"` } },
+    ];
+    for (const c of livingCases) {
+      const res = await server.fetch(
+        new Request(`${ORIGIN}/media/living-secret.bin`, {
+          method: c.method,
+          headers: c.headers,
+        })
+      );
+      expect(res.status).toBe(404);
+    }
+
+    // 6. HEAD ?download=1 sets content-disposition; missing media on HEAD and conditional GET -> 404
+    const headDownload = await server.fetch(
+      new Request(`${ORIGIN}/${publicKey}?download=1&filename=archive-clip.bin`, {
+        method: 'HEAD',
+        headers: { cookie },
+      })
+    );
+    expect(headDownload.status).toBe(200);
+    expect(headDownload.headers.get('content-disposition')).toBe('attachment; filename="archive-clip.bin"');
+
+    const headMissing = await server.fetch(
+      new Request(`${ORIGIN}/media/absent.bin`, { method: 'HEAD', headers: { cookie } })
+    );
+    expect(headMissing.status).toBe(404);
+
+    const conditionalMissing = await server.fetch(
+      new Request(`${ORIGIN}/media/absent.bin`, {
+        headers: { cookie, 'if-none-match': '"any"' },
+      })
+    );
+    expect(conditionalMissing.status).toBe(404);
+
+    // Malformed Range header on missing object -> 404; on existing object -> 416 with total
+    const badRangeMissing = await server.fetch(
+      new Request(`${ORIGIN}/media/absent.bin`, { headers: { cookie, range: 'bytes=bad' } })
+    );
+    expect(badRangeMissing.status).toBe(404);
+    const badRangeExisting = await server.fetch(
+      new Request(`${ORIGIN}/${publicKey}`, { headers: { cookie, range: 'bytes=20-10' } })
+    );
+    expect(badRangeExisting.status).toBe(416);
+    expect(badRangeExisting.headers.get('content-range')).toBe(`bytes */${publicBytes.byteLength}`);
+
+    // 7. Minimal MediaStore stub edge cases: head() without sha256/etag falls back to object etag for 304,
+    //    legacy ranged get() without object.range validates via head(), and genuine 500 propagates
+    const wikiWriteService = new WikiWriteService({
+      repository: ports.repository,
+      bundleCache: ports.bundleCache,
+      clock: ports.clock,
+      siteConfig,
+    });
+    let stubHeadMode: 'ok' | 'missing' | 'no_size' = 'ok';
+    let stubThrowGet = false;
+    const minimalStubService = new MediaService({
+      repository: ports.repository,
+      wikiWriteService,
+      siteConfig,
+      mediaStore: {
+        async head() {
+          if (stubHeadMode === 'missing') {
+            return { exists: false };
+          }
+          if (stubHeadMode === 'no_size') {
+            return { exists: true };
+          }
+          return { exists: true, sizeBytes: 4, contentType: 'application/octet-stream' };
+        },
+        async put() {},
+        async get(key) {
+          if (stubThrowGet) {
+            throw new Error('Synthetic R2 500');
+          }
+          return {
+            key,
+            contentType: 'application/octet-stream',
+            sizeBytes: 4,
+            etag: '"legacy-etag"',
+            body: new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+                controller.close();
+              },
+            }),
+          };
+        },
+      },
+    });
+    const fallback304 = await minimalStubService.getMediaForHttp({
+      key: 'stub.bin',
+      rangeHeader: null,
+      ifNoneMatch: '"legacy-etag"',
+    });
+    expect(fallback304).toEqual({ status: 304, etag: '"legacy-etag"' });
+
+    stubHeadMode = 'no_size';
+    await expect(
+      minimalStubService.headMedia({ key: 'stub.bin', rangeHeader: 'bytes=0-1' })
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      minimalStubService.getMedia({ key: 'stub.bin', rangeHeader: 'bytes=0-1' })
+    ).rejects.toMatchObject({ status: 404 });
+
+    stubHeadMode = 'ok';
+    await expect(
+      minimalStubService.getMedia({ key: 'stub.bin', rangeHeader: 'bytes=99-100' })
+    ).rejects.toMatchObject({ status: 416 });
+
+    stubThrowGet = true;
+    await expect(minimalStubService.getMedia({ key: 'stub.bin', rangeHeader: 'bytes=0-1' })).rejects.toThrow(
+      'Synthetic R2 500'
+    );
   });
 });

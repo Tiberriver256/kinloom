@@ -13,6 +13,7 @@ import {
   type MediaByteRange,
   type MediaMultipartUploadedPart,
   type MediaMultipartUploadHandle,
+  MediaRangeNotSatisfiableError,
   type MediaStore,
   type PluginSettingScalarValue,
   type PluginSettingsSecretWriteOp,
@@ -22,6 +23,7 @@ import {
   patchCompiledBundle,
   type RevisionId,
   type RevisionRecord,
+  resolveMediaByteRange,
   type Sha256Hex,
   type StoredMediaObject,
   type StoredPluginSecretMetadata,
@@ -182,7 +184,13 @@ export class InMemoryMediaStore implements MediaStore {
   private nextUploadSeq = 0;
   public putCount = 0;
 
-  async head(key: string): Promise<{ exists: boolean; sizeBytes?: number; contentType?: string }> {
+  async head(key: string): Promise<{
+    exists: boolean;
+    sizeBytes?: number;
+    contentType?: string;
+    sha256?: Sha256Hex;
+    etag?: string;
+  }> {
     const entry = this.blobs.get(key);
     if (!entry) {
       return { exists: false };
@@ -191,6 +199,7 @@ export class InMemoryMediaStore implements MediaStore {
       exists: true,
       sizeBytes: entry.bytes.byteLength,
       contentType: entry.contentType,
+      ...(entry.sha256 !== undefined ? { sha256: entry.sha256 } : {}),
     };
   }
 
@@ -221,10 +230,11 @@ export class InMemoryMediaStore implements MediaStore {
     }
     const total = entry.bytes.byteLength;
     if (options?.range) {
-      const start = Math.max(0, options.range.offset);
-      const endExclusive =
-        options.range.length !== undefined ? Math.min(total, start + options.range.length) : total;
-      const slice = entry.bytes.slice(start, endExclusive);
+      const resolved = resolveMediaByteRange(options.range, total);
+      if (!resolved) {
+        throw new MediaRangeNotSatisfiableError(total);
+      }
+      const slice = entry.bytes.slice(resolved.start, resolved.end + 1);
       return {
         key,
         contentType: entry.contentType,
@@ -232,8 +242,8 @@ export class InMemoryMediaStore implements MediaStore {
         ...(entry.sha256 !== undefined ? { sha256: entry.sha256 } : {}),
         body: bytesToStream(slice),
         range: {
-          start,
-          end: start + slice.byteLength - 1,
+          start: resolved.start,
+          end: resolved.end,
           total,
         },
       };

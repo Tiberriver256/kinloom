@@ -9,6 +9,7 @@ import {
   type MediaByteRange,
   type MediaItem,
   MediaItemSchema,
+  MediaRangeNotSatisfiableError,
   type MediaStore,
   maxBytesForMediaMime,
   normalizeMediaReferencePath,
@@ -16,13 +17,14 @@ import {
   type RawEvent,
   type RevisionAuthor,
   type RevisionRecord,
+  resolveMediaByteRange,
   type StoredMediaObject,
   safeParseEntityPayload,
   toEntityPayload,
   validateMediaForPrivacy,
   validateMediaSelection,
 } from '@kinloom/core';
-import { randomBytes, sha256Hex, toHex } from '../crypto.js';
+import { matchesIfNoneMatch, randomBytes, sha256Hex, toHex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
 import {
   STRIPPABLE_IMAGE_MIMES,
@@ -206,16 +208,60 @@ export interface MediaServiceDeps {
   mode?: 'private' | 'public';
 }
 
-export function parseHttpByteRange(
-  rangeHeader: string,
-  totalBytes: number
-): { start: number; end: number; range: MediaByteRange } | null {
+export interface MediaSpanRecorder {
+  now(): number;
+  recordSpan(span: 'd1' | 'r2', durationMs: number): void;
+}
+
+export type MediaHeadResult =
+  | { readonly status: 304; readonly etag: string }
+  | {
+      readonly status: 200 | 206;
+      readonly contentType: string;
+      readonly sizeBytes: number;
+      readonly etag: string | null;
+      readonly range?: { readonly start: number; readonly end: number; readonly total: number } | undefined;
+    };
+
+export type MediaHttpGetResult =
+  | { readonly status: 304; readonly etag: string }
+  | { readonly status: 200 | 206; readonly object: StoredMediaObject };
+
+async function recordMediaSpan<T>(
+  recorder: MediaSpanRecorder | undefined,
+  span: 'd1' | 'r2',
+  fn: () => Promise<T>
+): Promise<T> {
+  if (!recorder) {
+    return fn();
+  }
+  const start = recorder.now();
+  try {
+    return await fn();
+  } finally {
+    recorder.recordSpan(span, Math.max(0, recorder.now() - start));
+  }
+}
+
+export function formatCanonicalMediaEtag(rawEtag: string | undefined): string | null {
+  if (!rawEtag) {
+    return null;
+  }
+  return rawEtag.startsWith('"') ? rawEtag : `"${rawEtag}"`;
+}
+
+/**
+ * Pure syntactic parser for a single HTTP `Range: bytes=...` header value.
+ * Rejects malformed, non-`bytes=`, multi-range, `bytes=-0`, and inverted (`end < start`) specs
+ * without requiring an object `head()` round-trip.
+ */
+export function parseHttpByteRangeSpec(rangeHeader: string): MediaByteRange | null {
   const trimmed = rangeHeader.trim();
   if (!trimmed.toLowerCase().startsWith('bytes=')) {
     return null;
   }
   const spec = trimmed.slice(6).trim();
-  if (spec.includes(',') || totalBytes <= 0) {
+  if (spec.includes(',')) {
     return null;
   }
   const dashIdx = spec.indexOf('-');
@@ -225,45 +271,59 @@ export function parseHttpByteRange(
   const startStr = spec.slice(0, dashIdx).trim();
   const endStr = spec.slice(dashIdx + 1).trim();
 
-  let start: number;
-  let end: number;
-
   if (startStr === '') {
-    // Suffix byte range: bytes=-N
     if (!/^\d+$/.test(endStr)) {
       return null;
     }
-    const suffixLength = Number(endStr);
-    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) {
+    const suffix = Number(endStr);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) {
       return null;
     }
-    start = Math.max(0, totalBytes - suffixLength);
-    end = totalBytes - 1;
-  } else {
-    if (!/^\d+$/.test(startStr)) {
-      return null;
-    }
-    start = Number(startStr);
-    if (!Number.isSafeInteger(start) || start < 0 || start >= totalBytes) {
-      return null;
-    }
-    if (endStr === '') {
-      end = totalBytes - 1;
-    } else {
-      if (!/^\d+$/.test(endStr)) {
-        return null;
-      }
-      end = Math.min(totalBytes - 1, Number(endStr));
-      if (!Number.isSafeInteger(end) || end < start) {
-        return null;
-      }
-    }
+    return { suffix };
   }
 
+  if (!/^\d+$/.test(startStr)) {
+    return null;
+  }
+  const offset = Number(startStr);
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return null;
+  }
+
+  if (endStr === '') {
+    return { offset };
+  }
+
+  if (!/^\d+$/.test(endStr)) {
+    return null;
+  }
+  const end = Number(endStr);
+  if (!Number.isSafeInteger(end) || end < offset) {
+    return null;
+  }
+  const length = end - offset + 1;
+  if (!Number.isSafeInteger(length) || length <= 0) {
+    return null;
+  }
+  return { offset, length };
+}
+
+export function parseHttpByteRange(
+  rangeHeader: string,
+  totalBytes: number
+): { start: number; end: number; range: MediaByteRange } | null {
+  const spec = parseHttpByteRangeSpec(rangeHeader);
+  if (!spec) {
+    return null;
+  }
+  const resolved = resolveMediaByteRange(spec, totalBytes);
+  if (!resolved) {
+    return null;
+  }
   return {
-    start,
-    end,
-    range: { offset: start, length: end - start + 1 },
+    start: resolved.start,
+    end: resolved.end,
+    range: { offset: resolved.start, length: resolved.length },
   };
 }
 
@@ -477,6 +537,225 @@ export class MediaService {
     }
   }
 
+  private async assertMediaReadable(params: {
+    readonly key: string;
+    readonly prefix: 'media' | 'sources';
+    readonly spanRecorder?: MediaSpanRecorder | undefined;
+  }): Promise<string> {
+    const trimmedKey = params.key.trim();
+    if (!isSafeRelativeMediaKey(trimmedKey)) {
+      throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+    }
+
+    const storeKey = `${params.prefix}/${trimmedKey}`;
+    if (this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits) {
+      const isLivingLinked = await recordMediaSpan(params.spanRecorder, 'd1', () =>
+        isMediaBlobLinkedToLiving(this.repository, `/${params.prefix}/${trimmedKey}`)
+      );
+      if (isLivingLinked) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+      }
+    }
+    return storeKey;
+  }
+
+  private async fetchMediaObject(params: {
+    readonly storeKey: string;
+    readonly rangeHeader: string | null;
+    readonly spanRecorder?: MediaSpanRecorder | undefined;
+  }): Promise<{ status: 200 | 206; object: StoredMediaObject }> {
+    if (params.rangeHeader) {
+      const parsedSpec = parseHttpByteRangeSpec(params.rangeHeader);
+      if (!parsedSpec) {
+        const head = await recordMediaSpan(params.spanRecorder, 'r2', () =>
+          this.mediaStore.head(params.storeKey)
+        );
+        if (!head.exists || head.sizeBytes === undefined) {
+          throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+        }
+        throw new KinloomHttpError(416, 'RANGE_NOT_SATISFIABLE', 'Requested byte range is not satisfiable.', {
+          total: head.sizeBytes,
+        });
+      }
+
+      let object: StoredMediaObject | null;
+      try {
+        object = await recordMediaSpan(params.spanRecorder, 'r2', () =>
+          this.mediaStore.get(params.storeKey, { range: parsedSpec })
+        );
+      } catch (error) {
+        if (error instanceof MediaRangeNotSatisfiableError) {
+          throw new KinloomHttpError(
+            416,
+            'RANGE_NOT_SATISFIABLE',
+            'Requested byte range is not satisfiable.',
+            { total: error.totalBytes }
+          );
+        }
+        throw error;
+      }
+
+      if (!object) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+      }
+
+      if (object.range) {
+        return { status: 206, object };
+      }
+
+      // Compatibility fallback for minimal custom MediaStore stubs that omit `object.range`.
+      const head = await recordMediaSpan(params.spanRecorder, 'r2', () =>
+        this.mediaStore.head(params.storeKey)
+      );
+      if (!head.exists || head.sizeBytes === undefined) {
+        if (typeof object.body?.cancel === 'function') {
+          void object.body.cancel().catch(() => {});
+        }
+        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+      }
+      const resolved = resolveMediaByteRange(parsedSpec, head.sizeBytes);
+      if (!resolved) {
+        if (typeof object.body?.cancel === 'function') {
+          void object.body.cancel().catch(() => {});
+        }
+        throw new KinloomHttpError(416, 'RANGE_NOT_SATISFIABLE', 'Requested byte range is not satisfiable.', {
+          total: head.sizeBytes,
+        });
+      }
+      return {
+        status: 206,
+        object: {
+          ...object,
+          range: {
+            start: resolved.start,
+            end: resolved.end,
+            total: head.sizeBytes,
+          },
+        },
+      };
+    }
+
+    const object = await recordMediaSpan(params.spanRecorder, 'r2', () =>
+      this.mediaStore.get(params.storeKey)
+    );
+    if (!object) {
+      throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+    }
+    return { status: 200, object };
+  }
+
+  /**
+   * Serves media metadata for `HEAD /media/*` and `HEAD /sources/*` after enforcing the
+   * living-person privacy fence (timed under `d1`) and optional `If-None-Match` (`304`)
+   * comparison against Kinloom's canonical SHA-256 ETag.
+   */
+  async headMedia(params: {
+    key: string;
+    prefix?: 'media' | 'sources';
+    rangeHeader?: string | null;
+    ifNoneMatch?: string | null;
+    spanRecorder?: MediaSpanRecorder | undefined;
+  }): Promise<MediaHeadResult> {
+    const storeKey = await this.assertMediaReadable({
+      key: params.key,
+      prefix: params.prefix ?? 'media',
+      spanRecorder: params.spanRecorder,
+    });
+
+    const head = await recordMediaSpan(params.spanRecorder, 'r2', () => this.mediaStore.head(storeKey));
+    if (!head.exists) {
+      throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+    }
+
+    const etag = formatCanonicalMediaEtag(head.sha256 ?? head.etag);
+    if (etag && params.ifNoneMatch && matchesIfNoneMatch(params.ifNoneMatch, etag)) {
+      return { status: 304, etag };
+    }
+
+    const contentType = head.contentType ?? 'application/octet-stream';
+    if (params.rangeHeader) {
+      if (head.sizeBytes === undefined) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+      }
+      const parsedRange = parseHttpByteRange(params.rangeHeader, head.sizeBytes);
+      if (!parsedRange) {
+        throw new KinloomHttpError(416, 'RANGE_NOT_SATISFIABLE', 'Requested byte range is not satisfiable.', {
+          total: head.sizeBytes,
+        });
+      }
+      return {
+        status: 206,
+        contentType,
+        sizeBytes: parsedRange.end - parsedRange.start + 1,
+        etag,
+        range: {
+          start: parsedRange.start,
+          end: parsedRange.end,
+          total: head.sizeBytes,
+        },
+      };
+    }
+
+    return {
+      status: 200,
+      contentType,
+      sizeBytes: head.sizeBytes ?? 0,
+      etag,
+    };
+  }
+
+  /**
+   * Serves a media or source blob for HTTP `GET` with living-person privacy pre-filtering (`d1`),
+   * optional `If-None-Match` (`304`) against Kinloom's canonical SHA-256 ETag, and single-RPC
+   * ranged object reads (`r2`).
+   */
+  async getMediaForHttp(params: {
+    key: string;
+    rangeHeader: string | null;
+    ifNoneMatch?: string | null;
+    prefix?: 'media' | 'sources';
+    spanRecorder?: MediaSpanRecorder | undefined;
+  }): Promise<MediaHttpGetResult> {
+    const storeKey = await this.assertMediaReadable({
+      key: params.key,
+      prefix: params.prefix ?? 'media',
+      spanRecorder: params.spanRecorder,
+    });
+
+    let checkedHeadEtag = false;
+    if (params.ifNoneMatch) {
+      const head = await recordMediaSpan(params.spanRecorder, 'r2', () => this.mediaStore.head(storeKey));
+      if (!head.exists) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+      }
+      const headEtag = formatCanonicalMediaEtag(head.sha256 ?? head.etag);
+      if (headEtag) {
+        checkedHeadEtag = true;
+        if (matchesIfNoneMatch(params.ifNoneMatch, headEtag)) {
+          return { status: 304, etag: headEtag };
+        }
+      }
+    }
+
+    const fetched = await this.fetchMediaObject({
+      storeKey,
+      rangeHeader: params.rangeHeader,
+      spanRecorder: params.spanRecorder,
+    });
+
+    if (params.ifNoneMatch && !checkedHeadEtag) {
+      const objectEtag = formatCanonicalMediaEtag(fetched.object.sha256 ?? fetched.object.etag);
+      if (objectEtag && matchesIfNoneMatch(params.ifNoneMatch, objectEtag)) {
+        if (typeof fetched.object.body?.cancel === 'function') {
+          void fetched.object.body.cancel().catch(() => {});
+        }
+        return { status: 304, etag: objectEtag };
+      }
+    }
+
+    return fetched;
+  }
+
   /**
    * Serves a media or source blob with living-person privacy pre-filtering. When `this.mode === 'public'`
    * or `siteConfig.privacy.stripLivingPortraits` is enabled, both `media` and `sources` prefixes are
@@ -487,57 +766,19 @@ export class MediaService {
     key: string;
     rangeHeader: string | null;
     prefix?: 'media' | 'sources';
+    spanRecorder?: MediaSpanRecorder | undefined;
   }): Promise<{ status: 200 | 206; object: StoredMediaObject }> {
-    const trimmedKey = params.key.trim();
-    if (!isSafeRelativeMediaKey(trimmedKey)) {
-      throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
-    }
+    const storeKey = await this.assertMediaReadable({
+      key: params.key,
+      prefix: params.prefix ?? 'media',
+      spanRecorder: params.spanRecorder,
+    });
 
-    const prefix = params.prefix ?? 'media';
-    const storeKey = `${prefix}/${trimmedKey}`;
-
-    if (this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits) {
-      const isLivingLinked = await isMediaBlobLinkedToLiving(this.repository, `/${prefix}/${trimmedKey}`);
-      if (isLivingLinked) {
-        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
-      }
-    }
-
-    if (params.rangeHeader) {
-      const head = await this.mediaStore.head(storeKey);
-      if (!head.exists || head.sizeBytes === undefined) {
-        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
-      }
-
-      const parsedRange = parseHttpByteRange(params.rangeHeader, head.sizeBytes);
-      if (!parsedRange) {
-        throw new KinloomHttpError(416, 'RANGE_NOT_SATISFIABLE', 'Requested byte range is not satisfiable.', {
-          total: head.sizeBytes,
-        });
-      }
-
-      const object = await this.mediaStore.get(storeKey, { range: parsedRange.range });
-      if (!object) {
-        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
-      }
-      return {
-        status: 206,
-        object: {
-          ...object,
-          range: object.range ?? {
-            start: parsedRange.start,
-            end: parsedRange.end,
-            total: head.sizeBytes,
-          },
-        },
-      };
-    }
-
-    const object = await this.mediaStore.get(storeKey);
-    if (!object) {
-      throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
-    }
-    return { status: 200, object };
+    return this.fetchMediaObject({
+      storeKey,
+      rangeHeader: params.rangeHeader,
+      spanRecorder: params.spanRecorder,
+    });
   }
 
   private async checkLivingPrivacy(media: MediaItem): Promise<void> {
