@@ -33,7 +33,7 @@ import {
   CloudflareEmailSender,
   createCloudflareAssetHandler,
   createCloudflareWorker,
-  D1ArchiveRepository,
+  createD1ArchiveRepository,
   type D1Database,
   D1PronunciationLexiconStore,
   DEFAULT_COMPILED_BUNDLE_KEY,
@@ -229,7 +229,7 @@ runBackendAdapterContractTests('Cloudflare D1 + R2 (Miniflare)', async (siteConf
   return {
     siteConfig,
     ports: {
-      repository: new D1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy }),
+      repository: createD1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy }),
       bundleCache: new R2IncrementalPatchBundleCache({
         bucket: fixture.bucket,
         siteConfig,
@@ -504,7 +504,7 @@ describe('D1 migration 0001_initial.sql EXPLAIN QUERY PLAN checks', () => {
   it('prefers active slug over entity_id in getEntityBySlug and skips soft-deleted rows', async () => {
     const fixture = await createMiniflareFixture();
     try {
-      const repo = new D1ArchiveRepository(fixture.db);
+      const repo = createD1ArchiveRepository(fixture.db);
       const now = '2026-07-01T10:00:00.000Z';
       const personJson = (id: string, name: string) =>
         JSON.stringify({
@@ -1155,7 +1155,7 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
     try {
       const siteConfig = createSyntheticSiteConfig();
       const clock = new FixedClock('2026-08-05T10:00:00.000Z');
-      const repo = new D1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy });
+      const repo = createD1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy });
       const author = {
         author_id: 'admin@example.test',
         author_name: 'Admin',
@@ -1316,7 +1316,7 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
     try {
       const siteConfig = createSyntheticSiteConfig();
       const clock = new FixedClock('2026-08-01T10:00:00.000Z');
-      const repo = new D1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy });
+      const repo = createD1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy });
 
       const livingPerson = createSyntheticLivingPerson({
         id: 'per_mode_switch_living',
@@ -1417,7 +1417,7 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
     try {
       const siteConfig = createSyntheticSiteConfig();
       const clock = new FixedClock('2026-08-01T10:00:00.000Z');
-      const repo = new D1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy });
+      const repo = createD1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy });
       const cache = new R2IncrementalPatchBundleCache({
         bucket: fixture.bucket,
         siteConfig,

@@ -37,7 +37,6 @@ export {
   createInMemoryServerPorts,
   FakeAuthProvider,
   type FakeOAuthProfile,
-  InMemoryArchiveRepository,
   type InMemoryArchiveRepositoryOptions,
   InMemoryDiscussionStore,
   InMemoryEmailSender,
