@@ -1,9 +1,6 @@
 import type React from 'react';
 import { useEffect, useEffectEvent, useRef } from 'react';
-
-function isPointerOutsideRect(clientX: number, clientY: number, rect: DOMRect): boolean {
-  return clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom;
-}
+import { isPointerOutsideDialog, supportsNativeClosedBy } from '../../hooks/useNativeModalDialog.js';
 
 export function useLightboxScrollLock(isOpen: boolean): void {
   useEffect(() => {
@@ -90,27 +87,19 @@ export function useLightboxDismiss(
     };
     dialog.addEventListener('close', handleNativeClose);
 
-    const supportsClosedBy =
-      typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
+    const supportsClosedBy = supportsNativeClosedBy();
 
     const handlePointerDownOutside = (event: PointerEvent): void => {
       if (event.target !== dialog) {
         pressedOutsideRef.current = false;
         return;
       }
-      const rect = dialog.getBoundingClientRect();
-      pressedOutsideRef.current =
-        rect.width > 0 && rect.height > 0 && isPointerOutsideRect(event.clientX, event.clientY, rect);
+      pressedOutsideRef.current = isPointerOutsideDialog(dialog, event);
     };
 
     const handlePointerUpOutside = (event: PointerEvent): void => {
-      const rect = dialog.getBoundingClientRect();
       const clickedOutside =
-        pressedOutsideRef.current &&
-        event.target === dialog &&
-        rect.width > 0 &&
-        rect.height > 0 &&
-        isPointerOutsideRect(event.clientX, event.clientY, rect);
+        pressedOutsideRef.current && event.target === dialog && isPointerOutsideDialog(dialog, event);
       pressedOutsideRef.current = false;
       if (!clickedOutside) {
         return;
