@@ -442,6 +442,9 @@ function createFakeDiscussionsClient(initialThreads: DiscussionThread[]): {
     addReply: addReplySpy,
     deleteComment: deleteCommentSpy,
     getRevisionSnapshot: getRevisionSpy,
+    getResearchRequestCounts: async () => ({
+      counts: { all: 0, open: 0, in_progress: 0, answered: 0 },
+    }),
     listResearchRequests: async () => ({
       items: [],
       counts: { all: 0, open: 0, in_progress: 0, answered: 0 },
@@ -1786,6 +1789,7 @@ describe('Discussion Mode UI on PersonPage', () => {
     });
     expect(capturedCtxRef.current).not.toBeNull();
     expect(await capturedCtxRef.current!.client.listDiscussions('person', 'per_1')).toBeNull();
+    expect(await capturedCtxRef.current!.client.getResearchRequestCounts()).toBeNull();
     expect(await capturedCtxRef.current!.client.listResearchRequests()).toBeNull();
     expect(await capturedCtxRef.current!.client.getPreferences()).toBeNull();
     await expect(
@@ -1819,6 +1823,9 @@ describe('Discussion Mode UI on PersonPage', () => {
       ...baseFake.client,
       listDiscussions: vi.fn(async () => {
         throw new Error('Failed to fetch discussions');
+      }),
+      getResearchRequestCounts: vi.fn(async () => {
+        throw new Error('Queue counts error');
       }),
       listResearchRequests: vi.fn(async () => {
         throw new Error('Queue error');

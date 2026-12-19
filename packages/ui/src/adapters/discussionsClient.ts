@@ -25,6 +25,7 @@ import type {
   DiscussionPreferencesResponse,
   DiscussionRequestOptions,
   DiscussionsClient,
+  ResearchQueueCountsResponse,
   ResearchQueueListResponse,
   RevisionSnapshotResponse,
 } from '../lib/discussionModel.js';
@@ -41,6 +42,7 @@ export type {
   DiscussionPreferencesResponse,
   DiscussionRequestOptions,
   DiscussionsClient,
+  ResearchQueueCountsResponse,
   ResearchQueueListResponse,
   RevisionSnapshotResponse,
 };
@@ -82,6 +84,10 @@ const ResearchQueueCountsSchema = z.object({
   answered: z.number().int().nonnegative(),
 });
 
+const ResearchQueueCountsResponseSchema = z.object({
+  counts: ResearchQueueCountsSchema,
+});
+
 const ResearchQueueListResponseSchema = z.object({
   items: z.array(ResearchQueueItemSchema),
   counts: ResearchQueueCountsSchema,
@@ -119,6 +125,10 @@ function parseDeleteDiscussionCommentResponse(raw: unknown): DeleteDiscussionCom
 
 function parseRevisionSnapshotResponse(raw: unknown): RevisionSnapshotResponse {
   return RevisionSnapshotResponseSchema.parse(raw);
+}
+
+function parseResearchQueueCountsResponse(raw: unknown): ResearchQueueCountsResponse {
+  return ResearchQueueCountsResponseSchema.parse(raw);
 }
 
 function parseResearchQueueListResponse(raw: unknown): ResearchQueueListResponse {
@@ -240,6 +250,23 @@ export function createHttpDiscussionsClient(options: HttpDiscussionsClientOption
         parseRevisionSnapshotResponse,
         reqOptions?.signal ? { signal: reqOptions.signal } : {}
       );
+    },
+
+    async getResearchRequestCounts(
+      reqOptions?: DiscussionRequestOptions
+    ): Promise<ResearchQueueCountsResponse | null> {
+      try {
+        return await api.requestJson(
+          '/api/research-requests/counts',
+          parseResearchQueueCountsResponse,
+          reqOptions?.signal ? { signal: reqOptions.signal } : {}
+        );
+      } catch (err) {
+        if (err instanceof ApiClientError && err.status === 404) {
+          return null;
+        }
+        throw err;
+      }
     },
 
     async listResearchRequests(

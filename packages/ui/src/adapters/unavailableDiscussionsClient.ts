@@ -7,6 +7,7 @@ import type {
   DiscussionEntityListResponse,
   DiscussionPreferencesResponse,
   DiscussionsClient,
+  ResearchQueueCountsResponse,
   ResearchQueueListResponse,
   RevisionSnapshotResponse,
 } from '../lib/discussionModel.js';
@@ -41,6 +42,9 @@ export function createUnavailableDiscussionsClient(): DiscussionsClient {
     },
     async getRevisionSnapshot(): Promise<RevisionSnapshotResponse> {
       throw unavailableError();
+    },
+    async getResearchRequestCounts(): Promise<ResearchQueueCountsResponse | null> {
+      return null;
     },
     async listResearchRequests(): Promise<ResearchQueueListResponse | null> {
       return null;
