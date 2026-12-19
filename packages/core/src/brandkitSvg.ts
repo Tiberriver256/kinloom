@@ -507,8 +507,19 @@ function estimateTextWidthPx(
   return raw * OG_WIDTH_SAFETY_FACTOR;
 }
 
+const TRAILING_JOIN_PUNCTUATION_CHAR = /[\s,;:·–—-]/u;
+
 function stripTrailingJoinPunctuation(value: string): string {
-  return value.replace(/[\s,;:·–—-]+$/u, '').trimEnd();
+  let end = value.length;
+  while (end > 0) {
+    const ch = value[end - 1];
+    if (ch !== undefined && TRAILING_JOIN_PUNCTUATION_CHAR.test(ch)) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return value.slice(0, end);
 }
 
 function truncateSingleOversizedWord(
