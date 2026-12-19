@@ -110,15 +110,11 @@ function collectLivingPersonIds(
   return new Set(bundle.people.filter((p) => isLivingOrRedacted(p, privacy, referenceYear)).map((p) => p.id));
 }
 
-function getLivingNamePattern(
-  bundle: ArchiveBundle,
-  privacy: KinloomSiteConfig['privacy'],
-  referenceYear: number
-): RegExp | null {
+function getLivingNamePattern(bundle: ArchiveBundle, livingIds: ReadonlySet<string>): RegExp | null {
   const deceasedNames = new Set<string>();
   const effectivePeople: Person[] = [];
   for (const person of bundle.people) {
-    if (isLivingOrRedacted(person, privacy, referenceYear)) {
+    if (livingIds.has(person.id)) {
       effectivePeople.push(person.is_living ? person : { ...person, is_living: true });
       continue;
     }
@@ -236,6 +232,13 @@ function scrubEventSourceRefs(
   }));
 }
 
+interface PrecomputedSiblingRedactionInputs {
+  readonly livingIds: ReadonlySet<string>;
+  readonly livingNamePattern: RegExp | null;
+  readonly getVisiblePlaces: () => readonly Place[];
+  readonly getVisiblePlaceIds: () => ReadonlySet<string>;
+}
+
 /**
  * Builds a deceased-only, privacy-filtered {@link ArchiveBundle} view for sibling MCP plugins.
  *
@@ -247,18 +250,17 @@ function scrubEventSourceRefs(
 function redactBundleForMcpSibling(
   bundle: ArchiveBundle,
   siteConfig: KinloomSiteConfig,
-  referenceYear?: number
+  effectiveReferenceYear: number,
+  precomputed: PrecomputedSiblingRedactionInputs
 ): ArchiveBundle {
-  const effectiveReferenceYear = resolveMcpReferenceYear(siteConfig, referenceYear);
-  const livingNamePattern = getLivingNamePattern(bundle, siteConfig.privacy, effectiveReferenceYear);
+  const livingNamePattern = precomputed.livingNamePattern;
   const filtered = applyPrivacyFilter(bundle.people, bundle.events, bundle.residence_spans ?? [], 'public', {
     privacy: siteConfig.privacy,
     referenceYear: effectiveReferenceYear,
     cloneInputs: true,
   });
-  const livingIds = new Set<string>(
-    collectLivingPersonIds(bundle, siteConfig.privacy, effectiveReferenceYear)
-  );
+  const baseLivingIds = precomputed.livingIds;
+  const livingIds = new Set<string>(baseLivingIds);
   for (const person of filtered.people) {
     if (isLivingOrRedacted(person, siteConfig.privacy, effectiveReferenceYear)) {
       livingIds.add(person.id);
@@ -277,7 +279,11 @@ function redactBundleForMcpSibling(
       sources: scrubEventSourceRefs(e.sources, livingNamePattern),
     }));
   const residenceSpans = filtered.residenceSpans.filter((s) => !livingIds.has(s.person_id));
-  const places = collectVisiblePlaces(bundle, livingIds).map((p) => {
+  const rawVisiblePlaces =
+    livingIds.size === baseLivingIds.size
+      ? precomputed.getVisiblePlaces()
+      : collectVisiblePlaces(bundle, livingIds);
+  const places = rawVisiblePlaces.map((p) => {
     const copy: Place = { ...p };
     if (livingNamePattern) {
       if (copy.summary) {
@@ -289,7 +295,10 @@ function redactBundleForMcpSibling(
     }
     return copy;
   });
-  const visiblePlaceIds = new Set(places.map((p) => p.id));
+  const visiblePlaceIds =
+    livingIds.size === baseLivingIds.size
+      ? precomputed.getVisiblePlaceIds()
+      : new Set(places.map((p) => p.id));
   const placeAncestors: Record<string, string[]> = {};
   for (const [placeId, ancestors] of Object.entries(bundle.place_ancestors ?? {})) {
     if (visiblePlaceIds.has(placeId)) {
@@ -377,6 +386,235 @@ function redactBundleForMcpSibling(
     ...(media !== undefined ? { media } : {}),
     ...(pronunciations !== undefined ? { pronunciations } : {}),
   };
+}
+
+const MAX_PRIVACY_MEMOS_PER_BUNDLE = 4;
+
+interface McpBundlePrivacyMemo {
+  readonly getLivingIds: () => ReadonlySet<string>;
+  readonly getLivingNamePattern: () => RegExp | null;
+  readonly getDeceasedPeople: () => readonly Person[];
+  readonly getPeopleById: () => ReadonlyMap<string, Person>;
+  readonly getVisibleEvents: () => readonly ArchiveEvent[];
+  readonly getVisibleNarratives: () => readonly Narrative[];
+  readonly getVisiblePlaces: () => readonly Place[];
+  readonly getVisiblePlaceIds: () => ReadonlySet<string>;
+  readonly getVisiblePlacesById: () => ReadonlyMap<string, Place>;
+  readonly getVisibleEventCountByPlaceId: () => ReadonlyMap<string, number>;
+  readonly getAllowedByType: () => Readonly<Record<string, ReadonlySet<string>>>;
+  readonly getDeceasedKinshipBundle: () => ArchiveBundle;
+  readonly cloneRedactedSiblingBundle: () => ArchiveBundle;
+}
+
+const bundlePrivacyMemos = new WeakMap<ArchiveBundle, Map<string, McpBundlePrivacyMemo>>();
+
+function buildMcpPrivacyCacheKey(
+  privacy: KinloomSiteConfig['privacy'],
+  effectiveReferenceYear: number
+): string {
+  return [
+    effectiveReferenceYear,
+    privacy.livingCutoffYears ?? '',
+    privacy.privateModeShowsBirthYear !== false ? 1 : 0,
+    privacy.stripLivingPortraits !== false ? 1 : 0,
+    privacy.stripLivingResidenceSpans !== false ? 1 : 0,
+    privacy.markGedcomLivingConfidential !== false ? 1 : 0,
+  ].join(':');
+}
+
+function createMcpBundlePrivacyMemo(
+  bundle: ArchiveBundle,
+  siteConfig: KinloomSiteConfig,
+  effectiveReferenceYear: number
+): McpBundlePrivacyMemo {
+  const privacy = siteConfig.privacy;
+  let livingIds: ReadonlySet<string> | undefined;
+  let livingNamePatternComputed = false;
+  let livingNamePattern: RegExp | null = null;
+  let deceasedPeople: readonly Person[] | undefined;
+  let peopleById: ReadonlyMap<string, Person> | undefined;
+  let visibleEvents: readonly ArchiveEvent[] | undefined;
+  let visibleNarratives: readonly Narrative[] | undefined;
+  let visiblePlaces: readonly Place[] | undefined;
+  let visiblePlaceIds: ReadonlySet<string> | undefined;
+  let visiblePlacesById: ReadonlyMap<string, Place> | undefined;
+  let visibleEventCountByPlaceId: ReadonlyMap<string, number> | undefined;
+  let allowedByType: Readonly<Record<string, ReadonlySet<string>>> | undefined;
+  let deceasedKinshipBundle: ArchiveBundle | undefined;
+  let redactedSiblingBundleTemplate: ArchiveBundle | undefined;
+
+  const getLivingIds = (): ReadonlySet<string> => {
+    if (livingIds === undefined) {
+      livingIds = collectLivingPersonIds(bundle, privacy, effectiveReferenceYear);
+    }
+    return livingIds;
+  };
+
+  const getLivingNamePatternMemo = (): RegExp | null => {
+    if (!livingNamePatternComputed) {
+      livingNamePattern = getLivingNamePattern(bundle, getLivingIds());
+      livingNamePatternComputed = true;
+    }
+    return livingNamePattern;
+  };
+
+  const getDeceasedPeople = (): readonly Person[] => {
+    if (deceasedPeople === undefined) {
+      const ids = getLivingIds();
+      deceasedPeople = bundle.people.filter((p) => !ids.has(p.id));
+    }
+    return deceasedPeople;
+  };
+
+  const getPeopleById = (): ReadonlyMap<string, Person> => {
+    if (peopleById === undefined) {
+      peopleById = new Map(bundle.people.map((p) => [p.id, p]));
+    }
+    return peopleById;
+  };
+
+  const getVisibleEvents = (): readonly ArchiveEvent[] => {
+    if (visibleEvents === undefined) {
+      const ids = getLivingIds();
+      visibleEvents = bundle.events.filter((e) => !eventReferencesLivingPerson(e, ids));
+    }
+    return visibleEvents;
+  };
+
+  const getVisibleNarratives = (): readonly Narrative[] => {
+    if (visibleNarratives === undefined) {
+      const ids = getLivingIds();
+      visibleNarratives = (bundle.narratives ?? []).filter((n) => !narrativeReferencesLivingPerson(n, ids));
+    }
+    return visibleNarratives;
+  };
+
+  const getVisiblePlaces = (): readonly Place[] => {
+    if (visiblePlaces === undefined) {
+      visiblePlaces = collectVisiblePlaces(bundle, getLivingIds());
+    }
+    return visiblePlaces;
+  };
+
+  const getVisiblePlaceIds = (): ReadonlySet<string> => {
+    if (visiblePlaceIds === undefined) {
+      visiblePlaceIds = new Set(getVisiblePlaces().map((p) => p.id));
+    }
+    return visiblePlaceIds;
+  };
+
+  const getVisiblePlacesById = (): ReadonlyMap<string, Place> => {
+    if (visiblePlacesById === undefined) {
+      visiblePlacesById = new Map(getVisiblePlaces().map((p) => [p.id, p]));
+    }
+    return visiblePlacesById;
+  };
+
+  const getVisibleEventCountByPlaceId = (): ReadonlyMap<string, number> => {
+    if (visibleEventCountByPlaceId === undefined) {
+      const counts = new Map<string, number>();
+      for (const ev of getVisibleEvents()) {
+        if (ev.place_id) {
+          counts.set(ev.place_id, (counts.get(ev.place_id) ?? 0) + 1);
+        }
+      }
+      visibleEventCountByPlaceId = counts;
+    }
+    return visibleEventCountByPlaceId;
+  };
+
+  const getAllowedByType = (): Readonly<Record<string, ReadonlySet<string>>> => {
+    if (allowedByType === undefined) {
+      const ids = getLivingIds();
+      const eventsById = new Map(bundle.events.map((e) => [e.id, e]));
+      allowedByType = {
+        person: new Set(getDeceasedPeople().map((p) => p.id)),
+        event: new Set(getVisibleEvents().map((e) => e.id)),
+        place: getVisiblePlaceIds(),
+        source: new Set(bundle.sources.map((s) => s.id)),
+        narrative: new Set(getVisibleNarratives().map((n) => n.id)),
+        media: new Set(
+          (bundle.media ?? []).filter((m) => validateMediaForPrivacy(m, ids, eventsById).ok).map((m) => m.id)
+        ),
+      };
+    }
+    return allowedByType;
+  };
+
+  const getDeceasedKinshipBundle = (): ArchiveBundle => {
+    if (deceasedKinshipBundle === undefined) {
+      const ids = getLivingIds();
+      const deceasedSpans = (bundle.residence_spans ?? []).filter((s) => !ids.has(s.person_id));
+      const deceasedKinship = bundle.kinship.filter((edge) => !ids.has(edge.from) && !ids.has(edge.to));
+      deceasedKinshipBundle = {
+        ...bundle,
+        people: [...getDeceasedPeople()],
+        events: [...getVisibleEvents()],
+        residence_spans: deceasedSpans,
+        places: [...getVisiblePlaces()],
+        kinship: deceasedKinship,
+      };
+    }
+    return deceasedKinshipBundle;
+  };
+
+  const cloneRedactedSiblingBundle = (): ArchiveBundle => {
+    if (redactedSiblingBundleTemplate === undefined) {
+      redactedSiblingBundleTemplate = redactBundleForMcpSibling(bundle, siteConfig, effectiveReferenceYear, {
+        livingIds: getLivingIds(),
+        livingNamePattern: getLivingNamePatternMemo(),
+        getVisiblePlaces,
+        getVisiblePlaceIds,
+      });
+    }
+    return structuredClone(redactedSiblingBundleTemplate);
+  };
+
+  return {
+    getLivingIds,
+    getLivingNamePattern: getLivingNamePatternMemo,
+    getDeceasedPeople,
+    getPeopleById,
+    getVisibleEvents,
+    getVisibleNarratives,
+    getVisiblePlaces,
+    getVisiblePlaceIds,
+    getVisiblePlacesById,
+    getVisibleEventCountByPlaceId,
+    getAllowedByType,
+    getDeceasedKinshipBundle,
+    cloneRedactedSiblingBundle,
+  };
+}
+
+function getOrCreateMcpBundlePrivacyMemo(
+  bundle: ArchiveBundle,
+  siteConfig: KinloomSiteConfig,
+  effectiveReferenceYear: number
+): McpBundlePrivacyMemo {
+  const cacheKey = buildMcpPrivacyCacheKey(siteConfig.privacy, effectiveReferenceYear);
+  let perBundle = bundlePrivacyMemos.get(bundle);
+  if (!perBundle) {
+    perBundle = new Map<string, McpBundlePrivacyMemo>();
+    bundlePrivacyMemos.set(bundle, perBundle);
+  }
+  const existing = perBundle.get(cacheKey);
+  if (existing) {
+    if (perBundle.size > 1) {
+      perBundle.delete(cacheKey);
+      perBundle.set(cacheKey, existing);
+    }
+    return existing;
+  }
+  if (perBundle.size >= MAX_PRIVACY_MEMOS_PER_BUNDLE) {
+    const oldestKey = perBundle.keys().next().value;
+    if (oldestKey !== undefined) {
+      perBundle.delete(oldestKey);
+    }
+  }
+  const memo = createMcpBundlePrivacyMemo(bundle, siteConfig, effectiveReferenceYear);
+  perBundle.set(cacheKey, memo);
+  return memo;
 }
 
 function parseOffsetCursor(cursor: string | undefined): number {
@@ -683,23 +921,18 @@ export async function executeMcpTool(
 ): Promise<{ readonly found: boolean; readonly isError?: boolean; readonly payload: unknown }> {
   const { bundle, siteConfig, mode } = ctx;
   const effectiveReferenceYear = resolveMcpReferenceYear(siteConfig, ctx.referenceYear);
-  const privacy = siteConfig.privacy;
   const narratives = bundle.narratives ?? [];
+  const getMemo = (): McpBundlePrivacyMemo =>
+    getOrCreateMcpBundlePrivacyMemo(bundle, siteConfig, effectiveReferenceYear);
 
   switch (toolName) {
     case 'archive_overview': {
       McpEmptyInputSchema.parse(rawArgs ?? {});
-      const livingIds = collectLivingPersonIds(bundle, privacy, effectiveReferenceYear);
-      const deceasedCount = bundle.people.filter(
-        (p) => !isLivingOrRedacted(p, privacy, effectiveReferenceYear)
-      ).length;
-      const visibleEventCount = bundle.events.filter(
-        (e) => !eventReferencesLivingPerson(e, livingIds)
-      ).length;
-      const visiblePlaceCount = collectVisiblePlaces(bundle, livingIds).length;
-      const visibleNarrativeCount = narratives.filter(
-        (n) => !narrativeReferencesLivingPerson(n, livingIds)
-      ).length;
+      const memo = getMemo();
+      const deceasedCount = memo.getDeceasedPeople().length;
+      const visibleEventCount = memo.getVisibleEvents().length;
+      const visiblePlaceCount = memo.getVisiblePlaces().length;
+      const visibleNarrativeCount = memo.getVisibleNarratives().length;
       return {
         found: true,
         payload: {
@@ -724,9 +957,10 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid search_people arguments.' } };
       }
+      const memo = getMemo();
       const needle = parsed.data.query.toLowerCase();
-      const matched = bundle.people
-        .filter((p) => !isLivingOrRedacted(p, privacy, effectiveReferenceYear))
+      const matched = memo
+        .getDeceasedPeople()
         .filter((p) => {
           const hay = `${p.full_name} ${p.slug} ${p.alt_names.join(' ')}`.toLowerCase();
           if (!hay.includes(needle)) return false;
@@ -760,24 +994,25 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid get_person arguments.' } };
       }
+      const memo = getMemo();
+      const livingIds = memo.getLivingIds();
+      const peopleById = memo.getPeopleById();
       const key = parsed.data.id_or_slug;
-      const person = bundle.people.find((p) => p.id === key || p.slug === key);
-      if (!person || isLivingOrRedacted(person, privacy, effectiveReferenceYear)) {
+      const person = peopleById.get(key) ?? bundle.people.find((p) => p.slug === key);
+      if (!person || livingIds.has(person.id)) {
         return {
           found: true,
           isError: true,
           payload: { error: 'Person not found or is living/redacted.' },
         };
       }
-      const peopleById = new Map(bundle.people.map((p) => [p.id, p]));
-      const livingIds = collectLivingPersonIds(bundle, privacy, effectiveReferenceYear);
-      const livingNamePattern = getLivingNamePattern(bundle, privacy, effectiveReferenceYear);
+      const livingNamePattern = memo.getLivingNamePattern();
       const relatives: { id: string; slug: string; full_name: string; relation: string }[] = [];
       for (const edge of bundle.kinship) {
         if (edge.from !== person.id && edge.to !== person.id) continue;
         const otherId = edge.from === person.id ? edge.to : edge.from;
         const other = peopleById.get(otherId);
-        if (!other || isLivingOrRedacted(other, privacy, effectiveReferenceYear)) continue;
+        if (!other || livingIds.has(other.id)) continue;
         relatives.push({
           id: other.id,
           slug: other.slug,
@@ -785,9 +1020,9 @@ export async function executeMcpTool(
           relation: edge.relation,
         });
       }
-      const events = bundle.events
+      const events = memo
+        .getVisibleEvents()
         .filter((e) => e.participants.some((part) => part.person_id === person.id))
-        .filter((e) => !eventReferencesLivingPerson(e, livingIds))
         .slice(0, 30)
         .map((e) => ({
           id: e.id,
@@ -820,52 +1055,31 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid get_kinship_path arguments.' } };
       }
-      const from = bundle.people.find(
-        (p) => p.id === parsed.data.from_person || p.slug === parsed.data.from_person
-      );
-      const to = bundle.people.find(
-        (p) => p.id === parsed.data.to_person || p.slug === parsed.data.to_person
-      );
-      if (
-        !from ||
-        !to ||
-        isLivingOrRedacted(from, privacy, effectiveReferenceYear) ||
-        isLivingOrRedacted(to, privacy, effectiveReferenceYear)
-      ) {
+      const memo = getMemo();
+      const livingIds = memo.getLivingIds();
+      const peopleById = memo.getPeopleById();
+      const from =
+        peopleById.get(parsed.data.from_person) ??
+        bundle.people.find((p) => p.slug === parsed.data.from_person);
+      const to =
+        peopleById.get(parsed.data.to_person) ?? bundle.people.find((p) => p.slug === parsed.data.to_person);
+      if (!from || !to || livingIds.has(from.id) || livingIds.has(to.id)) {
         return { found: true, isError: true, payload: { error: 'Person not found or redacted.' } };
       }
-      const livingIds = collectLivingPersonIds(bundle, privacy, effectiveReferenceYear);
-      const deceasedPeople = bundle.people.filter((p) => !livingIds.has(p.id));
-      const deceasedEvents = bundle.events.filter((e) => !eventReferencesLivingPerson(e, livingIds));
-      const deceasedSpans = (bundle.residence_spans ?? []).filter((s) => !livingIds.has(s.person_id));
-      const visiblePlaces = collectVisiblePlaces(bundle, livingIds);
-      const deceasedKinship = bundle.kinship.filter(
-        (edge) => !livingIds.has(edge.from) && !livingIds.has(edge.to)
-      );
-      const deceasedBundle: ArchiveBundle = {
-        ...bundle,
-        people: deceasedPeople,
-        events: deceasedEvents,
-        residence_spans: deceasedSpans,
-        places: [...visiblePlaces],
-        kinship: deceasedKinship,
-      };
-      const placesById = new Map<string, Place>(visiblePlaces.map((p) => [p.id, p]));
       const kinship = findKinshipPath({
         fromId: from.id,
         toId: to.id,
-        bundle: deceasedBundle,
-        placesById,
+        bundle: memo.getDeceasedKinshipBundle(),
+        placesById: memo.getVisiblePlacesById(),
         referenceYear: effectiveReferenceYear,
       });
       if (!kinship.connected) {
         return { found: true, payload: { connected: false, path: [] } };
       }
-      const peopleById = new Map(deceasedPeople.map((p) => [p.id, p]));
       const steps: { id: string; slug: string; full_name: string }[] = [];
       for (const pid of kinship.personIds) {
         const p = peopleById.get(pid);
-        if (!p || isLivingOrRedacted(p, privacy, effectiveReferenceYear)) {
+        if (!p || livingIds.has(p.id)) {
           return { found: true, payload: { connected: false, path: [] } };
         }
         steps.push({ id: p.id, slug: p.slug, full_name: p.full_name });
@@ -881,11 +1095,11 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid search_events arguments.' } };
       }
-      const livingIds = collectLivingPersonIds(bundle, privacy, effectiveReferenceYear);
-      const livingNamePattern = getLivingNamePattern(bundle, privacy, effectiveReferenceYear);
+      const memo = getMemo();
+      const livingNamePattern = memo.getLivingNamePattern();
       const needle = parsed.data.query?.toLowerCase();
-      const matched = bundle.events
-        .filter((e) => !eventReferencesLivingPerson(e, livingIds))
+      const matched = memo
+        .getVisibleEvents()
         .filter((e) => {
           if (
             parsed.data.event_type &&
@@ -930,12 +1144,13 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid get_event arguments.' } };
       }
-      const livingIds = collectLivingPersonIds(bundle, privacy, effectiveReferenceYear);
+      const memo = getMemo();
+      const livingIds = memo.getLivingIds();
       const ev = bundle.events.find((e) => e.id === parsed.data.id);
       if (!ev || eventReferencesLivingPerson(ev, livingIds)) {
         return { found: true, isError: true, payload: { error: 'Event not found or redacted.' } };
       }
-      const livingNamePattern = getLivingNamePattern(bundle, privacy, effectiveReferenceYear);
+      const livingNamePattern = memo.getLivingNamePattern();
       const scrubbedTitle = scrubLivingNames(ev.title, livingNamePattern);
       const scrubbedSummary = scrubLivingNames(ev.summary, livingNamePattern);
       const scrubbedSources = scrubEventSourceRefs(ev.sources, livingNamePattern);
@@ -960,9 +1175,10 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid search_places arguments.' } };
       }
-      const livingIds = collectLivingPersonIds(bundle, privacy, effectiveReferenceYear);
-      const livingNamePattern = getLivingNamePattern(bundle, privacy, effectiveReferenceYear);
-      const visiblePlaces = collectVisiblePlaces(bundle, livingIds);
+      const memo = getMemo();
+      const livingNamePattern = memo.getLivingNamePattern();
+      const visiblePlaces = memo.getVisiblePlaces();
+      const visibleEventCountByPlaceId = memo.getVisibleEventCountByPlaceId();
       const needle = parsed.data.query.toLowerCase();
       const matched = visiblePlaces
         .filter((p) => {
@@ -975,9 +1191,7 @@ export async function executeMcpTool(
           name: p.name,
           full_name: p.full_name,
           place_type: p.place_type,
-          event_count: bundle.events.filter(
-            (e) => e.place_id === p.id && !eventReferencesLivingPerson(e, livingIds)
-          ).length,
+          event_count: visibleEventCountByPlaceId.get(p.id) ?? 0,
         }));
       return {
         found: true,
@@ -990,7 +1204,7 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid search_sources arguments.' } };
       }
-      const livingNamePattern = getLivingNamePattern(bundle, privacy, effectiveReferenceYear);
+      const livingNamePattern = getMemo().getLivingNamePattern();
       const needle = parsed.data.query.toLowerCase();
       const matched = bundle.sources
         .map((s) => redactSingleSource(s, livingNamePattern, 'public', { clone: true }))
@@ -1013,7 +1227,8 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid get_narrative arguments.' } };
       }
-      const livingIds = collectLivingPersonIds(bundle, privacy, effectiveReferenceYear);
+      const memo = getMemo();
+      const livingIds = memo.getLivingIds();
       const nar = narratives.find(
         (n) => n.id === parsed.data.id_or_slug || n.slug === parsed.data.id_or_slug
       );
@@ -1024,7 +1239,7 @@ export async function executeMcpTool(
           payload: { error: 'Narrative not found or is living/redacted.' },
         };
       }
-      const livingNamePattern = getLivingNamePattern(bundle, privacy, effectiveReferenceYear);
+      const livingNamePattern = memo.getLivingNamePattern();
       const scrubbedTitle = scrubLivingNames(nar.title, livingNamePattern);
       const scrubbedBody = scrubLivingNames(nar.body_md ?? '', livingNamePattern);
       return {
@@ -1048,30 +1263,9 @@ export async function executeMcpTool(
           payload: { error: 'Invalid list_recent_revisions arguments.' },
         };
       }
-      const livingIds = collectLivingPersonIds(bundle, privacy, effectiveReferenceYear);
-      const livingNamePattern = getLivingNamePattern(bundle, privacy, effectiveReferenceYear);
-      const visiblePlaces = collectVisiblePlaces(bundle, livingIds);
-      const eventsById = new Map(bundle.events.map((e) => [e.id, e]));
-      const allowedByType: Readonly<Record<string, ReadonlySet<string>>> = {
-        person: new Set(
-          bundle.people
-            .filter((p) => !isLivingOrRedacted(p, privacy, effectiveReferenceYear))
-            .map((p) => p.id)
-        ),
-        event: new Set(
-          bundle.events.filter((e) => !eventReferencesLivingPerson(e, livingIds)).map((e) => e.id)
-        ),
-        place: new Set(visiblePlaces.map((p) => p.id)),
-        source: new Set(bundle.sources.map((s) => s.id)),
-        narrative: new Set(
-          narratives.filter((n) => !narrativeReferencesLivingPerson(n, livingIds)).map((n) => n.id)
-        ),
-        media: new Set(
-          (bundle.media ?? [])
-            .filter((m) => validateMediaForPrivacy(m, livingIds, eventsById).ok)
-            .map((m) => m.id)
-        ),
-      };
+      const memo = getMemo();
+      const livingNamePattern = memo.getLivingNamePattern();
+      const allowedByType = memo.getAllowedByType();
       const isAllowedRevision = (entityType: string, entityId: string): boolean => {
         if (entityType === 'kinship_edge') {
           return false;
@@ -1118,8 +1312,8 @@ export async function executeMcpTool(
         };
       }
       const limit = parsed.data.limit ?? 20;
-      const gaps = bundle.people
-        .filter((p) => !isLivingOrRedacted(p, privacy, effectiveReferenceYear))
+      const gaps = getMemo()
+        .getDeceasedPeople()
         .filter((p) => !p.has_primary_source)
         .slice(0, limit)
         .map((p) => ({
@@ -1144,7 +1338,7 @@ export async function executeMcpTool(
         mode: ctx.mode,
         origin: ctx.origin,
         scope: ctx.scope,
-        bundle: redactBundleForMcpSibling(ctx.bundle, ctx.siteConfig, effectiveReferenceYear),
+        bundle: getMemo().cloneRedactedSiblingBundle(),
       };
       const result = await sibling.contribution.execute(parsed.data, toolCtx);
       return { found: true, payload: result };
@@ -1182,12 +1376,8 @@ export async function readMcpResource(
     const src = ctx.bundle.sources.find((s) => s.id === id);
     if (!src) return { found: false };
     const effectiveReferenceYear = resolveMcpReferenceYear(ctx.siteConfig, ctx.referenceYear);
-    const redacted = redactSingleSource(
-      src,
-      getLivingNamePattern(ctx.bundle, ctx.siteConfig.privacy, effectiveReferenceYear),
-      'public',
-      { clone: true }
-    );
+    const memo = getOrCreateMcpBundlePrivacyMemo(ctx.bundle, ctx.siteConfig, effectiveReferenceYear);
+    const redacted = redactSingleSource(src, memo.getLivingNamePattern(), 'public', { clone: true });
     return {
       found: true,
       mimeType: 'application/json',
@@ -1214,11 +1404,12 @@ export async function readMcpResource(
     const match: KinloomMcpResourceContribution | undefined = plugin.mcpResources?.find((r) => r.uri === uri);
     if (match) {
       const effectiveReferenceYear = resolveMcpReferenceYear(ctx.siteConfig, ctx.referenceYear);
+      const memo = getOrCreateMcpBundlePrivacyMemo(ctx.bundle, ctx.siteConfig, effectiveReferenceYear);
       const text = await match.read({
         mode: ctx.mode,
         origin: ctx.origin,
         scope: ctx.scope,
-        bundle: redactBundleForMcpSibling(ctx.bundle, ctx.siteConfig, effectiveReferenceYear),
+        bundle: memo.cloneRedactedSiblingBundle(),
       });
       return { found: true, mimeType: match.mimeType, text };
     }
