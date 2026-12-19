@@ -366,6 +366,9 @@ describe('GET /api/admin/system diagnostics endpoint', () => {
 
     const failingRepository: ArchiveRepository = {
       ...ports.repository,
+      getActiveEntityCounts: async () => {
+        throw new Error('D1 unavailable');
+      },
       loadActiveSnapshot: async () => {
         throw new Error('D1 unavailable');
       },
@@ -445,6 +448,161 @@ describe('GET /api/admin/system diagnostics endpoint', () => {
         detail: null,
       }),
     ]);
+  });
+
+  it('uses getActiveEntityCounts without calling loadActiveSnapshot, and falls back when omitted', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.upsertUser({
+      email: BOOTSTRAP_ADMIN_EMAIL,
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+
+    const author = {
+      author_id: BOOTSTRAP_ADMIN_EMAIL,
+      author_name: 'Archive Steward',
+      author_type: 'human' as const,
+    };
+    const commitRes = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author,
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'per_diag_living',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Create living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'per_diag_living',
+            slug: 'diag-living',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            alt_names: [],
+            sex: 'U',
+            is_living: true,
+            lineage_group: 'living',
+            branch: 'main',
+            birth_edtf: '1995-03-01',
+            death_edtf: '',
+            portrait_url: null,
+          },
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'per_diag_deceased',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Create deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_diag_deceased',
+            slug: 'diag-deceased',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            alt_names: [],
+            sex: 'M',
+            is_living: false,
+            lineage_group: 'ancestor',
+            branch: 'main',
+            birth_edtf: '1880-01-01',
+            death_edtf: '1950-06-01',
+            portrait_url: null,
+          },
+        },
+        {
+          entity_type: 'place',
+          entity_id: 'plc_diag_1',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Create place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_diag_1',
+            slug: 'diag-place',
+            name: 'Cedarville',
+            full_name: 'Cedarville, Ohio, USA',
+            place_type: 'town',
+            parent_id: null,
+          },
+        },
+      ],
+    });
+    expect(commitRes.kind).toBe('committed');
+
+    const adminCookie = await makeAdminCookie(ports.clock, 'admin', BOOTSTRAP_ADMIN_EMAIL);
+
+    // 1. Fast path: getActiveEntityCounts is present -> loadActiveSnapshot must not be called.
+    let snapshotCalls = 0;
+    const fastPathRepo: ArchiveRepository = {
+      ...ports.repository,
+      loadActiveSnapshot: async () => {
+        snapshotCalls += 1;
+        return ports.repository.loadActiveSnapshot();
+      },
+    };
+    const fastServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, repository: fastPathRepo },
+      sessionSecret: CONTRACT_SESSION_SECRET,
+      bootstrapAdminEmail: BOOTSTRAP_ADMIN_EMAIL,
+    });
+    const fastRes = await fastServer.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}/api/admin/system`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(fastRes.status).toBe(200);
+    const fastReport = AdminDiagnosticsReportSchema.parse(await fastRes.json());
+    expect(snapshotCalls).toBe(0);
+    expect(fastReport.archive.head_revision_id).toBe(3);
+    expect(fastReport.archive.counts).toEqual({
+      people_deceased: 1,
+      people_living: 1,
+      events: 0,
+      places: 1,
+      sources: 0,
+      media: 0,
+      narratives: 0,
+    });
+
+    // 2. Fallback path: getActiveEntityCounts omitted -> falls back to loadActiveSnapshot with identical counts.
+    let fallbackSnapshotCalls = 0;
+    const { getActiveEntityCounts: _omitted, ...legacyRepoBase } = ports.repository;
+    const legacyRepo: ArchiveRepository = {
+      ...legacyRepoBase,
+      loadActiveSnapshot: async () => {
+        fallbackSnapshotCalls += 1;
+        return ports.repository.loadActiveSnapshot();
+      },
+    };
+    const legacyServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, repository: legacyRepo },
+      sessionSecret: CONTRACT_SESSION_SECRET,
+      bootstrapAdminEmail: BOOTSTRAP_ADMIN_EMAIL,
+    });
+    const legacyRes = await legacyServer.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}/api/admin/system`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(legacyRes.status).toBe(200);
+    const legacyReport = AdminDiagnosticsReportSchema.parse(await legacyRes.json());
+    expect(fallbackSnapshotCalls).toBe(1);
+    expect(legacyReport.archive.head_revision_id).toBe(fastReport.archive.head_revision_id);
+    expect(legacyReport.archive.counts).toEqual(fastReport.archive.counts);
   });
 
   it('bounds RecentErrorRingBuffer capacity, redacts route/code fields, and normalizes /api/admin/system', () => {

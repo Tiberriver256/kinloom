@@ -226,4 +226,125 @@ describe('SystemDiagnosticsService behavioral branch coverage', () => {
     const missReport = await missService.getReport();
     expect(missReport.archive.bundle_cache_status).toBe('miss');
   });
+
+  it('uses getActiveEntityCounts without calling loadActiveSnapshot, clamps living people, and handles empty archives', async () => {
+    const loadActiveSnapshot = vi.fn();
+    const getActiveEntityCounts = vi.fn().mockResolvedValue({
+      head_revision_id: 14,
+      person: 3,
+      event: 4,
+      place: 2,
+      source: 5,
+      media: 1,
+      narrative: 2,
+    });
+
+    const service = new SystemDiagnosticsService({
+      siteConfig: TEST_SITE_CONFIG,
+      mode: 'private',
+      ports: makePorts({
+        repository: {
+          adapterKind: 'd1',
+          getActiveEntityCounts,
+          loadActiveSnapshot,
+          getLivingPersonIds: vi.fn().mockResolvedValue(new Set(['p1', 'p2'])),
+        },
+      }),
+      plugins: [],
+      recentErrors: new RecentErrorRingBuffer(5),
+    });
+
+    const report = await service.getReport();
+    expect(getActiveEntityCounts).toHaveBeenCalledTimes(1);
+    expect(loadActiveSnapshot).not.toHaveBeenCalled();
+    expect(report.archive.head_revision_id).toBe(14);
+    expect(report.archive.counts).toEqual({
+      people_deceased: 1,
+      people_living: 2,
+      events: 4,
+      places: 2,
+      sources: 5,
+      media: 1,
+      narratives: 2,
+    });
+    expect(report.health_checks).toContainEqual(
+      expect.objectContaining({
+        name: 'repository',
+        status: 'pass',
+        detail: 'Head revision r14',
+      })
+    );
+
+    // Concurrent write race: livingIds.size > counts.person must clamp people_living and never yield negative people_deceased.
+    const clampedService = new SystemDiagnosticsService({
+      siteConfig: TEST_SITE_CONFIG,
+      mode: 'private',
+      ports: makePorts({
+        repository: {
+          adapterKind: 'd1',
+          getActiveEntityCounts: vi.fn().mockResolvedValue({
+            head_revision_id: -1,
+            person: 1,
+            event: 0,
+            place: 0,
+            source: 0,
+            media: 0,
+            narrative: 0,
+          }),
+          loadActiveSnapshot,
+          getLivingPersonIds: vi.fn().mockResolvedValue(new Set(['p1', 'p2', 'p3'])),
+        },
+      }),
+      plugins: [],
+      recentErrors: new RecentErrorRingBuffer(5),
+    });
+    const clampedReport = await clampedService.getReport();
+    expect(loadActiveSnapshot).not.toHaveBeenCalled();
+    expect(clampedReport.archive.head_revision_id).toBe(0);
+    expect(clampedReport.archive.counts).toEqual({
+      people_deceased: 0,
+      people_living: 1,
+      events: 0,
+      places: 0,
+      sources: 0,
+      media: 0,
+      narratives: 0,
+    });
+
+    // Empty archive returns zero for all 7 counters and head_revision_id: 0.
+    const emptyService = new SystemDiagnosticsService({
+      siteConfig: TEST_SITE_CONFIG,
+      mode: 'public',
+      ports: makePorts({
+        repository: {
+          adapterKind: 'd1',
+          getActiveEntityCounts: vi.fn().mockResolvedValue({
+            head_revision_id: 0,
+            person: 0,
+            event: 0,
+            place: 0,
+            source: 0,
+            media: 0,
+            narrative: 0,
+          }),
+          loadActiveSnapshot,
+          getLivingPersonIds: vi.fn().mockResolvedValue(new Set()),
+        },
+      }),
+      plugins: [],
+      recentErrors: new RecentErrorRingBuffer(5),
+    });
+    const emptyReport = await emptyService.getReport();
+    expect(loadActiveSnapshot).not.toHaveBeenCalled();
+    expect(emptyReport.archive.head_revision_id).toBe(0);
+    expect(emptyReport.archive.counts).toEqual({
+      people_deceased: 0,
+      people_living: 0,
+      events: 0,
+      places: 0,
+      sources: 0,
+      media: 0,
+      narratives: 0,
+    });
+  });
 });

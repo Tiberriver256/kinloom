@@ -497,6 +497,22 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
         expect(d1Snap.entities.length).toBe(memSnap.entities.length);
         expect(d1Snap.kinship.length).toBe(memSnap.kinship.length);
 
+        // Compare grouped getActiveEntityCounts parity between D1, InMemory, and full snapshot tallies
+        const memCounts = await memPorts.repository.getActiveEntityCounts?.();
+        const d1Counts = await d1Repo.getActiveEntityCounts?.();
+        expect(memCounts).toBeDefined();
+        expect(d1Counts).toBeDefined();
+        expect(d1Counts).toEqual(memCounts);
+        expect(d1Counts?.head_revision_id).toBe(d1Snap.head_revision_id);
+        expect(
+          (d1Counts?.person ?? 0) +
+            (d1Counts?.event ?? 0) +
+            (d1Counts?.place ?? 0) +
+            (d1Counts?.source ?? 0) +
+            (d1Counts?.media ?? 0) +
+            (d1Counts?.narrative ?? 0)
+        ).toBe(d1Snap.entities.length);
+
         // Compare targeted loadActiveEntitiesByTypes parity across subsets, duplicates, and empty lists
         for (const subset of [
           ['person', 'narrative'] as const,

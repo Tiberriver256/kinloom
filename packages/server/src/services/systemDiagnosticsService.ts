@@ -320,9 +320,40 @@ export class SystemDiagnosticsService {
   }> {
     const startMs = readNowMs();
     try {
+      const repository = this.deps.ports.repository;
+      if (typeof repository.getActiveEntityCounts === 'function') {
+        const [entityCounts, livingIds] = await Promise.all([
+          repository.getActiveEntityCounts(),
+          repository.getLivingPersonIds(),
+        ]);
+        const latencyMs = roundMs(readNowMs() - startMs);
+
+        const peopleLiving = Math.min(entityCounts.person, livingIds.size);
+        const peopleDeceased = Math.max(0, entityCounts.person - peopleLiving);
+        const headRevisionId = Number(entityCounts.head_revision_id);
+        return {
+          headRevisionId: Number.isSafeInteger(headRevisionId) && headRevisionId >= 0 ? headRevisionId : 0,
+          counts: {
+            people_deceased: peopleDeceased,
+            people_living: peopleLiving,
+            events: entityCounts.event,
+            places: entityCounts.place,
+            sources: entityCounts.source,
+            media: entityCounts.media,
+            narratives: entityCounts.narrative,
+          },
+          healthCheck: {
+            name: 'repository',
+            status: 'pass',
+            latency_ms: latencyMs,
+            detail: `Head revision r${headRevisionId}`,
+          },
+        };
+      }
+
       const [snapshot, livingIds] = await Promise.all([
-        this.deps.ports.repository.loadActiveSnapshot(),
-        this.deps.ports.repository.getLivingPersonIds(),
+        repository.loadActiveSnapshot(),
+        repository.getLivingPersonIds(),
       ]);
       const latencyMs = roundMs(readNowMs() - startMs);
 

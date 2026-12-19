@@ -298,6 +298,16 @@ export function parseDbCountRow(raw: unknown): { count: number } {
   return { count: expectNumber(raw, 'count') };
 }
 
+export function parseDbEntityTypeCountRow(raw: unknown): { entity_type: string; count: number } {
+  if (!isRecord(raw)) {
+    throw new Error('Expected D1 entity type count row object.');
+  }
+  return {
+    entity_type: expectString(raw, 'entity_type'),
+    count: expectNumber(raw, 'count'),
+  };
+}
+
 export function parseDbAuthorNameRow(raw: unknown): { author_name: string } {
   if (!isRecord(raw)) {
     throw new Error('Expected D1 author_name row object.');
