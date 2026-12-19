@@ -1,6 +1,6 @@
 import type { EditorCitationMode } from '@kinloom/core';
 import type React from 'react';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { cx } from '../../../lib/cx.js';
 import overlayStyles from '../../../styles/Overlays.module.css';
 import { CitationBadge } from '../WikiBadges.js';
@@ -141,87 +141,6 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
         </label>
       )}
     </fieldset>
-  );
-};
-
-export interface EntityEditSummaryFieldProps {
-  readonly summary: string;
-  readonly autoDefaultSummary: string;
-  readonly suggestedSummary?: string | undefined;
-  readonly showSummaryError: boolean;
-  readonly isBusy: boolean;
-  readonly onChangeSummary: (summary: string) => void;
-  readonly onBlurSummary: () => void;
-}
-
-export const EntityEditSummaryField: React.FC<EntityEditSummaryFieldProps> = ({
-  summary,
-  autoDefaultSummary,
-  suggestedSummary,
-  showSummaryError,
-  isBusy,
-  onChangeSummary,
-  onBlurSummary,
-}) => {
-  const summaryHintId = useId();
-  const summaryErrorId = useId();
-  const applied = Boolean(suggestedSummary && summary.trim() === suggestedSummary);
-
-  return (
-    <div className={cx(wikiFormStyles, 'wiki-field')}>
-      <label className={cx(wikiFormStyles, 'wiki-field')}>
-        <span className={cx(wikiFormStyles, 'wiki-field-label')}>
-          {autoDefaultSummary ? 'Short summary (optional)' : 'Short summary of this change'}
-        </span>
-        <span id={summaryHintId} className={cx(wikiFormStyles, 'wiki-field-helper')}>
-          {autoDefaultSummary
-            ? `Leave blank to save as “${autoDefaultSummary}”.`
-            : 'For example, corrected birth year from 1880 census or family Bible.'}
-        </span>
-        <input
-          type="text"
-          className={cx(wikiFormStyles, 'wiki-input')}
-          required={!autoDefaultSummary}
-          maxLength={120}
-          placeholder={autoDefaultSummary}
-          enterKeyHint="done"
-          aria-invalid={showSummaryError ? 'true' : undefined}
-          aria-describedby={[summaryHintId, showSummaryError ? summaryErrorId : null]
-            .filter(Boolean)
-            .join(' ')}
-          value={summary}
-          onChange={(e) => {
-            onChangeSummary(e.target.value);
-          }}
-          onBlur={onBlurSummary}
-          disabled={isBusy}
-        />
-        {showSummaryError && (
-          <span id={summaryErrorId} className={cx(wikiFormStyles, 'wiki-field-error')} role="alert">
-            Please write a short summary (5–120 characters).
-          </span>
-        )}
-      </label>
-      {suggestedSummary && (
-        <div
-          className={cx(wikiFormStyles, 'wiki-summary-chips')}
-          role="group"
-          aria-label="Suggested edit note"
-        >
-          <button
-            type="button"
-            aria-pressed={applied}
-            className={cx(wikiFormStyles, `wiki-summary-chip${applied ? ' is-selected' : ''}`)}
-            disabled={isBusy}
-            onClick={() => {
-              onChangeSummary(suggestedSummary);
-            }}
-          >
-            {applied ? `✓ Using “${suggestedSummary}”` : `Use: “${suggestedSummary}”`}
-          </button>
-        </div>
-      )}
-    </div>
   );
 };
 
