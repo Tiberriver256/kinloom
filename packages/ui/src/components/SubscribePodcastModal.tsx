@@ -52,7 +52,7 @@ function computePrivacyNoticeText(effectivePrivate: boolean): string {
   if (!effectivePrivate) {
     return 'Public archive feed: living relatives are automatically excluded to protect privacy.';
   }
-  return 'Private archive feed: living relatives are automatically excluded to protect privacy. Keep your personal subscription link private and rotate it if shared.';
+  return 'Private archive feed: living relatives are automatically excluded to protect privacy. Keep your personal subscription link private, and create a new link if you share it by mistake.';
 }
 
 function toggleKindSelection(
@@ -127,9 +127,9 @@ function usePodcastFeedToken(
     try {
       const next = await dataSource.rotatePodcastToken();
       setTokenInfo(next);
-      setStatusMessage('Feed link rotated. Previous podcast links have been revoked.');
+      setStatusMessage('New podcast link created. Your previous podcast link no longer works.');
     } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to rotate your podcast link.');
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to create a new podcast link.');
     } finally {
       setRotating(false);
     }
@@ -189,8 +189,8 @@ const SubscribePodcastBody: React.FC<{
     return (
       <div className={cx(styles, 'podcast-privacy-box')} data-testid="podcast-static-unsupported">
         <p className={cx(styles, 'podcast-privacy-text')}>
-          Live podcast subscriptions are available on server-hosted Kinloom archives and are not supported on
-          static sites.
+          Live podcast subscriptions are not available for this archive. You can still listen to narrated
+          stories directly in the archive.
         </p>
       </div>
     );
@@ -201,7 +201,7 @@ const SubscribePodcastBody: React.FC<{
         <div className={cx(styles, 'podcast-privacy-box')}>
           <p className={cx(styles, 'podcast-privacy-text')}>
             Private archive podcast subscriptions require a signed-in family member account. Invite-only
-            viewing links do not issue personal podcast feed tokens.
+            viewing links do not include personal podcast subscription links.
           </p>
         </div>
         {onRequestSignIn && (

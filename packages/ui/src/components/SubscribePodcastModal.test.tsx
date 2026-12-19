@@ -197,14 +197,16 @@ describe('SubscribePodcastModal', () => {
     );
 
     const rotateBtn = Array.from(modal.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Rotate Feed Link')
+      b.textContent?.includes('Create New Link')
     )!;
     await act(async () => {
       rotateBtn.click();
     });
     expect(rotatePodcastToken).toHaveBeenCalledTimes(1);
     expect(input.value).toBe('https://archive.example.org/api/podcast/feed.xml?token=v1.rotated');
-    expect(modal.textContent).toContain('Feed link rotated');
+    expect(modal.textContent).toContain(
+      'New podcast link created. Your previous podcast link no longer works.'
+    );
 
     await act(async () => {
       root.unmount();
@@ -275,7 +277,12 @@ describe('SubscribePodcastModal', () => {
       );
     });
 
-    expect(document.querySelector('[data-testid="podcast-static-unsupported"]')).not.toBeNull();
+    const staticUnsupported = document.querySelector('[data-testid="podcast-static-unsupported"]');
+    expect(staticUnsupported).not.toBeNull();
+    expect(staticUnsupported?.textContent).toContain(
+      'Live podcast subscriptions are not available for this archive.'
+    );
+    expect(staticUnsupported?.textContent).not.toMatch(/server-hosted|static sites/i);
 
     await act(async () => {
       root.unmount();
@@ -409,7 +416,7 @@ describe('SubscribePodcastModal', () => {
     expect(modal.textContent).toContain('Select the link field to copy your subscription URL.');
 
     const rotateBtn = Array.from(modal.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Rotate Feed Link')
+      b.textContent?.includes('Create New Link')
     )!;
     await act(async () => {
       rotateBtn.click();
