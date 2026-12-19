@@ -56,8 +56,7 @@ export const PlacesIndexPage: React.FC = () => {
             </Link>
           </div>
           <p className={joinClasses(cx(atomStyles, 'folio-lead'), cx(placesIndexStyles, 'places-lead'))}>
-            Towns, counties, and homesteads along the line: who passed through, when they overlapped, and what
-            local weather or newspaper notices recorded.
+            Towns, counties, and homesteads: who lived there and when.
           </p>
         </header>
 

@@ -320,7 +320,7 @@ describe('P1.6 Recent Changes Feed & Chunk Grouping', () => {
     expect(legacySection?.textContent).not.toContain('Reverted');
   });
 
-  it('filters out chore updates with Hide internal maintenance chip and forwards kind/from/to URL params', async () => {
+  it('filters out chore updates with Hide maintenance chip and forwards kind/from/to URL params', async () => {
     const storyRev = makeRevision({
       revision_id: 302,
       batch_id: 'batch_story_1',
@@ -369,9 +369,9 @@ describe('P1.6 Recent Changes Feed & Chunk Grouping', () => {
     expect(container.textContent).toContain('Added homestead memoir');
     expect(container.textContent).toContain('Normalized citation keys');
 
-    // Toggle "Hide internal maintenance"
+    // Toggle "Hide maintenance"
     const hideMaintBtn = Array.from(container.querySelectorAll('button')).find(
-      (btn) => btn.textContent?.trim() === 'Hide internal maintenance'
+      (btn) => btn.textContent?.trim() === 'Hide maintenance'
     );
     expect(hideMaintBtn).toBeTruthy();
     expect(hideMaintBtn?.getAttribute('aria-pressed')).toBe('false');

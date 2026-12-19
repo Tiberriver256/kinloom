@@ -27,7 +27,10 @@
 
 .time-anchor-block {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
 .time-scrubber-controls {
@@ -83,7 +86,7 @@
   width: 100%;
   appearance: none;
   -webkit-appearance: none;
-  height: var(--control-height-touch);
+  height: 28px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -143,6 +146,8 @@
 
 .time-anchor-strip {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   flex-wrap: wrap;
   gap: 6px 14px;
   align-items: baseline;
@@ -209,6 +214,8 @@
   color: var(--text-secondary);
   margin-bottom: 0;
   line-height: 1.2;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .time-filter-row {
@@ -429,9 +436,22 @@
   }
 }
 
+@media (pointer: coarse) {
+  .ink-range-slider {
+    height: var(--control-height-touch);
+  }
+}
+
 @media (max-width: 768px) {
   .ink-range-slider {
     --slider-thumb-size: 22px;
+    height: var(--control-height-touch);
+  }
+
+  .time-anchor-block {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
   }
 
   .time-dock-scrim {
