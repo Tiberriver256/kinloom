@@ -1326,10 +1326,6 @@ export class DiscussionService {
     await this.enforceWriteRateLimit(user.email);
 
     const parsed = CreateDiscussionReplyInputSchema.parse(params.input);
-    const thread = await this.discussionStore.getThreadById(params.threadId);
-    if (!thread || thread.deleted_at !== null) {
-      throw new KinloomHttpError(404, 'NOT_FOUND', `Discussion thread '${params.threadId}' was not found.`);
-    }
 
     const nowIso = this.clock.nowIso();
     const authorEmail = user.email.trim().toLowerCase();
@@ -1339,7 +1335,7 @@ export class DiscussionService {
     try {
       const inserted = await this.discussionStore.insertComment({
         comment_id: commentId,
-        thread_id: thread.thread_id,
+        thread_id: params.threadId,
         author_id: authorEmail,
         author_key: authorKey,
         author_name: user.display_name,
