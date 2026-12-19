@@ -1,6 +1,5 @@
 import {
   extractNarrativeCitations,
-  getMediaPersonIds,
   type KinshipEdge,
   type MediaItem,
   type Narrative,
@@ -9,7 +8,6 @@ import {
   type PrivacyConfig,
   type RawEvent,
   type RawPerson,
-  RawPersonSchema,
   type SourceRecord,
   validateNarrativeCitations,
 } from '@kinloom/core';
@@ -30,13 +28,10 @@ import {
 } from '../shared/integrateEngine/entityUpsert.js';
 import { validateRetirementIntegrity } from '../shared/integrateEngine/integrity.js';
 import { mergeKinshipPatch } from '../shared/integrateEngine/kinship.js';
-import {
-  canonicalJsonStringify,
-  dedupeStrings,
-  isPlainObject,
-} from '../shared/integrateEngine/primitives.js';
-import { SAFE_PERSON_ID_RE, SAFE_SLUG_RE, type UpsertCounts } from '../shared/integrateEngine/types.js';
-import { findDuplicateNormalizedMediaFiles } from '../shared/mediaFiles.js';
+import { formatZodIssues, upsertPeopleRecords } from '../shared/integrateEngine/personMerge.js';
+import { dedupeStrings, isPlainObject } from '../shared/integrateEngine/primitives.js';
+import type { UpsertCounts } from '../shared/integrateEngine/types.js';
+import { validateArchiveReferentialIntegrity } from './integrity.js';
 import {
   assertLivingPersonPrivacyInvariants,
   assertPatchedRelationsLivingPrivacy,
@@ -48,10 +43,6 @@ import type {
   PatchEntityCounts,
   PatchValidationSummary,
 } from './types.js';
-
-function formatZodIssues(err: ZodError): string {
-  return err.issues.map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`).join('; ');
-}
 
 function wrapValidationCall<T>(label: string, fn: () => T): T {
   try {
@@ -77,50 +68,6 @@ function toPatchCounts(counts: UpsertCounts, removed = 0): PatchEntityCounts {
   };
 }
 
-function mergePersonRecord(
-  existing: RawPerson,
-  rawObj: Record<string, unknown>,
-  parsedIncoming: RawPerson
-): RawPerson {
-  const next: Record<string, unknown> = structuredClone(existing);
-  const directFields = [
-    'slug',
-    'gedcom_xref',
-    'full_name',
-    'given_name',
-    'surname',
-    'sex',
-    'is_living',
-    'lineage_group',
-    'branch',
-    'birth_edtf',
-    'death_edtf',
-    'portrait_url',
-    'thumb_url',
-    'pronunciation',
-    'has_primary_source',
-  ] as const;
-
-  for (const field of directFields) {
-    if (Object.hasOwn(rawObj, field) && rawObj[field] !== undefined) {
-      next[field] = structuredClone(parsedIncoming[field]);
-    }
-  }
-
-  if (Object.hasOwn(rawObj, 'alt_names') && rawObj['alt_names'] !== undefined) {
-    next['alt_names'] = dedupeStrings(existing.alt_names, parsedIncoming.alt_names);
-  }
-
-  if (Object.hasOwn(rawObj, 'extensions') && rawObj['extensions'] !== undefined) {
-    const mergedExt = mergeRecordExtensions(existing.extensions, parsedIncoming.extensions);
-    if (mergedExt !== undefined) {
-      next['extensions'] = mergedExt;
-    }
-  }
-
-  return RawPersonSchema.parse(next);
-}
-
 function mergePeopleForPatch(input: {
   readonly existingPeople: readonly RawPerson[];
   readonly incomingPeople: readonly unknown[];
@@ -134,111 +81,37 @@ function mergePeopleForPatch(input: {
   readonly livingPeopleTouched: number;
 } {
   const { existingPeople, incomingPeople, privacyConfig, allowLiving } = input;
-  const items = [...existingPeople];
-  const idxById = new Map<string, number>();
-  const slugToId = new Map<string, string>();
-  for (let i = 0; i < items.length; i += 1) {
-    const person = items[i];
-    if (person === undefined) continue;
-    idxById.set(person.id, i);
-    slugToId.set(person.slug, person.id);
-  }
-
-  let added = 0;
-  let updated = 0;
-  let unchanged = 0;
   let livingPeopleTouched = 0;
-  const seenPatchIds = new Set<string>();
 
-  for (let i = 0; i < incomingPeople.length; i += 1) {
-    const label = `patch.people[${i}]`;
-    const raw = incomingPeople[i];
-    if (!isPlainObject(raw)) {
-      throw new CliValidationError(`${label} must be an object.`);
-    }
-    if (
-      typeof raw['id'] !== 'string' ||
-      !SAFE_PERSON_ID_RE.test(raw['id']) ||
-      raw['id'] !== raw['id'].trim()
-    ) {
-      throw new CliValidationError(
-        `${label} has invalid id '${String(raw['id'])}'. Only ASCII letters, digits, _, and - are allowed.`
-      );
-    }
-    if (seenPatchIds.has(raw['id'])) {
-      throw new CliValidationError(`Duplicate person id '${raw['id']}' in patch.people.`);
-    }
-    seenPatchIds.add(raw['id']);
+  const upserted = upsertPeopleRecords({
+    existingPeople,
+    incomingPeople,
+    mergeExtensions: mergeRecordExtensions,
+    onValidateCandidate: (candidate, existing, label) => {
+      const existingIsLiving = existing ? isEffectiveLivingPerson(existing, privacyConfig) : false;
+      const candidateIsLiving = isEffectiveLivingPerson(candidate, privacyConfig);
 
-    const parsedResult = RawPersonSchema.safeParse(raw);
-    if (!parsedResult.success) {
-      throw new CliValidationError(`Invalid person in ${label}: ${formatZodIssues(parsedResult.error)}`);
-    }
-    const parsed = parsedResult.data;
-
-    const existingIdx = idxById.get(parsed.id);
-    const existing = existingIdx !== undefined ? items[existingIdx] : undefined;
-    const candidate = existing ? mergePersonRecord(existing, raw, parsed) : parsed;
-
-    if (candidate.full_name.trim().length === 0) {
-      throw new CliValidationError(`${label} ('${candidate.id}') must have a non-empty full_name.`);
-    }
-    if (!SAFE_SLUG_RE.test(candidate.slug)) {
-      throw new CliValidationError(
-        `${label} ('${candidate.id}') has invalid slug '${candidate.slug}'. Use lowercase ASCII letters, digits, hyphens, or underscores.`
-      );
-    }
-
-    const existingIsLiving = existing ? isEffectiveLivingPerson(existing, privacyConfig) : false;
-    const candidateIsLiving = isEffectiveLivingPerson(candidate, privacyConfig);
-
-    if (existingIsLiving || candidateIsLiving) {
-      if (!allowLiving) {
-        throw new CliValidationError(
-          `PRIVACY REFUSAL: ${label} ('${candidate.id}') involves a living person. Pass --allow-living to permit privacy-compliant living-person updates.`
-        );
+      if (existingIsLiving || candidateIsLiving) {
+        if (!allowLiving) {
+          throw new CliValidationError(
+            `PRIVACY REFUSAL: ${label} ('${candidate.id}') involves a living person. Pass --allow-living to permit privacy-compliant living-person updates.`
+          );
+        }
+        if (candidateIsLiving) {
+          assertLivingPersonPrivacyInvariants(candidate, label);
+        }
       }
-      if (candidateIsLiving) {
-        assertLivingPersonPrivacyInvariants(candidate, label);
-      }
-    }
-
-    const slugOwner = slugToId.get(candidate.slug);
-    if (slugOwner !== undefined && slugOwner !== candidate.id) {
-      throw new CliValidationError(
-        `Slug collision: ${label} ('${candidate.id}') reuses slug '${candidate.slug}' already owned by '${slugOwner}'.`
-      );
-    }
-
-    if (existingIdx === undefined || existing === undefined) {
-      idxById.set(candidate.id, items.length);
-      slugToId.set(candidate.slug, candidate.id);
-      items.push(candidate);
-      added += 1;
-      if (candidateIsLiving) {
+    },
+    onMutatedPerson: (candidate) => {
+      if (isEffectiveLivingPerson(candidate, privacyConfig)) {
         livingPeopleTouched += 1;
       }
-      continue;
-    }
-
-    if (canonicalJsonStringify(existing) === canonicalJsonStringify(candidate)) {
-      unchanged += 1;
-    } else {
-      if (existing.slug !== candidate.slug && slugToId.get(existing.slug) === existing.id) {
-        slugToId.delete(existing.slug);
-      }
-      slugToId.set(candidate.slug, candidate.id);
-      items[existingIdx] = candidate;
-      updated += 1;
-      if (candidateIsLiving) {
-        livingPeopleTouched += 1;
-      }
-    }
-  }
+    },
+  });
 
   const peopleById = new Map<string, RawPerson>();
   const livingIds = new Set<string>();
-  for (const person of items) {
+  for (const person of upserted.items) {
     peopleById.set(person.id, person);
     if (isEffectiveLivingPerson(person, privacyConfig)) {
       livingIds.add(person.id);
@@ -246,8 +119,8 @@ function mergePeopleForPatch(input: {
   }
 
   return {
-    items,
-    counts: { added, updated, unchanged, removed: 0 },
+    items: upserted.items,
+    counts: toPatchCounts(upserted.counts, 0),
     peopleById,
     livingIds,
     livingPeopleTouched,
@@ -365,94 +238,19 @@ function validateMultiEntityReferentialIntegrity(input: {
   readonly eventsById: ReadonlyMap<string, RawEvent>;
   readonly allMedia: readonly MediaItem[];
 }): void {
-  const {
-    patchEvents,
-    patchKinship,
-    patchMedia,
-    patchNarratives,
-    peopleById,
-    placeIds,
-    sourceIds,
-    eventsById,
-    allMedia,
-  } = input;
-
-  for (const ev of patchEvents) {
-    if (ev.place_id && !placeIds.has(ev.place_id)) {
-      throw new CliValidationError(`Event '${ev.id}' references missing place_id '${ev.place_id}'.`);
-    }
-    for (const pt of ev.participants) {
-      if (!peopleById.has(pt.person_id)) {
-        throw new CliValidationError(`Event '${ev.id}' references missing person_id '${pt.person_id}'.`);
-      }
-    }
-    for (const ref of ev.sources) {
-      if (!sourceIds.has(ref.source_id)) {
-        throw new CliValidationError(`Event '${ev.id}' references missing source_id '${ref.source_id}'.`);
-      }
-    }
-  }
-
-  for (const edge of patchKinship) {
-    if (!peopleById.has(edge.from)) {
-      throw new CliValidationError(`Kinship edge references missing 'from' person '${edge.from}'.`);
-    }
-    if (!peopleById.has(edge.to)) {
-      throw new CliValidationError(`Kinship edge references missing 'to' person '${edge.to}'.`);
-    }
-  }
-
-  for (const item of patchMedia) {
-    for (const pid of getMediaPersonIds(item)) {
-      if (!peopleById.has(pid)) {
-        throw new CliValidationError(`Media '${item.id}' references missing person_id '${pid}'.`);
-      }
-    }
-    if (item.event_id && !eventsById.has(item.event_id)) {
-      throw new CliValidationError(`Media '${item.id}' references missing event_id '${item.event_id}'.`);
-    }
-    if (item.source_id && !sourceIds.has(item.source_id)) {
-      throw new CliValidationError(`Media '${item.id}' references missing source_id '${item.source_id}'.`);
-    }
-  }
-
-  const duplicateMedia = findDuplicateNormalizedMediaFiles(allMedia);
-  if (duplicateMedia.length > 0) {
-    const first = duplicateMedia[0];
-    if (first) {
-      throw new CliValidationError(
-        `Duplicate media file path '${first.file}' shared by media IDs: ${first.mediaIds.join(', ')}.`
-      );
-    }
-  }
-
-  for (const nar of patchNarratives) {
-    if (nar.subject_person_id && !peopleById.has(nar.subject_person_id)) {
-      throw new CliValidationError(
-        `Narrative '${nar.id}' references missing subject_person_id '${nar.subject_person_id}'.`
-      );
-    }
-    for (const pid of nar.person_ids) {
-      if (!peopleById.has(pid)) {
-        throw new CliValidationError(`Narrative '${nar.id}' references missing person_id '${pid}'.`);
-      }
-    }
-    for (const plId of nar.place_ids) {
-      if (!placeIds.has(plId)) {
-        throw new CliValidationError(`Narrative '${nar.id}' references missing place_id '${plId}'.`);
-      }
-    }
-    for (const evId of nar.event_ids) {
-      if (!eventsById.has(evId)) {
-        throw new CliValidationError(`Narrative '${nar.id}' references missing event_id '${evId}'.`);
-      }
-    }
-    for (const srcId of nar.source_ids) {
-      if (!sourceIds.has(srcId)) {
-        throw new CliValidationError(`Narrative '${nar.id}' references missing source_id '${srcId}'.`);
-      }
-    }
-  }
+  // Intentionally omits `places` parent_id and `validateCitations` checks to preserve
+  // existing multi-entity patch scope (citations are validated during narrative merge).
+  validateArchiveReferentialIntegrity({
+    events: input.patchEvents,
+    kinship: input.patchKinship,
+    media: input.patchMedia,
+    allMedia: input.allMedia,
+    narratives: input.patchNarratives,
+    peopleById: input.peopleById,
+    placeIds: input.placeIds,
+    sourceIds: input.sourceIds,
+    eventsById: input.eventsById,
+  });
 }
 
 export interface AppliedMultiEntityPatch {
