@@ -1880,7 +1880,7 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     };
     expect(epubCompile1.cached).toBe(false);
     expect(epubCompile1.format).toBe('epub');
-    expect(epubCompile1.renderer).toBe('kinloom-epub3');
+    expect(epubCompile1.renderer).toBe('kinloom-epub3-ir-v2');
     expect(epubCompile1.artifacts.epub_bytes).toBeGreaterThan(500);
 
     // Downloading the EPUB artifact returns application/epub+zip with attachment disposition and strict framing denial

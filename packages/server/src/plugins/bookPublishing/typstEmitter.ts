@@ -137,6 +137,34 @@ export function parseTypstPageMapEntries(entries: unknown): {
   return { chartFolios, personPages };
 }
 
+function stripEmptyParensLinear(input: string): string {
+  let result = '';
+  let pos = 0;
+  while (pos < input.length) {
+    const open = input.indexOf('(', pos);
+    if (open === -1) {
+      result += input.slice(pos);
+      break;
+    }
+    let scan = open + 1;
+    while (scan < input.length && /\s/.test(input[scan] ?? '')) {
+      scan += 1;
+    }
+    if (input[scan] === ')') {
+      let before = open;
+      while (before > pos && /\s/.test(input[before - 1] ?? '')) {
+        before -= 1;
+      }
+      result += input.slice(pos, before);
+      pos = scan + 1;
+    } else {
+      result += input.slice(pos, open + 1);
+      pos = open + 1;
+    }
+  }
+  return result;
+}
+
 /**
  * Resolves `{{CHART_PG:...}}` and `{{PG:...}}` cross-reference tokens inside Pedigree Chart SVGs,
  * stripping any unresolved tokens cleanly so raw curly-brace placeholders never appear in output.
@@ -147,31 +175,76 @@ export function resolvePedigreeSvgTokens(
   personPages?: Readonly<Record<string, number>>,
   currentPlateFolio?: string
 ): string {
-  let resolved = rawSvg.replace(
-    /\{\{CHART_PG:([^}]+)\}\}–\{\{CHART_PG:([^}]+)\}\}/g,
-    (_m, c1: string, c2: string) => {
-      const f1 = chartFolios?.[c1];
-      const f2 = chartFolios?.[c2];
-      if (f1 && f2) {
-        if (currentPlateFolio && f1 === currentPlateFolio && f2 === currentPlateFolio) {
-          return '';
-        }
-        return f1 === f2 ? `p.\u00A0${f1}` : `pp.\u00A0${f1}–${f2}`;
-      }
-      return '';
+  let out = '';
+  let pos = 0;
+  while (pos < rawSvg.length) {
+    const nextToken = rawSvg.indexOf('{{', pos);
+    if (nextToken === -1) {
+      out += rawSvg.slice(pos);
+      break;
     }
-  );
-  resolved = resolved.replace(/\{\{CHART_PG:([^}]+)\}\}/g, (_m, code: string) => {
-    const f = chartFolios?.[code];
-    if (!f) return '';
-    if (currentPlateFolio && f === currentPlateFolio) return '';
-    return `p.\u00A0${f}`;
-  });
-  resolved = resolved.replace(/\{\{PG:([^}]+)\}\}/g, (_m, personId: string) => {
-    const pg = personPages?.[personId];
-    return pg ? `p.\u00A0${pg}` : '';
-  });
-  return resolved.replace(/\s*\(\s*\)/g, '');
+    out += rawSvg.slice(pos, nextToken);
+    if (rawSvg.startsWith('{{CHART_PG:', nextToken)) {
+      const valueStart = nextToken + '{{CHART_PG:'.length;
+      const firstBrace = rawSvg.indexOf('}', valueStart);
+      if (firstBrace === -1) {
+        out += rawSvg.slice(nextToken);
+        break;
+      }
+      if (firstBrace > valueStart && rawSvg[firstBrace + 1] === '}') {
+        const c1 = rawSvg.slice(valueStart, firstBrace);
+        const after1 = firstBrace + 2;
+        if (rawSvg.startsWith('–{{CHART_PG:', after1)) {
+          const v2Start = after1 + '–{{CHART_PG:'.length;
+          const secondBrace = rawSvg.indexOf('}', v2Start);
+          if (secondBrace !== -1 && secondBrace > v2Start && rawSvg[secondBrace + 1] === '}') {
+            const c2 = rawSvg.slice(v2Start, secondBrace);
+            const f1 = chartFolios?.[c1];
+            const f2 = chartFolios?.[c2];
+            if (f1 && f2) {
+              if (!(currentPlateFolio && f1 === currentPlateFolio && f2 === currentPlateFolio)) {
+                out += f1 === f2 ? `p.\u00A0${f1}` : `pp.\u00A0${f1}–${f2}`;
+              }
+            }
+            pos = secondBrace + 2;
+            continue;
+          }
+        }
+        const f = chartFolios?.[c1];
+        if (f && (!currentPlateFolio || f !== currentPlateFolio)) {
+          out += `p.\u00A0${f}`;
+        }
+        pos = after1;
+        continue;
+      }
+      out += rawSvg.slice(nextToken, firstBrace + 1);
+      pos = firstBrace + 1;
+      continue;
+    }
+    if (rawSvg.startsWith('{{PG:', nextToken)) {
+      const valueStart = nextToken + '{{PG:'.length;
+      const firstBrace = rawSvg.indexOf('}', valueStart);
+      if (firstBrace === -1) {
+        out += rawSvg.slice(nextToken);
+        break;
+      }
+      if (firstBrace > valueStart && rawSvg[firstBrace + 1] === '}') {
+        const personId = rawSvg.slice(valueStart, firstBrace);
+        const pg = personPages?.[personId];
+        if (pg) {
+          out += `p.\u00A0${pg}`;
+        }
+        pos = firstBrace + 2;
+        continue;
+      }
+      out += rawSvg.slice(nextToken, firstBrace + 1);
+      pos = firstBrace + 1;
+      continue;
+    }
+    out += '{{';
+    pos = nextToken + 2;
+  }
+  return stripEmptyParensLinear(out);
 }
 
 export function escapeTypst(raw: string | null | undefined): string {
@@ -6859,20 +6932,48 @@ export function resolveVolumeDisplayTitle(
     };
   }
 
-  const customSplit = /^(Volume\s+[IVXLCDM\d]+(?:\s+of\s+[IVXLCDM\d]+)?)\s*[—–-]\s*(.+)$/i.exec(volRaw);
-  if (customSplit?.[1] && customSplit[2]) {
-    return {
-      mainTitle: irBase || customSplit[2].trim(),
-      volumeSubtitle: `${customSplit[1].trim()} · ${customSplit[2].trim()}`,
-    };
+  const customPrefix = /^(Volume\s+[IVXLCDM\d]+(?:\s+of\s+[IVXLCDM\d]+)?)\s*[—–-]/i.exec(volRaw);
+  if (customPrefix?.[1]) {
+    const customRest = volRaw.slice(customPrefix[0].length).trim();
+    if (customRest.length > 0 && !customRest.includes('\n')) {
+      return {
+        mainTitle: irBase || customRest,
+        volumeSubtitle: `${customPrefix[1].trim()} · ${customRest}`,
+      };
+    }
   }
 
-  const genericSplit = /^(.+?)\s+[—–-]\s+(Volume\s+.+)$/i.exec(volRaw);
-  if (genericSplit?.[1] && genericSplit[2]) {
-    return {
-      mainTitle: genericSplit[1].trim(),
-      volumeSubtitle: genericSplit[2].trim(),
-    };
+  if (!volRaw.includes('\n')) {
+    for (let i = 1; i < volRaw.length - 1; i += 1) {
+      const ch = volRaw[i];
+      if (ch !== '—' && ch !== '–' && ch !== '-') {
+        continue;
+      }
+      const prev = volRaw[i - 1];
+      const next = volRaw[i + 1];
+      if (!prev || !next || !/\s/.test(prev) || !/\s/.test(next)) {
+        continue;
+      }
+      let j = i + 1;
+      while (j < volRaw.length && /\s/.test(volRaw[j] ?? '')) {
+        j += 1;
+      }
+      if (
+        volRaw.slice(j, j + 6).toLowerCase() !== 'volume' ||
+        j + 6 >= volRaw.length ||
+        !/\s/.test(volRaw[j + 6] ?? '')
+      ) {
+        continue;
+      }
+      const left = volRaw.slice(0, i).trim();
+      const right = volRaw.slice(j).trim();
+      if (left.length > 0 && right.length > 6) {
+        return {
+          mainTitle: left,
+          volumeSubtitle: right,
+        };
+      }
+    }
   }
 
   return {

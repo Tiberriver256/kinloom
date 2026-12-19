@@ -679,7 +679,7 @@ export async function compileBookIr(params: {
   const rawBundlePeople = Array.isArray(params.bundle.people) ? params.bundle.people : [];
   const lifeSpanForSubtitle = computeArchiveYearSpan(
     [],
-    rawBundlePeople.filter((p) => !p.is_living)
+    redacted.people.filter((p) => !p.is_living)
   );
   const rawSubtitle =
     opts.subtitle?.trim() ||

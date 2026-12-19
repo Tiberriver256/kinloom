@@ -166,6 +166,7 @@ const EPUB_PROGRESS_STEPS: readonly {
   readonly label: string;
 }[] = [
   { stage: 'checking_cache', label: 'Checking archive' },
+  { stage: 'preparing_media', label: 'Photos & scans' },
   { stage: 'typesetting', label: 'Building EPUB' },
   { stage: 'saving', label: 'Finalizing' },
 ];

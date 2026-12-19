@@ -589,6 +589,34 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       expect(parsed.totalPeople).toBe(1);
       expect(parsed.artifactCount).toBe(typstBin ? 3 : 1);
       expect(fs.existsSync(path.join(outDir, 'book.epub'))).toBe(true);
+      const epubBytes = new Uint8Array(fs.readFileSync(path.join(outDir, 'book.epub')));
+      const zipView = new DataView(epubBytes.buffer, epubBytes.byteOffset, epubBytes.byteLength);
+      const textDecoder = new TextDecoder();
+      const { inflateRawSync } = await import('node:zlib');
+      const epubEntries = new Map<string, Uint8Array>();
+      let zipOff = 0;
+      while (zipOff + 30 <= epubBytes.byteLength && zipView.getUint32(zipOff, true) === 0x04034b50) {
+        const method = zipView.getUint16(zipOff + 8, true);
+        const compSize = zipView.getUint32(zipOff + 18, true);
+        const nameLen = zipView.getUint16(zipOff + 26, true);
+        const extraLen = zipView.getUint16(zipOff + 28, true);
+        const name = textDecoder.decode(epubBytes.subarray(zipOff + 30, zipOff + 30 + nameLen));
+        const dataStart = zipOff + 30 + nameLen + extraLen;
+        const payload = epubBytes.subarray(dataStart, dataStart + compSize);
+        epubEntries.set(name, method === 8 ? new Uint8Array(inflateRawSync(payload)) : payload);
+        zipOff = dataStart + compSize;
+      }
+      const cliOpf = textDecoder.decode(epubEntries.get('OEBPS/content.opf'));
+      expect(cliOpf).toContain('<meta name="cover" content="cover-image"/>');
+      expect(cliOpf).toContain(
+        '<item id="cover-image" href="media/cover.png" media-type="image/png" properties="cover-image"/>'
+      );
+      const cliCoverPng = epubEntries.get('OEBPS/media/cover.png');
+      expect(cliCoverPng).toBeDefined();
+      expect(cliCoverPng?.[0]).toBe(0x89);
+      expect(cliCoverPng?.[1]).toBe(0x50);
+      expect(cliCoverPng?.[2]).toBe(0x4e);
+      expect(cliCoverPng?.[3]).toBe(0x47);
       if (typstBin) {
         expect(fs.existsSync(path.join(outDir, 'book-portrait-v1.pdf'))).toBe(true);
         expect(fs.existsSync(path.join(outDir, 'book-portrait-v1-cover.pdf'))).toBe(true);

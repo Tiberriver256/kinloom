@@ -19,6 +19,7 @@ import { parseUiBookPrebuiltResponse, type UiBookPrebuiltResponse } from '../../
 import {
   parseUiBookMemberStatusResponse,
   type UiBookCachedRender,
+  type UiBookCompileProgress,
   type UiBookCompileResponse,
   type UiBookMemberStatusResponse,
 } from '../../lib/bookPublishingModel.js';
@@ -868,6 +869,89 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
 
     expect(container.querySelector('[data-testid="member-book-progress"]')).toBeNull();
     expect(container.querySelector('[data-testid="member-book-download-interior"]')).toBeTruthy();
+  });
+
+  it('displays the preparing_media ("Photos & scans") step in EPUB progress panel during on-demand compilation', async () => {
+    let emitProgress: ((progress: UiBookCompileProgress) => void) | undefined;
+    let resolveCompile: ((res: UiBookCompileResponse) => void) | undefined;
+
+    const compileMemberBook = vi.fn(
+      (
+        _input?: { format?: string },
+        options?: { onProgress?: (progress: UiBookCompileProgress) => void }
+      ) => {
+        emitProgress = options?.onProgress;
+        return new Promise<UiBookCompileResponse>((resolve) => {
+          resolveCompile = resolve;
+        });
+      }
+    );
+
+    const client = makeMockClient({
+      getMemberStatus: vi.fn(async () => makeMockMemberStatus({ epub_available: true })),
+      compileMemberBook,
+    });
+
+    const container = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={client}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+
+    const epubRadio = container.querySelector('[data-testid="member-book-format-epub"]') as HTMLButtonElement;
+    await act(async () => {
+      epubRadio.click();
+    });
+
+    const compileBtn = container.querySelector(
+      '[data-testid="member-book-compile-btn"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      compileBtn.click();
+    });
+
+    const progressPanel = container.querySelector('[data-testid="member-book-progress"]');
+    expect(progressPanel).toBeTruthy();
+    expect(progressPanel?.textContent).toContain('Checking archive');
+    expect(progressPanel?.textContent).toContain('Photos & scans');
+    expect(progressPanel?.textContent).toContain('Building EPUB');
+    expect(progressPanel?.textContent).toContain('Finalizing');
+
+    await act(async () => {
+      emitProgress?.({
+        stage: 'preparing_media',
+        percent: 24,
+        message: 'Preparing archival photos & portraits (2 of 4)…',
+        completed: 2,
+        total: 4,
+      });
+    });
+
+    expect(progressPanel?.textContent).toContain('Preparing archival photos & portraits (2 of 4)…');
+    expect(progressPanel?.textContent).toContain('● Photos & scans');
+    expect(progressPanel?.textContent).toContain('✓ Checking archive');
+
+    await act(async () => {
+      resolveCompile?.({
+        ...makeMockCompiledResponse(),
+        format: 'epub',
+        renderer: 'kinloom-epub3-ir-v2',
+        artifacts: {
+          interior_pdf_url: '',
+          cover_pdf_url: '',
+          interior_bytes: 0,
+          cover_bytes: 0,
+          epub_url: '/api/plugins/book-publishing/artifacts/tok_epub_ir',
+          epub_bytes: 180_000,
+          expires_at: '2026-12-08T00:00:00.000Z',
+        },
+      });
+    });
+
+    expect(container.querySelector('[data-testid="member-book-progress"]')).toBeNull();
+    expect(container.querySelector('[data-testid="member-book-download-epub"]')).toBeTruthy();
   });
 
   it('renders a multi-volume print set roster for large PDFs, generates volumes sequentially, and collapses to single e-book on EPUB', async () => {
