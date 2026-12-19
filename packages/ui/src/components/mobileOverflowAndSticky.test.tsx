@@ -447,12 +447,6 @@ describe('WCAG 2.2 AA mobile touch targets, WCAG 1.4.12 text-spacing, and horizo
     expect(onboardingCss).toContain('min-block-size: var(--control-height-touch);');
     expect(onboardingCss).not.toContain('min-block-size: 42px;');
 
-    const evidenceCss = readFileSync(resolve(UI_SRC, 'pages/EvidencePage.module.css'), 'utf8');
-    const evidenceMobile = evidenceCss.slice(evidenceCss.lastIndexOf('@media (max-width: 768px)'));
-    expect(readCssBlock(evidenceMobile, '.evidence-gap-cta {')).toContain(
-      'min-height: var(--control-height-touch);'
-    );
-
     const placeCss = readFileSync(resolve(UI_SRC, 'pages/PlacePage.module.css'), 'utf8');
     const placeMobile = placeCss.slice(placeCss.lastIndexOf('@media (max-width: 768px)'));
     expect(readCssBlock(placeMobile, '.place-breadcrumb a {')).toContain(

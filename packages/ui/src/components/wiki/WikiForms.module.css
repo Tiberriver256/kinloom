@@ -606,23 +606,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.wiki-checkbox-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--text-sm);
-  line-height: 1.45;
-  flex-wrap: nowrap;
-  touch-action: manipulation;
-}
-
-.wiki-checkbox-row input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  accent-color: var(--accent-primary);
-}
-
 .wiki-citation-fieldset {
   border: 0;
   padding: 0;
@@ -907,7 +890,6 @@
 .wiki-textarea:focus-visible,
 .wiki-status-seg-btn:has(input:focus-visible),
 .wiki-radio-card:has(input:focus-visible),
-.wiki-checkbox-row:has(input:focus-visible),
 .wiki-summary-chip:focus-visible,
 .wiki-optional-summary:focus-visible,
 .wiki-danger-btn:focus-visible,

@@ -836,20 +836,6 @@
   color: var(--radar-local);
 }
 
-.town-strip {
-  border-top: 1px solid var(--border-decorative);
-  padding-top: 22px;
-}
-
-.town-strip h2 {
-  font-family: var(--font-serif);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  color: var(--surface-header);
-  margin: 0 0 12px;
-  text-wrap: balance;
-}
-
 @media (hover: hover) and (pointer: fine) {
   .index-about-toggle:hover {
     color: var(--surface-header);
