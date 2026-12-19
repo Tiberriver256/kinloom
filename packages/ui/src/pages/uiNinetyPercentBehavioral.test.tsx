@@ -429,6 +429,7 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
     );
     await act(async () => {
       exportBtn?.click();
+      await vi.dynamicImportSettled();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(clickSpy).toHaveBeenCalled();

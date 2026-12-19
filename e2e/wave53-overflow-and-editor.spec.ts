@@ -295,6 +295,7 @@ async function navigateAndWaitReady(page: Page, url: string): Promise<void> {
     () => {
       const text = document.querySelector('main#main-content')?.textContent ?? '';
       return (
+        !document.querySelector('[data-testid="archive-loading-state"]') &&
         !text.includes('Loading family archive') &&
         !text.includes('Loading family tree') &&
         !text.includes('Loading revision history') &&
