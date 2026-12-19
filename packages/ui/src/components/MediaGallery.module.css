@@ -314,36 +314,6 @@ button.person-media-show-all-btn:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.media-kind-badge {
-  position: absolute;
-  top: 9px;
-  left: 9px;
-  padding: 4px 8px;
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  border-radius: var(--radius-sm);
-  background: var(--badge-photo-default);
-  color: var(--text-chrome-bar);
-}
-
-.media-kind-badge:global(.is-static) {
-  position: static;
-}
-
-.media-kind-badge:global(.kind-portrait) {
-  background: var(--badge-photo-portrait);
-}
-
-.media-kind-badge:global(.kind-headstone) {
-  background: var(--badge-photo-headstone);
-}
-
-.media-kind-badge:global(.kind-record_scan) {
-  background: var(--badge-photo-scan);
-}
-
 .person-media-caption {
   min-width: 0;
   max-width: 100%;
@@ -501,10 +471,6 @@ button.person-media-show-all-btn:focus-visible {
   background: var(--surface-chrome-bar);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-control);
-}
-
-.media-player-audio-el {
-  width: 100%;
 }
 
 .media-player-pdf-frame {

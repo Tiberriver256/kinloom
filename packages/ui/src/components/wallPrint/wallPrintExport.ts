@@ -314,6 +314,9 @@ export function rasterizeSvgToPng(params: {
 }
 
 function triggerPrintAfterFontsReady(printWin: Window, timeoutMs: number): void {
+  if (printWin.closed) {
+    return;
+  }
   const fontsReady = printWin.document.fonts?.ready;
   if (!fontsReady || typeof fontsReady.then !== 'function') {
     printWin.print();
@@ -329,6 +332,9 @@ function triggerPrintAfterFontsReady(printWin: Window, timeoutMs: number): void 
     if (timerId !== undefined) {
       clearTimeout(timerId);
     }
+    if (printWin.closed) {
+      return;
+    }
     printWin.print();
   };
   timerId = setTimeout(finish, timeoutMs);
@@ -341,15 +347,19 @@ export function openWallPrintPdfWindow(
 ): string {
   const sizeSpec = ARCHIVAL_WALL_PRINT_SIZES[printResult.physicalSize];
   const themeSpec = getArchivalWallPrintPaletteTheme(printResult.palette);
-  const printWin = window.open('', '_blank', 'noopener,noreferrer');
+  const printWin = window.open('', '_blank');
   if (!printWin) {
     return 'Allow pop-ups to open the print-ready PDF window.';
   }
+  printWin.opener = null;
   const pageSizeRule =
     printResult.physicalSize === 'a2' ? '420mm 594mm' : `${sizeSpec.widthIn}in ${sizeSpec.heightIn}in`;
   const timeoutMs = options?.fontReadyTimeoutMs ?? DEFAULT_PDF_FONT_READY_TIMEOUT_MS;
 
   withWallPrintEmbeddedSvg(printResult.svg, (embeddedSvg) => {
+    if (printWin.closed) {
+      return;
+    }
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>

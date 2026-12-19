@@ -136,8 +136,10 @@ export async function runPrerenderStatic(
     ctx.io.stdout(JSON.stringify(result, null, 2));
     return EXIT_OK;
   }
+  const seoSummary =
+    result.sitemapWritten && result.robotsWritten ? ', sitemap.xml + robots.txt written' : '';
   ctx.io.stdout(
-    `Pre-rendered ${result.htmlFilesWritten} HTML files and ${result.ogImagesWritten} OG PNG cards into ${result.distDir} (${result.personRoutesWritten} people, ${result.placeRoutesWritten} places, ${result.skippedLivingPeople} living skipped, ${result.vignetteFallbacks} vignette fallbacks; baseUrl=${result.baseUrl}).`
+    `Pre-rendered ${result.htmlFilesWritten} HTML files and ${result.ogImagesWritten} OG PNG cards into ${result.distDir} (${result.secondaryRoutesWritten} secondary, ${result.storyRoutesWritten} stories, ${result.personRoutesWritten} people, ${result.placeRoutesWritten} places, ${result.skippedLivingPeople} living skipped, ${result.vignetteFallbacks} vignette fallbacks${seoSummary}; baseUrl=${result.baseUrl}).`
   );
   return EXIT_OK;
 }

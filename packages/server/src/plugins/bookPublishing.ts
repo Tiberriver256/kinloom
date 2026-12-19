@@ -121,7 +121,6 @@ export {
   sequenceNgsqBook,
 } from './bookPublishing/ngsqSequencer.js';
 export {
-  CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT,
   CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
   type CloudflareBrowserBinding,
   type CloudflareBrowserBindingPdfRendererOptions,

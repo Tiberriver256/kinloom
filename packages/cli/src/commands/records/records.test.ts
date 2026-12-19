@@ -12,7 +12,6 @@ import type { OpsIo, TelemetryEvent } from '../ops/telemetry.js';
 import {
   buildTelemetrySubcmd,
   classifyRecordCommandIntent,
-  createSyntheticPng,
   formatRecordCommandsHelp,
   isRecordCommand,
   RECORD_COMMAND_ALIASES,
@@ -21,6 +20,7 @@ import {
   resolveRecordCommand,
   runRecordCommand,
 } from './index.js';
+import { createSyntheticPng } from './testing/imageTestHelpers.js';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CLI_PKG_ROOT = path.resolve(THIS_DIR, '..', '..', '..');

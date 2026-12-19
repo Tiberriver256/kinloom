@@ -119,13 +119,13 @@ import {
 } from '../records/clients/prepScan/rasterCommands.js';
 import { cmdSheetStrip, cmdStitch } from '../records/clients/prepScan/sheetAndStitchCommands.js';
 import type { OptionalBrowser, OptionalBrowserPage } from '../records/runtime/browser.js';
-import { createSyntheticPng } from '../records/runtime/image.js';
 import { JPEG_MAGIC } from '../records/runtime/primitives.js';
 import {
   createRecordContext,
   type RecordCommandContext,
   RecordRuntimeError,
 } from '../records/runtime/types.js';
+import { createSyntheticPng } from '../records/testing/imageTestHelpers.js';
 import { runChronologyCheck } from './audit/chronology.js';
 import { runAuditHygieneRegressionCheck } from './audit/hygiene.js';
 import { runPrivacyAndStyleScan } from './audit/privacyStyle.js';

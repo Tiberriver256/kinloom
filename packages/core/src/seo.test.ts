@@ -99,6 +99,15 @@ describe('SEO URL normalization and canonical helpers', () => {
     expect(buildCanonicalRouteUrl('https://archive.example.com/kinloom/', '/person/arthur-alder')).toBe(
       'https://archive.example.com/kinloom/person/arthur-alder'
     );
+    expect(buildCanonicalRouteUrl('https://archive.example.com/kinloom/', '//person//arthur-alder')).toBe(
+      'https://archive.example.com/kinloom/person/arthur-alder'
+    );
+    expect(() => buildCanonicalRouteUrl('https://archive.example.com', '/person/../secret')).toThrow(
+      RangeError
+    );
+    expect(() => buildCanonicalRouteUrl('https://archive.example.com', '/person/%2e%2e/secret')).toThrow(
+      RangeError
+    );
     expect(() => buildCanonicalRouteUrl('javascript:alert(1)', '/')).toThrow(RangeError);
     expect(renderCanonicalLinkTag('https://archive.example.com/person/a&b')).toBe(
       '<link rel="canonical" href="https://archive.example.com/person/a&amp;b" />'

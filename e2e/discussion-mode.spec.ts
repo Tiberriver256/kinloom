@@ -41,6 +41,30 @@ async function applyTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
   await expect
     .poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme')))
     .toBe(theme);
+  await page.evaluate(async () => {
+    const nextFrame = () =>
+      new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+    // Allow CSS theme transitions triggered by data-theme to start, then await all finite transitions.
+    await nextFrame();
+    await nextFrame();
+    for (let pass = 0; pass < 2; pass += 1) {
+      const animations = document.getAnimations().filter((anim) => {
+        if (anim.playState === 'finished' || anim.playState === 'idle') {
+          return false;
+        }
+        const timing = anim.effect?.getComputedTiming();
+        const iterations = timing?.iterations ?? 1;
+        return Number.isFinite(iterations);
+      });
+      if (animations.length === 0) {
+        break;
+      }
+      await Promise.allSettled(animations.map((anim) => anim.finished));
+      await nextFrame();
+    }
+  });
 }
 
 async function signInAs(

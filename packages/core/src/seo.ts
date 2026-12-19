@@ -143,8 +143,14 @@ export function buildCanonicalRouteUrl(canonicalOrigin: string, routePath: strin
   if (!trimmed || trimmed === '/') {
     return `${normalizedBase}/`;
   }
-  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  return `${normalizedBase}${normalizedPath}`;
+  const cleanPath = trimmed.replace(/^\/+/, '').replace(/\/{2,}/g, '/');
+  if (!cleanPath) {
+    return `${normalizedBase}/`;
+  }
+  if (/(?:^|\/)(?:\.\.|%2e%2e)(?:\/|$)|[\\\0]/i.test(cleanPath)) {
+    throw new RangeError(`Invalid routePath '${routePath}'. Path traversal segments are not allowed.`);
+  }
+  return `${normalizedBase}/${cleanPath}`;
 }
 
 /**

@@ -1,8 +1,9 @@
 import { reanchorTextQuote, resolveHighlightSegments, type TextQuoteAnchor } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
+import { useNativeModalDialog } from '../../hooks/useNativeModalDialog.js';
 import { cx } from '../../lib/cx.js';
 import {
   extractSnapshotFieldText,
@@ -52,113 +53,21 @@ export const RevisionSnapshotDialog: React.FC<RevisionSnapshotDialogProps> = ({ 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const emitClose = useEffectEvent(onClose);
-
   useEffect(() => {
     if (target) {
       triggerRef.current = target.triggerEl;
     }
   }, [target]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return undefined;
-    }
-    if (!target) {
-      if (dialog.open && typeof dialog.close === 'function') {
-        dialog.close();
-      }
-      return undefined;
-    }
-
-    dialog.setAttribute('closedby', 'any');
-    let usedNativeModal = false;
-    if (typeof dialog.showModal === 'function' && !dialog.open) {
-      try {
-        dialog.showModal();
-        usedNativeModal = true;
-      } catch {
-        dialog.setAttribute('open', '');
-      }
-    } else if (!dialog.open) {
-      dialog.setAttribute('open', '');
-    }
-    closeBtnRef.current?.focus();
-
-    let closed = false;
-    const finishClose = (): void => {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      const returnTarget = triggerRef.current;
-      emitClose();
-      if (returnTarget && returnTarget.isConnected) {
-        returnTarget.focus();
-      }
-    };
-
-    const requestClose = (): void => {
-      if (usedNativeModal && typeof dialog.close === 'function' && dialog.open) {
-        dialog.close();
-        if (dialog.hasAttribute('open')) {
-          dialog.removeAttribute('open');
-        }
-        finishClose();
-        return;
-      }
-      dialog.removeAttribute('open');
-      finishClose();
-    };
-
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        requestClose();
-      }
-    };
-
-    // Light-dismiss fallback for browsers without native `closedby="any"` support (Safari).
-    let pressedOutside = false;
-    const isOutside = (event: PointerEvent): boolean => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        rect.width > 0 &&
-        rect.height > 0 &&
-        (event.clientX < rect.left ||
-          event.clientX > rect.right ||
-          event.clientY < rect.top ||
-          event.clientY > rect.bottom)
-      );
-    };
-    const handlePointerDown = (event: PointerEvent): void => {
-      pressedOutside = isOutside(event);
-    };
-    const handlePointerUp = (event: PointerEvent): void => {
-      if (pressedOutside && isOutside(event)) {
-        requestClose();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('close', finishClose);
-    dialog.addEventListener('keydown', handleKeyDown);
-    const hasClosedBy = typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
-    if (!hasClosedBy) {
-      dialog.addEventListener('pointerdown', handlePointerDown);
-      dialog.addEventListener('pointerup', handlePointerUp);
-    }
-
-    return () => {
-      dialog.removeEventListener('close', finishClose);
-      dialog.removeEventListener('keydown', handleKeyDown);
-      if (!hasClosedBy) {
-        dialog.removeEventListener('pointerdown', handlePointerDown);
-        dialog.removeEventListener('pointerup', handlePointerUp);
-      }
-    };
-  }, [target]);
+  useNativeModalDialog({
+    dialogRef,
+    isOpen: target !== null,
+    onClose,
+    deferClosedBy: false,
+    initialFocusRef: closeBtnRef,
+    returnFocusRef: triggerRef,
+    reopenKey: target,
+  });
 
   useEffect(() => {
     if (!target) {

@@ -17,14 +17,6 @@
   margin-bottom: 22px;
 }
 
-.folio-header-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 16px;
-}
-
 .folio-title {
   font-family: var(--font-serif);
   font-weight: 600;
@@ -61,26 +53,6 @@
   max-width: 66ch;
 }
 
-.axis-page-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  margin-top: 8px;
-}
-
-.places-filter-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.ink-filter-bar {
-  gap: 6px 10px;
-  margin-bottom: 0;
-}
-
 .places-search-bar {
   margin-bottom: 0;
 }
@@ -96,14 +68,6 @@
 
 .folio-metrics strong {
   color: var(--text-primary);
-}
-
-.folio-axis-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  margin-top: 14px;
-  align-items: center;
 }
 
 .folio-count-note {
@@ -499,39 +463,6 @@
   .axis-page-header .folio-lead {
     font-size: var(--text-sm);
     line-height: 1.38;
-  }
-
-  .axis-page-header-actions {
-    margin-top: 6px;
-  }
-
-  .places-filter-stack {
-    gap: 6px;
-    margin-bottom: 8px;
-  }
-
-  .places-filter-stack .ink-filter-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-    padding-right: 20px;
-    gap: 6px;
-    -webkit-overflow-scrolling: touch;
-    mask-image: linear-gradient(to right, black 90%, transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, black 90%, transparent 100%);
-  }
-
-  .places-filter-stack .ink-filter-bar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .ink-filter-bar :global(.pill-btn) {
-    flex-shrink: 0;
-    font-size: var(--text-xs);
-    padding: 6px 10px;
-    min-height: 44px;
-    white-space: nowrap;
   }
 
   .places-search-bar :global(.search-input) {

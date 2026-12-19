@@ -1,7 +1,7 @@
 import { type AtomicMutationOp, getMediaPersonIds, safeParseEntityPayload } from '@kinloom/core';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import { setD1SchemaCapability } from './schemaCapabilities.js';
-import { chunkJsonArray, prepareD1Statement } from './sqlHelpers.js';
+import { chunkJsonArray, extractErrorMessages, prepareD1Statement } from './sqlHelpers.js';
 
 export interface PortraitMediaLinkRow {
   readonly person_id: string;
@@ -126,8 +126,13 @@ const UPSERT_PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL = `INSERT INTO portrait_m
    END`;
 
 function isMissingEntityCursorColumnError(error: unknown): boolean {
-  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
-  return msg.includes('no such column') && msg.includes('entity_cursor_id');
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      (lower.includes('no such column') || lower.includes('has no column named')) &&
+      lower.includes('entity_cursor_id')
+    );
+  });
 }
 
 export function parsePortraitMediaLinksMetaRow(rawRow: unknown): PortraitMediaLinksMetaRow | null {

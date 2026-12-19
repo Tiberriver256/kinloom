@@ -35,7 +35,11 @@ import {
   renderPrivacyPolicyHtml,
   resolveVignetteDataUri,
 } from './routes/privacyAndOgRoutes.js';
-import { applySecurityHeaders, PDF_MEDIA_CONTENT_SECURITY_POLICY } from './securityHeaders.js';
+import {
+  applySecurityHeaders,
+  DEFAULT_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
+} from './securityHeaders.js';
 import { PROD_SESSION_COOKIE_NAME, signSessionToken } from './session.js';
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
@@ -2512,6 +2516,20 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       { isSecure: true }
     );
     expect(attachmentPdfRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(attachmentPdfRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
+
+    const nonPdfWithPdfCspRes = applySecurityHeaders(
+      new Response('<html></html>', {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'content-security-policy': PDF_MEDIA_CONTENT_SECURITY_POLICY,
+        },
+      }),
+      { isSecure: true }
+    );
+    expect(nonPdfWithPdfCspRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(nonPdfWithPdfCspRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
   });
 
   it('resolves linked portrait media, fails over across thumb/portrait/media/WebP candidates, keeps >300 KiB portrait PNGs, omits default Kinloom credit, and enforces living-person privacy fail-closed', async () => {

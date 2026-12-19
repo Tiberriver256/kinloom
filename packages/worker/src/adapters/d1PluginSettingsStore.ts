@@ -7,24 +7,7 @@ import {
   type StoredPluginSettingsRecord,
 } from '@kinloom/core';
 import type { D1Database, D1PreparedStatement } from '../types.js';
-import { withTransientD1Retry } from './d1/sqlHelpers.js';
-
-function collectErrorMessages(error: unknown): string[] {
-  const parts: string[] = [];
-  if (error instanceof Error) {
-    parts.push(error.message);
-    if ('cause' in error && error.cause !== undefined) {
-      parts.push(error.cause instanceof Error ? error.cause.message : String(error.cause));
-    }
-  } else {
-    parts.push(String(error));
-  }
-  return parts;
-}
-
-function isMissingTableError(error: unknown): boolean {
-  return collectErrorMessages(error).some((text) => text.toLowerCase().includes('no such table'));
-}
+import { isMissingTableError, withTransientD1Retry } from './d1/sqlHelpers.js';
 
 function parseValuesJson(raw: string): Record<string, PluginSettingScalarValue> {
   try {

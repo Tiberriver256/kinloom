@@ -66,37 +66,6 @@
   outline-offset: 2px;
 }
 
-.evidence-gap-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border: var(--border-width-thin) solid var(--accent-primary);
-  border-radius: var(--radius-md);
-  background: var(--badge-memory-bg);
-  color: var(--badge-memory-fg);
-  font-family: inherit;
-  font-size: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.evidence-gap-cta:focus-visible {
-  outline: var(--border-width-emphasis) solid var(--action-focus);
-  outline-offset: 2px;
-}
-
-.evidence-gap-cta[aria-pressed="true"] {
-  background: var(--surface-header);
-  border-color: var(--surface-header);
-  color: var(--text-inverse);
-}
-
-.evidence-gap-cta strong {
-  color: inherit;
-}
-
 /* Discrepancy Cards — Headline-Led Editorial Grid */
 .evidence-discrepancy-grid {
   display: grid;
@@ -648,12 +617,6 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .evidence-gap-cta:hover {
-    background: var(--surface-linen);
-    border-color: var(--surface-header);
-    color: var(--surface-header);
-  }
-
   .scan-thumb-card:hover {
     transform: translateY(-2px);
   }
@@ -895,11 +858,6 @@
 
   .evidence-skeleton-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .evidence-gap-cta {
-    min-height: var(--control-height-touch);
-    padding: 4px 10px;
   }
 
   .evidence-pagination-bar :global(.pill-btn),

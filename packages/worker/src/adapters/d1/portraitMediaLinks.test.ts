@@ -459,4 +459,36 @@ describe('portrait_media_links projection table (Miniflare D1)', () => {
       linksInserted: 1,
     });
   });
+
+  it('falls back cleanly when D1 wraps a pre-0019 missing entity_cursor_id error in Error.cause', async () => {
+    const db = (await mf.getD1Database('PRE_0019_DB')) as unknown as D1Database;
+    let injected = false;
+    const wrappedDb: D1Database = {
+      ...db,
+      prepare(sql: string) {
+        const stmt = db.prepare(sql);
+        if (!injected && sql.includes('entity_cursor_id')) {
+          return {
+            ...stmt,
+            bind: (...values: unknown[]) => stmt.bind(...values),
+            first: async () => {
+              injected = true;
+              throw new Error('D1_ERROR', {
+                cause: new Error(
+                  'SQLITE_ERROR: table portrait_media_links_meta has no column named entity_cursor_id'
+                ),
+              });
+            },
+          };
+        }
+        return stmt;
+      },
+      batch: (statements) => db.batch(statements),
+      exec: (sql) => db.exec(sql),
+    };
+
+    const result = await backfillPortraitMediaLinks(wrappedDb, { nowIso: '2026-12-10T13:06:00Z' });
+    expect(injected).toBe(true);
+    expect(result.complete).toBe(true);
+  });
 });

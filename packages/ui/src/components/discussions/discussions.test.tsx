@@ -2641,4 +2641,120 @@ describe('Discussion Mode UI on PersonPage', () => {
     });
     expect(placeContainer.textContent).toContain(firstPlace.name);
   });
+
+  it('opens, highlights, and scrolls to a deep-linked narrative discussion thread on PersonPage', async () => {
+    const narThread: DiscussionThread = {
+      thread_id: 'thr_nar_deep',
+      entity_type: 'narrative',
+      entity_id: 'nar_bio',
+      revision_id: 4,
+      anchor_kind: 'text_quote',
+      anchor: {
+        kind: 'text_quote',
+        field: 'body_md',
+        exact: 'taught piano in Cedar Falls',
+        prefix: 'Clara Alder ',
+        suffix: ' alongside Thomas Alder.',
+        revision_id: 4,
+      },
+      thread_kind: 'research_request',
+      status: 'answered',
+      author_name: 'Sidney Jones',
+      author_key: 'usr_sidney',
+      notify_on_complete: true,
+      claimed_by_name: 'Zhang Wei',
+      resolution_summary: 'Verified in Cedar Falls school ledger.',
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-06-02T12:00:00.000Z',
+      updated_at: '2026-06-02T13:00:00.000Z',
+      completed_at: '2026-06-02T13:00:00.000Z',
+      comments: [
+        {
+          comment_id: 'cmt_nar_1',
+          thread_id: 'thr_nar_deep',
+          author_name: 'Sidney Jones',
+          author_key: 'usr_sidney',
+          author_role: 'viewer',
+          body_md: 'Where is the Cedar Falls ledger held?',
+          is_resolution: false,
+          created_at: '2026-06-02T12:00:00.000Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+        {
+          comment_id: 'cmt_nar_2',
+          thread_id: 'thr_nar_deep',
+          author_name: 'Zhang Wei',
+          author_key: 'usr_zhang',
+          author_role: 'editor',
+          body_md: 'Verified in Cedar Falls school ledger.',
+          is_resolution: true,
+          created_at: '2026-06-02T13:00:00.000Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    };
+
+    const { client: baseClient } = createFakeDiscussionsClient([narThread]);
+    const client = {
+      ...baseClient,
+      listDiscussions: vi.fn(async () => ({
+        entity_type: 'person' as const,
+        entity_id: 'per_clara',
+        current_revision_id: 7,
+        entity_revisions: { 'narrative.nar_bio': 4 },
+        threads: [narThread],
+      })),
+    };
+
+    const scrollSpy = vi.fn();
+    const origScrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollSpy,
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      if (origScrollDescriptor) {
+        Object.defineProperty(Element.prototype, 'scrollIntoView', origScrollDescriptor);
+      } else {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      }
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1&thread=thr_nar_deep']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE} discussionsClient={client}>
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    // Deep-linked narrative thread card is active and scrolled into view
+    const card = container.querySelector<HTMLElement>('#discussion-thread-thr_nar_deep');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain('Verified in Cedar Falls school ledger.');
+    expect(card?.querySelector('button[aria-pressed="true"]')).not.toBeNull();
+    expect(scrollSpy).toHaveBeenCalled();
+
+    // Quoted text inside narrative.nar_bio is highlighted across inline nodes and marked active
+    const bioRegion = container.querySelector<HTMLElement>('[data-discussion-field="narrative.nar_bio"]');
+    expect(bioRegion).not.toBeNull();
+    const activeMarks = [...(bioRegion?.querySelectorAll('button[aria-pressed="true"]') ?? [])];
+    expect(activeMarks.length).toBeGreaterThan(0);
+    expect(activeMarks.map((el) => el.textContent ?? '').join('')).toContain('taught piano');
+  });
 });

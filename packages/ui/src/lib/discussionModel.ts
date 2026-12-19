@@ -343,8 +343,14 @@ export function buildDiscussionEntityHref(
       return `/evidence${qs}`;
     case 'media':
       return `/evidence${qs}`;
-    case 'narrative':
-      return `/person/${slugOrId}${qs}`;
+    case 'narrative': {
+      const entitySlug = item.entity_slug.trim();
+      const entityId = item.entity_id.trim();
+      if (entitySlug.length > 0 && entitySlug !== entityId) {
+        return `/person/${encodeURIComponent(entitySlug)}${qs}`;
+      }
+      return `/${qs}`;
+    }
     default: {
       const _exhaustive: never = item.entity_type;
       return _exhaustive;
