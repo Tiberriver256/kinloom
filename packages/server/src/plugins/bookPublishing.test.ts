@@ -1065,7 +1065,7 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     );
     expect(interiorPdfRes.status).toBe(200);
     expect(interiorPdfRes.headers.get('content-type')).toBe('application/pdf');
-    expect(interiorPdfRes.headers.get('cache-control')).toBe('no-store');
+    expect(interiorPdfRes.headers.get('cache-control')).toBe('private, no-store');
     const pdfInfo = inspectPdfPrepress(new Uint8Array(await interiorPdfRes.arrayBuffer()));
     expect(pdfInfo.validHeader).toBe(true);
     expect(pdfInfo.pageCount).toBe(24);
