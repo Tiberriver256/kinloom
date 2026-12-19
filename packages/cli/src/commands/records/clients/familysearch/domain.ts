@@ -942,7 +942,7 @@ function hasControlCharacter(value: string): boolean {
   return false;
 }
 
-function assertAllowedFamilySearchOrigin(rawOrigin: string, label: string): string {
+export function assertAllowedFamilySearchOrigin(rawOrigin: string, label: string): string {
   const trimmed = rawOrigin.trim();
   if (!trimmed || hasControlCharacter(rawOrigin)) {
     throw new FamilySearchError(
