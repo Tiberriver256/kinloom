@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAhnentafelPedigreeCharts,
   buildBranchLegend,
+  buildSafeAncestralKinshipMaps,
   type ContinuationGeometryConfig,
   classifyProofPrintLayout,
   compareEdtfDates,
@@ -11,6 +12,7 @@ import {
   computeGenerationalModel,
   deduplicateChronologicalEvents,
   extractEdtfYear,
+  groupScopedPeopleIntoChapters,
   packPedigreeChartsIntoPlates,
   paginateBiographyContinuationPages,
   parseEdtfSortDate,
@@ -19,6 +21,7 @@ import {
   type SelectedInlineProofExhibit,
   selectInlineBiographyProofMedia,
   selectPersonNarratives,
+  selectScopedPeople,
   simulateContinuationVerticalPt,
   sortEventsChronologically,
 } from './bookDataModel.js';
@@ -1628,5 +1631,199 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(comparePeopleChronologically(datedSameYear, undatedSameYear, sortYears)).toBeLessThan(0);
     expect(comparePeopleChronologically(undatedSameYear, datedSameYear, sortYears)).toBeGreaterThan(0);
     expect(comparePeopleChronologically(datedSameYear, sameNameLaterId, sortYears)).toBeLessThan(0);
+  });
+
+  it('scopes people by branchId and rootPersonId ancestor traversal and sorts oldest-to-youngest', () => {
+    const grandparent = makePerson('p-gp', 'Sidney Jones', '1810-03-01', 'oakwood', {
+      lineage_group: 'founders',
+    });
+    const parent = makePerson('p-par', 'Alex Garcia', '1840-06-12', 'oakwood', {
+      lineage_group: 'settlers',
+    });
+    const child = makePerson('p-ch', 'Zhang Wei', '1870-09-20', 'pine', {
+      surname: 'Jones',
+      lineage_group: 'modern',
+    });
+    const unrelated = makePerson('p-unrel', 'Morgan Reed', '1825-01-01', 'cedar', {
+      lineage_group: 'collateral',
+    });
+
+    const kinship: KinshipEdge[] = [
+      { from: 'p-gp', to: 'p-par', relation: 'parent' },
+      { from: 'p-par', to: 'p-ch', relation: 'parent' },
+    ];
+    const siteConfig = {
+      branches: [
+        {
+          id: 'oakwood',
+          label: 'Oakwood Line',
+          lineageGroups: ['founders'],
+          surnames: ['Jones'],
+        },
+      ],
+      lineageSections: [],
+    } as unknown as KinloomSiteConfig;
+
+    // Branch filter matches by branch, lineageGroups, and configured surnames
+    const branchScoped = selectScopedPeople({
+      people: [child, unrelated, parent, grandparent],
+      kinship,
+      events: [],
+      siteConfig,
+      branchId: 'oakwood',
+    });
+    expect(branchScoped.people.map((p) => p.id)).toEqual(['p-gp', 'p-par', 'p-ch']);
+    expect(branchScoped.sortYears.get('p-gp')).toBe(1810);
+
+    // Root ancestor BFS retains root + ancestors only, sorted oldest-to-youngest
+    const ancestorScoped = selectScopedPeople({
+      people: [child, unrelated, parent, grandparent],
+      kinship,
+      events: [],
+      siteConfig,
+      rootPersonId: 'p-par',
+    });
+    expect(ancestorScoped.people.map((p) => p.id)).toEqual(['p-gp', 'p-par']);
+  });
+
+  it('groups scoped people into chapters with shared-branch guards and optional minimal-config fallback', () => {
+    const p1 = makePerson('p-1', 'Sidney Jones', '1820', 'oakwood', { lineage_group: 'shared-group' });
+    const p2 = makePerson('p-2', 'Alex Garcia', '1825', 'pine', { lineage_group: 'shared-group' });
+    const p3 = makePerson('p-3', 'Zhang Wei', '1830', 'cedar', { lineage_group: 'other' });
+
+    const configuredSite = {
+      branches: [
+        { id: 'oakwood', label: 'Oakwood', description: 'Oakwood branch description' },
+        { id: 'pine', label: 'Pine', description: 'Pine branch description' },
+      ],
+      lineageSections: [
+        {
+          id: 'sec-oak',
+          title: 'Oakwood -> Founders',
+          branchId: 'oakwood',
+          lineageGroups: ['shared-group'],
+        },
+        {
+          id: 'sec-pine',
+          title: 'Pine Founders',
+          subtitle: 'Explicit pine subtitle',
+          branchId: 'pine',
+          lineageGroups: ['shared-group'],
+        },
+      ],
+    } as unknown as KinloomSiteConfig;
+
+    // With branch description fallback enabled (IR compiler mode)
+    const irChapters = groupScopedPeopleIntoChapters([p1, p2, p3], configuredSite, {
+      minimalConfigFallbackFamilyName: 'Jones',
+      useBranchDescriptionFallback: true,
+    });
+    expect(irChapters.map((c) => c.id)).toEqual(['sec-oak', 'sec-pine', 'collateral-and-additional']);
+    expect(irChapters[0]?.title).toBe('Oakwood → Founders');
+    expect(irChapters[0]?.subtitle).toBe('Oakwood branch description');
+    expect(irChapters[0]?.people.map((p) => p.id)).toEqual(['p-1']);
+    expect(irChapters[1]?.people.map((p) => p.id)).toEqual(['p-2']);
+    expect(irChapters[2]?.people.map((p) => p.id)).toEqual(['p-3']);
+
+    // Without branch description fallback (HTML/EPUB compiler mode)
+    const htmlChapters = groupScopedPeopleIntoChapters([p1, p2], configuredSite);
+    expect(htmlChapters[0]?.subtitle).toBe('Biographical dossiers and archival records');
+
+    // Empty lineageSections: minimal-config fallback vs default chronicle fallback
+    const minimalSite = {
+      branches: [{ id: 'shared-group', label: 'Shared Branch Label' }],
+      lineageSections: [],
+    } as unknown as KinloomSiteConfig;
+
+    const singleGroupFallback = groupScopedPeopleIntoChapters([p1, p2], minimalSite, {
+      minimalConfigFallbackFamilyName: 'Jones',
+    });
+    expect(singleGroupFallback).toHaveLength(1);
+    expect(singleGroupFallback[0]?.title).toBe('Jones Biographical Chronicles');
+
+    const multiGroupFallback = groupScopedPeopleIntoChapters([p1, p2, p3], minimalSite, {
+      minimalConfigFallbackFamilyName: 'Jones',
+    });
+    expect(multiGroupFallback.map((c) => c.title)).toEqual(['Shared Branch Label', 'other']);
+
+    const htmlEmptySections = groupScopedPeopleIntoChapters([p1, p2], minimalSite);
+    expect(htmlEmptySections).toHaveLength(1);
+    expect(htmlEmptySections[0]?.id).toBe('chronicle');
+    expect(htmlEmptySections[0]?.title).toBe('Documented Family Lineage');
+  });
+
+  it('builds privacy-safe ancestral kinship maps with configurable living-person handling', () => {
+    const deceasedParent = makePerson('p-dec', 'Sidney Jones', '1910-04-01', 'oakwood', {
+      death_edtf: '1985-06-01',
+      death_year: 1985,
+      is_living: false,
+    });
+    const rawLivingChild = makePerson('p-liv', 'Alex Garcia', '1990-05-15', 'oakwood', {
+      is_living: true,
+      portrait_url: 'https://archive.example.com/private-portrait.jpg',
+    });
+    const sanitizedLivingChild = makePerson('p-liv', 'Alex Garcia', '1990', 'oakwood', {
+      is_living: true,
+      portrait_url: null,
+    });
+    const rawOnlyLiving = makePerson('p-raw-liv', 'Zhang Wei', '2000-02-02', 'oakwood', {
+      is_living: true,
+    });
+
+    const kinship: KinshipEdge[] = [
+      { from: 'p-dec', to: 'p-liv', relation: 'parent' },
+      { from: 'p-dec', to: 'p-liv', relation: 'parent' }, // duplicate edge should be deduplicated
+      { from: 'p-dec', to: 'p-raw-liv', relation: 'parent' },
+    ];
+    const privacyConfig = {
+      livingCutoffYears: 110,
+      stripLivingPortraits: true,
+      stripLivingResidenceSpans: true,
+    } as unknown as KinloomSiteConfig['privacy'];
+
+    // Public mode (includeLiving: false): excludes all living people and edges involving them
+    const publicMaps = buildSafeAncestralKinshipMaps({
+      rawFullPeople: [deceasedParent, rawLivingChild, rawOnlyLiving],
+      rawFullKinship: kinship,
+      redactedPeople: [deceasedParent],
+      includeLiving: false,
+      preferRedactedPeopleWhenIncludingLiving: true,
+      privacyConfig,
+      referenceYear: 2026,
+    });
+    expect(publicMaps.redactedFullLivingIds.has('p-liv')).toBe(true);
+    expect(publicMaps.safeFullPersonById.has('p-dec')).toBe(true);
+    expect(publicMaps.safeFullPersonById.has('p-liv')).toBe(false);
+    expect(publicMaps.safeFullChildrenOf.get('p-dec')).toBeUndefined();
+
+    // Private mode preferring Tier-2-sanitized redactedPeople (bookIrCompiler.ts)
+    const irPrivateMaps = buildSafeAncestralKinshipMaps({
+      rawFullPeople: [deceasedParent, rawLivingChild, rawOnlyLiving],
+      rawFullKinship: kinship,
+      redactedPeople: [deceasedParent, sanitizedLivingChild],
+      includeLiving: true,
+      preferRedactedPeopleWhenIncludingLiving: true,
+      privacyConfig,
+      referenceYear: 2026,
+    });
+    expect(irPrivateMaps.safeFullPersonById.get('p-liv')?.portrait_url).toBeNull();
+    expect(irPrivateMaps.safeFullPersonById.has('p-raw-liv')).toBe(false);
+    expect(irPrivateMaps.safeFullChildrenOf.get('p-dec')?.map((p) => p.id)).toEqual(['p-liv']);
+    expect(irPrivateMaps.safeFullParentsOf.get('p-liv')?.map((p) => p.id)).toEqual(['p-dec']);
+
+    // Private mode reading rawFullPeople directly (compiler.ts)
+    const htmlPrivateMaps = buildSafeAncestralKinshipMaps({
+      rawFullPeople: [deceasedParent, rawLivingChild, rawOnlyLiving],
+      rawFullKinship: kinship,
+      includeLiving: true,
+      preferRedactedPeopleWhenIncludingLiving: false,
+      privacyConfig,
+      referenceYear: 2026,
+    });
+    expect(htmlPrivateMaps.safeFullPersonById.get('p-liv')?.portrait_url).toBe(
+      'https://archive.example.com/private-portrait.jpg'
+    );
+    expect(htmlPrivateMaps.safeFullPersonById.has('p-raw-liv')).toBe(true);
+    expect(htmlPrivateMaps.safeFullChildrenOf.get('p-dec')?.map((p) => p.id)).toEqual(['p-liv', 'p-raw-liv']);
   });
 });

@@ -1359,3 +1359,432 @@ export function formatDisplayRegisterNumber(raw: string): string {
     .replace(/^#/, '')
     .replace(/^(under\s+)#/i, '$1');
 }
+
+const CLAUSE_ABBREV_END_RE =
+  /(?:^|[\s.(])(?:(?:[A-Z]\.){1,3}[A-Z]|[A-Z]|U\.S|U\.K|D\.C|St|Mt|Ft|Ave|Rd|Blvd|Dr|Sr|Jr|Mr|Mrs|Ms|Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|No|Nos|Ed|Vol|Lib|Rev|Dea|Capt|Col|Gen|Maj|Lt|Sgt|Corp|Pvt|Hon|Prof|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|Dec|ca|c|pp|p|pg|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|Figs|Ch|Bk|Pt|Ser|Ln|Sh|approx|vs|etc)$/i;
+
+const CLAUSE_TRAILING_STOPWORD_RE =
+  /\s+(?:a|an|the|of|in|on|at|by|for|to|from|with|and|or|his|her|their|its|as|during|before|after|who|whom|whose|which|that|where|when|while|into|onto|upon|over|under|through|across|along|beside|between|among|within|without|against|toward|towards|around|about|near|since|until|was|were|is|are|had|has|have|being|been)$/i;
+
+/**
+ * Strips raw URLs, pipe-delimited asset links, long hex hashes, and raw Markdown
+ * emphasis wrappers from left-rail cameo captions/provenance so narrow `.dossier-rail`
+ * blocks never overflow horizontally or waste vertical lines on URLs.
+ */
+export function sanitizePortraitRailText(raw: string): string {
+  return raw
+    .replace(/\s*\|\s*https?:\/\/\S+/gi, '')
+    .replace(/\(\s*https?:\/\/[^\s)]+\s*\)/gi, '')
+    .replace(/\bhttps?:\/\/\S+/gi, '')
+    .replace(/,?\s*\b(?:IO_)?[0-9a-f]{24,}\b/gi, '')
+    .replace(/\s*->\s*/g, ' — ')
+    .replace(/\*+([^*]+)\*+/g, '$1')
+    .replace(/\*+/g, '')
+    .replace(/\s*[|;]+\s*$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Separates YAML single-newline full paragraphs (where two consecutive >=160-char prose
+ * lines end with terminal sentence punctuation + optional footnotes and begin a new
+ * capitalized paragraph) while leaving short hard-wrapped Markdown lines untouched.
+ */
+export function normalizeSingleNewlineMarkdownParagraphs(md: string): string {
+  const lines = md.split('\n');
+  if (lines.length <= 1) {
+    return md;
+  }
+  const isProseLine = (ln: string): boolean => {
+    const t = ln.trim();
+    return t.length > 0 && !/^#{1,6}\s/.test(t) && !/^>\s?/.test(t) && !/^[-*+]\s/.test(t);
+  };
+  const endsCompleteParagraph = (ln: string): boolean =>
+    /[.!?]["'”’)*]*(?:\s*\[\^[^\]]+\])*\s*$/.test(ln.trim());
+  const startsNewParagraph = (ln: string): boolean => /^(?:\*{1,2}|["“‘'])?[A-ZÀ-ÖØ-Þ]/.test(ln.trim());
+
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const cur = lines[i] ?? '';
+    out.push(cur);
+    const nxt = lines[i + 1];
+    if (
+      nxt !== undefined &&
+      isProseLine(cur) &&
+      isProseLine(nxt) &&
+      cur.trim().length >= 160 &&
+      endsCompleteParagraph(cur) &&
+      startsNewParagraph(nxt)
+    ) {
+      out.push('');
+    }
+  }
+  return out.join('\n');
+}
+
+export interface TrimTextToClauseBoundaryOptions {
+  /**
+   * Controls clause-boundary trimming strategy:
+   * - `'editorial'` (default, used by IR/Typst compiler): abbreviation-aware sentence/clause scan,
+   *   trailing stopword and abbreviated-title stripping, ellipsis fallback (`…`), and trailing-period
+   *   enforcement even when `raw.trim().length <= maxChars`.
+   * - `'basic'` (used by HTML/EPUB compiler): separator scan (`; `, ` · `, `, `, ` — `, ` – `) with
+   *   word/parenthesis fallback and no ellipsis or under-limit period insertion.
+   */
+  readonly mode?: 'editorial' | 'basic' | undefined;
+}
+
+/**
+ * Enforces a strict maximum character length at a clean clause/word boundary while
+ * keeping parentheses balanced (preventing unclosed parentheticals or uncapped run-ons).
+ */
+export function trimTextToClauseBoundary(
+  raw: string,
+  maxChars: number,
+  ensureTrailingPeriod = false,
+  options?: TrimTextToClauseBoundaryOptions
+): string {
+  const mode = options?.mode ?? 'editorial';
+  const trimmed = raw.trim();
+
+  if (mode === 'basic') {
+    if (!trimmed || trimmed.length <= maxChars) {
+      return trimmed;
+    }
+    let slice = trimmed.slice(0, maxChars);
+    const clauseMatch = Math.max(
+      slice.lastIndexOf('; '),
+      slice.lastIndexOf(' · '),
+      slice.lastIndexOf(', '),
+      slice.lastIndexOf(' — '),
+      slice.lastIndexOf(' – ')
+    );
+    if (clauseMatch >= Math.floor(maxChars * 0.55)) {
+      slice = slice.slice(0, clauseMatch);
+    } else {
+      const spIdx = slice.lastIndexOf(' ');
+      if (spIdx >= Math.floor(maxChars * 0.5)) {
+        slice = slice.slice(0, spIdx);
+      }
+    }
+    const openParens = (slice.match(/\(/g) ?? []).length;
+    const closeParens = (slice.match(/\)/g) ?? []).length;
+    if (openParens > closeParens) {
+      const lastOpen = slice.lastIndexOf('(');
+      if (lastOpen >= 24) {
+        slice = slice.slice(0, lastOpen);
+      }
+    }
+    const clean = slice
+      .replace(/[,;·:\s–—-]+$/g, '')
+      .replace(/\.+$/g, '')
+      .trim();
+    if (!clean) {
+      return trimmed.slice(0, maxChars).trim();
+    }
+    return ensureTrailingPeriod ? `${clean}.` : clean;
+  }
+
+  if (!trimmed) {
+    return '';
+  }
+  if (trimmed.length <= maxChars) {
+    if (!ensureTrailingPeriod) {
+      return trimmed;
+    }
+    return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+  }
+  const limit = Math.max(24, maxChars);
+  const minCut = Math.floor(limit * 0.54);
+  let cutIdx = -1;
+  let usedWordFallback = false;
+
+  for (const sep of ['. ', '; ', ' — ', ' – ', ', ']) {
+    let searchFrom = limit;
+    while (searchFrom >= minCut) {
+      const idx = trimmed.lastIndexOf(sep, searchFrom);
+      if (idx < minCut) break;
+      if (sep === '. ' && CLAUSE_ABBREV_END_RE.test(trimmed.slice(0, idx))) {
+        searchFrom = idx - 1;
+        continue;
+      }
+      cutIdx = idx;
+      if (sep === ', ' && ensureTrailingPeriod) {
+        usedWordFallback = true;
+      }
+      break;
+    }
+    if (cutIdx >= minCut) break;
+  }
+
+  if (cutIdx < minCut) {
+    const spaceIdx = trimmed.lastIndexOf(' ', limit);
+    if (spaceIdx >= minCut) {
+      cutIdx = spaceIdx;
+      usedWordFallback = true;
+    }
+  }
+
+  let slice = (cutIdx > 0 ? trimmed.slice(0, cutIdx) : trimmed.slice(0, limit))
+    .replace(/[,;·:\s–—-]+$/g, '')
+    .trim();
+  const openParens = (slice.match(/\(/g) ?? []).length;
+  const closeParens = (slice.match(/\)/g) ?? []).length;
+  if (openParens > closeParens) {
+    const lastOpen = slice.lastIndexOf('(');
+    if (lastOpen >= minCut * 0.7) {
+      slice = slice
+        .slice(0, lastOpen)
+        .replace(/[,;·:\s–—-]+$/g, '')
+        .trim();
+      usedWordFallback = true;
+    }
+  }
+  while (CLAUSE_TRAILING_STOPWORD_RE.test(slice) && slice.indexOf(' ') >= 16) {
+    slice = slice
+      .replace(CLAUSE_TRAILING_STOPWORD_RE, '')
+      .replace(/[,;·:\s–—-]+$/g, '')
+      .trim();
+    usedWordFallback = true;
+  }
+  if (
+    /\s+(?:Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|Mr|Mrs|Ms|Dr|Rev|Capt|Col|Gen|Maj|Lt|Sgt|Hon|Prof)\.?$/i.test(
+      slice
+    ) &&
+    slice.indexOf(' ') >= 16
+  ) {
+    slice = slice
+      .replace(
+        /\s+(?:Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|Mr|Mrs|Ms|Dr|Rev|Capt|Col|Gen|Maj|Lt|Sgt|Hon|Prof)\.?$/i,
+        ''
+      )
+      .replace(/[,;·:\s–—-]+$/g, '')
+      .trim();
+    usedWordFallback = true;
+  }
+  if (!usedWordFallback) {
+    slice = slice.replace(/\.+$/g, '').trim();
+  }
+  if (!slice) {
+    return trimmed.slice(0, limit).trim();
+  }
+  if (usedWordFallback) {
+    return `${slice.replace(/\.+$/g, '')}…`;
+  }
+  return ensureTrailingPeriod ? `${slice}.` : slice;
+}
+
+export interface SplitOversizedOpeningMarkdownParagraphOptions {
+  /**
+   * Controls splitting strategy:
+   * - `'raw-period'` (default, used by IR/Typst compiler): raw-character length check with
+   *   abbreviation-guarded backward period scan and attached footnote preservation.
+   * - `'balanced-markdown'` (used by HTML/EPUB compiler): `stripMarkdownToPlain` length measurement
+   *   with balanced parenthesis, bracket, and bold/italic marker checks.
+   */
+  readonly mode?: 'raw-period' | 'balanced-markdown' | undefined;
+}
+
+/**
+ * Splits an oversized opening Markdown prose paragraph at a clean sentence boundary
+ * (keeping trailing `[^source|media]` tokens attached to their sentence).
+ */
+export function splitOversizedOpeningMarkdownParagraph(
+  md: string,
+  maxChars = 1020,
+  options?: SplitOversizedOpeningMarkdownParagraphOptions
+): string {
+  const mode = options?.mode ?? 'raw-period';
+
+  if (mode === 'balanced-markdown') {
+    const normalized = md
+      .replace(/\r\n/g, '\n')
+      .replace(/(?:^|\n)[ \t]*(#{1,6}[ \t]+[^\n]+)(?=\n|$)/g, '\n\n$1\n\n')
+      .trim();
+    if (!normalized) {
+      return md;
+    }
+    const blocks = normalized
+      .split(/\n{2,}/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+
+    let targetIdx = -1;
+    for (let i = 0; i < blocks.length; i += 1) {
+      const b = blocks[i] ?? '';
+      if (/^#\s+/.test(b) && i === 0) continue;
+      if (/^#{1,6}\s+/.test(b) || /^>\s?/.test(b)) continue;
+      targetIdx = i;
+      break;
+    }
+    if (targetIdx < 0) {
+      return normalized;
+    }
+    const para = blocks[targetIdx] ?? '';
+    const totalPlainLen = stripMarkdownToPlain(para).length;
+    if (totalPlainLen <= maxChars) {
+      return normalized;
+    }
+
+    const minPlainPart1 = Math.max(200, Math.floor(maxChars * 0.4));
+    const minPlainPart2 = 120;
+    const sentenceBreakRe =
+      /(?<!\b[A-Z])(?<!\b(?:St|Dr|Sr|Jr|Mr|Mrs|Ms|Rev|Hon|Capt|Col|Lt|Gen|Gov|Prof|No|Nos|Ed|Vol|pp|p|ca|c|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|approx|vs|etc))[.!?]["'”’)*]*(?:\s*\[\^[^\]]+\])*\s+(?=(?:\*{1,2}|["“‘'])?[A-ZÀ-ÖØ-Þ0-9])/g;
+
+    const isBalancedMarkdownPrefix = (prefix: string): boolean => {
+      const openP = (prefix.match(/\(/g) ?? []).length;
+      const closeP = (prefix.match(/\)/g) ?? []).length;
+      if (openP !== closeP) return false;
+      const openB = (prefix.match(/\[/g) ?? []).length;
+      const closeB = (prefix.match(/\]/g) ?? []).length;
+      if (openB !== closeB) return false;
+      const doubleStars = (prefix.match(/\*\*/g) ?? []).length;
+      if (doubleStars % 2 !== 0) return false;
+      const singleStars = (prefix.replace(/\*\*/g, '').match(/\*/g) ?? []).length;
+      if (singleStars % 2 !== 0) return false;
+      return true;
+    };
+
+    let bestCut = -1;
+    let fallbackValidCut = -1;
+    for (const m of para.matchAll(sentenceBreakRe)) {
+      const matchStart = m.index ?? 0;
+      const matchText = m[0] ?? '';
+      const trimmedMatch = matchText.trimEnd();
+      const cutIdx = matchStart + trimmedMatch.length;
+      const prefix = para.slice(0, cutIdx).trim();
+      const suffix = para.slice(cutIdx).trim();
+      if (!prefix || !suffix) continue;
+      if (!isBalancedMarkdownPrefix(prefix)) continue;
+      const p1Len = stripMarkdownToPlain(prefix).length;
+      const p2Len = stripMarkdownToPlain(suffix).length;
+      if (p2Len < minPlainPart2) continue;
+      if (fallbackValidCut < 0 && p1Len >= 140) {
+        fallbackValidCut = cutIdx;
+      }
+      if (p1Len <= maxChars && p1Len >= minPlainPart1) {
+        bestCut = cutIdx;
+      }
+    }
+
+    const chosenCut = bestCut > 0 ? bestCut : fallbackValidCut <= maxChars ? fallbackValidCut : -1;
+    if (chosenCut <= 0) {
+      return normalized;
+    }
+
+    const part1 = para.slice(0, chosenCut).trim();
+    const part2 = para.slice(chosenCut).trim();
+    if (!part1 || !part2) {
+      return normalized;
+    }
+    blocks.splice(targetIdx, 1, part1, part2);
+    return blocks.join('\n\n');
+  }
+
+  const blocks = md.split(/\n\s*\n/);
+  const firstIdx = blocks.findIndex((b) => {
+    const t = b.trim();
+    return Boolean(t) && !t.startsWith('#') && !t.startsWith('>');
+  });
+  if (firstIdx < 0) return md;
+  const first = blocks[firstIdx]?.trim() ?? '';
+  if (first.length <= maxChars) return md;
+  const minSplit = Math.floor(maxChars * 0.48);
+  const maxSplit = Math.min(first.length - 80, maxChars);
+  let splitAt = -1;
+  for (let i = maxSplit; i >= minSplit; i -= 1) {
+    if (first[i] === '.' && first[i + 1] === ' ' && !CLAUSE_ABBREV_END_RE.test(first.slice(0, i))) {
+      // Advance past any immediately attached footnote token like `[^src_id]`
+      let endPos = i + 1;
+      const rest = first.slice(endPos);
+      const fnMatch = /^(\[\^[^\]]+\])+/.exec(rest);
+      if (fnMatch) {
+        endPos += fnMatch[0].length;
+      }
+      splitAt = endPos;
+      break;
+    }
+  }
+  if (splitAt < 0) return md;
+  const partA = first.slice(0, splitAt).trim();
+  const partB = first.slice(splitAt).trim();
+  if (!partA || !partB) return md;
+  const nextBlocks = [...blocks];
+  nextBlocks.splice(firstIdx, 1, partA, partB);
+  return nextBlocks.join('\n\n');
+}
+
+export interface BookCitationRegistry {
+  readonly canonicalSourceKey: (src: SourceRecord) => string;
+  readonly registerSource: (sourceId: string) => number | null;
+  readonly citedSourceNumbers: ReadonlyMap<string, number>;
+  readonly citedSourcesOrdered: readonly SourceRecord[];
+}
+
+export interface CreateBookCitationRegistryParams {
+  readonly sourceById: ReadonlyMap<string, SourceRecord>;
+  readonly getFormattedSource?: ((src: SourceRecord) => { readonly text: string }) | undefined;
+}
+
+/**
+ * Creates a citation deduplication and numbering registry for Evidence Explained endnotes.
+ * Filters out draft placeholder sources, normalizes NAID image and Internet Archive leaf
+ * identifiers to canonical keys, and keeps the longest formatted citation when duplicate
+ * source records collapse to the same canonical key.
+ */
+export function createBookCitationRegistry(params: CreateBookCitationRegistryParams): BookCitationRegistry {
+  const { sourceById } = params;
+  const getFormattedSource =
+    params.getFormattedSource ?? ((src: SourceRecord) => formatEvidenceExplainedSource(src, false));
+
+  const citedSourceNumbers = new Map<string, number>();
+  const citedSourceNumByCanonicalKey = new Map<string, number>();
+  const citedSourcesOrdered: SourceRecord[] = [];
+
+  const canonicalSourceKey = (src: SourceRecord): string => {
+    const formatted = getFormattedSource(src).text.toLowerCase().replace(/\s+/g, ' ').trim();
+    const naidImg = /naid\s+(\d+)[^;.]*image\s+(\d+)/i.exec(formatted);
+    if (naidImg?.[1] && naidImg[2]) {
+      return `naid:${naidImg[1]}:img:${naidImg[2]}`;
+    }
+    const iaLeaf = /\(([a-z0-9]{8,})\)/i.exec(formatted);
+    const leafNum = /leaf\s+(n?\d+)/i.exec(formatted);
+    if (iaLeaf?.[1] && leafNum?.[1]) {
+      return `ia:${iaLeaf[1]}:leaf:${leafNum[1]}`;
+    }
+    return formatted;
+  };
+
+  const registerSource = (sourceId: string): number | null => {
+    const src = sourceById.get(sourceId);
+    if (!src || isDraftPlaceholderSource(src)) {
+      return null;
+    }
+    const existing = citedSourceNumbers.get(sourceId);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const key = canonicalSourceKey(src);
+    const dupNum = citedSourceNumByCanonicalKey.get(key);
+    if (dupNum !== undefined) {
+      citedSourceNumbers.set(sourceId, dupNum);
+      const prevSrc = citedSourcesOrdered[dupNum - 1];
+      if (prevSrc && getFormattedSource(src).text.length > getFormattedSource(prevSrc).text.length) {
+        citedSourcesOrdered[dupNum - 1] = src;
+      }
+      return dupNum;
+    }
+    const next = citedSourcesOrdered.length + 1;
+    citedSourceNumbers.set(sourceId, next);
+    citedSourceNumByCanonicalKey.set(key, next);
+    citedSourcesOrdered.push(src);
+    return next;
+  };
+
+  return {
+    canonicalSourceKey,
+    registerSource,
+    citedSourceNumbers,
+    citedSourcesOrdered,
+  };
+}
