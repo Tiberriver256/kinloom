@@ -235,7 +235,6 @@ const DialogAndTopBarHarness: React.FC = () => {
           />
         }
         guideMenuNode={null}
-        onOpenSources={() => {}}
         onOpenSearch={ui.openSearch}
         onTopBarShare={() => {}}
         onToggleQuickTheme={() => {}}

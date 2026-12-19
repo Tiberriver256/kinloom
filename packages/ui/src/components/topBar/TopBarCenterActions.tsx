@@ -25,7 +25,6 @@ export interface TopBarCenterActionsProps {
   readonly accountMenuNode: React.ReactNode;
   readonly guideMenuNode: React.ReactNode;
   readonly singleKeyShortcutsEnabled?: boolean;
-  readonly onOpenSources: () => void;
   readonly onOpenSearch: () => void;
   readonly onTopBarShare: () => void;
   readonly onToggleQuickTheme: () => void;
@@ -51,7 +50,6 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
   accountMenuNode,
   guideMenuNode,
   singleKeyShortcutsEnabled = true,
-  onOpenSources,
   onOpenSearch,
   onTopBarShare,
   onToggleQuickTheme,
@@ -70,15 +68,6 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
         {activeYear}
       </Link>
     )}
-
-    <button
-      type="button"
-      className={cx(topBarStyles, 'topbar-utility-btn nav-pill-desktop-only')}
-      title="Sources — Browse original and derivative source transcriptions"
-      onClick={onOpenSources}
-    >
-      {KINLOOM_VOCABULARY.nav.sources}
-    </button>
 
     <button
       type="button"

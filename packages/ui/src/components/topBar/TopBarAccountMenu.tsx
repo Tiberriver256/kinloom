@@ -215,7 +215,7 @@ const AccountMobileNavItems: React.FC<{
   <>
     <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
       <button type="button" className={cx(wikiChromeStyles, 'topbar-account-item')} onClick={onOpenSources}>
-        {KINLOOM_VOCABULARY.nav.sources}
+        {KINLOOM_VOCABULARY.nav.sourceReader}
       </button>
     </li>
 

@@ -621,7 +621,6 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
           accountMenuNode={accountMenuNode}
           guideMenuNode={guideMenuNode}
           singleKeyShortcutsEnabled={ui.singleKeyShortcutsEnabled}
-          onOpenSources={actions.handleOpenSources}
           onOpenSearch={() => {
             menus.closeAllMenus();
             ui.openSearch();

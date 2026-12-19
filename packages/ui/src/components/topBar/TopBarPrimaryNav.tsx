@@ -41,20 +41,11 @@ interface MoreMenuEntry {
 function buildMoreMenuEntries(
   pathname: string,
   navPluginRoutes: readonly VisiblePluginNavRoute[],
-  includeEvidence: boolean,
   canViewRevisions: boolean,
   canViewResearchQueue: boolean,
   openResearchCount: number | null
 ): readonly MoreMenuEntry[] {
   const entries: MoreMenuEntry[] = [];
-  if (includeEvidence) {
-    entries.push({
-      key: 'evidence',
-      to: '/evidence',
-      label: KINLOOM_VOCABULARY.nav.evidence,
-      active: pathname === '/evidence',
-    });
-  }
   entries.push({
     key: 'kinship',
     to: '/kinship',
@@ -117,7 +108,6 @@ const MoreMenuLink: React.FC<{
 const TopBarMoreMenu: React.FC<{
   readonly pathname: string;
   readonly navPluginRoutes: readonly VisiblePluginNavRoute[];
-  readonly includeEvidence?: boolean;
   readonly canViewRevisions?: boolean;
   readonly canViewResearchQueue?: boolean;
   readonly openResearchCount?: number | null;
@@ -131,7 +121,6 @@ const TopBarMoreMenu: React.FC<{
 }> = ({
   pathname,
   navPluginRoutes,
-  includeEvidence = false,
   canViewRevisions = false,
   canViewResearchQueue = false,
   openResearchCount = null,
@@ -146,7 +135,6 @@ const TopBarMoreMenu: React.FC<{
   const entries = buildMoreMenuEntries(
     pathname,
     navPluginRoutes,
-    includeEvidence,
     canViewRevisions,
     canViewResearchQueue,
     openResearchCount
@@ -242,17 +230,13 @@ export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
           label={KINLOOM_VOCABULARY.nav.places}
           active={pathname === '/places' || pathname.startsWith('/place/')}
         />
-        {!isCompactDesktop && (
-          <>
-            <NavPillLink
-              to="/evidence"
-              label={KINLOOM_VOCABULARY.nav.evidence}
-              active={pathname === '/evidence'}
-              desktopOnly
-            />
-            <span className={cx(topBarStyles, 'nav-divider nav-pill-desktop-only')} aria-hidden="true" />
-          </>
-        )}
+        <NavPillLink
+          to="/evidence"
+          label={KINLOOM_VOCABULARY.nav.evidence}
+          active={pathname === '/evidence'}
+          desktopOnly
+        />
+        <span className={cx(topBarStyles, 'nav-divider nav-pill-desktop-only')} aria-hidden="true" />
 
         <NavPillLink to="/time" label={KINLOOM_VOCABULARY.nav.time} active={pathname === '/time'} />
         <NavPillLink to="/tree" label={KINLOOM_VOCABULARY.nav.tree} active={pathname === '/tree'} />
@@ -262,7 +246,6 @@ export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
           <TopBarMoreMenu
             pathname={pathname}
             navPluginRoutes={navPluginRoutes}
-            includeEvidence={isCompactDesktop}
             canViewRevisions={canViewRevisions}
             canViewResearchQueue={canViewResearchQueue}
             openResearchCount={openResearchCount}

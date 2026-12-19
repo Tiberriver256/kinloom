@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { COMMAND_BAR_QUICK_ACTIONS } from '../lib/searchPreview.js';
 import { formatEventCount, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
+import { EvidencePage } from '../pages/EvidencePage.js';
 import { PersonPage } from '../pages/PersonPage.js';
 import { TreePage } from '../pages/TreePage.js';
 import { ExplorerTopBar, resolveOverflowNavSection, resolveSharePageContext } from './ExplorerTopBar.js';
@@ -150,7 +151,7 @@ async function waitForLazySelector(
 }
 
 describe('ExplorerTopBar mobile & account menu behavior', () => {
-  it('renders compact account pill with initials and Primary Sources item inside menu when signed in', () => {
+  it('renders compact account pill with initials and Source Reader item inside menu when signed in', () => {
     const bundle = buildTestBundle([]);
     const dataSource: ArchiveDataSource = {
       loadArchive: async () => ({ bundle, etag: null, notModified: false }),
@@ -205,13 +206,13 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
 
     const menu = container.querySelector('.topbar-account-menu');
     expect(menu?.textContent).toContain('Morgan Reid');
-    expect(menu?.textContent).toContain('Sources');
+    expect(menu?.textContent).toContain('Source Reader');
     expect(menu?.textContent).toContain('Revision History');
     expect(menu?.textContent).toContain('Site Administration');
     expect(menu?.textContent).toContain('Sign Out');
 
     const sourcesItem = [...(menu?.querySelectorAll('button') ?? [])].find(
-      (b) => b.textContent?.trim() === 'Sources'
+      (b) => b.textContent?.trim() === 'Source Reader'
     );
     act(() => {
       sourcesItem?.click();
@@ -221,7 +222,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     unmount();
   });
 
-  it('renders mobile Archive menu with Sources when signed out', () => {
+  it('renders mobile Archive menu with Source Reader when signed out', () => {
     const bundle = buildTestBundle([]);
     const { container, unmount } = renderIntoDom(
       <MemoryRouter initialEntries={['/']}>
@@ -240,7 +241,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     });
 
     const menu = container.querySelector('.topbar-account-menu');
-    expect(menu?.textContent).toContain('Sources');
+    expect(menu?.textContent).toContain('Source Reader');
     expect(menu?.textContent).toContain('Evidence & Sources');
     expect(menu?.textContent).toContain('Kinship Finder');
     expect(menu?.textContent).not.toContain('Sign Out');
@@ -362,11 +363,10 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(archiveBtn?.getAttribute('aria-description')).toBe('Current section: Kinship');
     expect(archiveBtn?.className).toContain('topbar-menu-active-mobile');
     expect(kinshipView.container.querySelectorAll('nav[aria-label="Primary"] a.nav-axis')).toHaveLength(0);
-    const readingRoomBtn = [...kinshipView.container.querySelectorAll('header button')].find(
+    const desktopSourcesBtn = [...kinshipView.container.querySelectorAll('header button')].find(
       (b) => b.textContent?.trim() === 'Sources'
     );
-    expect(readingRoomBtn?.className).toContain('topbar-utility-btn');
-    expect(readingRoomBtn?.className).not.toContain('nav-pill ');
+    expect(desktopSourcesBtn).toBeUndefined();
     kinshipView.unmount();
 
     // Signed-in admin on /changes highlights Account menu trigger for both mobile and desktop
@@ -504,7 +504,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(searchCss).toContain('border-color: transparent;');
   });
 
-  it('moves Evidence, Kinship, and plugin routes into More on compact desktop (1024px-1279px) while keeping 5 primary links visible', () => {
+  it('keeps Evidence pinned on compact desktop (1024px-1279px) while moving Kinship into More', () => {
     const bundle = buildTestBundle([]);
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, 'matchMedia', {
@@ -531,23 +531,26 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       expect(directLinks.map((a) => a.textContent?.trim())).toEqual([
         'People',
         'Places',
+        'Evidence',
         'Time',
         'Tree',
         'Map',
       ]);
+      const evidenceLink = directLinks.find((a) => a.textContent?.trim() === 'Evidence');
+      expect(evidenceLink?.getAttribute('aria-current')).toBe('page');
 
       const moreBtn = container.querySelector<HTMLButtonElement>(
         'button[aria-label="More archive sections"]'
       );
       expect(moreBtn).not.toBeNull();
-      expect(moreBtn?.className).toContain('active');
+      expect(moreBtn?.className).not.toContain('active');
 
       act(() => {
         moreBtn?.click();
       });
 
       const moreMenu = container.querySelector('.topbar-more-menu');
-      expect(moreMenu?.textContent).toContain('Evidence');
+      expect(moreMenu?.textContent).not.toContain('Evidence');
       expect(moreMenu?.textContent).toContain('Kinship');
       unmount();
     } finally {
@@ -557,6 +560,70 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
         value: originalMatchMedia,
       });
     }
+  });
+
+  it('opens Source Reader from EvidenceBanner when readable documents exist and hides the button when none exist', async () => {
+    const bundle = buildTestBundle([]);
+    const dataSourceWithReadings: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle, etag: null, notModified: false }),
+      loadReadings: async () => ({
+        version: 1,
+        documents: {
+          src_1821: {
+            source_id: 'src_1821',
+            title: 'Oxford Vital Register',
+            author: 'Town Clerk',
+            provenance: 'Public Town Archive',
+            pages: [{ page: 1, label: 'Page 1', file: 'p1.txt', text: 'Clara Barton born Dec 25, 1821.' }],
+          },
+        },
+        event_page_map: {},
+      }),
+    };
+
+    const withReadings = renderIntoDom(
+      <MemoryRouter initialEntries={['/evidence']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle} dataSource={dataSourceWithReadings}>
+          <EvidencePage />
+          <SourceReaderDrawer />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const openReaderBtn = await waitForLazySelector(withReadings.container, '.evidence-source-reader-btn');
+    expect(openReaderBtn).not.toBeNull();
+    expect(openReaderBtn?.textContent?.trim()).toBe('Open Source Reader');
+
+    act(() => {
+      (openReaderBtn as HTMLButtonElement | null)?.focus();
+      (openReaderBtn as HTMLButtonElement | null)?.click();
+    });
+    expect(withReadings.container.querySelector('dialog[aria-label="Source Reader"][open]')).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(withReadings.container.querySelector('dialog[aria-label="Source Reader"][open]')).toBeNull();
+    expect(document.activeElement).toBe(openReaderBtn);
+    withReadings.unmount();
+
+    const emptyReadingsDataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle, etag: null, notModified: false }),
+      loadReadings: async () => ({ version: 1, documents: {}, event_page_map: {} }),
+    };
+
+    const withoutReadings = renderIntoDom(
+      <MemoryRouter initialEntries={['/evidence']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle} dataSource={emptyReadingsDataSource}>
+          <EvidencePage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(withoutReadings.container.querySelector('.evidence-source-reader-btn')).toBeNull();
+    withoutReadings.unmount();
   });
 });
 
@@ -1677,21 +1744,10 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       expect(document.querySelector('[data-testid="share-invite-modal"]')).toBeNull();
       expect(document.activeElement).toBe(shareBtn);
 
-      const sourcesBtn = [...desktopView.container.querySelectorAll<HTMLButtonElement>('header button')].find(
-        (btn) => btn.textContent?.trim() === KINLOOM_VOCABULARY.nav.sources
-      );
-      expect(sourcesBtn).not.toBeNull();
-      act(() => {
-        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-        sourcesBtn?.focus();
-        sourcesBtn?.click();
-      });
-      expect(document.querySelector('dialog[open]')).not.toBeNull();
-      act(() => {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      });
-      expect(document.querySelector('dialog[open]')).toBeNull();
-      expect(document.activeElement).toBe(sourcesBtn);
+      const desktopSourcesBtn = [
+        ...desktopView.container.querySelectorAll<HTMLButtonElement>('header button'),
+      ].find((btn) => btn.textContent?.trim() === KINLOOM_VOCABULARY.nav.sources);
+      expect(desktopSourcesBtn).toBeUndefined();
     } finally {
       desktopView.unmount();
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });

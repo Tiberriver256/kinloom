@@ -35,6 +35,8 @@ export interface EvidenceBannerProps {
   readonly linkedRecordScanCount: number;
   readonly mediaCount: number;
   readonly unverifiedCount: number;
+  readonly featuredDocumentId?: string | null;
+  readonly onOpenSourceReader?: (opts: { sourceId: string; page?: number; eventId?: string }) => void;
   readonly legendTrigger?: React.ReactNode;
 }
 
@@ -44,6 +46,8 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
   linkedRecordScanCount,
   mediaCount,
   unverifiedCount,
+  featuredDocumentId = null,
+  onOpenSourceReader,
   legendTrigger,
 }) => (
   <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(evidenceStyles, 'evidence-banner'))}>
@@ -54,6 +58,20 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
       </p>
     </div>
     <div className={cx(evidenceStyles, 'evidence-banner-side')}>
+      {featuredDocumentId && onOpenSourceReader && (
+        <button
+          type="button"
+          className={joinClasses(
+            cx(controlStyles, 'cta-btn-secondary'),
+            cx(evidenceStyles, 'evidence-source-reader-btn')
+          )}
+          onClick={() => {
+            onOpenSourceReader({ sourceId: featuredDocumentId });
+          }}
+        >
+          Open {KINLOOM_VOCABULARY.nav.sourceReader}
+        </button>
+      )}
       <div
         className={joinClasses(
           cx(atomStyles, 'folio-metrics'),

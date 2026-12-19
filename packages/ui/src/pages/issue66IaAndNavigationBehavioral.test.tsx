@@ -192,11 +192,11 @@ describe('Issue #66: IA topbar grouping, semantic disclosure, cross-object links
     );
     expect(navLinks.slice(0, 7)).toEqual(['People', 'Places', 'Evidence', 'Time', 'Tree', 'Map', 'Kinship']);
 
-    // Slide-over reader trigger uses canonical Sources label
+    // Desktop utility bar omits duplicate Sources button (Source Reader lives in /evidence and mobile menu)
     const sourcesBtn = Array.from(container.querySelectorAll('header button')).find(
       (b) => b.textContent?.trim() === 'Sources'
     );
-    expect(sourcesBtn).toBeDefined();
+    expect(sourcesBtn).toBeUndefined();
 
     // Mobile archive disclosure opens a semantic <ul> without role="menu" or role="menuitem"
     const menuTrigger = container.querySelector(
@@ -213,6 +213,7 @@ describe('Issue #66: IA topbar grouping, semantic disclosure, cross-object links
     expect(container.querySelector('[role="menuitem"]')).toBeNull();
     const listItems = container.querySelectorAll('nav[aria-label="Archive menu"] ul li');
     expect(listItems.length).toBeGreaterThanOrEqual(3);
+    expect(container.querySelector('nav[aria-label="Archive menu"]')?.textContent).toContain('Source Reader');
   });
 
   it('adds In Tree and Trace Kinship links on PersonPage, links Primary place in TreeFocusDrawer, and renders Cited by in SourceReaderDrawer', async () => {

@@ -353,17 +353,15 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
         right: Math.round(rect.right),
       };
     });
-    const readingRoom = [...document.querySelectorAll('header button')].find(
+    const desktopSources = [...document.querySelectorAll('header button')].find(
       (b) => b.textContent?.trim() === 'Sources'
     );
-    const readingRoomStyle = readingRoom ? window.getComputedStyle(readingRoom) : null;
     const yearEl = document.querySelector('header a[href^="/time?year="]');
     const yearRect = yearEl ? yearEl.getBoundingClientRect() : null;
     const lastNavRight = navLinks.at(-1)?.right ?? 0;
     return {
       navLinks,
-      readingRoomFont: readingRoomStyle?.fontFamily ?? '',
-      readingRoomRadius: readingRoomStyle?.borderRadius ?? '',
+      hasDesktopSources: Boolean(desktopSources),
       yearVisible: Boolean(yearRect && yearRect.width > 0),
       navToYearGap: yearRect ? Math.round(yearRect.left - lastNavRight) : null,
       headerHeight: Math.round(document.querySelector('header.topbar')?.getBoundingClientRect().height ?? 0),
@@ -379,8 +377,7 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
     expect(link.fontWeight, `Inactive nav ${link.text} weight`).toBe('500');
     expect(link.color, `Inactive nav ${link.text} color matches peers`).toBe(firstInactiveColor);
   }
-  expect(desktopTopbar.readingRoomFont).not.toContain('Newsreader');
-  expect(desktopTopbar.readingRoomRadius).toBe('4px');
+  expect(desktopTopbar.hasDesktopSources).toBe(false);
   expect(desktopTopbar.headerHeight).toBeLessThanOrEqual(64);
   if (desktopTopbar.yearVisible) {
     expect(desktopTopbar.navToYearGap ?? 0).toBeGreaterThanOrEqual(24);
