@@ -1,6 +1,13 @@
-import type { DocumentaryStory, MapStory, ScrollStory, SpecialtyStory, StoryCitation } from '@kinloom/core';
+import {
+  type DocumentaryStory,
+  type MapStory,
+  resolveEffectiveLiving,
+  type ScrollStory,
+  type SpecialtyStory,
+  type StoryCitation,
+} from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { AudioScrubBar } from '../../components/AudioScrubBar.js';
@@ -10,7 +17,9 @@ import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useOptionalArchiveUi } from '../../context/ArchiveUiContext.js';
+import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
+import { buildSafeMediaSessionArtwork, useMediaSession } from '../../hooks/useMediaSession.js';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import {
@@ -236,6 +245,7 @@ const DocumentaryPlayer: React.FC<{
   readonly story: DocumentaryStory;
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
+  const archiveData = useContext(ArchiveDataContext);
   const archiveUi = useOptionalArchiveUi();
   const singleKeyShortcutsEnabled = archiveUi?.singleKeyShortcutsEnabled ?? true;
   const reducedMotion = usePrefersReducedMotion();
@@ -329,6 +339,76 @@ const DocumentaryPlayer: React.FC<{
       return next;
     });
   }, []);
+
+  const storyPerson = story.personId
+    ? (archiveData?.peopleById.get(story.personId) ?? archiveData?.peopleBySlug.get(story.personId))
+    : undefined;
+  const privacy = archiveData?.siteConfig.privacy;
+  const referenceYear = privacy?.referenceYear ?? new Date().getUTCFullYear();
+  const isVerifiedDeceased = Boolean(
+    storyPerson &&
+      storyPerson.full_name.trim().toLowerCase() !== 'living' &&
+      !resolveEffectiveLiving(storyPerson, privacy, referenceYear)
+  );
+  const archiveTitle = archiveData?.siteConfig.site.title || 'Kinloom';
+  const documentaryArtwork = useMemo(
+    () =>
+      buildSafeMediaSessionArtwork({
+        candidateUrl: activeBeat?.media?.asset,
+        isLivingSubject: isVerifiedDeceased ? false : true,
+        baseUrl: archiveData?.baseUrl,
+      }),
+    [activeBeat?.media?.asset, isVerifiedDeceased, archiveData?.baseUrl]
+  );
+
+  useMediaSession({
+    active: Boolean(story.audio && activeBeat),
+    title: story.title,
+    artist: activeBeat ? `Beat ${beatIndex + 1} of ${story.beats.length}: ${activeBeat.title}` : archiveTitle,
+    album: archiveTitle,
+    artwork: documentaryArtwork,
+    playbackState: !story.audio ? 'none' : playing ? 'playing' : 'paused',
+    duration: totalDurationMs > 0 ? totalDurationMs / 1000 : undefined,
+    position: elapsedMs / 1000,
+    playbackRate,
+    handlers: {
+      play: () => {
+        setAudioError(null);
+        setPlaying(true);
+        if (audioRef.current) {
+          try {
+            const p = audioRef.current.play();
+            if (p && typeof p.catch === 'function') {
+              void p.catch(() => {});
+            }
+          } catch {
+            // jsdom does not implement HTMLMediaElement.prototype.play
+          }
+        }
+      },
+      pause: () => {
+        setPlaying(false);
+        if (audioRef.current) {
+          try {
+            audioRef.current.pause();
+          } catch {
+            // jsdom does not implement HTMLMediaElement.prototype.pause
+          }
+        }
+      },
+      previoustrack: () => {
+        selectBeat(beatIndex - 1);
+      },
+      nexttrack: () => {
+        selectBeat(beatIndex + 1);
+      },
+      seekto: (details) => {
+        if (typeof details?.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+          seekToTimeMs(details.seekTime * 1000);
+        }
+      },
+    },
+  });
 
   useEffect(() => {
     if (!playing || story.audio || !activeBeat) {

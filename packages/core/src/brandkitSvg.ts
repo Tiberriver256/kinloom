@@ -507,8 +507,19 @@ function estimateTextWidthPx(
   return raw * OG_WIDTH_SAFETY_FACTOR;
 }
 
+const TRAILING_JOIN_PUNCTUATION_CHAR = /[\s,;:·–—-]/u;
+
 function stripTrailingJoinPunctuation(value: string): string {
-  return value.replace(/[\s,;:·–—-]+$/u, '').trimEnd();
+  let end = value.length;
+  while (end > 0) {
+    const ch = value[end - 1];
+    if (ch !== undefined && TRAILING_JOIN_PUNCTUATION_CHAR.test(ch)) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return value.slice(0, end);
 }
 
 function truncateSingleOversizedWord(
@@ -803,6 +814,95 @@ function fitMetadataLine(metadataLine: string): {
   );
   const text = wrapped.lines[0]?.trim();
   return text ? { text, ...smallest } : null;
+}
+
+export const KINLOOM_PODCAST_ARTWORK_SIZE = 1400;
+
+export function renderPodcastArtworkSvg(options: {
+  readonly title: string;
+  readonly subtitle?: string | undefined;
+  readonly surface?: BrandSurface | undefined;
+  readonly accent?: string | undefined;
+  readonly customMarkInnerSvg?: string | undefined;
+}): string {
+  const size = KINLOOM_PODCAST_ARTWORK_SIZE;
+  const surface: BrandSurface = options.surface ?? 'parchment';
+  const accent = normalizeHex(options.accent, KINLOOM_BRAND_PALETTE.ochre);
+  const isNavy = surface === 'navy';
+  const bg = isNavy ? KINLOOM_BRAND_PALETTE.navy : KINLOOM_BRAND_PALETTE.parchment;
+  const cardBg = isNavy ? '#22344F' : KINLOOM_BRAND_PALETTE.ivory;
+  const effectiveAccent = isNavy ? deriveDarkModeFaviconAccent(accent, cardBg) : accent;
+  const ruleColor = isNavy ? KINLOOM_BRAND_PALETTE.ruleDark : KINLOOM_BRAND_PALETTE.ruleLight;
+  const innerRuleColor = isNavy ? '#2B3F5E' : '#E5DAC5';
+  const topBarColor = isNavy ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
+  const titleColor = isNavy ? KINLOOM_BRAND_PALETTE.inkInverse : KINLOOM_BRAND_PALETTE.inkPrimary;
+  const subtitleColor = isNavy ? KINLOOM_BRAND_PALETTE.inkInverseMuted : KINLOOM_BRAND_PALETTE.inkSecondary;
+  const markPrimary = isNavy ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
+
+  const markContent = options.customMarkInnerSvg
+    ? options.customMarkInnerSvg
+    : renderKinloomMarkPaths(markPrimary, effectiveAccent);
+
+  const serifBoldFont = `'Newsreader', Georgia, 'Times New Roman', serif`;
+  const serifMediumFont = `'Newsreader Medium', 'Newsreader', Georgia, 'Times New Roman', serif`;
+  const monoFont = `'IBM Plex Mono SemiBold', 'IBM Plex Mono', 'DejaVu Sans Mono', ui-monospace, monospace`;
+
+  const maxTextWidth = 1040;
+  const rawTitle = options.title.trim() || 'Kinloom';
+  const titleTiers: ReadonlyArray<{ readonly fontSize: number; readonly maxLines: number }> = [
+    { fontSize: 112, maxLines: 2 },
+    { fontSize: 96, maxLines: 2 },
+    { fontSize: 82, maxLines: 2 },
+    { fontSize: 74, maxLines: 3 },
+    { fontSize: 64, maxLines: 3 },
+  ];
+  let titleLines: readonly string[] = [rawTitle];
+  let titleFontSize = 64;
+  for (const tier of titleTiers) {
+    const wrapped = wrapTextByWidth(rawTitle, maxTextWidth, tier.fontSize, tier.maxLines, 'serif-bold');
+    titleLines = wrapped.lines;
+    titleFontSize = tier.fontSize;
+    if (!wrapped.truncated) {
+      break;
+    }
+  }
+  const titleLineHeight = Math.round(titleFontSize * 1.18);
+  const titleStartY = titleLines.length >= 3 ? 690 : titleLines.length === 2 ? 730 : 770;
+  const titleSvg = titleLines
+    .map(
+      (line, idx) =>
+        `<text x="${size / 2}" y="${titleStartY + idx * titleLineHeight}" text-anchor="middle" fill="${titleColor}" font-family="${serifBoldFont}" font-size="${titleFontSize}" font-weight="700">${escapeXml(line)}</text>`
+    )
+    .join('\n  ');
+
+  const lastTitleY = titleStartY + Math.max(0, titleLines.length - 1) * titleLineHeight;
+  const ruleY = lastTitleY + 56;
+
+  const rawSubtitle = options.subtitle?.trim() || 'Family History Podcast';
+  const wrappedSubtitle = wrapTextByWidth(rawSubtitle, maxTextWidth, 42, 2, 'serif-medium');
+  const subtitleStartY = ruleY + 78;
+  const subtitleSvg = wrappedSubtitle.lines
+    .map(
+      (line, idx) =>
+        `<text x="${size / 2}" y="${subtitleStartY + idx * 56}" text-anchor="middle" fill="${subtitleColor}" font-family="${serifMediumFont}" font-size="42" font-weight="500">${escapeXml(line)}</text>`
+    )
+    .join('\n  ');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" fill="none">
+  <rect x="0" y="0" width="${size}" height="${size}" fill="${bg}"/>
+  <rect x="64" y="64" width="${size - 128}" height="${size - 128}" fill="${cardBg}" stroke="${ruleColor}" stroke-width="3"/>
+  <rect x="86" y="86" width="${size - 172}" height="${size - 172}" stroke="${innerRuleColor}" stroke-width="1.5"/>
+  <rect x="64" y="64" width="${size - 128}" height="16" fill="${topBarColor}"/>
+  <rect x="64" y="64" width="440" height="16" fill="${effectiveAccent}"/>
+  <g transform="translate(556, 224) scale(12)">
+    ${markContent}
+  </g>
+  <text x="${size / 2}" y="582" text-anchor="middle" fill="${effectiveAccent}" font-family="${monoFont}" font-size="32" font-weight="600" letter-spacing="4.2">FAMILY ARCHIVE PODCAST</text>
+  ${titleSvg}
+  <line x1="520" y1="${ruleY}" x2="880" y2="${ruleY}" stroke="${effectiveAccent}" stroke-width="5" stroke-linecap="round"/>
+  ${subtitleSvg}
+</svg>
+`;
 }
 
 export function renderOgCardSvg(options: {

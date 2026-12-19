@@ -20,10 +20,15 @@
 
 import {
   type AccessControlStore,
+  type AssetHandler,
+  buildPodcastArtworkUrl,
   type Clock,
+  type DocumentaryStory,
+  DocumentaryStorySchema,
   type EntityReadStore,
   extractCollectionsFromEntityRows,
   extractPodcastEpisodes,
+  KINLOOM_PODCAST_ARTWORK_SIZE,
   type KinloomSiteConfig,
   type NonKinshipEntityType,
   normalizePodcastMediaKey,
@@ -33,11 +38,19 @@ import {
   type PodcastTokenResponse,
   type RevisionId,
   type RevisionLogStore,
+  renderPodcastArtworkSvg,
+  resolveBrandSpec,
   type StoredMediaObject,
+  StoryManifestSchema,
   serializePodcastFeedXml,
 } from '@kinloom/core';
 import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
+import type { OgImageCache, OgImageRasterizer } from '../http/pluginLifecycle.js';
+import {
+  computeOgBrandConfigHash,
+  DEFAULT_OG_RASTERIZE_TIMEOUT_MS,
+} from '../http/routes/privacyAndOgRoutes.js';
 import type { MediaService } from './mediaService.js';
 import { signPodcastToken, verifyPodcastToken } from './podcastToken.js';
 
@@ -49,7 +62,27 @@ export interface PodcastServiceDeps {
   readonly sessionSecret: string;
   readonly previousSessionSecret?: string | undefined;
   readonly mode: 'public' | 'private';
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly ogImageRasterizer?: OgImageRasterizer | undefined;
+  readonly ogImageCache?: OgImageCache | undefined;
 }
+
+export type PodcastArtworkResult =
+  | {
+      readonly status: 'png';
+      readonly bytes: Uint8Array;
+      readonly isPrivateCache: boolean;
+    }
+  | {
+      readonly status: 'stream';
+      readonly response: Response;
+      readonly isPrivateCache: boolean;
+    }
+  | {
+      readonly status: 'redirect';
+      readonly location: string;
+      readonly isPrivateCache: boolean;
+    };
 
 export type PodcastFeedResult =
   | {
@@ -75,6 +108,47 @@ export interface PodcastAudioResult {
 const VALID_KIND_SET = new Set<string>(PODCAST_EPISODE_KINDS);
 const PODCAST_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'narrative'];
 const MAX_IN_FLIGHT_PODCAST_LOADS = 8;
+const SAFE_STORY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+
+function isValidPngBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  );
+}
+
+async function rasterizePodcastArtworkWithTimeout(
+  rasterizer: OgImageRasterizer,
+  svg: string,
+  timeoutMs: number
+): Promise<Uint8Array> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`Podcast artwork rasterization timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      rasterizer.rasterizeSvgToPng(svg, {
+        width: KINLOOM_PODCAST_ARTWORK_SIZE,
+        height: KINLOOM_PODCAST_ARTWORK_SIZE,
+      }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
 
 interface CachedPodcastArchiveData {
   readonly headRevisionId: RevisionId;
@@ -140,8 +214,12 @@ export class PodcastService {
   private readonly sessionSecret: string;
   private readonly previousSessionSecret: string | undefined;
   private readonly mode: 'public' | 'private';
+  private readonly assetHandler: AssetHandler | undefined;
+  private readonly ogImageRasterizer: OgImageRasterizer | undefined;
+  private readonly ogImageCache: OgImageCache | undefined;
   private episodeCache: CachedPodcastArchiveData | null = null;
   private readonly inFlightEpisodeLoads = new Map<string, Promise<CachedPodcastArchiveData>>();
+  private artworkPngCache: Uint8Array | null = null;
 
   constructor(deps: PodcastServiceDeps) {
     this.repository = deps.repository;
@@ -151,6 +229,9 @@ export class PodcastService {
     this.sessionSecret = deps.sessionSecret;
     this.previousSessionSecret = deps.previousSessionSecret;
     this.mode = deps.mode;
+    this.assetHandler = deps.assetHandler;
+    this.ogImageRasterizer = deps.ogImageRasterizer;
+    this.ogImageCache = deps.ogImageCache;
   }
 
   async getPodcastToken(params: {
@@ -278,9 +359,56 @@ export class PodcastService {
     return this.siteConfig.privacy.referenceYear ?? this.clock.currentYear();
   }
 
+  private async loadDocumentaryStories(origin: string): Promise<readonly DocumentaryStory[]> {
+    const assetHandler = this.assetHandler;
+    if (!assetHandler) {
+      return [];
+    }
+    try {
+      const manifestUrl = new URL('/stories/stories-manifest.json', origin);
+      const manifestRes = await assetHandler.fetch(new Request(manifestUrl.toString(), { method: 'GET' }));
+      if (!manifestRes.ok) {
+        await manifestRes.body?.cancel().catch(() => undefined);
+        return [];
+      }
+      const rawManifest: unknown = await manifestRes.json();
+      const parsedManifest = StoryManifestSchema.safeParse(rawManifest);
+      if (!parsedManifest.success) {
+        return [];
+      }
+      const documentaryEntries = parsedManifest.data.stories.filter(
+        (entry) => entry.format === 'documentary' && SAFE_STORY_SLUG_PATTERN.test(entry.slug.trim())
+      );
+      if (documentaryEntries.length === 0) {
+        return [];
+      }
+      const loaded = await Promise.all(
+        documentaryEntries.map(async (entry): Promise<DocumentaryStory | null> => {
+          try {
+            const storyUrl = new URL(`/stories/${encodeURIComponent(entry.slug.trim())}.story.json`, origin);
+            const res = await assetHandler.fetch(new Request(storyUrl.toString(), { method: 'GET' }));
+            if (!res.ok) {
+              await res.body?.cancel().catch(() => undefined);
+              return null;
+            }
+            const rawStory: unknown = await res.json();
+            const parsedStory = DocumentaryStorySchema.safeParse(rawStory);
+            return parsedStory.success ? parsedStory.data : null;
+          } catch {
+            return null;
+          }
+        })
+      );
+      return loaded.filter((story): story is DocumentaryStory => story !== null);
+    } catch {
+      return [];
+    }
+  }
+
   private async loadCachedPodcastData(
     headRevisionId: RevisionId,
-    referenceYear: number
+    referenceYear: number,
+    origin: string
   ): Promise<CachedPodcastArchiveData> {
     if (
       this.episodeCache !== null &&
@@ -297,15 +425,18 @@ export class PodcastService {
     }
 
     const loadPromise = (async (): Promise<CachedPodcastArchiveData> => {
-      const loaded =
+      const [loaded, stories] = await Promise.all([
         typeof this.repository.loadActiveEntitiesByTypes === 'function'
-          ? await this.repository.loadActiveEntitiesByTypes(PODCAST_ENTITY_TYPES)
-          : await this.repository.loadActiveSnapshot();
+          ? this.repository.loadActiveEntitiesByTypes(PODCAST_ENTITY_TYPES)
+          : this.repository.loadActiveSnapshot(),
+        this.loadDocumentaryStories(origin),
+      ]);
       const collections = extractCollectionsFromEntityRows(loaded.entities, PODCAST_ENTITY_TYPES);
-      // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives).
+      // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives/stories).
       const episodes = extractPodcastEpisodes({
         people: collections.people,
         narratives: collections.narratives,
+        stories,
         privacy: this.siteConfig.privacy,
         referenceYear,
       });
@@ -333,9 +464,12 @@ export class PodcastService {
     return loadPromise;
   }
 
-  private async getEligibleAudioAllowlist(referenceYear: number): Promise<ReadonlySet<string>> {
+  private async getEligibleAudioAllowlist(
+    referenceYear: number,
+    origin: string
+  ): Promise<ReadonlySet<string>> {
     const headRevisionId = await this.repository.getHeadRevisionId();
-    const cached = await this.loadCachedPodcastData(headRevisionId, referenceYear);
+    const cached = await this.loadCachedPodcastData(headRevisionId, referenceYear, origin);
     return cached.eligibleAudioKeys;
   }
 
@@ -382,7 +516,7 @@ export class PodcastService {
       };
     }
 
-    const cached = await this.loadCachedPodcastData(headRevisionId, referenceYear);
+    const cached = await this.loadCachedPodcastData(headRevisionId, referenceYear, params.origin);
     const episodes =
       kinds.length === PODCAST_EPISODE_KINDS.length
         ? cached.episodes
@@ -397,12 +531,17 @@ export class PodcastService {
       token: verifiedToken,
       kinds,
     });
+    const artworkUrl = buildPodcastArtworkUrl({
+      siteOrigin: params.origin,
+      token: verifiedToken,
+    });
 
     const body = serializePodcastFeedXml(episodes, {
       title: podcastTitle,
       description: podcastDescription,
       siteOrigin: params.origin,
       selfFeedUrl,
+      artworkUrl,
       author: this.siteConfig.site.title,
       buildDate: this.clock.now(),
       token: verifiedToken,
@@ -418,6 +557,110 @@ export class PodcastService {
       etag: effectiveEtag,
       headRevisionId: cached.headRevisionId,
       body,
+      isPrivateCache,
+    };
+  }
+
+  async getArtworkPng(params: {
+    readonly origin: string;
+    readonly token: string | null;
+    readonly authenticatedUserEmail: string | null;
+    readonly headOnly: boolean;
+  }): Promise<PodcastArtworkResult> {
+    let isAuthenticatedUser = params.authenticatedUserEmail !== null;
+
+    if (params.token !== null && params.token.trim().length > 0) {
+      await this.verifyFeedToken({
+        token: params.token,
+        expectedOrigin: params.origin,
+      });
+      isAuthenticatedUser = true;
+    } else if (this.mode === 'private' && !isAuthenticatedUser) {
+      throw new KinloomHttpError(
+        401,
+        'UNAUTHORIZED',
+        'Authentication or a valid podcast feed token is required for private archive podcast artwork.'
+      );
+    }
+
+    const isPrivateCache = this.mode === 'private' || isAuthenticatedUser;
+
+    if (this.ogImageRasterizer) {
+      if (this.artworkPngCache) {
+        return {
+          status: 'png',
+          bytes: this.artworkPngCache,
+          isPrivateCache,
+        };
+      }
+      const cacheKey = `podcast-artwork-v1-${computeOgBrandConfigHash(this.siteConfig)}`;
+      if (this.ogImageCache) {
+        try {
+          const cached = await this.ogImageCache.get(cacheKey);
+          if (cached && isValidPngBytes(cached)) {
+            this.artworkPngCache = cached;
+            return {
+              status: 'png',
+              bytes: cached,
+              isPrivateCache,
+            };
+          }
+        } catch {
+          // Cache read failure falls through to rasterization.
+        }
+      }
+      try {
+        const spec = resolveBrandSpec(this.siteConfig);
+        const svg = renderPodcastArtworkSvg({
+          title: spec.title,
+          subtitle: spec.subtitle,
+          surface: spec.surface,
+          accent: spec.accent,
+        });
+        const bytes = await rasterizePodcastArtworkWithTimeout(
+          this.ogImageRasterizer,
+          svg,
+          DEFAULT_OG_RASTERIZE_TIMEOUT_MS
+        );
+        if (isValidPngBytes(bytes)) {
+          this.artworkPngCache = bytes;
+          if (this.ogImageCache) {
+            void this.ogImageCache.put(cacheKey, bytes).catch(() => undefined);
+          }
+          return {
+            status: 'png',
+            bytes,
+            isPrivateCache,
+          };
+        }
+      } catch {
+        // Rasterization failure falls back to /icon-512.png below.
+      }
+    }
+
+    if (this.assetHandler) {
+      try {
+        const iconUrl = new URL('/icon-512.png', params.origin);
+        const iconRes = await this.assetHandler.fetch(
+          new Request(iconUrl.toString(), { method: params.headOnly ? 'HEAD' : 'GET' })
+        );
+        const contentType = iconRes.headers.get('content-type')?.toLowerCase() ?? '';
+        if (iconRes.ok && contentType.includes('image/png')) {
+          return {
+            status: 'stream',
+            response: iconRes,
+            isPrivateCache,
+          };
+        }
+        await iconRes.body?.cancel().catch(() => undefined);
+      } catch {
+        // Fall through to redirect fallback below.
+      }
+    }
+
+    return {
+      status: 'redirect',
+      location: '/icon-512.png',
       isPrivateCache,
     };
   }
@@ -450,10 +693,10 @@ export class PodcastService {
       throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast audio enclosure was not found.');
     }
 
-    // Restrict /api/podcast/audio/* strictly to audio files referenced by eligible (non-living) narratives.
+    // Restrict /api/podcast/audio/* strictly to audio files referenced by eligible (non-living) narratives/stories.
     // Cached by (headRevisionId, referenceYear) so 206 byte-range chunk requests never reload the full snapshot.
     const referenceYear = this.resolveReferenceYear();
-    const eligibleAudioKeys = await this.getEligibleAudioAllowlist(referenceYear);
+    const eligibleAudioKeys = await this.getEligibleAudioAllowlist(referenceYear, params.origin);
     if (!eligibleAudioKeys.has(normalizedKey)) {
       throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast audio enclosure was not found.');
     }

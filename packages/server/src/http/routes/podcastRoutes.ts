@@ -103,6 +103,61 @@ export function createPodcastRouteHandler(deps: PodcastRouteHandlerDeps): HttpRo
       });
     }
 
+    if ((method === 'GET' || method === 'HEAD') && pathname === '/api/podcast/artwork.png') {
+      const headOnly = method === 'HEAD';
+      const authenticatedUserEmail = auth.principal.kind === 'user' ? auth.principal.email : null;
+      const artwork = await timeSpan(telemetry, 'bundle', () =>
+        podcastService.getArtworkPng({
+          origin: url.origin,
+          token: url.searchParams.get('token'),
+          authenticatedUserEmail,
+          headOnly,
+        })
+      );
+
+      const cacheControl = artwork.isPrivateCache ? 'private, no-store' : 'public, max-age=86400';
+      const baseHeaders: Record<string, string> = {
+        'cache-control': cacheControl,
+        'x-robots-tag': 'noindex, nofollow',
+        'referrer-policy': 'no-referrer',
+      };
+
+      if (artwork.status === 'png') {
+        const bodyBuffer = headOnly ? null : new Uint8Array(artwork.bytes).buffer;
+        return new Response(bodyBuffer, {
+          status: 200,
+          headers: {
+            ...baseHeaders,
+            'content-type': 'image/png',
+            'content-length': String(artwork.bytes.byteLength),
+          },
+        });
+      }
+
+      if (artwork.status === 'stream') {
+        const headers = new Headers(artwork.response.headers);
+        headers.set('content-type', 'image/png');
+        headers.set('cache-control', cacheControl);
+        headers.set('x-robots-tag', 'noindex, nofollow');
+        headers.set('referrer-policy', 'no-referrer');
+        if (headOnly) {
+          void artwork.response.body?.cancel().catch(() => {});
+        }
+        return new Response(headOnly ? null : artwork.response.body, {
+          status: 200,
+          headers,
+        });
+      }
+
+      return new Response(null, {
+        status: 302,
+        headers: {
+          ...baseHeaders,
+          location: artwork.location,
+        },
+      });
+    }
+
     if (
       (method === 'GET' || method === 'HEAD') &&
       segments.length >= 4 &&

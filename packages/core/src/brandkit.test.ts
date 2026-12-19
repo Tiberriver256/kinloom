@@ -12,6 +12,7 @@ import {
   renderIconSvg,
   renderLightFaviconSvg,
   renderOgCardSvg,
+  renderPodcastArtworkSvg,
   renderThemeInitScript,
   renderThemeInitScriptSource,
   resolveBrandSpec,
@@ -975,5 +976,20 @@ describe('brandkit core primitives', () => {
     });
     expect(mixedMega).toContain('Lead');
     expect(mixedMega).toContain('…');
+  });
+
+  it('strips trailing join punctuation in linear time for pathological whitespace and punctuation input', () => {
+    const start = performance.now();
+    const svg = renderPodcastArtworkSvg({
+      title: `Alder Family Archive, ${'--- '.repeat(250)}End`,
+      subtitle: `${'\t'.repeat(5000)}Alder · ${'—'.repeat(200)}`,
+    });
+    const elapsedMs = performance.now() - start;
+
+    expect(svg).toContain('viewBox="0 0 1400 1400"');
+    expect(svg).toContain('Alder Family Archive');
+    expect(svg).toContain('…');
+    expect(svg).not.toContain(',…');
+    expect(elapsedMs).toBeLessThan(1000);
   });
 });

@@ -1,7 +1,9 @@
-import type { MediaItem } from '@kinloom/core';
+import { type MediaItem, resolveEffectiveLiving } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
+import { ArchiveDataContext } from '../context/archiveDataContextCore.js';
+import { buildSafeMediaSessionArtwork, useMediaSession } from '../hooks/useMediaSession.js';
 import { cx } from '../lib/cx.js';
 import { formatDurationSeconds } from '../lib/formatDuration.js';
 import { buildNarrativeAudioDownload } from '../lib/narrativeAudioDownload.js';
@@ -197,15 +199,111 @@ function getPositiveDuration(seconds: number | null | undefined): number {
   return seconds !== undefined && seconds !== null && seconds > 0 ? seconds : 0;
 }
 
+function resolveArchivalMediaSessionArtwork(
+  media: MediaItem,
+  archiveData: React.ContextType<typeof ArchiveDataContext>
+) {
+  const linkedPersonIds = media.person_ids?.length
+    ? media.person_ids
+    : media.person_id
+      ? [media.person_id]
+      : [];
+  const privacy = archiveData?.siteConfig.privacy;
+  const referenceYear = privacy?.referenceYear ?? new Date().getUTCFullYear();
+  const allLinkedPeopleVerifiedDeceased =
+    linkedPersonIds.length > 0 &&
+    linkedPersonIds.every((pid) => {
+      const person = archiveData?.peopleById.get(pid);
+      if (!person) {
+        return false;
+      }
+      return (
+        person.full_name.trim().toLowerCase() !== 'living' &&
+        !resolveEffectiveLiving(person, privacy, referenceYear)
+      );
+    });
+  const candidatePoster = media.poster_url || media.thumb_file || null;
+  const resolvedCandidateArtwork =
+    allLinkedPeopleVerifiedDeceased && candidatePoster
+      ? resolveAssetUrl(candidatePoster, archiveData?.baseUrl)
+      : null;
+  return buildSafeMediaSessionArtwork({
+    candidateUrl: resolvedCandidateArtwork,
+    isLivingSubject: !allLinkedPeopleVerifiedDeceased,
+    baseUrl: archiveData?.baseUrl,
+  });
+}
+
+interface UseArchivalAudioMediaSessionOptions {
+  readonly media: MediaItem;
+  readonly archiveData: React.ContextType<typeof ArchiveDataContext>;
+  readonly active: boolean;
+  readonly isPlaying: boolean;
+  readonly currentTime: number;
+  readonly totalSec: number;
+  readonly playbackRate: number;
+  readonly onPlay: () => void;
+  readonly onPause: () => void;
+  readonly onSeek: (nextSeconds: number) => void;
+}
+
+function useArchivalAudioMediaSession({
+  media,
+  archiveData,
+  active,
+  isPlaying,
+  currentTime,
+  totalSec,
+  playbackRate,
+  onPlay,
+  onPause,
+  onSeek,
+}: UseArchivalAudioMediaSessionOptions): void {
+  const archiveTitle = archiveData?.siteConfig.site.title || 'Kinloom';
+  const archivalArtwork = useMemo(
+    () => resolveArchivalMediaSessionArtwork(media, archiveData),
+    [media, archiveData]
+  );
+
+  useMediaSession({
+    active,
+    title: media.caption || 'Oral History Recording',
+    artist: 'Oral History Recording',
+    album: archiveTitle,
+    artwork: archivalArtwork,
+    playbackState: !active ? 'none' : isPlaying ? 'playing' : 'paused',
+    duration: totalSec > 0 ? totalSec : undefined,
+    position: currentTime,
+    playbackRate,
+    handlers: {
+      play: onPlay,
+      pause: onPause,
+      seekbackward: (details) => {
+        onSeek(currentTime - (details?.seekOffset ?? 15));
+      },
+      seekforward: (details) => {
+        onSeek(currentTime + (details?.seekOffset ?? 15));
+      },
+      seekto: (details) => {
+        if (typeof details?.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+          onSeek(details.seekTime);
+        }
+      },
+    },
+  });
+}
+
 const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
   media,
   src,
   transcriptSrc,
   className,
 }) => {
+  const archiveData = useContext(ArchiveDataContext);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const initialDuration = getPositiveDuration(media.duration_seconds);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasActivated, setHasActivated] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState<number>(initialDuration);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -215,6 +313,7 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
   if (media.duration_seconds !== prevDurationProp) {
     setPrevDurationProp(media.duration_seconds);
     setIsPlaying(false);
+    setHasActivated(false);
     setCurrentTime(0);
     setDuration(initialDuration);
     setPlaybackError(null);
@@ -231,23 +330,46 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
     [duration]
   );
 
-  const togglePlay = useCallback(() => {
+  const startPlayback = useCallback(() => {
     const el = audioRef.current;
     if (!el) {
       return;
     }
-    if (isPlaying) {
-      el.pause();
-      setIsPlaying(false);
-      return;
-    }
     setPlaybackError(null);
     el.playbackRate = playbackRate;
+    setHasActivated(true);
     setIsPlaying(true);
-    void el.play().catch(() => {
-      setIsPlaying(false);
-    });
-  }, [isPlaying, playbackRate]);
+    try {
+      const playResult = el.play();
+      if (playResult && typeof playResult.catch === 'function') {
+        void playResult.catch(() => {
+          setIsPlaying(false);
+        });
+      }
+    } catch {
+      // jsdom does not implement HTMLMediaElement.prototype.play
+    }
+  }, [playbackRate]);
+
+  const pausePlayback = useCallback(() => {
+    const el = audioRef.current;
+    if (el) {
+      try {
+        el.pause();
+      } catch {
+        // jsdom does not implement HTMLMediaElement.prototype.pause
+      }
+    }
+    setIsPlaying(false);
+  }, []);
+
+  const togglePlay = useCallback(() => {
+    if (isPlaying) {
+      pausePlayback();
+      return;
+    }
+    startPlayback();
+  }, [isPlaying, pausePlayback, startPlayback]);
 
   const cycleSpeed = useCallback(() => {
     const idx = AUDIO_SPEEDS.indexOf(playbackRate);
@@ -262,6 +384,19 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
   const progressPct = totalSec > 0 ? Math.min(100, (currentTime / totalSec) * 100) : 0;
   const currentClock = formatAudioTimecode(currentTime);
   const totalClock = totalSec > 0 ? formatAudioTimecode(totalSec) : null;
+
+  useArchivalAudioMediaSession({
+    media,
+    archiveData,
+    active: hasActivated,
+    isPlaying,
+    currentTime,
+    totalSec,
+    playbackRate,
+    onPlay: startPlayback,
+    onPause: pausePlayback,
+    onSeek: seekToSeconds,
+  });
   const download = buildNarrativeAudioDownload({
     src,
     narrativeSlug: media.id,

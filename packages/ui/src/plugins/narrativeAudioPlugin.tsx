@@ -1,4 +1,10 @@
-import type { KinloomTutorialChapterInput, Narrative, Person } from '@kinloom/core';
+import {
+  type KinloomSiteConfig,
+  type KinloomTutorialChapterInput,
+  type Narrative,
+  type Person,
+  resolveEffectiveLiving,
+} from '@kinloom/core';
 import type React from 'react';
 import { initialsOf, resolveAssetUrl } from '../components/Atoms.js';
 import {
@@ -131,11 +137,18 @@ export function readNarrativeAudioMeta(narrative: Narrative | undefined): Narrat
   };
 }
 
-function isLivingPerson(person: Person | undefined): boolean {
+function isLivingPerson(
+  person: Person | undefined,
+  privacy?: Partial<KinloomSiteConfig['privacy']> | undefined
+): boolean {
   if (!person) {
     return false;
   }
-  return person.is_living || person.full_name === 'Living';
+  if (person.is_living || person.full_name.trim().toLowerCase() === 'living') {
+    return true;
+  }
+  const referenceYear = privacy?.referenceYear ?? new Date().getUTCFullYear();
+  return resolveEffectiveLiving(person, privacy, referenceYear);
 }
 
 const NARRATIVE_AUDIO_DOCS = {
@@ -190,13 +203,16 @@ export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions 
   const defaultNotesVoice = options.defaultNotesVoice ?? 'Kore';
 
   const renderNarrativeHeader = (ctx: KinloomUiPluginSlotContext): React.ReactNode => {
-    if (!ctx.narrative || isLivingPerson(ctx.person)) {
+    const privacy = ctx.siteConfig?.privacy;
+    if (!ctx.narrative || isLivingPerson(ctx.person, privacy)) {
       return null;
     }
     const meta = readNarrativeAudioMeta(ctx.narrative);
     if (!meta) {
       return null;
     }
+    const rawPortrait = ctx.person ? (ctx.person.thumb_url ?? ctx.person.portrait_url ?? null) : null;
+    const isVerifiedDeceasedPerson = Boolean(ctx.person && !isLivingPerson(ctx.person, privacy));
     const track: ActiveNarrativeAudioTrack = {
       narrativeId: ctx.narrative.id,
       narrativeSlug: ctx.narrative.slug,
@@ -211,6 +227,8 @@ export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions 
       editorNotesStart: meta.editor_notes_start_seconds ?? null,
       storyVoice: meta.story_voice ?? defaultStoryVoice,
       notesVoice: meta.notes_voice ?? defaultNotesVoice,
+      artworkUrl: isVerifiedDeceasedPerson && rawPortrait ? resolveAssetUrl(rawPortrait, ctx.baseUrl) : null,
+      isLivingSubject: ctx.person ? !isVerifiedDeceasedPerson : undefined,
     };
     return <NarrativeAudioMarginBar track={track} onboardingStepId={listenStepId} />;
   };

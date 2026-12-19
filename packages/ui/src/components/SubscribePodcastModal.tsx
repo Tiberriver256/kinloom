@@ -21,6 +21,7 @@ const EPISODE_KIND_OPTIONS: readonly {
   { id: 'biography', label: 'Biographies' },
   { id: 'family_story', label: 'Family Stories' },
   { id: 'memoir', label: 'Memoirs' },
+  { id: 'documentary', label: 'Documentaries' },
 ];
 
 export function buildPodcastFeedUrls(params: {

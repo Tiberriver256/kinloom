@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { KINLOOM_PODCAST_ARTWORK_SIZE, renderPodcastArtworkSvg } from '../brandkitSvg.js';
 import type { Narrative, RawPerson } from '../schemas/entities.js';
+import type { DocumentaryStory } from '../schemas/stories.js';
 import {
   extractPodcastEpisodes,
   normalizePodcastMediaKey,
@@ -8,7 +10,12 @@ import {
   resolveAudioMimeTypeFromPath,
   resolvePodcastEpisodeKind,
 } from './extractEpisodes.js';
-import { buildPodcastEnclosureUrl, formatItunesDuration, serializePodcastFeedXml } from './serializeRss.js';
+import {
+  buildPodcastArtworkUrl,
+  buildPodcastEnclosureUrl,
+  formatItunesDuration,
+  serializePodcastFeedXml,
+} from './serializeRss.js';
 
 function makePerson(overrides: Partial<RawPerson> & Pick<RawPerson, 'id' | 'slug' | 'full_name'>): RawPerson {
   return {
@@ -311,5 +318,263 @@ describe('podcast episode extraction and RSS serialization', () => {
     expect(minimalXml).toContain('<pubDate>Mon, 01 Jun 2026 00:00:00 GMT</pubDate>');
     expect(minimalXml).toContain('length="0"');
     expect(minimalXml).not.toContain('<itunes:duration>');
+  });
+
+  it('indexes non-living documentary stories, excludes living ones, and scrubs living names', () => {
+    const deceased = makePerson({
+      id: 'p-deceased',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      is_living: false,
+      birth_edtf: '1880-01-01',
+      death_edtf: '1950-01-01',
+    });
+    const living = makePerson({
+      id: 'p-living',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      is_living: true,
+      birth_edtf: '1992-06-18',
+      death_edtf: '',
+    });
+    const makeDocStory = (overrides: Partial<DocumentaryStory>): DocumentaryStory => ({
+      schemaVersion: 1,
+      id: 'doc-1',
+      slug: 'sidney-homestead-doc',
+      personId: 'p-deceased',
+      personName: 'Sidney Jones',
+      title: 'Sidney Homestead with Alex Garcia',
+      summary: 'A documentary narrated for Alex Garcia about the 1898 homestead.',
+      publishedAt: '2026-05-15T12:00:00.000Z',
+      author: 'Archive Desk',
+      citations: [],
+      format: 'documentary',
+      aspectRatio: '16:9',
+      audio: {
+        asset: '/media/audio/sidney-doc.mp3',
+        durationMs: 95_400,
+      },
+      beats: [
+        {
+          id: 'b-1',
+          title: 'Opening',
+          startMs: 0,
+          durationMs: 95_400,
+          narration: 'In 1898 the homestead was built.',
+          caption: 'The homestead',
+          citationIds: [],
+        },
+      ],
+      ...overrides,
+    });
+
+    const episodes = extractPodcastEpisodes({
+      people: [deceased, living],
+      narratives: [],
+      stories: [
+        makeDocStory({}),
+        makeDocStory({
+          id: 'doc-living',
+          slug: 'alex-doc',
+          personId: 'p-living',
+          personName: 'Alex Garcia',
+          title: 'Alex Living Story',
+          audio: { asset: '/media/audio/alex-doc.mp3', durationMs: 60_000 },
+        }),
+        makeDocStory({
+          id: 'doc-no-audio',
+          slug: 'silent-doc',
+          audio: undefined,
+        }),
+        makeDocStory({
+          id: 'doc-external-audio',
+          slug: 'external-doc',
+          audio: { asset: 'https://cdn.example.org/ext.mp3', durationMs: 60_000 },
+        }),
+      ],
+      referenceYear: 2026,
+      kinds: ['documentary'],
+    });
+
+    expect(episodes).toHaveLength(1);
+    const ep = episodes[0]!;
+    expect(ep.kind).toBe('documentary');
+    expect(ep.guid).toBe('kinloom:podcast:story:doc-1:audio/sidney-doc.mp3');
+    expect(ep.canonicalPath).toBe('/stories/sidney-homestead-doc');
+    expect(ep.mediaKey).toBe('audio/sidney-doc.mp3');
+    expect(ep.durationSeconds).toBe(95);
+    expect(ep.author).toBe('Sidney Jones');
+    expect(ep.title).not.toContain('Alex Garcia');
+    expect(ep.description).not.toContain('Alex Garcia');
+  });
+
+  it('emits channel itunes:image, RSS image, and optional item itunes:image tags', () => {
+    expect(buildPodcastArtworkUrl({ siteOrigin: 'https://archive.example.org/', token: 'v1.tok' })).toBe(
+      'https://archive.example.org/api/podcast/artwork.png?token=v1.tok'
+    );
+    expect(buildPodcastArtworkUrl({ siteOrigin: 'https://archive.example.org' })).toBe(
+      'https://archive.example.org/api/podcast/artwork.png'
+    );
+
+    const xml = serializePodcastFeedXml(
+      [
+        {
+          guid: 'kinloom:podcast:story:doc-1:audio/doc.mp3',
+          narrativeId: 'doc-1',
+          narrativeSlug: 'homestead',
+          kind: 'documentary',
+          title: 'Homestead Documentary',
+          description: 'A documentary story.',
+          author: 'Sidney Jones',
+          canonicalPath: '/stories/homestead',
+          mediaKey: 'audio/doc.mp3',
+          mimeType: 'audio/mpeg',
+          sizeBytes: 0,
+          durationSeconds: 120,
+          pubDateIso: '2026-05-15T12:00:00.000Z',
+          artworkUrl: 'https://archive.example.org/api/podcast/artwork.png?token=v1.tok',
+        },
+      ],
+      {
+        title: 'Test Family Archive Podcast',
+        description: 'Narrated archive stories',
+        siteOrigin: 'https://archive.example.org',
+        selfFeedUrl: 'https://archive.example.org/api/podcast/feed.xml?token=v1.tok',
+        artworkUrl: 'https://archive.example.org/api/podcast/artwork.png?token=v1.tok',
+        buildDate: new Date('2026-06-01T12:00:00.000Z'),
+        token: 'v1.tok',
+      }
+    );
+
+    expect(xml).toContain(
+      '    <itunes:image href="https://archive.example.org/api/podcast/artwork.png?token=v1.tok" />'
+    );
+    expect(xml).toContain('    <image>');
+    expect(xml).toContain(
+      '      <url>https://archive.example.org/api/podcast/artwork.png?token=v1.tok</url>'
+    );
+    expect(xml).toContain(
+      '      <itunes:image href="https://archive.example.org/api/podcast/artwork.png?token=v1.tok" />'
+    );
+    expect(xml).toContain('<podcast:locked>yes</podcast:locked>');
+    expect(xml).toContain('<itunes:block>yes</itunes:block>');
+  });
+
+  it('renders a 1400x1400 square podcast artwork SVG from brandkit options', () => {
+    const svg = renderPodcastArtworkSvg({
+      title: 'Alder Family Archive',
+      subtitle: 'Narrated Biographies & Stories',
+      surface: 'navy',
+      accent: '#2F5245',
+    });
+    expect(svg).toContain(`viewBox="0 0 ${KINLOOM_PODCAST_ARTWORK_SIZE} ${KINLOOM_PODCAST_ARTWORK_SIZE}"`);
+    expect(svg).toContain(`width="${KINLOOM_PODCAST_ARTWORK_SIZE}" height="${KINLOOM_PODCAST_ARTWORK_SIZE}"`);
+    expect(svg).toContain('Alder Family');
+    expect(svg).toContain('Archive');
+    expect(svg).toContain('FAMILY ARCHIVE PODCAST');
+  });
+
+  it('excludes cutoff-living (is_living: false) and living-personName documentary stories and strips XML control chars', () => {
+    const cutoffLiving = makePerson({
+      id: 'p-cutoff',
+      slug: 'jordan-cutoff',
+      full_name: 'Jordan Cutoff',
+      is_living: false,
+      birth_edtf: '1991-03-12',
+      death_edtf: '',
+    });
+    const episodes = extractPodcastEpisodes({
+      people: [cutoffLiving],
+      narratives: [],
+      stories: [
+        {
+          schemaVersion: 1,
+          id: 'doc-cutoff',
+          slug: 'cutoff-doc',
+          personId: 'p-cutoff',
+          personName: 'Jordan Cutoff',
+          title: 'Cutoff Doc',
+          summary: 'Must be excluded by resolveEffectiveLiving.',
+          publishedAt: '2026-05-15T12:00:00.000Z',
+          author: 'Archive Desk',
+          citations: [],
+          format: 'documentary',
+          aspectRatio: '16:9',
+          audio: { asset: '/media/audio/cutoff.mp3', durationMs: 60_000 },
+          beats: [
+            {
+              id: 'b-1',
+              title: 'Beat',
+              startMs: 0,
+              durationMs: 60_000,
+              narration: 'Beat',
+              caption: 'Beat',
+              citationIds: [],
+            },
+          ],
+        },
+        {
+          schemaVersion: 1,
+          id: 'doc-name-match',
+          slug: 'name-match-doc',
+          personId: 'unlisted-person-id',
+          personName: 'Jordan Cutoff',
+          title: 'Name Match Doc',
+          summary: 'Must be excluded because personName matches living person.',
+          publishedAt: '2026-05-15T12:00:00.000Z',
+          author: 'Archive Desk',
+          citations: [],
+          format: 'documentary',
+          aspectRatio: '16:9',
+          audio: { asset: '/media/audio/name-match.mp3', durationMs: 60_000 },
+          beats: [
+            {
+              id: 'b-1',
+              title: 'Beat',
+              startMs: 0,
+              durationMs: 60_000,
+              narration: 'Beat',
+              caption: 'Beat',
+              citationIds: [],
+            },
+          ],
+        },
+      ],
+      referenceYear: 2026,
+      kinds: ['documentary'],
+    });
+    expect(episodes).toHaveLength(0);
+
+    const xml = serializePodcastFeedXml(
+      [
+        {
+          guid: 'kinloom:podcast:n-xml:audio/xml.mp3',
+          narrativeId: 'n-xml',
+          narrativeSlug: 'xml-test',
+          kind: 'documentary',
+          title: 'Title with ]]> & \u0000\u0008<script>',
+          description: 'Desc with ]]> & \u000b\u001f control chars',
+          author: 'Sidney',
+          canonicalPath: '/stories/xml-test',
+          mediaKey: 'audio/xml.mp3',
+          mimeType: 'audio/mpeg',
+          sizeBytes: 100,
+          durationSeconds: 30,
+          pubDateIso: '2026-05-15T12:00:00.000Z',
+        },
+      ],
+      {
+        title: 'Test Feed',
+        description: 'Desc',
+        siteOrigin: 'https://archive.example.org',
+        selfFeedUrl: 'https://archive.example.org/api/podcast/feed.xml',
+        buildDate: new Date('2026-06-01T00:00:00.000Z'),
+      }
+    );
+    expect(xml).toContain('Title with ]]&gt; &amp; &lt;script&gt;');
+    expect(xml).not.toContain('\u0000');
+    expect(xml).not.toContain('\u0008');
+    expect(xml).not.toContain('\u000b');
+    expect(xml).not.toContain(']]>');
   });
 });

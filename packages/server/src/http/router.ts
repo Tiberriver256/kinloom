@@ -352,6 +352,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     sessionSecret: config.sessionSecret,
     previousSessionSecret: config.previousSessionSecret,
     mode,
+    assetHandler: config.ports.assetHandler,
+    ogImageRasterizer: config.ports.ogImageRasterizer,
+    ogImageCache: config.ports.ogImageCache,
   });
 
   const talkService = new TalkService({
