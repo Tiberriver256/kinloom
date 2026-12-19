@@ -92,9 +92,6 @@ export {
   type WranglerExecutor,
 } from './sync/types.js';
 export {
-  buildTempTokenCleanupSql,
-  buildTempTokenInsertSql,
-  generateTempToken,
   loadWranglerBindings,
   sqlLiteral,
   stripJsoncCommentsAndTrailingCommas,

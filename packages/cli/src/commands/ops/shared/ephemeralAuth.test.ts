@@ -468,6 +468,35 @@ describe('withEphemeralD1Auth lifecycle, invariants, and signal safety', () => {
     ).rejects.toThrow(/Unexpected wrangler D1 output/);
 
     await expect(
+      executeD1Sql(
+        {
+          repoDir,
+          configPath: path.join(repoDir, 'wrangler.jsonc'),
+          dbName: 'alder-db',
+          wranglerBin: 'wrangler',
+          execWrangler: async () => ({ stdout: '[]', stderr: '' }),
+        },
+        'SELECT 1;'
+      )
+    ).rejects.toThrow(/Empty wrangler D1 response/);
+
+    await expect(
+      executeD1Sql(
+        {
+          repoDir,
+          configPath: path.join(repoDir, 'wrangler.jsonc'),
+          dbName: 'alder-db',
+          wranglerBin: 'wrangler',
+          execWrangler: async () => ({
+            stdout: JSON.stringify([{ success: false, results: [] }]),
+            stderr: '',
+          }),
+        },
+        'SELECT 1;'
+      )
+    ).rejects.toThrow(/D1 statement failed/);
+
+    await expect(
       cleanupEphemeralD1Auth({
         target: {
           repoDir,

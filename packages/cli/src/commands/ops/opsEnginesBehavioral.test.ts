@@ -114,13 +114,8 @@ import type {
   WranglerExecutor,
 } from './sync/types.js';
 import {
-  buildTempTokenCleanupSql,
-  buildTempTokenInsertSql,
-  cleanupTempTokens,
   DEFAULT_BACKUP_TOKEN_LABEL,
-  generateTempToken,
   loadWranglerBindings,
-  mintTempTokens,
   resolveWranglerBin as resolveSyncWranglerBin,
   defaultWranglerExecutor as syncDefaultWranglerExecutor,
 } from './sync/wrangler.js';
@@ -2014,7 +2009,7 @@ describe('mediaDedupe/merge.ts, rewrite.ts, report.ts, and io.ts', () => {
 });
 
 describe('sync/wrangler.ts', () => {
-  it('parses wrangler.toml and wrangler.jsonc bindings, validates errors, runs defaultWranglerExecutor, and manages temp tokens', async () => {
+  it('parses wrangler.toml and wrangler.jsonc bindings, validates errors, and runs defaultWranglerExecutor', async () => {
     const emptyDir = await makeTempDir('kinloom-sync-w-empty-');
     expect(() => loadWranglerBindings(emptyDir)).toThrow(CliValidationError);
 
@@ -2103,49 +2098,6 @@ describe('sync/wrangler.ts', () => {
       { cwd: tomlDir, maxBufferBytes: 1024 * 1024, timeoutMs: 10_000 }
     );
     expect(subRes.stdout).toBe('sync-ok');
-
-    // Temp token SQL guards
-    expect(() =>
-      buildTempTokenInsertSql(
-        [{ tokenId: 'bad_id', tokenHash: 'abc', scope: 'read_backup' }],
-        '2026-01-01T00:00:00Z'
-      )
-    ).toThrow(/Refusing to mint temp token/);
-    expect(() => buildTempTokenCleanupSql([])).toThrow(/empty tokenIds/);
-    expect(() => buildTempTokenCleanupSql(['perm_token_1'])).toThrow(/SAFETY REFUSAL/);
-
-    const readTok = generateTempToken('read_backup');
-    expect(readTok.tokenId.startsWith('tmp_sync_read_')).toBe(true);
-
-    // D1 output validation in mintTempTokens / cleanupTempTokens
-    const badOutCtx = makeSyncContext(tomlDir, {
-      execWrangler: async () => ({ stdout: 'no array', stderr: '' }),
-    });
-    await expect(mintTempTokens(badOutCtx)).rejects.toThrow(/Unexpected wrangler D1 output/);
-
-    const emptyOutCtx = makeSyncContext(tomlDir, {
-      execWrangler: async () => ({ stdout: '[]', stderr: '' }),
-    });
-    await expect(mintTempTokens(emptyOutCtx)).rejects.toThrow(/Empty wrangler D1 response/);
-
-    const failStmtCtx = makeSyncContext(tomlDir, {
-      execWrangler: async () => ({ stdout: JSON.stringify([{ success: false }]), stderr: '' }),
-    });
-    await expect(mintTempTokens(failStmtCtx)).rejects.toThrow(/D1 statement failed/);
-
-    const leftoverCleanupCtx = makeSyncContext(tomlDir, {
-      execWrangler: async () => ({
-        stdout: JSON.stringify([
-          { success: true, results: [] },
-          { success: true, results: [{ count: 1 }] },
-          { success: true, results: [{ count: 1 }] },
-        ]),
-        stderr: '',
-      }),
-    });
-    await expect(cleanupTempTokens(leftoverCleanupCtx, [readTok.tokenId])).rejects.toThrow(
-      /1 temp token\(s\) still present/
-    );
   });
 });
 

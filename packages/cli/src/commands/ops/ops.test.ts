@@ -36,13 +36,10 @@ import { loadLocalArchiveRepo } from '../dataFiles.js';
 import {
   analyzeTreeHygiene,
   buildSanitizedLocalEntries,
-  buildTempTokenCleanupSql,
-  buildTempTokenInsertSql,
   checkUnknownYamlKeys,
   computeLifespan,
   computeSyncPlan,
   formatUnknownYamlKeyError,
-  generateTempToken,
   getTelemetryFilePath,
   indexRemoteSnapshot,
   inspectImageBuffer,
@@ -4748,7 +4745,7 @@ describe('ops/audit', () => {
 });
 
 describe('ops/sync', () => {
-  it('parses wrangler.jsonc with comments/trailing commas and validates safe temp-token cleanup SQL', async () => {
+  it('parses wrangler.jsonc with comments/trailing commas and CLI target parsers', async () => {
     const dir = await makeTempDir('kinloom-wrangler-');
     const jsonc = `{
       // Synthetic archive worker config
@@ -4775,23 +4772,6 @@ describe('ops/sync', () => {
 
     const overridden = loadWranglerBindings(dir, 'https://staging.example.org/');
     expect(overridden.baseUrl).toBe('https://staging.example.org');
-
-    const readTok = generateTempToken('read_backup');
-    const writeTok = generateTempToken('write_batch');
-    expect(readTok.tokenId.startsWith('tmp_sync_read_')).toBe(true);
-    expect(writeTok.tokenId.startsWith('tmp_sync_')).toBe(true);
-
-    const insertSql = buildTempTokenInsertSql([readTok, writeTok], '2026-11-25T18:00:00.000Z');
-    expect(insertSql).toContain(readTok.tokenId);
-    expect(insertSql).not.toContain(readTok.rawToken);
-
-    const cleanupSql = buildTempTokenCleanupSql([readTok.tokenId, writeTok.tokenId]);
-    expect(cleanupSql).toContain(`DELETE FROM agent_tokens WHERE token_id = '${readTok.tokenId}';`);
-    expect(cleanupSql).toContain(`DELETE FROM agent_tokens WHERE token_id = '${writeTok.tokenId}';`);
-    expect(cleanupSql).toContain("label = 'github-actions-nightly-backup'");
-
-    // Must refuse to delete any permanent/non-temp token ID.
-    expect(() => buildTempTokenCleanupSql(['tok_permanent_backup'])).toThrow('SAFETY REFUSAL');
 
     expect(parseEntityTypeList('narratives,places,people')).toEqual(['place', 'person', 'narrative']);
     expect(parseDeleteTargets('narrative:nar_old,event:evt_stale')).toEqual([
