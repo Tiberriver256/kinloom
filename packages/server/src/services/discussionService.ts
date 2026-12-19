@@ -18,6 +18,7 @@ import {
   type DiscussionThreadStatus,
   type EmailSender,
   type EntityReadStore,
+  entityLookupCompositeKey,
   type KinloomSiteConfig,
   type RawEvent,
   type ResearchQueueItem,
@@ -86,6 +87,15 @@ export interface DiscussionUserPreferences {
 const DEFAULT_WRITE_RATE_LIMIT_MAX = 30;
 const DEFAULT_WRITE_RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_PREVIEW_LENGTH = 400;
+const UNTYPED_SOURCE_CANDIDATE_KINDS = ['person', 'media', 'place', 'source'] as const;
+
+type DiscussionEntityKey = {
+  readonly entityType: DiscussionEntityType;
+  readonly entityId: string;
+};
+
+type EntityRowCache = Map<string, StoredEntityRow | null>;
+type RowLivingCache = Map<string, boolean>;
 
 function toPublicComment(stored: StoredDiscussionComment): DiscussionComment {
   return {
@@ -261,13 +271,216 @@ export class DiscussionService {
 
   private async loadEntityRowIncludingDeleted(
     entityType: DiscussionEntityType,
-    entityId: string
+    entityId: string,
+    rowCache?: EntityRowCache
   ): Promise<StoredEntityRow | null> {
+    if (rowCache) {
+      const composite = entityLookupCompositeKey(entityType, entityId);
+      if (rowCache.has(composite)) {
+        return rowCache.get(composite) ?? null;
+      }
+      const record = await this.repository.getEntity(entityType, entityId);
+      const row = record && !('edge' in record) ? record : null;
+      rowCache.set(composite, row);
+      return row;
+    }
     const record = await this.repository.getEntity(entityType, entityId);
     if (!record || 'edge' in record) {
       return null;
     }
     return record;
+  }
+
+  private async fetchEntityRowsIntoCache(
+    keys: readonly DiscussionEntityKey[],
+    rowCache: EntityRowCache
+  ): Promise<void> {
+    const missing: Array<{
+      readonly entityType: DiscussionEntityType;
+      readonly entityId: string;
+      readonly composite: string;
+    }> = [];
+    const seen = new Set<string>();
+    for (const key of keys) {
+      const composite = entityLookupCompositeKey(key.entityType, key.entityId);
+      if (rowCache.has(composite) || seen.has(composite)) {
+        continue;
+      }
+      seen.add(composite);
+      missing.push({ entityType: key.entityType, entityId: key.entityId, composite });
+    }
+    if (missing.length === 0) {
+      return;
+    }
+
+    if (this.repository.getEntitiesBatch) {
+      const batchMap = await this.repository.getEntitiesBatch(
+        missing.map((item) => ({ entityType: item.entityType, entityId: item.entityId }))
+      );
+      for (const item of missing) {
+        const record = batchMap.get(item.composite) ?? null;
+        rowCache.set(item.composite, record && !('edge' in record) ? record : null);
+      }
+      return;
+    }
+
+    const loaded = await Promise.all(
+      missing.map((item) => this.loadEntityRowIncludingDeleted(item.entityType, item.entityId))
+    );
+    for (let i = 0; i < missing.length; i += 1) {
+      const item = missing[i];
+      if (item) {
+        rowCache.set(item.composite, loaded[i] ?? null);
+      }
+    }
+  }
+
+  private collectTransitiveEventKeysFromRow(
+    entityType: DiscussionEntityType,
+    row: StoredEntityRow,
+    includeNarratives: boolean,
+    out: DiscussionEntityKey[]
+  ): void {
+    if (entityType === 'media') {
+      const parsed = safeParseEntityPayload('media', row.data);
+      if (parsed.success && parsed.data.event_id) {
+        out.push({ entityType: 'event', entityId: parsed.data.event_id });
+      }
+      return;
+    }
+    if (includeNarratives && entityType === 'narrative') {
+      if (row.data['living_redacted'] === true) {
+        return;
+      }
+      const eventIds = row.data['event_ids'];
+      if (Array.isArray(eventIds)) {
+        for (const evId of eventIds) {
+          if (typeof evId === 'string') {
+            out.push({ entityType: 'event', entityId: evId });
+          }
+        }
+      }
+    }
+  }
+
+  private collectTransitivePersonKeysFromRow(
+    entityType: DiscussionEntityType,
+    row: StoredEntityRow,
+    livingIds: ReadonlySet<string>,
+    includeAllKinds: boolean,
+    out: DiscussionEntityKey[]
+  ): void {
+    const addPerson = (personId: string): void => {
+      if (!livingIds.has(personId)) {
+        out.push({ entityType: 'person', entityId: personId });
+      }
+    };
+
+    if (entityType === 'media') {
+      const parsed = safeParseEntityPayload('media', row.data);
+      if (!parsed.success) {
+        return;
+      }
+      if (parsed.data.person_id) {
+        addPerson(parsed.data.person_id);
+      }
+      for (const pid of parsed.data.person_ids ?? []) {
+        addPerson(pid);
+      }
+      return;
+    }
+
+    if (entityType === 'event') {
+      const parsed = safeParseEntityPayload('event', row.data);
+      if (!parsed.success) {
+        return;
+      }
+      for (const participant of parsed.data.participants) {
+        addPerson(participant.person_id);
+      }
+      return;
+    }
+
+    if (!includeAllKinds) {
+      return;
+    }
+
+    if (entityType === 'narrative') {
+      if (row.data['living_redacted'] === true) {
+        return;
+      }
+      const subjectId = row.data['subject_person_id'];
+      if (typeof subjectId === 'string' && subjectId.trim().length > 0) {
+        addPerson(subjectId);
+      }
+      const personIds = row.data['person_ids'];
+      if (Array.isArray(personIds)) {
+        for (const id of personIds) {
+          if (typeof id === 'string') {
+            addPerson(id);
+          }
+        }
+      }
+      return;
+    }
+
+    if (entityType === 'place' || entityType === 'source') {
+      const singlePersonId = row.data['person_id'];
+      if (typeof singlePersonId === 'string' && singlePersonId.trim().length > 0) {
+        addPerson(singlePersonId);
+      }
+      const arrayPersonIds = row.data['person_ids'];
+      if (Array.isArray(arrayPersonIds)) {
+        for (const id of arrayPersonIds) {
+          if (typeof id === 'string') {
+            addPerson(id);
+          }
+        }
+      }
+    }
+  }
+
+  private async prefetchTransitiveRows(
+    wave1Items: ReadonlyArray<{ readonly entityType: DiscussionEntityType; readonly row: StoredEntityRow }>,
+    livingIds: ReadonlySet<string>,
+    rowCache: EntityRowCache,
+    includeAllKinds: boolean
+  ): Promise<void> {
+    // Wave 2: transitive event references from loaded media (and narrative in public anonymous mode) rows
+    const eventKeys: DiscussionEntityKey[] = [];
+    for (const item of wave1Items) {
+      this.collectTransitiveEventKeysFromRow(item.entityType, item.row, includeAllKinds, eventKeys);
+    }
+    if (eventKeys.length > 0) {
+      await this.fetchEntityRowsIntoCache(eventKeys, rowCache);
+    }
+
+    // Wave 3: transitive person rows referenced by Wave 1 and Wave 2 rows not in livingIds or cached
+    const personKeys: DiscussionEntityKey[] = [];
+    for (const item of wave1Items) {
+      this.collectTransitivePersonKeysFromRow(
+        item.entityType,
+        item.row,
+        livingIds,
+        includeAllKinds,
+        personKeys
+      );
+    }
+    const seenEvents = new Set<string>();
+    for (const evKey of eventKeys) {
+      const composite = entityLookupCompositeKey('event', evKey.entityId);
+      if (seenEvents.has(composite)) {
+        continue;
+      }
+      seenEvents.add(composite);
+      const evRow = rowCache.get(composite);
+      if (evRow) {
+        this.collectTransitivePersonKeysFromRow('event', evRow, livingIds, true, personKeys);
+      }
+    }
+    if (personKeys.length > 0) {
+      await this.fetchEntityRowsIntoCache(personKeys, rowCache);
+    }
   }
 
   private async loadActiveEntityRow(
@@ -384,15 +597,85 @@ export class DiscussionService {
     return resolveEffectiveLiving(parsed.data, this.siteConfig.privacy, this.clock.currentYear());
   }
 
-  private async isPersonIdLiving(personId: string, livingIds: ReadonlySet<string>): Promise<boolean> {
+  private async isPersonIdLiving(
+    personId: string,
+    livingIds: ReadonlySet<string>,
+    rowCache?: EntityRowCache,
+    rowLivingCache?: RowLivingCache
+  ): Promise<boolean> {
     if (livingIds.has(personId)) {
       return true;
     }
-    const personRow = await this.loadEntityRowIncludingDeleted('person', personId);
-    if (!personRow) {
-      return true;
+    const cacheKey = rowLivingCache ? entityLookupCompositeKey('person', personId) : undefined;
+    if (rowLivingCache && cacheKey !== undefined) {
+      const cached = rowLivingCache.get(cacheKey);
+      if (cached !== undefined) {
+        return cached;
+      }
     }
-    return this.isPersonRowLiving(personRow, livingIds);
+    const personRow = await this.loadEntityRowIncludingDeleted('person', personId, rowCache);
+    const result = !personRow ? true : this.isPersonRowLiving(personRow, livingIds);
+    if (rowLivingCache && cacheKey !== undefined) {
+      rowLivingCache.set(cacheKey, result);
+    }
+    return result;
+  }
+
+  private async isThreadReferencesLivingLinked(params: {
+    readonly entityType: DiscussionEntityType;
+    readonly entityId: string;
+    readonly anchor?: DiscussionAnchor | undefined;
+    readonly linkedSources?: readonly DiscussionLinkedSource[] | undefined;
+    readonly livingIds: ReadonlySet<string>;
+    readonly rowCache?: EntityRowCache | undefined;
+    readonly rowLivingCache?: RowLivingCache | undefined;
+  }): Promise<boolean> {
+    const { livingIds, rowCache, rowLivingCache } = params;
+
+    if (params.anchor) {
+      const subRef = this.resolveReferencedAnchorEntity(params.entityType, params.entityId, params.anchor);
+      if (subRef) {
+        const subRow = await this.loadEntityRowIncludingDeleted(subRef.entityType, subRef.entityId, rowCache);
+        if (
+          !subRow ||
+          (await this.isRowLinkedToLiving(subRef.entityType, subRow, livingIds, rowCache, rowLivingCache))
+        ) {
+          return true;
+        }
+      }
+    }
+
+    for (const source of params.linkedSources ?? []) {
+      if (livingIds.has(source.id)) {
+        return true;
+      }
+      if (source.kind !== undefined) {
+        const linkedRow = await this.loadEntityRowIncludingDeleted(source.kind, source.id, rowCache);
+        if (
+          !linkedRow ||
+          (await this.isRowLinkedToLiving(source.kind, linkedRow, livingIds, rowCache, rowLivingCache))
+        ) {
+          return true;
+        }
+      } else {
+        let foundAny = false;
+        for (const candidateKind of UNTYPED_SOURCE_CANDIDATE_KINDS) {
+          const linkedRow = await this.loadEntityRowIncludingDeleted(candidateKind, source.id, rowCache);
+          if (!linkedRow) {
+            continue;
+          }
+          foundAny = true;
+          if (await this.isRowLinkedToLiving(candidateKind, linkedRow, livingIds, rowCache, rowLivingCache)) {
+            return true;
+          }
+        }
+        if (!foundAny) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   /**
@@ -424,51 +707,48 @@ export class DiscussionService {
       return true;
     }
 
-    if (params.anchor) {
-      const subRef = this.resolveReferencedAnchorEntity(params.entityType, params.entityId, params.anchor);
-      if (subRef) {
-        const subRow = await this.loadEntityRowIncludingDeleted(subRef.entityType, subRef.entityId);
-        if (!subRow || (await this.isRowLinkedToLiving(subRef.entityType, subRow, livingIds))) {
-          return true;
-        }
-      }
-    }
-
-    const untypedSourceCandidateKinds = ['person', 'media', 'place', 'source'] as const;
-    for (const source of params.linkedSources ?? []) {
-      if (livingIds.has(source.id)) {
-        return true;
-      }
-      if (source.kind !== undefined) {
-        const linkedRow = await this.loadEntityRowIncludingDeleted(source.kind, source.id);
-        if (!linkedRow || (await this.isRowLinkedToLiving(source.kind, linkedRow, livingIds))) {
-          return true;
-        }
-      } else {
-        let foundAny = false;
-        for (const candidateKind of untypedSourceCandidateKinds) {
-          const linkedRow = await this.loadEntityRowIncludingDeleted(candidateKind, source.id);
-          if (!linkedRow) {
-            continue;
-          }
-          foundAny = true;
-          if (await this.isRowLinkedToLiving(candidateKind, linkedRow, livingIds)) {
-            return true;
-          }
-        }
-        if (!foundAny) {
-          return true;
-        }
-      }
-    }
-
-    return false;
+    return this.isThreadReferencesLivingLinked({
+      entityType: params.entityType,
+      entityId: params.entityId,
+      anchor: params.anchor,
+      linkedSources: params.linkedSources,
+      livingIds,
+    });
   }
 
   private async isRowLinkedToLiving(
     entityType: DiscussionEntityType,
     row: StoredEntityRow,
-    livingIds: ReadonlySet<string>
+    livingIds: ReadonlySet<string>,
+    rowCache?: EntityRowCache,
+    rowLivingCache?: RowLivingCache
+  ): Promise<boolean> {
+    const cacheKey = rowLivingCache ? entityLookupCompositeKey(entityType, row.entity_id) : undefined;
+    if (rowLivingCache && cacheKey !== undefined) {
+      const cached = rowLivingCache.get(cacheKey);
+      if (cached !== undefined) {
+        return cached;
+      }
+    }
+    const result = await this.computeIsRowLinkedToLiving(
+      entityType,
+      row,
+      livingIds,
+      rowCache,
+      rowLivingCache
+    );
+    if (rowLivingCache && cacheKey !== undefined) {
+      rowLivingCache.set(cacheKey, result);
+    }
+    return result;
+  }
+
+  private async computeIsRowLinkedToLiving(
+    entityType: DiscussionEntityType,
+    row: StoredEntityRow,
+    livingIds: ReadonlySet<string>,
+    rowCache?: EntityRowCache,
+    rowLivingCache?: RowLivingCache
   ): Promise<boolean> {
     const data = row.data;
 
@@ -482,7 +762,7 @@ export class DiscussionService {
         return true;
       }
       for (const participant of parsed.data.participants) {
-        if (await this.isPersonIdLiving(participant.person_id, livingIds)) {
+        if (await this.isPersonIdLiving(participant.person_id, livingIds, rowCache, rowLivingCache)) {
           return true;
         }
       }
@@ -497,7 +777,7 @@ export class DiscussionService {
       let eventsById: Map<string, Pick<RawEvent, 'id' | 'participants'>> | undefined;
       let eventParticipants: readonly { readonly person_id: string }[] = [];
       if (parsed.data.event_id) {
-        const eventRow = await this.loadEntityRowIncludingDeleted('event', parsed.data.event_id);
+        const eventRow = await this.loadEntityRowIncludingDeleted('event', parsed.data.event_id, rowCache);
         if (!eventRow) {
           return true;
         }
@@ -525,7 +805,7 @@ export class DiscussionService {
         referencedPersonIds.add(participant.person_id);
       }
       for (const pid of referencedPersonIds) {
-        if (await this.isPersonIdLiving(pid, livingIds)) {
+        if (await this.isPersonIdLiving(pid, livingIds, rowCache, rowLivingCache)) {
           return true;
         }
       }
@@ -538,14 +818,17 @@ export class DiscussionService {
       }
       const subjectId = data['subject_person_id'];
       if (typeof subjectId === 'string' && subjectId.trim().length > 0) {
-        if (await this.isPersonIdLiving(subjectId, livingIds)) {
+        if (await this.isPersonIdLiving(subjectId, livingIds, rowCache, rowLivingCache)) {
           return true;
         }
       }
       const personIds = data['person_ids'];
       if (Array.isArray(personIds)) {
         for (const id of personIds) {
-          if (typeof id === 'string' && (await this.isPersonIdLiving(id, livingIds))) {
+          if (
+            typeof id === 'string' &&
+            (await this.isPersonIdLiving(id, livingIds, rowCache, rowLivingCache))
+          ) {
             return true;
           }
         }
@@ -556,8 +839,11 @@ export class DiscussionService {
           if (typeof evId !== 'string') {
             continue;
           }
-          const evRow = await this.loadEntityRowIncludingDeleted('event', evId);
-          if (!evRow || (await this.isRowLinkedToLiving('event', evRow, livingIds))) {
+          const evRow = await this.loadEntityRowIncludingDeleted('event', evId, rowCache);
+          if (
+            !evRow ||
+            (await this.isRowLinkedToLiving('event', evRow, livingIds, rowCache, rowLivingCache))
+          ) {
             return true;
           }
         }
@@ -568,14 +854,17 @@ export class DiscussionService {
     // place / source: check any optional person references in payload or extensions
     const singlePersonId = data['person_id'];
     if (typeof singlePersonId === 'string' && singlePersonId.trim().length > 0) {
-      if (await this.isPersonIdLiving(singlePersonId, livingIds)) {
+      if (await this.isPersonIdLiving(singlePersonId, livingIds, rowCache, rowLivingCache)) {
         return true;
       }
     }
     const arrayPersonIds = data['person_ids'];
     if (Array.isArray(arrayPersonIds)) {
       for (const id of arrayPersonIds) {
-        if (typeof id === 'string' && (await this.isPersonIdLiving(id, livingIds))) {
+        if (
+          typeof id === 'string' &&
+          (await this.isPersonIdLiving(id, livingIds, rowCache, rowLivingCache))
+        ) {
           return true;
         }
       }
@@ -585,23 +874,34 @@ export class DiscussionService {
 
   private async isThreadTargetingLivingMedia(
     thread: StoredDiscussionThreadWithComments,
-    livingIds: ReadonlySet<string>
+    livingIds: ReadonlySet<string>,
+    rowCache?: EntityRowCache,
+    rowLivingCache?: RowLivingCache
   ): Promise<boolean> {
     if (thread.anchor.kind === 'media_region') {
-      const mediaRow = await this.loadEntityRowIncludingDeleted('media', thread.anchor.media_id);
-      if (!mediaRow || (await this.isRowLinkedToLiving('media', mediaRow, livingIds))) {
+      const mediaRow = await this.loadEntityRowIncludingDeleted('media', thread.anchor.media_id, rowCache);
+      if (
+        !mediaRow ||
+        (await this.isRowLinkedToLiving('media', mediaRow, livingIds, rowCache, rowLivingCache))
+      ) {
         return true;
       }
     }
     for (const source of thread.linked_sources) {
       if (source.kind === 'media') {
-        const mediaRow = await this.loadEntityRowIncludingDeleted('media', source.id);
-        if (!mediaRow || (await this.isRowLinkedToLiving('media', mediaRow, livingIds))) {
+        const mediaRow = await this.loadEntityRowIncludingDeleted('media', source.id, rowCache);
+        if (
+          !mediaRow ||
+          (await this.isRowLinkedToLiving('media', mediaRow, livingIds, rowCache, rowLivingCache))
+        ) {
           return true;
         }
       } else if (source.kind === undefined) {
-        const mediaRow = await this.loadEntityRowIncludingDeleted('media', source.id);
-        if (mediaRow && (await this.isRowLinkedToLiving('media', mediaRow, livingIds))) {
+        const mediaRow = await this.loadEntityRowIncludingDeleted('media', source.id, rowCache);
+        if (
+          mediaRow &&
+          (await this.isRowLinkedToLiving('media', mediaRow, livingIds, rowCache, rowLivingCache))
+        ) {
           return true;
         }
       }
@@ -655,30 +955,22 @@ export class DiscussionService {
       );
     }
 
+    const rowCache: EntityRowCache = new Map([
+      [entityLookupCompositeKey(params.entityType, params.entityId), row],
+    ]);
+    const rowLivingCache: RowLivingCache = new Map();
+
     const isPublicAnonymous = this.mode === 'public' && params.principal.kind === 'anonymous';
     const livingIds =
       isPublicAnonymous || this.stripLivingPortraits ? await this.repository.getLivingPersonIds() : undefined;
 
-    if (params.entityType === 'media' && this.stripLivingPortraits) {
-      const isLivingMedia = await this.isEntityLivingLinked({
-        entityType: 'media',
-        entityId: params.entityId,
-        entityRow: row,
-        livingIds,
-      });
-      if (isLivingMedia) {
-        throw new KinloomHttpError(404, 'NOT_FOUND', `Entity media/${params.entityId} was not found.`);
-      }
-    }
-
-    if (isPublicAnonymous) {
-      const isLiving = await this.isEntityLivingLinked({
-        entityType: params.entityType,
-        entityId: params.entityId,
-        entityRow: row,
-        livingIds,
-      });
-      if (isLiving) {
+    // Evaluate parent entity living-person privacy at most once per request.
+    if (livingIds && (isPublicAnonymous || (params.entityType === 'media' && this.stripLivingPortraits))) {
+      await this.prefetchTransitiveRows([{ entityType: params.entityType, row }], livingIds, rowCache, true);
+      const isParentLiving =
+        (params.entityType === 'person' && livingIds.has(params.entityId)) ||
+        (await this.isRowLinkedToLiving(params.entityType, row, livingIds, rowCache, rowLivingCache));
+      if (isParentLiving) {
         throw new KinloomHttpError(
           404,
           'NOT_FOUND',
@@ -688,23 +980,139 @@ export class DiscussionService {
     }
 
     const storedThreads = await this.discussionStore.listThreadsForEntity(params.entityType, params.entityId);
+
+    // Include threads attached directly to narratives whose subject/linked person is this person
+    // so /person/<slug>?discussion=1&thread=<id> deep links render and highlight narrative threads.
+    let narrativeThreadGroups: Array<{
+      readonly narRow: StoredEntityRow;
+      readonly threads: readonly StoredDiscussionThreadWithComments[];
+    }> = [];
+    if (params.entityType === 'person') {
+      const linkedNarratives = await this.loadLinkedNarrativeRowsForPerson(params.entityId);
+      for (const narRow of linkedNarratives) {
+        rowCache.set(entityLookupCompositeKey('narrative', narRow.entity_id), narRow);
+      }
+
+      let eligibleNarratives = linkedNarratives;
+      if (linkedNarratives.length > 0 && isPublicAnonymous && livingIds) {
+        await this.prefetchTransitiveRows(
+          linkedNarratives.map((narRow) => ({ entityType: 'narrative' as const, row: narRow })),
+          livingIds,
+          rowCache,
+          true
+        );
+        const filtered: StoredEntityRow[] = [];
+        for (const narRow of linkedNarratives) {
+          if (!(await this.isRowLinkedToLiving('narrative', narRow, livingIds, rowCache, rowLivingCache))) {
+            filtered.push(narRow);
+          }
+        }
+        eligibleNarratives = filtered;
+      }
+
+      if (eligibleNarratives.length > 0) {
+        narrativeThreadGroups = await Promise.all(
+          eligibleNarratives.map(async (narRow) => ({
+            narRow,
+            threads: await this.discussionStore.listThreadsForEntity('narrative', narRow.entity_id),
+          }))
+        );
+      }
+    }
+
+    const allCandidateThreads: StoredDiscussionThreadWithComments[] = [...storedThreads];
+    for (const group of narrativeThreadGroups) {
+      for (const thread of group.threads) {
+        allCandidateThreads.push(thread);
+      }
+    }
+
+    if (allCandidateThreads.length === 0) {
+      return {
+        entity_type: params.entityType,
+        entity_id: params.entityId,
+        current_revision_id: row.current_revision_id,
+        threads: [],
+      };
+    }
+
+    // Wave 1: unique anchored sub-entities, typed linked sources, and untyped linked sources.
+    const wave1Keys: DiscussionEntityKey[] = [];
+    for (const thread of allCandidateThreads) {
+      const subRef = this.resolveReferencedAnchorEntity(thread.entity_type, thread.entity_id, thread.anchor);
+      if (subRef) {
+        wave1Keys.push({ entityType: subRef.entityType, entityId: subRef.entityId });
+      }
+      if (isPublicAnonymous && livingIds) {
+        for (const source of thread.linked_sources) {
+          if (livingIds.has(source.id)) {
+            continue;
+          }
+          if (source.kind !== undefined) {
+            wave1Keys.push({ entityType: source.kind, entityId: source.id });
+          } else {
+            for (const candidateKind of UNTYPED_SOURCE_CANDIDATE_KINDS) {
+              wave1Keys.push({ entityType: candidateKind, entityId: source.id });
+            }
+          }
+        }
+      } else if (this.stripLivingPortraits && livingIds) {
+        if (thread.anchor.kind === 'media_region') {
+          wave1Keys.push({ entityType: 'media', entityId: thread.anchor.media_id });
+        }
+        for (const source of thread.linked_sources) {
+          if (source.kind === 'media' || source.kind === undefined) {
+            wave1Keys.push({ entityType: 'media', entityId: source.id });
+          }
+        }
+      }
+    }
+
+    if (wave1Keys.length > 0) {
+      await this.fetchEntityRowsIntoCache(wave1Keys, rowCache);
+    }
+
+    // Waves 2 & 3: transitive events (media/narrative) and transitive persons not in livingIds or cached.
+    if (livingIds && (isPublicAnonymous || this.stripLivingPortraits) && wave1Keys.length > 0) {
+      const resolvedWave1: Array<{
+        readonly entityType: DiscussionEntityType;
+        readonly row: StoredEntityRow;
+      }> = [];
+      const seenWave1 = new Set<string>();
+      for (const key of wave1Keys) {
+        const composite = entityLookupCompositeKey(key.entityType, key.entityId);
+        if (seenWave1.has(composite)) {
+          continue;
+        }
+        seenWave1.add(composite);
+        const cachedRow = rowCache.get(composite);
+        if (cachedRow) {
+          resolvedWave1.push({ entityType: key.entityType, row: cachedRow });
+        }
+      }
+      if (resolvedWave1.length > 0) {
+        await this.prefetchTransitiveRows(resolvedWave1, livingIds, rowCache, isPublicAnonymous);
+      }
+    }
+
     const visibleThreads: StoredDiscussionThreadWithComments[] = [];
     const seenThreadIds = new Set<string>();
     for (const thread of storedThreads) {
-      if (isPublicAnonymous) {
-        const isLivingThread = await this.isEntityLivingLinked({
+      if (isPublicAnonymous && livingIds) {
+        const isLivingThread = await this.isThreadReferencesLivingLinked({
           entityType: params.entityType,
           entityId: params.entityId,
-          entityRow: row,
           anchor: thread.anchor,
           linkedSources: thread.linked_sources,
           livingIds,
+          rowCache,
+          rowLivingCache,
         });
         if (isLivingThread) {
           continue;
         }
       } else if (this.stripLivingPortraits && livingIds) {
-        if (await this.isThreadTargetingLivingMedia(thread, livingIds)) {
+        if (await this.isThreadTargetingLivingMedia(thread, livingIds, rowCache, rowLivingCache)) {
           continue;
         }
       }
@@ -716,36 +1124,28 @@ export class DiscussionService {
     const entityRevisions: Record<string, number> = {};
     const seenSubEntities = new Set<string>();
 
-    // Include threads attached directly to narratives whose subject/linked person is this person
-    // so /person/<slug>?discussion=1&thread=<id> deep links render and highlight narrative threads.
     if (params.entityType === 'person') {
-      const linkedNarratives = await this.loadLinkedNarrativeRowsForPerson(params.entityId);
-      for (const narRow of linkedNarratives) {
-        if (isPublicAnonymous && livingIds) {
-          if (await this.isRowLinkedToLiving('narrative', narRow, livingIds)) {
-            continue;
-          }
-        }
-        const narThreads = await this.discussionStore.listThreadsForEntity('narrative', narRow.entity_id);
+      for (const { narRow, threads: narThreads } of narrativeThreadGroups) {
         let addedAny = false;
         for (const thread of narThreads) {
           if (seenThreadIds.has(thread.thread_id)) {
             continue;
           }
-          if (isPublicAnonymous) {
-            const isLivingThread = await this.isEntityLivingLinked({
+          if (isPublicAnonymous && livingIds) {
+            const isLivingThread = await this.isThreadReferencesLivingLinked({
               entityType: 'narrative',
               entityId: narRow.entity_id,
-              entityRow: narRow,
               anchor: thread.anchor,
               linkedSources: thread.linked_sources,
               livingIds,
+              rowCache,
+              rowLivingCache,
             });
             if (isLivingThread) {
               continue;
             }
           } else if (this.stripLivingPortraits && livingIds) {
-            if (await this.isThreadTargetingLivingMedia(thread, livingIds)) {
+            if (await this.isThreadTargetingLivingMedia(thread, livingIds, rowCache, rowLivingCache)) {
               continue;
             }
           }
@@ -769,6 +1169,7 @@ export class DiscussionService {
       }
     }
 
+    // Compute entity_revisions and current_revision_id directly from cached rows with zero extra queries.
     for (const thread of visibleThreads) {
       const subRef = this.resolveReferencedAnchorEntity(thread.entity_type, thread.entity_id, thread.anchor);
       if (!subRef) {
@@ -778,14 +1179,17 @@ export class DiscussionService {
         continue;
       }
       seenSubEntities.add(subRef.key);
-      const subRow = await this.loadActiveEntityRow(subRef.entityType, subRef.entityId);
+      const cachedSubRow = rowCache.get(entityLookupCompositeKey(subRef.entityType, subRef.entityId)) ?? null;
+      const subRow = cachedSubRow && cachedSubRow.deleted_at === null ? cachedSubRow : null;
       if (subRow) {
         if (isPublicAnonymous && livingIds) {
-          if (await this.isRowLinkedToLiving(subRef.entityType, subRow, livingIds)) {
+          if (
+            await this.isRowLinkedToLiving(subRef.entityType, subRow, livingIds, rowCache, rowLivingCache)
+          ) {
             continue;
           }
         } else if (this.stripLivingPortraits && livingIds && subRef.entityType === 'media') {
-          if (await this.isRowLinkedToLiving('media', subRow, livingIds)) {
+          if (await this.isRowLinkedToLiving('media', subRow, livingIds, rowCache, rowLivingCache)) {
             continue;
           }
         }

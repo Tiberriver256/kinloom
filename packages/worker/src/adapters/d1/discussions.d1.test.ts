@@ -1,11 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DiscussionThreadNotFoundError } from '@kinloom/core';
-import { splitPluginSqlStatements } from '@kinloom/server';
+import {
+  type CallerPrincipal,
+  type Clock,
+  DiscussionThreadNotFoundError,
+  parseKinloomConfig,
+} from '@kinloom/core';
+import { DiscussionService, splitPluginSqlStatements } from '@kinloom/server';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createMiniflareWorker } from '../../testing/createMiniflareWorker.js';
-import type { D1Database } from '../../types.js';
+import type { D1Database, D1PreparedStatement } from '../../types.js';
+import { createD1ArchiveRepository } from '../d1Repository.js';
 import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
 import { ensureD1SchemaBootstrapped } from './autoBootstrap.js';
 import { D1DiscussionStore } from './discussionStore.js';
@@ -39,6 +45,7 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
       UPGRADE_0017_DB: 'test-discussions-upgrade-0017',
       BOOTSTRAP_FRESH_DB: 'test-discussions-bootstrap-fresh',
       BOOTSTRAP_UPGRADE_DB: 'test-discussions-bootstrap-upgrade',
+      BATCH_PERF_DB: 'test-discussions-batch-perf',
     },
   });
 
@@ -533,5 +540,330 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
         email_id: null,
       })
     ).toBe(false);
+  });
+
+  it('keeps D1 round-trips O(1) across 5, 25, and 100 threads in all access modes', async () => {
+    const rawDb = (await mf.getD1Database('BATCH_PERF_DB')) as unknown as D1Database;
+    await ensureD1SchemaBootstrapped(rawDb);
+
+    let d1RoundTrips = 0;
+    const rawStmtMap = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
+    const proxiedDb: D1Database = {
+      prepare(query: string): D1PreparedStatement {
+        const realStmt = rawDb.prepare(query);
+        const wrap = (inner: D1PreparedStatement): D1PreparedStatement => {
+          const wrapped: D1PreparedStatement = {
+            bind(...values: unknown[]): D1PreparedStatement {
+              return wrap(inner.bind(...values));
+            },
+            first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+              d1RoundTrips += 1;
+              return colName !== undefined ? inner.first<T>(colName) : inner.first<T>();
+            },
+            run<T = Record<string, unknown>>() {
+              d1RoundTrips += 1;
+              return inner.run<T>();
+            },
+            all<T = Record<string, unknown>>() {
+              d1RoundTrips += 1;
+              return inner.all<T>();
+            },
+          };
+          rawStmtMap.set(wrapped, inner);
+          return wrapped;
+        };
+        return wrap(realStmt);
+      },
+      batch<T = Record<string, unknown>>(statements: D1PreparedStatement[]) {
+        d1RoundTrips += 1;
+        const unwrapped = statements.map((s) => rawStmtMap.get(s) ?? s);
+        return rawDb.batch<T>(unwrapped);
+      },
+      exec(query: string) {
+        d1RoundTrips += 1;
+        return rawDb.exec(query);
+      },
+    };
+
+    const clock: Clock = {
+      now: () => new Date('2026-06-15T12:00:00.000Z'),
+      nowIso: () => '2026-06-15T12:00:00.000Z',
+      currentYear: () => 2026,
+    };
+    const stripConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        description: 'Synthetic benchmark archive.',
+      },
+      brand: { canonicalUrl: 'https://archive.example.com' },
+      privacy: { livingCutoffYears: 110, stripLivingPortraits: true, referenceYear: 2026 },
+    });
+    const noStripConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: stripConfig.site,
+      brand: stripConfig.brand,
+      privacy: { livingCutoffYears: 110, stripLivingPortraits: false, referenceYear: 2026 },
+    });
+
+    // Seed entities directly into D1
+    const insertEntity = async (
+      entityType: string,
+      entityId: string,
+      slug: string | null,
+      data: Record<string, unknown>,
+      revId: number
+    ) => {
+      await rawDb
+        .prepare(
+          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, NULL, '2026-06-01T00:00:00Z')`
+        )
+        .bind(entityType, entityId, slug, JSON.stringify(data), revId)
+        .run();
+    };
+
+    await insertEntity(
+      'person',
+      'per_deceased',
+      'arthur-alder',
+      {
+        id: 'per_deceased',
+        slug: 'arthur-alder',
+        full_name: 'Arthur Alder',
+        given_name: 'Arthur',
+        surname: 'Alder',
+        is_living: false,
+        birth_edtf: '1884',
+        death_edtf: '1958',
+      },
+      1
+    );
+    await insertEntity(
+      'person',
+      'per_living',
+      'maya-alder',
+      {
+        id: 'per_living',
+        slug: 'maya-alder',
+        full_name: 'Maya Alder',
+        given_name: 'Maya',
+        surname: 'Alder',
+        is_living: true,
+        birth_edtf: '1994',
+        death_edtf: '',
+      },
+      2
+    );
+    await insertEntity(
+      'place',
+      'plc_mill',
+      'cedar-creek-mill',
+      {
+        id: 'plc_mill',
+        slug: 'cedar-creek-mill',
+        name: 'Cedar Creek Mill',
+        full_name: 'Cedar Creek Mill, OR',
+        place_type: 'town',
+        parent_id: null,
+      },
+      3
+    );
+    await insertEntity(
+      'source',
+      'src_census',
+      null,
+      { id: 'src_census', citation: '1910 Census', source_type: 'census' },
+      4
+    );
+    for (let i = 0; i < 10; i += 1) {
+      await insertEntity(
+        'event',
+        `evt_${i}`,
+        null,
+        {
+          id: `evt_${i}`,
+          title: `Event ${i}`,
+          scope: 'family',
+          event_kind: 'point_event',
+          edtf_date: '1910',
+          place_id: 'plc_mill',
+          summary: `Summary ${i}`,
+          participants: [{ person_id: 'per_deceased', role: 'subject' }],
+        },
+        10 + i
+      );
+      await insertEntity(
+        'media',
+        `med_${i}`,
+        null,
+        {
+          id: `med_${i}`,
+          kind: 'family_photo',
+          person_ids: ['per_deceased'],
+          event_id: `evt_${i}`,
+          file: `/media/p_${i}.jpg`,
+          caption: `Photo ${i}`,
+        },
+        30 + i
+      );
+    }
+
+    const repository = createD1ArchiveRepository(proxiedDb, {
+      privacyConfig: stripConfig.privacy,
+      clock,
+    });
+    const discussionStore = new D1DiscussionStore(proxiedDb);
+    const emailSender = {
+      configured: false,
+      async sendMagicLink() {},
+      async sendEmail() {
+        return { messageId: 'noop' };
+      },
+    };
+
+    const publicService = new DiscussionService({
+      repository,
+      discussionStore,
+      emailSender,
+      clock,
+      siteConfig: stripConfig,
+      sessionSecret: 'd1-bench-secret-0123456789abcdef',
+      mode: 'public',
+    });
+    const stripService = new DiscussionService({
+      repository,
+      discussionStore,
+      emailSender,
+      clock,
+      siteConfig: stripConfig,
+      sessionSecret: 'd1-bench-secret-0123456789abcdef',
+      mode: 'private',
+    });
+    const noStripService = new DiscussionService({
+      repository,
+      discussionStore,
+      emailSender,
+      clock,
+      siteConfig: noStripConfig,
+      sessionSecret: 'd1-bench-secret-0123456789abcdef',
+      mode: 'private',
+    });
+
+    const viewerPrincipal: CallerPrincipal = {
+      kind: 'user',
+      email: 'clara@example.com',
+      display_name: 'Clara Alder',
+      role: 'viewer',
+    };
+
+    const rawDiscussionStore = new D1DiscussionStore(rawDb);
+    let seededCount = 0;
+    const ensureThreadCount = async (target: number) => {
+      for (let i = seededCount; i < target; i += 1) {
+        const idx = i % 10;
+        const threadId = `thr_perf_${String(i).padStart(3, '0')}`;
+        const anchor =
+          i % 2 === 0
+            ? {
+                kind: 'media_region' as const,
+                media_id: `med_${idx}`,
+                x: 0.1,
+                y: 0.1,
+                w: 0.2,
+                h: 0.2,
+                revision_id: 30 + idx,
+              }
+            : {
+                kind: 'text_quote' as const,
+                field: `timeline.evt_${idx}.summary`,
+                exact: `Summary ${idx}`,
+                prefix: '',
+                suffix: '',
+                revision_id: 10 + idx,
+              };
+        await rawDiscussionStore.createThreadWithOpeningComment({
+          thread_id: threadId,
+          entity_type: 'person',
+          entity_id: 'per_deceased',
+          revision_id: 1,
+          anchor,
+          thread_kind: 'research_request',
+          author_id: 'clara@example.com',
+          author_key: 'usr_0123456789abcdef01234567',
+          author_name: 'Clara Alder',
+          notify_on_complete: false,
+          created_at: `2026-06-15T12:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`,
+          opening_comment: {
+            comment_id: `cmt_perf_${String(i).padStart(3, '0')}`,
+            thread_id: threadId,
+            author_id: 'clara@example.com',
+            author_key: 'usr_0123456789abcdef01234567',
+            author_name: 'Clara Alder',
+            author_role: 'viewer',
+            body_md: `Question ${i}`,
+            is_resolution: false,
+            created_at: '2026-06-15T12:00:00.000Z',
+          },
+        });
+        await rawDiscussionStore.completeResearchRequest({
+          thread_id: threadId,
+          resolution_summary: `Done ${i}`,
+          linked_sources: [
+            { id: 'src_census', title: '1910 Census' },
+            { id: `med_${idx}`, title: `Photo ${idx}`, kind: 'media' },
+          ],
+          resolution_comment: {
+            comment_id: `cmt_res_perf_${String(i).padStart(3, '0')}`,
+            thread_id: threadId,
+            author_id: 'steward@example.org',
+            author_key: 'usr_fedcba9876543210fedcba98',
+            author_name: 'Alex Steward',
+            author_role: 'admin',
+            body_md: `Answered ${i}`,
+            is_resolution: true,
+            created_at: '2026-06-15T12:01:00.000Z',
+          },
+          completed_at: '2026-06-15T12:01:00.000Z',
+        });
+      }
+      seededCount = target;
+    };
+
+    const roundTripsByMode: Record<string, number[]> = {
+      public_anonymous: [],
+      private_auth_strip_portraits: [],
+      private_auth_no_strip: [],
+    };
+
+    for (const count of [5, 25, 100]) {
+      await ensureThreadCount(count);
+
+      for (const [modeName, svc, principal] of [
+        ['public_anonymous', publicService, { kind: 'anonymous' } as CallerPrincipal],
+        ['private_auth_strip_portraits', stripService, viewerPrincipal],
+        ['private_auth_no_strip', noStripService, viewerPrincipal],
+      ] as const) {
+        d1RoundTrips = 0;
+        const res = await svc.listEntityDiscussions({
+          entityType: 'person',
+          entityId: 'per_deceased',
+          principal,
+        });
+
+        expect(res.threads).toHaveLength(count);
+        roundTripsByMode[modeName]!.push(d1RoundTrips);
+        // Bounded O(1) D1 round-trips (at most 9 even at 100 threads including comment chunking & narrative check)
+        expect(d1RoundTrips).toBeLessThanOrEqual(9);
+      }
+    }
+
+    // Round-trips must NOT scale linearly with thread count (5 -> 25 -> 100)
+    for (const trips of Object.values(roundTripsByMode)) {
+      expect(trips[1]! - trips[0]!).toBeLessThanOrEqual(1);
+      expect(trips[2]! - trips[1]!).toBeLessThanOrEqual(1);
+    }
   });
 });
