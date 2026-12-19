@@ -369,7 +369,6 @@ export { D1PluginSettingsStore } from './adapters/d1PluginSettingsStore.js';
 export { D1PronunciationLexiconStore } from './adapters/d1PronunciationLexiconStore.js';
 export {
   createD1ArchiveRepository,
-  D1ArchiveRepository,
   type D1ArchiveRepositoryOptions,
 } from './adapters/d1Repository.js';
 export {

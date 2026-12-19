@@ -23,7 +23,7 @@ import { createSyntheticSiteConfig } from '@kinloom/server/testing';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
-  D1ArchiveRepository,
+  createD1ArchiveRepository,
   type D1Database,
   type R2Bucket,
   R2IncrementalPatchBundleCache,
@@ -187,7 +187,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
 
         const memPorts = createInMemoryServerPorts(siteConfig);
         const clock = memPorts.clock;
-        const d1Repo = new D1ArchiveRepository(db);
+        const d1Repo = createD1ArchiveRepository(db);
         const r2Cache = new R2IncrementalPatchBundleCache({
           bucket,
           siteConfig,
@@ -575,7 +575,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
       const siteConfig = createSyntheticSiteConfig();
       const memPorts = createInMemoryServerPorts(siteConfig);
       const memRepo = memPorts.repository;
-      const d1Repo = new D1ArchiveRepository(db);
+      const d1Repo = createD1ArchiveRepository(db);
 
       const author = {
         author_id: 'usr_diff',
@@ -833,7 +833,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
       const legacyDb = (await mf.getD1Database('DB_LEGACY')) as unknown as D1Database;
       await applySqlScript(legacyDb, INITIAL_MIGRATION_SQL);
       await applySqlScript(legacyDb, STEWARD_REVIEWS_MIGRATION_SQL);
-      const legacyRepo = new D1ArchiveRepository(legacyDb);
+      const legacyRepo = createD1ArchiveRepository(legacyDb);
 
       const legacyCommit = await legacyRepo.commitAtomicMutations(chunk1Params);
       expect(legacyCommit.kind).toBe('committed');

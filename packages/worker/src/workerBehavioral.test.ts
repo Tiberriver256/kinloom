@@ -12,7 +12,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   createCloudflareWorker,
-  D1ArchiveRepository,
+  createD1ArchiveRepository,
   type D1Database,
   type Fetcher,
   type KinloomWorkerEnv,
@@ -51,7 +51,7 @@ describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and stat
 
       const siteConfig = createSyntheticSiteConfig();
       const clock = new FixedClock(new Date('2026-11-26T12:00:00.000Z'));
-      const repo = new D1ArchiveRepository(db);
+      const repo = createD1ArchiveRepository(db);
 
       await repo.upsertUser({
         email: 'admin@example.test',

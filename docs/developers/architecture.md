@@ -53,7 +53,7 @@ Core services under `packages/server/src/services/` depend exclusively on interf
 
 | Port interface | In-memory adapter (`@kinloom/server`) | Cloudflare adapter (`@kinloom/worker`) | Description |
 | --- | --- | --- | --- |
-| `ArchiveRepository` | `InMemoryArchiveRepository` | `D1ArchiveRepository` | Composes `EntityReadStore`, `AtomicMutationStore`, `RevisionLogStore`, `TalkCommentStore`, and `AccessControlStore`. |
+| `ArchiveRepository` | `createInMemoryArchiveRepository` | `createD1ArchiveRepository` | Composes `EntityReadStore`, `AtomicMutationStore`, `RevisionLogStore`, `TalkCommentStore`, and `AccessControlStore`. |
 | `BundleCache` | `InMemoryIncrementalBundleCache` | `R2IncrementalPatchBundleCache` | Serves conditional `ETag` archive bundles and applies incremental mutation patches. |
 | `MediaStore` | `InMemoryMediaStore` | `R2MediaStore` | Stores and streams content-addressed SHA-256 media with HTTP `206` byte ranges. |
 | `EmailSender` | `InMemoryEmailSender` | `CloudflareEmailSender` | Sends magic-link sign-in emails via `sendMagicLink()`. |
