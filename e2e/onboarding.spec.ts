@@ -44,6 +44,10 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     );
     expect(mobileOverflow).toBeLessThanOrEqual(1);
 
+    // Close the modal drawer before opening the mobile Archive menu behind the backdrop
+    await page.keyboard.press('Escape');
+    await expect(card).toHaveCount(0);
+
     // Mobile Archive Menu contains Guide & Tutorials controls and opens real interactive TutorialModal
     await page.getByRole('button', { name: 'Archive menu' }).click();
     await expect(page.getByRole('button', { name: 'Interactive Tutorials' })).toBeVisible();
@@ -87,6 +91,9 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
 
     // 2. Desktop 1280x800 check: mark step, dismiss, reload, reopen via Guide menu, open shortcuts, reset
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole('button', { name: 'Guide', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
+    await expect(card).toBeVisible();
     const desktopOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
@@ -133,6 +140,10 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Explore this family archive');
 
+    // Collapse drawer before opening Guide menu again to reset progress
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
+
     await guideBtn.click();
     await page.getByRole('menuitem', { name: 'Reset Tutorial & Onboarding Progress' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toContainText('0 of 5 steps completed');
@@ -175,8 +186,29 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     );
     expect(mobileCollapsedOverflow, '/admin collapsed overflow @ 360px').toBeLessThanOrEqual(1);
 
+    const navTopBeforeOpen = await page
+      .locator('[role="tablist"]')
+      .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    const accessPanelTopBeforeOpen = await page
+      .locator('#admin-panel-access')
+      .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+
     await card.getByRole('button', { name: 'Open Admin setup' }).click();
     await expect(card).toContainText('Verify your Kinloom archive');
+    await expect(card).toHaveAttribute('role', 'dialog');
+    await expect(card).toHaveAttribute('aria-modal', 'true');
+
+    const navTopAfterOpen = await page
+      .locator('[role="tablist"]')
+      .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    const accessPanelTopAfterOpen = await page
+      .locator('#admin-panel-access')
+      .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    expect(navTopAfterOpen, 'AdminNavTabs vertical shift on /admin').toBe(navTopBeforeOpen);
+    expect(accessPanelTopAfterOpen, '#admin-panel-access vertical shift on /admin').toBe(
+      accessPanelTopBeforeOpen
+    );
+
     const mobileExpandedOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
@@ -218,6 +250,56 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
     await expect(card).toBeVisible();
     await expect(card).toContainText('Verify your Kinloom archive');
-    await expect(card).toBeFocused();
+    const focusInsideDrawer = await card.evaluate((el) => el.contains(document.activeElement));
+    expect(focusInsideDrawer).toBe(true);
+  });
+
+  test('opening checklist drawer on / causes 0px vertical shift to IndexFilterBar and Samuel Lincoln across desktop, tablet, and mobile viewports', async ({
+    page,
+  }) => {
+    for (const vp of [
+      { name: '1280x800', width: 1280, height: 800, isMobile: false },
+      { name: '1024x768', width: 1024, height: 768, isMobile: false },
+      { name: '390x844', width: 390, height: 844, isMobile: true },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto('/', { waitUntil: 'networkidle' });
+      await page.waitForSelector('.person-card', { state: 'visible' });
+
+      const measurePositions = () =>
+        page.evaluate(() => {
+          const filterBar = document.querySelector('[aria-label="Directory filters"], .index-filters-bar');
+          const samuel = [...document.querySelectorAll('.person-card')].find((el) =>
+            el.textContent?.includes('Samuel Lincoln')
+          );
+          return {
+            filterBarTop: filterBar ? Math.round(filterBar.getBoundingClientRect().top) : null,
+            samuelTop: samuel ? Math.round(samuel.getBoundingClientRect().top) : null,
+          };
+        });
+
+      const before = await measurePositions();
+      expect(before.samuelTop, `Samuel Lincoln found at ${vp.name}`).not.toBeNull();
+
+      if (vp.isMobile) {
+        await page.getByRole('button', { name: 'Archive menu' }).click();
+        await page.getByRole('button', { name: 'Getting Started Checklist' }).click();
+      } else {
+        await page.getByRole('button', { name: 'Guide', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
+      }
+
+      const drawer = page.getByTestId('onboarding-checklist-card');
+      await expect(drawer).toBeVisible();
+      await expect(drawer).toHaveAttribute('role', 'dialog');
+      await expect(drawer).toHaveAttribute('aria-modal', 'true');
+
+      const after = await measurePositions();
+      expect(after.filterBarTop, `IndexFilterBar shift at ${vp.name}`).toBe(before.filterBarTop);
+      expect(after.samuelTop, `Samuel Lincoln shift at ${vp.name}`).toBe(before.samuelTop);
+
+      await page.keyboard.press('Escape');
+      await expect(drawer).toHaveCount(0);
+    }
   });
 });

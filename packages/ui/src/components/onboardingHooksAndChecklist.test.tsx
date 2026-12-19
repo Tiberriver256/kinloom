@@ -612,44 +612,25 @@ describe('Direct onboarding hooks, narrative audio controls, admin checklist con
     expect(container.querySelector('#onboarding-checklist')).toBeNull();
     expect(container.textContent).not.toContain('npx kinloom slice-gedcom');
 
-    // Reopening from Guide menu on /admin?tab=updates shows, scrolls to, and focuses #onboarding-checklist
-    const scrollIntoViewSpy = vi.fn();
-    const originalScrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(
-      Element.prototype,
-      'scrollIntoView'
-    );
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      configurable: true,
-      writable: true,
-      value: scrollIntoViewSpy,
+    // Reopening from Guide menu on /admin?tab=updates opens the modal drawer and traps focus inside it
+    const guideBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Guide');
+    expect(guideBtn).toBeTruthy();
+    await act(async () => {
+      guideBtn?.click();
     });
-    try {
-      const guideBtn = [...container.querySelectorAll('button')].find(
-        (b) => b.textContent?.trim() === 'Guide'
-      );
-      expect(guideBtn).toBeTruthy();
-      await act(async () => {
-        guideBtn?.click();
-      });
-      const reopenItem = [...container.querySelectorAll('[role="menuitem"]')].find((b) =>
-        b.textContent?.includes('Getting Started Checklist')
-      ) as HTMLElement | undefined;
-      expect(reopenItem).toBeTruthy();
-      await act(async () => {
-        reopenItem?.click();
-        await new Promise((r) => setTimeout(r, 80));
-      });
-      const reopened = container.querySelector<HTMLElement>('#onboarding-checklist');
-      expect(reopened).not.toBeNull();
-      expect(scrollIntoViewSpy).toHaveBeenCalled();
-      expect(document.activeElement).toBe(reopened);
-    } finally {
-      if (originalScrollIntoViewDescriptor) {
-        Object.defineProperty(Element.prototype, 'scrollIntoView', originalScrollIntoViewDescriptor);
-      } else {
-        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
-      }
-    }
+    const reopenItem = [...container.querySelectorAll('[role="menuitem"]')].find((b) =>
+      b.textContent?.includes('Getting Started Checklist')
+    ) as HTMLElement | undefined;
+    expect(reopenItem).toBeTruthy();
+    await act(async () => {
+      reopenItem?.click();
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    const reopened = container.querySelector<HTMLElement>('#onboarding-checklist');
+    expect(reopened).not.toBeNull();
+    expect(reopened?.getAttribute('role')).toBe('dialog');
+    expect(reopened?.getAttribute('aria-modal')).toBe('true');
+    expect(reopened?.contains(document.activeElement)).toBe(true);
   });
 
   it('IndexPage shows Sign in to edit for an invite_viewer with two completed steps and opens SignInModal', async () => {

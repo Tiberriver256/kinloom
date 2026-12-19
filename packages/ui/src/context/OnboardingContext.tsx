@@ -131,6 +131,8 @@ function createEmptyChecklist(role: OnboardingRole): OnboardingChecklistViewMode
 
 const OnboardingContext = createContext<OnboardingContextValue | null>(null);
 
+export const ShellOnboardingDrawerContext = createContext(false);
+
 export const OnboardingProvider: React.FC<{
   children: React.ReactNode;
   initialOnboarding?: OnboardingSessionResponse | undefined;

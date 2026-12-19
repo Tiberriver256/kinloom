@@ -35,7 +35,7 @@ import type {
 import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
 import { useArchiveUi } from './context/ArchiveUiContext.js';
-import { useOptionalOnboarding } from './context/OnboardingContext.js';
+import { ShellOnboardingDrawerContext, useOptionalOnboarding } from './context/OnboardingContext.js';
 import { useDocumentTitle } from './hooks/useDocumentTitle.js';
 import { useThemePreference } from './hooks/useThemePreference.js';
 import { cx } from './lib/cx.js';
@@ -132,6 +132,10 @@ const LazyTutorialModal = lazyImport(async () => {
   const module = await import('./components/tutorials/TutorialModal.js');
   return { default: module.TutorialModal };
 });
+const LazyOnboardingChecklistDrawer = lazyImport(async () => {
+  const module = await import('./components/OnboardingChecklistCard.js');
+  return { default: module.OnboardingChecklistDrawer };
+});
 
 export interface KinloomAppProps {
   siteConfig: KinloomSiteConfig;
@@ -174,6 +178,7 @@ const ShellOverlays: React.FC = () => {
       {searchOpen && <LazyGlobalSearchModal />}
       {sourceReader !== null && <LazySourceReaderDrawer />}
       {sourceInspector !== null && <LazySourceInspectorDrawer />}
+      {onboarding?.state.checklist_visibility === 'open' && <LazyOnboardingChecklistDrawer />}
       {onboarding?.shortcutsDialogOpen && <LazyKeyboardShortcutsDialog />}
       {onboarding?.tutorialModalOpen && <LazyTutorialModal />}
     </Suspense>
@@ -457,22 +462,24 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
 
   return (
     <ShellSkipLinkContext.Provider value={true}>
-      <BlankScreenWatchdog />
-      <SkipToContentLink />
-      {shouldMountAuthStatusBanner && (
-        <Suspense fallback={null}>
-          <LazyAuthStatusBanner />
-        </Suspense>
-      )}
-      <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
-        <RouteDocumentTitle pathname={location.pathname} siteTitle={siteTitle} />
-        <ScrollMemory />
-        <Suspense fallback={<RouteLoading />}>
-          <ArchiveRoutes />
-        </Suspense>
-      </AppErrorBoundary>
-      <ShellOverlays />
-      <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
+      <ShellOnboardingDrawerContext.Provider value={true}>
+        <BlankScreenWatchdog />
+        <SkipToContentLink />
+        {shouldMountAuthStatusBanner && (
+          <Suspense fallback={null}>
+            <LazyAuthStatusBanner />
+          </Suspense>
+        )}
+        <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
+          <RouteDocumentTitle pathname={location.pathname} siteTitle={siteTitle} />
+          <ScrollMemory />
+          <Suspense fallback={<RouteLoading />}>
+            <ArchiveRoutes />
+          </Suspense>
+        </AppErrorBoundary>
+        <ShellOverlays />
+        <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
+      </ShellOnboardingDrawerContext.Provider>
     </ShellSkipLinkContext.Provider>
   );
 };
