@@ -91,6 +91,8 @@ export interface DiscussionModeContextValue {
     kind?: DiscussionThreadKind
   ) => void;
   readonly clearDraft: () => void;
+  readonly canOpenMediaRegion: boolean;
+  readonly openMediaRegion: (mediaId: string, threadId: string) => void;
   readonly submitNewThread: (input: CreateDiscussionThreadInput) => Promise<DiscussionThread>;
   readonly submitReply: (threadId: string, bodyMd: string) => Promise<void>;
   readonly removeComment: (commentId: string) => Promise<void>;
@@ -104,6 +106,7 @@ export interface DiscussionModeProviderProps {
   readonly entityType: DiscussionEntityType;
   readonly entityId: string;
   readonly fallbackRevisionId?: number | undefined;
+  readonly onOpenMediaRegion?: ((mediaId: string) => void) | undefined;
   readonly children: React.ReactNode;
 }
 
@@ -230,7 +233,8 @@ function groupHighlightSpansByField(
 function useDiscussionModeController(
   entityType: DiscussionEntityType,
   entityId: string,
-  fallbackRevisionId: number
+  fallbackRevisionId: number,
+  onOpenMediaRegion?: (mediaId: string) => void
 ): DiscussionModeContextValue {
   const archiveData = useOptionalArchiveData();
   const { client, isAvailable, refreshOpenResearchCount } = useDiscussionsClient();
@@ -261,6 +265,12 @@ function useDiscussionModeController(
   const [fieldTextMap, setFieldTextMap] = useState<ReadonlyMap<string, string>>(() => new Map());
   const fieldTextRef = useRef<Map<string, string>>(new Map());
   const loadSeqRef = useRef(0);
+  const lastAutoOpenedThreadIdRef = useRef<string | null>(null);
+  const onOpenMediaRegionRef = useRef(onOpenMediaRegion);
+
+  useEffect(() => {
+    onOpenMediaRegionRef.current = onOpenMediaRegion;
+  }, [onOpenMediaRegion]);
 
   // Sync URL query params into state when navigating to deep links (?discussion=1&thread=...)
   useEffect(() => {
@@ -275,6 +285,32 @@ function useDiscussionModeController(
       setActiveThreadIdState(urlState.threadId);
     }
   }, [isAvailable, urlState.isDiscussionMode, urlState.threadId]);
+
+  // Auto-open the anchored photo once when landing on a media_region deep link
+  useEffect(() => {
+    if (!isAvailable || !isDiscussionMode || activeThreadId === null) {
+      lastAutoOpenedThreadIdRef.current = null;
+      return;
+    }
+    if (lastAutoOpenedThreadIdRef.current === activeThreadId) {
+      return;
+    }
+    const activeThread = threads.find((t) => t.thread_id === activeThreadId);
+    if (!activeThread) {
+      return;
+    }
+    if (activeThread.anchor.kind !== 'media_region') {
+      lastAutoOpenedThreadIdRef.current = null;
+      return;
+    }
+    const openHandler = onOpenMediaRegionRef.current;
+    if (!openHandler) {
+      return;
+    }
+    lastAutoOpenedThreadIdRef.current = activeThreadId;
+    setMobileSheetThreadId(null);
+    openHandler(activeThread.anchor.media_id);
+  }, [activeThreadId, isAvailable, isDiscussionMode, threads]);
 
   const syncUrl = useCallback(
     (nextMode: boolean, nextThreadId: string | null) => {
@@ -297,7 +333,7 @@ function useDiscussionModeController(
   );
 
   const announce = useCallback((message: string) => {
-    setStatusMessage(message);
+    setStatusMessage((prev) => (prev === message ? `${message}\u00A0` : message));
   }, []);
 
   const refreshThreads = useCallback(async (): Promise<void> => {
@@ -496,6 +532,19 @@ function useDiscussionModeController(
     setDraftAnchor(null);
   }, []);
 
+  const openMediaRegion = useCallback(
+    (mediaId: string, threadId: string) => {
+      lastAutoOpenedThreadIdRef.current = threadId;
+      setDraftAnchor(null);
+      setMobileSheetThreadId(null);
+      selectThread(threadId);
+      onOpenMediaRegionRef.current?.(mediaId);
+    },
+    [selectThread]
+  );
+
+  const canOpenMediaRegion = Boolean(onOpenMediaRegion);
+
   const submitNewThread = useCallback(
     async (input: CreateDiscussionThreadInput): Promise<DiscussionThread> => {
       setError(null);
@@ -588,6 +637,8 @@ function useDiscussionModeController(
       openSectionDraft,
       openMediaRegionDraft,
       clearDraft,
+      canOpenMediaRegion,
+      openMediaRegion,
       submitNewThread,
       submitReply,
       removeComment,
@@ -623,6 +674,8 @@ function useDiscussionModeController(
       openSectionDraft,
       openMediaRegionDraft,
       clearDraft,
+      canOpenMediaRegion,
+      openMediaRegion,
       submitNewThread,
       submitReply,
       removeComment,
@@ -638,9 +691,10 @@ export const DiscussionModeProvider: React.FC<DiscussionModeProviderProps> = ({
   entityType,
   entityId,
   fallbackRevisionId = 1,
+  onOpenMediaRegion,
   children,
 }) => {
-  const value = useDiscussionModeController(entityType, entityId, fallbackRevisionId);
+  const value = useDiscussionModeController(entityType, entityId, fallbackRevisionId, onOpenMediaRegion);
 
   return (
     <DiscussionModeContext.Provider value={value}>

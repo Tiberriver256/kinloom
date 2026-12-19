@@ -670,14 +670,37 @@ test('4. Photo / Document Lightbox Region Annotator (pointer drag + keyboard fal
   await assertAxeClean(page, 'lightbox region annotator desktop');
   await captureScreenshot(page, '06-lightbox-region-annotator-desktop.png');
 
-  // Reload and re-open on Desktop -> boxes persist over image
+  // Reload on ?discussion=1&thread=<photo_thread_id> -> lightbox auto-opens with region & drawer active
   await page.reload();
-  const reloadedMediaCard = page
-    .locator('#person-media button')
-    .filter({ hasText: /Lincoln/i })
-    .first();
-  await reloadedMediaCard.scrollIntoViewIfNeeded();
-  await reloadedMediaCard.click();
+  await expect(lightbox).toBeVisible();
+  await expect(lightbox.getByRole('button', { name: 'Photo annotation 1' })).toBeVisible();
+  await expect(lightbox.getByRole('button', { name: 'Photo annotation 2' })).toBeVisible();
+  await expect(
+    lightbox.locator('button[aria-pressed="true"]').filter({ hasText: 'Alexander Gardner studio collar' })
+  ).toBeVisible();
+  await expect(lightbox.getByRole('button', { name: 'Copy link' }).first()).toBeVisible();
+  await assertAxeClean(page, 'lightbox deep-link auto-open desktop');
+
+  // Closing the lightbox keeps it closed while ?discussion=1&thread=<id> remains active,
+  // revealing the visual photo-anchor card and Copy link control in the Discussion Margin Rail
+  await page.keyboard.press('Escape');
+  await expect(lightbox).toBeHidden();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const rail = page.getByRole('complementary', { name: 'Family discussions margin' });
+  await expect(rail).toBeVisible();
+  const photoAnchorCard = rail.getByRole('button', { name: /Open photo/i }).first();
+  await expect(photoAnchorCard).toBeVisible();
+  await expect(rail.getByRole('button', { name: 'Copy link' }).first()).toBeVisible();
+  await assertAxeClean(page, 'discussion margin rail photo-anchor card light');
+  await captureScreenshot(page, '06b-margin-rail-photo-anchor-light.png');
+
+  await applyTheme(page, 'dark');
+  await assertAxeClean(page, 'discussion margin rail photo-anchor card dark');
+  await captureScreenshot(page, '06c-margin-rail-photo-anchor-dark.png');
+  await applyTheme(page, 'light');
+
+  // Clicking the photo-anchor card in the margin rail reopens the lightbox on that photo
+  await photoAnchorCard.click();
   await expect(lightbox).toBeVisible();
   await expect(lightbox.getByRole('button', { name: 'Photo annotation 1' })).toBeVisible();
   await expect(lightbox.getByRole('button', { name: 'Photo annotation 2' })).toBeVisible();

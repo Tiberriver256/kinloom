@@ -159,6 +159,96 @@ export function buildDiscussionUrlSearch(
   return serialized ? `?${serialized}` : '';
 }
 
+const SENSITIVE_SHARE_QUERY_PARAM_PATTERN =
+  /^(?:og|code|magic|next)$|(?:token|secret|password|auth|session|invite|sig|key)/i;
+
+function stripOuterSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 47) {
+    start += 1;
+  }
+  while (end > start && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(start, end);
+}
+
+function normalizeBaseUrlPrefix(rawBaseUrl: string | undefined): string {
+  let candidate = rawBaseUrl?.trim() ?? '';
+  if (!candidate) {
+    return '';
+  }
+  if (/^https?:\/\//i.test(candidate)) {
+    try {
+      candidate = new URL(candidate).pathname;
+    } catch {
+      return '';
+    }
+  }
+  while (candidate.startsWith('./')) {
+    candidate = candidate.slice(2);
+  }
+  const stripped = stripOuterSlashes(candidate);
+  if (!stripped || stripped === '.') {
+    return '';
+  }
+  const segments = stripped.split('/').filter((seg) => seg.length > 0 && seg !== '.');
+  if (segments.length === 0 || segments.some((seg) => seg === '..')) {
+    return '';
+  }
+  return `/${segments.join('/')}`;
+}
+
+function sanitizeShareSearch(rawSearch: string): string {
+  const params = new URLSearchParams(rawSearch);
+  for (const key of [...params.keys()]) {
+    if (SENSITIVE_SHARE_QUERY_PARAM_PATTERN.test(key)) {
+      params.delete(key);
+    }
+  }
+  const serialized = params.toString();
+  return serialized ? `?${serialized}` : '';
+}
+
+function canonicalizeSharePathname(pathname: string, opaquePersonId?: string): string {
+  const cleanPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
+  const safeOpaqueId = opaquePersonId?.trim();
+  if (!safeOpaqueId) {
+    return cleanPath;
+  }
+  const segments = cleanPath.split('/');
+  const personSegIdx = segments.lastIndexOf('person');
+  if (personSegIdx !== -1 && personSegIdx + 1 < segments.length && segments[personSegIdx + 1]) {
+    segments[personSegIdx + 1] = encodeURIComponent(safeOpaqueId);
+    return segments.join('/');
+  }
+  return cleanPath;
+}
+
+export function buildDiscussionThreadUrl(params: {
+  readonly pathname: string;
+  readonly search: string;
+  readonly threadId: string;
+  readonly baseUrl?: string | undefined;
+  readonly origin?: string | undefined;
+  readonly opaquePersonId?: string | undefined;
+}): string {
+  const safeSearch = sanitizeShareSearch(params.search);
+  const nextSearch = buildDiscussionUrlSearch(safeSearch, {
+    isDiscussionMode: true,
+    threadId: params.threadId,
+  });
+  const basePrefix = normalizeBaseUrlPrefix(params.baseUrl);
+  const cleanPath = canonicalizeSharePathname(params.pathname, params.opaquePersonId);
+  const fullPath =
+    basePrefix && cleanPath !== basePrefix && !cleanPath.startsWith(`${basePrefix}/`)
+      ? `${basePrefix}${cleanPath}`
+      : cleanPath;
+  const origin = params.origin?.trim() ?? '';
+  return `${origin}${fullPath}${nextSearch}`;
+}
+
 export interface DiscussionPermissions {
   readonly isAvailable: boolean;
   readonly canView: boolean;

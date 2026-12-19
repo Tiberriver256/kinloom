@@ -271,6 +271,27 @@ function buildPersonLightboxItem(
   };
 }
 
+function resolveActiveMediaThreadKey(
+  activeItemId: string | null,
+  discussion: ReturnType<typeof useOptionalDiscussionMode>
+): string | null {
+  if (
+    !activeItemId ||
+    !discussion?.isAvailable ||
+    !discussion.isDiscussionMode ||
+    !discussion.activeThreadId
+  ) {
+    return null;
+  }
+  const hasMatchingThread = discussion.threads.some(
+    (t) =>
+      t.thread_id === discussion.activeThreadId &&
+      t.anchor.kind === 'media_region' &&
+      t.anchor.media_id === activeItemId
+  );
+  return hasMatchingThread ? `${activeItemId}:${discussion.activeThreadId}` : null;
+}
+
 export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   lightbox,
   personMedia,
@@ -317,6 +338,16 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   }, [lightbox, personMedia, effectiveBase, baseUrl]);
 
   const activeIndex = lightbox.kind === 'gallery' ? lightbox.index : lightbox.kind === 'single' ? 0 : null;
+  const activeItemId = activeIndex !== null ? (items[activeIndex]?.id ?? null) : null;
+  const activeMediaThreadKey = resolveActiveMediaThreadKey(activeItemId, discussion);
+  const [lastDrawerAutoOpenKey, setLastDrawerAutoOpenKey] = useState<string | null>(null);
+  if (activeMediaThreadKey !== lastDrawerAutoOpenKey) {
+    setLastDrawerAutoOpenKey(activeMediaThreadKey);
+    if (activeMediaThreadKey !== null) {
+      setDrawerOpenSignal((prev) => ({ id: prev.id + 1, open: true }));
+    }
+  }
+
   const discussionsAvailable = Boolean(discussion?.isAvailable);
   const canAnnotateInDiscussion = Boolean(
     discussion?.isAvailable && discussion.isDiscussionMode && discussion.permissions.canContribute

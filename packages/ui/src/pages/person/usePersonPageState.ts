@@ -275,3 +275,19 @@ export function resolveCitationMediaLightboxState(
   const idx = personMedia.findIndex((item) => item.id === media.id);
   return idx !== -1 ? { kind: 'gallery', index: idx } : { kind: 'single', media };
 }
+
+export function resolveMediaRegionLightboxState(
+  personMedia: readonly MediaItem[],
+  bundleMedia: readonly MediaItem[] | undefined,
+  mediaId: string
+): PersonLightboxState | null {
+  const galleryIndex = personMedia.findIndex((item) => item.id === mediaId);
+  if (galleryIndex !== -1) {
+    return { kind: 'gallery', index: galleryIndex };
+  }
+  const fallbackMedia = bundleMedia?.find((item) => item.id === mediaId);
+  if (fallbackMedia) {
+    return { kind: 'single', media: fallbackMedia };
+  }
+  return null;
+}

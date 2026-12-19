@@ -8,6 +8,7 @@ import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import { formatDiscussionAuthorRoleLabel, formatDiscussionStatusLabel } from '../../lib/discussionModel.js';
+import { CopyThreadLinkButton } from './CopyThreadLinkButton.js';
 import { type DiscussionModeContextValue, useOptionalDiscussionMode } from './DiscussionModeContext.js';
 import styles from './Discussions.module.css';
 
@@ -520,33 +521,39 @@ const LightboxPhotoThreadList: React.FC<{
         const isActive = activeThreadId === thread.thread_id;
         return (
           <li key={thread.thread_id}>
-            <button
-              type="button"
+            <div
               className={cx(styles, isActive ? 'discussion-card discussion-card-active' : 'discussion-card')}
-              style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
-              aria-pressed={isActive}
-              onMouseEnter={() => {
-                onHoverThread(thread.thread_id);
-              }}
-              onMouseLeave={() => {
-                onHoverThread(null);
-              }}
-              onClick={() => {
-                onSelectThread(thread.thread_id);
-              }}
             >
-              <span className={cx(styles, 'discussion-card-top')}>
-                <span className={cx(styles, 'discussion-kind-chip discussion-kind-comment')}>
-                  #{idx + 1} · {thread.author_name}
+              <button
+                type="button"
+                className={cx(styles, 'lightbox-thread-select-btn')}
+                aria-pressed={isActive}
+                onMouseEnter={() => {
+                  onHoverThread(thread.thread_id);
+                }}
+                onMouseLeave={() => {
+                  onHoverThread(null);
+                }}
+                onClick={() => {
+                  onSelectThread(thread.thread_id);
+                }}
+              >
+                <span className={cx(styles, 'discussion-card-top')}>
+                  <span className={cx(styles, 'discussion-kind-chip discussion-kind-comment')}>
+                    #{idx + 1} · {thread.author_name}
+                  </span>
+                  <span className={cx(styles, 'discussion-role-chip')}>
+                    {opening
+                      ? formatDiscussionAuthorRoleLabel(opening.author_role)
+                      : formatDiscussionStatusLabel(thread.status)}
+                  </span>
                 </span>
-                <span className={cx(styles, 'discussion-role-chip')}>
-                  {opening
-                    ? formatDiscussionAuthorRoleLabel(opening.author_role)
-                    : formatDiscussionStatusLabel(thread.status)}
-                </span>
-              </span>
-              {opening && <span className={cx(styles, 'discussion-comment-body')}>{opening.body_md}</span>}
-            </button>
+                {opening && <span className={cx(styles, 'discussion-comment-body')}>{opening.body_md}</span>}
+              </button>
+              <div className={cx(styles, 'lightbox-thread-actions')}>
+                <CopyThreadLinkButton threadId={thread.thread_id} />
+              </div>
+            </div>
           </li>
         );
       })}
