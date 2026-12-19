@@ -229,8 +229,10 @@ describe('kinloom prerender-static command', () => {
 
   it('rejects unsafe route segments containing path traversal sequences', () => {
     expect(assertSafeStaticRouteSegment('arthur-alder-1850', 'person')).toBe('arthur-alder-1850');
+    expect(assertSafeStaticRouteSegment('harbor-crossing', 'story')).toBe('harbor-crossing');
     for (const bad of ['', '.', '..', '../evil', 'a/b', 'a\\b', 'id\0bad', 'foo%2fbar']) {
       expect(() => assertSafeStaticRouteSegment(bad, 'person')).toThrow(/Unsafe person route segment/);
+      expect(() => assertSafeStaticRouteSegment(bad, 'story')).toThrow(/Unsafe story route segment/);
     }
   });
 
@@ -266,11 +268,15 @@ describe('kinloom prerender-static command', () => {
     expect(result.source).toBe('yaml');
     expect(result.baseUrl).toBe('/kinloom/');
     expect(result.canonicalOrigin).toBe('https://tiberriver256.github.io');
+    expect(result.secondaryRoutesWritten).toBe(7); // tree, map, kinship, places, time, evidence, stories
+    expect(result.storyRoutesWritten).toBe(0);
     expect(result.personRoutesWritten).toBe(1);
     expect(result.placeRoutesWritten).toBe(1);
     expect(result.skippedLivingPeople).toBe(3);
-    expect(result.htmlFilesWritten).toBe(7); // index, 404, tree, map, kinship, 1 person, 1 place
-    expect(result.ogImagesWritten).toBe(6); // site, tree, map, kinship, 1 person, 1 place
+    expect(result.sitemapWritten).toBe(true);
+    expect(result.robotsWritten).toBe(true);
+    expect(result.htmlFilesWritten).toBe(11); // index, 404, 7 secondary routes, 1 person, 1 place
+    expect(result.ogImagesWritten).toBe(10); // site, 7 secondary routes, 1 person, 1 place
 
     // Stale files were wiped, canonical slugs emitted, zero living people emitted
     const personHtmlDirs = await readdir(path.join(distDir, 'person'));
@@ -298,17 +304,22 @@ describe('kinloom prerender-static command', () => {
     expect(arthurHtml).not.toContain('Alex Garcia');
     expect(arthurHtml).not.toContain('Zhang Wei');
 
-    // Check 404.html, tree, map, kinship, and canonical-slug place HTML files
+    // Check 404.html, secondary routes, and canonical-slug place HTML files
     for (const relPath of [
       'index.html',
       '404.html',
       'tree/index.html',
       'map/index.html',
       'kinship/index.html',
+      'places/index.html',
+      'time/index.html',
+      'evidence/index.html',
+      'stories/index.html',
       'place/springfield-il/index.html',
     ]) {
       const html = await readFile(path.join(distDir, relPath), 'utf8');
       expect(html).toContain('property="og:image" content="https://tiberriver256.github.io/kinloom/og/');
+      expect(html).toContain('<script type="application/ld+json">');
       expect(html).not.toContain('//og/');
     }
 
@@ -318,6 +329,10 @@ describe('kinloom prerender-static command', () => {
       'og/tree.png',
       'og/map.png',
       'og/kinship.png',
+      'og/places.png',
+      'og/time.png',
+      'og/evidence.png',
+      'og/stories.png',
       'og/person/arthur-alder-1850.png',
       'og/place/springfield-il.png',
     ]) {
@@ -442,7 +457,7 @@ describe('kinloom prerender-static command', () => {
         io: { stdout: (m) => textOut.push(m), stderr: () => {} },
       })
     ).toBe(0);
-    expect(textOut.join('\n')).toContain('Pre-rendered 7 HTML files and 6 OG PNG cards');
+    expect(textOut.join('\n')).toContain('Pre-rendered 11 HTML files and 10 OG PNG cards');
 
     const jsonOut: string[] = [];
     expect(
@@ -451,9 +466,20 @@ describe('kinloom prerender-static command', () => {
         io: { stdout: (m) => jsonOut.push(m), stderr: () => {} },
       })
     ).toBe(0);
-    const parsed = JSON.parse(jsonOut.join('\n')) as { baseUrl: string; htmlFilesWritten: number };
+    const parsed = JSON.parse(jsonOut.join('\n')) as {
+      baseUrl: string;
+      htmlFilesWritten: number;
+      secondaryRoutesWritten: number;
+      storyRoutesWritten: number;
+      sitemapWritten: boolean;
+      robotsWritten: boolean;
+    };
     expect(parsed.baseUrl).toBe('/kinloom/');
-    expect(parsed.htmlFilesWritten).toBe(7);
+    expect(parsed.htmlFilesWritten).toBe(11);
+    expect(parsed.secondaryRoutesWritten).toBe(7);
+    expect(parsed.storyRoutesWritten).toBe(0);
+    expect(parsed.sitemapWritten).toBe(true);
+    expect(parsed.robotsWritten).toBe(true);
 
     // Validation error cases
     await expect(runPrerenderStaticCommand({ cwd: dir, distDir: 'missing-dist' })).rejects.toThrow(
@@ -1256,8 +1282,8 @@ describe('kinloom prerender-static command', () => {
       concurrency: Number.NaN,
       rasterizeSvg: async () => smallPng,
     });
-    expect(nanResult.htmlFilesWritten).toBe(25);
-    expect(nanResult.ogImagesWritten).toBe(24);
+    expect(nanResult.htmlFilesWritten).toBe(29);
+    expect(nanResult.ogImagesWritten).toBe(28);
 
     // 3. Concurrency error stops scheduling new jobs and drains in-flight jobs before rejecting
     let startedAfterFailure = 0;
@@ -1292,5 +1318,446 @@ describe('kinloom prerender-static command', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(startedAfterFailure).toBe(0);
     expect(finishedAfterReject).toBe(0);
+  });
+
+  it('emits route-appropriate Schema.org JSON-LD, subpath-aware sitemap.xml and robots.txt, and skips sitemap/robots without canonical origin', async () => {
+    const extractJsonLd = (html: string): Record<string, unknown> => {
+      const match = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+      expect(match?.[1]).toBeTruthy();
+      return JSON.parse(match?.[1] ?? '{}') as Record<string, unknown>;
+    };
+
+    const dir = await makeTempDir('kinloom-prerender-seo-');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+    await writeFile(
+      path.join(dataDir, 'places.yaml'),
+      serializePlacesYaml([
+        {
+          id: 'pl_springfield_il',
+          slug: 'springfield-il',
+          name: 'Springfield',
+          full_name: 'Springfield, Sangamon County, Illinois',
+          place_type: 'town',
+          parent_id: null,
+          lat: 39.7817,
+          lng: -89.6501,
+          summary: 'Historic Illinois state capital.',
+          photo_url: null,
+        },
+        {
+          id: 'pl_living_home',
+          slug: 'living-only-home',
+          name: 'Modern Residence',
+          full_name: 'Modern Residence, Somewhere',
+          place_type: 'homestead',
+          parent_id: null,
+          lat: 40.0,
+          lng: -90.0,
+          summary: 'Private residence.',
+          photo_url: null,
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(
+      path.join(dataDir, 'events.yaml'),
+      serializeEventsYaml([
+        {
+          id: 'ev_living_res',
+          title: 'Residence of Sidney Jones',
+          category: 'residence',
+          scope: 'personal',
+          event_kind: 'point_event',
+          edtf_date: '2020',
+          place_id: 'pl_living_home',
+          participants: [{ person_id: 'p_sidney_jones_living', role: 'principal' }],
+          summary: 'Modern residence',
+          sources: [],
+        },
+      ]),
+      'utf8'
+    );
+
+    const distDir = path.join(dir, 'dist');
+    await mkdir(distDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+
+    const smallPng = Buffer.alloc(4096, 1);
+    const result = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      baseUrl: '/kinloom/',
+      canonicalOrigin: 'https://tiberriver256.github.io',
+      referenceYear: 2026,
+      rasterizeSvg: async () => smallPng,
+    });
+
+    expect(result.sitemapWritten).toBe(true);
+    expect(result.robotsWritten).toBe(true);
+    expect(result.placeRoutesWritten).toBe(1);
+
+    // WebSite JSON-LD on root, 404, and directory routes
+    for (const [relPath, expectedUrl, expectedImage] of [
+      [
+        'index.html',
+        'https://tiberriver256.github.io/kinloom/',
+        'https://tiberriver256.github.io/kinloom/og/site.png',
+      ],
+      [
+        '404.html',
+        'https://tiberriver256.github.io/kinloom/',
+        'https://tiberriver256.github.io/kinloom/og/site.png',
+      ],
+      [
+        'places/index.html',
+        'https://tiberriver256.github.io/kinloom/places',
+        'https://tiberriver256.github.io/kinloom/og/places.png',
+      ],
+      [
+        'time/index.html',
+        'https://tiberriver256.github.io/kinloom/time',
+        'https://tiberriver256.github.io/kinloom/og/time.png',
+      ],
+      [
+        'evidence/index.html',
+        'https://tiberriver256.github.io/kinloom/evidence',
+        'https://tiberriver256.github.io/kinloom/og/evidence.png',
+      ],
+      [
+        'stories/index.html',
+        'https://tiberriver256.github.io/kinloom/stories',
+        'https://tiberriver256.github.io/kinloom/og/stories.png',
+      ],
+    ] as const) {
+      const html = await readFile(path.join(distDir, relPath), 'utf8');
+      const jsonLd = extractJsonLd(html);
+      expect(jsonLd['@context']).toBe('https://schema.org');
+      expect(jsonLd['@type']).toBe('WebSite');
+      expect(jsonLd['url']).toBe(expectedUrl);
+      expect(jsonLd['image']).toBe(expectedImage);
+    }
+
+    // Person JSON-LD on deceased person route
+    const personJsonLd = extractJsonLd(
+      await readFile(path.join(distDir, 'person', 'arthur-alder-1850', 'index.html'), 'utf8')
+    );
+    expect(personJsonLd['@type']).toBe('Person');
+    expect(personJsonLd['name']).toBe('Arthur Alder');
+    expect(personJsonLd['birthDate']).toBe('1850-03-14');
+    expect(personJsonLd['deathDate']).toBe('1922-11-02');
+    expect(personJsonLd['url']).toBe('https://tiberriver256.github.io/kinloom/person/arthur-alder-1850');
+    expect(personJsonLd['image']).toBe(
+      'https://tiberriver256.github.io/kinloom/og/person/arthur-alder-1850.png'
+    );
+
+    // Place JSON-LD on public place route
+    const placeJsonLd = extractJsonLd(
+      await readFile(path.join(distDir, 'place', 'springfield-il', 'index.html'), 'utf8')
+    );
+    expect(placeJsonLd['@type']).toBe('Place');
+    expect(placeJsonLd['name']).toBe('Springfield, Sangamon County, Illinois');
+    expect(placeJsonLd['url']).toBe('https://tiberriver256.github.io/kinloom/place/springfield-il');
+    expect(placeJsonLd['image']).toBe('https://tiberriver256.github.io/kinloom/og/place/springfield-il.png');
+
+    // Sitemap & robots.txt with subpath-aware absolute URLs and living privacy redaction
+    const sitemap = await readFile(path.join(distDir, 'sitemap.xml'), 'utf8');
+    expect(sitemap).toContain('<loc>https://tiberriver256.github.io/kinloom/</loc>');
+    expect(sitemap).toContain('<loc>https://tiberriver256.github.io/kinloom/places</loc>');
+    expect(sitemap).toContain('<loc>https://tiberriver256.github.io/kinloom/time</loc>');
+    expect(sitemap).toContain('<loc>https://tiberriver256.github.io/kinloom/evidence</loc>');
+    expect(sitemap).toContain('<loc>https://tiberriver256.github.io/kinloom/stories</loc>');
+    expect(sitemap).toContain('<loc>https://tiberriver256.github.io/kinloom/person/arthur-alder-1850</loc>');
+    expect(sitemap).toContain('<loc>https://tiberriver256.github.io/kinloom/place/springfield-il</loc>');
+    expect(sitemap).not.toContain('sidney-jones-living');
+    expect(sitemap).not.toContain('alex-garcia-recent');
+    expect(sitemap).not.toContain('zhang-wei-undated');
+    expect(sitemap).not.toContain('living-only-home');
+
+    const robots = await readFile(path.join(distDir, 'robots.txt'), 'utf8');
+    expect(robots).toBe(
+      'User-agent: *\nAllow: /\nSitemap: https://tiberriver256.github.io/kinloom/sitemap.xml\n'
+    );
+
+    // Missing canonical origin skips sitemap.xml and robots.txt without failing
+    const noOriginDir = await makeTempDir('kinloom-prerender-no-origin-');
+    const noOriginData = path.join(noOriginDir, 'data');
+    const noOriginDist = path.join(noOriginDir, 'dist');
+    await mkdir(noOriginData, { recursive: true });
+    await mkdir(noOriginDist, { recursive: true });
+    await writeFile(
+      path.join(noOriginDir, 'kinloom.config.yaml'),
+      `site:\n  title: Minimal Archive\n  familyName: Alder\n  gedcomSourceName: ALDER_MIN\n`,
+      'utf8'
+    );
+    await writeFile(path.join(noOriginData, 'people.yaml'), serializePeopleYaml([]), 'utf8');
+    await writeFile(path.join(noOriginData, 'places.yaml'), serializePlacesYaml([]), 'utf8');
+    await writeFile(path.join(noOriginData, 'events.yaml'), serializeEventsYaml([]), 'utf8');
+    await writeFile(path.join(noOriginData, 'sources.yaml'), serializeSourcesYaml([]), 'utf8');
+    await writeFile(path.join(noOriginData, 'kinship.yaml'), serializeKinshipYaml([]), 'utf8');
+    await writeFile(path.join(noOriginData, 'media.yaml'), serializeMediaYaml([]), 'utf8');
+    await writeFile(path.join(noOriginData, 'narratives.yaml'), serializeNarrativesYaml([]), 'utf8');
+    await writeFile(path.join(noOriginDist, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+
+    const prevEnvOrigin = process.env['VITE_CANONICAL_ORIGIN'];
+    delete process.env['VITE_CANONICAL_ORIGIN'];
+    try {
+      const noOriginRes = await runPrerenderStaticCommand({
+        cwd: noOriginDir,
+        distDir: 'dist',
+        dataDir: noOriginData,
+        rasterizeSvg: async () => smallPng,
+      });
+      expect(noOriginRes.canonicalOrigin).toBeNull();
+      expect(noOriginRes.sitemapWritten).toBe(false);
+      expect(noOriginRes.robotsWritten).toBe(false);
+      expect(await exists(path.join(noOriginDist, 'sitemap.xml'))).toBe(false);
+      expect(await exists(path.join(noOriginDist, 'robots.txt'))).toBe(false);
+    } finally {
+      if (prevEnvOrigin !== undefined) {
+        process.env['VITE_CANONICAL_ORIGIN'] = prevEnvOrigin;
+      }
+    }
+  });
+
+  it('prerenders conditional /books while preserving dist/books/manifest.json and other book assets', async () => {
+    const smallPng = Buffer.alloc(4096, 1);
+
+    // 1. Triggered by dist/books/manifest.json (and preserves manifest.json + PDF across reruns)
+    const dir = await makeTempDir('kinloom-prerender-books-manifest-');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+    const distDir = path.join(dir, 'dist');
+    await mkdir(path.join(distDir, 'books'), { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    await writeFile(path.join(distDir, 'books', 'manifest.json'), '{"editions":[]}', 'utf8');
+    await writeFile(path.join(distDir, 'books', 'alder-book.pdf'), 'pdf-bytes', 'utf8');
+    await writeFile(path.join(distDir, 'books', 'index.html'), '<html>stale book</html>', 'utf8');
+
+    const res = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      rasterizeSvg: async () => smallPng,
+    });
+    expect(res.secondaryRoutesWritten).toBe(8);
+    expect(await exists(path.join(distDir, 'books', 'index.html'))).toBe(true);
+    expect(await exists(path.join(distDir, 'og', 'books.png'))).toBe(true);
+    expect(await readFile(path.join(distDir, 'books', 'manifest.json'), 'utf8')).toBe('{"editions":[]}');
+    expect(await readFile(path.join(distDir, 'books', 'alder-book.pdf'), 'utf8')).toBe('pdf-bytes');
+    const booksHtml = await readFile(path.join(distDir, 'books', 'index.html'), 'utf8');
+    expect(booksHtml).toContain('<title>Family Book | Alder Family Archive</title>');
+    expect(booksHtml).toContain('/og/books.png');
+    expect(await readFile(path.join(distDir, 'sitemap.xml'), 'utf8')).toContain('/alder/books</loc>');
+
+    // 2. Triggered by kinloom-book-publishing plugin in config
+    const pluginDir = await makeTempDir('kinloom-prerender-books-plugin-');
+    await writeSampleYamlFixture(pluginDir);
+    await writeFile(
+      path.join(pluginDir, 'kinloom.config.yaml'),
+      `${SAMPLE_CONFIG_YAML}plugins:\n  - kinloom-book-publishing\n`,
+      'utf8'
+    );
+    const pluginDist = path.join(pluginDir, 'dist');
+    await mkdir(pluginDist, { recursive: true });
+    await writeFile(path.join(pluginDist, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+
+    const pluginRes = await runPrerenderStaticCommand({
+      cwd: pluginDir,
+      distDir: 'dist',
+      rasterizeSvg: async () => smallPng,
+    });
+    expect(pluginRes.secondaryRoutesWritten).toBe(8);
+    expect(await exists(path.join(pluginDist, 'books', 'index.html'))).toBe(true);
+    expect(await exists(path.join(pluginDist, 'og', 'books.png'))).toBe(true);
+  });
+
+  it('discovers compiled stories, prerenders public /stories/:slug shells and cards, preserves *.story.json assets, and redacts living-linked stories', async () => {
+    const dir = await makeTempDir('kinloom-prerender-stories-');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+    await writeFile(
+      path.join(dataDir, 'narratives.yaml'),
+      serializeNarrativesYaml([
+        {
+          id: 'story_living_narrative',
+          slug: 'living-narrative-story',
+          title: 'Modern Gathering',
+          body_md: 'A family gathering.',
+          person_ids: ['p_arthur_alder_1850', 'p_sidney_jones_living'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+        },
+      ]),
+      'utf8'
+    );
+
+    const distDir = path.join(dir, 'dist');
+    const distStoriesDir = path.join(distDir, 'stories');
+    const publicStoriesDir = path.join(dir, 'public', 'stories');
+    await mkdir(distStoriesDir, { recursive: true });
+    await mkdir(publicStoriesDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+
+    // Stale story HTML shell that should be cleaned up without deleting *.story.json files
+    await mkdir(path.join(distStoriesDir, 'stale-removed-story'), { recursive: true });
+    await writeFile(
+      path.join(distStoriesDir, 'stale-removed-story', 'index.html'),
+      '<html>stale story</html>',
+      'utf8'
+    );
+    // Non-empty story asset subdirectory must be preserved when cleaning HTML
+    await mkdir(path.join(distStoriesDir, 'assets'), { recursive: true });
+    await writeFile(path.join(distStoriesDir, 'assets', 'keep.txt'), 'preserve-me', 'utf8');
+
+    const makeStory = (overrides: {
+      id: string;
+      slug: string;
+      personId: string;
+      title: string;
+      summary: string;
+    }) => ({
+      schemaVersion: 1,
+      format: 'scroll',
+      ...overrides,
+      citations: [],
+      beats: [
+        {
+          id: 'b1',
+          key: 'opening',
+          title: 'Opening',
+          body: 'Archival text.',
+          caption: 'Caption.',
+          citationIds: [],
+        },
+      ],
+    });
+
+    // 1. Public deceased story in dist/stories/ (mentions living name in summary -> summary scrubbed)
+    const publicStoryJson = JSON.stringify(
+      makeStory({
+        id: 'story_harbor',
+        slug: 'harbor-crossing',
+        personId: 'p_arthur_alder_1850',
+        title: 'The Harbor Crossing of 1882',
+        summary: 'Arthur Alder crossed the harbor; preserved by Sidney Jones.',
+      })
+    );
+    await writeFile(path.join(distStoriesDir, 'harbor-crossing.story.json'), publicStoryJson, 'utf8');
+    // Duplicate slug in public/stories/ should be ignored in favor of dist/stories/
+    await writeFile(path.join(publicStoriesDir, 'harbor-crossing.story.json'), publicStoryJson, 'utf8');
+
+    // 2. Public deceased story discovered from public/stories/ (references person by slug)
+    await writeFile(
+      path.join(publicStoriesDir, 'mill-ledger.story.json'),
+      JSON.stringify(
+        makeStory({
+          id: 'story_mill',
+          slug: 'mill-ledger',
+          personId: 'arthur-alder-1850',
+          title: 'The Mill Ledger',
+          summary: 'Original account books from 1891.',
+        })
+      ),
+      'utf8'
+    );
+
+    // 3. Living subject person story -> MUST be excluded
+    await writeFile(
+      path.join(distStoriesDir, 'sidney-story.story.json'),
+      JSON.stringify(
+        makeStory({
+          id: 'story_sidney',
+          slug: 'sidney-story',
+          personId: 'p_sidney_jones_living',
+          title: 'Modern Story',
+          summary: 'Should never prerender.',
+        })
+      ),
+      'utf8'
+    );
+
+    // 4. Story linked to a living-person narrative -> MUST be excluded
+    await writeFile(
+      path.join(distStoriesDir, 'living-narrative-story.story.json'),
+      JSON.stringify(
+        makeStory({
+          id: 'story_living_narrative',
+          slug: 'living-narrative-story',
+          personId: 'p_arthur_alder_1850',
+          title: 'Family Gathering',
+          summary: 'Linked to living person in narratives.yaml.',
+        })
+      ),
+      'utf8'
+    );
+
+    // 5. Story with living person's name in title -> MUST be excluded
+    await writeFile(
+      path.join(distStoriesDir, 'living-name-title.story.json'),
+      JSON.stringify(
+        makeStory({
+          id: 'story_living_title',
+          slug: 'living-name-title',
+          personId: 'p_arthur_alder_1850',
+          title: 'Notes from Sidney Jones',
+          summary: 'Mentions living person in title.',
+        })
+      ),
+      'utf8'
+    );
+
+    // 6. Malformed JSON and invalid-schema story files -> ignored safely
+    await writeFile(path.join(distStoriesDir, 'corrupt.story.json'), '{not-valid-json', 'utf8');
+    await writeFile(
+      path.join(distStoriesDir, 'invalid-schema.story.json'),
+      JSON.stringify({ format: 'unknown', slug: 'invalid-schema' }),
+      'utf8'
+    );
+
+    const result = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      referenceYear: 2026,
+    });
+
+    expect(result.storyRoutesWritten).toBe(2);
+
+    // Asset preservation: *.story.json and non-empty asset subdirs intact, stale HTML cleaned
+    expect(await readFile(path.join(distStoriesDir, 'harbor-crossing.story.json'), 'utf8')).toBe(
+      publicStoryJson
+    );
+    expect(await readFile(path.join(distStoriesDir, 'assets', 'keep.txt'), 'utf8')).toBe('preserve-me');
+    expect(await exists(path.join(distStoriesDir, 'stale-removed-story', 'index.html'))).toBe(false);
+
+    // Public story routes generated with OG tags, JSON-LD, and 1200x630 PNGs
+    for (const slug of ['harbor-crossing', 'mill-ledger']) {
+      const html = await readFile(path.join(distStoriesDir, slug, 'index.html'), 'utf8');
+      expect(html).toContain(`property="og:url" content="https://archive.example.com/alder/stories/${slug}"`);
+      expect(html).toContain(
+        `property="og:image" content="https://archive.example.com/alder/og/story/${slug}.png"`
+      );
+      expect(html).toContain('<script type="application/ld+json">');
+      expect(html).not.toContain('Sidney Jones');
+
+      const png = await readFile(path.join(distDir, 'og', 'story', `${slug}.png`));
+      const meta = await sharp(png).metadata();
+      expect(meta.width).toBe(KINLOOM_OG_DIMENSIONS.width);
+      expect(meta.height).toBe(KINLOOM_OG_DIMENSIONS.height);
+      expect(meta.format).toBe('png');
+    }
+
+    // Living-linked stories never produce HTML shells, OG PNGs, or sitemap entries
+    const sitemap = await readFile(path.join(distDir, 'sitemap.xml'), 'utf8');
+    expect(sitemap).toContain('<loc>https://archive.example.com/alder/stories/harbor-crossing</loc>');
+    expect(sitemap).toContain('<loc>https://archive.example.com/alder/stories/mill-ledger</loc>');
+    for (const redactedSlug of ['sidney-story', 'living-narrative-story', 'living-name-title', 'corrupt']) {
+      expect(await exists(path.join(distStoriesDir, redactedSlug, 'index.html'))).toBe(false);
+      expect(await exists(path.join(distDir, 'og', 'story', `${redactedSlug}.png`))).toBe(false);
+      expect(sitemap).not.toContain(redactedSlug);
+    }
   });
 });

@@ -1,3 +1,0 @@
-User-agent: *
-Allow: /
-Sitemap: https://tiberriver256.github.io/kinloom/sitemap.xml
