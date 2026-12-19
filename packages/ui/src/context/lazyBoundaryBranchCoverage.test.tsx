@@ -42,7 +42,6 @@ import {
 } from '../components/wiki/entityForms/continuationWindow.js';
 import {
   buildGuestPreviewUrl,
-  dismissInviteBannerForGuestPreview,
   formatGuestPassCaption,
   resolveGateLeadCopy,
   resolveInviteRouteContext,
@@ -696,12 +695,6 @@ describe('privateArchiveGateHelpers branch coverage', () => {
       resolvedInviteToken: null,
       resolvedNextPath: undefined,
     });
-
-    dismissInviteBannerForGuestPreview('Guest');
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
-      throw new Error('blocked');
-    });
-    dismissInviteBannerForGuestPreview(null);
 
     const { host, rerender } = mount(<InvitePreviewProbe token={null} ds={dsDefault} />);
     expect(host.querySelector('[data-testid="inv"]')?.textContent).toBe('none');

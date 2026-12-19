@@ -285,6 +285,30 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(container.querySelector('.wiki-auth-banner')).toBeNull();
     expect(window.sessionStorage.getItem(getInviteStripDismissKey('Summer Reunion'))).toBe('1');
 
+    // Top-bar fallback sign-in button appears immediately and stays visible on mobile (not desktop-only)
+    const topbarSignInAfterDismiss = container.querySelector<HTMLButtonElement>(
+      'header button[aria-label="Sign in to edit"]'
+    );
+    expect(topbarSignInAfterDismiss).not.toBeNull();
+    expect(topbarSignInAfterDismiss?.className).toContain('topbar-invite-signin-btn');
+    expect(topbarSignInAfterDismiss?.className).not.toContain('nav-pill-desktop-only');
+
+    topbarSignInAfterDismiss?.focus();
+    await act(async () => {
+      topbarSignInAfterDismiss?.click();
+    });
+    const topbarDialog = await waitForLazySelector(
+      container,
+      'dialog[aria-label="Sign in to family archive"]'
+    );
+    expect(topbarDialog).not.toBeNull();
+    expect(topbarDialog?.textContent).toContain('Summer Reunion');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('dialog[aria-label="Sign in to family archive"]')).toBeNull();
+    expect(document.activeElement).toBe(topbarSignInAfterDismiss);
+
     // Mobile/archive menu still provides Sign in to edit and opens SignInModal
     const menuBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Archive menu"]');
     act(() => {
@@ -303,6 +327,50 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
 
     unmount();
     window.sessionStorage.clear();
+  });
+
+  it('never renders invite status banner or top-bar sign-in trigger for static demo, anonymous, or signed-in member sessions', () => {
+    window.sessionStorage.clear();
+    const bundle = buildTestBundle([]);
+    const nonInviteSessions = [
+      undefined,
+      { authenticated: false, principal_kind: 'anonymous' as const },
+      {
+        authenticated: true,
+        principal_kind: 'user' as const,
+        role: 'viewer' as const,
+        email: 'viewer@example.org',
+        displayName: 'Alex Viewer',
+      },
+      {
+        authenticated: true,
+        principal_kind: 'user' as const,
+        role: 'editor' as const,
+        email: 'editor@example.org',
+        displayName: 'Alex Editor',
+      },
+      {
+        authenticated: true,
+        principal_kind: 'user' as const,
+        role: 'admin' as const,
+        email: 'admin@example.org',
+        displayName: 'Alex Admin',
+      },
+    ];
+
+    for (const session of nonInviteSessions) {
+      const { container, unmount } = renderIntoDom(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle} session={session}>
+            <AuthStatusBanner />
+            <ExplorerTopBar />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      expect(container.querySelector('.wiki-auth-banner')).toBeNull();
+      expect(container.querySelector('header button[aria-label="Sign in to edit"]')).toBeNull();
+      unmount();
+    }
   });
 
   it('classifies overflow routes for mobile Trunk Test orientation, highlights menu triggers, uses utility chrome for Reading Room, and unifies controlled vocabulary (#96)', () => {

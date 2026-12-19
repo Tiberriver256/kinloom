@@ -10,7 +10,6 @@ import {
   buildGuestPreviewUrl,
   defaultStartGuestPreview,
   deriveGateDisplayState,
-  dismissInviteBannerForGuestPreview,
   type GateDestinationPreviewDisplay,
   resolveInviteRouteContext,
   useInvitePreview,
@@ -197,7 +196,6 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   });
 
   const handleGuestPreview = (token: string): void => {
-    dismissInviteBannerForGuestPreview(invitePreview?.label);
     const nextPath = resolvedNextPath ?? '/';
     onStartGuestPreview(buildGuestPreviewUrl(dataSource, token, nextPath));
   };
