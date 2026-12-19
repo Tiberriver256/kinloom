@@ -34,6 +34,8 @@ export function pushTag(lines: string[], level: number, tag: string, value?: str
     const escaped = part.startsWith('@') ? `@${part}` : part;
     if (idx === 0) {
       lines.push(`${level} ${tag} ${escaped}`);
+    } else if (escaped === '') {
+      lines.push(`${level + 1} CONT`);
     } else {
       lines.push(`${level + 1} CONT ${escaped}`);
     }

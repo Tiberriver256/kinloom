@@ -1,5 +1,6 @@
 import type {
   KinshipEdge,
+  Narrative,
   Place,
   PlaceType,
   RawEvent,
@@ -55,6 +56,7 @@ export interface SliceGedcomResult {
   places: Place[];
   sources: SourceRecord[];
   kinship: KinshipEdge[];
+  narratives: Narrative[];
   anomalies: string[];
   stats: {
     totalGedcomIndividuals: number;
@@ -67,6 +69,7 @@ export interface SliceGedcomResult {
     totalPlaces: number;
     totalSources: number;
     totalKinshipEdges: number;
+    totalNarratives: number;
   };
 }
 

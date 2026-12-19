@@ -127,6 +127,8 @@ function makeIndi(xref: string, overrides: Partial<GedcomIndi> = {}): GedcomIndi
     events: [],
     sources: [],
     objes: [],
+    snotes: [],
+    notes: [],
     ...overrides,
   };
 }
@@ -139,6 +141,8 @@ function makeFam(xref: string, overrides: Partial<GedcomFam> = {}): GedcomFam {
     children: [],
     events: [],
     sources: [],
+    snotes: [],
+    notes: [],
     ...overrides,
   };
 }

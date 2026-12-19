@@ -207,8 +207,11 @@ export const IndexPage: React.FC = () => {
 
   const [exportStatus, setExportStatus] = useState<string>('');
   const exportStatusTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef<boolean>(true);
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (exportStatusTimerRef.current !== null) {
         window.clearTimeout(exportStatusTimerRef.current);
         exportStatusTimerRef.current = null;
@@ -299,6 +302,21 @@ export const IndexPage: React.FC = () => {
     if (!bundle) {
       return;
     }
+    const updateExportStatus = (nextStatus: string): void => {
+      if (!isMountedRef.current) {
+        return;
+      }
+      setExportStatus(nextStatus);
+      if (exportStatusTimerRef.current !== null) {
+        window.clearTimeout(exportStatusTimerRef.current);
+      }
+      exportStatusTimerRef.current = window.setTimeout(() => {
+        exportStatusTimerRef.current = null;
+        if (isMountedRef.current) {
+          setExportStatus('');
+        }
+      }, 4000);
+    };
     const status = exportFilteredGedcom({
       bundle,
       model,
@@ -310,18 +328,12 @@ export const IndexPage: React.FC = () => {
       onlyWithPhotos,
       query: queryInput,
       view,
+      onStatus: updateExportStatus,
     });
     if (!status) {
       return;
     }
-    setExportStatus(status);
-    if (exportStatusTimerRef.current !== null) {
-      window.clearTimeout(exportStatusTimerRef.current);
-    }
-    exportStatusTimerRef.current = window.setTimeout(() => {
-      exportStatusTimerRef.current = null;
-      setExportStatus('');
-    }, 4000);
+    updateExportStatus(status);
   };
 
   return (

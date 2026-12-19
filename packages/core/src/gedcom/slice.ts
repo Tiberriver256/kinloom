@@ -19,7 +19,7 @@ export type { KnownPlaceCoords, SliceGedcomOptions, SliceGedcomResult } from './
  * without upstream spouse-parent subtrees unless configured, and emits raw Kinloom entities.
  */
 export function sliceGedcom(gedcomText: string, options: SliceGedcomOptions): SliceGedcomResult {
-  const { indis, fams, sours, repos } = parseGedcomText(gedcomText);
+  const { indis, fams, sours, repos, snotes } = parseGedcomText(gedcomText);
 
   const normalizeMaidenNames = options.normalizeMaidenNames ?? true;
   const branchId = options.branchId ?? 'primary';
@@ -42,11 +42,12 @@ export function sliceGedcom(gedcomText: string, options: SliceGedcomOptions): Sl
 
   const kinship = buildSliceKinship(fams, selection.allFamilyIds, xrefToPid);
 
-  const { events, sources, anomalies } = buildSliceEventsAndSources({
+  const { events, sources, narratives, anomalies } = buildSliceEventsAndSources({
     indis,
     fams,
     sours,
     repos,
+    snotes,
     selection,
     xrefToPid,
     normalizedNamesByXref,
@@ -61,6 +62,7 @@ export function sliceGedcom(gedcomText: string, options: SliceGedcomOptions): Sl
     places: [...placesById.values()],
     sources,
     kinship,
+    narratives,
     anomalies,
     stats: {
       totalGedcomIndividuals: indis.size,
@@ -73,6 +75,7 @@ export function sliceGedcom(gedcomText: string, options: SliceGedcomOptions): Sl
       totalPlaces: placesById.size,
       totalSources: sources.length,
       totalKinshipEdges: kinship.length,
+      totalNarratives: narratives.length,
     },
   };
 }
