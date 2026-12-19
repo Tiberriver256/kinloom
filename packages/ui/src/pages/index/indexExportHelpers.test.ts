@@ -127,6 +127,7 @@ describe('GEDCOM narrative export in indexExportHelpers and triggerPersonGedcomD
       },
     });
 
+    const statusUpdates: string[] = [];
     const status = exportFilteredGedcom({
       bundle,
       model,
@@ -138,11 +139,15 @@ describe('GEDCOM narrative export in indexExportHelpers and triggerPersonGedcomD
       onlyWithPhotos: false,
       query: '',
       view: 'era',
+      onStatus: (nextStatus) => {
+        statusUpdates.push(nextStatus);
+      },
     });
 
-    expect(status).toBe('Exported 2 relatives and 2 narratives to GEDCOM');
+    expect(status).toBe('Exported 2 relatives to GEDCOM');
 
     await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(statusUpdates).toEqual(['Exported 2 relatives and 2 narratives to GEDCOM']);
     expect(capturedBlobs).toHaveLength(1);
     const gedcomText = await capturedBlobs[0]!.text();
     const parsed = parseGedcomText(gedcomText);

@@ -299,6 +299,16 @@ export const IndexPage: React.FC = () => {
     if (!bundle) {
       return;
     }
+    const updateExportStatus = (nextStatus: string): void => {
+      setExportStatus(nextStatus);
+      if (exportStatusTimerRef.current !== null) {
+        window.clearTimeout(exportStatusTimerRef.current);
+      }
+      exportStatusTimerRef.current = window.setTimeout(() => {
+        exportStatusTimerRef.current = null;
+        setExportStatus('');
+      }, 4000);
+    };
     const status = exportFilteredGedcom({
       bundle,
       model,
@@ -310,18 +320,12 @@ export const IndexPage: React.FC = () => {
       onlyWithPhotos,
       query: queryInput,
       view,
+      onStatus: updateExportStatus,
     });
     if (!status) {
       return;
     }
-    setExportStatus(status);
-    if (exportStatusTimerRef.current !== null) {
-      window.clearTimeout(exportStatusTimerRef.current);
-    }
-    exportStatusTimerRef.current = window.setTimeout(() => {
-      exportStatusTimerRef.current = null;
-      setExportStatus('');
-    }, 4000);
+    updateExportStatus(status);
   };
 
   return (
