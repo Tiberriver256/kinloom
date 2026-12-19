@@ -28,7 +28,10 @@ import {
 import { KinloomHttpError } from '../../errors.js';
 import { jsonResponse } from '../../http/httpPrimitives.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../../http/pluginLifecycle.js';
-import { MEDIA_CONTENT_SECURITY_POLICY } from '../../http/securityHeaders.js';
+import {
+  MEDIA_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
+} from '../../http/securityHeaders.js';
 import { isMediaBlobLinkedToLiving, isSafeRelativeMediaKey } from '../../services/mediaService.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { createBookBackendControlPlaneRoutes, resolveCachedBookContentHash } from './backendControlPlane.js';
@@ -3858,6 +3861,7 @@ export function createBookPublishingServerPlugin(
             headers: {
               'content-type': isEpub ? 'application/epub+zip' : 'application/pdf',
               'content-disposition': `${isEpub ? 'attachment' : 'inline'}; filename="${verified.fileName}"`,
+              ...(isEpub ? {} : { 'content-security-policy': PDF_MEDIA_CONTENT_SECURITY_POLICY }),
               'cache-control': 'no-store',
               'x-robots-tag': 'noindex, nofollow',
             },
