@@ -1,6 +1,6 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
@@ -19,33 +19,139 @@ export interface KinshipSelectorCardProps {
   readonly filteredCount: number;
   readonly effectiveFromId: string;
   readonly effectiveToId: string;
+  readonly personA?: Person | undefined;
+  readonly personB?: Person | undefined;
   readonly fromOptions: readonly Person[];
   readonly toOptions: readonly Person[];
+  readonly isMobile?: boolean;
+  readonly mobileSelectorExpanded?: boolean;
+  readonly onToggleMobileSelector?: () => void;
   readonly onPersonFilterChange: (next: string) => void;
   readonly onSyncPair: (nextFromId: string, nextToId: string) => void;
 }
 
-export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
-  selectableCount,
-  filterExpanded,
+const KinshipPairSummaryBar: React.FC<{
+  readonly personA: Person;
+  readonly personB: Person;
+  readonly expanded: boolean;
+  readonly panelId: string;
+  readonly summaryId: string;
+  readonly onSwap: () => void;
+  readonly onToggle?: (() => void) | undefined;
+}> = ({ personA, personB, expanded, panelId, summaryId, onSwap, onToggle }) => (
+  <div className={cx(kinshipStyles, 'kinship-pair-summary')}>
+    <div id={summaryId} className={cx(kinshipStyles, 'kinship-pair-summary-names')}>
+      <span>{personA.full_name}</span>
+      <span className={cx(kinshipStyles, 'kinship-pair-summary-sep')} aria-hidden="true">
+        {' ⇄ '}
+      </span>
+      <span>{personB.full_name}</span>
+    </div>
+    <div className={cx(kinshipStyles, 'kinship-pair-summary-actions')}>
+      {!expanded && (
+        <button
+          type="button"
+          className={joinClasses(
+            cx(controlStyles, 'cta-btn-secondary'),
+            cx(kinshipStyles, 'kinship-pair-swap-btn')
+          )}
+          onClick={onSwap}
+          aria-label="Swap relatives"
+          title="Swap Person A and Person B"
+        >
+          <span aria-hidden="true">⇄</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className={joinClasses(
+          cx(controlStyles, 'pill-btn'),
+          cx(kinshipStyles, `kinship-pair-toggle-btn${expanded ? ' is-open' : ''}`)
+        )}
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        aria-describedby={summaryId}
+        onClick={onToggle}
+      >
+        {expanded ? 'Done' : 'Change'}
+      </button>
+    </div>
+  </div>
+);
+
+const KinshipSearchRow: React.FC<{
+  readonly filterPanelId: string;
+  readonly filterInputRef: React.RefObject<HTMLInputElement | null>;
+  readonly personFilter: string;
+  readonly trimmedFilter: string;
+  readonly normalizedFilter: string;
+  readonly statusText: string;
+  readonly onPersonFilterChange: (next: string) => void;
+}> = ({
   filterPanelId,
   filterInputRef,
   personFilter,
+  trimmedFilter,
   normalizedFilter,
-  filteredCount,
-  effectiveFromId,
-  effectiveToId,
-  fromOptions,
-  toOptions,
+  statusText,
   onPersonFilterChange,
-  onSyncPair,
-}) => {
-  const showSearch = selectableCount > 12 && (filterExpanded || Boolean(normalizedFilter));
-  const trimmedFilter = personFilter.trim();
-  const statusText =
-    filteredCount === 0
-      ? `No relatives match “${trimmedFilter}”.`
-      : `${filteredCount} ${filteredCount === 1 ? 'relative' : 'relatives'} matching “${trimmedFilter}”`;
+}) => (
+  <>
+    <div id={filterPanelId} className={cx(kinshipStyles, 'kinship-search-row')}>
+      <input
+        ref={filterInputRef}
+        type="search"
+        spellCheck={false}
+        autoComplete="off"
+        autoCorrect="off"
+        enterKeyHint="search"
+        className={joinClasses(cx(controlStyles, 'search-input'), cx(kinshipStyles, 'kinship-search-input'))}
+        placeholder="Filter relatives by name or year…"
+        value={personFilter}
+        onChange={(e) => {
+          onPersonFilterChange(e.target.value);
+        }}
+        onBlur={() => {
+          if (personFilter !== trimmedFilter) {
+            onPersonFilterChange(trimmedFilter);
+          }
+        }}
+        aria-label="Filter relatives by name or year"
+      />
+      {normalizedFilter && (
+        <button
+          type="button"
+          className={joinClasses(
+            cx(controlStyles, 'pill-btn'),
+            cx(kinshipStyles, 'kinship-search-clear-btn')
+          )}
+          aria-label="Clear relative filter"
+          onClick={() => {
+            onPersonFilterChange('');
+          }}
+        >
+          Clear
+        </button>
+      )}
+    </div>
+    {normalizedFilter && (
+      <p
+        className={cx(controlStyles, 'empty-ring-note')}
+        style={{ margin: '6px 0 0', fontSize: 'var(--text-xs)' }}
+      >
+        {statusText}
+      </p>
+    )}
+  </>
+);
+
+function useKinshipFilterAnnouncement(params: {
+  readonly showSearch: boolean;
+  readonly normalizedFilter: string;
+  readonly filteredCount: number;
+  readonly statusText: string;
+}): string {
+  const { showSearch, normalizedFilter, filteredCount, statusText } = params;
   const {
     message: filterAnnouncement,
     announce: announceFilter,
@@ -78,111 +184,153 @@ export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
     }
   }, [showSearch, normalizedFilter, filteredCount, statusText, announceFilter, clearFilterAnnouncement]);
 
+  return filterAnnouncement;
+}
+
+function formatKinshipFilterStatus(filteredCount: number, trimmedFilter: string): string {
+  if (filteredCount === 0) {
+    return `No relatives match “${trimmedFilter}”.`;
+  }
+  const noun = filteredCount === 1 ? 'relative' : 'relatives';
+  return `${filteredCount} ${noun} matching “${trimmedFilter}”`;
+}
+
+const KinshipSelectorGrid: React.FC<{
+  readonly effectiveFromId: string;
+  readonly effectiveToId: string;
+  readonly fromOptions: readonly Person[];
+  readonly toOptions: readonly Person[];
+  readonly onSyncPair: (nextFromId: string, nextToId: string) => void;
+}> = ({ effectiveFromId, effectiveToId, fromOptions, toOptions, onSyncPair }) => (
+  <div className={cx(kinshipStyles, 'kinship-selector-grid')}>
+    <label className={cx(kinshipStyles, 'kinship-field kinship-field-a')}>
+      <span>Person A</span>
+      <select
+        className={cx(controlStyles, 'pill-btn')}
+        value={effectiveFromId}
+        onChange={(e) => {
+          onSyncPair(e.target.value, effectiveToId);
+        }}
+      >
+        {fromOptions.map((p) => (
+          <option key={p.id} value={p.id}>
+            {formatKinshipPersonOption(p)}
+          </option>
+        ))}
+      </select>
+    </label>
+
+    <button
+      type="button"
+      className={joinClasses(cx(controlStyles, 'cta-btn-secondary'), cx(kinshipStyles, 'kinship-swap-btn'))}
+      onClick={() => {
+        onSyncPair(effectiveToId, effectiveFromId);
+      }}
+      aria-label="Swap relatives"
+      title="Swap Person A and Person B"
+    >
+      <span aria-hidden="true">⇄</span>
+      <span className={cx(kinshipStyles, 'kinship-swap-text')}> Swap</span>
+    </button>
+
+    <label className={cx(kinshipStyles, 'kinship-field kinship-field-b')}>
+      <span>Person B</span>
+      <select
+        className={cx(controlStyles, 'pill-btn')}
+        value={effectiveToId}
+        onChange={(e) => {
+          onSyncPair(effectiveFromId, e.target.value);
+        }}
+      >
+        {toOptions.map((p) => (
+          <option key={p.id} value={p.id}>
+            {formatKinshipPersonOption(p)}
+          </option>
+        ))}
+      </select>
+    </label>
+  </div>
+);
+
+export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
+  selectableCount,
+  filterExpanded,
+  filterPanelId,
+  filterInputRef,
+  personFilter,
+  normalizedFilter,
+  filteredCount,
+  effectiveFromId,
+  effectiveToId,
+  personA,
+  personB,
+  fromOptions,
+  toOptions,
+  isMobile = false,
+  mobileSelectorExpanded = false,
+  onToggleMobileSelector,
+  onPersonFilterChange,
+  onSyncPair,
+}) => {
+  const selectorPanelId = useId();
+  const pairSummaryId = useId();
+  const canCollapseMobile = isMobile && Boolean(personA && personB);
+  const showControls = !canCollapseMobile || mobileSelectorExpanded;
+  const searchTriggerActive = canCollapseMobile
+    ? mobileSelectorExpanded
+    : filterExpanded || Boolean(normalizedFilter);
+  const showSearch = selectableCount > 12 && searchTriggerActive;
+  const trimmedFilter = personFilter.trim();
+  const statusText = formatKinshipFilterStatus(filteredCount, trimmedFilter);
+  const filterAnnouncement = useKinshipFilterAnnouncement({
+    showSearch,
+    normalizedFilter,
+    filteredCount,
+    statusText,
+  });
+  const collapsedClass = canCollapseMobile && !mobileSelectorExpanded ? ' is-mobile-collapsed' : '';
+
   return (
-    <section className={cx(kinshipStyles, 'kinship-selector-card print-hide')}>
+    <section className={cx(kinshipStyles, `kinship-selector-card print-hide${collapsedClass}`)}>
       <StatusAnnouncer message={filterAnnouncement} />
-      {showSearch && (
-        <div id={filterPanelId} className={cx(kinshipStyles, 'kinship-search-row')}>
-          <input
-            ref={filterInputRef}
-            type="search"
-            spellCheck={false}
-            autoComplete="off"
-            autoCorrect="off"
-            enterKeyHint="search"
-            className={joinClasses(
-              cx(controlStyles, 'search-input'),
-              cx(kinshipStyles, 'kinship-search-input')
-            )}
-            placeholder="Filter relatives by name or year…"
-            value={personFilter}
-            onChange={(e) => {
-              onPersonFilterChange(e.target.value);
-            }}
-            onBlur={() => {
-              if (personFilter !== trimmedFilter) {
-                onPersonFilterChange(trimmedFilter);
-              }
-            }}
-            aria-label="Filter relatives by name or year"
-          />
-          {normalizedFilter && (
-            <button
-              type="button"
-              className={joinClasses(
-                cx(controlStyles, 'pill-btn'),
-                cx(kinshipStyles, 'kinship-search-clear-btn')
-              )}
-              aria-label="Clear relative filter"
-              onClick={() => {
-                onPersonFilterChange('');
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </div>
-      )}
-      {showSearch && normalizedFilter && (
-        <p
-          className={cx(controlStyles, 'empty-ring-note')}
-          style={{ margin: '6px 0 0', fontSize: 'var(--text-xs)' }}
-        >
-          {statusText}
-        </p>
-      )}
-
-      <div className={cx(kinshipStyles, 'kinship-selector-grid')}>
-        <label className={cx(kinshipStyles, 'kinship-field kinship-field-a')}>
-          <span>Person A</span>
-          <select
-            className={cx(controlStyles, 'pill-btn')}
-            value={effectiveFromId}
-            onChange={(e) => {
-              onSyncPair(e.target.value, effectiveToId);
-            }}
-          >
-            {fromOptions.map((p) => (
-              <option key={p.id} value={p.id}>
-                {formatKinshipPersonOption(p)}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <button
-          type="button"
-          className={joinClasses(
-            cx(controlStyles, 'cta-btn-secondary'),
-            cx(kinshipStyles, 'kinship-swap-btn')
-          )}
-          onClick={() => {
+      {canCollapseMobile && personA && personB && (
+        <KinshipPairSummaryBar
+          personA={personA}
+          personB={personB}
+          expanded={mobileSelectorExpanded}
+          panelId={selectorPanelId}
+          summaryId={pairSummaryId}
+          onSwap={() => {
             onSyncPair(effectiveToId, effectiveFromId);
           }}
-          aria-label="Swap relatives"
-          title="Swap Person A and Person B"
+          onToggle={onToggleMobileSelector}
+        />
+      )}
+      {showControls && (
+        <div
+          id={selectorPanelId}
+          className={cx(kinshipStyles, canCollapseMobile ? 'kinship-selector-drawer' : '')}
         >
-          <span aria-hidden="true">⇄</span>
-          <span className={cx(kinshipStyles, 'kinship-swap-text')}> Swap</span>
-        </button>
-
-        <label className={cx(kinshipStyles, 'kinship-field kinship-field-b')}>
-          <span>Person B</span>
-          <select
-            className={cx(controlStyles, 'pill-btn')}
-            value={effectiveToId}
-            onChange={(e) => {
-              onSyncPair(effectiveFromId, e.target.value);
-            }}
-          >
-            {toOptions.map((p) => (
-              <option key={p.id} value={p.id}>
-                {formatKinshipPersonOption(p)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+          {showSearch && (
+            <KinshipSearchRow
+              filterPanelId={filterPanelId}
+              filterInputRef={filterInputRef}
+              personFilter={personFilter}
+              trimmedFilter={trimmedFilter}
+              normalizedFilter={normalizedFilter}
+              statusText={statusText}
+              onPersonFilterChange={onPersonFilterChange}
+            />
+          )}
+          <KinshipSelectorGrid
+            effectiveFromId={effectiveFromId}
+            effectiveToId={effectiveToId}
+            fromOptions={fromOptions}
+            toOptions={toOptions}
+            onSyncPair={onSyncPair}
+          />
+        </div>
+      )}
     </section>
   );
 };

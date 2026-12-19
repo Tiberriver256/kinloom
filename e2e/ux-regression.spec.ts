@@ -363,8 +363,11 @@ test.describe('Wave 50B UX regression suite', () => {
     expect(placesMetrics.zeroCount).toBe(0);
     expect(placesMetrics.searchTop).toBeLessThanOrEqual(620);
 
-    // 7. P2-1: Kinship Person A & Person B both visible in initial 800px viewport + no double years
+    // 7. P2-1: Kinship collapses pair selectors on mobile and expands Person A & Person B within viewport + no double years
     await page.goto('/kinship');
+    const changeBtn = page.getByRole('button', { name: 'Change' });
+    await expect(changeBtn).toBeVisible();
+    await changeBtn.click();
     await expect(page.getByLabel('Person A')).toBeVisible();
     const kinshipMetrics = await page.evaluate(() => {
       const selA = document.querySelector('.kinship-field-a select');

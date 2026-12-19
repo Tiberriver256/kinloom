@@ -1,10 +1,12 @@
 import type React from 'react';
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { EvidenceLegendPanel, EvidenceLegendTrigger } from '../components/EvidenceLegend.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
+import { useIsMobileViewport } from '../hooks/useIsMobileViewport.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { PluginSlot } from '../plugins/PluginContext.js';
 import layoutStyles from '../styles/Layout.module.css';
@@ -33,7 +35,37 @@ export const EvidencePage: React.FC = () => {
   const tabBaseId = useId();
   const legendPanelId = useId();
   const [legendOpen, setLegendOpen] = useState(false);
+  const isMobile = useIsMobileViewport();
+  const legendCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const state = useEvidencePageState(bundle, loadMediaChecklist);
+
+  const isMobileLegendSheetOpen = legendOpen && isMobile;
+
+  const closeLegend = useCallback(() => {
+    setLegendOpen(false);
+  }, []);
+
+  const legendDialogRef = useDialogFocusTrap<HTMLDialogElement>({
+    open: isMobileLegendSheetOpen,
+    onClose: closeLegend,
+    initialFocusRef: legendCloseBtnRef,
+  });
+
+  useEffect(() => {
+    if (!isMobileLegendSheetOpen || typeof document === 'undefined') {
+      return undefined;
+    }
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    return (): void => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+    };
+  }, [isMobileLegendSheetOpen]);
 
   if (loading || !bundle) {
     return <EvidenceLoadingSkeleton />;
@@ -57,6 +89,7 @@ export const EvidencePage: React.FC = () => {
           unverifiedCount={state.unverifiedEvents.length}
           featuredDocumentId={readableSourceIds.size > 0 ? featuredDocumentId : null}
           onOpenSourceReader={openSourceReader}
+          isMobile={isMobile}
           legendTrigger={
             <EvidenceLegendTrigger
               open={legendOpen}
@@ -69,10 +102,31 @@ export const EvidencePage: React.FC = () => {
           }
         />
 
+        {isMobileLegendSheetOpen && (
+          <div
+            className={cx(evidenceStyles, 'evidence-legend-backdrop')}
+            data-evidence-legend-backdrop="true"
+            aria-hidden="true"
+            onMouseDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={closeLegend}
+          />
+        )}
+
         {legendOpen && (
           <EvidenceLegendPanel
             panelId={legendPanelId}
-            className={cx(evidenceStyles, 'evidence-legend-panel')}
+            className={cx(
+              evidenceStyles,
+              isMobileLegendSheetOpen
+                ? 'evidence-legend-panel evidence-legend-sheet'
+                : 'evidence-legend-panel'
+            )}
+            asDialog={isMobileLegendSheetOpen}
+            onClose={isMobileLegendSheetOpen ? closeLegend : undefined}
+            closeButtonRef={isMobileLegendSheetOpen ? legendCloseBtnRef : undefined}
+            dialogRef={isMobileLegendSheetOpen ? legendDialogRef : undefined}
           />
         )}
 

@@ -38,7 +38,85 @@ export interface EvidenceBannerProps {
   readonly featuredDocumentId?: string | null;
   readonly onOpenSourceReader?: (opts: { sourceId: string; page?: number; eventId?: string }) => void;
   readonly legendTrigger?: React.ReactNode;
+  readonly isMobile?: boolean;
 }
+
+const EvidenceSourceReaderButton: React.FC<{
+  readonly featuredDocumentId: string | null;
+  readonly onOpenSourceReader?:
+    | ((opts: { sourceId: string; page?: number; eventId?: string }) => void)
+    | undefined;
+}> = ({ featuredDocumentId, onOpenSourceReader }) => {
+  if (!featuredDocumentId || !onOpenSourceReader) {
+    return null;
+  }
+  return (
+    <button
+      type="button"
+      className={joinClasses(
+        cx(controlStyles, 'cta-btn-secondary'),
+        cx(evidenceStyles, 'evidence-source-reader-btn')
+      )}
+      onClick={() => {
+        onOpenSourceReader({ sourceId: featuredDocumentId });
+      }}
+    >
+      Open {KINLOOM_VOCABULARY.nav.sourceReader}
+    </button>
+  );
+};
+
+const EvidenceCitationMetricsLine: React.FC<{
+  readonly detailedCitationCount: number;
+  readonly linkedRecordScanCount: number;
+}> = ({ detailedCitationCount, linkedRecordScanCount }) => (
+  <div>
+    <strong>{detailedCitationCount}</strong>{' '}
+    {detailedCitationCount === 1 ? 'page/roll citation' : 'page/roll citations'} ·{' '}
+    <strong>{linkedRecordScanCount}</strong>{' '}
+    {linkedRecordScanCount === 1 ? 'linked record scan' : 'linked record scans'}
+  </div>
+);
+
+const EvidenceDesktopBannerMetrics: React.FC<{
+  readonly sourceCount: number;
+  readonly detailedCitationCount: number;
+  readonly linkedRecordScanCount: number;
+  readonly mediaCount: number;
+  readonly unverifiedCount: number;
+  readonly legendTrigger?: React.ReactNode;
+}> = ({
+  sourceCount,
+  detailedCitationCount,
+  linkedRecordScanCount,
+  mediaCount,
+  unverifiedCount,
+  legendTrigger,
+}) => (
+  <div
+    className={joinClasses(cx(atomStyles, 'folio-metrics'), cx(evidenceStyles, 'evidence-banner-metrics'))}
+  >
+    <div>
+      <strong>{sourceCount}</strong> {sourceCount === 1 ? 'cataloged source' : 'cataloged sources'}
+    </div>
+    <EvidenceCitationMetricsLine
+      detailedCitationCount={detailedCitationCount}
+      linkedRecordScanCount={linkedRecordScanCount}
+    />
+    <div className={cx(evidenceStyles, 'evidence-banner-accent-line')}>
+      <strong>{mediaCount}</strong> {mediaCount === 1 ? 'photo or document' : 'photos & documents'} ·{' '}
+      <span>
+        <strong>{unverifiedCount}</strong> {unverifiedCount === 1 ? 'entry' : 'entries'} needing citation
+      </span>
+      {legendTrigger && (
+        <>
+          {' · '}
+          {legendTrigger}
+        </>
+      )}
+    </div>
+  </div>
+);
 
 export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
   sourceCount,
@@ -49,58 +127,54 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
   featuredDocumentId = null,
   onOpenSourceReader,
   legendTrigger,
+  isMobile = false,
 }) => (
   <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(evidenceStyles, 'evidence-banner'))}>
-    <div>
+    <div className={cx(evidenceStyles, 'evidence-banner-title')}>
       <h1>{KINLOOM_VOCABULARY.evidence.heading}</h1>
       <p className={cx(evidenceStyles, 'evidence-banner-lead')}>
         Original sources, preserved discrepancies, and archival scans
       </p>
     </div>
     <div className={cx(evidenceStyles, 'evidence-banner-side')}>
-      {featuredDocumentId && onOpenSourceReader && (
-        <button
-          type="button"
-          className={joinClasses(
-            cx(controlStyles, 'cta-btn-secondary'),
-            cx(evidenceStyles, 'evidence-source-reader-btn')
-          )}
-          onClick={() => {
-            onOpenSourceReader({ sourceId: featuredDocumentId });
-          }}
-        >
-          Open {KINLOOM_VOCABULARY.nav.sourceReader}
-        </button>
+      {isMobile ? (
+        legendTrigger
+      ) : (
+        <>
+          <EvidenceSourceReaderButton
+            featuredDocumentId={featuredDocumentId}
+            onOpenSourceReader={onOpenSourceReader}
+          />
+          <EvidenceDesktopBannerMetrics
+            sourceCount={sourceCount}
+            detailedCitationCount={detailedCitationCount}
+            linkedRecordScanCount={linkedRecordScanCount}
+            mediaCount={mediaCount}
+            unverifiedCount={unverifiedCount}
+            legendTrigger={legendTrigger}
+          />
+        </>
       )}
-      <div
-        className={joinClasses(
-          cx(atomStyles, 'folio-metrics'),
-          cx(evidenceStyles, 'evidence-banner-metrics')
-        )}
-      >
-        <div>
-          <strong>{sourceCount}</strong> {sourceCount === 1 ? 'cataloged source' : 'cataloged sources'}
-        </div>
-        <div>
-          <strong>{detailedCitationCount}</strong>{' '}
-          {detailedCitationCount === 1 ? 'page/roll citation' : 'page/roll citations'} ·{' '}
-          <strong>{linkedRecordScanCount}</strong>{' '}
-          {linkedRecordScanCount === 1 ? 'linked record scan' : 'linked record scans'}
-        </div>
-        <div className={cx(evidenceStyles, 'evidence-banner-accent-line')}>
-          <strong>{mediaCount}</strong> {mediaCount === 1 ? 'photo or document' : 'photos & documents'} ·{' '}
-          <span>
-            <strong>{unverifiedCount}</strong> {unverifiedCount === 1 ? 'entry' : 'entries'} needing citation
-          </span>
-          {legendTrigger && (
-            <>
-              {' · '}
-              {legendTrigger}
-            </>
-          )}
-        </div>
-      </div>
     </div>
+    {isMobile && (
+      <div className={cx(evidenceStyles, 'evidence-banner-mobile-bar')}>
+        <div
+          className={joinClasses(
+            cx(atomStyles, 'folio-metrics'),
+            cx(evidenceStyles, 'evidence-banner-metrics')
+          )}
+        >
+          <EvidenceCitationMetricsLine
+            detailedCitationCount={detailedCitationCount}
+            linkedRecordScanCount={linkedRecordScanCount}
+          />
+        </div>
+        <EvidenceSourceReaderButton
+          featuredDocumentId={featuredDocumentId}
+          onOpenSourceReader={onOpenSourceReader}
+        />
+      </div>
+    )}
   </section>
 );
 
