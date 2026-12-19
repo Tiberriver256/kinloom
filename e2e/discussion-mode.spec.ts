@@ -42,28 +42,55 @@ async function applyTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
     .poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme')))
     .toBe(theme);
   await page.evaluate(async () => {
-    const nextFrame = () =>
+    const nextFrameBounded = (timeoutMs = 250) =>
       new Promise<void>((resolve) => {
-        window.requestAnimationFrame(() => resolve());
+        let settled = false;
+        const done = () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          window.clearTimeout(timer);
+          resolve();
+        };
+        const timer = window.setTimeout(done, timeoutMs);
+        window.requestAnimationFrame(done);
       });
-    // Allow CSS theme transitions triggered by data-theme to start, then await all finite transitions.
-    await nextFrame();
-    await nextFrame();
-    for (let pass = 0; pass < 2; pass += 1) {
-      const animations = document.getAnimations().filter((anim) => {
-        if (anim.playState === 'finished' || anim.playState === 'idle') {
-          return false;
+
+    const finishFiniteDocumentTransitions = () => {
+      // Force style recalc so CSS transitions triggered by data-theme exist before finishing them.
+      void document.documentElement.offsetHeight;
+      for (const anim of document.getAnimations()) {
+        if (anim.playState === 'finished' || anim.playState === 'idle' || anim.playState === 'paused') {
+          continue;
+        }
+        if (typeof DocumentTimeline !== 'undefined' && !(anim.timeline instanceof DocumentTimeline)) {
+          continue;
+        }
+        if (anim.playbackRate <= 0) {
+          continue;
         }
         const timing = anim.effect?.getComputedTiming();
         const iterations = timing?.iterations ?? 1;
-        return Number.isFinite(iterations);
-      });
-      if (animations.length === 0) {
-        break;
+        const duration = Number(timing?.duration ?? 0);
+        if (!Number.isFinite(iterations) || !Number.isFinite(duration)) {
+          continue;
+        }
+        try {
+          anim.finish();
+        } catch {
+          // Ignore animations that cannot be finished synchronously.
+        }
       }
-      await Promise.allSettled(animations.map((anim) => anim.finished));
-      await nextFrame();
-    }
+    };
+
+    // Wait for data-theme and kinloom-theme-change listeners to start CSS transitions, then snap
+    // finite document-timeline animations to their end state so axe never reads mid-transition colors.
+    await nextFrameBounded();
+    finishFiniteDocumentTransitions();
+    await nextFrameBounded();
+    finishFiniteDocumentTransitions();
+    await nextFrameBounded();
   });
 }
 
