@@ -45,6 +45,15 @@ async function setupArchive(mode: 'public' | 'private') {
     last_login_at: null,
   });
 
+  await ports.repository.upsertUser({
+    email: 'viewer@example.org',
+    display_name: 'Sam Viewer',
+    role: 'viewer',
+    added_by: 'steward@example.org',
+    added_at: '2026-01-03T00:00:00.000Z',
+    last_login_at: null,
+  });
+
   await ports.repository.commitAtomicMutations({
     batch_id: null,
     author: { author_id: 'steward@example.org', author_name: 'Steward Admin', author_type: 'human' },
@@ -127,6 +136,18 @@ async function setupArchive(mode: 'public' | 'private') {
     mode,
   });
 
+  const viewerCookie = await signSessionToken({
+    secret: SESSION_SECRET,
+    clock: ports.clock,
+    ttlSeconds: 3600,
+    payload: {
+      kind: 'user',
+      email: 'viewer@example.org',
+      display_name: 'Sam Viewer',
+      role: 'viewer',
+    },
+  });
+
   const editorCookie = await signSessionToken({
     secret: SESSION_SECRET,
     clock: ports.clock,
@@ -151,7 +172,7 @@ async function setupArchive(mode: 'public' | 'private') {
     },
   });
 
-  return { ports, server, editorCookie, adminCookie };
+  return { ports, server, viewerCookie, editorCookie, adminCookie };
 }
 
 describe('calendarToken verification', () => {
@@ -411,6 +432,198 @@ describe('built-in /api/calendar routes', () => {
 
     const newTokenRes = await server.fetch(new Request(rotatedJson.feed_url));
     expect(newTokenRes.status).toBe(200);
+  });
+
+  it('allows signed-in viewer members to fetch, subscribe, and rotate calendar tokens on private and public archives while blocking invite_viewer and agent principals', async () => {
+    for (const mode of ['private', 'public'] as const) {
+      const { ports, server, viewerCookie } = await setupArchive(mode);
+
+      // Signed-in viewer fetches personal calendar token
+      const tokenRes = await server.fetch(
+        new Request(`${ORIGIN}/api/calendar/token`, {
+          headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${viewerCookie}` },
+        })
+      );
+      expect(tokenRes.status).toBe(200);
+      expect(tokenRes.headers.get('cache-control')).toBe('no-store');
+      expect(tokenRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+      expect(tokenRes.headers.get('referrer-policy')).toBe('no-referrer');
+      const tokenJson = (await tokenRes.json()) as {
+        token: string;
+        feed_url: string;
+        webcal_url: string;
+        archive_mode: string;
+      };
+      expect(tokenJson.archive_mode).toBe(mode);
+      expect(tokenJson.webcal_url.startsWith('webcal://')).toBe(true);
+      expect(tokenJson.feed_url).not.toContain('viewer@example.org');
+
+      // Tokenized ICS feed serves deceased milestones and strictly excludes living people
+      const feedRes = await server.fetch(new Request(tokenJson.feed_url));
+      expect(feedRes.status).toBe(200);
+      const feedBody = await feedRes.text();
+      expect(feedBody).toContain('Sidney Jones');
+      expect(feedBody).toContain('Marriage of Sidney Jones and Clara Jones');
+      expect(feedBody).not.toContain('Alex Garcia');
+      expect(feedBody).not.toContain('19920618');
+
+      // Cross-origin and missing-origin rotation requests fail CSRF checks without revoking the current token
+      expect(
+        (
+          await server.fetch(
+            new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+              method: 'POST',
+              headers: {
+                cookie: `${PROD_SESSION_COOKIE_NAME}=${viewerCookie}`,
+              },
+            })
+          )
+        ).status
+      ).toBe(403);
+      expect(
+        (
+          await server.fetch(
+            new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+              method: 'POST',
+              headers: {
+                cookie: `${PROD_SESSION_COOKIE_NAME}=${viewerCookie}`,
+                origin: 'https://evil.example.org',
+              },
+            })
+          )
+        ).status
+      ).toBe(403);
+      expect((await server.fetch(new Request(tokenJson.feed_url))).status).toBe(200);
+
+      // Query-supplied email cannot mint or rotate another member's token
+      const editorBefore = await ports.repository.getUser('relative@example.org');
+      const scopedTokenRes = await server.fetch(
+        new Request(`${ORIGIN}/api/calendar/token?email=relative%40example.org`, {
+          headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${viewerCookie}` },
+        })
+      );
+      expect(scopedTokenRes.status).toBe(200);
+      const scopedTokenJson = (await scopedTokenRes.json()) as { token: string };
+      const scopedVerified = await verifyCalendarToken({
+        token: scopedTokenJson.token,
+        expectedOrigin: ORIGIN,
+        primarySecret: SESSION_SECRET,
+        nowUnixSeconds: Math.floor(ports.clock.now().getTime() / 1000),
+      });
+      expect(scopedVerified.ok).toBe(true);
+      if (scopedVerified.ok) {
+        expect(scopedVerified.claims.email).toBe('viewer@example.org');
+      }
+
+      // Signed-in viewer rotates personal calendar token
+      const rotateRes = await server.fetch(
+        new Request(`${ORIGIN}/api/calendar/token/rotate?email=relative%40example.org`, {
+          method: 'POST',
+          headers: {
+            cookie: `${PROD_SESSION_COOKIE_NAME}=${viewerCookie}`,
+            origin: ORIGIN,
+          },
+        })
+      );
+      expect(rotateRes.status).toBe(200);
+      const rotatedJson = (await rotateRes.json()) as { token: string; feed_url: string };
+      expect(rotatedJson.token).not.toBe(tokenJson.token);
+      const rotatedVerified = await verifyCalendarToken({
+        token: rotatedJson.token,
+        expectedOrigin: ORIGIN,
+        primarySecret: SESSION_SECRET,
+        nowUnixSeconds: Math.floor(ports.clock.now().getTime() / 1000),
+      });
+      expect(rotatedVerified.ok).toBe(true);
+      if (rotatedVerified.ok) {
+        expect(rotatedVerified.claims.email).toBe('viewer@example.org');
+      }
+      const editorAfter = await ports.repository.getUser('relative@example.org');
+      expect(editorAfter?.calendar_token_nonce).toBe(editorBefore?.calendar_token_nonce);
+
+      expect((await server.fetch(new Request(tokenJson.feed_url))).status).toBe(401);
+      const rotatedFeedRes = await server.fetch(new Request(rotatedJson.feed_url));
+      expect(rotatedFeedRes.status).toBe(200);
+      const rotatedFeedBody = await rotatedFeedRes.text();
+      expect(rotatedFeedBody).toContain('Sidney Jones');
+      expect(rotatedFeedBody).not.toContain('Alex Garcia');
+
+      // Non-user principal: invite_viewer remains blocked with 403 on both token routes
+      await ports.repository.createInvite({
+        token: 'inv-cal-viewer-1',
+        label: 'Family Invite',
+        created_by: 'steward@example.org',
+        created_at: '2026-01-01T00:00:00.000Z',
+        expires_at: null,
+        revoked_at: null,
+        uses: 0,
+        last_used_at: null,
+      });
+      const inviteCookie = await signSessionToken({
+        secret: SESSION_SECRET,
+        clock: ports.clock,
+        ttlSeconds: 3600,
+        payload: {
+          kind: 'invite_viewer',
+          invite_token: 'inv-cal-viewer-1',
+          label: 'Family Invite',
+        },
+      });
+      expect(
+        (
+          await server.fetch(
+            new Request(`${ORIGIN}/api/calendar/token`, {
+              headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${inviteCookie}` },
+            })
+          )
+        ).status
+      ).toBe(403);
+      expect(
+        (
+          await server.fetch(
+            new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+              method: 'POST',
+              headers: {
+                cookie: `${PROD_SESSION_COOKIE_NAME}=${inviteCookie}`,
+                origin: ORIGIN,
+              },
+            })
+          )
+        ).status
+      ).toBe(403);
+
+      // Non-user principal: agent bearer token remains blocked with 403 on both token routes
+      const rawAgentToken = `kinloom_agent_cal_${mode}_secret_token`;
+      const tokenHash = await sha256Hex(rawAgentToken);
+      await ports.repository.createAgentToken({
+        token_id: `tok-agent-cal-${mode}`,
+        label: 'Research Agent',
+        token_hash: tokenHash,
+        scope: 'write_batch',
+        created_by: 'steward@example.org',
+        created_at: '2026-06-01T12:00:00.000Z',
+        revoked_at: null,
+      });
+      expect(
+        (
+          await server.fetch(
+            new Request(`${ORIGIN}/api/calendar/token`, {
+              headers: { authorization: `Bearer ${rawAgentToken}` },
+            })
+          )
+        ).status
+      ).toBe(403);
+      expect(
+        (
+          await server.fetch(
+            new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+              method: 'POST',
+              headers: { authorization: `Bearer ${rawAgentToken}` },
+            })
+          )
+        ).status
+      ).toBe(403);
+    }
   });
 
   it('automatically revokes calendar tokens when an admin deletes the user account', async () => {

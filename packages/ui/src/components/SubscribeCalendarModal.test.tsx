@@ -412,6 +412,92 @@ describe('SubscribeCalendarModal', () => {
     });
   });
 
+  it('loads personal token, enables copy and rotation controls, and excludes living relatives for signed-in viewer members on private archives', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const getCalendarToken = vi.fn().mockResolvedValue({
+      token: 'v2.viewer-v1',
+      feed_url: 'https://archive.example.org/api/calendar/milestones.ics?token=v2.viewer-v1',
+      webcal_url: 'webcal://archive.example.org/api/calendar/milestones.ics?token=v2.viewer-v1',
+      archive_mode: 'private' as const,
+    });
+    const rotateCalendarToken = vi.fn().mockResolvedValue({
+      token: 'v2.viewer-v2',
+      feed_url: 'https://archive.example.org/api/calendar/milestones.ics?token=v2.viewer-v2',
+      webcal_url: 'webcal://archive.example.org/api/calendar/milestones.ics?token=v2.viewer-v2',
+      archive_mode: 'private' as const,
+    });
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getCalendarToken,
+      rotateCalendarToken,
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={dataSource}
+            initialBundle={makeBundle('private')}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'viewer@example.org',
+              displayName: 'Sam Viewer',
+              role: 'viewer',
+            }}
+          >
+            <SubscribeCalendarModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      expect(getCalendarToken).toHaveBeenCalledTimes(1);
+      const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
+      expect(modal?.querySelector('[role="alert"]')).toBeNull();
+      const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
+      expect(input?.value).toContain('token=v2.viewer-v1');
+
+      // Copy Link and Rotate Feed Link controls are enabled
+      const copyBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent?.trim() === 'Copy Link'
+      );
+      expect(copyBtn).toBeTruthy();
+      expect(copyBtn?.disabled).toBe(false);
+
+      const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent?.trim() === 'Rotate Feed Link'
+      );
+      expect(rotateBtn).toBeTruthy();
+      expect(rotateBtn?.disabled).toBe(false);
+
+      // Only the 3 historical category checkboxes render (living relatives are excluded)
+      const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
+      expect(checkboxes.length).toBe(3);
+
+      // Rotating updates the personal feed link
+      await act(async () => {
+        rotateBtn?.click();
+      });
+      expect(rotateCalendarToken).toHaveBeenCalledTimes(1);
+      expect(input?.value).toContain('token=v2.viewer-v2');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
   it('gates private-archive invite viewers and static private archives behind sign-in', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
