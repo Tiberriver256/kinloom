@@ -71,10 +71,6 @@ export function resolveSafeUrlAgainst(href: string | undefined, base: string): s
   if (!trimmed || trimmed.startsWith('#')) {
     return null;
   }
-  const lower = trimmed.toLowerCase();
-  if (lower.startsWith('javascript:') || lower.startsWith('mailto:') || lower.startsWith('tel:')) {
-    return null;
-  }
   try {
     const normalizedBase = base.endsWith('/') ? base : `${base}/`;
     const resolved = new URL(trimmed, normalizedBase);

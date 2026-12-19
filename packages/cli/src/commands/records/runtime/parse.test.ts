@@ -79,6 +79,8 @@ describe('records runtime parse helpers', () => {
     expect(resolveSafeUrlAgainst('MAILTO:steward@example.org', 'https://archive.example.com')).toBeNull();
     expect(resolveSafeUrlAgainst('tel:+15550100', 'https://archive.example.com')).toBeNull();
     expect(resolveSafeUrlAgainst('data:text/html,hi', 'https://archive.example.com')).toBeNull();
+    expect(resolveSafeUrlAgainst('vbscript:msgbox(1)', 'https://archive.example.com')).toBeNull();
+    expect(resolveSafeUrlAgainst('VBSCRIPT:msgbox(1)', 'https://archive.example.com')).toBeNull();
     expect(resolveSafeUrlAgainst('file:///etc/passwd', 'https://archive.example.com')).toBeNull();
     expect(resolveSafeUrlAgainst('ftp://archive.example.com/a', 'https://archive.example.com')).toBeNull();
     expect(resolveSafeUrlAgainst('/path', 'not-a-valid-base')).toBeNull();
