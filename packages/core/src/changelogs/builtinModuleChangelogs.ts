@@ -19,6 +19,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.159.8',
+        date: '2026-12-19',
+        summary:
+          'Added suffix byte-range resolution, media range error types, and discussion store claim/not-found contracts.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added suffix ranges to MediaByteRange, resolveMediaByteRange, MediaRangeNotSatisfiableError, and optional sha256 and etag fields on MediaStore.head.',
+          },
+          {
+            category: 'added',
+            text: 'Added DiscussionThreadNotFoundError, ClaimCompletionEmailDispatchInput, and ReleaseCompletionEmailClaimInput to the discussion store contract.',
+          },
+        ],
+      },
+      {
         version: '0.159.7',
         date: '2026-12-18',
         summary: 'Kinloom v0.159.7 release.',
@@ -2674,6 +2690,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.159.8',
+        date: '2026-12-19',
+        summary:
+          'Hardened discussion privacy checks, completion email dispatch locks, and media HEAD/304/Server-Timing handling.',
+        changes: [
+          {
+            category: 'security',
+            text: 'Hardened DiscussionService living-person privacy checks, author comment rate limiting via countRecentCommentsByAuthor, and completion email claim/release handling.',
+          },
+          {
+            category: 'added',
+            text: 'Added HTTP HEAD, If-None-Match 304 Not Modified responses with canonical ETags, single-read byte-range resolution, and split d1/r2 Server-Timing spans on media routes.',
+          },
+          {
+            category: 'fixed',
+            text: 'Normalized discussion thread deep links to fall back to entity ID for living-linked entities.',
+          },
+        ],
+      },
       {
         version: '0.159.7',
         date: '2026-12-18',
@@ -5375,6 +5411,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.159.8',
+        date: '2026-12-19',
+        summary:
+          'Made D1 discussion writes atomic, switched R2 byte ranges to single-RPC reads, and memoized D1PluginSettingsStore per isolate.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Guarded D1 discussion comment inserts and research request completion atomically inside D1 batches, and added countRecentCommentsByAuthor.',
+          },
+          {
+            category: 'changed',
+            text: 'Updated R2MediaStore to issue single-RPC bucket.get range reads with head-based 416 disambiguation only on failure, and return sha256 and etag from head.',
+          },
+          {
+            category: 'changed',
+            text: 'Memoized D1PluginSettingsStore per D1Database binding via WeakMap so isolate-level plugin settings caches persist across warm requests.',
+          },
+        ],
+      },
+      {
         version: '0.159.7',
         date: '2026-12-18',
         summary: 'Kinloom v0.159.7 release.',
@@ -7996,6 +8052,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.159.8',
+        date: '2026-12-19',
+        summary: 'Added entity ID route fallback for person and place pages.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Updated PersonPage and PlacePage to resolve route parameters by entity ID when slug lookup misses so discussion deep links open reliably.',
+          },
+        ],
+      },
       {
         version: '0.159.7',
         date: '2026-12-18',
@@ -10665,6 +10732,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.159.8',
+        date: '2026-12-19',
+        summary: 'Kinloom v0.159.8 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.8.',
+          },
+        ],
+      },
+      {
         version: '0.159.7',
         date: '2026-12-18',
         summary: 'Kinloom v0.159.7 release.',
@@ -13318,6 +13396,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.159.8',
+        date: '2026-12-19',
+        summary: 'Kinloom v0.159.8 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.8.',
+          },
+        ],
+      },
       {
         version: '0.159.7',
         date: '2026-12-18',
