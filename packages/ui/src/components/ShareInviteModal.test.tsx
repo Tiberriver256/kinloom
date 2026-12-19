@@ -1483,8 +1483,19 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(isOgPreviewablePath('/tree')).toBe(true);
     expect(isOgPreviewablePath('/map?person=arthur-alder')).toBe(true);
     expect(isOgPreviewablePath('/kinship')).toBe(true);
+    expect(isOgPreviewablePath('/stories')).toBe(true);
+    expect(isOgPreviewablePath('/stories/harbor-crossing')).toBe(true);
+    expect(isOgPreviewablePath('/recipes')).toBe(true);
+    expect(isOgPreviewablePath('/recipes/cardamom-rolls/')).toBe(true);
+    expect(isOgPreviewablePath('/books')).toBe(true);
+    expect(isOgPreviewablePath('/time')).toBe(true);
+    expect(isOgPreviewablePath('/time?year=1920')).toBe(true);
+    expect(isOgPreviewablePath('/evidence')).toBe(true);
+    expect(isOgPreviewablePath('/evidence?tab=photos')).toBe(true);
+    expect(isOgPreviewablePath('/places')).toBe(true);
     expect(isOgPreviewablePath('/')).toBe(false);
-    expect(isOgPreviewablePath('/time')).toBe(false);
+    expect(isOgPreviewablePath('/unknown')).toBe(false);
+    expect(isOgPreviewablePath('/person/a/b')).toBe(false);
     expect(isOgPreviewablePath(undefined)).toBe(false);
     expect(stripOgQueryParamFromPath('/person/arthur-alder?og=v1.x&tab=bio')).toBe(
       '/person/arthur-alder?tab=bio'
@@ -1618,5 +1629,57 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
     expect(document.body.textContent).toContain('Message copied — paste into email or text.');
     expect(document.body.textContent).not.toContain('Invite message copied');
+  });
+
+  it('preserves window.location.search when targetPath is omitted in page mode and mints ?og= key for filtered routes', async () => {
+    const prevPath = `${window.location.pathname}${window.location.search}`;
+    window.history.pushState({}, '', '/tree?focus=per_arthur_alder&branch=alder');
+    try {
+      const signedOgKey = 'v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+      const mintOgPreviewKey = vi.fn(async () => ({ key: signedOgKey, query_param: 'og' as const }));
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/tree?focus=per_arthur_alder&branch=alder']}>
+            <ArchiveProvider
+              siteConfig={siteConfig}
+              initialBundle={privateBundle}
+              dataSource={{
+                loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+                loadReadings: async () => null,
+                mintOgPreviewKey,
+              }}
+              session={{ authenticated: true, principal_kind: 'user', role: 'viewer' }}
+              capabilities={{
+                canEdit: false,
+                canUploadMedia: false,
+                hasRevisionHistory: true,
+                hasTalk: true,
+                canManageSite: false,
+                canCreateInvites: false,
+              }}
+            >
+              <ShareInviteModal open={true} onClose={() => {}} mode="page" pageTitle="Family Tree" />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+        await Promise.resolve();
+      });
+
+      expect(mintOgPreviewKey).toHaveBeenCalledWith(
+        { path: '/tree?focus=per_arthur_alder&branch=alder' },
+        expect.anything()
+      );
+
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    } finally {
+      window.history.pushState({}, '', prevPath || '/');
+    }
   });
 });

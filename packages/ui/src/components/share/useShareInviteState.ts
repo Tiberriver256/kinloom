@@ -36,6 +36,20 @@ export function stripOgQueryParamFromPath(targetPath?: string): string | undefin
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
+const PREVIEWABLE_STATIC_OG_PATHS = new Set([
+  '/tree',
+  '/map',
+  '/kinship',
+  '/stories',
+  '/recipes',
+  '/books',
+  '/time',
+  '/evidence',
+  '/places',
+]);
+
+const PREVIEWABLE_SEGMENT_OG_PREFIXES = new Set(['person', 'place', 'stories', 'recipes']);
+
 export function isOgPreviewablePath(targetPath?: string): boolean {
   if (!targetPath?.startsWith('/')) {
     return false;
@@ -49,12 +63,14 @@ export function isOgPreviewablePath(targetPath?: string): boolean {
     }
     clean = clean.slice(0, end);
   }
-  if (clean === '/tree' || clean === '/map' || clean === '/kinship') {
+  if (PREVIEWABLE_STATIC_OG_PATHS.has(clean)) {
     return true;
   }
   const segments = clean.split('/').filter(Boolean);
   return (
-    segments.length === 2 && (segments[0] === 'person' || segments[0] === 'place') && Boolean(segments[1])
+    segments.length === 2 &&
+    Boolean(segments[0] && PREVIEWABLE_SEGMENT_OG_PREFIXES.has(segments[0])) &&
+    Boolean(segments[1])
   );
 }
 

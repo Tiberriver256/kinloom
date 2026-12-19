@@ -617,12 +617,18 @@ export async function resolveRouteHeadTagsBlock(params: {
       const preview = await previewInvite(inviteToken);
       if (preview.status === 'active') {
         const safeNext = sanitizeNextPath(url.searchParams.get('next'));
-        const nextPathname = new URL(safeNext, 'https://kinloom.local').pathname;
+        const nextUrl = new URL(safeNext, 'https://kinloom.local');
         const resolved = await resolveOgPreviewTargetForPath({
-          pathname: nextPathname,
+          pathname: nextUrl.pathname,
+          searchParams: nextUrl.searchParams,
           entityStore,
           siteConfig,
           clock,
+          assetHandler,
+          origin: url.origin,
+          plugins,
+          ports,
+          mode,
         });
         if (resolved.status === 'eligible') {
           const metadata = resolveRouteOgMetadata({
@@ -630,14 +636,26 @@ export async function resolveRouteHeadTagsBlock(params: {
             route: resolved.target,
             person: resolved.person ?? null,
             place: resolved.place ?? null,
+            focusPerson: resolved.focusPerson ?? null,
+            fromPerson: resolved.fromPerson ?? null,
+            toPerson: resolved.toPerson ?? null,
+            story: resolved.story ?? null,
+            recipe: resolved.recipe ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
             const ogKey = await signOgPreviewKey(resolved.target, sessionSecret);
+            const canonicalQuery = buildCanonicalQueryString(resolved.target, metadata.redacted, {
+              focusResolved: Boolean(resolved.focusPerson),
+              mapPersonResolved: Boolean(resolved.person),
+              mapPlaceResolved: Boolean(resolved.place),
+              kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
+            });
+            const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, nextUrl.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
               metadata,
               siteName: spec.siteName,
-              canonicalUrl: appendOgPreviewKeyToUrl(`${canonicalOrigin}${nextPathname}`, ogKey),
+              canonicalUrl: appendOgPreviewKeyToUrl(canonicalBase, ogKey),
               absoluteImageUrl: buildAuthorizedOgImageUrl(canonicalOrigin, metadata.imagePath, ogKey),
             });
           }
@@ -673,9 +691,15 @@ export async function resolveRouteHeadTagsBlock(params: {
     if (route && route.kind !== 'site' && sessionSecret && isWellFormedOgPreviewKey(rawOgKey)) {
       const resolved = await resolveOgPreviewTargetForPath({
         pathname: url.pathname,
+        searchParams: url.searchParams,
         entityStore,
         siteConfig,
         clock,
+        assetHandler,
+        origin: url.origin,
+        plugins,
+        ports,
+        mode,
       });
       if (resolved.status === 'eligible') {
         const verified = await verifyOgPreviewKey({
@@ -690,13 +714,25 @@ export async function resolveRouteHeadTagsBlock(params: {
             route: resolved.target,
             person: resolved.person ?? null,
             place: resolved.place ?? null,
+            focusPerson: resolved.focusPerson ?? null,
+            fromPerson: resolved.fromPerson ?? null,
+            toPerson: resolved.toPerson ?? null,
+            story: resolved.story ?? null,
+            recipe: resolved.recipe ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
+            const canonicalQuery = buildCanonicalQueryString(resolved.target, metadata.redacted, {
+              focusResolved: Boolean(resolved.focusPerson),
+              mapPersonResolved: Boolean(resolved.person),
+              mapPlaceResolved: Boolean(resolved.place),
+              kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
+            });
+            const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
               metadata,
               siteName: spec.siteName,
-              canonicalUrl: appendOgPreviewKeyToUrl(`${canonicalOrigin}${url.pathname}`, rawOgKey),
+              canonicalUrl: appendOgPreviewKeyToUrl(canonicalBase, rawOgKey),
               absoluteImageUrl: buildAuthorizedOgImageUrl(canonicalOrigin, metadata.imagePath, rawOgKey),
             });
           }
