@@ -6,6 +6,7 @@ import { cx } from '../../lib/cx.js';
 import markdownStyles from '../ArchivalMarkdown.module.css';
 import { resolveAssetUrl } from '../atoms/formatters.js';
 import { renderHighlightedTextNodes } from '../discussions/AnnotatedTextRegion.js';
+import { useHoveredThreadId } from '../discussions/DiscussionModeContext.js';
 import discussionStyles from '../discussions/Discussions.module.css';
 import { InlineEntityMention } from '../InlineEntityMention.js';
 import {
@@ -51,7 +52,6 @@ export interface InlineHighlightRenderContext {
   readonly spans: readonly HighlightSpanInput[];
   readonly cursor: { offset: number };
   readonly activeThreadId: string | null;
-  readonly hoveredThreadId: string | null;
   readonly insideInteractive?: boolean | undefined;
   readonly onSelectThread: (threadId: string) => void;
   readonly onHoverThread: (threadId: string | null) => void;
@@ -101,12 +101,44 @@ function renderTextChunkWithHighlights(
     spans: localSpans,
     keyPrefix,
     activeThreadId: highlightCtx.activeThreadId,
-    hoveredThreadId: highlightCtx.hoveredThreadId,
     insideInteractive: highlightCtx.insideInteractive,
     onSelectThread: highlightCtx.onSelectThread,
     onHoverThread: highlightCtx.onHoverThread,
   });
 }
+
+interface HighlightedEntityMentionMarkProps {
+  readonly primaryThreadId: string;
+  readonly threadIds: readonly string[];
+  readonly hasResearch: boolean;
+  readonly activeThreadId: string | null;
+  readonly children: React.ReactNode;
+}
+
+const HighlightedEntityMentionMark: React.FC<HighlightedEntityMentionMarkProps> = ({
+  primaryThreadId,
+  threadIds,
+  hasResearch,
+  activeThreadId,
+  children,
+}) => {
+  const hoveredThreadId = useHoveredThreadId();
+  const isActive =
+    (activeThreadId !== null && threadIds.includes(activeThreadId)) ||
+    (hoveredThreadId !== null && threadIds.includes(hoveredThreadId));
+  return (
+    <mark
+      className={cx(
+        discussionStyles,
+        `discussion-mark${hasResearch ? ' discussion-mark-research' : ''}${isActive ? ' discussion-mark-active' : ''}`
+      )}
+      data-discussion-thread-id={primaryThreadId}
+      data-discussion-active={isActive ? 'true' : 'false'}
+    >
+      {children}
+    </mark>
+  );
+};
 
 function wrapEntityMentionIfHighlighted(
   node: React.ReactNode,
@@ -125,21 +157,17 @@ function wrapEntityMentionIfHighlighted(
     return node;
   }
   const hasResearch = localSpans.some((s) => s.threadKind === 'research_request');
-  const isActive = localSpans.some(
-    (s) => s.threadId === highlightCtx.activeThreadId || s.threadId === highlightCtx.hoveredThreadId
-  );
+  const threadIds = localSpans.map((s) => s.threadId);
   return (
-    <mark
+    <HighlightedEntityMentionMark
       key={`${key}-hl`}
-      className={cx(
-        discussionStyles,
-        `discussion-mark${hasResearch ? ' discussion-mark-research' : ''}${isActive ? ' discussion-mark-active' : ''}`
-      )}
-      data-discussion-thread-id={primary.threadId}
-      data-discussion-active={isActive ? 'true' : 'false'}
+      primaryThreadId={primary.threadId}
+      threadIds={threadIds}
+      hasResearch={hasResearch}
+      activeThreadId={highlightCtx.activeThreadId}
     >
       {node}
-    </mark>
+    </HighlightedEntityMentionMark>
   );
 }
 

@@ -1,7 +1,8 @@
 import os from 'node:os';
 import { defineConfig } from 'vitest/config';
 
-const MAPLIBRE_MOCK_UI_SUITES = [
+const ISOLATED_MOCK_UI_SUITES = [
+  'packages/ui/src/components/discussions/discussionsPerformance.test.tsx',
   'packages/ui/src/pages/deepInteractionsBehavioral.test.tsx',
   'packages/ui/src/pages/map/mapPageBehavioral.test.tsx',
   'packages/ui/src/pages/mapTreeTopBarAndPagesBehavioral.test.tsx',
@@ -81,7 +82,7 @@ export default defineConfig({
           isolate: false,
           setupFiles: ['scripts/vitest-jsdom-setup.mjs'],
           include: ['packages/ui/src/**/*.test.tsx', ...JSDOM_TS_SUITES],
-          exclude: MAPLIBRE_MOCK_UI_SUITES,
+          exclude: ISOLATED_MOCK_UI_SUITES,
         },
       },
       {
@@ -91,7 +92,7 @@ export default defineConfig({
           pool: 'threads',
           isolate: true,
           setupFiles: ['scripts/vitest-jsdom-setup.mjs'],
-          include: MAPLIBRE_MOCK_UI_SUITES,
+          include: ISOLATED_MOCK_UI_SUITES,
         },
       },
     ],

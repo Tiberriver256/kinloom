@@ -12,11 +12,13 @@ export {
   AnnotatedFieldContext,
   type AnnotatedFieldContextValue,
   type DiscussionDraftAnchor,
+  DiscussionHoverContext,
   type DiscussionModeContextValue,
   DiscussionModeProvider,
   type DiscussionModeProviderProps,
   type ResolvedDiscussionThread,
   useDiscussionMode,
+  useHoveredThreadId,
   useOptionalAnnotatedField,
   useOptionalDiscussionMode,
 } from './DiscussionModeContext.js';

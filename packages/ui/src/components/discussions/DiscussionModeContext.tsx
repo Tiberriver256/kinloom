@@ -1,6 +1,7 @@
 import {
   buildTextQuoteAnchor,
   type CreateDiscussionThreadInput,
+  createNormalizedTextIndex,
   type DiscussionAnchor,
   type DiscussionEntityType,
   type DiscussionThread,
@@ -8,6 +9,7 @@ import {
   type HighlightSpanInput,
   type MediaRegionAnchorResolution,
   type NormalizedRect,
+  type NormalizedTextIndex,
   reanchorTextQuote,
   resolveMediaRegionAnchor,
   type TextQuoteAnchorResolution,
@@ -46,7 +48,6 @@ export interface AnnotatedFieldContextValue {
   readonly field: string;
   readonly spans: readonly HighlightSpanInput[];
   readonly activeThreadId: string | null;
-  readonly hoveredThreadId: string | null;
   readonly onSelectThread: (threadId: string) => void;
   readonly onHoverThread: (threadId: string | null) => void;
 }
@@ -55,6 +56,12 @@ export const AnnotatedFieldContext = createContext<AnnotatedFieldContextValue | 
 
 export function useOptionalAnnotatedField(): AnnotatedFieldContextValue | null {
   return useContext(AnnotatedFieldContext);
+}
+
+export const DiscussionHoverContext = createContext<string | null>(null);
+
+export function useHoveredThreadId(): string | null {
+  return useContext(DiscussionHoverContext);
 }
 
 export interface DiscussionModeContextValue {
@@ -71,7 +78,6 @@ export interface DiscussionModeContextValue {
   readonly counts: DiscussionSummaryCounts;
   readonly activeThreadId: string | null;
   readonly mobileSheetThreadId: string | null;
-  readonly hoveredThreadId: string | null;
   readonly draftAnchor: DiscussionDraftAnchor | null;
   readonly statusMessage: string;
   readonly toggleDiscussionMode: () => void;
@@ -151,12 +157,25 @@ function getAnchorRevisionKey(thread: DiscussionThread): string | null {
   return null;
 }
 
+const EMPTY_RESOLVED_THREADS: readonly ResolvedDiscussionThread[] = [];
+const EMPTY_SPANS_BY_FIELD: ReadonlyMap<string, readonly HighlightSpanInput[]> = new Map();
+
 function resolveThreadsForEntity(
   threads: readonly DiscussionThread[],
   fieldTextMap: ReadonlyMap<string, string>,
   currentRevisionId: number,
   entityRevisions: Readonly<Record<string, number>>
 ): readonly ResolvedDiscussionThread[] {
+  const normalizedIndexByField = new Map<string, NormalizedTextIndex>();
+  const getNormalizedIndex = (field: string, canonical: string): NormalizedTextIndex => {
+    let index = normalizedIndexByField.get(field);
+    if (!index) {
+      index = createNormalizedTextIndex(canonical);
+      normalizedIndexByField.set(field, index);
+    }
+    return index;
+  };
+
   return threads.map((thread) => {
     const revKey = getAnchorRevisionKey(thread);
     const targetRevisionId = (revKey ? entityRevisions[revKey] : undefined) ?? currentRevisionId;
@@ -179,7 +198,9 @@ function resolveThreadsForEntity(
           targetRevisionId,
         };
       }
-      const res = reanchorTextQuote(canonical, thread.anchor, targetRevisionId);
+      const res = reanchorTextQuote(canonical, thread.anchor, targetRevisionId, () =>
+        getNormalizedIndex(effectiveField, canonical)
+      );
       return {
         thread,
         textResolution: res,
@@ -230,12 +251,17 @@ function groupHighlightSpansByField(
   return grouped;
 }
 
+interface DiscussionModeControllerResult {
+  readonly value: DiscussionModeContextValue;
+  readonly hoveredThreadId: string | null;
+}
+
 function useDiscussionModeController(
   entityType: DiscussionEntityType,
   entityId: string,
   fallbackRevisionId: number,
   onOpenMediaRegion?: (mediaId: string) => void
-): DiscussionModeContextValue {
+): DiscussionModeControllerResult {
   const archiveData = useOptionalArchiveData();
   const { client, isAvailable, refreshOpenResearchCount } = useDiscussionsClient();
   const location = useLocation();
@@ -264,6 +290,7 @@ function useDiscussionModeController(
 
   const [fieldTextMap, setFieldTextMap] = useState<ReadonlyMap<string, string>>(() => new Map());
   const fieldTextRef = useRef<Map<string, string>>(new Map());
+  const isDiscussionModeRef = useRef<boolean>(isDiscussionMode);
   const loadSeqRef = useRef(0);
   const lastAutoOpenedThreadIdRef = useRef<string | null>(null);
   const onOpenMediaRegionRef = useRef(onOpenMediaRegion);
@@ -272,19 +299,42 @@ function useDiscussionModeController(
     onOpenMediaRegionRef.current = onOpenMediaRegion;
   }, [onOpenMediaRegion]);
 
+  const activateDiscussionMode = useCallback(() => {
+    if (isDiscussionModeRef.current) {
+      return;
+    }
+    isDiscussionModeRef.current = true;
+    setFieldTextMap(new Map(fieldTextRef.current));
+    setIsDiscussionModeState(true);
+  }, []);
+
+  const deactivateDiscussionMode = useCallback(() => {
+    if (!isDiscussionModeRef.current) {
+      return;
+    }
+    isDiscussionModeRef.current = false;
+    setIsDiscussionModeState(false);
+  }, []);
+
   // Sync URL query params into state when navigating to deep links (?discussion=1&thread=...)
   useEffect(() => {
     if (!isAvailable) {
-      setIsDiscussionModeState(false);
+      deactivateDiscussionMode();
       return;
     }
     if (urlState.isDiscussionMode) {
-      setIsDiscussionModeState(true);
+      activateDiscussionMode();
     }
     if (urlState.threadId !== null) {
       setActiveThreadIdState(urlState.threadId);
     }
-  }, [isAvailable, urlState.isDiscussionMode, urlState.threadId]);
+  }, [
+    activateDiscussionMode,
+    deactivateDiscussionMode,
+    isAvailable,
+    urlState.isDiscussionMode,
+    urlState.threadId,
+  ]);
 
   // Auto-open the anchored photo once when landing on a media_region deep link
   useEffect(() => {
@@ -383,8 +433,8 @@ function useDiscussionModeController(
       if (!isAvailable) {
         return;
       }
-      setIsDiscussionModeState(enabled);
       if (!enabled) {
+        deactivateDiscussionMode();
         setDraftAnchor(null);
         setMobileSheetThreadId(null);
         setHoveredThreadId(null);
@@ -392,11 +442,12 @@ function useDiscussionModeController(
         syncUrl(false, null);
         announce('Discussion Mode turned off. Returned to Reading Mode.');
       } else {
+        activateDiscussionMode();
         syncUrl(true, activeThreadId);
         announce('Discussion Mode turned on.');
       }
     },
-    [activeThreadId, announce, isAvailable, syncUrl]
+    [activateDiscussionMode, activeThreadId, announce, deactivateDiscussionMode, isAvailable, syncUrl]
   );
 
   const toggleDiscussionMode = useCallback(() => {
@@ -413,13 +464,13 @@ function useDiscussionModeController(
         setMobileSheetThreadId(null);
       }
       if (threadId !== null && !isDiscussionMode && isAvailable) {
-        setIsDiscussionModeState(true);
+        activateDiscussionMode();
         syncUrl(true, threadId);
       } else if (isDiscussionMode) {
         syncUrl(true, threadId);
       }
     },
-    [isAvailable, isDiscussionMode, syncUrl]
+    [activateDiscussionMode, isAvailable, isDiscussionMode, syncUrl]
   );
 
   const closeMobileSheet = useCallback(() => {
@@ -432,7 +483,9 @@ function useDiscussionModeController(
       return;
     }
     fieldTextRef.current.set(field, text);
-    setFieldTextMap(new Map(fieldTextRef.current));
+    if (isDiscussionModeRef.current) {
+      setFieldTextMap(new Map(fieldTextRef.current));
+    }
   }, []);
 
   const unregisterFieldText = useCallback((field: string) => {
@@ -440,7 +493,9 @@ function useDiscussionModeController(
       return;
     }
     fieldTextRef.current.delete(field);
-    setFieldTextMap(new Map(fieldTextRef.current));
+    if (isDiscussionModeRef.current) {
+      setFieldTextMap(new Map(fieldTextRef.current));
+    }
   }, []);
 
   const getFieldText = useCallback((field: string): string | undefined => {
@@ -448,13 +503,16 @@ function useDiscussionModeController(
   }, []);
 
   const resolvedThreads = useMemo<readonly ResolvedDiscussionThread[]>(
-    () => resolveThreadsForEntity(threads, fieldTextMap, currentRevisionId, entityRevisions),
-    [threads, fieldTextMap, currentRevisionId, entityRevisions]
+    () =>
+      isDiscussionMode
+        ? resolveThreadsForEntity(threads, fieldTextMap, currentRevisionId, entityRevisions)
+        : EMPTY_RESOLVED_THREADS,
+    [isDiscussionMode, threads, fieldTextMap, currentRevisionId, entityRevisions]
   );
 
   const spansByField = useMemo<ReadonlyMap<string, readonly HighlightSpanInput[]>>(
-    () => groupHighlightSpansByField(resolvedThreads),
-    [resolvedThreads]
+    () => (isDiscussionMode ? groupHighlightSpansByField(resolvedThreads) : EMPTY_SPANS_BY_FIELD),
+    [isDiscussionMode, resolvedThreads]
   );
 
   const getSpansForField = useCallback(
@@ -468,7 +526,7 @@ function useDiscussionModeController(
         return;
       }
       if (!isDiscussionMode) {
-        setIsDiscussionModeState(true);
+        activateDiscussionMode();
         syncUrl(true, activeThreadId);
       }
       setDraftAnchor(draft);
@@ -478,7 +536,7 @@ function useDiscussionModeController(
           : 'Drafting a new family comment.'
       );
     },
-    [activeThreadId, announce, isDiscussionMode, permissions.canContribute, syncUrl]
+    [activateDiscussionMode, activeThreadId, announce, isDiscussionMode, permissions.canContribute, syncUrl]
   );
 
   const openSectionDraft = useCallback(
@@ -621,7 +679,6 @@ function useDiscussionModeController(
       counts,
       activeThreadId,
       mobileSheetThreadId,
-      hoveredThreadId,
       draftAnchor,
       statusMessage,
       toggleDiscussionMode,
@@ -659,7 +716,6 @@ function useDiscussionModeController(
       counts,
       activeThreadId,
       mobileSheetThreadId,
-      hoveredThreadId,
       draftAnchor,
       statusMessage,
       toggleDiscussionMode,
@@ -684,7 +740,7 @@ function useDiscussionModeController(
     ]
   );
 
-  return value;
+  return { value, hoveredThreadId };
 }
 
 export const DiscussionModeProvider: React.FC<DiscussionModeProviderProps> = ({
@@ -694,16 +750,23 @@ export const DiscussionModeProvider: React.FC<DiscussionModeProviderProps> = ({
   onOpenMediaRegion,
   children,
 }) => {
-  const value = useDiscussionModeController(entityType, entityId, fallbackRevisionId, onOpenMediaRegion);
+  const { value, hoveredThreadId } = useDiscussionModeController(
+    entityType,
+    entityId,
+    fallbackRevisionId,
+    onOpenMediaRegion
+  );
 
   return (
     <DiscussionModeContext.Provider value={value}>
-      {children}
-      {value.isAvailable && (
-        <span className={cx(styles, 'visually-hidden')} aria-live="polite" aria-atomic="true">
-          {value.statusMessage}
-        </span>
-      )}
+      <DiscussionHoverContext.Provider value={hoveredThreadId}>
+        {children}
+        {value.isAvailable && (
+          <span className={cx(styles, 'visually-hidden')} aria-live="polite" aria-atomic="true">
+            {value.statusMessage}
+          </span>
+        )}
+      </DiscussionHoverContext.Provider>
     </DiscussionModeContext.Provider>
   );
 };
