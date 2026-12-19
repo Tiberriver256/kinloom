@@ -225,6 +225,7 @@ const ReleaseManualUpgradeNote: React.FC<{
     </p>
   ) : (
     <p className={cx(styles, 'updates-summary')}>
+      {/* check-prose-disable-next-line */}
       Automated GitHub Pull Requests update this static site and verify your build before it goes live. Merge
       the open Kinloom update PR in GitHub to upgrade to <span translate="no">v{version}</span>.
     </p>

@@ -119,12 +119,12 @@ function triggerIcsDownload(params: {
 
 function computePrivacyNoticeText(supportsCalendarFeeds: boolean, effectivePrivate: boolean): string {
   if (!supportsCalendarFeeds) {
-    return 'Static archive export: living relatives are automatically excluded to protect privacy. Generated locally in your browser with no server request.';
+    return 'This archive saves calendar files directly to your device. Living relatives are automatically excluded to protect privacy.';
   }
   if (!effectivePrivate) {
     return 'Public archive feed: living relatives are automatically excluded to protect privacy.';
   }
-  return 'Private archive feed: living relatives are automatically excluded to protect privacy. Keep your personal subscription link private and rotate it if shared.';
+  return 'Private archive feed: living relatives are automatically excluded to protect privacy. Keep your personal subscription link private, and create a new link if you share it by mistake.';
 }
 
 function formatMilestoneCountLabel(count: number): string {
@@ -221,7 +221,7 @@ const CalendarFooter: React.FC<{
           data-testid="calendar-private-third-party-guidance"
         >
           For Google Calendar or Outlook, copy your personal link above and paste it into “From URL” or
-          “Subscribe from web” directly so your private token is never placed in a third-party link.
+          “Subscribe from web” directly so your personal link is never shared through a third-party link.
         </p>
       )}
       <div className={cx(styles, 'calendar-utility-row')}>
@@ -241,7 +241,7 @@ const CalendarFooter: React.FC<{
             disabled={rotating || loadingToken}
             onClick={onRotate}
           >
-            {rotating ? 'Rotating…' : 'Rotate Feed Link'}
+            {rotating ? 'Creating new link…' : 'Create New Link'}
           </button>
         )}
       </div>
@@ -363,9 +363,9 @@ function useCalendarFeedToken(
     try {
       const next = await dataSource.rotateCalendarToken();
       setTokenInfo(next);
-      setStatusMessage('Feed link rotated. Previous calendar links have been revoked.');
+      setStatusMessage('New calendar link created. Your previous calendar link no longer works.');
     } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to rotate your calendar link.');
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to create a new calendar link.');
     } finally {
       setRotating(false);
     }
@@ -431,7 +431,7 @@ const SubscribeCalendarBody: React.FC<{
         <div className={cx(styles, 'calendar-privacy-box')}>
           <p className={cx(styles, 'calendar-privacy-text')}>
             Private archive calendar subscriptions and exports require a signed-in family member account.
-            Invite-only viewing links do not issue personal calendar feed tokens.
+            Invite-only viewing links do not include personal calendar subscription links.
           </p>
         </div>
         {onRequestSignIn && (

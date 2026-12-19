@@ -396,9 +396,9 @@ describe('SubscribeCalendarModal', () => {
     const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
     expect(checkboxes.length).toBe(3);
 
-    // Rotate feed link
+    // Replace feed link
     const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Rotate Feed Link'
+      (b) => b.textContent?.trim() === 'Create New Link'
     );
     expect(rotateBtn).toBeTruthy();
     await act(async () => {
@@ -406,6 +406,9 @@ describe('SubscribeCalendarModal', () => {
     });
     expect(rotateCalendarToken).toHaveBeenCalledTimes(1);
     expect(input?.value).toContain('token=v2.tok-v2');
+    expect(document.querySelector('output')?.textContent).toBe(
+      'New calendar link created. Your previous calendar link no longer works.'
+    );
 
     await act(async () => {
       root.unmount();
@@ -467,7 +470,7 @@ describe('SubscribeCalendarModal', () => {
       const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
       expect(input?.value).toContain('token=v2.viewer-v1');
 
-      // Copy Link and Rotate Feed Link controls are enabled
+      // Copy Link and Create New Link controls are enabled
       const copyBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
         (b) => b.textContent?.trim() === 'Copy Link'
       );
@@ -475,7 +478,7 @@ describe('SubscribeCalendarModal', () => {
       expect(copyBtn?.disabled).toBe(false);
 
       const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
-        (b) => b.textContent?.trim() === 'Rotate Feed Link'
+        (b) => b.textContent?.trim() === 'Create New Link'
       );
       expect(rotateBtn).toBeTruthy();
       expect(rotateBtn?.disabled).toBe(false);
@@ -610,7 +613,10 @@ describe('SubscribeCalendarModal', () => {
       expect(modal?.textContent).toContain('Export Family Calendar');
       expect(document.querySelector('[data-testid="calendar-static-export"]')).not.toBeNull();
       expect(document.querySelector('input[type="text"]')).toBeNull();
-      expect(modal?.textContent).toContain('living relatives are automatically excluded');
+      expect(modal?.textContent).toContain(
+        'This archive saves calendar files directly to your device. Living relatives are automatically excluded to protect privacy.'
+      );
+      expect(modal?.textContent).not.toMatch(/no server request|static archive export|private token/i);
       expect(document.querySelector('[data-testid="calendar-export-count"]')?.textContent).toContain(
         '3 milestones'
       );
@@ -761,7 +767,7 @@ describe('SubscribeCalendarModal', () => {
     expect(alert?.textContent).toContain('Token service unavailable');
 
     const rotateBtn = Array.from(document.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Rotate Feed Link'
+      (b) => b.textContent?.trim() === 'Create New Link'
     );
     await act(async () => {
       rotateBtn?.click();
