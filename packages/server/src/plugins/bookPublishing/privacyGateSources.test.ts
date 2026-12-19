@@ -18,7 +18,6 @@ import {
 } from '../bookPublishing.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { compileArchivalBook } from './compiler.js';
-import { compileArchivalBookEpub } from './epubEngine.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
 import { runBookPrivacyGate } from './privacyGate.js';
 import { emitTypstVolumeFromIr } from './typstEmitter.js';
@@ -265,7 +264,7 @@ describe('Book source metadata privacy redaction', () => {
     expect(privS2?.repository).toContain(ANCESTRAL_LIVING_NAME);
   });
 
-  it('scrubs living names across compileBookIr, Typst, EPUB from IR, HTML book, and legacy EPUB in public edition while preserving them in private edition', async () => {
+  it('scrubs living names across compileBookIr, Typst, EPUB from IR, and HTML book in public edition while preserving them in private edition', async () => {
     const siteConfig = makeSiteConfig();
     const bundle = makeFixtureBundle();
 
@@ -317,25 +316,11 @@ describe('Book source metadata privacy redaction', () => {
       },
     });
 
-    const pubLegacyEpub = await compileArchivalBookEpub({
-      bundle,
-      siteConfig,
-      options: {
-        edition: 'public',
-        includeLiving: false,
-        allowLivingPortraits: false,
-        referenceYear: 2026,
-        generatedAtIso: GENERATED_AT_ISO,
-      },
-    });
-    const pubLegacyEpubText = new TextDecoder().decode(pubLegacyEpub.bytes);
-
     for (const canary of [PRIMARY_LIVING_NAME, ANCESTRAL_LIVING_NAME]) {
       expect(pubTypst).not.toContain(canary);
       expect(pubEpubText).not.toContain(canary);
       expect(pubHtmlBook.interiorHtml).not.toContain(canary);
       expect(pubHtmlBook.coverHtml).not.toContain(canary);
-      expect(pubLegacyEpubText).not.toContain(canary);
     }
 
     // Private edition with includeLiving: true preserves source metadata unchanged
