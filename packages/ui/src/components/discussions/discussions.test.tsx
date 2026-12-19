@@ -9,17 +9,19 @@ import type {
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
 import {
+  buildDiscussionThreadUrl,
   clampSelectionPopoverPosition,
   type DiscussionsClient,
   resolveMobileDockedSelectionPlacement,
 } from '../../lib/discussionModel.js';
 import { PersonPage } from '../../pages/PersonPage.js';
 import { PlacePage } from '../../pages/PlacePage.js';
+import { resolveMediaRegionLightboxState } from '../../pages/person/usePersonPageState.js';
 import { ArchivalLightbox } from '../ArchivalLightbox.js';
 import {
   AnnotatedTextRegion,
@@ -488,6 +490,14 @@ function LocationProbe({ onChange }: { readonly onChange: (search: string) => vo
   useEffect(() => {
     onChange(loc.search);
   }, [loc.search, onChange]);
+  return null;
+}
+
+function NavCapture({ outRef }: { readonly outRef: { current: ((to: string) => void) | null } }): null {
+  const nav = useNavigate();
+  outRef.current = (to: string) => {
+    void nav(to);
+  };
   return null;
 }
 
@@ -2640,5 +2650,562 @@ describe('Discussion Mode UI on PersonPage', () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(placeContainer.textContent).toContain(firstPlace.name);
+  });
+
+  it('auto-opens PersonMediaLightbox on media_region deep links, stays closed after dismiss, resolves bundle.media fallback, renders visual photo-anchor cards and missing-media fallbacks, and copies per-thread links from both rail and lightbox', async () => {
+    const baseMedia = TEST_BUNDLE.media ?? [];
+    const bundleWithExtraMedia: ArchiveBundle = {
+      ...TEST_BUNDLE,
+      media: [
+        ...baseMedia,
+        {
+          id: 'med_other_archive',
+          kind: 'family_photo',
+          file: '/media/cedar-falls-picnic.jpg',
+          caption: 'Cedar Falls Summer Picnic, 1912',
+          date_edtf: '1912',
+          person_ids: ['per_thomas'],
+        },
+      ],
+    };
+
+    const photoThreads: DiscussionThread[] = [
+      ...makeInitialThreads(),
+      {
+        thread_id: 'thr_photo_bundle_only',
+        entity_type: 'person',
+        entity_id: 'per_clara',
+        revision_id: 7,
+        anchor_kind: 'media_region',
+        anchor: {
+          kind: 'media_region',
+          media_id: 'med_other_archive',
+          x: 0.4,
+          y: 0.1,
+          w: 0.3,
+          h: 0.4,
+          revision_id: 7,
+        },
+        thread_kind: 'research_request',
+        status: 'open',
+        author_key: 'usr_thomas',
+        author_name: 'Thomas Alder',
+        notify_on_complete: true,
+        claimed_by_name: null,
+        resolution_summary: null,
+        linked_sources: [],
+        completion_email_sent_at: null,
+        created_at: '2026-06-16T13:00:00Z',
+        updated_at: '2026-06-16T13:00:00Z',
+        completed_at: null,
+        comments: [
+          {
+            comment_id: 'cmt_ph_bundle',
+            thread_id: 'thr_photo_bundle_only',
+            author_key: 'usr_thomas',
+            author_name: 'Thomas Alder',
+            author_role: 'viewer',
+            body_md: 'Is that Clara standing behind the picnic table?',
+            is_resolution: false,
+            created_at: '2026-06-16T13:00:00Z',
+            edited_at: null,
+            deleted_at: null,
+          },
+        ],
+      },
+      {
+        thread_id: 'thr_photo_missing',
+        entity_type: 'person',
+        entity_id: 'per_clara',
+        revision_id: 7,
+        anchor_kind: 'media_region',
+        anchor: {
+          kind: 'media_region',
+          media_id: 'med_redacted_999',
+          x: 0.2,
+          y: 0.3,
+          w: 0.2,
+          h: 0.2,
+          revision_id: 7,
+        },
+        thread_kind: 'comment',
+        status: 'open',
+        author_key: 'usr_thomas',
+        author_name: 'Thomas Alder',
+        notify_on_complete: false,
+        claimed_by_name: null,
+        resolution_summary: null,
+        linked_sources: [],
+        completion_email_sent_at: null,
+        created_at: '2026-06-16T14:00:00Z',
+        updated_at: '2026-06-16T14:00:00Z',
+        completed_at: null,
+        comments: [
+          {
+            comment_id: 'cmt_ph_missing',
+            thread_id: 'thr_photo_missing',
+            author_key: 'usr_thomas',
+            author_name: 'Thomas Alder',
+            author_role: 'viewer',
+            body_md: 'Note on a redacted photograph.',
+            is_resolution: false,
+            created_at: '2026-06-16T14:00:00Z',
+            edited_at: null,
+            deleted_at: null,
+          },
+        ],
+      },
+    ];
+
+    // Pure helper checks: buildDiscussionThreadUrl & resolveMediaRegionLightboxState
+    expect(
+      buildDiscussionThreadUrl({
+        pathname: '/person/per_living_42',
+        search: '?from=thomas-alder',
+        threadId: 'thr_photo_1',
+        baseUrl: '/kinloom/',
+        origin: 'https://alder.example.com',
+      })
+    ).toBe(
+      'https://alder.example.com/kinloom/person/per_living_42?from=thomas-alder&discussion=1&thread=thr_photo_1'
+    );
+    expect(
+      buildDiscussionThreadUrl({
+        pathname: '/person/per_living_42',
+        search: '',
+        threadId: 'thr_photo_1',
+        baseUrl: '///',
+        origin: 'https://alder.example.com',
+      })
+    ).toBe('https://alder.example.com/person/per_living_42?discussion=1&thread=thr_photo_1');
+    expect(
+      buildDiscussionThreadUrl({
+        pathname: '/person/per_living_42',
+        search: '',
+        threadId: 'thr_photo_1',
+        baseUrl: '///kinloom/archive///',
+        origin: 'https://alder.example.com',
+      })
+    ).toBe('https://alder.example.com/kinloom/archive/person/per_living_42?discussion=1&thread=thr_photo_1');
+    // Strips private tokens/secrets, normalizes relative/absolute baseUrl, and redacts living slugs via opaquePersonId
+    expect(
+      buildDiscussionThreadUrl({
+        pathname: '/person/alex-garcia',
+        search: '?og=sig_secret&token=tok_123&invite=inv_abc&code=999&from=thomas-alder',
+        threadId: 'thr_photo_1',
+        baseUrl: './',
+        origin: 'https://alder.example.com',
+        opaquePersonId: 'per_living_42',
+      })
+    ).toBe(
+      'https://alder.example.com/person/per_living_42?from=thomas-alder&discussion=1&thread=thr_photo_1'
+    );
+    expect(
+      buildDiscussionThreadUrl({
+        pathname: '/person/per_clara',
+        search: '?auth_key=hidden&session=abc',
+        threadId: 'thr_photo_1',
+        baseUrl: 'https://alder.example.com/kinloom/',
+        origin: 'https://alder.example.com',
+      })
+    ).toBe('https://alder.example.com/kinloom/person/per_clara?discussion=1&thread=thr_photo_1');
+    expect(
+      buildDiscussionThreadUrl({
+        pathname: '/person/per_clara',
+        search: '',
+        threadId: 'thr_photo_1',
+        baseUrl: '../outside',
+        origin: 'https://alder.example.com',
+      })
+    ).toBe('https://alder.example.com/person/per_clara?discussion=1&thread=thr_photo_1');
+    expect(resolveMediaRegionLightboxState(baseMedia, bundleWithExtraMedia.media, 'med_porch')).toEqual({
+      kind: 'gallery',
+      index: 0,
+    });
+    expect(
+      resolveMediaRegionLightboxState(baseMedia, bundleWithExtraMedia.media, 'med_other_archive')
+    ).toEqual({
+      kind: 'single',
+      media: expect.objectContaining({ id: 'med_other_archive' }),
+    });
+    expect(resolveMediaRegionLightboxState(baseMedia, bundleWithExtraMedia.media, 'med_nope')).toBeNull();
+
+    const { client } = createFakeDiscussionsClient(photoThreads);
+    const navRef: { current: ((to: string) => void) | null } = { current: null };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    const writeTextMock = vi.fn(async (_text: string) => undefined);
+    const origClipboardDesc = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    try {
+      // 1. Landing on ?discussion=1&thread=thr_photo_1 auto-opens PersonMediaLightbox on med_porch
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/person/per_clara?discussion=1&thread=thr_photo_1']}>
+            <ArchiveProvider
+              siteConfig={SITE_CONFIG}
+              initialBundle={bundleWithExtraMedia}
+              discussionsClient={client}
+              session={{
+                authenticated: true,
+                principal_kind: 'user',
+                role: 'viewer',
+                displayName: 'Clara Alder',
+                email: 'clara@example.com',
+              }}
+              capabilities={{ canEdit: false, hasTalk: true }}
+            >
+              <NavCapture outRef={navRef} />
+              <Routes>
+                <Route path="/person/:slug" element={<PersonPage />} />
+              </Routes>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+        await new Promise((r) => setTimeout(r, 40));
+      });
+
+      const openDialog = container.querySelector<HTMLDialogElement>('dialog');
+      expect(openDialog).not.toBeNull();
+      const activeRegionBox = container.querySelector<HTMLElement>('[data-region-thread-id="thr_photo_1"]');
+      expect(activeRegionBox).not.toBeNull();
+      expect(activeRegionBox?.getAttribute('data-region-active')).toBe('true');
+
+      // 2. Copy link inside LightboxPhotoThreadList copies full URL with opaque route & announces confirmation
+      const lightboxCopyBtn = openDialog?.querySelector<HTMLButtonElement>(
+        '[data-testid="copy-thread-link-thr_photo_1"]'
+      );
+      expect(lightboxCopyBtn).not.toBeNull();
+      await act(async () => {
+        lightboxCopyBtn?.click();
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      expect(writeTextMock).toHaveBeenCalledWith(
+        expect.stringContaining('/person/per_clara?discussion=1&thread=thr_photo_1')
+      );
+      expect(writeTextMock.mock.calls[0]?.[0]).not.toContain('clara-alder');
+      expect(lightboxCopyBtn?.textContent).toContain('Copied');
+      const liveRegion = container.querySelector<HTMLElement>('[aria-live="polite"][aria-atomic="true"]');
+      expect(liveRegion?.textContent).toContain('Discussion link copied to clipboard.');
+
+      // 3. Closing the lightbox keeps it closed while activeThreadId stays thr_photo_1
+      const closeLightboxBtn = [...(openDialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+        (b) => b.textContent?.trim() === 'Close'
+      );
+      expect(closeLightboxBtn).not.toBeUndefined();
+      await act(async () => {
+        closeLightboxBtn?.click();
+        await new Promise((r) => setTimeout(r, 25));
+      });
+      expect(container.querySelector('dialog')).toBeNull();
+
+      // 4. Margin rail shows visual photo-anchor cards (thumbnail + region box + caption + Open photo) and no raw coordinates
+      const rail = container.querySelector<HTMLElement>('[aria-label="Family discussions margin"]')!;
+      expect(rail.textContent).not.toContain('Photo area (');
+
+      const photoCard = rail.querySelector<HTMLElement>(
+        '[data-thread-id="thr_photo_1"] [data-testid="photo-anchor-card"]'
+      )!;
+      expect(photoCard).not.toBeNull();
+      expect(photoCard.textContent).toContain('Alder family porch portrait, 1908');
+      expect(photoCard.textContent).toContain('Open photo');
+      const thumbImg = photoCard.querySelector<HTMLImageElement>('img');
+      expect(thumbImg?.getAttribute('src')).toContain('/media/alder-porch.jpg');
+      const miniRegion = photoCard.querySelector<HTMLElement>('[data-testid="photo-anchor-region-box"]')!;
+      expect(miniRegion.style.left).toBe('15%');
+      expect(miniRegion.style.top).toBe('20%');
+      expect(miniRegion.style.width).toBe('25%');
+      expect(miniRegion.style.height).toBe('35%');
+
+      // Missing/redacted media renders clear fallback without broken <img> or raw coordinates
+      const missingCard = rail.querySelector<HTMLElement>('[data-thread-id="thr_photo_missing"]')!;
+      expect(missingCard.querySelector('[data-testid="photo-anchor-fallback"]')).not.toBeNull();
+      expect(missingCard.textContent).toContain('Photo unavailable');
+      expect(missingCard.querySelector('img')).toBeNull();
+
+      // 5. Clicking the photo-anchor card in DiscussionMarginRail selects thread and opens PersonMediaLightbox
+      await act(async () => {
+        photoCard.click();
+        await new Promise((r) => setTimeout(r, 25));
+      });
+      expect(container.querySelector('dialog')).not.toBeNull();
+      expect(container.querySelector('[data-region-thread-id="thr_photo_1"]')).not.toBeNull();
+
+      // Close again, then navigate to another media_region thread whose photo is only in bundle.media
+      await act(async () => {
+        [...container.querySelectorAll<HTMLButtonElement>('dialog button')]
+          .find((b) => b.textContent?.trim() === 'Close')
+          ?.click();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(container.querySelector('dialog')).toBeNull();
+
+      await act(async () => {
+        navRef.current?.('/person/per_clara?discussion=1&thread=thr_photo_bundle_only');
+        await new Promise((r) => setTimeout(r, 35));
+      });
+      const fallbackDialog = container.querySelector<HTMLDialogElement>('dialog');
+      expect(fallbackDialog).not.toBeNull();
+      expect(fallbackDialog?.textContent).toContain('Cedar Falls Summer Picnic, 1912');
+      const bundleRegionBox = fallbackDialog?.querySelector<HTMLElement>(
+        '[data-region-thread-id="thr_photo_bundle_only"]'
+      );
+      expect(bundleRegionBox?.getAttribute('data-region-active')).toBe('true');
+
+      // 6. Copy link in DiscussionMarginRail falls back to selectable URL input when clipboard fails
+      const origExecCommand = document.execCommand;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: vi.fn(async () => {
+            throw new Error('denied');
+          }),
+        },
+      });
+      document.execCommand = vi.fn(() => false);
+      try {
+        const railCopyBtn = rail.querySelector<HTMLButtonElement>(
+          '[data-testid="copy-thread-link-thr_photo_bundle_only"]'
+        )!;
+        await act(async () => {
+          railCopyBtn.click();
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        const fallbackInput = rail.querySelector<HTMLInputElement>(
+          '[data-thread-id="thr_photo_bundle_only"] input[aria-label="Direct thread link"]'
+        );
+        expect(fallbackInput).not.toBeNull();
+        expect(fallbackInput?.value).toContain('/person/per_clara?discussion=1&thread=thr_photo_bundle_only');
+        expect(liveRegion?.textContent).toContain('Clipboard unavailable.');
+      } finally {
+        document.execCommand = origExecCommand;
+      }
+    } finally {
+      if (origClipboardDesc) {
+        Object.defineProperty(navigator, 'clipboard', origClipboardDesc);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    }
+  });
+
+  it('clamps malformed/NaN photo-anchor coordinates safely and omits Open photo button when lightbox handoff is unavailable', async () => {
+    const malformedThread: DiscussionThread = {
+      thread_id: 'thr_photo_malformed',
+      entity_type: 'place',
+      entity_id: 'plc_alder_farm',
+      revision_id: 2,
+      anchor_kind: 'media_region',
+      anchor: {
+        kind: 'media_region',
+        media_id: 'med_porch',
+        x: Number.NaN,
+        y: Number.POSITIVE_INFINITY,
+        w: -5,
+        h: 99,
+        revision_id: 2,
+      },
+      thread_kind: 'comment',
+      status: 'open',
+      author_key: 'usr_thomas',
+      author_name: 'Thomas Alder',
+      notify_on_complete: false,
+      claimed_by_name: null,
+      resolution_summary: null,
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-06-16T15:00:00Z',
+      updated_at: '2026-06-16T15:00:00Z',
+      completed_at: null,
+      comments: [
+        {
+          comment_id: 'cmt_malformed',
+          thread_id: 'thr_photo_malformed',
+          author_key: 'usr_thomas',
+          author_name: 'Thomas Alder',
+          author_role: 'viewer',
+          body_md: 'Malformed anchor payload test.',
+          is_resolution: false,
+          created_at: '2026-06-16T15:00:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    };
+
+    const { client } = createFakeDiscussionsClient([malformedThread]);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/place/plc_alder_farm?discussion=1']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={client}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'viewer',
+              displayName: 'Clara Alder',
+              email: 'clara@example.com',
+            }}
+            capabilities={{ canEdit: false, hasTalk: true }}
+          >
+            <DiscussionModeProvider entityType="place" entityId="plc_alder_farm">
+              <DiscussionMarginRail />
+            </DiscussionModeProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    const preview = container.querySelector<HTMLElement>('[data-testid="photo-anchor-preview"]');
+    expect(preview).not.toBeNull();
+    expect(container.querySelector('[data-testid="photo-anchor-card"]')).toBeNull();
+    expect(preview?.textContent).not.toContain('Open photo');
+
+    const regionBox = preview?.querySelector<HTMLElement>('[data-testid="photo-anchor-region-box"]');
+    expect(regionBox).not.toBeNull();
+    for (const prop of ['left', 'top', 'width', 'height'] as const) {
+      const pct = Number.parseFloat(regionBox?.style[prop] ?? 'NaN');
+      expect(Number.isFinite(pct)).toBe(true);
+      expect(pct).toBeGreaterThanOrEqual(0);
+      expect(pct).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it('opens, highlights, and scrolls to a deep-linked narrative discussion thread on PersonPage', async () => {
+    const narThread: DiscussionThread = {
+      thread_id: 'thr_nar_deep',
+      entity_type: 'narrative',
+      entity_id: 'nar_bio',
+      revision_id: 4,
+      anchor_kind: 'text_quote',
+      anchor: {
+        kind: 'text_quote',
+        field: 'body_md',
+        exact: 'taught piano in Cedar Falls',
+        prefix: 'Clara Alder ',
+        suffix: ' alongside Thomas Alder.',
+        revision_id: 4,
+      },
+      thread_kind: 'research_request',
+      status: 'answered',
+      author_name: 'Sidney Jones',
+      author_key: 'usr_sidney',
+      notify_on_complete: true,
+      claimed_by_name: 'Zhang Wei',
+      resolution_summary: 'Verified in Cedar Falls school ledger.',
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-06-02T12:00:00.000Z',
+      updated_at: '2026-06-02T13:00:00.000Z',
+      completed_at: '2026-06-02T13:00:00.000Z',
+      comments: [
+        {
+          comment_id: 'cmt_nar_1',
+          thread_id: 'thr_nar_deep',
+          author_name: 'Sidney Jones',
+          author_key: 'usr_sidney',
+          author_role: 'viewer',
+          body_md: 'Where is the Cedar Falls ledger held?',
+          is_resolution: false,
+          created_at: '2026-06-02T12:00:00.000Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+        {
+          comment_id: 'cmt_nar_2',
+          thread_id: 'thr_nar_deep',
+          author_name: 'Zhang Wei',
+          author_key: 'usr_zhang',
+          author_role: 'editor',
+          body_md: 'Verified in Cedar Falls school ledger.',
+          is_resolution: true,
+          created_at: '2026-06-02T13:00:00.000Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    };
+
+    const { client: baseClient } = createFakeDiscussionsClient([narThread]);
+    const client = {
+      ...baseClient,
+      listDiscussions: vi.fn(async () => ({
+        entity_type: 'person' as const,
+        entity_id: 'per_clara',
+        current_revision_id: 7,
+        entity_revisions: { 'narrative.nar_bio': 4 },
+        threads: [narThread],
+      })),
+    };
+
+    const scrollSpy = vi.fn();
+    const origScrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollSpy,
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      if (origScrollDescriptor) {
+        Object.defineProperty(Element.prototype, 'scrollIntoView', origScrollDescriptor);
+      } else {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      }
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1&thread=thr_nar_deep']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE} discussionsClient={client}>
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    // Deep-linked narrative thread card is active and scrolled into view
+    const card = container.querySelector<HTMLElement>('#discussion-thread-thr_nar_deep');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain('Verified in Cedar Falls school ledger.');
+    expect(card?.querySelector('button[aria-pressed="true"]')).not.toBeNull();
+    expect(scrollSpy).toHaveBeenCalled();
+
+    // Quoted text inside narrative.nar_bio is highlighted across inline nodes and marked active
+    const bioRegion = container.querySelector<HTMLElement>('[data-discussion-field="narrative.nar_bio"]');
+    expect(bioRegion).not.toBeNull();
+    const activeMarks = [...(bioRegion?.querySelectorAll('button[aria-pressed="true"]') ?? [])];
+    expect(activeMarks.length).toBeGreaterThan(0);
+    expect(activeMarks.map((el) => el.textContent ?? '').join('')).toContain('taught piano');
   });
 });

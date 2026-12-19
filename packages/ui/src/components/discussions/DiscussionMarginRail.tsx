@@ -1,6 +1,13 @@
-import type { DiscussionComment, DiscussionThreadKind } from '@kinloom/core';
+import {
+  clampMediaRegion,
+  type DiscussionComment,
+  type DiscussionThreadKind,
+  type MediaItem,
+  type MediaRegionAnchor,
+} from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { cx } from '../../lib/cx.js';
 import {
@@ -10,6 +17,8 @@ import {
   formatDiscussionStatusLabel,
   formatDiscussionTimestamp,
 } from '../../lib/discussionModel.js';
+import { resolveAssetUrl } from '../Atoms.js';
+import { CopyThreadLinkButton } from './CopyThreadLinkButton.js';
 import { DiscussionMobileSheet } from './DiscussionMobileSheet.js';
 import {
   type DiscussionDraftAnchor,
@@ -20,6 +29,166 @@ import styles from './Discussions.module.css';
 import { RevisionSnapshotDialog, type RevisionSnapshotTarget } from './RevisionSnapshotDialog.js';
 
 const COMPACT_DISCUSSION_QUERY = '(max-width: 1023px)';
+const EMPTY_MEDIA: readonly MediaItem[] = [];
+
+const PhotoPlaceholderIcon: React.FC = () => (
+  <svg
+    width="20"
+    height="20"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <circle cx="8.5" cy="10" r="1.5" />
+    <path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.12 0L7 18" />
+  </svg>
+);
+
+const PHOTO_ANCHOR_THUMB_WIDTH = 80;
+const PHOTO_ANCHOR_THUMB_HEIGHT = 64;
+
+function computeContainedThumbStageSize(
+  naturalWidth: number,
+  naturalHeight: number
+): { readonly width: number; readonly height: number } | null {
+  if (naturalWidth <= 0 || naturalHeight <= 0) {
+    return null;
+  }
+  const natRatio = naturalWidth / naturalHeight;
+  const boxRatio = PHOTO_ANCHOR_THUMB_WIDTH / PHOTO_ANCHOR_THUMB_HEIGHT;
+  if (natRatio >= boxRatio) {
+    return {
+      width: PHOTO_ANCHOR_THUMB_WIDTH,
+      height: Math.max(1, PHOTO_ANCHOR_THUMB_WIDTH / natRatio),
+    };
+  }
+  return {
+    width: Math.max(1, PHOTO_ANCHOR_THUMB_HEIGHT * natRatio),
+    height: PHOTO_ANCHOR_THUMB_HEIGHT,
+  };
+}
+
+const MediaRegionAnchorCard: React.FC<{
+  readonly anchor: MediaRegionAnchor;
+  readonly media: MediaItem | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly isResearch: boolean;
+  readonly onOpen?: (() => void) | undefined;
+}> = ({ anchor, media, baseUrl, isResearch, onOpen }) => {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [loadedStage, setLoadedStage] = useState<{
+    readonly src: string;
+    readonly width: number;
+    readonly height: number;
+  } | null>(null);
+
+  if (!media) {
+    return (
+      <div className={cx(styles, 'discussion-photo-anchor-fallback')} data-testid="photo-anchor-fallback">
+        <span className={cx(styles, 'discussion-photo-anchor-placeholder')} aria-hidden="true">
+          <PhotoPlaceholderIcon />
+        </span>
+        <div className={cx(styles, 'discussion-photo-anchor-meta')}>
+          <span className={cx(styles, 'discussion-photo-anchor-fallback-title')}>Photo unavailable</span>
+          <span className={cx(styles, 'discussion-photo-anchor-fallback-hint')}>
+            This photograph is missing or hidden for privacy.
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  const region = clampMediaRegion({ x: anchor.x, y: anchor.y, w: anchor.w, h: anchor.h });
+  const thumbUrl = resolveAssetUrl(media.thumb_file || media.file, baseUrl);
+  const showImage = Boolean(thumbUrl) && failedSrc !== thumbUrl;
+  const caption = media.caption?.trim() || 'Untitled photograph';
+  const stageStyle =
+    showImage && loadedStage && loadedStage.src === thumbUrl
+      ? { width: `${loadedStage.width}px`, height: `${loadedStage.height}px` }
+      : undefined;
+
+  const innerContent = (
+    <>
+      <span className={cx(styles, 'discussion-photo-anchor-thumb')}>
+        <span className={cx(styles, 'discussion-photo-anchor-stage')} style={stageStyle}>
+          {showImage ? (
+            <img
+              src={thumbUrl}
+              alt=""
+              width={PHOTO_ANCHOR_THUMB_WIDTH}
+              height={PHOTO_ANCHOR_THUMB_HEIGHT}
+              loading="lazy"
+              className={cx(styles, 'discussion-photo-anchor-img')}
+              onLoad={(event) => {
+                const sized = computeContainedThumbStageSize(
+                  event.currentTarget.naturalWidth,
+                  event.currentTarget.naturalHeight
+                );
+                if (sized) {
+                  setLoadedStage({ src: thumbUrl, ...sized });
+                }
+              }}
+              onError={() => {
+                setFailedSrc(thumbUrl);
+              }}
+            />
+          ) : (
+            <span className={cx(styles, 'discussion-photo-anchor-placeholder')} aria-hidden="true">
+              <PhotoPlaceholderIcon />
+            </span>
+          )}
+          <span
+            data-testid="photo-anchor-region-box"
+            className={cx(
+              styles,
+              isResearch
+                ? 'discussion-photo-anchor-region discussion-photo-anchor-region-research'
+                : 'discussion-photo-anchor-region'
+            )}
+            style={{
+              left: `${region.x * 100}%`,
+              top: `${region.y * 100}%`,
+              width: `${region.w * 100}%`,
+              height: `${region.h * 100}%`,
+            }}
+            aria-hidden="true"
+          />
+        </span>
+      </span>
+      <span className={cx(styles, 'discussion-photo-anchor-meta')}>
+        <span className={cx(styles, 'discussion-photo-anchor-caption')}>{caption}</span>
+        {onOpen && <span className={cx(styles, 'discussion-photo-anchor-action')}>Open photo</span>}
+      </span>
+    </>
+  );
+
+  if (onOpen) {
+    return (
+      <button
+        type="button"
+        className={cx(styles, 'discussion-photo-anchor-card')}
+        data-testid="photo-anchor-card"
+        onClick={onOpen}
+      >
+        {innerContent}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      className={cx(styles, 'discussion-photo-anchor-card discussion-photo-anchor-preview')}
+      data-testid="photo-anchor-preview"
+    >
+      {innerContent}
+    </div>
+  );
+};
 
 function useCompactDiscussionViewport(): boolean {
   const [isCompact, setIsCompact] = useState<boolean>(() => {
@@ -65,13 +234,15 @@ function useCompactDiscussionViewport(): boolean {
 
 const DraftComposerCard: React.FC<{
   readonly draft: DiscussionDraftAnchor;
+  readonly mediaById: ReadonlyMap<string, MediaItem>;
+  readonly baseUrl?: string | undefined;
   readonly onCancel: () => void;
   readonly onSubmit: (params: {
     readonly threadKind: DiscussionThreadKind;
     readonly bodyMd: string;
     readonly notifyOnComplete: boolean;
   }) => Promise<void>;
-}> = ({ draft, onCancel, onSubmit }) => {
+}> = ({ draft, mediaById, baseUrl, onCancel, onSubmit }) => {
   const [threadKind, setThreadKind] = useState<DiscussionThreadKind>(draft.threadKind);
   const [bodyMd, setBodyMd] = useState('');
   const [notifyOnComplete, setNotifyOnComplete] = useState(true);
@@ -126,9 +297,12 @@ const DraftComposerCard: React.FC<{
         <blockquote className={cx(styles, 'discussion-quote-preview')}>“{draft.anchor.exact}”</blockquote>
       )}
       {draft.anchor.kind === 'media_region' && (
-        <div className={cx(styles, 'discussion-quote-preview')}>
-          Photo area ({Math.round(draft.anchor.x * 100)}%, {Math.round(draft.anchor.y * 100)}%)
-        </div>
+        <MediaRegionAnchorCard
+          anchor={draft.anchor}
+          media={mediaById.get(draft.anchor.media_id)}
+          baseUrl={baseUrl}
+          isResearch={threadKind === 'research_request'}
+        />
       )}
 
       <form
@@ -347,8 +521,12 @@ function resolveThreadBadgePresentation(
 
 const ThreadAnchorPreview: React.FC<{
   readonly item: ResolvedDiscussionThread;
+  readonly mediaById: ReadonlyMap<string, MediaItem>;
+  readonly baseUrl?: string | undefined;
+  readonly canOpenMediaRegion: boolean;
+  readonly onOpenMediaRegion: (mediaId: string, threadId: string) => void;
   readonly onViewRevision: (target: RevisionSnapshotTarget) => void;
-}> = ({ item, onViewRevision }) => {
+}> = ({ item, mediaById, baseUrl, canOpenMediaRegion, onOpenMediaRegion, onViewRevision }) => {
   const { thread, isOutdated } = item;
 
   if (thread.anchor.kind === 'text_quote' && !isOutdated) {
@@ -391,12 +569,24 @@ const ThreadAnchorPreview: React.FC<{
     );
   }
 
+  const mediaAnchor = thread.anchor.kind === 'media_region' ? thread.anchor : null;
+
   return (
     <>
-      {thread.anchor.kind === 'media_region' && (
-        <div className={cx(styles, 'discussion-quote-preview')}>
-          Photo area ({Math.round(thread.anchor.x * 100)}%, {Math.round(thread.anchor.y * 100)}%)
-        </div>
+      {mediaAnchor && (
+        <MediaRegionAnchorCard
+          anchor={mediaAnchor}
+          media={mediaById.get(mediaAnchor.media_id)}
+          baseUrl={baseUrl}
+          isResearch={thread.thread_kind === 'research_request'}
+          onOpen={
+            canOpenMediaRegion
+              ? () => {
+                  onOpenMediaRegion(mediaAnchor.media_id, thread.thread_id);
+                }
+              : undefined
+          }
+        />
       )}
       {isOutdated && (
         <div className={cx(styles, 'discussion-outdated-actions')}>
@@ -516,8 +706,12 @@ const DiscussionThreadCard: React.FC<{
   readonly canContribute: boolean;
   readonly isAdmin: boolean;
   readonly currentUserName: string | null;
+  readonly mediaById: ReadonlyMap<string, MediaItem>;
+  readonly baseUrl?: string | undefined;
+  readonly canOpenMediaRegion: boolean;
   readonly onSelect: (threadId: string) => void;
   readonly onHover: (threadId: string | null) => void;
+  readonly onOpenMediaRegion: (mediaId: string, threadId: string) => void;
   readonly onReply: (threadId: string, bodyMd: string) => Promise<void>;
   readonly onDeleteComment: (commentId: string) => Promise<void>;
   readonly onViewRevision: (target: RevisionSnapshotTarget) => void;
@@ -528,8 +722,12 @@ const DiscussionThreadCard: React.FC<{
   canContribute,
   isAdmin,
   currentUserName,
+  mediaById,
+  baseUrl,
+  canOpenMediaRegion,
   onSelect,
   onHover,
+  onOpenMediaRegion,
   onReply,
   onDeleteComment,
   onViewRevision,
@@ -606,10 +804,20 @@ const DiscussionThreadCard: React.FC<{
             </span>
           )}
         </div>
-        <span className={cx(styles, badge.className)}>{badge.label}</span>
+        <div className={cx(styles, 'discussion-card-top-right')}>
+          <span className={cx(styles, badge.className)}>{badge.label}</span>
+          <CopyThreadLinkButton threadId={thread.thread_id} />
+        </div>
       </div>
 
-      <ThreadAnchorPreview item={item} onViewRevision={onViewRevision} />
+      <ThreadAnchorPreview
+        item={item}
+        mediaById={mediaById}
+        baseUrl={baseUrl}
+        canOpenMediaRegion={canOpenMediaRegion}
+        onOpenMediaRegion={onOpenMediaRegion}
+        onViewRevision={onViewRevision}
+      />
 
       <ul className={cx(styles, 'discussion-comments-list')}>
         {thread.comments.map((comment) => {
@@ -646,8 +854,12 @@ const DiscussionRailThreadGroup: React.FC<{
   readonly canContribute: boolean;
   readonly isAdmin: boolean;
   readonly currentUserName: string | null;
+  readonly mediaById: ReadonlyMap<string, MediaItem>;
+  readonly baseUrl?: string | undefined;
+  readonly canOpenMediaRegion: boolean;
   readonly onSelect: (threadId: string) => void;
   readonly onHover: (threadId: string | null) => void;
+  readonly onOpenMediaRegion: (mediaId: string, threadId: string) => void;
   readonly onReply: (threadId: string, bodyMd: string) => Promise<void>;
   readonly onDeleteComment: (commentId: string) => Promise<void>;
   readonly onViewRevision: (target: RevisionSnapshotTarget) => void;
@@ -659,8 +871,12 @@ const DiscussionRailThreadGroup: React.FC<{
   canContribute,
   isAdmin,
   currentUserName,
+  mediaById,
+  baseUrl,
+  canOpenMediaRegion,
   onSelect,
   onHover,
+  onOpenMediaRegion,
   onReply,
   onDeleteComment,
   onViewRevision,
@@ -680,8 +896,12 @@ const DiscussionRailThreadGroup: React.FC<{
           canContribute={canContribute}
           isAdmin={isAdmin}
           currentUserName={currentUserName}
+          mediaById={mediaById}
+          baseUrl={baseUrl}
+          canOpenMediaRegion={canOpenMediaRegion}
           onSelect={onSelect}
           onHover={onHover}
+          onOpenMediaRegion={onOpenMediaRegion}
           onReply={onReply}
           onDeleteComment={onDeleteComment}
           onViewRevision={onViewRevision}
@@ -707,6 +927,35 @@ function useDesktopDraftAutoFocus(
     wrap.scrollIntoView?.({ behavior: scrollBehaviorForMotion(), block: 'nearest' });
     wrap.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
   }, [activeDraftAnchor, desktopDraftWrapRef, isCompactViewport]);
+}
+
+function useActiveThreadAutoScroll(
+  activeThreadId: string | null,
+  resolvedThreads: readonly ResolvedDiscussionThread[],
+  isDiscussionMode: boolean
+): void {
+  const lastScrolledIdRef = useRef<string | null>(null);
+  const hasActiveThread = Boolean(
+    activeThreadId && resolvedThreads.some((item) => item.thread.thread_id === activeThreadId)
+  );
+
+  useEffect(() => {
+    if (!isDiscussionMode || !activeThreadId || !hasActiveThread) {
+      if (!activeThreadId) {
+        lastScrolledIdRef.current = null;
+      }
+      return;
+    }
+    if (lastScrolledIdRef.current === activeThreadId) {
+      return;
+    }
+    const cardEl = document.getElementById(`discussion-thread-${activeThreadId}`);
+    if (!cardEl) {
+      return;
+    }
+    lastScrolledIdRef.current = activeThreadId;
+    cardEl.scrollIntoView?.({ behavior: scrollBehaviorForMotion(), block: 'nearest' });
+  }, [activeThreadId, hasActiveThread, isDiscussionMode]);
 }
 
 function findThreadById(
@@ -745,13 +994,25 @@ const DiscussionRailStatusBanners: React.FC<{
 );
 
 export const DiscussionMarginRail: React.FC = () => {
+  const archiveData = useOptionalArchiveData();
   const discussion = useOptionalDiscussionMode();
   const [snapshotTarget, setSnapshotTarget] = useState<RevisionSnapshotTarget | null>(null);
   const isCompactViewport = useCompactDiscussionViewport();
   const desktopDraftWrapRef = useRef<HTMLDivElement | null>(null);
 
+  const bundleMedia = archiveData?.bundle?.media ?? EMPTY_MEDIA;
+  const mediaById = useMemo<ReadonlyMap<string, MediaItem>>(
+    () => new Map(bundleMedia.map((m) => [m.id, m])),
+    [bundleMedia]
+  );
+
   const activeDraftAnchor = discussion?.isDiscussionMode ? discussion.draftAnchor : null;
   useDesktopDraftAutoFocus(desktopDraftWrapRef, activeDraftAnchor, isCompactViewport);
+  useActiveThreadAutoScroll(
+    discussion?.isDiscussionMode ? discussion.activeThreadId : null,
+    discussion?.resolvedThreads ?? [],
+    Boolean(discussion?.isDiscussionMode)
+  );
 
   if (!discussion || !discussion.isAvailable || !discussion.isDiscussionMode) {
     return null;
@@ -769,12 +1030,15 @@ export const DiscussionMarginRail: React.FC = () => {
     selectThread,
     closeMobileSheet,
     setHoveredThreadId,
+    canOpenMediaRegion,
+    openMediaRegion,
     clearDraft,
     submitNewThread,
     submitReply,
     removeComment,
   } = discussion;
 
+  const baseUrl = archiveData?.baseUrl;
   const activeThreads = resolvedThreads.filter((item) => !item.isOutdated);
   const outdatedThreads = resolvedThreads.filter((item) => item.isOutdated);
   const mobileSheetThread = findThreadById(resolvedThreads, mobileSheetThreadId);
@@ -784,6 +1048,8 @@ export const DiscussionMarginRail: React.FC = () => {
     <DraftComposerCard
       key={`${draft.anchor.kind}-${draft.threadKind}-${draft.label ?? ''}`}
       draft={draft}
+      mediaById={mediaById}
+      baseUrl={baseUrl}
       onCancel={clearDraft}
       onSubmit={async ({ threadKind, bodyMd, notifyOnComplete }) => {
         await submitNewThread({
@@ -805,8 +1071,12 @@ export const DiscussionMarginRail: React.FC = () => {
       canContribute={permissions.canContribute}
       isAdmin={permissions.isAdmin}
       currentUserName={permissions.currentUserName}
+      mediaById={mediaById}
+      baseUrl={baseUrl}
+      canOpenMediaRegion={canOpenMediaRegion}
       onSelect={selectThread}
       onHover={setHoveredThreadId}
+      onOpenMediaRegion={openMediaRegion}
       onReply={submitReply}
       onDeleteComment={removeComment}
       onViewRevision={setSnapshotTarget}
@@ -840,8 +1110,12 @@ export const DiscussionMarginRail: React.FC = () => {
         canContribute={permissions.canContribute}
         isAdmin={permissions.isAdmin}
         currentUserName={permissions.currentUserName}
+        mediaById={mediaById}
+        baseUrl={baseUrl}
+        canOpenMediaRegion={canOpenMediaRegion}
         onSelect={selectThread}
         onHover={setHoveredThreadId}
+        onOpenMediaRegion={openMediaRegion}
         onReply={submitReply}
         onDeleteComment={removeComment}
         onViewRevision={setSnapshotTarget}
@@ -855,8 +1129,12 @@ export const DiscussionMarginRail: React.FC = () => {
         canContribute={permissions.canContribute}
         isAdmin={permissions.isAdmin}
         currentUserName={permissions.currentUserName}
+        mediaById={mediaById}
+        baseUrl={baseUrl}
+        canOpenMediaRegion={canOpenMediaRegion}
         onSelect={selectThread}
         onHover={setHoveredThreadId}
+        onOpenMediaRegion={openMediaRegion}
         onReply={submitReply}
         onDeleteComment={removeComment}
         onViewRevision={setSnapshotTarget}

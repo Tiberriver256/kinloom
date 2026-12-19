@@ -177,20 +177,6 @@ function findPathSystemChromium(
   return undefined;
 }
 
-export function findSystemChromium(
-  env: NodeJS.ProcessEnv,
-  overrideEnvVar?: string,
-  isExecutable: (filePath: string) => boolean = isExecutableFile
-): string | undefined {
-  if (overrideEnvVar) {
-    const override = env[overrideEnvVar]?.trim();
-    if (override && isExecutable(override)) {
-      return override;
-    }
-  }
-  return findDirectSystemChromium(isExecutable) ?? findPathSystemChromium(env, isExecutable);
-}
-
 export function resolveChromiumExecutable(options: {
   readonly env: NodeJS.ProcessEnv;
   readonly overrideEnvVar?: string | undefined;

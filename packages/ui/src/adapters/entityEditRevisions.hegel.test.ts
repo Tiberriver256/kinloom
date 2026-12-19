@@ -1336,11 +1336,11 @@ describe('Entity editing, revisions, revert/diff & stewardship conflicts (Hegel 
       }, PASS_SETTINGS);
     });
 
-    // BUG FOUND BY HEGEL+NETEM:
-    // In packages/ui/src/lib/revisionFieldFormat.ts:55, 61, and 64, `FIELD_LABEL_MAP[path]` / `FIELD_LABEL_MAP[leaf]`
-    // performs an unguarded property lookup on a plain object inheriting from `Object.prototype` without `Object.hasOwn(...)`.
-    // For prototype keys like `'toString'`, `'constructor'`, `'valueOf'`, or `'hasOwnProperty'`, `formatFieldLabel(path)`
-    // returns a JavaScript Function (e.g. `Object.prototype.toString`) instead of a `string`!
+    // Regression test for prototype-key lookups in `@kinloom/core` (`formatRevisionFieldLabel`,
+    // re-exported as `formatFieldLabel` from `packages/ui/src/lib/revisionFieldFormat.ts`):
+    // `FIELD_LABEL_MAP` must use `Object.hasOwn(...)` so prototype keys like `'toString'`,
+    // `'constructor'`, `'valueOf'`, or `'hasOwnProperty'` return a `string` rather than a
+    // JavaScript Function from `Object.prototype`.
     it('always returns a string from formatFieldLabel even for Object.prototype property names', () => {
       hegel.test((tc) => {
         const protoKey = tc.draw(

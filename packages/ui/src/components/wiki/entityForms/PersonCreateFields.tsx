@@ -3,90 +3,12 @@ import { useId, useRef, useState } from 'react';
 import { cx } from '../../../lib/cx.js';
 import formStyles from '../WikiForms.module.css';
 import type { EntityCreateFieldProps } from './fieldTypes.js';
+import { checkVitalDateChronology, parseNaturalHistoricalDate } from './personFormAssist.js';
 import {
-  PERSON_LINEAGE_OPTIONS,
-  PERSON_SEX_OPTIONS,
-  parsePersonLineageGroup,
-  parsePersonSex,
-} from './fieldTypes.js';
-import {
-  checkVitalDateChronology,
-  type ParsedHistoricalDate,
-  parseNaturalHistoricalDate,
-} from './personFormAssist.js';
-
-interface VitalDateFieldProps {
-  readonly label: string;
-  readonly helperText: string;
-  readonly placeholder: string;
-  readonly value: string;
-  readonly fullWidth: boolean;
-  readonly parsed: ParsedHistoricalDate;
-  readonly showInvalid: boolean;
-  readonly chronologyWarning: string | null;
-  readonly chronologyId: string;
-  readonly uiStyles: Readonly<Record<string, string>>;
-  readonly onChange: (value: string) => void;
-  readonly onBlur: () => void;
-}
-
-const VitalDateField: React.FC<VitalDateFieldProps> = ({
-  label,
-  helperText,
-  placeholder,
-  value,
-  fullWidth,
-  parsed,
-  showInvalid,
-  chronologyWarning,
-  chronologyId,
-  uiStyles,
-  onChange,
-  onBlur,
-}) => {
-  const hintId = useId();
-  const feedbackId = useId();
-  const isValidOrSuggested = parsed.status === 'valid' || parsed.status === 'suggestion';
-  const showFeedback = isValidOrSuggested || showInvalid;
-  const describedBy =
-    [hintId, showFeedback ? feedbackId : null, chronologyWarning ? chronologyId : null]
-      .filter(Boolean)
-      .join(' ') || undefined;
-
-  return (
-    <label className={cx(uiStyles, `wiki-field${fullWidth ? ' wiki-field-full' : ''}`)}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>{label}</span>
-      <span id={hintId} className={cx(uiStyles, 'wiki-field-helper')}>
-        {helperText}
-      </span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        placeholder={placeholder}
-        autoCorrect="off"
-        spellCheck={false}
-        enterKeyHint="next"
-        aria-invalid={showInvalid || chronologyWarning ? 'true' : undefined}
-        aria-describedby={describedBy}
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-        }}
-        onBlur={onBlur}
-      />
-      {!chronologyWarning && isValidOrSuggested && (
-        <span id={feedbackId} className={cx(uiStyles, 'wiki-date-feedback is-valid')}>
-          ✓ {parsed.humanLabel}
-        </span>
-      )}
-      {showInvalid && (
-        <span id={feedbackId} className={cx(uiStyles, 'wiki-date-feedback is-invalid')} role="alert">
-          {parsed.hint}
-        </span>
-      )}
-    </label>
-  );
-};
+  PersonLivingStatusFieldset,
+  PersonOptionalDetails,
+  PersonVitalDateField,
+} from './personFormSharedFields.js';
 
 interface PersonNameFieldsProps {
   readonly givenName: string;
@@ -105,14 +27,19 @@ const PersonNameFields: React.FC<PersonNameFieldsProps> = ({
   onChangeGivenName,
   onChangeSurname,
 }) => {
+  const givenNameId = useId();
+  const surnameId = useId();
   const nameHintId = useId();
   const ariaInvalid = showNameError ? 'true' : undefined;
 
   return (
     <>
-      <label className={cx(uiStyles, 'wiki-field')}>
-        <span className={cx(uiStyles, 'wiki-field-label')}>Given name</span>
+      <div className={cx(uiStyles, 'wiki-field')}>
+        <label htmlFor={givenNameId} className={cx(uiStyles, 'wiki-field-label')}>
+          Given name
+        </label>
         <input
+          id={givenNameId}
           type="text"
           className={cx(uiStyles, 'wiki-input')}
           placeholder="Martha"
@@ -127,10 +54,13 @@ const PersonNameFields: React.FC<PersonNameFieldsProps> = ({
             onChangeGivenName(e.target.value);
           }}
         />
-      </label>
-      <label className={cx(uiStyles, 'wiki-field')}>
-        <span className={cx(uiStyles, 'wiki-field-label')}>Surname</span>
+      </div>
+      <div className={cx(uiStyles, 'wiki-field')}>
+        <label htmlFor={surnameId} className={cx(uiStyles, 'wiki-field-label')}>
+          Surname
+        </label>
         <input
+          id={surnameId}
           type="text"
           className={cx(uiStyles, 'wiki-input')}
           placeholder="Morgan"
@@ -144,7 +74,7 @@ const PersonNameFields: React.FC<PersonNameFieldsProps> = ({
             onChangeSurname(e.target.value);
           }}
         />
-      </label>
+      </div>
       <span
         id={nameHintId}
         className={cx(
@@ -159,108 +89,6 @@ const PersonNameFields: React.FC<PersonNameFieldsProps> = ({
     </>
   );
 };
-
-interface PersonLivingStatusFieldsetProps {
-  readonly isLiving: boolean;
-  readonly uiStyles: Readonly<Record<string, string>>;
-  readonly onToggleLiving: (living: boolean) => void;
-}
-
-const PersonLivingStatusFieldset: React.FC<PersonLivingStatusFieldsetProps> = ({
-  isLiving,
-  uiStyles,
-  onToggleLiving,
-}) => {
-  const livingGroupName = useId();
-  return (
-    <fieldset className={cx(uiStyles, 'wiki-citation-fieldset wiki-field-full')}>
-      <legend className={cx(uiStyles, 'wiki-field-label')}>Living status</legend>
-      <div className={cx(uiStyles, 'wiki-status-segment')}>
-        <label className={cx(uiStyles, `wiki-status-seg-btn${!isLiving ? ' is-active' : ''}`)}>
-          <input
-            type="radio"
-            name={livingGroupName}
-            className="sr-only"
-            checked={!isLiving}
-            onChange={() => {
-              onToggleLiving(false);
-            }}
-          />
-          Deceased ancestor
-        </label>
-        <label className={cx(uiStyles, `wiki-status-seg-btn${isLiving ? ' is-active is-living' : ''}`)}>
-          <input
-            type="radio"
-            name={livingGroupName}
-            className="sr-only"
-            checked={isLiving}
-            onChange={() => {
-              onToggleLiving(true);
-            }}
-          />
-          Living person
-        </label>
-      </div>
-      <div role="status" aria-live="polite">
-        {isLiving && (
-          <div className={cx(uiStyles, 'wiki-privacy-shield')} data-testid="living-privacy-shield">
-            <strong>Privacy Shield active:</strong> Portraits, street addresses, and exact birth dates stay
-            hidden from public views — only invited family editors can see them. You can leave the birth date
-            blank if you prefer.
-          </div>
-        )}
-      </div>
-    </fieldset>
-  );
-};
-
-const PersonOptionalDetails: React.FC<Pick<EntityCreateFieldProps, 'draft' | 'updateDraft' | 'uiStyles'>> = ({
-  draft,
-  updateDraft,
-  uiStyles = formStyles,
-}) => (
-  <details className={cx(uiStyles, 'wiki-optional-details')}>
-    <summary className={cx(uiStyles, 'wiki-optional-summary')}>
-      More details (optional — sex, family branch)
-    </summary>
-    <div className={cx(uiStyles, 'wiki-field-grid wiki-optional-grid')}>
-      <label className={cx(uiStyles, 'wiki-field')}>
-        <span className={cx(uiStyles, 'wiki-field-label')}>Sex (optional)</span>
-        <select
-          className={cx(uiStyles, 'wiki-input')}
-          value={draft.sex}
-          onChange={(e) => {
-            updateDraft('sex', parsePersonSex(e.target.value));
-          }}
-        >
-          {PERSON_SEX_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        <span className={cx(uiStyles, 'wiki-field-helper')}>Helps match historical records.</span>
-      </label>
-      <label className={cx(uiStyles, 'wiki-field')}>
-        <span className={cx(uiStyles, 'wiki-field-label')}>Family branch (optional)</span>
-        <select
-          className={cx(uiStyles, 'wiki-input')}
-          value={draft.lineageGroup}
-          onChange={(e) => {
-            updateDraft('lineageGroup', parsePersonLineageGroup(e.target.value));
-          }}
-        >
-          {PERSON_LINEAGE_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        <span className={cx(uiStyles, 'wiki-field-helper')}>Groups branches of the family tree.</span>
-      </label>
-    </div>
-  </details>
-);
 
 export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
   draft,
@@ -307,11 +135,12 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
 
         <PersonLivingStatusFieldset
           isLiving={draft.isLiving}
+          privacyNoticeSuffix="You can leave the birth date blank if you prefer."
           uiStyles={uiStyles}
           onToggleLiving={handleToggleLiving}
         />
 
-        <VitalDateField
+        <PersonVitalDateField
           label="Birth date (optional)"
           helperText={
             draft.isLiving ? 'Year or month (hidden from public views).' : 'Year, full date, or “about 1842”.'
@@ -329,7 +158,7 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
         />
 
         {!draft.isLiving && (
-          <VitalDateField
+          <PersonVitalDateField
             label="Death date (optional)"
             helperText="Leave blank if unknown."
             placeholder="1915"
@@ -356,7 +185,13 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
         )}
       </div>
 
-      <PersonOptionalDetails draft={draft} updateDraft={updateDraft} uiStyles={uiStyles} />
+      <PersonOptionalDetails
+        sex={draft.sex}
+        lineageGroup={draft.lineageGroup}
+        uiStyles={uiStyles}
+        onChangeSex={(val) => updateDraft('sex', val)}
+        onChangeLineageGroup={(val) => updateDraft('lineageGroup', val)}
+      />
     </div>
   );
 };

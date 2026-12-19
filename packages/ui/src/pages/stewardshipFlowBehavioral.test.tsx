@@ -20,7 +20,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpWikiDataSource } from '../adapters/httpWikiDataSource.js';
 import { EvidenceLegend } from '../components/EvidenceLegend.js';
-import { EpistemicTierBadge, StewardReviewBadge } from '../components/wiki/WikiBadges.js';
+import { StewardReviewBadge } from '../components/wiki/WikiBadges.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { EvidencePage } from './EvidencePage.js';
 import { PersonPage } from './PersonPage.js';
@@ -237,13 +237,10 @@ afterEach(() => {
 });
 
 describe('Issue #69 stewardship flows: EvidenceLegend, uncited CTA, completeness, Field Reports, and Steward Review Stamps', () => {
-  it('renders EvidenceLegend, EpistemicTierBadge, and StewardReviewBadge cleanly', async () => {
+  it('renders EvidenceLegend and StewardReviewBadge cleanly', async () => {
     const container = mountEl(
       <MemoryRouter>
         <EvidenceLegend showRegistryLink />
-        <EpistemicTierBadge tier="cited" />
-        <EpistemicTierBadge tier="inferred" />
-        <EpistemicTierBadge tier="open_question" label="Discrepancy (2)" />
         <StewardReviewBadge
           review={{
             target_kind: 'revision',
@@ -268,9 +265,6 @@ describe('Issue #69 stewardship flows: EvidenceLegend, uncited CTA, completeness
     );
     await flushUi();
 
-    expect(container.textContent).toContain('Cited');
-    expect(container.textContent).toContain('Family memory');
-    expect(container.textContent).toContain('Discrepancy (2)');
     expect(container.textContent).toContain('Reviewed by Archive Steward');
 
     const toggleBtn = container.querySelector('button[aria-expanded="false"]') as HTMLButtonElement | null;

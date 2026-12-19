@@ -101,12 +101,8 @@ import {
   runPrepScanCommand,
 } from './clients/prep-scan.js';
 import { expandMultiBoxArgs, normalizeRotationAngle } from './clients/prepScan/geometry.js';
-import {
-  createRecordContext,
-  createSyntheticPng,
-  type ExecFileFn,
-  type RecordCommandContext,
-} from './runtime/index.js';
+import { createRecordContext, type ExecFileFn, type RecordCommandContext } from './runtime/index.js';
+import { createSyntheticPng } from './testing/imageTestHelpers.js';
 
 const tempDirs: string[] = [];
 

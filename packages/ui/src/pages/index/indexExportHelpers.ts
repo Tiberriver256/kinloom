@@ -3,6 +3,15 @@ import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.j
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
 import { trackedImport } from '../../lib/trackedImport.js';
 
+function formatGedcomExportStatus(relativeCount: number, narrativeCount: number): string {
+  const relativeLabel = `${relativeCount} relative${relativeCount === 1 ? '' : 's'}`;
+  if (narrativeCount > 0) {
+    const narrativeLabel = `${narrativeCount} narrative${narrativeCount === 1 ? '' : 's'}`;
+    return `Exported ${relativeLabel} and ${narrativeLabel} to GEDCOM`;
+  }
+  return `Exported ${relativeLabel} to GEDCOM`;
+}
+
 export interface RawDirectoryParams {
   readonly urlQuery: string;
   readonly rawView: PeopleDirectoryView;
@@ -31,6 +40,7 @@ export interface ExportFilteredGedcomInput {
   readonly onlyWithPhotos: boolean;
   readonly query: string;
   readonly view: PeopleDirectoryView;
+  readonly onStatus?: ((status: string) => void) | undefined;
 }
 
 export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string | null {
@@ -45,6 +55,7 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
     onlyWithPhotos,
     query,
     view,
+    onStatus,
   } = input;
 
   if (model.filteredPeople.length === 0) {
@@ -65,7 +76,12 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
   const filterDescription = filterParts.join(' · ');
 
   void trackedImport(() => import('@kinloom/core/gedcom-export')).then(
-    ({ buildFilteredGedcom7, buildGedcomExportFilename }) => {
+    ({ buildFilteredGedcom7, buildGedcomExportFilename, selectGedcomExportNarratives }) => {
+      const { orderedNarratives } = selectGedcomExportNarratives({
+        people: peopleToExport,
+        bundle,
+        siteConfig,
+      });
       const gedcomText = buildFilteredGedcom7({
         people: peopleToExport,
         bundle,
@@ -95,8 +111,12 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
       window.setTimeout(() => {
         URL.revokeObjectURL(url);
       }, 1000);
+
+      if (orderedNarratives.length > 0 && onStatus) {
+        onStatus(formatGedcomExportStatus(peopleToExport.length, orderedNarratives.length));
+      }
     }
   );
 
-  return `Exported ${peopleToExport.length} relative${peopleToExport.length === 1 ? '' : 's'} to GEDCOM`;
+  return formatGedcomExportStatus(peopleToExport.length, 0);
 }

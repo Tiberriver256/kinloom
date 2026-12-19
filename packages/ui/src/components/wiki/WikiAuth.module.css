@@ -468,13 +468,6 @@
   background: var(--border-decorative);
 }
 
-.wiki-google-btn {
-  display: inline-flex;
-  justify-content: center;
-  width: 100%;
-  box-sizing: border-box;
-}
-
 @media (max-width: 768px) {
   .wiki-signin-shell :global(.wiki-modal-header) {
     padding: 11px 16px 10px;

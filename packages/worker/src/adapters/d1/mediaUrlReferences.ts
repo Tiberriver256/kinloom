@@ -9,7 +9,7 @@ import {
 } from '@kinloom/core';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import { setD1SchemaCapability } from './schemaCapabilities.js';
-import { chunkJsonArray, prepareD1Statement } from './sqlHelpers.js';
+import { chunkJsonArray, extractErrorMessages, prepareD1Statement } from './sqlHelpers.js';
 
 export type MediaUrlReferenceSourceKind =
   | 'person_portrait'
@@ -186,8 +186,13 @@ const UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL = `INSERT INTO media_url_
    END`;
 
 function isMissingEntityCursorColumnError(error: unknown): boolean {
-  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
-  return msg.includes('no such column') && msg.includes('entity_cursor');
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      (lower.includes('no such column') || lower.includes('has no column named')) &&
+      lower.includes('entity_cursor')
+    );
+  });
 }
 
 function collectNormalizedUrls(values: readonly unknown[]): string[] {

@@ -471,18 +471,60 @@ export function computeOgBrandConfigHash(siteConfig: KinloomSiteConfig): string 
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
-    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.byteLength));
-    let chunkStr = '';
-    for (let j = 0; j < chunk.length; j += 1) {
-      chunkStr += String.fromCharCode(chunk[j] ?? 0);
-    }
-    binary += chunkStr;
+const BASE64_ASCII_TABLE = new TextEncoder().encode(
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+);
+const ASCII_DECODER = new TextDecoder('ascii');
+
+type Uint8ArrayWithToBase64 = Uint8Array & { toBase64?: () => string };
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  const len = bytes.byteLength;
+  if (len === 0) {
+    return '';
   }
-  return btoa(binary);
+
+  const maybeToBase64 = (bytes as Uint8ArrayWithToBase64).toBase64;
+  if (typeof maybeToBase64 === 'function') {
+    return maybeToBase64.call(bytes);
+  }
+
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, len).toString('base64');
+  }
+
+  const fullLen = len - (len % 3);
+  const out = new Uint8Array(Math.ceil(len / 3) * 4);
+  let outIdx = 0;
+
+  for (let i = 0; i < fullLen; i += 3) {
+    const b0 = bytes[i] ?? 0;
+    const b1 = bytes[i + 1] ?? 0;
+    const b2 = bytes[i + 2] ?? 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out[outIdx++] = BASE64_ASCII_TABLE[(triple >>> 18) & 0x3f] ?? 0;
+    out[outIdx++] = BASE64_ASCII_TABLE[(triple >>> 12) & 0x3f] ?? 0;
+    out[outIdx++] = BASE64_ASCII_TABLE[(triple >>> 6) & 0x3f] ?? 0;
+    out[outIdx++] = BASE64_ASCII_TABLE[triple & 0x3f] ?? 0;
+  }
+
+  const rem = len - fullLen;
+  if (rem === 1) {
+    const b0 = bytes[fullLen] ?? 0;
+    out[outIdx++] = BASE64_ASCII_TABLE[(b0 >>> 2) & 0x3f] ?? 0;
+    out[outIdx++] = BASE64_ASCII_TABLE[(b0 & 0x03) << 4] ?? 0;
+    out[outIdx++] = 0x3d; // '='
+    out[outIdx++] = 0x3d; // '='
+  } else if (rem === 2) {
+    const b0 = bytes[fullLen] ?? 0;
+    const b1 = bytes[fullLen + 1] ?? 0;
+    out[outIdx++] = BASE64_ASCII_TABLE[(b0 >>> 2) & 0x3f] ?? 0;
+    out[outIdx++] = BASE64_ASCII_TABLE[((b0 & 0x03) << 4) | (b1 >>> 4)] ?? 0;
+    out[outIdx++] = BASE64_ASCII_TABLE[(b1 & 0x0f) << 2] ?? 0;
+    out[outIdx++] = 0x3d; // '='
+  }
+
+  return ASCII_DECODER.decode(out);
 }
 
 async function readStreamWithLimit(
@@ -813,15 +855,16 @@ function buildPngResponse(params: {
 }): Response {
   const headers: Record<string, string> = {
     'content-type': 'image/png',
+    'content-length': String(params.bytes.byteLength),
     'cache-control': params.cacheControl,
     'referrer-policy': 'same-origin',
   };
   if (params.cacheHeader) {
     headers['x-kinloom-og-cache'] = params.cacheHeader;
   }
-  const bodyBuffer = new Uint8Array(params.bytes).buffer;
+  const body = params.headOnly ? null : new Uint8Array(params.bytes).buffer;
   return applySecurityHeaders(
-    new Response(params.headOnly ? null : bodyBuffer, {
+    new Response(body, {
       status: 200,
       headers,
     }),

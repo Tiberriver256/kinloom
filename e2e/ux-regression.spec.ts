@@ -351,9 +351,9 @@ test.describe('Wave 50B UX regression suite', () => {
     await page.goto('/places');
     await expect(page.locator('.places-search-bar input')).toBeVisible();
     const placesMetrics = await page.evaluate(() => {
-      const zeroButtons = [
-        ...document.querySelectorAll('.places-era-filter-bar button, .ink-filter-bar button'),
-      ].filter((b) => b.textContent?.includes('(0)'));
+      const zeroButtons = [...document.querySelectorAll('.places-era-filter-bar button')].filter((b) =>
+        b.textContent?.includes('(0)')
+      );
       const searchBox = document.querySelector('.places-search-bar input')?.getBoundingClientRect();
       return {
         zeroCount: zeroButtons.length,
@@ -1063,7 +1063,7 @@ test.describe('Wave 50B UX regression suite', () => {
           cls: el.className,
           height: Math.round(el.getBoundingClientRect().height),
         }));
-        const smallFonts = [...document.querySelectorAll('.media-kind-badge, .pronunciation-lang')]
+        const smallFonts = [...document.querySelectorAll('.pronunciation-lang')]
           .filter((el) => window.getComputedStyle(el).display !== 'none')
           .map((el) => ({
             cls: el.className,

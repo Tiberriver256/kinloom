@@ -91,6 +91,8 @@ export interface DiscussionModeContextValue {
     kind?: DiscussionThreadKind
   ) => void;
   readonly clearDraft: () => void;
+  readonly canOpenMediaRegion: boolean;
+  readonly openMediaRegion: (mediaId: string, threadId: string) => void;
   readonly submitNewThread: (input: CreateDiscussionThreadInput) => Promise<DiscussionThread>;
   readonly submitReply: (threadId: string, bodyMd: string) => Promise<void>;
   readonly removeComment: (commentId: string) => Promise<void>;
@@ -104,22 +106,47 @@ export interface DiscussionModeProviderProps {
   readonly entityType: DiscussionEntityType;
   readonly entityId: string;
   readonly fallbackRevisionId?: number | undefined;
+  readonly onOpenMediaRegion?: ((mediaId: string) => void) | undefined;
   readonly children: React.ReactNode;
 }
 
-function getAnchorRevisionKey(anchor: DiscussionAnchor): string | null {
-  if (anchor.kind === 'text_quote') {
-    if (anchor.field.startsWith('narrative.')) {
-      const parts = anchor.field.split('.');
-      return parts.length >= 2 ? `narrative.${parts[1]}` : anchor.field;
+function resolveEffectiveAnchorField(thread: DiscussionThread): string | null {
+  if (thread.anchor.kind !== 'text_quote') {
+    return null;
+  }
+  const rawField = thread.anchor.field;
+  if (thread.entity_type === 'narrative') {
+    if (rawField === 'body_md') {
+      return `narrative.${thread.entity_id}`;
     }
-    if (anchor.field.startsWith('timeline.')) {
-      return anchor.field;
+    if (rawField === 'title' || rawField === 'summary') {
+      return `narrative.${thread.entity_id}.${rawField}`;
+    }
+  }
+  return rawField;
+}
+
+function getAnchorRevisionKey(thread: DiscussionThread): string | null {
+  const anchor = thread.anchor;
+  if (anchor.kind === 'text_quote') {
+    const field = resolveEffectiveAnchorField(thread) ?? anchor.field;
+    if (field.startsWith('narrative.')) {
+      const parts = field.split('.');
+      return parts.length >= 2 ? `narrative.${parts[1]}` : field;
+    }
+    if (field.startsWith('timeline.')) {
+      return field;
+    }
+    if (thread.entity_type === 'narrative') {
+      return `narrative.${thread.entity_id}`;
     }
     return null;
   }
   if (anchor.kind === 'media_region') {
     return `media.${anchor.media_id}`;
+  }
+  if (thread.entity_type === 'narrative') {
+    return `narrative.${thread.entity_id}`;
   }
   return null;
 }
@@ -131,10 +158,11 @@ function resolveThreadsForEntity(
   entityRevisions: Readonly<Record<string, number>>
 ): readonly ResolvedDiscussionThread[] {
   return threads.map((thread) => {
-    const revKey = getAnchorRevisionKey(thread.anchor);
+    const revKey = getAnchorRevisionKey(thread);
     const targetRevisionId = (revKey ? entityRevisions[revKey] : undefined) ?? currentRevisionId;
     if (thread.anchor.kind === 'text_quote') {
-      const canonical = fieldTextMap.get(thread.anchor.field);
+      const effectiveField = resolveEffectiveAnchorField(thread) ?? thread.anchor.field;
+      const canonical = fieldTextMap.get(effectiveField);
       if (canonical === undefined) {
         const fallbackRes: TextQuoteAnchorResolution = {
           status: 'outdated',
@@ -188,7 +216,7 @@ function groupHighlightSpansByField(
     if (item.thread.anchor.kind !== 'text_quote' || item.textResolution?.status !== 'anchored') {
       continue;
     }
-    const field = item.thread.anchor.field;
+    const field = resolveEffectiveAnchorField(item.thread) ?? item.thread.anchor.field;
     const list = grouped.get(field) ?? [];
     list.push({
       threadId: item.thread.thread_id,
@@ -205,7 +233,8 @@ function groupHighlightSpansByField(
 function useDiscussionModeController(
   entityType: DiscussionEntityType,
   entityId: string,
-  fallbackRevisionId: number
+  fallbackRevisionId: number,
+  onOpenMediaRegion?: (mediaId: string) => void
 ): DiscussionModeContextValue {
   const archiveData = useOptionalArchiveData();
   const { client, isAvailable, refreshOpenResearchCount } = useDiscussionsClient();
@@ -236,6 +265,12 @@ function useDiscussionModeController(
   const [fieldTextMap, setFieldTextMap] = useState<ReadonlyMap<string, string>>(() => new Map());
   const fieldTextRef = useRef<Map<string, string>>(new Map());
   const loadSeqRef = useRef(0);
+  const lastAutoOpenedThreadIdRef = useRef<string | null>(null);
+  const onOpenMediaRegionRef = useRef(onOpenMediaRegion);
+
+  useEffect(() => {
+    onOpenMediaRegionRef.current = onOpenMediaRegion;
+  }, [onOpenMediaRegion]);
 
   // Sync URL query params into state when navigating to deep links (?discussion=1&thread=...)
   useEffect(() => {
@@ -250,6 +285,32 @@ function useDiscussionModeController(
       setActiveThreadIdState(urlState.threadId);
     }
   }, [isAvailable, urlState.isDiscussionMode, urlState.threadId]);
+
+  // Auto-open the anchored photo once when landing on a media_region deep link
+  useEffect(() => {
+    if (!isAvailable || !isDiscussionMode || activeThreadId === null) {
+      lastAutoOpenedThreadIdRef.current = null;
+      return;
+    }
+    if (lastAutoOpenedThreadIdRef.current === activeThreadId) {
+      return;
+    }
+    const activeThread = threads.find((t) => t.thread_id === activeThreadId);
+    if (!activeThread) {
+      return;
+    }
+    if (activeThread.anchor.kind !== 'media_region') {
+      lastAutoOpenedThreadIdRef.current = null;
+      return;
+    }
+    const openHandler = onOpenMediaRegionRef.current;
+    if (!openHandler) {
+      return;
+    }
+    lastAutoOpenedThreadIdRef.current = activeThreadId;
+    setMobileSheetThreadId(null);
+    openHandler(activeThread.anchor.media_id);
+  }, [activeThreadId, isAvailable, isDiscussionMode, threads]);
 
   const syncUrl = useCallback(
     (nextMode: boolean, nextThreadId: string | null) => {
@@ -272,7 +333,7 @@ function useDiscussionModeController(
   );
 
   const announce = useCallback((message: string) => {
-    setStatusMessage(message);
+    setStatusMessage((prev) => (prev === message ? `${message}\u00A0` : message));
   }, []);
 
   const refreshThreads = useCallback(async (): Promise<void> => {
@@ -471,13 +532,26 @@ function useDiscussionModeController(
     setDraftAnchor(null);
   }, []);
 
+  const openMediaRegion = useCallback(
+    (mediaId: string, threadId: string) => {
+      lastAutoOpenedThreadIdRef.current = threadId;
+      setDraftAnchor(null);
+      setMobileSheetThreadId(null);
+      selectThread(threadId);
+      onOpenMediaRegionRef.current?.(mediaId);
+    },
+    [selectThread]
+  );
+
+  const canOpenMediaRegion = Boolean(onOpenMediaRegion);
+
   const submitNewThread = useCallback(
     async (input: CreateDiscussionThreadInput): Promise<DiscussionThread> => {
       setError(null);
       const { thread } = await client.createThread(entityType, entityId, input);
       setThreads((prev) => [...prev, thread]);
       setCurrentRevisionId((prev) => Math.max(prev, thread.revision_id));
-      const revKey = getAnchorRevisionKey(thread.anchor);
+      const revKey = getAnchorRevisionKey(thread);
       if (revKey) {
         setEntityRevisions((prev) => ({
           ...prev,
@@ -563,6 +637,8 @@ function useDiscussionModeController(
       openSectionDraft,
       openMediaRegionDraft,
       clearDraft,
+      canOpenMediaRegion,
+      openMediaRegion,
       submitNewThread,
       submitReply,
       removeComment,
@@ -598,6 +674,8 @@ function useDiscussionModeController(
       openSectionDraft,
       openMediaRegionDraft,
       clearDraft,
+      canOpenMediaRegion,
+      openMediaRegion,
       submitNewThread,
       submitReply,
       removeComment,
@@ -613,9 +691,10 @@ export const DiscussionModeProvider: React.FC<DiscussionModeProviderProps> = ({
   entityType,
   entityId,
   fallbackRevisionId = 1,
+  onOpenMediaRegion,
   children,
 }) => {
-  const value = useDiscussionModeController(entityType, entityId, fallbackRevisionId);
+  const value = useDiscussionModeController(entityType, entityId, fallbackRevisionId, onOpenMediaRegion);
 
   return (
     <DiscussionModeContext.Provider value={value}>

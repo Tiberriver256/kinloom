@@ -8,11 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.css';
 import { TreeAnchorPicker } from '../components/tree/TreeAnchorPicker.js';
 import treeFocusStyles from '../components/tree/TreeFocusDrawer.module.css';
-import {
-  DiagramNodeCard,
-  EarlyLossStripLayer,
-  SiblingToggleItem,
-} from '../components/tree/TreeNodesLayer.js';
+import { DiagramNodeCard, SiblingToggleItem } from '../components/tree/TreeNodesLayer.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { buildSynthetic145PersonArchive } from '../lib/tree/largeMultiBranchTree.test.js';
@@ -1026,38 +1022,6 @@ describe('TreePage', () => {
                   semanticZoom="overview"
                   onSelect={onSelectNode}
                 />
-                <EarlyLossStripLayer
-                  strip={{
-                    unionId: 'u_left',
-                    parentIds: ['p_anchor_1'],
-                    x: 120,
-                    y: 120,
-                    width: 110,
-                    height: 52,
-                    stemFromX: 60,
-                    stemFromY: 90,
-                    chips: [{ person: earlyChild, unionId: 'u_left', x: 126, y: 138, width: 96, height: 30 }],
-                  }}
-                  selectedPersonId={earlyChild.id}
-                  highlightedIds={new Set([earlyChild.id])}
-                  onSelect={onSelectNode}
-                />
-                <EarlyLossStripLayer
-                  strip={{
-                    unionId: 'u_right',
-                    parentIds: ['p_anchor_2'],
-                    x: 260,
-                    y: 120,
-                    width: 110,
-                    height: 52,
-                    stemFromX: 420,
-                    stemFromY: 90,
-                    chips: [{ person: p2, unionId: 'u_right', x: 266, y: 138, width: 96, height: 30 }],
-                  }}
-                  selectedPersonId={null}
-                  highlightedIds={null}
-                  onSelect={onSelectNode}
-                />
                 <SiblingToggleItem
                   toggle={{
                     unionId: 'u_sib_left',
@@ -1201,20 +1165,7 @@ describe('TreePage', () => {
       });
       expect(container.querySelector('.tree-anchor-popover')).toBeNull();
 
-      // TreeNodesLayer: lateral EarlyLossStrip paths (left + right), chip keyboard activation, image error fallback, SiblingToggle keyboard
-      const stripPaths = [...container.querySelectorAll('.tree-diagram-early-strip path')].map((p) =>
-        p.getAttribute('d')
-      );
-      expect(stripPaths).toEqual(['M 60 90 V 134 H 120', 'M 420 90 V 134 H 370']);
-
-      const earlyChip = container.querySelector<SVGGElement>('.tree-diagram-early-chip');
-      act(() => {
-        earlyChip?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        earlyChip?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
-        earlyChip?.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
-      });
-      expect(onSelectNode).toHaveBeenCalledWith(earlyChild, true);
-
+      // TreeNodesLayer: image error fallback, node card keyboard activation, SiblingToggle keyboard
       const cardImg = container.querySelector('image');
       act(() => {
         cardImg?.dispatchEvent(new Event('error', { bubbles: true }));
