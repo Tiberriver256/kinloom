@@ -27,13 +27,7 @@ import { EntityEditDrawer } from './EntityEditDrawer.js';
 import { PrivateArchiveGate } from './PrivateArchiveGate.js';
 import { RevisionDiffView } from './RevisionDiffView.js';
 import { TalkPanel } from './TalkPanel.js';
-import {
-  AuthorPill,
-  CitationBadge,
-  ConflictBadge,
-  EpistemicTierBadge,
-  StewardReviewBadge,
-} from './WikiBadges.js';
+import { AuthorPill, CitationBadge, ConflictBadge, StewardReviewBadge } from './WikiBadges.js';
 
 function must<T>(val: T | undefined, label = 'value'): T {
   if (val === undefined) throw new Error(`Expected ${label}`);
@@ -117,9 +111,6 @@ describe('Wiki UI components and tree display polish helpers', () => {
         <AuthorPill authorType="agent" authorName="" className="custom-pill" />
         <AuthorPill authorType="human" authorName="Steward Jane" />
         <AuthorPill authorType="system_seed" authorName="seed" />
-        <EpistemicTierBadge tier="cited" />
-        <EpistemicTierBadge tier="inferred" className="custom-tier" label="Memory" title="Custom hint" />
-        <EpistemicTierBadge tier="open_question" />
         <StewardReviewBadge
           className="custom-stamp"
           review={{
@@ -150,10 +141,9 @@ describe('Wiki UI components and tree display polish helpers', () => {
     expect(container.textContent).toContain('Research agent · Archivist Bot');
     expect(container.textContent).toContain('Initial seed');
     expect(container.textContent).toContain('Steward Jane');
-    expect(container.textContent).toContain('Open question');
     expect(container.textContent).toContain('Reviewed by Archive Steward');
     expect(container.textContent).toContain('Reviewed by Batch Steward');
-    expect(container.querySelectorAll('svg').length).toBe(8);
+    expect(container.querySelectorAll('svg').length).toBe(5);
     unmount();
   });
 
