@@ -28,6 +28,7 @@ import {
 import type { OgImageCache, OgImageRasterizer } from './pluginLifecycle.js';
 import { createKinloomServer } from './router.js';
 import {
+  bytesToBase64,
   handleDynamicOgRequest,
   MAX_OG_VIGNETTE_BYTES,
   PRIVATE_OG_CACHE_CONTROL,
@@ -3028,5 +3029,238 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     // Both the rejected WebP stream and the non-winning PNG stream were canceled
     expect(cancelledKeys).toContain('media/thumbs/sidney.webp');
     expect(cancelledKeys).toContain('portraits/sidney.jpg');
+  });
+
+  it('encodes vignette base64 across remainder lengths, non-zero byteOffset subarrays, and pure-Web lookup fallback', async () => {
+    // Capture native Buffer before any stubbing.
+    const NativeBuffer = Buffer;
+    const toNativeBase64 = (bytes: Uint8Array): string =>
+      NativeBuffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+
+    // Build synthetic PNG-prefixed payloads with len % 3 === 0, 1, and 2, covering all byte values 0x00..0xFF
+    // (including 0x80..0x9F which break under TextDecoder('latin1') + btoa).
+    const makePayload = (totalLength: number): Uint8Array => {
+      const buf = new Uint8Array(totalLength);
+      buf.set(PNG_MAGIC, 0);
+      for (let i = PNG_MAGIC.length; i < totalLength; i += 1) {
+        buf[i] = i & 0xff;
+      }
+      return buf;
+    };
+
+    const payloadRem0 = makePayload(270); // 270 % 3 === 0
+    const payloadRem1 = makePayload(271); // 271 % 3 === 1
+    const payloadRem2 = makePayload(272); // 272 % 3 === 2
+
+    // Create a subarray with non-zero byteOffset and trailing sentinel bytes.
+    const backing = new Uint8Array(payloadRem2.byteLength + 17);
+    backing.fill(0xee);
+    backing.set(payloadRem2, 9);
+    const offsetSubarray = backing.subarray(9, 9 + payloadRem2.byteLength);
+    expect(offsetSubarray.byteOffset).toBe(9);
+    expect(offsetSubarray.byteLength).toBe(payloadRem2.byteLength);
+
+    const payloadsByKey: Record<string, Uint8Array> = {
+      'media/rem0.png': payloadRem0,
+      'media/rem1.png': payloadRem1,
+      'media/rem2.png': payloadRem2,
+      'media/subarray.png': offsetSubarray,
+    };
+
+    const mediaStore: MediaStore = {
+      async head() {
+        return { exists: false };
+      },
+      async put() {},
+      async get(key: string) {
+        const bytes = payloadsByKey[key];
+        if (!bytes) {
+          return null;
+        }
+        return {
+          key,
+          contentType: 'image/png',
+          sizeBytes: bytes.byteLength,
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(bytes);
+              controller.close();
+            },
+          }),
+        };
+      },
+    };
+
+    // 1. Default runtime path (Buffer or native toBase64)
+    expect(bytesToBase64(new Uint8Array(0))).toBe('');
+    for (const [key, payload] of Object.entries(payloadsByKey)) {
+      const expected = toNativeBase64(payload);
+      expect(bytesToBase64(payload)).toBe(expected);
+      expect(await resolveVignetteDataUri(`/${key}`, mediaStore)).toBe(`data:image/png;base64,${expected}`);
+    }
+
+    // 2. Tier 1 path: Uint8Array.toBase64 is preferred when available
+    const customBytes = new Uint8Array([0x4d, 0x61, 0x6e]) as Uint8Array & { toBase64?: () => string };
+    const toBase64Spy = vi.fn(() => 'TWFu');
+    customBytes.toBase64 = toBase64Spy;
+    expect(bytesToBase64(customBytes)).toBe('TWFu');
+    expect(toBase64Spy).toHaveBeenCalledTimes(1);
+
+    // 3. Tier 3 path: Pure-Web lookup fallback when both Uint8Array.prototype.toBase64 and Buffer are unavailable
+    const protoDescriptor = Object.getOwnPropertyDescriptor(Uint8Array.prototype, 'toBase64');
+    if (protoDescriptor) {
+      Object.defineProperty(Uint8Array.prototype, 'toBase64', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+    }
+    vi.stubGlobal('Buffer', undefined);
+    try {
+      expect(bytesToBase64(new Uint8Array(0))).toBe('');
+      for (const [key, payload] of Object.entries(payloadsByKey)) {
+        const expected = toNativeBase64(payload);
+        expect(bytesToBase64(payload)).toBe(expected);
+        expect(await resolveVignetteDataUri(`/${key}`, mediaStore)).toBe(`data:image/png;base64,${expected}`);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      if (protoDescriptor) {
+        Object.defineProperty(Uint8Array.prototype, 'toBase64', protoDescriptor);
+      }
+    }
+  });
+
+  it('returns 200 with empty bodies and expected headers on HEAD requests for person, place, and recipe OG PNG routes', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+      privacy: { livingCutoffYear: 1920, referenceYear: 2026 },
+      brand: { dynamicOg: true },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    const clock = new FixedClock('2026-12-10T12:00:00Z');
+    const recipesRepo = new InMemoryRecipesRepository();
+    await recipesRepo.createRecipe({
+      id: 'rec_head',
+      data: {
+        slug: 'head-apple-pie',
+        title: 'Head Apple Pie',
+        summary: 'Heirloom pie crust.',
+        story_md: '',
+        ingredients: [{ id: 'ing_1', quantity: '4', unit: 'cups', item: 'apples', note: '', group: '' }],
+        steps: [{ id: 'stp_1', instruction: 'Bake until golden', note: '' }],
+        prep_minutes: 20,
+        cook_minutes: 45,
+        servings: '8',
+        course: 'dessert',
+        tags: [],
+        provenance_note: '',
+        source_era: '1930s',
+        attributed_person_id: 'per_head_person',
+      },
+      actor: { id: 'steward@example.org', name: 'Steward' },
+      nowIso: clock.nowIso(),
+    });
+    const recipesPlugin = createRecipesServerPlugin({ repository: recipesRepo });
+
+    const headPlace: Place = {
+      id: 'plc_head_place',
+      slug: 'alder-harbor',
+      name: 'Alder Harbor',
+      full_name: 'Alder Harbor, Ohio',
+      place_type: 'town',
+      parent_id: null,
+      lat: 41.5,
+      lng: -81.7,
+      summary: 'Coastal settlement.',
+    };
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward', author_type: 'human' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_head_person',
+          slug: 'sidney-head',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_head_person',
+            slug: 'sidney-head',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            is_living: false,
+            birth_edtf: '1880-04-12',
+            death_edtf: '1955-11-03',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed deceased person for HEAD OG test',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: headPlace.id,
+          slug: headPlace.slug,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(headPlace),
+          summary: 'Seed place for HEAD OG test',
+        },
+      ],
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        clock,
+        plugins: [recipesPlugin],
+        ogImageCache: new InMemoryOgImageCache(),
+        ogImageRasterizer: {
+          async rasterizeSvgToPng() {
+            return TINY_PNG_BYTES;
+          },
+        },
+      },
+      sessionSecret: 'test-session-secret-0123456789abcdef',
+      mode: 'public',
+    });
+
+    const paths = [
+      '/og/person/per_head_person.png',
+      '/og/place/plc_head_place.png',
+      '/og/recipe/head-apple-pie.png',
+    ];
+
+    for (const ogPath of paths) {
+      const missRes = await server.fetch(
+        new Request(`https://archive.example.com${ogPath}`, { method: 'HEAD' })
+      );
+      expect(missRes.status).toBe(200);
+      expect(missRes.headers.get('content-type')).toBe('image/png');
+      expect(missRes.headers.get('cache-control')).toBe(PUBLIC_OG_CACHE_CONTROL);
+      expect(missRes.headers.get('referrer-policy')).toBe('same-origin');
+      expect(missRes.headers.get('x-kinloom-og-cache')).toBe('miss');
+      expect((await missRes.arrayBuffer()).byteLength).toBe(0);
+
+      const hitRes = await server.fetch(
+        new Request(`https://archive.example.com${ogPath}`, { method: 'HEAD' })
+      );
+      expect(hitRes.status).toBe(200);
+      expect(hitRes.headers.get('content-type')).toBe('image/png');
+      expect(hitRes.headers.get('cache-control')).toBe(PUBLIC_OG_CACHE_CONTROL);
+      expect(hitRes.headers.get('referrer-policy')).toBe('same-origin');
+      expect(hitRes.headers.get('x-kinloom-og-cache')).toBe('hit');
+      expect((await hitRes.arrayBuffer()).byteLength).toBe(0);
+    }
   });
 });
