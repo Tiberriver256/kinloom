@@ -194,7 +194,7 @@ const INTERACTIVE_FILTER_SELECTOR_RE =
   /(?:^|[\s>+~,(])(?:select|input)(?:$|[.#:[\s>+~)])|\.[a-z0-9-]*(?:-(?:select|search-input|filter-btn|filters-toggle-btn|filters-sheet-close|view-segmented|route-mode|anchor-control))\b/i;
 
 const FILTER_PILL_CONTAINER_RE =
-  /(?:person-header-actions|index-filter-actions|ink-filter-bar|empty-state-notice-action|places-section-expand-row)/i;
+  /(?:person-header-actions|index-filter-actions|empty-state-notice-action|places-section-expand-row)/i;
 
 function stripCssComments(cssText) {
   let out = '';

@@ -1049,25 +1049,6 @@
   color: var(--text-secondary);
 }
 
-.recipe-modal-image {
-  display: block;
-  inline-size: 100%;
-  max-block-size: 70dvh;
-  object-fit: contain;
-  background: var(--surface-canvas);
-  border: 1px solid var(--border-decorative);
-  outline: var(--border-width-thin) solid color-mix(in srgb, var(--text-primary) 10%, transparent);
-  outline-offset: -1px;
-  border-radius: var(--radius-control);
-}
-
-.recipe-modal-meta {
-  margin: 10px 0 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
 /* Slots: PersonPage related & IndexPage widget */
 .recipe-slot-header {
   display: flex;

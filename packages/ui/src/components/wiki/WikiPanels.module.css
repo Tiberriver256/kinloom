@@ -82,8 +82,7 @@
 
 .wiki-revision-list,
 .wiki-changes-feed,
-.wiki-talk-list,
-.wiki-admin-list {
+.wiki-talk-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -164,13 +163,6 @@
   color: var(--text-primary);
 }
 
-.wiki-entity-ref {
-  display: inline-flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .wiki-entity-link {
   font-weight: 600;
   color: var(--surface-header);
@@ -179,13 +171,6 @@
   overflow-wrap: anywhere;
   word-break: break-word;
   touch-action: manipulation;
-}
-
-.wiki-entity-id {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
 }
 
 .wiki-confirm-inline {
@@ -323,17 +308,6 @@
 .wiki-diff-raw-key {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-}
-
-.wiki-changes-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  margin-bottom: 14px;
-  min-width: 0;
-  max-width: 100%;
 }
 
 .wiki-batch-main {
