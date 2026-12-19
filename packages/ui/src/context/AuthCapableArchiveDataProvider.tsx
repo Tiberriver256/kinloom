@@ -15,7 +15,11 @@ import {
 } from './archiveDataContextCore.js';
 import { type ArchiveCapabilities, normalizeCapabilities } from './archiveDataHelpers.js';
 import type { AuthDerivedState, AuthSessionController } from './authActorRuntime.js';
-import { useArchiveResources } from './useArchiveResources.js';
+import {
+  clearPersistedArchiveCacheIfSupported,
+  deriveArchivePrincipalKey,
+  useArchiveResources,
+} from './useArchiveResources.js';
 
 type AuthActorRuntimeModule = typeof import('./authActorRuntime.js');
 
@@ -370,6 +374,8 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
     ]
   );
 
+  const principalKey = useMemo(() => deriveArchivePrincipalKey(effective), [effective]);
+
   const resources = useArchiveResources({
     resolvedDataSource,
     initialBundle,
@@ -378,6 +384,7 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
     sessionHydrating: effective.sessionHydrating,
     blockedByPrivateGate: effective.blockedByPrivateGate,
     capabilities: effective.capabilities,
+    principalKey,
   });
 
   latestRef.current.clearCachedArchiveState = resources.clearCachedArchiveState;
@@ -391,13 +398,14 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
   }, [resolvedDataSource]);
 
   const signOut = useCallback((): void => {
+    clearPersistedArchiveCacheIfSupported(resolvedDataSource);
     if (controllerRef.current) {
       controllerRef.current.signOut();
       return;
     }
     pendingSignOutRef.current = true;
     void loadAuthActorRuntime();
-  }, []);
+  }, [resolvedDataSource]);
 
   const value = useAssembleArchiveDataContextValue({
     siteConfig,

@@ -126,6 +126,8 @@ export class HttpWikiDataSource implements ArchiveDataSource {
   private cachedCapabilities: ArchiveCapabilities | null = null;
   private cachedBundle: ArchiveBundle | null = null;
   private cachedEtag: string | null = null;
+  private cachedPrincipalKey: string | null = null;
+  private cacheGeneration = 0;
 
   constructor(options: HttpWikiDataSourceOptions = {}) {
     this.apiBase = stripTrailingSlash(options.apiBaseUrl ?? '');
@@ -173,31 +175,148 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     }
   }
 
+  private hasBrowserIndexedDb(): boolean {
+    try {
+      const factory = globalThis.indexedDB;
+      return Boolean(factory && typeof factory.open === 'function');
+    } catch {
+      return false;
+    }
+  }
+
+  private loadBundleIdbCache(): Promise<typeof import('./httpWiki/bundleIdbCache.js')> {
+    return trackedImport(() => import('./httpWiki/bundleIdbCache.js'));
+  }
+
+  canUsePersistedArchiveCache(): boolean {
+    return this.hasBrowserIndexedDb();
+  }
+
+  clearInMemoryArchiveCache(): void {
+    this.cacheGeneration += 1;
+    this.cachedBundle = null;
+    this.cachedEtag = null;
+    this.cachedPrincipalKey = null;
+  }
+
+  async readCachedArchive(
+    principalKey: string
+  ): Promise<{ bundle: ArchiveBundle; etag: string | null } | null> {
+    if (this.cachedPrincipalKey !== null && this.cachedPrincipalKey !== principalKey) {
+      this.cachedBundle = null;
+      this.cachedEtag = null;
+      this.cachedPrincipalKey = null;
+    }
+    if (!this.hasBrowserIndexedDb()) {
+      return null;
+    }
+    const generation = this.cacheGeneration;
+    try {
+      const mod = await this.loadBundleIdbCache();
+      if (this.cacheGeneration !== generation) {
+        return null;
+      }
+      const key = mod.buildArchiveCacheKey({
+        origin: mod.resolveCurrentOrigin(),
+        apiBase: this.apiBase,
+        principalKey,
+      });
+      const entry = await mod.readCachedArchiveBundle(key);
+      if (!entry || this.cacheGeneration !== generation) {
+        return null;
+      }
+      if (this.cachedBundle === null || this.cachedPrincipalKey !== principalKey) {
+        this.cachedBundle = entry.bundle;
+        this.cachedEtag = entry.etag;
+        this.cachedPrincipalKey = principalKey;
+      }
+      return { bundle: entry.bundle, etag: entry.etag };
+    } catch {
+      return null;
+    }
+  }
+
+  async writeCachedArchive(
+    principalKey: string,
+    entry: { bundle: ArchiveBundle; etag: string | null }
+  ): Promise<void> {
+    const generation = this.cacheGeneration;
+    this.cachedPrincipalKey = principalKey;
+    if (!this.hasBrowserIndexedDb()) {
+      return;
+    }
+    try {
+      const mod = await this.loadBundleIdbCache();
+      if (this.cacheGeneration !== generation) {
+        return;
+      }
+      const key = mod.buildArchiveCacheKey({
+        origin: mod.resolveCurrentOrigin(),
+        apiBase: this.apiBase,
+        principalKey,
+      });
+      await mod.writeCachedArchiveBundle(key, {
+        bundle: entry.bundle,
+        etag: entry.etag,
+      });
+    } catch {
+      // Ignore storage persistence errors so archive loading never fails.
+    }
+  }
+
+  async clearPersistedArchiveCache(): Promise<void> {
+    this.clearInMemoryArchiveCache();
+    if (!this.hasBrowserIndexedDb()) {
+      return;
+    }
+    try {
+      const mod = await this.loadBundleIdbCache();
+      await mod.clearCachedArchiveBundles();
+    } catch {
+      // Ignore storage clear errors so sign-out never fails.
+    }
+  }
+
   async loadArchive(options?: { ifNoneMatch?: string }): Promise<{
     bundle: ArchiveBundle;
     etag: string | null;
     notModified: boolean;
   }> {
+    const generation = this.cacheGeneration;
     const headers: Record<string, string> = { accept: 'application/json' };
     const candidateEtag = options?.ifNoneMatch ?? this.cachedEtag ?? undefined;
     if (candidateEtag) {
       headers['if-none-match'] = candidateEtag;
     }
 
-    const res = await this.fetchImpl(this.apiUrl('/api/bundle'), {
+    let res = await this.fetchImpl(this.apiUrl('/api/bundle'), {
       credentials: 'same-origin',
       headers,
     });
 
-    if (res.status === 304 && this.cachedBundle) {
-      return {
-        bundle: this.cachedBundle,
-        etag: res.headers.get('etag') ?? this.cachedEtag,
-        notModified: true,
-      };
+    if (res.status === 304) {
+      if (this.cachedBundle) {
+        const resolvedEtag = res.headers.get('etag') ?? candidateEtag ?? this.cachedEtag;
+        if (this.cacheGeneration === generation) {
+          this.cachedEtag = resolvedEtag;
+        }
+        return {
+          bundle: this.cachedBundle,
+          etag: resolvedEtag,
+          notModified: true,
+        };
+      }
+      // Recover cleanly if a conditional request got 304 after in-memory state was cleared.
+      res = await this.fetchImpl(this.apiUrl('/api/bundle'), {
+        credentials: 'same-origin',
+        headers: { accept: 'application/json' },
+      });
     }
 
     if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        void this.clearPersistedArchiveCache();
+      }
       throw await parseErrorEnvelope(res);
     }
 
@@ -227,8 +346,10 @@ export class HttpWikiDataSource implements ArchiveDataSource {
       }
     }
     const etag = res.headers.get('etag');
-    this.cachedBundle = bundle;
-    this.cachedEtag = etag;
+    if (this.cacheGeneration === generation) {
+      this.cachedBundle = bundle;
+      this.cachedEtag = etag;
+    }
 
     return { bundle, etag, notModified: false };
   }
@@ -640,6 +761,7 @@ export class HttpWikiDataSource implements ArchiveDataSource {
   }
 
   async logout(): Promise<void> {
+    void this.clearPersistedArchiveCache();
     const res = await this.fetchImpl(this.apiUrl('/api/auth/logout'), {
       method: 'POST',
       credentials: 'same-origin',

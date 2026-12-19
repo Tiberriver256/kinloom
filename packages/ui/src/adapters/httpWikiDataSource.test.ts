@@ -1,7 +1,124 @@
 import { asBatchId, asRevisionId } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
+import { ARCHIVE_CACHE_STORE_NAME } from './httpWiki/bundleIdbCache.js';
 import { normalizeConflict } from './httpWiki/httpClient.js';
 import { HttpWikiDataSource } from './httpWikiDataSource.js';
+
+function installFakeIndexedDb(): { restore: () => void; stores: Map<string, Map<string, unknown>> } {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const stores = new Map<string, Map<string, unknown>>();
+  const factory: IDBFactory = {
+    cmp: (first: unknown, second: unknown): number =>
+      first === second ? 0 : String(first) < String(second) ? -1 : 1,
+    databases: async (): Promise<IDBDatabaseInfo[]> => [],
+    deleteDatabase: (): IDBOpenDBRequest => ({}) as IDBOpenDBRequest,
+    open: (): IDBOpenDBRequest => {
+      const req = {
+        result: undefined as unknown,
+        onupgradeneeded: null as ((this: IDBOpenDBRequest, ev: IDBVersionChangeEvent) => unknown) | null,
+        onsuccess: null as ((this: IDBOpenDBRequest, ev: Event) => unknown) | null,
+        onerror: null as ((this: IDBOpenDBRequest, ev: Event) => unknown) | null,
+        onblocked: null as ((this: IDBOpenDBRequest, ev: IDBVersionChangeEvent) => unknown) | null,
+      } as IDBOpenDBRequest;
+      queueMicrotask(() => {
+        const db = {
+          objectStoreNames: { contains: (name: string) => stores.has(name) } as DOMStringList,
+          onversionchange: null,
+          createObjectStore: (name: string) => {
+            if (!stores.has(name)) {
+              stores.set(name, new Map());
+            }
+            return {} as IDBObjectStore;
+          },
+          close: () => {},
+          transaction: (storeName: string) => {
+            const tx = {
+              oncomplete: null as ((this: IDBTransaction, ev: Event) => unknown) | null,
+              onerror: null as ((this: IDBTransaction, ev: Event) => unknown) | null,
+              onabort: null as ((this: IDBTransaction, ev: Event) => unknown) | null,
+              objectStore: (name: string) => {
+                const backing = stores.get(name)!;
+                return {
+                  get: (key: IDBValidKey) => {
+                    const getReq = {
+                      result: undefined as unknown,
+                      onsuccess: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                      onerror: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                    } as IDBRequest;
+                    queueMicrotask(() => {
+                      const found = backing.get(String(key));
+                      Object.assign(getReq, {
+                        result: found === undefined ? undefined : structuredClone(found),
+                      });
+                      getReq.onsuccess?.call(getReq, new Event('success'));
+                      tx.oncomplete?.call(tx as IDBTransaction, new Event('complete'));
+                    });
+                    return getReq;
+                  },
+                  put: (value: unknown) => {
+                    const putReq = {
+                      result: undefined as unknown,
+                      onsuccess: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                      onerror: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                    } as IDBRequest;
+                    queueMicrotask(() => {
+                      if (typeof value === 'object' && value !== null && 'key' in value) {
+                        backing.set(String(value.key), structuredClone(value));
+                      }
+                      putReq.onsuccess?.call(putReq, new Event('success'));
+                      tx.oncomplete?.call(tx as IDBTransaction, new Event('complete'));
+                    });
+                    return putReq;
+                  },
+                  clear: () => {
+                    const clearReq = {
+                      result: undefined as unknown,
+                      onsuccess: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                      onerror: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                    } as IDBRequest;
+                    queueMicrotask(() => {
+                      backing.clear();
+                      clearReq.onsuccess?.call(clearReq, new Event('success'));
+                      tx.oncomplete?.call(tx as IDBTransaction, new Event('complete'));
+                    });
+                    return clearReq;
+                  },
+                } as IDBObjectStore;
+              },
+            };
+            if (!stores.has(storeName)) {
+              throw new Error(`Missing store ${storeName}`);
+            }
+            return tx as IDBTransaction;
+          },
+        } as IDBDatabase;
+        Object.assign(req, { result: db });
+        if (!stores.has(ARCHIVE_CACHE_STORE_NAME)) {
+          req.onupgradeneeded?.call(req, new Event('upgradeneeded') as IDBVersionChangeEvent);
+        }
+        req.onsuccess?.call(req, new Event('success'));
+      });
+      return req;
+    },
+  };
+
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    writable: true,
+    value: factory,
+  });
+
+  return {
+    stores,
+    restore: () => {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'indexedDB', originalDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'indexedDB');
+      }
+    },
+  };
+}
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -461,5 +578,134 @@ describe('HttpWikiDataSource', () => {
     expect(() => normalizeConflict({ ...validBase, diff: { ...validBase.diff, addedCount: -1 } })).toThrow(
       'Invalid conflict diff counts'
     );
+  });
+
+  it('seeds 304 Not Modified from IndexedDB across fresh instances, isolates principals, and wipes on 401 and logout', async () => {
+    const idb = installFakeIndexedDb();
+    const bundleV15 = {
+      meta: {
+        build_mode: 'private',
+        generated_at: '2026-11-24T00:00:00Z',
+        max_revision_id: 15,
+        counts: {
+          people: 0,
+          living_redacted: 0,
+          events: 0,
+          residence_spans: 0,
+          places: 0,
+          sources: 0,
+        },
+      },
+      people: [],
+      events: [],
+      residence_spans: [],
+      places: [],
+      place_ancestors: {},
+      kinship: [],
+      sources: [],
+    };
+
+    try {
+      const ds1 = new HttpWikiDataSource({
+        apiBaseUrl: 'https://archive.example.test',
+        fetchImpl: async () => jsonResponse(bundleV15, 200, { etag: '"r15"' }),
+      });
+      const loaded = await ds1.loadArchive();
+      await ds1.writeCachedArchive('user:alice@example.org', {
+        bundle: loaded.bundle,
+        etag: loaded.etag,
+      });
+
+      const seenIfNoneMatch: Array<string | undefined> = [];
+      let nextStatus: 304 | 401 = 304;
+      const ds2 = new HttpWikiDataSource({
+        apiBaseUrl: 'https://archive.example.test',
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          if (url.endsWith('/api/auth/logout')) {
+            return new Response(null, { status: 204 });
+          }
+          const headers = init?.headers as Record<string, string> | undefined;
+          seenIfNoneMatch.push(headers?.['if-none-match']);
+          if (nextStatus === 401) {
+            return jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'Expired' } }, 401);
+          }
+          return new Response(null, { status: 304, headers: { etag: '"r15"' } });
+        },
+      });
+
+      expect(await ds2.readCachedArchive('user:bob@example.org')).toBeNull();
+      const seeded = await ds2.readCachedArchive('user:alice@example.org');
+      expect(seeded?.etag).toBe('"r15"');
+      expect(seeded?.bundle.meta.max_revision_id).toBe(15);
+
+      const revalidated = await ds2.loadArchive({ ifNoneMatch: '"r15"' });
+      expect(revalidated.notModified).toBe(true);
+      expect(revalidated.etag).toBe('"r15"');
+      expect(revalidated.bundle.meta.max_revision_id).toBe(15);
+      expect(seenIfNoneMatch).toEqual(['"r15"']);
+
+      nextStatus = 401;
+      await expect(ds2.loadArchive({ ifNoneMatch: '"r15"' })).rejects.toMatchObject({
+        name: 'ApiClientError',
+        status: 401,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(await ds2.readCachedArchive('user:alice@example.org')).toBeNull();
+
+      await ds2.writeCachedArchive('user:alice@example.org', {
+        bundle: loaded.bundle,
+        etag: '"r15"',
+      });
+      expect(await ds2.readCachedArchive('user:alice@example.org')).not.toBeNull();
+
+      await ds2.logout();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(await ds2.readCachedArchive('user:alice@example.org')).toBeNull();
+    } finally {
+      idb.restore();
+    }
+  });
+
+  it('recovers unconditionally when a 304 arrives without a seeded in-memory bundle', async () => {
+    const bundleV22 = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-11-24T00:00:00Z',
+        max_revision_id: 22,
+        counts: {
+          people: 0,
+          living_redacted: 0,
+          events: 0,
+          residence_spans: 0,
+          places: 0,
+          sources: 0,
+        },
+      },
+      people: [],
+      events: [],
+      residence_spans: [],
+      places: [],
+      place_ancestors: {},
+      kinship: [],
+      sources: [],
+    };
+    const seenHeaders: Array<string | undefined> = [];
+    const ds = new HttpWikiDataSource({
+      fetchImpl: async (_input, init) => {
+        const headers = init?.headers as Record<string, string> | undefined;
+        seenHeaders.push(headers?.['if-none-match']);
+        if (seenHeaders.length === 1) {
+          return new Response(null, { status: 304, headers: { etag: '"r22"' } });
+        }
+        return jsonResponse(bundleV22, 200, { etag: '"r22"' });
+      },
+    });
+
+    const result = await ds.loadArchive({ ifNoneMatch: '"r22"' });
+    expect(result.notModified).toBe(false);
+    expect(result.etag).toBe('"r22"');
+    expect(result.bundle.meta.max_revision_id).toBe(22);
+    expect(seenHeaders).toEqual(['"r22"', undefined]);
   });
 });

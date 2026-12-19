@@ -10,6 +10,7 @@ import type React from 'react';
 import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
+import { ARCHIVE_CACHE_STORE_NAME } from '../adapters/httpWiki/bundleIdbCache.js';
 import {
   createHttpWikiDataSource,
   parseOnboardingSessionResponse,
@@ -20,6 +21,7 @@ import { KinloomApp } from '../KinloomApp.js';
 import { type ArchiveDataContextValue, ArchiveDataProvider, useArchiveData } from './ArchiveDataContext.js';
 import { ArchiveProvider } from './ArchiveProvider.js';
 import { type OnboardingContextValue, useOnboarding } from './OnboardingContext.js';
+import { deriveArchivePrincipalKey } from './useArchiveResources.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -100,11 +102,127 @@ const TEST_ONBOARDING: OnboardingSessionResponse = {
   should_auto_open_tutorial_modal: false,
 };
 
-function jsonRes(body: unknown, status = 200): Response {
+function jsonRes(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
+    headers: { 'content-type': 'application/json; charset=utf-8', ...extraHeaders },
   });
+}
+
+function installFakeIndexedDb(): { restore: () => void; stores: Map<string, Map<string, unknown>> } {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const stores = new Map<string, Map<string, unknown>>();
+  const factory: IDBFactory = {
+    cmp: (first: unknown, second: unknown): number =>
+      first === second ? 0 : String(first) < String(second) ? -1 : 1,
+    databases: async (): Promise<IDBDatabaseInfo[]> => [],
+    deleteDatabase: (): IDBOpenDBRequest => ({}) as IDBOpenDBRequest,
+    open: (): IDBOpenDBRequest => {
+      const req = {
+        result: undefined as unknown,
+        onupgradeneeded: null as ((this: IDBOpenDBRequest, ev: IDBVersionChangeEvent) => unknown) | null,
+        onsuccess: null as ((this: IDBOpenDBRequest, ev: Event) => unknown) | null,
+        onerror: null as ((this: IDBOpenDBRequest, ev: Event) => unknown) | null,
+        onblocked: null as ((this: IDBOpenDBRequest, ev: IDBVersionChangeEvent) => unknown) | null,
+      } as IDBOpenDBRequest;
+      queueMicrotask(() => {
+        const db = {
+          objectStoreNames: { contains: (name: string) => stores.has(name) } as DOMStringList,
+          onversionchange: null,
+          createObjectStore: (name: string) => {
+            if (!stores.has(name)) {
+              stores.set(name, new Map());
+            }
+            return {} as IDBObjectStore;
+          },
+          close: () => {},
+          transaction: (storeName: string) => {
+            const tx = {
+              oncomplete: null as ((this: IDBTransaction, ev: Event) => unknown) | null,
+              onerror: null as ((this: IDBTransaction, ev: Event) => unknown) | null,
+              onabort: null as ((this: IDBTransaction, ev: Event) => unknown) | null,
+              objectStore: (name: string) => {
+                const backing = stores.get(name)!;
+                return {
+                  get: (key: IDBValidKey) => {
+                    const getReq = {
+                      result: undefined as unknown,
+                      onsuccess: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                      onerror: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                    } as IDBRequest;
+                    queueMicrotask(() => {
+                      const found = backing.get(String(key));
+                      Object.assign(getReq, {
+                        result: found === undefined ? undefined : structuredClone(found),
+                      });
+                      getReq.onsuccess?.call(getReq, new Event('success'));
+                      tx.oncomplete?.call(tx as IDBTransaction, new Event('complete'));
+                    });
+                    return getReq;
+                  },
+                  put: (value: unknown) => {
+                    const putReq = {
+                      result: undefined as unknown,
+                      onsuccess: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                      onerror: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                    } as IDBRequest;
+                    queueMicrotask(() => {
+                      if (typeof value === 'object' && value !== null && 'key' in value) {
+                        backing.set(String(value.key), structuredClone(value));
+                      }
+                      putReq.onsuccess?.call(putReq, new Event('success'));
+                      tx.oncomplete?.call(tx as IDBTransaction, new Event('complete'));
+                    });
+                    return putReq;
+                  },
+                  clear: () => {
+                    const clearReq = {
+                      result: undefined as unknown,
+                      onsuccess: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                      onerror: null as ((this: IDBRequest, ev: Event) => unknown) | null,
+                    } as IDBRequest;
+                    queueMicrotask(() => {
+                      backing.clear();
+                      clearReq.onsuccess?.call(clearReq, new Event('success'));
+                      tx.oncomplete?.call(tx as IDBTransaction, new Event('complete'));
+                    });
+                    return clearReq;
+                  },
+                } as IDBObjectStore;
+              },
+            };
+            if (!stores.has(storeName)) {
+              throw new Error(`Missing store ${storeName}`);
+            }
+            return tx as IDBTransaction;
+          },
+        } as IDBDatabase;
+        Object.assign(req, { result: db });
+        if (!stores.has(ARCHIVE_CACHE_STORE_NAME)) {
+          req.onupgradeneeded?.call(req, new Event('upgradeneeded') as IDBVersionChangeEvent);
+        }
+        req.onsuccess?.call(req, new Event('success'));
+      });
+      return req;
+    },
+  };
+
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    writable: true,
+    value: factory,
+  });
+
+  return {
+    stores,
+    restore: () => {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'indexedDB', originalDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'indexedDB');
+      }
+    },
+  };
 }
 
 async function flushUi(ticks = 6): Promise<void> {
@@ -687,6 +805,506 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
         root.unmount();
       });
       container.remove();
+    }
+  });
+
+  it('derives strict principal keys for caching and fails closed while hydrating or blocked by private gate', () => {
+    const publicCaps = {
+      canEdit: false,
+      canUploadMedia: false,
+      hasRevisionHistory: false,
+      hasTalk: false,
+      canManageSite: false,
+      canReadArchive: true,
+    };
+    const privateGateCaps = { ...publicCaps, canReadArchive: false };
+
+    expect(
+      deriveArchivePrincipalKey({
+        session: { authenticated: true, principal_kind: 'user', email: 'Steward@Example.ORG', role: 'admin' },
+        capabilities: publicCaps,
+        sessionHydrating: false,
+        blockedByPrivateGate: false,
+      })
+    ).toBe('user:steward@example.org');
+
+    expect(
+      deriveArchivePrincipalKey({
+        session: { authenticated: true, principal_kind: 'user', role: 'editor' },
+        capabilities: publicCaps,
+        sessionHydrating: false,
+        blockedByPrivateGate: false,
+      })
+    ).toBeNull();
+
+    expect(
+      deriveArchivePrincipalKey({
+        session: { authenticated: false, principal_kind: 'invite_viewer', role: 'viewer' },
+        capabilities: publicCaps,
+        sessionHydrating: false,
+        blockedByPrivateGate: false,
+      })
+    ).toBe('invite_viewer');
+
+    expect(
+      deriveArchivePrincipalKey({
+        session: { authenticated: false, principal_kind: 'anonymous' },
+        capabilities: publicCaps,
+        sessionHydrating: false,
+        blockedByPrivateGate: false,
+      })
+    ).toBe('public');
+
+    expect(
+      deriveArchivePrincipalKey({
+        session: { authenticated: false, principal_kind: 'anonymous' },
+        capabilities: privateGateCaps,
+        sessionHydrating: false,
+        blockedByPrivateGate: true,
+      })
+    ).toBeNull();
+
+    expect(
+      deriveArchivePrincipalKey({
+        session: { authenticated: true, principal_kind: 'user', email: 'steward@example.org', role: 'admin' },
+        capabilities: publicCaps,
+        sessionHydrating: true,
+        blockedByPrivateGate: false,
+      })
+    ).toBeNull();
+  });
+
+  it('hydrates immediately from IndexedDB on reload and revalidates in background with If-None-Match 304 and 200 updates', async () => {
+    const idb = installFakeIndexedDb();
+    const updatedBundle: ArchiveBundle = compileArchive({
+      siteConfig: TEST_SITE_CONFIG,
+      people: [
+        {
+          id: 'per_clara',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          birth_edtf: '1860',
+          death_edtf: '1938',
+          is_living: false,
+          lineage_group: 'ancestor',
+          branch: 'alder',
+          has_primary_source: true,
+          portrait_url: null,
+          thumb_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      narratives: [],
+      media: [],
+      kinship: [],
+      mode: 'public',
+    }).bundle;
+
+    const stewardAuth = {
+      session: {
+        authenticated: true,
+        principal_kind: 'user' as const,
+        email: 'steward@example.org',
+        displayName: 'Steward',
+        role: 'admin' as const,
+      },
+      capabilities: {
+        canEdit: true,
+        canUploadMedia: true,
+        hasRevisionHistory: true,
+        hasTalk: true,
+        canManageSite: true,
+        canReadArchive: true,
+        hasReadings: false,
+        hasMediaChecklist: false,
+      },
+      authProviders: { google: true, magicLink: true },
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    let root = createRoot(container);
+    let releaseRevalidate: () => void = () => {};
+
+    try {
+      const dsVisit1 = createHttpWikiDataSource({
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.endsWith('/api/bundle')) {
+            return jsonRes(TEST_BUNDLE, 200, { etag: '"r21"' });
+          }
+          if (url.endsWith('/api/pronunciations')) {
+            return jsonRes({ pronunciations: {} });
+          }
+          return new Response('Not found', { status: 404 });
+        },
+        hasReadings: false,
+        hasMediaChecklist: false,
+      });
+
+      const ctxVisit1: { current: ArchiveDataContextValue | null } = { current: null };
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={TEST_SITE_CONFIG}
+            dataSource={dsVisit1}
+            initialAuthState={stewardAuth}
+            initialPronunciations={{}}
+          >
+            <CaptureConsumer
+              onValue={(v) => {
+                ctxVisit1.current = v;
+              }}
+            />
+          </ArchiveDataProvider>
+        );
+      });
+      await flushUi(6);
+      expect(ctxVisit1.current?.bundle?.people[0]?.id).toBe('per_henry');
+      expect(ctxVisit1.current?.etag).toBe('"r21"');
+
+      await act(async () => {
+        root.unmount();
+      });
+
+      const revalidateGate = new Promise<void>((resolve) => {
+        releaseRevalidate = resolve;
+      });
+      const seenIfNoneMatch: Array<string | undefined> = [];
+      let revalidateResponse: '304' | '200' = '304';
+
+      const dsVisit2 = createHttpWikiDataSource({
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          if (url.endsWith('/api/bundle')) {
+            const headers = init?.headers as Record<string, string> | undefined;
+            seenIfNoneMatch.push(headers?.['if-none-match']);
+            await revalidateGate;
+            if (revalidateResponse === '304') {
+              return new Response(null, { status: 304, headers: { etag: '"r21"' } });
+            }
+            return jsonRes(updatedBundle, 200, { etag: '"r22"' });
+          }
+          return new Response('Not found', { status: 404 });
+        },
+        hasReadings: false,
+        hasMediaChecklist: false,
+      });
+
+      const ctxVisit2: { current: ArchiveDataContextValue | null } = { current: null };
+      root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={TEST_SITE_CONFIG}
+            dataSource={dsVisit2}
+            initialAuthState={stewardAuth}
+            initialPronunciations={{}}
+          >
+            <CaptureConsumer
+              onValue={(v) => {
+                ctxVisit2.current = v;
+              }}
+            />
+          </ArchiveDataProvider>
+        );
+      });
+      await flushUi(6);
+
+      // While /api/bundle is still blocked, the cached archive is already hydrated and ready.
+      expect(ctxVisit2.current?.loading).toBe(false);
+      expect(ctxVisit2.current?.status).toBe('ready');
+      expect(ctxVisit2.current?.bundle?.people[0]?.id).toBe('per_henry');
+      expect(ctxVisit2.current?.etag).toBe('"r21"');
+      expect(seenIfNoneMatch).toEqual(['"r21"']);
+
+      releaseRevalidate();
+      await flushUi(6);
+      expect(ctxVisit2.current?.status).toBe('ready');
+      expect(ctxVisit2.current?.bundle?.people[0]?.id).toBe('per_henry');
+      expect(ctxVisit2.current?.etag).toBe('"r21"');
+
+      // Now trigger a reload that returns 200 OK with an updated bundle and verify IDB updates.
+      revalidateResponse = '200';
+      await act(async () => {
+        ctxVisit2.current?.reloadArchive();
+      });
+      await flushUi(6);
+      expect(ctxVisit2.current?.bundle?.people[0]?.id).toBe('per_clara');
+      expect(ctxVisit2.current?.etag).toBe('"r22"');
+
+      const dsCheck = createHttpWikiDataSource({
+        fetchImpl: async () => new Response('Not found', { status: 404 }),
+      });
+      const persisted = await dsCheck.readCachedArchive('user:steward@example.org');
+      expect(persisted?.etag).toBe('"r22"');
+      expect(persisted?.bundle.people[0]?.id).toBe('per_clara');
+    } finally {
+      releaseRevalidate();
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+      idb.restore();
+    }
+  });
+
+  it('wipes hydrated bundle and IndexedDB immediately when background revalidation returns 401 and never leaks cached private data to unauthenticated private-gate visitors', async () => {
+    const idb = installFakeIndexedDb();
+    const stewardAuth = {
+      session: {
+        authenticated: true,
+        principal_kind: 'user' as const,
+        email: 'steward@example.org',
+        displayName: 'Steward',
+        role: 'admin' as const,
+      },
+      capabilities: {
+        canEdit: true,
+        canUploadMedia: true,
+        hasRevisionHistory: true,
+        hasTalk: true,
+        canManageSite: true,
+        canReadArchive: true,
+        hasReadings: false,
+        hasMediaChecklist: false,
+      },
+      authProviders: { google: true, magicLink: true },
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    let root = createRoot(container);
+    let releaseRevoke: () => void = () => {};
+
+    try {
+      const seeder = createHttpWikiDataSource({
+        fetchImpl: async () => new Response('Not found', { status: 404 }),
+      });
+      await seeder.writeCachedArchive('user:steward@example.org', {
+        bundle: TEST_BUNDLE,
+        etag: '"r30"',
+      });
+
+      // First verify an unauthenticated private-archive visitor NEVER sees a single frame of cached private data.
+      const gateRequestedUrls: string[] = [];
+      const dsGate = createHttpWikiDataSource({
+        fetchImpl: async (input) => {
+          const url = String(input);
+          gateRequestedUrls.push(url);
+          if (url.endsWith('/api/auth/me')) {
+            return jsonRes({
+              session: { authenticated: false, principal_kind: 'anonymous' },
+              capabilities: {
+                canEdit: false,
+                canUploadMedia: false,
+                hasRevisionHistory: false,
+                hasTalk: false,
+                canManageSite: false,
+                canReadArchive: false,
+                hasReadings: false,
+                hasMediaChecklist: false,
+              },
+              authProviders: { google: true, magicLink: true },
+            });
+          }
+          return new Response('Unauthorized', { status: 401 });
+        },
+      });
+      const observedBundleSnapshots: Array<ArchiveBundle | null> = [];
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider siteConfig={TEST_SITE_CONFIG} dataSource={dsGate}>
+            <CaptureConsumer
+              onValue={(v) => {
+                observedBundleSnapshots.push(v.bundle);
+              }}
+            />
+          </ArchiveDataProvider>
+        );
+      });
+      await flushUi(6);
+      expect(gateRequestedUrls).toEqual(['/api/auth/me']);
+      expect(observedBundleSnapshots.every((b) => b === null)).toBe(true);
+
+      await act(async () => {
+        root.unmount();
+      });
+
+      // Now mount as the cached user and simulate session revocation (401) on background revalidation.
+      const revokeGate = new Promise<void>((resolve) => {
+        releaseRevoke = resolve;
+      });
+      const dsRevoked = createHttpWikiDataSource({
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.endsWith('/api/bundle')) {
+            await revokeGate;
+            return jsonRes({ error: { code: 'UNAUTHORIZED', message: 'Session revoked' } }, 401);
+          }
+          return new Response('Not found', { status: 404 });
+        },
+        hasReadings: false,
+        hasMediaChecklist: false,
+      });
+
+      const ctxRevoked: { current: ArchiveDataContextValue | null } = { current: null };
+      root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={TEST_SITE_CONFIG}
+            dataSource={dsRevoked}
+            initialAuthState={stewardAuth}
+            initialPronunciations={{}}
+          >
+            <CaptureConsumer
+              onValue={(v) => {
+                ctxRevoked.current = v;
+              }}
+            />
+          </ArchiveDataProvider>
+        );
+      });
+      await flushUi(6);
+      expect(ctxRevoked.current?.bundle?.people[0]?.id).toBe('per_henry');
+
+      releaseRevoke();
+      await flushUi(6);
+
+      expect(ctxRevoked.current?.bundle).toBeNull();
+      expect(ctxRevoked.current?.etag).toBeNull();
+      expect(ctxRevoked.current?.status).toBe('error');
+      expect(await seeder.readCachedArchive('user:steward@example.org')).toBeNull();
+    } finally {
+      releaseRevoke();
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+      idb.restore();
+    }
+  });
+
+  it('wipes IndexedDB immediately on signOut and refreshSession downgrade to anonymous', async () => {
+    const idb = installFakeIndexedDb();
+    let authenticated = true;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/auth/logout')) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/api/auth/me')) {
+        return jsonRes(
+          authenticated
+            ? {
+                session: {
+                  authenticated: true,
+                  principal_kind: 'user',
+                  email: 'steward@example.org',
+                  displayName: 'Steward',
+                  role: 'admin',
+                },
+                capabilities: {
+                  canEdit: true,
+                  canUploadMedia: true,
+                  hasRevisionHistory: true,
+                  hasTalk: true,
+                  canManageSite: true,
+                  canReadArchive: true,
+                  hasReadings: false,
+                  hasMediaChecklist: false,
+                },
+                authProviders: { google: true, magicLink: true },
+              }
+            : {
+                session: { authenticated: false, principal_kind: 'anonymous' },
+                capabilities: {
+                  canEdit: false,
+                  canUploadMedia: false,
+                  hasRevisionHistory: false,
+                  hasTalk: false,
+                  canManageSite: false,
+                  canReadArchive: false,
+                  hasReadings: false,
+                  hasMediaChecklist: false,
+                },
+                authProviders: { google: true, magicLink: true },
+              }
+        );
+      }
+      if (url.endsWith('/api/bundle')) {
+        return jsonRes(TEST_BUNDLE, 200, { etag: '"r40"' });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const ds = createHttpWikiDataSource({ fetchImpl, hasReadings: false, hasMediaChecklist: false });
+    const latestCtx: { current: ArchiveDataContextValue | null } = { current: null };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={TEST_SITE_CONFIG}
+            dataSource={ds}
+            initialAuthState={{
+              session: {
+                authenticated: true,
+                principal_kind: 'user',
+                email: 'steward@example.org',
+                displayName: 'Steward',
+                role: 'admin',
+              },
+              capabilities: {
+                canEdit: true,
+                canUploadMedia: true,
+                hasRevisionHistory: true,
+                hasTalk: true,
+                canManageSite: true,
+                canReadArchive: true,
+                hasReadings: false,
+                hasMediaChecklist: false,
+              },
+              authProviders: { google: true, magicLink: true },
+            }}
+            initialPronunciations={{}}
+          >
+            <CaptureConsumer
+              onValue={(v) => {
+                latestCtx.current = v;
+              }}
+            />
+          </ArchiveDataProvider>
+        );
+      });
+      await flushUi(6);
+      expect(latestCtx.current?.bundle?.people[0]?.id).toBe('per_henry');
+      expect(await ds.readCachedArchive('user:steward@example.org')).not.toBeNull();
+
+      authenticated = false;
+      await act(async () => {
+        await latestCtx.current?.refreshSession();
+      });
+      await flushUi(6);
+
+      expect(latestCtx.current?.bundle).toBeNull();
+      expect(await ds.readCachedArchive('user:steward@example.org')).toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+      idb.restore();
     }
   });
 });

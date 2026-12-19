@@ -1,11 +1,57 @@
 import type {
   ArchiveBundle,
   ArchiveDataSource,
+  ArchiveSessionState,
   ArchiveCapabilities as CoreArchiveCapabilities,
   Pronunciation,
   ReadingsBundle,
 } from '@kinloom/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { trackedImport } from '../lib/trackedImport.js';
+
+export type { CachedArchiveEntry } from './persistedArchiveCache.js';
+
+const CLEAR_PERSISTED_KEY = 'clearPersistedArchiveCache';
+const CLEAR_MEMORY_KEY = 'clearInMemoryArchiveCache';
+const WRITE_CACHE_KEY = 'writeCachedArchive';
+const CAN_USE_CACHE_KEY = 'canUsePersistedArchiveCache';
+
+type CachePortLike = ArchiveDataSource & {
+  [CLEAR_PERSISTED_KEY]?: () => Promise<void>;
+  [CLEAR_MEMORY_KEY]?: () => void;
+  [WRITE_CACHE_KEY]?: (key: string, entry: { bundle: ArchiveBundle; etag: string | null }) => Promise<void>;
+  [CAN_USE_CACHE_KEY]?: () => boolean;
+};
+
+function hasPersistedCachePort(ds: ArchiveDataSource): boolean {
+  return WRITE_CACHE_KEY in ds || CLEAR_PERSISTED_KEY in ds || CLEAR_MEMORY_KEY in ds;
+}
+
+export function clearPersistedArchiveCacheIfSupported(dataSource: ArchiveDataSource): void {
+  const port = dataSource as CachePortLike;
+  if (typeof port[CLEAR_PERSISTED_KEY] === 'function') {
+    void port[CLEAR_PERSISTED_KEY]();
+  } else if (typeof port[CLEAR_MEMORY_KEY] === 'function') {
+    port[CLEAR_MEMORY_KEY]();
+  }
+}
+
+export function deriveArchivePrincipalKey(params: {
+  readonly session: ArchiveSessionState | null;
+  readonly capabilities: CoreArchiveCapabilities;
+  readonly sessionHydrating: boolean;
+  readonly blockedByPrivateGate: boolean;
+}): string | null {
+  const { session, capabilities, sessionHydrating, blockedByPrivateGate } = params;
+  if (sessionHydrating || blockedByPrivateGate || capabilities.canReadArchive === false || !session) {
+    return null;
+  }
+  if (session.principal_kind === 'user') {
+    const email = session.email?.trim().toLowerCase();
+    return email ? `user:${email}` : null;
+  }
+  return session.principal_kind === 'invite_viewer' ? 'invite_viewer' : 'public';
+}
 
 export interface UseArchiveResourcesParams {
   readonly resolvedDataSource: ArchiveDataSource;
@@ -15,6 +61,7 @@ export interface UseArchiveResourcesParams {
   readonly sessionHydrating: boolean;
   readonly blockedByPrivateGate: boolean;
   readonly capabilities: CoreArchiveCapabilities;
+  readonly principalKey?: string | null | undefined;
 }
 
 export interface UseArchiveResourcesResult {
@@ -40,6 +87,7 @@ export function useArchiveResources({
   sessionHydrating,
   blockedByPrivateGate,
   capabilities,
+  principalKey = null,
 }: UseArchiveResourcesParams): UseArchiveResourcesResult {
   const [bundle, setBundle] = useState<ArchiveBundle | null>(initialBundle);
   const [etag, setEtag] = useState<string | null>(null);
@@ -58,7 +106,9 @@ export function useArchiveResources({
   const etagRef = useRef<string | null>(null);
   const hasBundleRef = useRef(initialBundle !== null);
   const hasHydratedPronunciationsRef = useRef(initialPronunciations !== undefined);
+  const bundleGenerationRef = useRef(0);
   const readingsGenerationRef = useRef(0);
+  const prevPrincipalKeyRef = useRef<string | null>(principalKey);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -72,6 +122,7 @@ export function useArchiveResources({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      bundleGenerationRef.current += 1;
       readingsGenerationRef.current += 1;
     };
   }, []);
@@ -81,9 +132,11 @@ export function useArchiveResources({
   }, []);
 
   const clearCachedArchiveState = useCallback(() => {
+    bundleGenerationRef.current += 1;
     readingsGenerationRef.current += 1;
     hasBundleRef.current = false;
     etagRef.current = null;
+    prevPrincipalKeyRef.current = null;
     setEtag(null);
     setBundle(null);
     setReadings(null);
@@ -92,7 +145,8 @@ export function useArchiveResources({
     readingsFetchedRef.current = false;
     hasHydratedPronunciationsRef.current = false;
     setLivePronunciations({});
-  }, []);
+    clearPersistedArchiveCacheIfSupported(resolvedDataSource);
+  }, [resolvedDataSource]);
 
   const reloadArchive = useCallback(() => {
     setReloadTick((t) => t + 1);
@@ -133,39 +187,118 @@ export function useArchiveResources({
       return;
     }
     if (blockedByPrivateGate) {
+      prevPrincipalKeyRef.current = null;
       setLoading(false);
       setError(null);
       return;
     }
+
+    const principalChanged =
+      prevPrincipalKeyRef.current !== null &&
+      principalKey !== null &&
+      prevPrincipalKeyRef.current !== principalKey;
+    prevPrincipalKeyRef.current = principalKey;
+
+    const applyBundle = (nextBundle: ArchiveBundle, nextEtag: string | null, updateBundle = true): void => {
+      hasBundleRef.current = true;
+      etagRef.current = nextEtag;
+      setEtag(nextEtag);
+      if (updateBundle) {
+        setBundle(nextBundle);
+      }
+      setLoading(false);
+      setError(null);
+    };
+    const resetBundle = (nextError: string | null): void => {
+      hasBundleRef.current = false;
+      etagRef.current = null;
+      setEtag(null);
+      setBundle(null);
+      setError(nextError);
+      setLoading(false);
+    };
+    const failLoad = (error_: unknown): void => {
+      setError(String(error_));
+      setLoading(false);
+    };
+
+    if (principalChanged) {
+      resetBundle(null);
+    }
+
     let cancelled = false;
+    const generation = bundleGenerationRef.current;
+    const isStale = (): boolean => cancelled || bundleGenerationRef.current !== generation;
+
     // Keep mounted views/drawers intact during background stale-while-revalidate reloads.
     if (!hasBundleRef.current) {
       setLoading(true);
     }
     setError(null);
-    resolvedDataSource
-      .loadArchive(etagRef.current ? { ifNoneMatch: etagRef.current } : {})
-      .then((result) => {
-        if (cancelled) {
-          return;
-        }
-        hasBundleRef.current = true;
-        etagRef.current = result.etag;
-        setEtag(result.etag);
-        setBundle(result.bundle);
-        setLoading(false);
-      })
-      .catch((error_: unknown) => {
-        if (cancelled) {
-          return;
-        }
-        setError(String(error_));
-        setLoading(false);
-      });
+
+    const port = resolvedDataSource as CachePortLike;
+    const canCache = hasPersistedCachePort(resolvedDataSource) && principalKey !== null;
+    if (
+      canCache &&
+      !hasBundleRef.current &&
+      (reloadTick === 0 || principalChanged) &&
+      (typeof port[CAN_USE_CACHE_KEY] !== 'function' || port[CAN_USE_CACHE_KEY]())
+    ) {
+      void trackedImport(() => import('./persistedArchiveCache.js'))
+        .then((mod) => {
+          if (isStale()) {
+            return;
+          }
+          if (principalChanged) {
+            mod.clearInMemoryArchiveCacheIfSupported(resolvedDataSource);
+          }
+          mod.runPersistedArchiveLoad({
+            dataSource: resolvedDataSource,
+            principalKey,
+            currentEtag: () => etagRef.current,
+            isStale,
+            onApply: applyBundle,
+            onRevoked: (error_) => {
+              bundleGenerationRef.current += 1;
+              resetBundle(String(error_));
+            },
+            onError: (error_, hydratedFromCache) => {
+              if (!hydratedFromCache) {
+                failLoad(error_);
+                return;
+              }
+              setLoading(false);
+            },
+          });
+        })
+        .catch((error_: unknown) => {
+          if (!isStale()) {
+            failLoad(error_);
+          }
+        });
+    } else {
+      resolvedDataSource
+        .loadArchive(etagRef.current ? { ifNoneMatch: etagRef.current } : {})
+        .then((result) => {
+          if (isStale()) {
+            return;
+          }
+          applyBundle(result.bundle, result.etag);
+          if (canCache && !result.notModified && typeof port[WRITE_CACHE_KEY] === 'function') {
+            void port[WRITE_CACHE_KEY](principalKey, result);
+          }
+        })
+        .catch((error_: unknown) => {
+          if (!isStale()) {
+            failLoad(error_);
+          }
+        });
+    }
+
     return (): void => {
       cancelled = true;
     };
-  }, [resolvedDataSource, initialBundle, reloadTick, sessionHydrating, blockedByPrivateGate]);
+  }, [resolvedDataSource, initialBundle, reloadTick, sessionHydrating, blockedByPrivateGate, principalKey]);
 
   // Load readings in parallel with the archive bundle once session hydration settles
   // and the visitor is not blocked by the private archive gate.
