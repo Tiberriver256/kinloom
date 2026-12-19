@@ -2,6 +2,7 @@ import type { KinshipEdge, RawEvent, RawPerson } from '@kinloom/core';
 import { applyKinshipRemovals } from '../shared/integrateEngine/kinship.js';
 import type { RemoveKinshipEntry } from '../shared/integrateEngine/types.js';
 import { analyzeTreeHygiene, diffTreeHygieneWarnings, type TreeHygieneWarning } from '../tree-hygiene.js';
+import { isMarriageEvent } from '../treeHygiene/classifiers.js';
 import { asString, isPlainRecord, type LooseRecord, stringListField } from './types.js';
 
 function isKinshipRelation(value: string): value is KinshipEdge['relation'] {
@@ -164,6 +165,377 @@ function toHygieneKinship(record: LooseRecord): KinshipEdge | null {
   };
 }
 
+interface ParsedPatchScope {
+  touchedPersonIds: Set<string>;
+  touchedEventIds: Set<string>;
+  patchEventIds: Set<string>;
+  stagedPeople: Array<{ id: string; raw: LooseRecord }>;
+  stagedEvents: Array<{
+    id: string;
+    raw: LooseRecord;
+    incomingParticipants: RawEvent['participants'];
+  }>;
+  removeEventIds: string[];
+  removeKinshipEntries: RemoveKinshipEntry[];
+  stagedKinshipEdges: KinshipEdge[];
+}
+
+function collectPatchScope(personId: string, patch: LooseRecord): ParsedPatchScope {
+  const touchedPersonIds = new Set<string>([personId]);
+  const touchedEventIds = new Set<string>();
+  const patchEventIds = new Set<string>();
+
+  const stagedPeople: Array<{ id: string; raw: LooseRecord }> = [];
+  for (const rawPerson of Array.isArray(patch['people']) ? patch['people'] : []) {
+    if (!isPlainRecord(rawPerson) || typeof rawPerson['id'] !== 'string' || !rawPerson['id'].trim()) {
+      continue;
+    }
+    const stagedId = rawPerson['id'].trim();
+    touchedPersonIds.add(stagedId);
+    stagedPeople.push({ id: stagedId, raw: rawPerson });
+  }
+
+  const stagedEvents: Array<{
+    id: string;
+    raw: LooseRecord;
+    incomingParticipants: RawEvent['participants'];
+  }> = [];
+  for (const rawEv of Array.isArray(patch['events']) ? patch['events'] : []) {
+    if (!isPlainRecord(rawEv) || typeof rawEv['id'] !== 'string' || !rawEv['id'].trim()) {
+      continue;
+    }
+    const evId = rawEv['id'].trim();
+    touchedEventIds.add(evId);
+    patchEventIds.add(evId);
+    const incomingParticipants = extractHygieneParticipants(rawEv['participants']);
+    for (const participant of incomingParticipants) {
+      touchedPersonIds.add(participant.person_id);
+    }
+    stagedEvents.push({ id: evId, raw: rawEv, incomingParticipants });
+  }
+
+  const removeEventIds: string[] = [];
+  for (const rawId of Array.isArray(patch['remove_event_ids']) ? patch['remove_event_ids'] : []) {
+    if (typeof rawId === 'string' && rawId.trim()) {
+      const trimmed = rawId.trim();
+      touchedEventIds.add(trimmed);
+      removeEventIds.push(trimmed);
+    }
+  }
+
+  const removeKinshipEntries: RemoveKinshipEntry[] = [];
+  for (const rawEntry of Array.isArray(patch['remove_kinship']) ? patch['remove_kinship'] : []) {
+    if (!isPlainRecord(rawEntry)) {
+      continue;
+    }
+    const entry = toHygieneRemoveKinship(rawEntry);
+    if (!entry) {
+      continue;
+    }
+    touchedPersonIds.add(entry.from);
+    touchedPersonIds.add(entry.to);
+    removeKinshipEntries.push(entry);
+  }
+
+  const stagedKinshipEdges: KinshipEdge[] = [];
+  for (const rawEdge of Array.isArray(patch['kinship']) ? patch['kinship'] : []) {
+    if (!isPlainRecord(rawEdge)) {
+      continue;
+    }
+    const edge = toHygieneKinship(rawEdge);
+    if (!edge) {
+      continue;
+    }
+    touchedPersonIds.add(edge.from);
+    touchedPersonIds.add(edge.to);
+    stagedKinshipEdges.push(edge);
+  }
+
+  return {
+    touchedPersonIds,
+    touchedEventIds,
+    patchEventIds,
+    stagedPeople,
+    stagedEvents,
+    removeEventIds,
+    removeKinshipEntries,
+    stagedKinshipEdges,
+  };
+}
+
+function trimmedString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function addMarriageParticipantsToScope(event: RawEvent, scopedPersonIds: Set<string>): boolean {
+  if (event.participants.length <= 1 || !isMarriageEvent(event)) {
+    return false;
+  }
+  let added = false;
+  for (const participant of event.participants) {
+    if (!scopedPersonIds.has(participant.person_id)) {
+      scopedPersonIds.add(participant.person_id);
+      added = true;
+    }
+  }
+  return added;
+}
+
+function collectUntypedEventParticipantIds(rawParticipants: unknown, target: Set<string>): void {
+  if (!Array.isArray(rawParticipants)) {
+    return;
+  }
+  for (const item of rawParticipants) {
+    if (!isPlainRecord(item)) {
+      continue;
+    }
+    const personId = trimmedString(item['person_id']);
+    if (personId) {
+      target.add(personId);
+    }
+  }
+}
+
+function classifyUntypedParticipants(
+  rawParticipants: unknown,
+  scopedPersonIds: ReadonlySet<string>,
+  touchedPersonIds: ReadonlySet<string>
+): { touchesScoped: boolean; touchesTouched: boolean } {
+  let touchesScoped = false;
+  if (!Array.isArray(rawParticipants)) {
+    return { touchesScoped: false, touchesTouched: false };
+  }
+  for (const item of rawParticipants) {
+    if (!isPlainRecord(item)) {
+      continue;
+    }
+    const personId = trimmedString(item['person_id']);
+    if (!personId || !scopedPersonIds.has(personId)) {
+      continue;
+    }
+    touchesScoped = true;
+    if (touchedPersonIds.has(personId)) {
+      return { touchesScoped: true, touchesTouched: true };
+    }
+  }
+  return { touchesScoped, touchesTouched: false };
+}
+
+function buildScopedTypedNeighborhood(input: {
+  people: readonly RawPerson[];
+  events: readonly RawEvent[];
+  kinship: readonly KinshipEdge[];
+  touchedPersonIds: Set<string>;
+  touchedEventIds: ReadonlySet<string>;
+  patchEventIds: ReadonlySet<string>;
+}): {
+  prePeople: RawPerson[];
+  preEvents: RawEvent[];
+  preKinship: KinshipEdge[];
+} {
+  const { people, events, kinship, touchedPersonIds, touchedEventIds, patchEventIds } = input;
+
+  if (patchEventIds.size > 0) {
+    for (const event of events) {
+      if (!patchEventIds.has(event.id)) {
+        continue;
+      }
+      for (const participant of event.participants) {
+        touchedPersonIds.add(participant.person_id);
+      }
+    }
+  }
+
+  const candidateChildIds = new Set<string>(touchedPersonIds);
+  for (const edge of kinship) {
+    if (edge.relation === 'parent' && touchedPersonIds.has(edge.from)) {
+      candidateChildIds.add(edge.to);
+    } else if (edge.relation === 'child' && touchedPersonIds.has(edge.to)) {
+      candidateChildIds.add(edge.from);
+    }
+  }
+
+  const scopedPersonIds = new Set<string>(touchedPersonIds);
+  const preKinship: KinshipEdge[] = [];
+  for (const edge of kinship) {
+    if (
+      (edge.relation === 'parent' && candidateChildIds.has(edge.to)) ||
+      (edge.relation === 'child' && candidateChildIds.has(edge.from))
+    ) {
+      preKinship.push(edge);
+      scopedPersonIds.add(edge.from);
+      scopedPersonIds.add(edge.to);
+    }
+  }
+
+  let preEvents: RawEvent[] = [];
+  let addedMarriageSpouse = false;
+  for (const event of events) {
+    let touchesTouched = touchedEventIds.has(event.id);
+    let touchesScoped = touchesTouched;
+    if (!touchesTouched) {
+      for (const participant of event.participants) {
+        const pid = participant.person_id;
+        if (scopedPersonIds.has(pid)) {
+          touchesScoped = true;
+          if (touchedPersonIds.has(pid)) {
+            touchesTouched = true;
+            break;
+          }
+        }
+      }
+    }
+    if (touchesScoped) {
+      preEvents.push(event);
+      if (touchesTouched && addMarriageParticipantsToScope(event, scopedPersonIds)) {
+        addedMarriageSpouse = true;
+      }
+    }
+  }
+
+  if (addedMarriageSpouse) {
+    preEvents = [];
+    for (const event of events) {
+      let include = touchedEventIds.has(event.id);
+      if (!include) {
+        for (const participant of event.participants) {
+          if (scopedPersonIds.has(participant.person_id)) {
+            include = true;
+            break;
+          }
+        }
+      }
+      if (include) {
+        preEvents.push(event);
+      }
+    }
+  }
+
+  const prePeople: RawPerson[] = [];
+  for (const person of people) {
+    if (scopedPersonIds.has(person.id)) {
+      prePeople.push(person);
+    }
+  }
+
+  return { prePeople, preEvents, preKinship };
+}
+
+function buildScopedUntypedNeighborhood(input: {
+  livePeople: readonly LooseRecord[];
+  liveEvents: readonly LooseRecord[];
+  liveKinship: readonly LooseRecord[];
+  touchedPersonIds: Set<string>;
+  touchedEventIds: ReadonlySet<string>;
+  patchEventIds: ReadonlySet<string>;
+}): {
+  prePeople: RawPerson[];
+  preEvents: RawEvent[];
+  preKinship: KinshipEdge[];
+} {
+  const { livePeople, liveEvents, liveKinship, touchedPersonIds, touchedEventIds, patchEventIds } = input;
+
+  if (patchEventIds.size > 0) {
+    for (const raw of liveEvents) {
+      const evId = trimmedString(raw['id']);
+      if (evId && patchEventIds.has(evId)) {
+        collectUntypedEventParticipantIds(raw['participants'], touchedPersonIds);
+      }
+    }
+  }
+
+  const candidateChildIds = new Set<string>(touchedPersonIds);
+  for (const raw of liveKinship) {
+    const from = trimmedString(raw['from']);
+    const to = trimmedString(raw['to']);
+    const relation = trimmedString(raw['relation']);
+    if (!from || !to) continue;
+    if (relation === 'parent' && touchedPersonIds.has(from)) {
+      candidateChildIds.add(to);
+    } else if (relation === 'child' && touchedPersonIds.has(to)) {
+      candidateChildIds.add(from);
+    }
+  }
+
+  const scopedPersonIds = new Set<string>(touchedPersonIds);
+  const preKinship: KinshipEdge[] = [];
+  for (const raw of liveKinship) {
+    const from = trimmedString(raw['from']);
+    const to = trimmedString(raw['to']);
+    const relation = trimmedString(raw['relation']);
+    if (!from || !to) continue;
+    if (
+      (relation === 'parent' && candidateChildIds.has(to)) ||
+      (relation === 'child' && candidateChildIds.has(from))
+    ) {
+      const edge = toHygieneKinship(raw);
+      if (edge) {
+        preKinship.push(edge);
+        scopedPersonIds.add(edge.from);
+        scopedPersonIds.add(edge.to);
+      }
+    }
+  }
+
+  let preEvents: RawEvent[] = [];
+  let addedMarriageSpouse = false;
+  for (const raw of liveEvents) {
+    const evId = trimmedString(raw['id']);
+    if (!evId) {
+      continue;
+    }
+    let touchesTouched = touchedEventIds.has(evId);
+    let touchesScoped = touchesTouched;
+    if (!touchesTouched) {
+      const match = classifyUntypedParticipants(raw['participants'], scopedPersonIds, touchedPersonIds);
+      touchesScoped = match.touchesScoped;
+      touchesTouched = match.touchesTouched;
+    }
+    if (touchesScoped) {
+      const event = toHygieneEvent(raw);
+      if (event) {
+        preEvents.push(event);
+        if (touchesTouched && addMarriageParticipantsToScope(event, scopedPersonIds)) {
+          addedMarriageSpouse = true;
+        }
+      }
+    }
+  }
+
+  if (addedMarriageSpouse) {
+    preEvents = [];
+    for (const raw of liveEvents) {
+      const evId = trimmedString(raw['id']);
+      if (!evId) {
+        continue;
+      }
+      if (
+        touchedEventIds.has(evId) ||
+        classifyUntypedParticipants(raw['participants'], scopedPersonIds, scopedPersonIds).touchesScoped
+      ) {
+        const event = toHygieneEvent(raw);
+        if (event) {
+          preEvents.push(event);
+        }
+      }
+    }
+  }
+
+  const prePeople: RawPerson[] = [];
+  for (const raw of livePeople) {
+    const pid = trimmedString(raw['id']);
+    if (!pid || !scopedPersonIds.has(pid)) {
+      continue;
+    }
+    const person = toHygienePerson(raw);
+    if (person) {
+      prePeople.push(person);
+    }
+  }
+
+  return { prePeople, preEvents, preKinship };
+}
+
 export function runAuditHygieneRegressionCheck(input: {
   personId: string;
   patch: LooseRecord;
@@ -176,43 +548,34 @@ export function runAuditHygieneRegressionCheck(input: {
     readonly kinship: readonly KinshipEdge[];
   };
 }): TreeHygieneWarning[] {
-  let prePeople: readonly RawPerson[];
-  let preEvents: readonly RawEvent[];
-  let preKinship: readonly KinshipEdge[];
+  const {
+    touchedPersonIds,
+    touchedEventIds,
+    patchEventIds,
+    stagedPeople,
+    stagedEvents,
+    removeEventIds,
+    removeKinshipEntries,
+    stagedKinshipEdges,
+  } = collectPatchScope(input.personId, input.patch);
 
-  if (input.typedLive) {
-    prePeople = input.typedLive.people;
-    preEvents = input.typedLive.events;
-    preKinship = input.typedLive.kinship;
-  } else {
-    const builtPeople: RawPerson[] = [];
-    for (const raw of input.livePeople) {
-      const person = toHygienePerson(raw);
-      if (person) {
-        builtPeople.push(person);
-      }
-    }
-    const builtEvents: RawEvent[] = [];
-    for (const raw of input.liveEvents) {
-      const event = toHygieneEvent(raw);
-      if (event) {
-        builtEvents.push(event);
-      }
-    }
-    const builtKinship: KinshipEdge[] = [];
-    for (const raw of input.liveKinship) {
-      const edge = toHygieneKinship(raw);
-      if (edge) {
-        builtKinship.push(edge);
-      }
-    }
-    prePeople = builtPeople;
-    preEvents = builtEvents;
-    preKinship = builtKinship;
-  }
-
-  const touchedPersonIds = new Set<string>([input.personId]);
-  const touchedEventIds = new Set<string>();
+  const { prePeople, preEvents, preKinship } = input.typedLive
+    ? buildScopedTypedNeighborhood({
+        people: input.typedLive.people,
+        events: input.typedLive.events,
+        kinship: input.typedLive.kinship,
+        touchedPersonIds,
+        touchedEventIds,
+        patchEventIds,
+      })
+    : buildScopedUntypedNeighborhood({
+        livePeople: input.livePeople,
+        liveEvents: input.liveEvents,
+        liveKinship: input.liveKinship,
+        touchedPersonIds,
+        touchedEventIds,
+        patchEventIds,
+      });
 
   const postPeopleMap = new Map<string, RawPerson>();
   for (let i = 0; i < prePeople.length; i += 1) {
@@ -220,12 +583,7 @@ export function runAuditHygieneRegressionCheck(input: {
     if (person === undefined) continue;
     postPeopleMap.set(person.id, person);
   }
-  for (const rawPerson of Array.isArray(input.patch['people']) ? input.patch['people'] : []) {
-    if (!isPlainRecord(rawPerson) || typeof rawPerson['id'] !== 'string' || !rawPerson['id'].trim()) {
-      continue;
-    }
-    const stagedId = rawPerson['id'].trim();
-    touchedPersonIds.add(stagedId);
+  for (const { id: stagedId, raw: rawPerson } of stagedPeople) {
     const existing = postPeopleMap.get(stagedId);
     if (existing) {
       if (!existing.is_living) {
@@ -252,16 +610,7 @@ export function runAuditHygieneRegressionCheck(input: {
     if (event === undefined) continue;
     postEventsMap.set(event.id, event);
   }
-  for (const rawEv of Array.isArray(input.patch['events']) ? input.patch['events'] : []) {
-    if (!isPlainRecord(rawEv) || typeof rawEv['id'] !== 'string' || !rawEv['id'].trim()) {
-      continue;
-    }
-    const evId = rawEv['id'].trim();
-    touchedEventIds.add(evId);
-    const incomingParticipants = extractHygieneParticipants(rawEv['participants']);
-    for (const participant of incomingParticipants) {
-      touchedPersonIds.add(participant.person_id);
-    }
+  for (const { id: evId, raw: rawEv, incomingParticipants } of stagedEvents) {
     const existing = postEventsMap.get(evId);
     if (existing) {
       const mergedParticipants = mergeHygieneParticipants(existing.participants, incomingParticipants);
@@ -284,40 +633,8 @@ export function runAuditHygieneRegressionCheck(input: {
       }
     }
   }
-  for (const rawId of Array.isArray(input.patch['remove_event_ids']) ? input.patch['remove_event_ids'] : []) {
-    if (typeof rawId === 'string' && rawId.trim()) {
-      const trimmed = rawId.trim();
-      touchedEventIds.add(trimmed);
-      postEventsMap.delete(trimmed);
-    }
-  }
-
-  const removeKinshipEntries: RemoveKinshipEntry[] = [];
-  for (const rawEntry of Array.isArray(input.patch['remove_kinship']) ? input.patch['remove_kinship'] : []) {
-    if (!isPlainRecord(rawEntry)) {
-      continue;
-    }
-    const entry = toHygieneRemoveKinship(rawEntry);
-    if (!entry) {
-      continue;
-    }
-    touchedPersonIds.add(entry.from);
-    touchedPersonIds.add(entry.to);
-    removeKinshipEntries.push(entry);
-  }
-
-  const stagedKinshipEdges: KinshipEdge[] = [];
-  for (const rawEdge of Array.isArray(input.patch['kinship']) ? input.patch['kinship'] : []) {
-    if (!isPlainRecord(rawEdge)) {
-      continue;
-    }
-    const edge = toHygieneKinship(rawEdge);
-    if (!edge) {
-      continue;
-    }
-    touchedPersonIds.add(edge.from);
-    touchedPersonIds.add(edge.to);
-    stagedKinshipEdges.push(edge);
+  for (const removedId of removeEventIds) {
+    postEventsMap.delete(removedId);
   }
 
   let postKinship: readonly KinshipEdge[];

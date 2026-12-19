@@ -101,6 +101,8 @@ import {
   maxPossibleAgeYears,
   parseEdtfRange,
 } from './treeHygiene/dates.js';
+import { diffTreeHygieneWarnings } from './treeHygiene/diff.js';
+import type { TreeHygieneWarning } from './treeHygiene/types.js';
 import {
   findDuplicateResidenceSpans,
   scanPublicLivingNames,
@@ -1866,6 +1868,648 @@ describe('audit hygiene, chronology, citations, scans, overlaps report, and audi
     const categories = warnings.map((w) => w.category);
     expect(categories).toContain('duplicate_vital_event');
     expect(categories).toContain('parent_child_chronology');
+  });
+
+  it('matches full-archive analyzeTreeHygiene + diffTreeHygieneWarnings across all five categories and neighborhood edge cases', () => {
+    const backgroundPeople: RawPerson[] = [
+      makePerson({ id: 'p_bg_mom', full_name: 'Bg Mom', sex: 'F', birth_edtf: '1850', death_edtf: '1900' }),
+      makePerson({
+        id: 'p_bg_mom2',
+        full_name: 'Bg Mom Two',
+        sex: 'F',
+        birth_edtf: '1852',
+        death_edtf: '1905',
+      }),
+      makePerson({
+        id: 'p_bg_child',
+        full_name: 'Bg Child',
+        sex: 'M',
+        birth_edtf: '1905',
+        death_edtf: '1960',
+      }),
+    ];
+    const backgroundEvents: RawEvent[] = [
+      makeEvent({
+        id: 'evt_bg_placeholder',
+        title: 'Recorded event for Bg Child',
+        edtf_date: '1901',
+        participants: [{ person_id: 'p_bg_child', role: 'subject' }],
+      }),
+    ];
+    const backgroundKinship: KinshipEdge[] = [
+      { from: 'p_bg_mom', to: 'p_bg_child', relation: 'parent' },
+      { from: 'p_bg_mom2', to: 'p_bg_child', relation: 'parent' },
+    ];
+
+    // Scenario 1: Co-parent excess_parents on untouched child + adoption exception on another untouched child
+    {
+      const people: RawPerson[] = [
+        ...backgroundPeople,
+        makePerson({
+          id: 'p_target',
+          full_name: 'Alex Vance',
+          sex: 'U',
+          birth_edtf: '1870',
+          death_edtf: '1940',
+        }),
+        makePerson({
+          id: 'p_coparent',
+          full_name: 'Clara Vance',
+          sex: 'F',
+          birth_edtf: '1872',
+          death_edtf: '1945',
+        }),
+        makePerson({
+          id: 'p_untouched_child',
+          full_name: 'Sidney Vance',
+          sex: 'M',
+          birth_edtf: '1895',
+          death_edtf: '1965',
+        }),
+        makePerson({
+          id: 'p_bio_dad',
+          full_name: 'Henry Vance',
+          sex: 'M',
+          birth_edtf: '1869',
+          death_edtf: '1939',
+        }),
+        makePerson({
+          id: 'p_adopt_dad',
+          full_name: 'Arthur Vance',
+          sex: 'M',
+          birth_edtf: '1868',
+          death_edtf: '1938',
+        }),
+        makePerson({
+          id: 'p_adopt_child',
+          full_name: 'Eleanor Vance',
+          sex: 'F',
+          birth_edtf: '1898',
+          death_edtf: '1970',
+        }),
+      ];
+      const events: RawEvent[] = [
+        ...backgroundEvents,
+        makeEvent({
+          id: 'evt_adoption_eleanor',
+          title: 'Adoption of Eleanor Vance',
+          category: 'adoption',
+          edtf_date: '1902',
+          participants: [
+            { person_id: 'p_adopt_child', role: 'adoptee' },
+            { person_id: 'p_adopt_dad', role: 'adoptive_parent' },
+          ],
+        }),
+      ];
+      const kinship: KinshipEdge[] = [
+        ...backgroundKinship,
+        { from: 'p_target', to: 'p_untouched_child', relation: 'parent' },
+        { from: 'p_untouched_child', to: 'p_coparent', relation: 'child' },
+        { from: 'p_target', to: 'p_adopt_child', relation: 'parent' },
+        { from: 'p_bio_dad', to: 'p_adopt_child', relation: 'parent' },
+        { from: 'p_adopt_dad', to: 'p_adopt_child', relation: 'parent' },
+      ];
+      const patch = {
+        person_updates: { sex: 'F' },
+        events: [
+          {
+            id: 'evt_staged_placeholder',
+            title: 'Recorded event for Alex Vance',
+            edtf_date: '1910',
+            participants: [{ person_id: 'p_target', role: 'subject' }],
+          },
+        ],
+      };
+
+      const postPeople = people.map((p) => (p.id === 'p_target' ? { ...p, sex: 'F' } : p));
+      const postEvents: RawEvent[] = [
+        ...events,
+        makeEvent({
+          id: 'evt_staged_placeholder',
+          title: 'Recorded event for Alex Vance',
+          edtf_date: '1910',
+          participants: [{ person_id: 'p_target', role: 'subject' }],
+        }),
+      ];
+      const fullExpected = diffTreeHygieneWarnings({
+        preWarnings: analyzeTreeHygiene({ people, events, kinship }).warnings,
+        postWarnings: analyzeTreeHygiene({ people: postPeople, events: postEvents, kinship }).warnings,
+        touchedPersonIds: new Set(['p_target']),
+        touchedEventIds: new Set(['evt_staged_placeholder']),
+      });
+
+      const scopedTyped = runAuditHygieneRegressionCheck({
+        personId: 'p_target',
+        patch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+        typedLive: { people, events, kinship },
+      });
+      const scopedUntyped = runAuditHygieneRegressionCheck({
+        personId: 'p_target',
+        patch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+      });
+
+      expect(scopedTyped).toEqual(fullExpected);
+      expect(scopedUntyped).toEqual(fullExpected);
+      expect(scopedTyped.map((w) => w.category)).toEqual(['excess_parents', 'placeholder_event']);
+      expect(scopedTyped[0]?.message).toContain('Clara Vance (p_coparent)');
+      expect(scopedTyped[0]?.message).toContain('Alex Vance (p_target)');
+    }
+
+    // Scenario 2: Birth/death event date fallbacks (order preservation) + event removal
+    {
+      const people: RawPerson[] = [
+        ...backgroundPeople,
+        makePerson({ id: 'p_parent', full_name: 'Martin Vance', sex: 'M', birth_edtf: '', death_edtf: '' }),
+        makePerson({
+          id: 'p_child_fb',
+          full_name: 'Jane Vance',
+          sex: 'F',
+          birth_edtf: '',
+          death_edtf: '1970',
+        }),
+      ];
+      const events: RawEvent[] = [
+        ...backgroundEvents,
+        makeEvent({
+          id: 'evt_p_birth_1',
+          title: 'Birth of Martin Vance',
+          category: 'birth',
+          edtf_date: '1880',
+          participants: [{ person_id: 'p_parent', role: 'birth_subject' }],
+        }),
+        makeEvent({
+          id: 'evt_p_birth_2',
+          title: 'Second Birth of Martin Vance',
+          category: 'birth',
+          edtf_date: '1912',
+          participants: [{ person_id: 'p_parent', role: 'birth_subject' }],
+        }),
+        makeEvent({
+          id: 'evt_c_birth_1',
+          title: 'Birth of Jane Vance',
+          category: 'birth',
+          edtf_date: '1918',
+          participants: [{ person_id: 'p_child_fb', role: 'birth_subject' }],
+        }),
+        makeEvent({
+          id: 'evt_c_birth_2',
+          title: 'Delayed Birth of Jane Vance',
+          category: 'birth',
+          edtf_date: '1935',
+          participants: [{ person_id: 'p_child_fb', role: 'birth_subject' }],
+        }),
+      ];
+      const kinship: KinshipEdge[] = [
+        ...backgroundKinship,
+        { from: 'p_parent', to: 'p_child_fb', relation: 'parent' },
+      ];
+      const patch = {
+        remove_event_ids: ['evt_p_birth_1'],
+        events: [
+          {
+            id: 'evt_p_death_1',
+            title: 'Death of Martin Vance',
+            category: 'death',
+            edtf_date: '1915',
+            participants: [{ person_id: 'p_parent', role: 'death_subject' }],
+          },
+        ],
+      };
+
+      const postEvents = [
+        ...events.filter((e) => e.id !== 'evt_p_birth_1'),
+        makeEvent({
+          id: 'evt_p_death_1',
+          title: 'Death of Martin Vance',
+          category: 'death',
+          edtf_date: '1915',
+          participants: [{ person_id: 'p_parent', role: 'death_subject' }],
+        }),
+      ];
+      const fullExpected = diffTreeHygieneWarnings({
+        preWarnings: analyzeTreeHygiene({ people, events, kinship }).warnings,
+        postWarnings: analyzeTreeHygiene({ people, events: postEvents, kinship }).warnings,
+        touchedPersonIds: new Set(['p_parent']),
+        touchedEventIds: new Set(['evt_p_birth_1', 'evt_p_death_1']),
+      });
+
+      const scopedTyped = runAuditHygieneRegressionCheck({
+        personId: 'p_parent',
+        patch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+        typedLive: { people, events, kinship },
+      });
+      const scopedUntyped = runAuditHygieneRegressionCheck({
+        personId: 'p_parent',
+        patch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+      });
+
+      expect(scopedTyped).toEqual(fullExpected);
+      expect(scopedUntyped).toEqual(fullExpected);
+      expect(scopedTyped.every((w) => w.category === 'parent_child_chronology')).toBe(true);
+      expect(scopedTyped).toHaveLength(2);
+    }
+
+    // Scenario 3: Marriage chronology + duplicate marriage with untouched spouse whose birth event precedes the marriage event
+    {
+      const people: RawPerson[] = [
+        ...backgroundPeople,
+        makePerson({
+          id: 'p_bride',
+          full_name: 'Nora Vance',
+          sex: 'F',
+          birth_edtf: '1880',
+          death_edtf: '1950',
+        }),
+        makePerson({ id: 'p_groom', full_name: 'Owen Garcia', sex: 'M', birth_edtf: '', death_edtf: '1955' }),
+      ];
+      const events: RawEvent[] = [
+        ...backgroundEvents,
+        // Appears BEFORE the marriage event to verify spouse re-filtering preserves earlier events
+        makeEvent({
+          id: 'evt_groom_birth',
+          title: 'Birth of Owen Garcia',
+          category: 'birth',
+          edtf_date: '1885',
+          participants: [{ person_id: 'p_groom', role: 'birth_subject' }],
+        }),
+        makeEvent({
+          id: 'evt_marr_existing',
+          title: 'Marriage of Nora Vance and Owen Garcia',
+          category: 'marriage',
+          edtf_date: '1908',
+          participants: [
+            { person_id: 'p_bride', role: 'bride' },
+            { person_id: 'p_groom', role: 'groom' },
+          ],
+        }),
+      ];
+      const kinship: KinshipEdge[] = [...backgroundKinship];
+      // Patch touches p_bride (via person_updates) and adds a second marriage event at 1894 (child marriage for Owen Garcia + duplicate marriage)
+      const patch = {
+        person_updates: { birth_edtf: '1882' },
+        events: [
+          {
+            id: 'evt_marr_dup',
+            title: 'Marriage of Nora Vance and Owen Garcia',
+            category: 'marriage',
+            edtf_date: '1894',
+            participants: [
+              { person_id: 'p_bride', role: 'bride' },
+              { person_id: 'p_groom', role: 'groom' },
+            ],
+          },
+        ],
+      };
+
+      const postPeople = people.map((p) => (p.id === 'p_bride' ? { ...p, birth_edtf: '1882' } : p));
+      const postEvents: RawEvent[] = [
+        ...events,
+        makeEvent({
+          id: 'evt_marr_dup',
+          title: 'Marriage of Nora Vance and Owen Garcia',
+          category: 'marriage',
+          edtf_date: '1894',
+          participants: [
+            { person_id: 'p_bride', role: 'bride' },
+            { person_id: 'p_groom', role: 'groom' },
+          ],
+        }),
+      ];
+      const fullExpected = diffTreeHygieneWarnings({
+        preWarnings: analyzeTreeHygiene({ people, events, kinship }).warnings,
+        postWarnings: analyzeTreeHygiene({ people: postPeople, events: postEvents, kinship }).warnings,
+        touchedPersonIds: new Set(['p_bride', 'p_groom']),
+        touchedEventIds: new Set(['evt_marr_dup']),
+      });
+
+      const scopedTyped = runAuditHygieneRegressionCheck({
+        personId: 'p_bride',
+        patch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+        typedLive: { people, events, kinship },
+      });
+      const scopedUntyped = runAuditHygieneRegressionCheck({
+        personId: 'p_bride',
+        patch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+      });
+
+      expect(scopedTyped).toEqual(fullExpected);
+      expect(scopedUntyped).toEqual(fullExpected);
+      expect(scopedTyped.map((w) => w.category)).toContain('child_marriage');
+      expect(scopedTyped.map((w) => w.category)).toContain('duplicate_vital_event');
+      const dupWarning = scopedTyped.find((w) => w.category === 'duplicate_vital_event');
+      expect(dupWarning?.message).toContain('Owen Garcia (p_groom)');
+
+      // Also verify marriage co-participant discovery when the patch does NOT list p_groom at all
+      const brideOnlyPatch = {
+        person_updates: { birth_edtf: '1900' },
+      };
+      const brideOnlyPostPeople = people.map((p) => (p.id === 'p_bride' ? { ...p, birth_edtf: '1900' } : p));
+      const brideOnlyExpected = diffTreeHygieneWarnings({
+        preWarnings: analyzeTreeHygiene({ people, events, kinship }).warnings,
+        postWarnings: analyzeTreeHygiene({ people: brideOnlyPostPeople, events, kinship }).warnings,
+        touchedPersonIds: new Set(['p_bride']),
+        touchedEventIds: new Set(),
+      });
+      const brideOnlyTyped = runAuditHygieneRegressionCheck({
+        personId: 'p_bride',
+        patch: brideOnlyPatch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+        typedLive: { people, events, kinship },
+      });
+      const brideOnlyUntyped = runAuditHygieneRegressionCheck({
+        personId: 'p_bride',
+        patch: brideOnlyPatch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+      });
+      expect(brideOnlyTyped).toEqual(brideOnlyExpected);
+      expect(brideOnlyUntyped).toEqual(brideOnlyExpected);
+      expect(brideOnlyTyped.map((w) => w.category)).toEqual(['child_marriage']);
+
+      // Verify updating an existing event without repeating participants pulls existing participants into touchedPersonIds
+      const updateExistingEventPatch = {
+        events: [
+          {
+            id: 'evt_marr_existing',
+            edtf_date: '1894',
+          },
+        ],
+      };
+      const updatedExistingPostEvents = events.map((e) =>
+        e.id === 'evt_marr_existing' ? { ...e, edtf_date: '1894' } : e
+      );
+      const updatedExistingExpected = diffTreeHygieneWarnings({
+        preWarnings: analyzeTreeHygiene({ people, events, kinship }).warnings,
+        postWarnings: analyzeTreeHygiene({ people, events: updatedExistingPostEvents, kinship }).warnings,
+        touchedPersonIds: new Set(['p_bride', 'p_groom']),
+        touchedEventIds: new Set(['evt_marr_existing']),
+      });
+      const updatedExistingTyped = runAuditHygieneRegressionCheck({
+        personId: 'p_bride',
+        patch: updateExistingEventPatch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+        typedLive: { people, events, kinship },
+      });
+      const updatedExistingUntyped = runAuditHygieneRegressionCheck({
+        personId: 'p_bride',
+        patch: updateExistingEventPatch,
+        livePeople: people as unknown as Record<string, unknown>[],
+        liveEvents: events as unknown as Record<string, unknown>[],
+        liveKinship: kinship as unknown as Record<string, unknown>[],
+      });
+      expect(updatedExistingTyped).toEqual(updatedExistingExpected);
+      expect(updatedExistingUntyped).toEqual(updatedExistingExpected);
+      expect(updatedExistingTyped.map((w) => w.category)).toEqual(['child_marriage']);
+      expect(updatedExistingTyped[0]?.personIds).toEqual(['p_groom']);
+    }
+
+    // Scenario 4: Differential equivalence across add/edit/delete/kinship-remove/cross-link mutations
+    {
+      const people: RawPerson[] = [
+        ...backgroundPeople,
+        makePerson({
+          id: 'p_mom',
+          full_name: 'Hannah Reed',
+          sex: 'F',
+          birth_edtf: '',
+          death_edtf: '',
+        }),
+        makePerson({
+          id: 'p_dad',
+          full_name: 'Samuel Reed',
+          sex: 'M',
+          birth_edtf: '1875',
+          death_edtf: '1940',
+        }),
+        makePerson({
+          id: 'p_stepdad',
+          full_name: 'Thomas Reed',
+          sex: 'M',
+          birth_edtf: '1876',
+          death_edtf: '1945',
+        }),
+        makePerson({
+          id: 'p_kid',
+          full_name: 'Lucy Reed',
+          sex: 'F',
+          birth_edtf: '1900',
+          death_edtf: '1975',
+        }),
+        makePerson({
+          id: 'p_partner',
+          full_name: 'Walter Reed',
+          sex: 'M',
+          birth_edtf: '1898',
+          death_edtf: '1965',
+        }),
+      ];
+      const events: RawEvent[] = [
+        ...backgroundEvents,
+        makeEvent({
+          id: 'evt_mom_birth',
+          title: 'Birth of Hannah Reed',
+          category: 'birth',
+          edtf_date: '1878',
+          participants: [{ person_id: 'p_mom', role: 'birth_subject' }],
+        }),
+        makeEvent({
+          id: 'evt_mom_death',
+          title: 'Death of Hannah Reed',
+          category: 'death',
+          edtf_date: '1902',
+          participants: [{ person_id: 'p_mom', role: 'death_subject' }],
+        }),
+        makeEvent({
+          id: 'evt_kid_adopt',
+          title: 'Adoption of Lucy Reed',
+          category: 'adoption',
+          edtf_date: '1904',
+          participants: [
+            { person_id: 'p_kid', role: 'adoptee' },
+            { person_id: 'p_stepdad', role: 'adoptive_parent' },
+          ],
+        }),
+        makeEvent({
+          id: 'evt_gathering',
+          title: 'Family gathering for Lucy Reed and Walter Reed',
+          category: 'social',
+          edtf_date: '1909',
+          participants: [
+            { person_id: 'p_kid', role: 'bride' },
+            { person_id: 'p_partner', role: 'groom' },
+          ],
+        }),
+        makeEvent({
+          id: 'evt_existing_marr',
+          title: 'Marriage of Lucy Reed and Walter Reed',
+          category: 'marriage',
+          edtf_date: '1920',
+          participants: [
+            { person_id: 'p_kid', role: 'bride' },
+            { person_id: 'p_partner', role: 'groom' },
+          ],
+        }),
+      ];
+      const kinship: KinshipEdge[] = [
+        ...backgroundKinship,
+        { from: 'p_mom', to: 'p_kid', relation: 'parent' },
+        { from: 'p_kid', to: 'p_mom', relation: 'child' },
+        { from: 'p_dad', to: 'p_kid', relation: 'parent' },
+        { from: 'p_kid', to: 'p_dad', relation: 'child' },
+        { from: 'p_stepdad', to: 'p_kid', relation: 'parent', family_xref: 'F_ADOPT' },
+        { from: 'p_kid', to: 'p_stepdad', relation: 'child', family_xref: 'F_ADOPT' },
+      ];
+
+      const assertParity = (
+        personId: string,
+        patch: Record<string, unknown>,
+        postState: {
+          people: RawPerson[];
+          events: RawEvent[];
+          kinship: KinshipEdge[];
+          touchedPersonIds: string[];
+          touchedEventIds: string[];
+        }
+      ): TreeHygieneWarning[] => {
+        const expected = diffTreeHygieneWarnings({
+          preWarnings: analyzeTreeHygiene({ people, events, kinship }).warnings,
+          postWarnings: analyzeTreeHygiene({
+            people: postState.people,
+            events: postState.events,
+            kinship: postState.kinship,
+          }).warnings,
+          touchedPersonIds: new Set(postState.touchedPersonIds),
+          touchedEventIds: new Set(postState.touchedEventIds),
+        });
+        const typedRes = runAuditHygieneRegressionCheck({
+          personId,
+          patch,
+          livePeople: people as unknown as Record<string, unknown>[],
+          liveEvents: events as unknown as Record<string, unknown>[],
+          liveKinship: kinship as unknown as Record<string, unknown>[],
+          typedLive: { people, events, kinship },
+        });
+        const untypedRes = runAuditHygieneRegressionCheck({
+          personId,
+          patch,
+          livePeople: people as unknown as Record<string, unknown>[],
+          liveEvents: events as unknown as Record<string, unknown>[],
+          liveKinship: kinship as unknown as Record<string, unknown>[],
+        });
+        expect(typedRes).toEqual(expected);
+        expect(untypedRes).toEqual(expected);
+        return typedRes;
+      };
+
+      // 4a. Upward child -> parent event fallback: editing child birth date after mother's event-only death date
+      const afterMomDeathWarnings = assertParity(
+        'p_kid',
+        { person_updates: { birth_edtf: '1905' } },
+        {
+          people: people.map((p) => (p.id === 'p_kid' ? { ...p, birth_edtf: '1905' } : p)),
+          events,
+          kinship,
+          touchedPersonIds: ['p_kid'],
+          touchedEventIds: [],
+        }
+      );
+      expect(afterMomDeathWarnings.map((w) => w.category)).toEqual(['parent_child_chronology']);
+
+      // 4b. Deleting adoption event + replacing adoptive kinship edge with non-adoptive edge exposes excess_parents
+      const removedAdoptWarnings = assertParity(
+        'p_kid',
+        {
+          remove_event_ids: ['evt_kid_adopt'],
+          remove_kinship: [
+            { from: 'p_stepdad', to: 'p_kid', relation: 'parent', family_xref: 'F_ADOPT', symmetric: true },
+          ],
+          kinship: [{ from: 'p_stepdad', to: 'p_kid', relation: 'parent', family_xref: 'F_BIO' }],
+        },
+        {
+          people,
+          events: events.filter((e) => e.id !== 'evt_kid_adopt'),
+          kinship: [
+            ...kinship.filter((e) => e.family_xref !== 'F_ADOPT'),
+            { from: 'p_stepdad', to: 'p_kid', relation: 'parent', family_xref: 'F_BIO' },
+          ],
+          touchedPersonIds: ['p_kid', 'p_stepdad'],
+          touchedEventIds: ['evt_kid_adopt'],
+        }
+      );
+      expect(removedAdoptWarnings.map((w) => w.category)).toEqual(['excess_parents']);
+
+      // 4c. Retitling an existing non-marriage event into a marriage event without repeating participants
+      const retitledMarriageWarnings = assertParity(
+        'p_kid',
+        {
+          events: [{ id: 'evt_gathering', title: 'Marriage of Lucy Reed and Walter Reed' }],
+        },
+        {
+          people,
+          events: events.map((e) =>
+            e.id === 'evt_gathering' ? { ...e, title: 'Marriage of Lucy Reed and Walter Reed' } : e
+          ),
+          kinship,
+          touchedPersonIds: ['p_kid', 'p_partner'],
+          touchedEventIds: ['evt_gathering'],
+        }
+      );
+      expect(retitledMarriageWarnings.map((w) => w.category)).toEqual([
+        'child_marriage',
+        'child_marriage',
+        'duplicate_vital_event',
+      ]);
+
+      // 4d. Adding a brand-new person + parent edge creates excess_parents and parent_child_chronology
+      const newPerson = makePerson({
+        id: 'p_extra_mom',
+        full_name: 'Martha Reed',
+        sex: 'F',
+        birth_edtf: '1895',
+        death_edtf: '1960',
+      });
+      const addedParentWarnings = assertParity(
+        'p_kid',
+        {
+          people: [newPerson],
+          kinship: [{ from: 'p_extra_mom', to: 'p_kid', relation: 'parent' }],
+        },
+        {
+          people: [...people, newPerson],
+          events,
+          kinship: [...kinship, { from: 'p_extra_mom', to: 'p_kid', relation: 'parent' }],
+          touchedPersonIds: ['p_kid', 'p_extra_mom'],
+          touchedEventIds: [],
+        }
+      );
+      expect(addedParentWarnings.map((w) => w.category)).toEqual([
+        'excess_parents',
+        'parent_child_chronology',
+      ]);
+    }
   });
 
   it('checks chronology errors and warnings for inverted/implausible lifespans, staged relatives, and labeled census/context events', () => {
