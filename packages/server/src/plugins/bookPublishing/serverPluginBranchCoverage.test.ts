@@ -26,15 +26,12 @@ import {
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
-  type BookPublisherProvider,
-  type BookShippingAddress,
-  type CloudflareBrowserBinding,
-  computeCoverDimensionsOffline,
   createBookPublishingServerPlugin,
-  createDeterministicPdfRenderer,
-  createMockBookPublisherAdapter,
-  signLuluWebhookHmacHex,
 } from '../bookPublishing.js';
+import { computeCoverDimensionsOffline } from './geometry.js';
+import { type CloudflareBrowserBinding, createDeterministicPdfRenderer } from './pdfEngine.js';
+import { createMockBookPublisherAdapter, signLuluWebhookHmacHex } from './publishers.js';
+import type { BookPublisherProvider, BookShippingAddress } from './types.js';
 
 const SESSION_SECRET = 'test-book-publishing-branch-secret-32-chars!!';
 

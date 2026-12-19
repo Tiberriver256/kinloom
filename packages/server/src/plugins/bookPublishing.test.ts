@@ -18,6 +18,46 @@ import type { FixedClock } from '../adapters/systemClock.js';
 import { base64UrlEncodeString, hmacSignBase64Url, sha256Hex } from '../crypto.js';
 import { createKinloomServer } from '../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../http/session.js';
+import { compileArchivalBook } from './bookPublishing/compiler.js';
+import {
+  BOOK_TRIM_PRESETS,
+  computeCoverDimensionsOffline,
+  computeInsideGutterIn,
+  computeInteriorGeometry,
+  computeOfflineSpineWidthIn,
+  evaluateImageDpi,
+  inchesToMm,
+  normalizeBookPageCount,
+  resolveLuluPodPackageId,
+} from './bookPublishing/geometry.js';
+import {
+  InMemoryBookPublishingJobsStore,
+  isMissingBookPublishingTableError,
+  SqlBookPublishingJobsStore,
+} from './bookPublishing/jobsStore.js';
+import {
+  CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
+  type CloudflareBrowserBinding,
+  createCloudflareBrowserBindingPdfRenderer,
+  createCloudflareBrowserPdfRenderer,
+  createDeterministicPdfRenderer,
+  encodePdfLiteralString,
+  inspectPdfPrepress,
+  isCloudflareBrowserQuickActionBinding,
+  stampPdfPrepressBoxes,
+} from './bookPublishing/pdfEngine.js';
+import { BookPrivacyError, runBookPrivacyGate } from './bookPublishing/privacyGate.js';
+import {
+  createLuluBookPublisherAdapter,
+  createMockBookPublisherAdapter,
+  LULU_PRODUCTION_BASE_URL,
+  LULU_SANDBOX_BASE_URL,
+  mapLuluStatusToBookPrintJobStatus,
+  parseDecimalDollarsToCents,
+  signLuluWebhookHmacHex,
+  verifyLuluWebhookHmac,
+} from './bookPublishing/publishers.js';
+import type { BookPhysicalSpec, BookShippingAddress, PdfRendererPort } from './bookPublishing/types.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_ROUTE,
   BOOK_PUBLISHING_COMPILE_ROUTE,
@@ -28,42 +68,7 @@ import {
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
-  BOOK_TRIM_PRESETS,
-  type BookPhysicalSpec,
-  BookPrivacyError,
-  type BookShippingAddress,
-  CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
-  type CloudflareBrowserBinding,
-  compileArchivalBook,
-  computeCoverDimensionsOffline,
-  computeInsideGutterIn,
-  computeInteriorGeometry,
-  computeOfflineSpineWidthIn,
   createBookPublishingServerPlugin,
-  createCloudflareBrowserBindingPdfRenderer,
-  createCloudflareBrowserPdfRenderer,
-  createDeterministicPdfRenderer,
-  createLuluBookPublisherAdapter,
-  createMockBookPublisherAdapter,
-  encodePdfLiteralString,
-  evaluateImageDpi,
-  InMemoryBookPublishingJobsStore,
-  inchesToMm,
-  inspectPdfPrepress,
-  isCloudflareBrowserQuickActionBinding,
-  isMissingBookPublishingTableError,
-  LULU_PRODUCTION_BASE_URL,
-  LULU_SANDBOX_BASE_URL,
-  mapLuluStatusToBookPrintJobStatus,
-  normalizeBookPageCount,
-  type PdfRendererPort,
-  parseDecimalDollarsToCents,
-  resolveLuluPodPackageId,
-  runBookPrivacyGate,
-  SqlBookPublishingJobsStore,
-  signLuluWebhookHmacHex,
-  stampPdfPrepressBoxes,
-  verifyLuluWebhookHmac,
 } from './bookPublishing.js';
 
 const SESSION_SECRET = 'test-book-publishing-secret-at-least-32-chars!!';

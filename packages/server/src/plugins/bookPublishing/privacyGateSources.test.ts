@@ -11,15 +11,12 @@ import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import type { FixedClock } from '../../adapters/systemClock.js';
 import { createKinloomServer } from '../../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
-import {
-  BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
-  createBookPublishingServerPlugin,
-  createDeterministicPdfRenderer,
-} from '../bookPublishing.js';
+import { BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE, createBookPublishingServerPlugin } from '../bookPublishing.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { compileArchivalBook } from './compiler.js';
 import { compileArchivalBookEpub } from './epubEngine.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
+import { createDeterministicPdfRenderer } from './pdfEngine.js';
 import { runBookPrivacyGate } from './privacyGate.js';
 import { emitTypstVolumeFromIr } from './typstEmitter.js';
 
