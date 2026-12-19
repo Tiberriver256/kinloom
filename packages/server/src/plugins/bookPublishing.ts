@@ -25,7 +25,6 @@ export {
 export { parseImageBytesDimensions } from './bookPublishing/bookDataModel.js';
 export { type CompileBookIrOptions, compileBookIr } from './bookPublishing/bookIrCompiler.js';
 export { compileArchivalBook, renderBookCoverHtml } from './bookPublishing/compiler.js';
-export { type CompiledBookEpub, compileArchivalBookEpub } from './bookPublishing/epubEngine.js';
 export {
   buildFallbackEpubCoverPng,
   buildFallbackEpubCoverPngAsync,
