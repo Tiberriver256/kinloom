@@ -12,46 +12,52 @@ import {
 import { isPlainRecord } from '../../runtime/primitives.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
 import {
-  assertAllowedFamilySearchUrl,
-  assertValidBinaryDownloadResponse,
-  buildCatalogSearchQuery,
   buildDasFilmErrorHint,
-  buildRecordRequestUrl,
-  buildSearchQueryParams,
-  computeRateLimitDelayMs,
   type DasFrameIdentity,
-  detectFamilySearchChallenge,
-  detectFamilySearchLoginRedirect,
-  extractArkFromText,
-  extractArtifactUrlFromMemoryPayload,
   extractDasFrameIdentityFromName,
   extractDasFrameIdentityFromNode,
   extractDasNodeArk,
-  extractForwardedPersonPid,
   extractRecordImageNavigation,
-  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
+  parseDasFilmChildrenResponse,
+  parseDasParentsResponse,
+  parseFilmTarget,
+  parseMemoryDownloadTarget,
+  resolveAdjacentRecordImageArkByLinks,
+  resolveDasNodeDownload,
+  resolveFamilySearchFilm,
+  resolveRecordImageDownload,
+} from './dasFilm.js';
+import {
+  extractArtifactUrlFromMemoryPayload,
   normalizeAncestryResponse,
-  normalizeCatalogItemResponse,
-  normalizeCatalogResponse,
   normalizeCurrentUser,
   normalizeMemoriesResponse,
   normalizePersonResponse,
   normalizeRecordResponse,
   normalizeSearchResponse,
   normalizeSourcesResponse,
-  parseCatalogIdTarget,
-  parseDasFilmChildrenResponse,
-  parseDasParentsResponse,
-  parseFilmTarget,
-  parseMemoryDownloadTarget,
+} from './gedcomxNormalizers.js';
+import {
+  assertAllowedFamilySearchUrl,
+  buildRecordRequestUrl,
+  extractArkFromText,
+  extractForwardedPersonPid,
   parseRecordTarget,
-  resolveAdjacentRecordImageArkByLinks,
-  resolveCatalogFilmNumbers,
-  resolveDasNodeDownload,
-  resolveFamilySearchFilm,
-  resolveRecordImageDownload,
   validatePid,
-} from './domain.js';
+} from './identifiers.js';
+import {
+  normalizeCatalogItemResponse,
+  normalizeCatalogResponse,
+  parseCatalogIdTarget,
+} from './marcCatalog.js';
+import {
+  assertValidBinaryDownloadResponse,
+  computeRateLimitDelayMs,
+  detectFamilySearchChallenge,
+  detectFamilySearchLoginRedirect,
+  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
+} from './rateLimitAndBinary.js';
+import { buildCatalogSearchQuery, buildSearchQueryParams, resolveCatalogFilmNumbers } from './searchQuery.js';
 import { assertInteractiveHuman, INTERACTIVE_LOGIN_ACTION, saveSession } from './session.js';
 import {
   FAMILYSEARCH_ENDPOINTS,

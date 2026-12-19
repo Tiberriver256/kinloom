@@ -19,51 +19,55 @@ import {
   isTransientBridgeOrCdpError,
 } from './bridge.js';
 import {
-  assertAllowedFamilySearchUrl,
-  assertValidBinaryDownloadResponse,
   buildDasFilmErrorHint,
   buildRecordImageDirectDownloadUrl,
-  buildRecordRequestUrl,
-  buildSearchQueryParams,
-  computeRateLimitDelayMs,
   type DasFrameIdentity,
-  detectFamilySearchChallenge,
-  detectFamilySearchLoginRedirect,
-  extractArkFromText,
-  extractArtifactUrlFromMemoryPayload,
   extractDasFrameIdentityFromName,
   extractDasFrameIdentityFromNode,
   extractDasNodeArk,
-  extractForwardedPersonPid,
   extractRecordImageNavigation,
-  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
+  parseDasFilmChildrenResponse,
+  parseDasParentsResponse,
+  parseFilmTarget,
+  parseMemoryDownloadTarget,
+  resolveAdjacentRecordImageArkByLinks,
+  resolveDasNodeDownload,
+  resolveFamilySearchFilm,
+  resolveRecordImageDownload,
+} from './dasFilm.js';
+import {
+  extractArtifactUrlFromMemoryPayload,
   isExplicitlySignedOutUserPayload,
   normalizeAncestryResponse,
-  normalizeCatalogItemResponse,
-  normalizeCatalogResponse,
   normalizeCurrentUser,
   normalizeMemoriesResponse,
   normalizePersonResponse,
   normalizeRecordResponse,
   normalizeSearchResponse,
-  normalizeServiceAncestryResponse,
-  normalizeServiceMemoriesResponse,
-  normalizeServicePersonResponse,
-  normalizeServiceSourcesResponse,
   normalizeSourcesResponse,
-  parseCatalogIdTarget,
-  parseDasFilmChildrenResponse,
-  parseDasParentsResponse,
-  parseFilmTarget,
-  parseMemoryDownloadTarget,
+} from './gedcomxNormalizers.js';
+import {
+  assertAllowedFamilySearchUrl,
+  buildRecordRequestUrl,
+  extractArkFromText,
+  extractForwardedPersonPid,
   parseRecordTarget,
-  resolveAdjacentRecordImageArkByLinks,
-  resolveDasNodeDownload,
-  resolveFamilySearchFilm,
-  resolveRecordImageDownload,
   validatePid,
-} from './domain.js';
+} from './identifiers.js';
+import {
+  normalizeCatalogItemResponse,
+  normalizeCatalogResponse,
+  parseCatalogIdTarget,
+} from './marcCatalog.js';
 import { buildCatalogItemRequestUrl, buildCatalogRequestUrl } from './oauth.js';
+import {
+  assertValidBinaryDownloadResponse,
+  computeRateLimitDelayMs,
+  detectFamilySearchChallenge,
+  detectFamilySearchLoginRedirect,
+  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
+} from './rateLimitAndBinary.js';
+import { buildSearchQueryParams } from './searchQuery.js';
 import {
   assertInteractiveHuman,
   ensurePrivateDir,
@@ -88,6 +92,12 @@ import {
   type HeadedBrowserHandle,
   type StoredBrowserSession,
 } from './types.js';
+import {
+  normalizeServiceAncestryResponse,
+  normalizeServiceMemoriesResponse,
+  normalizeServicePersonResponse,
+  normalizeServiceSourcesResponse,
+} from './webServiceNormalizers.js';
 
 const GEDCOMX_JSON_ACCEPT = 'application/x-gedcomx-v1+json';
 const GEDCOMX_ATOM_ACCEPT = 'application/x-gedcomx-atom+json';

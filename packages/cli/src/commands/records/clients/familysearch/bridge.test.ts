@@ -4,52 +4,51 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRecordContext, type RecordCommandContext } from '../../runtime/types.js';
+import { createFamilySearchCommand } from '../familysearch.js';
 import {
   BRIDGE_ENV_START_TIMEOUT_MS_VAR,
   BRIDGE_TRANSIENT_BASE_DELAY_MS,
   BRIDGE_TRANSIENT_MAX_DELAY_MS,
   BRIDGE_TRANSIENT_MAX_RETRIES,
-  type BridgeDaemonSpawner,
   type BridgeServerHandle,
   buildBridgeSpawnArgs,
   callBridgeRpc,
   cleanupBridgeFiles,
   computeTransientRetryDelayMs,
   createBridgeClientHandle,
-  createFamilySearchCommand,
   DEFAULT_BRIDGE_IDLE_TIMEOUT_MS,
   DEFAULT_BRIDGE_READY_TIMEOUT_MS,
-  defaultHeadedBrowserFactory,
   ensureBridgeRunning,
-  FAMILYSEARCH_LIVING_WARNING,
-  FamilySearchError,
-  type HeadedBrowserFactory,
-  type HeadedBrowserFetchResponse,
   inspectBridgeStatus,
   isBridgeDisabled,
   isTransientBridgeOrCdpError,
-  loadSession,
   MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS,
   MAX_ENV_BRIDGE_START_TIMEOUT_MS,
   MIN_ENV_BRIDGE_IDLE_TIMEOUT_MS,
   MIN_ENV_BRIDGE_START_TIMEOUT_MS,
-  type PlaywrightHeadedModule,
   pingBridge,
   readBridgeMetadata,
-  redactFamilySearchSecrets,
-  renderFamilySearchRootHelp,
   resolveBridgeCliEntry,
   resolveBridgeIdleTimeoutMs,
   resolveBridgeLockPath,
   resolveBridgeMetadataPath,
   resolveBridgeSocketPath,
   resolveBridgeStartTimeoutMs,
-  saveSession,
   startFamilySearchBridgeServer,
   stopRunningBridge,
   verifyBridgeAuthToken,
   writeBridgeMetadata,
-} from '../familysearch.js';
+} from './bridge.js';
+import { defaultHeadedBrowserFactory, type PlaywrightHeadedModule } from './browserTransport.js';
+import { renderFamilySearchRootHelp } from './commands.js';
+import { loadSession, redactFamilySearchSecrets, saveSession } from './session.js';
+import {
+  type BridgeDaemonSpawner,
+  FAMILYSEARCH_LIVING_WARNING,
+  FamilySearchError,
+  type HeadedBrowserFactory,
+  type HeadedBrowserFetchResponse,
+} from './types.js';
 
 const tempDirs: string[] = [];
 const activeServers: BridgeServerHandle[] = [];

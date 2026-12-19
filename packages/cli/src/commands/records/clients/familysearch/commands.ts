@@ -38,36 +38,34 @@ import {
   runBrowserLogin,
 } from './browserTransport.js';
 import {
-  assertValidRecordsSearchParams,
-  buildDownloadOutputFilename,
   buildFilmFrameViewerUrl,
   buildFilmViewerUrl,
-  checkDownloadExtensionMismatch,
-  computeDossierPrivacyWarning,
-  computeDossierSourceMemoryIds,
   extractDasFrameIdentityFromName,
-  normalizeCatalogFilmNumber,
-  normalizeSearchDgs,
-  normalizeSearchEventType,
   type ParsedMemoryDownloadTarget,
-  parseArkOrUrl,
-  parseCatalogIdTarget,
   parseFilmTarget,
   parseMemoryDownloadTarget,
-  parseRecordTarget,
-  parseYearOrRange,
   resolveDownloadFrameIdentity,
   resolveDownloadTargetsWithImages,
   resolveDownloadTargetWithImage,
-  validateCollectionId,
-  validatePid,
-} from './domain.js';
+} from './dasFilm.js';
+import { computeDossierPrivacyWarning, computeDossierSourceMemoryIds } from './gedcomxNormalizers.js';
+import { parseArkOrUrl, parseRecordTarget, validatePid } from './identifiers.js';
+import { parseCatalogIdTarget } from './marcCatalog.js';
 import {
   createOAuthTransport,
   runOAuthLogin,
   runPublicCatalogFetch,
   runPublicCatalogItemFetch,
 } from './oauth.js';
+import { buildDownloadOutputFilename, checkDownloadExtensionMismatch } from './rateLimitAndBinary.js';
+import {
+  assertValidRecordsSearchParams,
+  normalizeCatalogFilmNumber,
+  normalizeSearchDgs,
+  normalizeSearchEventType,
+  parseYearOrRange,
+  validateCollectionId,
+} from './searchQuery.js';
 import {
   assertInteractiveHuman,
   clearSession,
