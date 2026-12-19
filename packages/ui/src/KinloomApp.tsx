@@ -18,10 +18,8 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router-dom';
-import { registerKinloomServiceWorker } from './browser/registerServiceWorker.js';
 import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
-import { BlankScreenWatchdog } from './components/BlankScreenWatchdog.js';
 import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
 import { lazyImport } from './components/lazyImport.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
@@ -35,7 +33,7 @@ import type {
 import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
 import { useArchiveUi } from './context/ArchiveUiContext.js';
-import { useOptionalOnboarding } from './context/OnboardingContext.js';
+import { ShellOnboardingDrawerContext, useOptionalOnboarding } from './context/OnboardingContext.js';
 import { useDocumentTitle } from './hooks/useDocumentTitle.js';
 import { useThemePreference } from './hooks/useThemePreference.js';
 import { cx } from './lib/cx.js';
@@ -112,6 +110,10 @@ const LazyAuthStatusBanner = lazyImport(async () => {
   const module = await import('./components/wiki/AuthStatusBanner.js');
   return { default: module.AuthStatusBanner };
 });
+const LazyBlankScreenWatchdog = lazyImport(async () => {
+  const module = await import('./components/BlankScreenWatchdog.js');
+  return { default: module.BlankScreenWatchdog };
+});
 const LazyPrivateArchiveGate = lazyImport(async () => {
   const module = await import('./components/wiki/PrivateArchiveGate.js');
   return { default: module.PrivateArchiveGate };
@@ -131,6 +133,10 @@ const LazyKeyboardShortcutsDialog = lazyImport(async () => {
 const LazyTutorialModal = lazyImport(async () => {
   const module = await import('./components/tutorials/TutorialModal.js');
   return { default: module.TutorialModal };
+});
+const LazyOnboardingChecklistDrawer = lazyImport(async () => {
+  const module = await import('./components/OnboardingChecklistDrawer.js');
+  return { default: module.OnboardingChecklistDrawer };
 });
 
 export interface KinloomAppProps {
@@ -174,6 +180,7 @@ const ShellOverlays: React.FC = () => {
       {searchOpen && <LazyGlobalSearchModal />}
       {sourceReader !== null && <LazySourceReaderDrawer />}
       {sourceInspector !== null && <LazySourceInspectorDrawer />}
+      {onboarding?.state.checklist_visibility === 'open' && <LazyOnboardingChecklistDrawer />}
       {onboarding?.shortcutsDialogOpen && <LazyKeyboardShortcutsDialog />}
       {onboarding?.tutorialModalOpen && <LazyTutorialModal />}
     </Suspense>
@@ -432,19 +439,17 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   }
   if (isGated) {
     return (
-      <>
-        <BlankScreenWatchdog />
-        <Suspense fallback={null}>
-          {isPrivacyRoute ? (
-            <PrivacyPage gated />
-          ) : (
-            <LazyPrivateArchiveGate
-              inviteToken={gateOutcome.inviteToken}
-              inviteNextPath={gateOutcome.inviteNextPath}
-            />
-          )}
-        </Suspense>
-      </>
+      <Suspense fallback={null}>
+        <LazyBlankScreenWatchdog />
+        {isPrivacyRoute ? (
+          <PrivacyPage gated />
+        ) : (
+          <LazyPrivateArchiveGate
+            inviteToken={gateOutcome.inviteToken}
+            inviteNextPath={gateOutcome.inviteNextPath}
+          />
+        )}
+      </Suspense>
     );
   }
 
@@ -457,22 +462,26 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
 
   return (
     <ShellSkipLinkContext.Provider value={true}>
-      <BlankScreenWatchdog />
-      <SkipToContentLink />
-      {shouldMountAuthStatusBanner && (
+      <ShellOnboardingDrawerContext.Provider value={true}>
         <Suspense fallback={null}>
-          <LazyAuthStatusBanner />
+          <LazyBlankScreenWatchdog />
         </Suspense>
-      )}
-      <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
-        <RouteDocumentTitle pathname={location.pathname} siteTitle={siteTitle} />
-        <ScrollMemory />
-        <Suspense fallback={<RouteLoading />}>
-          <ArchiveRoutes />
-        </Suspense>
-      </AppErrorBoundary>
-      <ShellOverlays />
-      <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
+        <SkipToContentLink />
+        {shouldMountAuthStatusBanner && (
+          <Suspense fallback={null}>
+            <LazyAuthStatusBanner />
+          </Suspense>
+        )}
+        <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
+          <RouteDocumentTitle pathname={location.pathname} siteTitle={siteTitle} />
+          <ScrollMemory />
+          <Suspense fallback={<RouteLoading />}>
+            <ArchiveRoutes />
+          </Suspense>
+        </AppErrorBoundary>
+        <ShellOverlays />
+        <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
+      </ShellOnboardingDrawerContext.Provider>
     </ShellSkipLinkContext.Provider>
   );
 };
@@ -498,10 +507,14 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
   const routerBasename = resolvedBase.replace(/\/$/, '') || '/';
 
   useEffect(() => {
-    if (initialEntries) {
+    if (initialEntries || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
       return;
     }
-    void registerKinloomServiceWorker({ baseUrl: resolvedBase });
+    void import('./browser/registerServiceWorker.js')
+      .then(({ registerKinloomServiceWorker }) => registerKinloomServiceWorker({ baseUrl: resolvedBase }))
+      .catch(() => {
+        // Ignore transient dynamic-import errors during offline navigation.
+      });
   }, [initialEntries, resolvedBase]);
 
   const rootStyle: React.CSSProperties | undefined =

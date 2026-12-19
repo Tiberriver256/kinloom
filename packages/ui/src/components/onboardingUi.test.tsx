@@ -998,6 +998,149 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     await adminMount.unmount();
   });
 
+  it('renders expanded checklist in a modal slide-over drawer with focus trapping, Escape/backdrop close, and focus restoration', async () => {
+    const adminClient: AdminDataSource = {
+      listUsers: async () => [],
+      updateUserRole: async () => {
+        throw new Error('unused');
+      },
+      listInvites: async () => [],
+      createInvite: async () => {
+        throw new Error('unused');
+      },
+      revokeInvite: async () => {},
+      listAgentTokens: async () => [],
+      createAgentToken: async () => {
+        throw new Error('unused');
+      },
+      revokeAgentToken: async () => {},
+    };
+
+    const mounted = await mountComponent(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={createSeededBundle(false)}
+        session={{
+          authenticated: true,
+          principal_kind: 'user',
+          email: 'admin@archive.example',
+          displayName: 'Archive Admin',
+          role: 'admin',
+        }}
+        capabilities={{ canEdit: true, canManageSite: true, hasRevisionHistory: true }}
+      >
+        <MemoryRouter initialEntries={['/admin']}>
+          <AdminPage adminClient={adminClient} />
+        </MemoryRouter>
+      </ArchiveProvider>
+    );
+
+    const openBtn = findButtonByText(mounted.container, 'Open Admin setup');
+    expect(openBtn).toBeTruthy();
+    openBtn?.focus();
+
+    await act(async () => {
+      openBtn?.click();
+    });
+
+    const drawer = mounted.container.querySelector<HTMLDialogElement>(
+      'dialog[data-testid="onboarding-checklist-card"]'
+    );
+    expect(drawer).not.toBeNull();
+    expect(drawer?.tagName).toBe('DIALOG');
+    expect(drawer?.hasAttribute('open')).toBe(true);
+    expect(drawer?.getAttribute('aria-labelledby')).toBe('onboarding-checklist-heading');
+    // Single persistent live region in OnboardingProvider (no duplicate output inside drawer or strip)
+    expect(mounted.container.querySelectorAll('output[aria-live="polite"]')).toHaveLength(1);
+    // Inline collapsed strip stays mounted on /admin so AdminNavTabs has 0px vertical shift
+    expect(mounted.container.querySelector('[data-testid="onboarding-checklist-strip"]')).not.toBeNull();
+
+    // Initial focus moves inside the drawer to the Collapse button
+    const collapseBtn = findButtonByText(mounted.container, 'Collapse');
+    expect(document.activeElement).toBe(collapseBtn);
+
+    // Native dialog cancel event (Escape) collapses the drawer and restores focus to the trigger
+    await act(async () => {
+      drawer?.dispatchEvent(new Event('cancel', { cancelable: true }));
+    });
+    expect(mounted.container.querySelector('dialog[data-testid="onboarding-checklist-card"]')).toBeNull();
+    expect(document.activeElement).toBe(openBtn);
+
+    // Reopen and verify Escape keydown closes and restores focus
+    await act(async () => {
+      openBtn?.click();
+    });
+    const reopenedDrawer = mounted.container.querySelector<HTMLDialogElement>(
+      'dialog[data-testid="onboarding-checklist-card"]'
+    );
+    expect(reopenedDrawer).not.toBeNull();
+    await act(async () => {
+      reopenedDrawer?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(mounted.container.querySelector('dialog[data-testid="onboarding-checklist-card"]')).toBeNull();
+    expect(document.activeElement).toBe(openBtn);
+
+    // Reopen and close via Collapse button, restoring focus to the opening trigger
+    await act(async () => {
+      openBtn?.click();
+    });
+    const collapseBtnSecond = findButtonByText(mounted.container, 'Collapse');
+    expect(collapseBtnSecond).toBeTruthy();
+    await act(async () => {
+      collapseBtnSecond?.click();
+    });
+    expect(mounted.container.querySelector('dialog[data-testid="onboarding-checklist-card"]')).toBeNull();
+    expect(document.activeElement).toBe(openBtn);
+
+    // Reopen and verify outside backdrop pointer click closes while inside click does not dismiss
+    await act(async () => {
+      openBtn?.click();
+    });
+    const backdropDrawer = mounted.container.querySelector<HTMLDialogElement>(
+      'dialog[data-testid="onboarding-checklist-card"]'
+    );
+    expect(backdropDrawer).not.toBeNull();
+    if (backdropDrawer) {
+      backdropDrawer.getBoundingClientRect = () =>
+        ({
+          left: 600,
+          top: 0,
+          right: 1040,
+          bottom: 800,
+          width: 440,
+          height: 800,
+          x: 600,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
+    const PointerEvt = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+    await act(async () => {
+      backdropDrawer?.dispatchEvent(
+        new PointerEvt('pointerdown', { bubbles: true, clientX: 700, clientY: 200 })
+      );
+      backdropDrawer?.dispatchEvent(
+        new PointerEvt('pointerup', { bubbles: true, clientX: 700, clientY: 200 })
+      );
+    });
+    expect(mounted.container.querySelector('dialog[data-testid="onboarding-checklist-card"]')).not.toBeNull();
+
+    await act(async () => {
+      backdropDrawer?.dispatchEvent(
+        new PointerEvt('pointerdown', { bubbles: true, clientX: 40, clientY: 200 })
+      );
+      backdropDrawer?.dispatchEvent(
+        new PointerEvt('pointerup', { bubbles: true, clientX: 40, clientY: 200 })
+      );
+    });
+    expect(mounted.container.querySelector('dialog[data-testid="onboarding-checklist-card"]')).toBeNull();
+    expect(document.activeElement).toBe(openBtn);
+
+    await mounted.unmount();
+  });
+
   it('supports getOnboardingState and updateOnboardingState on HttpWikiDataSource and StaticDemoDataSource', async () => {
     const staticDs = createStaticArchiveDataSource('/');
     const staticResp = await staticDs.getOnboardingState?.();

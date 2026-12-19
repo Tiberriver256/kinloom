@@ -171,7 +171,8 @@ function hasActiveTopBarOverlay(params: {
       ui.sourceReader !== null ||
       ui.sourceInspector !== null ||
       onboarding?.tutorialModalOpen ||
-      onboarding?.shortcutsDialogOpen
+      onboarding?.shortcutsDialogOpen ||
+      onboarding?.state.checklist_visibility === 'open'
   );
 }
 
