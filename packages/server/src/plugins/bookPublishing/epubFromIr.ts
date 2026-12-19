@@ -660,6 +660,13 @@ export function emitEpubFromBookIr(
     ir.volumes.length === 1 && ir.volumes[0] ? resolveVolumeDisplayTitle(ir, ir.volumes[0]) : null;
   const epubDisplayTitle = singleVolumeTitleParts?.mainTitle ?? ir.title;
   const epubVolumeSubtitle = singleVolumeTitleParts?.volumeSubtitle ?? null;
+  const copyrightArchiveHtml = ir.digitalArchive
+    ? `\n  <p class="archive-link"><strong>Online Archive:</strong> <a href="${escapeXml(ir.digitalArchive.url)}">${escapeXml(ir.digitalArchive.displayUrl)}</a>${
+        ir.digitalArchive.accessScope === 'private-origin'
+          ? ' — Sign-in required for private family archive access.'
+          : ''
+      }</p>`
+    : '';
   chapters.push({
     id: 'ch-title',
     href: 'title.xhtml',
@@ -675,7 +682,7 @@ export function emitEpubFromBookIr(
   <p class="press-brand"><img src="${escapeXml(crestHref)}" alt="" class="crest-icon"/> <strong>Kinloom Archival Press</strong> · ${escapeXml(editionDisplay)} · ${escapeXml(editionYear)}</p>
 </section>
 <section class="copyright-leaf" aria-label="Copyright and Edition Notice">
-  <p>© ${escapeXml(editionYear)} ${escapeXml(ir.familyName)} Archive. Published by Kinloom Archival Press. Historical public-domain photographs and records remain in the public domain as credited in the endnotes.</p>
+  <p>© ${escapeXml(editionYear)} ${escapeXml(ir.familyName)} Archive. Published by Kinloom Archival Press. Historical public-domain photographs and records remain in the public domain as credited in the endnotes.</p>${copyrightArchiveHtml}
   <p>${escapeXml(ir.privacyNotice)}</p>
   <p>Compiled and typeset in accordance with <em>The Chicago Manual of Style</em> (17th edition) and the Genealogical Proof Standard of the Board for Certification of Genealogists.</p>
   <p class="mono">${ir.stats.includedPeople} individuals · ${ir.stats.includedEvents} events · ${ir.stats.includedPlaces} localities · ${ir.stats.includedSources} cited sources · SHA-256 ${escapeXml(shortHash)}</p>
@@ -1543,6 +1550,13 @@ ${tierItems}
   }
 
   // 12. Colophon
+  const colophonArchiveHtml = ir.digitalArchive
+    ? `\n  <p class="archive-link"><strong>Online Archive:</strong> <a href="${escapeXml(ir.digitalArchive.url)}">${escapeXml(ir.digitalArchive.displayUrl)}</a>${
+        ir.digitalArchive.accessScope === 'private-origin'
+          ? ' — Sign-in required for private family archive access.'
+          : ' — Visit online for archive updates, full-resolution records, and recordings.'
+      }</p>`
+    : '';
   chapters.push({
     id: 'ch-colophon',
     href: 'colophon.xhtml',
@@ -1553,7 +1567,7 @@ ${tierItems}
   <p><img src="${escapeXml(crestHref)}" alt="" class="crest-icon"/></p>
   <h1>Colophon</h1>
   <p>This archival digital monograph of <em>${escapeXml(ir.title)}</em> was compiled on ${escapeXml(ir.compiledDateLabel ?? ir.generatedAt.slice(0, 10))} by Kinloom Archival Press.</p>
-  <p><em>${escapeXml(ir.privacyNotice)}</em></p>
+  <p><em>${escapeXml(ir.privacyNotice)}</em></p>${colophonArchiveHtml}
 </section>`
     ),
   });

@@ -8208,4 +8208,91 @@ describe('Round-5 Full-Fleet Final 4 Root Causes', () => {
     );
     expect(cleanUnbalanced).toHaveLength(0);
   });
+
+  it.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
+    'verifies zero MARGIN_BLEED and BBOX_OVERLAP violations on copyright and colophon pages with digitalArchive QR across portrait and landscape trims',
+    async () => {
+      const fixture = buildSyntheticArchetypeFixture();
+      const siteConfig: KinloomSiteConfig = {
+        ...fixture.siteConfig,
+        site: {
+          ...fixture.siteConfig.site,
+          canonicalUrl: 'https://archive.example.com/alder-chronicle',
+        },
+      };
+      const ir = await compileBookIr({
+        bundle: fixture.bundle,
+        siteConfig,
+        options: {
+          edition: 'public',
+          generatedAtIso: GENERATED_AT_ISO,
+        },
+      });
+      expect(ir.digitalArchive?.url).toBe('https://archive.example.com/alder-chronicle');
+
+      const trimsToCheck: readonly BookTrimPresetId[] = [
+        'quarto-8.5x11',
+        'trade-6x9',
+        'us-letter-landscape',
+        'small-9x7-landscape',
+        'photo-10x8-landscape',
+        'a4-landscape',
+      ];
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-qr-lint-'));
+      try {
+        for (const trimPreset of trimsToCheck) {
+          const vol = ir.volumes[0]!;
+          const typSrc = emitTypstVolumeFromIr(ir, vol, { trimPreset });
+          const typPath = path.join(tmpDir, `book-${trimPreset}.typ`);
+          const pdfPath = path.join(tmpDir, `book-${trimPreset}.pdf`);
+          fs.writeFileSync(typPath, typSrc, 'utf8');
+
+          runTypstBoundedSync(TYPST_BIN!, [
+            'compile',
+            '--root',
+            tmpDir,
+            '--input',
+            'kinloom-stub-images=true',
+            typPath,
+            pdfPath,
+          ]);
+          const probesRaw = queryTypstReport(
+            TYPST_BIN!,
+            typPath,
+            tmpDir,
+            'query(<kinloom-layout-report>).first().value',
+            '<kinloom-layout-report>'
+          );
+          const bboxXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
+            encoding: 'utf8',
+            maxBuffer: 25 * 1024 * 1024,
+          });
+          const sc = analyzeRenderedPdfLayout({
+            bboxLayoutXml: bboxXml,
+            layoutProbes: probesRaw,
+            trimPreset,
+          });
+
+          const copyrightPage = sc.pages.find((p) => p.role === 'copyright');
+          const colophonPage = sc.pages.find((p) => p.role === 'colophon');
+          expect(copyrightPage, `copyright page should be detected for ${trimPreset}`).toBeDefined();
+          expect(colophonPage, `colophon page should be detected for ${trimPreset}`).toBeDefined();
+
+          const relevantViolations = sc.violations.filter(
+            (v) =>
+              (v.code === 'MARGIN_BLEED' || v.code === 'BBOX_OVERLAP') &&
+              (v.physicalPage === copyrightPage?.physicalPage ||
+                v.physicalPage === colophonPage?.physicalPage)
+          );
+          expect(
+            relevantViolations,
+            `Unexpected MARGIN_BLEED/BBOX_OVERLAP on copyright/colophon for ${trimPreset}: ${JSON.stringify(relevantViolations)}`
+          ).toEqual([]);
+        }
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+    180_000
+  );
 });

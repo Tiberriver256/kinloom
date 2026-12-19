@@ -945,6 +945,7 @@ export async function runBookPublishSubcommand(
       allowLivingPortraits: false,
       generatedAtIso: nowIso,
       imageDimensionsByFile,
+      ...(siteUrl ? { archiveUrl: siteUrl } : {}),
     },
   });
 

@@ -817,6 +817,14 @@ export interface BookIrVolume {
   readonly personCount: number;
 }
 
+export type BookIrDigitalArchiveAccessScope = 'public' | 'private-origin';
+
+export interface BookIrDigitalArchive {
+  readonly url: string;
+  readonly displayUrl: string;
+  readonly accessScope: BookIrDigitalArchiveAccessScope;
+}
+
 export interface BookIntermediateRepresentation {
   readonly schemaVersion: typeof BOOK_IR_SCHEMA_VERSION;
   readonly engineVersion: typeof BOOK_TYPST_ENGINE_VERSION;
@@ -826,6 +834,7 @@ export interface BookIntermediateRepresentation {
   readonly familyName: string;
   readonly dedication?: string | undefined;
   readonly edition: 'public' | 'private';
+  readonly digitalArchive?: BookIrDigitalArchive | undefined;
   readonly sequencingStrategy?: 'legacy-sections' | 'progenitor' | 'hourglass' | undefined;
   readonly numberingSystem?: 'sequential' | 'ngsq-modified-register' | undefined;
   readonly quickFinder?: BookIrQuickFinder | undefined;

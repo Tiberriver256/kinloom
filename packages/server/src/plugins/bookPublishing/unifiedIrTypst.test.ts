@@ -856,4 +856,180 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
     expect(v1CoupledIds).toContain(leftId);
     expect(v1CoupledIds).toContain(rightId);
   });
+
+  it('resolves digitalArchive with canonicalUrl precedence, archiveUrl fallback, privacy stripping, and omission when absent', async () => {
+    const bundle = makeArchiveBundle({ peopleCount: 2, bioParagraphsPerPerson: 1 });
+    const baseCfg = makeSiteConfig();
+
+    // 1. Omitted when neither canonicalUrl nor archiveUrl is valid
+    const irNone = await compileBookIr({
+      bundle,
+      siteConfig: baseCfg,
+      options: {
+        edition: 'public',
+        archiveUrl: 'ftp://invalid.example.com',
+        generatedAtIso: '2026-12-09T12:00:00Z',
+      },
+    });
+    expect(irNone.digitalArchive).toBeUndefined();
+
+    // 2. Falls back to options.archiveUrl and strips credentials, query strings, fragments, and trailing slashes
+    const irFallback = await compileBookIr({
+      bundle,
+      siteConfig: baseCfg,
+      options: {
+        edition: 'public',
+        archiveUrl: 'https://archivist:secret@archive.example.com/kinloom/?token=abc#top',
+        generatedAtIso: '2026-12-09T12:00:00Z',
+      },
+    });
+    expect(irFallback.digitalArchive).toEqual({
+      url: 'https://archive.example.com/kinloom',
+      displayUrl: 'archive.example.com/kinloom',
+      accessScope: 'public',
+    });
+
+    // 3. Prefers siteConfig.site.canonicalUrl over options.archiveUrl
+    const cfgWithCanonical = {
+      ...baseCfg,
+      site: {
+        ...baseCfg.site,
+        canonicalUrl: 'https://canonical.example.org/family/?ref=print#colophon',
+      },
+    } as unknown as KinloomSiteConfig;
+    const irCanonical = await compileBookIr({
+      bundle,
+      siteConfig: cfgWithCanonical,
+      options: {
+        edition: 'public',
+        archiveUrl: 'https://fallback.example.com',
+        generatedAtIso: '2026-12-09T12:00:00Z',
+      },
+    });
+    expect(irCanonical.digitalArchive).toEqual({
+      url: 'https://canonical.example.org/family',
+      displayUrl: 'canonical.example.org/family',
+      accessScope: 'public',
+    });
+
+    // 4. Private edition truncates to bare origin with no credentials, query, fragment, or deep paths
+    const irPrivate = await compileBookIr({
+      bundle,
+      siteConfig: {
+        ...baseCfg,
+        site: {
+          ...baseCfg.site,
+          canonicalUrl: 'https://user:pass@private.example.org/people/p-living-1?auth=secret#bio',
+        },
+      } as unknown as KinloomSiteConfig,
+      options: {
+        edition: 'private',
+        includeLiving: true,
+        generatedAtIso: '2026-12-09T12:00:00Z',
+      },
+    });
+    expect(irPrivate.digitalArchive).toEqual({
+      url: 'https://private.example.org',
+      displayUrl: 'private.example.org',
+      accessScope: 'private-origin',
+    });
+  });
+
+  it('emits clickable archive links and SVG QR codes in Typst PDF/cover and EPUB 3.0, and omits them when unset', async () => {
+    const bundle = makeArchiveBundle({ peopleCount: 2, bioParagraphsPerPerson: 1 });
+    const baseCfg = makeSiteConfig();
+
+    const irPublic = await compileBookIr({
+      bundle,
+      siteConfig: {
+        ...baseCfg,
+        site: {
+          ...baseCfg.site,
+          canonicalUrl: 'https://archive.example.com/alder',
+        },
+      } as unknown as KinloomSiteConfig,
+      options: { edition: 'public', generatedAtIso: '2026-12-09T12:00:00Z' },
+    });
+
+    const typPublic = emitTypstVolumeFromIr(irPublic, irPublic.volumes[0]!, {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(typPublic).toContain(
+      '#metadata((kind: "page-section", section: "copyright")) <kinloom-layout-probe>'
+    );
+    expect(typPublic).toContain(
+      '#link("https://archive.example.com/alder")[#text(fill: navy)[archive.example.com\\/alder]]'
+    );
+    expect(typPublic).toContain('#link("https://archive.example.com/alder")[archive.example.com\\/alder]');
+    expect(typPublic).toContain('ONLINE ARCHIVE');
+    expect(typPublic).toContain('shape-rendering=\\"crispEdges\\"');
+
+    const coverPublic = emitTypstCoverFromIr(irPublic, irPublic.volumes[0]!, {
+      trimPreset: 'quarto-8.5x11',
+      actualPageCount: 48,
+    });
+    expect(coverPublic).toContain('#link("https://archive.example.com/alder")[archive.example.com\\/alder]');
+    expect(coverPublic).toContain('ONLINE ARCHIVE');
+    expect(coverPublic).toContain('shape-rendering=\\"crispEdges\\"');
+    // POD 2.22in / 2.38in barcode safe zone remains intact on the bottom block
+    expect(coverPublic).toContain('block(width: 100% - 2.38in)');
+
+    const epubPublic = emitEpubFromBookIr(irPublic);
+    const epubText = new TextDecoder().decode(epubPublic.bytes);
+    expect(epubText).toContain('<a href="https://archive.example.com/alder">archive.example.com/alder</a>');
+    expect(epubText).toContain('Visit online for archive updates');
+
+    // Private edition emits bare origin + sign-in required note
+    const irPrivate = await compileBookIr({
+      bundle,
+      siteConfig: {
+        ...baseCfg,
+        site: {
+          ...baseCfg.site,
+          canonicalUrl: 'https://private.example.org/deep/path?token=xyz',
+        },
+      } as unknown as KinloomSiteConfig,
+      options: { edition: 'private', includeLiving: true, generatedAtIso: '2026-12-09T12:00:00Z' },
+    });
+    const typPrivate = emitTypstVolumeFromIr(irPrivate, irPrivate.volumes[0]!, {
+      trimPreset: 'small-9x7-landscape',
+    });
+    expect(typPrivate).toContain('#link("https://private.example.org")');
+    expect(typPrivate).not.toContain('/deep/path');
+    expect(typPrivate).not.toContain('token=xyz');
+    expect(typPrivate).toContain('sign-in required');
+    const coverPrivate = emitTypstCoverFromIr(irPrivate, irPrivate.volumes[0]!, {
+      trimPreset: 'trade-6x9',
+      actualPageCount: 48,
+    });
+    expect(coverPrivate).toContain('#link("https://private.example.org")[private.example.org]');
+    expect(coverPrivate).toContain('Sign-in required for private family access.');
+    expect(coverPrivate).toContain('block(width: 100% - 2.22in)');
+
+    const epubPrivate = emitEpubFromBookIr(irPrivate);
+    const epubPrivateText = new TextDecoder().decode(epubPrivate.bytes);
+    expect(epubPrivateText).toContain(
+      '<a href="https://private.example.org">private.example.org</a> — Sign-in required for private family archive access.'
+    );
+
+    // Without digitalArchive, neither Typst nor EPUB emits ONLINE ARCHIVE or QR blocks
+    const irNone = await compileBookIr({
+      bundle,
+      siteConfig: baseCfg,
+      options: { edition: 'public', generatedAtIso: '2026-12-09T12:00:00Z' },
+    });
+    const typNone = emitTypstVolumeFromIr(irNone, irNone.volumes[0]!, {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(typNone).not.toContain('ONLINE ARCHIVE');
+    expect(typNone).not.toContain('shape-rendering=\\"crispEdges\\"');
+    const coverNone = emitTypstCoverFromIr(irNone, irNone.volumes[0]!, {
+      trimPreset: 'quarto-8.5x11',
+      actualPageCount: 48,
+    });
+    expect(coverNone).not.toContain('ONLINE ARCHIVE');
+    const epubNone = emitEpubFromBookIr(irNone);
+    const epubNoneText = new TextDecoder().decode(epubNone.bytes);
+    expect(epubNoneText).not.toContain('class="archive-link"');
+  });
 });
