@@ -497,6 +497,22 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
         expect(d1Snap.entities.length).toBe(memSnap.entities.length);
         expect(d1Snap.kinship.length).toBe(memSnap.kinship.length);
 
+        // Compare grouped getActiveEntityCounts parity between D1, InMemory, and full snapshot tallies
+        const memCounts = await memPorts.repository.getActiveEntityCounts?.();
+        const d1Counts = await d1Repo.getActiveEntityCounts?.();
+        expect(memCounts).toBeDefined();
+        expect(d1Counts).toBeDefined();
+        expect(d1Counts).toEqual(memCounts);
+        expect(d1Counts?.head_revision_id).toBe(d1Snap.head_revision_id);
+        expect(
+          (d1Counts?.person ?? 0) +
+            (d1Counts?.event ?? 0) +
+            (d1Counts?.place ?? 0) +
+            (d1Counts?.source ?? 0) +
+            (d1Counts?.media ?? 0) +
+            (d1Counts?.narrative ?? 0)
+        ).toBe(d1Snap.entities.length);
+
         // Compare targeted loadActiveEntitiesByTypes parity across subsets, duplicates, and empty lists
         for (const subset of [
           ['person', 'narrative'] as const,
@@ -864,6 +880,146 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
 
       // Suppress unused import check if KinloomHttpError is only referenced structurally
       expect(KinloomHttpError).toBeDefined();
+    } finally {
+      await mf.dispose();
+    }
+  }, 30_000);
+
+  it('keeps getActiveEntityCounts identical across empty D1 tables, active entities, and soft-deleted rows', async () => {
+    const mf = createMiniflareWorker({
+      d1Databases: {
+        DB_COUNTS: 'kinloom-diff-counts-db',
+      },
+    });
+
+    try {
+      const db = (await mf.getD1Database('DB_COUNTS')) as unknown as D1Database;
+      await applySqlScript(db, INITIAL_MIGRATION_SQL);
+
+      const siteConfig = createSyntheticSiteConfig();
+      const memRepo = createInMemoryServerPorts(siteConfig).repository;
+      const d1Repo = new D1ArchiveRepository(db);
+
+      const emptyExpected = {
+        head_revision_id: asRevisionId(0),
+        person: 0,
+        event: 0,
+        place: 0,
+        source: 0,
+        media: 0,
+        narrative: 0,
+      };
+      expect(await memRepo.getActiveEntityCounts?.()).toEqual(emptyExpected);
+      expect(await d1Repo.getActiveEntityCounts?.()).toEqual(emptyExpected);
+
+      const author = {
+        author_id: 'usr_counts',
+        author_name: 'Counts Verifier',
+        author_type: 'human' as const,
+      };
+      const person1 = makePerson(1, 1880, false, 'Alder');
+      const person2 = makePerson(2, 1998, true, 'Birch');
+      const place1 = makePlace(1);
+
+      const createParams = {
+        batch_id: null,
+        author,
+        nowIso: '2026-06-10T12:00:00.000Z',
+        operations: [
+          {
+            entity_type: 'person' as const,
+            entity_id: person1.id,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Create deceased person',
+            has_primary_source: true,
+            before_json: null,
+            after_json: person1,
+          },
+          {
+            entity_type: 'person' as const,
+            entity_id: person2.id,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Create living person',
+            has_primary_source: false,
+            before_json: null,
+            after_json: person2,
+          },
+          {
+            entity_type: 'place' as const,
+            entity_id: place1.id,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Create place',
+            has_primary_source: true,
+            before_json: null,
+            after_json: place1,
+          },
+        ],
+      };
+      expect((await memRepo.commitAtomicMutations(createParams)).kind).toBe('committed');
+      expect((await d1Repo.commitAtomicMutations(createParams)).kind).toBe('committed');
+
+      const populatedExpected = {
+        head_revision_id: asRevisionId(3),
+        person: 2,
+        event: 0,
+        place: 1,
+        source: 0,
+        media: 0,
+        narrative: 0,
+      };
+      expect(await memRepo.getActiveEntityCounts?.()).toEqual(populatedExpected);
+      expect(await d1Repo.getActiveEntityCounts?.()).toEqual(populatedExpected);
+
+      const deleteParams = {
+        batch_id: null,
+        author,
+        nowIso: '2026-06-10T12:05:00.000Z',
+        operations: [
+          {
+            entity_type: 'person' as const,
+            entity_id: person2.id,
+            action: 'delete' as const,
+            expected_parent_revision_id: asRevisionId(2),
+            summary: 'Soft-delete living person',
+            has_primary_source: false,
+            before_json: person2,
+            after_json: null,
+          },
+          {
+            entity_type: 'place' as const,
+            entity_id: place1.id,
+            action: 'delete' as const,
+            expected_parent_revision_id: asRevisionId(3),
+            summary: 'Soft-delete place',
+            has_primary_source: true,
+            before_json: place1,
+            after_json: null,
+          },
+        ],
+      };
+      expect((await memRepo.commitAtomicMutations(deleteParams)).kind).toBe('committed');
+      expect((await d1Repo.commitAtomicMutations(deleteParams)).kind).toBe('committed');
+
+      const afterDeleteExpected = {
+        head_revision_id: asRevisionId(5),
+        person: 1,
+        event: 0,
+        place: 0,
+        source: 0,
+        media: 0,
+        narrative: 0,
+      };
+      const d1AfterDelete = await d1Repo.getActiveEntityCounts?.();
+      const memAfterDelete = await memRepo.getActiveEntityCounts?.();
+      expect(memAfterDelete).toEqual(afterDeleteExpected);
+      expect(d1AfterDelete).toEqual(afterDeleteExpected);
+
+      const d1Snap = await d1Repo.loadActiveSnapshot();
+      expect(d1Snap.entities).toHaveLength(1);
+      expect(d1Snap.entities[0]?.entity_id).toBe(person1.id);
     } finally {
       await mf.dispose();
     }

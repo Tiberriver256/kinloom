@@ -103,6 +103,16 @@ export interface ActiveEntitiesByTypesResult {
   entities: readonly StoredEntityRow[];
 }
 
+export interface ActiveEntityCountsResult {
+  head_revision_id: RevisionId;
+  person: number;
+  event: number;
+  place: number;
+  source: number;
+  media: number;
+  narrative: number;
+}
+
 export interface ArchiveRawSnapshot {
   head_revision_id: RevisionId;
   entities: readonly StoredEntityRow[];

@@ -1,5 +1,6 @@
 import {
   type ActiveEntitiesByTypesResult,
+  type ActiveEntityCountsResult,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
   asRevisionId,
@@ -57,6 +58,7 @@ import {
   mapRevisionRow,
   type NonKinshipEntityType,
   parseDbEntityRow,
+  parseDbEntityTypeCountRow,
   parseDbHeadRevisionRow,
   parseDbKinshipRow,
   parseDbLivingPersonDeltaRow,
@@ -1254,6 +1256,64 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     return {
       head_revision_id: asRevisionId(headRow?.head_revision_id ?? 0),
       entities,
+    };
+  }
+
+  async getActiveEntityCounts(): Promise<ActiveEntityCountsResult> {
+    const [countsRes, headRes] = await this.db.batch([
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_type, COUNT(*) AS count
+         FROM entities
+         WHERE deleted_at IS NULL
+         GROUP BY entity_type`
+      ),
+      prepareD1Statement(this.db, HEAD_REV_SQL),
+    ]);
+
+    let person = 0;
+    let event = 0;
+    let place = 0;
+    let source = 0;
+    let media = 0;
+    let narrative = 0;
+
+    for (const rawRow of countsRes?.results ?? []) {
+      const row = parseDbEntityTypeCountRow(rawRow);
+      const count = row.count >= 0 ? Math.trunc(row.count) : 0;
+      switch (row.entity_type) {
+        case 'person':
+          person = count;
+          break;
+        case 'event':
+          event = count;
+          break;
+        case 'place':
+          place = count;
+          break;
+        case 'source':
+          source = count;
+          break;
+        case 'media':
+          media = count;
+          break;
+        case 'narrative':
+          narrative = count;
+          break;
+      }
+    }
+
+    const headRaw = headRes?.results[0];
+    const headRow = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw) : undefined;
+
+    return {
+      head_revision_id: asRevisionId(headRow?.head_revision_id ?? 0),
+      person,
+      event,
+      place,
+      source,
+      media,
+      narrative,
     };
   }
 
