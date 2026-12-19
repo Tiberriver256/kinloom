@@ -1,6 +1,7 @@
 import {
   type ArchiveBundle,
   BOOK_TYPST_ENGINE_VERSION,
+  type BookIntermediateRepresentation,
   type BookPublishingBackend,
   compileArchive,
   evaluateBookBackendChangeCheck,
@@ -33,10 +34,17 @@ import { isMediaBlobLinkedToLiving, isSafeRelativeMediaKey } from '../../service
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { createBookBackendControlPlaneRoutes, resolveCachedBookContentHash } from './backendControlPlane.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
+import { compileBookIr } from './bookIrCompiler.js';
 import { compileArchivalBook } from './compiler.js';
-import { compileArchivalBookEpub } from './epubEngine.js';
+import {
+  buildFallbackEpubCoverPngAsync,
+  buildShelfCoverSvg,
+  type EpubResolvedMediaAsset,
+  emitEpubFromBookIrAsync,
+} from './epubFromIr.js';
 import {
   computeCoverDimensionsOffline,
+  computeInteriorGeometry,
   MAX_HARDCOVER_PAGES,
   normalizeBookPageCount,
   resolveLuluPodPackageId,
@@ -358,6 +366,142 @@ function serializeVolumePlan(plan: BookVolumePlan): Record<string, unknown> {
 }
 
 const MEDIA_PROBE_CONCURRENCY = 6;
+const EPUB_IR_RENDERER_KIND = 'kinloom-epub3-ir-v2';
+const EPUB_MEDIA_MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MiB per embedded image in Worker hydration
+const EPUB_MEDIA_MAX_TOTAL_BYTES = 24 * 1024 * 1024; // 24 MiB total media budget per on-demand EPUB
+const EPUB_COVER_WIDTH_PX = 600;
+const EPUB_COVER_HEIGHT_PX = 900;
+
+async function readStreamUpToLimit(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number
+): Promise<Uint8Array | null> {
+  if (maxBytes <= 0) {
+    await body.cancel().catch(() => undefined);
+    return null;
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let exceeded = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value || value.byteLength === 0) {
+        continue;
+      }
+      if (total + value.byteLength > maxBytes) {
+        exceeded = true;
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch {
+    await reader.cancel().catch(() => undefined);
+    return null;
+  } finally {
+    if (!exceeded) {
+      reader.releaseLock();
+    } else {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Reader may already be released after cancel.
+      }
+    }
+  }
+  if (total === 0) {
+    return null;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+function buildEpubBuildReportFromIr(params: {
+  readonly ir: BookIntermediateRepresentation;
+  readonly spec: NormalizedBookRenderSpec;
+  readonly chapterCount: number;
+}): BookBuildReport {
+  const { ir, spec, chapterCount } = params;
+  const pageCount = Math.max(1, chapterCount);
+  const clampedPrintPageCount = Math.max(24, Math.min(MAX_HARDCOVER_PAGES, pageCount));
+  const physicalSpec: BookPhysicalSpec = {
+    trimPreset: spec.trimPreset,
+    binding: spec.binding,
+    paperStock: spec.paperStock,
+    interiorPageCount: clampedPrintPageCount,
+  };
+  const interiorGeometry = computeInteriorGeometry(physicalSpec);
+  const coverDimensions = computeCoverDimensionsOffline(physicalSpec);
+  let runningPage = 1;
+  const chapters = ir.volumes.flatMap((vol) =>
+    vol.chapters.map((ch) => {
+      const startPage = runningPage;
+      runningPage += 1;
+      const mediaCount = ch.people.reduce((sum, p) => sum + (p.portraitFile ? 1 : 0) + p.media.length, 0);
+      return {
+        id: ch.id,
+        title: ch.title,
+        startPage,
+        personCount: ch.people.length,
+        mediaCount,
+      };
+    })
+  );
+  return {
+    title: ir.title,
+    subtitle: ir.subtitle,
+    familyName: ir.familyName,
+    edition: ir.edition,
+    colophonNotice: ir.privacyNotice,
+    generatedAt: ir.generatedAt,
+    scope: {
+      branchId: spec.branchId || null,
+      rootPersonId: spec.rootPersonId || null,
+    },
+    counts: {
+      includedPeople: ir.stats.includedPeople,
+      excludedLivingPeople: ir.stats.excludedLivingPeople,
+      includedEvents: ir.stats.includedEvents,
+      includedPlaces: ir.stats.includedPlaces,
+      includedSources: ir.stats.includedSources,
+      includedMedia: ir.stats.includedMedia,
+      excludedLivingMedia: ir.stats.excludedLivingMedia,
+      includedNarratives: 0,
+      rawContentPages: pageCount,
+      paddingPages: 0,
+      finalPageCount: pageCount,
+    },
+    spec: {
+      trimPreset: spec.trimPreset,
+      binding: spec.binding,
+      paperStock: spec.paperStock,
+      interiorPageCount: pageCount,
+    },
+    interiorGeometry,
+    coverDimensions,
+    chapters,
+    imageAudits: [],
+    warnings: [],
+    privacy: {
+      edition: ir.edition,
+      livingPeopleExcluded: ir.stats.excludedLivingPeople,
+      livingMediaExcluded: ir.stats.excludedLivingMedia,
+      reviewFlagsDetected: 0,
+      reviewFlagsAcknowledged: true,
+    },
+  };
+}
 
 interface MemberCompileProgressEvent {
   readonly type: 'progress';
@@ -1637,6 +1781,201 @@ export function createBookPublishingServerPlugin(
     };
   }
 
+  /**
+   * Bounded media hydration for on-demand Book IR EPUB compilation.
+   * Fetches eligible raster image bytes directly from `ports.mediaStore.get` for deceased
+   * people (and allowed proof media) while enforcing living-person privacy gates and
+   * per-image / total memory caps suitable for Cloudflare Workers.
+   */
+  async function hydrateBookMediaForEpub(params: {
+    readonly bundle: ArchiveBundle;
+    readonly ctx: KinloomServerPluginContext;
+    readonly ports: KinloomServerPorts;
+    readonly includeLiving?: boolean | undefined;
+    readonly allowLivingPortraits?: boolean | undefined;
+    readonly branchId?: string | undefined;
+    readonly maxImageBytes?: number | undefined;
+    readonly maxTotalBytes?: number | undefined;
+    readonly onProgress?: ((completed: number, total: number) => void) | undefined;
+  }): Promise<{
+    readonly resolveMediaAsset: (mediaFile: string) => EpubResolvedMediaAsset | null;
+    readonly imageDimensionsByFile: Readonly<
+      Record<string, { readonly widthPx: number; readonly heightPx: number }>
+    >;
+    readonly hydratedCount: number;
+    readonly hydratedBytes: number;
+  }> {
+    const {
+      bundle,
+      ctx,
+      ports,
+      includeLiving,
+      allowLivingPortraits,
+      branchId,
+      maxImageBytes = EPUB_MEDIA_MAX_IMAGE_BYTES,
+      maxTotalBytes = EPUB_MEDIA_MAX_TOTAL_BYTES,
+      onProgress,
+    } = params;
+    const allowLivingMedia = includeLiving === true && allowLivingPortraits === true;
+    const assetsByPath = new Map<string, EpubResolvedMediaAsset>();
+    const imageDimensionsByFile: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
+
+    if (!ports.mediaStore || typeof ports.mediaStore.get !== 'function') {
+      return {
+        resolveMediaAsset: () => null,
+        imageDimensionsByFile,
+        hydratedCount: 0,
+        hydratedBytes: 0,
+      };
+    }
+
+    const origin = ctx.url.origin;
+    const normalizedBranch = branchId?.trim().toLowerCase() ?? '';
+    const livingPersonIds = new Set<string>();
+    const eligiblePersonIds = new Set<string>();
+
+    for (const person of bundle.people) {
+      if (person.is_living) {
+        livingPersonIds.add(person.id);
+        if (!allowLivingMedia) {
+          continue;
+        }
+      }
+      if (normalizedBranch) {
+        const pBranch = (person.branch ?? person.lineage_group ?? '').toLowerCase();
+        if (pBranch !== normalizedBranch) {
+          continue;
+        }
+      }
+      eligiblePersonIds.add(person.id);
+    }
+
+    const uniquePaths: string[] = [];
+    const seenPaths = new Set<string>();
+    const enqueuePath = (rawPath: string | null | undefined): void => {
+      if (!rawPath || isDataImageUri(rawPath) || seenPaths.has(rawPath)) {
+        return;
+      }
+      seenPaths.add(rawPath);
+      uniquePaths.push(rawPath);
+    };
+
+    for (const person of bundle.people) {
+      if (eligiblePersonIds.has(person.id) && person.portrait_url) {
+        enqueuePath(person.portrait_url);
+      }
+    }
+    for (const item of bundle.media ?? []) {
+      if (!allowLivingMedia) {
+        if (item.person_id && livingPersonIds.has(item.person_id)) {
+          continue;
+        }
+        if (item.person_ids?.some((pid) => livingPersonIds.has(pid))) {
+          continue;
+        }
+      }
+      if (item.person_id && !eligiblePersonIds.has(item.person_id)) {
+        continue;
+      }
+      enqueuePath(item.file);
+    }
+
+    let completedCount = 0;
+    let totalHydratedBytes = 0;
+    const totalCount = uniquePaths.length;
+    if (totalCount > 0) {
+      onProgress?.(0, totalCount);
+    }
+
+    await runWithConcurrency(uniquePaths, MEDIA_PROBE_CONCURRENCY, async (rawPath) => {
+      if (totalHydratedBytes < maxTotalBytes) {
+        const candidates = resolveMediaStoreCandidates(rawPath, origin);
+        for (const key of candidates) {
+          if (!isValidBookMediaStoreKey(key)) {
+            continue;
+          }
+          const remainingBudget = maxTotalBytes - totalHydratedBytes;
+          if (remainingBudget <= 0) {
+            break;
+          }
+          const effectiveLimit = Math.min(maxImageBytes, remainingBudget);
+          try {
+            const obj = await ports.mediaStore.get(key);
+            if (!obj) {
+              continue;
+            }
+            const rawMime =
+              (obj.contentType || inferImageMimeFromPath(key) || '').split(';')[0]?.trim().toLowerCase() ??
+              '';
+            const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+            if (!mime.startsWith('image/') || mime === 'image/svg+xml') {
+              await obj.body.cancel().catch(() => undefined);
+              continue;
+            }
+            if (
+              typeof obj.sizeBytes === 'number' &&
+              Number.isFinite(obj.sizeBytes) &&
+              (obj.sizeBytes <= 0 || obj.sizeBytes > effectiveLimit)
+            ) {
+              await obj.body.cancel().catch(() => undefined);
+              continue;
+            }
+            const bytes = await readStreamUpToLimit(obj.body, effectiveLimit);
+            if (!bytes || bytes.byteLength === 0) {
+              continue;
+            }
+            if (totalHydratedBytes + bytes.byteLength > maxTotalBytes) {
+              continue;
+            }
+            totalHydratedBytes += bytes.byteLength;
+            const asset: EpubResolvedMediaAsset = { bytes, mediaType: mime };
+            assetsByPath.set(rawPath, asset);
+            assetsByPath.set(key, asset);
+            const dims = parseImageBytesDimensions(bytes);
+            if (dims) {
+              const entry = { widthPx: dims.width, heightPx: dims.height };
+              imageDimensionsByFile[rawPath] = entry;
+              const baseName = key.split('/').pop();
+              if (baseName) {
+                imageDimensionsByFile[baseName] = entry;
+              }
+            }
+            break;
+          } catch {
+            // Try next candidate key.
+          }
+        }
+      }
+      completedCount += 1;
+      if (completedCount === totalCount || completedCount % 6 === 0) {
+        onProgress?.(completedCount, totalCount);
+      }
+    });
+
+    const resolveMediaAsset = (mediaFile: string): EpubResolvedMediaAsset | null => {
+      const direct = assetsByPath.get(mediaFile);
+      if (direct) {
+        return direct;
+      }
+      const trimmed = mediaFile.trim();
+      if (trimmed !== mediaFile) {
+        const trimmedHit = assetsByPath.get(trimmed);
+        if (trimmedHit) {
+          return trimmedHit;
+        }
+      }
+      const stripped = trimmed.replace(/^\/+/, '');
+      return assetsByPath.get(stripped) ?? assetsByPath.get(`media/${stripped}`) ?? null;
+    };
+
+    return {
+      resolveMediaAsset,
+      imageDimensionsByFile,
+      hydratedCount: assetsByPath.size > 0 ? uniquePaths.filter((p) => assetsByPath.has(p)).length : 0,
+      hydratedBytes: totalHydratedBytes,
+    };
+  }
+
   const MEDIA_HEAD_CONCURRENCY = 12;
 
   async function probeArchiveMediaBytes(params: {
@@ -2724,7 +3063,7 @@ export function createBookPublishingServerPlugin(
                 bundle,
                 siteConfig: ctx.siteConfig,
                 spec: fmtCached.spec,
-                rendererKind: fmt === 'epub' ? 'kinloom-epub3' : rendererKind,
+                rendererKind: fmt === 'epub' ? EPUB_IR_RENDERER_KIND : rendererKind,
               });
               const upToDate = fmtCached.contentHash === fmtHash;
               if (fmt === 'epub' && fmtCached.epubArtifactId) {
@@ -2967,7 +3306,7 @@ export function createBookPublishingServerPlugin(
                 bundle: rawBundle,
                 siteConfig: ctx.siteConfig,
                 spec: normalizedSpec,
-                rendererKind: 'kinloom-epub3',
+                rendererKind: EPUB_IR_RENDERER_KIND,
               });
               const cachedEpub = await loadCachedRenderManifest(
                 serverPorts,
@@ -2975,6 +3314,7 @@ export function createBookPublishingServerPlugin(
               );
               if (
                 cachedEpub?.epubArtifactId &&
+                cachedEpub.renderer === EPUB_IR_RENDERER_KIND &&
                 cachedEpub.spec.edition === 'public' &&
                 !cachedEpub.spec.includeLiving
               ) {
@@ -3009,35 +3349,83 @@ export function createBookPublishingServerPlugin(
                 }
               }
 
+              const hydratedMedia = await hydrateBookMediaForEpub({
+                bundle: rawBundle,
+                ctx,
+                ports: serverPorts,
+                includeLiving: false,
+                allowLivingPortraits: false,
+                branchId: normalizedSpec.branchId || undefined,
+                onProgress: (completed, total) => {
+                  const pct = total > 0 ? Math.min(36, 10 + Math.round((completed / total) * 26)) : 20;
+                  emitProgress?.({
+                    type: 'progress',
+                    stage: 'preparing_media',
+                    percent: pct,
+                    message: `Preparing archival photos & portraits (${completed} of ${total})…`,
+                    completed,
+                    total,
+                  });
+                },
+              });
+
               emitProgress?.({
                 type: 'progress',
                 stage: 'typesetting',
-                percent: 40,
-                message: 'Building Kindle EPUB 3.0 chapters, gazetteer & sources…',
+                percent: 45,
+                message: 'Building Kindle EPUB 3.0 chapters, charts, endnotes & index…',
               });
-              let epubResult: Awaited<ReturnType<typeof compileArchivalBookEpub>>;
+              let ir: BookIntermediateRepresentation;
+              let epubResult: Awaited<ReturnType<typeof emitEpubFromBookIrAsync>>;
               try {
-                epubResult = await compileArchivalBookEpub({
+                ir = await compileBookIr({
                   bundle: rawBundle,
                   siteConfig: ctx.siteConfig,
                   options: {
                     title: normalizedSpec.title || undefined,
-                    trimPreset: normalizedSpec.trimPreset,
-                    binding: normalizedSpec.binding,
-                    paperStock: normalizedSpec.paperStock,
                     edition: 'public',
                     includeLiving: false,
                     allowLivingPortraits: false,
                     acknowledgeReviewFlags: true,
                     branchId: normalizedSpec.branchId || undefined,
-                    mediaBaseUrl: ctx.url.origin,
                     generatedAtIso: nowIso,
                     referenceYear: parseReferenceYear(nowIso),
+                    imageDimensionsByFile: hydratedMedia.imageDimensionsByFile,
                   },
+                });
+                const coverSvg = buildShelfCoverSvg(ir);
+                let coverPngBytes: Uint8Array | null = null;
+                if (serverPorts.ogImageRasterizer) {
+                  try {
+                    const rendered = await serverPorts.ogImageRasterizer.rasterizeSvgToPng(coverSvg, {
+                      width: EPUB_COVER_WIDTH_PX,
+                      height: EPUB_COVER_HEIGHT_PX,
+                    });
+                    if (rendered.byteLength > 0) {
+                      coverPngBytes = rendered;
+                    }
+                  } catch {
+                    // Fall back to deterministic raster PNG cover below.
+                  }
+                }
+                const coverImage: EpubResolvedMediaAsset = {
+                  bytes:
+                    coverPngBytes ??
+                    (await buildFallbackEpubCoverPngAsync(EPUB_COVER_WIDTH_PX, EPUB_COVER_HEIGHT_PX)),
+                  mediaType: 'image/png',
+                };
+                epubResult = await emitEpubFromBookIrAsync(ir, {
+                  resolveMediaAsset: hydratedMedia.resolveMediaAsset,
+                  coverImage,
                 });
               } catch (err) {
                 throw wrapBookRenderError('building the Kindle EPUB 3.0 edition', err);
               }
+              const epubReport = buildEpubBuildReportFromIr({
+                ir,
+                spec: normalizedSpec,
+                chapterCount: epubResult.chapterCount,
+              });
               emitProgress?.({
                 type: 'progress',
                 stage: 'saving',
@@ -3049,7 +3437,7 @@ export function createBookPublishingServerPlugin(
                 ctx,
                 ports: serverPorts,
                 bytes: epubResult.bytes,
-                fileName: epubResult.fileName,
+                fileName: epubResult.filename,
                 nowMs,
                 artifactId: epubArtifactId,
               });
@@ -3057,10 +3445,10 @@ export function createBookPublishingServerPlugin(
                 version: 1,
                 contentHash: epubContentHash,
                 compiledAt: nowIso,
-                renderer: 'kinloom-epub3',
+                renderer: EPUB_IR_RENDERER_KIND,
                 format: 'epub',
                 spec: normalizedSpec,
-                report: epubResult.report,
+                report: epubReport,
                 interiorArtifactId: '',
                 coverArtifactId: '',
                 interiorBytes: 0,
@@ -3090,8 +3478,8 @@ export function createBookPublishingServerPlugin(
                 content_hash: epubContentHash,
                 compiled_at: nowIso,
                 spec: normalizedSpec,
-                report: epubResult.report,
-                renderer: 'kinloom-epub3',
+                report: epubReport,
+                renderer: EPUB_IR_RENDERER_KIND,
                 artifacts: {
                   interior_pdf_url: '',
                   cover_pdf_url: '',

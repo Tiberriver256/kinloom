@@ -24,10 +24,13 @@ import {
   BOOK_PUBLISHING_BUNDLE_ROUTE,
   BOOK_PUBLISHING_CI_MEDIA_ROUTE,
   BOOK_TRIM_PRESETS,
+  buildFallbackEpubCoverPng,
+  buildShelfCoverSvg,
   compileBookIr,
   computeContinuationTailAdjustments,
   computeCoverDimensionsOffline,
   computeTightenedOpenerBudgetScales,
+  createSharpOgImageRasterizer,
   type EpubResolvedMediaAsset,
   emitEpubFromBookIr,
   emitTypstCoverFromIr,
@@ -1274,9 +1277,25 @@ export async function runBookPublishSubcommand(
   }
 
   if (requestedFormats.has('epub')) {
+    let coverPngBytes: Uint8Array | null = null;
+    try {
+      const renderedCover = await createSharpOgImageRasterizer().rasterizeSvgToPng(buildShelfCoverSvg(ir), {
+        width: 600,
+        height: 900,
+      });
+      if (renderedCover.byteLength > 0) {
+        coverPngBytes = renderedCover;
+      }
+    } catch {
+      // Fall back to deterministic raster PNG cover if Sharp is unavailable.
+    }
     const epub = emitEpubFromBookIr(ir, {
       resolveMediaAsset,
       deflateRaw: (buf) => new Uint8Array(zlib.deflateRawSync(buf)),
+      coverImage: {
+        bytes: coverPngBytes ?? buildFallbackEpubCoverPng(600, 900),
+        mediaType: 'image/png',
+      },
     });
     const epubPath = path.join(outDir, 'book.epub');
     await writeFile(epubPath, epub.bytes);

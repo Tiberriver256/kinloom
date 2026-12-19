@@ -27,10 +27,14 @@ export { type CompileBookIrOptions, compileBookIr } from './bookPublishing/bookI
 export { compileArchivalBook, renderBookCoverHtml } from './bookPublishing/compiler.js';
 export { type CompiledBookEpub, compileArchivalBookEpub } from './bookPublishing/epubEngine.js';
 export {
+  buildFallbackEpubCoverPng,
+  buildFallbackEpubCoverPngAsync,
+  buildShelfCoverSvg,
   type CompiledIrEpub,
   type EpubEmitOptions,
   type EpubResolvedMediaAsset,
   emitEpubFromBookIr,
+  emitEpubFromBookIrAsync,
 } from './bookPublishing/epubFromIr.js';
 export {
   BARCODE_HEIGHT_IN,

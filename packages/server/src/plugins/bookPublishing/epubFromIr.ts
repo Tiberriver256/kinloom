@@ -20,6 +20,16 @@ export interface EpubEmitOptions {
   readonly resolveMediaAsset?: ((mediaFile: string) => EpubResolvedMediaAsset | null) | undefined;
   /** Optional raw RFC 1951 deflate compressor (e.g. `zlib.deflateRawSync`) for compact EPUB packaging. */
   readonly deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined;
+  /**
+   * Optional async raw RFC 1951 deflate compressor (e.g. Web `CompressionStream('deflate-raw')`)
+   * used by `emitEpubFromBookIrAsync` for compact Worker-compatible EPUB packaging.
+   */
+  readonly deflateRawAsync?: ((uncompressed: Uint8Array) => Promise<Uint8Array | null>) | undefined;
+  /**
+   * Optional pre-rasterized cover image (e.g. 600x900 PNG from Sharp or Resvg) registered as
+   * `properties="cover-image"` with a matching `<meta name="cover">` entry for e-reader shelves.
+   */
+  readonly coverImage?: EpubResolvedMediaAsset | undefined;
 }
 
 export interface CompiledIrEpub {
@@ -147,28 +157,223 @@ function extensionForMime(mime: string): string {
   return 'jpg';
 }
 
-function buildEpubZip(
-  entries: readonly ZipEntry[],
-  deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined
-): Uint8Array {
+function isAlreadyCompressedImageMime(mediaType: string): boolean {
+  const low = mediaType.toLowerCase();
+  return (
+    low === 'image/png' ||
+    low === 'image/jpeg' ||
+    low === 'image/jpg' ||
+    low === 'image/webp' ||
+    low === 'image/gif'
+  );
+}
+
+function adler32(bytes: Uint8Array): number {
+  let s1 = 1;
+  let s2 = 0;
+  for (let i = 0; i < bytes.length; i += 1) {
+    s1 = (s1 + (bytes[i] ?? 0)) % 65521;
+    s2 = (s2 + s1) % 65521;
+  }
+  return ((s2 << 16) | s1) >>> 0;
+}
+
+function wrapZlibStoredBlocks(raw: Uint8Array): Uint8Array {
+  const maxBlock = 65535;
+  const blockCount = Math.max(1, Math.ceil(raw.length / maxBlock));
+  const out = new Uint8Array(2 + raw.length + blockCount * 5 + 4);
+  out[0] = 0x78;
+  out[1] = 0x01;
+  let inOffset = 0;
+  let outOffset = 2;
+  for (let b = 0; b < blockCount; b += 1) {
+    const remaining = raw.length - inOffset;
+    const len = Math.min(maxBlock, remaining);
+    const isFinal = b === blockCount - 1 ? 1 : 0;
+    const nlen = ~len & 0xffff;
+    out[outOffset] = isFinal;
+    out[outOffset + 1] = len & 0xff;
+    out[outOffset + 2] = (len >>> 8) & 0xff;
+    out[outOffset + 3] = nlen & 0xff;
+    out[outOffset + 4] = (nlen >>> 8) & 0xff;
+    outOffset += 5;
+    if (len > 0) {
+      out.set(raw.subarray(inOffset, inOffset + len), outOffset);
+      inOffset += len;
+      outOffset += len;
+    }
+  }
+  const checksum = adler32(raw);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  view.setUint32(outOffset, checksum, false);
+  return out;
+}
+
+function makePngChunk(type: string, data: Uint8Array): Uint8Array {
+  const chunk = new Uint8Array(12 + data.length);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, data.length, false);
+  for (let i = 0; i < 4; i += 1) {
+    chunk[4 + i] = type.charCodeAt(i);
+  }
+  chunk.set(data, 8);
+  const crc = crc32(chunk.subarray(4, 8 + data.length));
+  view.setUint32(8 + data.length, crc, false);
+  return chunk;
+}
+
+function buildFallbackCoverScanlines(width: number, height: number): Uint8Array {
+  const rowDataBytes = Math.ceil((width * 2) / 8);
+  const stride = 1 + rowDataBytes;
+  const raw = new Uint8Array(stride * height);
+  const outerPad = Math.max(4, Math.round(width * 0.06));
+  const innerPad = Math.max(outerPad + 4, Math.round(width * 0.077));
+  const centerX = Math.floor(width / 2);
+  const centerY = Math.floor(height * 0.48);
+  const diamondOuter = Math.max(8, Math.round(width * 0.055));
+  const diamondInner = Math.max(4, Math.round(width * 0.025));
+
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * stride;
+    raw[rowStart] = 0; // PNG filter type 0 (None)
+    const onOuterY =
+      (y >= outerPad && y <= outerPad + 1) || (y >= height - 1 - outerPad - 1 && y <= height - 1 - outerPad);
+    const inOuterY = y >= outerPad && y <= height - 1 - outerPad;
+    const onInnerY = y === innerPad || y === height - 1 - innerPad;
+    const inInnerY = y >= innerPad && y <= height - 1 - innerPad;
+    const dy = Math.abs(y - centerY);
+
+    for (let x = 0; x < width; x += 1) {
+      let colorIdx = 0; // #1D2D44 archival navy
+      const onOuterX =
+        (x >= outerPad && x <= outerPad + 1) || (x >= width - 1 - outerPad - 1 && x <= width - 1 - outerPad);
+      const inOuterX = x >= outerPad && x <= width - 1 - outerPad;
+      const onInnerX = x === innerPad || x === width - 1 - innerPad;
+      const inInnerX = x >= innerPad && x <= width - 1 - innerPad;
+
+      if ((onOuterY && inOuterX) || (onOuterX && inOuterY)) {
+        colorIdx = 1; // #C9A45C gold
+      } else if ((onInnerY && inInnerX) || (onInnerX && inInnerY)) {
+        colorIdx = 2; // #9E7F47 muted gold
+      } else if (dy <= diamondOuter) {
+        const dist = Math.abs(x - centerX) + dy;
+        if (dist <= diamondInner) {
+          colorIdx = 3; // #F5F0E6 ivory center
+        } else if (dist <= diamondOuter) {
+          colorIdx = 1; // #C9A45C gold diamond
+        }
+      }
+
+      if (colorIdx !== 0) {
+        const byteIdx = rowStart + 1 + (x >> 2);
+        const shift = 6 - ((x & 3) << 1);
+        raw[byteIdx] = (raw[byteIdx] ?? 0) | (colorIdx << shift);
+      }
+    }
+  }
+  return raw;
+}
+
+function assembleIndexedPng(width: number, height: number, idatPayload: Uint8Array): Uint8Array {
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdrData = new Uint8Array(13);
+  const ihdrView = new DataView(ihdrData.buffer);
+  ihdrView.setUint32(0, width, false);
+  ihdrView.setUint32(4, height, false);
+  ihdrData[8] = 2; // 2-bit indexed
+  ihdrData[9] = 3; // Indexed-color palette
+  ihdrData[10] = 0;
+  ihdrData[11] = 0;
+  ihdrData[12] = 0;
+
+  const plteData = new Uint8Array([
+    0x1d,
+    0x2d,
+    0x44, // 0: #1D2D44 archival navy
+    0xc9,
+    0xa4,
+    0x5c, // 1: #C9A45C gold
+    0x9e,
+    0x7f,
+    0x47, // 2: #9E7F47 muted gold
+    0xf5,
+    0xf0,
+    0xe6, // 3: #F5F0E6 ivory
+  ]);
+
+  const ihdr = makePngChunk('IHDR', ihdrData);
+  const plte = makePngChunk('PLTE', plteData);
+  const idat = makePngChunk('IDAT', idatPayload);
+  const iend = makePngChunk('IEND', new Uint8Array(0));
+
+  const out = new Uint8Array(sig.length + ihdr.length + plte.length + idat.length + iend.length);
+  let cursor = 0;
+  for (const part of [sig, ihdr, plte, idat, iend]) {
+    out.set(part, cursor);
+    cursor += part.length;
+  }
+  return out;
+}
+
+async function compressWithWebStream(
+  uncompressed: Uint8Array,
+  format: 'deflate' | 'deflate-raw'
+): Promise<Uint8Array | null> {
+  if (typeof CompressionStream !== 'function') {
+    return null;
+  }
+  try {
+    const stream = new CompressionStream(format);
+    const writer = stream.writable.getWriter();
+    const copy = new Uint8Array(uncompressed.byteLength);
+    copy.set(uncompressed);
+    const writePromise = writer.write(copy).then(() => writer.close());
+    const buf = await new Response(stream.readable).arrayBuffer();
+    await writePromise;
+    return new Uint8Array(buf);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Generates a deterministic, zero-dependency archival navy-and-gold raster PNG cover
+ * for deployments where an SVG rasterizer binding (Sharp/Resvg) is unavailable.
+ */
+export function buildFallbackEpubCoverPng(width = 600, height = 900): Uint8Array {
+  const safeWidth = Math.max(32, Math.min(2000, Math.round(width)));
+  const safeHeight = Math.max(32, Math.min(3000, Math.round(height)));
+  const raw = buildFallbackCoverScanlines(safeWidth, safeHeight);
+  return assembleIndexedPng(safeWidth, safeHeight, wrapZlibStoredBlocks(raw));
+}
+
+/**
+ * Async variant of `buildFallbackEpubCoverPng` that compresses the PNG IDAT stream via
+ * Web `CompressionStream('deflate')` when available (Cloudflare Workers and Node 22+).
+ */
+export async function buildFallbackEpubCoverPngAsync(width = 600, height = 900): Promise<Uint8Array> {
+  const safeWidth = Math.max(32, Math.min(2000, Math.round(width)));
+  const safeHeight = Math.max(32, Math.min(3000, Math.round(height)));
+  const raw = buildFallbackCoverScanlines(safeWidth, safeHeight);
+  const compressed = await compressWithWebStream(raw, 'deflate');
+  return assembleIndexedPng(safeWidth, safeHeight, compressed ?? wrapZlibStoredBlocks(raw));
+}
+
+interface PreparedZipEntry {
+  readonly nameBytes: Uint8Array;
+  readonly uncompressed: Uint8Array;
+  readonly payload: Uint8Array;
+  readonly method: number;
+  readonly crc: number;
+}
+
+function assembleZipFromPreparedEntries(prepared: readonly PreparedZipEntry[]): Uint8Array {
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
   let offset = 0;
 
-  for (const entry of entries) {
-    const nameBytes = UTF8_ENCODER.encode(entry.name);
-    const uncompressed = entry.data;
-    const crc = crc32(uncompressed);
-
-    let method = 0;
-    let payload = uncompressed;
-    if (!entry.storeOnly && deflateRaw && uncompressed.byteLength > 64) {
-      const compressed = deflateRaw(uncompressed);
-      if (compressed && compressed.byteLength < uncompressed.byteLength) {
-        method = 8;
-        payload = compressed;
-      }
-    }
+  for (const item of prepared) {
+    const { nameBytes, uncompressed, payload, method, crc } = item;
 
     const localHeader = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(localHeader.buffer);
@@ -214,8 +419,8 @@ function buildEpubZip(
   const eocd = new Uint8Array(22);
   const ev = new DataView(eocd.buffer);
   ev.setUint32(0, 0x06054b50, true);
-  ev.setUint16(8, entries.length, true);
-  ev.setUint16(10, entries.length, true);
+  ev.setUint16(8, prepared.length, true);
+  ev.setUint16(10, prepared.length, true);
   ev.setUint32(12, centralSize, true);
   ev.setUint32(16, offset, true);
 
@@ -232,6 +437,62 @@ function buildEpubZip(
   }
   out.set(eocd, cursor);
   return out;
+}
+
+function buildEpubZip(
+  entries: readonly ZipEntry[],
+  deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined
+): Uint8Array {
+  const prepared: PreparedZipEntry[] = entries.map((entry) => {
+    const nameBytes = UTF8_ENCODER.encode(entry.name);
+    const uncompressed = entry.data;
+    const crc = crc32(uncompressed);
+
+    let method = 0;
+    let payload = uncompressed;
+    if (!entry.storeOnly && deflateRaw && uncompressed.byteLength > 64) {
+      const compressed = deflateRaw(uncompressed);
+      if (compressed && compressed.byteLength < uncompressed.byteLength) {
+        method = 8;
+        payload = compressed;
+      }
+    }
+    return { nameBytes, uncompressed, payload, method, crc };
+  });
+  return assembleZipFromPreparedEntries(prepared);
+}
+
+async function buildEpubZipAsync(
+  entries: readonly ZipEntry[],
+  deflateRawAsync?: ((uncompressed: Uint8Array) => Promise<Uint8Array | null>) | undefined,
+  deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined
+): Promise<Uint8Array> {
+  const prepared: PreparedZipEntry[] = [];
+  for (const entry of entries) {
+    const nameBytes = UTF8_ENCODER.encode(entry.name);
+    const uncompressed = entry.data;
+    const crc = crc32(uncompressed);
+
+    let method = 0;
+    let payload = uncompressed;
+    if (!entry.storeOnly && uncompressed.byteLength > 64) {
+      let compressed: Uint8Array | null = null;
+      if (deflateRawAsync) {
+        compressed = await deflateRawAsync(uncompressed);
+      } else {
+        compressed = await compressWithWebStream(uncompressed, 'deflate-raw');
+        if (!compressed && deflateRaw) {
+          compressed = deflateRaw(uncompressed);
+        }
+      }
+      if (compressed && compressed.byteLength < uncompressed.byteLength) {
+        method = 8;
+        payload = compressed;
+      }
+    }
+    prepared.push({ nameBytes, uncompressed, payload, method, crc });
+  }
+  return assembleZipFromPreparedEntries(prepared);
 }
 
 function wrapXhtml(title: string, body: string): string {
@@ -358,7 +619,11 @@ function joinSeamlessPlateCaption(plateNumber: number, title: string, context: s
   return `<strong>Plate ${plateNumber}: ${renderStyledPlateTextXhtml(cleanT)}.</strong> ${renderStyledPlateTextXhtml(cleanC)}${endDot}`;
 }
 
-function buildShelfCoverSvg(ir: BookIntermediateRepresentation, editionDisplay: string): string {
+export function buildShelfCoverSvg(ir: BookIntermediateRepresentation, editionDisplay?: string): string {
+  const resolvedEditionDisplay =
+    editionDisplay ??
+    ir.editionLabel ??
+    (ir.edition === 'public' ? 'Public Archival Edition' : 'Private Family Edition');
   const editionYear = ir.editionYear ?? ir.generatedAt.slice(0, 4) ?? '2026';
   const words = ir.title.trim().split(/\s+/);
   const mid = Math.ceil(words.length / 2);
@@ -387,7 +652,7 @@ function buildShelfCoverSvg(ir: BookIntermediateRepresentation, editionDisplay: 
   <line x1="312" y1="466" x2="370" y2="466" stroke="#C9A45C" stroke-width="1.2"/>
   ${subMarkup}
   <text x="300" y="788" text-anchor="middle" font-family="Georgia, serif" font-size="12" letter-spacing="2.8" fill="#C9A45C">KINLOOM ARCHIVAL PRESS</text>
-  <text x="300" y="812" text-anchor="middle" font-family="Georgia, serif" font-size="11.5" font-style="italic" fill="#D6CFC2">${escapeXml(editionDisplay)} · ${escapeXml(editionYear)}</text>
+  <text x="300" y="812" text-anchor="middle" font-family="Georgia, serif" font-size="11.5" font-style="italic" fill="#D6CFC2">${escapeXml(resolvedEditionDisplay)} · ${escapeXml(editionYear)}</text>
 </svg>`;
 }
 
@@ -504,14 +769,18 @@ function renderNarrativeBlockXhtml(
   return `  <p${cls}>${renderInlineRunsXhtml(blk.runs, hasEndnotes, personIdPrefix, tracker, chapterHref, dossierHref, dossierLabel)}</p>`;
 }
 
-/**
- * Emits a valid, richly illustrated EPUB 3.0 archive directly from the canonical Book IR
- * (the exact same IR that feeds Typst Portrait & Landscape PDFs).
- */
-export function emitEpubFromBookIr(
+interface BuiltEpubIrPackage {
+  readonly entries: readonly ZipEntry[];
+  readonly filename: string;
+  readonly chapterCount: number;
+  readonly embeddedImageCount: number;
+  readonly contentHash: string;
+}
+
+function buildEpubIrPackage(
   ir: BookIntermediateRepresentation,
   options?: EpubEmitOptions
-): CompiledIrEpub {
+): BuiltEpubIrPackage {
   const chapters: Array<{
     readonly id: string;
     readonly href: string;
@@ -615,7 +884,23 @@ export function emitEpubFromBookIr(
   const noteTracker = createEpubNoteRefTracker();
 
   // 0. EPUB Shelf Cover (`properties="cover-image"`)
-  const coverImgHref = registerSvgPlate('cover', buildShelfCoverSvg(ir, editionDisplay), 'cover-image');
+  let coverAssetId: string;
+  let coverImgHref: string;
+  if (options?.coverImage && options.coverImage.bytes.byteLength > 0) {
+    const coverExt = extensionForMime(options.coverImage.mediaType);
+    coverAssetId = 'cover-image';
+    coverImgHref = `media/cover.${coverExt}`;
+    assetItems.push({
+      id: coverAssetId,
+      href: coverImgHref,
+      mediaType: options.coverImage.mediaType,
+      bytes: options.coverImage.bytes,
+      properties: 'cover-image',
+    });
+  } else {
+    coverAssetId = `asset-${assetItems.length + 1}`;
+    coverImgHref = registerSvgPlate('cover', buildShelfCoverSvg(ir, editionDisplay), 'cover-image');
+  }
   chapters.push({
     id: 'ch-cover',
     href: 'cover.xhtml',
@@ -1635,6 +1920,7 @@ ${tierItems}
     <dc:description>${escapeXml(opfDescription)}</dc:description>
     <dc:rights>© ${escapeXml(editionYear)} ${escapeXml(ir.familyName)} Archive. ${escapeXml(ir.privacyNotice)}</dc:rights>
     <meta property="dcterms:modified">${escapeXml(formatOpfModifiedUtc(ir.generatedAt))}</meta>
+    <meta name="cover" content="${escapeXml(coverAssetId)}"/>
     <meta property="schema:accessMode">textual</meta>
     <meta property="schema:accessMode">visual</meta>
     <meta property="schema:accessModeSufficient">textual</meta>
@@ -1731,14 +2017,51 @@ table.quick-finder-table th:last-child,table.quick-finder-table td:last-child{wi
     ...assetItems.map((asset) => ({
       name: `OEBPS/${asset.href}`,
       data: asset.bytes,
+      storeOnly: isAlreadyCompressedImageMime(asset.mediaType),
     })),
   ];
 
   return {
-    bytes: buildEpubZip(entries, options?.deflateRaw),
+    entries,
     filename: `${slugify(ir.familyName)}-archival-book.epub`,
     chapterCount: chapters.length,
     embeddedImageCount: assetItems.length,
     contentHash: ir.contentHash,
+  };
+}
+
+/**
+ * Emits a valid, richly illustrated EPUB 3.0 archive directly from the canonical Book IR
+ * (the exact same IR that feeds Typst Portrait & Landscape PDFs).
+ */
+export function emitEpubFromBookIr(
+  ir: BookIntermediateRepresentation,
+  options?: EpubEmitOptions
+): CompiledIrEpub {
+  const pkg = buildEpubIrPackage(ir, options);
+  return {
+    bytes: buildEpubZip(pkg.entries, options?.deflateRaw),
+    filename: pkg.filename,
+    chapterCount: pkg.chapterCount,
+    embeddedImageCount: pkg.embeddedImageCount,
+    contentHash: pkg.contentHash,
+  };
+}
+
+/**
+ * Async variant of `emitEpubFromBookIr` that compresses text/XML/SVG entries using
+ * Worker-compatible `CompressionStream('deflate-raw')` (or `options.deflateRawAsync`).
+ */
+export async function emitEpubFromBookIrAsync(
+  ir: BookIntermediateRepresentation,
+  options?: EpubEmitOptions
+): Promise<CompiledIrEpub> {
+  const pkg = buildEpubIrPackage(ir, options);
+  return {
+    bytes: await buildEpubZipAsync(pkg.entries, options?.deflateRawAsync, options?.deflateRaw),
+    filename: pkg.filename,
+    chapterCount: pkg.chapterCount,
+    embeddedImageCount: pkg.embeddedImageCount,
+    contentHash: pkg.contentHash,
   };
 }
