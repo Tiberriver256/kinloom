@@ -1051,5 +1051,41 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
     expect(publicWideIds.has('thr_living_media_d1')).toBe(false);
     expect(publicWideIds.has('thr_wide_89')).toBe(true);
     expect(publicWideRes.threads).toHaveLength(181);
+
+    // Verify D1DiscussionStore.countResearchRequestsByStatus uses idx_discussion_threads_research_queue
+    const planRes = await rawDb
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT status, COUNT(*) AS cnt
+           FROM discussion_threads
+           WHERE deleted_at IS NULL
+             AND thread_kind = 'research_request'
+           GROUP BY status`
+      )
+      .all<{ detail?: string }>();
+    const planText = planRes.results.map((r) => String(r.detail ?? '')).join(' ');
+    expect(planText).toContain('idx_discussion_threads_research_queue');
+
+    // Verify getResearchRequestCounts executes in exactly 1 D1 round-trip
+    const editorPrincipal: CallerPrincipal = {
+      kind: 'user',
+      email: 'thomas@example.com',
+      display_name: 'Thomas Alder',
+      role: 'editor',
+    };
+    d1RoundTrips = 0;
+    const queueCounts = await stripService.getResearchRequestCounts(editorPrincipal);
+    expect(d1RoundTrips).toBe(1);
+    expect(queueCounts).toEqual({ all: 100, open: 0, in_progress: 0, answered: 100 });
+
+    // Verify listResearchRequests with 100 answered threads (batched comment chunks + wave entity lookups)
+    // executes in bounded O(1) D1 round-trips and respects <= 75 bind params per statement.
+    d1RoundTrips = 0;
+    maxBindParamCount = 0;
+    const allQueueRes = await stripService.listResearchRequests({ principal: editorPrincipal });
+    expect(allQueueRes.items).toHaveLength(100);
+    expect(allQueueRes.counts).toEqual({ all: 100, open: 0, in_progress: 0, answered: 100 });
+    expect(d1RoundTrips).toBeLessThanOrEqual(8);
+    expect(maxBindParamCount).toBeLessThanOrEqual(75);
   });
 });

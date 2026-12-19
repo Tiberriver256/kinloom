@@ -309,6 +309,14 @@ function createMockDiscussionsClient(itemsRef: ResearchQueueItem[]): {
     getRevisionSnapshot: async () => {
       throw new Error('unused');
     },
+    getResearchRequestCounts: async () => ({
+      counts: {
+        all: itemsRef.length,
+        open: itemsRef.filter((i) => i.status === 'open').length,
+        in_progress: itemsRef.filter((i) => i.status === 'in_progress').length,
+        answered: itemsRef.filter((i) => i.status === 'answered').length,
+      },
+    }),
     listResearchRequests: async (status) => {
       const counts = {
         all: itemsRef.length,
@@ -558,16 +566,18 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     const { client: baseClient } = createMockDiscussionsClient(items);
     const prefsDeferred = createDeferred<{ research_email_opt_out: boolean }>();
     const openCountDeferred = createDeferred<{
-      items: ResearchQueueItem[];
       counts: { all: number; open: number; in_progress: number; answered: number };
     }>();
     const setPrefsDeferred = createDeferred<{ research_email_opt_out: boolean }>();
     const setPrefsMock = vi.fn(
       async (_input: { research_email_opt_out: boolean }) => setPrefsDeferred.promise
     );
+    const getCountsMock = vi.fn(async () => openCountDeferred.promise);
+    const listQueueMock = vi.fn(baseClient.listResearchRequests);
     const client: DiscussionsClient = {
       ...baseClient,
-      listResearchRequests: vi.fn(async () => openCountDeferred.promise),
+      getResearchRequestCounts: getCountsMock,
+      listResearchRequests: listQueueMock,
       getPreferences: vi.fn(async () => prefsDeferred.promise),
       setPreferences: setPrefsMock,
     };
@@ -609,12 +619,13 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
 
     await act(async () => {
       openCountDeferred.resolve({
-        items: items.filter((i) => i.status === 'open'),
         counts: { all: 3, open: 1, in_progress: 1, answered: 1 },
       });
       prefsDeferred.resolve({ research_email_opt_out: false });
       await Promise.resolve();
     });
+    expect(getCountsMock).toHaveBeenCalledTimes(1);
+    expect(listQueueMock).not.toHaveBeenCalled();
 
     const researchLink = await waitForElement(
       () => container.querySelector<HTMLAnchorElement>('a[href="/research"]'),

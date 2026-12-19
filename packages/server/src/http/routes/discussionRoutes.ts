@@ -267,6 +267,17 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
 
     // 4. Researcher Queue endpoints (/api/research-requests...) — editor and admin only
     if (segments[0] === 'api' && segments[1] === 'research-requests') {
+      if (method === 'GET' && segments.length === 3 && segments[2] === 'counts') {
+        requireMinRole(auth.principal, 'editor', {
+          telemetry,
+          bearerRejected: auth.bearerRejected,
+        });
+        const counts = await timeSpan(telemetry, 'd1', () =>
+          discussionService.getResearchRequestCounts(auth.principal)
+        );
+        return jsonResponse({ counts }, 200, { 'cache-control': 'private, no-store' });
+      }
+
       if (method === 'GET' && segments.length === 2) {
         requireMinRole(auth.principal, 'editor', {
           telemetry,

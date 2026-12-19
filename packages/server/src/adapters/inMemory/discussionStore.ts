@@ -10,6 +10,7 @@ import {
   type InsertStoredDiscussionCommentInput,
   type RecordCompletionEmailSentInput,
   type ReleaseCompletionEmailClaimInput,
+  type ResearchQueueCounts,
   type SoftDeleteDiscussionCommentResult,
   type StoredDiscussionComment,
   type StoredDiscussionThread,
@@ -198,6 +199,27 @@ export class InMemoryDiscussionStore implements DiscussionStore {
       thread.updated_at = deletedAt;
     }
     return { deleted: true, threadDeleted };
+  }
+
+  async countResearchRequestsByStatus(): Promise<ResearchQueueCounts> {
+    let all = 0;
+    let open = 0;
+    let inProgress = 0;
+    let answered = 0;
+    for (const thread of this.threads.values()) {
+      if (thread.deleted_at !== null || thread.thread_kind !== 'research_request') {
+        continue;
+      }
+      all += 1;
+      if (thread.status === 'open') {
+        open += 1;
+      } else if (thread.status === 'in_progress') {
+        inProgress += 1;
+      } else if (thread.status === 'answered') {
+        answered += 1;
+      }
+    }
+    return { all, open, in_progress: inProgress, answered };
   }
 
   async listResearchRequests(
