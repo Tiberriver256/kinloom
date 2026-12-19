@@ -15,7 +15,12 @@
 .places-index-page {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 20px 26px 56px;
+  padding: 10px 26px 56px;
+}
+
+.places-header {
+  padding-bottom: 4px;
+  margin-bottom: 4px;
 }
 
 .places-header-top {
@@ -39,8 +44,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 14px;
-  margin-bottom: 14px;
+  gap: 8px 14px;
+  margin-bottom: 8px;
 }
 
 .places-search-wrap {

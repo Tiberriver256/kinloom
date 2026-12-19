@@ -212,7 +212,11 @@ test.describe('Wave 50B UX regression suite', () => {
       const slider = page.locator('input.ink-range-slider');
       await expect(slider).toBeVisible();
       const sliderBox = await slider.boundingBox();
-      expect(sliderBox?.height ?? 0, `Time slider height at ${vp.name}`).toBeGreaterThanOrEqual(44);
+      if (vp.width <= 768) {
+        expect(sliderBox?.height ?? 0, `Time slider height at ${vp.name}`).toBeGreaterThanOrEqual(44);
+      } else {
+        expect(sliderBox?.height ?? 0, `Time slider height at ${vp.name}`).toBeGreaterThanOrEqual(28);
+      }
 
       if (vp.width === 1280) {
         const cardWidths = await page.evaluate(() =>

@@ -5,9 +5,10 @@ import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import wikiPanelStyles from '../components/wiki/WikiPanels.module.css';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { cx } from '../lib/cx.js';
+import { cx, joinClasses } from '../lib/cx.js';
 import controlStyles from '../styles/Controls.module.css';
 import layoutStyles from '../styles/Layout.module.css';
+import changesStyles from './RecentChangesPage.module.css';
 import {
   RecentChangesBanner,
   RecentChangesEmptyState,
@@ -197,7 +198,10 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
   return (
     <div className={cx(layoutStyles, 'page-shell')}>
       <ExplorerTopBar />
-      <main id="main-content" className={cx(layoutStyles, 'place-page')}>
+      <main
+        id="main-content"
+        className={joinClasses(cx(layoutStyles, 'place-page'), cx(changesStyles, 'changes-page'))}
+      >
         <RecentChangesBanner
           totalRevisionsCount={feed.revisions.length}
           filteredCount={feed.filteredRevisions.length}

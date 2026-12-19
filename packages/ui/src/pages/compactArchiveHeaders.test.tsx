@@ -582,4 +582,41 @@ describe('Compact archive headers and top bar disclosures', () => {
       });
     }
   });
+
+  it('compacts desktop headers and controls on /time, /places, and /changes while preserving 44px touch targets', () => {
+    const timeScrubberCss = readFileSync(resolve(UI_SRC, 'pages/time/TimeScrubber.module.css'), 'utf8');
+    expect(timeScrubberCss).toMatch(/\.ink-range-slider\s*\{[^}]*height:\s*28px;/);
+    expect(timeScrubberCss).toMatch(/\.time-anchor-block\s*\{[^}]*flex-direction:\s*row;/);
+    const timeCoarseStart = timeScrubberCss.indexOf('@media (pointer: coarse)');
+    const timeMobileStart = timeScrubberCss.indexOf('@media (max-width: 768px)');
+    expect(timeCoarseStart).toBeGreaterThan(-1);
+    expect(timeMobileStart).toBeGreaterThan(timeCoarseStart);
+    expect(timeScrubberCss.slice(timeCoarseStart, timeMobileStart)).toContain(
+      'height: var(--control-height-touch);'
+    );
+    expect(timeScrubberCss.slice(timeMobileStart)).toContain('height: var(--control-height-touch);');
+
+    const placesCss = readFileSync(resolve(UI_SRC, 'pages/PlacesIndexPage.module.css'), 'utf8');
+    expect(placesCss).toMatch(/\.places-index-page\s*\{[^}]*padding:\s*10px\s+26px\s+56px;/);
+
+    const changesCss = readFileSync(resolve(UI_SRC, 'pages/RecentChangesPage.module.css'), 'utf8');
+    expect(changesCss).toMatch(/\.changes-page\s*\{[^}]*padding-top:\s*10px;/);
+    expect(changesCss).toMatch(/\.changes-banner h1\s*\{[^}]*font-size:\s*var\(--text-2xl\);/);
+    expect(changesCss).toMatch(/\.changes-kind-select\s*\{[^}]*min-height:\s*var\(--control-height-sm\);/);
+    expect(changesCss).toMatch(
+      /\.changes-maintenance-toggle\s*\{[^}]*min-height:\s*var\(--control-height-sm\);/
+    );
+    const changesCoarseStart = changesCss.indexOf('@media (pointer: coarse)');
+    const changesMobileStart = changesCss.indexOf('@media (max-width: 768px)');
+    expect(changesCoarseStart).toBeGreaterThan(-1);
+    expect(changesMobileStart).toBeGreaterThan(changesCoarseStart);
+    const changesCoarseBlock = changesCss.slice(changesCoarseStart, changesMobileStart);
+    expect(changesCoarseBlock).toContain('.changes-kind-select');
+    expect(changesCoarseBlock).toContain('.changes-maintenance-toggle');
+    expect(changesCoarseBlock).toContain('min-height: var(--control-height-touch);');
+    const changesMobileBlock = changesCss.slice(changesMobileStart);
+    expect(changesMobileBlock).toContain('.changes-kind-select');
+    expect(changesMobileBlock).toContain('.changes-maintenance-toggle');
+    expect(changesMobileBlock).toContain('min-height: var(--control-height-touch);');
+  });
 });

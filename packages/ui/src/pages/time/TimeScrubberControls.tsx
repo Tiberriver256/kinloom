@@ -193,7 +193,7 @@ const TimeAnchorStrip: React.FC<TimeAnchorStripProps> = ({
 
   return (
     <div className={cx(scrubberStyles, 'time-anchor-block')}>
-      <div className={cx(scrubberStyles, 'time-anchor-caption')}>Year · people located</div>
+      <span className={cx(scrubberStyles, 'time-anchor-caption')}>Year · people located</span>
       <div
         className={cx(scrubberStyles, 'time-anchor-strip')}
         role="group"
