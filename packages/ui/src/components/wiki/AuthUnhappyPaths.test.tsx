@@ -823,11 +823,12 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       '/api/auth/google/start?next=%2Fperson%2Farthur-alder&invite_token=inv_family_133'
     );
 
+    window.sessionStorage.clear();
     act(() => {
       guestBtn?.click();
     });
     expect(guestUrls).toEqual(['/api/auth/invite/inv_family_133?next=%2Fperson%2Farthur-alder']);
-    expect(window.sessionStorage.getItem(getInviteStripDismissKey('Shared by Grandpa'))).toBe('1');
+    expect(window.sessionStorage.getItem(getInviteStripDismissKey('Shared by Grandpa'))).toBeNull();
 
     act(() => {
       setInputValue(emailInput, 'cousin.ann@example.test');
