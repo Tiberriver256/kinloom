@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
+import { ArchiveUiProvider } from '../context/ArchiveUiContext.js';
 import {
   type AiClientGuideId,
   getAiClientGuides,
@@ -246,16 +247,29 @@ describe('AiAssistantsPage model-based UI Hegel tests', () => {
                   ...(rawAuthMode !== undefined ? { mcpAuthMode: rawAuthMode } : {}),
                 }}
               >
-                <AiAssistantsPage />
+                <ArchiveUiProvider>
+                  <AiAssistantsPage />
+                </ArchiveUiProvider>
               </ArchiveDataProvider>
             </MemoryRouter>
           );
         });
 
+        expect(container.querySelectorAll('header')).toHaveLength(1);
+        expect(container.querySelector('nav')).not.toBeNull();
+        expect(container.querySelectorAll('footer')).toHaveLength(1);
         expect(container.textContent).toContain('Privacy guarantee:');
 
         if (!hasMcp) {
           expect(container.textContent).toContain('not currently enabled');
+          const adminPluginsLink = container.querySelector<HTMLAnchorElement>('a[href="/admin?tab=plugins"]');
+          if (canManageSite) {
+            expect(adminPluginsLink).not.toBeNull();
+            expect(adminPluginsLink?.textContent).toBe('Admin → Plugins & Publishing');
+          } else {
+            expect(adminPluginsLink).toBeNull();
+            expect(container.querySelector('a[href*="/admin"]')).toBeNull();
+          }
           expect(container.querySelector('[role="tablist"]')).toBeNull();
           expect(container.querySelector('[role="tabpanel"]')).toBeNull();
           expect(getButtonByText(container, ['Copy Address', 'Copied'])).toBeNull();

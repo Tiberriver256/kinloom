@@ -1,9 +1,21 @@
-import { type ArchiveBundle, compileArchive, parseKinloomConfig } from '@kinloom/core';
+import {
+  type ArchiveBundle,
+  type ArchiveDataSource,
+  compileArchive,
+  parseKinloomConfig,
+} from '@kinloom/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ArchiveCapabilities, ArchiveDataProvider } from '../context/ArchiveDataContext.js';
+import { StaticDemoDataSource } from '../adapters/staticDemoDataSource.js';
+import {
+  type ArchiveCapabilities,
+  ArchiveDataProvider,
+  type ArchiveSession,
+} from '../context/ArchiveDataContext.js';
+import { ArchiveUiProvider } from '../context/ArchiveUiContext.js';
+import { KinloomApp } from '../KinloomApp.js';
 import {
   AI_CLIENT_GUIDES,
   getAiClientGuides,
@@ -52,6 +64,10 @@ function restoreClipboard(): void {
 async function renderAiAssistantsPage(options: {
   readonly title: string;
   readonly capabilities: Partial<ArchiveCapabilities>;
+  readonly session?: ArchiveSession | null;
+  readonly dataSource?: ArchiveDataSource;
+  readonly basename?: string;
+  readonly initialEntries?: string[];
 }): Promise<HTMLDivElement> {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -67,17 +83,23 @@ async function renderAiAssistantsPage(options: {
     },
   };
 
+  const session: ArchiveSession | null =
+    options.session !== undefined
+      ? options.session
+      : {
+          authenticated: true,
+          principal_kind: 'user',
+          role: options.capabilities.canManageSite ? 'admin' : 'viewer',
+        };
+
   await act(async () => {
     root.render(
-      <MemoryRouter>
+      <MemoryRouter basename={options.basename ?? '/'} initialEntries={options.initialEntries ?? ['/']}>
         <ArchiveDataProvider
           siteConfig={siteConfig}
           initialBundle={EMPTY_BUNDLE}
-          session={{
-            authenticated: true,
-            principal_kind: 'user',
-            role: options.capabilities.canManageSite ? 'admin' : 'viewer',
-          }}
+          dataSource={options.dataSource}
+          session={session}
           capabilities={{
             canEdit: false,
             canUploadMedia: false,
@@ -88,13 +110,29 @@ async function renderAiAssistantsPage(options: {
             ...options.capabilities,
           }}
         >
-          <AiAssistantsPage />
+          <ArchiveUiProvider>
+            <AiAssistantsPage />
+          </ArchiveUiProvider>
         </ArchiveDataProvider>
       </MemoryRouter>
     );
   });
 
   return container;
+}
+
+async function unmountCurrent(): Promise<void> {
+  if (mountedRoot) {
+    const rootToUnmount = mountedRoot;
+    mountedRoot = null;
+    await act(async () => {
+      rootToUnmount.unmount();
+    });
+  }
+  if (mountNode) {
+    mountNode.remove();
+    mountNode = null;
+  }
 }
 
 afterEach(async () => {
@@ -147,17 +185,185 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     expect(geminiOauth?.steps.join(' ')).toContain('OAuth sign-in');
   });
 
-  it('shows a calm disabled message when capabilities.hasMcp is false and sets landmark + document.title', async () => {
-    const container = await renderAiAssistantsPage({
+  it('renders shared archive shell and gates Admin → Plugins & Publishing strictly to admins', async () => {
+    const adminContainer = await renderAiAssistantsPage({
       title: 'Alder Family Archive',
-      capabilities: { hasMcp: false },
+      capabilities: { hasMcp: false, canManageSite: true },
+      session: { authenticated: true, principal_kind: 'user', role: 'admin' },
     });
-    const main = container.querySelector('main#main-content');
-    expect(main).not.toBeNull();
-    expect(main?.getAttribute('tabindex')).toBe('-1');
+    expect(adminContainer.querySelectorAll('main#main-content')).toHaveLength(1);
+    expect(adminContainer.querySelector('main#main-content')?.getAttribute('tabindex')).toBe('-1');
+    expect(adminContainer.querySelectorAll('header')).toHaveLength(1);
+    expect(adminContainer.querySelector('nav')).not.toBeNull();
+    expect(adminContainer.querySelectorAll('footer')).toHaveLength(1);
+    expect(adminContainer.querySelectorAll('a.skip-to-content, a[href="#main-content"]')).toHaveLength(1);
+    expect(adminContainer.textContent).not.toContain('← Back to');
+    const adminPluginsLink = adminContainer.querySelector<HTMLAnchorElement>('a[href="/admin?tab=plugins"]');
+    expect(adminPluginsLink).not.toBeNull();
+    expect(adminPluginsLink?.textContent).toBe('Admin → Plugins & Publishing');
     expect(document.title).toContain('Alder Family Archive');
-    expect(container.textContent).toMatch(/not currently enabled/i);
-    expect(container.querySelector('[role="tablist"]')).toBeNull();
+    expect(adminContainer.textContent).toMatch(/not currently enabled/i);
+    expect(adminContainer.querySelector('[role="tablist"]')).toBeNull();
+    await unmountCurrent();
+
+    const nonAdminCases: ReadonlyArray<{
+      readonly label: string;
+      readonly session: ArchiveSession | null;
+      readonly capabilities: Partial<ArchiveCapabilities>;
+      readonly dataSource?: ArchiveDataSource;
+    }> = [
+      {
+        label: 'viewer',
+        session: { authenticated: true, principal_kind: 'user', role: 'viewer' },
+        capabilities: { hasMcp: false, canManageSite: false },
+      },
+      {
+        label: 'editor',
+        session: { authenticated: true, principal_kind: 'user', role: 'editor' },
+        capabilities: { hasMcp: false, canEdit: true, canManageSite: false },
+      },
+      {
+        label: 'anonymous',
+        session: { authenticated: false, principal_kind: 'anonymous' },
+        capabilities: { hasMcp: false, canManageSite: false },
+      },
+      {
+        label: 'invite_viewer',
+        session: { authenticated: false, principal_kind: 'invite_viewer', role: 'viewer' },
+        capabilities: { hasMcp: false, canManageSite: false },
+      },
+      {
+        label: 'static demo',
+        dataSource: new StaticDemoDataSource('/'),
+        session: null,
+        capabilities: { hasMcp: false, canManageSite: false },
+      },
+      {
+        label: 'mismatched canManageSite with editor role',
+        session: { authenticated: true, principal_kind: 'user', role: 'editor' },
+        capabilities: { hasMcp: false, canManageSite: true },
+      },
+      {
+        label: 'mismatched canManageSite with unauthenticated session',
+        session: { authenticated: false, principal_kind: 'anonymous' },
+        capabilities: { hasMcp: false, canManageSite: true },
+      },
+    ];
+
+    for (const testCase of nonAdminCases) {
+      const container = await renderAiAssistantsPage({
+        title: 'Alder Family Archive',
+        session: testCase.session,
+        capabilities: testCase.capabilities,
+        ...(testCase.dataSource ? { dataSource: testCase.dataSource } : {}),
+      });
+      expect(
+        container.querySelector('a[href*="/admin"]'),
+        `${testCase.label} must not see any /admin link`
+      ).toBeNull();
+      expect(container.textContent).not.toContain('Admin → Plugins & Publishing');
+      expect(container.textContent).toContain('Site administrators can enable this in archive settings.');
+      await unmountCurrent();
+    }
+
+    // Also verify bearer token admin link refuses non-admin role even if canManageSite is true.
+    const bearerEditorContainer = await renderAiAssistantsPage({
+      title: 'Alder Family Archive',
+      session: { authenticated: true, principal_kind: 'user', role: 'editor' },
+      capabilities: { hasMcp: true, mcpAuthMode: 'bearer', canManageSite: true },
+    });
+    expect(bearerEditorContainer.querySelector('a[href*="/admin"]')).toBeNull();
+    expect(bearerEditorContainer.textContent).not.toContain('Admin → Agent & Backup Tokens');
+    expect(bearerEditorContainer.textContent).toContain(
+      'Ask your archive administrator for a read-only token.'
+    );
+  });
+
+  it('prefixes admin links with router basename for subpath deployments', async () => {
+    const disabledContainer = await renderAiAssistantsPage({
+      title: 'Alder Family Archive',
+      basename: '/kinloom',
+      initialEntries: ['/kinloom/ai-assistants'],
+      session: { authenticated: true, principal_kind: 'user', role: 'admin' },
+      capabilities: { hasMcp: false, canManageSite: true },
+    });
+    expect(disabledContainer.querySelector('a[href="/kinloom/admin?tab=plugins"]')).not.toBeNull();
+    expect(disabledContainer.querySelector('a[href="/admin?tab=plugins"]')).toBeNull();
+    await unmountCurrent();
+
+    const bearerContainer = await renderAiAssistantsPage({
+      title: 'Alder Family Archive',
+      basename: '/kinloom',
+      initialEntries: ['/kinloom/ai-assistants'],
+      session: { authenticated: true, principal_kind: 'user', role: 'admin' },
+      capabilities: { hasMcp: true, mcpAuthMode: 'bearer', canManageSite: true },
+    });
+    expect(bearerContainer.querySelector('a[href="/kinloom/admin"]')).not.toBeNull();
+    expect(bearerContainer.querySelector('a[href="/admin"]')).toBeNull();
+  });
+
+  it('keeps /ai-assistants behind PrivateArchiveGate when unauthenticated and avoids duplicate landmarks when unlocked', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    mountNode = container;
+    const root = createRoot(container);
+    mountedRoot = root;
+
+    const privateDataSource: ArchiveDataSource = {
+      loadArchive: async () => {
+        throw new Error('Authentication required');
+      },
+      loadReadings: async () => null,
+      requestMagicLink: async () => ({ sent: true }),
+    };
+
+    await act(async () => {
+      root.render(
+        <KinloomApp
+          key="gated-ai"
+          siteConfig={BASE_SITE_CONFIG}
+          initialBundle={null}
+          dataSource={privateDataSource}
+          session={{ authenticated: false, principal_kind: 'anonymous' }}
+          initialEntries={['/ai-assistants']}
+        />
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+    });
+
+    expect(container.querySelector('header')).toBeNull();
+    expect(container.querySelector('footer nav')).toBeNull();
+    expect(container.querySelector('a[href*="/admin"]')).toBeNull();
+    expect(container.querySelector('button[aria-label*="Search"]')).toBeNull();
+    expect(container.textContent).not.toContain('Use This Archive with an AI Assistant');
+
+    await act(async () => {
+      root.render(
+        <KinloomApp
+          key="unlocked-ai"
+          siteConfig={BASE_SITE_CONFIG}
+          initialBundle={EMPTY_BUNDLE}
+          session={{ authenticated: true, principal_kind: 'user', role: 'viewer' }}
+          capabilities={{ hasMcp: false, canManageSite: false }}
+          initialEntries={['/ai-assistants']}
+        />
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+    });
+
+    expect(container.querySelectorAll('header')).toHaveLength(1);
+    expect(container.querySelectorAll('main#main-content')).toHaveLength(1);
+    expect(container.querySelectorAll('footer')).toHaveLength(1);
+    expect(container.querySelectorAll('a[href="#main-content"]')).toHaveLength(1);
+    expect(container.querySelector('a[href*="/admin"]')).toBeNull();
   });
 
   it('renders Bearer token instructions accurately when mcpAuthMode is bearer', async () => {

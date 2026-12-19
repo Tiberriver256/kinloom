@@ -19,6 +19,7 @@ const CORE_ROUTES = [
   '/evidence',
   '/changes',
   '/admin',
+  '/ai-assistants',
   '/person/abraham-lincoln-1809',
   '/place/springfield-illinois',
 ] as const;
@@ -451,7 +452,7 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
     }
   });
 
-  test('W53-U1/U2b: zero per-element overflow, parent escape, or sibling collision across all 13 signed-in routes at 4 viewports', async ({
+  test('W53-U1/U2b: zero per-element overflow, parent escape, or sibling collision across all 14 signed-in routes at 4 viewports', async ({
     page,
   }) => {
     test.setTimeout(180_000);

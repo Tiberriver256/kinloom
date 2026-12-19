@@ -5,23 +5,6 @@
   color: var(--text-primary);
 }
 
-.backLink {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  margin-bottom: 1rem;
-  font-size: 0.875rem;
-  color: var(--accent-primary);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-@media (pointer: coarse) {
-  .backLink {
-    min-height: var(--control-height-touch);
-  }
-}
-
 .title {
   margin: 0 0 0.5rem;
   font-family: var(--font-serif, Georgia, serif);
@@ -73,6 +56,8 @@
 
 .addressCode {
   flex: 1 1 16rem;
+  min-width: 0;
+  max-width: 100%;
   padding: 0.5rem 0.7rem;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-mat);
@@ -137,9 +122,10 @@
 
 .guideHeader {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0.75rem;
+  gap: 0.5rem 0.75rem;
   margin-bottom: 0.4rem;
 }
 
@@ -202,4 +188,38 @@
 
 .disabledText {
   margin: 0;
+}
+
+.disabledText a,
+.note a {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.disabledText a:focus-visible,
+.note a:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  .page {
+    padding: 1.25rem 1rem 2.5rem;
+  }
+
+  .primaryButton,
+  .secondaryButton,
+  .tab {
+    min-height: var(--control-height-touch);
+  }
+}
+
+@media (pointer: coarse) {
+  .primaryButton,
+  .secondaryButton,
+  .tab {
+    min-height: var(--control-height-touch);
+  }
 }
