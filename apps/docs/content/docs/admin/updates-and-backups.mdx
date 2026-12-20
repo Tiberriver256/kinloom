@@ -10,9 +10,9 @@ screenshot: admin-updates-and-backups.png
 
 # Update Kinloom software and plan backups
 
-Check verified Kinloom software updates, undo updates with rollback checkpoints, and plan off-site backups with your hosting helper. The in-app data backup checkpoint rolls back software versions only.
+Check verified Kinloom software updates, undo updates with rollback checkpoints, and plan off-site backups with your hosting helper (the person who installed the site). The in-app data backup checkpoint rolls back software versions only.
 
-**Full-site automatic backups cannot be turned on from this screen — your hosting helper configures them outside Kinloom.**
+**Full-site automatic backups cannot be turned on from this screen — your hosting helper configures them outside Kinloom. Skip creating a backup Access Token unless your hosting helper asks for one.**
 
 - **Here:** Check updates, set update rules, and restore software rollback checkpoints.
 - **Hosting helper:** Configure automatic full off-site backups, install missing optional features, and delete mistyped member emails.
@@ -29,22 +29,21 @@ Check verified Kinloom software updates, undo updates with rollback checkpoints,
 ## Check for updates, set rules, and restore a checkpoint
 
 1. Open **Site Administration** from **Account menu** (your initials at top right) and select **Updates & Backups**.
-2. Select **Check for Updates** to look for verified releases and run safety checks.
+2. Select **Check for Updates** to look for verified releases and run safety checks (read-only; changes nothing).
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
 4. Keep **Save a backup checkpoint before updating** checked (software rollback only), confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, choose **Patch updates only (recommended)** for bug and security fixes. Choose **Minor & patch updates** to add small new features, or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked (software rollback only), then select **Save Update Policy**.
-6. To undo a recent software update under **Safety Checkpoints & Rollback**, select **Restore** beside the checkpoint and select **Confirm Restore**.
+5. Under **Automatic Update Policy**, leave **Patch updates only (recommended)** selected for bug and security fixes. Or choose **Minor & patch updates** or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
+6. Under **Safety Checkpoints & Rollback**, **Restore** asks for **Confirm Restore** before undoing a recent software update (so you cannot trigger it by accident).
 
 ## Copy-ready note for your hosting helper
 
-Send this message to your hosting helper (the family member or technical helper who installed the site):
+Send this to your hosting helper (who installed the site):
 
-- **Full off-site backups:** Are automatic backups running on a regular schedule (for example, nightly automatic backups verified monthly) for the full database (living records, recipes, comments) plus photos, where are they stored, when did the last copy finish, and do you need a **Read-only archive backup** token (shared safely by phone call, in person, password manager, or **Signal** / **WhatsApp**)?
-- **Missing optional features:** Can you install missing features (such as **Family Recipe Sharing**) so they appear under **Plugins & Publishing**?
-- **Mistyped member emails:** Can you delete mistyped or old member email addresses from the member list?
+- **Full off-site backups:** Are scheduled automatic backups running for the full database (living records, recipes, comments) plus photos, where are they stored, when did the last copy finish, and do you need a **Read-only archive backup** token (if yes, create it on a phone call or share via **WhatsApp** or **Signal**, encrypted messaging)?
+- **Missing features & typos:** Can you install missing features (such as **Family Recipe Sharing**) under **Plugins & Publishing**, or delete mistyped member emails?
 
 <Callout type="tip">
-Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked. Although "data" appears in that label, both checkboxes roll back software versions only and never copy archive records or photos off-site.
+Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked. Both roll back software versions only and never copy archive records or photos off-site.
 </Callout>
 
 ## Related tasks

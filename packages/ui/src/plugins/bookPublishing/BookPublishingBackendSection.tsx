@@ -1,6 +1,7 @@
 import type { BookBackendHealthReport, BookBackendSetupReport } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
+import { Select } from '../../components/Select.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import type { UiBookBackendScheduleResponse } from '../../lib/bookBackendModel.js';
 import { formatBookTimestampLabel } from '../../lib/bookPublishingModel.js';
@@ -192,9 +193,8 @@ const BackendSchedulePanel: React.FC<{
       <label htmlFor={presetSelectId} className={cx(styles, 'bp-label')}>
         Publishing Schedule · {schedule.enabled ? 'Enabled' : 'Paused'}
       </label>
-      <select
+      <Select
         id={presetSelectId}
-        className={cx(styles, 'bp-select')}
         value={schedulePreset}
         disabled={!schedule.supported || savingSchedule}
         onChange={(e) => onChangePreset(e.target.value as SchedulePresetId)}
@@ -207,7 +207,7 @@ const BackendSchedulePanel: React.FC<{
           </option>
         ))}
         <option value="custom">Custom schedule</option>
-      </select>
+      </Select>
 
       {schedulePreset === 'custom' && (
         <div className={cx(styles, 'bp-field bp-field-spaced')}>

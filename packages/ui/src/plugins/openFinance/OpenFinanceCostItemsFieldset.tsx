@@ -1,4 +1,5 @@
 import type React from 'react';
+import { Select } from '../../components/Select.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { cx } from '../../lib/cx.js';
 import {
@@ -85,9 +86,8 @@ const CostItemDraftCard: React.FC<CostItemDraftCardProps> = ({
         <label htmlFor={`${idPrefix}-cost-cat-${item.id}`} className={cx(styles, 'of-admin-label')}>
           Category
         </label>
-        <select
+        <Select
           id={`${idPrefix}-cost-cat-${item.id}`}
-          className={cx(styles, 'of-admin-select')}
           value={item.category}
           onChange={(e) => onUpdate(item.id, { category: e.target.value as UiOpenFinanceCostCategory })}
         >
@@ -96,16 +96,15 @@ const CostItemDraftCard: React.FC<CostItemDraftCardProps> = ({
               {formatCostCategoryLabel(cat)}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       <div className={cx(styles, 'of-admin-field')}>
         <label htmlFor={`${idPrefix}-cost-cad-${item.id}`} className={cx(styles, 'of-admin-label')}>
           Cadence
         </label>
-        <select
+        <Select
           id={`${idPrefix}-cost-cad-${item.id}`}
-          className={cx(styles, 'of-admin-select')}
           value={item.cadence}
           onChange={(e) => onUpdate(item.id, { cadence: e.target.value as UiOpenFinanceCostCadence })}
         >
@@ -114,7 +113,7 @@ const CostItemDraftCard: React.FC<CostItemDraftCardProps> = ({
               {formatCostCadenceLabel(cad)}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       <div className={cx(styles, 'of-admin-field')}>

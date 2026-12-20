@@ -3,6 +3,7 @@ import type React from 'react';
 import { useState } from 'react';
 import { cx } from '../../../lib/cx.js';
 import overlayStyles from '../../../styles/Overlays.module.css';
+import { Select } from '../../Select.js';
 import { CitationBadge } from '../WikiBadges.js';
 import wikiChromeStyles from '../WikiChrome.module.css';
 import wikiFormStyles from '../WikiForms.module.css';
@@ -123,8 +124,7 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
       {citationMode === 'cited' && availableSources.length > 0 && (
         <label className={cx(wikiFormStyles, 'wiki-field wiki-citation-source-field')}>
           <span className={cx(wikiFormStyles, 'wiki-field-label')}>Link archival source (optional)</span>
-          <select
-            className={cx(wikiFormStyles, 'wiki-input')}
+          <Select
             value={sourceIds[0] ?? ''}
             onChange={(e) => {
               onChangeSourceId(e.target.value);
@@ -137,7 +137,7 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
                 {src.citation}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       )}
     </fieldset>

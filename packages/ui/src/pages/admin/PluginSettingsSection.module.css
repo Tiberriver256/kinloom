@@ -198,17 +198,7 @@
 
 .plugin-input,
 .plugin-select {
-  width: 100%;
   max-width: 560px;
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  min-height: var(--control-height-touch);
-  padding: 8px 11px;
-  border: var(--border-width-thin) solid var(--border-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-card);
-  color: var(--text-primary);
-  box-sizing: border-box;
 }
 
 .plugin-input-num {
@@ -224,8 +214,7 @@
   outline-offset: 2px;
 }
 
-.plugin-input[aria-invalid="true"],
-.plugin-select[aria-invalid="true"] {
+.plugin-input[aria-invalid="true"] {
   border-color: var(--status-conflict);
   background: var(--diff-del-bg);
 }

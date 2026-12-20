@@ -1,5 +1,6 @@
 import type { Browser, BrowserContext, CDPSession, Locator, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
+import { waitForScrollSettled } from './deterministicWait.js';
 
 export interface MobileTouchProfile {
   readonly name: string;
@@ -157,6 +158,7 @@ export async function dispatchTouchGesture(
       ],
     });
     if (holdStartMs > 0) {
+      // anti-flake-allow: CDP synthetic touch gesture hold-start pacing
       await page.waitForTimeout(holdStartMs);
     }
     for (let i = 1; i <= steps; i += 1) {
@@ -168,6 +170,7 @@ export async function dispatchTouchGesture(
         touchPoints: [{ id: 0, x, y, radiusX: 12, radiusY: 12, force: 0.6 }],
       });
       if (stepDelayMs > 0) {
+        // anti-flake-allow: CDP synthetic touch gesture step pacing
         await page.waitForTimeout(stepDelayMs);
       }
     }
@@ -177,6 +180,7 @@ export async function dispatchTouchGesture(
     });
     // Allow Chromium's post-swipe GestureProvider/TapSuppressionController window (300ms)
     // to clear before subsequent synthetic taps on another CDP session.
+    // anti-flake-allow: Chromium 300ms TapSuppressionController gesture cooldown
     await page.waitForTimeout(320);
   } finally {
     await cdp.detach();
@@ -1185,7 +1189,7 @@ export async function assertCleanMobileScrollAndNoOverflow(page: Page, routeLabe
     endY: viewport.height * 0.25,
     steps: 8,
   });
-  await page.waitForTimeout(260);
+  await waitForScrollSettled(page);
   await dispatchTouchGesture(page, {
     startX: viewport.width * 0.5,
     startY: viewport.height * 0.3,
@@ -1193,7 +1197,7 @@ export async function assertCleanMobileScrollAndNoOverflow(page: Page, routeLabe
     endY: viewport.height * 0.78,
     steps: 8,
   });
-  await page.waitForTimeout(260);
+  await waitForScrollSettled(page);
 
   const overflowAfterScroll = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,

@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useEffect, useId, useRef } from 'react';
+import { Select } from '../../components/Select.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
@@ -30,42 +31,28 @@ function attachMobileScrollLock(): () => void {
   const html = document.documentElement;
   const body = document.body;
   let locked = false;
-  let prevHtmlOverflow = '';
-  let prevBodyOverflow = '';
+  let prevHtml = '';
+  let prevBody = '';
 
-  const lockScroll = (): void => {
-    if (locked) {
-      return;
-    }
-    prevHtmlOverflow = html.style.overflow;
-    prevBodyOverflow = body.style.overflow;
-    html.style.overflow = 'hidden';
-    body.style.overflow = 'hidden';
-    locked = true;
-  };
-
-  const unlockScroll = (): void => {
-    if (!locked) {
-      return;
-    }
-    html.style.overflow = prevHtmlOverflow;
-    body.style.overflow = prevBodyOverflow;
-    locked = false;
-  };
-
-  const syncLock = (): void => {
-    if (window.innerWidth <= 768) {
-      lockScroll();
+  const setLocked = (next: boolean): void => {
+    if (next === locked) return;
+    if (next) {
+      prevHtml = html.style.overflow;
+      prevBody = body.style.overflow;
+      html.style.overflow = body.style.overflow = 'hidden';
     } else {
-      unlockScroll();
+      html.style.overflow = prevHtml;
+      body.style.overflow = prevBody;
     }
+    locked = next;
   };
 
-  syncLock();
-  window.addEventListener('resize', syncLock, { passive: true });
+  const sync = (): void => setLocked(window.innerWidth <= 768);
+  sync();
+  window.addEventListener('resize', sync, { passive: true });
   return (): void => {
-    window.removeEventListener('resize', syncLock);
-    unlockScroll();
+    window.removeEventListener('resize', sync);
+    setLocked(false);
   };
 }
 
@@ -120,7 +107,7 @@ const ViewAndTriggerRow: React.FC<ViewAndTriggerRowProps> = ({
     <div role="group" aria-label="Directory view" className={cx(indexStyles, 'index-view-segmented')}>
       <button
         type="button"
-        className={cx(indexStyles, view === 'era' ? 'index-view-btn is-active' : 'index-view-btn')}
+        className={cx(indexStyles, 'index-view-btn', view === 'era' && 'is-active')}
         aria-pressed={view === 'era'}
         onClick={() => {
           onViewChange('era');
@@ -130,7 +117,7 @@ const ViewAndTriggerRow: React.FC<ViewAndTriggerRowProps> = ({
       </button>
       <button
         type="button"
-        className={cx(indexStyles, view === 'az' ? 'index-view-btn is-active' : 'index-view-btn')}
+        className={cx(indexStyles, 'index-view-btn', view === 'az' && 'is-active')}
         aria-pressed={view === 'az'}
         onClick={() => {
           onViewChange('az');
@@ -147,7 +134,9 @@ const ViewAndTriggerRow: React.FC<ViewAndTriggerRowProps> = ({
         cx(controlStyles, 'pill-btn'),
         cx(
           indexStyles,
-          `index-filters-toggle-btn${mobileFiltersOpen ? ' active' : ''}${activeFilterCount > 0 ? ' has-active' : ''}`
+          'index-filters-toggle-btn',
+          mobileFiltersOpen && 'active',
+          activeFilterCount > 0 && 'has-active'
         )
       )}
       aria-expanded={mobileFiltersOpen}
@@ -175,76 +164,6 @@ const ViewAndTriggerRow: React.FC<ViewAndTriggerRowProps> = ({
         </span>
       )}
     </button>
-  </div>
-);
-
-interface FilterTogglesProps {
-  readonly showBranchSelector: boolean;
-  readonly branch: string;
-  readonly onlyWithPhotos: boolean;
-  readonly hasActiveFilters: boolean;
-  readonly model: PeopleDirectoryModel;
-  readonly onBranchChange: (nextBranch: string) => void;
-  readonly onTogglePhotos: () => void;
-  readonly onClearFilters: () => void;
-}
-
-const FilterToggles: React.FC<FilterTogglesProps> = ({
-  showBranchSelector,
-  branch,
-  onlyWithPhotos,
-  hasActiveFilters,
-  model,
-  onBranchChange,
-  onTogglePhotos,
-  onClearFilters,
-}) => (
-  <div className={cx(indexStyles, `index-filter-toggles${showBranchSelector ? ' has-branch-select' : ''}`)}>
-    {showBranchSelector && (
-      <select
-        aria-label="Filter by family branch"
-        className={joinClasses(cx(controlStyles, 'pill-btn'), cx(indexStyles, 'index-branch-select'))}
-        value={branch}
-        onChange={(e) => {
-          onBranchChange(e.target.value);
-        }}
-      >
-        {/* biome-ignore lint/complexity/useLiteralKeys: TS4111 noPropertyAccessFromIndexSignature */}
-        <option value="all">All Branches ({model.branchCounts['all']})</option>
-        {model.populatedBranches.map((branchOption) => (
-          <option key={branchOption.id} value={branchOption.id}>
-            {branchOption.label} ({model.branchCounts[branchOption.id] || 0})
-          </option>
-        ))}
-      </select>
-    )}
-
-    <div className={cx(indexStyles, 'index-filter-secondary-row')}>
-      <button
-        type="button"
-        className={joinClasses(
-          cx(controlStyles, `pill-btn index-media-filter-btn ${onlyWithPhotos ? 'active' : ''}`),
-          cx(indexStyles, 'index-media-filter-btn')
-        )}
-        aria-pressed={onlyWithPhotos}
-        onClick={onTogglePhotos}
-      >
-        With photos ({model.withPhotosCount})
-      </button>
-
-      {hasActiveFilters && (
-        <button
-          type="button"
-          className={joinClasses(
-            cx(controlStyles, 'pill-btn index-clear-btn'),
-            cx(indexStyles, 'index-clear-btn')
-          )}
-          onClick={onClearFilters}
-        >
-          Clear
-        </button>
-      )}
-    </div>
   </div>
 );
 
@@ -296,6 +215,7 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
     return attachMobileScrollLock();
   }, [mobileFiltersOpen]);
 
+  const familyPrefix = normalizeFamilyPrefix(familyName);
   const dialogProps = mobileFiltersOpen
     ? {
         role: 'dialog' as const,
@@ -323,7 +243,7 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
         ref={filterShellRef}
         className={joinClasses(
           cx(controlStyles, 'filter-bar'),
-          cx(indexStyles, `index-filter-bar${mobileFiltersOpen ? ' is-filters-open' : ''}`)
+          cx(indexStyles, 'index-filter-bar', mobileFiltersOpen && 'is-filters-open')
         )}
       >
         <div className={cx(indexStyles, 'index-filter-actions')}>
@@ -345,7 +265,9 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
             {...dialogProps}
             className={cx(
               indexStyles,
-              `index-filters-panel${mobileFiltersOpen ? ' is-open' : ''}${showBranchSelector ? ' has-branch-select' : ''}`
+              'index-filters-panel',
+              mobileFiltersOpen && 'is-open',
+              showBranchSelector && 'has-branch-select'
             )}
             data-filters-open={mobileFiltersOpen ? 'true' : 'false'}
             data-photo-saturated={model.isPhotoFilterSaturated ? 'true' : 'false'}
@@ -377,7 +299,7 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
                 enterKeyHint="search"
                 className={joinClasses(
                   cx(controlStyles, 'search-input'),
-                  cx(indexStyles, query.length > 0 ? 'index-search-input has-clear' : 'index-search-input')
+                  cx(indexStyles, 'index-search-input', query.length > 0 && 'has-clear')
                 )}
                 placeholder="Filter people by name or place…"
                 value={query}
@@ -385,12 +307,11 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
                   onQueryChange(e.target.value);
                 }}
                 onBlur={onQueryTrim}
-                aria-label={(() => {
-                  const familyPrefix = normalizeFamilyPrefix(familyName);
-                  return familyPrefix
+                aria-label={
+                  familyPrefix
                     ? `Filter ${familyPrefix} people by name or place`
-                    : 'Filter people by name or place';
-                })()}
+                    : 'Filter people by name or place'
+                }
               />
               {query.length > 0 && (
                 <button
@@ -407,16 +328,53 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
               )}
             </div>
 
-            <FilterToggles
-              showBranchSelector={showBranchSelector}
-              branch={branch}
-              onlyWithPhotos={onlyWithPhotos}
-              hasActiveFilters={hasActiveFilters}
-              model={model}
-              onBranchChange={onBranchChange}
-              onTogglePhotos={onTogglePhotos}
-              onClearFilters={onClearFilters}
-            />
+            <div
+              className={cx(indexStyles, 'index-filter-toggles', showBranchSelector && 'has-branch-select')}
+            >
+              {showBranchSelector && (
+                <Select
+                  variant="compact"
+                  aria-label="Filter by family branch"
+                  className={cx(indexStyles, 'index-branch-select')}
+                  value={branch}
+                  onChange={(e) => {
+                    onBranchChange(e.target.value);
+                  }}
+                >
+                  {/* biome-ignore lint/complexity/useLiteralKeys: TS4111 noPropertyAccessFromIndexSignature */}
+                  <option value="all">All Branches ({model.branchCounts['all']})</option>
+                  {model.populatedBranches.map((branchOption) => (
+                    <option key={branchOption.id} value={branchOption.id}>
+                      {branchOption.label} ({model.branchCounts[branchOption.id] || 0})
+                    </option>
+                  ))}
+                </Select>
+              )}
+
+              <div className={cx(indexStyles, 'index-filter-secondary-row')}>
+                <button
+                  type="button"
+                  className={joinClasses(
+                    cx(controlStyles, 'pill-btn', onlyWithPhotos && 'active'),
+                    cx(indexStyles, 'index-media-filter-btn')
+                  )}
+                  aria-pressed={onlyWithPhotos}
+                  onClick={onTogglePhotos}
+                >
+                  With photos ({model.withPhotosCount})
+                </button>
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    className={joinClasses(cx(controlStyles, 'pill-btn'), cx(indexStyles, 'index-clear-btn'))}
+                    onClick={onClearFilters}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </div>

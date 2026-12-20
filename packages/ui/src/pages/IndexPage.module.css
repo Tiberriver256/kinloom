@@ -372,26 +372,8 @@
 
 .index-filter-bar select.index-branch-select {
   order: 3;
-  min-height: var(--control-height-md);
-  background: var(--surface-linen);
-  background-clip: padding-box;
-  border: var(--border-width-thin) solid var(--border-control);
-  border-radius: var(--radius-control);
-  padding: 6px 12px;
-  font-family: var(--font-ui);
-  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--text-primary);
   max-width: 240px;
-  touch-action: manipulation;
-}
-
-.index-filter-bar select.index-branch-select:focus-visible {
-  background: var(--surface-card);
-  border-color: var(--border-control);
-  outline: var(--border-width-emphasis) solid var(--action-focus);
-  outline-offset: 2px;
 }
 
 .index-filter-bar .index-media-filter-btn {
@@ -854,11 +836,6 @@
 
   .index-view-btn:hover {
     color: var(--surface-header);
-  }
-
-  .index-filter-bar select.index-branch-select:hover {
-    background: var(--surface-card);
-    border-color: var(--surface-header);
   }
 
   .index-filter-bar .index-media-filter-btn:hover {
@@ -1390,8 +1367,6 @@
     width: 100%;
     max-width: none;
     min-width: 0;
-    min-height: var(--control-height-touch);
-    font-size: var(--text-base);
   }
 
   .index-filter-secondary-row {

@@ -27,7 +27,7 @@ import {
   serializeSourcesYaml,
 } from '@kinloom/core';
 import sharp from 'sharp';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CliIo, runCli } from './cli.js';
 import { KinloomApiClient } from './client.js';
 import { encodeIcoFromPngs, runBrandkitCommand } from './commands/brandkit.js';
@@ -1646,27 +1646,34 @@ describe('syntheticProbeRunner & syntheticProbeParsing edge cases and failure mo
     }
 
     // 5. Warm throws + fetchWithTimeout aborts via AbortController timer
-    const reportWarmThrowAndAbort = await runSyntheticProbe({
-      targetUrl: 'http://archive.example.test',
-      timeoutMs: 15,
-      budgets: { requireSecurityHeaders: false },
-      clock: fixedClock,
-      fetchImpl: async (input, init) => {
-        const url = typeof input === 'string' ? input : input.toString();
-        const headers = new Headers(init?.headers);
-        if (url.endsWith('/api/bundle')) {
-          if (headers.get('if-none-match')) {
-            return new Promise<Response>((_resolve, reject) => {
-              init?.signal?.addEventListener('abort', () => reject(new Error('aborted-by-timeout')));
-            });
+    vi.useFakeTimers();
+    try {
+      const probePending = runSyntheticProbe({
+        targetUrl: 'http://archive.example.test',
+        timeoutMs: 15,
+        budgets: { requireSecurityHeaders: false },
+        clock: fixedClock,
+        fetchImpl: async (input, init) => {
+          const url = typeof input === 'string' ? input : input.toString();
+          const headers = new Headers(init?.headers);
+          if (url.endsWith('/api/bundle')) {
+            if (headers.get('if-none-match')) {
+              return new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener('abort', () => reject(new Error('aborted-by-timeout')));
+              });
+            }
+            return new Response('{}', { status: 200, headers: { etag: '"r2"' } });
           }
-          return new Response('{}', { status: 200, headers: { etag: '"r2"' } });
-        }
-        return new Response('<html>ok</html>', { status: 200 });
-      },
-    });
-    expect(reportWarmThrowAndAbort.bundle.warm.status).toBe('fail');
-    expect(reportWarmThrowAndAbort.bundle.violations[0]).toContain('aborted-by-timeout');
+          return new Response('<html>ok</html>', { status: 200 });
+        },
+      });
+      await vi.advanceTimersByTimeAsync(25);
+      const reportWarmThrowAndAbort = await probePending;
+      expect(reportWarmThrowAndAbort.bundle.warm.status).toBe('fail');
+      expect(reportWarmThrowAndAbort.bundle.violations[0]).toContain('aborted-by-timeout');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

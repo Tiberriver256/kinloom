@@ -442,6 +442,7 @@ test('mobile touch tap opens footnote popover on first tap without flicker, swit
 
     // Tap #1 opens footnote [1] and keeps it visible well past synthetic mouseleave/150ms close delay
     await firstFootnote.tap();
+    // anti-flake-allow: verifies 150ms hover-close timer does not dismiss tap-opened footnote dialog
     await page.waitForTimeout(300);
 
     const dialog = page.locator('dialog[aria-label^="Source citation"]');
@@ -461,24 +462,22 @@ test('mobile touch tap opens footnote popover on first tap without flicker, swit
     expect(addedIdx).toBeGreaterThan(clickIdx);
     expect(timeline.some((entry) => entry.ev === 'DIALOG_REMOVED')).toBe(false);
 
-    // Tapping a second footnote switches cleanly on its first tap
+    // Tapping a second footnote switches cleanly on its first tap and stays open past 150ms hover-close window
     await secondFootnote.tap();
+    // anti-flake-allow: verifies 150ms hover-close timer does not dismiss switched footnote dialog
     await page.waitForTimeout(300);
     await expect(dialog).toHaveCount(1);
     await expect(dialog).toHaveAttribute('aria-label', 'Source citation 2');
 
     // Tapping the open footnote again closes it cleanly
     await secondFootnote.tap();
-    await page.waitForTimeout(250);
     await expect(dialog).toHaveCount(0);
     await expect(secondFootnote).toHaveAttribute('aria-expanded', 'false');
 
     // Re-opening footnote [1] and tapping outside dismisses it cleanly
     await firstFootnote.tap();
-    await page.waitForTimeout(250);
     await expect(dialog).toHaveAttribute('aria-label', 'Source citation 1');
     await page.touchscreen.tap(24, 180);
-    await page.waitForTimeout(250);
     await expect(dialog).toHaveCount(0);
   } finally {
     await context.close();
