@@ -1,12 +1,7 @@
 // Side-effect CSS import for Kinloom archival styles and design tokens.
 import '@kinloom/ui/styles/archival.css';
 import type { KinloomUiPlugin } from '@kinloom/ui';
-import {
-  createStaticArchiveDataSource,
-  createStoriesUiPlugin,
-  installGlobalErrorHandlers,
-  KinloomApp,
-} from '@kinloom/ui';
+import { createStaticArchiveDataSource, installGlobalErrorHandlers, KinloomApp } from '@kinloom/ui';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { demoSiteConfig } from './generated/siteConfig.js';
@@ -93,21 +88,8 @@ async function bootstrap(container: Element): Promise<void> {
     plugins.push((await import('./demoStoryPlugin.js')).demoStoryPlugin);
   }
   if (isAllPluginsEnabled()) {
-    const [obsMod, financeMod, recipesMod, bookMod, webMcpMod] = await Promise.all([
-      import('@kinloom/ui/plugins/observabilityStatsPlugin'),
-      import('@kinloom/ui/plugins/openFinancePlugin'),
-      import('@kinloom/ui/plugins/recipesPlugin'),
-      import('@kinloom/ui/plugins/bookPublishingPlugin'),
-      import('@kinloom/ui/plugins/webMcpPlugin'),
-    ]);
-    plugins.push(
-      obsMod.createObservabilityStatsPlugin(),
-      financeMod.createOpenFinancePlugin(),
-      recipesMod.createRecipesUiPlugin(),
-      bookMod.createBookPublishingPlugin(),
-      createStoriesUiPlugin(),
-      webMcpMod.createWebMcpPlugin({ enabled: true })
-    );
+    const { loadAllDemoPlugins } = await import('./loadAllPlugins.js');
+    plugins.push(...(await loadAllDemoPlugins()));
   } else if (isRecipesPluginEnabled()) {
     plugins.push((await import('@kinloom/ui/plugins/recipesPlugin')).createRecipesUiPlugin());
   }

@@ -47,6 +47,10 @@
       "types": "./dist/plugins/recipesPlugin.d.ts",
       "import": "./dist/plugins/recipesPlugin.js"
     },
+    "./plugins/storiesPlugin": {
+      "types": "./dist/plugins/storiesPlugin.d.ts",
+      "import": "./dist/plugins/storiesPlugin.js"
+    },
     "./plugins/webMcpPlugin": {
       "types": "./dist/plugins/webMcpPlugin.d.ts",
       "import": "./dist/plugins/webMcpPlugin.js"
