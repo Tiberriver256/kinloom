@@ -4,6 +4,7 @@ import { isRouteErrorResponse, Links, Meta, Outlet, Scripts, ScrollRestoration }
 import type { Route } from './+types/root';
 import appCss from './app.css?url';
 import GuideSearchDialog from './components/GuideSearchDialog.js';
+import { withBasePath } from './lib/basePath.js';
 
 export const links: Route.LinksFunction = () => [{ rel: 'stylesheet', href: appCss }];
 
@@ -50,7 +51,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
     <main className="kl-home-shell">
       <h1 className="kl-home-title">{heading}</h1>
       <p className="kl-home-lead">{detail}</p>
-      <a className="kl-home-btn-secondary" href="./">
+      <a className="kl-home-btn-secondary" href={withBasePath('/')}>
         Return to User Guide
       </a>
     </main>
