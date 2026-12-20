@@ -1110,6 +1110,8 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
       const tag = sp.get('tag')?.trim().toLowerCase() || undefined;
       const attributedPersonId = sp.get('attributed_person_id')?.trim() || undefined;
       const favoritesRequested = sp.get('favorites') === '1' || sp.get('favorites') === 'true';
+      const rawIncludeFacets = sp.get('include_facets')?.trim().toLowerCase();
+      const includeFacets = rawIncludeFacets !== '0' && rawIncludeFacets !== 'false';
 
       const [livingIds, viewerActorKey, settings] = await Promise.all([
         ctx.ports.repository.getLivingPersonIds(),
@@ -1123,7 +1125,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
       };
 
       if (favoritesRequested && viewerActorKey === null) {
-        const facets = await repo.getCatalogFacets();
+        const facets = includeFacets ? await repo.getCatalogFacets() : { courses: [], tags: [] };
         return jsonResponse({
           recipes: [],
           total: 0,
@@ -1147,6 +1149,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
         limit: pagination.limit,
         offset: pagination.offset,
         exclude_living_person_ids: livingIds,
+        include_facets: includeFacets,
       });
 
       const ancestorIds: string[] = [];

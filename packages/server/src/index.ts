@@ -650,6 +650,7 @@ export { InMemoryRecipesRepository } from './plugins/recipes/inMemoryRecipesRepo
 export {
   RECIPES_INITIAL_MIGRATION_SQL,
   RECIPES_PLUGIN_MIGRATIONS,
+  RECIPES_SEARCH_INDEXES_MIGRATION_SQL,
 } from './plugins/recipes/migrations.js';
 export {
   type AddRecipeCommentOutcome,
