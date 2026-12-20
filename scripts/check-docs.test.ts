@@ -3,8 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  checkDocInventoryParity,
   checkMarkdownLinks,
   checkSyntheticEmailDomains,
+  collectCheckGates,
+  collectVitestProjects,
+  collectWorkspaceInventory,
   extractHeadingSlugs,
   extractTypecheckSnippets,
   runDocsCheck,
@@ -188,5 +192,99 @@ describe('scripts/check-docs.mjs', () => {
     } finally {
       fs.rmSync(badAbsPath, { force: true });
     }
+  });
+
+  it('collects workspace, check-gate, and Vitest project inventories and passes when core docs match', () => {
+    const repoDir = createTempRepo({
+      'package.json': JSON.stringify({
+        workspaces: ['packages/*', 'apps/*'],
+        scripts: {
+          check: 'npm run check:arch && npm run lint && npm test && npm run check:prose',
+        },
+      }),
+      'packages/core/package.json': JSON.stringify({ name: '@kinloom/core' }),
+      'apps/docs/package.json': JSON.stringify({ name: '@kinloom/docs' }),
+      'vitest.config.ts': [
+        'export default defineConfig({',
+        '  test: {',
+        '    projects: [',
+        "      { test: { name: 'node' } },",
+        "      { test: { name: 'ui-jsdom' } },",
+        '    ],',
+        '  },',
+        '});',
+      ].join('\n'),
+      'README.md':
+        'Workspaces: `@kinloom/core`, `apps/docs`. Gates: `check:arch`, `lint`, `test`, `check:prose`.',
+      'CONTRIBUTING.md':
+        'Workspaces: `packages/core`, `@kinloom/docs`. Gates: `npm run check:arch`, `npm run lint`, `npm test`, `npm run check:prose`.',
+      'AGENTS.md':
+        'Workspaces: `packages/core`, `apps/docs`. Gates: `npm run check:arch`, `npm run lint`, `npm test`, `npm run check:prose`.',
+      'docs/developers/architecture.md':
+        'Workspaces: `@kinloom/core`, `@kinloom/docs`. Gates: `check:arch`, `lint`, `test`, `check:prose`. Projects: `node`, `ui-jsdom`.',
+    });
+
+    expect(collectWorkspaceInventory(repoDir)).toEqual([
+      { relDir: 'apps/docs', name: '@kinloom/docs' },
+      { relDir: 'packages/core', name: '@kinloom/core' },
+    ]);
+    expect(collectCheckGates(repoDir)).toEqual(['check:arch', 'lint', 'test', 'check:prose']);
+    expect(collectVitestProjects(repoDir)).toEqual(['node', 'ui-jsdom']);
+    expect(checkDocInventoryParity(repoDir)).toEqual([]);
+  });
+
+  it('flags missing workspace names, omitted check gates, and omitted Vitest projects with file paths', () => {
+    const repoDir = createTempRepo({
+      'package.json': JSON.stringify({
+        workspaces: ['packages/*'],
+        scripts: {
+          check: 'npm run check:arch && npm test && npm run check:user-guide',
+        },
+      }),
+      'packages/core/package.json': JSON.stringify({ name: '@kinloom/core' }),
+      'packages/book-backend-static/package.json': JSON.stringify({
+        name: '@kinloom/book-backend-static',
+      }),
+      'vitest.config.ts': [
+        'export default defineConfig({',
+        '  test: {',
+        '    projects: [',
+        "      { test: { name: 'node' } },",
+        "      { test: { name: 'typst-pdf' } },",
+        '    ],',
+        '  },',
+        '});',
+      ].join('\n'),
+      'README.md': 'Only `@kinloom/core`. Gates: `check:arch`, `test`.',
+      'CONTRIBUTING.md':
+        'Workspaces: `@kinloom/core`, `@kinloom/book-backend-static`. Gates: `npm run check:arch`, `npm test`, `npm run check:user-guide`.',
+      'AGENTS.md':
+        'Workspaces: `packages/core`, `packages/book-backend-static`. Gates: `npm run check:arch`, `npm test`, `npm run check:user-guide`.',
+      'docs/developers/architecture.md':
+        'Workspaces: `@kinloom/core`, `@kinloom/book-backend-static`. Gates: `check:arch`, `test`, `check:user-guide`. Projects: `node`.',
+    });
+
+    const violations = checkDocInventoryParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-workspace-doc',
+        file: 'README.md',
+        line: 1,
+        message:
+          "Core doc 'README.md' does not document workspace '@kinloom/book-backend-static' (packages/book-backend-static).",
+      },
+      {
+        rule: 'missing-check-gate-doc',
+        file: 'README.md',
+        line: 1,
+        message: "Core doc 'README.md' does not document npm run check gate 'check:user-guide'.",
+      },
+      {
+        rule: 'missing-vitest-project-doc',
+        file: 'docs/developers/architecture.md',
+        line: 1,
+        message: "Core doc 'docs/developers/architecture.md' does not document Vitest project 'typst-pdf'.",
+      },
+    ]);
   });
 });

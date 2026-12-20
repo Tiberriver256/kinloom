@@ -2,44 +2,58 @@
 
 **Diataxis mode:** Explanation and reference.
 
-`Tiberriver256/kinloom` is an open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit built with TypeScript, React, a CLI, and Cloudflare Workers, D1, and R2. Kinloom separates archival domain rules, portable HTTP transport, Cloudflare infrastructure bindings, React presentation, and CLI tooling into six lockstep npm workspaces plus one public-domain demo application. This document explains the package dependency graph, hexagonal ports, incremental bundle patching, UI architecture, living-person privacy boundary, and automated CI invariants enforced at `v0.105.0`. For the historical rationale behind major trade-offs, see the [Kinloom Architecture Decision Records](../adr/README.md).
+`Tiberriver256/kinloom` is an open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit built with TypeScript, React, a CLI, and Cloudflare Workers, D1, and R2. Kinloom separates archival domain rules, Typst book-publishing backends, portable HTTP transport, Cloudflare infrastructure bindings, React presentation, CLI tooling, a public-domain demo application, and an end-user documentation site into eleven npm workspaces. This document explains the package dependency graph, hexagonal ports, incremental bundle patching, UI architecture, living-person privacy boundary, and automated CI invariants. For the historical rationale behind major trade-offs, see the [Kinloom Architecture Decision Records](../adr/README.md).
 
 ## Monorepo package dependency graph
 
-Every workspace package in `packages/` and `examples/` publishes on a single lockstep version (`0.105.0`). Dependencies flow strictly downward with zero runtime, type-inclusive, or dynamic-import cycles.
+Published packages under `packages/` release on a lockstep version alongside the private `examples/demo` and `apps/docs` workspaces. Dependencies flow strictly downward with zero runtime, type-inclusive, or dynamic-import cycles.
 
 ```mermaid
 flowchart TB
   accTitle: Kinloom monorepo package dependency graph
-  accDescr: Flowchart showing downward workspace dependencies from worker, CLI, UI, and demo to server, core, and tokens with zero circular edges.
+  accDescr: Flowchart showing downward workspace dependencies from worker, CLI, UI, demo, docs, and book-backend packages to server, core, and tokens with zero circular edges.
   tokens["@kinloom/tokens (CSS & DTCG tokens)"]
   core["@kinloom/core (Domain, EDTF, Privacy, Patcher, Ports)"]
+  bookStatic["@kinloom/book-backend-static (Static Typst/EPUB)"]
+  bookGha["@kinloom/book-backend-github-actions (Scheduled Typst/EPUB)"]
+  bookContainer["@kinloom/book-backend-cloudflare-container (Container Typst)"]
   server["@kinloom/server (Web-Standard HTTP & Services)"]
   worker["@kinloom/worker (Cloudflare D1, R2, Email, Assets)"]
   cli["@kinloom/cli (Node.js 24+ Operator CLI)"]
   ui["@kinloom/ui (React 19, XState v5, View Models)"]
   demo["@kinloom/demo (Static Vite SPA)"]
+  docs["@kinloom/docs (End-User Guide & PDF Manuals)"]
 
+  bookStatic --> core
+  bookGha --> core
+  bookContainer --> core
   server --> core
   worker --> server
   worker --> core
+  worker --> bookGha
   cli --> server
   cli --> core
   ui --> core
   ui --> tokens
   demo --> ui
   demo --> core
+  demo --> tokens
+  docs --> tokens
 ```
 
 | Workspace | Direct `@kinloom/*` dependencies | Runtime environment | Description |
 | --- | --- | --- | --- |
 | `@kinloom/tokens` | None | CSS and JSON | DTCG light and dark Paper & Ink tokens in `packages/tokens/tokens.json` and `packages/tokens/kinloom.css`. |
 | `@kinloom/core` | None | Pure TypeScript (Browser, Node, Workers) | Zod schemas, EDTF parser, residence spans, living-person privacy redaction, GEDCOM 7 import/export, YAML codecs, archive compiler, incremental `patchCompiledBundle()`, and port interfaces (`packages/core/src/contracts.ts`). |
+| `@kinloom/book-backend-static` | `@kinloom/core` | Node.js build pipeline | Static build-time book publishing backend rendering Typst PDF and EPUB artifacts inside the static site publish pipeline. |
+| `@kinloom/book-backend-github-actions` | `@kinloom/core` | GitHub Actions and Workers | Scheduled book publishing backend polling archive hashes, building Typst PDFs and EPUBs, uploading to R2, and syncing workflow YAML. |
+| `@kinloom/book-backend-cloudflare-container` | `@kinloom/core` | Cloudflare Containers | Managed Cloudflare Containers book publishing backend running Typst with health checks, schedule controls, and image sync. |
 | `@kinloom/server` | `@kinloom/core` | Web-Standard Fetch and WebCrypto | HTTP router, session cookies, CSRF origin guard, RBAC middleware, optimistic concurrency, append-only revision ledger, byte-range media streaming, `KinloomServerPlugin`, built-in opt-in plugins, and `InMemory` test adapters. |
-| `@kinloom/worker` | `@kinloom/core`, `@kinloom/server` | Cloudflare Workers | Thin `createCloudflareWorker()` entrypoint plus Cloudflare D1, R2, Email Service, Gemini TTS, self-update, and `ASSETS` adapters alongside SQL migrations (`packages/worker/migrations/`). |
+| `@kinloom/worker` | `@kinloom/core`, `@kinloom/server`, `@kinloom/book-backend-github-actions` | Cloudflare Workers | Thin `createCloudflareWorker()` entrypoint plus Cloudflare D1, R2, Email Service, Gemini TTS, self-update, and `ASSETS` adapters alongside SQL migrations (`packages/worker/migrations/`). |
 | `@kinloom/ui` | `@kinloom/core`, `@kinloom/tokens` | React 19 and browser DOM | Archival explorer pages, wiki editors, XState v5 actors, pure view models, `ArchivalLayout` and `ArchivalPrimitives`, `<ArchivalImage>`, `<PersonPortrait>`, and `KinloomUiPlugin`. |
 | `@kinloom/cli` | `@kinloom/core`, `@kinloom/server` | Node.js 24+ | Pure TypeScript operator CLI (`init`, `seed`, `sync`, `migrate`, `reconcile`, `verify`, `audit`, `screenshots`), archival research and scan-prep commands, embedded guides, and `KinloomCliPlugin`. |
-| `examples/demo` | `@kinloom/core`, `@kinloom/ui` | Vite static SPA | Public-domain Lincoln and Todd historical archive deployed to GitHub Pages. |
+| `examples/demo` | `@kinloom/core`, `@kinloom/tokens`, `@kinloom/ui` | Vite static SPA | Public-domain Lincoln and Todd historical archive deployed to GitHub Pages. |
+| `apps/docs` | `@kinloom/tokens` | React Router and Fumadocs | End-user documentation guide and printable Family and Administrator PDF manuals (`@kinloom/docs`). |
 
 ### Why `@kinloom/server` has zero Cloudflare imports
 
@@ -142,7 +156,7 @@ To prevent brittle viewport breakpoints and style duplication across pages and p
 - `@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { ... } }` for automatic dark mode on the Warm Slate (`#171614`) canvas.
 - `:root[data-theme='dark']` for explicit dark theme overrides managed by `useThemePreference()` and `packages/ui/src/lib/themeModel.ts` (`localStorage` key `kinloom-theme`, supporting `'system' | 'light' | 'dark'`).
 
-`npm run check:contrast` (`scripts/check-contrast.mjs`) runs 68 WCAG 2.2 contrast assertions (34 light pairs and 34 dark pairs) and 21 APCA 0.0.98G-4g-base-W3 perceptual contrast checks, plus byte-exact hex parity between `tokens.json` and all three CSS blocks in `kinloom.css`. See [DESIGN.md](../../DESIGN.md) for the full palette and typography specification.
+`npm run check:contrast` (`scripts/check-contrast.mjs`) runs 72 WCAG 2.2 contrast assertions (36 light pairs and 36 dark pairs) and 21 APCA 0.0.98G-4g-base-W3 perceptual contrast checks, plus byte-exact hex parity between `tokens.json` and all three CSS blocks in `kinloom.css`. See [DESIGN.md](../../DESIGN.md) for the full palette and typography specification.
 
 ## Living-person privacy boundary
 
@@ -185,11 +199,11 @@ npm run test:cwv
 npm run format
 ```
 
-`npm run check` executes the full CI gate: `check:arch`, `lint`, `build`, `typecheck`, `test`, `check:contrast`, `check:leaks`, `check:changelogs`, and `check:docs`.
+`npm run check` executes the full 12-gate CI chain: `check:arch`, `lint`, `build`, `typecheck`, `test`, `check:contrast`, `check:label-in-name`, `check:leaks`, `check:changelogs`, `check:docs`, `check:prose`, and `check:user-guide`.
 
 ### Vitest projects and V8 coverage thresholds
 
-`vitest.config.ts` splits the test suite into three projects: `node` (core, server, worker, cli, pure UI `.test.ts`, `scripts/**/*.test.ts`, and `tools/tutorials-video/src/**/*.test.ts`), `ui-jsdom` (shared-thread jsdom tests), and `ui-jsdom-isolated` (isolated jsdom suites that mock MapLibre).
+`vitest.config.ts` splits the test suite into five projects: `node` (core, `book-backend-*`, server, cli, pure UI `.test.ts`, `scripts/**/*.test.ts`, and `tools/tutorials-video/src/**/*.test.ts`), `typst-pdf` (isolated forked Typst layout-linter and archival-parity suites), `worker-miniflare` (isolated forked Cloudflare Workers Miniflare suites in `packages/worker/src/**/*.test.ts`), `ui-jsdom` (shared-thread jsdom tests), and `ui-jsdom-isolated` (isolated jsdom suites that mock MapLibre).
 
 Global V8 coverage requires at least `90%` lines, statements, functions, and branches. Per-package thresholds in `vitest.config.ts` enforce `>= 90%` lines, statements, and functions across all five TypeScript packages, plus `>= 90%` branch coverage on `@kinloom/core` and `@kinloom/cli`.
 

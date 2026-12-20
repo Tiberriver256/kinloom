@@ -51,7 +51,7 @@ import { createBookPublishingPlugin, KinloomApp } from '@kinloom/ui';
 />;
 ```
 
-The UI plugin renders strictly inside `AdminSettingsShell` (`slots.adminSettings`) and only when `capabilities.canManageSite` is `true`. Public visitors, viewers, and editors see zero book publishing UI or routes.
+Admin configuration and build controls render strictly inside `AdminSettingsShell` (`slots.adminSettings`) when `capabilities.canManageSite` is `true`. When `createBookPublishingPlugin()` is registered, the `/books` Family Book showcase route, top-bar/mobile/footer navigation link (`navMinRole: 'public'`), and homepage `IndexBookWidget` (`showIndexWidget: true`) are enabled by default. Restrict navigation visibility with `navMinRole`, hide the homepage strip with `showIndexWidget: false`, or pass `{ enabled: false }` to disable all routes and slots.
 
 ### CLI plugin (`@kinloom/cli`)
 
@@ -133,6 +133,12 @@ If no explicit `options.pdfRenderer` override is passed, `createBookPublishingSe
 2. **Cloudflare Browser Rendering REST API (`createCloudflareBrowserPdfRenderer`):** Used as a fallback when `env.BROWSER` is not bound. Renders the HTML/CSS hardcover book via `POST /accounts/{accountId}/browser-rendering/pdf`. In **Site Administration**, go to **Plugin Settings** > **Archival Book Publishing** and enter **Cloudflare Account ID** (`cloudflare_account_id`) and write-only **Cloudflare Browser Rendering API Token** (`cloudflare_browser_api_token`).
 3. **Playwright Chromium (`--renderer playwright` in CLI):** Renders print CSS `@page` HTML via local `playwright-core` when installed.
 4. **Deterministic Pure-TS PDF Engine (`createDeterministicPdfRenderer`, CLI default or explicit `pdfRenderer` override):** Runs in Node CLI and isolated tests without a headless browser or native binary dependencies. It stamps exact PDF 1.4 `/MediaBox`, `/BleedBox`, and `/TrimBox` dictionaries.
+
+For automated Typst PDF and EPUB compilation outside the synchronous request path, Kinloom also publishes three dedicated book-backend packages:
+
+- **`@kinloom/book-backend-static`:** Build-time backend that renders Typst PDF and EPUB artifacts during the static site publish pipeline.
+- **`@kinloom/book-backend-github-actions`:** Scheduled GitHub Actions backend that polls archive content hashes, compiles Typst PDFs and EPUBs, uploads artifacts to Cloudflare R2, and syncs workflow YAML on package updates.
+- **`@kinloom/book-backend-cloudflare-container`:** Managed Cloudflare Containers backend that runs Typst inside a container with health checks, schedule controls, and image synchronization.
 
 ## Configure Lulu Print API credentials
 

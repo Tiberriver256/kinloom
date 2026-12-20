@@ -39,7 +39,7 @@ Use this Diátaxis-mapped index to find end-user family researcher guides, self-
 
 | Guide | Diátaxis quadrant | Topics covered |
 | --- | --- | --- |
-| [Kinloom architecture](developers/architecture.md) | Explanation and reference | Six-package monorepo DAG, hexagonal ports and adapters, incremental bundle patching, XState v5 UI actors, living-person privacy boundary, and `scripts/check-architecture.mjs` invariants. |
+| [Kinloom architecture](developers/architecture.md) | Explanation and reference | Eleven-workspace monorepo DAG, hexagonal ports and adapters, incremental bundle patching, XState v5 UI actors, living-person privacy boundary, and `scripts/check-architecture.mjs` invariants. |
 | [Architecture Decision Records (ADRs)](adr/README.md) | Explanation | Immutable Nygard-format records explaining why Kinloom uses Cloudflare D1/R2, build-and-runtime privacy redaction, EDTF/GPS modeling, and isolated plugin migrations. |
 | [Kinloom ubiquitous language](ubiquitous-language.md) | Reference | Canonical reader, family tree, GPS three-layer evidence, and wiki vocabulary required across UI, CLI, and documentation. |
 | [Kinloom design system](../DESIGN.md) | Reference | Paper & Ink color palette, `Newsreader` and `IBM Plex Mono` typography scale, spacing, and WCAG 2.2 AAA rules. |
