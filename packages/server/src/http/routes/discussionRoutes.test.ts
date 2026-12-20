@@ -824,7 +824,7 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       })
     ).toThrow(/Editor privileges are required/);
 
-    // Viewer RBAC in recipes plugin permission helpers
+    // Viewer RBAC in recipes plugin permission helpers (Signed-in members allows signed-in viewers to star & comment)
     const viewerPrincipal = {
       kind: 'user' as const,
       email: 'clara@example.com',
@@ -833,6 +833,9 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
     };
     expect(canCreateOrEditRecipe(viewerPrincipal, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
     expect(canCommentOnRecipe(viewerPrincipal, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
+    expect(
+      canCommentOnRecipe(viewerPrincipal, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, comment_min_role: 'admin' })
+    ).toBe(false);
     expect(
       canStarRecipe(viewerPrincipal, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, star_min_role: 'viewer' })
     ).toBe(true);
