@@ -2,6 +2,7 @@ import { TIME_MAX_YEAR, TIME_MIN_YEAR } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArchivalToggleButton } from '../../components/ArchivalPrimitives.js';
+import { Select } from '../../components/Select.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
 import type { RidgelineGeometry, TimeCategoryFilter } from '../../lib/timeFormatting.js';
@@ -312,7 +313,8 @@ const TimeFilterRow: React.FC<TimeFilterRowProps> = ({
     </div>
 
     {(availableErasInYear.length > 1 || era !== 'all') && (
-      <select
+      <Select
+        variant="compact"
         className={cx(scrubberStyles, 'time-era-select')}
         aria-label="Filter timeline by migration era"
         value={era}
@@ -326,7 +328,7 @@ const TimeFilterRow: React.FC<TimeFilterRowProps> = ({
             {opt.label} ({opt.count})
           </option>
         ))}
-      </select>
+      </Select>
     )}
   </div>
 );

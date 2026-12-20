@@ -4,6 +4,7 @@ import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayo
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { lazyImport } from '../../components/lazyImport.js';
+import { Select } from '../../components/Select.js';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
@@ -855,9 +856,8 @@ const BookDownloadReadyBody: React.FC<{
           <label htmlFor={branchSelectId} className={cx(styles, 'bp-label')}>
             Family Branch
           </label>
-          <select
+          <Select
             id={branchSelectId}
-            className={cx(styles, 'bp-select')}
             disabled={compiling}
             value={selectedBranchId}
             onChange={(e) => {
@@ -870,7 +870,7 @@ const BookDownloadReadyBody: React.FC<{
                 {branch.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       )}
 
