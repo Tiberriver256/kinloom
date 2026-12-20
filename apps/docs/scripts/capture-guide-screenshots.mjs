@@ -1495,6 +1495,7 @@ export const SCREENSHOT_MANIFEST = [
         state: 'visible',
         timeout: 10_000,
       });
+      await page.waitForSelector('text=Private archive feed:', { state: 'visible', timeout: 10_000 });
       await page.waitForSelector('text=Personal Subscription Link', { state: 'visible', timeout: 10_000 });
       await page.waitForSelector('button:has-text("Create New Link")', {
         state: 'visible',
@@ -2029,6 +2030,7 @@ async function startDemoCaptureServer(mode) {
             'https://archive.example.com/api/calendar/milestones.ics?token=demo-personal-calendar-link',
           webcal_url:
             'webcal://archive.example.com/api/calendar/milestones.ics?token=demo-personal-calendar-link',
+          archive_mode: 'private',
         });
         return;
       }
