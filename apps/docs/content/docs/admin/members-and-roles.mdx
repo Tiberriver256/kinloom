@@ -1,6 +1,6 @@
 ---
 title: Add family members and change roles
-description: Enroll family members by email and update Viewer, Editor, and Admin permissions in Site Administration.
+description: Add family members by email, compare Guest, Viewer, Editor, and Admin permissions, and update roles in Site Administration.
 part: 5
 audience: Administrators
 optionalFeature: false
@@ -10,28 +10,40 @@ screenshot: admin-members-and-roles.png
 
 # Add family members and change roles
 
-Enroll relatives into your private archive by email and assign the permissions they need. Update a member's role anytime while keeping at least one administrator active.
+Add relatives to your private archive by email and assign the permissions they need. Update a member's role anytime while keeping at least one administrator active.
 
 ![Site Administration People & Access tab showing the Enrolled Family Members form, role selector, and member roster table](/images/admin-members-and-roles.png)
 
-## Enroll a new family member
+## Compare archive roles
 
-1. Open your **Account options** menu in the top bar and select **Site Administration**.
+| Action | Guest pass | Viewer | Editor | Admin |
+| --- | --- | --- | --- | --- |
+| **Read archive pages** | Yes | Yes | Yes | Yes |
+| **Post comments & ask research questions** | No | Yes | Yes | Yes |
+| **Upload photos & add or edit recipes** | No | No | Yes | Yes |
+| **Edit biographies & restore older versions** | No | No | Yes | Yes |
+| **Manage members & archive settings** | No | No | No | Yes |
+
+## Add a new family member or change a role
+
+1. Open your **Account menu** in the top bar and select **Site Administration**.
 2. Make sure the **People & Access** tab is selected and locate **Enrolled Family Members**.
 3. Enter the relative's email address in **Member email** (for example, `clara@example.com`).
 4. Enter how their name should appear on notes and edits in **Display name**.
-5. Choose **Viewer**, **Editor**, or **Admin** from the **Role** menu, then select **Add Member**.
-6. To change an existing member's access later, pick a new option in their **Role** menu or select **Promote to Editor**.
+5. Choose **Viewer**, **Editor**, or **Admin** in **Role**, then select **Add Member**.
+6. Send the relative your archive website address yourself; **Add Member** does not send an automatic welcome email.
+7. To change a member's access later, pick a new role in their **Role** menu (or select **Promote to Editor** on a **Viewer** row).
 
 <Callout type="tip">
-Start most relatives as **Viewer** so they can read, comment, and ask research questions without worrying about accidental edits.
+Start most relatives as **Viewer** so they can read, comment, and ask research questions without worrying about accidental biography edits. Adding recipes or uploading photos requires **Editor** or **Admin** access.
 </Callout>
 
 <Callout type="note">
-You cannot demote your own administrator account, and every archive requires at least one administrator. Demoting another administrator requires selecting **Confirm Demote**.
+You cannot lower your own administrator role, and lowering another administrator requires **Confirm Demote**. Email addresses cannot be edited or removed from this screen yet; add a corrected address as a new member and ask your technical operator to remove old entries.
 </Callout>
 
 ## Related tasks
 
-- [Welcome to your family archive](/getting-started/welcome)
-- [Explore the Family Tree](/exploring/family-tree)
+- [Sign in to a private archive](/getting-started/sign-in)
+- [Create and revoke family invite links](/admin/invite-links)
+- [Turn optional features on or off](/admin/optional-features-and-plugins)

@@ -1,0 +1,41 @@
+---
+title: Build and schedule Family Book editions
+description: Check book readiness and privacy redaction, schedule automatic builds, pick trim and paper presets, and compile hardcover PDFs.
+part: 5
+audience: Administrators
+optionalFeature: true
+route: /admin?tab=plugins
+screenshot: admin-build-family-books.png
+---
+
+# Build and schedule Family Book editions
+
+Prepare print-ready hardcover book editions with automatic living-person redaction. Monitor readiness, schedule automatic rebuilds, inspect live cover and spread geometry, and download compiled PDFs.
+
+<OptionalFeature label="Optional archive feature. Appears under Plugins & Publishing when installed; ask your site host to enable it if missing." />
+
+![Archival Hardcover Book Publishing admin panel showing readiness cards, Automatic Book Publishing schedule controls, prepress options, and Live Prepress Spread preview](/images/admin-build-family-books.png)
+
+## Schedule automatic builds and compile preview PDFs
+
+1. Open **Site Administration**, select **Plugins & Publishing**, and scroll to **Archival Hardcover Book Publishing**.
+2. Check **Print Publisher**, **Privacy Readiness** (including how many living relatives are excluded), and **Est. Hardcover Length**.
+3. Under **Automatic Book Publishing**, pick a **Publishing Schedule** (**Daily**, **Weekly**, **Monthly**, or **Custom schedule**). Select **Save Schedule**, or select **Publish Book Now**.
+4. Under **1. Edition, Scope & Prepress Specification**, set optional **Book Title (Optional Override)**, **Subtitle**, **Trim Size**, **Hardcover Binding**, **Paper Stock**, and **Lineage Scope**.
+5. Under **Privacy Edition**, pick **Public Redacted Edition (Default Safe)** or **Private Family Edition (Includes Living)**. For private editions, check the private distribution box.
+6. Switch between **Interior Spread** and **Casewrap Cover** in **Live Prepress Spread & Casewrap Geometry** to verify margins and spine width.
+7. Select **Generate Book PDFs** (or **Regenerate Book PDFs**), then select **Download Interior PDF** and **Download Cover PDF** to inspect the output.
+
+<Callout type="tip">
+Print-on-demand covers omit spine text automatically when a volume has fewer than 80 pages. Watch the **Live Prepress Spread & Casewrap Geometry** caption to confirm whether spine text is active.
+</Callout>
+
+<Callout type="note">
+Cached PDFs stay marked **Up to Date** until archive records or book settings change. Select **Refresh Readiness** anytime to check for new edits.
+</Callout>
+
+## Related tasks
+
+- [Estimate shipping and order printed hardcover books](/admin/order-printed-books)
+- [Read or download the Family Book](/optional-features/family-book)
+- [How Kinloom protects living relatives](/exploring/living-relatives-privacy)

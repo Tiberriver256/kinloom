@@ -31,5 +31,6 @@ apps/docs/.react-router/
 apps/docs/build/
 apps/docs/public/kinloom-family-guide.pdf
 apps/docs/public/kinloom-admin-guide.pdf
+apps/docs/.audit-out/
 .docs-audit/
 _site/

@@ -6,14 +6,6 @@ import { getGuideLayoutOptions } from '../lib/layout.shared.js';
 import { docsClient, source } from '../lib/source.js';
 import type { Route } from './+types/docs-page';
 
-const PART_LABELS: Readonly<Record<number, string>> = {
-  1: 'Part 1: Getting started',
-  2: 'Part 2: Exploring your family history',
-  3: 'Part 3: Discussing, researching, and editing together',
-  4: 'Part 4: Optional archive features',
-  5: 'Part 5: Managing your archive',
-};
-
 function extractPlainText(node: unknown): string {
   if (typeof node === 'string' || typeof node === 'number') {
     return String(node);
@@ -77,22 +69,23 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export default function GuideDocPage({ loaderData }: Route.ComponentProps) {
-  const { path, title, part, audience, optionalFeature, toc, pageTree } = useFumadocsLoader(loaderData);
+  const { path, title, audience, optionalFeature, toc, pageTree } = useFumadocsLoader(loaderData);
   const clientDoc = docsClient.getPage(path);
   const Content = clientDoc?.body;
-  const partLabel = PART_LABELS[part] ?? `Part ${part}`;
 
   return (
     <DocsLayout {...getGuideLayoutOptions()} tree={pageTree}>
       <DocsPage toc={toc} className="kl-guide-article">
         <DocsTitle>{title}</DocsTitle>
-        <div className="kl-guide-meta-row">
-          <span className="kl-guide-pill">{partLabel}</span>
-          <span className="kl-guide-pill">For: {audience}</span>
-          {optionalFeature && (
-            <span className="kl-guide-pill kl-guide-pill-optional">Optional archive feature</span>
-          )}
-        </div>
+        <p className="kl-guide-meta">
+          <span>For: {audience}</span>
+          {optionalFeature ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>Optional archive feature</span>
+            </>
+          ) : null}
+        </p>
         <DocsBody className="kl-guide-body">
           {Content ? <Content components={getGuideMdxComponents()} /> : null}
         </DocsBody>

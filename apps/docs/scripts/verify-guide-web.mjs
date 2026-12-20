@@ -1,0 +1,1046 @@
+#!/usr/bin/env node
+/**
+ * Playwright DOM Geometry & Visual Audit Rig for the Kinloom End-User Guide.
+ *
+ * Serves a built `apps/docs/dist/` directory under `/kinloom/` and audits home,
+ * article, mobile drawer, and offline search states across mobile, tablet, and
+ * desktop viewports in light and dark themes. Exits non-zero if any invariant fails.
+ */
+import fs from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_DOCS_DIR = path.resolve(SCRIPT_DIR, '..');
+
+const MIME_TYPES = {
+  '.css': 'text/css; charset=utf-8',
+  '.data': 'text/plain; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+};
+
+function parseArgs(argv) {
+  const args = {
+    dist: path.join(DEFAULT_DOCS_DIR, 'dist'),
+    contentDir: path.join(DEFAULT_DOCS_DIR, 'content', 'docs'),
+    outDir: path.join(DEFAULT_DOCS_DIR, '.audit-out', 'web'),
+    screenshotsDir: null,
+    port: 0,
+    basePath: '/kinloom/',
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const flag = argv[i];
+    const next = argv[i + 1];
+    if (flag === '--dist' && next) {
+      args.dist = path.resolve(next);
+      i += 1;
+    } else if (flag === '--content-dir' && next) {
+      args.contentDir = path.resolve(next);
+      i += 1;
+    } else if (flag === '--out-dir' && next) {
+      args.outDir = path.resolve(next);
+      i += 1;
+    } else if (flag === '--screenshots-dir' && next) {
+      args.screenshotsDir = path.resolve(next);
+      i += 1;
+    } else if (flag === '--port' && next) {
+      args.port = Number.parseInt(next, 10);
+      i += 1;
+    } else if (flag === '--base-path' && next) {
+      const normalized = next.trim();
+      const withLeading = normalized.startsWith('/') ? normalized : `/${normalized}`;
+      args.basePath = withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+      i += 1;
+    }
+  }
+
+  if (!args.screenshotsDir) {
+    args.screenshotsDir = path.join(args.outDir, 'screenshots');
+  }
+
+  return args;
+}
+
+async function loadPlaywright(distDir) {
+  const require = createRequire(import.meta.url);
+  const candidatePaths = [
+    process.env['PLAYWRIGHT_PATH'],
+    SCRIPT_DIR,
+    DEFAULT_DOCS_DIR,
+    path.dirname(distDir),
+    process.cwd(),
+  ].filter(Boolean);
+
+  for (const base of candidatePaths) {
+    try {
+      const resolved = require.resolve('playwright', { paths: [base] });
+      const mod = await import(pathToFileURL(resolved).href);
+      return mod.chromium ? mod : (mod.default ?? mod);
+    } catch {
+      // Keep scanning parent lookup paths.
+    }
+  }
+
+  const mod = await import('playwright');
+  return mod.chromium ? mod : (mod.default ?? mod);
+}
+
+function readFrontmatterTitle(mdxPath) {
+  const raw = fs.readFileSync(mdxPath, 'utf8');
+  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) {
+    return null;
+  }
+  const titleLine = match[1].split(/\r?\n/).find((line) => /^\s*title\s*:/.test(line));
+  if (!titleLine) {
+    return null;
+  }
+  const value = titleLine.replace(/^\s*title\s*:\s*/, '').trim();
+  return value.replace(/^['"]|['"]$/g, '');
+}
+
+function readCanonicalMetaOrder(contentDir) {
+  const rootMetaPath = path.join(contentDir, 'meta.json');
+  if (!fs.existsSync(rootMetaPath)) {
+    return [];
+  }
+  const rootMeta = JSON.parse(fs.readFileSync(rootMetaPath, 'utf8'));
+  const folders = Array.isArray(rootMeta.pages) ? rootMeta.pages : [];
+  const parts = [];
+
+  for (const folderName of folders) {
+    const folderDir = path.join(contentDir, folderName);
+    const folderMetaPath = path.join(folderDir, 'meta.json');
+    if (!fs.existsSync(folderMetaPath)) {
+      continue;
+    }
+    const folderMeta = JSON.parse(fs.readFileSync(folderMetaPath, 'utf8'));
+    const pages = Array.isArray(folderMeta.pages) ? folderMeta.pages : [];
+    const expectedTitles = [];
+
+    for (const slug of pages) {
+      const mdxPath = path.join(folderDir, `${slug}.mdx`);
+      if (!fs.existsSync(mdxPath)) {
+        continue;
+      }
+      const title = readFrontmatterTitle(mdxPath);
+      if (title) {
+        expectedTitles.push({
+          slug,
+          route: `${folderName}/${slug}`,
+          title,
+        });
+      }
+    }
+
+    parts.push({
+      folder: folderName,
+      title: folderMeta.title ?? folderName,
+      pages: expectedTitles,
+    });
+  }
+
+  return parts;
+}
+
+function resolveDistFile(distDir, relPath) {
+  const cleanRel = relPath.replace(/^\/+/, '');
+  const candidates = [];
+
+  if (!cleanRel) {
+    candidates.push(path.join(distDir, 'index.html'));
+  } else {
+    const exact = path.join(distDir, cleanRel);
+    candidates.push(exact);
+    if (!path.extname(exact)) {
+      candidates.push(path.join(exact, 'index.html'));
+      candidates.push(`${exact}.html`);
+    }
+  }
+
+  for (const candidate of candidates) {
+    const normalized = path.resolve(candidate);
+    if (!normalized.startsWith(path.resolve(distDir))) {
+      continue;
+    }
+    if (fs.existsSync(normalized) && fs.statSync(normalized).isFile()) {
+      return normalized;
+    }
+  }
+
+  return null;
+}
+
+function startStaticServer(distDir, basePath, requestedPort) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const urlObj = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const pathname = decodeURIComponent(urlObj.pathname);
+
+      if (basePath !== '/' && pathname === basePath.slice(0, -1)) {
+        res.writeHead(302, { Location: basePath });
+        res.end();
+        return;
+      }
+
+      if (!pathname.startsWith(basePath)) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(`Not found: ${pathname}`);
+        return;
+      }
+
+      const relPath = pathname.slice(basePath.length);
+      const filePath = resolveDistFile(distDir, relPath);
+      if (!filePath) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(`Missing static artifact: ${pathname}`);
+        return;
+      }
+
+      const ext = path.extname(filePath).toLowerCase();
+      const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Cache-Control': 'no-store',
+      });
+      fs.createReadStream(filePath).pipe(res);
+    });
+
+    server.on('error', reject);
+    server.listen(requestedPort, '127.0.0.1', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        reject(new Error('Could not bind static audit server'));
+        return;
+      }
+      resolve({
+        server,
+        origin: `http://127.0.0.1:${address.port}`,
+        port: address.port,
+      });
+    });
+  });
+}
+
+function resolveArticleRoutes(distDir, canonicalParts) {
+  const routes = [
+    { key: 'welcome', rel: 'getting-started/welcome' },
+    { key: 'family-tree', rel: 'exploring/family-tree' },
+    { key: 'discussion-mode', rel: 'collaborating/discussion-mode' },
+  ];
+
+  const adminCandidates = ['admin/members-and-roles'];
+  const adminPart = canonicalParts.find((part) => part.folder === 'admin');
+  if (adminPart && adminPart.pages.length > 0) {
+    adminCandidates.push(adminPart.pages[0].route);
+  }
+  const matchedAdmin = adminCandidates.find((rel) => resolveDistFile(distDir, rel) !== null);
+  if (matchedAdmin) {
+    routes.push({ key: 'admin', rel: matchedAdmin });
+  } else {
+    routes.push({ key: 'admin', rel: 'admin/members-and-roles' });
+  }
+
+  return routes;
+}
+
+async function applyTheme(page, theme) {
+  await page.emulateMedia({ colorScheme: theme });
+  await page.addInitScript((selectedTheme) => {
+    window.localStorage.setItem('theme', selectedTheme);
+    const apply = () => {
+      if (!document.documentElement) return;
+      document.documentElement.classList.toggle('dark', selectedTheme === 'dark');
+      document.documentElement.classList.toggle('light', selectedTheme === 'light');
+      document.documentElement.style.colorScheme = selectedTheme;
+    };
+    if (document.documentElement) {
+      apply();
+    } else {
+      document.addEventListener('DOMContentLoaded', apply, { once: true });
+    }
+  }, theme);
+}
+
+async function waitForPageReady(page, theme) {
+  await page.waitForLoadState('networkidle');
+  await page.evaluate(async (selectedTheme) => {
+    document.documentElement.classList.toggle('dark', selectedTheme === 'dark');
+    document.documentElement.classList.toggle('light', selectedTheme === 'light');
+    document.documentElement.style.colorScheme = selectedTheme;
+
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
+    }
+
+    const images = [...document.querySelectorAll('img')];
+    for (const img of images) {
+      img.loading = 'eager';
+    }
+    await Promise.all(
+      images.map(
+        (img) =>
+          new Promise((resolve) => {
+            if (img.complete) {
+              resolve();
+              return;
+            }
+            img.addEventListener('load', resolve, { once: true });
+            img.addEventListener('error', resolve, { once: true });
+          })
+      )
+    );
+  }, theme);
+  await page.waitForTimeout(150);
+}
+
+async function collectGeometry(page, isHome) {
+  return await page.evaluate((homeFlag) => {
+    const rectOf = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      const visible =
+        style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        Number.parseFloat(style.opacity) > 0 &&
+        r.width > 0 &&
+        r.height > 0;
+      return {
+        x: Math.round(r.x * 10) / 10,
+        y: Math.round(r.y * 10) / 10,
+        width: Math.round(r.width * 10) / 10,
+        height: Math.round(r.height * 10) / 10,
+        right: Math.round(r.right * 10) / 10,
+        bottom: Math.round(r.bottom * 10) / 10,
+        visible,
+      };
+    };
+
+    const subnav = document.querySelector('#nd-subnav');
+    const brandName = subnav?.querySelector('.kl-docs-brand-name') ?? subnav?.querySelector('a, span');
+    const main = document.querySelector('main[data-layout-main]') ?? document.querySelector('main');
+    const pageArticle = document.querySelector('#nd-page');
+    const sidebar = document.querySelector('#nd-sidebar');
+    const toc = document.querySelector('#nd-toc');
+    const h1 = document.querySelector('h1');
+
+    const touchTargetSelectors = homeFlag
+      ? ['.kl-home-search-trigger', '.kl-home-utility-link', '.kl-toc-row', '#nd-subnav button']
+      : ['#nd-subnav button'];
+    const touchTargets = [];
+    for (const selector of touchTargetSelectors) {
+      const nodes = [...document.querySelectorAll(selector)].slice(0, 8);
+      for (const node of nodes) {
+        const box = rectOf(node);
+        if (box?.visible) {
+          touchTargets.push({
+            selector,
+            text: (node.textContent ?? '').trim().slice(0, 48),
+            width: box.width,
+            height: box.height,
+          });
+        }
+      }
+    }
+
+    const images = [...document.querySelectorAll('img')].map((img) => ({
+      src: img.getAttribute('src') ?? '',
+      complete: img.complete,
+      naturalWidth: img.naturalWidth,
+      naturalHeight: img.naturalHeight,
+      renderedWidth: Math.round(img.getBoundingClientRect().width),
+    }));
+
+    const homeSections = homeFlag
+      ? [...document.querySelectorAll('.kl-toc-part')].map((section) => ({
+          heading: (section.querySelector('.kl-toc-part-heading')?.textContent ?? '').trim(),
+          titles: [...section.querySelectorAll('.kl-toc-row-title')].map((el) =>
+            (el.textContent ?? '').trim()
+          ),
+        }))
+      : [];
+
+    let headerPartOccurrences = null;
+    if (!homeFlag && pageArticle) {
+      const headerTexts = [];
+      for (const child of pageArticle.children) {
+        if (child.classList.contains('kl-guide-body') || child.classList.contains('prose')) {
+          break;
+        }
+        const text = (child.textContent ?? '').trim();
+        if (text) {
+          headerTexts.push(text);
+        }
+      }
+      const partMatches = headerTexts.join('\n').match(/Part\s+\d+\s*[:·]\s*[^\n]+/g) ?? [];
+      headerPartOccurrences = {
+        headerTexts,
+        partLabels: partMatches.map((entry) => entry.trim()),
+      };
+    }
+
+    return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      scrollWidth: document.documentElement.scrollWidth,
+      htmlClass: document.documentElement.className,
+      subnav: rectOf(subnav),
+      brand: rectOf(brandName),
+      main: rectOf(main),
+      pageArticle: rectOf(pageArticle),
+      sidebar: rectOf(sidebar),
+      toc: rectOf(toc),
+      h1Text: (h1?.textContent ?? '').trim(),
+      h1Rect: rectOf(h1),
+      touchTargets,
+      images,
+      homeSections,
+      headerPartOccurrences,
+    };
+  }, isHome);
+}
+
+function validateGeometry(checkName, viewport, theme, isHome, geom, canonicalParts, errors) {
+  const push = (message) => errors.push(`[${checkName}] ${message}`);
+
+  if (geom.scrollWidth > geom.innerWidth) {
+    push(`Horizontal overflow: scrollWidth=${geom.scrollWidth} > innerWidth=${geom.innerWidth}`);
+  }
+
+  if (!geom.h1Text) {
+    push('Missing visible <h1> title');
+  }
+
+  if (viewport.name === 'mobile') {
+    if (!geom.subnav || !geom.subnav.visible) {
+      push('#nd-subnav mobile header missing or invisible');
+    } else {
+      if (Math.abs(geom.subnav.x) > 1) {
+        push(`#nd-subnav x=${geom.subnav.x} (expected 0)`);
+      }
+      if (geom.subnav.y < 0 || geom.subnav.y > 4) {
+        push(`#nd-subnav y=${geom.subnav.y} (expected 0..4)`);
+      }
+      if (geom.subnav.width < geom.innerWidth - 2) {
+        push(`#nd-subnav width=${geom.subnav.width} < innerWidth-2 (${geom.innerWidth - 2})`);
+      }
+      if (geom.subnav.height < 44 || geom.subnav.height > 80) {
+        push(`#nd-subnav height=${geom.subnav.height} outside 44..80px`);
+      }
+      if (geom.brand && geom.brand.visible) {
+        if (geom.brand.height > 32) {
+          push(`Brand title wrapped to multiple lines inside #nd-subnav (height=${geom.brand.height}px)`);
+        }
+        if (geom.brand.x < geom.subnav.x - 1 || geom.brand.right > geom.subnav.right + 1) {
+          push(
+            `Brand title clipped outside #nd-subnav (brand=${geom.brand.x}..${geom.brand.right}, subnav=${geom.subnav.x}..${geom.subnav.right})`
+          );
+        }
+      }
+    }
+
+    const mainBox = geom.main ?? geom.pageArticle;
+    if (!mainBox || !mainBox.visible) {
+      push('Main content container missing or invisible on mobile');
+    } else {
+      if (mainBox.x > 2) {
+        push(`Mobile main container x=${mainBox.x} > 2`);
+      }
+      if (mainBox.width < geom.innerWidth - 4) {
+        push(`Mobile main container width=${mainBox.width} < ${geom.innerWidth - 4}`);
+      }
+      if (geom.subnav && mainBox.y < geom.subnav.bottom - 2) {
+        push(
+          `Mobile main container y=${mainBox.y} sits above/beside #nd-subnav bottom=${geom.subnav.bottom}`
+        );
+      }
+    }
+
+    for (const target of geom.touchTargets) {
+      const minExpected = target.selector === '#nd-subnav button' ? 40 : 44;
+      if (target.height < minExpected) {
+        push(
+          `Touch target ${target.selector} ("${target.text}") height=${target.height}px < ${minExpected}px`
+        );
+      }
+    }
+  }
+
+  if (viewport.name === 'desktop') {
+    if (!geom.sidebar || !geom.sidebar.visible) {
+      push('Desktop sidebar #nd-sidebar missing or invisible');
+    } else {
+      if (geom.sidebar.width < 220) {
+        push(`Desktop sidebar width=${geom.sidebar.width} < 220`);
+      }
+      const mainBox = geom.main ?? geom.pageArticle;
+      if (mainBox && mainBox.x < geom.sidebar.right - 2) {
+        push(`Desktop main x=${mainBox.x} overlaps sidebar right=${geom.sidebar.right}`);
+      }
+      if (geom.pageArticle && geom.pageArticle.x < geom.sidebar.right - 2) {
+        push(`Desktop #nd-page x=${geom.pageArticle.x} overlaps sidebar right=${geom.sidebar.right}`);
+      }
+      if (geom.toc && geom.toc.visible && geom.pageArticle) {
+        if (geom.pageArticle.right > geom.toc.x + 2) {
+          push(`Desktop #nd-page right=${geom.pageArticle.right} overlaps #nd-toc x=${geom.toc.x}`);
+        }
+      }
+    }
+  }
+
+  if (isHome && canonicalParts.length > 0) {
+    if (geom.homeSections.length !== canonicalParts.length) {
+      push(
+        `Home rendered ${geom.homeSections.length} Part sections, expected ${canonicalParts.length} from meta.json`
+      );
+    } else {
+      const firstPartFirstTitle = geom.homeSections[0]?.titles[0];
+      if (firstPartFirstTitle !== 'Welcome to your family archive') {
+        push(
+          `First topic under Part 1 is "${firstPartFirstTitle}", expected "Welcome to your family archive"`
+        );
+      }
+      for (let i = 0; i < canonicalParts.length; i += 1) {
+        const expectedTitles = canonicalParts[i].pages.map((p) => p.title);
+        const actualTitles = geom.homeSections[i].titles;
+        if (JSON.stringify(actualTitles) !== JSON.stringify(expectedTitles)) {
+          push(
+            `Ordering mismatch in "${canonicalParts[i].title}": got ${JSON.stringify(actualTitles)}, expected ${JSON.stringify(expectedTitles)}`
+          );
+        }
+      }
+    }
+  }
+
+  if (!isHome) {
+    for (const img of geom.images) {
+      if (!img.complete || img.naturalWidth <= 0) {
+        push(`Broken image "${img.src}" (complete=${img.complete}, naturalWidth=${img.naturalWidth})`);
+      }
+    }
+    const partLabels = geom.headerPartOccurrences?.partLabels ?? [];
+    if (partLabels.length === 0) {
+      push('Article page missing Part breadcrumb above <h1>');
+    } else if (partLabels.length > 1) {
+      push(`Duplicate Part label in article header area: ${JSON.stringify(partLabels)}`);
+    }
+  }
+}
+
+async function generateContactSheet(browser, cards, outputPath) {
+  const page = await browser.newPage({
+    viewport: { width: 1640, height: 1000 },
+    deviceScaleFactor: 1,
+  });
+
+  const renderTile = (card) => {
+    const dataUrl = `data:image/png;base64,${fs.readFileSync(card.filePath).toString('base64')}`;
+    return `
+      <figure class="tile">
+        <div class="frame">
+          <img src="${dataUrl}" alt="${card.label}" />
+        </div>
+        <figcaption>
+          <strong>${card.label}</strong>
+          <span>${card.meta}</span>
+        </figcaption>
+      </figure>
+    `;
+  };
+
+  const narrowCards = cards.filter((card) => card.kind === 'narrow');
+  const wideCards = cards.filter((card) => card.kind !== 'narrow');
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 36px;
+    background: #141311;
+    color: #eae3d6;
+    font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    border-bottom: 1px solid rgba(234, 227, 214, 0.16);
+    padding-bottom: 16px;
+    margin-bottom: 28px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  header span {
+    font-size: 13px;
+    color: #b7aea0;
+  }
+  h2 {
+    margin: 28px 0 14px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #c9bfae;
+  }
+  h2:first-of-type {
+    margin-top: 0;
+  }
+  .grid-narrow {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 22px;
+    align-items: start;
+  }
+  .grid-wide {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+    align-items: start;
+  }
+  .tile {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .frame {
+    background: #201e1a;
+    border: 1px solid rgba(234, 227, 214, 0.18);
+    border-radius: 10px;
+    padding: 8px;
+    overflow: hidden;
+  }
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 6px;
+  }
+  figcaption {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+  }
+  figcaption strong {
+    font-weight: 600;
+    color: #f3ede2;
+  }
+  figcaption span {
+    color: #afa698;
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Kinloom User Guide — Visual &amp; DOM Geometry Contact Sheet</h1>
+    <span>Mobile 390×844 · Tablet 768×1024 · Desktop 1280×800 · Light &amp; Dark</span>
+  </header>
+  <main>
+    <h2>Mobile &amp; Tablet Views</h2>
+    <section class="grid-narrow">${narrowCards.map(renderTile).join('\n')}</section>
+    <h2>Desktop Views &amp; Offline Search</h2>
+    <section class="grid-wide">${wideCards.map(renderTile).join('\n')}</section>
+  </main>
+</body>
+</html>`;
+
+  await page.setContent(html, { waitUntil: 'load' });
+  await page.waitForTimeout(100);
+  await page.screenshot({ path: outputPath, fullPage: true });
+  await page.close();
+}
+
+async function run() {
+  const args = parseArgs(process.argv.slice(2));
+  if (!fs.existsSync(args.dist)) {
+    throw new Error(`Dist directory not found: ${args.dist}`);
+  }
+
+  fs.mkdirSync(args.outDir, { recursive: true });
+  fs.mkdirSync(args.screenshotsDir, { recursive: true });
+
+  const canonicalParts = readCanonicalMetaOrder(args.contentDir);
+  const articleRoutes = resolveArticleRoutes(args.dist, canonicalParts);
+  const { chromium } = await loadPlaywright(args.dist);
+  const { server, origin } = await startStaticServer(args.dist, args.basePath, args.port);
+
+  const browser = await chromium.launch({ headless: true });
+  const errors = [];
+  const results = [];
+  const contactCards = [];
+
+  const viewports = [
+    { name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true, themes: ['light', 'dark'] },
+    { name: 'tablet', width: 768, height: 1024, isMobile: false, hasTouch: true, themes: ['light'] },
+    {
+      name: 'desktop',
+      width: 1280,
+      height: 800,
+      isMobile: false,
+      hasTouch: false,
+      themes: ['light', 'dark'],
+    },
+  ];
+
+  const routeMatrix = [
+    { key: 'home', rel: '', isHome: true },
+    ...articleRoutes.map((entry) => ({ key: entry.key, rel: entry.rel, isHome: false })),
+  ];
+
+  const screenshotPlan = new Map([
+    [
+      'home:mobile:light',
+      { filename: 'home-mobile-light.png', label: 'Home · Mobile Light', kind: 'narrow' },
+    ],
+    ['home:mobile:dark', { filename: 'home-mobile-dark.png', label: 'Home · Mobile Dark', kind: 'narrow' }],
+    [
+      'home:tablet:light',
+      { filename: 'home-tablet-light.png', label: 'Home · Tablet Light', kind: 'narrow' },
+    ],
+    [
+      'home:desktop:light',
+      { filename: 'home-desktop-light.png', label: 'Home · Desktop Light', kind: 'wide' },
+    ],
+    ['home:desktop:dark', { filename: 'home-desktop-dark.png', label: 'Home · Desktop Dark', kind: 'wide' }],
+    [
+      'family-tree:mobile:light',
+      { filename: 'article-mobile-light.png', label: 'Article · Mobile Light', kind: 'narrow' },
+    ],
+    [
+      'family-tree:mobile:dark',
+      { filename: 'article-mobile-dark.png', label: 'Article · Mobile Dark', kind: 'narrow' },
+    ],
+    [
+      'family-tree:desktop:light',
+      { filename: 'article-desktop-light.png', label: 'Article · Desktop Light', kind: 'wide' },
+    ],
+    [
+      'family-tree:desktop:dark',
+      { filename: 'article-desktop-dark.png', label: 'Article · Desktop Dark', kind: 'wide' },
+    ],
+    [
+      'welcome:mobile:light',
+      { filename: 'article-welcome-mobile-light.png', label: 'Welcome · Mobile Light', kind: 'narrow' },
+    ],
+    [
+      'discussion-mode:desktop:light',
+      { filename: 'article-discussion-desktop-light.png', label: 'Discussion · Desktop Light', kind: 'wide' },
+    ],
+    [
+      'admin:desktop:light',
+      { filename: 'article-admin-desktop-light.png', label: 'Admin · Desktop Light', kind: 'wide' },
+    ],
+  ]);
+
+  try {
+    for (const viewport of viewports) {
+      for (const theme of viewport.themes) {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          isMobile: viewport.isMobile,
+          hasTouch: viewport.hasTouch,
+          deviceScaleFactor: 2,
+          colorScheme: theme,
+        });
+
+        for (const route of routeMatrix) {
+          const checkName = `${route.key}:${viewport.name}:${theme}`;
+          const page = await context.newPage();
+          const consoleErrors = [];
+          const pageErrors = [];
+          const failedRequests = [];
+
+          page.on('console', (msg) => {
+            if (msg.type() === 'error') {
+              consoleErrors.push(msg.text());
+            }
+          });
+          page.on('pageerror', (err) => {
+            pageErrors.push(err.message);
+          });
+          page.on('response', (res) => {
+            if (res.status() >= 400) {
+              failedRequests.push(`${res.status()} ${res.url()}`);
+            }
+          });
+          page.on('requestfailed', (req) => {
+            failedRequests.push(`FAILED ${req.url()} (${req.failure()?.errorText ?? 'unknown'})`);
+          });
+
+          await applyTheme(page, theme);
+          const targetUrl = `${origin}${args.basePath}${route.rel}`;
+          const response = await page.goto(targetUrl, { waitUntil: 'networkidle' });
+          if (!response || response.status() >= 400) {
+            errors.push(`[${checkName}] HTTP ${response?.status() ?? 'NO_RESPONSE'} for ${targetUrl}`);
+          }
+
+          await waitForPageReady(page, theme);
+          const geom = await collectGeometry(page, route.isHome);
+          const checkErrors = [];
+
+          if (consoleErrors.length > 0) {
+            checkErrors.push(`[${checkName}] console.error: ${consoleErrors.join(' | ')}`);
+          }
+          if (pageErrors.length > 0) {
+            checkErrors.push(`[${checkName}] pageerror: ${pageErrors.join(' | ')}`);
+          }
+          if (failedRequests.length > 0) {
+            checkErrors.push(`[${checkName}] failed requests: ${failedRequests.join(' | ')}`);
+          }
+
+          validateGeometry(checkName, viewport, theme, route.isHome, geom, canonicalParts, checkErrors);
+          errors.push(...checkErrors);
+
+          let screenshotPath = null;
+          const shotSpec = screenshotPlan.get(checkName);
+          if (shotSpec) {
+            screenshotPath = path.join(args.screenshotsDir, shotSpec.filename);
+            await page.screenshot({ path: screenshotPath, fullPage: false });
+            contactCards.push({
+              filePath: screenshotPath,
+              label: shotSpec.label,
+              meta: `${viewport.width}×${viewport.height} · ${theme}`,
+              kind: shotSpec.kind,
+            });
+          }
+
+          results.push({
+            check: checkName,
+            url: targetUrl,
+            viewport: `${viewport.width}x${viewport.height}`,
+            theme,
+            passed: checkErrors.length === 0,
+            errors: checkErrors,
+            screenshot: screenshotPath,
+            geometry: {
+              innerWidth: geom.innerWidth,
+              scrollWidth: geom.scrollWidth,
+              subnav: geom.subnav,
+              brand: geom.brand,
+              main: geom.main,
+              pageArticle: geom.pageArticle,
+              sidebar: geom.sidebar,
+              toc: geom.toc,
+              h1Text: geom.h1Text,
+              imageCount: geom.images.length,
+              headerPartLabels: geom.headerPartOccurrences?.partLabels ?? null,
+            },
+          });
+
+          await page.close();
+        }
+
+        await context.close();
+      }
+    }
+
+    // Interactive audit 1: Mobile sidebar drawer opened (390x844 light)
+    {
+      const checkName = 'interactive:mobile-drawer';
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        deviceScaleFactor: 2,
+        colorScheme: 'light',
+      });
+      const page = await context.newPage();
+      const drawerErrors = [];
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') drawerErrors.push(`console.error: ${msg.text()}`);
+      });
+      page.on('pageerror', (err) => drawerErrors.push(`pageerror: ${err.message}`));
+      page.on('response', (res) => {
+        if (res.status() >= 400) drawerErrors.push(`HTTP ${res.status()} ${res.url()}`);
+      });
+
+      await applyTheme(page, 'light');
+      await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
+      await waitForPageReady(page, 'light');
+
+      const sidebarBtn = page.locator('#nd-subnav button').last();
+      await sidebarBtn.click();
+      await page.waitForTimeout(300);
+
+      const drawerMetrics = await page.evaluate(() => {
+        const candidates = [...document.querySelectorAll('[data-state="open"]')];
+        const drawer = candidates.find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width >= 200 && r.width < window.innerWidth && r.height >= 400;
+        });
+        if (!drawer) return null;
+        const r = drawer.getBoundingClientRect();
+        return {
+          x: Math.round(r.x),
+          y: Math.round(r.y),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+          linkCount: drawer.querySelectorAll('a').length,
+          hasPart1: (drawer.textContent ?? '').includes('Part 1'),
+        };
+      });
+
+      if (!drawerMetrics) {
+        drawerErrors.push('Mobile sidebar drawer did not open or was not visible');
+      } else if (!drawerMetrics.hasPart1 || drawerMetrics.linkCount < 5) {
+        drawerErrors.push(`Mobile drawer missing guide links (${JSON.stringify(drawerMetrics)})`);
+      }
+
+      const drawerShot = path.join(args.screenshotsDir, 'mobile-drawer-open.png');
+      await page.screenshot({ path: drawerShot, fullPage: false });
+      contactCards.push({
+        filePath: drawerShot,
+        label: 'Mobile Drawer Open',
+        meta: '390×844 · light',
+        kind: 'narrow',
+      });
+
+      errors.push(...drawerErrors.map((e) => `[${checkName}] ${e}`));
+      results.push({
+        check: checkName,
+        passed: drawerErrors.length === 0,
+        errors: drawerErrors,
+        screenshot: drawerShot,
+        metrics: drawerMetrics,
+      });
+
+      await context.close();
+    }
+
+    // Interactive audit 2: Search dialog opened & query "Family Tree" returning real results
+    {
+      const checkName = 'interactive:search-dialog';
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        deviceScaleFactor: 2,
+        colorScheme: 'light',
+      });
+      const page = await context.newPage();
+      const searchErrors = [];
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') searchErrors.push(`console.error: ${msg.text()}`);
+      });
+      page.on('pageerror', (err) => searchErrors.push(`pageerror: ${err.message}`));
+      page.on('response', (res) => {
+        if (res.status() >= 400) searchErrors.push(`HTTP ${res.status()} ${res.url()}`);
+      });
+
+      await applyTheme(page, 'light');
+      await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
+      await waitForPageReady(page, 'light');
+
+      await page.locator('.kl-home-search-trigger').click();
+      const input = page.locator('input[placeholder*="Search"]');
+      await input.waitFor({ state: 'visible', timeout: 5000 });
+      await input.fill('Family Tree');
+      await page.waitForTimeout(450);
+
+      const searchMetrics = await page.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        if (!dialog) return null;
+        const text = (dialog.textContent ?? '').trim();
+        const items = [...dialog.querySelectorAll('a, [role="option"], button')].filter((el) => {
+          const t = (el.textContent ?? '').trim();
+          return t.includes('Family Tree');
+        });
+        return {
+          dialogVisible: dialog.getBoundingClientRect().width > 200,
+          matchingItems: items.length,
+          hasExploreFamilyTree: text.includes('Explore the Family Tree'),
+        };
+      });
+
+      if (!searchMetrics || !searchMetrics.dialogVisible || !searchMetrics.hasExploreFamilyTree) {
+        searchErrors.push(
+          `Search query "Family Tree" did not return expected result (${JSON.stringify(searchMetrics)})`
+        );
+      }
+
+      const searchShot = path.join(args.screenshotsDir, 'search-dialog-open.png');
+      await page.screenshot({ path: searchShot, fullPage: false });
+      contactCards.push({
+        filePath: searchShot,
+        label: 'Search Dialog · "Family Tree"',
+        meta: '1280×800 · light',
+        kind: 'wide',
+      });
+
+      errors.push(...searchErrors.map((e) => `[${checkName}] ${e}`));
+      results.push({
+        check: checkName,
+        passed: searchErrors.length === 0,
+        errors: searchErrors,
+        screenshot: searchShot,
+        metrics: searchMetrics,
+      });
+
+      await context.close();
+    }
+
+    const contactSheetPath = path.join(args.outDir, 'web-contact-sheet.png');
+    await generateContactSheet(browser, contactCards, contactSheetPath);
+
+    const reportPath = path.join(args.outDir, 'web-audit-report.json');
+    const summary = {
+      generatedAt: new Date().toISOString(),
+      distDir: args.dist,
+      basePath: args.basePath,
+      totalChecks: results.length,
+      passedChecks: results.filter((r) => r.passed).length,
+      failedChecks: results.filter((r) => !r.passed).length,
+      errors,
+      contactSheet: contactSheetPath,
+      results,
+    };
+    fs.writeFileSync(reportPath, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
+
+    console.log(`Web guide audit complete: ${summary.passedChecks}/${summary.totalChecks} checks passed.`);
+    console.log(`Report: ${reportPath}`);
+    console.log(`Contact sheet: ${contactSheetPath}`);
+
+    if (errors.length > 0) {
+      console.error('\nFAILED INVARIANTS:');
+      for (const err of errors) {
+        console.error(`  - ${err}`);
+      }
+      process.exitCode = 1;
+    }
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -13,6 +13,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseKinloomConfigYaml } from '@kinloom/core';
 import { chromium } from '@playwright/test';
+import { handlePhase4MockApi, PHASE4_SCREENSHOT_SPECS } from './phase4-capture-specs.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DOCS_DIR = path.resolve(THIS_DIR, '..');
@@ -887,15 +888,14 @@ export const SCREENSHOT_MANIFEST = [
     filename: 'discussion-mode.png',
     mode: 'editor',
     route: '/person/abraham-lincoln-1809?discussion=1',
-    waitForSelector: 'button:has-text("Exit Discussion Mode")',
+    waitForSelector: 'aside[aria-label="Family discussions margin"]',
     prepare: async (page) => {
-      await page.waitForSelector('aside[aria-label="Family discussions margin"]', {
-        state: 'visible',
-        timeout: 10_000,
-      });
       await page.waitForSelector('#discussion-thread-thr_demo_bio_01', { state: 'visible', timeout: 10_000 });
       await page.evaluate(() => {
-        const el = document.querySelector('section[aria-label="Family discussion controls"]');
+        const el =
+          document.querySelector('section[aria-label="Family discussion controls"]') ??
+          document.querySelector('#person-narrative') ??
+          document.querySelector('aside[aria-label="Family discussions margin"]');
         if (el) {
           const top = el.getBoundingClientRect().top + window.scrollY - 68;
           window.scrollTo(0, Math.max(0, top));
@@ -932,12 +932,8 @@ export const SCREENSHOT_MANIFEST = [
     filename: 'research-questions.png',
     mode: 'editor',
     route: '/person/abraham-lincoln-1809?discussion=1',
-    waitForSelector: 'button:has-text("Exit Discussion Mode")',
+    waitForSelector: 'aside[aria-label="Family discussions margin"]',
     prepare: async (page) => {
-      await page.waitForSelector('aside[aria-label="Family discussions margin"]', {
-        state: 'visible',
-        timeout: 10_000,
-      });
       const commentSectionBtn = page.getByRole('button', { name: /Comment on section/i }).first();
       await commentSectionBtn.click();
       await page.waitForSelector('article[aria-label="New discussion draft"]', {
@@ -956,7 +952,10 @@ export const SCREENSHOT_MANIFEST = [
         timeout: 10_000,
       });
       await page.evaluate(() => {
-        const el = document.querySelector('section[aria-label="Family discussion controls"]');
+        const el =
+          document.querySelector('section[aria-label="Family discussion controls"]') ??
+          document.querySelector('#person-narrative') ??
+          document.querySelector('aside[aria-label="Family discussions margin"]');
         if (el) {
           const top = el.getBoundingClientRect().top + window.scrollY - 68;
           window.scrollTo(0, Math.max(0, top));
@@ -1036,9 +1035,9 @@ export const SCREENSHOT_MANIFEST = [
     filename: 'edit-records-and-conflicts.png',
     mode: 'editor',
     route: '/person/abraham-lincoln-1809',
-    waitForSelector: 'button:has-text("Edit Page")',
+    waitForSelector: 'button:has-text("Edit")',
     prepare: async (page) => {
-      await page.getByRole('button', { name: 'Edit Page', exact: true }).click();
+      await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
       await page.waitForSelector('dialog[open]', { state: 'visible', timeout: 10_000 });
       await page.waitForSelector('button:has-text("Save Changes")', { state: 'visible', timeout: 10_000 });
       const birthInput = page.getByLabel('Birth date (optional)');
@@ -1182,6 +1181,7 @@ export const SCREENSHOT_MANIFEST = [
       await page.waitForTimeout(250);
     },
   },
+  ...PHASE4_SCREENSHOT_SPECS,
 ];
 
 function stripExternalFonts(html) {
@@ -1191,16 +1191,23 @@ function stripExternalFonts(html) {
   );
 }
 
-function injectHttpBackendMeta(rawHtml) {
+function injectHttpBackendMeta(rawHtml, { allPlugins = false } = {}) {
   const clean = stripExternalFonts(rawHtml);
-  if (/name\s*=\s*["']kinloom-backend["']/i.test(clean)) {
+  const tags = [];
+  if (!/name\s*=\s*["']kinloom-backend["']/i.test(clean)) {
+    tags.push('<meta name="kinloom-backend" content="http" />');
+  }
+  if (allPlugins && !/name\s*=\s*["']kinloom-all-plugins["']/i.test(clean)) {
+    tags.push('<meta name="kinloom-all-plugins" content="true" />');
+  }
+  if (tags.length === 0) {
     return clean;
   }
-  const metaTag = '<meta name="kinloom-backend" content="http" />';
+  const joined = tags.join('\n  ');
   if (/<\/head>/i.test(clean)) {
-    return clean.replace(/<\/head>/i, `  ${metaTag}\n</head>`);
+    return clean.replace(/<\/head>/i, `  ${joined}\n</head>`);
   }
-  return `${metaTag}\n${clean}`;
+  return `${joined}\n${clean}`;
 }
 
 function sendJson(res, status, payload) {
@@ -1241,7 +1248,8 @@ function buildAuthPayload(mode) {
       authProviders: { google: true, magicLink: true },
     };
   }
-  if (mode === 'admin') {
+  if (mode === 'admin' || mode === 'admin-plugins') {
+    const withPlugins = mode === 'admin-plugins';
     return {
       session: {
         authenticated: true,
@@ -1260,11 +1268,19 @@ function buildAuthPayload(mode) {
         canReadArchive: true,
         hasReadings: true,
         hasMediaChecklist: true,
+        ...(withPlugins
+          ? {
+              hasMcp: true,
+              mcpAuthMode: 'oauth',
+              mcpEndpointUrl: 'https://archive.example.org/mcp',
+            }
+          : {}),
       },
       authProviders: { google: true, magicLink: true },
     };
   }
-  if (mode === 'editor') {
+  if (mode === 'editor' || mode === 'editor-plugins') {
+    const withPlugins = mode === 'editor-plugins';
     return {
       session: {
         authenticated: true,
@@ -1283,6 +1299,13 @@ function buildAuthPayload(mode) {
         canReadArchive: true,
         hasReadings: true,
         hasMediaChecklist: true,
+        ...(withPlugins
+          ? {
+              hasMcp: true,
+              mcpAuthMode: 'oauth',
+              mcpEndpointUrl: 'https://archive.example.org/mcp',
+            }
+          : {}),
       },
       authProviders: { google: true, magicLink: true },
     };
@@ -1310,7 +1333,7 @@ async function startDemoCaptureServer(mode) {
             mode: 'private',
           },
         }
-      : mode === 'editor'
+      : mode === 'editor' || mode === 'editor-plugins'
         ? {
             ...baseSiteConfig,
             privacy: {
@@ -1319,8 +1342,11 @@ async function startDemoCaptureServer(mode) {
             },
           }
         : baseSiteConfig;
+  const allPlugins = mode === 'editor-plugins' || mode === 'admin-plugins';
   const htmlToServe =
-    mode === 'static' ? stripExternalFonts(rawIndexHtml) : injectHttpBackendMeta(rawIndexHtml);
+    mode === 'static'
+      ? stripExternalFonts(rawIndexHtml)
+      : injectHttpBackendMeta(rawIndexHtml, { allPlugins });
   const authPayload = buildAuthPayload(mode);
 
   const server = http.createServer((req, res) => {
@@ -1378,7 +1404,7 @@ async function startDemoCaptureServer(mode) {
           return;
         }
         const payload =
-          mode === 'editor'
+          mode === 'editor' || mode === 'editor-plugins'
             ? {
                 ...archiveBundle,
                 meta: {
@@ -1388,6 +1414,9 @@ async function startDemoCaptureServer(mode) {
               }
             : archiveBundle;
         sendJson(res, 200, payload);
+        return;
+      }
+      if (handlePhase4MockApi(pathname, req, res, sendJson)) {
         return;
       }
       if (pathname === '/api/admin/users') {

@@ -1,0 +1,40 @@
+---
+title: Preview and send Weekly Family Updates emails
+description: Configure weekly schedule settings, inspect Light, Dark, and Plain Text email previews, send a test email, and queue delivery.
+part: 5
+audience: Administrators
+optionalFeature: true
+route: /admin?tab=plugins
+screenshot: admin-weekly-updates.png
+---
+
+# Preview and send Weekly Family Updates emails
+
+Configure weekly family email schedules, inspect how each message looks before relatives receive it, and send a test email to your own inbox. Review delivery warnings before queueing weekly delivery.
+
+<OptionalFeature label="Optional archive feature. Appears under Plugins & Publishing when installed; ask your site host to enable it if missing." />
+
+![Site Administration Plugins & Publishing tab showing Weekly Family Updates Email schedule, delivery provider, sender settings, and secret controls](/images/admin-weekly-updates.png)
+
+## Configure, preview, and send the weekly email
+
+1. Open **Site Administration**, select **Plugins & Publishing**, and locate **Weekly Family Updates Email**.
+2. Turn on **Enable Weekly Updates Email**, then set **Schedule timezone (IANA)**, **Delivery day**, **Delivery hour (0-23)**, and **Delivery provider**. Add your **Sender display name** and **Sender email address**, then save.
+3. When the weekly preview desk is mounted on your archive, review the subscriber count, delivery provider, schedule status, and any **Configuration checks needed:** warnings.
+4. Select **Light**, **Dark**, or **Plain Text** to inspect how the current summary renders across email apps, or select **Refresh Preview** after recent archive edits.
+5. Select **Send Test Email** to deliver a sample message to your administrator address and check links and formatting.
+6. When everything looks accurate, select **Send This Week's Email** to queue delivery for subscribed family members.
+
+<Callout type="tip">
+Always resolve any warnings under **Configuration checks needed:** (such as sender address or public site origin checks) before queueing a family-wide send.
+</Callout>
+
+<Callout type="note">
+Test emails are limited to 5 per hour per administrator. Manual weekly sends wait 10 minutes between sends to prevent duplicate emails.
+</Callout>
+
+## Related tasks
+
+- [Turn Weekly Family Updates emails on or off](/optional-features/weekly-family-updates)
+- [Turn optional features on or off](/admin/optional-features-and-plugins)
+- [Mark edits and Research Batches as reviewed](/collaborating/mark-as-reviewed)

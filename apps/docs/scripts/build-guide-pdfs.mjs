@@ -22,18 +22,72 @@ const CONTENT_DIR = path.join(DOCS_DIR, 'content', 'docs');
 const PUBLIC_DIR = path.join(DOCS_DIR, 'public');
 const ONLINE_BASE_URL = 'https://tiberriver256.github.io/kinloom';
 
-const PART_TITLES = {
-  1: 'Part 1: Getting started',
-  2: 'Part 2: Exploring your family history',
-  3: 'Part 3: Discussing, researching, and editing together',
-  4: 'Part 4: Optional archive features',
-  5: 'Part 5: Managing your archive',
+export const GUIDE_LAYOUT_SPEC = Object.freeze({
+  paperWidthIn: 8.5,
+  paperHeightIn: 11.0,
+  marginTopIn: 0.95,
+  marginBottomIn: 1.0,
+  marginLeftIn: 0.9,
+  marginRightIn: 0.9,
+  bodySizePt: 10.0,
+  parLeadingEm: 0.96,
+  parSpacingEm: 1.2,
+  enumTight: false,
+  enumSpacingPt: 13.0,
+  listTight: false,
+  listSpacingPt: 11.5,
+  calloutLeadingEm: 0.94,
+  calloutTitleBelowPt: 9.0,
+  tableLeadingEm: 0.88,
+  tocPartBelowPt: 14.5,
+  tocTopicBelowPt: 15.8,
+  inlineCodeBaselinePt: 0.0,
+});
+
+const PART_METADATA = {
+  1: {
+    kicker: 'Part 1',
+    title: 'Getting started',
+    fullTitle: 'Part 1: Getting started',
+    summary:
+      'Sign in, move around the archive, adjust light or dark reading themes, search records, and try interactive walkthroughs.',
+  },
+  2: {
+    kicker: 'Part 2',
+    title: 'Exploring your family history',
+    fullTitle: 'Part 2: Exploring your family history',
+    summary:
+      'Read Person Profiles and Place Profiles, trace the Family Tree and Migration Map, inspect original scans, and weigh historical evidence.',
+  },
+  3: {
+    kicker: 'Part 3',
+    title: 'Discussing, researching, and editing together',
+    fullTitle: 'Part 3: Discussing, researching, and editing together',
+    summary:
+      'Comment on biographies and photographs, ask or answer research questions, add records and uncertain dates, and review changes together.',
+  },
+  4: {
+    kicker: 'Part 4',
+    title: 'Optional archive features',
+    fullTitle: 'Part 4: Optional archive features',
+    summary:
+      'Explore optional family archive features enabled by your administrator, such as Family Books, Stories, Recipe Box, and Weekly Updates.',
+  },
+  5: {
+    kicker: 'Part 5',
+    title: 'Managing your archive',
+    fullTitle: 'Part 5: Managing your archive',
+    summary:
+      'Enroll family members, adjust permissions, manage invite links, configure optional plugins, run backups, and inspect diagnostics.',
+  },
 };
 
 const mdxProcessor = remark().use(remarkGfm).use(remarkMdx);
 
 export function escapeTypstText(raw) {
   return String(raw)
+    .replaceAll('↪', '→')
+    .replaceAll('↩', '←')
     .replaceAll('\\', '\\\\')
     .replaceAll('#', '\\#')
     .replaceAll('$', '\\$')
@@ -47,7 +101,8 @@ export function escapeTypstText(raw) {
     .replaceAll('`', '\\`')
     .replaceAll('~', '\\~')
     .replaceAll('+', '\\+')
-    .replaceAll(';', '\\;');
+    .replaceAll(';', '\\;')
+    .replace(/(^|\s)(\d+)\.(?=\s)/g, '$1$2\\.');
 }
 
 export function escapeTypstString(raw) {
@@ -68,7 +123,20 @@ function getJsxAttr(node, name) {
   return undefined;
 }
 
-function resolveGuideFonts(typstBin = 'typst') {
+function extractPlainText(node) {
+  if (!node || typeof node !== 'object') {
+    return '';
+  }
+  if (typeof node.value === 'string') {
+    return node.value;
+  }
+  if (Array.isArray(node.children)) {
+    return node.children.map(extractPlainText).join('');
+  }
+  return '';
+}
+
+export function resolveGuideFonts(typstBin = 'typst') {
   const probe = spawnSync(typstBin, ['fonts'], { encoding: 'utf8' });
   const installed = new Set(
     (probe.stdout ?? '')
@@ -78,9 +146,12 @@ function resolveGuideFonts(typstBin = 'typst') {
   );
   const pick = (candidates, fallback) => candidates.find((c) => installed.has(c)) ?? fallback;
   return {
-    serif: pick(['Caladea', 'DejaVu Serif', 'Liberation Serif'], 'Caladea'),
-    sans: pick(['DejaVu Sans', 'Liberation Sans', 'Noto Sans', 'Caladea'], 'Caladea'),
-    mono: pick(['DejaVu Sans Mono', 'Liberation Mono'], 'DejaVu Sans Mono'),
+    serif: pick(['Noto Serif', 'Caladea', 'Libertinus Serif', 'Liberation Serif'], 'Libertinus Serif'),
+    sans: pick(
+      ['Noto Sans', 'Inter', 'Adwaita Sans', 'DejaVu Sans', 'Liberation Sans', 'Caladea'],
+      'Caladea'
+    ),
+    mono: pick(['Noto Sans Mono', 'DejaVu Sans Mono', 'Liberation Mono'], 'DejaVu Sans Mono'),
   };
 }
 
@@ -131,7 +202,6 @@ export function loadOrderedGuidePages(contentDir = CONTENT_DIR) {
         walkFolder(candidateSub);
       }
     }
-    // Include any remaining mdx files deterministically
     for (const dirent of fs
       .readdirSync(folderAbs, { withFileTypes: true })
       .toSorted((a, b) => a.name.localeCompare(b.name))) {
@@ -184,6 +254,10 @@ export function loadOrderedGuidePages(contentDir = CONTENT_DIR) {
   });
 }
 
+function renderStyledLink(targetExpr, labelContent) {
+  return `#link(${targetExpr})[#text(fill: rgb("#562e07"))[#underline(offset: 2.4pt, stroke: 0.5pt + rgb("#9c7852"), evade: true)[${labelContent}]]]`;
+}
+
 function renderInlineNodes(nodes, context) {
   return (nodes ?? []).map((node) => renderInlineNode(node, context)).join('');
 }
@@ -197,22 +271,22 @@ function renderInlineNode(node, context) {
     case 'emphasis':
       return `#emph[${renderInlineNodes(node.children, context)}]`;
     case 'inlineCode':
-      return `#box(fill: rgb("#efe8d8"), inset: (x: 2.5pt, y: 1.5pt), outset: (y: 0.8pt), baseline: 1.5pt, radius: 2.5pt)[#text(font: "${escapeTypstString(context.fonts.mono)}", size: 8.6pt, fill: rgb("#23272e"))[${escapeTypstText(node.value ?? '')}]]`;
+      return `#box(fill: rgb("#f2ece0"), stroke: 0.45pt + rgb("#dcd2be"), inset: (x: 3.5pt, y: 1.4pt), outset: (y: 0.8pt), baseline: ${GUIDE_LAYOUT_SPEC.inlineCodeBaselinePt}pt, radius: 2.5pt)[#text(font: "${escapeTypstString(context.fonts.mono)}", size: 8.6pt, fill: rgb("#23272e"))[${escapeTypstText(node.value ?? '')}]]`;
     case 'break':
       return ' \\\n';
     case 'link': {
       const label = renderInlineNodes(node.children, context);
       const href = String(node.url ?? '').trim();
       if (/^https?:\/\//i.test(href)) {
-        return `#link("${escapeTypstString(href)}")[#text(fill: rgb("#562e07"))[#underline[${label}]]]`;
+        return renderStyledLink(`"${escapeTypstString(href)}"`, label);
       }
       const cleanPath = href.split('#')[0].split('?')[0].replace(/\/+$/, '') || '/';
       if (context.localRouteToLabel.has(cleanPath)) {
         const targetLabel = context.localRouteToLabel.get(cleanPath);
-        return `#link(<${targetLabel}>)[#text(fill: rgb("#562e07"))[#underline[${label}]]]`;
+        return renderStyledLink(`<${targetLabel}>`, label);
       }
       const externalUrl = href.startsWith('/') ? `${ONLINE_BASE_URL}${href}` : `${ONLINE_BASE_URL}/${href}`;
-      return `#link("${escapeTypstString(externalUrl)}")[#text(fill: rgb("#562e07"))[#underline[${label}]]]`;
+      return renderStyledLink(`"${escapeTypstString(externalUrl)}"`, label);
     }
     case 'image':
       return renderFigureBlock(node, context);
@@ -224,6 +298,18 @@ function renderInlineNode(node, context) {
   }
 }
 
+function renderProbe(fields) {
+  const entries = Object.entries(fields)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => {
+      if (typeof v === 'number' || typeof v === 'boolean') {
+        return `${k}: ${v}`;
+      }
+      return `${k}: "${escapeTypstString(String(v))}"`;
+    });
+  return `#metadata((${entries.join(', ')})) <kinloom-guide-probe>`;
+}
+
 function renderFigureBlock(imageNode, context) {
   const rawSrc = String(imageNode.url ?? '').trim();
   const filename = path.basename(rawSrc);
@@ -231,26 +317,23 @@ function renderFigureBlock(imageNode, context) {
   if (!fs.existsSync(publicImgPath)) {
     throw new Error(`Typst PDF build: referenced image '${rawSrc}' not found at ${publicImgPath}`);
   }
-  // Typst paths are resolved relative to `--root` (`apps/docs`).
+  // Typst resolves leading-slash paths relative to `--root` (`apps/docs`).
   const typstImgPath = `/public/images/${filename}`;
   const alt = escapeTypstText(String(imageNode.alt ?? '').trim());
-  const imgHeight = context.compactFigure ? '1.85in' : '2.65in';
+
+  const widthExpr = context.compactFigure ? '84%' : context.hasOptionalFeature ? '90%' : '100%';
 
   return [
-    '#block(breakable: false, above: 6pt, below: 8pt)[',
-    '  #align(center)[',
-    '    #box(',
-    '      fill: rgb("#fcf9f2"),',
-    '      stroke: 0.75pt + rgb("#d8cfc0"),',
-    '      radius: 6pt,',
-    '      inset: 4.5pt,',
-    '    )[',
-    `      #image("${escapeTypstString(typstImgPath)}", height: ${imgHeight})`,
+    '#block(breakable: false, above: 8pt, below: 16pt)[',
+    `  ${renderProbe({ kind: 'figure', route: context.route ?? '', src: filename })}`,
+    `  #align(center)[#box(width: ${widthExpr})[`,
+    '    #box(width: 100%, fill: rgb("#fcf9f2"), stroke: 0.55pt + rgb("#d8cfc0"), radius: 5pt, inset: 4pt)[',
+    `      #image("${escapeTypstString(typstImgPath)}", width: 100%)`,
     '    ]',
-    '  ]',
     alt
-      ? `  #v(3pt)\n  #align(center)[#text(size: 8.2pt, fill: rgb("#4e4a42"), style: "italic")[${alt}]]`
+      ? `    #v(6.5pt)\n    #align(left)[#par(leading: 0.72em)[#text(size: 8.4pt, fill: rgb("#555046"), style: "italic")[${alt}]]]`
       : '',
+    '  ]]',
     ']',
   ]
     .filter(Boolean)
@@ -266,20 +349,23 @@ function renderTableBlock(tableNode, context) {
   const colSpec =
     colCount === 2
       ? context.compactFigure
-        ? '(2.1in, 1fr)'
+        ? '(2.05in, 1fr)'
         : '(1.65in, 1fr)'
-      : colCount === 3 && context.compactFigure
-        ? '(1fr, 1.15fr, 1.25in)'
+      : colCount === 3
+        ? '(1.15fr, 1.45fr, 1.15fr)'
         : `(${Array.from({ length: colCount }, () => '1fr').join(', ')})`;
-  const rowInsetY = context.compactFigure ? '4pt' : '6pt';
 
+  const insetExpr = colCount >= 4 ? '(x: 8pt, y: 6.5pt)' : '(x: 10pt, y: 8pt)';
   const lines = [
-    '#block(breakable: false, spacing: 8pt)[',
-    `  #table(`,
+    '#block(breakable: false, above: 8pt, below: 15pt)[',
+    `  ${renderProbe({ kind: 'table', route: context.route ?? '', rows: rows.length })}`,
+    `  #set par(leading: ${GUIDE_LAYOUT_SPEC.tableLeadingEm}em, spacing: 0.65em)`,
+    `  #set text(size: ${colCount >= 4 ? '8.9pt' : '9.3pt'})`,
+    '  #table(',
     `    columns: ${colSpec},`,
-    `    inset: (x: 8pt, y: ${rowInsetY}),`,
-    `    stroke: 0.5pt + rgb("#ded5c3"),`,
-    `    fill: (_, y) => if y == 0 { rgb("#efe8d8") } else if calc.odd(y) { rgb("#fcf9f2") } else { white },`,
+    `    inset: ${insetExpr},`,
+    '    stroke: 0.5pt + rgb("#ded5c3"),',
+    '    fill: (_, y) => if y == 0 { rgb("#efe8d8") } else if calc.odd(y) { rgb("#fcf9f2") } else { white },',
   ];
 
   rows.forEach((row, rowIdx) => {
@@ -300,22 +386,143 @@ function renderTableBlock(tableNode, context) {
   return lines.join('\n');
 }
 
+function renderCalloutBodyNodes(nodes, context) {
+  const parts = [];
+  for (const child of nodes ?? []) {
+    if (child.type === 'paragraph') {
+      parts.push(renderInlineNodes(child.children, context));
+    } else if (child.type === 'list') {
+      const marker = child.ordered ? '+' : '-';
+      const items = (child.children ?? []).map((item) => {
+        const itemText = (item.children ?? [])
+          .map((c) => (c.type === 'paragraph' ? renderInlineNodes(c.children, context) : ''))
+          .filter(Boolean)
+          .join(' ');
+        return `${marker} ${itemText}`;
+      });
+      parts.push(items.join('\n'));
+    } else {
+      const fallback = renderBlockNodes([child], context, { skipLeadStyle: true });
+      if (fallback) {
+        parts.push(fallback);
+      }
+    }
+  }
+  return parts.join('\n\n');
+}
+
+function renderListNode(listNode, context, { startIndex = 1 } = {}) {
+  const items = listNode.children ?? [];
+  if (listNode.ordered && startIndex > 1) {
+    const contentBlocks = items
+      .map((item) => {
+        const parts = (item.children ?? []).map((child) =>
+          child.type === 'paragraph'
+            ? renderInlineNodes(child.children, context)
+            : renderBlockNodes([child], context, { skipLeadStyle: true })
+        );
+        return `[${parts.join('\n  ')}]`;
+      })
+      .join('');
+    return `#block(above: 0pt, below: 13pt)[#enum(tight: false, start: ${startIndex})${contentBlocks}]`;
+  }
+  const marker = listNode.ordered ? '+' : '-';
+  const renderedItems = items.map((item) => {
+    const parts = (item.children ?? []).map((child) =>
+      child.type === 'paragraph'
+        ? renderInlineNodes(child.children, context)
+        : renderBlockNodes([child], context, { skipLeadStyle: true })
+    );
+    return `${marker} ${parts.join('\n  ')}`;
+  });
+  return `#block(above: 4pt, below: 13pt)[\n${renderedItems.join('\n\n')}\n]`;
+}
+
+function renderCalloutGroup(calloutNodes, context) {
+  const renderedGroup = calloutNodes.map((calloutNode, idx) => {
+    const type = getJsxAttr(calloutNode, 'type') === 'tip' ? 'tip' : 'note';
+    const title = getJsxAttr(calloutNode, 'title') ?? (type === 'tip' ? 'TIP' : 'NOTE');
+    const accentHex = type === 'tip' ? '#244a3c' : '#562e07';
+    const tintHex = type === 'tip' ? '#f4f8f5' : '#faf6ee';
+    const borderHex = type === 'tip' ? '#cad8cf' : '#ded5c3';
+    const innerBody = renderCalloutBodyNodes(calloutNode.children, context);
+    const abovePt = idx === 0 ? '0pt' : '13pt';
+    return [
+      `  #block(breakable: false, above: ${abovePt}, below: 0pt)[`,
+      `    ${renderProbe({ kind: 'callout', calloutType: type, route: context.route ?? '' })}`,
+      `    #block(width: 100%, fill: rgb("${tintHex}"), stroke: (left: 2.75pt + rgb("${accentHex}"), rest: 0.5pt + rgb("${borderHex}")), radius: (right: 4pt, left: 1.5pt), inset: (x: 13.5pt, y: 11.5pt))[`,
+      `      #set par(leading: ${GUIDE_LAYOUT_SPEC.calloutLeadingEm}em, spacing: 0.85em)`,
+      `      #block(above: 0pt, below: ${GUIDE_LAYOUT_SPEC.calloutTitleBelowPt}pt)[#text(size: 7.8pt, weight: "bold", tracking: 0.06em, fill: rgb("${accentHex}"))[${escapeTypstText(title.toUpperCase())}]]`,
+      `      #block(above: 0pt, below: 0pt)[#text(size: 9.4pt, fill: rgb("#35312b"))[${innerBody}]]`,
+      '    ]',
+      '  ]',
+    ].join('\n');
+  });
+
+  return ['#block(breakable: false, above: 13pt, below: 14pt)[', ...renderedGroup, ']'].join('\n');
+}
+
 function renderBlockNodes(nodes, context, options = {}) {
   const blocks = [];
   let sawLead = Boolean(options.skipLeadStyle);
+  let sawPreProcedureSection = false;
+  let sawTable = false;
+  const list = nodes ?? [];
 
-  for (const node of nodes ?? []) {
+  for (let i = 0; i < list.length; i += 1) {
+    const node = list[i];
+
     if (node.type === 'heading') {
       if (node.depth === 1) {
         // Page H1 is rendered by the structured task page header.
         continue;
       }
+      const plainHeading = extractPlainText(node).trim();
       const headingText = renderInlineNodes(node.children, context);
+
+      // Keep "Related tasks" heading coupled with its bullet list so it never orphans.
+      if (
+        node.depth === 2 &&
+        plainHeading.toLowerCase() === 'related tasks' &&
+        list[i + 1]?.type === 'list'
+      ) {
+        const relatedList = renderListNode(list[i + 1], context);
+        blocks.push(
+          [
+            '#block(breakable: false, above: 18pt, below: 6pt)[',
+            `  ${renderProbe({ kind: 'heading', level: 3, text: plainHeading, route: context.route ?? '' })}`,
+            `  #heading(level: 3, outlined: false)[${headingText}]`,
+            `  ${relatedList}`,
+            ']',
+          ].join('\n')
+        );
+        i += 1;
+        continue;
+      }
+
       if (node.depth === 2) {
-        blocks.push(`#heading(level: 3, outlined: false)[${headingText}]`);
+        // On screenshot + table/summary-list pages, start the numbered procedure cleanly on Page 2
+        // so Page 1 holds the visual reference + overview without orphaning the procedure heading.
+        const startsPostSectionProcedure =
+          context.compactFigure &&
+          sawPreProcedureSection &&
+          list[i + 1]?.type === 'list' &&
+          list[i + 1]?.ordered;
+        blocks.push(
+          [
+            startsPostSectionProcedure ? '#pagebreak(weak: true)' : '',
+            renderProbe({ kind: 'heading', level: 3, text: plainHeading, route: context.route ?? '' }),
+            `#heading(level: 3, outlined: false)[${headingText}]`,
+          ]
+            .filter(Boolean)
+            .join('\n')
+        );
       } else {
         blocks.push(
-          `#block(sticky: true, above: 9pt, below: 4pt)[#text(weight: "semibold", size: 10.2pt)[${headingText}]]`
+          [
+            renderProbe({ kind: 'heading', level: 4, text: plainHeading, route: context.route ?? '' }),
+            `#block(sticky: true, above: 14pt, below: 8pt)[#text(weight: "semibold", size: 10.4pt, fill: rgb("#23272e"))[${headingText}]]`,
+          ].join('\n')
         );
       }
       continue;
@@ -329,7 +536,9 @@ function renderBlockNodes(nodes, context, options = {}) {
       const content = renderInlineNodes(node.children, context);
       if (!sawLead) {
         sawLead = true;
-        blocks.push(`#block(above: 3pt, below: 7pt)[#text(size: 10.2pt, fill: rgb("#4e4a42"))[${content}]]`);
+        blocks.push(
+          `#block(above: 0pt, below: 15pt)[#par(leading: ${GUIDE_LAYOUT_SPEC.parLeadingEm}em)[#text(size: 10.5pt, fill: rgb("#444038"))[${content}]]]`
+        );
       } else {
         blocks.push(`#par[${content}]`);
       }
@@ -337,20 +546,80 @@ function renderBlockNodes(nodes, context, options = {}) {
     }
 
     if (node.type === 'list') {
-      const marker = node.ordered ? '+' : '-';
-      const items = (node.children ?? []).map((item) => {
-        const parts = (item.children ?? []).map((child) =>
-          child.type === 'paragraph'
-            ? renderInlineNodes(child.children, context)
-            : renderBlockNodes([child], context, { skipLeadStyle: true })
+      // On single-screenshot tasks without a pre-procedure section, balance the 2-page spread by
+      // keeping the trailing steps coupled with the Callout pair so Page 1 stays calm (<= 90% fill)
+      // and Page 2 opens with actionable steps rather than bare callout boxes.
+      const items = node.children ?? [];
+      if (!node.ordered) {
+        sawPreProcedureSection = true;
+      }
+      const nextIsCallout = list[i + 1]?.type === 'mdxJsxFlowElement' && list[i + 1].name === 'Callout';
+      if (
+        node.ordered &&
+        context.hasScreenshot &&
+        !context.compactFigure &&
+        items.length >= 5 &&
+        nextIsCallout
+      ) {
+        const firstThreeChars = items
+          .slice(0, 3)
+          .map((item) => extractPlainText(item))
+          .join(' ').length;
+        const maxHeadSteps = context.hasOptionalFeature || firstThreeChars > 340 ? 2 : 3;
+        const splitAt = Math.min(maxHeadSteps, items.length - 2);
+        const headList = { ...node, children: items.slice(0, splitAt) };
+        const tailList = { ...node, children: items.slice(splitAt) };
+        const calloutGroup = [];
+        while (list[i + 1]?.type === 'mdxJsxFlowElement' && list[i + 1].name === 'Callout') {
+          i += 1;
+          calloutGroup.push(list[i]);
+        }
+        blocks.push(renderListNode(headList, context));
+        blocks.push(
+          [
+            '#block(breakable: false, above: 0pt, below: 12pt)[',
+            renderListNode(tailList, context, { startIndex: splitAt + 1 }),
+            renderCalloutGroup(calloutGroup, context),
+            ']',
+          ].join('\n')
         );
-        return `${marker} ${parts.join('\n  ')}`;
-      });
-      blocks.push(`#block(above: 4pt, below: 7pt)[\n${items.join('\n')}\n]`);
+        continue;
+      }
+      if (
+        node.ordered &&
+        !context.hasScreenshot &&
+        !sawTable &&
+        context.hasOptionalFeature &&
+        items.length >= 6 &&
+        nextIsCallout
+      ) {
+        const splitAt = items.length - 2;
+        const headList = { ...node, children: items.slice(0, splitAt) };
+        const tailList = { ...node, children: items.slice(splitAt) };
+        const calloutGroup = [];
+        while (list[i + 1]?.type === 'mdxJsxFlowElement' && list[i + 1].name === 'Callout') {
+          i += 1;
+          calloutGroup.push(list[i]);
+        }
+        blocks.push(renderListNode(headList, context));
+        blocks.push(
+          [
+            '#pagebreak(weak: true)',
+            '#block(breakable: false, above: 0pt, below: 12pt)[',
+            renderListNode(tailList, context, { startIndex: splitAt + 1 }),
+            renderCalloutGroup(calloutGroup, context),
+            ']',
+          ].join('\n')
+        );
+        continue;
+      }
+      blocks.push(renderListNode(node, context));
       continue;
     }
 
     if (node.type === 'table') {
+      sawTable = true;
+      sawPreProcedureSection = true;
       blocks.push(renderTableBlock(node, context));
       continue;
     }
@@ -359,12 +628,14 @@ function renderBlockNodes(nodes, context, options = {}) {
       if (node.name === 'OptionalFeature') {
         const label =
           getJsxAttr(node, 'label') ??
-          'Optional archive feature — shown when enabled by your archive administrator.';
+          'Optional archive feature — ask your archive administrator to turn it on if you do not see it in your archive.';
         blocks.push(
           [
-            '#block(breakable: false, above: 4pt, below: 10pt)[',
-            '  #box(width: 100%, fill: rgb("#fcf9f2"), stroke: 0.6pt + rgb("#d8cfc0"), radius: 4pt, inset: (x: 9pt, y: 6pt))[',
-            `    #text(size: 9pt, fill: rgb("#4e4a42"))[${escapeTypstText(label)}]`,
+            '#block(breakable: false, above: 4pt, below: 14pt)[',
+            `  ${renderProbe({ kind: 'optional-feature', route: context.route ?? '' })}`,
+            '  #block(width: 100%, fill: rgb("#faf6ee"), stroke: (left: 2.5pt + rgb("#8c6239"), rest: 0.5pt + rgb("#ded5c3")), radius: (right: 4pt, left: 1.5pt), inset: (x: 12.5pt, y: 10pt))[',
+            '    #set par(leading: 0.90em, spacing: 0.7em)',
+            `    #text(size: 9.2pt, fill: rgb("#4e4a42"))[${escapeTypstText(label)}]`,
             '  ]',
             ']',
           ].join('\n')
@@ -373,26 +644,100 @@ function renderBlockNodes(nodes, context, options = {}) {
       }
 
       if (node.name === 'Callout') {
-        const type = getJsxAttr(node, 'type') === 'tip' ? 'tip' : 'note';
-        const title = getJsxAttr(node, 'title') ?? (type === 'tip' ? 'TIP' : 'NOTE');
-        const accentHex = type === 'tip' ? '#244a3c' : '#562e07';
-        const inner = renderBlockNodes(node.children, context, { skipLeadStyle: true });
-        blocks.push(
-          [
-            '#block(breakable: false, above: 5pt, below: 6pt)[',
-            `  #box(width: 100%, fill: rgb("#faf6ee"), stroke: (left: 2.5pt + rgb("${accentHex}"), rest: 0.5pt + rgb("#ded5c3")), radius: 4pt, inset: (x: 9pt, y: 6pt))[`,
-            `    #text(size: 7.8pt, weight: "bold", tracking: 0.04em, fill: rgb("${accentHex}"))[${escapeTypstText(title.toUpperCase())}]`,
-            '    #v(2pt)',
-            `    #text(size: 9.1pt, fill: rgb("#3b3731"))[${inner}]`,
-            '  ]',
+        const group = [node];
+        while (list[i + 1]?.type === 'mdxJsxFlowElement' && list[i + 1].name === 'Callout') {
+          i += 1;
+          group.push(list[i]);
+        }
+        const nextNode = list[i + 1];
+        const nextIsRelated =
+          nextNode?.type === 'heading' &&
+          nextNode.depth === 2 &&
+          extractPlainText(nextNode).trim().toLowerCase() === 'related tasks' &&
+          list[i + 2]?.type === 'list';
+
+        if (!context.hasScreenshot && sawTable && nextIsRelated) {
+          const relatedHeadingText = renderInlineNodes(nextNode.children, context);
+          const relatedList = renderListNode(list[i + 2], context);
+          const relatedBlock = [
+            '#block(breakable: false, above: 18pt, below: 6pt)[',
+            `  ${renderProbe({ kind: 'heading', level: 3, text: extractPlainText(nextNode).trim(), route: context.route ?? '' })}`,
+            `  #heading(level: 3, outlined: false)[${relatedHeadingText}]`,
+            `  ${relatedList}`,
             ']',
-          ].join('\n')
-        );
+          ].join('\n');
+          i += 2;
+
+          if (group.length >= 2) {
+            blocks.push(renderCalloutGroup([group[0]], context));
+            blocks.push(
+              [
+                '#pagebreak(weak: true)',
+                '#block(breakable: false, above: 0pt, below: 6pt)[',
+                renderCalloutGroup(group.slice(1), context),
+                relatedBlock,
+                ']',
+              ].join('\n')
+            );
+          } else {
+            blocks.push(
+              [
+                '#block(breakable: false, above: 13pt, below: 6pt)[',
+                renderCalloutGroup(group, context),
+                relatedBlock,
+                ']',
+              ].join('\n')
+            );
+          }
+          continue;
+        }
+
+        blocks.push(renderCalloutGroup(group, context));
       }
     }
   }
 
   return blocks.join('\n\n');
+}
+
+function renderPartOpener(partNum, partPages, fonts) {
+  const meta = PART_METADATA[partNum] ?? {
+    kicker: `Part ${partNum}`,
+    title: `Part ${partNum}`,
+    fullTitle: `Part ${partNum}`,
+    summary: 'Step-by-step instructions for this section of your Kinloom family archive.',
+  };
+
+  const topicRows = partPages
+    .map((p) => {
+      const titleEsc = escapeTypstText(p.title);
+      return `    grid(columns: (auto, 1fr, auto), gutter: 6pt, align: (left + bottom, left + bottom, right + bottom), link(<${p.label}>)[#text(size: 9.8pt, fill: rgb("#2d2a25"))[${titleEsc}]], box(width: 1fr, repeat(gap: 3.5pt)[#text(fill: rgb("#c8bfb0"))[.]]), context { let pg = query(<${p.label}>).first().location().page(); text(size: 9.4pt, fill: rgb("#6a6459"), number-width: "tabular")[#pg] }),`;
+    })
+    .join('\n');
+
+  return [
+    '#pagebreak(weak: true)',
+    '#metadata((kind: "part-opener-page")) <kinloom-guide-part-opener>',
+    renderProbe({ kind: 'part-opener', part: partNum, title: meta.fullTitle }),
+    '#v(28pt)',
+    `#text(font: "${escapeTypstString(fonts.sans)}", size: 8.8pt, weight: "bold", tracking: 0.1em, fill: rgb("#562e07"))[${escapeTypstText(meta.kicker.toUpperCase())}]`,
+    '#v(7pt)',
+    '#line(length: 44pt, stroke: 2pt + rgb("#562e07"))',
+    '#v(10pt)',
+    `#heading(level: 1)[${escapeTypstText(meta.fullTitle)}]`,
+    '#v(11pt)',
+    `#par(leading: 0.94em)[#text(size: 11pt, fill: rgb("#4e4a42"))[${escapeTypstText(meta.summary)}]]`,
+    '#v(24pt)',
+    '#line(length: 100%, stroke: 0.6pt + rgb("#ded5c3"))',
+    '#v(14pt)',
+    `#text(font: "${escapeTypstString(fonts.sans)}", size: 8.2pt, weight: "bold", tracking: 0.07em, fill: rgb("#6a6459"))[TOPICS IN THIS PART]`,
+    '#v(13pt)',
+    '#stack(',
+    '  spacing: 12.5pt,',
+    topicRows,
+    ')',
+    '#pagebreak()',
+  ].join('\n');
 }
 
 export function generateGuideTypstSource({
@@ -422,18 +767,20 @@ export function generateGuideTypstSource({
         '#block(breakable: false)[',
         '  #text(font: "' +
           escapeTypstString(fonts.serif) +
-          '", size: 12pt, weight: "bold", fill: rgb("#23272e"))[Who this supplement is for]',
-        '  #v(5pt)',
+          '", size: 12.5pt, weight: "bold", fill: rgb("#23272e"))[Who this supplement is for]',
+        '  #v(10pt)',
+        `  #set par(leading: ${GUIDE_LAYOUT_SPEC.tableLeadingEm}em, spacing: 0.65em)`,
+        '  #set text(size: 9.5pt)',
         '  #table(',
         '    columns: (1.55in, 1fr),',
-        '    inset: (x: 8pt, y: 6pt),',
+        '    inset: (x: 10pt, y: 8.5pt),',
         '    stroke: 0.5pt + rgb("#ded5c3"),',
         '    fill: (_, y) => if y == 0 { rgb("#efe8d8") } else if calc.odd(y) { rgb("#fcf9f2") } else { white },',
         '    table.header([#strong[Section]], [#strong[What you manage]]),',
-        '    [#strong[People & Access]], [Enroll family members, adjust Viewer/Editor/Admin roles, and manage invite links and Access Tokens.],',
-        '    [#strong[Updates & Backups]], [Check for archive updates, schedule automatic backups, and restore saved checkpoints.],',
+        '    [#strong[People & Access]], [Add family members, adjust Viewer/Editor/Admin roles, and manage invite links and Access Tokens.],',
+        '    [#strong[Updates & Backups]], [Check for archive updates, set automatic update rules, and restore saved checkpoints.],',
         '    [#strong[Plugins & Publishing]], [Enable optional features, compile Family Books, send Weekly Family Updates, and manage support links.],',
-        '    [#strong[Diagnostics & Docs]], [Check core archive health, copy redacted diagnostics, and read built-in release notes.],',
+        '    [#strong[Diagnostics & Docs]], [View technical diagnostics, copy privacy-safe bug reports, and read built-in release notes.],',
         '  )',
         ']',
       ].join('\n')
@@ -441,17 +788,19 @@ export function generateGuideTypstSource({
         '#block(breakable: false)[',
         '  #text(font: "' +
           escapeTypstString(fonts.serif) +
-          '", size: 12pt, weight: "bold", fill: rgb("#23272e"))[Where to start based on your role]',
-        '  #v(5pt)',
+          '", size: 12.5pt, weight: "bold", fill: rgb("#23272e"))[Where to start based on your role]',
+        '  #v(10pt)',
+        `  #set par(leading: ${GUIDE_LAYOUT_SPEC.tableLeadingEm}em, spacing: 0.65em)`,
+        '  #set text(size: 9.5pt)',
         '  #table(',
         '    columns: (1.35in, 1fr),',
-        '    inset: (x: 8pt, y: 6pt),',
+        '    inset: (x: 10pt, y: 8.5pt),',
         '    stroke: 0.5pt + rgb("#ded5c3"),',
         '    fill: (_, y) => if y == 0 { rgb("#efe8d8") } else if calc.odd(y) { rgb("#fcf9f2") } else { white },',
         '    table.header([#strong[Your role]], [#strong[Start with]]),',
         '    [#strong[Guest]], [Part 1 (Getting started) and Part 2 (Exploring your family history).],',
         '    [#strong[Viewer]], [Parts 1, 2, and 4, plus commenting and research requests in Part 3.],',
-        '    [#strong[Editor]], [Parts 1–4, especially adding records, dates, photos, and reviewing changes in Part 3.],',
+        '    [#strong[Editor]], [Parts 1–4, especially adding records, dates, photos, and reviewing changes in Part~3.],',
         '    [#strong[Administrator]], [Use this guide alongside the companion Site Administrator Supplement (Part 5).],',
         '  )',
         ']',
@@ -460,16 +809,12 @@ export function generateGuideTypstSource({
   const bodySections = [];
 
   for (const partNum of orderedParts) {
-    const partTitle = PART_TITLES[partNum] ?? `Part ${partNum}`;
     const partPages = partsMap.get(partNum);
-
-    bodySections.push(`#pagebreak(weak: true)`);
-    bodySections.push(`= ${escapeTypstText(partTitle)}`);
-    bodySections.push(`#v(4pt)`);
+    bodySections.push(renderPartOpener(partNum, partPages, fonts));
 
     partPages.forEach((page, pageIdx) => {
       if (pageIdx > 0) {
-        bodySections.push(`#pagebreak(weak: true)`);
+        bodySections.push('#pagebreak(weak: true)');
       }
 
       const pills = [`For: ${page.audience}`];
@@ -479,15 +824,44 @@ export function generateGuideTypstSource({
       const pillsTypst = pills
         .map(
           (pill) =>
-            `#box(fill: rgb("#efe8d8"), stroke: 0.5pt + rgb("#d8cfc0"), radius: 9pt, inset: (x: 7pt, y: 2.5pt))[#text(size: 8.2pt, weight: "medium", fill: rgb("#3b3731"))[${escapeTypstText(pill)}]]`
+            `#box(fill: rgb("#f2ece0"), stroke: 0.5pt + rgb("#d8cfc0"), radius: 99pt, inset: (x: 8.5pt, y: 3.5pt))[#text(size: 8.2pt, weight: "medium", fill: rgb("#4e4a42"))[${escapeTypstText(pill)}]]`
         )
-        .join(' #h(5pt) ');
+        .join(' #h(6pt) ');
 
-      const hasTable = (page.ast.children ?? []).some((n) => n.type === 'table');
-      const pageContext = { ...context, compactFigure: Boolean(page.screenshot && hasTable) };
-      bodySections.push(`== ${escapeTypstText(page.title)} <${page.label}>`);
-      bodySections.push(`#block(sticky: true, above: 2pt, below: 6pt)[${pillsTypst}]`);
-      bodySections.push(renderBlockNodes(page.ast.children, pageContext));
+      const children = page.ast.children ?? [];
+      const hasTable = children.some((n) => n.type === 'table');
+      const firstOrderedIdx = children.findIndex((n) => n.type === 'list' && n.ordered === true);
+      const hasPreProcedureList =
+        firstOrderedIdx > 0 &&
+        children.slice(0, firstOrderedIdx).some((n) => n.type === 'list' && n.ordered !== true);
+      const hasOptionalFeature = Boolean(
+        page.optionalFeature ||
+          children.some((n) => n.type === 'mdxJsxFlowElement' && n.name === 'OptionalFeature')
+      );
+      const pageContext = {
+        ...context,
+        route: page.route,
+        hasScreenshot: Boolean(page.screenshot),
+        hasOptionalFeature,
+        compactFigure: Boolean(page.screenshot && (hasTable || hasPreProcedureList)),
+      };
+
+      bodySections.push(
+        [
+          renderProbe({
+            kind: 'task-start',
+            route: page.route,
+            title: page.title,
+            part: page.part,
+            hasScreenshot: Boolean(page.screenshot),
+            hasTable,
+          }),
+          `== ${escapeTypstText(page.title)} <${page.label}>`,
+          `#block(sticky: true, above: 0pt, below: 14pt)[${pillsTypst}]`,
+          renderBlockNodes(page.ast.children, pageContext),
+          renderProbe({ kind: 'task-end', route: page.route }),
+        ].join('\n')
+      );
     });
   }
 
@@ -499,11 +873,21 @@ export function generateGuideTypstSource({
 
 #set page(
   paper: "us-letter",
-  margin: (top: 0.9in, bottom: 0.85in, left: 0.85in, right: 0.85in),
+  margin: (
+    top: ${GUIDE_LAYOUT_SPEC.marginTopIn}in,
+    bottom: ${GUIDE_LAYOUT_SPEC.marginBottomIn}in,
+    left: ${GUIDE_LAYOUT_SPEC.marginLeftIn}in,
+    right: ${GUIDE_LAYOUT_SPEC.marginRightIn}in,
+  ),
+  header-ascent: 30%,
+  footer-descent: 30%,
   fill: white,
   header: context {
     let currentPage = counter(page).get().first()
     if currentPage <= 1 {
+      return
+    }
+    if query(<kinloom-guide-part-opener>).any(el => el.location().page() == currentPage) {
       return
     }
     let partHeadings = query(heading.where(level: 1)).filter(h => h.location().page() <= currentPage)
@@ -515,107 +899,133 @@ export function generateGuideTypstSource({
       activePart,
       [${escapeTypstText(shortTitle)}],
     )
-    v(3pt)
+    v(4pt)
     line(length: 100%, stroke: 0.45pt + rgb("#ded5c3"))
   },
   footer: context {
     if counter(page).get().first() <= 1 {
       return
     }
-    set text(font: "${escapeTypstString(fonts.sans)}", size: 8.4pt, fill: rgb("#6a6459"))
+    set text(font: "${escapeTypstString(fonts.sans)}", size: 8.4pt, fill: rgb("#6a6459"), number-width: "tabular")
     align(center)[Page #counter(page).display("1 of 1", both: true)]
   },
 )
 
 #set text(
   font: "${escapeTypstString(fonts.sans)}",
-  size: 9.8pt,
+  size: ${GUIDE_LAYOUT_SPEC.bodySizePt}pt,
   fill: rgb("#23272e"),
   lang: "en",
 )
 
 #set par(
-  leading: 0.68em,
-  spacing: 0.9em,
+  leading: ${GUIDE_LAYOUT_SPEC.parLeadingEm}em,
+  spacing: ${GUIDE_LAYOUT_SPEC.parSpacingEm}em,
   justify: false,
 )
 
-#set enum(spacing: 5.5pt, indent: 4pt, body-indent: 6pt)
-#set list(spacing: 4pt, indent: 4pt, body-indent: 6pt)
+#set enum(
+  tight: ${GUIDE_LAYOUT_SPEC.enumTight},
+  spacing: ${GUIDE_LAYOUT_SPEC.enumSpacingPt}pt,
+  indent: 4pt,
+  body-indent: 8pt,
+  numbering: n => text(weight: "bold", fill: rgb("#562e07"))[#n.],
+)
+#set list(
+  tight: ${GUIDE_LAYOUT_SPEC.listTight},
+  spacing: ${GUIDE_LAYOUT_SPEC.listSpacingPt}pt,
+  indent: 4pt,
+  body-indent: 8pt,
+  marker: text(fill: rgb("#8c6239"))[•],
+)
 
 #show heading: set block(sticky: true)
 
 #show heading.where(level: 1): it => {
-  block(sticky: true, above: 0pt, below: 6pt)[
-    #text(font: "${escapeTypstString(fonts.sans)}", size: 7.8pt, weight: "bold", tracking: 0.06em, fill: rgb("#562e07"))[SECTION]
-    #v(1.5pt)
-    #text(font: "${escapeTypstString(fonts.serif)}", size: 15.5pt, weight: "bold", fill: rgb("#23272e"))[#it.body]
-    #v(3pt)
-    #line(length: 100%, stroke: 0.8pt + rgb("#d8cfc0"))
+  block(sticky: true, above: 0pt, below: 4pt)[
+    #set par(leading: 0.5em)
+    #text(font: "${escapeTypstString(fonts.serif)}", size: 22pt, weight: "bold", fill: rgb("#23272e"))[#it.body]
   ]
 }
 
 #show heading.where(level: 2): it => {
-  block(sticky: true, above: 8pt, below: 4pt)[
-    #text(font: "${escapeTypstString(fonts.serif)}", size: 14.5pt, weight: "bold", fill: rgb("#23272e"))[#it.body]
+  block(sticky: true, above: 4pt, below: 10pt)[
+    #set par(leading: 0.52em)
+    #text(font: "${escapeTypstString(fonts.serif)}", size: 16.5pt, weight: "bold", fill: rgb("#23272e"))[#it.body]
   ]
 }
 
 #show heading.where(level: 3): it => {
-  block(sticky: true, above: 9pt, below: 4.5pt)[
-    #line(length: 100%, stroke: 0.45pt + rgb("#eae1ce"))
-    #v(4pt)
-    #text(font: "${escapeTypstString(fonts.serif)}", size: 11.2pt, weight: "bold", fill: rgb("#23272e"))[#it.body]
+  block(sticky: true, above: 20pt, below: 13pt)[
+    #set par(leading: 0.55em)
+    #text(font: "${escapeTypstString(fonts.serif)}", size: 11.8pt, weight: "bold", fill: rgb("#23272e"))[#it.body]
   ]
 }
 
 // --- Cover Page ---
-#block(above: 0pt, below: 18pt)[
+${renderProbe({ kind: 'cover', title: bookTitle })}
+#block(above: 0pt, below: 22pt)[
   #line(length: 100%, stroke: 2.5pt + rgb("#562e07"))
-  #v(24pt)
-  #text(font: "${escapeTypstString(fonts.sans)}", size: 9pt, weight: "bold", tracking: 0.08em, fill: rgb("#562e07"))[KINLOOM END-USER DOCUMENTATION]
-  #v(8pt)
-  #text(font: "${escapeTypstString(fonts.serif)}", size: 26pt, weight: "bold", fill: rgb("#23272e"))[${escapeTypstText(bookTitle)}]
-  #v(8pt)
-  #text(size: 11.5pt, fill: rgb("#4e4a42"))[${escapeTypstText(subtitle)}]
-  #v(14pt)
-  #box(fill: rgb("#faf6ee"), stroke: 0.6pt + rgb("#ded5c3"), radius: 5pt, inset: (x: 10pt, y: 7pt))[
+  #v(28pt)
+  #text(font: "${escapeTypstString(fonts.sans)}", size: 9pt, weight: "bold", tracking: 0.1em, fill: rgb("#562e07"))[KINLOOM END-USER DOCUMENTATION]
+  #v(10pt)
+  #par(leading: 0.42em)[#text(font: "${escapeTypstString(fonts.serif)}", size: 27pt, weight: "bold", fill: rgb("#23272e"))[${escapeTypstText(bookTitle)}]]
+  #v(10pt)
+  #par(leading: 0.8em)[#text(size: 11.5pt, fill: rgb("#4e4a42"))[${escapeTypstText(subtitle)}]]
+  #v(16pt)
+  #box(fill: rgb("#faf6ee"), stroke: 0.6pt + rgb("#ded5c3"), radius: 5pt, inset: (x: 11pt, y: 7.5pt))[
     #text(size: 8.8pt, fill: rgb("#4e4a42"))[${escapeTypstText(editionLabel)} · US Letter Printable Reference]
   ]
 ]
 
-#v(12pt)
+#v(14pt)
 ${roleRoutingTable}
 
 #v(1fr)
 #line(length: 100%, stroke: 0.5pt + rgb("#ded5c3"))
-#v(6pt)
-#text(size: 8.6pt, fill: rgb("#4e4a42"))[
-  Online interactive guide: #link("${ONLINE_BASE_URL}/")[#text(fill: rgb("#562e07"))[#underline[${ONLINE_BASE_URL}/]]] \\
-  Public Abraham Lincoln demo: #link("${ONLINE_BASE_URL}/demo/")[#text(fill: rgb("#562e07"))[#underline[${ONLINE_BASE_URL}/demo/]]]
-]
+#v(8pt)
+#par(leading: 0.84em)[#text(size: 8.8pt, fill: rgb("#4e4a42"))[
+  Online interactive guide: ${renderStyledLink(`"${ONLINE_BASE_URL}/"`, `${ONLINE_BASE_URL}/`)} \\
+  Public Abraham Lincoln demo: ${renderStyledLink(`"${ONLINE_BASE_URL}/demo/"`, `${ONLINE_BASE_URL}/demo/`)}
+]]
 
 // --- Table of Contents ---
 #pagebreak()
-#block(above: 0pt, below: 12pt)[
-  #text(font: "${escapeTypstString(fonts.serif)}", size: 18pt, weight: "bold", fill: rgb("#23272e"))[Contents]
-  #v(4pt)
+${renderProbe({ kind: 'toc-start' })}
+#block(above: 4pt, below: 16pt)[
+  #text(font: "${escapeTypstString(fonts.serif)}", size: 19pt, weight: "bold", fill: rgb("#23272e"))[Contents]
+  #v(6pt)
   #line(length: 100%, stroke: 0.75pt + rgb("#d8cfc0"))
 ]
 
+#set outline.entry(fill: box(width: 1fr, inset: (x: 6pt), repeat(gap: 3.5pt)[#text(fill: rgb("#b8ae9c"))[.]]))
+
 #show outline.entry.where(level: 1): it => {
-  v(9pt, weak: true)
-  strong(text(font: "${escapeTypstString(fonts.serif)}", size: 10.6pt, fill: rgb("#23272e"), it))
+  block(sticky: true, above: 26pt, below: ${GUIDE_LAYOUT_SPEC.tocPartBelowPt}pt)[
+    #text(font: "${escapeTypstString(fonts.serif)}", size: 11pt, weight: "bold", fill: rgb("#23272e"))[#it]
+  ]
 }
 
 #show outline.entry.where(level: 2): it => {
-  v(2pt, weak: true)
-  text(size: 9.6pt, fill: rgb("#3b3731"), it)
+  block(above: 0pt, below: ${GUIDE_LAYOUT_SPEC.tocTopicBelowPt}pt)[
+    #text(size: 9.6pt, fill: rgb("#3b3731"))[#it]
+  ]
 }
 
-#outline(title: none, depth: 2, indent: 1.1em)
+#outline(title: none, depth: 2, indent: 1.25em)
+${renderProbe({ kind: 'toc-end' })}
 
 ${bodySections.join('\n\n')}
+
+#context {
+  let probes = query(<kinloom-guide-probe>).map(el => (
+    val: el.value,
+    physPage: el.location().page(),
+    xPt: el.location().position().x.pt(),
+    yPt: el.location().position().y.pt(),
+  ))
+  [#metadata(probes) <kinloom-guide-layout-report>]
+}
 `;
 }
 
@@ -629,7 +1039,12 @@ function assertNoPrivateLeaks(sourceText, label) {
   }
 }
 
-export function compileGuidePdfs({ docsDir = DOCS_DIR, outDir = PUBLIC_DIR, typstBin = 'typst' } = {}) {
+export function compileGuidePdfs({
+  docsDir = DOCS_DIR,
+  outDir = PUBLIC_DIR,
+  typstBin = 'typst',
+  emitTypstDir = null,
+} = {}) {
   const contentDir = path.join(docsDir, 'content', 'docs');
   const publicDir = path.join(docsDir, 'public');
   const pages = loadOrderedGuidePages(contentDir);
@@ -642,6 +1057,9 @@ export function compileGuidePdfs({ docsDir = DOCS_DIR, outDir = PUBLIC_DIR, typs
   const adminPages = pages.filter((p) => p.part === 5);
 
   fs.mkdirSync(outDir, { recursive: true });
+  if (emitTypstDir) {
+    fs.mkdirSync(emitTypstDir, { recursive: true });
+  }
 
   const jobs = [
     {
@@ -678,6 +1096,12 @@ export function compileGuidePdfs({ docsDir = DOCS_DIR, outDir = PUBLIC_DIR, typs
     });
     assertNoPrivateLeaks(typstSource, job.filename);
 
+    let typstPath = null;
+    if (emitTypstDir) {
+      typstPath = path.join(emitTypstDir, job.filename.replace(/\.pdf$/i, '.typ'));
+      fs.writeFileSync(typstPath, typstSource, 'utf8');
+    }
+
     const pdfPath = path.join(outDir, job.filename);
     const compile = spawnSync(typstBin, ['compile', '--root', docsDir, '-', pdfPath], {
       input: typstSource,
@@ -699,6 +1123,8 @@ export function compileGuidePdfs({ docsDir = DOCS_DIR, outDir = PUBLIC_DIR, typs
     results.push({
       filename: job.filename,
       pdfPath,
+      typstPath,
+      typstSource,
       bytes: stat.size,
       pageCount: job.pages.length,
       fonts,
@@ -708,9 +1134,31 @@ export function compileGuidePdfs({ docsDir = DOCS_DIR, outDir = PUBLIC_DIR, typs
   return results;
 }
 
+function parseCliArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const flag = argv[i];
+    if (flag === '--docs-dir' && argv[i + 1]) {
+      args.docsDir = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if (flag === '--out-dir' && argv[i + 1]) {
+      args.outDir = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if (flag === '--emit-typst-dir' && argv[i + 1]) {
+      args.emitTypstDir = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if (flag === '--typst-bin' && argv[i + 1]) {
+      args.typstBin = argv[i + 1];
+      i += 1;
+    }
+  }
+  return args;
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
 if (isMain) {
-  const results = compileGuidePdfs();
+  const cli = parseCliArgs(process.argv.slice(2));
+  const results = compileGuidePdfs(cli);
   for (const r of results) {
     console.log(
       `Compiled ${r.filename}: ${(r.bytes / 1024).toFixed(1)} KiB (${r.pageCount} guide page(s), fonts: ${r.fonts.serif} / ${r.fonts.sans})`

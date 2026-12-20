@@ -10,7 +10,10 @@
     "typegen": "react-router typegen",
     "typecheck": "npm run typegen && tsc --noEmit -p tsconfig.json",
     "build:pdfs": "node scripts/build-guide-pdfs.mjs",
-    "build": "npm run build:pdfs && react-router build && node scripts/finalize-dist.mjs"
+    "build": "npm run build:pdfs && react-router build && node scripts/finalize-dist.mjs",
+    "verify:web": "node scripts/verify-guide-web.mjs",
+    "verify:pdfs": "node scripts/verify-guide-pdfs.mjs",
+    "verify:search": "node scripts/verify-search-ranking.mjs"
   },
   "dependencies": {
     "@kinloom/tokens": "0.167.0",

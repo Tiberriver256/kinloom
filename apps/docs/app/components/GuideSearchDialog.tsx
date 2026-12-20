@@ -16,6 +16,13 @@ import { withBasePath } from '../lib/basePath.js';
 export const GuideSearchDialog: React.FC<SharedProps> = (props) => {
   const searchState = useStaticSearch({
     from: withBasePath('/api/search.json'),
+    search: {
+      boost: {
+        title: 4,
+        description: 2,
+        content: 1,
+      },
+    },
   });
 
   return (

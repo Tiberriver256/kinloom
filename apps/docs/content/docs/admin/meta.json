@@ -1,5 +1,17 @@
 {
   "title": "Part 5: Managing your archive",
   "defaultOpen": true,
-  "pages": ["members-and-roles"]
+  "pages": [
+    "members-and-roles",
+    "invite-links",
+    "access-tokens",
+    "updates-and-backups",
+    "optional-features-and-plugins",
+    "build-family-books",
+    "order-printed-books",
+    "weekly-updates-admin",
+    "operating-costs-admin",
+    "page-visit-stats",
+    "health-guides-and-release-notes"
+  ]
 }
