@@ -16,16 +16,16 @@ Create scoped **Access Tokens** for automated archive backups, read-only AI assi
 
 ## Create and revoke an Access Token
 
-1. Open your **Account menu** in the top bar and select **Site Administration**.
+1. Open **Account menu** (top-right initials button) and select **Site Administration**.
 2. Keep the **People & Access** tab active and scroll to **Access Tokens**.
 3. Enter a descriptive name in **Token label** (for example, `Monthly offline archive backup`).
 4. In **Permission scope**, choose **Read-only archive backup** for backups and read-only assistants, or **Research assistant updates** for tracked batch edits.
 5. Select **Create Token** to generate the key.
-6. In the banner, select **Copy Secret** and save it in a password manager before selecting **Dismiss**. Paste that token into your hosting or backup tool, or share it securely with the technical helper who schedules automated backups.
+6. Select **Copy Secret** and save it in a password manager before selecting **Dismiss**. Share it with your technical helper through a password manager or encrypted message, never plain email.
 7. To disable a token permanently later, select **Revoke** in its table row, then select **Confirm Revoke**.
 
 <Callout type="tip">
-Choose **Read-only archive backup** whenever a backup job or AI assistant only needs read access to deceased records. Use **Copy ID** when referencing a token with your site host.
+**Read-only archive backup** exports core archive records (with living names and birth year only, hiding living portraits, exact dates, and addresses) and downloads stored deceased media, excluding plugin tables like recipes. Use **Copy ID** when referencing a token with the helper managing your hosting.
 </Callout>
 
 <Callout type="note">

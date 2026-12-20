@@ -16,13 +16,13 @@ Check for verified Kinloom software updates, choose how automatic updates run, a
 
 ## What update checkpoints save and what off-site backups cover
 
-- **Pre-update software checkpoints:** Kinloom records a metadata checkpoint (app version, revision marker, and schema state) before each software update, not on a nightly schedule.
+- **Pre-update software checkpoints:** Although labeled **Always create a data backup checkpoint before updating**, Kinloom saves a software rollback checkpoint (app version, revision marker, and schema state), not an off-site copy of all family files.
 - **What a restore changes:** Selecting **Restore** switches the Kinloom software back to the previous version while leaving your biographies, photos, recipes, and comments untouched.
-- **Automated off-site backups:** Full nightly or off-site copies of archive records and photos are scheduled by your site host using a **Read-only archive backup** Access Token.
+- **Scheduled off-site backups:** The family member or technical helper managing your hosting schedules off-site exports with a **Read-only archive backup** token. That token exports core records (with private living-privacy rules) and lets scripts download stored deceased-generation media, excluding optional plugin tables like recipes.
 
 ## Check for updates, set rules, and restore a checkpoint
 
-1. Open **Site Administration** from your **Account menu** and select the **Updates & Backups** tab.
+1. Open **Site Administration** from your **Account menu** (top-right initials button) and select **Updates & Backups**.
 2. Select **Check for Updates** to look for verified releases and run safety checks.
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
 4. Keep **Save a backup checkpoint before updating** checked, confirm any major upgrade note, and select **Update to** the listed version.
@@ -34,7 +34,7 @@ Keep **Always create a data backup checkpoint before updating** and **Automatica
 </Callout>
 
 <Callout type="note">
-Update checkpoints let you roll back software versions, not download a full archive copy. For scheduled nightly or off-site backups, create a **Read-only archive backup** token and coordinate with your site host.
+Update checkpoints roll back software versions only; they never copy database rows or photos off-site. For scheduled off-site copies, create a **Read-only archive backup** token with the family member or technical helper who manages your hosting.
 </Callout>
 
 ## Related tasks
