@@ -312,19 +312,26 @@ test.describe('Wave 50B UX regression suite', () => {
     expect(desktopMapToolbarBox?.height ?? 999).toBeLessThanOrEqual(64);
     await maybeScreenshot(page, 'map-1280x800.png');
 
-    // 4. P1-3: Person Profile mobile header pronunciation width, inline residence chip, single-line audio time
+    // 4. P1-3: Person Profile mobile header pronunciation popover width, inline speaker >= 44px, single-line audio time
     await page.setViewportSize({ width: 360, height: 800 });
     await page.goto('/person/abraham-lincoln-1809');
     await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
+    const speakerBtn = page.getByRole('button', { name: /Pronunciation for Abraham Lincoln/i });
+    await expect(speakerBtn).toBeVisible();
+    const speakerBox = await speakerBtn.boundingBox();
+    expect(speakerBox?.width ?? 0).toBeGreaterThanOrEqual(44);
+    expect(speakerBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await speakerBtn.click();
+    await expect(page.getByRole('region', { name: 'Pronunciation for Abraham Lincoln' })).toBeVisible();
     const personMobileMetrics = await page.evaluate(() => {
-      const pronRow = document.querySelector('.person-pronunciation-row');
-      const playBtn = document.querySelector('.person-pronunciation-row .pronunciation-play-btn');
+      const pronCard = document.querySelector('.person-pron-popover-card');
+      const playBtn = document.querySelector('.person-pron-play-btn');
       const audioTime = document.querySelector('.narrative-audio-time');
       const audioPlayBtn = document.querySelector('.narrative-audio-play-btn');
       const chip = document.querySelector('.person-family-chip');
       const chipDisplay = chip ? window.getComputedStyle(chip).display : '';
       return {
-        pronWidth: pronRow ? Math.round(pronRow.getBoundingClientRect().width) : 0,
+        pronWidth: pronCard ? Math.round(pronCard.getBoundingClientRect().width) : 0,
         playWidth: playBtn ? Math.round(playBtn.getBoundingClientRect().width) : 0,
         playHeight: playBtn ? Math.round(playBtn.getBoundingClientRect().height) : 0,
         audioTimeHeight: audioTime ? Math.round(audioTime.getBoundingClientRect().height) : 0,
@@ -335,6 +342,7 @@ test.describe('Wave 50B UX regression suite', () => {
     expect(personMobileMetrics.pronWidth).toBeGreaterThanOrEqual(300);
     expect(personMobileMetrics.playWidth).toBeGreaterThanOrEqual(44);
     expect(personMobileMetrics.playHeight).toBeGreaterThanOrEqual(44);
+    await page.keyboard.press('Escape');
     if (personMobileMetrics.audioTimeHeight > 0) {
       expect(personMobileMetrics.audioTimeHeight).toBeLessThanOrEqual(22);
       expect(personMobileMetrics.audioPlayHeight).toBeGreaterThanOrEqual(44);
@@ -527,8 +535,11 @@ test.describe('Wave 50B UX regression suite', () => {
         }
       }
 
-      // Click Edit pronunciation button -> opens EntityEditDrawer scrolled to Pronunciation with Respelling focused
-      const editPronBtn = page.getByRole('button', { name: /Edit pronunciation for Abraham Lincoln/ });
+      // Open inline speaker popover on mobile, then click Edit Pronunciation -> opens EntityEditDrawer scrolled to Pronunciation with Respelling focused
+      const pronSpeakerBtn = page.getByRole('button', { name: /Pronunciation for Abraham Lincoln/i });
+      await expect(pronSpeakerBtn).toBeVisible();
+      await pronSpeakerBtn.click();
+      const editPronBtn = page.getByRole('button', { name: 'Edit Pronunciation', exact: true });
       await expect(editPronBtn).toBeVisible();
       await editPronBtn.click();
 
@@ -1062,16 +1073,22 @@ test.describe('Wave 50B UX regression suite', () => {
 
       await page.goto('/person/abraham-lincoln-1809');
       await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
+      const speakerBtn = page.getByRole('button', { name: /Pronunciation for Abraham Lincoln/i });
+      await expect(speakerBtn).toBeVisible();
+      await speakerBtn.click();
+      await expect(page.getByRole('region', { name: 'Pronunciation for Abraham Lincoln' })).toBeVisible();
       const personCheck = await page.evaluate(() => {
         const targets = [
           ...document.querySelectorAll(
-            '.person-header .pronunciation-play-btn, .person-header .pill-btn, .person-header .ink-link-btn'
+            '.person-header .person-back-crumb, .person-header .person-explore-trigger, .person-header .person-speaker-inline-btn, .person-header .person-pron-play-btn, .person-header .person-family-disclosure-toggle'
           ),
-        ].map((el) => ({
-          cls: el.className,
-          height: Math.round(el.getBoundingClientRect().height),
-        }));
-        const smallFonts = [...document.querySelectorAll('.pronunciation-lang')]
+        ]
+          .filter((el) => window.getComputedStyle(el).display !== 'none')
+          .map((el) => ({
+            cls: el.className,
+            height: Math.round(el.getBoundingClientRect().height),
+          }));
+        const smallFonts = [...document.querySelectorAll('.person-pron-lang-tag')]
           .filter((el) => window.getComputedStyle(el).display !== 'none')
           .map((el) => ({
             cls: el.className,
@@ -1079,6 +1096,7 @@ test.describe('Wave 50B UX regression suite', () => {
           }));
         return { targets, smallFonts };
       });
+      await page.keyboard.press('Escape');
       expect(personCheck.targets.length, `no person targets found at ${vp.name}`).toBeGreaterThan(0);
       for (const t of personCheck.targets) {
         expect(t.height, `${t.cls} < 44px on PersonPage at ${vp.name}`).toBeGreaterThanOrEqual(44);
