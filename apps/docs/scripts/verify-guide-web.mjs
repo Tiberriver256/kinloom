@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { findLegacyCapabilityDrift } from '../app/lib/guideChrome.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DOCS_DIR = path.resolve(SCRIPT_DIR, '..');
@@ -679,6 +680,55 @@ async function generateContactSheet(browser, cards, outputPath) {
   await page.close();
 }
 
+function stripHtmlToVisibleText(html) {
+  return String(html ?? '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&mdash;', '—')
+    .replaceAll('&ndash;', '–')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&#39;', "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function scanBuiltWebCapabilityDrift(distDir) {
+  const findings = [];
+  if (!fs.existsSync(distDir)) {
+    return findings;
+  }
+
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(abs);
+      } else if (entry.isFile() && entry.name.endsWith('.html')) {
+        const html = fs.readFileSync(abs, 'utf8');
+        const visibleText = stripHtmlToVisibleText(html);
+        const relFile = path.relative(distDir, abs).replaceAll(path.sep, '/');
+        for (const drift of findLegacyCapabilityDrift(visibleText)) {
+          findings.push({
+            file: relFile,
+            ruleId: drift.ruleId,
+            match: drift.match,
+            reason: drift.reason,
+          });
+        }
+      }
+    }
+  }
+
+  walk(distDir);
+  return findings;
+}
+
 async function run() {
   const args = parseArgs(process.argv.slice(2));
   if (!fs.existsSync(args.dist)) {
@@ -695,10 +745,29 @@ async function run() {
     startStaticServer(args.dist, args.basePath, args.port),
   ]);
 
-  const browser = await chromium.launch({ headless: true });
+  const chromiumExecutablePath = process.env['PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH'];
+  const browser = await chromium.launch({
+    headless: true,
+    ...(chromiumExecutablePath ? { executablePath: chromiumExecutablePath } : {}),
+  });
   const errors = [];
   const results = [];
   const contactCards = [];
+
+  const driftFindings = scanBuiltWebCapabilityDrift(args.dist);
+  for (const finding of driftFindings) {
+    errors.push(
+      `[capability-drift] ${finding.file} contains banned legacy capability claim '${finding.match}': ${finding.reason}`
+    );
+  }
+  results.push({
+    check: 'static:capability-drift',
+    passed: driftFindings.length === 0,
+    errors: driftFindings.map(
+      (f) => `${f.file} contains banned legacy capability claim '${f.match}': ${f.reason}`
+    ),
+    findings: driftFindings,
+  });
 
   const viewports = [
     { name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true, themes: ['light', 'dark'] },
@@ -1042,7 +1111,10 @@ async function run() {
   }
 }
 
-run().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
+if (isMain) {
+  run().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
