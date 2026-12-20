@@ -3,6 +3,7 @@ import { DocsLayout } from 'fumadocs-ui/layouts/docs';
 import { DocsBody, DocsPage, DocsTitle } from 'fumadocs-ui/layouts/docs/page';
 import { getGuideMdxComponents } from '../components/mdx-components.js';
 import { getGuideLayoutOptions } from '../lib/layout.shared.js';
+import { buildDocsMeta } from '../lib/seo.js';
 import { docsClient, source } from '../lib/source.js';
 import type { Route } from './+types/docs-page';
 
@@ -38,6 +39,7 @@ export async function loader({ params }: Route.LoaderArgs) {
 
   return {
     path: page.path,
+    url: page.url,
     title: page.data.title,
     description: page.data.description,
     part: page.data.part,
@@ -60,12 +62,20 @@ clientLoader.hydrate = true as const;
 
 export function meta({ data }: Route.MetaArgs) {
   if (!data) {
-    return [{ title: 'Kinloom User Guide' }];
+    return buildDocsMeta({
+      title: 'Kinloom User Guide',
+      description:
+        'Calm, step-by-step instructions for browsing family records, exploring the tree, collaborating with relatives, and managing your archive.',
+      pathname: '/',
+      type: 'website',
+    });
   }
-  return [
-    { title: `${data.title} — Kinloom User Guide` },
-    { name: 'description', content: data.description },
-  ];
+  return buildDocsMeta({
+    title: `${data.title} — Kinloom User Guide`,
+    description: data.description,
+    pathname: data.url,
+    type: 'article',
+  });
 }
 
 export default function GuideDocPage({ loaderData }: Route.ComponentProps) {
