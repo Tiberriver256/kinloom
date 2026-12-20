@@ -17,9 +17,6 @@ export function canCreateOrEditRecipe(principal: CallerPrincipal, settings: Reci
 
 export function canStarRecipe(principal: CallerPrincipal, settings: RecipesRuntimeSettings): boolean {
   if (principal.kind === 'user') {
-    if (principal.role === 'viewer') {
-      return settings.star_min_role === 'viewer';
-    }
     return true;
   }
   if (principal.kind === 'invite_viewer') {
@@ -38,7 +35,7 @@ export function canCommentOnRecipe(principal: CallerPrincipal, settings: Recipes
   if (settings.comment_min_role === 'admin') {
     return principal.role === 'admin';
   }
-  return principal.role === 'editor' || principal.role === 'admin';
+  return true;
 }
 
 export function computeRecipePermissions(
@@ -180,6 +177,30 @@ export function requireRecipeWriteActor(
   };
 }
 
+export function requireSignedInRecipeUser(
+  ctx: KinloomServerPluginContext,
+  message: string
+): { readonly id: string; readonly name: string; readonly role: 'admin' | 'editor' | 'viewer' } {
+  const { principal } = ctx;
+  if (principal.kind !== 'user') {
+    if (hasSecurityEventEmitter(ctx)) {
+      ctx.emitSecurityEvent({
+        type: 'auth.write.forbidden',
+        status: 403,
+        reason: principal.kind === 'invite_viewer' ? 'invite_read_only' : 'member_required',
+        requiredRole: 'editor',
+        actorKind: principal.kind,
+      });
+    }
+    throw new KinloomHttpError(403, 'FORBIDDEN', message);
+  }
+  return {
+    id: principal.email,
+    name: principal.display_name,
+    role: principal.role,
+  };
+}
+
 export function requireSignedInRecipeMember(
   ctx: KinloomServerPluginContext,
   message: string
@@ -254,18 +275,6 @@ export async function requireRecipeCommentActor(
     }
     throw new KinloomHttpError(403, 'FORBIDDEN', 'Administrator role is required to post recipe comments.');
   }
-  if (principal.role === 'viewer') {
-    if (hasSecurityEventEmitter(ctx)) {
-      ctx.emitSecurityEvent({
-        type: 'auth.write.forbidden',
-        status: 403,
-        reason: 'insufficient_role',
-        requiredRole: 'editor',
-        actorKind: 'user',
-      });
-    }
-    throw new KinloomHttpError(403, 'FORBIDDEN', 'Editor role is required to post recipe comments.');
-  }
   const actorKey = await deriveRecipeActorKey(principal);
   if (!actorKey) {
     throw new KinloomHttpError(
@@ -304,7 +313,7 @@ export function assertCanEditRecipeComment(
 
 export function resolveCommentDeleteRole(
   ctx: KinloomServerPluginContext,
-  actor: { readonly id: string; readonly role: 'admin' | 'editor' },
+  actor: { readonly id: string; readonly role: 'admin' | 'editor' | 'viewer' },
   comment: { readonly author_id: string }
 ): RecipeCommentDeletedByRole {
   const isOwner = actor.id.trim().toLowerCase() === comment.author_id.trim().toLowerCase();

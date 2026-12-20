@@ -1,6 +1,6 @@
 ---
-title: Create and revoke Access Tokens
-description: Create scoped Access Tokens for archive backups or research helpers, copy the one-time secret safely, and revoke unused tokens.
+title: Create and revoke Access Tokens (backup & AI keys)
+description: Create scoped Access Tokens for automated archive exports or AI research helpers, copy the secret safely, and revoke unused keys.
 part: 5
 audience: Administrators
 optionalFeature: false
@@ -8,24 +8,24 @@ route: /admin
 screenshot: admin-access-tokens.png
 ---
 
-# Create and revoke Access Tokens
+# Create and revoke Access Tokens (backup & AI keys)
 
-Create scoped **Access Tokens** for automated archive backups, read-only AI assistants, or auditable research updates. Copy each one-time secret immediately and revoke tokens you no longer need.
+Create scoped **Access Tokens** (private keys limited to one allowed task) for automated archive backups, read-only AI assistants, or auditable research updates. Copy each one-time secret immediately and revoke unused tokens.
 
 ![Site Administration People & Access tab scrolled to Access Tokens showing Token label, Permission scope selector, and active token roster table](/images/admin-access-tokens.png)
 
 ## Create and revoke an Access Token
 
-1. Open your **Account menu** in the top bar and select **Site Administration**.
+1. Open **Account menu** (top-right initials button) and select **Site Administration**.
 2. Keep the **People & Access** tab active and scroll to **Access Tokens**.
 3. Enter a descriptive name in **Token label** (for example, `Monthly offline archive backup`).
-4. In **Permission scope**, choose **Read-only archive backup** for backups and read-only assistants, or **Research assistant updates** for tracked batch edits.
+4. In **Permission scope**, choose **Read-only archive backup** for backups and read-only assistants. Choose **Research assistant updates** only for AI research edits, not backups.
 5. Select **Create Token** to generate the key.
-6. In the banner, select **Copy Secret** and save it in a password manager before selecting **Dismiss**. Paste that token into your hosting or backup tool, or share it securely with the technical helper who schedules automated backups.
+6. Select **Copy Secret** and save it in a password manager before selecting **Dismiss**. Share it through a password manager, encrypted message, or phone call—never plain email or standard SMS text messages (which are unencrypted).
 7. To disable a token permanently later, select **Revoke** in its table row, then select **Confirm Revoke**.
 
 <Callout type="tip">
-Choose **Read-only archive backup** whenever a backup job or AI assistant only needs read access to deceased records. Use **Copy ID** when referencing a token with your site host.
+**Read-only archive backup** tokens copy deceased records, deceased media, and living names with birth years only (excluding recipes and comments). Ask your hosting helper (the family member or technical helper who installed the site) to back up the full database too, and use **Copy ID** to reference a token safely in support or audit notes without sharing the secret.
 </Callout>
 
 <Callout type="note">
@@ -34,6 +34,6 @@ Kinloom shows the secret once right after creation and never displays it again. 
 
 ## Related tasks
 
-- [Update your archive and restore a backup checkpoint](/admin/updates-and-backups)
+- [Update Kinloom software and plan backups](/admin/updates-and-backups)
 - [Ask questions with an AI assistant](/optional-features/ai-assistants)
 - [Add family members and change roles](/admin/members-and-roles)

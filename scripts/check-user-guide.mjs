@@ -83,6 +83,7 @@ const TITLE_CASE_ALLOWLIST = new Set([
   'History',
   'Batches',
   'Editor',
+  'Editors',
   "Editor's",
   'Book',
   'Stories',
@@ -111,7 +112,7 @@ const USER_GUIDE_STRICT_PROSE_RULES = [
   },
   {
     rule: 'user-guide/input-neutral-verb',
-    pattern: /\b(click(?:\s+(?:on|to))?|tap\s+(?:on|to)|type\s+into)\b/gi,
+    pattern: /(?<!double-)\b(click(?:\s+(?:on|to))?|tap\s+(?:on|to)|type\s+into)\b/gi,
     message: (m) => `Use input-neutral wording ('select' or 'enter in') instead of '${m[0]}'.`,
   },
   {

@@ -17,6 +17,7 @@ import {
   requireRecipeStarActorKey,
   requireRecipeWriteActor,
   requireSignedInRecipeMember,
+  requireSignedInRecipeUser,
   resolveCommentDeleteRole,
 } from './permissions.js';
 import {
@@ -691,6 +692,7 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
   }
 
   async function handlePatchRequest(ctx: KinloomServerPluginContext): Promise<Response> {
+    requireAuthenticatedMutationPrincipal(ctx);
     const repo = runtime.resolveRepository(ctx);
     const segments = splitRecipesRouteSegments(ctx.url.pathname);
 
@@ -702,7 +704,7 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
 
     // PATCH /api/plugins/recipes/:slugOrId/comments/:commentId (owner-only edit)
     if (segments.length === 3 && segments[1] === 'comments') {
-      const actor = requireSignedInRecipeMember(
+      const actor = requireSignedInRecipeUser(
         ctx,
         'Only signed-in family archive members may edit recipe comments.'
       );
@@ -824,7 +826,7 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
 
     // DELETE /api/plugins/recipes/:slugOrId/comments/:commentId (soft-delete by author or admin)
     if (segments.length === 3 && segments[1] === 'comments') {
-      const actor = requireSignedInRecipeMember(
+      const actor = requireSignedInRecipeUser(
         ctx,
         'Only signed-in family archive members may delete recipe comments.'
       );
@@ -903,7 +905,7 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
     {
       method: 'PATCH',
       pathPrefix: RECIPES_API_PREFIX,
-      minRole: 'editor',
+      minRole: 'public',
       handle: wrapRecipesRouteHandler(handlePatchRequest),
     },
     {
