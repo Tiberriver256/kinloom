@@ -912,6 +912,74 @@ describe('IndexPage People Directory (#65)', () => {
     }
   });
 
+  it('closes the mobile Filters sheet, unlocks scroll, removes backdrop, and clears dialog ARIA attributes when resized past 768px', () => {
+    const originalInnerWidth = window.innerWidth;
+    const config = parseKinloomConfig({
+      site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'ALDER' },
+    });
+    const people: Person[] = [
+      makePerson({ id: 'p1', full_name: 'Alice Alder', birth_year: 1750, death_year: 1810 }),
+    ];
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+
+      const container = mountElement(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider siteConfig={config} initialBundle={makeBundle(people)}>
+            <IndexPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const filtersToggle = container.querySelector<HTMLButtonElement>('.index-filters-toggle-btn');
+      const filtersPanel = container.querySelector<HTMLDivElement>('.index-filters-panel');
+      expect(filtersToggle).not.toBeNull();
+      expect(filtersPanel).not.toBeNull();
+
+      act(() => {
+        filtersToggle?.click();
+      });
+      expect(filtersToggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(filtersPanel?.getAttribute('data-filters-open')).toBe('true');
+      expect(filtersPanel?.getAttribute('role')).toBe('dialog');
+      expect(filtersPanel?.getAttribute('aria-modal')).toBe('true');
+      expect(container.querySelector('[data-filters-backdrop="true"]')).not.toBeNull();
+      expect(document.documentElement.style.overflow).toBe('hidden');
+      expect(document.body.style.overflow).toBe('hidden');
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(filtersToggle?.getAttribute('aria-expanded')).toBe('false');
+      expect(filtersPanel?.getAttribute('data-filters-open')).toBe('false');
+      expect(document.documentElement.style.overflow).toBe('');
+      expect(document.body.style.overflow).toBe('');
+      expect(container.querySelector('[data-filters-backdrop="true"]')).toBeNull();
+      expect(filtersPanel?.getAttribute('role')).toBeNull();
+      expect(filtersPanel?.getAttribute('aria-modal')).toBeNull();
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(filtersToggle?.getAttribute('aria-expanded')).toBe('false');
+      expect(document.documentElement.style.overflow).toBe('');
+      expect(document.body.style.overflow).toBe('');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: originalInnerWidth,
+      });
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+    }
+  });
+
   it('clears the GEDCOM export status timeout on unmount before 4,000 ms', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

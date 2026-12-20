@@ -1,6 +1,11 @@
 import type React from 'react';
-import { useEffect, useId, useRef } from 'react';
-import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { useRef } from 'react';
+import {
+  MobileFilterBackdrop,
+  MobileFilterSheetHeader,
+  MobileFilterTriggerButton,
+} from '../../components/MobileFilterDrawerChrome.js';
+import { useMobileFilterDrawer } from '../../hooks/useMobileFilterDrawer.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
 import { normalizeFamilyPrefix } from '../../lib/vocabulary.js';
@@ -24,77 +29,6 @@ export interface IndexFilterBarProps {
   readonly onQueryTrim: () => void;
   readonly onTogglePhotos: () => void;
   readonly onClearFilters: () => void;
-}
-
-function attachMobileScrollLock(): () => void {
-  const html = document.documentElement;
-  const body = document.body;
-  let locked = false;
-  let prevHtmlOverflow = '';
-  let prevBodyOverflow = '';
-
-  const lockScroll = (): void => {
-    if (locked) {
-      return;
-    }
-    prevHtmlOverflow = html.style.overflow;
-    prevBodyOverflow = body.style.overflow;
-    html.style.overflow = 'hidden';
-    body.style.overflow = 'hidden';
-    locked = true;
-  };
-
-  const unlockScroll = (): void => {
-    if (!locked) {
-      return;
-    }
-    html.style.overflow = prevHtmlOverflow;
-    body.style.overflow = prevBodyOverflow;
-    locked = false;
-  };
-
-  const syncLock = (): void => {
-    if (window.innerWidth <= 768) {
-      lockScroll();
-    } else {
-      unlockScroll();
-    }
-  };
-
-  syncLock();
-  window.addEventListener('resize', syncLock, { passive: true });
-  return (): void => {
-    window.removeEventListener('resize', syncLock);
-    unlockScroll();
-  };
-}
-
-function attachFilterDismissListeners(
-  filterShellRef: React.RefObject<HTMLDivElement | null>,
-  filtersTriggerRef: React.RefObject<HTMLButtonElement | null>,
-  onClose: () => void
-): () => void {
-  const onPointerDown = (e: MouseEvent): void => {
-    if (e.target instanceof Element && e.target.closest('[data-filters-backdrop="true"]')) {
-      return;
-    }
-    if (filterShellRef.current && e.target instanceof Node && !filterShellRef.current.contains(e.target)) {
-      onClose();
-    }
-  };
-  const onKeyDown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-      filtersTriggerRef.current?.focus();
-    }
-  };
-  document.addEventListener('mousedown', onPointerDown);
-  document.addEventListener('keydown', onKeyDown);
-  return (): void => {
-    document.removeEventListener('mousedown', onPointerDown);
-    document.removeEventListener('keydown', onKeyDown);
-  };
 }
 
 interface ViewAndTriggerRowProps {
@@ -140,41 +74,15 @@ const ViewAndTriggerRow: React.FC<ViewAndTriggerRowProps> = ({
       </button>
     </div>
 
-    <button
-      ref={filtersTriggerRef}
-      type="button"
-      className={joinClasses(
-        cx(controlStyles, 'pill-btn'),
-        cx(
-          indexStyles,
-          `index-filters-toggle-btn${mobileFiltersOpen ? ' active' : ''}${activeFilterCount > 0 ? ' has-active' : ''}`
-        )
-      )}
-      aria-expanded={mobileFiltersOpen}
-      aria-controls={filtersPanelId}
-      aria-label={activeFilterCount > 0 ? `Filters (${activeFilterCount} active)` : 'Filters'}
-      onClick={onToggleFilters}
-    >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-        <path
-          d="M2.5 4h11M4.5 8h7M6.5 12h3"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-      </svg>
-      <span>Filters</span>
-      {activeFilterCount > 0 && (
-        <span
-          className={cx(indexStyles, 'index-filters-badge')}
-          data-active-count={activeFilterCount}
-          aria-hidden="true"
-        >
-          {activeFilterCount}
-        </span>
-      )}
-    </button>
+    <MobileFilterTriggerButton
+      styles={indexStyles}
+      classPrefix="index-filters"
+      triggerRef={filtersTriggerRef}
+      open={mobileFiltersOpen}
+      activeCount={activeFilterCount}
+      controlsId={filtersPanelId}
+      onToggle={onToggleFilters}
+    />
   </div>
 );
 
@@ -266,59 +174,35 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
   onTogglePhotos,
   onClearFilters,
 }) => {
-  const filtersPanelId = useId();
-  const filterShellRef = useRef<HTMLDivElement | null>(null);
-  const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const filtersCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-
-  const filtersDialogRef = useDialogFocusTrap<HTMLDivElement>({
+  const {
+    panelId: filtersPanelId,
+    titleId: filtersTitleId,
+    shellRef: filterShellRef,
+    triggerRef: filtersTriggerRef,
+    closeButtonRef: filtersCloseBtnRef,
+    dialogRef: filtersDialogRef,
+    dialogProps,
+    closeAndRestoreFocus,
+  } = useMobileFilterDrawer({
     open: mobileFiltersOpen,
     onClose: () => {
       onSetMobileFiltersOpen(false);
     },
-    initialFocusRef: filtersCloseBtnRef,
+    backdropDataAttribute: 'data-filters-backdrop',
   });
-
-  useEffect(() => {
-    if (!mobileFiltersOpen) {
-      return undefined;
-    }
-    return attachFilterDismissListeners(filterShellRef, filtersTriggerRef, () => {
-      onSetMobileFiltersOpen(false);
-    });
-  }, [mobileFiltersOpen, onSetMobileFiltersOpen]);
-
-  useEffect(() => {
-    if (!mobileFiltersOpen || typeof window === 'undefined') {
-      return undefined;
-    }
-    return attachMobileScrollLock();
-  }, [mobileFiltersOpen]);
-
-  const dialogProps = mobileFiltersOpen
-    ? {
-        role: 'dialog' as const,
-        'aria-modal': 'true' as const,
-        'aria-labelledby': `${filtersPanelId}-title`,
-      }
-    : {};
 
   return (
     <>
-      {mobileFiltersOpen && (
-        <div
-          className={cx(indexStyles, 'index-filters-backdrop')}
-          data-filters-backdrop="true"
-          aria-hidden="true"
-          onMouseDown={(e) => {
-            e.preventDefault();
-          }}
-          onClick={() => {
-            onSetMobileFiltersOpen(false);
-          }}
-        />
-      )}
+      <MobileFilterBackdrop
+        open={mobileFiltersOpen}
+        styles={indexStyles}
+        classPrefix="index-filters"
+        dataAttribute="data-filters-backdrop"
+        onClose={() => {
+          onSetMobileFiltersOpen(false);
+        }}
+      />
       <div
         ref={filterShellRef}
         className={joinClasses(
@@ -350,22 +234,14 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
             data-filters-open={mobileFiltersOpen ? 'true' : 'false'}
             data-photo-saturated={model.isPhotoFilterSaturated ? 'true' : 'false'}
           >
-            <div className={cx(indexStyles, 'index-filters-sheet-header')}>
-              <span id={`${filtersPanelId}-title`} className={cx(indexStyles, 'index-filters-sheet-title')}>
-                Filter archive
-              </span>
-              <button
-                ref={filtersCloseBtnRef}
-                type="button"
-                className={cx(indexStyles, 'index-filters-sheet-close')}
-                onClick={() => {
-                  onSetMobileFiltersOpen(false);
-                  filtersTriggerRef.current?.focus();
-                }}
-              >
-                Done
-              </button>
-            </div>
+            <MobileFilterSheetHeader
+              styles={indexStyles}
+              classPrefix="index-filters"
+              titleId={filtersTitleId}
+              title="Filter archive"
+              closeButtonRef={filtersCloseBtnRef}
+              onClose={closeAndRestoreFocus}
+            />
 
             <div className={cx(indexStyles, 'index-search-field')}>
               <input
