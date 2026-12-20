@@ -122,16 +122,7 @@ export const PlacesIndexToolbar: React.FC<{
   onClearFilters,
 }) => {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const {
-    panelId: filtersPanelId,
-    titleId: filtersTitleId,
-    shellRef: toolbarRef,
-    triggerRef: filtersTriggerRef,
-    closeButtonRef: filtersCloseBtnRef,
-    dialogRef: filtersDialogRef,
-    dialogProps,
-    closeAndRestoreFocus,
-  } = useMobileFilterDrawer({
+  const drawer = useMobileFilterDrawer({
     open: mobileFiltersOpen,
     onClose: () => {
       setMobileFiltersOpen(false);
@@ -143,17 +134,9 @@ export const PlacesIndexToolbar: React.FC<{
 
   return (
     <>
-      <MobileFilterBackdrop
-        open={mobileFiltersOpen}
-        styles={styles}
-        classPrefix="places-filters"
-        dataAttribute="data-places-filters-backdrop"
-        onClose={() => {
-          setMobileFiltersOpen(false);
-        }}
-      />
+      <MobileFilterBackdrop styles={styles} prefix="places-filters" drawer={drawer} />
       <div
-        ref={toolbarRef}
+        ref={drawer.shellRef}
         className={cx(styles, `places-toolbar${mobileFiltersOpen ? ' is-filters-open' : ''}`)}
       >
         <div className={joinClasses(cx(styles, 'places-search-wrap'), 'places-search-bar')}>
@@ -173,30 +156,26 @@ export const PlacesIndexToolbar: React.FC<{
 
         <MobileFilterTriggerButton
           styles={styles}
-          classPrefix="places-filters"
-          triggerRef={filtersTriggerRef}
-          open={mobileFiltersOpen}
+          prefix="places-filters"
+          drawer={drawer}
           activeCount={activeSheetFilterCount}
-          controlsId={filtersPanelId}
           onToggle={() => {
             setMobileFiltersOpen((open) => !open);
           }}
         />
 
         <div
-          ref={filtersDialogRef}
-          id={filtersPanelId}
-          {...dialogProps}
+          ref={drawer.dialogRef}
+          id={drawer.panelId}
+          {...drawer.dialogProps}
           className={cx(styles, `places-toolbar-controls${mobileFiltersOpen ? ' is-open' : ''}`)}
           data-filters-open={mobileFiltersOpen ? 'true' : 'false'}
         >
           <MobileFilterSheetHeader
             styles={styles}
-            classPrefix="places-filters"
-            titleId={filtersTitleId}
+            prefix="places-filters"
+            drawer={drawer}
             title="Filter places"
-            closeButtonRef={filtersCloseBtnRef}
-            onClose={closeAndRestoreFocus}
           />
 
           <div

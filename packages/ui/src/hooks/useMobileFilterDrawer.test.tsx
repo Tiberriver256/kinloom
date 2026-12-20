@@ -24,16 +24,7 @@ interface DrawerHarnessProps {
 
 const DrawerHarness: React.FC<DrawerHarnessProps> = ({ activeCount = 0, attachDialogRef = true }) => {
   const [open, setOpen] = useState(false);
-  const {
-    panelId,
-    titleId,
-    shellRef,
-    triggerRef,
-    closeButtonRef,
-    dialogRef,
-    dialogProps,
-    closeAndRestoreFocus,
-  } = useMobileFilterDrawer({
+  const drawer = useMobileFilterDrawer({
     open,
     onClose: () => {
       setOpen(false);
@@ -46,40 +37,28 @@ const DrawerHarness: React.FC<DrawerHarnessProps> = ({ activeCount = 0, attachDi
       <button type="button" data-testid="outside-btn">
         Outside
       </button>
-      <MobileFilterBackdrop
-        open={open}
-        styles={MOCK_STYLES}
-        classPrefix="test-filters"
-        dataAttribute="data-test-filters-backdrop"
-        onClose={() => {
-          setOpen(false);
-        }}
-      />
-      <div ref={shellRef} data-testid="drawer-shell">
+      <MobileFilterBackdrop styles={MOCK_STYLES} prefix="test-filters" drawer={drawer} />
+      <div ref={drawer.shellRef} data-testid="drawer-shell">
         <MobileFilterTriggerButton
           styles={MOCK_STYLES}
-          classPrefix="test-filters"
-          triggerRef={triggerRef}
-          open={open}
+          prefix="test-filters"
+          drawer={drawer}
           activeCount={activeCount}
-          controlsId={panelId}
           onToggle={() => {
             setOpen((prev) => !prev);
           }}
         />
         <div
-          ref={attachDialogRef ? dialogRef : undefined}
-          id={panelId}
+          ref={attachDialogRef ? drawer.dialogRef : undefined}
+          id={drawer.panelId}
           data-testid="drawer-panel"
-          {...dialogProps}
+          {...drawer.dialogProps}
         >
           <MobileFilterSheetHeader
             styles={MOCK_STYLES}
-            classPrefix="test-filters"
-            titleId={titleId}
+            prefix="test-filters"
+            drawer={drawer}
             title="Filter items"
-            closeButtonRef={closeButtonRef}
-            onClose={closeAndRestoreFocus}
           />
           <button type="button" data-testid="inside-btn">
             Inside control

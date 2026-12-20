@@ -1,25 +1,28 @@
 import type React from 'react';
+import type { UseMobileFilterDrawerResult } from '../hooks/useMobileFilterDrawer.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import controlStyles from '../styles/Controls.module.css';
 
+const preventMouseDown = (e: React.MouseEvent): void => {
+  e.preventDefault();
+};
+
 export const MobileFilterTriggerButton: React.FC<{
   readonly styles: Readonly<Record<string, string>>;
-  readonly classPrefix: string;
-  readonly triggerRef: React.RefObject<HTMLButtonElement | null>;
-  readonly open: boolean;
+  readonly prefix: string;
+  readonly drawer: Pick<UseMobileFilterDrawerResult, 'open' | 'triggerRef' | 'panelId'>;
   readonly activeCount: number;
-  readonly controlsId: string;
   readonly onToggle: () => void;
-}> = ({ styles, classPrefix, triggerRef, open, activeCount, controlsId, onToggle }) => (
+}> = ({ styles, prefix, drawer, activeCount, onToggle }) => (
   <button
-    ref={triggerRef}
+    ref={drawer.triggerRef}
     type="button"
     className={joinClasses(
       cx(controlStyles, 'pill-btn'),
-      cx(styles, `${classPrefix}-toggle-btn${open ? ' active' : ''}${activeCount > 0 ? ' has-active' : ''}`)
+      cx(styles, `${prefix}-toggle-btn${drawer.open ? ' active' : ''}${activeCount > 0 ? ' has-active' : ''}`)
     )}
-    aria-expanded={open}
-    aria-controls={controlsId}
+    aria-expanded={drawer.open}
+    aria-controls={drawer.panelId}
     aria-label={activeCount > 0 ? `Filters (${activeCount} active)` : 'Filters'}
     onClick={onToggle}
   >
@@ -34,7 +37,7 @@ export const MobileFilterTriggerButton: React.FC<{
     </svg>
     <span>Filters</span>
     {activeCount > 0 && (
-      <span className={cx(styles, `${classPrefix}-badge`)} data-active-count={activeCount} aria-hidden="true">
+      <span className={cx(styles, `${prefix}-badge`)} data-active-count={activeCount} aria-hidden="true">
         {activeCount}
       </span>
     )}
@@ -42,41 +45,35 @@ export const MobileFilterTriggerButton: React.FC<{
 );
 
 export const MobileFilterBackdrop: React.FC<{
-  readonly open: boolean;
   readonly styles: Readonly<Record<string, string>>;
-  readonly classPrefix: string;
-  readonly dataAttribute: `data-${string}`;
-  readonly onClose: () => void;
-}> = ({ open, styles, classPrefix, dataAttribute, onClose }) =>
-  open ? (
+  readonly prefix: string;
+  readonly drawer: Pick<UseMobileFilterDrawerResult, 'open' | 'backdropDataAttribute' | 'close'>;
+}> = ({ styles, prefix, drawer }) =>
+  drawer.open ? (
     <div
-      className={cx(styles, `${classPrefix}-backdrop`)}
-      {...{ [dataAttribute]: 'true' }}
+      className={cx(styles, `${prefix}-backdrop`)}
+      {...{ [drawer.backdropDataAttribute]: 'true' }}
       aria-hidden="true"
-      onMouseDown={(e) => {
-        e.preventDefault();
-      }}
-      onClick={onClose}
+      onMouseDown={preventMouseDown}
+      onClick={drawer.close}
     />
   ) : null;
 
 export const MobileFilterSheetHeader: React.FC<{
   readonly styles: Readonly<Record<string, string>>;
-  readonly classPrefix: string;
-  readonly titleId: string;
+  readonly prefix: string;
+  readonly drawer: Pick<UseMobileFilterDrawerResult, 'titleId' | 'closeButtonRef' | 'closeAndRestoreFocus'>;
   readonly title: string;
-  readonly closeButtonRef: React.RefObject<HTMLButtonElement | null>;
-  readonly onClose: () => void;
-}> = ({ styles, classPrefix, titleId, title, closeButtonRef, onClose }) => (
-  <div className={cx(styles, `${classPrefix}-sheet-header`)}>
-    <span id={titleId} className={cx(styles, `${classPrefix}-sheet-title`)}>
+}> = ({ styles, prefix, drawer, title }) => (
+  <div className={cx(styles, `${prefix}-sheet-header`)}>
+    <span id={drawer.titleId} className={cx(styles, `${prefix}-sheet-title`)}>
       {title}
     </span>
     <button
-      ref={closeButtonRef}
+      ref={drawer.closeButtonRef}
       type="button"
-      className={cx(styles, `${classPrefix}-sheet-close`)}
-      onClick={onClose}
+      className={cx(styles, `${prefix}-sheet-close`)}
+      onClick={drawer.closeAndRestoreFocus}
     >
       Done
     </button>

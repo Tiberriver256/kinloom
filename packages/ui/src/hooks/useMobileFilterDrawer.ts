@@ -1,10 +1,8 @@
 import type React from 'react';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useDialogFocusTrap } from './useDialogFocusTrap.js';
 
 export const MOBILE_FILTER_DRAWER_BREAKPOINT = 768;
-
-const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export type MobileFilterDrawerDialogProps =
   | { readonly role: 'dialog'; readonly 'aria-modal': 'true'; readonly 'aria-labelledby': string }
@@ -17,6 +15,8 @@ export interface UseMobileFilterDrawerOptions {
 }
 
 export interface UseMobileFilterDrawerResult {
+  readonly open: boolean;
+  readonly backdropDataAttribute: `data-${string}`;
   readonly panelId: string;
   readonly titleId: string;
   readonly shellRef: React.RefObject<HTMLDivElement | null>;
@@ -24,6 +24,7 @@ export interface UseMobileFilterDrawerResult {
   readonly closeButtonRef: React.RefObject<HTMLButtonElement | null>;
   readonly dialogRef: React.RefObject<HTMLDivElement | null>;
   readonly dialogProps: MobileFilterDrawerDialogProps;
+  readonly close: () => void;
   readonly closeAndRestoreFocus: () => void;
 }
 
@@ -39,22 +40,18 @@ export function useMobileFilterDrawer({
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const onCloseRef = useRef(onClose);
 
-  useIsomorphicLayoutEffect(() => {
+  useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
-  const handleClose = useCallback((): void => {
-    onCloseRef.current();
-  }, []);
-
-  const closeAndRestoreFocus = useCallback((): void => {
+  const closeAndRestoreFocus = (): void => {
     onCloseRef.current();
     triggerRef.current?.focus();
-  }, []);
+  };
 
   const dialogRef = useDialogFocusTrap<HTMLDivElement>({
     open,
-    onClose: handleClose,
+    onClose,
     initialFocusRef: closeButtonRef,
   });
 
@@ -76,55 +73,46 @@ export function useMobileFilterDrawer({
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
+
+    const { documentElement: html, body } = document;
+    let locked = false;
+    let prevHtml = '';
+    let prevBody = '';
+    const setLock = (lock: boolean): void => {
+      if (locked === lock) return;
+      if (lock) {
+        prevHtml = html.style.overflow;
+        prevBody = body.style.overflow;
+        html.style.overflow = body.style.overflow = 'hidden';
+      } else {
+        html.style.overflow = prevHtml;
+        body.style.overflow = prevBody;
+      }
+      locked = lock;
+    };
+    const onResize = (): void => {
+      const mobile = window.innerWidth <= MOBILE_FILTER_DRAWER_BREAKPOINT;
+      setLock(mobile);
+      if (!mobile) onCloseRef.current();
+    };
+    if (window.innerWidth <= MOBILE_FILTER_DRAWER_BREAKPOINT) setLock(true);
+    window.addEventListener('resize', onResize, { passive: true });
+
     return (): void => {
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+      setLock(false);
     };
   }, [open, backdropDataAttribute]);
-
-  useEffect(() => {
-    if (!open || typeof window === 'undefined') return undefined;
-    const { documentElement: html, body } = document;
-    let locked = false;
-    let prevHtmlOverflow = '';
-    let prevBodyOverflow = '';
-
-    const lockScroll = (): void => {
-      if (locked) return;
-      prevHtmlOverflow = html.style.overflow;
-      prevBodyOverflow = body.style.overflow;
-      html.style.overflow = 'hidden';
-      body.style.overflow = 'hidden';
-      locked = true;
-    };
-    const unlockScroll = (): void => {
-      if (!locked) return;
-      html.style.overflow = prevHtmlOverflow;
-      body.style.overflow = prevBodyOverflow;
-      locked = false;
-    };
-    const handleResize = (): void => {
-      if (window.innerWidth <= MOBILE_FILTER_DRAWER_BREAKPOINT) {
-        lockScroll();
-      } else {
-        unlockScroll();
-        onCloseRef.current();
-      }
-    };
-
-    if (window.innerWidth <= MOBILE_FILTER_DRAWER_BREAKPOINT) lockScroll();
-    window.addEventListener('resize', handleResize, { passive: true });
-    return (): void => {
-      window.removeEventListener('resize', handleResize);
-      unlockScroll();
-    };
-  }, [open]);
 
   const dialogProps: MobileFilterDrawerDialogProps = open
     ? { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId }
     : {};
 
   return {
+    open,
+    backdropDataAttribute,
     panelId,
     titleId,
     shellRef,
@@ -132,6 +120,7 @@ export function useMobileFilterDrawer({
     closeButtonRef,
     dialogRef,
     dialogProps,
+    close: onClose,
     closeAndRestoreFocus,
   };
 }
