@@ -1,6 +1,6 @@
 ---
 title: Configure Weekly Family Updates emails
-description: Turn on Weekly Family Updates Email under Plugins & Publishing and configure its schedule, delivery provider, sender details, AI research policy, and write-only secrets.
+description: Configure Weekly Family Updates Email schedule, delivery provider, sender details, AI research policy, and write-only secret keys.
 part: 5
 audience: Administrators
 optionalFeature: true
@@ -22,7 +22,7 @@ Configure the weekly family summary email schedule, delivery provider, sender de
 2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email**, then set **Schedule timezone (IANA)**, **Delivery day**, and **Delivery hour (0-23)**.
 3. Set **Delivery provider** (`resend` or `cloudflare_email`), then enter your **Sender display name**, **Sender email address**, and optional **Reply-to email address**.
 4. Set **AI research batch policy** to `require_review` (default, holds unreviewed AI research batches until an editor marks them reviewed) or `include_all`.
-5. For write-only secrets—**Resend API key (write-only fallback)**, **Resend Svix webhook secret (write-only fallback)**, **Unsubscribe HMAC secret**, and **Previous unsubscribe HMAC secret (rotation)**—select **Set** or **Replace** to enter a new key, or **Clear** to remove an optional stored value.
+5. Select **Set** or **Replace** to store a write-only secret, or **Clear** to remove an optional one. Supported fields are **Resend API key (write-only fallback)** and **Resend Svix webhook secret (write-only fallback)**. You can also configure **Unsubscribe HMAC secret** and **Previous unsubscribe HMAC secret (rotation)**.
 6. Select **Save Weekly Family Updates Email Settings** to apply your changes, or **Reset Changes** to discard unsaved edits.
 
 <Callout type="tip">
