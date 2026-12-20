@@ -4,6 +4,7 @@ import { useSearchContext } from 'fumadocs-ui/contexts/search';
 import { DocsLayout } from 'fumadocs-ui/layouts/docs';
 import { DocsPage } from 'fumadocs-ui/layouts/docs/page';
 import { ChevronRight, Download, ExternalLink, Search } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { withBasePath } from '../lib/basePath.js';
 import { getGuideLayoutOptions } from '../lib/layout.shared.js';
@@ -13,7 +14,6 @@ import type { Route } from './+types/home';
 interface GuideTopicItem {
   readonly url: string;
   readonly title: string;
-  readonly description: string;
   readonly audience: string;
   readonly optionalFeature: boolean;
 }
@@ -21,6 +21,7 @@ interface GuideTopicItem {
 interface GuidePartSection {
   readonly id: string;
   readonly title: string;
+  readonly isAdmin: boolean;
   readonly topics: readonly GuideTopicItem[];
 }
 
@@ -62,7 +63,6 @@ function collectFolderTopics(
           topics.push({
             url: node.url,
             title: fallbackTitle,
-            description: '',
             audience: 'Everyone',
             optionalFeature: false,
           });
@@ -80,6 +80,13 @@ function collectFolderTopics(
   }
 
   return topics;
+}
+
+function isAdminPart(topics: readonly GuideTopicItem[]): boolean {
+  return (
+    topics.length > 0 &&
+    topics.every((topic) => topic.url.startsWith('/admin/') || topic.audience === 'Administrators')
+  );
 }
 
 function buildOrderedSections(
@@ -103,6 +110,7 @@ function buildOrderedSections(
         sections.push({
           id: slugifyHeading(title) || `part-${sections.length + 1}`,
           title: title || `Part ${sections.length + 1}`,
+          isAdmin: isAdminPart(topics),
           topics,
         });
       }
@@ -118,6 +126,7 @@ function buildOrderedSections(
     sections.unshift({
       id: 'guide-overview',
       title: 'Guide overview',
+      isAdmin: false,
       topics: rootTopics,
     });
   }
@@ -144,7 +153,6 @@ export async function loader() {
     pagesByUrl.set(page.url, {
       url: page.url,
       title: page.data.title,
-      description: page.data.description,
       audience: page.data.audience,
       optionalFeature: page.data.optionalFeature,
     });
@@ -164,6 +172,8 @@ function HomeSearchButton() {
     return null;
   }
 
+  const hasHotKey = hotKey.length > 0;
+
   return (
     <button
       type="button"
@@ -171,9 +181,15 @@ function HomeSearchButton() {
       className="kl-home-search-trigger"
       aria-label="Search the Kinloom User Guide"
     >
-      <Search className="kl-home-search-icon" aria-hidden="true" />
-      <span className="kl-home-search-placeholder">Search this guide…</span>
-      {hotKey.length > 0 ? (
+      <Search className="kl-home-search-icon" strokeWidth={2.2} aria-hidden="true" />
+      <span className="kl-home-search-placeholder">Search topics (sign in, tree, print…)</span>
+      <span
+        className={hasHotKey ? 'kl-home-search-action kl-home-search-action-mobile' : 'kl-home-search-action'}
+        aria-hidden="true"
+      >
+        Search
+      </span>
+      {hasHotKey ? (
         <span className="kl-home-search-keys" aria-hidden="true">
           {hotKey.map((item) => (
             <kbd key={String(item.key ?? item.display)} className="kl-home-kbd">
@@ -188,6 +204,29 @@ function HomeSearchButton() {
 
 export default function GuideHome({ loaderData }: Route.ComponentProps) {
   const { pageTree, sections } = useFumadocsLoader(loaderData);
+  const accordionRef = useRef<HTMLElement | null>(null);
+  const [allExpanded, setAllExpanded] = useState(false);
+
+  const syncAllExpanded = useCallback(() => {
+    const container = accordionRef.current;
+    if (!container) {
+      return;
+    }
+    const items = container.querySelectorAll<HTMLDetailsElement>('details.kl-toc-part');
+    setAllExpanded(items.length > 0 && Array.from(items).every((item) => item.open));
+  }, []);
+
+  const handleToggleAll = useCallback(() => {
+    const container = accordionRef.current;
+    if (!container) {
+      return;
+    }
+    const nextOpen = !allExpanded;
+    for (const item of container.querySelectorAll<HTMLDetailsElement>('details.kl-toc-part')) {
+      item.open = nextOpen;
+    }
+    setAllExpanded(nextOpen);
+  }, [allExpanded]);
 
   return (
     <DocsLayout {...getGuideLayoutOptions()} tree={pageTree}>
@@ -202,58 +241,73 @@ export default function GuideHome({ loaderData }: Route.ComponentProps) {
       >
         <header className="kl-home-header">
           <h1 className="kl-home-title">Kinloom User Guide</h1>
-          <p className="kl-home-subtitle">
-            Step-by-step instructions for browsing family records, exploring the tree, collaborating with
-            relatives, and managing your archive.
-          </p>
-
-          <div className="kl-home-toolbar">
-            <HomeSearchButton />
-            <nav className="kl-home-utility-links" aria-label="Guide downloads and demo">
-              <a href={withBasePath('/kinloom-family-guide.pdf')} className="kl-home-utility-link">
-                <Download className="size-3.5" aria-hidden="true" />
-                <span>Family Guide (PDF)</span>
-              </a>
-              <a href={withBasePath('/kinloom-admin-guide.pdf')} className="kl-home-utility-link">
-                <Download className="size-3.5" aria-hidden="true" />
-                <span>Admin Guide (PDF)</span>
-              </a>
-              <a href={withBasePath('/demo/')} className="kl-home-utility-link">
-                <ExternalLink className="size-3.5" aria-hidden="true" />
-                <span>Live Demo</span>
-              </a>
-            </nav>
-          </div>
-
-          <p className="kl-home-start-note">
-            Parts 1–4 cover family members and editors. Part 5 covers site administrators.
-          </p>
+          <HomeSearchButton />
         </header>
 
-        <nav className="kl-toc-sections" aria-label="Table of contents">
-          {sections.map((section) => (
-            <section key={section.id} className="kl-toc-part" aria-labelledby={section.id}>
-              <h2 id={section.id} className="kl-toc-part-heading">
-                {section.title}
-              </h2>
-              <ul className="kl-toc-list">
-                {section.topics.map((topic) => (
-                  <li key={topic.url} className="kl-toc-item">
-                    <Link to={topic.url} className="kl-toc-row">
-                      <span className="kl-toc-row-text">
-                        <span className="kl-toc-row-title">{topic.title}</span>
-                        {topic.description ? (
-                          <span className="kl-toc-row-desc">{topic.description}</span>
-                        ) : null}
-                      </span>
-                      <ChevronRight className="kl-toc-row-chevron" aria-hidden="true" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </nav>
+        <section ref={accordionRef} className="kl-toc-accordion" aria-labelledby="guide-parts-heading">
+          <div className="kl-toc-toolbar">
+            <h2 id="guide-parts-heading" className="kl-toc-section-label">
+              Browse by part
+            </h2>
+            <button
+              type="button"
+              className="kl-toc-toggle-all"
+              aria-expanded={allExpanded}
+              onClick={handleToggleAll}
+            >
+              {allExpanded ? 'Collapse all' : 'Expand all'}
+            </button>
+          </div>
+
+          <div className="kl-toc-parts">
+            {sections.map((section) => (
+              <details key={section.id} id={section.id} className="kl-toc-part" onToggle={syncAllExpanded}>
+                <summary className="kl-toc-part-summary">
+                  <ChevronRight className="kl-toc-part-chevron" strokeWidth={2.2} aria-hidden="true" />
+                  <span className="kl-toc-part-label">
+                    <span className="kl-toc-part-title">{section.title}</span>
+                    {section.isAdmin ? <span className="kl-toc-admin-pill">Admin</span> : null}
+                  </span>
+                  <span className="kl-toc-part-count">
+                    {section.topics.length} {section.topics.length === 1 ? 'guide' : 'guides'}
+                  </span>
+                </summary>
+                <div className="kl-toc-part-body">
+                  <ul className="kl-toc-list">
+                    {section.topics.map((topic) => (
+                      <li key={topic.url} className="kl-toc-item">
+                        <Link to={topic.url} className="kl-toc-row">
+                          <span className="kl-toc-row-title">{topic.title}</span>
+                          <ChevronRight className="kl-toc-row-chevron" aria-hidden="true" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </details>
+            ))}
+          </div>
+        </section>
+
+        <footer className="kl-home-footer">
+          <h2 id="guide-resources-heading" className="kl-home-footer-label">
+            Printable guides &amp; live demo
+          </h2>
+          <nav className="kl-home-utility-links" aria-labelledby="guide-resources-heading">
+            <a href={withBasePath('/kinloom-family-guide.pdf')} className="kl-home-utility-link">
+              <Download className="size-3.5" aria-hidden="true" />
+              <span>Family Guide (PDF)</span>
+            </a>
+            <a href={withBasePath('/kinloom-admin-guide.pdf')} className="kl-home-utility-link">
+              <Download className="size-3.5" aria-hidden="true" />
+              <span>Admin Guide (PDF)</span>
+            </a>
+            <a href={withBasePath('/demo/')} className="kl-home-utility-link">
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              <span>Live Demo</span>
+            </a>
+          </nav>
+        </footer>
       </DocsPage>
     </DocsLayout>
   );

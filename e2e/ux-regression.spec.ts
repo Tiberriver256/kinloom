@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
+import { waitForLayoutSettled } from './helpers/deterministicWait.js';
 import { type LiveWikiTestHarness, startLiveWikiTestServer } from './helpers/wikiTestServer.js';
 
 const VIEWPORTS = [
@@ -303,7 +304,7 @@ test.describe('Wave 50B UX regression suite', () => {
     await expect(detailsBtn).toBeVisible();
     await detailsBtn.click();
     await expect(page.getByRole('button', { name: /Hide/ })).toBeVisible();
-    await page.waitForTimeout(300);
+    await waitForLayoutSettled(page);
     await maybeScreenshot(page, 'map-springfield-expanded-360x800.png');
 
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -550,8 +551,17 @@ test.describe('Wave 50B UX regression suite', () => {
       await expect(pronFieldset).toContainText('Respelling');
       await expect(pronFieldset).not.toContainText('Phonetic guide');
 
-      // Wait briefly for scroll & focus settle
-      await page.waitForTimeout(150);
+      // Wait deterministically for drawer scroll & focus to settle into viewport
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const fieldset = document.querySelector('.wiki-pronunciation-fieldset');
+            const rect = fieldset?.getBoundingClientRect();
+            return Boolean(rect && rect.top < window.innerHeight && rect.bottom > 0);
+          })
+        )
+        .toBe(true);
+      await waitForLayoutSettled(page);
 
       const stackingAndFocus = await page.evaluate(() => {
         const backdrop = document.querySelector('.drawer-backdrop');
