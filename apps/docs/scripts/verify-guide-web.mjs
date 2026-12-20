@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { JSDOM } from 'jsdom';
 import { findLegacyCapabilityDrift } from '../app/lib/guideChrome.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -680,22 +681,82 @@ async function generateContactSheet(browser, cards, outputPath) {
   await page.close();
 }
 
-function stripHtmlToVisibleText(html) {
-  return String(html ?? '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replaceAll('&nbsp;', ' ')
-    .replaceAll('&mdash;', '—')
-    .replaceAll('&ndash;', '–')
-    .replaceAll('&amp;', '&')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replaceAll('&#39;', "'")
-    .replace(/\s+/g, ' ')
-    .trim();
+const HTML_BLOCK_TAGS = new Set([
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'BR',
+  'DD',
+  'DETAILS',
+  'DIALOG',
+  'DIV',
+  'DL',
+  'DT',
+  'FIELDSET',
+  'FIGCAPTION',
+  'FIGURE',
+  'FOOTER',
+  'FORM',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'HGROUP',
+  'HR',
+  'LI',
+  'MAIN',
+  'NAV',
+  'OL',
+  'P',
+  'PRE',
+  'SECTION',
+  'TABLE',
+  'TBODY',
+  'TD',
+  'TFOOT',
+  'TH',
+  'THEAD',
+  'TITLE',
+  'TR',
+  'UL',
+]);
+
+const HTML_IGNORED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+
+export function stripHtmlToVisibleText(html) {
+  const fragment = JSDOM.fragment(String(html ?? ''));
+  const chunks = [];
+
+  function visit(node) {
+    if (node.nodeType === 3) {
+      chunks.push(node.nodeValue ?? '');
+      return;
+    }
+    if (node.nodeType !== 1 && node.nodeType !== 11) {
+      return;
+    }
+    const tagName = node.nodeType === 1 ? node.tagName.toUpperCase() : '';
+    if (HTML_IGNORED_TAGS.has(tagName)) {
+      return;
+    }
+    const isBlock = HTML_BLOCK_TAGS.has(tagName);
+    if (isBlock) {
+      chunks.push(' ');
+    }
+    for (const child of node.childNodes) {
+      visit(child);
+    }
+    if (isBlock) {
+      chunks.push(' ');
+    }
+  }
+
+  visit(fragment);
+  return chunks.join('').replace(/\s+/g, ' ').trim();
 }
 
 export function scanBuiltWebCapabilityDrift(distDir) {

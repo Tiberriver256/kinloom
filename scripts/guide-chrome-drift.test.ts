@@ -11,7 +11,10 @@ import {
 } from '../apps/docs/app/lib/guideChrome.mjs';
 import { generateGuideTypstSource } from '../apps/docs/scripts/build-guide-pdfs.mjs';
 import { lintExtractedTextHygiene } from '../apps/docs/scripts/verify-guide-pdfs.mjs';
-import { scanBuiltWebCapabilityDrift } from '../apps/docs/scripts/verify-guide-web.mjs';
+import {
+  scanBuiltWebCapabilityDrift,
+  stripHtmlToVisibleText,
+} from '../apps/docs/scripts/verify-guide-web.mjs';
 
 const tempDirs: string[] = [];
 
@@ -119,6 +122,21 @@ describe('guideChrome shared metadata and capability drift checks', () => {
         ruleId: 'ask-admin-turn-on',
       }),
     ]);
+  });
+
+  it('parses HTML via JSDOM without bad tag regexes or double entity unescaping', () => {
+    const text = stripHtmlToVisibleText(
+      '<!doctype html><html><head><style>.x{content:"run backups";}</style></head><body><script>const x = "run backups";</script ><p>Literal &amp;lt;script&amp;gt; &mdash; Clean</p><p>Next block</p></body></html>'
+    );
+    expect(text).toBe('Literal &lt;script&gt; — Clean Next block');
+
+    const distDir = createTempDir('kinloom-web-script-');
+    fs.writeFileSync(
+      path.join(distDir, 'script-only.html'),
+      '<!doctype html><html><body><script>const legacy = "run backups";</script ><p>Clean page copy.</p></body></html>',
+      'utf8'
+    );
+    expect(scanBuiltWebCapabilityDrift(distDir)).toEqual([]);
   });
 
   it('uses shared default banner in PDF Typst output while preserving custom label overrides', () => {
