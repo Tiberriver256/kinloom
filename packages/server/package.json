@@ -21,6 +21,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./plugin-sdk": {
+      "types": "./dist/plugin-sdk.d.ts",
+      "import": "./dist/plugin-sdk.js"
+    },
     "./testing": {
       "types": "./dist/testing/adapterContractSuite.d.ts",
       "import": "./dist/testing/adapterContractSuite.js"
