@@ -203,4 +203,141 @@ First sentence. Second sentence. Third sentence.
       '/getting-started/welcome'
     );
   });
+
+  it('rejects banned jargon, strict prose violations, and inclusive-language errors in frontmatter.description', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const bad = VALID_PAGE.replace(
+      'description: Switch tree layouts, filter family branches, and inspect lineage details.',
+      'description: Simply click on the GEDCOM whitelist to inspect primary sources in the reading room.'
+    );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: bad,
+      rootDir: dir,
+      knownRoutes: new Set(['/getting-started/welcome', '/admin/members-and-roles']),
+    });
+
+    const errorRules = issues.filter((i) => i.severity === 'error').map((i) => i.rule);
+    expect(errorRules).toContain('user-guide/description-banned-jargon');
+    expect(errorRules).toContain('user-guide/minimizing-word');
+    expect(errorRules).toContain('user-guide/input-neutral-verb');
+    expect(errorRules).toContain('user-guide/gps-terminology');
+    expect(errorRules).toContain('kinloom/inclusive-language');
+    expect(issues.map((i) => i.rule)).toContain('kinloom/ubiquitous-language');
+  });
+
+  it('enforces UI_ONLY_PROSE_RULES on Parts 1 to 4 while exempting Part 5 administrator pages', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const part2Bad = VALID_PAGE.replace(
+      'In the top bar, select **Tree**.',
+      'On server-hosted archives, rotate feed links to replace private tokens for specialty stories.'
+    );
+    const part2Issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: part2Bad,
+      rootDir: dir,
+      knownRoutes,
+    });
+    const part2Errors = part2Issues.filter((i) => i.severity === 'error');
+    expect(part2Errors.some((i) => i.rule === 'kinloom/ui-ubiquitous-language')).toBe(true);
+    expect(
+      part2Errors.filter((i) => i.rule === 'kinloom/ui-ubiquitous-language').length
+    ).toBeGreaterThanOrEqual(4);
+
+    const part5Admin = part2Bad
+      .replace('part: 2', 'part: 5')
+      .replace('audience: Everyone', 'audience: Administrators');
+    const part5Issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/admin/hosting-setup.mdx',
+      rawSource: part5Admin,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(part5Issues.filter((i) => i.rule === 'kinloom/ui-ubiquitous-language')).toEqual([]);
+  });
+
+  it('requires imperative verbs on procedure H2 headings while allowing descriptive non-procedure H2 headings', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const badProcHeading = VALID_PAGE.replace(
+      '## Switch views and trace a line',
+      '## Tree layouts and lineage branches'
+    );
+    const badIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: badProcHeading,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(badIssues.filter((i) => i.severity === 'error').map((i) => i.rule)).toContain(
+      'user-guide/procedure-h2-imperative'
+    );
+
+    const withReferenceH2 = VALID_PAGE.replace(
+      '## Switch views and trace a line',
+      `## Available tree layouts
+
+Choose between List, Chart, and Loom views depending on branch width.
+
+## Find, filter, and trace a family line`
+    );
+    const okIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: withReferenceH2,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(okIssues.filter((i) => i.severity === 'error')).toEqual([]);
+  });
+
+  it('flags unglossed technical terms on first use and passes when glossed in prose or beside bold UI labels', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const unglossed = VALID_PAGE.replace(
+      'In the top bar, select **Tree**.',
+      'Select **View Diff** to inspect the GEDCOM record or open **Copy JSON Config**.'
+    );
+    const unglossedIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: unglossed,
+      rootDir: dir,
+      knownRoutes,
+    });
+    const unglossedErrors = unglossedIssues.filter((i) => i.rule === 'user-guide/unglossed-term');
+    expect(unglossedErrors).toHaveLength(3);
+    expect(unglossedErrors.map((i) => i.message).join('\n')).toContain("'Diff'");
+    expect(unglossedErrors.map((i) => i.message).join('\n')).toContain("'GEDCOM'");
+    expect(unglossedErrors.map((i) => i.message).join('\n')).toContain("'JSON'");
+
+    const glossed = VALID_PAGE.replace(
+      'In the top bar, select **Tree**.',
+      'Select **View Diff** (before-and-after changes) for the GEDCOM (standard family-tree exchange format) file.'
+    ).replace(
+      'Choose **List**, **Chart**, or **Loom**.',
+      'Use **Copy JSON Config** (setup text), then re-open GEDCOM later without repeating the gloss.'
+    );
+    const glossedIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: glossed,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(glossedIssues.filter((i) => i.rule === 'user-guide/unglossed-term')).toEqual([]);
+
+    const trackedAdminUnglossed = VALID_PAGE.replace('part: 2', 'part: 5')
+      .replace('audience: Everyone', 'audience: Administrators')
+      .replace('In the top bar, select **Tree**.', 'Enter ISO-2 and POD settings with a UTC timestamp.');
+    const trackedAdminIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/admin/order-printed-books.mdx',
+      rawSource: trackedAdminUnglossed,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(trackedAdminIssues.filter((i) => i.rule === 'user-guide/unglossed-term')).toHaveLength(3);
+  });
 });

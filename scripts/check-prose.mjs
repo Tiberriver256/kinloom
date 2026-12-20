@@ -245,7 +245,7 @@ const PROSE_RULES = [
   },
 ];
 
-const UI_ONLY_PROSE_RULES = [
+export const UI_ONLY_PROSE_RULES = [
   {
     rule: 'kinloom/ui-cli-command',
     severity: 'error',
