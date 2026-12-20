@@ -554,6 +554,21 @@ function renderBlockNodes(nodes, context, options = {}) {
         sawPreProcedureList = true;
       }
       const nextIsCallout = list[i + 1]?.type === 'mdxJsxFlowElement' && list[i + 1].name === 'Callout';
+      const nextIsPostProcedureHeading =
+        list[i + 1]?.type === 'heading' &&
+        !emittedProcedurePageBreak &&
+        extractPlainText(list[i + 1])
+          .trim()
+          .toLowerCase() !== 'related tasks';
+      if (node.ordered && context.hasScreenshot && items.length >= 6 && nextIsPostProcedureHeading) {
+        const splitAt = context.compactFigure ? items.length - 1 : Math.min(4, items.length - 2);
+        const headList = { ...node, children: items.slice(0, splitAt) };
+        const tailList = { ...node, children: items.slice(splitAt) };
+        blocks.push(renderListNode(headList, context));
+        blocks.push('#pagebreak()');
+        blocks.push(renderListNode(tailList, context, { startIndex: splitAt + 1 }));
+        continue;
+      }
       if (
         node.ordered &&
         context.hasScreenshot &&

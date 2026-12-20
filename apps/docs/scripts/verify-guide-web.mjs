@@ -3,8 +3,9 @@
  * Playwright DOM Geometry & Visual Audit Rig for the Kinloom End-User Guide.
  *
  * Serves a built `apps/docs/dist/` directory under `/kinloom/` and audits home,
- * article, mobile drawer, and offline search states across mobile, tablet, and
- * desktop viewports in light and dark themes. Exits non-zero if any invariant fails.
+ * article, home accordion interactions, mobile drawer, and offline search states
+ * across mobile, tablet, and desktop viewports in light and dark themes. Exits
+ * non-zero if any invariant fails.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -43,6 +44,7 @@ function parseArgs(argv) {
     contentDir: path.join(DEFAULT_DOCS_DIR, 'content', 'docs'),
     outDir: path.join(DEFAULT_DOCS_DIR, '.audit-out', 'web'),
     screenshotsDir: null,
+    contactSheetPath: null,
     port: 0,
     basePath: '/kinloom/',
   };
@@ -62,6 +64,9 @@ function parseArgs(argv) {
     } else if (flag === '--screenshots-dir' && next) {
       args.screenshotsDir = path.resolve(next);
       i += 1;
+    } else if (flag === '--contact-sheet' && next) {
+      args.contactSheetPath = path.resolve(next);
+      i += 1;
     } else if (flag === '--port' && next) {
       args.port = Number.parseInt(next, 10);
       i += 1;
@@ -75,6 +80,9 @@ function parseArgs(argv) {
 
   if (!args.screenshotsDir) {
     args.screenshotsDir = path.join(args.outDir, 'screenshots');
+  }
+  if (!args.contactSheetPath) {
+    args.contactSheetPath = path.join(args.outDir, 'web-contact-sheet.png');
   }
 
   return args;
@@ -336,6 +344,65 @@ async function collectGeometry(page, isHome) {
       };
     };
 
+    const parseRgba = (colorStr) => {
+      const match = colorStr?.match(
+        /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/
+      );
+      if (!match) return null;
+      return {
+        r: Number.parseFloat(match[1]),
+        g: Number.parseFloat(match[2]),
+        b: Number.parseFloat(match[3]),
+        a: match[4] === undefined ? 1 : Number.parseFloat(match[4]),
+      };
+    };
+
+    const composite = (fg, bg) => ({
+      r: fg.r * fg.a + bg.r * (1 - fg.a),
+      g: fg.g * fg.a + bg.g * (1 - fg.a),
+      b: fg.b * fg.a + bg.b * (1 - fg.a),
+      a: 1,
+    });
+
+    const resolvedBackground = (el) => {
+      const layers = [];
+      let cur = el;
+      while (cur) {
+        const parsed = parseRgba(window.getComputedStyle(cur).backgroundColor);
+        if (parsed && parsed.a > 0) {
+          layers.push(parsed);
+          if (parsed.a >= 0.999) break;
+        }
+        cur = cur.parentElement;
+      }
+      let base = { r: 255, g: 255, b: 255, a: 1 };
+      for (let i = layers.length - 1; i >= 0; i -= 1) {
+        base = composite(layers[i], base);
+      }
+      return base;
+    };
+
+    const relLuminance = ({ r, g, b }) => {
+      const lin = (channel) => {
+        const s = channel / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+
+    const contrastRatio = (el) => {
+      if (!el) return null;
+      const fgRaw = parseRgba(window.getComputedStyle(el).color);
+      if (!fgRaw) return null;
+      const bg = resolvedBackground(el);
+      const fg = composite(fgRaw, bg);
+      const l1 = relLuminance(fg);
+      const l2 = relLuminance(bg);
+      const hi = Math.max(l1, l2);
+      const lo = Math.min(l1, l2);
+      return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+    };
+
     const subnav = document.querySelector('#nd-subnav');
     const brandName = subnav?.querySelector('.kl-docs-brand-name') ?? subnav?.querySelector('a, span');
     const main = document.querySelector('main[data-layout-main]') ?? document.querySelector('main');
@@ -345,7 +412,14 @@ async function collectGeometry(page, isHome) {
     const h1 = document.querySelector('h1');
 
     const touchTargetSelectors = homeFlag
-      ? ['.kl-home-search-trigger', '.kl-home-utility-link', '.kl-toc-row', '#nd-subnav button']
+      ? [
+          '.kl-home-search-trigger',
+          '.kl-toc-toggle-all',
+          '.kl-toc-part-summary',
+          '.kl-home-utility-link',
+          '.kl-toc-row',
+          '#nd-subnav button',
+        ]
       : ['#nd-subnav button'];
     const touchTargets = [];
     for (const selector of touchTargetSelectors) {
@@ -372,13 +446,54 @@ async function collectGeometry(page, isHome) {
     }));
 
     const homeSections = homeFlag
-      ? [...document.querySelectorAll('.kl-toc-part')].map((section) => ({
-          heading: (section.querySelector('.kl-toc-part-heading')?.textContent ?? '').trim(),
-          titles: [...section.querySelectorAll('.kl-toc-row-title')].map((el) =>
-            (el.textContent ?? '').trim()
-          ),
-        }))
+      ? [...document.querySelectorAll('details.kl-toc-part')].map((details) => {
+          const summary = details.querySelector('summary.kl-toc-part-summary');
+          const titleEl = details.querySelector('.kl-toc-part-title');
+          return {
+            id: details.id,
+            open: details.open,
+            hasNameAttr: details.hasAttribute('name'),
+            hasHeadingInsideSummary: Boolean(summary?.querySelector('h1, h2, h3, h4, h5, h6')),
+            hasAdminPill: Boolean(summary?.querySelector('.kl-toc-admin-pill')),
+            heading: (titleEl?.textContent ?? '').trim(),
+            summaryRect: rectOf(summary),
+            summaryTitleRect: rectOf(titleEl),
+            titles: [...details.querySelectorAll('.kl-toc-row-title')].map((el) =>
+              (el.textContent ?? '').trim()
+            ),
+          };
+        })
       : [];
+
+    const searchEl = homeFlag ? document.querySelector('.kl-home-search-trigger') : null;
+    const toggleAllEl = homeFlag ? document.querySelector('.kl-toc-toggle-all') : null;
+    const homeSearch = homeFlag ? rectOf(searchEl) : null;
+    const homeToggleAll = homeFlag
+      ? {
+          rect: rectOf(toggleAllEl),
+          text: (toggleAllEl?.textContent ?? '').trim(),
+          ariaExpanded: toggleAllEl?.getAttribute('aria-expanded') ?? null,
+        }
+      : null;
+
+    const searchActionEl = homeFlag
+      ? ([...document.querySelectorAll('.kl-home-search-action, .kl-home-kbd')].find(
+          (el) => rectOf(el)?.visible
+        ) ?? null)
+      : null;
+
+    const homeContrast = homeFlag
+      ? {
+          searchPlaceholder: contrastRatio(document.querySelector('.kl-home-search-placeholder')),
+          searchIcon: contrastRatio(document.querySelector('.kl-home-search-icon')),
+          searchAction: contrastRatio(searchActionEl),
+          partTitle: contrastRatio(document.querySelector('.kl-toc-part-title')),
+          partCount: contrastRatio(document.querySelector('.kl-toc-part-count')),
+          adminPill: contrastRatio(document.querySelector('.kl-toc-admin-pill')),
+          toggleAll: contrastRatio(toggleAllEl),
+          utilityLink: contrastRatio(document.querySelector('.kl-home-utility-link')),
+        }
+      : null;
 
     let headerPartOccurrences = null;
     if (!homeFlag && pageArticle) {
@@ -414,7 +529,10 @@ async function collectGeometry(page, isHome) {
       h1Rect: rectOf(h1),
       touchTargets,
       images,
+      homeSearch,
+      homeToggleAll,
       homeSections,
+      homeContrast,
       headerPartOccurrences,
     };
   }, isHome);
@@ -477,7 +595,14 @@ function validateGeometry(checkName, viewport, theme, isHome, geom, canonicalPar
     }
 
     for (const target of geom.touchTargets) {
-      const minExpected = target.selector === '#nd-subnav button' ? 40 : 44;
+      const minExpected =
+        target.selector === '#nd-subnav button'
+          ? 40
+          : target.selector === '.kl-home-search-trigger'
+            ? 48
+            : target.selector === '.kl-toc-part-summary'
+              ? 54
+              : 44;
       if (target.height < minExpected) {
         push(
           `Touch target ${target.selector} ("${target.text}") height=${target.height}px < ${minExpected}px`
@@ -508,25 +633,74 @@ function validateGeometry(checkName, viewport, theme, isHome, geom, canonicalPar
     }
   }
 
-  if (isHome && canonicalParts.length > 0) {
-    if (geom.homeSections.length !== canonicalParts.length) {
+  if (isHome) {
+    if (!geom.homeSearch || !geom.homeSearch.visible) {
+      push('Home search bar (.kl-home-search-trigger) missing or invisible');
+    } else if (geom.homeSearch.height < 48) {
+      push(`Home search bar height=${geom.homeSearch.height}px < 48px`);
+    }
+
+    if (!geom.homeToggleAll || !geom.homeToggleAll.rect?.visible) {
+      push('Expand all / Collapse all toggle button missing or invisible');
+    } else if (geom.homeToggleAll.ariaExpanded !== 'false' || geom.homeToggleAll.text !== 'Expand all') {
       push(
-        `Home rendered ${geom.homeSections.length} Part sections, expected ${canonicalParts.length} from meta.json`
+        `Initial toggle-all state unexpected: aria-expanded=${geom.homeToggleAll.ariaExpanded}, text="${geom.homeToggleAll.text}"`
       );
-    } else {
-      const firstPartFirstTitle = geom.homeSections[0]?.titles[0];
-      if (firstPartFirstTitle !== 'Welcome to your family archive') {
-        push(
-          `First topic under Part 1 is "${firstPartFirstTitle}", expected "Welcome to your family archive"`
-        );
+    }
+
+    if (geom.homeContrast) {
+      for (const [token, ratio] of Object.entries(geom.homeContrast)) {
+        if (ratio !== null && ratio < 4.5) {
+          push(`Low contrast on ${token} (${theme}): ${ratio}:1 < 4.5:1`);
+        }
       }
-      for (let i = 0; i < canonicalParts.length; i += 1) {
-        const expectedTitles = canonicalParts[i].pages.map((p) => p.title);
-        const actualTitles = geom.homeSections[i].titles;
-        if (JSON.stringify(actualTitles) !== JSON.stringify(expectedTitles)) {
+    }
+
+    if (canonicalParts.length > 0) {
+      if (geom.homeSections.length !== canonicalParts.length) {
+        push(
+          `Home rendered ${geom.homeSections.length} collapsible Part sections, expected ${canonicalParts.length} from meta.json`
+        );
+      } else {
+        for (let i = 0; i < canonicalParts.length; i += 1) {
+          const section = geom.homeSections[i];
+          if (section.open) {
+            push(`Part "${section.heading}" is open by default (expected collapsed)`);
+          }
+          if (section.hasNameAttr) {
+            push(`Part "${section.heading}" sets <details name>, making accordion exclusive`);
+          }
+          if (section.hasHeadingInsideSummary) {
+            push(`Part "${section.heading}" places a heading element inside <summary>`);
+          }
+          if (canonicalParts[i].folder === 'admin' && !section.hasAdminPill) {
+            push(`Admin Part "${section.heading}" is missing the compact Admin pill`);
+          }
+          const expectedTitles = canonicalParts[i].pages.map((p) => p.title);
+          const actualTitles = section.titles;
+          if (JSON.stringify(actualTitles) !== JSON.stringify(expectedTitles)) {
+            push(
+              `Ordering mismatch in "${canonicalParts[i].title}": got ${JSON.stringify(actualTitles)}, expected ${JSON.stringify(expectedTitles)}`
+            );
+          }
+        }
+
+        const firstPartFirstTitle = geom.homeSections[0]?.titles[0];
+        if (firstPartFirstTitle !== 'Welcome to your family archive') {
           push(
-            `Ordering mismatch in "${canonicalParts[i].title}": got ${JSON.stringify(actualTitles)}, expected ${JSON.stringify(expectedTitles)}`
+            `First topic under Part 1 is "${firstPartFirstTitle}", expected "Welcome to your family archive"`
           );
+        }
+
+        if (viewport.name === 'mobile') {
+          const fifthSummary = geom.homeSections[geom.homeSections.length - 1]?.summaryRect;
+          if (!fifthSummary || !fifthSummary.visible) {
+            push('Last Part <summary> missing or invisible on mobile');
+          } else if (fifthSummary.bottom > 700) {
+            push(
+              `Above-the-fold violation on 390x844 mobile: 5th Part <summary> bottom=${fifthSummary.bottom}px > 700px`
+            );
+          }
         }
       }
     }
@@ -790,6 +964,167 @@ export function scanBuiltWebCapabilityDrift(distDir) {
   return findings;
 }
 
+async function auditHomeAccordionInteraction(browser, origin, args, theme, canonicalParts, contactCards) {
+  const checkName = `interactive:home-accordion:${theme}`;
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 2,
+    colorScheme: theme,
+  });
+  const page = await context.newPage();
+  const interactionErrors = [];
+
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') interactionErrors.push(`console.error: ${msg.text()}`);
+  });
+  page.on('pageerror', (err) => interactionErrors.push(`pageerror: ${err.message}`));
+  page.on('response', (res) => {
+    if (res.status() >= 400) interactionErrors.push(`HTTP ${res.status()} ${res.url()}`);
+  });
+
+  await applyTheme(page, theme);
+  await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
+  await waitForPageReady(page, theme);
+
+  const firstSummary = page.locator('details.kl-toc-part > summary.kl-toc-part-summary').first();
+  await firstSummary.click();
+  await page.waitForTimeout(300);
+
+  const expandedMetrics = await page.evaluate(() => {
+    const parts = [...document.querySelectorAll('details.kl-toc-part')];
+    const firstPart = parts[0];
+    const summaryTitle = firstPart?.querySelector('.kl-toc-part-title');
+    const firstRow = firstPart?.querySelector('.kl-toc-row');
+    const firstRowTitle = firstPart?.querySelector('.kl-toc-row-title');
+    const toggleBtn = document.querySelector('.kl-toc-toggle-all');
+
+    const summaryTitleRect = summaryTitle?.getBoundingClientRect();
+    const rowRect = firstRow?.getBoundingClientRect();
+    const rowTitleRect = firstRowTitle?.getBoundingClientRect();
+
+    return {
+      totalParts: parts.length,
+      openCountAfterSingleClick: parts.filter((d) => d.open).length,
+      firstPartOpen: Boolean(firstPart?.open),
+      firstTopicTitle: (firstRowTitle?.textContent ?? '').trim(),
+      firstRowHeight: rowRect ? Math.round(rowRect.height * 10) / 10 : 0,
+      summaryTitleX: summaryTitleRect ? Math.round(summaryTitleRect.x * 10) / 10 : null,
+      topicRowX: rowRect ? Math.round(rowRect.x * 10) / 10 : null,
+      topicTitleX: rowTitleRect ? Math.round(rowTitleRect.x * 10) / 10 : null,
+      rowIndentDeltaPx:
+        summaryTitleRect && rowRect ? Math.round((rowRect.x - summaryTitleRect.x) * 10) / 10 : null,
+      titleIndentDeltaPx:
+        summaryTitleRect && rowTitleRect ? Math.round((rowTitleRect.x - summaryTitleRect.x) * 10) / 10 : null,
+      mixedToggleAriaExpanded: toggleBtn?.getAttribute('aria-expanded') ?? null,
+      mixedToggleText: (toggleBtn?.textContent ?? '').trim(),
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    };
+  });
+
+  if (!expandedMetrics.firstPartOpen || expandedMetrics.openCountAfterSingleClick !== 1) {
+    interactionErrors.push(
+      `Clicking Part 1 <summary> did not open only Part 1 (${JSON.stringify(expandedMetrics)})`
+    );
+  }
+  if (expandedMetrics.firstTopicTitle !== 'Welcome to your family archive') {
+    interactionErrors.push(
+      `First revealed topic under Part 1 is "${expandedMetrics.firstTopicTitle}", expected "Welcome to your family archive"`
+    );
+  }
+  if (expandedMetrics.firstRowHeight < 44) {
+    interactionErrors.push(`Expanded topic row height=${expandedMetrics.firstRowHeight}px < 44px`);
+  }
+  if (expandedMetrics.rowIndentDeltaPx === null || expandedMetrics.rowIndentDeltaPx < 12) {
+    interactionErrors.push(
+      `Topic row not indented >= 12px from Part summary title (delta=${expandedMetrics.rowIndentDeltaPx}px, rowX=${expandedMetrics.topicRowX}, summaryTitleX=${expandedMetrics.summaryTitleX})`
+    );
+  }
+  if (
+    expandedMetrics.mixedToggleAriaExpanded !== 'false' ||
+    expandedMetrics.mixedToggleText !== 'Expand all'
+  ) {
+    interactionErrors.push(
+      `Mixed-state toggle button expected aria-expanded="false" and "Expand all", got ${expandedMetrics.mixedToggleAriaExpanded} / "${expandedMetrics.mixedToggleText}"`
+    );
+  }
+  if (expandedMetrics.scrollWidth > expandedMetrics.innerWidth) {
+    interactionErrors.push(
+      `Horizontal overflow after expanding Part 1: scrollWidth=${expandedMetrics.scrollWidth} > innerWidth=${expandedMetrics.innerWidth}`
+    );
+  }
+
+  const expandedShot = path.join(args.screenshotsDir, `home-mobile-${theme}-expanded.png`);
+  await page.screenshot({ path: expandedShot, fullPage: false });
+  contactCards.push({
+    filePath: expandedShot,
+    label: `Home · Mobile ${theme === 'dark' ? 'Dark' : 'Light'} (Part 1 Open)`,
+    meta: `390×844 · ${theme}`,
+    kind: 'narrow',
+  });
+
+  const toggleAllBtn = page.locator('.kl-toc-toggle-all');
+  await toggleAllBtn.click();
+  await page.waitForTimeout(260);
+
+  const afterExpandAll = await page.evaluate(() => {
+    const parts = [...document.querySelectorAll('details.kl-toc-part')];
+    const toggleBtn = document.querySelector('.kl-toc-toggle-all');
+    return {
+      openCount: parts.filter((d) => d.open).length,
+      totalParts: parts.length,
+      ariaExpanded: toggleBtn?.getAttribute('aria-expanded') ?? null,
+      text: (toggleBtn?.textContent ?? '').trim(),
+    };
+  });
+
+  const expectedParts = canonicalParts.length || afterExpandAll.totalParts;
+  if (
+    afterExpandAll.openCount !== expectedParts ||
+    afterExpandAll.ariaExpanded !== 'true' ||
+    afterExpandAll.text !== 'Collapse all'
+  ) {
+    interactionErrors.push(`Expand all failed: ${JSON.stringify(afterExpandAll)}`);
+  }
+
+  await toggleAllBtn.click();
+  await page.waitForTimeout(260);
+
+  const afterCollapseAll = await page.evaluate(() => {
+    const parts = [...document.querySelectorAll('details.kl-toc-part')];
+    const toggleBtn = document.querySelector('.kl-toc-toggle-all');
+    return {
+      openCount: parts.filter((d) => d.open).length,
+      ariaExpanded: toggleBtn?.getAttribute('aria-expanded') ?? null,
+      text: (toggleBtn?.textContent ?? '').trim(),
+    };
+  });
+
+  if (
+    afterCollapseAll.openCount !== 0 ||
+    afterCollapseAll.ariaExpanded !== 'false' ||
+    afterCollapseAll.text !== 'Expand all'
+  ) {
+    interactionErrors.push(`Collapse all failed: ${JSON.stringify(afterCollapseAll)}`);
+  }
+
+  await context.close();
+
+  return {
+    check: checkName,
+    passed: interactionErrors.length === 0,
+    errors: interactionErrors,
+    screenshot: expandedShot,
+    metrics: {
+      expanded: expandedMetrics,
+      afterExpandAll,
+      afterCollapseAll,
+    },
+  };
+}
+
 async function run() {
   const args = parseArgs(process.argv.slice(2));
   if (!fs.existsSync(args.dist)) {
@@ -851,9 +1186,12 @@ async function run() {
   const screenshotPlan = new Map([
     [
       'home:mobile:light',
-      { filename: 'home-mobile-light.png', label: 'Home · Mobile Light', kind: 'narrow' },
+      { filename: 'home-mobile-light.png', label: 'Home · Mobile Light (Collapsed)', kind: 'narrow' },
     ],
-    ['home:mobile:dark', { filename: 'home-mobile-dark.png', label: 'Home · Mobile Dark', kind: 'narrow' }],
+    [
+      'home:mobile:dark',
+      { filename: 'home-mobile-dark.png', label: 'Home · Mobile Dark (Collapsed)', kind: 'narrow' },
+    ],
     [
       'home:tablet:light',
       { filename: 'home-tablet-light.png', label: 'Home · Tablet Light', kind: 'narrow' },
@@ -983,6 +1321,16 @@ async function run() {
               sidebar: geom.sidebar,
               toc: geom.toc,
               h1Text: geom.h1Text,
+              h1Rect: geom.h1Rect,
+              homeSearch: geom.homeSearch,
+              homeToggleAll: geom.homeToggleAll,
+              homePartsSummaryBottoms: geom.homeSections.map((s) => ({
+                id: s.id,
+                heading: s.heading,
+                open: s.open,
+                summaryBottom: s.summaryRect?.bottom ?? null,
+              })),
+              homeContrast: geom.homeContrast,
               imageCount: geom.images.length,
               headerPartLabels: geom.headerPartOccurrences?.partLabels ?? null,
             },
@@ -995,7 +1343,21 @@ async function run() {
       }
     }
 
-    // Interactive audit 1: Mobile sidebar drawer opened (390x844 light)
+    // Interactive audit: Home collapsible accordion + indentation + Expand/Collapse all (dark & light)
+    for (const theme of ['dark', 'light']) {
+      const accordionResult = await auditHomeAccordionInteraction(
+        browser,
+        origin,
+        args,
+        theme,
+        canonicalParts,
+        contactCards
+      );
+      errors.push(...accordionResult.errors.map((e) => `[${accordionResult.check}] ${e}`));
+      results.push(accordionResult);
+    }
+
+    // Interactive audit: Mobile sidebar drawer opened (390x844 light)
     {
       const checkName = 'interactive:mobile-drawer';
       const context = await browser.newContext({
@@ -1068,7 +1430,7 @@ async function run() {
       await context.close();
     }
 
-    // Interactive audit 2: Search dialog opened & query "Family Tree" returning real results
+    // Interactive audit: Search dialog opened & query "Family Tree" returning real results
     {
       const checkName = 'interactive:search-dialog';
       const context = await browser.newContext({
@@ -1138,8 +1500,7 @@ async function run() {
       await context.close();
     }
 
-    const contactSheetPath = path.join(args.outDir, 'web-contact-sheet.png');
-    await generateContactSheet(browser, contactCards, contactSheetPath);
+    await generateContactSheet(browser, contactCards, args.contactSheetPath);
 
     const reportPath = path.join(args.outDir, 'web-audit-report.json');
     const summary = {
@@ -1150,14 +1511,14 @@ async function run() {
       passedChecks: results.filter((r) => r.passed).length,
       failedChecks: results.filter((r) => !r.passed).length,
       errors,
-      contactSheet: contactSheetPath,
+      contactSheet: args.contactSheetPath,
       results,
     };
     fs.writeFileSync(reportPath, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
 
     console.log(`Web guide audit complete: ${summary.passedChecks}/${summary.totalChecks} checks passed.`);
     console.log(`Report: ${reportPath}`);
-    console.log(`Contact sheet: ${contactSheetPath}`);
+    console.log(`Contact sheet: ${args.contactSheetPath}`);
 
     if (errors.length > 0) {
       console.error('\nFAILED INVARIANTS:');
