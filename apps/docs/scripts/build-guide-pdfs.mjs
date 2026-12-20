@@ -232,6 +232,7 @@ function renderFigureBlock(imageNode, context) {
   // Typst paths are resolved relative to `--root` (`apps/docs`).
   const typstImgPath = `/public/images/${filename}`;
   const alt = escapeTypstText(String(imageNode.alt ?? '').trim());
+  const imgHeight = context.compactFigure ? '1.85in' : '2.65in';
 
   return [
     '#block(breakable: false, above: 6pt, below: 8pt)[',
@@ -242,7 +243,7 @@ function renderFigureBlock(imageNode, context) {
     '      radius: 6pt,',
     '      inset: 4.5pt,',
     '    )[',
-    `      #image("${escapeTypstString(typstImgPath)}", height: 2.65in)`,
+    `      #image("${escapeTypstString(typstImgPath)}", height: ${imgHeight})`,
     '    ]',
     '  ]',
     alt
@@ -261,13 +262,18 @@ function renderTableBlock(tableNode, context) {
   }
   const colCount = rows[0].children?.length ?? 1;
   const colSpec =
-    colCount === 2 ? '(1.35in, 1fr)' : `(${Array.from({ length: colCount }, () => '1fr').join(', ')})`;
+    colCount === 2
+      ? context.compactFigure
+        ? '(2.1in, 1fr)'
+        : '(1.65in, 1fr)'
+      : `(${Array.from({ length: colCount }, () => '1fr').join(', ')})`;
+  const rowInsetY = context.compactFigure ? '4pt' : '6pt';
 
   const lines = [
-    '#block(breakable: false, spacing: 10pt)[',
+    '#block(breakable: false, spacing: 8pt)[',
     `  #table(`,
     `    columns: ${colSpec},`,
-    `    inset: (x: 8pt, y: 6pt),`,
+    `    inset: (x: 8pt, y: ${rowInsetY}),`,
     `    stroke: 0.5pt + rgb("#ded5c3"),`,
     `    fill: (_, y) => if y == 0 { rgb("#efe8d8") } else if calc.odd(y) { rgb("#fcf9f2") } else { white },`,
   ];
@@ -473,9 +479,11 @@ export function generateGuideTypstSource({
         )
         .join(' #h(5pt) ');
 
+      const hasTable = (page.ast.children ?? []).some((n) => n.type === 'table');
+      const pageContext = { ...context, compactFigure: Boolean(page.screenshot && hasTable) };
       bodySections.push(`== ${escapeTypstText(page.title)} <${page.label}>`);
       bodySections.push(`#block(sticky: true, above: 2pt, below: 6pt)[${pillsTypst}]`);
-      bodySections.push(renderBlockNodes(page.ast.children, context));
+      bodySections.push(renderBlockNodes(page.ast.children, pageContext));
     });
   }
 

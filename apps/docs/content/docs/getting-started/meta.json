@@ -1,5 +1,12 @@
 {
   "title": "Part 1: Getting started",
   "defaultOpen": true,
-  "pages": ["welcome"]
+  "pages": [
+    "welcome",
+    "sign-in",
+    "move-around-and-display",
+    "add-to-home-screen",
+    "search",
+    "walkthroughs-and-checklists"
+  ]
 }

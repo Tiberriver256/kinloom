@@ -1,5 +1,22 @@
 {
   "title": "Part 2: Exploring your family history",
   "defaultOpen": true,
-  "pages": ["family-tree"]
+  "pages": [
+    "people-directory",
+    "person-profile",
+    "dates-and-evidence-labels",
+    "inspect-photos-and-scans",
+    "places-and-local-history",
+    "migration-map",
+    "time-explorer",
+    "family-tree",
+    "wall-print",
+    "kinship-finder",
+    "evidence-and-sources",
+    "source-reader",
+    "share-and-invite",
+    "calendar-subscription",
+    "export-family-tree",
+    "living-relatives-privacy"
+  ]
 }
