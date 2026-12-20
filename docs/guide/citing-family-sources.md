@@ -1,5 +1,7 @@
 # Cite family sources with the Genealogical Proof Standard
 
+> **Canonical User Guide:** For step-by-step web instructions on reviewing citations, read [Check sources, citations, and discrepancies](https://tiberriver256.github.io/kinloom/exploring/evidence-and-sources) in the published Kinloom End-User Guide (source: [`apps/docs/content/docs/exploring/evidence-and-sources.mdx`](../../apps/docs/content/docs/exploring/evidence-and-sources.mdx)). This companion guide covers the Genealogical Proof Standard (GPS) three-layer taxonomy, Do and Don't citation examples, and `data/sources.yaml` / `data/events.yaml` schemas.
+
 A family tree without citations is a collection of rumors. Clear citations let your cousins verify where a date or birthplace came from, inspect the underlying record themselves, and build on your research instead of repeating it. This guide shows you how to classify family records using the Genealogical Proof Standard (GPS) and attach clean citations in Kinloom.
 
 ## Understand the three GPS layers

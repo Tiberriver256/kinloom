@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  checkDocsHubCoverage,
   checkMarkdownLinks,
   checkSyntheticEmailDomains,
   extractHeadingSlugs,
@@ -122,6 +123,51 @@ describe('scripts/check-docs.mjs', () => {
       file: 'docs/bad.md',
       line: 2,
     });
+  });
+
+  it('passes docs hub coverage when every top-level docs/*.md guide is linked and ignores docs/plans/', () => {
+    const repoDir = createTempRepo({
+      'docs/README.md': [
+        '# Docs hub',
+        '- [Weekly Digest](weekly-digest.md)',
+        '- [Onboarding](./onboarding-ux.md#role-tailored-journeys)',
+      ].join('\n'),
+      'docs/weekly-digest.md': '# Weekly Digest\n',
+      'docs/onboarding-ux.md': '# Onboarding\n## Role-Tailored Journeys\n',
+      'docs/plans/archived-plan.md': '# Archived Plan\n',
+    });
+
+    expect(checkDocsHubCoverage(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('fails docs hub coverage when an active top-level docs/*.md guide is missing from docs/README.md', () => {
+    const repoDir = createTempRepo({
+      'docs/README.md': ['# Docs hub', '- [Weekly Digest](weekly-digest.md)'].join('\n'),
+      'docs/weekly-digest.md': '# Weekly Digest\n',
+      'docs/unlisted-guide.md': '# Unlisted Guide\n',
+      'docs/plans/archived-plan.md': '# Archived Plan\n',
+    });
+
+    const violations = checkDocsHubCoverage(repoDir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatchObject({
+      rule: 'unindexed-doc-guide',
+      file: 'docs/README.md',
+      line: 1,
+    });
+    expect(violations[0].message).toContain('docs/unlisted-guide.md');
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        rule: 'unindexed-doc-guide',
+        file: 'docs/README.md',
+      })
+    );
   });
 
   it('extracts ts and tsx kinloom-check fenced blocks with accurate start lines', () => {

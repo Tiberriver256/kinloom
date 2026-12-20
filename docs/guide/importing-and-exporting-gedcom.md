@@ -1,5 +1,7 @@
 # Importing and exporting family trees with GEDCOM
 
+> **Canonical User Guide:** For step-by-step browser export instructions, read [Export your family tree for another genealogy app](https://tiberriver256.github.io/kinloom/exploring/export-family-tree) in the published Kinloom End-User Guide (source: [`apps/docs/content/docs/exploring/export-family-tree.mdx`](../../apps/docs/content/docs/exploring/export-family-tree.mdx)). This companion guide covers GEDCOM 5.5.1 vs. 7.0 differences, `npx kinloom slice-gedcom` CLI imports, and encoding recovery.
+
 A **GEDCOM** (Genealogical Data Communication) file is a portable text file for moving family tree records between Kinloom and other genealogy programs. Whether you're bringing in years of research from another app or sharing a family branch with a cousin, Kinloom supports both importing and exporting GEDCOM data while respecting your **Living Privacy Rule**.
 
 Before you import, edit, or convert any tree file, save an untouched, dated backup copy in a safe folder (for example, `jones-family-2026-11-30-backup.ged`).

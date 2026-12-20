@@ -1,5 +1,7 @@
 # Record and preserve family oral histories
 
+> **Canonical User Guide:** For step-by-step web upload instructions, read [Upload photos, scans, audio, or video](https://tiberriver256.github.io/kinloom/collaborating/upload-media) in the published Kinloom End-User Guide (source: [`apps/docs/content/docs/collaborating/upload-media.mdx`](../../apps/docs/content/docs/collaborating/upload-media.mdx)). This companion guide covers interview preparation, spoken consent, recording gear, and `data/media.yaml` transcript configuration.
+
 Spoken stories capture voices, humor, and everyday details that official certificates never record. This guide walks you through preparing for a family interview, recording clear audio, protecting living relatives' privacy, and attaching both the audio file and transcript to a Person Profile in Kinloom.
 
 ## Prepare for a family interview

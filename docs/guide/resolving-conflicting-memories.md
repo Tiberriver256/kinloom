@@ -1,5 +1,7 @@
 # Preserve and resolve conflicting family memories
 
+> **Canonical User Guide:** For step-by-step web instructions on editing records and handling simultaneous edits, read [Edit a record and resolve simultaneous edits](https://tiberriver256.github.io/kinloom/collaborating/edit-records-and-conflicts) in the published Kinloom End-User Guide (source: [`apps/docs/content/docs/collaborating/edit-records-and-conflicts.mdx`](../../apps/docs/content/docs/collaborating/edit-records-and-conflicts.mdx)). This companion guide covers preserving historical discrepancies in `data/events.yaml` (`alternate_dates`, `alternate_places`, `fact_conflicts`) and Family Notes workflows.
+
 Every family has stories that don't quite line up. One cousin remembers a grandfather arriving in 1904, the federal census suggests 1906, and a headstone carves 1905. In Kinloom, you don't have to erase a relative's recollection to honor a historical record. This guide explains how to keep conflicting dates, places, spellings, and stories side by side—respectfully and transparently.
 
 ## Decide how to record a conflicting claim

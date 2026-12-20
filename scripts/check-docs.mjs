@@ -3,7 +3,8 @@
  * Documentation integrity gate for Kinloom:
  * 1. Verifies relative Markdown links and #heading-anchor targets across README.md, CONTRIBUTING.md, ROADMAP.md, AGENTS.md, and docs/**\/*.md.
  * 2. Enforces synthetic email domains across docs/**\/*.md.
- * 3. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
+ * 3. Verifies that every active top-level docs/*.md guide is linked from docs/README.md (excluding docs/plans/).
+ * 4. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
  *    from docs/developers/*.md and verifies them with `tsc --noEmit` against workspace builds.
  */
 import { spawnSync } from 'node:child_process';
@@ -573,16 +574,86 @@ export function typecheckDocSnippets(rootDir = DEFAULT_ROOT, relFiles) {
   }
 }
 
+export function checkDocsHubCoverage(rootDir = DEFAULT_ROOT) {
+  const docsDir = path.join(rootDir, 'docs');
+  if (!fs.existsSync(docsDir)) {
+    return [];
+  }
+
+  const topLevelGuides = fs
+    .readdirSync(docsDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'README.md')
+    .map((entry) => normalizePosix(path.join('docs', entry.name)))
+    .toSorted();
+
+  if (topLevelGuides.length === 0) {
+    return [];
+  }
+
+  const hubAbsPath = path.join(docsDir, 'README.md');
+  if (!fs.existsSync(hubAbsPath)) {
+    return [
+      {
+        rule: 'missing-docs-hub',
+        file: 'docs/README.md',
+        line: 1,
+        message: "Documentation hub 'docs/README.md' does not exist.",
+      },
+    ];
+  }
+
+  const hubContent = fs.readFileSync(hubAbsPath, 'utf8');
+  const hubLinks = extractMarkdownLinks(hubContent);
+  const linkedPaths = new Set();
+
+  for (const link of hubLinks) {
+    const target = link.target;
+    if (EXTERNAL_SCHEME_RE.test(target) || target.startsWith('//')) {
+      continue;
+    }
+    const hashIdx = target.indexOf('#');
+    const rawPath = hashIdx === -1 ? target : target.slice(0, hashIdx);
+    const decodedPath = safeDecodeUri(rawPath.split('?')[0]);
+    if (decodedPath.length === 0) {
+      continue;
+    }
+    const resolvedTarget = decodedPath.startsWith('/')
+      ? path.join(rootDir, decodedPath.slice(1))
+      : path.resolve(path.dirname(hubAbsPath), decodedPath);
+    linkedPaths.add(normalizePosix(path.relative(rootDir, resolvedTarget)));
+  }
+
+  const violations = [];
+  for (const relGuide of topLevelGuides) {
+    if (!linkedPaths.has(relGuide)) {
+      violations.push({
+        rule: 'unindexed-doc-guide',
+        file: 'docs/README.md',
+        line: 1,
+        message: `Active guide '${relGuide}' is not linked from 'docs/README.md'. Add it to the appropriate index section.`,
+      });
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
   const linkViolations = checkMarkdownLinks(rootDir, checkedFiles);
   const emailViolations = checkSyntheticEmailDomains(rootDir, docsOnlyFiles);
+  const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
     : { snippetCount: 0, violations: [] };
 
-  const violations = [...linkViolations, ...emailViolations, ...snippetResult.violations];
+  const violations = [
+    ...linkViolations,
+    ...emailViolations,
+    ...hubCoverageViolations,
+    ...snippetResult.violations,
+  ];
   return {
     ok: violations.length === 0,
     checkedFiles,
@@ -608,6 +679,6 @@ if (isMain) {
 
   const snippetSuffix = typecheckSnippets ? `, ${result.snippetCount} TypeScript snippet(s) compiled` : '';
   console.log(
-    `Docs check PASSED (${result.checkedFiles.length} markdown files, 0 broken links or anchors, 0 disallowed email domains${snippetSuffix}).`
+    `Docs check PASSED (${result.checkedFiles.length} markdown files, 0 broken links or anchors, 0 disallowed email domains, 0 unindexed docs/*.md guides${snippetSuffix}).`
   );
 }

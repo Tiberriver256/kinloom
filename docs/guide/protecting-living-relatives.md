@@ -1,5 +1,7 @@
 # Protecting living relatives in your family archive
 
+> **Canonical User Guide:** For step-by-step web instructions, read [How Kinloom protects living relatives](https://tiberriver256.github.io/kinloom/exploring/living-relatives-privacy) in the published Kinloom End-User Guide (source: [`apps/docs/content/docs/exploring/living-relatives-privacy.mdx`](../../apps/docs/content/docs/exploring/living-relatives-privacy.mdx)). This companion guide covers archival cutoff rules, undated historical ancestors, and CLI verification commands.
+
 Sharing family history shouldn't mean putting living relatives' personal details on the open web. Kinloom's **Living Privacy Rule** automatically redacts names, exact birth dates, portraits, home addresses, and private life events for living family members whenever your archive is viewed publicly or exported.
 
 The same privacy rules run across web pages, search results, **Family Tree** views, **Biographies**, **Family Stories**, and GEDCOM exports—so you don't have to hide details by hand in multiple places.
@@ -14,20 +16,21 @@ Kinloom evaluates three rules in order to determine whether a **Person** is prot
 
 If both birth and death dates are blank and no historical events are recorded, Kinloom's public privacy check conservatively treats that undated **Person** as potentially living.
 
-## What family members and public visitors see
+## What family members, guests, and public visitors see
 
-Kinloom supports two archive modes: a **private family archive** (the default, requiring an invite link or signed-in family account) and a **public archive** (open to anyone with the link). Here's how living relatives appear in each mode:
+Kinloom protects living relatives across three access levels: a **signed-in family account** on a private archive (the default), a **temporary guest link** (Family Guest Pass) on a private archive, and a **public archive** (open to anyone with the link). Here's how living relatives appear in each mode:
 
-| Archive detail | Private family archive | Public archive | Description |
-| --- | --- | --- | --- |
-| Name on **People** and **Family Tree** | Full name shown (for example, `Alex Garcia`) | Replaced with `Living`; surname and alternate names cleared | Prevents public search indexing of living relatives |
-| Birth date | Birth year only by default (`b. 1984, living`); month and day hidden | Cleared completely | Protects full dates of birth from identity theft |
-| Portraits and **Photos & Documents** | Stripped by default; uploads linked to living people are blocked | Stripped and blocked | Keeps photos of living relatives off public storage |
-| Street addresses and residence spans | Stripped by default | Stripped | Prevents exposing current or recent home locations |
-| Living-only **Life Timeline** events | Year shown; location and exact date omitted | Hidden completely | Keeps private milestones out of public timelines |
-| Shared events with deceased ancestors | Year shown; location omitted | Living names replaced with `Living`; summary redacted | Preserves ancestor timelines without naming living people |
-| **Biographies** and **Family Stories** | Full text shown to signed-in family members | Living names replaced with `Living`; living links removed | Prevents accidental name leaks in written stories |
-| GEDCOM exports | Marked `1 RESN CONFIDENTIAL`; places and notes omitted | Already-redacted `Living` records omitted by default | Carries privacy flags into external genealogy tools |
+| Archive detail | Lasting family account (private) | Temporary guest link (private) | Public archive | Description |
+| --- | --- | --- | --- | --- |
+| Without sign-in or link | Sign-in screen only (zero names) | Sign-in screen only (zero names) | Deceased records; living shown as `Living` | Blocks anonymous browsing of private family archives |
+| Name on **People** and **Family Tree** | Full name shown (for example, `Alex Garcia`) | Full name shown (read-only) | Replaced with `Living`; surname and alternate names cleared | Prevents public search indexing of living relatives |
+| Birth date | Birth year only by default (`b. 1984, living`); month and day hidden | Birth year only by default (`b. 1984, living`); month and day hidden | Cleared completely | Protects full dates of birth from identity theft |
+| Portraits and **Photos & Documents** | Stripped by default; uploads linked to living people are blocked | Stripped and blocked | Stripped and blocked | Keeps photos of living relatives off storage |
+| Street addresses and residence spans | Stripped by default | Stripped by default | Stripped | Prevents exposing current or recent home locations |
+| Living-only **Life Timeline** events | Year shown; location and exact date omitted | Year shown; location and exact date omitted | Hidden completely | Keeps private milestones out of public timelines |
+| Shared events with deceased ancestors | Year shown; location omitted | Year shown; location omitted | Living names replaced with `Living`; summary redacted | Preserves ancestor timelines without naming living people |
+| **Biographies**, **Family Stories**, and **Family Notes** | Full text shown; members can read and post notes | Full text shown; read-only notes and stories (no posting, podcast, or calendar feeds) | Living names replaced with `Living`; living links removed; no posting | Prevents accidental name leaks in written stories |
+| GEDCOM exports | Marked `1 RESN CONFIDENTIAL`; places and notes omitted | Marked `1 RESN CONFIDENTIAL`; places and notes omitted | Already-redacted `Living` records omitted by default | Carries privacy flags into external genealogy tools |
 
 ## Keeping undated historical ancestors visible with estimated decades
 
@@ -46,7 +49,7 @@ Follow these steps whenever you add a living relative or update a relative's sta
 3. Under **Living status**, select **Living person** or **Deceased ancestor**.
    - When you select **Living person**, Kinloom displays the **Privacy Shield active** notice and clears any recorded death date when you save.
    - When you select **Deceased ancestor**, the **Death date (optional)** field appears so you can record a death date or estimated birth decade.
-4. Select **Save** to record the update in **Revision History**.
+4. Select **Save Changes** (or **Save to Archive** when creating a new record) to record the update in **Revision History**.
 
 ## Verifying redacted public views before sharing
 
