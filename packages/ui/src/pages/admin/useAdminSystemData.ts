@@ -11,23 +11,71 @@ import type {
   SiteUpdateMutationResponse,
   UpdateSiteUpdatePolicyRequest,
 } from '@kinloom/core';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
+import type { AdminSectionTabId } from './AdminSettingsShell.js';
 import { ADMIN_COPY } from './adminCopy.js';
 
 export interface UseAdminSystemDataOptions {
   readonly client: AdminDataSource | null;
   readonly canManageSite: boolean;
+  readonly activeTab?: AdminSectionTabId;
   readonly recordOnboardingSignal: OnboardingContextValue['recordSignal'] | undefined;
+}
+
+type SystemResourceKey = 'siteUpdates' | 'pluginSettings' | 'diagnostics' | 'changelogs' | 'docs';
+
+interface ResourceLoadState {
+  loaded: boolean;
+  stale: boolean;
+}
+
+interface SystemResourceStore {
+  client: AdminDataSource | null;
+  canManageSite: boolean;
+  resources: Record<SystemResourceKey, ResourceLoadState>;
+}
+
+function createInitialResourceState(): Record<SystemResourceKey, ResourceLoadState> {
+  return {
+    siteUpdates: { loaded: false, stale: false },
+    pluginSettings: { loaded: false, stale: false },
+    diagnostics: { loaded: false, stale: false },
+    changelogs: { loaded: false, stale: false },
+    docs: { loaded: false, stale: false },
+  };
+}
+
+function syncResourceStore(
+  store: SystemResourceStore,
+  client: AdminDataSource | null,
+  canManageSite: boolean
+): Record<SystemResourceKey, ResourceLoadState> {
+  if (store.client !== client || store.canManageSite !== canManageSite) {
+    store.client = client;
+    store.canManageSite = canManageSite;
+    store.resources = createInitialResourceState();
+  }
+  return store.resources;
+}
+
+function needsLoad(state: ResourceLoadState): boolean {
+  return !state.loaded || state.stale;
 }
 
 export function useAdminSystemData({
   client,
   canManageSite,
+  activeTab = 'access',
   recordOnboardingSignal,
 }: UseAdminSystemDataOptions) {
   const { subscribePluginSettings, notifyPluginSettingsUpdated } = useKinloomPlugins();
+  const resourceStoreRef = useRef<SystemResourceStore>({
+    client: null,
+    canManageSite: false,
+    resources: createInitialResourceState(),
+  });
 
   const [diagnostics, setDiagnostics] = useState<AdminDiagnosticsReport | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState<boolean>(false);
@@ -58,12 +106,15 @@ export function useAdminSystemData({
   );
 
   const loadDiagnostics = useCallback(async (): Promise<void> => {
+    const resources = syncResourceStore(resourceStoreRef.current, client, canManageSite);
     if (!client?.getSystemDiagnostics || !canManageSite) {
+      resources.diagnostics = { loaded: true, stale: false };
       setDiagnostics(null);
       setDiagnosticsLoading(false);
       setDiagnosticsError(null);
       return;
     }
+    resources.diagnostics = { loaded: true, stale: false };
     setDiagnosticsLoading(true);
     setDiagnosticsError(null);
     try {
@@ -84,12 +135,15 @@ export function useAdminSystemData({
   }, [client, canManageSite, recordOnboardingSignal]);
 
   const loadChangelogs = useCallback(async (): Promise<void> => {
+    const resources = syncResourceStore(resourceStoreRef.current, client, canManageSite);
     if (!client?.getChangelogs || !canManageSite) {
+      resources.changelogs = { loaded: true, stale: false };
       setChangelogs(null);
       setChangelogsLoading(false);
       setChangelogsError(null);
       return;
     }
+    resources.changelogs = { loaded: true, stale: false };
     setChangelogsLoading(true);
     setChangelogsError(null);
     try {
@@ -103,12 +157,15 @@ export function useAdminSystemData({
   }, [client, canManageSite]);
 
   const loadDocs = useCallback(async (): Promise<void> => {
+    const resources = syncResourceStore(resourceStoreRef.current, client, canManageSite);
     if (!client?.getAdminDocs || !canManageSite) {
+      resources.docs = { loaded: true, stale: false };
       setDocs(null);
       setDocsLoading(false);
       setDocsError(null);
       return;
     }
+    resources.docs = { loaded: true, stale: false };
     setDocsLoading(true);
     setDocsError(null);
     try {
@@ -122,12 +179,15 @@ export function useAdminSystemData({
   }, [client, canManageSite]);
 
   const loadPluginSettings = useCallback(async (): Promise<void> => {
+    const resources = syncResourceStore(resourceStoreRef.current, client, canManageSite);
     if (!client?.getPluginSettings || !canManageSite) {
+      resources.pluginSettings = { loaded: true, stale: false };
       setPluginSettings([]);
       setPluginSettingsLoading(false);
       setPluginSettingsError(null);
       return;
     }
+    resources.pluginSettings = { loaded: true, stale: false };
     setPluginSettingsLoading(true);
     setPluginSettingsError(null);
     try {
@@ -139,6 +199,24 @@ export function useAdminSystemData({
       setPluginSettingsLoading(false);
     }
   }, [client, canManageSite]);
+
+  const markSystemResourcesStale = useCallback(
+    (includeChangelogs: boolean): void => {
+      const resources = syncResourceStore(resourceStoreRef.current, client, canManageSite);
+      if (activeTab === 'system') {
+        void loadDiagnostics();
+        if (includeChangelogs) {
+          void loadChangelogs();
+        }
+        return;
+      }
+      resources.diagnostics.stale = true;
+      if (includeChangelogs) {
+        resources.changelogs.stale = true;
+      }
+    },
+    [activeTab, canManageSite, client, loadChangelogs, loadDiagnostics]
+  );
 
   const handleUpdatePluginSettings = useCallback(
     async (pluginId: string, input: PluginSettingsUpdateRequest): Promise<PluginSettingsSnapshot> => {
@@ -155,29 +233,43 @@ export function useAdminSystemData({
         source: 'plugin-settings-section',
       });
       recordOnboardingSignal?.('admin_settings_or_token_saved');
-      void loadDiagnostics();
-      void loadChangelogs();
+      markSystemResourcesStale(true);
       return updated;
     },
-    [client, notifyPluginSettingsUpdated, recordOnboardingSignal, loadDiagnostics, loadChangelogs]
+    [client, markSystemResourcesStale, notifyPluginSettingsUpdated, recordOnboardingSignal]
   );
 
   useEffect(() => {
     return subscribePluginSettings('*', (evt) => {
       if (evt.source === 'plugin-panel') {
-        void loadPluginSettings();
-        void loadDiagnostics();
+        const resources = syncResourceStore(resourceStoreRef.current, client, canManageSite);
+        if (activeTab === 'plugins') {
+          void loadPluginSettings();
+        } else {
+          resources.pluginSettings.stale = true;
+        }
+        markSystemResourcesStale(false);
       }
     });
-  }, [subscribePluginSettings, loadPluginSettings, loadDiagnostics]);
+  }, [
+    activeTab,
+    canManageSite,
+    client,
+    loadPluginSettings,
+    markSystemResourcesStale,
+    subscribePluginSettings,
+  ]);
 
   const loadSiteUpdates = useCallback(async (): Promise<void> => {
+    const resources = syncResourceStore(resourceStoreRef.current, client, canManageSite);
     if (!client?.getSiteUpdates || !canManageSite) {
+      resources.siteUpdates = { loaded: true, stale: false };
       setSiteUpdates(null);
       setSiteUpdatesLoading(false);
       setSiteUpdatesError(null);
       return;
     }
+    resources.siteUpdates = { loaded: true, stale: false };
     setSiteUpdatesLoading(true);
     setSiteUpdatesError(null);
     try {
@@ -191,12 +283,39 @@ export function useAdminSystemData({
   }, [client, canManageSite]);
 
   useEffect(() => {
-    void loadDiagnostics();
-    void loadChangelogs();
-    void loadDocs();
-    void loadPluginSettings();
-    void loadSiteUpdates();
-  }, [loadDiagnostics, loadChangelogs, loadDocs, loadPluginSettings, loadSiteUpdates]);
+    const resources = syncResourceStore(resourceStoreRef.current, client, canManageSite);
+    if (!client || !canManageSite) {
+      return;
+    }
+    if (activeTab === 'updates' && needsLoad(resources.siteUpdates)) {
+      void loadSiteUpdates();
+      return;
+    }
+    if (activeTab === 'plugins' && needsLoad(resources.pluginSettings)) {
+      void loadPluginSettings();
+      return;
+    }
+    if (activeTab === 'system') {
+      if (needsLoad(resources.diagnostics)) {
+        void loadDiagnostics();
+      }
+      if (needsLoad(resources.changelogs)) {
+        void loadChangelogs();
+      }
+      if (needsLoad(resources.docs)) {
+        void loadDocs();
+      }
+    }
+  }, [
+    activeTab,
+    canManageSite,
+    client,
+    loadChangelogs,
+    loadDiagnostics,
+    loadDocs,
+    loadPluginSettings,
+    loadSiteUpdates,
+  ]);
 
   const handleCheckSiteUpdates = useCallback(async (): Promise<void> => {
     if (!client?.checkSiteUpdates) return;
@@ -220,10 +339,10 @@ export function useAdminSystemData({
       }
       const result = await client.applySiteUpdate(input);
       setSiteUpdates(result.status);
-      void loadDiagnostics();
+      markSystemResourcesStale(false);
       return result;
     },
-    [client, loadDiagnostics]
+    [client, markSystemResourcesStale]
   );
 
   const handleRollbackSiteUpdate = useCallback(
@@ -233,10 +352,10 @@ export function useAdminSystemData({
       }
       const result = await client.rollbackSiteUpdate(input);
       setSiteUpdates(result.status);
-      void loadDiagnostics();
+      markSystemResourcesStale(false);
       return result;
     },
-    [client, loadDiagnostics]
+    [client, markSystemResourcesStale]
   );
 
   return {

@@ -94,6 +94,14 @@ const PanelContainer: React.FC<{
 
 const EMPTY_PLUGIN_SETTINGS: readonly PluginSettingsSnapshot[] = [];
 
+function isPanelHidden(activeTab: AdminSectionTabId | undefined, tab: AdminSectionTabId): boolean {
+  return activeTab !== undefined && activeTab !== tab;
+}
+
+function shouldMountPluginsSlot(activeTab: AdminSectionTabId | undefined): boolean {
+  return activeTab === undefined || activeTab === 'plugins';
+}
+
 /**
  * Composable Admin Settings area inside AdminPage.
  * Hosts Updates & Backups, Plugins & Publishing, and Diagnostics & Docs in dedicated tab panels
@@ -146,6 +154,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
 }) => {
   const isTabbed = activeTab !== undefined;
   const panelClass = cx(navStyles, 'admin-tab-panel');
+  const mountPluginsSlot = shouldMountPluginsSlot(activeTab);
 
   return (
     <div data-testid="admin-settings-shell">
@@ -154,7 +163,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
         tabId="admin-tab-updates"
         isTabbed={isTabbed}
         className={panelClass}
-        hidden={isTabbed && activeTab !== 'updates'}
+        hidden={isPanelHidden(activeTab, 'updates')}
       >
         {siteUpdatesSupported &&
           onCheckSiteUpdates &&
@@ -179,7 +188,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
         tabId="admin-tab-plugins"
         isTabbed={isTabbed}
         className={panelClass}
-        hidden={isTabbed && activeTab !== 'plugins'}
+        hidden={isPanelHidden(activeTab, 'plugins')}
       >
         {pluginSettingsSupported && onRefreshPluginSettings && onUpdatePluginSettings && (
           <div id="plugin-settings">
@@ -193,7 +202,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
             />
           </div>
         )}
-        <PluginSlot name="adminSettings" />
+        {mountPluginsSlot && <PluginSlot name="adminSettings" />}
         {extraPanels}
       </PanelContainer>
 
@@ -202,7 +211,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
         tabId="admin-tab-system"
         isTabbed={isTabbed}
         className={panelClass}
-        hidden={isTabbed && activeTab !== 'system'}
+        hidden={isPanelHidden(activeTab, 'system')}
       >
         <SystemDiagnosticsSection
           report={diagnostics}

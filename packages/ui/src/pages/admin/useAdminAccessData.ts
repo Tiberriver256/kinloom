@@ -11,23 +11,26 @@ import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard } from '../../components/shareHelpers.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
+import type { AdminSectionTabId } from './AdminSettingsShell.js';
 import type { AdminConfirmState } from './adminHelpers.js';
 
 export interface UseAdminAccessDataOptions {
   readonly client: AdminDataSource | null;
   readonly canManageSite: boolean;
+  readonly activeTab?: AdminSectionTabId;
   readonly recordOnboardingSignal: OnboardingContextValue['recordSignal'] | undefined;
 }
 
 export function useAdminAccessData({
   client,
   canManageSite,
+  activeTab = 'access',
   recordOnboardingSignal,
 }: UseAdminAccessDataOptions) {
   const [users, setUsers] = useState<readonly UserRecord[]>([]);
   const [invites, setInvites] = useState<readonly InviteRecord[]>([]);
   const [tokens, setTokens] = useState<readonly PublicAgentTokenRecord[]>([]);
-  const [loading, setLoading] = useState<boolean>(Boolean(client && canManageSite));
+  const [loading, setLoading] = useState<boolean>(Boolean(client && canManageSite && activeTab === 'access'));
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<AdminConfirmState | null>(null);
@@ -49,6 +52,7 @@ export function useAdminAccessData({
   const copyTimerRef = useRef<number | null>(null);
   const secretCopyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef<boolean>(true);
+  const loadedKeyRef = useRef<{ client: AdminDataSource; canManageSite: boolean } | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -69,9 +73,11 @@ export function useAdminAccessData({
 
   const loadAll = useCallback(async (): Promise<void> => {
     if (!client || !canManageSite) {
+      loadedKeyRef.current = null;
       setLoading(false);
       return;
     }
+    loadedKeyRef.current = { client, canManageSite };
     setLoading(true);
     setError(null);
     try {
@@ -94,8 +100,22 @@ export function useAdminAccessData({
   }, [client, canManageSite, recordOnboardingSignal]);
 
   useEffect(() => {
+    if (!client || !canManageSite) {
+      loadedKeyRef.current = null;
+      return;
+    }
+    if (activeTab !== 'access') {
+      return;
+    }
+    if (
+      loadedKeyRef.current &&
+      loadedKeyRef.current.client === client &&
+      loadedKeyRef.current.canManageSite === canManageSite
+    ) {
+      return;
+    }
     void loadAll();
-  }, [loadAll]);
+  }, [activeTab, canManageSite, client, loadAll]);
 
   const copyText = (key: string, text: string): void => {
     void copyToClipboard(text).then((ok) => {
