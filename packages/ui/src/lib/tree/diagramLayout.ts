@@ -42,7 +42,7 @@ import {
   type TreeFamilyUnit,
 } from './types.js';
 
-interface ObstacleRect {
+export interface ObstacleRect {
   readonly idx: number;
   readonly left: number;
   readonly right: number;
@@ -113,7 +113,7 @@ function resolveLateralAttachmentSide(unit: TreeFamilyUnit, marriageOrder: numbe
   return 'right';
 }
 
-interface ObstacleSpatialIndex {
+export interface ObstacleSpatialIndex {
   readonly all: readonly ObstacleRect[];
   readonly stripes: ObstacleRect[][];
   readonly stripePrefixMaxRight: Float64Array[];
@@ -121,7 +121,10 @@ interface ObstacleSpatialIndex {
   stamp: number;
 }
 
-function buildObstacleSpatialIndex(all: readonly ObstacleRect[], maxCoordY: number): ObstacleSpatialIndex {
+export function buildObstacleSpatialIndex(
+  all: readonly ObstacleRect[],
+  maxCoordY: number
+): ObstacleSpatialIndex {
   const numStripes = Math.max(1, ((maxCoordY + 256) >> Y_STRIPE_SHIFT) + 2);
   const stripes: ObstacleRect[][] = new Array(numStripes);
   for (let i = 0; i < numStripes; i += 1) {
@@ -158,7 +161,7 @@ function buildObstacleSpatialIndex(all: readonly ObstacleRect[], maxCoordY: numb
   };
 }
 
-function hasAnyVerticalBlocker(
+export function hasAnyVerticalBlocker(
   index: ObstacleSpatialIndex,
   x: number,
   y1: number,
@@ -213,39 +216,333 @@ function hasAnyVerticalBlocker(
   return false;
 }
 
-function queryBandObstacles(
+export function hasAnyHorizontalBlocker(
   index: ObstacleSpatialIndex,
-  minY: number,
-  maxY: number,
+  x1: number,
+  x2: number,
+  y: number,
   skipNodeId1: string | null,
   skipNodeId2: string | null
-): ObstacleRect[] {
+): boolean {
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
   const stripes = index.stripes;
   const lastStripe = stripes.length - 1;
-  const s0 = Math.max(0, Math.min(lastStripe, (minY - OBSTACLE_PAD_Y - 2) >> Y_STRIPE_SHIFT));
-  const s1 = Math.max(0, Math.min(lastStripe, (maxY + OBSTACLE_PAD_Y + 2) >> Y_STRIPE_SHIFT));
-  index.stamp += 1;
-  const stamp = index.stamp;
-  const seen = index.seenStamp;
-  const out: ObstacleRect[] = [];
+  const s = Math.max(0, Math.min(lastStripe, y >> Y_STRIPE_SHIFT));
+  const bucket = stripes[s];
+  if (!bucket || bucket.length === 0) {
+    return false;
+  }
+  const maxR = index.stripePrefixMaxRight[s] as Float64Array;
+  const bLen = bucket.length;
+  if (Number(maxR[bLen - 1]) <= minX) {
+    return false;
+  }
+  // Binary search for the first index whose prefixMaxRight > minX.
+  let lo = 0;
+  let hi = bLen - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (Number(maxR[mid]) <= minX) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  for (let i = lo; i < bLen; i += 1) {
+    const rect = bucket[i] as ObstacleRect;
+    if (rect.left - OBSTACLE_PAD_X >= maxX) {
+      break;
+    }
+    if (
+      minX < rect.right + OBSTACLE_PAD_X &&
+      y >= rect.top - OBSTACLE_PAD_Y &&
+      y <= rect.bottom + OBSTACLE_PAD_Y
+    ) {
+      if (rect.kind === 'node' && (rect.ownerId === skipNodeId1 || rect.ownerId === skipNodeId2)) {
+        continue;
+      }
+      return true;
+    }
+  }
+  return false;
+}
 
-  for (let s = s0; s <= s1; s += 1) {
-    const bucket = stripes[s];
-    if (!bucket) continue;
-    for (const obs of bucket) {
-      if (seen[obs.idx] === stamp) {
-        continue;
+function hasAnyPolylineBlocker(
+  index: ObstacleSpatialIndex,
+  points: readonly DiagramPoint[],
+  skipNodeId1: string | null,
+  skipNodeId2: string | null
+): boolean {
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (!a || !b) continue;
+    if (a.x === b.x) {
+      if (hasAnyVerticalBlocker(index, a.x, a.y, b.y, skipNodeId1, skipNodeId2)) {
+        return true;
       }
-      seen[obs.idx] = stamp;
-      if (obs.kind === 'node' && (obs.ownerId === skipNodeId1 || obs.ownerId === skipNodeId2)) {
-        continue;
-      }
-      if (obs.bottom >= minY - OBSTACLE_PAD_Y && obs.top <= maxY + OBSTACLE_PAD_Y) {
-        out.push(obs);
+    } else if (a.y === b.y) {
+      if (hasAnyHorizontalBlocker(index, a.x, b.x, a.y, skipNodeId1, skipNodeId2)) {
+        return true;
       }
     }
   }
-  return out;
+  return false;
+}
+
+interface VerticalBlockerBounds {
+  readonly top: number;
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+}
+
+export function findVerticalBlockerBounds(
+  index: ObstacleSpatialIndex,
+  x: number,
+  y1: number,
+  y2: number,
+  skipNodeId1: string | null,
+  skipNodeId2: string | null
+): VerticalBlockerBounds | null {
+  const minY = Math.min(y1, y2);
+  const maxY = Math.max(y1, y2);
+  const stripes = index.stripes;
+  const prefixMaxRights = index.stripePrefixMaxRight;
+  const lastStripe = stripes.length - 1;
+  const s0 = Math.max(0, Math.min(lastStripe, minY >> Y_STRIPE_SHIFT));
+  const s1 = Math.max(0, Math.min(lastStripe, maxY >> Y_STRIPE_SHIFT));
+
+  let found = false;
+  let top = Number.POSITIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  let left = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+
+  for (let s = s0; s <= s1; s += 1) {
+    const bucket = stripes[s];
+    if (!bucket || bucket.length === 0) continue;
+    const maxR = prefixMaxRights[s] as Float64Array;
+    const bLen = bucket.length;
+    if (Number(maxR[bLen - 1]) < x) {
+      continue;
+    }
+    let lo = 0;
+    let hi = bLen - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (Number(maxR[mid]) < x) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    for (let i = lo; i < bLen; i += 1) {
+      const rect = bucket[i] as ObstacleRect;
+      if (rect.left - OBSTACLE_PAD_X > x) {
+        break;
+      }
+      if (
+        x <= rect.right + OBSTACLE_PAD_X &&
+        maxY > rect.top + OBSTACLE_PAD_Y &&
+        minY < rect.bottom - OBSTACLE_PAD_Y
+      ) {
+        if (rect.kind === 'node' && (rect.ownerId === skipNodeId1 || rect.ownerId === skipNodeId2)) {
+          continue;
+        }
+        found = true;
+        if (rect.top < top) top = rect.top;
+        if (rect.bottom > bottom) bottom = rect.bottom;
+        if (rect.left < left) left = rect.left;
+        if (rect.right > right) right = rect.right;
+      }
+    }
+  }
+  return found ? { top, bottom, left, right } : null;
+}
+
+export interface CorridorSpanIndex {
+  readonly corridors: Int32Array;
+  readonly maxObsRight: number;
+}
+
+export function getCorridorSpanIndex(
+  spatialIndex: ObstacleSpatialIndex,
+  y1: number,
+  y2: number,
+  maxContentX: number,
+  cache: Map<number, CorridorSpanIndex>
+): CorridorSpanIndex {
+  const minY = Math.min(y1, y2);
+  const maxY = Math.max(y1, y2);
+  const stripes = spatialIndex.stripes;
+  const numStripes = stripes.length;
+  const lastStripe = numStripes - 1;
+  const s0 = Math.max(0, Math.min(lastStripe, minY >> Y_STRIPE_SHIFT));
+  const s1 = Math.max(0, Math.min(lastStripe, maxY >> Y_STRIPE_SHIFT));
+  const cacheKey = s0 * numStripes + s1;
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  let spanObstacles: readonly ObstacleRect[];
+  let maxObsRight = maxContentX;
+  if (s0 === s1) {
+    spanObstacles = stripes[s0] ?? [];
+    const maxR = spatialIndex.stripePrefixMaxRight[s0];
+    if (maxR && maxR.length > 0) {
+      const rightEdge = Number(maxR[maxR.length - 1]) - OBSTACLE_PAD_X;
+      if (rightEdge > maxObsRight) maxObsRight = rightEdge;
+    }
+  } else {
+    spatialIndex.stamp += 1;
+    const stamp = spatialIndex.stamp;
+    const seen = spatialIndex.seenStamp;
+    const merged: ObstacleRect[] = [];
+    for (let s = s0; s <= s1; s += 1) {
+      const bucket = stripes[s];
+      if (!bucket || bucket.length === 0) continue;
+      const maxR = spatialIndex.stripePrefixMaxRight[s];
+      if (maxR && maxR.length > 0) {
+        const rightEdge = Number(maxR[maxR.length - 1]) - OBSTACLE_PAD_X;
+        if (rightEdge > maxObsRight) maxObsRight = rightEdge;
+      }
+      for (const obs of bucket) {
+        if (seen[obs.idx] === stamp) continue;
+        seen[obs.idx] = stamp;
+        merged.push(obs);
+      }
+    }
+    merged.sort((a, b) => a.left - b.left || a.idx - b.idx);
+    spanObstacles = merged;
+  }
+
+  const rawXs: number[] = [MIN_SAFE_CORRIDOR_X];
+  const outerRightBase = Math.round(maxContentX + 16);
+  for (let slot = 0; slot < 12; slot += 1) {
+    rawXs.push(outerRightBase + slot * 10);
+  }
+  for (let i = 0; i < spanObstacles.length; i += 1) {
+    const cur = spanObstacles[i] as ObstacleRect;
+    const leftCand = Math.round(cur.left - 10);
+    if (leftCand >= MIN_SAFE_CORRIDOR_X) {
+      rawXs.push(leftCand);
+    }
+    const rightCand = Math.round(cur.right + 10);
+    if (rightCand >= MIN_SAFE_CORRIDOR_X) {
+      rawXs.push(rightCand);
+    }
+    if (i + 1 < spanObstacles.length) {
+      const nxt = spanObstacles[i + 1] as ObstacleRect;
+      if (nxt.left - cur.right >= 12) {
+        const midCand = Math.round((cur.right + nxt.left) / 2);
+        if (midCand >= MIN_SAFE_CORRIDOR_X) {
+          rawXs.push(midCand);
+        }
+      }
+    }
+  }
+
+  rawXs.sort((a, b) => a - b);
+  let uniqueCount = 0;
+  for (let i = 0; i < rawXs.length; i += 1) {
+    const val = Number(rawXs[i]);
+    if (uniqueCount === 0 || val !== Number(rawXs[uniqueCount - 1])) {
+      rawXs[uniqueCount] = val;
+      uniqueCount += 1;
+    }
+  }
+  const corridors = new Int32Array(uniqueCount);
+  for (let i = 0; i < uniqueCount; i += 1) {
+    corridors[i] = Number(rawXs[i]);
+  }
+
+  const entry: CorridorSpanIndex = { corridors, maxObsRight };
+  cache.set(cacheKey, entry);
+  return entry;
+}
+
+export function findBestClearCorridor(
+  corridors: Int32Array,
+  preferredX: number,
+  usedCorridorCounts: ReadonlyMap<number, number>,
+  isClear: (candX: number) => boolean
+): number | null {
+  const n = corridors.length;
+  if (n === 0) {
+    return null;
+  }
+  // Binary search for the first index with corridors[idx] >= preferredX.
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (Number(corridors[mid]) < preferredX) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+
+  let leftIdx = lo - 1;
+  let rightIdx = lo;
+  let bestX: number | null = null;
+  let bestCost = Number.POSITIVE_INFINITY;
+
+  while (leftIdx >= 0 || rightIdx < n) {
+    let candX: number;
+    let dist: number;
+    if (leftIdx < 0) {
+      candX = Number(corridors[rightIdx]);
+      dist = candX - preferredX;
+      rightIdx += 1;
+    } else if (rightIdx >= n) {
+      candX = Number(corridors[leftIdx]);
+      dist = preferredX - candX;
+      leftIdx -= 1;
+    } else {
+      const lx = Number(corridors[leftIdx]);
+      const rx = Number(corridors[rightIdx]);
+      const dL = preferredX - lx;
+      const dR = rx - preferredX;
+      // Break equal geometric distance ties left-first (smaller X wins tie-break).
+      if (dL <= dR) {
+        candX = lx;
+        dist = dL;
+        leftIdx -= 1;
+      } else {
+        candX = rx;
+        dist = dR;
+        rightIdx += 1;
+      }
+    }
+
+    // Branch-and-bound: every remaining candidate has |x - preferredX| >= dist
+    // and non-negative usage penalty, so no remaining candidate can beat bestCost.
+    if (dist > bestCost) {
+      break;
+    }
+
+    const usePenalty = (usedCorridorCounts.get(candX) ?? 0) * 14;
+    const candCost = dist + usePenalty;
+    if (candCost > bestCost || (candCost === bestCost && bestX !== null && candX >= bestX)) {
+      continue;
+    }
+
+    if (isClear(candX)) {
+      bestX = candX;
+      bestCost = candCost;
+      // If this clear candidate has zero usage penalty and is <= preferredX,
+      // no remaining candidate can have lower cost or smaller X at equal cost.
+      if (usePenalty === 0 && candX <= preferredX) {
+        break;
+      }
+    }
+  }
+
+  return bestX;
 }
 
 function collapsePoints(raw: readonly DiagramPoint[]): DiagramPoint[] {
@@ -272,146 +569,6 @@ function collapsePoints(raw: readonly DiagramPoint[]): DiagramPoint[] {
   return out;
 }
 
-function verticalSegmentHitsRect(x: number, y1: number, y2: number, rect: ObstacleRect): boolean {
-  const minY = Math.min(y1, y2);
-  const maxY = Math.max(y1, y2);
-  return (
-    x >= rect.left - OBSTACLE_PAD_X &&
-    x <= rect.right + OBSTACLE_PAD_X &&
-    maxY > rect.top + OBSTACLE_PAD_Y &&
-    minY < rect.bottom - OBSTACLE_PAD_Y
-  );
-}
-
-function horizontalSegmentHitsRect(x1: number, x2: number, y: number, rect: ObstacleRect): boolean {
-  const minX = Math.min(x1, x2);
-  const maxX = Math.max(x1, x2);
-  return (
-    y >= rect.top - OBSTACLE_PAD_Y &&
-    y <= rect.bottom + OBSTACLE_PAD_Y &&
-    maxX > rect.left - OBSTACLE_PAD_X &&
-    minX < rect.right + OBSTACLE_PAD_X
-  );
-}
-
-function findBlockingObstaclesOnVertical(
-  x: number,
-  y1: number,
-  y2: number,
-  obstacles: readonly ObstacleRect[]
-): ObstacleRect[] {
-  const blockers: ObstacleRect[] = [];
-  for (const obs of obstacles) {
-    if (verticalSegmentHitsRect(x, y1, y2, obs)) {
-      blockers.push(obs);
-    }
-  }
-  return blockers;
-}
-
-function hasBlockingObstacleOnVertical(
-  x: number,
-  y1: number,
-  y2: number,
-  obstacles: readonly ObstacleRect[]
-): boolean {
-  for (const obs of obstacles) {
-    if (verticalSegmentHitsRect(x, y1, y2, obs)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function hasHorizontalCollision(
-  x1: number,
-  x2: number,
-  y: number,
-  obstacles: readonly ObstacleRect[]
-): boolean {
-  for (const obs of obstacles) {
-    if (horizontalSegmentHitsRect(x1, x2, y, obs)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function polylineHitsAnyObstacle(
-  points: readonly DiagramPoint[],
-  obstacles: readonly ObstacleRect[]
-): boolean {
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const a = points[i];
-    const b = points[i + 1];
-    if (!a || !b) continue;
-    if (a.x === b.x) {
-      if (hasBlockingObstacleOnVertical(a.x, a.y, b.y, obstacles)) {
-        return true;
-      }
-    } else if (a.y === b.y) {
-      if (hasHorizontalCollision(a.x, b.x, a.y, obstacles)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function collectCorridorCandidates(params: {
-  readonly preferredX: number;
-  readonly y1: number;
-  readonly y2: number;
-  readonly obstacles: readonly ObstacleRect[];
-  readonly maxContentX: number;
-  readonly usedCorridorCounts: ReadonlyMap<number, number>;
-}): number[] {
-  const { preferredX, y1, y2, obstacles, maxContentX, usedCorridorCounts } = params;
-  const minY = Math.min(y1, y2);
-  const maxY = Math.max(y1, y2);
-  const relevant: ObstacleRect[] = [];
-  for (const obs of obstacles) {
-    if (maxY > obs.top + OBSTACLE_PAD_Y && minY < obs.bottom - OBSTACLE_PAD_Y) {
-      relevant.push(obs);
-    }
-  }
-  relevant.sort((a, b) => a.left - b.left);
-
-  const candidates = new Set<number>();
-  for (const obs of relevant) {
-    candidates.add(Math.round(obs.left - 10));
-    candidates.add(Math.round(obs.right + 10));
-  }
-
-  for (let i = 0; i < relevant.length - 1; i += 1) {
-    const cur = relevant[i];
-    const nxt = relevant[i + 1];
-    if (!cur || !nxt) continue;
-    const gapLeft = cur.right;
-    const gapRight = nxt.left;
-    if (gapRight - gapLeft >= 12) {
-      candidates.add(Math.round((gapLeft + gapRight) / 2));
-    }
-  }
-
-  candidates.add(MIN_SAFE_CORRIDOR_X);
-  const outerRightBase = Math.round(maxContentX + 16);
-  for (let slot = 0; slot < 12; slot += 1) {
-    candidates.add(outerRightBase + slot * 10);
-  }
-
-  return [...candidates].toSorted((a, b) => {
-    const usePenaltyA = (usedCorridorCounts.get(a) ?? 0) * 14;
-    const usePenaltyB = (usedCorridorCounts.get(b) ?? 0) * 14;
-    const costA = Math.abs(a - preferredX) + usePenaltyA;
-    const costB = Math.abs(b - preferredX) + usePenaltyB;
-    if (costA !== costB) {
-      return costA - costB;
-    }
-    return a - b;
-  });
-}
-
 function routeStemAroundObstacles(params: {
   readonly hubX: number;
   readonly hubY: number;
@@ -419,6 +576,7 @@ function routeStemAroundObstacles(params: {
   readonly rowBottomOfParentsY: number;
   readonly preferredSideX: number;
   readonly spatialIndex: ObstacleSpatialIndex;
+  readonly corridorSpanCache: Map<number, CorridorSpanIndex>;
   readonly skipParent1: string | null;
   readonly skipParent2: string | null;
   readonly maxContentX: number;
@@ -431,13 +589,15 @@ function routeStemAroundObstacles(params: {
     rowBottomOfParentsY,
     preferredSideX,
     spatialIndex,
+    corridorSpanCache,
     skipParent1,
     skipParent2,
     maxContentX,
     usedCorridorCounts,
   } = params;
 
-  if (!hasAnyVerticalBlocker(spatialIndex, hubX, hubY, busY, skipParent1, skipParent2)) {
+  const blockerBounds = findVerticalBlockerBounds(spatialIndex, hubX, hubY, busY, skipParent1, skipParent2);
+  if (!blockerBounds) {
     const rx = Math.round(hubX);
     const ry1 = Math.round(hubY);
     const ry2 = Math.round(busY);
@@ -449,65 +609,47 @@ function routeStemAroundObstacles(params: {
         ];
   }
 
-  const minBandY = Math.min(hubY, busY);
-  const maxBandY = Math.max(hubY, busY) + 16;
-  const obstacles = queryBandObstacles(spatialIndex, minBandY, maxBandY, skipParent1, skipParent2);
-  const blockers = findBlockingObstaclesOnVertical(hubX, hubY, busY, obstacles);
-  const firstBlocker = blockers[0];
-  if (!firstBlocker) {
-    return collapsePoints([
-      { x: hubX, y: hubY },
-      { x: hubX, y: busY },
-    ]);
-  }
+  const detourTopY = Math.round(Math.max(hubY + 4, Math.min(rowBottomOfParentsY + 8, blockerBounds.top - 8)));
+  const detourBottomY = Math.round(Math.min(busY, blockerBounds.bottom + 8));
 
-  let blockTop = firstBlocker.top;
-  let blockBottom = firstBlocker.bottom;
-  let blockLeft = firstBlocker.left;
-  let blockRight = firstBlocker.right;
-  for (let i = 1; i < blockers.length; i += 1) {
-    const b = blockers[i];
-    if (!b) continue;
-    if (b.top < blockTop) blockTop = b.top;
-    if (b.bottom > blockBottom) blockBottom = b.bottom;
-    if (b.left < blockLeft) blockLeft = b.left;
-    if (b.right > blockRight) blockRight = b.right;
-  }
-
-  const detourTopY = Math.round(Math.max(hubY + 4, Math.min(rowBottomOfParentsY + 8, blockTop - 8)));
-  const detourBottomY = Math.round(Math.min(busY, blockBottom + 8));
+  const isStemCorridorClear = (candX: number): boolean =>
+    !hasAnyVerticalBlocker(spatialIndex, candX, detourTopY, detourBottomY, skipParent1, skipParent2) &&
+    !hasAnyHorizontalBlocker(spatialIndex, hubX, candX, detourTopY, skipParent1, skipParent2) &&
+    !hasAnyHorizontalBlocker(spatialIndex, candX, hubX, detourBottomY, skipParent1, skipParent2);
 
   const primaryCandidates = [
-    Math.round(blockRight + 10),
-    Math.round(blockLeft - 10),
-    Math.round(blockRight + 18),
-    Math.round(blockLeft - 18),
+    Math.round(blockerBounds.right + 10),
+    Math.round(blockerBounds.left - 10),
+    Math.round(blockerBounds.right + 18),
+    Math.round(blockerBounds.left - 18),
   ].toSorted((a, b) => Math.abs(a - preferredSideX) - Math.abs(b - preferredSideX));
 
-  const fallbackCandidates = collectCorridorCandidates({
-    preferredX: preferredSideX,
-    y1: detourTopY,
-    y2: detourBottomY,
-    obstacles,
-    maxContentX,
-    usedCorridorCounts,
-  });
-
-  const allCandidates = [...new Set([...primaryCandidates, ...fallbackCandidates])];
-  let chosenX = Math.round(maxContentX + 24);
-
-  for (const candX of allCandidates) {
+  let chosenX: number | null = null;
+  for (const candX of primaryCandidates) {
     if (candX < MIN_SAFE_CORRIDOR_X) {
       continue;
     }
-    if (
-      !hasBlockingObstacleOnVertical(candX, detourTopY, detourBottomY, obstacles) &&
-      !hasHorizontalCollision(hubX, candX, detourTopY, obstacles) &&
-      !hasHorizontalCollision(candX, hubX, detourBottomY, obstacles)
-    ) {
+    if (isStemCorridorClear(candX)) {
       chosenX = candX;
       break;
     }
+  }
+
+  if (chosenX === null) {
+    const corridorSpan = getCorridorSpanIndex(
+      spatialIndex,
+      detourTopY,
+      detourBottomY,
+      maxContentX,
+      corridorSpanCache
+    );
+    chosenX =
+      findBestClearCorridor(
+        corridorSpan.corridors,
+        preferredSideX,
+        usedCorridorCounts,
+        isStemCorridorClear
+      ) ?? Math.round(maxContentX + 24);
   }
 
   usedCorridorCounts.set(chosenX, (usedCorridorCounts.get(chosenX) ?? 0) + 1);
@@ -545,8 +687,6 @@ function routeMultiGenDropThroughCorridors(params: {
     return null;
   }
 
-  const obstacles = queryBandObstacles(spatialIndex, Math.min(busY, toY), Math.max(busY, toY), childId, null);
-
   const buildPathWithEntryY = (entryY: number): DiagramPoint[] => {
     const pts: DiagramPoint[] = [{ x: firstCorridorX, y: busY }];
     for (let i = 0; i < corridorXs.length - 1; i += 1) {
@@ -581,7 +721,7 @@ function routeMultiGenDropThroughCorridors(params: {
 
   for (const entryY of entryCandidates) {
     const candidate = buildPathWithEntryY(entryY);
-    if (!polylineHitsAnyObstacle(candidate, obstacles)) {
+    if (!hasAnyPolylineBlocker(spatialIndex, candidate, childId, null)) {
       return candidate;
     }
   }
@@ -595,10 +735,21 @@ function routeChildDropAroundObstacles(params: {
   readonly toY: number;
   readonly childId: string;
   readonly spatialIndex: ObstacleSpatialIndex;
+  readonly corridorSpanCache: Map<number, CorridorSpanIndex>;
   readonly maxContentX: number;
   readonly usedCorridorCounts: Map<number, number>;
 }): DiagramPoint[] {
-  const { dropX, targetX, busY, toY, childId, spatialIndex, maxContentX, usedCorridorCounts } = params;
+  const {
+    dropX,
+    targetX,
+    busY,
+    toY,
+    childId,
+    spatialIndex,
+    corridorSpanCache,
+    maxContentX,
+    usedCorridorCounts,
+  } = params;
 
   if (dropX === targetX && !hasAnyVerticalBlocker(spatialIndex, dropX, busY, toY, childId, null)) {
     const rx = Math.round(dropX);
@@ -612,14 +763,6 @@ function routeChildDropAroundObstacles(params: {
         ];
   }
 
-  const obstacles = queryBandObstacles(spatialIndex, Math.min(busY, toY), Math.max(busY, toY), childId, null);
-  if (dropX === targetX && !hasBlockingObstacleOnVertical(dropX, busY, toY, obstacles)) {
-    return collapsePoints([
-      { x: dropX, y: busY },
-      { x: dropX, y: toY },
-    ]);
-  }
-
   const primaryReturnY = Math.round(Math.max(busY, toY - 10));
   const returnYCandidates = [
     primaryReturnY,
@@ -628,45 +771,38 @@ function routeChildDropAroundObstacles(params: {
     Math.round(Math.max(busY, toY - 4)),
   ];
 
-  const candidates = collectCorridorCandidates({
-    preferredX: targetX,
-    y1: busY,
-    y2: primaryReturnY,
-    obstacles,
+  const corridorSpan = getCorridorSpanIndex(
+    spatialIndex,
+    busY,
+    primaryReturnY,
     maxContentX,
-    usedCorridorCounts,
-  });
+    corridorSpanCache
+  );
 
   for (const returnY of returnYCandidates) {
-    for (const candX of candidates) {
-      if (candX < MIN_SAFE_CORRIDOR_X) {
-        continue;
-      }
-      if (
-        !hasBlockingObstacleOnVertical(candX, busY, returnY, obstacles) &&
-        !hasHorizontalCollision(dropX, candX, busY, obstacles) &&
-        !hasHorizontalCollision(candX, targetX, returnY, obstacles)
-      ) {
-        usedCorridorCounts.set(candX, (usedCorridorCounts.get(candX) ?? 0) + 1);
-        return collapsePoints([
-          { x: dropX, y: busY },
-          { x: candX, y: busY },
-          { x: candX, y: returnY },
-          { x: targetX, y: returnY },
-          { x: targetX, y: toY },
-        ]);
-      }
+    const chosenX = findBestClearCorridor(
+      corridorSpan.corridors,
+      targetX,
+      usedCorridorCounts,
+      (candX) =>
+        !hasAnyVerticalBlocker(spatialIndex, candX, busY, returnY, childId, null) &&
+        !hasAnyHorizontalBlocker(spatialIndex, dropX, candX, busY, childId, null) &&
+        !hasAnyHorizontalBlocker(spatialIndex, candX, targetX, returnY, childId, null)
+    );
+    if (chosenX !== null) {
+      usedCorridorCounts.set(chosenX, (usedCorridorCounts.get(chosenX) ?? 0) + 1);
+      return collapsePoints([
+        { x: dropX, y: busY },
+        { x: chosenX, y: busY },
+        { x: chosenX, y: returnY },
+        { x: targetX, y: returnY },
+        { x: targetX, y: toY },
+      ]);
     }
   }
 
   // Guaranteed clear outer corridor past the rightmost obstacle in the band.
-  let maxObsRight = maxContentX;
-  for (const obs of obstacles) {
-    if (obs.right > maxObsRight) {
-      maxObsRight = obs.right;
-    }
-  }
-  const outerX = Math.round(maxObsRight + 16 + (usedCorridorCounts.size % 6) * 8);
+  const outerX = Math.round(corridorSpan.maxObsRight + 16 + (usedCorridorCounts.size % 6) * 8);
   const safeReturnY = primaryReturnY;
   usedCorridorCounts.set(outerX, (usedCorridorCounts.get(outerX) ?? 0) + 1);
   return collapsePoints([
@@ -857,6 +993,7 @@ function buildOrthogonalBuses(params: {
 
   const buses: DiagramOrthogonalBus[] = [];
   const usedCorridorCounts = new Map<number, number>();
+  const corridorSpanCache = new Map<number, CorridorSpanIndex>();
 
   for (const gen of orderedGens) {
     const drafts = draftsByGen.get(gen);
@@ -904,6 +1041,7 @@ function buildOrthogonalBuses(params: {
         rowBottomOfParentsY,
         preferredSideX: meanChildX,
         spatialIndex,
+        corridorSpanCache,
         skipParent1: union.primaryPartnerId,
         skipParent2: union.secondaryPartnerId,
         maxContentX,
@@ -935,6 +1073,7 @@ function buildOrthogonalBuses(params: {
             toY: drop.toY,
             childId: drop.childId,
             spatialIndex,
+            corridorSpanCache,
             maxContentX,
             usedCorridorCounts,
           });
