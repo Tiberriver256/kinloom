@@ -6,6 +6,7 @@
   box-shadow: none;
   padding: 0 0 22px;
   margin-bottom: 24px;
+  scroll-margin-top: calc(var(--shell-chrome-offset, var(--topbar-height)) + 16px);
 }
 
 .person-media-header {
@@ -31,6 +32,45 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.person-media-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: var(--control-height-touch);
+  min-height: 36px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.person-media-add-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+.person-media-add-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-action-primary);
+  background: var(--surface-action-primary);
+  color: var(--text-on-action-primary);
+  line-height: 1;
+  transition:
+    background-color 140ms ease-out,
+    opacity 140ms ease-out;
 }
 
 /* Portrait-Over-Time Spine */
@@ -605,6 +645,11 @@ button.person-media-show-all-btn:focus-visible {
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .person-media-add-btn:hover .person-media-add-cap {
+    background: var(--surface-action-primary-hover);
+    opacity: 0.92;
+  }
+
   button.person-media-show-all-btn:hover {
     background: var(--surface-linen);
     border-color: var(--surface-header);
@@ -648,6 +693,7 @@ button.person-media-show-all-btn:focus-visible {
 }
 
 @media (max-width: 768px) {
+  .person-media-add-btn,
   button.person-media-show-all-btn,
   .person-media-filter-pill,
   .folio-view-btn {

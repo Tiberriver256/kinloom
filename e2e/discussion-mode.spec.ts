@@ -325,7 +325,7 @@ test('1. Reading Mode default, zero chrome noise, and static demo silence', asyn
   await page.goto(`${STATIC_DEMO_ORIGIN}/person/abraham-lincoln-1809`);
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Family discussion controls' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /Discussion Mode/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Discuss\b/ })).toHaveCount(0);
   await expect(page.locator('mark')).toHaveCount(0);
   expect(staticDiscussionRequests).toEqual([]);
   expect(staticErrors.consoleErrors).toEqual([]);
@@ -339,9 +339,11 @@ test('1. Reading Mode default, zero chrome noise, and static demo silence', asyn
   await applyTheme(page, 'light');
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
 
-  const callout = page.getByRole('region', { name: 'Family discussion controls' });
-  await expect(callout).toBeVisible();
-  const toggleBtn = callout.getByRole('button', { name: 'Turn on Discussion Mode' });
+  const actionStrip = page.getByRole('region', {
+    name: /Contribute to Abraham Lincoln|Actions for Abraham Lincoln/,
+  });
+  await expect(actionStrip).toBeVisible();
+  const toggleBtn = actionStrip.getByRole('button', { name: /^Discuss\b/ });
   await expect(toggleBtn).toBeVisible();
   await expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
 
@@ -371,7 +373,7 @@ test('2. Viewer role boundaries, URL sync, real mouse text selection, comment, r
   await applyTheme(page, 'light');
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: /Research Queue/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Edit Page' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Add Photo' })).toHaveCount(0);
 
   const researchApiRes = await page.request.get(`${wiki.baseUrl}/api/research-requests`);
@@ -386,13 +388,10 @@ test('2. Viewer role boundaries, URL sync, real mouse text selection, comment, r
   await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
 
-  const toggleBtn = page.getByRole('button', { name: 'Turn on Discussion Mode' });
+  const toggleBtn = page.getByRole('button', { name: /^Discuss\b/ });
   await toggleBtn.click();
   await expect(page).toHaveURL(/\?discussion=1/);
-  await expect(page.getByRole('button', { name: 'Exit Discussion Mode' })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  await expect(page.getByRole('button', { name: /^Discuss\b/ })).toHaveAttribute('aria-pressed', 'true');
   const rail = page.getByRole('complementary', { name: 'Family discussions margin' });
   await expect(rail).toBeVisible();
 
@@ -487,9 +486,7 @@ test('2. Viewer role boundaries, URL sync, real mouse text selection, comment, r
   await assertNoHorizontalOverflow(page, 'person discussion mobile 390');
   await assertAxeClean(page, 'person discussion mobile 390');
   await assertTouchTargetsAtLeast44px(
-    page
-      .locator('main button:visible')
-      .filter({ hasText: /Exit Discussion Mode|Reply|Delete|Comment on section/ }),
+    page.locator('main button:visible').filter({ hasText: /^Discuss\b|Reply|Delete|Comment on section/ }),
     'person discussion mobile buttons'
   );
   await captureScreenshot(page, '04-person-discussion-mobile-390.png', false);
@@ -559,13 +556,10 @@ test('3. Keyboard-only commenting, aria-live announcements, and keyboard highlig
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
 
   // Toggle Discussion Mode via keyboard Space/Enter
-  const toggleBtn = page.getByRole('button', { name: 'Turn on Discussion Mode' });
+  const toggleBtn = page.getByRole('button', { name: /^Discuss\b/ });
   await toggleBtn.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Exit Discussion Mode' })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  await expect(page.getByRole('button', { name: /^Discuss\b/ })).toHaveAttribute('aria-pressed', 'true');
 
   if (await page.getByRole('button', { name: 'Read full biography' }).isVisible()) {
     await page.getByRole('button', { name: 'Read full biography' }).focus();
@@ -1201,7 +1195,7 @@ test('7. Read-only guest pass (invite_viewer) in Discussion Mode and Admin viewe
 
   await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
   await applyTheme(page, 'light');
-  await page.getByRole('button', { name: 'Turn on Discussion Mode' }).click();
+  await page.getByRole('button', { name: /^Discuss\b/ }).click();
   if (await page.getByRole('button', { name: 'Read full biography' }).isVisible()) {
     await page.getByRole('button', { name: 'Read full biography' }).click();
   }

@@ -1518,7 +1518,7 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       role: 'editor' as const,
     };
 
-    // 1. Sharing a living person from PersonPage WikiActionBar suppresses full_name and displays privacy cue
+    // 1. Sharing a living person from PersonPage ExplorerTopBar suppresses full_name and displays privacy cue (no duplicate Person header Share button)
     const personView = renderIntoDom(
       <MemoryRouter initialEntries={['/person/sidney-jones']}>
         <ArchiveProvider
@@ -1534,15 +1534,15 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       </MemoryRouter>
     );
     try {
-      const sharePageBtn = (await waitForLazySelector(
-        personView.container,
-        '[data-testid="share-page-btn"]'
-      )) as HTMLButtonElement | null;
-      expect(sharePageBtn).not.toBeNull();
-      expect(sharePageBtn?.getAttribute('aria-label')).toBe('Share this page');
+      expect(personView.container.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+      const topBarShareBtn = personView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="topbar-share-desktop-btn"]'
+      );
+      expect(topBarShareBtn).not.toBeNull();
+      expect(topBarShareBtn?.getAttribute('aria-label')).toBe('Share this page');
 
       await act(async () => {
-        sharePageBtn?.click();
+        topBarShareBtn?.click();
         await Promise.resolve();
       });
       const modal = await waitForLazySelector(document.body, '[data-testid="share-invite-modal"]');

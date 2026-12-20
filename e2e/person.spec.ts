@@ -6,7 +6,7 @@ test('person profile displays vital facts, compositional pronunciation, residenc
 }) => {
   await page.goto('/person/abraham-lincoln-1809');
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
-  await expect(page.getByText('1809-02-12 – 1865-04-15')).toBeVisible();
+  await expect(page.getByText('Feb 12, 1809 – Apr 15, 1865')).toBeVisible();
 
   // Compositional full-name pronunciation renders cleanly without single-word prefix clutter
   const fullPron = page.locator('.person-pronunciation-row .pronunciation-badge');
@@ -87,7 +87,7 @@ test('index page exports filtered GEDCOM 7 with configured source name', async (
 test('compact person header places Biography above the fold on mobile and desktop with collapsible Family & Residences disclosure', async ({
   page,
 }) => {
-  // 1. Mobile 390x844: Biography starts above fold, header <= 320px, single-line pronunciation, collapsed disclosure
+  // 1. Mobile 390x844: Biography starts above fold (<= 410px), Explore compass trigger, inline speaker popover, collapsed disclosure
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/person/abraham-lincoln-1809');
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
@@ -98,24 +98,40 @@ test('compact person header places Biography above the fold on mobile and deskto
   await expect(toggle).toContainText('Family & Residences');
   await expect(toggle).toContainText('7 relatives · 3 places');
 
+  const speakerBtn = page.getByRole('button', { name: /Pronunciation for Abraham Lincoln/i });
+  await expect(speakerBtn).toBeVisible();
+  const exploreBtn = page.getByRole('button', { name: /Explore Abraham Lincoln/i });
+  await expect(exploreBtn).toBeVisible();
+
   const mobileMetrics = await page.evaluate(() => {
     const header = document.querySelector('.person-header');
     const bio = document.querySelector('section[aria-label="Biography"]');
-    const pronRow = document.querySelector('.pronunciation-primary-row');
+    const speaker = document.querySelector('.person-speaker-inline-btn');
     const toggleBtn = document.querySelector('.person-family-disclosure-toggle');
     return {
       overflow: document.documentElement.scrollWidth - window.innerWidth,
       headerHeight: header ? Math.round(header.getBoundingClientRect().height) : 999,
       bioTop: bio ? Math.round(bio.getBoundingClientRect().top) : 999,
-      pronRowHeight: pronRow ? Math.round(pronRow.getBoundingClientRect().height) : 999,
+      speakerWidth: speaker ? Math.round(speaker.getBoundingClientRect().width) : 0,
+      speakerHeight: speaker ? Math.round(speaker.getBoundingClientRect().height) : 0,
       toggleHeight: toggleBtn ? Math.round(toggleBtn.getBoundingClientRect().height) : 0,
     };
   });
   expect(mobileMetrics.overflow).toBeLessThanOrEqual(0);
-  expect(mobileMetrics.headerHeight).toBeLessThanOrEqual(320);
-  expect(mobileMetrics.bioTop).toBeLessThanOrEqual(520);
-  expect(mobileMetrics.pronRowHeight).toBeLessThanOrEqual(48);
+  expect(mobileMetrics.headerHeight).toBeLessThanOrEqual(240);
+  expect(mobileMetrics.bioTop).toBeLessThanOrEqual(410);
+  expect(mobileMetrics.speakerWidth).toBeGreaterThanOrEqual(44);
+  expect(mobileMetrics.speakerHeight).toBeGreaterThanOrEqual(44);
   expect(mobileMetrics.toggleHeight).toBeGreaterThanOrEqual(44);
+
+  // Tapping inline speaker opens in-flow pronunciation popover and Escape dismisses it cleanly
+  await speakerBtn.click();
+  await expect(speakerBtn).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('region', { name: 'Pronunciation for Abraham Lincoln' })).toContainText(
+    'AY-bruh-ham LING-kun'
+  );
+  await page.keyboard.press('Escape');
+  await expect(speakerBtn).toHaveAttribute('aria-expanded', 'false');
 
   // Expanding disclosure reveals landmarks and >= 44px family & residence links
   await toggle.click();

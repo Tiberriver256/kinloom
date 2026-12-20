@@ -576,9 +576,18 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
     ]) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`, { waitUntil: 'networkidle' });
-      const editPronBtn = page.locator('.pronunciation-edit-link').first();
-      await expect(editPronBtn).toBeVisible();
-      await editPronBtn.click();
+      if (vp.width <= 768) {
+        const speakerBtn = page.getByRole('button', { name: /Pronunciation for Abraham Lincoln/i });
+        await expect(speakerBtn).toBeVisible();
+        await speakerBtn.click();
+        const editPronBtn = page.getByRole('button', { name: 'Edit Pronunciation' });
+        await expect(editPronBtn).toBeVisible();
+        await editPronBtn.click();
+      } else {
+        const editPronBtn = page.locator('.pronunciation-edit-link').first();
+        await expect(editPronBtn).toBeVisible();
+        await editPronBtn.click();
+      }
 
       const drawer = page.getByRole('dialog', { name: /Edit Abraham Lincoln/ });
       await expect(drawer).toBeVisible();
@@ -624,7 +633,10 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
     await page.goto(`${wiki.baseUrl}/person/mary-ann-todd`, { waitUntil: 'networkidle' });
     await expect(page.getByRole('heading', { name: 'Mary Ann Todd', exact: true })).toBeVisible();
 
-    const editPronBtn = page.locator('.pronunciation-edit-link').first();
+    const speakerBtn = page.getByRole('button', { name: /Pronunciation for Mary Ann Todd/i });
+    await expect(speakerBtn).toBeVisible();
+    await speakerBtn.click();
+    const editPronBtn = page.getByRole('button', { name: 'Edit Pronunciation' });
     await expect(editPronBtn).toBeVisible();
     await editPronBtn.click();
 

@@ -141,8 +141,14 @@ describe('edtf utilities', () => {
     expect(formatEdtfDisplay('1882-10')).toBe('Oct 1882');
     expect(formatEdtfDisplay('1850~')).toBe('c. 1850');
     expect(formatEdtfDisplay('1850?')).toBe('est. 1850');
+    expect(formatEdtfDisplay('1850%')).toBe('c. 1850');
+    expect(formatEdtfDisplay('188X')).toBe('1880s');
+    expect(formatEdtfDisplay('188x~')).toBe('c. 1880s');
     expect(formatEdtfDisplay('/1850')).toBe('Bef. 1850');
+    expect(formatEdtfDisplay('../1850')).toBe('Bef. 1850');
     expect(formatEdtfDisplay('1850/')).toBe('Aft. 1850');
+    expect(formatEdtfDisplay('1850/..')).toBe('Aft. 1850');
+    expect(formatEdtfDisplay('../..')).toBe('Undated');
     expect(formatEdtfDisplay('1850/1860')).toBe('1850–1860');
   });
 

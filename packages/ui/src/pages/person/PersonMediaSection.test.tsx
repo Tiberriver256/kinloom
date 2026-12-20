@@ -132,9 +132,19 @@ const LightboxHarness: React.FC<{
 };
 
 describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & ArchivalPhotoFrame', () => {
-  it('formats person header lifespans with true typographic en-dashes across year-only, full ISO, and unknown dates', () => {
+  it('formats person header lifespans in calm human-readable EDTF across exact, approximate, uncertain, decade, interval, and unknown dates', () => {
     expect(formatPersonHeaderLifespan('1622', '1690')).toBe('1622–1690');
-    expect(formatPersonHeaderLifespan('1809-02-12', '1865-04-15')).toBe('1809-02-12 – 1865-04-15');
+    expect(formatPersonHeaderLifespan('1809-02-12', '1865-04-15')).toBe('Feb 12, 1809 – Apr 15, 1865');
+    expect(formatPersonHeaderLifespan('1615~', '1703-06-09/1705-10-05')).toBe('c. 1615 – 1703–1705');
+    expect(formatPersonHeaderLifespan('1615%', '1703-06-09/1703-10-05')).toBe('c. 1615 – Jun 9–Oct 5, 1703');
+    expect(formatPersonHeaderLifespan('1703-06/1703-10', '1780?')).toBe('Jun–Oct 1703 – est. 1780');
+    expect(formatPersonHeaderLifespan('188X', '1950?')).toBe('1880s – est. 1950');
+    expect(formatPersonHeaderLifespan('188X~', '195X')).toBe('c. 1880s – 1950s');
+    expect(formatPersonHeaderLifespan('/1700', '1775/')).toBe('Bef. 1700 – Aft. 1775');
+    expect(formatPersonHeaderLifespan('../1700', '1775/..')).toBe('Bef. 1700 – Aft. 1775');
+    expect(formatPersonHeaderLifespan('1703-06-09~/1705-10-05', '1780')).toBe('c. 1703–1705 – 1780');
+    expect(formatPersonHeaderLifespan('1703-06-09?/1705-10-05', '1780')).toBe('est. 1703–1705 – 1780');
+    expect(formatPersonHeaderLifespan('../..', '')).toBe('?–?');
     expect(formatPersonHeaderLifespan('', '')).toBe('?–?');
   });
 

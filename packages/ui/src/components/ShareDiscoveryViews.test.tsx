@@ -637,18 +637,34 @@ describe('SharePageButton static-archive visibility across all nine discovery vi
     expect(container.textContent).not.toContain('History');
   });
 
-  it('renders SharePageButton on PersonPage (deceased + living privacy) and PlacePage on static archives', async () => {
+  it('uses top-bar share on PersonPage (deceased + living privacy, no duplicate header Share) and renders SharePageButton on PlacePage on static archives', async () => {
     const personView = mountApp(['/person/elias-alder']);
-    const personShare = await waitForShareButton(personView.container);
-    expect(personShare.getAttribute('aria-label')).toBe('Share Elias Alder');
+    await waitForCondition(
+      () =>
+        personView.container.querySelector('h1')?.textContent?.includes('Elias Alder') === true &&
+        personView.container.querySelector('[data-testid="topbar-share-desktop-btn"]') !== null
+    );
+    expect(personView.container.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    const personTopBarShare = personView.container.querySelector<HTMLElement>(
+      '[data-testid="topbar-share-desktop-btn"]'
+    );
+    expect(personTopBarShare?.getAttribute('aria-label')).toBe('Share this page');
     expect(personView.container.textContent).not.toContain('Edit Page');
     expect(personView.container.textContent).not.toContain('History');
     personView.unmount();
 
     const livingView = mountApp(['/person/sidney-jones']);
-    const livingShare = await waitForShareButton(livingView.container);
-    expect(livingShare.getAttribute('aria-label')).toBe('Share this page');
-    expect(livingShare.getAttribute('aria-label')).not.toContain('Sidney');
+    await waitForCondition(
+      () =>
+        livingView.container.querySelector('h1')?.textContent?.includes('Living') === true &&
+        livingView.container.querySelector('[data-testid="topbar-share-desktop-btn"]') !== null
+    );
+    expect(livingView.container.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    const livingTopBarShare = livingView.container.querySelector<HTMLElement>(
+      '[data-testid="topbar-share-desktop-btn"]'
+    );
+    expect(livingTopBarShare?.getAttribute('aria-label')).toBe('Share this page');
+    expect(livingTopBarShare?.getAttribute('aria-label')).not.toContain('Sidney');
     livingView.unmount();
 
     const placeView = mountApp(['/place/harbor-town-maine']);

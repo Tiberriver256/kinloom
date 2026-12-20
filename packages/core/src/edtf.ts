@@ -513,11 +513,15 @@ export function formatEdtfDisplay(edtf: string | number | null | undefined): str
   } else {
     const idx = raw.indexOf('/');
     if (idx !== -1) {
-      const left = raw.slice(0, idx);
-      const right = raw.slice(idx + 1);
-      if (!left) {
+      const left = raw.slice(0, idx).trim();
+      const right = raw.slice(idx + 1).trim();
+      const leftOpen = !left || left === '..';
+      const rightOpen = !right || right === '..';
+      if (leftOpen && rightOpen) {
+        formatted = 'Undated';
+      } else if (leftOpen) {
         formatted = `Bef. ${formatEdtfDisplay(right)}`;
-      } else if (!right) {
+      } else if (rightOpen) {
         formatted = `Aft. ${formatEdtfDisplay(left)}`;
       } else {
         formatted = `${formatEdtfDisplay(left)}–${formatEdtfDisplay(right)}`;
@@ -526,7 +530,7 @@ export function formatEdtfDisplay(edtf: string | number | null | undefined): str
       let prefix = '';
       let s = raw;
       const lastCode = s.charCodeAt(s.length - 1);
-      if (lastCode === 126) {
+      if (lastCode === 126 || lastCode === 37) {
         prefix = 'c. ';
         s = s.slice(0, -1);
       } else if (lastCode === 63) {
@@ -550,6 +554,8 @@ export function formatEdtfDisplay(edtf: string | number | null | undefined): str
         } else {
           formatted = `${prefix}${s}`;
         }
+      } else if (s.length === 4 && (s.charCodeAt(3) | 32) === 120 && /^\d{3}[xX]$/.test(s)) {
+        formatted = `${prefix}${s.slice(0, 3)}0s`;
       } else {
         formatted = `${prefix}${s}`;
       }

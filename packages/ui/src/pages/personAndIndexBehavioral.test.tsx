@@ -1013,9 +1013,9 @@ describe('Issue #109 PersonProfileHeader badge consolidation, quiet living child
     expect(utilityRow?.querySelector('nav[aria-label="Breadcrumb"]')).not.toBeNull();
     expect(utilityRow?.querySelector('.person-header-actions')).not.toBeNull();
 
-    const inlineShare = utilityRow?.querySelector('[data-testid="share-page-btn"]');
-    expect(inlineShare).not.toBeNull();
-    expect(inlineShare?.className).toContain('person-header-share-mobile-only');
+    // Redundant inline Share button is removed from PersonProfileHeader because ExplorerTopBar provides Share
+    expect(utilityRow?.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    expect(utilityRow?.querySelector('.person-explore-trigger')).not.toBeNull();
 
     const toggle = view.querySelector<HTMLButtonElement>('.person-family-disclosure-toggle');
     const panel = view.querySelector<HTMLElement>('.person-family-disclosure-panel');

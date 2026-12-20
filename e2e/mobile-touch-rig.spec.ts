@@ -110,7 +110,7 @@ test('Invariant 1: Mobile OS selection safe-zone clearance for TextSelectionPopo
 
       await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809?discussion=1`);
       await applyMobileTheme(page, theme);
-      await expect(page.getByRole('button', { name: 'Exit Discussion Mode' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^Discuss\b/ })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByRole('region', { name: /Contribute to/i })).toBeVisible();
 
       // Scroll slightly so selection is comfortably mid-viewport where OS callout spawns right above it
@@ -203,7 +203,7 @@ test('Invariant 2: Tapping "Comment on section" responds inside the current mobi
 
       await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809?discussion=1`);
       await applyMobileTheme(page, theme);
-      await expect(page.getByRole('button', { name: 'Exit Discussion Mode' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^Discuss\b/ })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByRole('region', { name: /Contribute to/i })).toBeVisible();
 
       // Use a visible "Comment on section" button (timeline or biography)
@@ -260,7 +260,7 @@ test('Invariant 4: Complete Discussion Mode prose coverage (biography heading, s
 
     await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809?discussion=1`);
     await applyMobileTheme(page, 'dark');
-    await expect(page.getByRole('button', { name: 'Exit Discussion Mode' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Discuss\b/ })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('region', { name: /Contribute to/i })).toBeVisible();
 
     await assertDiscussionModeProseCoverage(page);
@@ -316,7 +316,7 @@ test('Invariant 5a: Mobile Lightbox immediate annotation affordance, off-canvas 
 
     await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809?discussion=1`);
     await applyMobileTheme(page, 'dark');
-    await expect(page.getByRole('button', { name: 'Exit Discussion Mode' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Discuss\b/ })).toHaveAttribute('aria-pressed', 'true');
 
     const firstMediaCard = page.locator('#person-media button[class*="person-media-card"]').first();
     await firstMediaCard.scrollIntoViewIfNeeded();
@@ -442,7 +442,7 @@ test('Invariant 5b: Mobile Lightbox touch swipe wrap-around, filmstrip active-sy
 
     await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809?discussion=1`);
     await applyMobileTheme(page, 'dark');
-    await expect(page.getByRole('button', { name: 'Exit Discussion Mode' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Discuss\b/ })).toHaveAttribute('aria-pressed', 'true');
 
     const firstMediaCard = page.locator('#person-media button[class*="person-media-card"]').first();
     await firstMediaCard.scrollIntoViewIfNeeded();

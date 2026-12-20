@@ -48,6 +48,8 @@ export interface TimelineScrubberTick {
 export interface SectionJumpItem {
   readonly id: string;
   readonly label: string;
+  readonly shortLabel: string;
+  readonly count?: number | undefined;
 }
 
 const PERSON_MEDIA_KIND_ORDER: Readonly<Record<string, number>> = {
@@ -181,22 +183,35 @@ export function buildPersonSectionJumpItems(counts: {
 }): SectionJumpItem[] {
   const items: SectionJumpItem[] = [];
   if (counts.biographyCount > 0) {
-    items.push({ id: 'person-biography', label: KINLOOM_VOCABULARY.person.biographyHeading });
+    items.push({
+      id: 'person-biography',
+      label: KINLOOM_VOCABULARY.person.biographyHeading,
+      shortLabel: KINLOOM_VOCABULARY.person.biographyHeading,
+    });
   }
   if (counts.familyStoryCount > 0) {
     items.push({
       id: 'person-family-stories',
       label: `${KINLOOM_VOCABULARY.person.familyStoriesHeading} (${counts.familyStoryCount})`,
+      shortLabel: 'Stories',
+      count: counts.familyStoryCount,
     });
   }
   if (counts.mediaCount > 0) {
     items.push({
       id: 'person-media',
       label: `${KINLOOM_VOCABULARY.person.photosAndDocumentsHeading} (${counts.mediaCount})`,
+      shortLabel: 'Photos',
+      count: counts.mediaCount,
     });
   }
   if (counts.eventCount > 0) {
-    items.push({ id: 'person-timeline', label: `Life Timeline (${counts.eventCount})` });
+    items.push({
+      id: 'person-timeline',
+      label: `Life Timeline (${counts.eventCount})`,
+      shortLabel: 'Timeline',
+      count: counts.eventCount,
+    });
   }
   return items;
 }

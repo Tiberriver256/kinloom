@@ -24,8 +24,10 @@ export interface PersonMediaSectionProps {
   readonly personMedia: readonly MediaItem[];
   readonly baseUrl?: string;
   readonly showAllMedia: boolean;
+  readonly canUploadMedia?: boolean | undefined;
   readonly onToggleShowAll: () => void;
   readonly onOpenGalleryIndex: (index: number) => void;
+  readonly onUploadMedia?: (() => void) | undefined;
 }
 
 function getThumbClassName(kind: MediaItem['kind']): string {
@@ -47,8 +49,10 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
   personMedia,
   baseUrl,
   showAllMedia,
+  canUploadMedia = false,
   onToggleShowAll,
   onOpenGalleryIndex,
+  onUploadMedia,
 }) => {
   const { baseUrl: contextBaseUrl } = useArchiveData();
   const effectiveBase = baseUrl ?? contextBaseUrl;
@@ -97,6 +101,29 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
       <div className={cx(mediaGalleryStyles, 'person-media-header')}>
         <h2>{KINLOOM_VOCABULARY.person.photosAndDocumentsHeading}</h2>
         <div className={cx(mediaGalleryStyles, 'person-media-controls')}>
+          {canUploadMedia && onUploadMedia && (
+            <button
+              type="button"
+              className={cx(mediaGalleryStyles, 'person-media-add-btn print-hide')}
+              onClick={onUploadMedia}
+            >
+              <span className={cx(mediaGalleryStyles, 'person-media-add-cap')}>
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 3.2v9.6M3.2 8h9.6" />
+                </svg>
+                <span>Add Photo</span>
+              </span>
+            </button>
+          )}
           {filteredEntries.length > 8 && (
             <button
               type="button"

@@ -68,7 +68,7 @@ test('backend modularity: same KinloomApp responds to Static Files vs Live HTTP 
   await page.goto(`${STATIC_DEMO_ORIGIN}/person/abraham-lincoln-1809`);
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: /Contribute to/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Edit Page' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /History/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Family Notes/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Add Photo' })).toHaveCount(0);
@@ -83,7 +83,7 @@ test('backend modularity: same KinloomApp responds to Static Files vs Live HTTP 
   await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Contribute to Abraham Lincoln' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Edit Page' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /History/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Family Notes/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add Photo' })).toBeVisible();
@@ -110,7 +110,7 @@ test('1. read-only invite shows viewer banner and magic-link sign-in auto-enroll
   await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
   await expect(page.getByRole('button', { name: /History/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Family Notes/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Edit Page' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Add Photo' })).toHaveCount(0);
 
   // One-click sign-in upgrade via magic link
@@ -154,7 +154,7 @@ test('1. read-only invite shows viewer banner and magic-link sign-in auto-enroll
   expect(adminAttempt.status()).toBe(403);
 
   await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
-  await expect(page.getByRole('button', { name: 'Edit Page' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
 });
 
 test('2. inline edit without primary source renders Family memory badge and persists across reload', async ({
@@ -163,7 +163,7 @@ test('2. inline edit without primary source renders Family memory badge and pers
   await enrollEditorViaInviteAndMagicLink(page, 'family.editor@archive.example');
   await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
 
-  await page.getByRole('button', { name: 'Edit Page' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: /Edit Abraham Lincoln/ });
   await expect(drawer).toBeVisible();
 
@@ -192,7 +192,7 @@ test('3. optimistic concurrency 409 Conflict shows field diff and Rebase & Save 
   await enrollEditorViaInviteAndMagicLink(page, 'editor.one@archive.example');
   await page.goto(`${wiki.baseUrl}/person/mary-ann-todd`);
 
-  await page.getByRole('button', { name: 'Edit Page' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: /Edit Mary Ann Todd/ });
   await expect(drawer).toBeVisible();
 
@@ -279,7 +279,7 @@ test('4. History tab renders visual side-by-side diff and one-click Undo / Rever
   await enrollEditorViaInviteAndMagicLink(page, 'historian@archive.example');
   await page.goto(`${wiki.baseUrl}/person/robert-todd-lincoln`);
 
-  await page.getByRole('button', { name: 'Edit Page' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: /Edit Robert Todd Lincoln/ });
   const altNamesInput = drawer.getByLabel('Nicknames or maiden names');
   await expect(altNamesInput).toBeEnabled();
@@ -312,7 +312,7 @@ test('5. soft-delete hides record from active views and restore brings it back c
   await page.goto(`${wiki.baseUrl}/person/samuel-lincoln-jr`);
   await expect(page.getByRole('heading', { name: 'Samuel Lincoln Jr.', exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Edit Page' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: /Edit Samuel Lincoln Jr\./ });
   await expect(drawer.getByLabel('Full name')).toBeEnabled();
 

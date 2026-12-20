@@ -10,7 +10,7 @@ import type {
   SourceRecord,
 } from '@kinloom/core';
 import type React from 'react';
-import { Suspense } from 'react';
+import { Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
@@ -27,7 +27,11 @@ import personStyles from '../PersonPage.module.css';
 import { PersonLifeTimelineSection } from './PersonLifeTimelineSection.js';
 import { PersonMediaSection } from './PersonMediaSection.js';
 import { PersonNarrativesSection } from './PersonNarrativesSection.js';
-import { buildPersonEditInitialData, type TimelineScrubberTick } from './personViewModel.js';
+import {
+  buildPersonEditInitialData,
+  type SectionJumpItem,
+  type TimelineScrubberTick,
+} from './personViewModel.js';
 
 const LazyCreateEntityModal = lazyImport(async () => ({
   default: (await import('../../components/wiki/CreateEntityModal.js')).CreateEntityModal,
@@ -43,9 +47,6 @@ const LazyRevisionHistoryPanel = lazyImport(async () => ({
 }));
 const LazyTalkPanel = lazyImport(async () => ({
   default: (await import('../../components/wiki/TalkPanel.js')).TalkPanel,
-}));
-const LazyWikiActionBar = lazyImport(async () => ({
-  default: (await import('../../components/wiki/WikiActionBar.js')).WikiActionBar,
 }));
 
 export const PersonLoadingView: React.FC = () => (
@@ -157,21 +158,42 @@ export const PersonCompletenessInvite: React.FC<{
 
 export const PersonSectionJumpBar: React.FC<{
   readonly isReadingView: boolean;
-  readonly items: readonly { readonly id: string; readonly label: string }[];
+  readonly items: readonly SectionJumpItem[];
 }> = ({ isReadingView, items }) => {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   if (!isReadingView || items.length < 2) {
     return null;
   }
+  const activeId =
+    selectedId && items.some((item) => item.id === selectedId) ? selectedId : (items[0]?.id ?? '');
+
   return (
     <nav
       className={cx(personStyles, 'person-section-jump-bar print-hide')}
       aria-label="Jump to profile section"
     >
-      {items.map((item) => (
-        <a key={item.id} href={`#${item.id}`} className={cx(personStyles, 'person-section-jump-link')}>
-          {item.label}
-        </a>
-      ))}
+      {items.map((item) => {
+        const isActive = item.id === activeId;
+        return (
+          <a
+            key={item.id}
+            href={`#${item.id}`}
+            className={cx(personStyles, `person-section-jump-link${isActive ? ' is-active' : ''}`)}
+            aria-current={isActive ? 'location' : undefined}
+            onClick={() => {
+              setSelectedId(item.id);
+            }}
+          >
+            <span className={cx(personStyles, 'person-jump-label-desktop')}>{item.label}</span>
+            <span className={cx(personStyles, 'person-jump-label-mobile')}>
+              {item.shortLabel}
+              {typeof item.count === 'number' && (
+                <span className={cx(personStyles, 'person-jump-count')}>({item.count})</span>
+              )}
+            </span>
+          </a>
+        );
+      })}
     </nav>
   );
 };
@@ -182,43 +204,6 @@ export interface PersonWikiCapabilities {
   readonly hasTalk: boolean;
   readonly canUploadMedia: boolean;
 }
-
-export const PersonWikiActionBarSlot: React.FC<{
-  readonly capabilities: PersonWikiCapabilities;
-  readonly wikiTab: WikiEntityTab;
-  readonly entityLabel: string;
-  readonly isLiving?: boolean | undefined;
-  readonly onSelectTab: (nextTab: WikiEntityTab) => void;
-  readonly onUploadMedia: () => void;
-}> = ({ capabilities, wikiTab, entityLabel, isLiving = false, onSelectTab, onUploadMedia }) => {
-  const hasAnyCapability =
-    capabilities.canEdit ||
-    capabilities.hasRevisionHistory ||
-    capabilities.hasTalk ||
-    capabilities.canUploadMedia;
-  const effectiveIsLiving = isLiving || entityLabel.trim().toLowerCase() === 'living';
-  if (!hasAnyCapability) {
-    return null;
-  }
-  return (
-    <Suspense
-      fallback={
-        <div
-          className={cx(personStyles, 'person-wiki-action-bar-placeholder print-hide')}
-          aria-hidden="true"
-        />
-      }
-    >
-      <LazyWikiActionBar
-        activeTab={wikiTab}
-        onSelectTab={onSelectTab}
-        onUploadMedia={onUploadMedia}
-        entityLabel={entityLabel}
-        isLiving={effectiveIsLiving}
-      />
-    </Suspense>
-  );
-};
 
 export const PersonWikiTabPanels: React.FC<{
   readonly wikiTab: WikiEntityTab;
@@ -258,6 +243,7 @@ export const PersonReadingSections: React.FC<{
   readonly alsoHereByEventId: ReadonlyMap<string, readonly CoPresenceItem[]>;
   readonly alsoHere: readonly CoPresenceItem[];
   readonly canEdit: boolean;
+  readonly canUploadMedia: boolean;
   readonly cardRefs: React.RefObject<Map<string, HTMLElement>>;
   readonly showAllNarratives: boolean;
   readonly showAllFamilyStories: boolean;
@@ -272,6 +258,7 @@ export const PersonReadingSections: React.FC<{
   readonly onInspectSource: (sourceId: string) => void;
   readonly onOpenMedia: (media: MediaItem) => void;
   readonly onOpenGalleryIndex: (index: number) => void;
+  readonly onUploadMedia: () => void;
   readonly resolveMediaUrl: (media: MediaItem) => string | null;
   readonly onSelectEventId: (eventId: string) => void;
   readonly onPivotPerson: (item: CoPresenceItem) => void;
@@ -293,6 +280,7 @@ export const PersonReadingSections: React.FC<{
   alsoHereByEventId,
   alsoHere,
   canEdit,
+  canUploadMedia,
   cardRefs,
   showAllNarratives,
   showAllFamilyStories,
@@ -307,6 +295,7 @@ export const PersonReadingSections: React.FC<{
   onInspectSource,
   onOpenMedia,
   onOpenGalleryIndex,
+  onUploadMedia,
   resolveMediaUrl,
   onSelectEventId,
   onPivotPerson,
@@ -366,8 +355,10 @@ export const PersonReadingSections: React.FC<{
         personMedia={personMedia}
         baseUrl={baseUrl}
         showAllMedia={showAllMedia}
+        canUploadMedia={canUploadMedia}
         onToggleShowAll={onToggleShowAllMedia}
         onOpenGalleryIndex={onOpenGalleryIndex}
+        onUploadMedia={onUploadMedia}
       />
 
       {showRelatedSlot && <PluginSlot name="personRelated" person={person} />}

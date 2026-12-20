@@ -7,7 +7,6 @@ import { triggerPersonGedcomDownload } from '../browser/download.js';
 import { resolveAssetUrl } from '../components/Atoms.js';
 import discussionStyles from '../components/discussions/Discussions.module.css';
 import {
-  DiscussionCalloutBar,
   DiscussionMarginRail,
   DiscussionModeProvider,
   TextSelectionPopover,
@@ -25,6 +24,7 @@ import { isRedactedLivingPlaceholder } from '../lib/tree/types.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PluginSlot } from '../plugins/PluginContext.js';
 import personStyles from './PersonPage.module.css';
+import { PersonActionStrip } from './person/PersonActionStrip.js';
 import { PersonMediaLightbox } from './person/PersonMediaSection.js';
 import {
   PersonCompletenessInvite,
@@ -32,7 +32,6 @@ import {
   PersonNotFoundView,
   PersonReadingSections,
   PersonSectionJumpBar,
-  PersonWikiActionBarSlot,
   PersonWikiOverlays,
   PersonWikiTabPanels,
 } from './person/PersonPageSections.js';
@@ -77,14 +76,6 @@ function normalizeNamesakeBase(fullName: string): string {
     .replace(/\s*\(\d{4}[^)]*\)\s*$/g, '')
     .trim()
     .toLowerCase();
-}
-
-function resolveHasTopBarDesktopShare(
-  session: ReturnType<typeof useArchiveData>['session'],
-  bundle: ArchiveBundle
-): boolean {
-  const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
-  return isSignedInMember || bundle.meta.build_mode !== 'private';
 }
 
 const EMPTY_NAMESAKES: readonly Person[] = [];
@@ -158,7 +149,6 @@ export const PersonPage: React.FC = () => {
     baseUrl,
     bundle,
     capabilities,
-    session,
     loading,
     error,
     peopleById,
@@ -264,12 +254,8 @@ export const PersonPage: React.FC = () => {
     preferFullResolution: true,
   });
   const isReadingView = ui.wikiTab !== 'history' && ui.wikiTab !== 'talk';
-  const hasAnyWikiCapability =
-    capabilities.canEdit ||
-    capabilities.hasRevisionHistory ||
-    capabilities.hasTalk ||
-    capabilities.canUploadMedia;
-  const hasTopBarDesktopShare = resolveHasTopBarDesktopShare(session, bundle);
+  const isRedactedPerson = isRedactedLivingPlaceholder(person);
+  const canUploadPersonMedia = Boolean(capabilities.canUploadMedia && !person.is_living && !isRedactedPerson);
   const sectionJumpItems = buildPersonSectionJumpItems({
     biographyCount: data.personBiographies.length,
     familyStoryCount: data.familyStories.length,
@@ -297,8 +283,6 @@ export const PersonPage: React.FC = () => {
               completeness={data.personCompleteness}
               routePlaceCount={countUniqueEventPlaces(data.personEvents)}
               canEdit={capabilities.canEdit}
-              showShareButton={!hasAnyWikiCapability}
-              shareButtonMobileOnly={hasTopBarDesktopShare}
               pronunciations={pronunciations}
               immediateFamily={data.immediateFamily}
               residenceSpans={data.personResidenceSpans}
@@ -320,18 +304,19 @@ export const PersonPage: React.FC = () => {
               onOpenRelativeModal={ui.setRelativeModal}
             />
 
-            <PersonWikiActionBarSlot
+            <PersonActionStrip
               capabilities={capabilities}
               wikiTab={ui.wikiTab}
               entityLabel={person.full_name}
               isLiving={person.is_living}
+              isRedactedPerson={isRedactedPerson}
+              mediaCount={data.personMedia.length}
               onSelectTab={ui.selectWikiTab}
               onUploadMedia={() => {
                 ui.setUploadModalOpen(true);
               }}
+              onExportGedcom={handleExportPersonGedcom}
             />
-
-            {isReadingView && <DiscussionCalloutBar />}
 
             <PersonCompletenessInvite
               isReadingView={isReadingView}
@@ -349,8 +334,6 @@ export const PersonPage: React.FC = () => {
                 ui.setWikiTab('talk');
               }}
             />
-
-            <PluginSlot name="personDetail" person={person} />
 
             <PersonWikiTabPanels wikiTab={ui.wikiTab} person={person} />
 
@@ -374,6 +357,7 @@ export const PersonPage: React.FC = () => {
                 alsoHereByEventId={alsoHereByEventId}
                 alsoHere={alsoHere}
                 canEdit={capabilities.canEdit}
+                canUploadMedia={canUploadPersonMedia}
                 cardRefs={cardRefs}
                 showAllNarratives={ui.showAllNarratives}
                 showAllFamilyStories={ui.showAllFamilyStories}
@@ -396,6 +380,9 @@ export const PersonPage: React.FC = () => {
                 onOpenGalleryIndex={(index) => {
                   ui.setLightbox({ kind: 'gallery', index });
                 }}
+                onUploadMedia={() => {
+                  ui.setUploadModalOpen(true);
+                }}
                 resolveMediaUrl={resolveCitationMediaUrl}
                 onSelectEventId={setActiveEventId}
                 onPivotPerson={handlePivotPerson}
@@ -404,6 +391,10 @@ export const PersonPage: React.FC = () => {
                 }}
               />
             </PersonDiscussionWorkspace>
+
+            <div className={cx(personStyles, 'person-archival-footer-meta')}>
+              <PluginSlot name="personDetail" person={person} />
+            </div>
           </main>
         </div>
 

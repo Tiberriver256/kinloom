@@ -581,15 +581,16 @@ describe('Discussion Mode UI on PersonPage', () => {
       await new Promise((r) => setTimeout(r, 35));
     });
 
-    // Reading Mode default: 0 <mark> highlights, rail hidden, quiet callout bar visible
+    // Reading Mode default: 0 <mark> highlights, rail hidden, direct Discuss toggle button visible with active count
     expect(container.querySelectorAll('mark')).toHaveLength(0);
     expect(container.querySelector('[aria-label="Family discussions margin"]')).toBeNull();
-    const callout = container.querySelector('[aria-label="Family discussion controls"]');
-    expect(callout?.textContent).toContain('2 family comments · 1 open research request');
+    expect(container.querySelector('[aria-label="Family discussion controls"]')).toBeNull();
 
-    const toggleBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'Turn on Discussion Mode'
+    const toggleBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      /^Discuss\b/.test(b.textContent?.trim() ?? '')
     )!;
+    expect(toggleBtn).toBeDefined();
+    expect(toggleBtn.textContent).toContain('4');
     expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
 
     // Turn ON Discussion Mode -> preserves ?from=thomas-alder and adds ?discussion=1
@@ -600,7 +601,6 @@ describe('Discussion Mode UI on PersonPage', () => {
     expect(latestSearch).toContain('from=thomas-alder');
     expect(latestSearch).toContain('discussion=1');
     expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(toggleBtn.textContent?.trim()).toBe('Exit Discussion Mode');
 
     // Highlights rendered in BOTH markdown biography and timeline event summary!
     const marks = [...container.querySelectorAll<HTMLElement>('mark[data-discussion-thread-id]')];
@@ -1235,7 +1235,7 @@ describe('Discussion Mode UI on PersonPage', () => {
 
     // Toggle Discussion Mode OFF -> returns to Reading Mode with 0 marks
     const exitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'Exit Discussion Mode'
+      (b) => /^Discuss\b/.test(b.textContent?.trim() ?? '') && b.getAttribute('aria-pressed') === 'true'
     )!;
     act(() => {
       exitBtn.click();
