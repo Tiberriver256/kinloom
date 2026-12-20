@@ -19,8 +19,9 @@ import type {
 } from './types.js';
 
 const ARTIFACT_MEDIA_PREFIX = 'plugins/book-publishing/';
-const BOOK_RENDER_CACHE_PREFIX = 'plugins/book-publishing/cache/';
+export const BOOK_RENDER_CACHE_PREFIX = 'plugins/book-publishing/cache/';
 export const BOOK_RENDER_CACHE_LATEST_KEY = `${BOOK_RENDER_CACHE_PREFIX}latest.json`;
+export const BOOK_MEDIA_BYTES_CACHE_LATEST_KEY = `${BOOK_RENDER_CACHE_PREFIX}media-bytes-latest.json`;
 const BOOK_RENDER_CACHE_SCHEMA = 'kinloom-book-render-cache-v1';
 const SAFE_ARTIFACT_ID_PATTERN = /^[a-zA-Z0-9_-]{8,80}$/;
 export const EPUB_IR_RENDERER_KIND = 'kinloom-epub3-ir-v2';
@@ -87,6 +88,10 @@ export function artifactMediaKey(artifactId: string): string {
 
 export function cacheManifestKey(contentHash: string): string {
   return `${BOOK_RENDER_CACHE_PREFIX}${contentHash}.json`;
+}
+
+export function mediaBytesCacheKey(fingerprint: string): string {
+  return `${BOOK_RENDER_CACHE_PREFIX}media-bytes-${fingerprint}.json`;
 }
 
 export function cachedArtifactIdsForHash(contentHash: string): {

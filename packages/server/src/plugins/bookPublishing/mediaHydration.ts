@@ -9,9 +9,11 @@ import {
   base64UrlEncodeString,
   hmacSignBase64Url,
   hmacVerifyBase64Url,
+  sha256Hex,
 } from '../../crypto.js';
 import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
 import { isSafeRelativeMediaKey, matchesMagicBytesForMime } from '../../services/mediaService.js';
+import { BOOK_MEDIA_BYTES_CACHE_LATEST_KEY, mediaBytesCacheKey } from './artifactCache.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
 import type { EpubResolvedMediaAsset } from './epubFromIr.js';
 import {
@@ -670,16 +672,19 @@ export async function hydrateBookMediaForEpub(params: {
   };
 }
 
-export async function probeArchiveMediaBytes(params: {
-  readonly bundle: ArchiveBundle;
-  readonly ports: KinloomServerPorts;
+const MEDIA_BYTES_CACHE_SCHEMA = 'kinloom-book-media-bytes-v1';
+const CONTENT_ADDRESSED_MEDIA_KEY_PATTERN = /^media\/[a-f0-9]{64}\.[a-z0-9]{1,16}$/i;
+const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+interface CachedMediaBytesIndex {
+  readonly version: 1;
+  readonly schema: typeof MEDIA_BYTES_CACHE_SCHEMA;
+  readonly fingerprint: string;
   readonly origin: string;
-}): Promise<Readonly<Record<string, number>>> {
-  const { bundle, ports, origin } = params;
-  const out: Record<string, number> = {};
-  if (!ports.mediaStore || typeof ports.mediaStore.head !== 'function') {
-    return out;
-  }
+  readonly bytesByFile: Readonly<Record<string, number>>;
+}
+
+function collectArchiveMediaPaths(bundle: ArchiveBundle): string[] {
   const uniquePaths: string[] = [];
   const seenPaths = new Set<string>();
   const enqueue = (rawPath: string | null | undefined): void => {
@@ -697,7 +702,180 @@ export async function probeArchiveMediaBytes(params: {
   for (const item of bundle.media ?? []) {
     enqueue(item.file);
   }
-  await runWithConcurrency(uniquePaths, MEDIA_HEAD_CONCURRENCY, async (rawPath) => {
+  return uniquePaths;
+}
+
+async function computeArchiveMediaFingerprint(
+  uniquePaths: readonly string[],
+  origin: string
+): Promise<string> {
+  const sortedPaths = [...uniquePaths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const payload = JSON.stringify({
+    schema: MEDIA_BYTES_CACHE_SCHEMA,
+    origin,
+    paths: sortedPaths,
+  });
+  return sha256Hex(new TextEncoder().encode(payload));
+}
+
+export function isContentAddressedMediaPath(rawPath: string, origin: string): boolean {
+  const candidates = resolveMediaStoreCandidates(rawPath, origin);
+  return candidates.length === 1 && CONTENT_ADDRESSED_MEDIA_KEY_PATTERN.test(candidates[0] ?? '');
+}
+
+async function readCachedMediaBytesIndex(
+  ports: KinloomServerPorts,
+  cacheKey: string,
+  expectedOrigin: string,
+  expectedFingerprint?: string
+): Promise<CachedMediaBytesIndex | null> {
+  if (!ports.mediaStore || typeof ports.mediaStore.get !== 'function') {
+    return null;
+  }
+  try {
+    const obj = await ports.mediaStore.get(cacheKey);
+    if (!obj) {
+      return null;
+    }
+    const raw: unknown = await new Response(obj.body).json();
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      return null;
+    }
+    const rec = raw as Record<string, unknown>;
+    if (
+      rec['version'] !== 1 ||
+      rec['schema'] !== MEDIA_BYTES_CACHE_SCHEMA ||
+      typeof rec['fingerprint'] !== 'string' ||
+      rec['fingerprint'].length === 0 ||
+      rec['origin'] !== expectedOrigin
+    ) {
+      return null;
+    }
+    if (expectedFingerprint !== undefined && rec['fingerprint'] !== expectedFingerprint) {
+      return null;
+    }
+    const rawMap = rec['bytesByFile'];
+    if (typeof rawMap !== 'object' || rawMap === null || Array.isArray(rawMap)) {
+      return null;
+    }
+    const bytesByFile: Record<string, number> = {};
+    for (const [fileKey, sizeVal] of Object.entries(rawMap as Record<string, unknown>)) {
+      if (FORBIDDEN_RECORD_KEYS.has(fileKey)) {
+        continue;
+      }
+      if (typeof sizeVal !== 'number' || !Number.isFinite(sizeVal) || sizeVal < 0) {
+        return null;
+      }
+      bytesByFile[fileKey] = sizeVal;
+    }
+    return {
+      version: 1,
+      schema: MEDIA_BYTES_CACHE_SCHEMA,
+      fingerprint: rec['fingerprint'],
+      origin: expectedOrigin,
+      bytesByFile,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedMediaBytesIndex(
+  ports: KinloomServerPorts,
+  index: CachedMediaBytesIndex
+): Promise<void> {
+  if (!ports.mediaStore || typeof ports.mediaStore.put !== 'function') {
+    return;
+  }
+  try {
+    const bytes = new TextEncoder().encode(JSON.stringify(index));
+    const sha256 = await sha256Hex(bytes);
+    await Promise.all([
+      ports.mediaStore.put({
+        key: mediaBytesCacheKey(index.fingerprint),
+        body: new Uint8Array(bytes).buffer,
+        contentType: 'application/json',
+        sha256,
+      }),
+      ports.mediaStore.put({
+        key: BOOK_MEDIA_BYTES_CACHE_LATEST_KEY,
+        body: new Uint8Array(bytes).buffer,
+        contentType: 'application/json',
+        sha256,
+      }),
+    ]);
+  } catch {
+    // Best-effort cache persistence; never fail a book status or compile request on cache write errors.
+  }
+}
+
+/**
+ * Attempts to read a previously cached `mediaBytesByFile` map for the exact archive media-path
+ * fingerprint and request `origin` without issuing any `mediaStore.head` subrequests.
+ * Returns `{}` immediately when the archive has no probeable media paths, or `null` on a cache miss.
+ */
+export async function readCachedArchiveMediaBytes(params: {
+  readonly bundle: ArchiveBundle;
+  readonly ports: KinloomServerPorts;
+  readonly origin: string;
+}): Promise<Readonly<Record<string, number>> | null> {
+  const { bundle, ports, origin } = params;
+  const uniquePaths = collectArchiveMediaPaths(bundle);
+  if (uniquePaths.length === 0) {
+    return {};
+  }
+  if (!ports.mediaStore || typeof ports.mediaStore.get !== 'function') {
+    return null;
+  }
+  const fingerprint = await computeArchiveMediaFingerprint(uniquePaths, origin);
+  const hit = await readCachedMediaBytesIndex(ports, mediaBytesCacheKey(fingerprint), origin, fingerprint);
+  return hit ? hit.bytesByFile : null;
+}
+
+export async function probeArchiveMediaBytes(params: {
+  readonly bundle: ArchiveBundle;
+  readonly ports: KinloomServerPorts;
+  readonly origin: string;
+}): Promise<Readonly<Record<string, number>>> {
+  const { bundle, ports, origin } = params;
+  const out: Record<string, number> = {};
+  if (!ports.mediaStore || typeof ports.mediaStore.head !== 'function') {
+    return out;
+  }
+  const uniquePaths = collectArchiveMediaPaths(bundle);
+  if (uniquePaths.length === 0) {
+    return out;
+  }
+
+  const fingerprint = await computeArchiveMediaFingerprint(uniquePaths, origin);
+  const cachedHit = await readCachedMediaBytesIndex(
+    ports,
+    mediaBytesCacheKey(fingerprint),
+    origin,
+    fingerprint
+  );
+  if (cachedHit) {
+    return cachedHit.bytesByFile;
+  }
+
+  const latestIndex = await readCachedMediaBytesIndex(ports, BOOK_MEDIA_BYTES_CACHE_LATEST_KEY, origin);
+  const pathsToProbe: string[] = [];
+  for (const rawPath of uniquePaths) {
+    if (
+      latestIndex &&
+      isContentAddressedMediaPath(rawPath, origin) &&
+      Object.hasOwn(latestIndex.bytesByFile, rawPath)
+    ) {
+      const knownBytes = latestIndex.bytesByFile[rawPath];
+      if (typeof knownBytes === 'number' && Number.isFinite(knownBytes) && knownBytes >= 0) {
+        out[rawPath] = knownBytes;
+        continue;
+      }
+    }
+    pathsToProbe.push(rawPath);
+  }
+
+  await runWithConcurrency(pathsToProbe, MEDIA_HEAD_CONCURRENCY, async (rawPath) => {
     const candidates = resolveMediaStoreCandidates(rawPath, origin);
     for (const key of candidates) {
       try {
@@ -711,5 +889,14 @@ export async function probeArchiveMediaBytes(params: {
       }
     }
   });
+
+  await writeCachedMediaBytesIndex(ports, {
+    version: 1,
+    schema: MEDIA_BYTES_CACHE_SCHEMA,
+    fingerprint,
+    origin,
+    bytesByFile: out,
+  });
+
   return out;
 }
