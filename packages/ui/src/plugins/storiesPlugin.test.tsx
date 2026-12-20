@@ -796,7 +796,8 @@ describe('storiesUiPlugin behavioral rendering', () => {
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }));
       });
-      expect(dom.textContent).not.toContain('Caption One: 1843 London');
+      const docStage = dom.querySelector('section[aria-label^="Documentary stage:"]');
+      expect(docStage?.textContent).not.toContain('Caption One: 1843 London');
 
       const capBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
         b.textContent?.includes('Show Captions')
@@ -804,7 +805,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
       await act(async () => {
         capBtn?.click();
       });
-      expect(dom.textContent).toContain('Caption One: 1843 London');
+      expect(docStage?.textContent).toContain('Caption One: 1843 London');
 
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }));
@@ -1257,5 +1258,159 @@ describe('storiesUiPlugin behavioral rendering', () => {
       cancelMapBtn?.click();
     });
     expect(mapDom.textContent).not.toContain('Journey Stops');
+  });
+
+  it('invokes window.print() from Print Story and renders aria-hidden print booklets for documentary, scroll, and map stories', async () => {
+    const printSpy = vi.fn();
+    const origPrint = window.print;
+    Object.defineProperty(window, 'print', {
+      configurable: true,
+      writable: true,
+      value: printSpy,
+    });
+
+    try {
+      // 1. Documentary story print button + full-story booklet
+      const docDom = await renderAt('/stories/ada-engine-film');
+      await waitForCondition(() => (docDom.textContent ?? '').includes('Opening Scene'));
+
+      const printBtn = Array.from(docDom.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Print Story'
+      );
+      expect(printBtn).toBeDefined();
+      await act(async () => {
+        printBtn?.click();
+      });
+      expect(printSpy).toHaveBeenCalledTimes(1);
+
+      const docBooklet = docDom.querySelector<HTMLElement>('[data-story-print-booklet="documentary"]');
+      expect(docBooklet).not.toBeNull();
+      expect(docBooklet?.getAttribute('aria-hidden')).toBe('true');
+      expect(docBooklet?.querySelectorAll('button')).toHaveLength(0);
+      expect(docBooklet?.textContent).toContain('Beat 1\u00A0/\u00A02');
+      expect(docBooklet?.textContent).toContain('1843 · London · 4s');
+      expect(docBooklet?.textContent).toContain('Opening Scene');
+      expect(docBooklet?.textContent).toContain('Ada Lovelace authored the first published algorithm.');
+      expect(docBooklet?.textContent).toContain('Caption One: 1843 London');
+      expect(docBooklet?.textContent).toContain('Beat 2\u00A0/\u00A02');
+      expect(docBooklet?.textContent).toContain('5s');
+      expect(docBooklet?.textContent).toContain('Closing Vision');
+      expect(docBooklet?.textContent).toContain('She imagined machines weaving algebraic patterns.');
+      expect(docBooklet?.textContent).toContain('Caption Two: Symbolic weaving');
+      expect(docBooklet?.textContent).toContain('Scientific Memoirs (1843)');
+      const docImg = docBooklet?.querySelector('img');
+      expect(docImg?.getAttribute('src')).toBe('https://archive.example/note-g.png');
+      expect(docImg?.getAttribute('loading')).toBeNull();
+
+      act(() => {
+        root?.unmount();
+      });
+      container?.remove();
+
+      // 2. Scroll story print booklet + print-hide on Focus/Viewing buttons + draft toast print-hide
+      const scrollDom = await renderAt('/stories/ada-letters-scroll');
+      await waitForCondition(() => (scrollDom.textContent ?? '').includes('Letters in Ink'));
+
+      const scrollFocusBtns = scrollDom.querySelectorAll('[data-beat-index] button');
+      expect(scrollFocusBtns.length).toBe(2);
+      for (const btn of scrollFocusBtns) {
+        expect(btn.className).toContain('print-hide');
+      }
+
+      const scrollBooklet = scrollDom.querySelector<HTMLElement>('[data-story-print-booklet="scroll"]');
+      expect(scrollBooklet).not.toBeNull();
+      expect(scrollBooklet?.getAttribute('aria-hidden')).toBe('true');
+      expect(scrollBooklet?.textContent).toContain('Chapter 1\u00A0/\u00A02');
+      expect(scrollBooklet?.textContent).toContain('Chapter One');
+      expect(scrollBooklet?.textContent).toContain('Early correspondence with Charles Babbage.');
+      expect(scrollBooklet?.textContent).toContain('A second archival paragraph on the engine.');
+      expect(scrollBooklet?.textContent).toContain(
+        'That brain of mine is something more than merely mortal.'
+      );
+      expect(scrollBooklet?.textContent).toContain('Stage Caption One');
+      expect(scrollBooklet?.textContent).toContain('Chapter 2\u00A0/\u00A02');
+      expect(scrollBooklet?.textContent).toContain('Chapter Two');
+      expect(scrollBooklet?.textContent).toContain('Publication of the annotated translation.');
+      expect(scrollBooklet?.textContent).toContain('Stage Caption Two');
+      expect(scrollBooklet?.textContent).toContain('Bodleian Correspondence');
+      const scrollImg = scrollBooklet?.querySelector('img');
+      expect(scrollImg?.getAttribute('src')).toBe('https://archive.example/letter.png');
+      expect(scrollImg?.getAttribute('loading')).toBeNull();
+
+      // Saving a draft updates booklet and marks toast print-hide
+      const editBtn = Array.from(scrollDom.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Edit Story'
+      );
+      await act(async () => {
+        editBtn?.click();
+      });
+      const saveBtn = Array.from(scrollDom.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Save Draft Preview'
+      );
+      await act(async () => {
+        saveBtn?.click();
+      });
+      const toastEl = scrollDom.querySelector('[role="status"]');
+      expect(toastEl?.className).toContain('print-hide');
+
+      act(() => {
+        root?.unmount();
+      });
+      container?.remove();
+
+      // 3. Map story print booklet with static route SVG + all stops
+      const mapDom = await renderAt('/stories/ada-england-map');
+      await waitForCondition(() => (mapDom.textContent ?? '').includes('Across England'));
+
+      const mapBooklet = mapDom.querySelector<HTMLElement>('[data-story-print-booklet="map"]');
+      expect(mapBooklet).not.toBeNull();
+      expect(mapBooklet?.getAttribute('aria-hidden')).toBe('true');
+      const routeSvg = mapBooklet?.querySelector('svg[role="img"]');
+      expect(routeSvg).not.toBeNull();
+      expect(routeSvg?.querySelector('polyline')).not.toBeNull();
+      expect(routeSvg?.querySelectorAll('circle')).toHaveLength(2);
+      expect(routeSvg?.querySelectorAll('circle[role="button"]')).toHaveLength(0);
+      expect(mapBooklet?.textContent).toContain('Stop 1\u00A0/\u00A02 · 1815');
+      expect(mapBooklet?.textContent).toContain('Piccadilly, London (51.509, -0.141)');
+      expect(mapBooklet?.textContent).toContain('London Birthplace');
+      expect(mapBooklet?.textContent).toContain('Born in Piccadilly, London.');
+      expect(mapBooklet?.textContent).toContain('1815 London');
+      expect(mapBooklet?.textContent).toContain('Stop 2\u00A0/\u00A02 · 1838');
+      expect(mapBooklet?.textContent).toContain('Ockham, Surrey (51.295, -0.464)');
+      expect(mapBooklet?.textContent).toContain('Ockham Park');
+      expect(mapBooklet?.textContent).toContain('Lived at Ockham Park in Surrey.');
+      expect(mapBooklet?.textContent).toContain('1838 Surrey');
+      expect(mapBooklet?.textContent).toContain('Estate Registers');
+      const mapImg = mapBooklet?.querySelector('img');
+      expect(mapImg?.getAttribute('src')).toBe('https://archive.example/piccadilly.png');
+      expect(mapImg?.getAttribute('loading')).toBeNull();
+
+      act(() => {
+        root?.unmount();
+      });
+      container?.remove();
+
+      // 4. Story without captions (both with and without media) renders cleanly without empty captions
+      const noCaptionDoc: DocumentaryStory = {
+        ...DOC_STORY,
+        id: 'story-doc-nocap',
+        slug: 'no-caption-doc',
+        beats: [
+          { ...DOC_STORY.beats[0]!, caption: '' },
+          { ...DOC_STORY.beats[1]!, caption: '' },
+        ],
+      };
+      const noCapDom = await renderAt('/stories/no-caption-doc', { stories: [noCaptionDoc] });
+      await waitForCondition(() => (noCapDom.textContent ?? '').includes('Opening Scene'));
+      const noCapBooklet = noCapDom.querySelector<HTMLElement>('[data-story-print-booklet="documentary"]');
+      expect(noCapBooklet?.querySelector('figcaption')).toBeNull();
+      expect(noCapBooklet?.querySelector('img')).not.toBeNull();
+    } finally {
+      Object.defineProperty(window, 'print', {
+        configurable: true,
+        writable: true,
+        value: origPrint,
+      });
+    }
   });
 });
