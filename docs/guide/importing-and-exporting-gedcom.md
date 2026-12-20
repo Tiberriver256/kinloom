@@ -1,6 +1,6 @@
 # Importing and exporting family trees with GEDCOM
 
-A **GEDCOM** (Genealogical Data Communication) file is a portable text file for moving family tree records between Kinloom and other genealogy programs. Whether you're bringing in years of research from another app or sharing a family branch with a cousin, Kinloom supports both importing and exporting GEDCOM data while respecting your **Living Privacy Rule**.
+A **GEDCOM** (Genealogical Data Communication) file is a portable text file for moving family tree records between Kinloom and other genealogy programs. Kinloom imports and exports GEDCOM data while respecting your **Living Privacy Rule**, whether you're bringing in research from another app or sharing a branch with a cousin.
 
 Before you import, edit, or convert any tree file, save an untouched, dated backup copy in a safe folder (for example, `jones-family-2026-11-30-backup.ged`).
 
@@ -18,7 +18,7 @@ Genealogy programs use two main GEDCOM versions today. Check which version your 
 
 ## Exporting a GEDCOM 7.0 file from Kinloom
 
-Kinloom exports clean, UTF-8 **GEDCOM 7.0** (`.ged`) files directly from your browser. Every export converts EDTF dates into standard GEDCOM dates (for example, `1884~` exports as `ABT 1884` and `188X` exports as `BET 1880 AND 1889`), includes `FAM` marriage and parent-child links, attaches `SOUR` citations with `PAGE` details, and stamps `1 RESN CONFIDENTIAL` on living relatives.
+Kinloom exports clean, UTF-8 **GEDCOM 7.0** (`.ged`) files directly from your browser. Every export converts EDTF dates into standard GEDCOM dates (for example, `1884~` becomes `ABT 1884` and `188X` becomes `BET 1880 AND 1889`). Exports also include `FAM` marriage and parent-child links, `SOUR` citations with `PAGE` details, and `1 RESN CONFIDENTIAL` stamps on living relatives.
 
 ### Export a filtered group or full archive
 
@@ -58,11 +58,11 @@ The output is similar to the following:
 Sliced GEDCOM from @I1@ into /path/to/data: 48 people, 112 events, 19 places, 14 sources, 64 kinship edges.
 ```
 
-During import, `slice-gedcom` normalizes birth surnames as primary names while keeping married names under alternate names, converts GEDCOM dates (`ABT`, `BEF`, `AFT`, `BET ... AND`, `FROM ... TO`, and Old Style split years) into EDTF, and applies the 100-year living-person privacy rule automatically. After reviewing the generated YAML files, run `npx kinloom seed` to load them into your archive.
+During import, `slice-gedcom` normalizes birth surnames as primary names and keeps married names under alternate names. It also converts GEDCOM dates (`ABT`, `BEF`, `AFT`, `BET ... AND`, `FROM ... TO`, and Old Style split years) into EDTF and applies the 100-year living-person privacy rule automatically. After reviewing the generated YAML files, run `npx kinloom seed` to load them into your archive.
 
 ## How marriages (`FAM`) and custom `_TAG` fields behave
 
-Genealogy apps store couples and their children in `FAM` (family) records rather than inside individual person records. When you import a GEDCOM file, Kinloom reads each `FAM` record's partners (`HUSB`, `WIFE`), children (`CHIL`), marriage events (`MARR`), and divorce events (`DIV`), turning them into kinship links and shared family milestones.
+Genealogy apps store couples and their children in `FAM` (family) records rather than inside individual person records. During import, Kinloom reads each `FAM` record's partners (`HUSB`, `WIFE`), children (`CHIL`), marriages (`MARR`), and divorces (`DIV`), turning them into kinship links and shared milestones.
 
 Many desktop programs also add custom tags that start with an underscore (such as `_MILT`, `_UID`, or `_PHOTO`). Kinloom imports recognized media metadata tags (`_MTYPE`, `_WDTH`, `_HGHT`) on `OBJE` records and ignores unrecognized program-specific underscore tags so they don't clutter your **Person Profile** pages. Keep your original `.ged` backup if you ever need to reference app-specific custom tags later.
 
@@ -83,7 +83,7 @@ To recover clean names without losing data:
 
 1. Open your tree in the original genealogy program and choose its GEDCOM export option again.
 2. Under character set or encoding, select **UTF-8** (instead of ANSEL, ASCII, or ANSI) and save a new `.ged` file.
-3. If the original program isn't available, open a copy of your `.ged` file in a plain-text editor that supports encoding conversion (such as Visual Studio Code or Notepad++), confirm the accented names look right, and save the copy with **UTF-8** encoding.
+3. If the original program isn't available, open a copy of your `.ged` file in a plain-text editor that supports encoding conversion (such as Visual Studio Code or Notepad++). Confirm the accented names look right, then save the copy with **UTF-8** encoding.
 4. Re-run `npx kinloom slice-gedcom` using the new UTF-8 file.
 
 ### "`--input` GEDCOM file path is required."

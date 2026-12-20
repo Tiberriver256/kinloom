@@ -1,6 +1,6 @@
 # Recording approximate and uncertain historical dates
 
-Historical records rarely agree on exact dates. A census sheet might list Sidney Jones as born "about 1884," a gravestone might show only a year for Zhang Wei, or an older adult relative might recall that Alex Garcia moved "sometime in the 1940s."
+Historical records rarely agree on exact dates. A census sheet might list Sidney Jones as born "about 1884," or a gravestone might show only a year for Zhang Wei. An older adult relative might recall that Alex Garcia moved "sometime in the 1940s."
 
 Kinloom stores historical dates using **Extended Date/Time Format (EDTF)**—an archival standard designed for approximate, partial, and uncertain dates. When you enter a date in Kinloom, it sorts accurately on your **Life Timeline** and **Family Tree** while displaying in plain, readable language for family readers.
 
@@ -37,8 +37,8 @@ Follow these steps to record a birth or death date for a relative:
 
 One of the most common mix-ups in genealogy is confusing a **continuous time span** with a **single event whose exact date is uncertain**.
 
-- **Use a slash (`/`) for a time span (duration):** Write `1890/1895` or `1906-08/1910-12` when something lasted across the whole period—for example, Sidney Jones living in a town from August 1906 through December 1910.
-- **Use brackets (`[..]`) in EDTF research notes for a single-event uncertain range:** In the full EDTF specification, `[1890..1895]` or `[1931,1932]` means **one** event happened at some point inside that window—for example, Zhang Wei's birth occurred in one year between 1890 and 1895.
+- **Use a slash (`/`) for a time span (duration):** Write `1890/1895` or `1906-08/1910-12` when something lasted across the whole period. For example, use it when Sidney Jones lived in a town from August 1906 through December 1910.
+- **Use brackets (`[..]`) in EDTF research notes for a single-event uncertain range:** In full EDTF, `[1890..1895]` or `[1931,1932]` means **one** event happened inside that window. For example, Zhang Wei's birth occurred in one year between 1890 and 1895.
 
 | Situation | EDTF notation | Meaning |
 | --- | --- | --- |
@@ -46,11 +46,11 @@ One of the most common mix-ups in genealogy is confusing a **continuous time spa
 | Zhang Wei was born in one unknown year between 1890 and 1895 | `[1890..1895]` | Single event falling within a bounded candidate window |
 | Sidney Jones married in either 1931 or 1932 | `[1931,1932]` | Single event limited to two candidate years |
 
-> **Note:** Kinloom's **Person Profile** date fields and timeline parser sort and display slash intervals (`1890/1895`), open intervals (`/1820`, `1964/`), decades (`188X`), and trailing qualifiers (`~`, `?`, `%`). If your evidence points to a bracketed candidate set (`[1890..1895]`), an EDTF Level 2 component qualifier (`2004-(06)?-11`), or a season code (`2001-21` for Spring 2001), record the nearest supported EDTF decade or slash interval in the date field and note the exact candidate window in the event summary or **Family Notes**.
+> **Note:** Kinloom's **Person Profile** date fields and timeline parser sort and display slash intervals (`1890/1895`), open intervals (`/1820`, `1964/`), decades (`188X`), and trailing qualifiers (`~`, `?`, `%`). Suppose your evidence points to a bracketed candidate set (`[1890..1895]`), an EDTF Level 2 component qualifier (`2004-(06)?-11`), or a season code (`2001-21` for Spring 2001). Record the nearest supported EDTF decade or slash interval in the date field, and note the exact candidate window in the event summary or **Family Notes**.
 
 ### Choosing bounded ranges and handling missing end dates
 
-If you know the outer limits of an uncertain date, prefer a bounded window over a bare `?`. Writing `1914?` leaves open *any* alternative year if 1914 turns out to be wrong, whereas recording the bounded window (`1912/1916` in an event field, or `[1912..1916]` in research notes) preserves what the evidence actually rules out.
+If you know the outer limits of an uncertain date, prefer a bounded window over a bare `?`. Writing `1914?` leaves open *any* alternative year if 1914 turns out to be wrong. Recording the bounded window (`1912/1916` in an event field, or `[1912..1916]` in research notes) preserves what the evidence actually rules out.
 
 If a historical record gives only the start of a residence, school enrollment, or membership without showing when—or whether—it ended, don't guess an end date. Enter an open-ended interval such as `1964/` (displayed as `Aft. 1964` or `after 1964`) or leave the end date blank.
 

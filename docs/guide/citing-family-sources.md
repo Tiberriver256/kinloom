@@ -12,7 +12,7 @@ Professional genealogists separate **Sources**, **Information**, and **Evidence*
 | **Information** | **Primary**, **Secondary**, **Indeterminate** | The informant's closeness to a specific fact inside a source: firsthand witness (Primary), secondhand report (Secondary), or unknown informant (Indeterminate). |
 | **Evidence** | **Direct**, **Indirect**, **Negative** | How a piece of information answers your specific research question: states the answer outright (Direct), requires combining clues (Indirect), or draws meaning from an expected record's absence (Negative). |
 
-Consider a death certificate for Sidney Jones. The certificate is an **Original** source. The attending physician's statement of the death date is firsthand (**Primary**) information, while the parents' birthplaces—supplied by a grieving cousin who wasn't alive when Sidney's parents were born—are secondhand (**Secondary**) information. Both live on the same page, which is why you evaluate each claim separately rather than labeling the whole document trustworthy or untrustworthy.
+Consider a death certificate for Sidney Jones. The certificate is an **Original** source. The attending physician's statement of the death date is firsthand (**Primary**) information. By contrast, the parents' birthplaces—supplied by a grieving cousin who wasn't alive when Sidney's parents were born—are secondhand (**Secondary**) information. Both live on the same page, which is why you evaluate each claim separately rather than labeling the whole document trustworthy or untrustworthy.
 
 ## Classify Original, Derivative, and Authored sources
 
@@ -24,7 +24,7 @@ When you add a record to `data/sources.yaml` in Kinloom, start by identifying wh
 
 ## Compare Do and Don't citation examples
 
-A strong citation answers five questions: **who** created the record, **what** it is titled, **when** it was created, **where** within the record the fact appears, and **where** another relative can find it today. Use the Do and Don't pairings below when cataloging common family records.
+A strong citation answers five questions: **who** created the record, **what** it is titled, **when** it was created, and **where** the fact appears. It also tells another relative **where** to find the record today. Use the Do and Don't pairings below when cataloging common family records.
 
 ### Vital certificates (Original source)
 
@@ -60,7 +60,7 @@ Including the enumeration district, sheet, dwelling, and family numbers lets ano
 
 > Family Bible says Alex was born in 1901.
 
-Recording the Bible's publication year is essential: if a Bible was printed in 1920, an entry for an 1895 birth was copied years later as a **Derivative** record rather than recorded at the time.
+Recording the Bible's publication year is essential. If a Bible was printed in 1920, an 1895 birth entry was copied years later as a **Derivative** record rather than recorded at the time.
 
 ### Newspaper obituaries (Derivative source)
 
@@ -91,7 +91,7 @@ Kinloom stores each reusable source once in `data/sources.yaml` and attaches spe
   url: https://archive.example.com/records/1920-cook-county-ed1042
 ```
 
-When you cite that source on an event in `data/events.yaml`, add the exact location within the record in `citation_detail` and set `confidence` (`high`, `medium`, or `low`) to reflect how directly the record supports the claim:
+When you cite that source on an event in `data/events.yaml`, add the exact record location in `citation_detail`. Set `confidence` (`high`, `medium`, or `low`) to show how directly the record supports the claim:
 
 ```yaml
 sources:

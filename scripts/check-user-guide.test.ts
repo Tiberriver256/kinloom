@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { lintUserGuidePage, readImageDimensions, toGuideRouteFromRelPath } from './check-user-guide.mjs';
+import {
+  lintUserGuidePage,
+  readImageDimensions,
+  runUserGuideCheck,
+  toGuideRouteFromRelPath,
+} from './check-user-guide.mjs';
 
 const tempDirs: string[] = [];
 
@@ -202,5 +207,125 @@ First sentence. Second sentence. Third sentence.
     expect(toGuideRouteFromRelPath('apps/docs/content/docs/getting-started/welcome.mdx')).toBe(
       '/getting-started/welcome'
     );
+  });
+
+  it('reports blocking errors for >24-word sentences across callouts, lead paragraphs, bullets, body paragraphs, and steps', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const longLead =
+      'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five.';
+    const longBullet =
+      'Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega extra.';
+    const longBody =
+      'Every family member browsing this archive page can review birth dates, marriage records, photographs, oral histories, source citations, and historical maps across every recorded generation in detail.';
+    const longStep =
+      'Open the navigation toolbar at the top of the screen and select every filter button before reviewing each individual branch card in the full family tree view.';
+    const longCallout =
+      'Archives accept JPEG, PNG, and WebP images up to fifteen megabytes alongside PDF documents and spoken audio recordings when editors upload verified historical family materials.';
+
+    const page = `---
+title: Explore the Family Tree
+description: Switch tree layouts, filter family branches, and inspect lineage details.
+part: 2
+audience: Everyone
+optionalFeature: false
+route: /tree
+screenshot: family-tree.png
+---
+
+# Explore the Family Tree
+
+${longLead}
+
+${longBody}
+
+- ${longBullet}
+
+![Family Tree chart view showing toolbar toggles and lineage branches](/images/family-tree.png)
+
+## Switch views and trace a line
+
+1. ${longStep}
+2. Choose **List**, **Chart**, or **Loom**.
+3. Switch between **Direct Line** and **Full Tree**.
+4. Select any relative card to open the **Focus Drawer**.
+
+<Callout type="tip">
+${longCallout}
+</Callout>
+
+## Related tasks
+
+- [Welcome to your family archive](/getting-started/welcome)
+- [Add family members and change roles](/admin/members-and-roles)
+`;
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: page,
+      rootDir: dir,
+      knownRoutes: new Set(['/getting-started/welcome', '/admin/members-and-roles']),
+    });
+
+    const lengthErrors = issues.filter(
+      (i) => i.severity === 'error' && i.rule === 'user-guide/sentence-length'
+    );
+    expect(lengthErrors.map((e) => e.message)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Lead paragraph has a 25-word sentence'),
+        expect.stringContaining('Paragraph has a 27-word sentence'),
+        expect.stringContaining('Bullet has a 25-word sentence'),
+        expect.stringContaining('Step 1 has a 27-word sentence'),
+        expect.stringContaining('Callout has a 25-word sentence'),
+      ])
+    );
+
+    // Verify runUserGuideCheck returns ok: false when a page has a >24-word callout sentence
+    const docsDir = path.join(dir, 'apps', 'docs', 'content', 'docs', 'exploring');
+    fs.mkdirSync(docsDir, { recursive: true });
+    fs.writeFileSync(path.join(docsDir, 'family-tree.mdx'), page, 'utf8');
+    const result = runUserGuideCheck({ rootDir: dir });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.rule === 'user-guide/sentence-length')).toBe(true);
+  });
+
+  it('emits advisory warnings for 21-24 word sentences and exempts Markdown tables and inline code spans', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const twentyTwoWords =
+      'Drag inside the **Overview** minimap on wide desktop screens to move smoothly across large multi-generation family branches without losing your current focus.';
+    const longTableCell =
+      'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven.';
+
+    const page = VALID_PAGE.replace(
+      'Drag inside the **Overview** minimap to move across wide branches.',
+      twentyTwoWords
+    )
+      .replace(
+        '## Switch views and trace a line',
+        `## Compare options
+
+| Option | Details |
+| --- | --- |
+| **Table row** | ${longTableCell} |
+
+## Switch views and trace a line`
+      )
+      .replace(
+        'Select **Clear focus** to reset the view.',
+        'Enter `approx. 1890 or 1880s --flag-one --flag-two --flag-three --flag-four --flag-five` in the field to filter.'
+      );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: page,
+      rootDir: dir,
+      knownRoutes: new Set(['/getting-started/welcome', '/admin/members-and-roles']),
+    });
+
+    expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
+    const lengthWarnings = issues.filter(
+      (i) => i.severity === 'warning' && i.rule === 'user-guide/sentence-length'
+    );
+    expect(lengthWarnings).toHaveLength(1);
+    expect(lengthWarnings[0]?.message).toContain('Callout has a 22-word sentence');
   });
 });

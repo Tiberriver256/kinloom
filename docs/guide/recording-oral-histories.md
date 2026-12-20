@@ -1,6 +1,6 @@
 # Record and preserve family oral histories
 
-Spoken stories capture voices, humor, and everyday details that official certificates never record. This guide walks you through preparing for a family interview, recording clear audio, protecting living relatives' privacy, and attaching both the audio file and transcript to a Person Profile in Kinloom.
+Spoken stories capture voices, humor, and everyday details that official certificates never record. This guide covers preparing for a family interview, recording clear audio, and protecting living relatives' privacy. It also explains how to attach the audio file and transcript to a Person Profile in Kinloom.
 
 ## Prepare for a family interview
 
@@ -22,7 +22,7 @@ If your archive uses `ARCHIVE_MODE=public`, keep two privacy rules in mind befor
 1. **Kinloom blocks media linked to living people.** When you upload an audio file, Kinloom checks every linked person against the Living Privacy Rule. If a recording links to anyone marked living—or anyone without a death date who falls inside the 101-year living cutoff—the upload fails with `422 LIVING_MEDIA_FORBIDDEN` before any bytes reach storage.
 2. **Audio cannot be automatically redacted.** Kinloom scrubs living relatives' names from written narratives in public builds, but it cannot bleep spoken names out of an audio track. If your interviewee mentions living children or grandchildren by name, either trim those segments before uploading or keep your archive in `ARCHIVE_MODE=private`.
 
-Always link an uploaded Oral History recording to the **deceased ancestor** the story is about, and credit the living interviewee in the caption or provenance note only with their permission (or by relationship, such as "Recorded with a granddaughter of Sidney Jones").
+Always link an uploaded Oral History recording to the **deceased ancestor** the story is about. Credit the living interviewee in the caption or provenance note only with their permission (or by relationship, such as "Recorded with a granddaughter of Sidney Jones").
 
 ## Record clear audio on everyday gear
 
@@ -30,7 +30,7 @@ You don't need studio equipment to preserve a voice for future generations. A sm
 
 - **Place the microphone close to the speaker:** Set your phone on a folded towel or small stand about eight to 12 inches from your relative, angled toward them. A soft surface dampens table bumps and mug clinks.
 - **Run a 15-second test:** Record a few test sentences and play them back with headphones so you catch background hum or low volume before the real conversation starts.
-- **Save an archival master copy:** Export the recording in one of Kinloom's four supported audio formats (`MP3`, `M4A`, `OGG`, or `WAV`), and keep an untouched backup copy on a second drive.
+- **Save an archival master copy:** Export the recording in a supported audio format (`MP3`, `M4A`, `OGG`, or `WAV`). Keep an untouched backup copy on a second drive.
 
 | Audio format | File extension | MIME type | Description |
 | --- | --- | --- | --- |
@@ -71,7 +71,7 @@ If you manage your archive's YAML files directly, attach a plain-text transcript
   provenance: "Interview conducted by Alex Garcia in Springfield, Illinois"
 ```
 
-When an interview covers several relatives or a memorable family milestone, you can also publish the edited transcript as a **Family Story** (`kind: family_story` or `kind: memoir` in `data/narratives.yaml`) and list every deceased relative mentioned in `person_ids`. That links the story automatically to each ancestor's Person Profile under **Family Stories**.
+When an interview covers several relatives or a memorable family milestone, publish the edited transcript as a **Family Story** (`kind: family_story` or `kind: memoir` in `data/narratives.yaml`). List every deceased relative mentioned in `person_ids`. That links the story automatically to each ancestor's Person Profile under **Family Stories**.
 
 ## Related topics
 
@@ -84,7 +84,7 @@ When an interview covers several relatives or a memorable family milestone, you 
 
 ### Upload fails with `422 LIVING_MEDIA_FORBIDDEN`
 
-Kinloom rejected the file because it links to a person classified as living under the Living Privacy Rule. Link the Oral History recording to a deceased ancestor's Person Profile instead, or add a verified `death_edtf` value (or an estimated historical birth decade such as `188X`) if the ancestor is deceased but undated.
+Kinloom rejected the file because it links to a person classified as living under the Living Privacy Rule. Link the Oral History recording to a deceased ancestor's Person Profile instead. If the ancestor is deceased but undated, add a verified `death_edtf` value or an estimated birth decade (such as `188X`).
 
 ### Upload fails with `415 UNSUPPORTED_MEDIA_TYPE`
 

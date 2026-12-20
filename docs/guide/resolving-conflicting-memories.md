@@ -64,17 +64,17 @@ Sometimes a disagreement isn't ready for a structured event field yet—for exam
 
 1. In the top navigation bar, go to **People** and select the Person Profile.
 2. In the profile action bar, select **Family Notes**.
-3. Enter a neutral, respectful note summarizing each relative's recollection and who shared it (for example, "Zhang Wei's granddaughter recalled the move happened in autumn 1928 after the factory fire; let's check the 1928 city directory next").
+3. Enter a neutral, respectful note summarizing each relative's recollection and who shared it. For example: "Zhang Wei's granddaughter recalled the move happened in autumn 1928 after the factory fire; let's check the 1928 city directory next."
 4. Select **Post Note** to save it to the discussion thread.
 
-Every edit to a Person Profile, Place Profile, or Event also creates a numbered entry in **Revision History**. If someone accidentally overwrites a detail while trying to add a correction, go to **History** in the action bar and select **Revert** to restore the previous version without erasing the change log.
+Every edit to a Person Profile, Place Profile, or Event also creates a numbered entry in **Revision History**. If someone accidentally overwrites a detail, go to **History** in the action bar and select **Revert**. That restores the previous version without erasing the change log.
 
 ## Share corrections as a read-only relative
 
 If you're browsing the archive through a public link or a read-only family invite link, you won't see the **Edit Page** button. You still have two ways to contribute a correction or an alternate memory:
 
-- **Sign in to enroll as an editor:** If you opened an active family invite link, select **Sign in to edit** in the top navigation bar and sign in with Google or a magic link. Kinloom enrolls invited family members as editors automatically so you can post in **Family Notes**.
-- **Message your archive administrator:** If you prefer not to create an account, email or message the family member who maintains the archive with the person's name, the detail you remember differently, and any photo or clipping that supports it.
+- **Sign in to enroll as an editor:** From an active family invite link, select **Sign in to edit** in the top navigation bar. Sign in with Google or a magic link, and Kinloom enrolls you as an editor so you can post in **Family Notes**.
+- **Message your archive administrator:** If you prefer not to create an account, email or message the family member who maintains the archive. Include the person's name, the detail you remember differently, and any photo or clipping that supports it.
 
 ## Distinguish Source Discrepancies from Edit Conflicts
 
@@ -98,8 +98,8 @@ Another editor saved a newer revision of the same record while your edit form wa
 
 ### Recorded alternate date does not appear on the Source Discrepancies tab
 
-Verify that the entry sits inside `alternate_dates`, `alternate_places`, or `fact_conflicts` on an event in `data/events.yaml` (not only inside free-text `summary` prose) and that its `source_id` matches an existing record in `data/sources.yaml`.
+Verify that the entry sits inside `alternate_dates`, `alternate_places`, or `fact_conflicts` on an event in `data/events.yaml` (not only inside free-text `summary` prose). Also confirm its `source_id` matches an existing record in `data/sources.yaml`.
 
 ### You cannot see the `Family Notes` composer or `Edit Page` button
 
-Your current session is read-only (anonymous visitor or invite viewer). In the top navigation bar, select **Sign in to edit** and sign in with an enrolled editor account, or ask your archive administrator to enroll your email address under **Site Administration**.
+Your current session is read-only (anonymous visitor or invite viewer). Select **Sign in to edit** in the top navigation bar and sign in with an enrolled editor account. Or ask your archive administrator to enroll your email under **Site Administration**.

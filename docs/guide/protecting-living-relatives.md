@@ -33,9 +33,9 @@ Kinloom supports two archive modes: a **private family archive** (the default, r
 
 Because Kinloom conservatively treats undated people as potentially living, an 1800s ancestor whose birth and death dates are both blank can accidentally appear as `Living` in public views.
 
-If you don't know an ancestor's exact birth or death date, enter an estimated birth decade such as `188X` (the 1880s) or an approximate year such as `1885~` in **Birth date (optional)**. That single estimate tells Kinloom's 100-year cutoff that the ancestor is long deceased—allowing their **Person Profile**, portraits, and historical records to display normally while keeping genuinely living relatives protected.
+If an ancestor's exact dates are unknown, enter an estimated birth decade (`188X` for the 1880s) or an approximate year (`1885~`) in **Birth date (optional)**. That single estimate tells Kinloom's 100-year cutoff that the ancestor is long deceased—allowing their **Person Profile**, portraits, and historical records to display normally while keeping genuinely living relatives protected.
 
-For example, if Zhang Wei's great-grandmother appears in an 1890 local register with no recorded birth or death date, entering `186X` (or `1865~`) and confirming **Living status** is set to **Deceased ancestor** keeps her profile visible to family readers.
+For example, suppose Zhang Wei's great-grandmother appears in an 1890 local register with no recorded birth or death date. Entering `186X` (or `1865~`) and confirming **Living status** is set to **Deceased ancestor** keeps her profile visible to family readers.
 
 ## Marking a relative as living or deceased
 
@@ -82,7 +82,7 @@ npx kinloom pronounce audit --strict
 
 ### "422 LIVING_MEDIA_FORBIDDEN" when uploading a photo or document
 
-Kinloom blocks media uploads linked to any **Living** person—either directly on a **Person Profile** or through an event that includes a living participant—before any file reaches storage. If the person is a deceased ancestor whose dates are missing, open their **Person Profile**, select **Edit**, set **Living status** to **Deceased ancestor**, add a death date or estimated birth decade (`188X`), and retry the upload.
+Kinloom blocks media uploads linked to any **Living** person—either directly on a **Person Profile** or through an event that includes a living participant—before any file reaches storage. If the person is a deceased ancestor with missing dates, open their **Person Profile**, select **Edit**, and set **Living status** to **Deceased ancestor**. Add a death date or estimated birth decade (`188X`), then retry the upload.
 
 ### A 19th-century ancestor appears as "Living" in public views
 
