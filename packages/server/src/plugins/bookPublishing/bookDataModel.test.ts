@@ -2065,6 +2065,32 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(irPrepared.personById.has('p-liv')).toBe(true);
     expect(irPrepared.scopedMedia.map((m) => m.id)).toEqual(['m-1', 'm-2']);
 
+    // Title-derived familyName extraction (including word-boundary, newline, and linear-time adversarial whitespace cases)
+    const makeTitlePrepared = (title: string) =>
+      prepareBookArchive({
+        bundle,
+        siteConfig,
+        edition: 'public',
+        referenceYear: 2026,
+        title,
+        useSiteTitleForFamilyNameFallback: false,
+        useRedactedPeopleForSubtitleSpan: false,
+        rewriteExplorerSubtitle: false,
+        excludeLivingFromScopedPeople: false,
+        resolveMediaPersonIds,
+      });
+    expect(makeTitlePrepared('The Jones & Garcia Family of Oakwood').familyName).toBe(
+      'Jones & Garcia Family'
+    );
+    expect(makeTitlePrepared('  the   Jones\nFamily Chronicle').familyName).toBe('Jones Family');
+    expect(makeTitlePrepared('The Jones\nGarcia Family').familyName).toBe('Family Archive');
+    expect(makeTitlePrepared('The Jones FamilyTree').familyName).toBe('Family Archive');
+    expect(makeTitlePrepared('The Jones Family-Tree').familyName).toBe('Jones Family');
+    const adversarialStart = performance.now();
+    expect(makeTitlePrepared(`the ${'  '.repeat(20_000)}x`).familyName).toBe('Family Archive');
+    expect(makeTitlePrepared(`the a${' '.repeat(20_000)}x`).familyName).toBe('Family Archive');
+    expect(performance.now() - adversarialStart).toBeLessThan(2000);
+
     const irIndexed = indexScopedBookEntities({
       scopedEvents: irPrepared.scopedEvents,
       scopedMedia: irPrepared.scopedMedia,

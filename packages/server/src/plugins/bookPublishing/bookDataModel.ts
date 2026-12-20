@@ -3489,6 +3489,86 @@ export interface PreparedBookArchive {
   readonly scopedNarratives: Narrative[];
 }
 
+function isAsciiWordChar(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) || // 0-9
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    code === 95 // _
+  );
+}
+
+function isLineTerminator(code: number): boolean {
+  return code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+}
+
+function matchesAsciiIgnoreCase(str: string, offset: number, lowerAscii: string): boolean {
+  if (offset + lowerAscii.length > str.length) {
+    return false;
+  }
+  for (let i = 0; i < lowerAscii.length; i += 1) {
+    const c = str.charCodeAt(offset + i);
+    const normalized = c >= 65 && c <= 90 ? c + 32 : c;
+    if (normalized !== lowerAscii.charCodeAt(i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Linear-time replacement for `/^The\s+(.+?)\s+Family\b/i` to avoid polynomial
+ * regex backtracking on titles with long runs of whitespace.
+ */
+function extractTitleFamilyName(rawTitle: string | undefined): string | null {
+  const trimmed = rawTitle?.trim();
+  if (!trimmed || trimmed.length < 12) {
+    return null;
+  }
+  if (!matchesAsciiIgnoreCase(trimmed, 0, 'the') || trimmed.charAt(3).trim().length !== 0) {
+    return null;
+  }
+  let start = 4;
+  while (start < trimmed.length && trimmed.charAt(start).trim().length === 0) {
+    start += 1;
+  }
+  for (let i = start; i <= trimmed.length - 6; i += 1) {
+    if (isLineTerminator(trimmed.charCodeAt(i))) {
+      let wsEnd = i + 1;
+      while (wsEnd < trimmed.length && trimmed.charAt(wsEnd).trim().length === 0) {
+        wsEnd += 1;
+      }
+      if (
+        wsEnd <= trimmed.length - 6 &&
+        matchesAsciiIgnoreCase(trimmed, wsEnd, 'family') &&
+        (wsEnd + 6 === trimmed.length || !isAsciiWordChar(trimmed.charCodeAt(wsEnd + 6)))
+      ) {
+        let nameEnd = i;
+        while (nameEnd > start && trimmed.charAt(nameEnd - 1).trim().length === 0) {
+          nameEnd -= 1;
+        }
+        return nameEnd > start ? trimmed.slice(start, nameEnd) : null;
+      }
+      return null;
+    }
+    if (
+      i > start &&
+      trimmed.charAt(i - 1).trim().length === 0 &&
+      matchesAsciiIgnoreCase(trimmed, i, 'family') &&
+      (i + 6 === trimmed.length || !isAsciiWordChar(trimmed.charCodeAt(i + 6)))
+    ) {
+      let nameEnd = i - 1;
+      while (nameEnd > start && trimmed.charAt(nameEnd - 1).trim().length === 0) {
+        nameEnd -= 1;
+      }
+      if (nameEnd > start) {
+        return trimmed.slice(start, nameEnd);
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Shared archive-preparation pipeline for both `compileBookIr` and `compileArchivalBook`:
  * runs `runBookPrivacyGate` (enforcing living-person privacy filtering before any book data
@@ -3511,8 +3591,8 @@ export function prepareBookArchive(params: PrepareBookArchiveParams): PreparedBo
     ? params.siteConfig.site.familyName || params.siteConfig.site.title || 'Family Archive'
     : params.siteConfig.site.familyName || 'Family Archive';
   const rawFamilyName = typographize(rawFamilyNameSource);
-  const titleFamilyMatch = params.title?.trim() ? /^The\s+(.+?)\s+Family\b/i.exec(params.title.trim()) : null;
-  const familyName = titleFamilyMatch ? typographize(`${titleFamilyMatch[1]} Family`) : rawFamilyName;
+  const titleFamilyName = extractTitleFamilyName(params.title);
+  const familyName = titleFamilyName ? typographize(`${titleFamilyName} Family`) : rawFamilyName;
   const defaultTitle = params.formatDefaultTitle
     ? params.formatDefaultTitle(familyName)
     : `${familyName} Family Archive`;
