@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyStateNotice } from '../../components/Atoms.js';
 import atomStyles from '../../components/Atoms.module.css';
+import { Select } from '../../components/Select.js';
 import { handleTablistKeyDown, scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -161,7 +162,8 @@ export const RecentChangesToolbar: React.FC<RecentChangesToolbarProps> = ({
 
       <div className={cx(changesStyles, 'changes-filter-controls')}>
         {onChangeKindFilter && (
-          <select
+          <Select
+            variant="compact"
             aria-label="Filter by change category"
             value={changeKindFilter}
             className={cx(changesStyles, 'changes-kind-select')}
@@ -175,7 +177,7 @@ export const RecentChangesToolbar: React.FC<RecentChangesToolbarProps> = ({
                 {CHANGE_KIND_LABELS[kind]}
               </option>
             ))}
-          </select>
+          </Select>
         )}
 
         {onToggleHideMaintenance && (

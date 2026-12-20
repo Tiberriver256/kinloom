@@ -8,6 +8,7 @@ import {
 import type React from 'react';
 import { useId, useState } from 'react';
 import { cx } from '../../../lib/cx.js';
+import { Select } from '../../Select.js';
 import wikiFormStyles from '../WikiForms.module.css';
 import {
   type ContinuationSplitReason,
@@ -281,9 +282,8 @@ const RecordChangeFreshView: React.FC<{
           <label htmlFor={kindSelectId} className={cx(wikiFormStyles, 'wiki-field-label')}>
             Type of change
           </label>
-          <select
+          <Select
             id={kindSelectId}
-            className={cx(wikiFormStyles, 'wiki-input wiki-record-change-input')}
             value={changeKind}
             disabled={isBusy}
             onChange={(e) => onChangeKind(e.target.value as ChangeKind)}
@@ -294,7 +294,7 @@ const RecordChangeFreshView: React.FC<{
                 {kind === suggestedChangeKind ? ' (Suggested)' : ''}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       )}
     </div>

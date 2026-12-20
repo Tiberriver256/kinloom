@@ -4,6 +4,7 @@ import type React from 'react';
 import { cx } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { Select } from '../Select.js';
 import type { ParsedHistoricalDate } from './entityForms/personFormAssist.js';
 import wikiFormStyles from './WikiForms.module.css';
 import wikiPanelStyles from './WikiPanels.module.css';
@@ -190,8 +191,7 @@ export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
     <div className={cx(wikiFormStyles, 'wiki-field-grid')}>
       <label className={cx(wikiFormStyles, 'wiki-field')}>
         <span className={cx(wikiFormStyles, 'wiki-field-label')}>Type of item</span>
-        <select
-          className={cx(wikiFormStyles, 'wiki-input')}
+        <Select
           value={kind}
           disabled={isBusy}
           onChange={(e) => {
@@ -208,13 +208,12 @@ export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
           {allowAudioVideo && (
             <option value="audio_oral_history">{MEDIA_KIND_LABELS.audio_oral_history}</option>
           )}
-        </select>
+        </Select>
       </label>
 
       <label className={cx(wikiFormStyles, 'wiki-field')}>
         <span className={cx(wikiFormStyles, 'wiki-field-label')}>Who is in this photo? (deceased only)</span>
-        <select
-          className={cx(wikiFormStyles, 'wiki-input')}
+        <Select
           value={personId}
           disabled={isBusy}
           onChange={(e) => {
@@ -228,7 +227,7 @@ export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
               {p.is_living ? ' (Living — blocked)' : ''}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
 
       <label className={cx(wikiFormStyles, 'wiki-field wiki-field-full')}>

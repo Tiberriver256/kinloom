@@ -15,6 +15,26 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 window.scrollTo = () => {};
 
+async function waitForDomCondition(
+  predicate: () => boolean,
+  label: string,
+  timeoutMs = 5_000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) {
+      return;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  if (predicate()) {
+    return;
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`);
+}
+
 const customSiteConfig: KinloomSiteConfig = parseKinloomConfig({
   site: {
     title: 'Barton & Adams Family Archive',
@@ -138,8 +158,14 @@ test('KinloomApp applies white-label title, theme accent, custom loader, and qui
         }}
       />
     );
-    await new Promise((resolve) => setTimeout(resolve, 40));
   });
+  await waitForDomCondition(
+    () =>
+      Boolean(container.querySelector('.brand-link')) &&
+      Boolean(container.querySelector('footer.kinloom-footer')) &&
+      (container.textContent ?? '').includes('Clara Barton'),
+    'white-label KinloomApp archive and footer render'
+  );
 
   // Top bar leads with family title, never "Kinloom"
   const brandLink = container.querySelector('.brand-link');
@@ -191,8 +217,11 @@ test('KinloomApp scopes optional theme.accentDark to --site-accent-dark without 
         }}
       />
     );
-    await new Promise((resolve) => setTimeout(resolve, 40));
   });
+  await waitForDomCondition(
+    () => Boolean(container.querySelector<HTMLElement>('.kinloom-app')),
+    'white-label dark accent KinloomApp render'
+  );
 
   const appEl = container.querySelector<HTMLElement>('.kinloom-app');
   assert.equal(appEl?.style.getPropertyValue('--site-accent-light'), '#2F5245');

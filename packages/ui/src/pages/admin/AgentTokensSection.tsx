@@ -1,6 +1,7 @@
 import type { AgentTokenScope, CreatedAgentTokenResponse, PublicAgentTokenRecord } from '@kinloom/core';
 import type React from 'react';
 import { EmptyStateNotice } from '../../components/Atoms.js';
+import { Select } from '../../components/Select.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
@@ -82,8 +83,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
       </label>
       <label className={cx(wikiFormStyles, 'wiki-field wiki-inline-field-scope')}>
         <span className={cx(wikiFormStyles, 'wiki-field-label')}>Permission scope</span>
-        <select
-          className={joinClasses(cx(wikiFormStyles, 'wiki-input'), cx(navStyles, 'admin-mobile-input'))}
+        <Select
           value={tokenScope}
           onChange={(e) => {
             onTokenScopeChange(e.target.value as AgentTokenScope);
@@ -91,7 +91,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
         >
           <option value="write_batch">Research assistant updates</option>
           <option value="read_backup">Read-only archive backup</option>
-        </select>
+        </Select>
       </label>
       <button
         type="submit"

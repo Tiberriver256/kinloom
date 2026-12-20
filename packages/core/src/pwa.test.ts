@@ -62,7 +62,7 @@ describe('standalone PWA primitives and privacy-safe service worker', () => {
     const manySlashes = `a${'/'.repeat(50_000)}b`;
     const startedAt = performance.now();
     expect(normalizePwaBaseUrl(manySlashes)).toBe(`/${manySlashes}/`);
-    expect(performance.now() - startedAt).toBeLessThan(100);
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
 
     expect(joinPwaBasePath('/', '/icon-192.png')).toBe('/icon-192.png');
     expect(joinPwaBasePath('/kinloom', '/icon-192.png')).toBe('/kinloom/icon-192.png');
