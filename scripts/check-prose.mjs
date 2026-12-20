@@ -514,7 +514,6 @@ function splitMarkdownTableRow(line) {
 const FAMILY_GUIDE_MAX_SENTENCE_WORDS = 30;
 const ATX_HEADING_RE = /^\s{0,3}#{1,6}\s/;
 const LIST_ITEM_PREFIX_RE = /^\s*(?:[-*+]|\d+[.)])\s+/;
-const HTML_COMMENT_LINE_RE = /^\s*<!--.*-->\s*$/;
 
 function isFamilyGuideDoc(relFile) {
   const normalized = normalizePosix(relFile);
@@ -665,6 +664,7 @@ export function lintMarkdownProse(markdownText, relFile = '<input>') {
   const checkSentenceLength = isFamilyGuideDoc(relFile);
   let activeFence = null;
   let ignoreRegion = false;
+  let inHtmlComment = false;
   let proseBlock = [];
   let proseBlockStartLine = 0;
   let proseBlockIsQuote = false;
@@ -761,13 +761,23 @@ export function lintMarkdownProse(markdownText, relFile = '<input>') {
 
     if (checkSentenceLength) {
       const trimmed = line.trim();
-      if (
+      if (inHtmlComment) {
+        flushProseBlock();
+        if (trimmed.includes('-->')) {
+          inHtmlComment = false;
+        }
+      } else if (trimmed.startsWith('<!--')) {
+        flushProseBlock();
+        const closeIdx = trimmed.indexOf('-->', 4);
+        if (closeIdx === -1) {
+          inHtmlComment = true;
+        }
+      } else if (
         trimmed.length === 0 ||
         ATX_HEADING_RE.test(line) ||
         tableCells !== null ||
         TABLE_SEPARATOR_RE.test(trimmed) ||
-        isHorizontalRule(trimmed) ||
-        HTML_COMMENT_LINE_RE.test(line)
+        isHorizontalRule(trimmed)
       ) {
         flushProseBlock();
       } else if (trimmed.startsWith('>')) {

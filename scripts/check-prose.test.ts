@@ -421,6 +421,12 @@ describe('scripts/check-prose.mjs', () => {
       thirtyFiveWords,
       '<!-- check-prose-enable -->',
       '',
+      `<!-- ${thirtyFiveWords} -->`,
+      '',
+      '<!--',
+      thirtyFiveWords,
+      '-->',
+      '',
       'Use `kinloom import --input a.ged --out data --root "Sidney Jones" --verify --strict --extra-flag-one --extra-flag-two --extra-flag-three --extra-flag-four` and read [the family guide](https://archive.example.com/very/long/path/with/many/segments/that/should/never/count/as/prose/words.html) today.',
     ].join('\n');
 
