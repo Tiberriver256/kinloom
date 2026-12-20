@@ -8,24 +8,26 @@ import {
   ancestorHuntStateUrl,
   buildIaYearbookQuery,
   buildTexasYearbookQuery,
-  CALIFORNIA_REVEALED_IA_URL,
   classifyArchiveHost,
   evaluateYearbookCandidate,
   extractFourDigitYear,
+  JURISDICTIONS,
+  resolveJurisdiction,
+  resolveYearBounds,
+} from './yearbooks/domain.js';
+import {
   filterDirectoryEntries,
   filterFulltextHits,
-  JURISDICTIONS,
   parseAncestorHuntIndexHtml,
   parseAncestorHuntStateHtml,
   parseIaFulltextResponse,
   parseIaSearchResponse,
   parseTexasOpenSearchResponse,
   parseYearbookLocation,
-  resolveJurisdiction,
-  resolveYearBounds,
   resolveYearbookVolumeYear,
-  runYearbooksCommand,
-} from './yearbooks.js';
+} from './yearbooks/parsers.js';
+import { CALIFORNIA_REVEALED_IA_URL } from './yearbooks/types.js';
+import { runYearbooksCommand } from './yearbooks.js';
 
 const tempDirs: string[] = [];
 
