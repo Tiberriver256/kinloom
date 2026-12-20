@@ -19,7 +19,7 @@ Check verified Kinloom software updates, undo a recent update with rollback chec
 
 | Backup type | What it covers | Who manages it |
 | --- | --- | --- |
-| **Pre-update checkpoints** | Software rollback metadata (saved version info for undoing an update; never copies photos, stories, recipes, or comments). | Automatic here; software only. |
+| **Pre-update checkpoints** | Software rollback metadata plus an optional archive-data snapshot for undoing an update locally (not an off-site copy of uploaded photos or files). | Automatic here; local rollback only. |
 | **Off-site archive backups** | **Read-only archive backup** tokens copy deceased records, deceased media, and living names with birth years only (excluding recipes and comments); full database backups run at hosting level. | Your hosting helper. |
 
 ![Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy, and Safety Checkpoints & Rollback](/images/admin-updates-and-backups.png)
@@ -31,7 +31,7 @@ Check verified Kinloom software updates, undo a recent update with rollback chec
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
 4. Keep **Save a backup checkpoint before updating** checked (software rollback only), confirm any major upgrade note, and select **Update to** the listed version.
 5. Under **Automatic Update Policy**, pick **Patch updates only (recommended)** (fixes only), **Minor & patch updates** (fixes plus features), or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
-6. To roll back (undo) a recent software update under **Safety Checkpoints & Rollback**, select **Restore** beside the checkpoint and select **Confirm Restore**.
+6. Under **Safety Checkpoints & Rollback**, select **Restore v…** beside the checkpoint. Leave **Also restore family archive data to snapshot r…** unchecked to keep newer edits. Check it only if archive data was corrupted (it overwrites newer edits), then select **Confirm Restore v…**.
 
 ## Copy-ready checklist for your hosting helper
 

@@ -1,7 +1,12 @@
 // Side-effect CSS import for Kinloom archival styles and design tokens.
 import '@kinloom/ui/styles/archival.css';
 import type { KinloomUiPlugin } from '@kinloom/ui';
-import { createStaticArchiveDataSource, installGlobalErrorHandlers, KinloomApp } from '@kinloom/ui';
+import {
+  createStaticArchiveDataSource,
+  createStoriesUiPlugin,
+  installGlobalErrorHandlers,
+  KinloomApp,
+} from '@kinloom/ui';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { demoSiteConfig } from './generated/siteConfig.js';
@@ -100,6 +105,7 @@ async function bootstrap(container: Element): Promise<void> {
       financeMod.createOpenFinancePlugin(),
       recipesMod.createRecipesUiPlugin(),
       bookMod.createBookPublishingPlugin(),
+      createStoriesUiPlugin(),
       webMcpMod.createWebMcpPlugin({ enabled: true })
     );
   } else if (isRecipesPluginEnabled()) {
