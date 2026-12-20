@@ -690,8 +690,10 @@ async function run() {
 
   const canonicalParts = readCanonicalMetaOrder(args.contentDir);
   const articleRoutes = resolveArticleRoutes(args.dist, canonicalParts);
-  const { chromium } = await loadPlaywright(args.dist);
-  const { server, origin } = await startStaticServer(args.dist, args.basePath, args.port);
+  const [{ chromium }, { server, origin }] = await Promise.all([
+    loadPlaywright(args.dist),
+    startStaticServer(args.dist, args.basePath, args.port),
+  ]);
 
   const browser = await chromium.launch({ headless: true });
   const errors = [];

@@ -59,12 +59,19 @@ const cases = [
 const indexedDocs = raw.internalDocumentIDStore?.internalIdToId?.length ?? 0;
 console.log(`Loaded ${indexedDocs} indexed page(s) from ${SEARCH_JSON_PATH}\n`);
 
-for (const { query, expectedUrl } of cases) {
-  const res = await search(db, {
-    term: query,
-    tolerance: 1,
-    boost: { title: 4, description: 2, content: 1 },
-  });
+const evaluated = await Promise.all(
+  cases.map(async ({ query, expectedUrl }) => ({
+    query,
+    expectedUrl,
+    res: await search(db, {
+      term: query,
+      tolerance: 1,
+      boost: { title: 4, description: 2, content: 1 },
+    }),
+  }))
+);
+
+for (const { query, expectedUrl, res } of evaluated) {
   const top = res.hits[0]?.document.url ?? null;
   const topScore = res.hits[0]?.score ?? 0;
   const second = res.hits[1]?.document.url ?? null;
