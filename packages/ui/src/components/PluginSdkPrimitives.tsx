@@ -112,7 +112,7 @@ export const PluginAdminFeedbackBanner: React.FC<PluginAdminFeedbackBannerProps>
 };
 
 export interface PluginKpiItem {
-  readonly key?: string | undefined;
+  readonly key: string;
   readonly label: React.ReactNode;
   readonly value: React.ReactNode;
   readonly meta?: React.ReactNode | undefined;
@@ -128,8 +128,8 @@ export interface PluginKpiGridProps {
 
 export const PluginKpiGrid: React.FC<PluginKpiGridProps> = ({ items, className, dataTestId }) => (
   <div className={joinClasses(cx(sdkStyles, 'plugin-kpi-grid'), className)} data-testid={dataTestId}>
-    {items.map((item, index) => (
-      <div key={item.key ?? String(index)} className={cx(sdkStyles, 'plugin-kpi-card')}>
+    {items.map((item) => (
+      <div key={item.key} className={cx(sdkStyles, 'plugin-kpi-card')}>
         <span className={cx(sdkStyles, 'plugin-kpi-label')}>{item.label}</span>
         <span
           className={cx(sdkStyles, 'plugin-kpi-value')}
