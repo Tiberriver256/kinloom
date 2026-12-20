@@ -824,7 +824,7 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       })
     ).toThrow(/Editor privileges are required/);
 
-    // Viewer RBAC in recipes plugin permission helpers
+    // Viewer RBAC in recipes plugin permission helpers (signed-in viewers can star and comment under default Signed-in members settings, but cannot author recipes or comment under admin-only settings)
     const viewerPrincipal = {
       kind: 'user' as const,
       email: 'clara@example.com',
@@ -832,13 +832,16 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       role: 'viewer' as const,
     };
     expect(canCreateOrEditRecipe(viewerPrincipal, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
-    expect(canCommentOnRecipe(viewerPrincipal, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
+    expect(canCommentOnRecipe(viewerPrincipal, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
+    expect(
+      canCommentOnRecipe(viewerPrincipal, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, comment_min_role: 'admin' })
+    ).toBe(false);
     expect(
       canStarRecipe(viewerPrincipal, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, star_min_role: 'viewer' })
     ).toBe(true);
     expect(
       canStarRecipe(viewerPrincipal, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, star_min_role: 'editor' })
-    ).toBe(false);
+    ).toBe(true);
     expect(
       computeRecipePermissions(
         viewerPrincipal,
@@ -849,8 +852,8 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       can_edit: false,
       can_delete: false,
       can_upload: false,
-      can_star: false,
-      can_comment: false,
+      can_star: true,
+      can_comment: true,
     });
 
     // Public-mode archive still strictly enforces editor/admin RBAC and non-cacheable headers on /api/research-requests/counts
