@@ -1,5 +1,12 @@
+import { QR_MAX_UTF8_BYTES, renderQrCodeSvg } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
-import { renderWelcomeGuideHtml, validateOfflineAndPrivacySafety } from './renderWelcomeGuide.js';
+import { CliValidationError } from '../../errors.js';
+import {
+  renderWelcomeGuideHtml,
+  sanitizeDisplayUrl,
+  validateOfflineAndPrivacySafety,
+  validateWelcomeGuideUrl,
+} from './renderWelcomeGuide.js';
 import type { CapturedStepArtifact } from './types.js';
 
 const TINY_PNG_DATA_URI =
@@ -92,7 +99,13 @@ describe('renderWelcomeGuide', () => {
 
     expect(html).toContain('Account Sign-Up Guide');
     expect(html).toContain('Alder &amp; Stone &lt;Archive&gt;');
-    expect(html).toContain('https://archive.example.com');
+    expect(html).toContain(
+      '<a class="wg-site-link" href="https://archive.example.com" target="_blank" rel="noopener noreferrer"><code>https://archive.example.com</code></a>'
+    );
+    expect(html).toContain('class="wg-qr-card"');
+    expect(html).toContain(
+      renderQrCodeSvg('https://archive.example.com', { darkColor: '#1C1B18', lightColor: '#FFFFFF' })
+    );
     expect(html).toContain('Ask <strong>Alex Garcia</strong>');
     expect(html).toContain('--wg-accent: #7A4612;');
     expect(html).toContain('wg-page-break');
@@ -146,5 +159,75 @@ describe('renderWelcomeGuide', () => {
     const noImages = validateOfflineAndPrivacySafety('<html><body><p>Hello</p></body></html>', []);
     expect(noImages.ok).toBe(false);
     expect(noImages.violations).toContain('Rendered welcome guide contains zero embedded <img> screenshots.');
+  });
+
+  it('renders a clickable private invitation link and encodes inviteUrl in the inline QR card', () => {
+    const inviteUrl = 'https://archive.example.com/invite/family-pass-2026';
+    const html = renderWelcomeGuideHtml({
+      archiveTitle: 'Alder Family Archive',
+      siteUrl: 'https://archive.example.com',
+      inviteUrl,
+      steps: makeSampleSteps(),
+    });
+
+    expect(html).toContain('Private invitation link:');
+    expect(html).toContain(
+      `<a class="wg-invite-link" href="${inviteUrl}" target="_blank" rel="noopener noreferrer"><code>${inviteUrl}</code></a>`
+    );
+    expect(html).toContain(renderQrCodeSvg(inviteUrl, { darkColor: '#1C1B18', lightColor: '#FFFFFF' }));
+    expect(html).toContain('Scan invitation link');
+
+    const check = validateOfflineAndPrivacySafety(html, ['Sidney Jones']);
+    expect(check).toEqual({ ok: true, violations: [], livingLeaks: [] });
+  });
+
+  it('omits the QR card when includeQr is false or when neither URL is available', () => {
+    const noQrHtml = renderWelcomeGuideHtml({
+      archiveTitle: 'Alder Family Archive',
+      siteUrl: 'https://archive.example.com',
+      inviteUrl: 'https://archive.example.com/invite/pass-1',
+      includeQr: false,
+      steps: makeSampleSteps(),
+    });
+    expect(noQrHtml).not.toContain('class="wg-qr-card"');
+    expect(noQrHtml).not.toContain('<svg ');
+    expect(noQrHtml).toContain('href="https://archive.example.com"');
+    expect(noQrHtml).toContain('href="https://archive.example.com/invite/pass-1"');
+
+    const noUrlsHtml = renderWelcomeGuideHtml({
+      archiveTitle: 'Alder Family Archive',
+      steps: makeSampleSteps(),
+    });
+    expect(noUrlsHtml).not.toContain('class="wg-qr-card"');
+    expect(noUrlsHtml).not.toContain('<svg ');
+    expect(noUrlsHtml).not.toContain('class="wg-invite-row"');
+  });
+
+  it('sanitizes and validates http/https schemes, embedded credentials, and QR_MAX_UTF8_BYTES capacity', () => {
+    expect(sanitizeDisplayUrl('https://archive.example.com/')).toBe('https://archive.example.com');
+    expect(sanitizeDisplayUrl('http://archive.example.com/invite/a')).toBe(
+      'http://archive.example.com/invite/a'
+    );
+    expect(sanitizeDisplayUrl('javascript:alert(1)')).toBeNull();
+    expect(sanitizeDisplayUrl('https://user:pass@archive.example.com')).toBeNull();
+    const overLimitUrl = `https://archive.example.com/${'x'.repeat(QR_MAX_UTF8_BYTES)}`;
+    expect(sanitizeDisplayUrl(overLimitUrl)).toBeNull();
+
+    expect(validateWelcomeGuideUrl(undefined, '--invite-url')).toBeNull();
+    expect(validateWelcomeGuideUrl(null, '--invite-url')).toBeNull();
+    expect(validateWelcomeGuideUrl('https://archive.example.com/invite/abc/', '--invite-url')).toBe(
+      'https://archive.example.com/invite/abc'
+    );
+    expect(() => validateWelcomeGuideUrl('   ', '--invite-url')).toThrow(CliValidationError);
+    expect(() => validateWelcomeGuideUrl('not a url', '--invite-url')).toThrow(CliValidationError);
+    expect(() => validateWelcomeGuideUrl('javascript:alert(1)', '--invite-url')).toThrow(
+      /must use the http:\/\/ or https:\/\/ scheme/
+    );
+    expect(() => validateWelcomeGuideUrl('https://user:pass@archive.example.com', '--site-url')).toThrow(
+      /embedded credentials/
+    );
+    expect(() => validateWelcomeGuideUrl(overLimitUrl, '--invite-url')).toThrow(
+      /exceeds the maximum supported QR URL length/
+    );
   });
 });
