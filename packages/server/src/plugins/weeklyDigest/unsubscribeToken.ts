@@ -4,26 +4,16 @@
  * invalid-token-only sliding-window rate limiting for `kinloom-weekly-digest`.
  */
 
+import { base64UrlDecodeBytesStrict, base64UrlEncodeBytes } from '../../crypto.js';
+import { isValidBareEmailAddress } from '../../email/archivalEmailPrimitives.js';
+
+export { isValidBareEmailAddress };
+
 export type DigestTokenPurpose = 'unsub' | 'resub';
 
 export const UNSUB_TOKEN_TTL_SECONDS = 180 * 24 * 60 * 60; // 180 days
 export const RESUB_TOKEN_TTL_SECONDS = 15 * 60; // 15 minutes
 export const MAX_FUTURE_SKEW_SECONDS = 5 * 60; // 5 minutes
-
-const BARE_ADDR_SPEC_RE =
-  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: Explicit control character rejection for header/email safety.
-const CONTROL_CHAR_RE = /[\x00-\x1F\x7F]/;
-
-export function isValidBareEmailAddress(raw: string): boolean {
-  if (!raw || raw.length > 254 || CONTROL_CHAR_RE.test(raw)) {
-    return false;
-  }
-  if (raw.includes('<') || raw.includes('>') || raw.includes('"') || /\s/.test(raw)) {
-    return false;
-  }
-  return BARE_ADDR_SPEC_RE.test(raw);
-}
 
 /**
  * Scrub secrets, bearer tokens, API keys, and email addresses from error summaries
@@ -64,34 +54,6 @@ export type VerifyDigestTokenResult =
         | 'EXPIRED'
         | 'FUTURE_SKEW';
     };
-
-function toBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const b of bytes) {
-    binary += String.fromCharCode(b);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-
-function fromBase64Url(str: string): Uint8Array | null {
-  if (!/^[A-Za-z0-9_-]+$/.test(str)) {
-    return null;
-  }
-  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (str.length % 4)) % 4);
-  try {
-    const binary = atob(padded);
-    const out = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      out[i] = binary.charCodeAt(i);
-    }
-    if (toBase64Url(out) !== str) {
-      return null;
-    }
-    return out;
-  } catch {
-    return null;
-  }
-}
 
 export function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) {
@@ -139,7 +101,7 @@ export async function signDigestToken(claims: DigestTokenClaims, secret: string)
   const payload = buildCanonicalPayload(normalized);
   const payloadBytes = new TextEncoder().encode(payload);
   const mac = await computeHmacSha256(secret, payload);
-  return `${toBase64Url(payloadBytes)}.${toBase64Url(mac)}`;
+  return `${base64UrlEncodeBytes(payloadBytes)}.${base64UrlEncodeBytes(mac)}`;
 }
 
 /**
@@ -158,8 +120,8 @@ export async function verifyDigestToken(params: {
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
     return { ok: false, code: 'MALFORMED_TOKEN' };
   }
-  const payloadBytes = fromBase64Url(parts[0]);
-  const sigBytes = fromBase64Url(parts[1]);
+  const payloadBytes = base64UrlDecodeBytesStrict(parts[0]);
+  const sigBytes = base64UrlDecodeBytesStrict(parts[1]);
   if (!payloadBytes || !sigBytes || sigBytes.length !== 32) {
     return { ok: false, code: 'MALFORMED_TOKEN' };
   }

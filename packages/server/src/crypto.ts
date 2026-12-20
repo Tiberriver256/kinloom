@@ -23,6 +23,8 @@ export function base64UrlEncodeString(value: string): string {
   return base64UrlEncodeBytes(TEXT_ENCODER.encode(value));
 }
 
+const STRICT_BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+
 export function base64UrlDecodeBytes(encoded: string): Uint8Array | null {
   try {
     const padded = encoded.replaceAll('-', '+').replaceAll('_', '/');
@@ -36,6 +38,17 @@ export function base64UrlDecodeBytes(encoded: string): Uint8Array | null {
   } catch {
     return null;
   }
+}
+
+export function base64UrlDecodeBytesStrict(encoded: string): Uint8Array | null {
+  if (!STRICT_BASE64URL_RE.test(encoded)) {
+    return null;
+  }
+  const bytes = base64UrlDecodeBytes(encoded);
+  if (!bytes || base64UrlEncodeBytes(bytes) !== encoded) {
+    return null;
+  }
+  return bytes;
 }
 
 export function base64UrlDecodeString(encoded: string): string | null {

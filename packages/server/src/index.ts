@@ -54,6 +54,7 @@ export { createSharpOgImageRasterizer } from './adapters/sharpOgRasterizer.js';
 export { FixedClock, SystemClock } from './adapters/systemClock.js';
 export {
   base64UrlDecodeBytes,
+  base64UrlDecodeBytesStrict,
   base64UrlDecodeString,
   base64UrlEncodeBytes,
   base64UrlEncodeString,
@@ -71,6 +72,17 @@ export {
   sha256Hex,
   toHex,
 } from './crypto.js';
+export {
+  ARCHIVAL_EMAIL_STYLES,
+  type ArchivalCtaButtonOptions,
+  type ArchivalEmailDocumentOptions,
+  type ArchivalNoticeBoxOptions,
+  escapeHtml,
+  isValidBareEmailAddress,
+  renderArchivalCtaButtonHtml,
+  renderArchivalEmailDocument,
+  renderArchivalNoticeBoxHtml,
+} from './email/archivalEmailPrimitives.js';
 // Errors & Web-Standard Crypto Helpers
 export { KinloomHttpError, toErrorResponseData } from './errors.js';
 export {

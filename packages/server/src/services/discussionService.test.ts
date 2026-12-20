@@ -3887,4 +3887,132 @@ describe('DiscussionService and researchCompletionEmail', () => {
     const fallbackAll = await fallbackService.listResearchRequests({ principal: EDITOR_PRINCIPAL });
     expect(fallbackAll).toEqual(allResult);
   });
+
+  it('emits Outlook 96 DPI XML block and -webkit-text-size-adjust:100% in both living-linked and non-living research completion emails', () => {
+    const livingEmail = renderResearchCompletionEmail({
+      siteOrigin: ORIGIN,
+      siteTitle: 'Alder Family Archive',
+      archiveMode: 'private',
+      recipientName: 'Clara Alder',
+      researcherName: 'Thomas Alder',
+      entityType: 'person',
+      entityId: 'per_living',
+      entitySlug: 'maya-alder-living',
+      entityTitle: 'Maya Alder',
+      threadId: 'thr_dpi_living',
+      anchor: {
+        kind: 'text_quote',
+        field: 'bio_md',
+        exact: 'Private quote',
+        prefix: '',
+        suffix: '',
+        revision_id: 1,
+      },
+      resolutionSummary: 'Sensitive finding for Maya Alder.',
+      linkedSources: [{ id: 'src_1', title: 'Private source', kind: 'source' }],
+      isLivingLinked: true,
+      unsubscribeUrl: buildDiscussionOptOutUrl(ORIGIN, 'tok_living'),
+    });
+
+    expect(livingEmail.html).toContain('<o:PixelsPerInch>96</o:PixelsPerInch>');
+    expect(livingEmail.html).toContain('-webkit-text-size-adjust:100%');
+    // Living-person redaction fence remains intact
+    expect(livingEmail.html).not.toContain('Maya Alder');
+    expect(livingEmail.html).not.toContain('Private quote');
+    expect(livingEmail.html).not.toContain('Private source');
+
+    const nonLivingEmail = renderResearchCompletionEmail({
+      siteOrigin: ORIGIN,
+      siteTitle: 'Alder Family Archive',
+      archiveMode: 'private',
+      recipientName: 'Clara Alder',
+      researcherName: 'Thomas Alder',
+      entityType: 'person',
+      entityId: 'per_deceased',
+      entitySlug: 'arthur-alder',
+      entityTitle: 'Arthur Alder',
+      threadId: 'thr_dpi_nonliving',
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      resolutionSummary: 'Confirmed 1884 birth year.',
+      linkedSources: [{ id: 'src_1910_census', title: '1910 Federal Census', kind: 'source' }],
+      isLivingLinked: false,
+      unsubscribeUrl: buildDiscussionOptOutUrl(ORIGIN, 'tok_nonliving'),
+    });
+
+    expect(nonLivingEmail.html).toContain('<o:PixelsPerInch>96</o:PixelsPerInch>');
+    expect(nonLivingEmail.html).toContain('-webkit-text-size-adjust:100%');
+    expect(nonLivingEmail.html).toContain('Arthur Alder');
+  });
+
+  it('rejects overlong emails, control-character emails, and non-canonical base64url tokens in verifyDiscussionOptOutToken', async () => {
+    const nowUnix = 1_780_000_000;
+
+    // 1. Validly signed token whose email exceeds 254 characters -> MALFORMED_TOKEN
+    const overLongEmail = `${'a'.repeat(64)}@${'b'.repeat(61)}.${'c'.repeat(61)}.${'d'.repeat(61)}.example`;
+    expect(overLongEmail.length).toBeGreaterThan(254);
+    const overLongToken = await signDiscussionOptOutToken({
+      email: overLongEmail,
+      canonicalOrigin: ORIGIN,
+      issuedAtUnix: nowUnix,
+      sessionSecret: TEST_SECRET,
+    });
+    expect(
+      await verifyDiscussionOptOutToken({
+        token: overLongToken,
+        expectedOrigin: ORIGIN,
+        sessionSecret: TEST_SECRET,
+        nowUnixSeconds: nowUnix + 10,
+      })
+    ).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
+
+    // 2. Validly signed tokens containing ASCII control characters in email -> MALFORMED_TOKEN
+    for (const ctrlEmail of ['clara\x07@example.com', 'clara\r@example.com', 'clara\x7f@example.com']) {
+      const ctrlToken = await signDiscussionOptOutToken({
+        email: ctrlEmail,
+        canonicalOrigin: ORIGIN,
+        issuedAtUnix: nowUnix,
+        sessionSecret: TEST_SECRET,
+      });
+      expect(
+        await verifyDiscussionOptOutToken({
+          token: ctrlToken,
+          expectedOrigin: ORIGIN,
+          sessionSecret: TEST_SECRET,
+          nowUnixSeconds: nowUnix + 10,
+        })
+      ).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
+    }
+
+    // 3. Non-canonical base64url encodings (padding, standard base64 chars, non-zero trailing bits) -> MALFORMED_TOKEN
+    const validToken = await signDiscussionOptOutToken({
+      email: VIEWER_PRINCIPAL.email,
+      canonicalOrigin: ORIGIN,
+      issuedAtUnix: nowUnix,
+      sessionSecret: TEST_SECRET,
+    });
+    const [payloadB64, sigB64] = validToken.split('.') as [string, string];
+
+    // Flip the lowest unused trailing bit of the 43-char base64url HMAC-SHA256 signature
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const lastIdx = alphabet.indexOf(sigB64.slice(-1));
+    const nonCanonicalLastChar = alphabet[(lastIdx ^ 1) % alphabet.length]!;
+    const nonCanonicalSig = `${sigB64.slice(0, -1)}${nonCanonicalLastChar}`;
+
+    for (const badToken of [
+      `${payloadB64}.${sigB64}=`,
+      `${payloadB64}==.${sigB64}`,
+      `${payloadB64.replace('-', '+')}.${sigB64}+`,
+      `${payloadB64}.${sigB64}/`,
+      `${payloadB64}.${nonCanonicalSig}`,
+    ]) {
+      expect(
+        await verifyDiscussionOptOutToken({
+          token: badToken,
+          expectedOrigin: ORIGIN,
+          sessionSecret: TEST_SECRET,
+          nowUnixSeconds: nowUnix + 10,
+        })
+      ).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
+    }
+  });
 });

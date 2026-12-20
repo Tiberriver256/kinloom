@@ -6,6 +6,8 @@
  * in browser history, proxies, or external feed client logs.
  */
 
+import { base64UrlDecodeBytesStrict, base64UrlEncodeBytes } from '../crypto.js';
+
 export const FEED_TOKEN_MAX_FUTURE_SKEW_SECONDS = 5 * 60;
 
 const AES_GCM_IV_BYTES = 12;
@@ -60,34 +62,6 @@ function hasControlChars(value: string): boolean {
     }
   }
   return false;
-}
-
-function toBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const b of bytes) {
-    binary += String.fromCharCode(b);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-
-function fromBase64Url(str: string): Uint8Array | null {
-  if (!/^[A-Za-z0-9_-]+$/.test(str)) {
-    return null;
-  }
-  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (str.length % 4)) % 4);
-  try {
-    const binary = atob(padded);
-    const out = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      out[i] = binary.charCodeAt(i);
-    }
-    if (toBase64Url(out) !== str) {
-      return null;
-    }
-    return out;
-  } catch {
-    return null;
-  }
 }
 
 function normalizeOrigin(origin: string): string {
@@ -204,7 +178,7 @@ export function createFeedTokenCodec<const TPurpose extends string>(
     const combined = new Uint8Array(iv.length + encrypted.length);
     combined.set(iv, 0);
     combined.set(encrypted, iv.length);
-    return `${tokenVersion}.${toBase64Url(combined)}`;
+    return `${tokenVersion}.${base64UrlEncodeBytes(combined)}`;
   }
 
   async function verify(params: VerifyFeedTokenParams): Promise<VerifyFeedTokenResult<TPurpose>> {
@@ -224,7 +198,7 @@ export function createFeedTokenCodec<const TPurpose extends string>(
       return { ok: false, code: 'MALFORMED_TOKEN' };
     }
     const bodyB64 = raw.slice(dotIdx + 1);
-    const combined = fromBase64Url(bodyB64);
+    const combined = base64UrlDecodeBytesStrict(bodyB64);
     if (!combined || combined.length <= AES_GCM_IV_BYTES + AES_GCM_TAG_BYTES) {
       return { ok: false, code: 'MALFORMED_TOKEN' };
     }

@@ -1,13 +1,17 @@
 import type { DiscussionAnchor, DiscussionEntityType, DiscussionLinkedSource } from '@kinloom/core';
-import { base64UrlDecodeBytes, base64UrlEncodeBytes, hmacSignBase64Url } from '../crypto.js';
+import { base64UrlDecodeBytesStrict, base64UrlEncodeBytes, hmacSignBase64Url } from '../crypto.js';
+import {
+  escapeHtml,
+  isValidBareEmailAddress,
+  renderArchivalCtaButtonHtml,
+  renderArchivalEmailDocument,
+  renderArchivalNoticeBoxHtml,
+} from '../email/archivalEmailPrimitives.js';
 
 export const DISCUSSION_OPT_OUT_TOKEN_TTL_SECONDS = 180 * 24 * 60 * 60; // 180 days
 export const DISCUSSION_OPT_OUT_FUTURE_SKEW_SECONDS = 5 * 60; // 5 minutes
 const DISCUSSION_OPT_OUT_TOKEN_PURPOSE = 'discussion_email_opt_out';
 const DISCUSSION_OPT_OUT_KEY_DERIVATION_DOMAIN = 'kinloom-discussion-opt-out-v1';
-
-const BARE_EMAIL_RE =
-  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
 
 const PRIVATE_ARCHIVE_SIGN_IN_NOTE =
   'Because this is a private family archive, you may be asked to sign in with your email to read the full discussion.';
@@ -15,15 +19,6 @@ const PRIVATE_ARCHIVE_SIGN_IN_NOTE =
 const GENERIC_LIVING_SUBJECT_PREFIX = 'Your family archive research request has an answer';
 const GENERIC_LIVING_BODY_NOTICE =
   'A researcher answered your family archive request. Sign in to the archive to view the findings and linked records.';
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
 
 function constantTimeEqualStrings(a: string, b: string): boolean {
   if (a.length !== b.length) {
@@ -114,8 +109,8 @@ export async function verifyDiscussionOptOutToken(params: {
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
     return { ok: false, code: 'MALFORMED_TOKEN' };
   }
-  const payloadBytes = base64UrlDecodeBytes(parts[0]);
-  const sigBytes = base64UrlDecodeBytes(parts[1]);
+  const payloadBytes = base64UrlDecodeBytesStrict(parts[0]);
+  const sigBytes = base64UrlDecodeBytesStrict(parts[1]);
   if (!payloadBytes || !sigBytes || sigBytes.length !== 32) {
     return { ok: false, code: 'MALFORMED_TOKEN' };
   }
@@ -153,7 +148,7 @@ export async function verifyDiscussionOptOutToken(params: {
   const email = (lines[3] ?? '').trim().toLowerCase();
   const issuedAtUnix = Number(lines[4]);
 
-  if (!Number.isInteger(issuedAtUnix) || issuedAtUnix <= 0 || !BARE_EMAIL_RE.test(email)) {
+  if (!Number.isInteger(issuedAtUnix) || issuedAtUnix <= 0 || !isValidBareEmailAddress(email)) {
     return { ok: false, code: 'MALFORMED_TOKEN' };
   }
 
@@ -280,54 +275,6 @@ export interface RenderedResearchCompletionEmail {
   readonly headers: Readonly<Record<string, string>>;
 }
 
-const ARCHIVAL_EMAIL_STYLES = [
-  ':root{color-scheme:light dark;supported-color-schemes:light dark;}',
-  'body,table,td,p,a{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}',
-  'a[x-apple-data-detectors]{color:inherit !important;text-decoration:none !important;font-size:inherit !important;font-family:inherit !important;font-weight:inherit !important;line-height:inherit !important;}',
-  '.kl-link{color:#1D4E89;text-decoration:underline;}',
-  '@media (prefers-color-scheme: dark){',
-  '.kl-canvas{background-color:#171614 !important;color:#E4DDD0 !important;}',
-  '.kl-card{background-color:#1F1D1A !important;color:#E4DDD0 !important;border-color:#3A3630 !important;}',
-  '.kl-heading,.kl-ink{color:#E4DDD0 !important;}',
-  '.kl-muted{color:#D7CEC0 !important;}',
-  '.kl-divider{border-color:#3A3630 !important;}',
-  '.kl-note{background-color:#2A2723 !important;color:#E4DDD0 !important;border-color:#3A3630 !important;}',
-  '.kl-link{color:#F6D191 !important;}',
-  '.kl-cta,.kl-cta-cell{background-color:#F6D191 !important;color:#171614 !important;border-color:#F6D191 !important;}',
-  '}',
-  '[data-ogsb] .kl-canvas{background-color:#171614 !important;}',
-  '[data-ogsb] .kl-card{background-color:#1F1D1A !important;border-color:#3A3630 !important;}',
-  '[data-ogsb] .kl-note{background-color:#2A2723 !important;border-color:#3A3630 !important;}',
-  '[data-ogsb] .kl-cta,[data-ogsb] .kl-cta-cell{background-color:#F6D191 !important;}',
-  '[data-ogsc] .kl-canvas,[data-ogsc] .kl-card,[data-ogsc] .kl-heading,[data-ogsc] .kl-ink,[data-ogsc] .kl-note{color:#E4DDD0 !important;}',
-  '[data-ogsc] .kl-muted{color:#D7CEC0 !important;}',
-  '[data-ogsc] .kl-link{color:#F6D191 !important;}',
-  '[data-ogsc] .kl-cta{color:#171614 !important;}',
-].join('');
-
-function renderPrimaryCtaHtml(url: string, label: string): string {
-  const escapedUrl = escapeHtml(url);
-  const escapedLabel = escapeHtml(label);
-  return [
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:16px 0 24px 0;">',
-    '<tr>',
-    '<td align="center" style="padding:0;">',
-    `<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${escapedUrl}" style="height:48px;v-text-anchor:middle;width:280px;" arcsize="10%" strokecolor="#1B2A41" fillcolor="#1B2A41"><w:anchorlock/><center style="color:#FCF9F2;font-family:Arial,sans-serif;font-size:17px;font-weight:bold;">${escapedLabel}</center></v:roundrect><![endif]-->`,
-    '<!--[if !mso]><!-->',
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">',
-    '<tr>',
-    '<td class="kl-cta-cell" align="center" bgcolor="#1B2A41" style="background-color:#1B2A41;border-radius:6px;">',
-    `<a class="kl-cta" href="${escapedUrl}" style="display:inline-block;min-height:48px;line-height:48px;padding:0 28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:17px;font-weight:700;color:#FCF9F2;background-color:#1B2A41;text-decoration:none;border-radius:6px;mso-line-height-rule:exactly;">${escapedLabel}</a>`,
-    '</td>',
-    '</tr>',
-    '</table>',
-    '<!--<![endif]-->',
-    '</td>',
-    '</tr>',
-    '</table>',
-  ].join('');
-}
-
 /**
  * Renders the Light/Dark archival research completion email in HTML and plain text.
  * Enforces the living-person email redaction fence: when `isLivingLinked` is true,
@@ -353,48 +300,33 @@ export function renderResearchCompletionEmail(
     'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
   };
 
+  const privateNoteHtml =
+    input.archiveMode === 'private'
+      ? renderArchivalNoticeBoxHtml({ message: PRIVATE_ARCHIVE_SIGN_IN_NOTE })
+      : '';
+  const footerHtml = `<p class="kl-muted" style="margin:0;font-size:14px;line-height:1.65;mso-line-height-rule:exactly;color:#4E4A42;">You received this message because you asked to be notified when your research request in ${escapeHtml(siteTitle)} was answered. <a class="kl-link" href="${escapeHtml(input.unsubscribeUrl)}" style="color:#1D4E89;text-decoration:underline;font-size:14px;line-height:1.65;">Unsubscribe from research request emails</a></p>`;
+
   if (input.isLivingLinked) {
     const subject = `${GENERIC_LIVING_SUBJECT_PREFIX} — ${siteTitle}`;
     const preheader = 'A researcher answered your family archive request.';
-    const privateNoteHtml =
-      input.archiveMode === 'private'
-        ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:4px 0 18px 0;"><tr><td class="kl-note" style="padding:14px 16px;background-color:#F5EFE2;border:1px solid #EAE1CE;border-radius:6px;font-size:16px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(PRIVATE_ARCHIVE_SIGN_IN_NOTE)}</td></tr></table>`
-        : '';
-
-    const html = [
-      '<!DOCTYPE html>',
-      '<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">',
-      '<head>',
-      '<meta charset="utf-8">',
-      '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-      '<meta http-equiv="X-UA-Compatible" content="IE=edge">',
-      '<meta name="x-apple-disable-message-reformatting">',
-      '<meta name="color-scheme" content="light dark">',
-      '<meta name="supported-color-schemes" content="light dark">',
-      `<title>${escapeHtml(subject)}</title>`,
-      `<style>${ARCHIVAL_EMAIL_STYLES}</style>`,
-      '</head>',
-      '<body class="kl-canvas" style="margin:0;padding:0;background-color:#F5EFE2;color:#23272E;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;">',
-      `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:14px;line-height:1.4;color:#F5EFE2;">${escapeHtml(preheader)}</div>`,
-      '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="kl-canvas" style="width:100%;border-collapse:collapse;background-color:#F5EFE2;">',
-      '<tr><td align="center" style="padding:24px 12px;">',
-      '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="580" class="kl-card" style="width:100%;max-width:580px;border-collapse:collapse;background-color:#FCF9F2;border:1px solid #EAE1CE;border-radius:8px;">',
-      '<tr><td style="padding:28px 24px 20px 24px;">',
+    const bodyHtml = [
       `<h1 class="kl-heading" style="margin:0 0 6px 0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">${escapeHtml(siteTitle)}</h1>`,
       '<p class="kl-muted" style="margin:0 0 22px 0;font-size:15px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">Research Request Update</p>',
       `<p class="kl-ink" style="margin:0 0 18px 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(GENERIC_LIVING_BODY_NOTICE)}</p>`,
       privateNoteHtml,
-      renderPrimaryCtaHtml(deepLinkUrl, 'Sign in to View Answer'),
-      '</td></tr>',
-      '<tr><td class="kl-divider" style="padding:20px 24px 26px 24px;border-top:1px solid #EAE1CE;font-size:14px;line-height:1.65;mso-line-height-rule:exactly;color:#4E4A42;">',
-      `<p class="kl-muted" style="margin:0;font-size:14px;line-height:1.65;mso-line-height-rule:exactly;color:#4E4A42;">You received this message because you asked to be notified when your research request in ${escapeHtml(siteTitle)} was answered. <a class="kl-link" href="${escapeHtml(input.unsubscribeUrl)}" style="color:#1D4E89;text-decoration:underline;font-size:14px;line-height:1.65;">Unsubscribe from research request emails</a></p>`,
-      '</td></tr>',
-      '</table>',
-      '</td></tr>',
-      '</table>',
-      '</body>',
-      '</html>',
+      renderArchivalCtaButtonHtml({
+        url: deepLinkUrl,
+        label: 'Sign in to View Answer',
+        marginTopPx: 16,
+      }),
     ].join('');
+
+    const html = renderArchivalEmailDocument({
+      title: subject,
+      preheader,
+      bodyHtml,
+      footerHtml,
+    });
 
     const textLines = [
       `${siteTitle} — Research Request Update`,
@@ -449,30 +381,7 @@ export function renderResearchCompletionEmail(
         ].join('')
       : '';
 
-  const privateNoteHtml =
-    input.archiveMode === 'private'
-      ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:4px 0 18px 0;"><tr><td class="kl-note" style="padding:14px 16px;background-color:#F5EFE2;border:1px solid #EAE1CE;border-radius:6px;font-size:16px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(PRIVATE_ARCHIVE_SIGN_IN_NOTE)}</td></tr></table>`
-      : '';
-
-  const html = [
-    '<!DOCTYPE html>',
-    '<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="X-UA-Compatible" content="IE=edge">',
-    '<meta name="x-apple-disable-message-reformatting">',
-    '<meta name="color-scheme" content="light dark">',
-    '<meta name="supported-color-schemes" content="light dark">',
-    `<title>${escapeHtml(subject)}</title>`,
-    `<style>${ARCHIVAL_EMAIL_STYLES}</style>`,
-    '</head>',
-    '<body class="kl-canvas" style="margin:0;padding:0;background-color:#F5EFE2;color:#23272E;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;">',
-    `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:14px;line-height:1.4;color:#F5EFE2;">${escapeHtml(preheader)}</div>`,
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="kl-canvas" style="width:100%;border-collapse:collapse;background-color:#F5EFE2;">',
-    '<tr><td align="center" style="padding:24px 12px;">',
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="580" class="kl-card" style="width:100%;max-width:580px;border-collapse:collapse;background-color:#FCF9F2;border:1px solid #EAE1CE;border-radius:8px;">',
-    '<tr><td style="padding:28px 24px 20px 24px;">',
+  const bodyHtml = [
     `<h1 class="kl-heading" style="margin:0 0 6px 0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">${escapeHtml(siteTitle)}</h1>`,
     `<p class="kl-muted" style="margin:0 0 22px 0;font-size:15px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">Research Request Answered &middot; ${escapeHtml(entityTitle)}</p>`,
     salutationHtml,
@@ -481,17 +390,19 @@ export function renderResearchCompletionEmail(
     `<p class="kl-ink" style="margin:0 0 18px 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;white-space:pre-line;">${escapeHtml(input.resolutionSummary.trim())}</p>`,
     linkedSourcesHtml,
     privateNoteHtml,
-    renderPrimaryCtaHtml(deepLinkUrl, 'View Discussion in Archive'),
-    '</td></tr>',
-    '<tr><td class="kl-divider" style="padding:20px 24px 26px 24px;border-top:1px solid #EAE1CE;font-size:14px;line-height:1.65;mso-line-height-rule:exactly;color:#4E4A42;">',
-    `<p class="kl-muted" style="margin:0;font-size:14px;line-height:1.65;mso-line-height-rule:exactly;color:#4E4A42;">You received this message because you asked to be notified when your research request in ${escapeHtml(siteTitle)} was answered. <a class="kl-link" href="${escapeHtml(input.unsubscribeUrl)}" style="color:#1D4E89;text-decoration:underline;font-size:14px;line-height:1.65;">Unsubscribe from research request emails</a></p>`,
-    '</td></tr>',
-    '</table>',
-    '</td></tr>',
-    '</table>',
-    '</body>',
-    '</html>',
+    renderArchivalCtaButtonHtml({
+      url: deepLinkUrl,
+      label: 'View Discussion in Archive',
+      marginTopPx: 16,
+    }),
   ].join('');
+
+  const html = renderArchivalEmailDocument({
+    title: subject,
+    preheader,
+    bodyHtml,
+    footerHtml,
+  });
 
   const textLines: string[] = [`${siteTitle} — Research Request Answered (${entityTitle})`, ''];
   if (recipientName) {
