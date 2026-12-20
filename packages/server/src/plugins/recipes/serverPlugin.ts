@@ -504,9 +504,6 @@ export function canCreateOrEditRecipe(principal: CallerPrincipal, settings: Reci
 
 export function canStarRecipe(principal: CallerPrincipal, settings: RecipesRuntimeSettings): boolean {
   if (principal.kind === 'user') {
-    if (principal.role === 'viewer') {
-      return settings.star_min_role === 'viewer';
-    }
     return true;
   }
   if (principal.kind === 'invite_viewer') {
@@ -525,7 +522,7 @@ export function canCommentOnRecipe(principal: CallerPrincipal, settings: Recipes
   if (settings.comment_min_role === 'admin') {
     return principal.role === 'admin';
   }
-  return principal.role === 'editor' || principal.role === 'admin';
+  return true;
 }
 
 export function computeRecipePermissions(
@@ -709,6 +706,30 @@ function requireRecipeWriteActor(
   };
 }
 
+function requireSignedInRecipeUser(
+  ctx: KinloomServerPluginContext,
+  message: string
+): { readonly id: string; readonly name: string; readonly role: 'admin' | 'editor' | 'viewer' } {
+  const { principal } = ctx;
+  if (principal.kind !== 'user') {
+    if (hasSecurityEventEmitter(ctx)) {
+      ctx.emitSecurityEvent({
+        type: 'auth.write.forbidden',
+        status: 403,
+        reason: principal.kind === 'invite_viewer' ? 'invite_read_only' : 'member_required',
+        requiredRole: 'editor',
+        actorKind: principal.kind,
+      });
+    }
+    throw new KinloomHttpError(403, 'FORBIDDEN', message);
+  }
+  return {
+    id: principal.email,
+    name: principal.display_name,
+    role: principal.role,
+  };
+}
+
 function requireSignedInRecipeMember(
   ctx: KinloomServerPluginContext,
   message: string
@@ -783,18 +804,6 @@ async function requireRecipeCommentActor(
     }
     throw new KinloomHttpError(403, 'FORBIDDEN', 'Administrator role is required to post recipe comments.');
   }
-  if (principal.role === 'viewer') {
-    if (hasSecurityEventEmitter(ctx)) {
-      ctx.emitSecurityEvent({
-        type: 'auth.write.forbidden',
-        status: 403,
-        reason: 'insufficient_role',
-        requiredRole: 'editor',
-        actorKind: 'user',
-      });
-    }
-    throw new KinloomHttpError(403, 'FORBIDDEN', 'Editor role is required to post recipe comments.');
-  }
   const actorKey = await deriveRecipeActorKey(principal);
   if (!actorKey) {
     throw new KinloomHttpError(
@@ -833,7 +842,7 @@ function assertCanEditRecipeComment(
 
 function resolveCommentDeleteRole(
   ctx: KinloomServerPluginContext,
-  actor: { readonly id: string; readonly role: 'admin' | 'editor' },
+  actor: { readonly id: string; readonly role: 'admin' | 'editor' | 'viewer' },
   comment: { readonly author_id: string }
 ): RecipeCommentDeletedByRole {
   const isOwner = actor.id.trim().toLowerCase() === comment.author_id.trim().toLowerCase();
@@ -1711,6 +1720,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
   }
 
   async function handlePatchRequest(ctx: KinloomServerPluginContext): Promise<Response> {
+    requireAuthenticatedMutationPrincipal(ctx);
     const repo = resolveRepository(ctx);
     const segments = splitRecipesRouteSegments(ctx.url.pathname);
 
@@ -1722,7 +1732,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
 
     // PATCH /api/plugins/recipes/:slugOrId/comments/:commentId (owner-only edit)
     if (segments.length === 3 && segments[1] === 'comments') {
-      const actor = requireSignedInRecipeMember(
+      const actor = requireSignedInRecipeUser(
         ctx,
         'Only signed-in family archive members may edit recipe comments.'
       );
@@ -1844,7 +1854,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
 
     // DELETE /api/plugins/recipes/:slugOrId/comments/:commentId (soft-delete by author or admin)
     if (segments.length === 3 && segments[1] === 'comments') {
-      const actor = requireSignedInRecipeMember(
+      const actor = requireSignedInRecipeUser(
         ctx,
         'Only signed-in family archive members may delete recipe comments.'
       );
@@ -1932,7 +1942,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
       {
         method: 'PATCH',
         pathPrefix: RECIPES_API_PREFIX,
-        minRole: 'editor',
+        minRole: 'public',
         handle: wrapRecipesRouteHandler(handlePatchRequest),
       },
       {
