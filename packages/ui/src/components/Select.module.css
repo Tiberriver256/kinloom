@@ -1,0 +1,257 @@
+/* Shared calm archival <Select> primitive
+ * Baseline cross-browser custom chevron + progressive @supports (appearance: base-select) picker.
+ */
+
+.kl-select {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='rgb(92,82,70)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: var(--control-height-touch);
+  padding-block: 0;
+  padding-inline: 12px 36px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 12px 12px;
+  background-clip: padding-box;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.kl-select:dir(rtl) {
+  background-position: left 11px center;
+}
+
+.kl-select:where([data-variant="compact"]) {
+  display: inline-block;
+  width: auto;
+  min-height: var(--control-height-md);
+  padding-inline: 10px 30px;
+  border-radius: var(--radius-control);
+  background-color: var(--surface-subtle);
+  background-position: right 9px center;
+  font-size: var(--text-sm);
+}
+
+.kl-select:where([data-variant="compact"]):dir(rtl) {
+  background-position: left 9px center;
+}
+
+:global(:root[data-theme="dark"]) .kl-select {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='rgb(184,174,160)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .kl-select {
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='rgb(184,174,160)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kl-select:not(:disabled):hover {
+    border-color: var(--surface-header);
+  }
+
+  .kl-select:where([data-variant="compact"]):not(:disabled):hover {
+    background-color: var(--surface-linen);
+    color: var(--surface-header);
+  }
+}
+
+.kl-select:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+  border-color: var(--action-focus);
+}
+
+.kl-select[aria-invalid="true"] {
+  border-color: var(--diff-del-fg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--diff-del-fg) 16%, transparent);
+}
+
+.kl-select:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.kl-select option,
+.kl-select optgroup {
+  background-color: var(--surface-card);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+}
+
+@media (max-width: 768px) {
+  .kl-select,
+  .kl-select:where([data-variant="compact"]) {
+    min-height: var(--control-height-touch);
+    font-size: var(--text-base);
+  }
+}
+
+/* Progressive enhancement for Customizable <select> (Chromium 135+, Safari 27+) */
+@supports (appearance: base-select) {
+  .kl-select,
+  .kl-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .kl-select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-inline: 12px;
+    background-image: none;
+  }
+
+  .kl-select:where([data-variant="compact"]) {
+    display: inline-flex;
+    padding-inline: 10px;
+  }
+
+  .kl-select > button {
+    all: unset;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font: inherit;
+    color: inherit;
+    cursor: inherit;
+  }
+
+  .kl-select selectedcontent {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kl-select::picker-icon {
+    content: "";
+    display: inline-block;
+    flex-shrink: 0;
+    width: 12px;
+    height: 12px;
+    margin-inline-start: auto;
+    background-image: var(--select-chevron);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 12px 12px;
+    transition: rotate 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .kl-select:open::picker-icon {
+    rotate: 180deg;
+  }
+
+  .kl-select::picker(select) {
+    min-inline-size: anchor-size(width);
+    max-inline-size: calc(100vw - 24px);
+    max-block-size: min(320px, 60dvh);
+    margin-block: 4px;
+    padding: 4px;
+    border: var(--border-width-thin) solid var(--border-control);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-card);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-active);
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .kl-select option {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-height: 40px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background-color: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
+    font-weight: 400;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: break-word;
+    cursor: pointer;
+  }
+
+  .kl-select option:checked {
+    background-color: var(--surface-linen);
+    font-weight: 600;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .kl-select option:hover {
+      background-color: var(--surface-tint-hover);
+    }
+  }
+
+  .kl-select option:focus-visible {
+    outline: var(--border-width-emphasis) solid var(--action-focus);
+    outline-offset: -2px;
+  }
+
+  .kl-select option::checkmark {
+    content: "✓";
+    color: var(--accent-primary);
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .kl-select optgroup {
+    padding-block: 4px;
+    background-color: transparent;
+    color: var(--text-secondary);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kl-select {
+    transition:
+      border-color 150ms ease-out,
+      background-color 150ms ease-out,
+      color 150ms ease-out;
+  }
+
+  @supports (appearance: base-select) {
+    .kl-select::picker-icon {
+      transition: none;
+    }
+  }
+}

@@ -291,6 +291,7 @@ button.kinship-search-clear-btn {
 }
 
 .kinship-field select {
+  width: 100%;
   font-variant-numeric: tabular-nums;
   touch-action: manipulation;
 }

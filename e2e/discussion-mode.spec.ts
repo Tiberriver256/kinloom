@@ -952,6 +952,7 @@ test('6. Researcher Queue (/research) claim, complete & notify, email payload, o
   // Sign in as editor/researcher and verify quiet /research nav link + count badge
   await signInAs(page, { email: 'researcher@example.com', displayName: 'Zhang Wei', role: 'editor' });
   await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
+  await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
   await applyTheme(page, 'light');
 
   const researchNavLink = page.locator('header nav a[href="/research"]').first();
@@ -1096,12 +1097,21 @@ test('6. Researcher Queue (/research) claim, complete & notify, email payload, o
     wiki.sentEmails.find((m) => m.idempotencyKey === `research-complete-${secondThreadId}-v1`)
   ).toBeUndefined();
 
-  // Sign back in as viewer and toggle Research email notifications switch in top-bar account menu
+  // Sign back in as viewer and toggle Research email notifications switch in top-bar account menu.
+  // Wait for Abraham Lincoln's profile heading before clicking the top bar so PersonLoadingView
+  // has already transitioned to PersonPage and will not unmount/remount ExplorerTopBar mid-click.
   await signInAs(page, { email: 'viewer@example.com', displayName: 'Alex Garcia', role: 'viewer' });
   await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
+  await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
+  const initialPrefsResponse = page.waitForResponse(
+    (res) =>
+      res.url().includes('/api/discussions/preferences') && res.request().method() === 'GET' && res.ok()
+  );
   await page.getByRole('button', { name: /Account menu for Alex Garcia/ }).click();
+  await initialPrefsResponse;
   const emailSwitch = page.getByRole('switch', { name: 'Research email notifications' });
   await expect(emailSwitch).toBeVisible();
+  await expect(emailSwitch).toBeEnabled();
   await expect(emailSwitch).toHaveAttribute('aria-checked', 'false');
 
   const enableResponse = page.waitForResponse(

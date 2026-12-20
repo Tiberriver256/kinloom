@@ -4,6 +4,14 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "apps/docs/**"
+      - "docs/**"
+      - "skills/**"
+      - "examples/**"
+      - "e2e/**"
+      - "benchmarks/**"
+      - "**/*.md"
     tags:
       - "v*"
   workflow_dispatch:
@@ -44,6 +52,7 @@ jobs:
       should_release: ${{ steps.plan.outputs.should_release }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
+      checks_passed: ${{ steps.release_tag.outputs.checks_passed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,6 +121,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Bump, verify, tag, and create the GitHub release
+        id: release_tag
         if: steps.plan.outputs.should_release == 'true' && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -142,7 +152,7 @@ jobs:
             npm run check:welcome-guide
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -u -- packages examples/demo/package.json package-lock.json
+            git add -u -- packages examples/demo/package.json templates/starter/package.json package-lock.json
             if git diff --cached --quiet; then
               echo "Version files already match ${VERSION}."
             else
@@ -164,6 +174,7 @@ jobs:
               echo "Failed to atomically push ${GITHUB_REF_NAME} and ${TAG} after 3 attempts." >&2
               exit 1
             fi
+            echo "checks_passed=true" >> "$GITHUB_OUTPUT"
           fi
 
           repo="$GITHUB_REPOSITORY"
@@ -280,13 +291,20 @@ jobs:
         run: npm ci
 
       - name: Install Playwright Chromium browser
+        if: needs.release.outputs.checks_passed != 'true'
         run: npx playwright install --with-deps chromium
 
       - name: Run full verification suite (lint, build, typecheck, tests, contrast, leaks)
+        if: needs.release.outputs.checks_passed != 'true'
         run: npm run check
 
       - name: Verify Family Welcome Guide screenshots and PDF against live demo UI
+        if: needs.release.outputs.checks_passed != 'true'
         run: npm run check:welcome-guide
+
+      - name: Build workspace packages for publish and Worker packaging
+        if: needs.release.outputs.checks_passed == 'true'
+        run: npm run build
 
       - name: Verify release tag matches package versions
         if: github.ref_type == 'tag' || (needs.release.outputs.should_release == 'true' && inputs.dry_run != true)

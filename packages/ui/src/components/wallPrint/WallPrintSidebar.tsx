@@ -14,6 +14,7 @@ import type React from 'react';
 import { useCallback, useId, useRef } from 'react';
 import { cx } from '../../lib/cx.js';
 import styles from '../ArchivalWallPrintModal.module.css';
+import { Select } from '../Select.js';
 
 const SIZE_OPTIONS: readonly ArchivalWallPrintSize[] = ['48x30', '18x24', '24x36', '36x24', '30x30', 'a2'];
 
@@ -172,7 +173,7 @@ export const WallPrintSidebar: React.FC<WallPrintSidebarProps> = ({
         <label htmlFor={sizeSelectId} className={cx(styles, 'wall-print-field-label')}>
           Physical Poster Size
         </label>
-        <select
+        <Select
           id={sizeSelectId}
           className={cx(styles, 'wall-print-select')}
           value={size}
@@ -188,14 +189,14 @@ export const WallPrintSidebar: React.FC<WallPrintSidebarProps> = ({
               </option>
             );
           })}
-        </select>
+        </Select>
       </div>
 
       <div className={cx(styles, 'wall-print-field')}>
         <label htmlFor={focalSelectId} className={cx(styles, 'wall-print-field-label')}>
           Focal Person
         </label>
-        <select
+        <Select
           id={focalSelectId}
           className={cx(styles, 'wall-print-select')}
           value={focalPersonId}
@@ -210,7 +211,7 @@ export const WallPrintSidebar: React.FC<WallPrintSidebarProps> = ({
               {person.birth_year ? ` (${person.birth_year})` : ''}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       <div className={cx(styles, 'wall-print-toggles')}>

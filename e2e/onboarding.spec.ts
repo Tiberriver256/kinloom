@@ -245,9 +245,15 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       name: 'Mark "Review plugin settings and backup tokens" as completed',
     });
     if ((await settingsBtn.count()) > 0 && (await settingsBtn.isEnabled())) {
+      const persistStepPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/auth/me/onboarding') && res.request().method() === 'PUT' && res.ok()
+      );
       await settingsBtn.click();
+      await persistStepPromise;
     }
-    await page.waitForTimeout(150);
+    await expect(
+      page.getByRole('button', { name: 'Review plugin settings and backup tokens completed' })
+    ).toBeDisabled();
     await page.reload({ waitUntil: 'networkidle' });
     await expect(card).toContainText('Verify your Kinloom archive');
     await expect(

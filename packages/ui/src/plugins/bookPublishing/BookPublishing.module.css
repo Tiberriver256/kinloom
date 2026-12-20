@@ -113,7 +113,6 @@
 }
 
 .bp-input,
-.bp-select,
 .bp-textarea {
   width: 100%;
   min-height: 38px;
@@ -130,15 +129,6 @@
   transition: border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.bp-select {
-  text-overflow: ellipsis;
-}
-
-.bp-select option {
-  background: var(--surface-card);
-  color: var(--text-primary);
-}
-
 .bp-textarea {
   min-height: 72px;
   resize: vertical;
@@ -148,7 +138,6 @@
 }
 
 .bp-input[aria-invalid="true"],
-.bp-select[aria-invalid="true"],
 .bp-textarea[aria-invalid="true"] {
   border-color: var(--diff-del-fg);
 }
@@ -159,7 +148,6 @@
 }
 
 .bp-input:focus-visible,
-.bp-select:focus-visible,
 .bp-textarea:focus-visible,
 .bp-checkbox-input:focus-visible,
 .bp-tracking-link:focus-visible,
