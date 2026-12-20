@@ -47,11 +47,27 @@ describe('Recipes serverPlugin permission helpers and HTTP error/edge branches',
   it('evaluates permission helpers across principal kinds and runtime settings', () => {
     const anon = { kind: 'anonymous' as const };
     const agent = { kind: 'agent' as const, token_id: 'tok1', label: 'Bot', scope: 'read_backup' as const };
-    const viewer = { kind: 'invite_viewer' as const, invite_token: 'inv1', label: 'Guest' };
+    const inviteViewer = { kind: 'invite_viewer' as const, invite_token: 'inv1', label: 'Guest' };
+    const signedInViewer = {
+      kind: 'user' as const,
+      email: 'vw@a.org',
+      display_name: 'Viewer',
+      role: 'viewer' as const,
+    };
     const editor = { kind: 'user' as const, email: 'ed@a.org', display_name: 'Ed', role: 'editor' as const };
     const admin = { kind: 'user' as const, email: 'ad@a.org', display_name: 'Ad', role: 'admin' as const };
 
     expect(canCreateOrEditRecipe(anon, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
+    expect(canCreateOrEditRecipe(inviteViewer, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
+    expect(canCreateOrEditRecipe(signedInViewer, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
+    expect(canCreateOrEditRecipe(editor, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
+    expect(canCreateOrEditRecipe(admin, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
+    expect(
+      canCreateOrEditRecipe(signedInViewer, {
+        ...DEFAULT_RECIPES_RUNTIME_SETTINGS,
+        create_edit_min_role: 'admin',
+      })
+    ).toBe(false);
     expect(
       canCreateOrEditRecipe(editor, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, create_edit_min_role: 'admin' })
     ).toBe(false);
@@ -60,15 +76,25 @@ describe('Recipes serverPlugin permission helpers and HTTP error/edge branches',
     ).toBe(true);
 
     expect(canStarRecipe(anon, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
-    expect(canStarRecipe(viewer, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
-    expect(canStarRecipe(viewer, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, star_min_role: 'viewer' })).toBe(
-      true
-    );
+    expect(canStarRecipe(anon, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, star_min_role: 'viewer' })).toBe(false);
+    expect(canStarRecipe(inviteViewer, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
+    expect(
+      canStarRecipe(inviteViewer, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, star_min_role: 'viewer' })
+    ).toBe(true);
+    expect(canStarRecipe(signedInViewer, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
+    expect(
+      canStarRecipe(signedInViewer, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, star_min_role: 'viewer' })
+    ).toBe(true);
     expect(canStarRecipe(editor, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
+    expect(canStarRecipe(admin, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
 
     expect(canCommentOnRecipe(anon, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
+    expect(canCommentOnRecipe(inviteViewer, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(false);
+    expect(canCommentOnRecipe(signedInViewer, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
+    expect(canCommentOnRecipe(editor, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
+    expect(canCommentOnRecipe(admin, DEFAULT_RECIPES_RUNTIME_SETTINGS)).toBe(true);
     expect(
-      canCommentOnRecipe(editor, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, comment_min_role: 'disabled' })
+      canCommentOnRecipe(signedInViewer, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, comment_min_role: 'admin' })
     ).toBe(false);
     expect(
       canCommentOnRecipe(editor, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, comment_min_role: 'admin' })
@@ -76,6 +102,18 @@ describe('Recipes serverPlugin permission helpers and HTTP error/edge branches',
     expect(
       canCommentOnRecipe(admin, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, comment_min_role: 'admin' })
     ).toBe(true);
+    expect(
+      canCommentOnRecipe(signedInViewer, {
+        ...DEFAULT_RECIPES_RUNTIME_SETTINGS,
+        comment_min_role: 'disabled',
+      })
+    ).toBe(false);
+    expect(
+      canCommentOnRecipe(editor, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, comment_min_role: 'disabled' })
+    ).toBe(false);
+    expect(
+      canCommentOnRecipe(admin, { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, comment_min_role: 'disabled' })
+    ).toBe(false);
 
     expect(
       computeRecipePermissions(agent, { created_by_id: 'ed@a.org' }, DEFAULT_RECIPES_RUNTIME_SETTINGS)
@@ -88,7 +126,20 @@ describe('Recipes serverPlugin permission helpers and HTTP error/edge branches',
     });
     expect(
       computeRecipePermissions(
-        viewer,
+        signedInViewer,
+        { created_by_id: 'ed@a.org' },
+        DEFAULT_RECIPES_RUNTIME_SETTINGS
+      )
+    ).toEqual({
+      can_edit: false,
+      can_delete: false,
+      can_upload: false,
+      can_star: true,
+      can_comment: true,
+    });
+    expect(
+      computeRecipePermissions(
+        inviteViewer,
         { created_by_id: 'ed@a.org' },
         { ...DEFAULT_RECIPES_RUNTIME_SETTINGS, star_min_role: 'viewer' }
       )
