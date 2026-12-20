@@ -12,15 +12,17 @@ screenshot: admin-updates-and-backups.png
 
 Check verified Kinloom software updates, undo a recent update with rollback checkpoints, and plan scheduled off-site backups with your hosting helper.
 
-- **What you can do here:** Check for Kinloom updates, set automatic update rules, and restore software rollback checkpoints (saved version info that undoes a software update).
-- **What your hosting helper does:** Run scheduled off-site backups of the full database (living records, recipes, comments) and uploaded photos.
+**Full-site automatic backups cannot be turned on from this screen — your hosting helper configures them outside Kinloom.**
+
+- **Here:** Check updates, set update rules, and restore software rollback checkpoints.
+- **Hosting helper:** Configure automatic full off-site backups, install missing optional features, and delete mistyped member emails.
 
 ## Backups at a glance
 
 | Backup type | What it covers | Who manages it |
 | --- | --- | --- |
-| **Pre-update checkpoints** | Software rollback metadata (saved version info for undoing an update; never copies photos, stories, recipes, or comments). | Automatic here; software only. |
-| **Off-site archive backups** | **Read-only archive backup** tokens copy deceased records, deceased media, and living names with birth years only (excluding recipes and comments); full database backups run at hosting level. | Your hosting helper. |
+| **Pre-update checkpoints** | Saved software version info for undoing updates (never copies photos, stories, recipes, or comments). | Automatic here; software only. |
+| **Off-site archive backups** | **Read-only archive backup** tokens copy deceased data and living birth years (no recipes or comments); full backups run outside Kinloom. | Your hosting helper. |
 
 ![Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy, and Safety Checkpoints & Rollback](/images/admin-updates-and-backups.png)
 
@@ -30,24 +32,19 @@ Check verified Kinloom software updates, undo a recent update with rollback chec
 2. Select **Check for Updates** to look for verified releases and run safety checks.
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
 4. Keep **Save a backup checkpoint before updating** checked (software rollback only), confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, pick **Patch updates only (recommended)** (fixes only), **Minor & patch updates** (fixes plus features), or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
-6. To roll back (undo) a recent software update under **Safety Checkpoints & Rollback**, select **Restore** beside the checkpoint and select **Confirm Restore**.
+5. Under **Automatic Update Policy**, pick **Patch updates only (recommended)**, **Minor & patch updates**, or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
+6. To undo a recent software update under **Safety Checkpoints & Rollback**, select **Restore** beside the checkpoint and select **Confirm Restore**.
 
-## Copy-ready checklist for your hosting helper
+## Copy-ready note for your hosting helper
 
-Ask your hosting helper (the family member or technical helper who installed the site):
+Send this message to your hosting helper (the family member or technical helper who installed the site):
 
-- Are scheduled off-site backups running, and when did the last copy finish?
-- Where are copies stored, and do they back up the full database (living records, recipes, comments) plus photos?
-- Do you need a **Read-only archive backup** token from **Access Tokens** for automated exports?
-- How should I share a one-time secret safely (password manager, encrypted message, or phone call)?
+- **Full off-site backups:** Are automatic backups running for the full database (living records, recipes, comments) plus photos, where are they stored, when did the last copy finish, and do you need a **Read-only archive backup** token (shared safely via password manager, encrypted message, or phone)?
+- **Missing optional features:** Can you install missing features (such as **Family Recipe Sharing**) so they appear under **Plugins & Publishing**?
+- **Mistyped member emails:** Can you delete mistyped or old member email addresses from the member list?
 
 <Callout type="tip">
-Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked. Although "data" appears in that UI label, it creates a software rollback checkpoint only, not a copy of family files.
-</Callout>
-
-<Callout type="note">
-Both pre-update checkboxes roll back software versions only and never copy archive records or photos off-site. For scheduled exports, create a **Read-only archive backup** token with your hosting helper.
+Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked. Although "data" appears in that label, both checkboxes roll back software versions only and never copy archive records or photos off-site.
 </Callout>
 
 ## Related tasks
