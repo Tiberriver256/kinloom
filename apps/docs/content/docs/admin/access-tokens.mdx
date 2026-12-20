@@ -19,13 +19,13 @@ Create scoped **Access Tokens** for automated archive backups, read-only AI assi
 1. Open **Account menu** (top-right initials button) and select **Site Administration**.
 2. Keep the **People & Access** tab active and scroll to **Access Tokens**.
 3. Enter a descriptive name in **Token label** (for example, `Monthly offline archive backup`).
-4. In **Permission scope**, choose **Read-only archive backup** for backups and read-only assistants, or **Research assistant updates** for tracked batch edits.
+4. In **Permission scope**, choose **Read-only archive backup** for backups and read-only assistants. Choose **Research assistant updates** only for AI research edits, not backups.
 5. Select **Create Token** to generate the key.
-6. Select **Copy Secret** and save it in a password manager before selecting **Dismiss**. Share it with your technical helper through a password manager or encrypted message, never plain email.
+6. Select **Copy Secret** and save it in a password manager before selecting **Dismiss**. Share it through a password manager or encrypted message, never plain email.
 7. To disable a token permanently later, select **Revoke** in its table row, then select **Confirm Revoke**.
 
 <Callout type="tip">
-**Read-only archive backup** exports core archive records (with living names and birth year only, hiding living portraits, exact dates, and addresses) and downloads stored deceased media, excluding plugin tables like recipes. Use **Copy ID** when referencing a token with the helper managing your hosting.
+**Read-only archive backup** exports deceased records (plus living names and birth years only, hiding living portraits, exact dates, and addresses) and downloads deceased media, while omitting recipes and comments from standard exports. Ask your hosting helper to back up the full database too, and use **Copy ID** when referencing a token.
 </Callout>
 
 <Callout type="note">
@@ -34,6 +34,6 @@ Kinloom shows the secret once right after creation and never displays it again. 
 
 ## Related tasks
 
-- [Update your archive and restore a backup checkpoint](/admin/updates-and-backups)
+- [Update Kinloom software and roll back an update](/admin/updates-and-backups)
 - [Ask questions with an AI assistant](/optional-features/ai-assistants)
 - [Add family members and change roles](/admin/members-and-roles)
