@@ -1,4 +1,5 @@
 import { edtfYear } from '../edtf.js';
+import type { PrivacyConfig } from '../schemas/config.js';
 import type {
   ArchiveEvent,
   BuildMode,
@@ -11,21 +12,29 @@ import type {
   SourceRecord,
 } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
-import { compileLivingNameRegex } from './livingNameMatcher.js';
+import { buildCompiledPrivacyContext, type CompiledPrivacyContext } from './context.js';
 import {
-  type ApplyPrivacyFilterOptions,
-  collectLivingNames,
-  compileLivingNamePattern,
   type FilterMediaPrivacyOptions,
   isCompiledPerson,
   type RedactOptions,
   redactCompiledPerson,
   redactLivingEventSources,
   redactSingleRawPerson,
-  resolveEffectiveLiving,
   scrubLivingNames,
 } from './policy.js';
 import { mayMatchPattern } from './prefilter.js';
+
+export interface ApplyPrivacyFilterOptions {
+  privacy?: Partial<PrivacyConfig> | undefined;
+  referenceYear?: number | undefined;
+  cloneInputs?: boolean | undefined;
+  sources?: readonly SourceRecord[] | undefined;
+  /**
+   * Optional pre-classified {@link CompiledPrivacyContext} (e.g. from `compileArchive`).
+   * When supplied, skips re-evaluating `resolveEffectiveLiving` and recompiling living-name patterns.
+   */
+  privacyContext?: CompiledPrivacyContext | undefined;
+}
 
 function cloneNarrativeFast(n: Narrative): Narrative {
   const out = { id: n.id, slug: n.slug } as Narrative;
@@ -228,56 +237,25 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
   const privacy = options?.privacy;
   const referenceYear = options?.referenceYear;
   const redactOpts: RedactOptions = { privacy, referenceYear, clone: cloneInputs };
+  const livingRedactOpts: RedactOptions = { privacy, referenceYear, clone: cloneInputs, isLiving: true };
+  const deceasedRedactOpts: RedactOptions = { privacy, referenceYear, clone: cloneInputs, isLiving: false };
 
-  const livingIds = new Set<string>();
-  const effectiveLivingPeople: Pick<
-    RawPerson,
-    'is_living' | 'full_name' | 'given_name' | 'surname' | 'alt_names'
-  >[] = [];
-  const effectiveDeceasedPeople: Pick<RawPerson, 'full_name' | 'given_name' | 'surname' | 'alt_names'>[] = [];
-  for (const p of people) {
-    if (resolveEffectiveLiving(p, privacy, referenceYear)) {
-      livingIds.add(p.id);
-      effectiveLivingPeople.push({
-        is_living: true,
-        full_name: p.full_name,
-        given_name: p.given_name,
-        surname: p.surname,
-        alt_names: p.alt_names,
-      });
-    } else {
-      effectiveDeceasedPeople.push({
-        full_name: p.full_name,
-        given_name: p.given_name,
-        surname: p.surname,
-        alt_names: p.alt_names,
-      });
-    }
-  }
-
-  // Living-name regexes are only evaluated in public mode; skip compiling them in private mode.
-  const livingNames = mode === 'public' ? collectLivingNames(effectiveLivingPeople) : [];
-  const livingPattern = mode === 'public' ? compileLivingNamePattern(livingNames) : null;
-  const sourceLivingPattern =
-    mode === 'public' ? compileLivingNameRegex(effectiveLivingPeople, effectiveDeceasedPeople) : null;
-  const unlinkedLivingNames =
-    mode === 'public'
-      ? collectLivingNames(
-          [...effectiveLivingPeople, ...effectiveDeceasedPeople.map((d) => ({ ...d, is_living: false }))],
-          { excludeDeceasedNamesakes: true }
-        )
-      : [];
-  const unlinkedEventTextPattern = mode === 'public' ? compileLivingNamePattern(unlinkedLivingNames) : null;
-  const reviewLivingNames = mode === 'public' ? livingNames.filter((name) => name.length >= 5) : [];
-  const reviewPattern =
-    mode !== 'public'
-      ? null
-      : reviewLivingNames.length === livingNames.length
-        ? livingPattern
-        : compileLivingNamePattern(reviewLivingNames);
+  const ctx =
+    options?.privacyContext ??
+    buildCompiledPrivacyContext(people, mode, {
+      privacy,
+      referenceYear,
+    });
+  const livingIds = ctx.livingIds;
+  const livingPattern = mode === 'public' ? ctx.livingPattern : null;
+  const sourceLivingPattern = mode === 'public' ? ctx.sourceLivingPattern : null;
+  const unlinkedEventTextPattern = mode === 'public' ? ctx.unlinkedEventTextPattern : null;
+  const reviewPattern = mode === 'public' ? ctx.reviewPattern : null;
   const reviewFlags: string[] = [];
 
-  const outPeople: TPerson[] = people.map((p) => redactPerson(p, mode, redactOpts));
+  const outPeople: TPerson[] = people.map((p) =>
+    redactPerson(p, mode, livingIds.has(p.id) ? livingRedactOpts : deceasedRedactOpts)
+  );
 
   const hasLivingSet = livingIds.size > 0;
   const outEvents: ArchiveEvent[] = [];
@@ -297,18 +275,30 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
       const copy = cloneInputs ? structuredClone(ev) : ev;
       if (mode === 'public') {
         scrubEventSourcesLivingNames(copy.sources, sourceLivingPattern);
-        if (reviewPattern) {
+        if (reviewPattern || unlinkedEventTextPattern) {
           const title = copy.title || '';
           const summary = copy.summary || '';
-          collectReviewFlagsForField(copy.id, title, title, 'event title', reviewPattern, reviewFlags);
-          collectReviewFlagsForField(copy.id, title, summary, 'summary prose', reviewPattern, reviewFlags);
-        }
-        if (unlinkedEventTextPattern) {
-          if (copy.title) {
-            copy.title = scrubLivingNames(copy.title, unlinkedEventTextPattern);
-          }
-          if (copy.summary) {
-            copy.summary = scrubLivingNames(copy.summary, unlinkedEventTextPattern);
+          const combinedText = title && summary ? `${title}\n${summary}` : title || summary;
+          if (combinedText && (!livingPattern || mayMatchPattern(livingPattern, combinedText))) {
+            if (reviewPattern) {
+              collectReviewFlagsForField(copy.id, title, title, 'event title', reviewPattern, reviewFlags);
+              collectReviewFlagsForField(
+                copy.id,
+                title,
+                summary,
+                'summary prose',
+                reviewPattern,
+                reviewFlags
+              );
+            }
+            if (unlinkedEventTextPattern) {
+              if (title) {
+                copy.title = scrubLivingNames(title, unlinkedEventTextPattern);
+              }
+              if (summary) {
+                copy.summary = scrubLivingNames(summary, unlinkedEventTextPattern);
+              }
+            }
           }
         }
       }

@@ -1,15 +1,7 @@
 import { edtfYear } from '../edtf.js';
 import { fastLocaleCompare } from '../fastCompare.js';
 import type { PrivacyConfig } from '../schemas/config.js';
-import type {
-  ArchiveEvent,
-  BuildMode,
-  MediaItem,
-  Person,
-  RawEvent,
-  RawPerson,
-  SourceRecord,
-} from '../schemas/entities.js';
+import type { ArchiveEvent, BuildMode, MediaItem, Person, RawEvent, RawPerson } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
 import { safeParseEntityPayload } from '../schemas/revisions.js';
 import { mayMatchPattern, registerPatternPrefilter } from './prefilter.js';
@@ -39,13 +31,11 @@ export interface RedactOptions {
   privacy?: Partial<PrivacyConfig> | undefined;
   referenceYear?: number | undefined;
   clone?: boolean | undefined;
-}
-
-export interface ApplyPrivacyFilterOptions {
-  privacy?: Partial<PrivacyConfig> | undefined;
-  referenceYear?: number | undefined;
-  cloneInputs?: boolean | undefined;
-  sources?: readonly SourceRecord[] | undefined;
+  /**
+   * Optional pre-resolved effective living status. When provided, skips re-evaluating
+   * {@link resolveEffectiveLiving} for this person.
+   */
+  isLiving?: boolean | undefined;
 }
 
 export interface FilterMediaPrivacyOptions {
@@ -312,7 +302,11 @@ export function redactSingleRawPerson(
   options?: RedactOptions
 ): RawPerson {
   const copy = options?.clone === false ? person : clonePersonFast(person);
-  if (!resolveEffectiveLiving(copy, options?.privacy, options?.referenceYear)) {
+  const isLiving =
+    options?.isLiving !== undefined
+      ? options.isLiving
+      : resolveEffectiveLiving(copy, options?.privacy, options?.referenceYear);
+  if (!isLiving) {
     return copy;
   }
   applyRawLivingRedactionFields(copy, mode, options);
@@ -321,7 +315,11 @@ export function redactSingleRawPerson(
 
 export function redactCompiledPerson(person: Person, mode: BuildMode, options?: RedactOptions): Person {
   const copy = options?.clone === false ? person : clonePersonFast(person);
-  if (!resolveEffectiveLiving(copy, options?.privacy, options?.referenceYear)) {
+  const isLiving =
+    options?.isLiving !== undefined
+      ? options.isLiving
+      : resolveEffectiveLiving(copy, options?.privacy, options?.referenceYear);
+  if (!isLiving) {
     return copy;
   }
   const { birthYear, stripPortraits } = applyRawLivingRedactionFields(copy, mode, options);
