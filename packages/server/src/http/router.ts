@@ -1,6 +1,7 @@
 import {
   buildSitemapXml,
   type CallerPrincipal,
+  DEFAULT_PUBLIC_SITEMAP_ROUTES,
   extractCollectionsFromEntityRows,
   type KinloomServerPluginRoute,
   type KinloomSiteConfig,
@@ -578,6 +579,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   const brandSpec = resolveBrandSpec(config.siteConfig);
   const sitemapIncludesBooks =
     enabledServerPluginIds.includes('kinloom-book-publishing') || Boolean(config.siteConfig.book);
+  const sitemapPlugins = plugins.filter((plugin) => typeof plugin.listPublicSitemapRoutes === 'function');
   const SITEMAP_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'place', 'event', 'narrative'];
   const MAX_IN_FLIGHT_SITEMAPS = 16;
   interface CachedSitemapEntry {
@@ -662,7 +664,47 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       const canonicalOrigin = resolveSeoCanonicalOrigin(brandSpec.canonicalUrl, url.origin) ?? url.origin;
       const headRevisionId = await config.ports.repository.getHeadRevisionId();
       const refYear = config.siteConfig.privacy.referenceYear ?? config.ports.clock.currentYear();
-      const cacheKey = `${headRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}`;
+
+      const pluginRoutes: string[] = [];
+      const pluginWatermarks: string[] = [];
+      if (sitemapPlugins.length > 0) {
+        const pluginResults = await Promise.all(
+          sitemapPlugins.map(async (plugin) => {
+            try {
+              const pluginDb =
+                plugin.databaseNamespace && config.ports.pluginDatabaseFactory
+                  ? config.ports.pluginDatabaseFactory.forPlugin(plugin.id, plugin.databaseNamespace)
+                  : undefined;
+              const result = await plugin.listPublicSitemapRoutes?.({
+                ports: config.ports,
+                siteConfig: config.siteConfig,
+                mode,
+                clock: config.ports.clock,
+                ...(pluginDb ? { pluginDb } : {}),
+              });
+              return result ? { pluginId: plugin.id, result } : null;
+            } catch (err) {
+              config.onPluginError?.(plugin.id, err);
+              return null;
+            }
+          })
+        );
+        for (const item of pluginResults) {
+          if (!item) {
+            continue;
+          }
+          pluginWatermarks.push(`${item.pluginId}=${item.result.watermark}`);
+          for (const routePath of item.result.routes) {
+            const trimmed = routePath.trim();
+            if (trimmed.startsWith('/')) {
+              pluginRoutes.push(trimmed);
+            }
+          }
+        }
+      }
+
+      const pluginWatermarkSuffix = pluginWatermarks.length > 0 ? `:p=${pluginWatermarks.join(';')}` : '';
+      const cacheKey = `${headRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}${pluginWatermarkSuffix}`;
       const etag = `"sitemap-r${headRevisionId}-${(await sha256Hex(cacheKey)).slice(0, 12)}"`;
       const cacheControl = 'public, max-age=300, must-revalidate';
 
@@ -693,15 +735,21 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
             const effectiveKey =
               effectiveHeadRevisionId === headRevisionId
                 ? cacheKey
-                : `${effectiveHeadRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}`;
+                : `${effectiveHeadRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}${pluginWatermarkSuffix}`;
             const effectiveEtag =
               effectiveKey === cacheKey
                 ? etag
                 : `"sitemap-r${effectiveHeadRevisionId}-${(await sha256Hex(effectiveKey)).slice(0, 12)}"`;
             const collections = extractCollectionsFromEntityRows(loaded.entities, SITEMAP_ENTITY_TYPES);
+            const publicRoutes = [
+              ...DEFAULT_PUBLIC_SITEMAP_ROUTES,
+              ...(sitemapIncludesBooks ? ['/books'] : []),
+              ...pluginRoutes,
+            ];
             const builtXml = buildSitemapXml({
               siteConfig: config.siteConfig,
               canonicalOrigin,
+              publicRoutes,
               includeBooksRoute: sitemapIncludesBooks,
               people: collections.people,
               places: collections.places,

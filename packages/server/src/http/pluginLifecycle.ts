@@ -11,6 +11,7 @@ import type {
   PluginDatabaseFactory,
   PluginDatabasePort,
   RawPerson,
+  SeoRecipeJsonLdInput,
 } from '@kinloom/core';
 import { hmacSignBase64Url } from '../crypto.js';
 import type { CloudflareBrowserBinding } from '../plugins/bookPublishing/pdfEngine.js';
@@ -151,6 +152,26 @@ export interface ResolvedPluginOgContent {
   readonly course?: string | null | undefined;
   /** Local relative mediaStore key for an optional cover vignette (never an external URL). */
   readonly coverMediaKey?: string | null | undefined;
+  /**
+   * Optional privacy-filtered structured recipe payload for Schema.org `Recipe` JSON-LD
+   * (ingredients, steps, timings, servings, category, tags, and verified deceased attribution).
+   */
+  readonly recipeJsonLd?: SeoRecipeJsonLdInput | null | undefined;
+}
+
+export interface PluginSitemapRoutesContext {
+  readonly ports: KinloomServerPorts;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly mode: 'private' | 'public';
+  readonly clock?: Clock | undefined;
+  readonly pluginDb?: PluginDatabasePort | undefined;
+}
+
+export interface PluginSitemapRoutesResult {
+  /** Public route paths (for example, `['/recipes', '/recipes/apple-pie']`) to include in `/sitemap.xml`. */
+  readonly routes: readonly string[];
+  /** Deterministic cache watermark that changes whenever public routes are added, edited, renamed, or deleted. */
+  readonly watermark: string;
 }
 
 export interface KinloomServerPlugin extends CoreKinloomServerPlugin {
@@ -167,6 +188,14 @@ export interface KinloomServerPlugin extends CoreKinloomServerPlugin {
   resolveOgContent?(
     ctx: PluginOgResolveContext
   ): ResolvedPluginOgContent | null | Promise<ResolvedPluginOgContent | null>;
+  /**
+   * Optional hook for plugins to expose public indexable route paths and a cache watermark
+   * for `/sitemap.xml` in public mode. Implementations must never expose private or
+   * living-person-only routes and must degrade gracefully when plugin tables are unmigrated.
+   */
+  listPublicSitemapRoutes?(
+    ctx: PluginSitemapRoutesContext
+  ): PluginSitemapRoutesResult | null | Promise<PluginSitemapRoutesResult | null>;
   onRequestStart?(event: ServerRequestStartEvent): void | Promise<void>;
   onResponse?(event: ServerRequestResponseEvent): void | Promise<void>;
   onError?(event: ServerRequestErrorEvent): void | Promise<void>;

@@ -33,6 +33,9 @@ import {
   renderOgCardSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  type SeoRecipeIngredientInput,
+  type SeoRecipeJsonLdInput,
+  type SeoRecipeStepInput,
   type SeoRouteDescriptor,
   type SpecialtyStory,
   SpecialtyStorySchema,
@@ -68,6 +71,7 @@ export interface PrerenderStaticCommandResult {
   readonly ogImagesWritten: number;
   readonly secondaryRoutesWritten: number;
   readonly storyRoutesWritten: number;
+  readonly recipeRoutesWritten: number;
   readonly personRoutesWritten: number;
   readonly placeRoutesWritten: number;
   readonly skippedLivingPeople: number;
@@ -83,6 +87,7 @@ const VIGNETTE_WIDTH = 330;
 const VIGNETTE_HEIGHT = 454;
 const VIGNETTE_JPEG_QUALITY = 78;
 const BOOK_PUBLISHING_PLUGIN_ID = 'kinloom-book-publishing';
+const RECIPES_PLUGIN_ID = 'kinloom-recipes';
 const MANAGED_PRERENDER_SUBDIRS = [
   'person',
   'place',
@@ -116,7 +121,10 @@ export function normalizeStaticBaseUrl(raw?: string): string {
  * Validates that a person, place, or story slug/ID is safe to use as a single filesystem directory/file segment
  * under `dist/` without path traversal or directory escape.
  */
-export function assertSafeStaticRouteSegment(segment: string, kind: 'person' | 'place' | 'story'): string {
+export function assertSafeStaticRouteSegment(
+  segment: string,
+  kind: 'person' | 'place' | 'story' | 'recipe'
+): string {
   const trimmed = segment.trim();
   if (
     !trimmed ||
@@ -496,7 +504,7 @@ async function runWithConcurrency<T>(
 
 async function cleanSharedPrerenderHtmlDir(
   distDir: string,
-  subdirName: 'books' | 'stories',
+  subdirName: 'books' | 'stories' | 'recipes',
   cleanChildSubdirs: boolean
 ): Promise<void> {
   const dirPath = assertPathWithinDir(distDir, path.join(distDir, subdirName));
@@ -562,6 +570,197 @@ async function discoverCompiledStories(distDir: string, cwd: string): Promise<re
   return Array.from(storiesBySlug.values()).sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
+interface StaticDiscoveredRecipe {
+  readonly slug: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly ingredients: readonly SeoRecipeIngredientInput[];
+  readonly steps: readonly SeoRecipeStepInput[];
+  readonly prepMinutes: number | null;
+  readonly cookMinutes: number | null;
+  readonly servings: string;
+  readonly course: string;
+  readonly tags: readonly string[];
+  readonly sourceEra: string;
+  readonly attributedPersonId: string | null;
+  readonly attributedPersonName: string | null;
+  readonly coverPhotoUrl: string | null;
+}
+
+function asNonEmptyString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function asNullableFiniteMinutes(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+}
+
+function parseStaticRecipeRecord(raw: unknown): StaticDiscoveredRecipe | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const slug = asNonEmptyString(rec['slug']);
+  const title = asNonEmptyString(rec['title']);
+  if (!slug || !title) {
+    return null;
+  }
+
+  const ingredients: SeoRecipeIngredientInput[] = [];
+  if (Array.isArray(rec['ingredients'])) {
+    for (const entry of rec['ingredients']) {
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim();
+        if (trimmed) {
+          ingredients.push(trimmed);
+        }
+      } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        const ing = entry as Record<string, unknown>;
+        const item = asNonEmptyString(ing['item']);
+        if (item) {
+          ingredients.push({
+            quantity: asNonEmptyString(ing['quantity']),
+            unit: asNonEmptyString(ing['unit']),
+            item,
+            note: asNonEmptyString(ing['note']),
+            group: asNonEmptyString(ing['group']),
+          });
+        }
+      }
+    }
+  }
+
+  const steps: SeoRecipeStepInput[] = [];
+  if (Array.isArray(rec['steps'])) {
+    for (const entry of rec['steps']) {
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim();
+        if (trimmed) {
+          steps.push(trimmed);
+        }
+      } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        const step = entry as Record<string, unknown>;
+        const instruction = asNonEmptyString(step['instruction']);
+        if (instruction) {
+          steps.push({
+            instruction,
+            note: asNonEmptyString(step['note']),
+          });
+        }
+      }
+    }
+  }
+
+  const tags: string[] = [];
+  if (Array.isArray(rec['tags'])) {
+    for (const tag of rec['tags']) {
+      const clean = asNonEmptyString(tag);
+      if (clean) {
+        tags.push(clean);
+      }
+    }
+  }
+
+  const attributedObj =
+    rec['attributed_person'] &&
+    typeof rec['attributed_person'] === 'object' &&
+    !Array.isArray(rec['attributed_person'])
+      ? (rec['attributed_person'] as Record<string, unknown>)
+      : null;
+  const attributedPersonId =
+    asNonEmptyString(rec['attributed_person_id']) || asNonEmptyString(attributedObj?.['id']) || null;
+  const attributedPersonName =
+    asNonEmptyString(attributedObj?.['full_name']) || asNonEmptyString(rec['attributed_person_name']) || null;
+
+  return {
+    slug,
+    title,
+    summary: asNonEmptyString(rec['summary']),
+    ingredients,
+    steps,
+    prepMinutes: asNullableFiniteMinutes(rec['prep_minutes'] ?? rec['prepMinutes']),
+    cookMinutes: asNullableFiniteMinutes(rec['cook_minutes'] ?? rec['cookMinutes']),
+    servings: asNonEmptyString(rec['servings']),
+    course: asNonEmptyString(rec['course']) || 'other',
+    tags,
+    sourceEra: asNonEmptyString(rec['source_era'] ?? rec['sourceEra']),
+    attributedPersonId,
+    attributedPersonName,
+    coverPhotoUrl: asNonEmptyString(rec['cover_photo_url'] ?? rec['coverPhotoUrl']) || null,
+  };
+}
+
+async function discoverStaticRecipes(
+  distDir: string,
+  cwd: string
+): Promise<readonly StaticDiscoveredRecipe[]> {
+  const recipesBySlug = new Map<string, StaticDiscoveredRecipe>();
+  const addRecipe = (raw: unknown): void => {
+    const parsed = parseStaticRecipeRecord(raw);
+    if (parsed && !recipesBySlug.has(parsed.slug)) {
+      recipesBySlug.set(parsed.slug, parsed);
+    }
+  };
+
+  const catalogFiles = [
+    path.join(distDir, 'recipes', 'catalog.json'),
+    path.resolve(cwd, 'public', 'recipes', 'catalog.json'),
+    path.join(distDir, 'data', 'recipes.json'),
+    path.resolve(cwd, 'public', 'data', 'recipes.json'),
+  ];
+  const seenFiles = new Set<string>();
+  for (const filePath of catalogFiles) {
+    const resolved = path.resolve(filePath);
+    if (seenFiles.has(resolved) || !(await fileExists(resolved))) {
+      continue;
+    }
+    seenFiles.add(resolved);
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(await readFile(resolved, 'utf8'));
+    } catch {
+      continue;
+    }
+    if (Array.isArray(parsedJson)) {
+      for (const item of parsedJson) {
+        addRecipe(item);
+      }
+    } else if (parsedJson && typeof parsedJson === 'object') {
+      const list = (parsedJson as Record<string, unknown>)['recipes'];
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          addRecipe(item);
+        }
+      }
+    }
+  }
+
+  const candidateDirs = [path.join(distDir, 'recipes'), path.resolve(cwd, 'public', 'recipes')];
+  const seenDirs = new Set<string>();
+  for (const dir of candidateDirs) {
+    const resolvedDir = path.resolve(dir);
+    if (seenDirs.has(resolvedDir) || !(await fileExists(resolvedDir))) {
+      continue;
+    }
+    seenDirs.add(resolvedDir);
+    const entries = await readdir(resolvedDir, { withFileTypes: true });
+    const jsonFiles = entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.recipe.json'))
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b));
+    for (const fileName of jsonFiles) {
+      const filePath = assertPathWithinDir(resolvedDir, path.join(resolvedDir, fileName));
+      try {
+        addRecipe(JSON.parse(await readFile(filePath, 'utf8')));
+      } catch {
+        // Ignore malformed static recipe files.
+      }
+    }
+  }
+
+  return Array.from(recipesBySlug.values()).sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
 interface HtmlWriteJob {
   readonly kind: 'html';
   readonly targetPath: string;
@@ -570,6 +769,7 @@ interface HtmlWriteJob {
   readonly metadata: RouteOgMetadata;
   readonly person?: RawPerson | null | undefined;
   readonly place?: Place | null | undefined;
+  readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
 }
 
 interface OgRenderJob {
@@ -666,6 +866,7 @@ export async function runPrerenderStaticCommand(
     }),
     cleanSharedPrerenderHtmlDir(distDir, 'books', false),
     cleanSharedPrerenderHtmlDir(distDir, 'stories', true),
+    cleanSharedPrerenderHtmlDir(distDir, 'recipes', true),
     rm(assertPathWithinDir(distDir, path.join(distDir, 'sitemap.xml')), { force: true }),
     rm(assertPathWithinDir(distDir, path.join(distDir, 'robots.txt')), { force: true }),
   ]);
@@ -688,7 +889,11 @@ export async function runPrerenderStaticCommand(
     routePath: string,
     route: SeoRouteDescriptor,
     metadata: RouteOgMetadata,
-    entity?: { readonly person?: RawPerson | null | undefined; readonly place?: Place | null | undefined }
+    entity?: {
+      readonly person?: RawPerson | null | undefined;
+      readonly place?: Place | null | undefined;
+      readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
+    }
   ): void => {
     const safeTarget = assertPathWithinDir(distDir, targetPath);
     htmlJobsByPath.set(safeTarget, {
@@ -699,11 +904,13 @@ export async function runPrerenderStaticCommand(
       metadata,
       ...(entity?.person !== undefined ? { person: entity.person } : {}),
       ...(entity?.place !== undefined ? { place: entity.place } : {}),
+      ...(entity?.recipe !== undefined ? { recipe: entity.recipe } : {}),
     });
   };
 
   let secondaryRoutesWritten = 0;
   let storyRoutesWritten = 0;
+  let recipeRoutesWritten = 0;
   let personRoutesWritten = 0;
   let placeRoutesWritten = 0;
   let skippedLivingPeople = 0;
@@ -731,14 +938,27 @@ export async function runPrerenderStaticCommand(
     fallbackSvg: null,
   }));
 
-  // 2. Top-level secondary/view routes: /tree, /map, /kinship, /places, /time, /evidence, /stories, and conditional /books
+  // 2. Top-level secondary/view routes: /tree, /map, /kinship, /places, /time, /evidence, /stories, and conditional /books, /recipes
   const shouldPrerenderBooks =
     Boolean(siteConfig.book) ||
     Boolean(siteConfig.plugins?.includes(BOOK_PUBLISHING_PLUGIN_ID)) ||
     (await fileExists(path.join(distDir, 'books', 'manifest.json')));
 
+  const discoveredRecipes = await discoverStaticRecipes(distDir, cwd);
+  const shouldPrerenderRecipes =
+    Boolean(siteConfig.plugins?.includes(RECIPES_PLUGIN_ID)) || discoveredRecipes.length > 0;
+
   const viewRoutes: Array<{
-    readonly kind: 'tree' | 'map' | 'kinship' | 'places' | 'time' | 'evidence' | 'stories' | 'books';
+    readonly kind:
+      | 'tree'
+      | 'map'
+      | 'kinship'
+      | 'places'
+      | 'time'
+      | 'evidence'
+      | 'stories'
+      | 'books'
+      | 'recipes';
     readonly title: string;
     readonly subtitle: string;
   }> = [
@@ -784,6 +1004,14 @@ export async function runPrerenderStaticCommand(
       kind: 'books',
       title: 'Family Book',
       subtitle: 'Read or download archival family book editions',
+    });
+  }
+
+  if (shouldPrerenderRecipes) {
+    viewRoutes.push({
+      kind: 'recipes',
+      title: 'Family Recipes',
+      subtitle: 'Heirloom family recipes, handwritten cards, and kitchen stories',
     });
   }
 
@@ -1127,6 +1355,175 @@ export async function runPrerenderStaticCommand(
     }));
   }
 
+  // 5b. Public static heirloom recipes (/recipes/:slug) discovered from dist/recipes/ or public/recipes/
+  const publicRecipeSlugs: string[] = [];
+  for (const staticRecipe of discoveredRecipes) {
+    const safeSegment = assertSafeStaticRouteSegment(staticRecipe.slug, 'recipe');
+    const scrubText = (value: string): string =>
+      livingNamePattern ? scrubLivingNames(value, livingNamePattern).trim() : value.trim();
+
+    const scrubbedTitle = scrubText(staticRecipe.title);
+    if (!scrubbedTitle) {
+      continue;
+    }
+    const scrubbedSummary = staticRecipe.summary ? scrubText(staticRecipe.summary) : '';
+    const titleContainedLivingName = scrubbedTitle !== staticRecipe.title.trim();
+
+    const attributedLookup = staticRecipe.attributedPersonId
+      ? (peopleById.get(staticRecipe.attributedPersonId) ??
+        peopleBySlug.get(staticRecipe.attributedPersonId) ??
+        null)
+      : null;
+    let attributedPersonRedacted = titleContainedLivingName;
+    let safeAttributedPerson: RawPerson | null = null;
+    let safeAttributedName: string | null = null;
+
+    if (staticRecipe.attributedPersonId) {
+      if (
+        livingPersonIds.has(staticRecipe.attributedPersonId) ||
+        (attributedLookup &&
+          (livingPersonIds.has(attributedLookup.id) ||
+            isOgPersonRedacted(attributedLookup, siteConfig.privacy, referenceYear)))
+      ) {
+        attributedPersonRedacted = true;
+      } else if (attributedLookup) {
+        safeAttributedPerson = attributedLookup;
+        safeAttributedName = attributedLookup.full_name.trim() || null;
+      } else if (staticRecipe.attributedPersonName) {
+        const scrubbedAuthor = scrubText(staticRecipe.attributedPersonName);
+        if (scrubbedAuthor !== staticRecipe.attributedPersonName.trim()) {
+          attributedPersonRedacted = true;
+        } else if (scrubbedAuthor) {
+          safeAttributedName = scrubbedAuthor;
+        }
+      }
+    } else if (staticRecipe.attributedPersonName) {
+      const scrubbedAuthor = scrubText(staticRecipe.attributedPersonName);
+      if (scrubbedAuthor !== staticRecipe.attributedPersonName.trim()) {
+        attributedPersonRedacted = true;
+      } else if (scrubbedAuthor) {
+        safeAttributedName = scrubbedAuthor;
+      }
+    }
+
+    const scrubbedIngredients: SeoRecipeIngredientInput[] = staticRecipe.ingredients
+      .map((ing): SeoRecipeIngredientInput | null => {
+        if (typeof ing === 'string') {
+          const clean = scrubText(ing);
+          return clean || null;
+        }
+        const cleanItem = scrubText(ing.item);
+        if (!cleanItem) {
+          return null;
+        }
+        return {
+          quantity: scrubText(ing.quantity ?? ''),
+          unit: scrubText(ing.unit ?? ''),
+          item: cleanItem,
+          note: scrubText(ing.note ?? ''),
+          group: scrubText(ing.group ?? ''),
+        };
+      })
+      .filter((ing): ing is SeoRecipeIngredientInput => ing !== null);
+
+    const scrubbedSteps: SeoRecipeStepInput[] = staticRecipe.steps
+      .map((step): SeoRecipeStepInput | null => {
+        if (typeof step === 'string') {
+          const clean = scrubText(step);
+          return clean || null;
+        }
+        const cleanInstruction = scrubText(step.instruction);
+        if (!cleanInstruction) {
+          return null;
+        }
+        return {
+          instruction: cleanInstruction,
+          note: scrubText(step.note ?? ''),
+        };
+      })
+      .filter((step): step is SeoRecipeStepInput => step !== null);
+
+    const scrubbedServings = staticRecipe.servings ? scrubText(staticRecipe.servings) : null;
+    const scrubbedTags = staticRecipe.tags.map((tag) => scrubText(tag)).filter((tag) => tag.length > 0);
+
+    const recipeJsonLd: SeoRecipeJsonLdInput = {
+      title: scrubbedTitle,
+      description: scrubbedSummary || null,
+      ingredients: scrubbedIngredients,
+      steps: scrubbedSteps,
+      prepMinutes: staticRecipe.prepMinutes,
+      cookMinutes: staticRecipe.cookMinutes,
+      servings: scrubbedServings,
+      course: staticRecipe.course,
+      tags: scrubbedTags,
+      authorPerson: attributedPersonRedacted ? null : safeAttributedPerson,
+      authorName: attributedPersonRedacted ? null : safeAttributedName,
+      authorRedacted: attributedPersonRedacted,
+    };
+
+    const recipeRoute: SeoRouteDescriptor = { kind: 'recipe', slug: safeSegment };
+    const rawRecipeMeta = resolveRouteOgMetadata({
+      siteConfig: effectiveSiteConfig,
+      route: recipeRoute,
+      recipe: {
+        slug: safeSegment,
+        title: scrubbedTitle,
+        summary: scrubbedSummary || null,
+        attributedPersonName: attributedPersonRedacted ? null : safeAttributedName,
+        attributedPerson: attributedPersonRedacted ? null : safeAttributedPerson,
+        attributedPersonRedacted,
+        sourceEra: staticRecipe.sourceEra || null,
+        course: staticRecipe.course || null,
+      },
+      referenceYear,
+    });
+    const recipeMeta: RouteOgMetadata = rawRecipeMeta.redacted
+      ? rawRecipeMeta
+      : {
+          ...rawRecipeMeta,
+          imagePath: `/og/recipe/${encodeURIComponent(safeSegment)}.png`,
+        };
+    enqueueRouteHtml(
+      path.join(distDir, 'recipes', safeSegment, 'index.html'),
+      `recipes/${safeSegment}`,
+      recipeRoute,
+      recipeMeta,
+      { recipe: recipeJsonLd }
+    );
+    publicRecipeSlugs.push(safeSegment);
+    recipeRoutesWritten += 1;
+
+    if (!rawRecipeMeta.redacted) {
+      const cardSubtitle = scrubbedSummary || 'Heirloom family recipe';
+      const baseCardOptions = {
+        kicker: `${spec.title} · Recipe`,
+        title: scrubbedTitle,
+        subtitle: cardSubtitle,
+        metadataLine: safeAttributedName ? `From ${safeAttributedName}` : spec.metadataLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+        vignetteAlign: 'center' as const,
+      };
+      const coverCandidate = staticRecipe.coverPhotoUrl;
+      enqueueOgJob(path.join(distDir, 'og', 'recipe', `${safeSegment}.png`), async () => {
+        const vignetteDataUri = await loadLocalVignetteDataUri(
+          coverCandidate,
+          mediaSearchDirs,
+          'attention',
+          vignetteCache
+        );
+        return {
+          svg: renderOgCardSvg({
+            ...baseCardOptions,
+            ...(vignetteDataUri ? { vignetteDataUri } : {}),
+          }),
+          fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+        };
+      });
+    }
+  }
+
   // 6. Write all HTML shells and rasterize all 1200x630 OG PNG cards within a single bounded worker pool
   const htmlJobs = Array.from(htmlJobsByPath.values());
   const ogJobs = Array.from(ogJobsByPath.values());
@@ -1143,6 +1540,7 @@ export async function runPrerenderStaticCommand(
         canonicalUrl,
         person: job.person,
         place: job.place,
+        recipe: job.recipe,
         referenceYear,
         imageUrl: absoluteImageUrl,
       });
@@ -1176,7 +1574,9 @@ export async function runPrerenderStaticCommand(
       ...DEFAULT_PUBLIC_SITEMAP_ROUTES,
       '/stories',
       ...(shouldPrerenderBooks ? ['/books'] : []),
+      ...(shouldPrerenderRecipes ? ['/recipes'] : []),
       ...publicStorySlugs.map((slug) => `/stories/${encodeURIComponent(slug)}`),
+      ...publicRecipeSlugs.map((slug) => `/recipes/${encodeURIComponent(slug)}`),
     ];
     const sitemapXml = buildSitemapXml({
       siteConfig: effectiveSiteConfig,
@@ -1209,6 +1609,7 @@ export async function runPrerenderStaticCommand(
     ogImagesWritten: ogJobs.length,
     secondaryRoutesWritten,
     storyRoutesWritten,
+    recipeRoutesWritten,
     personRoutesWritten,
     placeRoutesWritten,
     skippedLivingPeople,

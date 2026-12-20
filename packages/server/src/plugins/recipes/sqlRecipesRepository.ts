@@ -14,6 +14,7 @@ import {
   type RecipeActorIdentity,
   type RecipeListFacets,
   type RecipeListItem,
+  type RecipeSitemapEntry,
   type RecipesRepository,
   type SearchableRecipeFields,
   type SoftDeleteRecipeCommentRepoInput,
@@ -41,6 +42,11 @@ import {
 
 const CountRowSchema = z.object({ count: z.number().int().min(0) });
 const SlugRowSchema = z.object({ slug: z.string().min(1) });
+const SitemapEntryRowSchema = z.object({
+  slug: z.string().min(1),
+  updated_at: z.string(),
+  version: z.number().int().min(1),
+});
 const IdRowSchema = z.object({ id: z.string().min(1) });
 const RecipeIdRowSchema = z.object({ recipe_id: z.string().min(1) });
 const MaxSortRowSchema = z.object({ max_sort: z.number().int().nullable() });
@@ -482,6 +488,14 @@ export class SqlRecipesRepository implements RecipesRepository {
       (raw) => CountRowSchema.parse(raw)
     );
     return row?.count ?? 0;
+  }
+
+  async listActiveSitemapEntries(): Promise<readonly RecipeSitemapEntry[]> {
+    return this.db.query(
+      'SELECT slug, updated_at, version FROM plugin_recipes_items WHERE deleted_at IS NULL ORDER BY slug ASC',
+      [],
+      (raw) => SitemapEntryRowSchema.parse(raw)
+    );
   }
 
   async updateRecipe(input: UpdateRecipeRepoInput): Promise<UpdateRecipeOutcome> {
