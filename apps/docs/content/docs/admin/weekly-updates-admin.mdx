@@ -1,6 +1,6 @@
 ---
-title: Preview and send Weekly Family Updates emails
-description: Configure weekly schedule settings, inspect Light, Dark, and Plain Text email previews, send a test email, and queue delivery.
+title: Configure Weekly Family Updates emails
+description: Turn on Weekly Family Updates Email under Plugins & Publishing and configure its schedule, delivery provider, sender details, AI research policy, and write-only secrets.
 part: 5
 audience: Administrators
 optionalFeature: true
@@ -8,33 +8,33 @@ route: /admin?tab=plugins
 screenshot: admin-weekly-updates.png
 ---
 
-# Preview and send Weekly Family Updates emails
+# Configure Weekly Family Updates emails
 
-Configure weekly family email schedules, inspect how each message looks before relatives receive it, and send a test email to your own inbox. Review delivery warnings before queueing weekly delivery.
+Configure the weekly family summary email schedule, delivery provider, sender details, AI research batch policy, and write-only service keys from the **Weekly Family Updates Email** settings card.
 
 <OptionalFeature label="Optional archive feature. Appears under Plugins & Publishing when installed; ask your site host to enable it if missing." />
 
 ![Site Administration Plugins & Publishing tab showing Weekly Family Updates Email schedule, delivery provider, sender settings, and secret controls](/images/admin-weekly-updates.png)
 
-## Configure, preview, and send the weekly email
+## Configure schedule, sender, and secret settings
 
 1. Open **Site Administration** from **Account menu** (top-right initials button), select **Plugins & Publishing**, and locate **Weekly Family Updates Email**.
-2. Turn on **Enable Weekly Updates Email**, then set **Schedule timezone (IANA)**, **Delivery day**, **Delivery hour (0-23)**, and **Delivery provider**. Add your **Sender display name** and **Sender email address**, then save.
-3. When the weekly preview desk is mounted on your archive, review the subscriber count, delivery provider, schedule status, and any **Configuration checks needed:** warnings.
-4. Select **Light**, **Dark**, or **Plain Text** to inspect how the current summary renders across email apps, or select **Refresh Preview** after recent archive edits.
-5. Select **Send Test Email** to deliver a sample message to your administrator address and check links and formatting.
-6. When everything looks accurate, select **Send This Week's Email** to queue delivery for subscribed family members.
+2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email**, then set **Schedule timezone (IANA)**, **Delivery day**, and **Delivery hour (0-23)**.
+3. Set **Delivery provider** (`resend` or `cloudflare_email`), then enter your **Sender display name**, **Sender email address**, and optional **Reply-to email address**.
+4. Set **AI research batch policy** to `require_review` (default, holds unreviewed AI research batches until an editor marks them reviewed) or `include_all`.
+5. For write-only secrets—**Resend API key (write-only fallback)**, **Resend Svix webhook secret (write-only fallback)**, **Unsubscribe HMAC secret**, and **Previous unsubscribe HMAC secret (rotation)**—select **Set** or **Replace** to enter a new key, or **Clear** to remove an optional stored value.
+6. Select **Save Weekly Family Updates Email Settings** to apply your changes, or **Reset Changes** to discard unsaved edits.
 
 <Callout type="tip">
-Always resolve any warnings under **Configuration checks needed:** (such as sender address or public site origin checks) before queueing a family-wide send.
+Leave already-configured write-only secret fields untouched when updating schedule or sender settings. Stored secrets stay hidden after saving and remain active unless you replace or clear them.
 </Callout>
 
 <Callout type="note">
-Test emails are limited to 5 per hour per administrator. Manual weekly sends wait 10 minutes between sends to prevent duplicate emails.
+Keep **Previous unsubscribe HMAC secret (rotation)** populated temporarily when rotating **Unsubscribe HMAC secret** so unsubscribe links in recently sent weekly emails keep working.
 </Callout>
 
 ## Related tasks
 
-- [Turn Weekly Family Updates emails on or off](/optional-features/weekly-family-updates)
+- [Receive or unsubscribe from Weekly Family Updates emails](/optional-features/weekly-family-updates)
 - [Configure installed optional features](/admin/optional-features-and-plugins)
 - [Mark edits and Research Batches as reviewed](/collaborating/mark-as-reviewed)

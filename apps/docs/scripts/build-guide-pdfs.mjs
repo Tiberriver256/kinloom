@@ -812,7 +812,7 @@ export function generateGuideTypstSource({
         '    table.header([#strong[Section]], [#strong[What you manage]]),',
         '    [#strong[People & Access]], [Add family members, adjust Viewer/Editor/Admin roles, and manage invite links and Access Tokens.],',
         '    [#strong[Updates & Backups]], [Check for archive updates, set automatic update rules, and restore saved checkpoints.],',
-        '    [#strong[Plugins & Publishing]], [Enable optional features, compile Family Books, send Weekly Family Updates, and manage support links.],',
+        '    [#strong[Plugins & Publishing]], [Enable optional features, compile Family Books, configure Weekly Family Updates, and manage support links.],',
         '    [#strong[Diagnostics & Docs]], [View technical diagnostics, copy privacy-safe bug reports, and read built-in release notes.],',
         '  )',
         ']',
