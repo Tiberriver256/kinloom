@@ -8,7 +8,7 @@ Kinloom guides new visitors, editors, and administrators without blocking naviga
 
 | Audience | Persistence | Checklist Surface | Primary Focus |
 | :--- | :--- | :--- | :--- |
-| `viewer` (`anonymous` or `invite_viewer`) | Browser `localStorage` (`kinloom.onboarding.v1:<origin>`) | `IndexPage` (`/`) | Explore the tree, open a Person Profile, trace the map or timeline, and open the quick guide. |
+| `viewer` (`anonymous` or `invite_viewer`) | Browser `localStorage` (`kinloom.onboarding.v1:<origin>`) | `IndexPage` (`/`) | Explore the tree, open a Person Profile, trace the map or timeline, and open the archive guide. |
 | `editor` (signed-in member) | D1 `user_onboarding_state` via `/api/auth/me/onboarding` | `IndexPage` (`/`) | Add or edit a record, review original sources, upload a scan, and inspect revision history. |
 | `admin` (signed-in administrator) | D1 `user_onboarding_state` via `/api/auth/me/onboarding` | `AdminPage` (`/admin`) | Verify system diagnostics, confirm initial records, create a family invite link, and review plugin settings or backup tokens. |
 
@@ -23,7 +23,7 @@ Kinloom guides new visitors, editors, and administrators without blocking naviga
 
 `ExplorerTopBar` provides a persistent **Guide** menu (desktop pill and mobile Archive Menu group) with:
 
-1. **Quick Archive Guide / Interactive Tutorials** (delegates to any tutorial launcher registered via `registerTutorialLauncher` for `#53`).
+1. **Archive Guide / Interactive Tutorials** (delegates to any tutorial launcher registered via `registerTutorialLauncher` for `#53`).
 2. **Getting Started Checklist** (re-opens the checklist even after dismissal or completion).
 3. **Keyboard Shortcuts** (accessible dialog using `useDialogFocusTrap`).
 4. **Reset Onboarding Progress** (clears completed steps/chapters and re-opens the checklist).

@@ -1,3 +1,4 @@
+# Generated from scripts/prose-rules.mjs via scripts/sync-vale.mjs — do not edit by hand.
 extends: substitution
 message: "Use '%s' instead of '%s' for inclusive, bias-free language."
 ignorecase: true
@@ -11,7 +12,7 @@ swap:
   blacklist: denylist
   blacklisted: denylisted
   blacklisting: denylisting
-  sanity[- ]check: verification check
-  (?:the )?elderly: older adults
-  senior citizens?: older adults
-  wheelchair[- ]bound: uses a wheelchair
+  'sanity[- ]check': verification check
+  '(?:the )?elderly': older adults
+  'senior citizens?': older adults
+  'wheelchair[- ]bound': uses a wheelchair

@@ -1,0 +1,8 @@
+# Generated from scripts/prose-rules.mjs via scripts/sync-vale.mjs — do not edit by hand.
+extends: existence
+message: "Markdown table row has an empty cell ('%s'). Use 'None' or '—' instead of leaving blank cells."
+level: warning
+scope: raw
+nonword: true
+tokens:
+  - '\|[ \t]+\|'

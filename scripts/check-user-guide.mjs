@@ -13,7 +13,8 @@ import matter from 'gray-matter';
 import { remark } from 'remark';
 import remarkMdx from 'remark-mdx';
 import { ALLOWED_DOC_EMAIL_DOMAINS } from './check-docs.mjs';
-import { lintMarkdownProse } from './check-prose.mjs';
+import { lintMarkdownProse, maskInlineCode } from './check-prose.mjs';
+import { GENERIC_HEADINGS, USER_GUIDE_SHARED_PROSE_RULES } from './prose-rules.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -37,13 +38,7 @@ const BANNED_TITLE_JARGON_RE = new RegExp(
   'i'
 );
 
-const BANNED_PROCEDURE_HEADINGS = new Set([
-  'overview',
-  'introduction',
-  'steps',
-  'known limitations',
-  'instructions',
-]);
+const BANNED_PROCEDURE_HEADINGS = new Set([...GENERIC_HEADINGS, 'steps', 'instructions']);
 
 const ALLOWED_JSX_COMPONENTS = new Set(['Callout', 'OptionalFeature']);
 
@@ -105,22 +100,7 @@ const TITLE_CASE_ALLOWLIST = new Set([
 ]);
 
 const USER_GUIDE_STRICT_PROSE_RULES = [
-  {
-    rule: 'user-guide/minimizing-word',
-    pattern: /\b(simply|easily|just|quick|quickly|obviously|trivial|trivially)\b/gi,
-    message: (m) => `Avoid minimizing word '${m[0]}' in user guide prose.`,
-  },
-  {
-    rule: 'user-guide/input-neutral-verb',
-    pattern: /(?<!double-)\b(click(?:\s+(?:on|to))?|tap\s+(?:on|to)|type\s+into)\b/gi,
-    message: (m) => `Use input-neutral wording ('select' or 'enter in') instead of '${m[0]}'.`,
-  },
-  {
-    rule: 'user-guide/gps-terminology',
-    pattern: /\b(primary\s+sources?|secondary\s+sources?)\b/gi,
-    message: (m) =>
-      `Use GPS 3-layer terminology ('Original Source', 'Derivative Source', or 'Authored Source') instead of '${m[0]}'.`,
-  },
+  ...USER_GUIDE_SHARED_PROSE_RULES,
   {
     rule: 'user-guide/cli-or-package-jargon',
     pattern: /\b(?:npx\s+kinloom|kinloom\s+(?:build|dev|init|sync|deploy|migrate)|@kinloom\/[a-z0-9-]+)\b/gi,
@@ -857,7 +837,7 @@ export function lintUserGuidePage({
   for (let idx = 0; idx < bodyLines.length; idx += 1) {
     const line = bodyLines[idx];
     const lineNo = bodyLineOffset + idx + 1;
-    const maskedLine = line.replace(/`[^`]*`/g, ' ').replace(/\]\([^)]*\)/g, ']()');
+    const maskedLine = maskInlineCode(line).replace(/\]\([^)]*\)/g, ']()');
 
     for (const ruleDef of USER_GUIDE_STRICT_PROSE_RULES) {
       ruleDef.pattern.lastIndex = 0;

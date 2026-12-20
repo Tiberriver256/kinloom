@@ -1,0 +1,11 @@
+# Generated from scripts/prose-rules.mjs via scripts/sync-vale.mjs — do not edit by hand.
+extends: existence
+message: "Replace generic heading '%s' with a specific, topic-anchored heading."
+ignorecase: true
+level: warning
+scope: heading
+nonword: true
+tokens:
+  - '^Overview$'
+  - '^Introduction$'
+  - '^Known\s+limitations$'

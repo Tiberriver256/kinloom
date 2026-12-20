@@ -1,0 +1,11 @@
+# Generated from scripts/prose-rules.mjs via scripts/sync-vale.mjs — do not edit by hand.
+extends: substitution
+message: "Use canonical Kinloom term '%s' instead of '%s'."
+ignorecase: true
+level: warning
+action:
+  name: replace
+swap:
+  reading room: Source Reader
+  archival media: Photos & Documents
+  person dossier: Person Profile
