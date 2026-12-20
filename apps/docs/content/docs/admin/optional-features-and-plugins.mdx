@@ -1,6 +1,6 @@
 ---
 title: Turn optional features on or off
-description: Configure family features such as Recipes and Spoken Biographies, manage AI tools, and update saved service keys safely.
+description: Configure installed optional features (ask your hosting helper to install missing ones), manage AI tools, and update service keys.
 part: 5
 audience: Administrators
 optionalFeature: false
@@ -13,7 +13,8 @@ screenshot: admin-optional-features.png
 Configure optional features already installed on your archive, including **Family Recipe Sharing**, **Weekly Family Updates Email**, and optional AI tools.
 
 - **What you adjust here:** Settings, role permissions, photo limits, Home-page shelves, and saved keys for installed features.
-- **What your hosting helper installs:** Adding a missing feature card or turning a feature completely off requires the family member or technical helper managing hosting.
+- **What your hosting helper installs:** Adding a missing feature card or turning a feature completely off requires your hosting helper (the family member or technical helper who installed the site).
+- **Recipe permissions and backups:** Adding recipes requires the **Editor** role, and recipes sit outside **Revision History** (keep a local copy of treasured recipes).
 
 ![Site Administration Plugins & Publishing tab showing installed feature cards, switches, private key fields, and Save Settings buttons](/images/admin-optional-features.png)
 
@@ -32,7 +33,7 @@ Leave saved key fields untouched when editing other settings because stored keys
 </Callout>
 
 <Callout type="note">
-**Create & Edit Recipes** cannot include **Viewers**, so cousins must be **Editors** to submit recipes (which also allows biography edits, undoable in [Revision History](/collaborating/revision-history-and-revert)). AI tools share deceased records only.
+**Create & Edit Recipes** requires the **Editor** or **Admin** role (never **Viewer**), and recipes sit outside [Revision History](/collaborating/revision-history-and-revert), so keep a local copy of treasured recipes. AI tools share deceased records only.
 </Callout>
 
 ## Related tasks

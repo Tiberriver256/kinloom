@@ -83,6 +83,7 @@ const TITLE_CASE_ALLOWLIST = new Set([
   'History',
   'Batches',
   'Editor',
+  'Editors',
   "Editor's",
   'Book',
   'Stories',

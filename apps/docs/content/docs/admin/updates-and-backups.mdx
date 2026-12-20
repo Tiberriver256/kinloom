@@ -1,6 +1,6 @@
 ---
 title: Update Kinloom software and check backups
-description: Check for Kinloom software updates, roll back a software checkpoint, and confirm scheduled off-site archive backups.
+description: Check software updates, roll back software checkpoints, and confirm scheduled off-site backups with your hosting helper.
 part: 5
 audience: Administrators
 optionalFeature: false
@@ -10,14 +10,14 @@ screenshot: admin-updates-and-backups.png
 
 # Update Kinloom software and check backups
 
-Check for verified Kinloom software updates, roll back an earlier software version from **Safety Checkpoints & Rollback**, and confirm off-site archive backups with your hosting helper.
+Check verified Kinloom updates, restore software checkpoints, and confirm off-site backups with your hosting helper.
 
 ## Backups at a glance
 
 | Backup type | What it covers | Who manages it |
 | --- | --- | --- |
-| **Pre-update software checkpoints** | Metadata for undoing a Kinloom update (leaves biographies, photos, recipes, and comments intact). | Automatic here; never copies files off-site. |
-| **Off-site archive backups** | **Read-only archive backup** tokens copy deceased records and media; full database backups (living records, recipes, comments) run at hosting level. | Scheduled by your hosting helper. |
+| **Pre-update checkpoints** | Software rollback metadata only (never copies photos, stories, recipes, or comments). | Automatic here; software only. |
+| **Off-site archive backups** | **Read-only archive backup** tokens copy deceased records, deceased media, and living names with birth years only (excluding recipes and comments); full database backups run at hosting level. | Your hosting helper. |
 
 ![Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy, and Safety Checkpoints & Rollback](/images/admin-updates-and-backups.png)
 
@@ -26,25 +26,25 @@ Check for verified Kinloom software updates, roll back an earlier software versi
 1. Open **Site Administration** from **Account menu** (top-right initials button) and select **Updates & Backups**.
 2. Select **Check for Updates** to look for verified releases and run safety checks.
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
-4. Keep **Save a backup checkpoint before updating** checked, confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, choose **Patch updates only (recommended)**, **Minor & patch updates**, or **Manual updates only**, then select **Save Update Policy**.
+4. Keep **Save a backup checkpoint before updating** checked (software rollback only), confirm any major upgrade note, and select **Update to** the listed version.
+5. Under **Automatic Update Policy**, pick **Patch updates only (recommended)**, **Minor & patch updates**, or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
 6. To undo a recent software update under **Safety Checkpoints & Rollback**, select **Restore** beside the checkpoint and select **Confirm Restore**.
 
 ## Copy-ready checklist for your hosting helper
 
-Site Administration does not display a live off-site backup status indicator yet. Ask your hosting helper these four questions:
+Ask your hosting helper (the family member or technical helper who installed the site):
 
-- Are automatic off-site backups running on a schedule, and when did the last copy finish?
-- Where are off-site copies stored, and do they back up the full database (including living records, recipes, and comments) plus photos?
-- Do you need a fresh **Read-only archive backup** token from **Access Tokens** for automated exports?
-- How should I send a one-time secret safely (for example, a password manager, an encrypted message, or reading it over a phone call instead of plain email)?
+- Are scheduled off-site backups running, and when did the last copy finish?
+- Where are copies stored, and do they back up the full database (living records, recipes, comments) plus photos?
+- Do you need a **Read-only archive backup** token from **Access Tokens** for automated exports?
+- How should I share a one-time secret safely (password manager, encrypted message, or phone call)?
 
 <Callout type="tip">
-Keep **Always create a data backup checkpoint before updating** (your software rollback checkpoint) and **Automatically roll back if the post-update health check fails** checked so updates stay reversible.
+Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked. Although "data" appears in that UI label, it creates a software rollback checkpoint only, not a copy of family files.
 </Callout>
 
 <Callout type="note">
-Update checkpoints roll back software versions only and never copy archive records or photos off-site. For scheduled exports, create a **Read-only archive backup** token with your hosting helper.
+Both pre-update checkboxes roll back software versions only and never copy archive records or photos off-site. For scheduled exports, create a **Read-only archive backup** token with your hosting helper.
 </Callout>
 
 ## Related tasks
