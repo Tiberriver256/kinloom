@@ -10,7 +10,7 @@ screenshot: admin-updates-and-backups.png
 
 # Update Kinloom software and plan backups
 
-Check verified Kinloom software updates, undo a recent update with rollback checkpoints, and plan scheduled off-site backups with your hosting helper.
+Check verified Kinloom software updates, undo updates with rollback checkpoints, and plan off-site backups with your hosting helper. The in-app data backup checkpoint rolls back software versions only.
 
 **Full-site automatic backups cannot be turned on from this screen — your hosting helper configures them outside Kinloom.**
 
@@ -32,14 +32,14 @@ Check verified Kinloom software updates, undo a recent update with rollback chec
 2. Select **Check for Updates** to look for verified releases and run safety checks.
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
 4. Keep **Save a backup checkpoint before updating** checked (software rollback only), confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, choose **Patch updates only (recommended)** for bug and security fixes. Choose **Minor & patch updates** to include small new features, or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
-6. Under **Safety Checkpoints & Rollback**, select **Restore v…** beside the checkpoint. Leave **Also restore family archive data to snapshot r…** unchecked to keep newer edits. Check it only if archive data was corrupted (overwrites newer edits), then select **Confirm Restore v…**.
+5. Under **Automatic Update Policy**, choose **Patch updates only (recommended)** for bug and security fixes. Choose **Minor & patch updates** to add small new features, or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked (local rollback only), then select **Save Update Policy**.
+6. Under **Safety Checkpoints & Rollback**, select **Restore v…** beside the checkpoint. Leave **Also restore family archive data to snapshot r…** unchecked unless data was corrupted (overwrites newer edits), then select **Confirm Restore v…**.
 
 ## Copy-ready note for your hosting helper
 
 Send this message to your hosting helper (the family member or technical helper who installed the site):
 
-- **Full off-site backups:** Are automatic backups running on a regular schedule (for example, nightly automatic backups verified monthly) for the full database (living records, recipes, comments) plus photos, where are they stored, when did the last copy finish, and do you need a **Read-only archive backup** token (shared safely via password manager, Signal or WhatsApp, or phone)?
+- **Full off-site backups:** Are automatic backups running on a regular schedule (for example, nightly automatic backups verified monthly) for the full database (living records, recipes, comments) plus photos, where are they stored, when did the last copy finish, and do you need a **Read-only archive backup** token (shared safely by phone call, in person, password manager, or **Signal** / **WhatsApp**)?
 - **Missing optional features:** Can you install missing features (such as **Family Recipe Sharing**) so they appear under **Plugins & Publishing**?
 - **Mistyped member emails:** Can you delete mistyped or old member email addresses from the member list?
 
