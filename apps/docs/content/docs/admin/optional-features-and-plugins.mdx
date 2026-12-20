@@ -1,6 +1,6 @@
 ---
-title: Turn optional features on or off
-description: Configure family features such as Recipes and Spoken Biographies, manage AI tools, and update saved service keys safely.
+title: Configure recipes, email updates, and optional features
+description: Configure already-installed cards like Recipes and Email Updates (only your hosting helper can install missing cards).
 part: 5
 audience: Administrators
 optionalFeature: false
@@ -8,28 +8,31 @@ route: /admin?tab=plugins
 screenshot: admin-optional-features.png
 ---
 
-# Turn optional features on or off
+# Configure recipes, email updates, and optional features
 
-Configure optional features installed on your archive from one place. Adjust family-facing features such as **Family Recipe Sharing** and **Weekly Family Updates Email**, or manage optional AI and technical tools.
+Adjust settings, permissions, and service keys for optional features already installed on your archive. Ask your hosting helper (the family member or technical helper who installed the site) to install or remove features.
 
-![Site Administration Plugins & Publishing tab showing configurable extension cards, switches, write-only secret controls, and Save Settings actions](/images/admin-optional-features.png)
+- **Here:** Adjust settings, permissions, photo limits, Home-page shelves, and keys for installed cards.
+- **Hosting helper:** Install missing cards (**Family Recipe Sharing**), disable features completely, or run off-site backups.
+
+![Site Administration Plugins & Publishing tab showing installed feature cards, checkboxes, private key fields, and Save Settings buttons](/images/admin-optional-features.png)
 
 ## Configure family features and technical tools
 
-1. Open **Site Administration** from your **Account menu** and select the **Plugins & Publishing** tab.
-2. Find family features first, including **Family Recipe Sharing**, **Weekly Family Updates Email**, **Pronunciation & TTS Settings**, and **Archival Hardcover Book Publishing**.
-3. Inside **Family Recipe Sharing**, switch **Show Family Recipe Box shelf on Home page** on or off. Set **Create & Edit Recipes** and **Upload Recipe Card Photos** (**Editors & Admins** or **Admins only**), plus **Star / Favorite Recipes** and **Recipe Comments**.
-4. Scroll down for optional technical and AI tools. These include **AI Assistants (Remote MCP)**, **In-Browser AI Tools (WebMCP)**, and **Archive Traffic & Page Visit Stats**.
-5. To add or replace a service key, select **Set** or **Replace** and enter the new key. **Show** checks only the new text you are entering, and **Clear** removes an optional key.
-6. Select **Save … Settings** at the bottom of the card to apply changes, or select **Reset Changes** to discard edits.
-7. Under **In-Browser AI Tools (WebMCP)**, select **Pause in This Tab** or **Resume in This Tab**. Select **Refresh Plugins** at the top to reload status badges.
+1. Open **Site Administration** from **Account menu** (your initials at top right) and select **Plugins & Publishing**.
+2. Installed cards show a colored status label (Active or Disabled), while missing cards do not appear. Review **Family Recipe Sharing**, **Weekly Family Updates Email**, **Pronunciation & TTS Settings** (text-to-speech), and **Archival Hardcover Book Publishing**.
+3. An installed **Family Recipe Sharing** card has no On/Off switch. Unchecking **Show Family Recipe Box shelf on Home page** hides that shelf only; installing or disabling it requires your hosting helper ([hosting-helper note](/admin/updates-and-backups)).
+4. Set **Create & Edit Recipes** and **Upload Recipe Card Photos** to **Editors & Admins** or **Admins only**. **Viewers** star and comment, while posting needs **Editor** access (also edits biographies). Sample note for cousins: *"Email me your recipe and photo, and an Editor will post it."*
+5. **Technical tools (leave untouched).** **Archive Traffic & Page Visit Stats** tracks admin totals (active when installed; public counts **OFF**). **AI Assistants (Remote MCP)** (external AI) and **In-Browser AI Tools (WebMCP)** (browser AI) are **OFF** by default.
+6. To add or replace a private key, select **Set** or **Replace** (**Show** checks entry; **Clear** removes optional keys).
+7. Select **Save … Settings** to apply, **Reset Changes** to discard, **Pause / Resume in This Tab** for browser AI, or **Refresh Plugins**.
 
 <Callout type="tip">
-Optional plugins such as **Family Recipe Sharing** are enabled at archive setup (ask your site host if a card is missing). Leave existing secret fields untouched when editing other settings because stored keys never return to your browser.
+Leave saved key fields untouched when editing other settings because stored keys stay hidden after saving. Recipes sit outside [Revision History](/collaborating/revision-history-and-revert).
 </Callout>
 
 <Callout type="note">
-In **Family Recipe Sharing**, **Editors** and **Admins** add or edit recipes (which also allows editing biographies), while **Viewers** browse, favorite, and post comments. AI tools share deceased historical records only.
+AI tools (**Remote MCP** and **WebMCP**) share deceased records only. See [Update Kinloom software and plan backups](/admin/updates-and-backups) for the hosting-helper checklist.
 </Callout>
 
 ## Related tasks

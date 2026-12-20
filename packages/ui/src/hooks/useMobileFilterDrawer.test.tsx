@@ -29,7 +29,9 @@ const DrawerHarness: React.FC<DrawerHarnessProps> = ({ activeCount = 0, attachDi
     onClose: () => {
       setOpen(false);
     },
-    backdropDataAttribute: 'data-test-filters-backdrop',
+    backdropAttr: 'data-test-filters-backdrop',
+    styles: MOCK_STYLES,
+    prefix: 'test-filters',
   });
 
   return (
@@ -37,11 +39,9 @@ const DrawerHarness: React.FC<DrawerHarnessProps> = ({ activeCount = 0, attachDi
       <button type="button" data-testid="outside-btn">
         Outside
       </button>
-      <MobileFilterBackdrop styles={MOCK_STYLES} prefix="test-filters" drawer={drawer} />
+      <MobileFilterBackdrop drawer={drawer} />
       <div ref={drawer.shellRef} data-testid="drawer-shell">
         <MobileFilterTriggerButton
-          styles={MOCK_STYLES}
-          prefix="test-filters"
           drawer={drawer}
           activeCount={activeCount}
           onToggle={() => {
@@ -54,12 +54,7 @@ const DrawerHarness: React.FC<DrawerHarnessProps> = ({ activeCount = 0, attachDi
           data-testid="drawer-panel"
           {...drawer.dialogProps}
         >
-          <MobileFilterSheetHeader
-            styles={MOCK_STYLES}
-            prefix="test-filters"
-            drawer={drawer}
-            title="Filter items"
-          />
+          <MobileFilterSheetHeader drawer={drawer} title="Filter items" />
           <button type="button" data-testid="inside-btn">
             Inside control
           </button>

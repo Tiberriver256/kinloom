@@ -5,6 +5,7 @@ import {
   MobileFilterSheetHeader,
   MobileFilterTriggerButton,
 } from '../../components/MobileFilterDrawerChrome.js';
+import { Select } from '../../components/Select.js';
 import { useMobileFilterDrawer } from '../../hooks/useMobileFilterDrawer.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
@@ -60,18 +61,20 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
     onClose: () => {
       onSetMobileFiltersOpen(false);
     },
-    backdropDataAttribute: 'data-filters-backdrop',
+    backdropAttr: 'data-filters-backdrop',
+    styles: indexStyles,
+    prefix: 'index-filters',
   });
   const familyPrefix = normalizeFamilyPrefix(familyName);
 
   return (
     <>
-      <MobileFilterBackdrop styles={indexStyles} prefix="index-filters" drawer={drawer} />
+      <MobileFilterBackdrop drawer={drawer} />
       <div
         ref={drawer.shellRef}
         className={joinClasses(
           cx(controlStyles, 'filter-bar'),
-          cx(indexStyles, `index-filter-bar${mobileFiltersOpen ? ' is-filters-open' : ''}`)
+          cx(indexStyles, 'index-filter-bar', mobileFiltersOpen && 'is-filters-open')
         )}
       >
         <div className={cx(indexStyles, 'index-filter-actions')}>
@@ -81,7 +84,7 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
                 <button
                   key={id}
                   type="button"
-                  className={cx(indexStyles, `index-view-btn${view === id ? ' is-active' : ''}`)}
+                  className={cx(indexStyles, 'index-view-btn', view === id && 'is-active')}
                   aria-pressed={view === id}
                   onClick={() => {
                     onViewChange(id);
@@ -93,8 +96,6 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
             </div>
 
             <MobileFilterTriggerButton
-              styles={indexStyles}
-              prefix="index-filters"
               drawer={drawer}
               activeCount={model.activeFilterCount}
               onToggle={() => {
@@ -109,17 +110,14 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
             {...drawer.dialogProps}
             className={cx(
               indexStyles,
-              `index-filters-panel${mobileFiltersOpen ? ' is-open' : ''}${showBranchSelector ? ' has-branch-select' : ''}`
+              'index-filters-panel',
+              mobileFiltersOpen && 'is-open',
+              showBranchSelector && 'has-branch-select'
             )}
             data-filters-open={String(mobileFiltersOpen)}
             data-photo-saturated={String(model.isPhotoFilterSaturated)}
           >
-            <MobileFilterSheetHeader
-              styles={indexStyles}
-              prefix="index-filters"
-              drawer={drawer}
-              title="Filter archive"
-            />
+            <MobileFilterSheetHeader drawer={drawer} title="Filter archive" />
 
             <div className={cx(indexStyles, 'index-search-field')}>
               <input
@@ -131,7 +129,7 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
                 enterKeyHint="search"
                 className={joinClasses(
                   cx(controlStyles, 'search-input'),
-                  cx(indexStyles, query.length > 0 ? 'index-search-input has-clear' : 'index-search-input')
+                  cx(indexStyles, 'index-search-input', query.length > 0 && 'has-clear')
                 )}
                 placeholder="Filter people by name or place…"
                 value={query}
@@ -157,18 +155,13 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
             </div>
 
             <div
-              className={cx(
-                indexStyles,
-                `index-filter-toggles${showBranchSelector ? ' has-branch-select' : ''}`
-              )}
+              className={cx(indexStyles, 'index-filter-toggles', showBranchSelector && 'has-branch-select')}
             >
               {showBranchSelector && (
-                <select
+                <Select
+                  variant="compact"
                   aria-label="Filter by family branch"
-                  className={joinClasses(
-                    cx(controlStyles, 'pill-btn'),
-                    cx(indexStyles, 'index-branch-select')
-                  )}
+                  className={cx(indexStyles, 'index-branch-select')}
                   value={branch}
                   onChange={(e) => {
                     onBranchChange(e.target.value);
@@ -181,14 +174,14 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
                       {branchOption.label} ({model.branchCounts[branchOption.id] || 0})
                     </option>
                   ))}
-                </select>
+                </Select>
               )}
 
               <div className={cx(indexStyles, 'index-filter-secondary-row')}>
                 <button
                   type="button"
                   className={joinClasses(
-                    cx(controlStyles, `pill-btn index-media-filter-btn ${onlyWithPhotos ? 'active' : ''}`),
+                    cx(controlStyles, 'pill-btn', onlyWithPhotos && 'active'),
                     cx(indexStyles, 'index-media-filter-btn')
                   )}
                   aria-pressed={onlyWithPhotos}
@@ -200,10 +193,7 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
                 {hasActiveFilters && (
                   <button
                     type="button"
-                    className={joinClasses(
-                      cx(controlStyles, 'pill-btn index-clear-btn'),
-                      cx(indexStyles, 'index-clear-btn')
-                    )}
+                    className={joinClasses(cx(controlStyles, 'pill-btn'), cx(indexStyles, 'index-clear-btn'))}
                     onClick={onClearFilters}
                   >
                     Clear

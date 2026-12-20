@@ -8,6 +8,7 @@ import {
   MobileFilterSheetHeader,
   MobileFilterTriggerButton,
 } from '../../components/MobileFilterDrawerChrome.js';
+import { Select } from '../../components/Select.js';
 import { useMobileFilterDrawer } from '../../hooks/useMobileFilterDrawer.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type {
@@ -127,14 +128,16 @@ export const PlacesIndexToolbar: React.FC<{
     onClose: () => {
       setMobileFiltersOpen(false);
     },
-    backdropDataAttribute: 'data-places-filters-backdrop',
+    backdropAttr: 'data-places-filters-backdrop',
+    styles,
+    prefix: 'places-filters',
   });
 
   const activeSheetFilterCount = (effectiveRegion !== 'all' ? 1 : 0) + (view !== 'region' ? 1 : 0);
 
   return (
     <>
-      <MobileFilterBackdrop styles={styles} prefix="places-filters" drawer={drawer} />
+      <MobileFilterBackdrop drawer={drawer} />
       <div
         ref={drawer.shellRef}
         className={cx(styles, `places-toolbar${mobileFiltersOpen ? ' is-filters-open' : ''}`)}
@@ -155,8 +158,6 @@ export const PlacesIndexToolbar: React.FC<{
         </div>
 
         <MobileFilterTriggerButton
-          styles={styles}
-          prefix="places-filters"
           drawer={drawer}
           activeCount={activeSheetFilterCount}
           onToggle={() => {
@@ -171,12 +172,7 @@ export const PlacesIndexToolbar: React.FC<{
           className={cx(styles, `places-toolbar-controls${mobileFiltersOpen ? ' is-open' : ''}`)}
           data-filters-open={mobileFiltersOpen ? 'true' : 'false'}
         >
-          <MobileFilterSheetHeader
-            styles={styles}
-            prefix="places-filters"
-            drawer={drawer}
-            title="Filter places"
-          />
+          <MobileFilterSheetHeader drawer={drawer} title="Filter places" />
 
           <div
             role="group"
@@ -199,7 +195,8 @@ export const PlacesIndexToolbar: React.FC<{
           </div>
 
           {view === 'region' && regionFilters.length > 1 && (
-            <select
+            <Select
+              variant="compact"
               className={cx(styles, 'places-stage-select')}
               aria-label="Filter places by region"
               value={effectiveRegion}
@@ -213,7 +210,7 @@ export const PlacesIndexToolbar: React.FC<{
                   {opt.heading} ({opt.count})
                 </option>
               ))}
-            </select>
+            </Select>
           )}
 
           {showClearButton && (

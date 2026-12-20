@@ -8,18 +8,16 @@ const preventMouseDown = (e: React.MouseEvent): void => {
 };
 
 export const MobileFilterTriggerButton: React.FC<{
-  readonly styles: Readonly<Record<string, string>>;
-  readonly prefix: string;
-  readonly drawer: Pick<UseMobileFilterDrawerResult, 'open' | 'triggerRef' | 'panelId'>;
+  readonly drawer: Pick<UseMobileFilterDrawerResult, 'open' | 'cls' | 'triggerRef' | 'panelId'>;
   readonly activeCount: number;
   readonly onToggle: () => void;
-}> = ({ styles, prefix, drawer, activeCount, onToggle }) => (
+}> = ({ drawer, activeCount, onToggle }) => (
   <button
     ref={drawer.triggerRef}
     type="button"
     className={joinClasses(
       cx(controlStyles, 'pill-btn'),
-      cx(styles, `${prefix}-toggle-btn${drawer.open ? ' active' : ''}${activeCount > 0 ? ' has-active' : ''}`)
+      drawer.cls('toggle-btn', drawer.open && 'active', activeCount > 0 && 'has-active')
     )}
     aria-expanded={drawer.open}
     aria-controls={drawer.panelId}
@@ -37,7 +35,7 @@ export const MobileFilterTriggerButton: React.FC<{
     </svg>
     <span>Filters</span>
     {activeCount > 0 && (
-      <span className={cx(styles, `${prefix}-badge`)} data-active-count={activeCount} aria-hidden="true">
+      <span className={drawer.cls('badge')} data-active-count={activeCount} aria-hidden="true">
         {activeCount}
       </span>
     )}
@@ -45,14 +43,12 @@ export const MobileFilterTriggerButton: React.FC<{
 );
 
 export const MobileFilterBackdrop: React.FC<{
-  readonly styles: Readonly<Record<string, string>>;
-  readonly prefix: string;
-  readonly drawer: Pick<UseMobileFilterDrawerResult, 'open' | 'backdropDataAttribute' | 'close'>;
-}> = ({ styles, prefix, drawer }) =>
+  readonly drawer: Pick<UseMobileFilterDrawerResult, 'open' | 'cls' | 'backdropAttr' | 'close'>;
+}> = ({ drawer }) =>
   drawer.open ? (
     <div
-      className={cx(styles, `${prefix}-backdrop`)}
-      {...{ [drawer.backdropDataAttribute]: 'true' }}
+      className={drawer.cls('backdrop')}
+      {...{ [drawer.backdropAttr]: 'true' }}
       aria-hidden="true"
       onMouseDown={preventMouseDown}
       onClick={drawer.close}
@@ -60,20 +56,18 @@ export const MobileFilterBackdrop: React.FC<{
   ) : null;
 
 export const MobileFilterSheetHeader: React.FC<{
-  readonly styles: Readonly<Record<string, string>>;
-  readonly prefix: string;
-  readonly drawer: Pick<UseMobileFilterDrawerResult, 'titleId' | 'closeButtonRef' | 'closeAndRestoreFocus'>;
+  readonly drawer: Pick<UseMobileFilterDrawerResult, 'cls' | 'titleId' | 'closeRef' | 'closeAndFocus'>;
   readonly title: string;
-}> = ({ styles, prefix, drawer, title }) => (
-  <div className={cx(styles, `${prefix}-sheet-header`)}>
-    <span id={drawer.titleId} className={cx(styles, `${prefix}-sheet-title`)}>
+}> = ({ drawer, title }) => (
+  <div className={drawer.cls('sheet-header')}>
+    <span id={drawer.titleId} className={drawer.cls('sheet-title')}>
       {title}
     </span>
     <button
-      ref={drawer.closeButtonRef}
+      ref={drawer.closeRef}
       type="button"
-      className={cx(styles, `${prefix}-sheet-close`)}
-      onClick={drawer.closeAndRestoreFocus}
+      className={drawer.cls('sheet-close')}
+      onClick={drawer.closeAndFocus}
     >
       Done
     </button>

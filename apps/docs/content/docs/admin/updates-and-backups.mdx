@@ -1,6 +1,6 @@
 ---
-title: Update your archive and restore a backup checkpoint
-description: Check for verified Kinloom releases, understand what checkpoints cover, set automatic update rules, and undo an update.
+title: Update Kinloom software and plan backups
+description: Check software updates, restore backup checkpoints, and plan scheduled off-site backup copies with your hosting helper.
 part: 5
 audience: Administrators
 optionalFeature: false
@@ -8,36 +8,46 @@ route: /admin?tab=updates
 screenshot: admin-updates-and-backups.png
 ---
 
-# Update your archive and restore a backup checkpoint
+# Update Kinloom software and plan backups
 
-Check for verified Kinloom software updates, choose how automatic updates run, and restore an earlier software version from **Safety Checkpoints & Rollback** if an update causes trouble.
+Check verified Kinloom software updates, undo updates with rollback checkpoints, and plan off-site backups with your hosting helper. The in-app data backup checkpoint rolls back software versions only.
 
-![Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy options, and Safety Checkpoints & Rollback table](/images/admin-updates-and-backups.png)
+**Full-site automatic backups cannot be turned on from this screen — your hosting helper configures them outside Kinloom.**
 
-## What update checkpoints save and what off-site backups cover
+- **Here:** Check updates, set update rules, and restore software rollback checkpoints.
+- **Hosting helper:** Configure automatic full off-site backups, install missing optional features, and delete mistyped member emails.
 
-- **Pre-update software checkpoints:** Kinloom records a metadata checkpoint (app version, revision marker, and schema state) before each software update, not on a nightly schedule.
-- **What a restore changes:** Selecting **Restore** switches the Kinloom software back to the previous version while leaving your biographies, photos, recipes, and comments untouched.
-- **Automated off-site backups:** Full nightly or off-site copies of archive records and photos are scheduled by your site host using a **Read-only archive backup** Access Token.
+## Backups at a glance
+
+| Backup type | What it covers | Who manages it |
+| --- | --- | --- |
+| **Pre-update checkpoints** | Saved software version info for undoing updates (never copies photos, stories, recipes, or comments). | Automatic here; software only. |
+| **Off-site archive backups** | **Read-only archive backup** tokens copy deceased data and living birth years (no recipes or comments); full backups run outside Kinloom. | Your hosting helper. |
+
+![Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy, and Safety Checkpoints & Rollback](/images/admin-updates-and-backups.png)
 
 ## Check for updates, set rules, and restore a checkpoint
 
-1. Open **Site Administration** from your **Account menu** and select the **Updates & Backups** tab.
+1. Open **Site Administration** from **Account menu** (your initials at top right) and select **Updates & Backups**.
 2. Select **Check for Updates** to look for verified releases and run safety checks.
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
-4. Keep **Save a backup checkpoint before updating** checked, confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, choose **Patch updates only (recommended)**, **Minor & patch updates**, or **Manual updates only**, then select **Save Update Policy**.
+4. Keep **Save a backup checkpoint before updating** checked (software rollback only), confirm any major upgrade note, and select **Update to** the listed version.
+5. Under **Automatic Update Policy**, choose **Patch updates only (recommended)** for bug and security fixes. Choose **Minor & patch updates** to add small new features, or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked (software rollback only), then select **Save Update Policy**.
 6. To undo a recent software update under **Safety Checkpoints & Rollback**, select **Restore** beside the checkpoint and select **Confirm Restore**.
 
-<Callout type="tip">
-Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked so software updates stay reversible.
-</Callout>
+## Copy-ready note for your hosting helper
 
-<Callout type="note">
-Update checkpoints let you roll back software versions, not download a full archive copy. For scheduled nightly or off-site backups, create a **Read-only archive backup** token and coordinate with your site host.
+Send this message to your hosting helper (the family member or technical helper who installed the site):
+
+- **Full off-site backups:** Are automatic backups running on a regular schedule (for example, nightly automatic backups verified monthly) for the full database (living records, recipes, comments) plus photos, where are they stored, when did the last copy finish, and do you need a **Read-only archive backup** token (shared safely by phone call, in person, password manager, or **Signal** / **WhatsApp**)?
+- **Missing optional features:** Can you install missing features (such as **Family Recipe Sharing**) so they appear under **Plugins & Publishing**?
+- **Mistyped member emails:** Can you delete mistyped or old member email addresses from the member list?
+
+<Callout type="tip">
+Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked. Although "data" appears in that label, both checkboxes roll back software versions only and never copy archive records or photos off-site.
 </Callout>
 
 ## Related tasks
 
-- [Create and revoke Access Tokens](/admin/access-tokens)
+- [Create and revoke Access Tokens (backup & AI keys)](/admin/access-tokens)
 - [Check Revision History and restore earlier versions](/collaborating/revision-history-and-revert)
