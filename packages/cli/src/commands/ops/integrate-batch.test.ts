@@ -1777,7 +1777,7 @@ describe('kinloom batch integrate and --pending-only', () => {
       if (receiptCalls === 2) {
         throw new Error('Simulated receipt write failure');
       }
-      originalWriteReceipt(pkgDir, receipt);
+      return originalWriteReceipt(pkgDir, receipt);
     });
 
     await expect(
