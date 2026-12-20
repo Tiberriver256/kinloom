@@ -126,23 +126,30 @@ export interface PluginKpiGridProps {
   readonly dataTestId?: string | undefined;
 }
 
-export const PluginKpiGrid: React.FC<PluginKpiGridProps> = ({ items, className, dataTestId }) => (
-  <div className={joinClasses(cx(sdkStyles, 'plugin-kpi-grid'), className)} data-testid={dataTestId}>
-    {items.map((item, index) => (
-      <div key={item.key ?? String(index)} className={cx(sdkStyles, 'plugin-kpi-card')}>
-        <span className={cx(sdkStyles, 'plugin-kpi-label')}>{item.label}</span>
-        <span
-          className={cx(sdkStyles, 'plugin-kpi-value')}
-          data-testid={item.valueTestId}
-          translate={item.translateValue ?? 'no'}
-        >
-          {item.value}
-        </span>
-        {item.meta !== undefined && <span className={cx(sdkStyles, 'plugin-kpi-meta')}>{item.meta}</span>}
-      </div>
-    ))}
-  </div>
-);
+export const PluginKpiGrid: React.FC<PluginKpiGridProps> = ({ items, className, dataTestId }) => {
+  const keyedItems = items.map((item, position) => ({
+    item,
+    itemKey:
+      item.key ?? item.valueTestId ?? (typeof item.label === 'string' ? item.label : `kpi-${position}`),
+  }));
+  return (
+    <div className={joinClasses(cx(sdkStyles, 'plugin-kpi-grid'), className)} data-testid={dataTestId}>
+      {keyedItems.map(({ item, itemKey }) => (
+        <div key={itemKey} className={cx(sdkStyles, 'plugin-kpi-card')}>
+          <span className={cx(sdkStyles, 'plugin-kpi-label')}>{item.label}</span>
+          <span
+            className={cx(sdkStyles, 'plugin-kpi-value')}
+            data-testid={item.valueTestId}
+            translate={item.translateValue ?? 'no'}
+          >
+            {item.value}
+          </span>
+          {item.meta !== undefined && <span className={cx(sdkStyles, 'plugin-kpi-meta')}>{item.meta}</span>}
+        </div>
+      ))}
+    </div>
+  );
+};
 
 export interface PluginTopBarNavLinkProps {
   readonly to: string;
