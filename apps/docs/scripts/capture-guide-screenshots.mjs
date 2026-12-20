@@ -95,6 +95,461 @@ const SYNTHETIC_AGENT_TOKENS = [
   },
 ];
 
+const SYNTHETIC_TALK_COMMENTS = [
+  {
+    comment_id: 1,
+    entity_type: 'person',
+    entity_id: 'p_abraham_lincoln_1809',
+    author_id: 'steward@example.org',
+    author_name: 'Sidney Jones',
+    body_md:
+      'Checked the 1859 autobiographical sketch written for Jesse W. Fell — spelling of Hardin County matches the Kentucky county deeds.',
+    created_at: '2026-03-04T15:20:00Z',
+    edited_at: null,
+    deleted_at: null,
+  },
+  {
+    comment_id: 2,
+    entity_type: 'person',
+    entity_id: 'p_abraham_lincoln_1809',
+    author_id: 'alex@example.com',
+    author_name: 'Alex Garcia',
+    body_md:
+      'Added a cross-check note for the 1860 Springfield household enumeration on p. 113 before our next citation review.',
+    created_at: '2026-03-09T11:10:00Z',
+    edited_at: null,
+    deleted_at: null,
+  },
+];
+
+const SYNTHETIC_DISCUSSIONS_PAYLOAD = {
+  entity_type: 'person',
+  entity_id: 'p_abraham_lincoln_1809',
+  current_revision_id: 12,
+  entity_revisions: {
+    'narrative.nar_abraham_lincoln_bio': 12,
+    'media.med_family_abraham_tad_1865': 12,
+  },
+  threads: [
+    {
+      thread_id: 'thr_demo_bio_01',
+      entity_type: 'person',
+      entity_id: 'p_abraham_lincoln_1809',
+      revision_id: 12,
+      anchor_kind: 'text_quote',
+      anchor: {
+        kind: 'text_quote',
+        field: 'narrative.nar_abraham_lincoln_bio',
+        exact: 'sketched his frontier upbringing from Hardin County, Kentucky',
+        prefix: 'In December 1859, Abraham Lincoln ',
+        suffix: ', through Indiana to Illinois',
+        revision_id: 12,
+      },
+      thread_kind: 'comment',
+      status: 'open',
+      author_key: 'usr_demo_sidney',
+      author_name: 'Sidney Jones',
+      notify_on_complete: false,
+      claimed_by_name: null,
+      resolution_summary: null,
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-03-06T14:15:00Z',
+      updated_at: '2026-03-07T09:30:00Z',
+      completed_at: null,
+      comments: [
+        {
+          comment_id: 'cmt_demo_bio_01',
+          thread_id: 'thr_demo_bio_01',
+          author_key: 'usr_demo_sidney',
+          author_name: 'Sidney Jones',
+          author_role: 'admin',
+          body_md:
+            'The original manuscript sent to Jesse W. Fell is preserved at the Library of Congress and confirms the February 12, 1809 birth date.',
+          is_resolution: false,
+          created_at: '2026-03-06T14:15:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+        {
+          comment_id: 'cmt_demo_bio_02',
+          thread_id: 'thr_demo_bio_01',
+          author_key: 'usr_demo_alex',
+          author_name: 'Alex Garcia',
+          author_role: 'editor',
+          body_md: 'Linked the transcription under Sources so relatives can read the full letter.',
+          is_resolution: false,
+          created_at: '2026-03-07T09:30:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    },
+    {
+      thread_id: 'thr_demo_req_02',
+      entity_type: 'person',
+      entity_id: 'p_abraham_lincoln_1809',
+      revision_id: 12,
+      anchor_kind: 'text_quote',
+      anchor: {
+        kind: 'text_quote',
+        field: 'narrative.nar_abraham_lincoln_bio',
+        exact: 'Jesse W. Fell',
+        prefix: 'through Indiana to Illinois for ',
+        suffix: '.',
+        revision_id: 12,
+      },
+      thread_kind: 'research_request',
+      status: 'open',
+      author_key: 'usr_demo_wei',
+      author_name: 'Zhang Wei',
+      notify_on_complete: true,
+      claimed_by_name: null,
+      resolution_summary: null,
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-03-10T16:40:00Z',
+      updated_at: '2026-03-10T16:40:00Z',
+      completed_at: null,
+      comments: [
+        {
+          comment_id: 'cmt_demo_req_02',
+          thread_id: 'thr_demo_req_02',
+          author_key: 'usr_demo_wei',
+          author_name: 'Zhang Wei',
+          author_role: 'viewer',
+          body_md: 'Can we confirm whether Jesse W. Fell lived in Bloomington, Illinois in December 1859?',
+          is_resolution: false,
+          created_at: '2026-03-10T16:40:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    },
+    {
+      thread_id: 'thr_demo_photo_03',
+      entity_type: 'person',
+      entity_id: 'p_abraham_lincoln_1809',
+      revision_id: 12,
+      anchor_kind: 'media_region',
+      anchor: {
+        kind: 'media_region',
+        media_id: 'med_family_abraham_tad_1865',
+        x: 0.06,
+        y: 0.26,
+        w: 0.23,
+        h: 0.4,
+        revision_id: 12,
+      },
+      thread_kind: 'comment',
+      status: 'open',
+      author_key: 'usr_demo_alex',
+      author_name: 'Alex Garcia',
+      notify_on_complete: false,
+      claimed_by_name: null,
+      resolution_summary: null,
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-03-11T10:05:00Z',
+      updated_at: '2026-03-11T10:05:00Z',
+      completed_at: null,
+      comments: [
+        {
+          comment_id: 'cmt_demo_photo_03',
+          thread_id: 'thr_demo_photo_03',
+          author_key: 'usr_demo_alex',
+          author_name: 'Alex Garcia',
+          author_role: 'editor',
+          body_md:
+            'Thomas “Tad” Lincoln (age 11) standing beside his father while looking through a photograph album in Alexander Gardner’s studio.',
+          is_resolution: false,
+          created_at: '2026-03-11T10:05:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    },
+  ],
+};
+
+const SYNTHETIC_RESEARCH_REQUESTS = [
+  {
+    thread_id: 'thr_rq_01',
+    entity_type: 'person',
+    entity_id: 'p_abraham_lincoln_1809',
+    revision_id: 12,
+    anchor_kind: 'text_quote',
+    anchor: {
+      kind: 'text_quote',
+      field: 'narrative.nar_abraham_lincoln_bio',
+      exact: 'sketched his frontier upbringing from Hardin County, Kentucky',
+      prefix: '',
+      suffix: '',
+      revision_id: 12,
+    },
+    thread_kind: 'research_request',
+    status: 'open',
+    author_key: 'usr_demo_wei',
+    author_name: 'Zhang Wei',
+    notify_on_complete: true,
+    claimed_by_name: null,
+    resolution_summary: null,
+    linked_sources: [],
+    completion_email_sent_at: null,
+    created_at: '2026-03-12T14:20:00Z',
+    updated_at: '2026-03-12T14:20:00Z',
+    completed_at: null,
+    comments: [
+      {
+        comment_id: 'cmt_rq_01',
+        thread_id: 'thr_rq_01',
+        author_key: 'usr_demo_wei',
+        author_name: 'Zhang Wei',
+        author_role: 'viewer',
+        body_md:
+          'Can we verify the exact page and family number for the Lincoln household in the 1850 Springfield federal census?',
+        is_resolution: false,
+        created_at: '2026-03-12T14:20:00Z',
+        edited_at: null,
+        deleted_at: null,
+      },
+    ],
+    entity_title: 'Abraham Lincoln',
+    entity_slug: 'abraham-lincoln-1809',
+    is_living_linked: false,
+    opening_comment_preview:
+      'Can we verify the exact page and family number for the Lincoln household in the 1850 Springfield federal census?',
+    reply_count: 0,
+  },
+  {
+    thread_id: 'thr_rq_02',
+    entity_type: 'person',
+    entity_id: 'p_abraham_lincoln_1809',
+    revision_id: 12,
+    anchor_kind: 'whole_entity',
+    anchor: {
+      kind: 'whole_entity',
+      revision_id: 12,
+    },
+    thread_kind: 'research_request',
+    status: 'in_progress',
+    author_key: 'usr_demo_sidney',
+    author_name: 'Sidney Jones',
+    notify_on_complete: true,
+    claimed_by_name: 'Alex Garcia',
+    resolution_summary: null,
+    linked_sources: [],
+    completion_email_sent_at: null,
+    created_at: '2026-03-10T09:15:00Z',
+    updated_at: '2026-03-11T16:45:00Z',
+    completed_at: null,
+    comments: [
+      {
+        comment_id: 'cmt_rq_02',
+        thread_id: 'thr_rq_02',
+        author_key: 'usr_demo_sidney',
+        author_name: 'Sidney Jones',
+        author_role: 'admin',
+        body_md:
+          'Does the 1860 U.S. Federal Census list the value of the Eighth Street property in Springfield?',
+        is_resolution: false,
+        created_at: '2026-03-10T09:15:00Z',
+        edited_at: null,
+        deleted_at: null,
+      },
+    ],
+    entity_title: 'Abraham Lincoln',
+    entity_slug: 'abraham-lincoln-1809',
+    is_living_linked: false,
+    opening_comment_preview:
+      'Does the 1860 U.S. Federal Census list the value of the Eighth Street property in Springfield?',
+    reply_count: 0,
+  },
+  {
+    thread_id: 'thr_rq_03',
+    entity_type: 'place',
+    entity_id: 'pl_springfield_il',
+    revision_id: 11,
+    anchor_kind: 'whole_entity',
+    anchor: {
+      kind: 'whole_entity',
+      revision_id: 11,
+    },
+    thread_kind: 'research_request',
+    status: 'answered',
+    author_key: 'usr_demo_wei',
+    author_name: 'Zhang Wei',
+    notify_on_complete: true,
+    claimed_by_name: 'Alex Garcia',
+    resolution_summary:
+      'Confirmed on the 1850 U.S. Federal Census Schedule I, City of Springfield, Sangamon County, Illinois, p. 129A, family 375.',
+    linked_sources: [
+      {
+        id: 'src_census_1850_springfield',
+        title: '1850 U.S. Federal Census, Springfield, Sangamon County, Illinois',
+        kind: 'source',
+      },
+    ],
+    completion_email_sent_at: '2026-03-08T18:05:00Z',
+    created_at: '2026-03-05T13:00:00Z',
+    updated_at: '2026-03-08T18:05:00Z',
+    completed_at: '2026-03-08T18:05:00Z',
+    comments: [
+      {
+        comment_id: 'cmt_rq_03',
+        thread_id: 'thr_rq_03',
+        author_key: 'usr_demo_wei',
+        author_name: 'Zhang Wei',
+        author_role: 'viewer',
+        body_md: 'Which Springfield ward appears on the 1850 census schedule?',
+        is_resolution: false,
+        created_at: '2026-03-05T13:00:00Z',
+        edited_at: null,
+        deleted_at: null,
+      },
+    ],
+    entity_title: 'Springfield, Sangamon County, Illinois, USA',
+    entity_slug: 'springfield-illinois',
+    is_living_linked: false,
+    opening_comment_preview: 'Which Springfield ward appears on the 1850 census schedule?',
+    reply_count: 1,
+  },
+];
+
+const SYNTHETIC_PRONUNCIATIONS = {
+  abraham: {
+    phonetic: 'AY-bruh-ham',
+    ipa: '/ˈeɪ.brə.hæm/',
+    language: 'en-US',
+    note: 'Primary stress on the first syllable.',
+    source_label: 'General American pronunciation',
+  },
+  lincoln: {
+    phonetic: 'LING-kuhn',
+    ipa: '/ˈlɪŋ.kən/',
+    language: 'en-US',
+    note: 'The second l is silent.',
+    source_label: 'Wiktionary (English IPA)',
+  },
+};
+
+const SYNTHETIC_REVISIONS_PAYLOAD = {
+  items: [
+    {
+      revision_id: 105,
+      batch_id: 'batch_1860_census_verify',
+      entity_type: 'event',
+      entity_id: 'evt_1860_census_springfield_dup',
+      parent_revision_id: null,
+      action: 'create',
+      reverted_revision_id: null,
+      author_id: 'agent:census_researcher',
+      author_name: 'census_researcher',
+      author_type: 'agent',
+      summary: 'Add 1860 Sangamon County census household transcription',
+      has_primary_source: true,
+      change_kind: 'research',
+      include_in_digest: true,
+      before_json: null,
+      after_json: {
+        id: 'evt_1860_census_springfield_dup',
+        title: '1860 U.S. Census household listing in Springfield',
+        scope: 'family',
+        category: 'homestead',
+        edtf_date: '1860-07-14',
+        place_id: 'pl_springfield_il',
+        participants: [{ person_id: 'p_abraham_lincoln_1809', role: 'principal' }],
+      },
+      created_at: '2026-04-12T18:20:00Z',
+    },
+    {
+      revision_id: 104,
+      batch_id: 'batch_1860_census_verify',
+      entity_type: 'person',
+      entity_id: 'p_abraham_lincoln_1809',
+      parent_revision_id: 99,
+      action: 'update',
+      reverted_revision_id: null,
+      author_id: 'agent:census_researcher',
+      author_name: 'census_researcher',
+      author_type: 'agent',
+      summary: 'Add 1860 census spelling variant to alternate names',
+      has_primary_source: true,
+      change_kind: 'research',
+      include_in_digest: true,
+      before_json: { alt_names: ['A. Lincoln'] },
+      after_json: { alt_names: ['A. Lincoln', 'Abram Lincoln'] },
+      created_at: '2026-04-12T18:19:50Z',
+    },
+    {
+      revision_id: 103,
+      batch_id: null,
+      entity_type: 'person',
+      entity_id: 'p_abraham_lincoln_1809',
+      parent_revision_id: 98,
+      action: 'update',
+      reverted_revision_id: null,
+      author_id: 'user:steward@example.org',
+      author_name: 'Sidney Jones',
+      author_type: 'human',
+      summary: 'Clarify Springfield legal practice note from family letter',
+      has_primary_source: false,
+      change_kind: 'fix',
+      include_in_digest: true,
+      before_json: { alt_names: ['A. Lincoln'], birth_edtf: '1809-02-12' },
+      after_json: { alt_names: ['A. Lincoln', 'Honest Abe'], birth_edtf: '1809-02-12' },
+      created_at: '2026-04-11T15:05:00Z',
+    },
+    {
+      revision_id: 102,
+      batch_id: null,
+      entity_type: 'place',
+      entity_id: 'pl_springfield_il',
+      parent_revision_id: 97,
+      action: 'update',
+      reverted_revision_id: null,
+      author_id: 'user:alex@example.com',
+      author_name: 'Alex Garcia',
+      author_type: 'human',
+      summary: 'Verify Sangamon County coordinates',
+      has_primary_source: true,
+      change_kind: 'research',
+      include_in_digest: true,
+      before_json: { lat: 39.78 },
+      after_json: { lat: 39.8 },
+      created_at: '2026-04-10T11:30:00Z',
+      review: {
+        target_kind: 'revision',
+        target_id: '102',
+        reviewer_id: 'user:steward@example.org',
+        reviewer_name: 'Zhang Wei',
+        note: null,
+        reviewed_at: '2026-04-10T14:00:00Z',
+      },
+    },
+  ],
+  next_cursor: null,
+  total: 4,
+  batches: {
+    batch_1860_census_verify: {
+      batch_id: 'batch_1860_census_verify',
+      batch_group_id: null,
+      change_kind: 'research',
+      title: 'Import 1860 Springfield census household records',
+      notes: 'Cross-checked NARA M653 Roll 226 page 113.',
+      include_in_digest: true,
+      revision_count: 2,
+      author_id: 'agent:census_researcher',
+      author_name: 'census_researcher',
+      author_type: 'agent',
+      reverted_at: null,
+      updated_at: null,
+      updated_by: null,
+      created_at: '2026-04-12T18:19:50Z',
+    },
+  },
+};
+
 async function waitForImagesLoaded(page) {
   await page.evaluate(async () => {
     const imgs = [...document.querySelectorAll('img')];
@@ -414,6 +869,309 @@ export const SCREENSHOT_MANIFEST = [
     },
   },
   {
+    id: 'family-notes',
+    filename: 'family-notes.png',
+    mode: 'editor',
+    route: '/person/abraham-lincoln-1809',
+    waitForSelector: 'button:has-text("Family Notes")',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: 'Family Notes', exact: true }).click();
+      await page.waitForSelector('h2:has-text("Family Notes")', { state: 'visible', timeout: 10_000 });
+      await page.waitForSelector('text=Post Note', { state: 'visible', timeout: 10_000 });
+      await waitForImagesLoaded(page);
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    id: 'discussion-mode',
+    filename: 'discussion-mode.png',
+    mode: 'editor',
+    route: '/person/abraham-lincoln-1809?discussion=1',
+    waitForSelector: 'button:has-text("Exit Discussion Mode")',
+    prepare: async (page) => {
+      await page.waitForSelector('aside[aria-label="Family discussions margin"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.waitForSelector('#discussion-thread-thr_demo_bio_01', { state: 'visible', timeout: 10_000 });
+      await page.evaluate(() => {
+        const el = document.querySelector('section[aria-label="Family discussion controls"]');
+        if (el) {
+          const top = el.getBoundingClientRect().top + window.scrollY - 68;
+          window.scrollTo(0, Math.max(0, top));
+        }
+      });
+      await waitForImagesLoaded(page);
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    id: 'photo-annotations',
+    filename: 'photo-annotations.png',
+    mode: 'editor',
+    route: '/person/abraham-lincoln-1809?discussion=1&thread=thr_demo_photo_03',
+    waitForSelector: 'dialog[open]',
+    prepare: async (page) => {
+      await page.waitForSelector('text=Photo Annotations', { state: 'visible', timeout: 10_000 });
+      await page.waitForSelector('button:has-text("Mark area on photo")', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await waitForImagesLoaded(page);
+      await page.evaluate(() => {
+        const drawer = document.querySelector('aside[aria-label="Archival folio details"]');
+        if (drawer) {
+          drawer.scrollTop = drawer.scrollHeight;
+        }
+      });
+      await page.waitForTimeout(350);
+    },
+  },
+  {
+    id: 'research-questions',
+    filename: 'research-questions.png',
+    mode: 'editor',
+    route: '/person/abraham-lincoln-1809?discussion=1',
+    waitForSelector: 'button:has-text("Exit Discussion Mode")',
+    prepare: async (page) => {
+      await page.waitForSelector('aside[aria-label="Family discussions margin"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      const commentSectionBtn = page.getByRole('button', { name: /Comment on section/i }).first();
+      await commentSectionBtn.click();
+      await page.waitForSelector('article[aria-label="New discussion draft"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page
+        .getByRole('group', { name: 'Note type' })
+        .getByRole('button', { name: 'Research Request' })
+        .click();
+      await page
+        .locator('article[aria-label="New discussion draft"] textarea')
+        .fill('Can we verify the 1850 Sangamon County census page number for this household?');
+      await page.waitForSelector('text=Notify me by email when answered', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.evaluate(() => {
+        const el = document.querySelector('section[aria-label="Family discussion controls"]');
+        if (el) {
+          const top = el.getBoundingClientRect().top + window.scrollY - 68;
+          window.scrollTo(0, Math.max(0, top));
+        }
+      });
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    id: 'research-queue',
+    filename: 'research-queue.png',
+    mode: 'editor',
+    route: '/research',
+    waitForSelector: 'h1:has-text("Research Queue")',
+    prepare: async (page) => {
+      await page.getByRole('tab', { name: /^In Progress/ }).click();
+      await page.waitForSelector('button:has-text("Complete & Notify")', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.getByRole('button', { name: 'Complete & Notify', exact: true }).first().click();
+      await page.waitForSelector('button:has-text("Complete & Send Email")', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page
+        .getByLabel('Findings & resolution summary')
+        .fill('Confirmed on the 1860 U.S. Federal Census, Springfield, Sangamon County, Illinois, p. 113.');
+      const sourceSearch = page.getByPlaceholder('Search archive sources to attach…');
+      await sourceSearch.fill('1860 U.S. Federal Census');
+      const firstMatch = page.locator('ul[aria-label="Matching archive sources"] button').first();
+      await firstMatch.waitFor({ state: 'visible', timeout: 10_000 });
+      await firstMatch.click();
+      await sourceSearch.fill('1860 U.S. Federal Census');
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    id: 'add-person-or-family-link',
+    filename: 'add-person-or-family-link.png',
+    mode: 'editor',
+    route: '/',
+    waitForSelector: 'button:has-text("+ Add Person")',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: '+ Add Person', exact: true }).click();
+      await page.waitForSelector('dialog[open]', { state: 'visible', timeout: 10_000 });
+      await page.getByLabel('Given name').fill('Martha');
+      await page.getByLabel('Surname').fill('Morgan');
+      await page.getByLabel('Birth date (optional)').fill('about 1842');
+      await page.waitForSelector('text=✓ About 1842', { state: 'visible', timeout: 10_000 });
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    id: 'add-event-or-place',
+    filename: 'add-event-or-place.png',
+    mode: 'editor',
+    route: '/',
+    waitForSelector: 'button:has-text("+ Add Person")',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: '+ Add Person', exact: true }).click();
+      const dialog = page.locator('dialog[open]');
+      await dialog.waitFor({ state: 'visible', timeout: 10_000 });
+      await dialog.getByRole('tab', { name: 'Event', exact: true }).click();
+      await dialog.getByLabel('Event title').fill('1850 Springfield Federal Census');
+      await dialog.getByLabel('Date').fill('1850-06');
+      await dialog.getByLabel('Primary person').selectOption('p_abraham_lincoln_1809');
+      await dialog.getByLabel('Place').selectOption('pl_springfield_il');
+      await dialog
+        .getByLabel('Summary')
+        .fill('Household recorded on Schedule I, City of Springfield, p. 129A.');
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    id: 'edit-records-and-conflicts',
+    filename: 'edit-records-and-conflicts.png',
+    mode: 'editor',
+    route: '/person/abraham-lincoln-1809',
+    waitForSelector: 'button:has-text("Edit Page")',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: 'Edit Page', exact: true }).click();
+      await page.waitForSelector('dialog[open]', { state: 'visible', timeout: 10_000 });
+      await page.waitForSelector('button:has-text("Save Changes")', { state: 'visible', timeout: 10_000 });
+      const birthInput = page.getByLabel('Birth date (optional)');
+      await birthInput.fill('about 1809');
+      await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+      await page.waitForSelector('section[aria-label="Edit conflict resolution"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    id: 'uncertain-dates',
+    filename: 'uncertain-dates.png',
+    mode: 'editor',
+    route: '/',
+    waitForSelector: 'button:has-text("+ Add Person")',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: '+ Add Person', exact: true }).click();
+      await page.waitForSelector('dialog[open]', { state: 'visible', timeout: 10_000 });
+      await page.getByLabel('Given name').fill('Sidney');
+      await page.getByLabel('Surname').fill('Jones');
+      await page.getByLabel('Living person').check();
+      await page.waitForSelector('[data-testid="living-privacy-shield"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.getByLabel('Birth date (optional)').fill('about 1984');
+      await page.waitForSelector('text=✓ About 1984', { state: 'visible', timeout: 10_000 });
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    id: 'upload-media',
+    filename: 'upload-media.png',
+    mode: 'editor',
+    route: '/person/abraham-lincoln-1809',
+    waitForSelector: 'button:has-text("Add Photo")',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: 'Add Photo', exact: true }).click();
+      await page.waitForSelector('dialog[aria-label="Upload photo or document"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.getByLabel('Type of item').selectOption('record_scan');
+      await page.getByLabel('Caption').fill('1860 Springfield federal census household page');
+      await page.getByLabel('Approximate date (optional)').fill('about 1860');
+      await page.waitForSelector('text=✓ About 1860', { state: 'visible', timeout: 10_000 });
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    id: 'pronunciations',
+    filename: 'pronunciations.png',
+    mode: 'editor',
+    route: '/person/abraham-lincoln-1809',
+    waitForSelector: 'button[aria-label*="Edit pronunciation"], button:has-text("+ Add pronunciation")',
+    prepare: async (page) => {
+      const pronBtn = page
+        .locator('button[aria-label*="Edit pronunciation"], button:has-text("+ Add pronunciation")')
+        .first();
+      await pronBtn.click();
+      const dialog = page.locator('dialog[open]');
+      await dialog.waitFor({ state: 'visible', timeout: 10_000 });
+      await page.waitForSelector('dialog[open] [data-testid="pronunciation-token-chips"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      const lincolnChip = dialog.locator('[data-testid="pronunciation-token-chips"] button').last();
+      await lincolnChip.click();
+      await dialog.locator('button:has-text("Save for all")').waitFor({ state: 'visible', timeout: 10_000 });
+      await page.evaluate(() => {
+        const dialogEl = document.querySelector('dialog[open]');
+        const chips = dialogEl?.querySelector('[data-testid="pronunciation-token-chips"]');
+        const fieldset = chips?.closest('fieldset');
+        const preview = dialogEl?.querySelector('[data-testid="person-live-preview"]');
+        if (fieldset) {
+          let scroller = fieldset.parentElement;
+          while (scroller && scroller !== dialogEl) {
+            const ov = getComputedStyle(scroller).overflowY;
+            if ((ov === 'auto' || ov === 'scroll') && scroller.scrollHeight > scroller.clientHeight) {
+              break;
+            }
+            scroller = scroller.parentElement;
+          }
+          if (scroller) {
+            const sRect = scroller.getBoundingClientRect();
+            const fRect = fieldset.getBoundingClientRect();
+            const pHeight = preview ? preview.getBoundingClientRect().height + 16 : 96;
+            scroller.scrollTop = Math.max(0, scroller.scrollTop + (fRect.top - sRect.top) - pHeight);
+          }
+        }
+      });
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    id: 'revision-history-and-revert',
+    filename: 'revision-history-and-revert.png',
+    mode: 'editor',
+    route: '/changes',
+    waitForSelector: 'h1:has-text("Revision History")',
+    prepare: async (page) => {
+      await page.getByRole('tab', { name: 'Family Editors', exact: true }).click();
+      await page.waitForSelector('button:has-text("View Diff")', { state: 'visible', timeout: 10_000 });
+      await page.getByRole('button', { name: 'View Diff', exact: true }).first().click();
+      await page.waitForSelector('[aria-label="Field differences"]', { state: 'visible', timeout: 10_000 });
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    id: 'mark-as-reviewed',
+    filename: 'mark-as-reviewed.png',
+    mode: 'editor',
+    route: '/changes',
+    waitForSelector: 'h1:has-text("Revision History")',
+    prepare: async (page) => {
+      const needsReviewBtn = page.getByRole('button', { name: /^Needs review \(\d+\)$/ });
+      await needsReviewBtn.waitFor({ state: 'visible', timeout: 10_000 });
+      await needsReviewBtn.click();
+      await page.waitForSelector('text=Possible duplicate event detected:', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.waitForSelector('button:has-text("Mark as Reviewed")', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.waitForTimeout(250);
+    },
+  },
+  {
     id: 'admin-members-and-roles',
     filename: 'admin-members-and-roles.png',
     mode: 'admin',
@@ -576,7 +1334,7 @@ async function startDemoCaptureServer(mode) {
           authenticated: Boolean(authPayload?.session?.authenticated),
           enabledServerPlugins: [],
           ...authPayload,
-          pronunciations: archiveBundle.pronunciations ?? {},
+          pronunciations: { ...SYNTHETIC_PRONUNCIATIONS, ...(archiveBundle.pronunciations ?? {}) },
         });
         return;
       }
@@ -660,8 +1418,111 @@ async function startDemoCaptureServer(mode) {
         });
         return;
       }
-      if (pathname === '/api/discussions/research-requests/counts') {
-        sendJson(res, 200, { counts: { all: 0, open: 0, in_progress: 0, answered: 0 } });
+      if (
+        pathname === '/api/discussions/research-requests/counts' ||
+        pathname === '/api/research-requests/counts'
+      ) {
+        sendJson(res, 200, { counts: { all: 3, open: 1, in_progress: 1, answered: 1 } });
+        return;
+      }
+      if (pathname === '/api/research-requests') {
+        const statusFilter = reqUrl.searchParams.get('status');
+        const filtered = statusFilter
+          ? SYNTHETIC_RESEARCH_REQUESTS.filter((item) => item.status === statusFilter)
+          : SYNTHETIC_RESEARCH_REQUESTS;
+        sendJson(res, 200, {
+          items: filtered,
+          counts: { all: 3, open: 1, in_progress: 1, answered: 1 },
+        });
+        return;
+      }
+      if (pathname === '/api/discussions/preferences') {
+        sendJson(res, 200, { research_email_opt_out: false });
+        return;
+      }
+      if (pathname.startsWith('/api/discussions/person/')) {
+        sendJson(res, 200, SYNTHETIC_DISCUSSIONS_PAYLOAD);
+        return;
+      }
+      if (pathname.startsWith('/api/talk/')) {
+        sendJson(res, 200, { comments: SYNTHETIC_TALK_COMMENTS });
+        return;
+      }
+      if (pathname === '/api/pronunciations') {
+        sendJson(res, 200, { pronunciations: SYNTHETIC_PRONUNCIATIONS });
+        return;
+      }
+      if (pathname === '/api/entities/person/p_abraham_lincoln_1809') {
+        const abe =
+          archiveBundle.people.find((p) => p.id === 'p_abraham_lincoln_1809') ?? archiveBundle.people[0];
+        if (req.method === 'PUT') {
+          sendJson(res, 409, {
+            error: {
+              code: 'OPTIMISTIC_CONFLICT',
+              message: 'Entity person/p_abraham_lincoln_1809 was modified by another editor.',
+              details: {
+                kind: 'conflict',
+                entity_type: 'person',
+                entity_id: 'p_abraham_lincoln_1809',
+                expected_parent_revision_id: 12,
+                server_revision_id: 13,
+                server_entity: {
+                  ...abe,
+                  birth_edtf: '1809-02-12',
+                  alt_names: ['A. Lincoln', 'Honest Abe'],
+                },
+                server_deleted_at: null,
+                last_author_name: 'Sidney Jones',
+                last_updated_at: '2026-04-12T18:10:00Z',
+                diff: {
+                  fields: [
+                    { path: 'birth_edtf', kind: 'changed', before: '1809-02-12', after: '1809~' },
+                    {
+                      path: 'alt_names',
+                      kind: 'changed',
+                      before: ['A. Lincoln', 'Honest Abe'],
+                      after: ['A. Lincoln'],
+                    },
+                  ],
+                  addedCount: 0,
+                  removedCount: 0,
+                  changedCount: 2,
+                  hasChanges: true,
+                },
+              },
+            },
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          entity: abe,
+          current_revision_id: 12,
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: '2026-04-12T18:00:00Z',
+        });
+        return;
+      }
+      if (pathname === '/api/revisions') {
+        const authorFilter = reqUrl.searchParams.get('author_type');
+        const kindFilter = reqUrl.searchParams.get('change_kind');
+        const entityType = reqUrl.searchParams.get('entity_type');
+        const entityId = reqUrl.searchParams.get('entity_id');
+        let items = SYNTHETIC_REVISIONS_PAYLOAD.items;
+        if (authorFilter) {
+          items = items.filter((item) => item.author_type === authorFilter);
+        }
+        if (kindFilter) {
+          items = items.filter((item) => item.change_kind === kindFilter);
+        }
+        if (entityType && entityId) {
+          items = items.filter((item) => item.entity_type === entityType && item.entity_id === entityId);
+        }
+        sendJson(res, 200, {
+          ...SYNTHETIC_REVISIONS_PAYLOAD,
+          items,
+          total: items.length,
+        });
         return;
       }
       if (pathname === '/api/auth/me/onboarding' || pathname === '/api/onboarding/state') {

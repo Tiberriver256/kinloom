@@ -45,7 +45,9 @@ export function escapeTypstText(raw) {
     .replaceAll('[', '\\[')
     .replaceAll(']', '\\]')
     .replaceAll('`', '\\`')
-    .replaceAll('~', '\\~');
+    .replaceAll('~', '\\~')
+    .replaceAll('+', '\\+')
+    .replaceAll(';', '\\;');
 }
 
 export function escapeTypstString(raw) {
@@ -266,7 +268,9 @@ function renderTableBlock(tableNode, context) {
       ? context.compactFigure
         ? '(2.1in, 1fr)'
         : '(1.65in, 1fr)'
-      : `(${Array.from({ length: colCount }, () => '1fr').join(', ')})`;
+      : colCount === 3 && context.compactFigure
+        ? '(1fr, 1.15fr, 1.25in)'
+        : `(${Array.from({ length: colCount }, () => '1fr').join(', ')})`;
   const rowInsetY = context.compactFigure ? '4pt' : '6pt';
 
   const lines = [
