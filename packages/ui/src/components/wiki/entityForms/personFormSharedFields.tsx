@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useId } from 'react';
 import { cx } from '../../../lib/cx.js';
+import { Select } from '../../Select.js';
 import type { PersonLineageGroup, PersonSex } from './fieldTypes.js';
 import {
   PERSON_LINEAGE_OPTIONS,
@@ -193,9 +194,8 @@ export const PersonOptionalDetails: React.FC<PersonOptionalDetailsProps> = ({
           <label htmlFor={sexId} className={cx(uiStyles, 'wiki-field-label')}>
             Sex (optional)
           </label>
-          <select
+          <Select
             id={sexId}
-            className={cx(uiStyles, 'wiki-input')}
             aria-describedby={sexHintId}
             value={sex}
             disabled={disabled}
@@ -208,7 +208,7 @@ export const PersonOptionalDetails: React.FC<PersonOptionalDetailsProps> = ({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
           <span id={sexHintId} className={cx(uiStyles, 'wiki-field-helper')}>
             Helps match historical records.
           </span>
@@ -217,9 +217,8 @@ export const PersonOptionalDetails: React.FC<PersonOptionalDetailsProps> = ({
           <label htmlFor={lineageId} className={cx(uiStyles, 'wiki-field-label')}>
             Family branch (optional)
           </label>
-          <select
+          <Select
             id={lineageId}
-            className={cx(uiStyles, 'wiki-input')}
             aria-describedby={lineageHintId}
             value={lineageGroup}
             disabled={disabled}
@@ -232,7 +231,7 @@ export const PersonOptionalDetails: React.FC<PersonOptionalDetailsProps> = ({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
           <span id={lineageHintId} className={cx(uiStyles, 'wiki-field-helper')}>
             Groups branches of the family tree.
           </span>

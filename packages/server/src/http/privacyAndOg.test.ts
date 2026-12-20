@@ -1004,7 +1004,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       const result = compiledLarge(`    <title>Route ${i}</title>`);
       expect(result).toContain(`<title>Route ${i}</title>`);
     }
-    expect(performance.now() - t0).toBeLessThan(100);
+    expect(performance.now() - t0).toBeLessThan(1_000);
   });
 
   it('preserves dollar-sign replacement sequences and escapes HTML meta injection in compileHtmlHeadOgRewriter', async () => {

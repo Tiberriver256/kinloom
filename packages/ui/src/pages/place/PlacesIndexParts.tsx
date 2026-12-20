@@ -3,6 +3,7 @@ import type React from 'react';
 import { memo, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import atomStyles from '../../components/Atoms.module.css';
+import { Select } from '../../components/Select.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type {
@@ -336,7 +337,8 @@ export const PlacesIndexToolbar: React.FC<{
           </div>
 
           {view === 'region' && regionFilters.length > 1 && (
-            <select
+            <Select
+              variant="compact"
               className={cx(styles, 'places-stage-select')}
               aria-label="Filter places by region"
               value={effectiveRegion}
@@ -350,7 +352,7 @@ export const PlacesIndexToolbar: React.FC<{
                   {opt.heading} ({opt.count})
                 </option>
               ))}
-            </select>
+            </Select>
           )}
 
           {showClearButton && (

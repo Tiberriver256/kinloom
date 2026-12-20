@@ -1,8 +1,12 @@
 import { Buffer } from 'node:buffer';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   assertSelfContainedWorkerBundle,
   computeCloudflareSpaAssetHash,
+  packageWorkerRelease,
   resolveWorkerSpaChunkGroup,
 } from './package-worker-release.mjs';
 
@@ -49,5 +53,31 @@ describe('Worker Release SPA Chunking & Bundle Guards', () => {
     expect(() => assertSelfContainedWorkerBundle('export const named = 1;')).toThrow(
       /missing an ES module default export/
     );
+  });
+
+  it('packages self-contained standard and dynamic-og Worker bundles with GitHub Actions book backend wired in', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'kinloom-pkg-worker-test-'));
+    const stubSpaDir = join(tmpRoot, 'spa');
+    const outDir = join(tmpRoot, 'out');
+    try {
+      mkdirSync(stubSpaDir, { recursive: true });
+      writeFileSync(join(stubSpaDir, 'index.html'), '<!doctype html><html><body>ok</body></html>', 'utf8');
+
+      const result = await packageWorkerRelease({
+        version: '0.171.0',
+        outDir,
+        spaDistDir: stubSpaDir,
+      });
+
+      const standardBundle = readFileSync(result.workerBundlePath, 'utf8');
+      assertSelfContainedWorkerBundle(standardBundle);
+      expect(standardBundle).toContain('kinloom-book-backend-github-actions');
+
+      const dynamicOgBundle = readFileSync(result.dynamicOgWorkerBundlePath, 'utf8');
+      assertSelfContainedWorkerBundle(dynamicOgBundle, { allowedRelativeImports: ['./resvg.wasm'] });
+      expect(dynamicOgBundle).toContain('kinloom-book-backend-github-actions');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

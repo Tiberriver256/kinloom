@@ -1,5 +1,10 @@
-import { createGitHubActionsBookBackend } from '@kinloom/book-backend-github-actions';
-import { type Clock, type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
+import {
+  type BookPublishingBackend,
+  type Clock,
+  type KinloomSiteConfig,
+  type PluginSettingScalarValue,
+  parseKinloomConfig,
+} from '@kinloom/core';
 import { hasScheduledPlugins, type OgImageRasterizer, SystemClock } from '@kinloom/server';
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -29,11 +34,33 @@ import {
   WORKERS_OBSERVABILITY_PLUGIN_ID,
 } from './index.js';
 
+export interface SelfHostedBookBackendGitHubConfig {
+  readonly owner: string;
+  readonly repo: string;
+  readonly branch: string;
+  readonly workflowPath?: string;
+  readonly githubToken: string | null;
+  readonly ciPublishTokenConfigured: boolean;
+}
+
+export interface SelfHostedBookBackendFactoryParams {
+  readonly settings: Readonly<Record<string, PluginSettingScalarValue>>;
+  readonly secrets: Readonly<Record<string, string | null>>;
+  readonly env: Partial<KinloomWorkerEnv>;
+  readonly github: SelfHostedBookBackendGitHubConfig;
+  readonly fetchImpl?: typeof fetch | undefined;
+}
+
+export type SelfHostedBookBackendFactory = (
+  params: SelfHostedBookBackendFactoryParams
+) => BookPublishingBackend | null;
+
 export interface SelfHostedWorkerOverrides {
   readonly clock?: Clock;
   readonly siteUpdateFetch?: typeof fetch;
   readonly autoBootstrapD1?: boolean;
   readonly ogImageRasterizer?: OgImageRasterizer;
+  readonly bookBackendFactory?: SelfHostedBookBackendFactory;
 }
 
 /**
@@ -210,7 +237,8 @@ function normalizeGithubWorkflowPath(raw: string | undefined): string | undefine
 
 function instantiateBuiltinServerPlugins(
   enabledIds: readonly string[],
-  env: Partial<KinloomWorkerEnv>
+  env: Partial<KinloomWorkerEnv>,
+  bookBackendFactory?: SelfHostedBookBackendFactory
 ): readonly KinloomServerPlugin[] {
   const idSet = new Set(enabledIds);
   const plugins: KinloomServerPlugin[] = [];
@@ -226,27 +254,33 @@ function instantiateBuiltinServerPlugins(
     plugins.push(
       createBookPublishingServerPlugin({
         ...(ciPublishToken ? { ciPublishToken } : {}),
-        bookBackendFactory: ({ settings, secrets, fetchImpl }) => {
-          const owner = readNonEmptyString(settings['github_owner']) || envGithubOwner;
-          const repo = readNonEmptyString(settings['github_repo']) || envGithubRepo;
-          if (!owner || !repo) {
-            return null;
-          }
-          const branch = readNonEmptyString(settings['github_branch']) || envGithubBranch || 'main';
-          const githubToken = readNonEmptyString(secrets['github_token']) || envGithubToken || null;
-          const ciPublishTokenConfigured = Boolean(
-            readNonEmptyString(secrets['book_ci_publish_token']) || ciPublishToken
-          );
-          return createGitHubActionsBookBackend({
-            owner,
-            repo,
-            branch,
-            ...(workflowPath ? { workflowPath } : {}),
-            githubToken,
-            ciPublishTokenConfigured,
-            fetchImpl,
-          });
-        },
+        ...(bookBackendFactory
+          ? {
+              bookBackendFactory: ({ settings, secrets, fetchImpl }) => {
+                const owner = readNonEmptyString(settings['github_owner']) || envGithubOwner;
+                const repo = readNonEmptyString(settings['github_repo']) || envGithubRepo;
+                const branch = readNonEmptyString(settings['github_branch']) || envGithubBranch || 'main';
+                const githubToken = readNonEmptyString(secrets['github_token']) || envGithubToken || null;
+                const ciPublishTokenConfigured = Boolean(
+                  readNonEmptyString(secrets['book_ci_publish_token']) || ciPublishToken
+                );
+                return bookBackendFactory({
+                  settings,
+                  secrets,
+                  env,
+                  github: {
+                    owner,
+                    repo,
+                    branch,
+                    ...(workflowPath ? { workflowPath } : {}),
+                    githubToken,
+                    ciPublishTokenConfigured,
+                  },
+                  fetchImpl,
+                });
+              },
+            }
+          : {}),
       })
     );
   }
@@ -356,13 +390,20 @@ async function resolveRuntimeConfiguration(env: KinloomWorkerEnv): Promise<{
  * worker dependencies (`repository`, `bundleCache`, `emailSender`, `pluginDatabaseFactory`)
  * when no mounted plugin defines an `onScheduled` hook.
  */
-export async function resolveMountedSelfHostedPluginsForScheduled(env: KinloomWorkerEnv): Promise<{
+export async function resolveMountedSelfHostedPluginsForScheduled(
+  env: KinloomWorkerEnv,
+  overrides?: Pick<SelfHostedWorkerOverrides, 'bookBackendFactory'>
+): Promise<{
   readonly enabledPluginIds: readonly string[];
   readonly plugins: readonly KinloomServerPlugin[];
   readonly hasScheduledHooks: boolean;
 }> {
   const resolved = await resolveRuntimeConfiguration(env);
-  const plugins = instantiateBuiltinServerPlugins(resolved.enabledPluginIds, resolved.effectiveEnv);
+  const plugins = instantiateBuiltinServerPlugins(
+    resolved.enabledPluginIds,
+    resolved.effectiveEnv,
+    overrides?.bookBackendFactory
+  );
   return {
     enabledPluginIds: resolved.enabledPluginIds,
     plugins,
@@ -430,7 +471,11 @@ export function createSelfHostedCloudflareWorker(
     if (!cachedWorker || cachedFingerprint !== fingerprint) {
       cachedWorker = createCloudflareWorker({
         siteConfig: resolved.siteConfig,
-        plugins: instantiateBuiltinServerPlugins(resolved.enabledPluginIds, resolved.effectiveEnv),
+        plugins: instantiateBuiltinServerPlugins(
+          resolved.enabledPluginIds,
+          resolved.effectiveEnv,
+          overrides?.bookBackendFactory
+        ),
         autoBootstrapD1: overrides?.autoBootstrapD1 ?? true,
         skipRuntimeConfigPersistence: resolved.skipPersistence,
         ...(resolved.siteConfig.brand?.dynamicOg && overrides?.ogImageRasterizer !== undefined
