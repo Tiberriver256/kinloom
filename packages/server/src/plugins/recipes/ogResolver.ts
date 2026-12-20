@@ -1,0 +1,103 @@
+import {
+  isOgPersonRedacted,
+  parseEntityPayload,
+  type RawPerson,
+  scrubLivingNames,
+  storedRecordToEntityPayload,
+} from '@kinloom/core';
+import { compileLivingNamePatternFromStore } from '../../http/invitePreviewDestination.js';
+import type { PluginOgResolveContext, ResolvedPluginOgContent } from '../../http/pluginLifecycle.js';
+import { isMissingRecipesTableError, type RecipesRuntimeContext } from './runtimeContext.js';
+import { type RecipeRecord, redactLivingRecipeAttribution } from './schemas.js';
+
+/**
+ * Resolves Open Graph metadata for recipe routes.
+ * Living-person privacy filter: receives raw repository records and pre-filters living
+ * attributions via `redactLivingRecipeAttribution`, enforces `isOgPersonRedacted` on
+ * resolved ancestor entities, scrubs living names from title and summary, and suppresses
+ * cover media keys whenever living-person redaction is triggered.
+ */
+export async function resolveRecipesOgContent(
+  runtime: RecipesRuntimeContext,
+  ctx: PluginOgResolveContext
+): Promise<ResolvedPluginOgContent | null> {
+  if (ctx.kind !== 'recipe') {
+    return null;
+  }
+  const slugOrId = ctx.slug.trim();
+  if (!slugOrId) {
+    return null;
+  }
+  const repo = runtime.resolveOgRepository(ctx);
+  const refYear =
+    ctx.siteConfig.privacy.referenceYear ?? ctx.clock?.currentYear() ?? new Date().getUTCFullYear();
+  let rawRecipe: RecipeRecord | null;
+  let livingIds: ReadonlySet<string>;
+  try {
+    [rawRecipe, livingIds] = await Promise.all([
+      repo.getRecipeBySlugOrId(slugOrId),
+      ctx.livingPersonIds !== undefined
+        ? Promise.resolve(ctx.livingPersonIds)
+        : ctx.ports.repository.getLivingPersonIds(),
+    ]);
+  } catch (err) {
+    if (isMissingRecipesTableError(err)) {
+      return null;
+    }
+    throw err;
+  }
+  if (!rawRecipe || rawRecipe.deleted_at) {
+    return null;
+  }
+
+  const recipe = redactLivingRecipeAttribution(rawRecipe, livingIds);
+  let attributedPersonRedacted =
+    rawRecipe.attributed_person_id !== null && recipe.attributed_person_id === null;
+  let attributedPersonId: string | null = null;
+  let attributedPersonName: string | null = null;
+  let attributedPerson: RawPerson | null = null;
+
+  const [entity, livingPattern, photo] = await Promise.all([
+    recipe.attributed_person_id !== null
+      ? ctx.ports.repository.getEntity('person', recipe.attributed_person_id)
+      : Promise.resolve(null),
+    ctx.livingNamePattern !== undefined
+      ? Promise.resolve(ctx.livingNamePattern)
+      : compileLivingNamePatternFromStore(ctx.ports.repository, ctx.siteConfig, refYear, livingIds),
+    !attributedPersonRedacted && recipe.cover_photo_id
+      ? repo.getPhotoById(recipe.cover_photo_id).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  if (entity && entity.deleted_at === null) {
+    const person = parseEntityPayload('person', storedRecordToEntityPayload(entity));
+    if (isOgPersonRedacted(person, ctx.siteConfig.privacy, refYear)) {
+      attributedPersonRedacted = true;
+    } else {
+      attributedPersonId = person.id;
+      attributedPersonName = person.full_name.trim() || null;
+      attributedPerson = person;
+    }
+  }
+
+  const scrubbedTitle = scrubLivingNames(recipe.title, livingPattern).trim();
+  if (!scrubbedTitle) {
+    return null;
+  }
+  const scrubbedSummary = recipe.summary ? scrubLivingNames(recipe.summary, livingPattern).trim() : null;
+  const titleContainedLivingName = scrubbedTitle !== recipe.title.trim();
+  const finalRedacted = attributedPersonRedacted || titleContainedLivingName;
+  const coverMediaKey = !finalRedacted ? (photo?.r2_key ?? null) : null;
+
+  return {
+    title: scrubbedTitle,
+    summary: scrubbedSummary,
+    attributedPersonId: finalRedacted ? null : attributedPersonId,
+    attributedPersonName: finalRedacted ? null : attributedPersonName,
+    attributedPerson: finalRedacted ? null : attributedPerson,
+    attributedPersonRedacted: finalRedacted,
+    sourceEra: recipe.source_era,
+    course: recipe.course,
+    coverMediaKey,
+  };
+}

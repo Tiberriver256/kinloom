@@ -1,0 +1,168 @@
+import type {
+  KinloomServerPluginContext,
+  KinloomServerPluginStatusContext,
+  PluginRouteMinRole,
+} from '@kinloom/core';
+import { KinloomHttpError } from '../../errors.js';
+import type { PluginOgResolveContext } from '../../http/pluginLifecycle.js';
+import { extensionForImageMime, PluginMediaService } from '../../services/pluginMediaService.js';
+import { InMemoryRecipesRepository } from './inMemoryRecipesRepository.js';
+import {
+  DEFAULT_RECIPES_RUNTIME_SETTINGS,
+  mergeRecipesSettings,
+  type RecipesRuntimeSettings,
+  type RecipesStatusProbeRuntime,
+} from './pluginSettings.js';
+import type { RecipesRepository } from './recipesRepository.js';
+import { RECIPES_DATABASE_NAMESPACE, RECIPES_PLUGIN_ID, type RecipePhotoRecord } from './schemas.js';
+import { SqlRecipesRepository } from './sqlRecipesRepository.js';
+
+export interface RecipesServerPluginOptions {
+  /**
+   * When false, returns a completely inert plugin with zero routes, zero settingsSchema,
+   * zero database namespace, and zero runtime footprint. Defaults to true when invoked.
+   */
+  readonly enabled?: boolean | undefined;
+  /** Optional custom plugin ID override. Defaults to 'kinloom-recipes'. */
+  readonly id?: string;
+  /**
+   * Optional injected RecipesRepository (used when the host does not supply `pluginDatabaseFactory`,
+   * such as hermetic tests or in-memory development servers).
+   */
+  readonly repository?: RecipesRepository;
+  /** Optional minimum role for read routes. Defaults to 'archive_read' ('public' in public mode, 'viewer' in private mode). */
+  readonly readMinRole?: Extract<PluginRouteMinRole, 'public' | 'archive_read' | 'viewer'>;
+  /** Optional initial runtime settings overriding defaults before admin saves settings. */
+  readonly initialSettings?: Partial<RecipesRuntimeSettings>;
+}
+
+export function createRecipesMediaService(ctx: KinloomServerPluginContext): PluginMediaService {
+  return new PluginMediaService({
+    mediaStore: ctx.ports.mediaStore,
+    namespace: RECIPES_DATABASE_NAMESPACE,
+  });
+}
+
+export function isMissingRecipesTableError(error: unknown): boolean {
+  const messages: string[] = [];
+  if (error instanceof Error) {
+    messages.push(error.message);
+    if (error.cause instanceof Error) {
+      messages.push(error.cause.message);
+    } else if (typeof error.cause === 'string') {
+      messages.push(error.cause);
+    }
+  } else if (typeof error === 'string') {
+    messages.push(error);
+  }
+  return messages.some((msg) => /no such table:\s*plugin_recipes_/i.test(msg));
+}
+
+export function wrapRecipesRouteHandler(
+  handler: (ctx: KinloomServerPluginContext) => Promise<Response>
+): (ctx: KinloomServerPluginContext) => Promise<Response> {
+  return async (ctx: KinloomServerPluginContext): Promise<Response> => {
+    try {
+      return await handler(ctx);
+    } catch (err) {
+      if (isMissingRecipesTableError(err)) {
+        throw new KinloomHttpError(
+          503,
+          'PLUGIN_MIGRATION_REQUIRED',
+          'Family Recipe Sharing database tables (plugin_recipes_*) are missing. Apply plugin migration 0001_recipes_initial before using this endpoint.'
+        );
+      }
+      throw err;
+    }
+  };
+}
+
+export interface RecipesRuntimeContext extends RecipesStatusProbeRuntime {
+  readonly pluginId: string;
+  readonly readMinRole: Extract<PluginRouteMinRole, 'public' | 'archive_read' | 'viewer'>;
+  readonly initialSettings: RecipesRuntimeSettings;
+  cachedSettings: RecipesRuntimeSettings;
+  readonly fallbackRepo: RecipesRepository;
+  resolveRepository(ctx: Pick<KinloomServerPluginContext, 'pluginDb'>): RecipesRepository;
+  resolveOgRepository(ctx: Pick<PluginOgResolveContext, 'pluginDb' | 'ports'>): RecipesRepository;
+  resolveRuntimeSettings(ports: KinloomServerPluginContext['ports']): Promise<RecipesRuntimeSettings>;
+  createMediaService(ctx: KinloomServerPluginContext): PluginMediaService;
+  servePhotoByRecord(ctx: KinloomServerPluginContext, photo: RecipePhotoRecord): Promise<Response>;
+}
+
+export function createRecipesRuntimeContext(options: RecipesServerPluginOptions = {}): RecipesRuntimeContext {
+  const pluginId = options.id?.trim() || RECIPES_PLUGIN_ID;
+  const fallbackRepo: RecipesRepository = options.repository ?? new InMemoryRecipesRepository();
+  const readMinRole: Extract<PluginRouteMinRole, 'public' | 'archive_read' | 'viewer'> =
+    options.readMinRole ?? 'archive_read';
+  const initialSettings: RecipesRuntimeSettings = {
+    ...DEFAULT_RECIPES_RUNTIME_SETTINGS,
+    ...options.initialSettings,
+  };
+
+  const runtime: RecipesRuntimeContext = {
+    pluginId,
+    readMinRole,
+    initialSettings,
+    cachedSettings: { ...initialSettings },
+    fallbackRepo,
+    isMissingTableError: isMissingRecipesTableError,
+    resolveRepository(ctx: Pick<KinloomServerPluginContext, 'pluginDb'>): RecipesRepository {
+      if (ctx.pluginDb) {
+        return new SqlRecipesRepository(ctx.pluginDb);
+      }
+      return fallbackRepo;
+    },
+    resolveRepositoryFromFactory(
+      pluginDatabaseFactory?: KinloomServerPluginStatusContext['ports']['pluginDatabaseFactory']
+    ): RecipesRepository {
+      if (pluginDatabaseFactory) {
+        return new SqlRecipesRepository(
+          pluginDatabaseFactory.forPlugin(pluginId, RECIPES_DATABASE_NAMESPACE)
+        );
+      }
+      return fallbackRepo;
+    },
+    resolveOgRepository(ctx: Pick<PluginOgResolveContext, 'pluginDb' | 'ports'>): RecipesRepository {
+      if (ctx.pluginDb) {
+        return new SqlRecipesRepository(ctx.pluginDb);
+      }
+      if (ctx.ports.pluginDatabaseFactory) {
+        return new SqlRecipesRepository(
+          ctx.ports.pluginDatabaseFactory.forPlugin(pluginId, RECIPES_DATABASE_NAMESPACE)
+        );
+      }
+      return fallbackRepo;
+    },
+    async resolveRuntimeSettings(
+      ports: KinloomServerPluginContext['ports']
+    ): Promise<RecipesRuntimeSettings> {
+      if (!ports.pluginSettingsStore) {
+        return runtime.cachedSettings;
+      }
+      try {
+        const stored = await ports.pluginSettingsStore.getSettings(pluginId);
+        if (!stored) {
+          return runtime.cachedSettings;
+        }
+        return mergeRecipesSettings(initialSettings, stored.values);
+      } catch {
+        return runtime.cachedSettings;
+      }
+    },
+    createMediaService: createRecipesMediaService,
+    async servePhotoByRecord(ctx: KinloomServerPluginContext, photo: RecipePhotoRecord): Promise<Response> {
+      const mediaService = createRecipesMediaService(ctx);
+      const ext = extensionForImageMime(photo.mime_type);
+      return mediaService.serveImageResponse({
+        key: photo.r2_key,
+        expectedMimeType: photo.mime_type,
+        sha256: photo.sha256,
+        downloadFilename: `recipe-card-${photo.id}.${ext}`,
+        ifNoneMatch: ctx.request.headers.get('if-none-match'),
+      });
+    },
+  };
+
+  return runtime;
+}

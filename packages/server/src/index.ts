@@ -652,6 +652,27 @@ export {
   RECIPES_PLUGIN_MIGRATIONS,
 } from './plugins/recipes/migrations.js';
 export {
+  canCommentOnRecipe,
+  canCreateOrEditRecipe,
+  canStarRecipe,
+  computeRecipePermissions,
+} from './plugins/recipes/permissions.js';
+export {
+  DEFAULT_RECIPES_RUNTIME_SETTINGS,
+  type RecipesCommentMinRoleSetting,
+  type RecipesRuntimeSettings,
+  type RecipesStarMinRoleSetting,
+  type RecipesWriteMinRoleSetting,
+} from './plugins/recipes/pluginSettings.js';
+export {
+  type PublicRecipeAncestorRef,
+  type PublicRecipeDetail,
+  type PublicRecipePermissions,
+  type PublicRecipePhoto,
+  type PublicRecipeSummary,
+  RECIPES_API_PREFIX,
+} from './plugins/recipes/presenters.js';
+export {
   type AddRecipeCommentOutcome,
   type AddRecipeCommentRepoInput,
   type AddRecipePhotoRepoInput,
@@ -672,6 +693,7 @@ export {
   type UpdateRecipePhotoRepoInput,
   type UpdateRecipeRepoInput,
 } from './plugins/recipes/recipesRepository.js';
+export type { RecipesServerPluginOptions } from './plugins/recipes/runtimeContext.js';
 export {
   assertDeceasedRecipeAttribution,
   type CreateRecipeCommentInput,
@@ -722,25 +744,7 @@ export {
   type UpdateRecipePhotoInput,
   UpdateRecipePhotoInputSchema,
 } from './plugins/recipes/schemas.js';
-export {
-  canCommentOnRecipe,
-  canCreateOrEditRecipe,
-  canStarRecipe,
-  computeRecipePermissions,
-  createRecipesServerPlugin,
-  DEFAULT_RECIPES_RUNTIME_SETTINGS,
-  type PublicRecipeAncestorRef,
-  type PublicRecipeDetail,
-  type PublicRecipePermissions,
-  type PublicRecipePhoto,
-  type PublicRecipeSummary,
-  RECIPES_API_PREFIX,
-  type RecipesCommentMinRoleSetting,
-  type RecipesRuntimeSettings,
-  type RecipesServerPluginOptions,
-  type RecipesStarMinRoleSetting,
-  type RecipesWriteMinRoleSetting,
-} from './plugins/recipes/serverPlugin.js';
+export { createRecipesServerPlugin } from './plugins/recipes/serverPlugin.js';
 export { SqlRecipesRepository } from './plugins/recipes/sqlRecipesRepository.js';
 export * from './plugins/weeklyDigest/deliveryEngine.js';
 export * from './plugins/weeklyDigest/emailTemplate.js';
