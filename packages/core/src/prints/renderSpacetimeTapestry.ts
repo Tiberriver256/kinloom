@@ -1,5 +1,6 @@
 import type { Place } from '../schemas/entities.js';
 import { buildThemeBranchMap, getArchivalWallPrintPaletteTheme, type PrintPaletteTheme } from './palettes.js';
+import { SpatialRectGrid } from './spatialRectGrid.js';
 import {
   computeCenturySpans,
   esc,
@@ -261,25 +262,6 @@ function formatCoordinateGraticule(deg: number, isLat: boolean): string {
 function formatFocalKeyLabel(person: PrintPerson, maxTotal = 31): string {
   const budget = Math.max(10, maxTotal - person.lifespanLabel.length - 3);
   return `${shortName(person.fullName, budget)} (${person.lifespanLabel})`;
-}
-
-function minRectSeparation(box: RectBox, occupied: readonly RectBox[], ignorePersonId?: string): number {
-  let minSep = Infinity;
-  for (const r of occupied) {
-    if (ignorePersonId && 'personId' in r && (r as { personId?: string }).personId === ignorePersonId) {
-      continue;
-    }
-    const dx = Math.max(0, r.left - box.right, box.left - r.right);
-    const dy = Math.max(0, r.top - box.bottom, box.top - r.bottom);
-    if (dx === 0 && dy === 0) {
-      const ovX = Math.min(box.right, r.right) - Math.max(box.left, r.left);
-      const ovY = Math.min(box.bottom, r.bottom) - Math.max(box.top, r.top);
-      minSep = Math.min(minSep, -Math.min(ovX, ovY));
-    } else {
-      minSep = Math.min(minSep, Math.hypot(dx, dy));
-    }
-  }
-  return minSep;
 }
 
 function buildDynamicCorridorMapSvg(
@@ -1207,7 +1189,13 @@ export function renderSpacetimeTapestrySvg(
     return { me, ex, pinY, pinBox };
   });
 
-  const occupiedLabelRects: RectBox[] = [...portraitRects, ...milestonePins.map((mp) => mp.pinBox)];
+  const occupiedLabelGrid = new SpatialRectGrid(64);
+  for (const portraitRect of portraitRects) {
+    occupiedLabelGrid.insert(portraitRect, portraitRect.personId);
+  }
+  for (const mp of milestonePins) {
+    occupiedLabelGrid.insert(mp.pinBox);
+  }
   const trajectoryPathsSvg: string[] = [];
   const portraitClipDefs: string[] = [];
 
@@ -1374,10 +1362,7 @@ export function renderSpacetimeTapestrySvg(
         top: candY - nameSize,
         bottom: candY + 4.5,
       };
-      return !occupiedLabelRects.some((r) => {
-        if ('personId' in r && (r as PortraitBox).personId === p.id) return false;
-        return rectsOverlap(box, r, pad);
-      });
+      return !occupiedLabelGrid.hasOverlap(box, pad, p.id);
     };
 
     for (const [rawX, rawY] of labelCandidates) {
@@ -1392,11 +1377,23 @@ export function renderSpacetimeTapestrySvg(
     }
 
     if (!placedClean) {
+      let hitTop = false;
+      let hitBottom = false;
       outerBand: for (let dyStep = 0; dyStep <= 6; dyStep += 1) {
         for (const sgn of dyStep === 0 ? [1] : [-1, 1]) {
           const cy = clampBandY(aboveY + sgn * dyStep * Math.max(12, pillH * 0.78));
+          if (sgn < 0 && cy <= bandMinBaselineY) {
+            if (hitTop) continue;
+            hitTop = true;
+          } else if (sgn > 0 && dyStep > 0 && cy >= bandMaxBaselineY) {
+            if (hitBottom) continue;
+            hitBottom = true;
+          }
+          let prevCx = Number.NaN;
           for (let dx = -280; dx <= 420; dx += 28) {
             const cx = clampTextX(baseTextX + dx, pillW);
+            if (cx === prevCx) continue;
+            prevCx = cx;
             if (isFreeBox(cx, cy, pillW, 1.8)) {
               textX = cx;
               textY = cy;
@@ -1412,11 +1409,23 @@ export function renderSpacetimeTapestrySvg(
     if (!placedClean && isDenseArchive && !isHero && !p.isDirectLine) {
       showInlineDates = false;
       pillW = computePillW(false);
+      let hitTop = false;
+      let hitBottom = false;
       outerCompact: for (let dyStep = 0; dyStep <= 7; dyStep += 1) {
         for (const sgn of dyStep === 0 ? [1] : [-1, 1]) {
           const cy = clampBandY(aboveY + sgn * dyStep * Math.max(11, pillH * 0.74));
+          if (sgn < 0 && cy <= bandMinBaselineY) {
+            if (hitTop) continue;
+            hitTop = true;
+          } else if (sgn > 0 && dyStep > 0 && cy >= bandMaxBaselineY) {
+            if (hitBottom) continue;
+            hitBottom = true;
+          }
+          let prevCx = Number.NaN;
           for (let dx = -320; dx <= 460; dx += 24) {
             const cx = clampTextX(baseTextX + dx, pillW);
+            if (cx === prevCx) continue;
+            prevCx = cx;
             if (isFreeBox(cx, cy, pillW, 1.6)) {
               textX = cx;
               textY = cy;
@@ -1428,35 +1437,95 @@ export function renderSpacetimeTapestrySvg(
       }
     }
 
-    // Final maximum-clearance scan across the band/plot so zero labels ever dump onto an occupied box
+    // Final bounded outward maximum-clearance scan so zero labels dump onto an occupied box
     if (!placedClean) {
-      let bestSep = -Infinity;
-      for (let yScan = bandMinBaselineY; yScan <= bandMaxBaselineY; yScan += Math.max(11, pillH * 0.75)) {
-        for (let xScan = plotLeft + 10; xScan <= plotRight - pillW - 10; xScan += 36) {
+      const xMin = plotLeft + 10;
+      const xMax = plotRight - pillW - 10;
+      const yMin = bandMinBaselineY;
+      const yMax = bandMaxBaselineY;
+      if (xMin <= xMax && yMin <= yMax) {
+        const xStep = 36;
+        const yStep = Math.max(11, pillH * 0.75);
+        const anchorX = Math.max(xMin, Math.min(xMax, baseTextX));
+        const anchorY = Math.max(yMin, Math.min(yMax, aboveY));
+        const maxXSteps = 24;
+        const maxYSteps = 16;
+        const maxRadius = Math.max(maxXSteps, maxYSteps);
+        const clearanceThreshold = 1.2;
+        const overlapUpperBound = clearanceThreshold * Math.SQRT2;
+        let bestSep = -Infinity;
+
+        const testCell = (xScan: number, yScan: number): boolean => {
+          if (xScan < xMin || xScan > xMax || yScan < yMin || yScan > yMax) {
+            return false;
+          }
           const box: RectBox = {
             left: xScan - 4,
             right: xScan + pillW + 4,
             top: yScan - nameSize,
             bottom: yScan + 4.5,
           };
-          const sep = minRectSeparation(box, occupiedLabelRects, p.id);
-          const distPenalty = Math.abs(xScan - baseTextX) * 0.004 + Math.abs(yScan - aboveY) * 0.01;
-          const score = sep - distPenalty;
-          if (sep >= 1.2 && score > bestSep) {
-            bestSep = score;
+          if (!occupiedLabelGrid.hasOverlap(box, clearanceThreshold, p.id)) {
             textX = xScan;
             textY = yScan;
             placedClean = true;
-          } else if (!placedClean && score > bestSep) {
+            return true;
+          }
+          const distPenalty = Math.abs(xScan - baseTextX) * 0.004 + Math.abs(yScan - aboveY) * 0.01;
+          if (overlapUpperBound - distPenalty <= bestSep) {
+            return false;
+          }
+          const sep = occupiedLabelGrid.minSeparation(box, p.id);
+          if (sep >= clearanceThreshold) {
+            textX = xScan;
+            textY = yScan;
+            placedClean = true;
+            return true;
+          }
+          const score = sep - distPenalty;
+          if (score > bestSep) {
             bestSep = score;
             textX = xScan;
             textY = yScan;
+          }
+          return false;
+        };
+
+        overflowScan: for (let radius = 0; radius <= maxRadius; radius += 1) {
+          if (radius === 0) {
+            if (testCell(anchorX, anchorY)) {
+              break;
+            }
+            continue;
+          }
+          const yLim = Math.min(radius, maxYSteps);
+          const xLim = Math.min(radius, maxXSteps);
+          if (radius <= maxYSteps) {
+            for (const sgnY of [-1, 1]) {
+              const yScan = anchorY + sgnY * radius * yStep;
+              for (let ix = -xLim; ix <= xLim; ix += 1) {
+                if (testCell(anchorX + ix * xStep, yScan)) {
+                  break overflowScan;
+                }
+              }
+            }
+          }
+          if (radius <= maxXSteps) {
+            const yInnerMax = radius <= maxYSteps ? yLim - 1 : yLim;
+            for (let iy = -yInnerMax; iy <= yInnerMax; iy += 1) {
+              const yScan = anchorY + iy * yStep;
+              for (const sgnX of [-1, 1]) {
+                if (testCell(anchorX + sgnX * radius * xStep, yScan)) {
+                  break overflowScan;
+                }
+              }
+            }
           }
         }
       }
     }
 
-    occupiedLabelRects.push({
+    occupiedLabelGrid.insert({
       left: textX - 4,
       right: textX + pillW + 4,
       top: textY - nameSize,
@@ -1516,7 +1585,7 @@ export function renderSpacetimeTapestrySvg(
       const cx = Math.max(plotLeft + 8, Math.min(plotRight - cardW - 8, ex + dx));
       const cy = Math.max(plotTop + 8, Math.min(plotBottom - cardH - 8, pinY + dy - cardH / 2));
       const cand: RectBox = { left: cx, right: cx + cardW, top: cy, bottom: cy + cardH };
-      if (!occupiedLabelRects.some((r) => rectsOverlap(cand, r, 6))) {
+      if (!occupiedLabelGrid.hasOverlap(cand, 6)) {
         chosenRect = cand;
         break;
       }
@@ -1528,7 +1597,7 @@ export function renderSpacetimeTapestrySvg(
           Math.max(plotLeft + 8, Math.min(plotRight - cardW - 8, ex + 20)),
         ]) {
           const cand: RectBox = { left: xTry, right: xTry + cardW, top: yScan, bottom: yScan + cardH };
-          if (!occupiedLabelRects.some((r) => rectsOverlap(cand, r, 5))) {
+          if (!occupiedLabelGrid.hasOverlap(cand, 5)) {
             chosenRect = cand;
             break outer;
           }
@@ -1538,7 +1607,7 @@ export function renderSpacetimeTapestrySvg(
     if (!chosenRect) {
       continue;
     }
-    occupiedLabelRects.push(chosenRect);
+    occupiedLabelGrid.insert(chosenRect);
 
     const cardMidY = (chosenRect.top + chosenRect.bottom) / 2;
     const insideX = ex >= chosenRect.left + 12 && ex <= chosenRect.right - 12;

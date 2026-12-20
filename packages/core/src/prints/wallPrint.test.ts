@@ -1752,4 +1752,136 @@ describe('145-person 7-generation stress topology, typographic craft, and prepar
       }
     }
   });
+
+  it('renders a 1,000-person spacetime-tapestry archive deterministically with sub-quadratic latency', () => {
+    const makeLargeBundle = (personCount: number): ArchiveBundle => {
+      const branches = ['alder', 'mercer', 'bramwell', 'vance', 'hale', 'linden'];
+      const givenNames = [
+        'Arthur',
+        'Clara',
+        'Benjamin',
+        'Eleanor',
+        'Thomas',
+        'Hannah',
+        'Samuel',
+        'Margaret',
+        'Edward',
+        'Lydia',
+      ];
+      const surnames = ['Alder', 'Mercer', 'Bramwell', 'Vance', 'Hale', 'Linden'];
+      const places: Place[] = Array.from({ length: 6 }, (_, i) =>
+        makePlace({
+          id: `pl_large_${i}`,
+          name: `Region ${i + 1}`,
+          full_name: `Region ${i + 1}, Country`,
+          place_type: 'state',
+          lat: 38.0 + i * 1.5,
+          lng: -86.0 + i * 2.2,
+        })
+      );
+
+      const people: Person[] = [];
+      const kinship: KinshipEdge[] = [];
+      const spans: ResidenceSpan[] = [];
+      for (let i = 0; i < personCount; i += 1) {
+        const gen = i % 8;
+        const birthYear = 1720 + gen * 25 + ((i * 7) % 20);
+        const deathYear = birthYear + 50 + ((i * 11) % 30);
+        const branchIdx = i % branches.length;
+        const placeId = (places[i % places.length] as Place).id;
+        const pid = `p_large_${String(i).padStart(4, '0')}`;
+        const given = givenNames[i % givenNames.length] as string;
+        const surname = surnames[branchIdx] as string;
+        people.push(
+          makePerson({
+            id: pid,
+            full_name: `${given} ${surname} ${i + 1}`,
+            given_name: given,
+            surname,
+            lineage_group: i < 40 ? 'direct' : 'collateral',
+            branch: branches[branchIdx],
+            birth_year: birthYear,
+            death_year: deathYear,
+            primary_place_id: placeId,
+            portrait_url: i % 15 === 0 ? `/media/${pid}.jpg` : null,
+            event_count: (i % 5) + 1,
+          })
+        );
+        if (i >= 2 && i % 2 === 0) {
+          kinship.push({
+            from: `p_large_${String(i - 2).padStart(4, '0')}`,
+            to: pid,
+            relation: 'parent',
+          });
+        }
+        if (i >= 1 && i % 4 === 1) {
+          kinship.push({
+            from: `p_large_${String(i - 1).padStart(4, '0')}`,
+            to: pid,
+            relation: 'spouse',
+          });
+        }
+        spans.push({
+          id: `sp_large_${i}`,
+          person_id: pid,
+          place_id: placeId,
+          time_min: birthYear,
+          time_max: deathYear,
+          start_year: birthYear,
+          end_year: deathYear,
+          confidence_tier: 'Confirmed',
+          from_event_id: `ev_large_${i % 16}`,
+          to_event_id: `ev_large_${i % 16}`,
+        });
+      }
+
+      const events: ArchiveEvent[] = Array.from({ length: 16 }, (_, e) =>
+        makeEvent({
+          id: `ev_large_${e}`,
+          title: `Archival Milestone ${e + 1}`,
+          scope: 'family',
+          category: 'family_milestone',
+          year: 1740 + e * 12,
+          place_id: (places[e % places.length] as Place).id,
+          severity_rank: 4,
+          participants: [{ person_id: (people[e % people.length] as Person).id, role: 'principal' }],
+        })
+      );
+
+      return {
+        meta: {
+          build_mode: 'public',
+          generated_at: '2026-01-01T00:00:00Z',
+          counts: {
+            people: people.length,
+            living_redacted: 0,
+            events: events.length,
+            residence_spans: spans.length,
+            places: places.length,
+            sources: 0,
+          },
+        },
+        people,
+        events,
+        residence_spans: spans,
+        places,
+        place_ancestors: {},
+        kinship,
+        sources: [],
+      };
+    };
+
+    const largeBundle = makeLargeBundle(1000);
+    const t0 = performance.now();
+    const first = renderArchivalWallPrint(largeBundle, { preset: 'spacetime-tapestry' });
+    const elapsedMs = performance.now() - t0;
+    const second = renderArchivalWallPrint(largeBundle, { preset: 'spacetime-tapestry' });
+
+    expect(first.stats.peopleCount).toBe(1000);
+    expect(first.svg).toContain('data-qa-label="person"');
+    expect(first.svg).toContain('data-qa-label="event"');
+    expect(first.svg).toBe(second.svg);
+    // Guards against returning to the ~21-39s quadratic overflow scan while leaving CI headroom
+    expect(elapsedMs).toBeLessThan(2500);
+  });
 });
