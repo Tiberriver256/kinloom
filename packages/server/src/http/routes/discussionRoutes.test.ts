@@ -824,7 +824,7 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       })
     ).toThrow(/Editor privileges are required/);
 
-    // Viewer RBAC in recipes plugin permission helpers (signed-in viewers can star and comment under default Signed-in members settings, but cannot author recipes or comment under admin-only settings)
+    // Viewer RBAC in recipes plugin permission helpers (Signed-in members allows signed-in viewers to star & comment)
     const viewerPrincipal = {
       kind: 'user' as const,
       email: 'clara@example.com',
