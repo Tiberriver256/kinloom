@@ -1,4 +1,7 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ArchiveBundle, KinloomSiteConfig, MediaItem, SourceRecord } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
@@ -182,6 +185,30 @@ describe('ArchivalMarkdown inline footnote citations and CitationPopover', () =>
     expect(buttons.map((b) => b.textContent?.trim())).toEqual(['[1]', '[2]', '[3]', '[1]']);
     expect(container.textContent).not.toContain('[^src_unknown_ghost]');
     expect(container.querySelector('code')?.textContent).toBe('[^src_demo_census_1880]');
+
+    unmount();
+  });
+
+  it('renders inline code inside archival-markdown and backs it with restrained design tokens plus pre code reset', () => {
+    const { container, unmount } = renderIntoDom(
+      <ArchivalMarkdown
+        markdown={'Entry `Riverdale 1850` appears in prose.\n\n> Quoted `Smyth` spelling in blockquote.'}
+      />
+    );
+
+    const root = container.querySelector('.archival-markdown');
+    expect(root).not.toBeNull();
+    const codes = [...container.querySelectorAll('code')];
+    expect(codes.map((el) => el.textContent)).toEqual(['Riverdale 1850', 'Smyth']);
+
+    const cssPath = join(dirname(fileURLToPath(import.meta.url)), 'ArchivalMarkdown.module.css');
+    const css = readFileSync(cssPath, 'utf8');
+    expect(css).toMatch(
+      /\.archival-markdown code\s*\{[\s\S]*?font-family:\s*var\(--font-mono\);[\s\S]*?background:\s*var\(--surface-linen\);[\s\S]*?border:\s*var\(--border-width-thin\)\s+solid\s+var\(--border-decorative\);[\s\S]*?border-radius:\s*var\(--radius-sm\);[\s\S]*?\}/
+    );
+    expect(css).toMatch(
+      /\.archival-markdown pre code\s*\{[\s\S]*?background:\s*transparent;[\s\S]*?padding:\s*0;[\s\S]*?\}/
+    );
 
     unmount();
   });
