@@ -595,16 +595,650 @@ export const SCREENSHOT_MANIFEST = [
     },
   },
   {
-    id: 'navigation-and-shortcuts',
-    filename: 'navigation-and-shortcuts.png',
+    id: 'mobile-navigation-and-menu',
+    filename: 'mobile-navigation-and-menu.png',
     mode: 'static',
     route: '/',
-    waitForSelector: 'button:has-text("Guide")',
-    prepare: async (page) => {
-      await page.getByRole('button', { name: 'Guide', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Keyboard Shortcuts' }).click();
-      await page.waitForSelector('h2:has-text("Keyboard Shortcuts")', { state: 'visible', timeout: 10_000 });
-      await page.waitForTimeout(250);
+    customCapture: async (browser, outPath) => {
+      const capturePhone = async (mode, openMenu) => {
+        const [server, context] = await Promise.all([
+          startDemoCaptureServer(mode),
+          browser.newContext({
+            viewport: { width: 390, height: 700 },
+            deviceScaleFactor: 2,
+            colorScheme: 'light',
+            reducedMotion: 'reduce',
+          }),
+        ]);
+        const page = await context.newPage();
+        await page.addInitScript(() => {
+          window.localStorage.setItem('kinloom:theme', 'light');
+          window.localStorage.setItem('kinloom_theme', 'light');
+          window.localStorage.setItem('kinloom-theme', 'light');
+          document.documentElement.setAttribute('data-theme', 'light');
+        });
+        await page.route('**/*', async (route) => {
+          const url = route.request().url();
+          if (url.startsWith(server.origin) || url.startsWith('data:') || url.startsWith('blob:')) {
+            await route.continue();
+            return;
+          }
+          await route.fulfill({ status: 200, contentType: 'text/plain', body: '' });
+        });
+        try {
+          await page.goto(`${server.origin}/`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+          await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+          if (openMenu) {
+            const btn = page.locator('button[aria-label="Archive menu"]').first();
+            await btn.waitFor({ state: 'visible', timeout: 15_000 });
+            await btn.click();
+            await page.waitForSelector('[aria-label="Appearance"]', { state: 'visible', timeout: 10_000 });
+          } else {
+            await page.waitForSelector('button[aria-label^="Account menu"]', {
+              state: 'visible',
+              timeout: 15_000,
+            });
+          }
+          await page.evaluate(async () => {
+            if (document.fonts?.ready) {
+              await document.fonts.ready;
+            }
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          });
+          await page.waitForTimeout(250);
+          const rects = await page.evaluate(() => {
+            const acct = document.querySelector('button[aria-label^="Account menu"]');
+            const nav = document.querySelector('nav[aria-label="Primary navigation"], [class*="nav-links"]');
+            const box = (el) => {
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              return { top: r.top, left: r.left, width: r.width, height: r.height };
+            };
+            return { acct: box(acct), nav: box(nav) };
+          });
+          const png = await page.screenshot({ type: 'png', animations: 'disabled', fullPage: false });
+          return { png, rects };
+        } finally {
+          await Promise.all([context.close(), server.close()]);
+        }
+      };
+
+      const [left, right, composeCtx] = await Promise.all([
+        capturePhone('editor', false),
+        capturePhone('static', true),
+        browser.newContext({
+          viewport: { width: 1280, height: 780 },
+          deviceScaleFactor: 2,
+          colorScheme: 'light',
+          reducedMotion: 'reduce',
+        }),
+      ]);
+      const composePage = await composeCtx.newPage();
+      try {
+        const leftData = `data:image/png;base64,${left.png.toString('base64')}`;
+        const rightData = `data:image/png;base64,${right.png.toString('base64')}`;
+        const scale = 374 / 390;
+        const acctRing = left.rects.acct
+          ? `top:${(left.rects.acct.top * scale - 3).toFixed(1)}px;left:${(left.rects.acct.left * scale - 3).toFixed(1)}px;width:${(left.rects.acct.width * scale + 6).toFixed(1)}px;height:${(left.rects.acct.height * scale + 6).toFixed(1)}px;`
+          : '';
+        const navRing = left.rects.nav
+          ? `top:${(left.rects.nav.top * scale - 2).toFixed(1)}px;left:${(left.rects.nav.left * scale + 4).toFixed(1)}px;width:${(left.rects.nav.width * scale - 8).toFixed(1)}px;height:${(left.rects.nav.height * scale + 4).toFixed(1)}px;`
+          : '';
+        await composePage.setContent(`<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1280px;
+    height: 780px;
+    background: #faf6ee;
+    color: #23272e;
+    font-family: "Inter", "Noto Sans", system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 20px 44px 22px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 44px;
+    align-items: start;
+  }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .caption-row {
+    width: 410px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .badge {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    background: #562e07;
+    color: #fffdf8;
+    font-weight: 700;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    margin-top: 1px;
+  }
+  .caption-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #23272e;
+    line-height: 1.25;
+  }
+  .caption-sub {
+    font-size: 12.5px;
+    color: #5c5549;
+    line-height: 1.32;
+    margin-top: 2px;
+  }
+  .phone-wrap {
+    position: relative;
+    width: 374px;
+    height: 672px;
+    border-radius: 26px;
+    border: 3px solid #2d2a25;
+    background: #fffdf8;
+    overflow: hidden;
+    box-shadow: 0 10px 28px rgba(35, 39, 46, 0.14);
+  }
+  .phone-wrap img {
+    width: 374px;
+    height: auto;
+    display: block;
+  }
+  .highlight-ring {
+    position: absolute;
+    border: 2.5px solid #b45309;
+    border-radius: 9px;
+    box-shadow: 0 0 0 2px rgba(255, 253, 248, 0.9);
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <div class="grid">
+    <div class="panel">
+      <div class="caption-row">
+        <span class="badge">1</span>
+        <div>
+          <div class="caption-title">Phone top bar &amp; scrollable section row</div>
+          <div class="caption-sub">Top-right initials button (signed in) or three-line icon ☰ (guests), plus sections below the title.</div>
+        </div>
+      </div>
+      <div class="phone-wrap">
+        <img src="${leftData}" alt="Phone top bar with top-right initials button and scrollable navigation row" />
+        ${acctRing ? `<div class="highlight-ring" style="${acctRing}"></div>` : ''}
+        ${navRing ? `<div class="highlight-ring" style="${navRing} border-color:#562e07;"></div>` : ''}
+      </div>
+    </div>
+    <div class="panel">
+      <div class="caption-row">
+        <span class="badge">2</span>
+        <div>
+          <div class="caption-title">Open menu: sections &amp; Appearance</div>
+          <div class="caption-sub">Source Reader, Evidence &amp; Sources, Kinship Finder, and Light / Dark / System themes.</div>
+        </div>
+      </div>
+      <div class="phone-wrap">
+        <img src="${rightData}" alt="Open mobile Archive menu showing Source Reader, Evidence and Sources, Kinship Finder, and Appearance theme options" />
+      </div>
+    </div>
+  </div>
+</body>
+</html>`);
+        await composePage.waitForTimeout(200);
+        await composePage.screenshot({ path: outPath, type: 'png', animations: 'disabled', fullPage: false });
+      } finally {
+        await composeCtx.close();
+      }
+    },
+  },
+  {
+    id: 'add-to-home-screen-iphone',
+    filename: 'add-to-home-screen-iphone.png',
+    mode: 'static',
+    route: '/',
+    customCapture: async (browser, outPath) => {
+      const ctx = await browser.newContext({
+        viewport: { width: 1280, height: 700 },
+        deviceScaleFactor: 2,
+        colorScheme: 'light',
+        reducedMotion: 'reduce',
+      });
+      const page = await ctx.newPage();
+      try {
+        await page.setContent(`<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1280px;
+    height: 700px;
+    background: #faf6ee;
+    color: #23272e;
+    font-family: "Inter", "Noto Sans", system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 28px 36px;
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 18px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #ded5c3;
+  }
+  .kicker {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #562e07;
+  }
+  .title {
+    font-family: "Noto Serif", Georgia, serif;
+    font-size: 22px;
+    font-weight: 700;
+    color: #23272e;
+    margin-top: 2px;
+  }
+  .sub {
+    font-size: 13px;
+    color: #5c5549;
+  }
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 24px;
+    flex: 1;
+  }
+  .step-card {
+    background: #fffdf8;
+    border: 1px solid #ded5c3;
+    border-radius: 14px;
+    padding: 18px 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    box-shadow: 0 4px 14px rgba(35, 39, 46, 0.06);
+  }
+  .step-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .num {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    background: #562e07;
+    color: #fffdf8;
+    font-weight: 700;
+    font-size: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    margin-top: 1px;
+  }
+  .step-title {
+    font-size: 15.5px;
+    font-weight: 700;
+    color: #23272e;
+    line-height: 1.25;
+  }
+  .step-desc {
+    font-size: 12.5px;
+    color: #5c5549;
+    margin-top: 3px;
+    line-height: 1.35;
+  }
+  .iphone {
+    border: 2.5px solid #2d2a25;
+    border-radius: 24px;
+    background: #f5f0e5;
+    height: 430px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+  .status-bar {
+    height: 28px;
+    background: #fcf9f2;
+    border-bottom: 1px solid #e6dfd0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #4e4a42;
+  }
+  .top-chrome {
+    background: #fcf9f2;
+    border-bottom: 1px solid #e6dfd0;
+    padding: 9px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+  }
+  .screen-body {
+    flex: 1;
+    padding: 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: #faf6ee;
+  }
+  .site-card {
+    background: #fffdf8;
+    border: 1px solid #ded5c3;
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .site-kicker {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8c6239;
+    font-weight: 700;
+  }
+  .site-name {
+    font-family: "Noto Serif", Georgia, serif;
+    font-size: 17px;
+    font-weight: 700;
+    color: #23272e;
+    margin-top: 4px;
+  }
+  .site-lines {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .line {
+    height: 8px;
+    border-radius: 4px;
+    background: #e9e1d2;
+  }
+  .bottom-bar {
+    background: #fcf9f2;
+    border-top: 1px solid #ded5c3;
+    padding: 10px 14px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .url-pill {
+    background: #f2ece0;
+    border: 1px solid #ded5c3;
+    border-radius: 10px;
+    padding: 6px 10px;
+    text-align: center;
+    font-size: 11.5px;
+    color: #4e4a42;
+    font-weight: 500;
+  }
+  .icon-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 10px 0;
+  }
+  .bar-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #6a6459;
+  }
+  .bar-icon.highlight {
+    background: #fef3c7;
+    color: #562e07;
+    border: 2.5px solid #b45309;
+    box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.18);
+  }
+  .callout-tag {
+    position: absolute;
+    background: #562e07;
+    color: #fffdf8;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 5px 10px;
+    border-radius: 999px;
+    box-shadow: 0 4px 12px rgba(35, 39, 46, 0.22);
+    white-space: nowrap;
+  }
+  .sheet {
+    background: #fffdf8;
+    border-top: 1px solid #ded5c3;
+    border-radius: 16px 16px 0 0;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-shadow: 0 -4px 14px rgba(35, 39, 46, 0.08);
+  }
+  .sheet-row {
+    background: #faf6ee;
+    border: 1px solid #e6dfd0;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #4e4a42;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .sheet-row.highlight {
+    background: #fef3c7;
+    border: 2px solid #b45309;
+    color: #23272e;
+  }
+  .add-confirm {
+    background: #fffdf8;
+    border: 1px solid #ded5c3;
+    border-radius: 14px;
+    overflow: hidden;
+    margin-top: 6px;
+  }
+  .add-confirm-head {
+    background: #fcf9f2;
+    border-bottom: 1px solid #e6dfd0;
+    padding: 9px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+  }
+  .add-btn {
+    background: #fef3c7;
+    color: #562e07;
+    border: 2px solid #b45309;
+    border-radius: 8px;
+    padding: 3px 10px;
+    font-weight: 700;
+    font-size: 12.5px;
+  }
+  .add-confirm-body {
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .app-icon-tile {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: #562e07;
+    color: #fffdf8;
+    font-family: "Noto Serif", Georgia, serif;
+    font-size: 18px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="kicker">iPhone &amp; iPad Visual Guide</div>
+      <div class="title">Save your family archive to your Home Screen</div>
+    </div>
+    <div class="sub">Free shortcut only · never copies archive photos onto phone storage</div>
+  </div>
+  <div class="steps">
+    <div class="step-card">
+      <div class="step-head">
+        <span class="num">1</span>
+        <div>
+          <div class="step-title">From Messages, open Safari</div>
+          <div class="step-desc">Select the Safari compass icon in the bottom-right corner first.</div>
+        </div>
+      </div>
+      <div class="iphone">
+        <div class="status-bar"><span>9:41</span><span>5G · 100%</span></div>
+        <div class="top-chrome"><span style="color:#562e07;font-weight:600;">Done</span><span style="font-weight:600;color:#4e4a42;">archive.example.com</span><span style="color:#6a6459;">AA</span></div>
+        <div class="screen-body">
+          <div class="site-card">
+            <div class="site-kicker">Family Invitation</div>
+            <div class="site-name">Lincoln Family Archive</div>
+            <div class="site-lines">
+              <div class="line" style="width:92%;"></div>
+              <div class="line" style="width:74%;"></div>
+            </div>
+          </div>
+          <div style="font-size:11.5px;color:#5c5549;background:#f2ece0;border:1px solid #ded5c3;border-radius:8px;padding:9px 10px;line-height:1.4;">
+            Texted links open inside Messages first. Open full Safari so your sign-in and Home Screen icon save properly.
+          </div>
+        </div>
+        <div class="callout-tag" style="bottom: 66px; right: 12px;">Bottom-right: Safari compass ↓</div>
+        <div class="bottom-bar">
+          <div class="icon-row">
+            <span class="bar-icon">‹</span>
+            <span class="bar-icon">›</span>
+            <span class="bar-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>
+            </span>
+            <span class="bar-icon highlight" aria-label="Safari compass">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="step-card">
+      <div class="step-head">
+        <span class="num">2</span>
+        <div>
+          <div class="step-title">In Safari, select Share</div>
+          <div class="step-desc">After signing in, select the square-with-arrow Share icon at the bottom.</div>
+        </div>
+      </div>
+      <div class="iphone">
+        <div class="status-bar"><span>9:41</span><span>5G · 100%</span></div>
+        <div class="screen-body">
+          <div class="site-card">
+            <div class="site-kicker">Signed In · Family Archive</div>
+            <div class="site-name">Lincoln Family Archive</div>
+            <div class="site-lines">
+              <div class="line" style="width:95%;"></div>
+              <div class="line" style="width:86%;"></div>
+              <div class="line" style="width:68%;"></div>
+            </div>
+          </div>
+        </div>
+        <div class="callout-tag" style="bottom: 102px; left: 50%; transform: translateX(-50%);">Bottom center: Share icon ↓</div>
+        <div class="bottom-bar">
+          <div class="url-pill">archive.example.com</div>
+          <div class="icon-row">
+            <span class="bar-icon">‹</span>
+            <span class="bar-icon">›</span>
+            <span class="bar-icon highlight" aria-label="Share icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>
+            </span>
+            <span class="bar-icon">☆</span>
+            <span class="bar-icon">❐</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="step-card">
+      <div class="step-head">
+        <span class="num">3</span>
+        <div>
+          <div class="step-title">Add to Home Screen, then Add</div>
+          <div class="step-desc">Scroll the pop-up menu, choose Add to Home Screen, and select top-right Add.</div>
+        </div>
+      </div>
+      <div class="iphone">
+        <div class="status-bar"><span>9:41</span><span>5G · 100%</span></div>
+        <div class="screen-body" style="padding: 12px; gap: 10px;">
+          <div class="sheet" style="border-radius: 14px; border: 1px solid #ded5c3; box-shadow: none;">
+            <div style="font-size:11px;font-weight:700;color:#6a6459;text-transform:uppercase;letter-spacing:0.06em;">Pop-up menu (scroll down)</div>
+            <div class="sheet-row"><span>Copy Link</span><span>❐</span></div>
+            <div class="sheet-row highlight">
+              <span>Add to Home Screen</span>
+              <span style="font-size:16px;font-weight:700;color:#562e07;">＋</span>
+            </div>
+          </div>
+          <div class="add-confirm">
+            <div class="add-confirm-head">
+              <span style="color:#6a6459;">Cancel</span>
+              <strong style="color:#23272e;">Add to Home Screen</strong>
+              <span class="add-btn">Add</span>
+            </div>
+            <div class="add-confirm-body">
+              <div class="app-icon-tile">L</div>
+              <div>
+                <div style="font-size:13px;font-weight:700;color:#23272e;">Lincoln Archive</div>
+                <div style="font-size:11px;color:#6a6459;">archive.example.com</div>
+              </div>
+            </div>
+          </div>
+          <div style="font-size:11.5px;color:#5c5549;line-height:1.35;padding:0 2px;">
+            Leaving the default short name works fine. Select top-right <strong>Add</strong> to finish.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`);
+        await page.waitForTimeout(200);
+        await page.screenshot({ path: outPath, type: 'png', animations: 'disabled', fullPage: false });
+      } finally {
+        await ctx.close();
+      }
     },
   },
   {
@@ -1643,6 +2277,13 @@ async function captureAll({ onlyIds = null } = {}) {
 
   try {
     for (const entry of entries) {
+      if (typeof entry.customCapture === 'function') {
+        const outPath = path.join(IMAGES_OUT_DIR, entry.filename);
+        await entry.customCapture(browser, outPath);
+        const stat = fs.statSync(outPath);
+        console.log(`Captured ${entry.filename} (${(stat.size / 1024).toFixed(1)} KiB) via customCapture`);
+        continue;
+      }
       const server = await startDemoCaptureServer(entry.mode);
       const context = await browser.newContext({
         viewport: { width: 1280, height: 800 },
