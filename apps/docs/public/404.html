@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Page Not Found — Kinloom</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f5efe2;
+        --card: #fcf9f2;
+        --ink: #23272e;
+        --muted: #4e4a42;
+        --accent: #562e07;
+        --border: rgba(130, 122, 106, 0.28);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #171614;
+          --card: #1f1d1a;
+          --ink: #e4ddd0;
+          --muted: #c7beb0;
+          --accent: #f6d191;
+          --border: rgba(228, 221, 208, 0.16);
+        }
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 2rem 1.25rem;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        line-height: 1.6;
+      }
+      main {
+        max-width: 34rem;
+        padding: 2rem;
+        border-radius: 12px;
+        background: var(--card);
+        border: 1px solid var(--border);
+      }
+      h1 {
+        margin: 0 0 0.5rem;
+        font-family: Georgia, 'Times New Roman', serif;
+        font-size: 1.6rem;
+        line-height: 1.25;
+      }
+      p {
+        margin: 0 0 1.25rem;
+        color: var(--muted);
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      a {
+        display: inline-block;
+        padding: 0.5rem 0.95rem;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        color: var(--accent);
+        text-decoration: none;
+        font-weight: 500;
+      }
+      a:hover {
+        opacity: 0.85;
+      }
+    </style>
+    <script>
+      (function () {
+        var LEGACY_PREFIXES = [
+          '/person/',
+          '/place/',
+          '/places',
+          '/time',
+          '/tree',
+          '/map',
+          '/kinship',
+          '/evidence',
+          '/books',
+          '/recipes',
+          '/stories',
+          '/ai-assistants',
+          '/privacy'
+        ];
+
+        function resolveLegacyDemoRedirect(pathname, search, hash) {
+          var basePrefix = '/kinloom';
+          var stripped = pathname;
+          if (pathname === basePrefix || pathname.indexOf(basePrefix + '/') === 0) {
+            stripped = pathname.slice(basePrefix.length) || '/';
+          } else {
+            basePrefix = '';
+          }
+          if (stripped === '/demo' || stripped.indexOf('/demo/') === 0) {
+            return null;
+          }
+          for (var i = 0; i < LEGACY_PREFIXES.length; i += 1) {
+            var prefix = LEGACY_PREFIXES[i];
+            if (prefix.slice(-1) === '/') {
+              if (stripped.indexOf(prefix) === 0) {
+                return basePrefix + '/demo' + stripped + (search || '') + (hash || '');
+              }
+            } else if (stripped === prefix || stripped.indexOf(prefix + '/') === 0) {
+              return basePrefix + '/demo' + stripped + (search || '') + (hash || '');
+            }
+          }
+          return null;
+        }
+
+        if (typeof window !== 'undefined' && window.location) {
+          var target = resolveLegacyDemoRedirect(
+            window.location.pathname,
+            window.location.search,
+            window.location.hash
+          );
+          if (target) {
+            window.location.replace(target);
+          }
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>Page not found</h1>
+      <p>
+        The address you opened does not match a page in the Kinloom User Guide. If you followed an older
+        bookmark to the Abraham Lincoln live demo, open the demo archive below.
+      </p>
+      <div class="actions">
+        <a href="/kinloom/">Open Kinloom User Guide</a>
+        <a href="/kinloom/demo/">Open Abraham Lincoln Live Demo</a>
+      </div>
+    </main>
+  </body>
+</html>

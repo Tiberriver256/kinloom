@@ -24,3 +24,12 @@ examples/demo/public/books/
 .og-preview/
 .book-preview/
 .welcome-guide-preview/
+
+# Generated Fumadocs, React Router, and local preview artifacts
+apps/docs/.source/
+apps/docs/.react-router/
+apps/docs/build/
+apps/docs/public/kinloom-family-guide.pdf
+apps/docs/public/kinloom-admin-guide.pdf
+.docs-audit/
+_site/

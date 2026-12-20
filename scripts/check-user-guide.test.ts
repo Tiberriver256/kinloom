@@ -1,0 +1,206 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { lintUserGuidePage, readImageDimensions, toGuideRouteFromRelPath } from './check-user-guide.mjs';
+
+const tempDirs: string[] = [];
+
+function createTempRepoWithPng(filename: string, width = 1280, height = 800, byteSize = 4096): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-user-guide-test-'));
+  tempDirs.push(dir);
+  const imgDir = path.join(dir, 'apps', 'docs', 'public', 'images');
+  fs.mkdirSync(imgDir, { recursive: true });
+  const buf = Buffer.alloc(byteSize, 0);
+  // PNG header + IHDR chunk with exact width/height
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write('IHDR', 12, 'ascii');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  fs.writeFileSync(path.join(imgDir, filename), buf);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+const VALID_PAGE = `---
+title: Explore the Family Tree
+description: Switch tree layouts, filter family branches, and inspect lineage details.
+part: 2
+audience: Everyone
+optionalFeature: false
+route: /tree
+screenshot: family-tree.png
+---
+
+# Explore the Family Tree
+
+View how generations connect across your archive using a list, chart, or loom layout.
+
+![Family Tree chart view showing toolbar toggles and lineage branches](/images/family-tree.png)
+
+## Switch views and trace a line
+
+1. In the top bar, select **Tree**.
+2. Choose **List**, **Chart**, or **Loom**.
+3. Switch between **Direct Line** and **Full Tree**.
+4. Select any relative card to open the **Focus Drawer**.
+5. Select **Clear focus** to reset the view.
+
+<Callout type="tip">
+Drag inside the **Overview** minimap to move across wide branches.
+</Callout>
+
+<Callout type="note">
+Collapsed sibling groups show an **Other children** badge.
+</Callout>
+
+## Related tasks
+
+- [Welcome to your family archive](/getting-started/welcome)
+- [Add family members and change roles](/admin/members-and-roles)
+`;
+
+describe('check-user-guide contract linter', () => {
+  it('passes a compliant page with a valid PNG screenshot', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set([
+      '/getting-started/welcome',
+      '/exploring/family-tree',
+      '/admin/members-and-roles',
+    ]);
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: VALID_PAGE,
+      rootDir: dir,
+      knownRoutes,
+    });
+
+    expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
+  });
+
+  it('rejects titles > 60 chars, banned jargon, and H1 mismatches', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const bad = VALID_PAGE.replace(
+      'title: Explore the Family Tree',
+      'title: Inspect photos in the Lightbox with GEDCOM and WebMCP support for every relative'
+    );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: bad,
+      rootDir: dir,
+      knownRoutes: new Set(['/getting-started/welcome', '/admin/members-and-roles']),
+    });
+
+    const rules = issues.map((i) => i.rule);
+    expect(rules).toContain('user-guide/title-length');
+    expect(rules).toContain('user-guide/title-banned-jargon');
+    expect(rules).toContain('user-guide/h1-matches-title');
+  });
+
+  it('rejects >= 2 screenshots, disallowed JSX, > 8 steps, and broken links', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const bad = `---
+title: Explore the Family Tree
+description: Switch tree layouts and inspect lineage details.
+part: 2
+audience: Everyone
+optionalFeature: false
+route: /tree
+screenshot: family-tree.png
+---
+
+# Explore the Family Tree
+
+View how generations connect across your archive.
+
+![First screenshot of the Family Tree](/images/family-tree.png)
+
+![Second screenshot of the Family Tree](/images/family-tree.png)
+
+<CustomWidget foo="bar" />
+
+## Overview
+
+1. Step one.
+2. Step two.
+3. Step three.
+4. Step four.
+5. Step five.
+6. Step six.
+7. Step seven.
+8. Step eight.
+9. Step nine.
+
+## Related tasks
+
+- [Missing page](/does-not-exist)
+- [Also missing](/still-missing)
+`;
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: bad,
+      rootDir: dir,
+      knownRoutes: new Set(['/exploring/family-tree']),
+    });
+
+    const errorRules = issues.filter((i) => i.severity === 'error').map((i) => i.rule);
+    expect(errorRules).toContain('user-guide/screenshot-cap');
+    expect(errorRules).toContain('user-guide/jsx-allowlist');
+    expect(errorRules).toContain('user-guide/generic-h2');
+    expect(errorRules).toContain('user-guide/step-count-max');
+    expect(errorRules).toContain('user-guide/broken-internal-link');
+  });
+
+  it('rejects minimizing words, non-neutral verbs, personal email leaks, and excess callouts', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const leakedEmail = ['bob', ['gmail', 'com'].join('.')].join('@');
+    const bad = VALID_PAGE.replace(
+      'In the top bar, select **Tree**.',
+      `Simply click on **Tree** or email ${leakedEmail} to check primary sources.`
+    ).replace(
+      '## Related tasks',
+      `<Callout type="tip">
+First sentence. Second sentence. Third sentence.
+</Callout>
+
+## Related tasks`
+    );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: bad,
+      rootDir: dir,
+      knownRoutes: new Set(['/getting-started/welcome', '/admin/members-and-roles']),
+    });
+
+    const errorRules = issues.filter((i) => i.severity === 'error').map((i) => i.rule);
+    expect(errorRules).toContain('user-guide/minimizing-word');
+    expect(errorRules).toContain('user-guide/input-neutral-verb');
+    expect(errorRules).toContain('user-guide/gps-terminology');
+    expect(errorRules).toContain('user-guide/private-leak');
+    expect(errorRules).toContain('user-guide/non-synthetic-email');
+    expect(errorRules).toContain('user-guide/callout-tip-cap');
+    expect(errorRules).toContain('user-guide/callout-length');
+  });
+
+  it('reads PNG dimensions accurately and maps content paths to guide routes', () => {
+    const dir = createTempRepoWithPng('sample.png', 2560, 1600, 8192);
+    const dims = readImageDimensions(path.join(dir, 'apps', 'docs', 'public', 'images', 'sample.png'));
+    expect(dims).toEqual({ format: 'png', width: 2560, height: 1600, byteLength: 8192 });
+    expect(toGuideRouteFromRelPath('apps/docs/content/docs/getting-started/welcome.mdx')).toBe(
+      '/getting-started/welcome'
+    );
+  });
+});
