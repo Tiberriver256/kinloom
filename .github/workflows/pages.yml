@@ -31,11 +31,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Typst CLI and archival fonts for PDF book build
+      - name: Install Typst CLI, Poppler, and archival fonts for PDF builds
         run: |
           set -euo pipefail
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends fonts-crosextra-caladea fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends fonts-crosextra-caladea fonts-dejavu-core fonts-noto-core fonts-noto-mono poppler-utils
           mkdir -p "$HOME/.local/bin"
           curl -fsSL https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz \
             | tar -xJ --strip-components=1 -C "$HOME/.local/bin" typst-x86_64-unknown-linux-musl/typst
@@ -43,10 +43,11 @@ jobs:
           "$HOME/.local/bin/typst" --version
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Build workspace packages
+      - name: Build workspace packages (User Guide at /kinloom/ and Demo at /kinloom/demo/)
         env:
-          VITE_BASE_PATH: /kinloom/
+          VITE_BASE_PATH: /kinloom/demo/
           VITE_CANONICAL_ORIGIN: https://tiberriver256.github.io
+          VITE_DOCS_BASE_PATH: /kinloom/
         run: npm run build
 
       - name: Build archival Typst PDF & EPUB book for Abraham Lincoln demo
@@ -54,9 +55,23 @@ jobs:
 
       - name: Rebuild demo bundle with generated archival PDF book and pre-rendered HTML/OG PNGs
         env:
-          VITE_BASE_PATH: /kinloom/
+          VITE_BASE_PATH: /kinloom/demo/
           VITE_CANONICAL_ORIGIN: https://tiberriver256.github.io
         run: npm run build --workspace=@kinloom/demo
+
+      - name: Assemble combined GitHub Pages artifact (_site/ -> User Guide, _site/demo/ -> Demo)
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/demo
+          cp -R apps/docs/dist/. _site/
+          cp -R examples/demo/dist/. _site/demo/
+          touch _site/.nojekyll
+          test -f _site/index.html
+          test -f _site/404.html
+          test -f _site/kinloom-family-guide.pdf
+          test -f _site/kinloom-admin-guide.pdf
+          test -f _site/demo/index.html
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
@@ -64,7 +79,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: examples/demo/dist
+          path: _site
 
   deploy:
     permissions:

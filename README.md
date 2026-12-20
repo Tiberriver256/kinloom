@@ -12,7 +12,8 @@
 
 <p align="center">
   <a href="https://github.com/Tiberriver256/kinloom/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tiberriver256/kinloom/ci.yml?branch=main&label=CI&style=flat-square" alt="CI workflow status." /></a>
-  <a href="https://tiberriver256.github.io/kinloom/"><img src="https://img.shields.io/github/actions/workflow/status/Tiberriver256/kinloom/pages.yml?branch=main&label=Live%20Demo&style=flat-square" alt="Live Demo deployment status." /></a>
+  <a href="https://tiberriver256.github.io/kinloom/demo/"><img src="https://img.shields.io/github/actions/workflow/status/Tiberriver256/kinloom/pages.yml?branch=main&label=Live%20Demo&style=flat-square" alt="Live Demo deployment status." /></a>
+  <a href="https://tiberriver256.github.io/kinloom/"><img src="https://img.shields.io/badge/User%20Guide-55%20pages-562E07?style=flat-square" alt="Kinloom End-User Documentation Guide." /></a>
   <a href="https://www.npmjs.com/package/@kinloom/cli"><img src="https://img.shields.io/npm/v/@kinloom/cli?label=%40kinloom%2Fcli&style=flat-square&color=C88A4B" alt="Published npm version for @kinloom/cli." /></a>
   <a href="vitest.config.ts"><img src="https://img.shields.io/badge/coverage-%E2%89%A590%25-2F5245?style=flat-square" alt="Code coverage threshold of at least 90 percent." /></a>
   <a href="https://securityscorecards.dev/viewer/?uri=github.com/Tiberriver256/kinloom"><img src="https://img.shields.io/ossf-scorecard/github.com/Tiberriver256/kinloom?label=OpenSSF%20Scorecard&style=flat-square" alt="OpenSSF Scorecard rating." /></a>
@@ -20,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://tiberriver256.github.io/kinloom/">
+  <a href="https://tiberriver256.github.io/kinloom/demo/">
     <img src="docs/assets/social-preview.png" alt="Kinloom open-source family archive wiki and genealogy research toolkit." width="100%" />
   </a>
 </p>
@@ -29,7 +30,7 @@
 
 ## Live public-domain demo and visual tour
 
-Explore the live public-domain demo archive at [Kinloom Lincoln and Todd Demo Archive](https://tiberriver256.github.io/kinloom/) (10 generations of the Lincoln, Todd, Hanks, and Harlan families with verified photographs and National Archives record scans).
+Explore the live public-domain demo archive at [Kinloom Lincoln and Todd Demo Archive](https://tiberriver256.github.io/kinloom/demo/) (10 generations of the Lincoln, Todd, Hanks, and Harlan families with verified photographs and National Archives record scans), or read the 55-page [Kinloom End-User Guide](https://tiberriver256.github.io/kinloom/) with printable Family and Administrator PDF manuals.
 
 <p align="center">
   <a href="https://youtu.be/oLt2FCJgbac">

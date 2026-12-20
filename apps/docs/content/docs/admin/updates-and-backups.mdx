@@ -14,31 +14,30 @@ Check for verified Kinloom software updates, choose how automatic updates run, a
 
 ![Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy options, and Safety Checkpoints & Rollback table](/images/admin-updates-and-backups.png)
 
-## What is backed up and when
+## What update checkpoints save and what off-site backups cover
 
-- **Before updates only:** Kinloom records a safety checkpoint right before a software update, not on a daily or weekly whole-site schedule.
-- **What a restore changes:** Restoring a checkpoint switches the Kinloom software back to the previous version while leaving your biographies, uploaded photos, recipes, and comments untouched.
-- **Saving a manual copy:** This tab does not include a one-button full download. To export a manual copy of archive records, use a **Read-only archive backup** access token or ask the person who manages your hosting.
+- **Pre-update software checkpoints:** Kinloom records a metadata checkpoint (app version, revision marker, and schema state) before each software update, not on a nightly schedule.
+- **What a restore changes:** Selecting **Restore** switches the Kinloom software back to the previous version while leaving your biographies, photos, recipes, and comments untouched.
+- **Automated off-site backups:** Full nightly or off-site copies of archive records and photos are scheduled by your site host using a **Read-only archive backup** Access Token.
 
 ## Check for updates, set rules, and restore a checkpoint
 
 1. Open **Site Administration** from your **Account menu** and select the **Updates & Backups** tab.
 2. Select **Check for Updates** to look for verified releases and run safety checks.
-3. When **Update Available** appears, read the summary, highlights, and safety check results (ready or warning).
+3. When **Update Available** appears, read the summary, highlights, and safety check results.
 4. Keep **Save a backup checkpoint before updating** checked, confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, choose **Patch updates only (recommended)** (bug fixes), **Minor & patch updates** (adds new features), or **Manual updates only**. Select **Save Update Policy**.
+5. Under **Automatic Update Policy**, choose **Patch updates only (recommended)**, **Minor & patch updates**, or **Manual updates only**, then select **Save Update Policy**.
 6. To undo a recent software update under **Safety Checkpoints & Rollback**, select **Restore** beside the checkpoint and select **Confirm Restore**.
 
 <Callout type="tip">
-Keep both **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked so bug-fix updates stay safe while you are away.
+Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked so software updates stay reversible.
 </Callout>
 
 <Callout type="note">
-One-step updates work on archives with automatic hosting configured. If your archive shows a manual or pull-request upgrade notice instead, pass that message to the technical operator who hosts your site.
+Update checkpoints let you roll back software versions, not download a full archive copy. For scheduled nightly or off-site backups, create a **Read-only archive backup** token and coordinate with your site host.
 </Callout>
 
 ## Related tasks
 
-- [View technical diagnostics, guides, and release notes](/admin/health-guides-and-release-notes)
-- [Create and revoke access tokens](/admin/access-tokens)
+- [Create and revoke Access Tokens](/admin/access-tokens)
 - [Check Revision History and restore earlier versions](/collaborating/revision-history-and-revert)

@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends tesseract-ocr poppler-utils fonts-crosextra-caladea fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends tesseract-ocr poppler-utils fonts-crosextra-caladea fonts-dejavu-core fonts-noto-core fonts-noto-mono
           mkdir -p "$HOME/.local/bin"
           curl -fsSL https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz \
             | tar -xJ --strip-components=1 -C "$HOME/.local/bin" typst-x86_64-unknown-linux-musl/typst

@@ -5,7 +5,8 @@ Use the right channel below so maintainers and community members can help you qu
 ## Before you ask
 
 - Review [README.md](README.md) for quickstart commands, package responsibilities, and plugin seams.
-- Explore the live public-domain demo at [https://tiberriver256.github.io/kinloom/](https://tiberriver256.github.io/kinloom/).
+- Read the 55-page [Kinloom End-User Guide](https://tiberriver256.github.io/kinloom/) (includes printable Family and Administrator PDF manuals).
+- Explore the live public-domain Abraham Lincoln demo at [https://tiberriver256.github.io/kinloom/demo/](https://tiberriver256.github.io/kinloom/demo/).
 - Run `npx kinloom guide` to read the 26 built-in archival research and operator guides.
 - Read [DESIGN.md](DESIGN.md) for Paper & Ink design tokens, [docs/observability.md](docs/observability.md) for telemetry, and [docs/colab-gpu-tts.md](docs/colab-gpu-tts.md) for GPU narrative audio synthesis.
 

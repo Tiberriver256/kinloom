@@ -20,20 +20,20 @@ Create scoped **Access Tokens** for automated archive backups, read-only AI assi
 2. Keep the **People & Access** tab active and scroll to **Access Tokens**.
 3. Enter a descriptive name in **Token label** (for example, `Monthly offline archive backup`).
 4. In **Permission scope**, choose **Read-only archive backup** for backups and read-only assistants, or **Research assistant updates** for tracked batch edits.
-5. Select **Create Token** to generate the credential.
-6. In the alert banner, select **Copy Secret** and store the value in a password manager before selecting **Dismiss**.
+5. Select **Create Token** to generate the key.
+6. In the banner, select **Copy Secret** and save it in a password manager before selecting **Dismiss**. Paste that token into your hosting or backup tool, or share it securely with the technical helper who schedules automated backups.
 7. To disable a token permanently later, select **Revoke** in its table row, then select **Confirm Revoke**.
 
 <Callout type="tip">
-Choose **Read-only archive backup** whenever a tool only needs to read deceased records or export backups. Use **Copy ID** in the table when referencing a token in audit notes.
+Choose **Read-only archive backup** whenever a backup job or AI assistant only needs read access to deceased records. Use **Copy ID** when referencing a token with your site host.
 </Callout>
 
 <Callout type="note">
-Kinloom shows the secret value once right after creation and never displays it again. If you lose a secret, revoke the old token and create a new one.
+Kinloom shows the secret once right after creation and never displays it again. If you lose it, revoke the old token and create a new one.
 </Callout>
 
 ## Related tasks
 
+- [Update your archive and restore a backup checkpoint](/admin/updates-and-backups)
 - [Ask questions with an AI assistant](/optional-features/ai-assistants)
-- [Mark edits and Research Batches as reviewed](/collaborating/mark-as-reviewed)
 - [Add family members and change roles](/admin/members-and-roles)
