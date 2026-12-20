@@ -5,8 +5,8 @@ import {
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
-import { compileLivingNamePatternFromStore } from '../../http/invitePreviewDestination.js';
 import type { PluginOgResolveContext, ResolvedPluginOgContent } from '../../http/pluginLifecycle.js';
+import { compileLivingNamePatternFromStore } from '../../services/livingPrivacy.js';
 import { isMissingRecipesTableError, type RecipesRuntimeContext } from './runtimeContext.js';
 import { type RecipeRecord, redactLivingRecipeAttribution } from './schemas.js';
 

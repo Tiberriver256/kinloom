@@ -1,5 +1,6 @@
 import type { UserRecord, UserRole } from '@kinloom/core';
 import type React from 'react';
+import { Select } from '../../components/Select.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
@@ -93,8 +94,7 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
           </label>
           <label className={cx(wikiFormStyles, 'wiki-field wiki-inline-field-grow')}>
             <span className={cx(wikiFormStyles, 'wiki-field-label')}>Role</span>
-            <select
-              className={joinClasses(cx(wikiFormStyles, 'wiki-input'), cx(navStyles, 'admin-mobile-input'))}
+            <Select
               value={newMemberRole}
               onChange={(event) => {
                 onNewMemberRoleChange(event.target.value as UserRole);
@@ -105,7 +105,7 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
                   {ROLE_DESCRIPTIONS[roleOption]}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <button
             type="submit"
@@ -170,8 +170,7 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
                   </td>
                   <td>
                     {onUpdateRole && !demoteBlocked ? (
-                      <select
-                        className={cx(wikiFormStyles, 'wiki-input')}
+                      <Select
                         aria-label={`Role for ${user.display_name}`}
                         disabled={busyKey !== null}
                         value={user.role}
@@ -189,7 +188,7 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
                             {ROLE_DESCRIPTIONS[roleOption]}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     ) : (
                       <span
                         className={joinClasses(

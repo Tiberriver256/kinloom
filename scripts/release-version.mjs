@@ -15,10 +15,34 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { syncBuiltinModuleChangelogs } from './sync-changelogs.mjs';
 
-const GIT_FORMAT = '%H%x1f%h%x1f%an%x1f%ae%x1f%s%x1f%b%x1e';
+const GIT_FORMAT = '%x1e%H%x1f%h%x1f%an%x1f%ae%x1f%s%x1f%b%x1f';
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+const TEMPLATE_DEPENDENCY_PACKAGE_JSONS = ['templates/starter/package.json'];
 const BUMPS = new Set(['auto', 'patch', 'minor', 'major']);
 const LEVEL_RANK = { none: 0, patch: 1, minor: 2, major: 3 };
+
+const NON_RELEASABLE_FILE_RE = /(?:^|\/)__tests__\/|\.(?:test|spec)\.(?:[cm]?[jt]sx?)$|\.md$/i;
+const RELEASABLE_PATH_PATTERNS = [
+  /^packages\/[^/]+\/package\.json$/,
+  /^packages\/[^/]+\/src\/.+$/,
+  /^packages\/[^/]+\/migrations\/.+$/,
+  /^packages\/[^/]+\/scripts\/.+$/,
+  /^packages\/[^/]+\/bin\/.+$/,
+  /^packages\/[^/]+\/styles\/.+$/,
+  /^packages\/[^/]+\/tokens\.json$/,
+  /^packages\/[^/]+\/kinloom[^/]*\.json$/,
+  /^packages\/[^/]+\/kinloom\.css$/,
+  /^scripts\/worker-spa\/.+$/,
+  /^scripts\/package-worker-release\.mjs$/,
+];
+
+export function isReleasablePath(filePath) {
+  if (typeof filePath !== 'string') return false;
+  const normalized = filePath.replaceAll('\\', '/').replace(/^\.\//, '').trim();
+  if (!normalized) return false;
+  if (NON_RELEASABLE_FILE_RE.test(normalized)) return false;
+  return RELEASABLE_PATH_PATTERNS.some((pattern) => pattern.test(normalized));
+}
 
 const SOURCE_RULES = [
   {
@@ -156,6 +180,11 @@ function categoryFor(parsed) {
 
 export function classifyCommit(commit) {
   const parsed = parseCommitMessage(commit.subject, commit.body ?? '');
+  const files = Array.isArray(commit.files)
+    ? commit.files.map((file) => String(file).replaceAll('\\', '/').trim()).filter(Boolean)
+    : null;
+  const releasableFiles = files === null ? null : files.filter(isReleasablePath);
+  const hasReleasablePaths = releasableFiles === null ? true : releasableFiles.length > 0;
   return {
     sha: commit.sha,
     shortSha: commit.shortSha,
@@ -164,8 +193,10 @@ export function classifyCommit(commit) {
     scope: parsed.scope,
     subject: parsed.subject,
     breaking: parsed.breaking,
-    level: parsed.level,
+    level: hasReleasablePaths ? parsed.level : 'none',
     category: categoryFor(parsed),
+    releasable: hasReleasablePaths,
+    ...(files !== null ? { files, releasableFiles } : {}),
   };
 }
 
@@ -174,9 +205,30 @@ export function parseGitLog(raw) {
   for (const record of raw.split('\x1e')) {
     const trimmed = record.trim();
     if (!trimmed) continue;
-    const [sha, shortSha, authorName, , subject, body = ''] = trimmed.split('\x1f');
+    const fields = record.split('\x1f');
+    const sha = (fields[0] ?? '').trim();
+    const shortSha = (fields[1] ?? '').trim();
+    const authorName = (fields[2] ?? '').trim();
+    const subject = (fields[4] ?? '').trim();
+    const body = (fields[5] ?? '').trim();
     if (!sha || !subject || subject.startsWith('Merge ')) continue;
-    commits.push(classifyCommit({ sha, shortSha, authorName, subject, body }));
+    const files =
+      fields.length >= 7
+        ? fields[6]
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+        : undefined;
+    commits.push(
+      classifyCommit({
+        sha,
+        shortSha,
+        authorName,
+        subject,
+        body,
+        ...(files !== undefined ? { files } : {}),
+      })
+    );
   }
   return commits;
 }
@@ -264,12 +316,10 @@ export function rewriteKinloomRange(range, version) {
   return `${match[1] ?? ''}${version}`;
 }
 
-export function rewritePackageJson(text, version) {
+export function rewriteKinloomDependenciesOnly(text, version) {
   assertSemver(version);
   const data = JSON.parse(text);
-  const versionPattern = /("version"\s*:\s*")\d+\.\d+\.\d+(")/;
-  if (!versionPattern.test(text)) throw new Error('package.json is missing a version');
-  let next = text.replace(versionPattern, `$1${version}$2`);
+  let next = text;
   for (const field of DEP_FIELDS) {
     const deps = data[field];
     if (!deps) continue;
@@ -285,6 +335,14 @@ export function rewritePackageJson(text, version) {
     }
   }
   return next;
+}
+
+export function rewritePackageJson(text, version) {
+  assertSemver(version);
+  const versionPattern = /("version"\s*:\s*")\d+\.\d+\.\d+(")/;
+  if (!versionPattern.test(text)) throw new Error('package.json is missing a version');
+  const next = text.replace(versionPattern, `$1${version}$2`);
+  return rewriteKinloomDependenciesOnly(next, version);
 }
 
 function sourceMatches(text, rule) {
@@ -340,6 +398,18 @@ export function verifyRelease(root, version) {
       }
     }
   }
+  for (const rel of TEMPLATE_DEPENDENCY_PACKAGE_JSONS) {
+    const full = path.join(root, rel);
+    if (!fs.existsSync(full)) continue;
+    const json = JSON.parse(fs.readFileSync(full, 'utf8'));
+    for (const field of DEP_FIELDS) {
+      for (const [name, range] of Object.entries(json[field] ?? {})) {
+        if (!name.startsWith('@kinloom/')) continue;
+        const bare = kinloomBareVersion(range);
+        if (bare !== version) mismatches.push(`${rel} ${name} is ${range}`);
+      }
+    }
+  }
   for (const rule of SOURCE_RULES) {
     const text = fs.readFileSync(path.join(root, rule.path), 'utf8');
     const found = readSourceVersion(text, rule);
@@ -353,6 +423,12 @@ export function applyVersionFiles(root, version) {
   for (const rel of listPackageJsons(root)) {
     const full = path.join(root, rel);
     const next = rewritePackageJson(fs.readFileSync(full, 'utf8'), version);
+    fs.writeFileSync(full, next);
+  }
+  for (const rel of TEMPLATE_DEPENDENCY_PACKAGE_JSONS) {
+    const full = path.join(root, rel);
+    if (!fs.existsSync(full)) continue;
+    const next = rewriteKinloomDependenciesOnly(fs.readFileSync(full, 'utf8'), version);
     fs.writeFileSync(full, next);
   }
   for (const rule of SOURCE_RULES) {
@@ -475,10 +551,23 @@ function versionFromTag(tag) {
 }
 
 function loadCommits(cwd, fromRef) {
-  const raw = execFileSync('git', ['log', `${fromRef}..HEAD`, '--reverse', `--format=${GIT_FORMAT}`], {
-    cwd,
-    encoding: 'utf8',
-  });
+  const raw = execFileSync(
+    'git',
+    [
+      '-c',
+      'core.quotepath=false',
+      'log',
+      `${fromRef}..HEAD`,
+      '--reverse',
+      '--name-only',
+      '--no-renames',
+      `--format=${GIT_FORMAT}`,
+    ],
+    {
+      cwd,
+      encoding: 'utf8',
+    }
+  );
   return parseGitLog(raw);
 }
 
@@ -510,6 +599,7 @@ function releasePayload(cwd, flags) {
       subject: commit.subject,
       breaking: commit.breaking,
       category: commit.category,
+      releasable: commit.releasable,
     })),
   };
 }

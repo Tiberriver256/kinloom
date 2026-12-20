@@ -3,6 +3,7 @@ import { useId } from 'react';
 import { ArchivalFileDropzone } from '../../components/ArchivalFileDropzone.js';
 import { ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ArchivalImage } from '../../components/Atoms.js';
+import { Select } from '../../components/Select.js';
 import { cx } from '../../lib/cx.js';
 import {
   UI_RECIPE_CARD_SIDE_LABELS,
@@ -64,10 +65,9 @@ const RecipePhotoControls: React.FC<RecipePhotoControlsProps> = ({
               })
             }
           />
-          <select
+          <Select
             aria-label="Card side"
             value={photoAction.cardSide}
-            className={cx(recipeStyles, 'recipe-filter-select')}
             onChange={(e) =>
               onSetAction({
                 kind: 'editing',
@@ -82,7 +82,7 @@ const RecipePhotoControls: React.FC<RecipePhotoControlsProps> = ({
                 {UI_RECIPE_CARD_SIDE_LABELS[side]}
               </option>
             ))}
-          </select>
+          </Select>
           <div className={cx(recipeStyles, 'recipe-photo-action-row')}>
             <button type="submit" disabled={isBusy} className={cx(recipeStyles, 'recipe-photo-mini-btn')}>
               Save
@@ -341,10 +341,9 @@ export const RecipePhotosSection: React.FC<RecipePhotosSectionProps> = ({
               <label htmlFor={cardSideSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
                 Card Side
               </label>
-              <select
+              <Select
                 id={cardSideSelectId}
                 value={uploadCardSide}
-                className={cx(recipeStyles, 'recipe-filter-select')}
                 disabled={uploadDisabled}
                 onChange={(e) => onChangeUploadCardSide(e.target.value as UiRecipeCardSide)}
               >
@@ -353,7 +352,7 @@ export const RecipePhotosSection: React.FC<RecipePhotosSectionProps> = ({
                     {UI_RECIPE_CARD_SIDE_LABELS[side]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <label className={cx(recipeStyles, 'recipe-upload-cover-check')}>

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRecordContext, type RecordCommandContext } from '../../runtime/types.js';
 import { createFamilySearchCommand } from '../familysearch.js';
 import {
@@ -463,7 +463,7 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
   it('auto-closes after idle cool-off, resets timer on activity, and does not expire mid-request', async () => {
     const cfgDir = makeTempDir();
     const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir };
-    const browser = createFakeBridgeBrowser({ delayMs: 140 });
+    const browser = createFakeBridgeBrowser({ delayMs: 320 });
 
     const server = await startFamilySearchBridgeServer({
       env,
@@ -471,14 +471,14 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
       cdpTarget: 'http://127.0.0.1:9222/',
       resolvedCdpUrl: 'http://127.0.0.1:9222/',
       browserFactory: browser.factory,
-      idleTimeoutMs: 100,
+      idleTimeoutMs: 250,
     });
     activeServers.push(server);
 
     const initialPing = await pingBridge(server.metadata);
     expect(initialPing).not.toBeNull();
 
-    // Send a request that takes 140ms (> 100ms idle timeout). Bridge must stay alive while in-flight.
+    // Send a request that takes 320ms (> 250ms idle timeout). Bridge must stay alive while in-flight.
     const client = createBridgeClientHandle(server.metadata);
     const state = await client.currentState();
     expect(state.url).toBe('https://www.familysearch.org/tree/overview');
@@ -1164,37 +1164,61 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     expect((await recoveredHandle.currentState()).url).toBe('https://www.familysearch.org/tree/overview');
     await stopRunningBridge(env);
 
-    // Corrupt bridge.lock files (bad JSON, non-object, invalid pid) are treated as stale and recovered.
-    for (const badLock of ['{bad', '"str"', JSON.stringify({ pid: -1, started_at: Date.now() })]) {
-      fs.writeFileSync(resolveBridgeLockPath(env), badLock);
-      await expect(
-        ensureBridgeRunning({
+    // Corrupt bridge.lock files (bad JSON, non-object, invalid pid) are treated as stale and recovered,
+    // while an active peer lock owned by a live PID waits until timeout without spawning a second daemon.
+    // Fake timers decouple both deadline branches from host CPU scheduling jitter.
+    vi.useFakeTimers();
+    try {
+      for (const badLock of ['{bad', '"str"', JSON.stringify({ pid: -1, started_at: Date.now() })]) {
+        fs.writeFileSync(resolveBridgeLockPath(env), badLock);
+        let spawnCalls = 0;
+        const pending = ensureBridgeRunning({
           env,
           familySearchEnv: 'production',
           cdpTarget: 'http://127.0.0.1:9222/',
           pollIntervalMs: 10,
           readyTimeoutMs: 45,
-          spawnDaemon: async () => ({ pid: 1 }),
-        })
-      ).rejects.toThrow(/Timed out after 45ms waiting for the FamilySearch CDP bridge daemon/);
-    }
+          spawnDaemon: async () => {
+            spawnCalls += 1;
+            return { pid: 1 };
+          },
+        });
+        const expectedRejection = expect(pending).rejects.toThrow(
+          /Timed out after 45ms waiting for the FamilySearch CDP bridge daemon/
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        await expectedRejection;
+        expect(spawnCalls).toBe(1);
+        expect(fs.existsSync(resolveBridgeLockPath(env))).toBe(false);
+      }
 
-    // Active peer lock owned by live process.pid causes peer startup wait to time out cleanly.
-    fs.writeFileSync(
-      resolveBridgeLockPath(env),
-      JSON.stringify({ pid: process.pid, started_at: Date.now() })
-    );
-    await expect(
-      ensureBridgeRunning({
+      // Active peer lock owned by live process.pid causes peer startup wait to time out cleanly.
+      fs.writeFileSync(
+        resolveBridgeLockPath(env),
+        JSON.stringify({ pid: process.pid, started_at: Date.now() })
+      );
+      let peerSpawnCalls = 0;
+      const pendingPeer = ensureBridgeRunning({
         env,
         familySearchEnv: 'production',
         cdpTarget: 'http://127.0.0.1:9222/',
         pollIntervalMs: 10,
         readyTimeoutMs: 45,
-        spawnDaemon: async () => ({ pid: 1 }),
-      })
-    ).rejects.toThrow(/waiting for another FamilySearch CDP bridge startup/);
-    fs.rmSync(resolveBridgeLockPath(env), { force: true });
+        spawnDaemon: async () => {
+          peerSpawnCalls += 1;
+          return { pid: 1 };
+        },
+      });
+      const expectedPeerRejection = expect(pendingPeer).rejects.toThrow(
+        /waiting for another FamilySearch CDP bridge startup/
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      await expectedPeerRejection;
+      expect(peerSpawnCalls).toBe(0);
+      fs.rmSync(resolveBridgeLockPath(env), { force: true });
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Malformed / empty / timed-out / invalid-shape responses from a raw socket server are rejected cleanly.
     const rawSockPath = path.join(cfgDir, 'raw-rpc.sock');
@@ -1285,15 +1309,18 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     const stallEntered = new Promise<void>((resolve) => {
       notifyStallEntered = resolve;
     });
+    let releaseSlowFetch: (() => void) | undefined;
+    const slowFetchGate = new Promise<void>((resolve) => {
+      releaseSlowFetch = resolve;
+    });
 
     const browser = createFakeBridgeBrowser({
       fetchHandler: async (url) => {
         if (url.endsWith('/slow-initial')) {
           notifyStallEntered?.();
-          await new Promise((resolve) => setTimeout(resolve, 300));
+          await slowFetchGate;
           return makeJsonFetchResponse(url, { ok: true, slow: true });
         }
-        await new Promise((resolve) => setTimeout(resolve, 10));
         const workerId = url.split('/').pop() ?? '';
         return makeJsonFetchResponse(url, { ok: true, worker: workerId });
       },
@@ -1314,77 +1341,88 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     const initialToken = server.metadata.auth_token;
 
     const slowClient = createBridgeClientHandle(server.metadata);
-    const slowFetchPromise = slowClient.fetchInContext(
-      'https://www.familysearch.org/slow-initial',
-      'application/json',
-      5_000
-    );
-    await stallEntered;
+    let slowFetchSettled = false;
+    const slowFetchPromise = slowClient
+      .fetchInContext('https://www.familysearch.org/slow-initial', 'application/json', 5_000)
+      .finally(() => {
+        slowFetchSettled = true;
+      });
+    try {
+      await stallEntered;
 
-    const pingStartMs = performance.now();
-    const immediatePing = await pingBridge(server.metadata, 120);
-    const pingElapsedMs = performance.now() - pingStartMs;
+      const immediatePing = await pingBridge(server.metadata, 2_000);
+      expect(immediatePing).toMatchObject({
+        pid: process.pid,
+        env: 'production',
+        cdp_target: 'http://127.0.0.1:9222/',
+      });
+      // Proves ping answered out-of-band while slowFetch is deterministically still blocked on slowFetchGate.
+      expect(slowFetchSettled).toBe(false);
 
-    expect(immediatePing).toMatchObject({
-      pid: process.pid,
-      env: 'production',
-      cdp_target: 'http://127.0.0.1:9222/',
-    });
-    expect(pingElapsedMs).toBeLessThan(50);
+      let extraSpawnCalls = 0;
+      let workersPinged = 0;
+      const workerResults = await Promise.all(
+        Array.from({ length: 6 }, async (_, idx) => {
+          const handle = await ensureBridgeRunning({
+            env,
+            familySearchEnv: 'production',
+            cdpTarget: 'http://127.0.0.1:9222/',
+            pingTimeoutMs: 2_000,
+            readyTimeoutMs: 2_000,
+            pollIntervalMs: 10,
+            spawnDaemon: async () => {
+              extraSpawnCalls += 1;
+              return { pid: process.pid };
+            },
+          });
+          const ping = await pingBridge(server.metadata, 2_000);
+          expect(ping?.pid).toBe(process.pid);
+          expect(fs.existsSync(metaPath)).toBe(true);
+          expect(fs.existsSync(socketPath)).toBe(true);
 
-    let extraSpawnCalls = 0;
-    const workerResults = await Promise.all(
-      Array.from({ length: 6 }, async (_, idx) => {
-        const handle = await ensureBridgeRunning({
-          env,
-          familySearchEnv: 'production',
-          cdpTarget: 'http://127.0.0.1:9222/',
-          pingTimeoutMs: 120,
-          readyTimeoutMs: 2_000,
-          pollIntervalMs: 10,
-          spawnDaemon: async () => {
-            extraSpawnCalls += 1;
-            return { pid: process.pid };
-          },
-        });
-        const ping = await pingBridge(server.metadata, 120);
-        expect(ping?.pid).toBe(process.pid);
-        expect(fs.existsSync(metaPath)).toBe(true);
-        expect(fs.existsSync(socketPath)).toBe(true);
+          workersPinged += 1;
+          if (workersPinged === 6) {
+            expect(slowFetchSettled).toBe(false);
+            releaseSlowFetch?.();
+          }
 
-        const res = await handle.fetchInContext(
-          `https://www.familysearch.org/worker/${idx}`,
-          'application/json',
-          5_000
-        );
-        return {
-          status: res.status,
-          body: JSON.parse(Buffer.from(res.bodyBase64, 'base64').toString('utf8')) as {
-            readonly ok: boolean;
-            readonly worker: string;
-          },
-        };
-      })
-    );
+          const res = await handle.fetchInContext(
+            `https://www.familysearch.org/worker/${idx}`,
+            'application/json',
+            5_000
+          );
+          return {
+            status: res.status,
+            body: JSON.parse(Buffer.from(res.bodyBase64, 'base64').toString('utf8')) as {
+              readonly ok: boolean;
+              readonly worker: string;
+            },
+          };
+        })
+      );
 
-    const slowRes = await slowFetchPromise;
-    expect(slowRes.status).toBe(200);
-    expect(JSON.parse(Buffer.from(slowRes.bodyBase64, 'base64').toString('utf8'))).toEqual({
-      ok: true,
-      slow: true,
-    });
-    expect(workerResults).toEqual(
-      Array.from({ length: 6 }, (_, idx) => ({
-        status: 200,
-        body: { ok: true, worker: String(idx) },
-      }))
-    );
-    expect(extraSpawnCalls).toBe(0);
-    expect(browser.getFactoryCalls()).toBe(1);
-    expect(browser.getMaxConcurrency()).toBe(1);
-    expect(fs.existsSync(metaPath)).toBe(true);
-    expect(fs.existsSync(socketPath)).toBe(true);
-    expect(readBridgeMetadata(env)?.auth_token).toBe(initialToken);
+      const slowRes = await slowFetchPromise;
+      expect(slowRes.status).toBe(200);
+      expect(JSON.parse(Buffer.from(slowRes.bodyBase64, 'base64').toString('utf8'))).toEqual({
+        ok: true,
+        slow: true,
+      });
+      expect(workerResults).toEqual(
+        Array.from({ length: 6 }, (_, idx) => ({
+          status: 200,
+          body: { ok: true, worker: String(idx) },
+        }))
+      );
+      expect(extraSpawnCalls).toBe(0);
+      expect(browser.getFactoryCalls()).toBe(1);
+      expect(browser.getMaxConcurrency()).toBe(1);
+      expect(fs.existsSync(metaPath)).toBe(true);
+      expect(fs.existsSync(socketPath)).toBe(true);
+      expect(readBridgeMetadata(env)?.auth_token).toBe(initialToken);
+    } finally {
+      releaseSlowFetch?.();
+      await slowFetchPromise.catch(() => {});
+    }
   });
 
   it('never unlinks bridge.sock or bridge.json or respawns when ping returns null while metadata.pid is alive', async () => {
@@ -1903,7 +1941,7 @@ describe('FamilySearch dossier subcommand', () => {
       Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, frameNum, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
 
     const browser = createFakeBridgeBrowser({
-      delayMs: 25,
+      delayMs: 40,
       fetchHandler: (url) => {
         const metaMatch = /\/das\/v2\/dgs%3A001122334\.001122334_(\d{5})$/.exec(url);
         if (metaMatch?.[1]) {
@@ -1941,7 +1979,7 @@ describe('FamilySearch dossier subcommand', () => {
       cdpTarget: 'http://127.0.0.1:9222/',
       resolvedCdpUrl: 'http://127.0.0.1:9222/',
       browserFactory: browser.factory,
-      idleTimeoutMs: 180,
+      idleTimeoutMs: 500,
     });
     activeServers.push(srv);
 
@@ -2302,7 +2340,8 @@ describe('FamilySearch dossier subcommand', () => {
       ['_bridge', '--env', 'production', '--cdp-url', 'http://127.0.0.1:9222', '--idle-ms', '14400000'],
       makeTestContext(env).ctx
     );
-    for (let i = 0; i < 40; i += 1) {
+    const activeDeadline = Date.now() + 5_000;
+    while (Date.now() < activeDeadline) {
       if ((await inspectBridgeStatus(env)).active) {
         break;
       }
@@ -2320,35 +2359,43 @@ describe('FamilySearch dossier subcommand', () => {
       KINLOOM_FAMILYSEARCH_CONFIG_DIR: timeoutCfg,
       [BRIDGE_ENV_START_TIMEOUT_MS_VAR]: '1000',
     });
-    await expect(
-      ensureBridgeRunning({
+    vi.useFakeTimers();
+    try {
+      const apiTimeoutPending = ensureBridgeRunning({
         env: timeoutEnv,
         familySearchEnv: 'production',
         cdpTarget: 'http://127.0.0.1:9222/',
         pollIntervalMs: 25,
         readyTimeoutMs: 45,
         spawnDaemon: async () => ({ pid: 1 }),
-      })
-    ).rejects.toMatchObject({
-      errorCode: 'BROWSER_UNAVAILABLE',
-      requiresInteractiveHuman: true,
-      message: expect.stringContaining("Select Allow on Chrome's remote debugging prompt and retry."),
-    });
+      });
+      const expectedApiTimeout = expect(apiTimeoutPending).rejects.toMatchObject({
+        errorCode: 'BROWSER_UNAVAILABLE',
+        requiresInteractiveHuman: true,
+        message: expect.stringContaining("Select Allow on Chrome's remote debugging prompt and retry."),
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      await expectedApiTimeout;
 
-    const cliTimeoutHandler = createFamilySearchCommand({
-      bridgeSpawner: async () => ({ pid: 1 }),
-    });
-    const cliCap = makeTestContext(timeoutEnv);
-    const cliRes = await cliTimeoutHandler(
-      ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
-      cliCap.ctx
-    );
-    expect(cliRes.exitCode).toBe(1);
-    expect(JSON.parse(cliCap.stdout.join('\n'))).toMatchObject({
-      ok: false,
-      error_code: 'BROWSER_UNAVAILABLE',
-      requires_interactive_human: true,
-      message: expect.stringContaining("Select Allow on Chrome's remote debugging prompt and retry."),
-    });
+      const cliTimeoutHandler = createFamilySearchCommand({
+        bridgeSpawner: async () => ({ pid: 1 }),
+      });
+      const cliCap = makeTestContext(timeoutEnv);
+      const cliPending = cliTimeoutHandler(
+        ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+        cliCap.ctx
+      );
+      await vi.advanceTimersByTimeAsync(1_200);
+      const cliRes = await cliPending;
+      expect(cliRes.exitCode).toBe(1);
+      expect(JSON.parse(cliCap.stdout.join('\n'))).toMatchObject({
+        ok: false,
+        error_code: 'BROWSER_UNAVAILABLE',
+        requires_interactive_human: true,
+        message: expect.stringContaining("Select Allow on Chrome's remote debugging prompt and retry."),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

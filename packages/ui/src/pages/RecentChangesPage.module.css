@@ -228,15 +228,7 @@
 
 .changes-kind-select {
   min-height: var(--control-height-sm);
-  padding: 4px 10px;
-  border: var(--border-width-thin) solid var(--border-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-subtle);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
   font-size: var(--text-xs);
-  font-weight: 500;
-  touch-action: manipulation;
 }
 
 .changes-kind-select:focus-visible,
