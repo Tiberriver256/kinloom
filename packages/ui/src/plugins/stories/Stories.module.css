@@ -1334,7 +1334,7 @@
   }
 
   .map-stop-label {
-    stroke: #ffffff;
+    stroke: var(--surface-canvas);
   }
 
   .citations-panel {
