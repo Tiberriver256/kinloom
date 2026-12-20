@@ -210,20 +210,21 @@ test.describe('Filter controls WCAG 2.2 SC 1.4.11 non-text contrast', () => {
     const branchSelect = page.locator('select.tree-branch-select').first();
     await expect(branchSelect).toBeVisible();
 
+    const readChevronBg = async (): Promise<string> =>
+      branchSelect.evaluate((el) => {
+        const direct = window.getComputedStyle(el).backgroundImage;
+        return direct !== 'none' ? direct : window.getComputedStyle(el, '::picker-icon').backgroundImage;
+      });
+
     await applyThemeMode(page, 'light');
-    const lightBgImage = await branchSelect.evaluate((el) => window.getComputedStyle(el).backgroundImage);
-    expect(lightBgImage).toContain('rgb(92,82,70)');
+    expect(await readChevronBg()).toContain('rgb(92,82,70)');
 
     await applyThemeMode(page, 'dark-explicit');
-    const darkExplicitBgImage = await branchSelect.evaluate(
-      (el) => window.getComputedStyle(el).backgroundImage
-    );
-    expect(darkExplicitBgImage).toContain('rgb(184,174,160)');
+    expect(await readChevronBg()).toContain('rgb(184,174,160)');
 
     await applyThemeMode(page, 'dark-os');
     const hasDataTheme = await page.evaluate(() => document.documentElement.hasAttribute('data-theme'));
     expect(hasDataTheme).toBe(false);
-    const darkOsBgImage = await branchSelect.evaluate((el) => window.getComputedStyle(el).backgroundImage);
-    expect(darkOsBgImage).toContain('rgb(184,174,160)');
+    expect(await readChevronBg()).toContain('rgb(184,174,160)');
   });
 });

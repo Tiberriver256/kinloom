@@ -5,6 +5,7 @@ import { useId, useState } from 'react';
 import { cx } from '../../../lib/cx.js';
 import { buildFieldAriaProps } from '../../../lib/formValidation.js';
 import { FieldError, RequiredMark } from '../../FormValidationPrimitives.js';
+import { Select } from '../../Select.js';
 import formStyles from '../WikiForms.module.css';
 import type {
   BuildCreatePayloadResult,
@@ -125,8 +126,7 @@ const EventCreateFields: React.FC<EntityCreateFieldProps> = ({
       </label>
       <label className={cx(uiStyles, 'wiki-field')}>
         <span className={cx(uiStyles, 'wiki-field-label')}>Primary person</span>
-        <select
-          className={cx(uiStyles, 'wiki-input')}
+        <Select
           value={draft.eventPersonId}
           onChange={(e) => {
             updateDraft('eventPersonId', e.target.value);
@@ -138,12 +138,11 @@ const EventCreateFields: React.FC<EntityCreateFieldProps> = ({
               {p.full_name}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
         <span className={cx(uiStyles, 'wiki-field-label')}>Place</span>
-        <select
-          className={cx(uiStyles, 'wiki-input')}
+        <Select
           value={draft.eventPlaceId}
           onChange={(e) => {
             updateDraft('eventPlaceId', e.target.value);
@@ -155,7 +154,7 @@ const EventCreateFields: React.FC<EntityCreateFieldProps> = ({
               {pl.full_name}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
         <span className={cx(uiStyles, 'wiki-field-label')}>Summary</span>
@@ -214,10 +213,9 @@ const KinshipCreateFields: React.FC<EntityCreateFieldProps> = ({
         <label htmlFor={fromSelectId} className={cx(uiStyles, 'wiki-field-label')}>
           From person <RequiredMark />
         </label>
-        <select
+        <Select
           id={fromSelectId}
           required
-          className={cx(uiStyles, 'wiki-input')}
           value={draft.fromPersonId}
           {...buildFieldAriaProps({ errorId: fromErrorId, hasError: Boolean(fromError) })}
           onChange={(e) => {
@@ -233,7 +231,7 @@ const KinshipCreateFields: React.FC<EntityCreateFieldProps> = ({
               {p.full_name}
             </option>
           ))}
-        </select>
+        </Select>
         <FieldError
           as="span"
           id={fromErrorId}
@@ -243,8 +241,7 @@ const KinshipCreateFields: React.FC<EntityCreateFieldProps> = ({
       </div>
       <label className={cx(uiStyles, 'wiki-field')}>
         <span className={cx(uiStyles, 'wiki-field-label')}>Relationship</span>
-        <select
-          className={cx(uiStyles, 'wiki-input')}
+        <Select
           value={draft.relation}
           onChange={(e) => {
             updateDraft('relation', parseKinshipRelation(e.target.value));
@@ -253,16 +250,15 @@ const KinshipCreateFields: React.FC<EntityCreateFieldProps> = ({
           <option value="parent">is parent of</option>
           <option value="spouse">is spouse of</option>
           <option value="child">is child of</option>
-        </select>
+        </Select>
       </label>
       <div className={cx(uiStyles, 'wiki-field wiki-field-full')}>
         <label htmlFor={toSelectId} className={cx(uiStyles, 'wiki-field-label')}>
           To person <RequiredMark />
         </label>
-        <select
+        <Select
           id={toSelectId}
           required
-          className={cx(uiStyles, 'wiki-input')}
           value={draft.toPersonId}
           {...buildFieldAriaProps({ errorId: toErrorId, hasError: Boolean(toError) })}
           onChange={(e) => {
@@ -280,7 +276,7 @@ const KinshipCreateFields: React.FC<EntityCreateFieldProps> = ({
                 {p.full_name}
               </option>
             ))}
-        </select>
+        </Select>
         <FieldError as="span" id={toErrorId} message={toError} className={cx(uiStyles, 'wiki-field-error')} />
       </div>
     </div>
@@ -343,8 +339,7 @@ export const LinkExistingRelativeFields: React.FC<{
       </label>
       <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
         <span className={cx(uiStyles, 'wiki-field-label')}>Existing person</span>
-        <select
-          className={cx(uiStyles, 'wiki-input')}
+        <Select
           aria-invalid={showSelectError ? 'true' : undefined}
           aria-describedby={showSelectError ? existingErrorId : undefined}
           value={existingPersonId}
@@ -358,7 +353,7 @@ export const LinkExistingRelativeFields: React.FC<{
               {p.full_name} ({p.birth_year || '?'}–{p.death_year || (p.is_living ? 'Living' : '?')})
             </option>
           ))}
-        </select>
+        </Select>
         {showSelectError && (
           <span id={existingErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
             Choose an existing person to link.

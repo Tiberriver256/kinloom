@@ -308,26 +308,8 @@
 }
 
 .wall-print-select {
-  width: 100%;
   min-height: var(--control-height-md);
-  padding: 5px 10px;
-  border-radius: var(--radius-control);
-  border: var(--border-width-thin) solid var(--border-control);
-  background-color: var(--surface-card);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
   font-size: var(--text-xs);
-  touch-action: manipulation;
-}
-
-.wall-print-select option {
-  background-color: var(--surface-card);
-  color: var(--text-primary);
-}
-
-.wall-print-select:focus-visible {
-  outline: var(--border-width-emphasis) solid var(--action-focus);
-  outline-offset: 2px;
 }
 
 .wall-print-toggles {

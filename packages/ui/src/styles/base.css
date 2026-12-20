@@ -164,15 +164,16 @@ a {
 
 button,
 input,
-select,
 textarea {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
 }
 
-/* Explicit select/option surfaces prevent white-on-white Windows Chromium dark-mode menus */
+/* Explicit select/option typography and surfaces prevent serif inheritance and white-on-white Windows Chromium dark-mode menus */
 :where(select) {
+  font-family: var(--font-ui);
+  font-size: inherit;
   background-color: var(--surface-card);
   color: var(--text-primary);
 }
