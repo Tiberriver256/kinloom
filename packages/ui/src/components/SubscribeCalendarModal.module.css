@@ -138,10 +138,6 @@
   cursor: pointer;
 }
 
-.calendar-living-option {
-  margin-top: 10px;
-}
-
 .calendar-privacy-box {
   background: var(--surface-linen);
   border: var(--border-width-thin) solid var(--border-decorative);
