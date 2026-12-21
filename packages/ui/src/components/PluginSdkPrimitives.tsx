@@ -112,7 +112,7 @@ export const PluginAdminFeedbackBanner: React.FC<PluginAdminFeedbackBannerProps>
 };
 
 export interface PluginKpiItem {
-  readonly key?: string | undefined;
+  readonly key: string;
   readonly label: React.ReactNode;
   readonly value: React.ReactNode;
   readonly meta?: React.ReactNode | undefined;
@@ -126,30 +126,23 @@ export interface PluginKpiGridProps {
   readonly dataTestId?: string | undefined;
 }
 
-export const PluginKpiGrid: React.FC<PluginKpiGridProps> = ({ items, className, dataTestId }) => {
-  const keyedItems = items.map((item, position) => ({
-    item,
-    itemKey:
-      item.key ?? item.valueTestId ?? (typeof item.label === 'string' ? item.label : `kpi-${position}`),
-  }));
-  return (
-    <div className={joinClasses(cx(sdkStyles, 'plugin-kpi-grid'), className)} data-testid={dataTestId}>
-      {keyedItems.map(({ item, itemKey }) => (
-        <div key={itemKey} className={cx(sdkStyles, 'plugin-kpi-card')}>
-          <span className={cx(sdkStyles, 'plugin-kpi-label')}>{item.label}</span>
-          <span
-            className={cx(sdkStyles, 'plugin-kpi-value')}
-            data-testid={item.valueTestId}
-            translate={item.translateValue ?? 'no'}
-          >
-            {item.value}
-          </span>
-          {item.meta !== undefined && <span className={cx(sdkStyles, 'plugin-kpi-meta')}>{item.meta}</span>}
-        </div>
-      ))}
-    </div>
-  );
-};
+export const PluginKpiGrid: React.FC<PluginKpiGridProps> = ({ items, className, dataTestId }) => (
+  <div className={joinClasses(cx(sdkStyles, 'plugin-kpi-grid'), className)} data-testid={dataTestId}>
+    {items.map((item) => (
+      <div key={item.key} className={cx(sdkStyles, 'plugin-kpi-card')}>
+        <span className={cx(sdkStyles, 'plugin-kpi-label')}>{item.label}</span>
+        <span
+          className={cx(sdkStyles, 'plugin-kpi-value')}
+          data-testid={item.valueTestId}
+          translate={item.translateValue ?? 'no'}
+        >
+          {item.value}
+        </span>
+        {item.meta !== undefined && <span className={cx(sdkStyles, 'plugin-kpi-meta')}>{item.meta}</span>}
+      </div>
+    ))}
+  </div>
+);
 
 export interface PluginTopBarNavLinkProps {
   readonly to: string;
