@@ -14,7 +14,7 @@ Kinloom evaluates three rules in order to determine whether a **Person** is prot
 2. **Recorded death or burial:** If a death date or burial event is recorded (and **Living status** is set to **Deceased ancestor**), Kinloom treats that ancestor as deceased.
 3. **100-year privacy cutoff:** If no death or burial record exists, Kinloom checks the person's birth year—or, if birth is blank, their earliest recorded event year. Anyone born within the last 100 years (configured by `livingCutoffYears`, which defaults to `101`, so anyone born after `currentYear - 101`) is automatically treated as living.
 
-If both birth and death dates are blank and no historical events are recorded, Kinloom's public privacy check conservatively treats that undated **Person** as potentially living.
+If both birth and death dates are blank (and **Living status** isn't explicitly set to **Living person**), Kinloom defaults that undated **Person** to deceased—not living. On **People**, marked living relatives appear under **Living relatives** (**Living**), whereas unmarked people with blank dates appear under **Undated** (`?–?`). Always set **Living status** to **Living person** explicitly for any living relative (such as a child or grandchild) whose birth date is blank.
 
 ## What family members, guests, and public visitors see
 
@@ -34,11 +34,11 @@ Kinloom protects living relatives across three access levels: a **signed-in fami
 
 ## Keeping undated historical ancestors visible with estimated decades
 
-Because Kinloom conservatively treats undated people as potentially living, an 1800s ancestor whose birth and death dates are both blank can accidentally appear as `Living` in public views.
+Because blank birth and death dates default to deceased, any living relative missing a birth date (such as a grandchild) will be treated as deceased unless you set **Living status** to **Living person** explicitly. On **People**, verify that living relatives appear under **Living relatives** rather than **Undated** (`?–?`).
 
-If you don't know an ancestor's exact birth or death date, enter an estimated birth decade such as `188X` (the 1880s) or an approximate year such as `1885~` in **Birth date (optional)**. That single estimate tells Kinloom's 100-year cutoff that the ancestor is long deceased—allowing their **Person Profile**, portraits, and historical records to display normally while keeping genuinely living relatives protected.
+For an 1800s ancestor whose exact birth and death dates are unknown, entering an estimated birth decade such as `188X` (the 1880s) or an approximate year such as `1885~` in **Birth date (optional)**—and confirming **Living status** is set to **Deceased ancestor**—places them accurately on timelines and era filters and prevents a later event year inside the 100-year cutoff from classifying them as living.
 
-For example, if Zhang Wei's great-grandmother appears in an 1890 local register with no recorded birth or death date, entering `186X` (or `1865~`) and confirming **Living status** is set to **Deceased ancestor** keeps her profile visible to family readers.
+For example, if Zhang Wei's great-grandmother appears in an 1890 local register with no recorded birth or death date, entering `186X` (or `1865~`) and confirming **Living status** is set to **Deceased ancestor** keeps her profile accurately dated and visible to family readers.
 
 ## Marking a relative as living or deceased
 
@@ -89,7 +89,7 @@ Kinloom blocks media uploads linked to any **Living** person—either directly o
 
 ### A 19th-century ancestor appears as "Living" in public views
 
-That ancestor likely has **Living status** set to **Living person**, or both **Birth date (optional)** and **Death date (optional)** are blank. Open their **Person Profile**, select **Edit**, select **Deceased ancestor**, and enter either a death date or an estimated birth decade (such as `187X`).
+That ancestor likely has **Living status** set to **Living person**, or has a recorded birth date (or earliest event year with no death date) inside the 100-year privacy cutoff. Open their **Person Profile**, select **Edit**, select **Deceased ancestor**, and enter either a death date or an estimated historical birth decade (such as `187X`).
 
 ### An event summary shows "Living relative record (location and exact date omitted)."
 

@@ -73,9 +73,9 @@ Every edit to a Person Profile, Place Profile, or Event also creates a numbered 
 
 ## Share corrections as a read-only relative
 
-If you're browsing the archive through a public link or a read-only family invite link, you won't see the **Edit Page** button. You still have two ways to contribute a correction or an alternate memory:
+If you're browsing the archive through a public link or a read-only family invite link, you won't see the **Edit** button on a **Person Profile**. You still have two ways to contribute a correction or an alternate memory:
 
-- **Sign in to enroll as an editor:** If you opened an active family invite link, select **Sign in to edit** in the top navigation bar and sign in with Google or a magic link. Kinloom enrolls invited family members as editors automatically so you can post in **Family Notes**.
+- **Sign in for lasting access:** If you opened an active family invite link, select **Sign in for lasting access** (in the top invite strip on computers, or in the **Archive menu** `☰` on phones) and sign in with Google or a magic link. Once signed in with an enrolled account, you can post in **Family Notes** (and editors can edit records).
 - **Message your archive administrator:** If you prefer not to create an account, email or message the family member who maintains the archive with the person's name, the detail you remember differently, and any photo or clipping that supports it.
 
 ## Distinguish Source Discrepancies from Edit Conflicts
@@ -96,12 +96,17 @@ Kinloom uses two similar-sounding labels for very different situations:
 
 ### Save fails with `HTTP 409` or shows a `Conflict` badge
 
-Another editor saved a newer revision of the same record while your edit form was open. Copy your draft text to a safe note, refresh the page to load the latest revision, and merge your addition into **Family Notes** or the updated record before saving again.
+Another editor saved a newer revision of the same record while your edit form was open. Kinloom keeps your unsaved edits in an inline **Edit Conflict** resolution panel inside the edit drawer and displays a **Field differences** table comparing **Server** and **Your draft**. Review the differences and choose one of the four built-in actions:
+
+- **Rebase & Save Again:** Applies your edits on top of the latest server revision and saves immediately.
+- **Rebase & Review in Editor:** Loads the latest server revision with your changes merged into the form so you can review and adjust fields before saving.
+- **Accept Server Version:** Replaces your local draft with the latest server revision.
+- **Discard Draft:** Closes the conflict without saving your unsaved edits.
 
 ### Recorded alternate date does not appear on the Source Discrepancies tab
 
 Verify that the entry sits inside `alternate_dates`, `alternate_places`, or `fact_conflicts` on an event in `data/events.yaml` (not only inside free-text `summary` prose) and that its `source_id` matches an existing record in `data/sources.yaml`.
 
-### You cannot see the `Family Notes` composer or `Edit Page` button
+### You cannot see the `Family Notes` composer or `Edit` button
 
-Your current session is read-only (anonymous visitor or invite viewer). In the top navigation bar, select **Sign in to edit** and sign in with an enrolled editor account, or ask your archive administrator to enroll your email address under **Site Administration**.
+Your current session is read-only (anonymous visitor or temporary invite guest). Select **Sign in for lasting access** (in the top invite strip on computers, or in the **Archive menu** `☰` on phones) and sign in with an enrolled editor account, or ask your archive administrator to enroll your email address under **Site Administration**.

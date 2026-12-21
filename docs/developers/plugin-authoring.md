@@ -16,7 +16,7 @@ Every TypeScript block tagged `ts kinloom-check` or `tsx kinloom-check` in this 
 
 ### Step 1: Create the server plugin and scoped SQL migration
 
-We start by defining a `KinloomServerPlugin` factory with a namespaced SQL migration (`plugin_field_notes_entries`), a declarative `settingsSchema`, Zod request validation, and an explicit living-person guard on writes.
+We start by defining a `KinloomServerPlugin` factory with a namespaced SQL migration (`plugin_field_notes_entries`), a declarative `settingsSchema`, Zod request validation, and an explicit living-person guard on writes. Import server plugin contracts from `@kinloom/core/plugin-sdk` and `@kinloom/server/plugin-sdk` so extracted packages avoid internal package paths.
 
 > **Warning:** Server route handlers receive raw repository access through `ctx.ports.repository`. Before saving or returning person-linked records, check `ctx.ports.repository.getLivingPersonIds()` so living people never receive public notes, portraits, or exact birth dates.
 
@@ -25,8 +25,8 @@ import type {
   KinloomServerPluginContext,
   PluginSettingsSchema,
   PluginSqlMigration,
-} from '@kinloom/core';
-import type { KinloomServerPlugin } from '@kinloom/server';
+} from '@kinloom/core/plugin-sdk';
+import type { KinloomServerPlugin } from '@kinloom/server/plugin-sdk';
 import { z } from 'zod';
 
 export const FIELD_NOTES_PLUGIN_ID = 'archival-field-notes';
@@ -267,8 +267,8 @@ export function createFieldNotesServerPlugin(
 Next, we pass our server plugin to `createCloudflareWorker` from `@kinloom/worker`. The worker binds `D1PluginSettingsStore`, `D1PluginDatabaseFactory`, and `D1PageVisitStatsStore` automatically, and isolates hook errors through `onPluginError`:
 
 ```ts kinloom-check
-import type { KinloomSiteConfig } from '@kinloom/core';
-import type { KinloomServerPlugin } from '@kinloom/server';
+import type { KinloomSiteConfig } from '@kinloom/core/plugin-sdk';
+import type { KinloomServerPlugin } from '@kinloom/server/plugin-sdk';
 import {
   createCloudflareWorker,
   type ExportedHandler,
@@ -291,22 +291,21 @@ export function buildArchiveWorker(
 
 ### Step 3: Build the React UI plugin and slots
 
-Now we create a `KinloomUiPlugin` that mounts `/field-notes`, subscribes to live settings updates, and renders in the `indexWidgets` and `personRelated` slots. We use `@kinloom/tokens` semantic classes (`kl-stack`, `kl-cluster`) and layout primitives instead of hardcoded inline styles so light Cotton Rag and dark Warm Slate themes stay customizable.
+Now we create a `KinloomUiPlugin` that mounts `/field-notes`, subscribes to live settings updates, and renders in the `indexWidgets` and `personRelated` slots. Import plugin contracts, hooks, and shared layout wrappers from `@kinloom/ui/plugin-sdk`, and use `@kinloom/tokens` semantic classes (`kl-stack`, `kl-cluster`) instead of hardcoded inline styles so light Cotton Rag and dark Warm Slate themes stay customizable.
 
 > **Warning:** UI slots receive `bundle` and `person` according to the active session. While `personRelated` mounts strictly on deceased Person Profiles, `indexWidgets` and `personDetail` can receive living people in authenticated private sessions. Always guard with `!person.is_living` and `getDeceasedPersonById()` when displaying deceased-only artifacts.
 
 ```tsx kinloom-check
+import { ArchivalCardGrid, PersonPortrait } from '@kinloom/ui';
 import {
   ArchivalBanner,
-  ArchivalCardGrid,
   ArchivalEmptyState,
   ArchivalPageShell,
   ArchivalSection,
   type KinloomUiPlugin,
-  PersonPortrait,
   useKinloomPluginContext,
   useKinloomPlugins,
-} from '@kinloom/ui';
+} from '@kinloom/ui/plugin-sdk';
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
@@ -644,13 +643,7 @@ Follow these four rules in every GEDCOM import or export plugin:
 
 ### Route roles, CSRF checks, and reserved server prefixes
 
-`createKinloomServer` runs `validateAndCompilePluginRoutes(plugins)` at startup and throws a `RangeError` if any plugin ID is empty or duplicated, if two routes overlap on method and prefix, or if a route collides with `RESERVED_SERVER_ROUTE_PREFIXES` (`packages/server/src/http/router.ts`):
-
-- `/api/bundle`, `/api/entities`, `/api/revisions`, `/api/batches`, `/api/export`, `/api/calendar`
-- `/api/auth`, `/api/media`, `/api/talk`
-- `/api/admin/invites`, `/api/admin/agent-tokens`, `/api/admin/users`, `/api/admin/system`, `/api/admin/plugin-settings`
-- `/api/pronunciations`, `/api/pronunciation`
-- `/privacy`, `/og`, `/invite`, `/media`, `/sources`, `/data`
+`createKinloomServer` runs `validateAndCompilePluginRoutes(plugins)` at startup and throws a `RangeError` if any plugin ID is empty or duplicated, if two routes overlap on method and prefix, or if a route collides with `RESERVED_SERVER_ROUTE_PREFIXES` (`packages/server/src/http/router.ts`). See [Reserved server route prefixes](plugin-api-reference.md#reserved-server-route-prefixes) for the full canonical list of reserved prefixes.
 
 Mount all plugin HTTP endpoints under `/api/plugins/PLUGIN_SLUG`. Before calling `route.handle(ctx)`, Kinloom enforces same-origin CSRF checks (`enforceCsrfOrigin`, rejecting mismatched cookie-authenticated writes with `403 CSRF_ORIGIN_MISMATCH`) and `PluginRouteMinRole`:
 
@@ -680,11 +673,11 @@ Server plugins execute sequentially in the order declared in the host `plugins` 
 
 Plugins storing relational data declare `databaseNamespace` matching `/^[a-z][a-z0-9_]{1,24}$/` and ordered `migrations: readonly PluginSqlMigration[]`. Every table and view must start with `plugin_PLUGIN_NAMESPACE_`, and every index must start with `idx_plugin_PLUGIN_NAMESPACE_`.
 
-Both registration-time DDL validation (`validatePluginMigrationSql`) and runtime query guards (`assertScopedPluginSql`) reject `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `CREATE TRIGGER`, schema-qualified targets (`main.*`), `sqlite_*` catalogs, and all 16 core tables in `FORBIDDEN_PLUGIN_CORE_TABLES`. Runtime violations throw `KinloomHttpError(500, 'PLUGIN_SQL_SCOPE_VIOLATION', ...)`.
+Both registration-time DDL validation (`validatePluginMigrationSql`) and runtime query guards (`assertScopedPluginSql`) reject `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `CREATE TRIGGER`, schema-qualified targets (`main.*`), `sqlite_*` catalogs, and all protected core tables in `FORBIDDEN_PLUGIN_CORE_TABLES` (see [SQL namespace and scope guard rules](plugin-api-reference.md#sql-namespace-and-scope-guard-rules) for the full canonical list). Runtime violations throw `KinloomHttpError(500, 'PLUGIN_SQL_SCOPE_VIOLATION', ...)`.
 
 ## UI plugin slots, reserved routes, and styling rules
 
-`validateAndCompileUiPlugins` (`packages/ui/src/plugins/validatePlugins.ts`) throws a `RangeError` on empty or duplicate plugin IDs, duplicate routes, non-finite `navOrder`, duplicate `entityEditForms` or `entityCreateForms` overrides, or collisions with `RESERVED_UI_ROUTE_PATHS` (`/`, `/people`, `/person/:slug`, `/places`, `/place/:slug`, `/time`, `/tree`, `/map`, `/kinship`, `/evidence`, `/changes`, `/admin`).
+`validateAndCompileUiPlugins` (`packages/ui/src/plugins/validatePlugins.ts`) throws a `RangeError` on empty or duplicate plugin IDs, duplicate routes, non-finite `navOrder`, duplicate `entityEditForms` or `entityCreateForms` overrides, or collisions with `RESERVED_UI_ROUTE_PATHS` (see [UI plugin contracts](plugin-api-reference.md#ui-plugin-contracts-kinloomui) for the full canonical list).
 
 All 13 slots in `KinloomUiPluginSlots` (`packages/ui/src/plugins/types.ts`) receive `KinloomUiPluginSlotContext`:
 
@@ -705,6 +698,60 @@ All 13 slots in `KinloomUiPluginSlots` (`packages/ui/src/plugins/types.ts`) rece
 | `adminSettings` | `AdminSettingsShell` | `session`, `capabilities` | Adds admin-only panels alongside automatic `settingsSchema` forms. |
 
 UI plugins may also contribute `mediaRenderers`, `entityEditForms`, `entityCreateForms`, `provider`, `onboardingSteps` / `getOnboardingSteps`, `tutorialChapters` / `getTutorialChapters`, `documentation`, and `changelog` (`packages/ui/src/plugins/types.ts`).
+
+### Public Plugin SDK subpaths and `PluginSdkPrimitives`
+
+Extracted `@kinloom/plugin-*` packages should import public contracts and shared UI wrappers from the narrow `plugin-sdk` subpaths rather than internal package files:
+
+- **`@kinloom/core/plugin-sdk`:** Server plugin contracts, `PluginSettingsSchema` helpers, `PluginSqlMigration`, living-person privacy guards (`applyPrivacyFilter`, `resolveEffectiveLiving`, `scrubLivingNames`), MCP/WebMCP contribution types, and SSRF IP helpers.
+- **`@kinloom/server/plugin-sdk`:** HTTP primitives (`jsonResponse`, `readJsonBody`, `KinloomHttpError`), lifecycle and security event types, SQL migration validators (`validatePluginMigrations`, `assertValidPluginNamespace`), crypto/CSP helpers, and living-person server guards.
+- **`@kinloom/ui/plugin-sdk`:** `KinloomUiPlugin` types, `useKinloomPluginContext`, `useKinloomPlugins`, `ArchivalLayout` and `ArchivalPrimitives` wrappers, form/a11y hooks, and six semantic UI primitives from `PluginSdkPrimitives`: `PluginAdminPanel`, `PluginAdminFieldset`, `PluginAdminFeedbackBanner`, `PluginKpiGrid`, `PluginTopBarNavLink`, and `PluginFooterLink`.
+
+```tsx kinloom-check
+import {
+  PluginAdminFeedbackBanner,
+  PluginAdminFieldset,
+  PluginAdminPanel,
+  PluginFooterLink,
+  PluginKpiGrid,
+  PluginTopBarNavLink,
+} from '@kinloom/ui/plugin-sdk';
+import type React from 'react';
+
+export const FieldNotesAdminSummary: React.FC<{ readonly count: number }> = ({
+  count,
+}) => (
+  <PluginAdminPanel
+    heading="Archival Field Notes"
+    subtitle="Review note totals and jump to the public notes shelf."
+    headerActions={
+      <PluginTopBarNavLink to="/field-notes" active={false}>
+        Open Field Notes
+      </PluginTopBarNavLink>
+    }
+  >
+    <PluginAdminFeedbackBanner tone="info">
+      Living-person guards remain active on all write routes.
+    </PluginAdminFeedbackBanner>
+    <PluginKpiGrid
+      items={[
+        {
+          key: 'notes-total',
+          label: 'Recorded notes',
+          value: String(count),
+          meta: 'Deceased people only',
+        },
+      ]}
+    />
+    <PluginAdminFieldset
+      legend="Plugin links"
+      description="Navigate to plugin surfaces using shared shell styles."
+    >
+      <PluginFooterLink to="/field-notes">Field Notes index</PluginFooterLink>
+    </PluginAdminFieldset>
+  </PluginAdminPanel>
+);
+```
 
 ## Plugin manifest hygiene, path normalization, and settings conventions
 

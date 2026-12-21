@@ -1663,6 +1663,45 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
             body_md: prose,
           },
         },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_prefix_collision',
+          slug: 'prefix-collision',
+          expected_parent_revision_id: null,
+          summary: 'Partial ID prefix must not collide with per_arthur',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar_prefix_collision',
+            slug: 'prefix-collision',
+            title: 'Prefix Collision',
+            subject_person_id: 'per_arthur_2',
+            person_ids: ['per_arthur10', 'per_arthur_other'],
+            event_ids: [],
+            body_md: prose,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_soft_deleted',
+          slug: 'soft-deleted',
+          expected_parent_revision_id: null,
+          summary: 'Soft-deleted linked narrative must be excluded',
+          has_primary_source: false,
+          soft_delete: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_soft_deleted',
+            slug: 'soft-deleted',
+            title: 'Soft Deleted',
+            subject_person_id: 'per_arthur',
+            person_ids: ['per_arthur'],
+            event_ids: [],
+            body_md: prose,
+          },
+        },
       ],
     });
 
@@ -1741,6 +1780,58 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
     d1RoundTrips = 0;
     expect(await proxiedStore.listThreadsForEntities('narrative', [])).toEqual([]);
     expect(d1RoundTrips).toBe(0);
+
+    // Single-chunk equal-timestamp tie-breaking: thread_id ASC must be deterministic within one SQL chunk
+    await rawStore.createThreadWithOpeningComment({
+      thread_id: 'thr_tie_z',
+      entity_type: 'narrative',
+      entity_id: 'nar_tie_1',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'comment',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      created_at: '2026-06-09T10:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_tie_z',
+        thread_id: 'thr_tie_z',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Tie Z',
+        is_resolution: false,
+        created_at: '2026-06-09T10:00:00.000Z',
+      },
+    });
+    await rawStore.createThreadWithOpeningComment({
+      thread_id: 'thr_tie_a',
+      entity_type: 'narrative',
+      entity_id: 'nar_tie_2',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'comment',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      created_at: '2026-06-09T10:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_tie_a',
+        thread_id: 'thr_tie_a',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Tie A',
+        is_resolution: false,
+        created_at: '2026-06-09T10:00:00.000Z',
+      },
+    });
+    const singleChunkTie = await proxiedStore.listThreadsForEntities('narrative', ['nar_tie_1', 'nar_tie_2']);
+    expect(singleChunkTie.map((t) => t.thread_id)).toEqual(['thr_tie_a', 'thr_tie_z']);
 
     // Over-75 entity ID chunking: seed threads across 80 entity IDs (chunk 1 + chunk 2)
     const manyEntityIds = Array.from({ length: 80 }, (_, idx) => `nar_chunk_${String(idx).padStart(3, '0')}`);

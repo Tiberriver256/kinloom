@@ -204,11 +204,11 @@ Publish third-party plugins as pure ESM packages with explicit subpath `exports`
 
 ### Recommended `package.json` template
 
-Include bundled `.d.ts` type declarations, `files`, `exports`, `peerDependencies`, and standardized npm `keywords` (`kinloom-plugin`, `genealogy`, `edtf`, `gedcom`, `oral-history`) for discoverability across npm and `ecosyste.ms`:
+Include bundled `.d.ts` type declarations, `files`, `exports`, `peerDependencies`, standardized npm `keywords` (`kinloom-plugin`, `genealogy`, `edtf`, `gedcom`, `oral-history`), and—for database-backed `@kinloom/plugin-*` packages—the `kinloom` manifest block plus a `./migrations` subpath export so `kinloom migrate` discovers SQL migrations automatically:
 
 ```json
 {
-  "name": "kinloom-plugin-field-notes",
+  "name": "@kinloom/plugin-field-notes",
   "version": "1.0.0",
   "type": "module",
   "license": "MIT",
@@ -222,6 +222,11 @@ Include bundled `.d.ts` type declarations, `files`, `exports`, `peerDependencies
   ],
   "sideEffects": ["**/*.css"],
   "files": ["dist", "migrations", "versions.json"],
+  "kinloom": {
+    "pluginId": "archival-field-notes",
+    "databaseNamespace": "field_notes",
+    "migrationsExport": "./migrations"
+  },
   "exports": {
     "./server": {
       "types": "./dist/server/index.d.ts",
@@ -234,6 +239,10 @@ Include bundled `.d.ts` type declarations, `files`, `exports`, `peerDependencies
     "./cli": {
       "types": "./dist/cli/index.d.ts",
       "import": "./dist/cli/index.js"
+    },
+    "./migrations": {
+      "types": "./dist/migrations/index.d.ts",
+      "import": "./dist/migrations/index.js"
     }
   },
   "peerDependencies": {
@@ -256,6 +265,37 @@ Include bundled `.d.ts` type declarations, `files`, `exports`, `peerDependencies
     "react-router-dom": { "optional": true }
   }
 }
+```
+
+### Automatic CLI migration discovery (`kinloom` manifest and `./migrations`)
+
+When an archive runs `kinloom migrate`, the CLI scans `dependencies` and `optionalDependencies` in the archive's `package.json` for installed `@kinloom/plugin-*` packages (`packages/cli/src/commands/ops/migrate/packagePlugins.ts`). For each package whose `package.json` declares `kinloom.migrationsExport`, the CLI enforces three rules:
+
+- **`kinloom` manifest fields:** `pluginId` must be a non-empty string, `databaseNamespace` must pass `assertValidPluginNamespace()` (`/^[a-z][a-z0-9_]{1,24}$/`), and `migrationsExport` must be a relative subpath starting with `./` (typically `"./migrations"`).
+- **Package `exports` resolution:** The package `exports` map must expose the exact `migrationsExport` subpath (`import`, `node`, or `default` target) resolving to a file inside the package directory.
+- **Required `migrations` module export:** The loaded module must export a `migrations` array (either as a named export or on the default exported object) of `PluginSqlMigration` entries (`version`, `id`, `description`, `sql`) validated by `validatePluginMigrations()`. If the module also exports `pluginId` or `databaseNamespace`, they must match the `package.json` manifest exactly.
+
+```ts kinloom-check
+import type { PluginSqlMigration } from '@kinloom/core/plugin-sdk';
+
+export const pluginId = 'archival-field-notes';
+export const databaseNamespace = 'field_notes';
+
+export const migrations: readonly PluginSqlMigration[] = [
+  {
+    version: 1,
+    id: '0001_field_notes_initial',
+    description: 'Create namespaced archival field notes table.',
+    sql: `
+      CREATE TABLE IF NOT EXISTS plugin_field_notes_entries (
+        id TEXT PRIMARY KEY,
+        person_id TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
+];
 ```
 
 ### Compatibility mapping with `versions.json`

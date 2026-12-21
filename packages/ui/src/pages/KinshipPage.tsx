@@ -14,7 +14,12 @@ import layoutStyles from '../styles/Layout.module.css';
 import kinshipStyles from './KinshipPage.module.css';
 import { KinshipResultSection } from './kinship/KinshipResultSection.js';
 import { KinshipExamplesBar, KinshipSelectorCard } from './kinship/KinshipSelectorCard.js';
-import { computeKinshipPageView } from './kinship/kinshipPageHelpers.js';
+import {
+  computeKinshipFilterOptions,
+  computeKinshipPairSelection,
+  computeKinshipPathPresentation,
+  computeSelectableKinshipPeople,
+} from './kinship/kinshipPageHelpers.js';
 
 const KINSHIP_FILTER_PANEL_ID = 'kinship-relative-filter';
 
@@ -119,22 +124,61 @@ export const KinshipPage: React.FC = () => {
     [bundle]
   );
 
-  const view = useMemo(
+  const fromParam = searchParams.get('from');
+  const toParam = searchParams.get('to');
+
+  const selectablePeople = useMemo(() => computeSelectableKinshipPeople(bundle?.people), [bundle?.people]);
+
+  const { effectiveFromId, effectiveToId, personA, personB, visiblePresets, visiblePresetsKey } = useMemo(
     () =>
-      computeKinshipPageView({
-        bundle,
-        loading,
-        siteConfig,
-        searchParams,
-        personFilter,
+      computeKinshipPairSelection({
+        featuredPairs: siteConfig.featuredKinshipPairs,
+        fromParam,
+        toParam,
+        selectablePeople,
         peopleById,
         peopleBySlug,
-        placesById,
+        loading,
+        bundle,
       }),
-    [bundle, loading, siteConfig, searchParams, personFilter, peopleById, peopleBySlug, placesById]
+    [
+      siteConfig.featuredKinshipPairs,
+      fromParam,
+      toParam,
+      selectablePeople,
+      peopleById,
+      peopleBySlug,
+      loading,
+      bundle,
+    ]
   );
 
-  const canFilter = view.selectablePeople.length > 12;
+  const { result, presentation, topology, sparkline, treePathUrl } = useMemo(
+    () =>
+      computeKinshipPathPresentation({
+        bundle,
+        effectiveFromId,
+        effectiveToId,
+        personA,
+        personB,
+        peopleById,
+        placesById,
+      }),
+    [bundle, effectiveFromId, effectiveToId, personA, personB, peopleById, placesById]
+  );
+
+  const { normalizedFilter, filteredPeople, fromOptions, toOptions } = useMemo(
+    () =>
+      computeKinshipFilterOptions({
+        selectablePeople,
+        personFilter,
+        personA,
+        personB,
+      }),
+    [selectablePeople, personFilter, personA, personB]
+  );
+
+  const canFilter = selectablePeople.length > 12;
   const {
     isMobileSelectorExpanded,
     isFilterExpanded,
@@ -144,7 +188,7 @@ export const KinshipPage: React.FC = () => {
   } = useKinshipFilterControls({
     isMobile,
     canFilter,
-    normalizedFilter: view.normalizedFilter,
+    normalizedFilter,
     setPersonFilter,
     filterInputRef,
   });
@@ -191,7 +235,7 @@ export const KinshipPage: React.FC = () => {
                 cx(controlStyles, 'pill-btn'),
                 cx(
                   kinshipStyles,
-                  `kinship-filter-toggle-btn print-hide${isFilterExpanded ? ' is-open' : ''}${view.normalizedFilter ? ' is-active' : ''}`
+                  `kinship-filter-toggle-btn print-hide${isFilterExpanded ? ' is-open' : ''}${normalizedFilter ? ' is-active' : ''}`
                 )
               )}
               aria-expanded={isFilterExpanded}
@@ -212,7 +256,7 @@ export const KinshipPage: React.FC = () => {
           )}
         </section>
 
-        {view.selectablePeople.length < 2 ? (
+        {selectablePeople.length < 2 ? (
           <EmptyStateNotice
             title="At least two people are needed to compare kinship."
             body="Add more family records to trace relationships, lifespan overlap, and shared places."
@@ -231,19 +275,19 @@ export const KinshipPage: React.FC = () => {
         ) : (
           <>
             <KinshipSelectorCard
-              selectableCount={view.selectablePeople.length}
+              selectableCount={selectablePeople.length}
               filterExpanded={isFilterExpanded}
               filterPanelId={KINSHIP_FILTER_PANEL_ID}
               filterInputRef={filterInputRef}
               personFilter={personFilter}
-              normalizedFilter={view.normalizedFilter}
-              filteredCount={view.filteredPeople.length}
-              effectiveFromId={view.effectiveFromId}
-              effectiveToId={view.effectiveToId}
-              personA={view.personA}
-              personB={view.personB}
-              fromOptions={view.fromOptions}
-              toOptions={view.toOptions}
+              normalizedFilter={normalizedFilter}
+              filteredCount={filteredPeople.length}
+              effectiveFromId={effectiveFromId}
+              effectiveToId={effectiveToId}
+              personA={personA}
+              personB={personB}
+              fromOptions={fromOptions}
+              toOptions={toOptions}
               isMobile={isMobile}
               mobileSelectorExpanded={isMobileSelectorExpanded}
               onToggleMobileSelector={handleToggleMobileSelector}
@@ -253,26 +297,26 @@ export const KinshipPage: React.FC = () => {
 
             <div className={cx(kinshipStyles, 'kinship-results-flow')}>
               <KinshipExamplesBar
-                visiblePresets={view.visiblePresets}
-                visiblePresetsKey={view.visiblePresetsKey}
-                effectiveFromId={view.effectiveFromId}
-                effectiveToId={view.effectiveToId}
+                visiblePresets={visiblePresets}
+                visiblePresetsKey={visiblePresetsKey}
+                effectiveFromId={effectiveFromId}
+                effectiveToId={effectiveToId}
                 resultSectionRef={resultSectionRef}
                 onSelectPreset={syncPairToUrl}
               />
 
-              {view.result && view.personA && view.personB && view.presentation && (
+              {result && personA && personB && presentation && (
                 <KinshipResultSection
                   resultSectionRef={resultSectionRef}
-                  effectiveFromId={view.effectiveFromId}
-                  effectiveToId={view.effectiveToId}
-                  personA={view.personA}
-                  personB={view.personB}
-                  result={view.result}
-                  presentation={view.presentation}
-                  topology={view.topology}
-                  sparkline={view.sparkline}
-                  treePathUrl={view.treePathUrl}
+                  effectiveFromId={effectiveFromId}
+                  effectiveToId={effectiveToId}
+                  personA={personA}
+                  personB={personB}
+                  result={result}
+                  presentation={presentation}
+                  topology={topology}
+                  sparkline={sparkline}
+                  treePathUrl={treePathUrl}
                   peopleById={peopleById}
                   personThumbMap={personThumbMap}
                   baseUrl={baseUrl}

@@ -1263,7 +1263,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
           AND (
             (
               json_type(data_json, '$.subject_person_id') = 'text'
-              AND trim(json_extract(data_json, '$.subject_person_id'), ' ' || char(9, 10, 13)) = ?
+              AND trim(json_extract(data_json, '$.subject_person_id'), ' ' || char(9, 10, 11, 12, 13)) = ?
             )
             OR (
               json_type(data_json, '$.person_ids') = 'array'
@@ -1271,7 +1271,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
                 SELECT 1
                   FROM json_each(data_json, '$.person_ids')
                  WHERE type = 'text'
-                   AND trim(value, ' ' || char(9, 10, 13)) = ?
+                   AND trim(value, ' ' || char(9, 10, 11, 12, 13)) = ?
               )
             )
           )

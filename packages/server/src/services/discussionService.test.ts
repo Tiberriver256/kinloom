@@ -4277,6 +4277,9 @@ describe('DiscussionService and researchCompletionEmail', () => {
     await mkThread('thr_h_trimmed_array', 'narrative', 'nar_trimmed_array', '2026-06-10T14:45:00.000Z');
     await mkThread('thr_i_unrelated', 'narrative', 'nar_unrelated', '2026-06-10T15:00:00.000Z');
 
+    // 0. Empty entityIds short-circuits on InMemoryDiscussionStore
+    expect(await discussionStore.listThreadsForEntities('narrative', [])).toEqual([]);
+
     const listLinkedSpy = vi.spyOn(ports.repository, 'listLinkedNarrativesForPerson');
     const loadByTypesSpy = vi.spyOn(ports.repository, 'loadActiveEntitiesByTypes');
     const listBatchThreadsSpy = vi.spyOn(discussionStore, 'listThreadsForEntities');

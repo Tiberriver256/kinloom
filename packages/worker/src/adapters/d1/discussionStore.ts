@@ -235,7 +235,7 @@ export class D1DiscussionStore implements DiscussionStore {
           `SELECT ${THREAD_SELECT_COLUMNS}
              FROM discussion_threads
              WHERE entity_type = ? AND entity_id IN (${placeholders}) AND deleted_at IS NULL
-             ORDER BY created_at ASC`
+             ORDER BY created_at ASC, thread_id ASC`
         ).bind(entityType, ...chunk)
       );
     }
