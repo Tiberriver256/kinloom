@@ -13,6 +13,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { JSDOM } from 'jsdom';
+import { findLegacyCapabilityDrift } from '../app/lib/guideChrome.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DOCS_DIR = path.resolve(SCRIPT_DIR, '..');
@@ -853,6 +855,115 @@ async function generateContactSheet(browser, cards, outputPath) {
   await page.close();
 }
 
+const HTML_BLOCK_TAGS = new Set([
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'BR',
+  'DD',
+  'DETAILS',
+  'DIALOG',
+  'DIV',
+  'DL',
+  'DT',
+  'FIELDSET',
+  'FIGCAPTION',
+  'FIGURE',
+  'FOOTER',
+  'FORM',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'HGROUP',
+  'HR',
+  'LI',
+  'MAIN',
+  'NAV',
+  'OL',
+  'P',
+  'PRE',
+  'SECTION',
+  'TABLE',
+  'TBODY',
+  'TD',
+  'TFOOT',
+  'TH',
+  'THEAD',
+  'TITLE',
+  'TR',
+  'UL',
+]);
+
+const HTML_IGNORED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+
+export function stripHtmlToVisibleText(html) {
+  const fragment = JSDOM.fragment(String(html ?? ''));
+  const chunks = [];
+
+  function visit(node) {
+    if (node.nodeType === 3) {
+      chunks.push(node.nodeValue ?? '');
+      return;
+    }
+    if (node.nodeType !== 1 && node.nodeType !== 11) {
+      return;
+    }
+    const tagName = node.nodeType === 1 ? node.tagName.toUpperCase() : '';
+    if (HTML_IGNORED_TAGS.has(tagName)) {
+      return;
+    }
+    const isBlock = HTML_BLOCK_TAGS.has(tagName);
+    if (isBlock) {
+      chunks.push(' ');
+    }
+    for (const child of node.childNodes) {
+      visit(child);
+    }
+    if (isBlock) {
+      chunks.push(' ');
+    }
+  }
+
+  visit(fragment);
+  return chunks.join('').replace(/\s+/g, ' ').trim();
+}
+
+export function scanBuiltWebCapabilityDrift(distDir) {
+  const findings = [];
+  if (!fs.existsSync(distDir)) {
+    return findings;
+  }
+
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(abs);
+      } else if (entry.isFile() && entry.name.endsWith('.html')) {
+        const html = fs.readFileSync(abs, 'utf8');
+        const visibleText = stripHtmlToVisibleText(html);
+        const relFile = path.relative(distDir, abs).replaceAll(path.sep, '/');
+        for (const drift of findLegacyCapabilityDrift(visibleText)) {
+          findings.push({
+            file: relFile,
+            ruleId: drift.ruleId,
+            match: drift.match,
+            reason: drift.reason,
+          });
+        }
+      }
+    }
+  }
+
+  walk(distDir);
+  return findings;
+}
+
 async function auditHomeAccordionInteraction(browser, origin, args, theme, canonicalParts, contactCards) {
   const checkName = `interactive:home-accordion:${theme}`;
   const context = await browser.newContext({
@@ -1030,10 +1141,29 @@ async function run() {
     startStaticServer(args.dist, args.basePath, args.port),
   ]);
 
-  const browser = await chromium.launch({ headless: true });
+  const chromiumExecutablePath = process.env['PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH'];
+  const browser = await chromium.launch({
+    headless: true,
+    ...(chromiumExecutablePath ? { executablePath: chromiumExecutablePath } : {}),
+  });
   const errors = [];
   const results = [];
   const contactCards = [];
+
+  const driftFindings = scanBuiltWebCapabilityDrift(args.dist);
+  for (const finding of driftFindings) {
+    errors.push(
+      `[capability-drift] ${finding.file} contains banned legacy capability claim '${finding.match}': ${finding.reason}`
+    );
+  }
+  results.push({
+    check: 'static:capability-drift',
+    passed: driftFindings.length === 0,
+    errors: driftFindings.map(
+      (f) => `${f.file} contains banned legacy capability claim '${f.match}': ${f.reason}`
+    ),
+    findings: driftFindings,
+  });
 
   const viewports = [
     { name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true, themes: ['light', 'dark'] },
@@ -1403,7 +1533,10 @@ async function run() {
   }
 }
 
-run().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
+if (isMain) {
+  run().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
