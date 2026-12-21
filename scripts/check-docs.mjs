@@ -592,6 +592,26 @@ export const CHECK_GATE_INVENTORY_DOCS = [
 
 export const VITEST_PROJECT_INVENTORY_DOCS = ['docs/developers/architecture.md'];
 
+export const CORE_EXPORTS_INVENTORY_DOCS = ['docs/developers/core-sdk-reference.md'];
+
+export const PLUGIN_SDK_INVENTORY_DOCS = ['docs/developers/plugin-api-reference.md'];
+
+export const ARCHITECTURE_RULES_INVENTORY_DOCS = ['docs/developers/architecture.md'];
+
+const PLUGIN_SDK_PACKAGES = [
+  { pkgPath: 'packages/core/package.json', defaultName: '@kinloom/core' },
+  { pkgPath: 'packages/server/package.json', defaultName: '@kinloom/server' },
+  { pkgPath: 'packages/ui/package.json', defaultName: '@kinloom/ui' },
+];
+
+function formatPackageExportSpecifier(packageName, subpath) {
+  if (subpath === '.') {
+    return packageName;
+  }
+  const normalized = subpath.startsWith('./') ? subpath.slice(2) : subpath;
+  return `${packageName}/${normalized}`;
+}
+
 function isTokenBoundaryChar(ch) {
   if (!ch) {
     return true;
@@ -774,18 +794,88 @@ export function collectVitestProjects(rootDir = DEFAULT_ROOT) {
   return projects;
 }
 
+export function collectCorePackageExports(rootDir = DEFAULT_ROOT) {
+  const pkgPath = path.join(rootDir, 'packages/core/package.json');
+  if (!fs.existsSync(pkgPath)) {
+    return [];
+  }
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const packageName =
+    typeof pkg?.name === 'string' && pkg.name.trim().length > 0 ? pkg.name.trim() : '@kinloom/core';
+  const exportsField = pkg?.exports;
+  if (!exportsField || typeof exportsField !== 'object' || Array.isArray(exportsField)) {
+    return [];
+  }
+  return Object.keys(exportsField)
+    .filter((key) => key === '.' || key.startsWith('./'))
+    .map((subpath) => ({
+      subpath,
+      specifier: formatPackageExportSpecifier(packageName, subpath),
+    }))
+    .toSorted((a, b) => a.specifier.localeCompare(b.specifier));
+}
+
+export function collectPluginSdkExports(rootDir = DEFAULT_ROOT) {
+  const specifiers = [];
+  for (const entry of PLUGIN_SDK_PACKAGES) {
+    const absPath = path.join(rootDir, entry.pkgPath);
+    if (!fs.existsSync(absPath)) {
+      continue;
+    }
+    const pkg = JSON.parse(fs.readFileSync(absPath, 'utf8'));
+    const exportsField = pkg?.exports;
+    if (!exportsField || typeof exportsField !== 'object' || Array.isArray(exportsField)) {
+      continue;
+    }
+    if ('./plugin-sdk' in exportsField) {
+      const packageName =
+        typeof pkg?.name === 'string' && pkg.name.trim().length > 0 ? pkg.name.trim() : entry.defaultName;
+      specifiers.push(formatPackageExportSpecifier(packageName, './plugin-sdk'));
+    }
+  }
+  return specifiers.toSorted();
+}
+
+export function collectArchitectureRuleIds(rootDir = DEFAULT_ROOT) {
+  const archScriptPath = path.join(rootDir, 'scripts/check-architecture.mjs');
+  if (!fs.existsSync(archScriptPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(archScriptPath, 'utf8');
+  const rules = new Set();
+
+  const directCallRe = /\baddViolation\s*\(\s*['"]([a-z0-9-]+)['"]/g;
+  let match;
+  while ((match = directCallRe.exec(source)) !== null) {
+    rules.add(match[1]);
+  }
+
+  const tupleRuleRe = /\[\s*['"]([a-z0-9-]+)['"]\s*,\s*\//g;
+  while ((match = tupleRuleRe.exec(source)) !== null) {
+    rules.add(match[1]);
+  }
+
+  return [...rules].toSorted();
+}
+
 export function checkDocInventoryParity(
   rootDir = DEFAULT_ROOT,
   {
     workspaceDocs = WORKSPACE_INVENTORY_DOCS,
     checkGateDocs = CHECK_GATE_INVENTORY_DOCS,
     vitestProjectDocs = VITEST_PROJECT_INVENTORY_DOCS,
+    coreExportDocs = CORE_EXPORTS_INVENTORY_DOCS,
+    pluginSdkDocs = PLUGIN_SDK_INVENTORY_DOCS,
+    architectureRuleDocs = ARCHITECTURE_RULES_INVENTORY_DOCS,
   } = {}
 ) {
   const violations = [];
   const workspaces = collectWorkspaceInventory(rootDir);
   const checkGates = collectCheckGates(rootDir);
   const vitestProjects = collectVitestProjects(rootDir);
+  const coreExports = collectCorePackageExports(rootDir);
+  const pluginSdkExports = collectPluginSdkExports(rootDir);
+  const architectureRuleIds = collectArchitectureRuleIds(rootDir);
   const contentCache = new Map();
 
   function readDoc(relFile) {
@@ -865,6 +955,81 @@ export function checkDocInventoryParity(
             file: relFile,
             line: 1,
             message: `Core doc '${relFile}' does not document Vitest project '${project}'.`,
+          });
+        }
+      }
+    }
+  }
+
+  if (coreExports.length > 0) {
+    for (const relFile of coreExportDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for @kinloom/core export verification.`,
+        });
+        continue;
+      }
+      for (const entry of coreExports) {
+        if (!mentionsToken(content, entry.specifier)) {
+          violations.push({
+            rule: 'missing-core-export-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document @kinloom/core export '${entry.specifier}' ('${entry.subpath}').`,
+          });
+        }
+      }
+    }
+  }
+
+  if (pluginSdkExports.length > 0) {
+    for (const relFile of pluginSdkDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for Plugin SDK subpath verification.`,
+        });
+        continue;
+      }
+      for (const specifier of pluginSdkExports) {
+        if (!mentionsToken(content, specifier)) {
+          violations.push({
+            rule: 'missing-plugin-sdk-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document Plugin SDK subpath '${specifier}'.`,
+          });
+        }
+      }
+    }
+  }
+
+  if (architectureRuleIds.length > 0) {
+    for (const relFile of architectureRuleDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for architecture rule verification.`,
+        });
+        continue;
+      }
+      for (const ruleId of architectureRuleIds) {
+        if (!content.includes(`\`${ruleId}\``)) {
+          violations.push({
+            rule: 'missing-architecture-rule-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document architecture rule '${ruleId}'.`,
           });
         }
       }

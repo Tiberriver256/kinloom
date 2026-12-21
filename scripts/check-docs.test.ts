@@ -8,7 +8,10 @@ import {
   checkDocsHubCoverage,
   checkMarkdownLinks,
   checkSyntheticEmailDomains,
+  collectArchitectureRuleIds,
   collectCheckGates,
+  collectCorePackageExports,
+  collectPluginSdkExports,
   collectVitestProjects,
   collectWorkspaceInventory,
   extractHeadingSlugs,
@@ -414,5 +417,142 @@ describe('scripts/check-docs.mjs', () => {
         expect.objectContaining({ rule: 'companion-guide-stale-ui-label' }),
       ])
     );
+  });
+
+  it('collects core exports, plugin-sdk subpaths, and architecture rule IDs and passes when documented', () => {
+    const repoDir = createTempRepo({
+      'packages/core/package.json': JSON.stringify({
+        name: '@kinloom/core',
+        exports: {
+          '.': { import: './dist/index.js' },
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+          './schemas': { import: './dist/schemas/index.js' },
+          './schemas/bundle-lazy': { import: './dist/schemas/bundleLazy.js' },
+        },
+      }),
+      'packages/server/package.json': JSON.stringify({
+        name: '@kinloom/server',
+        exports: {
+          '.': { import: './dist/index.js' },
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+        },
+      }),
+      'packages/ui/package.json': JSON.stringify({
+        name: '@kinloom/ui',
+        exports: {
+          '.': { import: './dist/index.js' },
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+        },
+      }),
+      'scripts/check-architecture.mjs': [
+        "addViolation('no-server-core-plugin-import', file, 1, 'msg');",
+        "addViolation('tracked-ui-lazy-import', file, 2, 'msg');",
+        'const CODE_ESCAPE_RULES = [',
+        "  ['no-explicit-any', /any/g, 'Disallowed any'],",
+        '];',
+      ].join('\n'),
+      'docs/developers/core-sdk-reference.md':
+        'Entrypoints: `@kinloom/core`, `@kinloom/core/plugin-sdk`, `@kinloom/core/schemas`, `@kinloom/core/schemas/bundle-lazy`.',
+      'docs/developers/plugin-api-reference.md':
+        'SDKs: `@kinloom/core/plugin-sdk`, `@kinloom/server/plugin-sdk`, `@kinloom/ui/plugin-sdk`.',
+      'docs/developers/architecture.md':
+        'Rules: `no-server-core-plugin-import`, `tracked-ui-lazy-import`, `no-explicit-any`.',
+    });
+
+    expect(collectCorePackageExports(repoDir)).toEqual([
+      { subpath: '.', specifier: '@kinloom/core' },
+      { subpath: './plugin-sdk', specifier: '@kinloom/core/plugin-sdk' },
+      { subpath: './schemas', specifier: '@kinloom/core/schemas' },
+      { subpath: './schemas/bundle-lazy', specifier: '@kinloom/core/schemas/bundle-lazy' },
+    ]);
+    expect(collectPluginSdkExports(repoDir)).toEqual([
+      '@kinloom/core/plugin-sdk',
+      '@kinloom/server/plugin-sdk',
+      '@kinloom/ui/plugin-sdk',
+    ]);
+    expect(collectArchitectureRuleIds(repoDir)).toEqual([
+      'no-explicit-any',
+      'no-server-core-plugin-import',
+      'tracked-ui-lazy-import',
+    ]);
+    expect(checkDocInventoryParity(repoDir)).toEqual([]);
+  });
+
+  it('flags undocumented core exports, plugin-sdk subpaths, and architecture rules with actionable rule IDs', () => {
+    const repoDir = createTempRepo({
+      'packages/core/package.json': JSON.stringify({
+        name: '@kinloom/core',
+        exports: {
+          '.': { import: './dist/index.js' },
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+          './schemas': { import: './dist/schemas/index.js' },
+          './schemas/bundle-lazy': { import: './dist/schemas/bundleLazy.js' },
+        },
+      }),
+      'packages/server/package.json': JSON.stringify({
+        name: '@kinloom/server',
+        exports: {
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+        },
+      }),
+      'packages/ui/package.json': JSON.stringify({
+        name: '@kinloom/ui',
+        exports: {
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+        },
+      }),
+      'scripts/check-architecture.mjs': [
+        "addViolation('no-server-core-plugin-import', file, 1, 'msg');",
+        "addViolation('tracked-ui-lazy-import', file, 2, 'msg');",
+        'const COMMENT_ESCAPE_RULES = [',
+        "  ['no-ts-ignore', /@ts-ignore/g, 'Disallowed'],",
+        '];',
+      ].join('\n'),
+      // Notice: mentions @kinloom/core/schemas/bundle-lazy but omits @kinloom/core/schemas and @kinloom/core/plugin-sdk
+      'docs/developers/core-sdk-reference.md':
+        'Entrypoints: `@kinloom/core` and `@kinloom/core/schemas/bundle-lazy`.',
+      'docs/developers/plugin-api-reference.md':
+        'SDKs: `@kinloom/core/plugin-sdk` and `@kinloom/server/plugin-sdk`.',
+      'docs/developers/architecture.md': 'Rules: `no-server-core-plugin-import`.',
+    });
+
+    const violations = checkDocInventoryParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-core-export-doc',
+        file: 'docs/developers/core-sdk-reference.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/core-sdk-reference.md' does not document @kinloom/core export '@kinloom/core/plugin-sdk' ('./plugin-sdk').",
+      },
+      {
+        rule: 'missing-core-export-doc',
+        file: 'docs/developers/core-sdk-reference.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/core-sdk-reference.md' does not document @kinloom/core export '@kinloom/core/schemas' ('./schemas').",
+      },
+      {
+        rule: 'missing-plugin-sdk-doc',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/plugin-api-reference.md' does not document Plugin SDK subpath '@kinloom/ui/plugin-sdk'.",
+      },
+      {
+        rule: 'missing-architecture-rule-doc',
+        file: 'docs/developers/architecture.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/architecture.md' does not document architecture rule 'no-ts-ignore'.",
+      },
+      {
+        rule: 'missing-architecture-rule-doc',
+        file: 'docs/developers/architecture.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/architecture.md' does not document architecture rule 'tracked-ui-lazy-import'.",
+      },
+    ]);
   });
 });

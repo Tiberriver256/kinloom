@@ -4,9 +4,19 @@ This reference is for developers writing custom plugins for Kinloom (`Tiberriver
 
 ## Plugin API surface reference
 
-Kinloom plugins stay off by default and extend up to four workspace surfaces: `@kinloom/server` (HTTP routes, lifecycle hooks, settings, and scoped SQL tables), `@kinloom/worker` (Cloudflare Workers wiring), `@kinloom/ui` (React routes, named slots, media renderers, form overrides, onboarding, and tutorials), and `@kinloom/cli` (subcommands, audit checks, and verify checks). The compiled TypeScript block below shows the complete factory and hook surface across `@kinloom/server`, `@kinloom/ui`, and `@kinloom/cli`:
+Kinloom plugins stay off by default and extend up to four workspace surfaces: `@kinloom/server` (HTTP routes, lifecycle hooks, settings, and scoped SQL tables), `@kinloom/worker` (Cloudflare Workers wiring), `@kinloom/ui` (React routes, named slots, media renderers, form overrides, onboarding, and tutorials), and `@kinloom/cli` (subcommands, audit checks, and verify checks). Extracted plugins should import shared contracts from the narrow public SDK subpaths—`@kinloom/core/plugin-sdk`, `@kinloom/server/plugin-sdk`, and `@kinloom/ui/plugin-sdk`—rather than internal package paths.
+
+| Plugin SDK subpath | Package | Primary exports |
+| --- | --- | --- |
+| `@kinloom/core/plugin-sdk` | `@kinloom/core` | `KinloomServerPlugin`, `KinloomServerPluginContext`, `PluginSettingsSchema`, `PluginSqlMigration`, `applyPrivacyFilter`, `scrubLivingNames`, MCP/WebMCP contribution types, and SSRF IP policy helpers. |
+| `@kinloom/server/plugin-sdk` | `@kinloom/server` | `KinloomServerPlugin`, `KinloomHttpError`, `jsonResponse`, `readJsonBody`, `validatePluginMigrations`, `assertValidPluginNamespace`, `ServerDocumentContributions`, `ServerSecurityEvent`, crypto/CSP helpers, and `PageVisitStatsStore`. |
+| `@kinloom/ui/plugin-sdk` | `@kinloom/ui` | `KinloomUiPlugin`, `KinloomUiPluginSlotContext`, `useKinloomPluginContext`, `useKinloomPlugins`, `ArchivalLayout` and `ArchivalPrimitives` wrappers, a11y hooks, and all six `PluginSdkPrimitives` components. |
+
+The compiled TypeScript block below shows the complete factory and hook surface across `@kinloom/core/plugin-sdk`, `@kinloom/server/plugin-sdk`, `@kinloom/ui/plugin-sdk`, and `@kinloom/cli`:
 
 ```ts kinloom-check
+import { EXIT_OK, type KinloomCliPlugin } from '@kinloom/cli';
+import type { RevisionId, RevisionRecord } from '@kinloom/core';
 import type {
   KinloomServerPluginContext,
   KinloomServerPluginReadonlySettingsContext,
@@ -17,20 +27,20 @@ import type {
   PluginSettingsSchema,
   PluginSqlMigration,
   PluginStatusProbeResult,
-  RevisionId,
-  RevisionRecord,
-} from '@kinloom/core';
+} from '@kinloom/core/plugin-sdk';
+import type { ServerPluginObservabilityFlags } from '@kinloom/server';
 import type {
   KinloomServerPlugin,
   ServerDocumentContributions,
-  ServerPluginObservabilityFlags,
   ServerRequestErrorEvent,
   ServerRequestResponseEvent,
   ServerRequestStartEvent,
   ServerSecurityEvent,
-} from '@kinloom/server';
-import type { KinloomUiPlugin, KinloomUiPluginSlotContext } from '@kinloom/ui';
-import { EXIT_OK, type KinloomCliPlugin } from '@kinloom/cli';
+} from '@kinloom/server/plugin-sdk';
+import type {
+  KinloomUiPlugin,
+  KinloomUiPluginSlotContext,
+} from '@kinloom/ui/plugin-sdk';
 import { z } from 'zod';
 
 export const CitationPluginOptionsSchema = z.object({
@@ -364,6 +374,53 @@ All four request-lifecycle hooks below are fault-isolated: thrown errors are for
 - **When:** `getOnboardingSteps(ctx)` and `getTutorialChapters(ctx)` run at runtime when archive session, role, or bundle state changes. Invalid, un-namespaced, `core:`-prefixed, duplicate, or throwing dynamic entries are dropped safely.
 - **Why:** Contribute role-scoped onboarding steps (`<pluginId>:<slug>`) and interactive tutorial chapters (`<pluginId>:<slug>`) that adapt to live archive data.
 - **Options / Types:** `getOnboardingSteps(ctx: KinloomOnboardingContext)` and `getTutorialChapters(ctx: KinloomTutorialContext)`. **Added in:** `@kinloom/ui` `0.78.0`.
+
+### Shared UI primitives (`PluginSdkPrimitives` in `@kinloom/ui/plugin-sdk`)
+
+`@kinloom/ui/plugin-sdk` exports six semantic layout and chrome primitives (`packages/ui/src/components/PluginSdkPrimitives.tsx`) so external UI plugins match core Admin, top-bar, and footer styling without importing internal CSS modules:
+
+| Component | Key props | Description |
+| --- | --- | --- |
+| `PluginAdminPanel` | `heading`, `subtitle?`, `headerActions?`, `headingId?`, `dataTestId?`, `children` | Accessible `<section>` panel for `adminSettings` slots with automatic `aria-labelledby` wiring. |
+| `PluginAdminFieldset` | `legend`, `description?`, `disabled?`, `className?`, `children` | Styled `<fieldset>` and `<legend>` grouping related admin controls. |
+| `PluginAdminFeedbackBanner` | `tone?` (`'info' \| 'success' \| 'error'`), `role?` (`'status' \| 'alert'`), `children` | Status or alert banner defaulting `role="alert"` for errors and `role="status"` otherwise. |
+| `PluginKpiGrid` | `items: readonly PluginKpiItem[]` (`key`, `label`, `value`, `meta?`, `valueTestId?`, `translateValue?`) | Responsive metric card grid for plugin summaries and counters. |
+| `PluginTopBarNavLink` | `to`, `active?`, `variant?` (`'desktop' \| 'mobile'`), `icon?`, `children` | Router link styled for `topBarNav` desktop pills and `topBarMobileMenu` drawer items. |
+| `PluginFooterLink` | `to`, `active?`, `external?`, `className?`, `children` | Quiet colophon or disclosure link for the `footer` slot supporting internal and external URLs. |
+
+```tsx kinloom-check
+import {
+  PluginAdminFeedbackBanner,
+  PluginAdminFieldset,
+  PluginAdminPanel,
+  PluginFooterLink,
+  PluginKpiGrid,
+  PluginTopBarNavLink,
+} from '@kinloom/ui/plugin-sdk';
+import type React from 'react';
+
+export const CitationSdkPrimitivesSample: React.FC = () => (
+  <PluginAdminPanel
+    heading="Citation notes status"
+    subtitle="Configured through @kinloom/ui/plugin-sdk primitives."
+    headerActions={
+      <PluginTopBarNavLink to="/citation-notes" variant="desktop">
+        Citation notes
+      </PluginTopBarNavLink>
+    }
+  >
+    <PluginAdminFeedbackBanner tone="success">
+      Plugin routes are ready.
+    </PluginAdminFeedbackBanner>
+    <PluginKpiGrid
+      items={[{ key: 'total', label: 'Citation notes', value: '12' }]}
+    />
+    <PluginAdminFieldset legend="Footer disclosure">
+      <PluginFooterLink to="/citation-notes">Citation policy</PluginFooterLink>
+    </PluginAdminFieldset>
+  </PluginAdminPanel>
+);
+```
 
 ## Named UI slots contract (`KinloomUiPluginSlots`)
 
