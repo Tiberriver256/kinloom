@@ -86,12 +86,15 @@ function resolveVolumePlanForFormat(
   formatId: UiBookDownloadFormat,
   branchId: string
 ): UiBookVolumePlan | null {
-  if (!status || formatId === 'epub') {
+  if (!status) {
     return null;
   }
   const byFmt = status.volume_plans_by_format?.[formatId]?.[branchId];
   if (byFmt) {
     return byFmt;
+  }
+  if (formatId === 'epub') {
+    return null;
   }
   const byBranch = status.volume_plans_by_branch?.[branchId];
   if (byBranch) {
@@ -105,12 +108,12 @@ function formatEditionBadgeLabel(
   formatId: UiBookDownloadFormat,
   branchId: string
 ): string {
+  const plan = resolveVolumePlanForFormat(status, formatId, branchId);
+  if (plan?.is_multi_volume && plan.total_volumes > 1) {
+    return `${plan.total_volumes} volumes`;
+  }
   if (formatId === 'epub') {
     return 'Single e-book';
-  }
-  const plan = resolveVolumePlanForFormat(status, formatId, branchId);
-  if (plan?.is_multi_volume) {
-    return `${plan.total_volumes} volumes`;
   }
   return '1 volume';
 }
@@ -248,6 +251,18 @@ const BookDownloadArtifactsSection: React.FC<{
             Download Kindle EPUB ({formatFileSizeKb(artifacts.epub_bytes ?? 0)})
           </a>
         </div>
+        <p className={cx(styles, 'bp-epub-hint')}>
+          Open this .epub file in Apple Books, or send it with the Send to Kindle app or{' '}
+          <a
+            href="https://www.amazon.com/sendtokindle"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cx(styles, 'bp-tracking-link')}
+          >
+            amazon.com/sendtokindle
+          </a>
+          .
+        </p>
       </div>
     );
   }
@@ -319,6 +334,129 @@ type VolumeArtifactLookup = (
   volNumber: number
 ) => { readonly artifacts: UiBookCompileResponse['artifacts']; readonly pageCount: number | null } | null;
 
+function formatVolumeCompileLabel(
+  vol: UiBookVolumePlanEntry,
+  isEpub: boolean,
+  isActiveVolume: boolean
+): string {
+  const unit = isEpub ? `Volume ${vol.volume_number}` : `Vol. ${vol.roman_numeral}`;
+  return isActiveVolume ? `Generating ${unit}…` : `Generate ${unit}`;
+}
+
+const BookVolumeCardActions: React.FC<{
+  readonly vol: UiBookVolumePlanEntry;
+  readonly format: UiBookDownloadFormat;
+  readonly filePrefix: string;
+  readonly displayPages: number;
+  readonly ready: ReturnType<VolumeArtifactLookup>;
+  readonly canCompile: boolean;
+  readonly compiling: boolean;
+  readonly isActiveVolume: boolean;
+  readonly onCompileVolume: (volNumber: number) => void;
+  readonly onReadPdf: (selection: BookPdfReaderSelection) => void;
+}> = ({
+  vol,
+  format,
+  filePrefix,
+  displayPages,
+  ready,
+  canCompile,
+  compiling,
+  isActiveVolume,
+  onCompileVolume,
+  onReadPdf,
+}) => {
+  const isEpub = format === 'epub';
+  if (!ready) {
+    if (!canCompile) {
+      return null;
+    }
+    return (
+      <button
+        type="button"
+        className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+        data-testid={`member-book-volume-${vol.volume_number}-compile-btn`}
+        disabled={compiling}
+        onClick={() => {
+          onCompileVolume(vol.volume_number);
+        }}
+      >
+        {formatVolumeCompileLabel(vol, isEpub, isActiveVolume)}
+      </button>
+    );
+  }
+
+  if (isEpub && ready.artifacts.epub_url) {
+    const epubFilename = `kinloom-family-book-vol-${String(vol.volume_number).padStart(2, '0')}.epub`;
+    return (
+      <a
+        href={ready.artifacts.epub_url}
+        download={epubFilename}
+        className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+        data-testid={`member-book-volume-${vol.volume_number}-download-epub`}
+      >
+        Volume {vol.volume_number} of {vol.total_volumes} ({formatFileSizeKb(ready.artifacts.epub_bytes ?? 0)}
+        )
+      </a>
+    );
+  }
+
+  const formatMeta = getFormatMeta(format);
+  const interiorFilename = `${filePrefix}-vol-${vol.volume_number}-interior.pdf`;
+  const coverFilename = `${filePrefix}-vol-${vol.volume_number}-cover.pdf`;
+
+  return (
+    <>
+      <button
+        type="button"
+        className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+        data-testid={`member-book-volume-${vol.volume_number}-read-interior`}
+        onClick={() => {
+          onReadPdf({
+            url: ready.artifacts.interior_pdf_url,
+            filename: interiorFilename,
+            title: vol.title,
+            subtitle: `${formatMeta.label} · ${displayPages} pages`,
+          });
+        }}
+      >
+        Read in browser
+      </button>
+      <a
+        href={ready.artifacts.interior_pdf_url}
+        download={interiorFilename}
+        className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+        data-testid={`member-book-volume-${vol.volume_number}-download-interior`}
+      >
+        Download Interior ({formatFileSizeKb(ready.artifacts.interior_bytes)})
+      </a>
+      <button
+        type="button"
+        className={cx(styles, 'bp-subtle-btn')}
+        data-testid={`member-book-volume-${vol.volume_number}-read-cover`}
+        onClick={() => {
+          onReadPdf({
+            url: ready.artifacts.cover_pdf_url,
+            filename: coverFilename,
+            title: `${vol.title} — Wraparound Cover`,
+            subtitle: formatMeta.label,
+          });
+        }}
+      >
+        Preview Cover
+      </button>
+      <a
+        href={ready.artifacts.cover_pdf_url}
+        download={coverFilename}
+        className={cx(styles, 'bp-subtle-link')}
+        data-testid={`member-book-volume-${vol.volume_number}-download-cover`}
+      >
+        Download Cover ({formatFileSizeKb(ready.artifacts.cover_bytes)})
+      </a>
+    </>
+  );
+};
+
 const BookVolumeCard: React.FC<{
   readonly vol: UiBookVolumePlanEntry;
   readonly format: UiBookDownloadFormat;
@@ -344,10 +482,8 @@ const BookVolumeCard: React.FC<{
   onCompileVolume,
   onReadPdf,
 }) => {
+  const isEpub = format === 'epub';
   const displayPages = ready?.pageCount ?? vol.estimated_pages;
-  const formatMeta = getFormatMeta(format);
-  const interiorFilename = `${filePrefix}-vol-${vol.volume_number}-interior.pdf`;
-  const coverFilename = `${filePrefix}-vol-${vol.volume_number}-cover.pdf`;
   return (
     <li
       className={cx(styles, ready ? 'bp-volume-card bp-volume-card-ready' : 'bp-volume-card')}
@@ -356,9 +492,11 @@ const BookVolumeCard: React.FC<{
       <div className={cx(styles, 'bp-volume-card-header')}>
         <h3 className={cx(styles, 'bp-volume-card-title')}>{vol.title}</h3>
         <div className={cx(styles, 'bp-volume-card-meta')}>
-          <span className={cx(styles, 'bp-volume-pill')}>
-            {ready ? `${displayPages} pages` : `~${displayPages} pages`}
-          </span>
+          {!isEpub && (
+            <span className={cx(styles, 'bp-volume-pill')}>
+              {ready ? `${displayPages} pages` : `~${displayPages} pages`}
+            </span>
+          )}
           <span className={cx(styles, 'bp-volume-pill')}>{vol.people_count} people</span>
           {ready && <span className={cx(styles, 'bp-volume-pill bp-volume-pill-ready')}>Ready</span>}
         </div>
@@ -375,72 +513,18 @@ const BookVolumeCard: React.FC<{
       )}
 
       <div className={cx(styles, 'bp-volume-card-actions')}>
-        {ready ? (
-          <>
-            <button
-              type="button"
-              className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-              data-testid={`member-book-volume-${vol.volume_number}-read-interior`}
-              onClick={() => {
-                onReadPdf({
-                  url: ready.artifacts.interior_pdf_url,
-                  filename: interiorFilename,
-                  title: vol.title,
-                  subtitle: `${formatMeta.label} · ${displayPages} pages`,
-                });
-              }}
-            >
-              Read in browser
-            </button>
-            <a
-              href={ready.artifacts.interior_pdf_url}
-              download={interiorFilename}
-              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
-              data-testid={`member-book-volume-${vol.volume_number}-download-interior`}
-            >
-              Download Interior ({formatFileSizeKb(ready.artifacts.interior_bytes)})
-            </a>
-            <button
-              type="button"
-              className={cx(styles, 'bp-subtle-btn')}
-              data-testid={`member-book-volume-${vol.volume_number}-read-cover`}
-              onClick={() => {
-                onReadPdf({
-                  url: ready.artifacts.cover_pdf_url,
-                  filename: coverFilename,
-                  title: `${vol.title} — Wraparound Cover`,
-                  subtitle: formatMeta.label,
-                });
-              }}
-            >
-              Preview Cover
-            </button>
-            <a
-              href={ready.artifacts.cover_pdf_url}
-              download={coverFilename}
-              className={cx(styles, 'bp-subtle-link')}
-              data-testid={`member-book-volume-${vol.volume_number}-download-cover`}
-            >
-              Download Cover ({formatFileSizeKb(ready.artifacts.cover_bytes)})
-            </a>
-          </>
-        ) : (
-          canCompile && (
-            <button
-              type="button"
-              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
-              data-testid={`member-book-volume-${vol.volume_number}-compile-btn`}
-              disabled={compiling}
-              onClick={() => {
-                onCompileVolume(vol.volume_number);
-              }}
-            >
-              {isActiveVolume
-                ? `Generating Vol. ${vol.roman_numeral}…`
-                : `Generate Vol. ${vol.roman_numeral}`}
-            </button>
-          )
-        )}
+        <BookVolumeCardActions
+          vol={vol}
+          format={format}
+          filePrefix={filePrefix}
+          displayPages={displayPages}
+          ready={ready}
+          canCompile={canCompile}
+          compiling={compiling}
+          isActiveVolume={isActiveVolume}
+          onCompileVolume={onCompileVolume}
+          onReadPdf={onReadPdf}
+        />
       </div>
     </li>
   );
@@ -488,11 +572,14 @@ const BookVolumeRosterSection: React.FC<{
     <div className={cx(styles, 'bp-volume-section')} data-testid="member-book-volume-roster">
       <div className={cx(styles, 'bp-volume-summary')}>
         <p className={cx(styles, 'bp-volume-summary-title')}>
-          {volumePlan.total_volumes}-Volume Print Set · ~{volumePlan.total_estimated_pages} pages total
+          {format === 'epub'
+            ? `${volumePlan.total_volumes}-Volume E-Book Set`
+            : `${volumePlan.total_volumes}-Volume Print Set · ~${volumePlan.total_estimated_pages} pages total`}
         </p>
         <p className={cx(styles, 'bp-volume-summary-desc')}>
-          Automatically organized along natural lineage and generational boundaries so every volume prints and
-          binds cleanly with its own cover, photo plates, gazetteer, endnotes, and index.
+          {format === 'epub'
+            ? 'Each volume stays under 50 MB for the Send to Kindle app and Apple Books. Send them one at a time.'
+            : 'Automatically organized along natural lineage and generational boundaries so every volume prints and binds cleanly with its own cover, photo plates, gazetteer, endnotes, and index.'}
         </p>
       </div>
 
@@ -816,9 +903,7 @@ const BookDownloadReadyBody: React.FC<{
   onReadPdf,
 }) => {
   const availableFormats = resolveAvailableFormats(status, canCompile);
-  const isMultiVolumePdf = Boolean(
-    selectedFormat !== 'epub' && activeVolumePlan?.is_multi_volume && activeVolumePlan.volumes.length > 1
-  );
+  const isMultiVolume = Boolean(activeVolumePlan?.is_multi_volume && activeVolumePlan.volumes.length > 1);
   const epubAvailable = availableFormats.some((fmt) => fmt.id === 'epub');
   const compileStatusAnnouncement = useBookCompileStatusAnnouncement({
     compiling,
@@ -874,7 +959,7 @@ const BookDownloadReadyBody: React.FC<{
         </div>
       )}
 
-      {isMultiVolumePdf && activeVolumePlan ? (
+      {isMultiVolume && activeVolumePlan ? (
         <BookVolumeRosterSection
           format={selectedFormat}
           volumePlan={activeVolumePlan}
@@ -1067,7 +1152,7 @@ function useBookDownloadController() {
           },
         }
       );
-      if (selectedFormat !== 'epub' && (res.total_volumes ?? 1) > 1 && res.volume_number) {
+      if ((res.total_volumes ?? 1) > 1 && res.volume_number) {
         const volKey = `${selectedFormat}::${selectedBranchId}::vol-${res.volume_number}`;
         setCompiledByKey((prev) => ({ ...prev, [volKey]: res }));
         void refreshMemberStatusSilently();

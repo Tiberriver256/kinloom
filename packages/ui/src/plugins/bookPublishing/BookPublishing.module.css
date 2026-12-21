@@ -1411,6 +1411,85 @@
   flex: 0 0 auto;
 }
 
+.bp-epub-hint {
+  margin: 8px 0 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.5;
+  max-width: 64ch;
+}
+
+.bp-epub-multivolume {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+}
+
+.bp-epub-multivolume-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bp-epub-volume-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bp-epub-volume-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  background: var(--surface-subtle);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+}
+
+.bp-epub-volume-copy {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.bp-epub-volume-title {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--surface-header);
+  line-height: 1.35;
+}
+
+.bp-epub-bundle-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding-top: 12px;
+  border-top: var(--border-width-thin) solid var(--border-decorative);
+}
+
+.bp-epub-bundle-note {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+  flex: 1 1 240px;
+}
+
 /* Lazy-Loaded Inline PDF Preview Modal */
 .bp-reader-backdrop {
   position: fixed;

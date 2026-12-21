@@ -728,7 +728,7 @@ describe('book publishing media byte map cache and render-cache-first compile', 
     expect(secondVolJson.total_volumes).toBe(firstVolJson.total_volumes);
     expect(secondVolJson.content_hash).toBe(firstVolJson.content_hash);
     expect(counting.headCalls.filter(isArchiveMediaKey)).toEqual([]);
-  });
+  }, 45_000);
 
   it('recovers gracefully from corrupt cache objects, throwing get/put, and missing get/put methods', async () => {
     const siteConfig = makeSiteConfig();

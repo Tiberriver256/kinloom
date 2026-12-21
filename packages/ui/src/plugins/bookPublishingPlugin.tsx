@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import {
   type BookPublishingClient,
@@ -5,6 +6,7 @@ import {
   createStaticBookPublishingClient,
   type StaticBookPublishingClientOptions,
 } from '../adapters/bookPublishingClient.js';
+import { lazyImport } from '../components/lazyImport.js';
 
 export {
   type BookPublishingClient,
@@ -13,11 +15,19 @@ export {
 };
 
 import { KINLOOM_UI_VERSION } from '../version.js';
-import { BookDownloadPage } from './bookPublishing/BookDownloadPage.js';
-import { BookPublishingAdminPanel } from './bookPublishing/BookPublishingAdminPanel.js';
 import { bindBookPublishingProvider } from './bookPublishing/BookPublishingContext.js';
 import { IndexBookWidget } from './bookPublishing/IndexBookWidget.js';
 import type { KinloomUiPlugin, KinloomUiPluginNavMinRole, KinloomUiPluginSlotContext } from './types.js';
+
+const LazyBookDownloadPage = lazyImport(async () => {
+  const mod = await import('./bookPublishing/BookDownloadPage.js');
+  return { default: mod.BookDownloadPage };
+});
+
+const LazyBookPublishingAdminPanel = lazyImport(async () => {
+  const mod = await import('./bookPublishing/BookPublishingAdminPanel.js');
+  return { default: mod.BookPublishingAdminPanel };
+});
 
 export const BOOK_PUBLISHING_UI_PLUGIN_ID = 'kinloom-book-publishing-ui';
 
@@ -120,14 +130,18 @@ export function createBookPublishingPlugin(options: BookPublishingUiPluginOption
         navMatchPrefix: '/books',
         navIcon: FamilyBookIcon,
         navMinRole: options.navMinRole ?? 'public',
-        component: BookDownloadPage,
+        component: LazyBookDownloadPage,
       },
     ],
     slots: {
       ...(showIndexWidget ? { indexWidgets: () => <IndexBookWidget /> } : {}),
       footer: () => <Link to="/books">Family Book</Link>,
       adminSettings: (ctx: KinloomUiPluginSlotContext) =>
-        ctx.capabilities.canManageSite ? <BookPublishingAdminPanel /> : null,
+        ctx.capabilities.canManageSite ? (
+          <Suspense fallback={null}>
+            <LazyBookPublishingAdminPanel />
+          </Suspense>
+        ) : null,
     },
   };
 }

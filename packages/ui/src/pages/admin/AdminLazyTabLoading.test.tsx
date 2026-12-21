@@ -20,6 +20,7 @@ import type { BookPublishingClient } from '../../adapters/bookPublishingClient.j
 import type { ObservabilityStatsClient } from '../../adapters/observabilityStatsClient.js';
 import type { OpenFinanceClient } from '../../adapters/openFinanceClient.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import { PENDING_DYNAMIC_IMPORTS_KEY } from '../../lib/trackedImport.js';
 import { createBookPublishingPlugin } from '../../plugins/bookPublishingPlugin.js';
 import { createObservabilityStatsPlugin } from '../../plugins/observabilityStatsPlugin.js';
 import { createOpenFinancePlugin } from '../../plugins/openFinancePlugin.js';
@@ -386,12 +387,22 @@ async function mountAdminRoute(initialEntry: string, harness: ReturnType<typeof 
     );
     await flushMicrotasks();
   });
+  await act(async () => {
+    await flushMicrotasks();
+  });
 
   return container;
 }
 
 async function flushMicrotasks(): Promise<void> {
+  const host = globalThis as typeof globalThis & {
+    [PENDING_DYNAMIC_IMPORTS_KEY]?: Set<Promise<unknown>>;
+  };
   for (let i = 0; i < 8; i += 1) {
+    const pending = host[PENDING_DYNAMIC_IMPORTS_KEY];
+    if (pending && pending.size > 0) {
+      await Promise.allSettled([...pending]);
+    }
     await Promise.resolve();
   }
 }

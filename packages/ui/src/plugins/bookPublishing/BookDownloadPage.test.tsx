@@ -1788,4 +1788,381 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(readBtn?.parentElement).toBe(dlInterior?.parentElement);
     expect(previewCoverBtn?.parentElement).toBe(dlCover?.parentElement);
   });
+
+  it('renders one calm primary EPUB button and Kindle/Apple Books hint for a single-volume prebuilt EPUB', async () => {
+    const prebuilt: UiBookPrebuiltResponse = parseUiBookPrebuiltResponse(
+      {
+        currentContentHash: 'sha256:singleepub123',
+        publishedContentHash: 'sha256:singleepub123',
+        isUpToDate: true,
+        lastBuildAt: '2026-12-21T00:00:00.000Z',
+        lastBuildStatus: 'succeeded',
+        manifest: {
+          contentHash: 'sha256:singleepub123',
+          engineVersion: '2.3.4',
+          irSchemaVersion: '2.1.0',
+          edition: 'public',
+          publishedAt: '2026-12-21T00:00:00.000Z',
+          publishedBy: 'github-actions',
+          backendKind: 'github-actions',
+          totalPeople: 48,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'epub-complete',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Example Family Archive',
+              filename: 'book.epub',
+              contentType: 'application/epub+zip',
+              byteLength: Math.round(34.2 * 1024 * 1024),
+              kindleCompatible: true,
+              sha256: 'sha256:single',
+              r2Key: 'books/single/book.epub',
+            },
+          ],
+        },
+      },
+      (id) => `/api/plugins/book-publishing/prebuilt/download/${id}`
+    );
+
+    const container = await mount(
+      <PrebuiltBookEditionsSection prebuilt={prebuilt} archiveTitle="Example Family Archive" />
+    );
+
+    const dlLink = container.querySelector(
+      '[data-testid="member-prebuilt-download-epub-complete"]'
+    ) as HTMLAnchorElement | null;
+    expect(dlLink?.tagName).toBe('A');
+    expect(dlLink?.getAttribute('href')).toBe('/api/plugins/book-publishing/prebuilt/download/epub-complete');
+    expect(dlLink?.getAttribute('download')).toBe('book.epub');
+    expect(dlLink?.getAttribute('aria-label')).toBeNull();
+    expect(dlLink?.textContent).toBe('Download E-Book (EPUB, 34.2 MB)');
+
+    const hint = container.querySelector('[data-testid="member-prebuilt-epub-kindle-tip"]');
+    expect(hint?.textContent).toContain('Apple Books');
+    expect(hint?.textContent).toContain('Send to Kindle');
+    expect(container.querySelector('[data-testid="member-prebuilt-epub-bundle"]')).toBeNull();
+    expect(container.querySelector('[data-testid="member-prebuilt-epub-multivolume"]')).toBeNull();
+  });
+
+  it('renders individual Volume 1..N EPUB buttons first, Kindle tip, and secondary .zip box-set note for multi-volume prebuilt EPUBs', async () => {
+    const prebuilt: UiBookPrebuiltResponse = parseUiBookPrebuiltResponse(
+      {
+        currentContentHash: 'sha256:multiepub123',
+        publishedContentHash: 'sha256:multiepub123',
+        isUpToDate: true,
+        lastBuildAt: '2026-12-21T00:00:00.000Z',
+        lastBuildStatus: 'succeeded',
+        manifest: {
+          contentHash: 'sha256:multiepub123',
+          engineVersion: '2.3.4',
+          irSchemaVersion: '2.1.0',
+          edition: 'public',
+          publishedAt: '2026-12-21T00:00:00.000Z',
+          publishedBy: 'github-actions',
+          backendKind: 'github-actions',
+          totalPeople: 240,
+          totalVolumes: 2,
+          epubTotalVolumes: 3,
+          artifacts: [
+            {
+              artifactId: 'portrait-v1-interior',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 2,
+              volumeTitle: 'Volume I of II',
+              filename: 'portrait-v1.pdf',
+              contentType: 'application/pdf',
+              byteLength: 18_000_000,
+              pageCount: 240,
+              sha256: 'sha256:p1',
+              r2Key: 'books/multi/portrait-v1.pdf',
+            },
+            {
+              artifactId: 'epub-vol-01',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 3,
+              volumeTitle: 'Example Family Archive, Vol. 1 of 3 (1740-1850)',
+              filename: 'book-vol-01.epub',
+              contentType: 'application/epub+zip',
+              byteLength: Math.round(38.4 * 1024 * 1024),
+              kindleCompatible: true,
+              sha256: 'sha256:e1',
+              r2Key: 'books/multi/book-vol-01.epub',
+            },
+            {
+              artifactId: 'epub-vol-02',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 2,
+              totalVolumes: 3,
+              volumeTitle: 'Example Family Archive, Vol. 2 of 3 (1851-1920)',
+              filename: 'book-vol-02.epub',
+              contentType: 'application/epub+zip',
+              byteLength: Math.round(36.1 * 1024 * 1024),
+              kindleCompatible: true,
+              sha256: 'sha256:e2',
+              r2Key: 'books/multi/book-vol-02.epub',
+            },
+            {
+              artifactId: 'epub-vol-03',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 3,
+              totalVolumes: 3,
+              volumeTitle: 'Example Family Archive, Vol. 3 of 3 (1921-1980)',
+              filename: 'book-vol-03.epub',
+              contentType: 'application/epub+zip',
+              byteLength: Math.round(29.8 * 1024 * 1024),
+              kindleCompatible: true,
+              sha256: 'sha256:e3',
+              r2Key: 'books/multi/book-vol-03.epub',
+            },
+            {
+              artifactId: 'epub-bundle',
+              format: 'epub-bundle',
+              kind: 'epub-bundle',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Example Family Archive (All 3 EPUB Volumes)',
+              filename: 'example-family-epub-volumes.zip',
+              contentType: 'application/zip',
+              byteLength: Math.round(104.3 * 1024 * 1024),
+              epubVolumeCount: 3,
+              kindleCompatible: true,
+              sha256: 'sha256:ezip',
+              r2Key: 'books/multi/example-family-epub-volumes.zip',
+            },
+          ],
+        },
+      },
+      (id) => `/api/plugins/book-publishing/prebuilt/download/${id}`
+    );
+
+    const onReadPdf = vi.fn();
+    const container = await mount(
+      <PrebuiltBookEditionsSection
+        prebuilt={prebuilt}
+        archiveTitle="Example Family Archive"
+        onReadPdf={onReadPdf}
+      />
+    );
+
+    // Print PDF edition card and Read in browser button stay intact
+    expect(container.querySelector('[data-testid="member-prebuilt-read-portrait-v1-interior"]')).toBeTruthy();
+
+    const vol1 = container.querySelector(
+      '[data-testid="member-prebuilt-download-epub-vol-01"]'
+    ) as HTMLAnchorElement | null;
+    const vol2 = container.querySelector(
+      '[data-testid="member-prebuilt-download-epub-vol-02"]'
+    ) as HTMLAnchorElement | null;
+    const vol3 = container.querySelector(
+      '[data-testid="member-prebuilt-download-epub-vol-03"]'
+    ) as HTMLAnchorElement | null;
+    const tip = container.querySelector('[data-testid="member-prebuilt-epub-kindle-tip"]');
+    const zipBtn = container.querySelector(
+      '[data-testid="member-prebuilt-download-epub-bundle"]'
+    ) as HTMLAnchorElement | null;
+    const zipNote = container.querySelector('[data-testid="member-prebuilt-epub-bundle-note"]');
+
+    expect(vol1?.textContent).toBe('Volume 1 of 3 (38.4 MB)');
+    expect(vol2?.textContent).toBe('Volume 2 of 3 (36.1 MB)');
+    expect(vol3?.textContent).toBe('Volume 3 of 3 (29.8 MB)');
+    expect(vol1?.getAttribute('download')).toBe('book-vol-01.epub');
+    expect(vol2?.getAttribute('download')).toBe('book-vol-02.epub');
+    expect(vol3?.getAttribute('download')).toBe('book-vol-03.epub');
+
+    // Only 3 volume cards render (the .zip box set never renders as a fake volume card)
+    expect(container.querySelectorAll('[data-testid^="member-prebuilt-card-epub-v"]')).toHaveLength(3);
+
+    expect(tip?.textContent).toContain(
+      'Each volume stays under 50 MB for the Send to Kindle app and Apple Books. Send them one at a time.'
+    );
+    expect(zipBtn?.textContent).toBe('Download All Volumes (.zip) (104.3 MB)');
+    expect(zipBtn?.getAttribute('download')).toBe('example-family-epub-volumes.zip');
+    expect(zipNote?.textContent).toContain('Unzip on a computer or in Files first.');
+    expect(zipNote?.textContent).toContain('Send to Kindle does not accept .zip files.');
+
+    // Strict DOM order: Volume 1 -> Volume 2 -> Volume 3 -> Kindle tip -> Secondary .zip button
+    expect((vol1!.compareDocumentPosition(vol2!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+    expect((vol2!.compareDocumentPosition(vol3!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+    expect((vol3!.compareDocumentPosition(tip!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+    expect((tip!.compareDocumentPosition(zipBtn!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+
+    // Multi-volume prebuilt EPUB without an epub-bundle omits the .zip row cleanly
+    const withoutZip: UiBookPrebuiltResponse = {
+      ...prebuilt,
+      manifest: prebuilt.manifest
+        ? {
+            ...prebuilt.manifest,
+            artifacts: prebuilt.manifest.artifacts.filter((a) => a.kind !== 'epub-bundle'),
+          }
+        : null,
+    };
+    const noZipContainer = await mount(
+      <PrebuiltBookEditionsSection prebuilt={withoutZip} archiveTitle="Example Family Archive" />
+    );
+    expect(noZipContainer.querySelectorAll('[data-testid^="member-prebuilt-card-epub-v"]')).toHaveLength(3);
+    expect(noZipContainer.querySelector('[data-testid="member-prebuilt-epub-bundle"]')).toBeNull();
+  });
+
+  it('supports volume-aware on-demand EPUB plans and per-volume EPUB compilation in BookDownloadPage', async () => {
+    const epubPlan = {
+      is_multi_volume: true,
+      total_volumes: 2,
+      total_people_count: 140,
+      total_estimated_pages: 320,
+      max_volume_pages: 240,
+      volumes: [
+        {
+          volume_number: 1,
+          total_volumes: 2,
+          roman_numeral: 'I',
+          volume_key: 'vol-1',
+          title: 'Volume 1 of 2 (1740-1880)',
+          subtitle: '70 ancestors',
+          people_count: 70,
+          cited_sources_count: 110,
+          media_count: 95,
+          estimated_pages: 160,
+          segments: [],
+        },
+        {
+          volume_number: 2,
+          total_volumes: 2,
+          roman_numeral: 'II',
+          volume_key: 'vol-2',
+          title: 'Volume 2 of 2 (1881-1960)',
+          subtitle: '70 ancestors',
+          people_count: 70,
+          cited_sources_count: 105,
+          media_count: 90,
+          estimated_pages: 160,
+          segments: [],
+        },
+      ],
+    };
+
+    const cachedEpubVol1: UiBookCachedRender = {
+      content_hash: 'sha256:epubv1',
+      compiled_at: '2026-12-21T00:00:00.000Z',
+      renderer: 'kinloom-epub3',
+      format: 'epub',
+      volume_number: 1,
+      total_volumes: 2,
+      volume_title: 'Volume 1 of 2 (1740-1880)',
+      up_to_date: true,
+      spec: {
+        title: 'Example Family Archive',
+        subtitle: '',
+        dedication: '',
+        trimPreset: 'quarto-8.5x11',
+        binding: 'hardcover-casewrap-glossy',
+        paperStock: '80lb-coated-white-color',
+        edition: 'public',
+        includeLiving: false,
+        allowLivingPortraits: false,
+        branchId: '',
+        rootPersonId: '',
+        proofMarks: false,
+      },
+      report: makeMockCompiledResponse().report,
+      artifacts: {
+        interior_pdf_url: '',
+        cover_pdf_url: '',
+        interior_bytes: 0,
+        cover_bytes: 0,
+        epub_url: '/api/plugins/book-publishing/artifacts/tok_epub_v1',
+        epub_bytes: Math.round(31.5 * 1024 * 1024),
+        expires_at: '2026-12-21T02:00:00.000Z',
+      },
+    };
+
+    const compileMemberBook = vi.fn(async (input?: { format?: string; volumeNumber?: number }) => ({
+      ...makeMockCompiledResponse(),
+      format: 'epub' as const,
+      volume_number: input?.volumeNumber ?? 2,
+      total_volumes: 2,
+      volume_title: 'Volume 2 of 2 (1881-1960)',
+      renderer: 'kinloom-epub3',
+      artifacts: {
+        interior_pdf_url: '',
+        cover_pdf_url: '',
+        interior_bytes: 0,
+        cover_bytes: 0,
+        epub_url: '/api/plugins/book-publishing/artifacts/tok_epub_v2',
+        epub_bytes: Math.round(28.2 * 1024 * 1024),
+        expires_at: '2026-12-21T02:00:00.000Z',
+      },
+    }));
+
+    const client = makeMockClient({
+      getMemberStatus: vi.fn(async () =>
+        makeMockMemberStatus({
+          pdf_available: true,
+          epub_available: true,
+          volume_plans_by_format: {
+            'portrait-pdf': { '': epubPlan },
+            'landscape-pdf': { '': epubPlan },
+            epub: { '': epubPlan },
+          },
+          cached_renders_by_volume: {
+            'epub::::vol-1': cachedEpubVol1,
+          },
+        })
+      ),
+      compileMemberBook,
+    });
+
+    const container = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={client}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+
+    const epubRadio = container.querySelector('[data-testid="member-book-format-epub"]') as HTMLButtonElement;
+    expect(epubRadio.textContent).toContain('2 volumes');
+
+    await act(async () => {
+      epubRadio.click();
+    });
+
+    const roster = container.querySelector('[data-testid="member-book-volume-roster"]');
+    expect(roster?.textContent).toContain('2-Volume E-Book Set');
+    expect(roster?.textContent).toContain('Each volume stays under 50 MB for the Send to Kindle app');
+
+    const vol1Link = container.querySelector(
+      '[data-testid="member-book-volume-1-download-epub"]'
+    ) as HTMLAnchorElement | null;
+    expect(vol1Link?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_epub_v1');
+    expect(vol1Link?.textContent).toBe('Volume 1 of 2 (31.5 MB)');
+
+    const vol2CompileBtn = container.querySelector(
+      '[data-testid="member-book-volume-2-compile-btn"]'
+    ) as HTMLButtonElement;
+    expect(vol2CompileBtn.textContent).toBe('Generate Volume 2');
+
+    await act(async () => {
+      vol2CompileBtn.click();
+    });
+
+    expect(compileMemberBook).toHaveBeenCalledWith(
+      { format: 'epub', volumeNumber: 2 },
+      expect.objectContaining({ onProgress: expect.any(Function) })
+    );
+    const vol2Link = container.querySelector(
+      '[data-testid="member-book-volume-2-download-epub"]'
+    ) as HTMLAnchorElement | null;
+    expect(vol2Link?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_epub_v2');
+    expect(vol2Link?.textContent).toBe('Volume 2 of 2 (28.2 MB)');
+  });
 });

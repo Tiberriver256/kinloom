@@ -217,4 +217,123 @@ describe('bookBackendModel parsers and formatters', () => {
     expect(formatShortHash(null)).toBe('Never published');
     expect(formatShortHash('sha256:0123456789abcdef0123')).toBe('0123456789ab');
   });
+
+  it('parses multi-volume EPUB artifacts, epub-bundle zip metadata, and legacy manifests without EPUB extensions', () => {
+    const multiVolume = parseUiBookPrebuiltResponse(
+      {
+        currentContentHash: 'sha256:epubmulti12345678',
+        publishedContentHash: 'sha256:epubmulti12345678',
+        isUpToDate: true,
+        lastBuildAt: '2026-12-21T00:00:00Z',
+        lastBuildStatus: 'succeeded',
+        manifest: {
+          contentHash: 'sha256:epubmulti12345678',
+          engineVersion: '2.3.4',
+          irSchemaVersion: '2.1.0',
+          edition: 'public',
+          publishedAt: '2026-12-21T00:00:00Z',
+          publishedBy: 'github-actions',
+          backendKind: 'github-actions',
+          totalPeople: 320,
+          totalVolumes: 2,
+          epubTotalVolumes: 3,
+          artifacts: [
+            {
+              artifactId: 'epub-vol-01',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 3,
+              volumeTitle: 'Example Archive, Vol. 1 of 3 (1740-1850)',
+              filename: 'book-vol-01.epub',
+              contentType: 'application/epub+zip',
+              byteLength: 40_265_318,
+              kindleCompatible: true,
+              sha256: 'sha256:e1',
+              r2Key: 'books/epubmulti/book-vol-01.epub',
+            },
+            {
+              artifactId: 'epub-bundle',
+              format: 'epub-bundle',
+              kind: 'epub-bundle',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Example Archive (All 3 EPUB Volumes)',
+              filename: 'example-archive-epub-volumes.zip',
+              contentType: 'application/zip',
+              byteLength: 109_366_477,
+              epubVolumeCount: 3,
+              kindleCompatible: true,
+              sha256: 'sha256:ezip',
+              r2Key: 'books/epubmulti/example-archive-epub-volumes.zip',
+            },
+          ],
+        },
+      },
+      (id) => `/api/plugins/book-publishing/prebuilt/download/${id}`
+    );
+
+    expect(multiVolume.manifest?.epubTotalVolumes).toBe(3);
+    expect(multiVolume.manifest?.artifacts).toHaveLength(2);
+    expect(multiVolume.manifest?.artifacts[0]).toMatchObject({
+      artifactId: 'epub-vol-01',
+      format: 'epub',
+      kind: 'epub',
+      volumeNumber: 1,
+      totalVolumes: 3,
+      kindleCompatible: true,
+      downloadUrl: '/api/plugins/book-publishing/prebuilt/download/epub-vol-01',
+    });
+    expect(multiVolume.manifest?.artifacts[1]).toMatchObject({
+      artifactId: 'epub-bundle',
+      format: 'epub-bundle',
+      kind: 'epub-bundle',
+      epubVolumeCount: 3,
+      kindleCompatible: true,
+      contentType: 'application/zip',
+      downloadUrl: '/api/plugins/book-publishing/prebuilt/download/epub-bundle',
+    });
+
+    const legacy = parseUiBookPrebuiltResponse(
+      {
+        currentContentHash: 'sha256:legacy1234',
+        publishedContentHash: 'sha256:legacy1234',
+        isUpToDate: true,
+        lastBuildAt: '2026-12-01T00:00:00Z',
+        lastBuildStatus: 'succeeded',
+        manifest: {
+          contentHash: 'sha256:legacy1234',
+          engineVersion: '2.2.0',
+          irSchemaVersion: '2.0.0',
+          publishedAt: '2026-12-01T00:00:00Z',
+          publishedBy: 'static-cli',
+          backendKind: 'static',
+          totalPeople: 20,
+          totalVolumes: 1,
+          epubTotalVolumes: 0,
+          artifacts: [
+            {
+              artifactId: 'epub-complete',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Example Archive',
+              filename: 'book.epub',
+              contentType: 'application/epub+zip',
+              byteLength: 8_500_000,
+              epubVolumeCount: 0,
+              sha256: 'sha256:legacy-epub',
+              r2Key: 'books/legacy/book.epub',
+            },
+          ],
+        },
+      },
+      (id) => `/download/${id}`
+    );
+
+    expect(legacy.manifest?.epubTotalVolumes).toBeUndefined();
+    expect(legacy.manifest?.artifacts[0]?.epubVolumeCount).toBeUndefined();
+    expect(legacy.manifest?.artifacts[0]?.kindleCompatible).toBeUndefined();
+  });
 });

@@ -35,11 +35,21 @@ function toVolumeNumeral(volumeNumber: number): string {
   return ROMAN_NUMERALS[volumeNumber - 1] ?? String(volumeNumber);
 }
 
+function formatEpubFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 KB';
+  }
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
 function groupFormatArtifacts(
   artifacts: readonly UiBookPrebuiltArtifact[],
   format: UiBookDownloadFormat
 ): VolumeArtifactGroup[] {
-  const matching = artifacts.filter((a) => a.format === format);
+  const matching = artifacts.filter((a) => a.format === format && a.kind !== 'epub-bundle');
   const byVol = new Map<number, VolumeArtifactGroup>();
   for (const item of matching) {
     const existing = byVol.get(item.volumeNumber) ?? {
@@ -238,7 +248,7 @@ const PrebuiltPdfEditionCard: React.FC<{
   );
 };
 
-const PrebuiltEpubEditionRow: React.FC<{
+const PrebuiltSingleEpubCard: React.FC<{
   readonly vol: VolumeArtifactGroup;
   readonly formatDescription: string;
   readonly archiveTitle?: string | undefined;
@@ -261,8 +271,20 @@ const PrebuiltEpubEditionRow: React.FC<{
           <span className={cx(styles, 'bp-epub-thumb-tag')}>EPUB</span>
         </div>
         <div className={cx(styles, 'bp-epub-copy')}>
-          <h3 className={cx(styles, 'bp-epub-title')}>{vol.volumeTitle} — Reflowable Edition</h3>
+          <h3 className={cx(styles, 'bp-epub-title')}>{vol.volumeTitle}</h3>
           <p className={cx(styles, 'bp-epub-desc')}>{formatDescription}</p>
+          <p className={cx(styles, 'bp-epub-hint')} data-testid="member-prebuilt-epub-kindle-tip">
+            Open this .epub file in Apple Books, or send it with the Send to Kindle app or{' '}
+            <a
+              href="https://www.amazon.com/sendtokindle"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cx(styles, 'bp-tracking-link')}
+            >
+              amazon.com/sendtokindle
+            </a>
+            .
+          </p>
         </div>
       </div>
       <div className={cx(styles, 'bp-epub-action')}>
@@ -272,10 +294,86 @@ const PrebuiltEpubEditionRow: React.FC<{
           className={cx(wikiChromeStyles, 'wiki-btn-primary')}
           data-testid={`member-prebuilt-download-${epub.artifactId}`}
         >
-          Download Kindle EPUB ({formatBookByteSize(epub.byteLength)})
+          Download E-Book (EPUB, {formatEpubFileSize(epub.byteLength)})
         </a>
       </div>
     </article>
+  );
+};
+
+const PrebuiltMultiVolumeEpubSection: React.FC<{
+  readonly groups: readonly VolumeArtifactGroup[];
+  readonly bundleArtifact: UiBookPrebuiltArtifact | null;
+  readonly archiveTitle?: string | undefined;
+}> = ({ groups, bundleArtifact, archiveTitle }) => {
+  const totalVolumes = Math.max(
+    groups.length,
+    ...groups.map((g) => g.totalVolumes),
+    bundleArtifact?.epubVolumeCount ?? 0
+  );
+  const headingTitle = archiveTitle ? `${archiveTitle} E-Book Volumes` : 'E-Book Volumes';
+
+  return (
+    <div className={cx(styles, 'bp-epub-multivolume')} data-testid="member-prebuilt-epub-multivolume">
+      <div className={cx(styles, 'bp-epub-multivolume-header')}>
+        <h3 className={cx(styles, 'bp-epub-title')}>
+          {headingTitle} ({totalVolumes} volumes)
+        </h3>
+      </div>
+
+      <ol className={cx(styles, 'bp-epub-volume-list')}>
+        {groups.map((vol) => {
+          const epub = vol.epub;
+          if (!epub) {
+            return null;
+          }
+          const volTotal = Math.max(totalVolumes, vol.totalVolumes);
+          return (
+            <li
+              key={`epub-v${vol.volumeNumber}`}
+              className={cx(styles, 'bp-epub-volume-item')}
+              data-testid={`member-prebuilt-card-epub-v${vol.volumeNumber}`}
+            >
+              <div className={cx(styles, 'bp-epub-volume-copy')}>
+                <span className={cx(styles, 'bp-epub-volume-title')}>{vol.volumeTitle}</span>
+              </div>
+              <div className={cx(styles, 'bp-epub-action')}>
+                <a
+                  href={epub.downloadUrl}
+                  download={epub.filename}
+                  className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+                  data-testid={`member-prebuilt-download-${epub.artifactId}`}
+                >
+                  Volume {vol.volumeNumber} of {volTotal} ({formatEpubFileSize(epub.byteLength)})
+                </a>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      <p className={cx(styles, 'bp-epub-hint')} data-testid="member-prebuilt-epub-kindle-tip">
+        Each volume stays under 50 MB for the Send to Kindle app and Apple Books. Send them one at a time.
+      </p>
+
+      {bundleArtifact && (
+        <div className={cx(styles, 'bp-epub-bundle-row')} data-testid="member-prebuilt-epub-bundle">
+          <div className={cx(styles, 'bp-epub-action')}>
+            <a
+              href={bundleArtifact.downloadUrl}
+              download={bundleArtifact.filename}
+              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+              data-testid={`member-prebuilt-download-${bundleArtifact.artifactId}`}
+            >
+              Download All Volumes (.zip) ({formatEpubFileSize(bundleArtifact.byteLength)})
+            </a>
+          </div>
+          <p className={cx(styles, 'bp-epub-bundle-note')} data-testid="member-prebuilt-epub-bundle-note">
+            Unzip on a computer or in Files first. Send to Kindle does not accept .zip files.
+          </p>
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -309,6 +407,8 @@ export const PrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionPr
 
   const editionLabel =
     manifest.edition === 'private' ? 'Private Family Edition' : 'Living relatives redacted';
+  const epubBundleArtifact =
+    manifest.artifacts.find((a) => a.format === 'epub-bundle' || a.kind === 'epub-bundle') ?? null;
 
   return (
     <div data-testid="member-book-prebuilt-section" className={cx(styles, 'bp-showcase-root')}>
@@ -353,15 +453,22 @@ export const PrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionPr
               {fmt.label}
             </h2>
             <div className={cx(styles, 'bp-format-cards')}>
-              {groups.map((vol) =>
-                fmt.id === 'epub' ? (
-                  <PrebuiltEpubEditionRow
-                    key={`${fmt.id}-v${vol.volumeNumber}`}
-                    vol={vol}
+              {fmt.id === 'epub' ? (
+                groups.length === 1 && groups[0] ? (
+                  <PrebuiltSingleEpubCard
+                    vol={groups[0]}
                     formatDescription={fmt.description}
                     archiveTitle={archiveTitle}
                   />
                 ) : (
+                  <PrebuiltMultiVolumeEpubSection
+                    groups={groups}
+                    bundleArtifact={epubBundleArtifact}
+                    archiveTitle={archiveTitle}
+                  />
+                )
+              ) : (
+                groups.map((vol) => (
                   <PrebuiltPdfEditionCard
                     key={`${fmt.id}-v${vol.volumeNumber}`}
                     vol={vol}
@@ -372,7 +479,7 @@ export const PrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionPr
                     archiveTitle={archiveTitle}
                     onReadPdf={onReadPdf}
                   />
-                )
+                ))
               )}
             </div>
           </section>

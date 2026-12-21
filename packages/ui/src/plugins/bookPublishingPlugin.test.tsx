@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type BookPublishingClient,
   createHttpBookPublishingClient,
+  createStaticBookPublishingClient,
 } from '../adapters/bookPublishingClient.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import {
@@ -32,6 +33,7 @@ import {
   type UiBookStatusResponse,
   validateUiShippingAddress,
 } from '../lib/bookPublishingModel.js';
+import { PENDING_DYNAMIC_IMPORTS_KEY } from '../lib/trackedImport.js';
 import { AdminSettingsShell } from '../pages/admin/AdminSettingsShell.js';
 import { BOOK_PUBLISHING_UI_PLUGIN_ID, createBookPublishingPlugin } from './bookPublishingPlugin.js';
 import { KinloomPluginProvider, useKinloomPlugins } from './PluginContext.js';
@@ -186,6 +188,19 @@ function setNativeInputValue(
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
+async function drainPendingDynamicImports(): Promise<void> {
+  const host = globalThis as typeof globalThis & {
+    [PENDING_DYNAMIC_IMPORTS_KEY]?: Set<Promise<unknown>>;
+  };
+  for (let pass = 0; pass < 6; pass += 1) {
+    const pending = host[PENDING_DYNAMIC_IMPORTS_KEY];
+    if (pending && pending.size > 0) {
+      await Promise.allSettled([...pending]);
+    }
+    await Promise.resolve();
+  }
+}
+
 async function mountAdminShell(params: {
   readonly canManageSite: boolean;
   readonly client?: BookPublishingClient;
@@ -221,9 +236,10 @@ async function mountAdminShell(params: {
         </ArchiveProvider>
       </MemoryRouter>
     );
+    await drainPendingDynamicImports();
   });
   await act(async () => {
-    await Promise.resolve();
+    await drainPendingDynamicImports();
   });
 
   return {
@@ -988,5 +1004,98 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
       'Could not load book publishing status: raw status string error'
     );
     await loadFailMounted.unmount();
+  });
+
+  it('registers lazy BookDownloadPage route and resolves cached_renders_by_volume EPUB URLs in HTTP and static clients', async () => {
+    const plugin = createBookPublishingPlugin();
+    const booksRoute = plugin.routes?.find((r) => r.path === '/books');
+    expect(booksRoute).toBeDefined();
+    expect((booksRoute?.component as { readonly $$typeof?: symbol } | undefined)?.$$typeof).toBe(
+      Symbol.for('react.lazy')
+    );
+
+    const statusPayload = {
+      plugin_id: 'kinloom-book-publishing',
+      pdf_available: true,
+      epub_available: true,
+      branches: [],
+      readiness: null,
+      cached_renders_by_volume: {
+        'epub::::vol-1': {
+          content_hash: 'sha256:e1',
+          compiled_at: '2026-12-21T00:00:00.000Z',
+          renderer: 'kinloom-epub3',
+          format: 'epub',
+          volume_number: 1,
+          total_volumes: 2,
+          volume_title: 'Volume 1 of 2',
+          up_to_date: true,
+          spec: {
+            title: 'Example Archive',
+            subtitle: '',
+            dedication: '',
+            trimPreset: 'quarto-8.5x11',
+            binding: 'hardcover-casewrap-glossy',
+            paperStock: '80lb-coated-white-color',
+            edition: 'public',
+            includeLiving: false,
+            allowLivingPortraits: false,
+            branchId: '',
+            rootPersonId: '',
+            proofMarks: false,
+          },
+          report: SAMPLE_COMPILED.report,
+          artifacts: {
+            interior_pdf_url: '',
+            cover_pdf_url: '',
+            interior_bytes: 0,
+            cover_bytes: 0,
+            epub_url: '/api/plugins/book-publishing/artifacts/tok-epub-v1',
+            epub_bytes: 12_345_678,
+            expires_at: '2026-12-21T02:00:00.000Z',
+          },
+        },
+      },
+    };
+
+    const httpClient = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example.com',
+      fetchImpl: async () =>
+        new Response(JSON.stringify(statusPayload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const httpMember = await httpClient.getMemberStatus?.();
+    expect(httpMember?.cached_renders_by_volume?.['epub::::vol-1']?.artifacts.epub_url).toBe(
+      'https://archive.example.com/api/plugins/book-publishing/artifacts/tok-epub-v1'
+    );
+
+    const staticClient = createStaticBookPublishingClient({
+      baseUrl: '/kinloom/',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            ...statusPayload,
+            cached_renders_by_volume: {
+              'epub::::vol-1': {
+                ...statusPayload.cached_renders_by_volume['epub::::vol-1'],
+                artifacts: {
+                  ...statusPayload.cached_renders_by_volume['epub::::vol-1'].artifacts,
+                  epub_url: 'books/book-vol-01.epub',
+                },
+              },
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }
+        ),
+    });
+    const staticMember = await staticClient.getMemberStatus?.();
+    expect(staticMember?.cached_renders_by_volume?.['epub::::vol-1']?.artifacts.epub_url).toBe(
+      '/kinloom/books/book-vol-01.epub'
+    );
   });
 });

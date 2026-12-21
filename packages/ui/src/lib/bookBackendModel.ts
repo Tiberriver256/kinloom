@@ -248,11 +248,22 @@ export function parseUiBookPrebuiltResponse(
         const artifactId = asString(a['artifactId']);
         const formatRaw = a['format'];
         const format: UiBookPrebuiltArtifact['format'] =
-          formatRaw === 'landscape-pdf' || formatRaw === 'epub' ? formatRaw : 'portrait-pdf';
+          formatRaw === 'landscape-pdf' || formatRaw === 'epub' || formatRaw === 'epub-bundle'
+            ? formatRaw
+            : 'portrait-pdf';
         const kindRaw = a['kind'];
         const kind: UiBookPrebuiltArtifact['kind'] =
-          kindRaw === 'cover' || kindRaw === 'epub' ? kindRaw : 'interior';
+          kindRaw === 'cover' || kindRaw === 'epub' || kindRaw === 'epub-bundle' ? kindRaw : 'interior';
         const pageCount = typeof a['pageCount'] === 'number' ? a['pageCount'] : undefined;
+        const epubVolumeCountRaw = a['epubVolumeCount'];
+        const epubVolumeCount =
+          typeof epubVolumeCountRaw === 'number' &&
+          Number.isInteger(epubVolumeCountRaw) &&
+          epubVolumeCountRaw >= 1
+            ? epubVolumeCountRaw
+            : undefined;
+        const kindleCompatible =
+          typeof a['kindleCompatible'] === 'boolean' ? a['kindleCompatible'] : undefined;
         const rawCoverPreviewUrl = asNullableString(a['coverPreviewUrl']);
         const coverPreviewUrl = isSafeSameOriginRelativePath(rawCoverPreviewUrl)
           ? rawCoverPreviewUrl
@@ -271,6 +282,8 @@ export function parseUiBookPrebuiltResponse(
           ...(pageCount !== undefined ? { pageCount } : {}),
           ...(coverPreviewUrl !== undefined ? { coverPreviewUrl } : {}),
           ...(chapterSummaries !== undefined ? { chapterSummaries } : {}),
+          ...(epubVolumeCount !== undefined ? { epubVolumeCount } : {}),
+          ...(kindleCompatible !== undefined ? { kindleCompatible } : {}),
           sha256: asString(a['sha256']),
           r2Key: asString(a['r2Key']),
           downloadUrl: resolveDownloadUrl(artifactId),
@@ -279,6 +292,13 @@ export function parseUiBookPrebuiltResponse(
     const editionRaw = manifestRaw['edition'];
     const edition: 'public' | 'private' | undefined =
       editionRaw === 'private' || editionRaw === 'public' ? editionRaw : undefined;
+    const epubTotalVolumesRaw = manifestRaw['epubTotalVolumes'];
+    const epubTotalVolumes =
+      typeof epubTotalVolumesRaw === 'number' &&
+      Number.isInteger(epubTotalVolumesRaw) &&
+      epubTotalVolumesRaw >= 1
+        ? epubTotalVolumesRaw
+        : undefined;
     manifest = {
       contentHash: asString(manifestRaw['contentHash']),
       engineVersion: asString(manifestRaw['engineVersion']),
@@ -289,6 +309,7 @@ export function parseUiBookPrebuiltResponse(
       backendKind: parseBackendKind(manifestRaw['backendKind']),
       totalPeople: asNumber(manifestRaw['totalPeople'], 0),
       totalVolumes: asNumber(manifestRaw['totalVolumes'], 1),
+      ...(epubTotalVolumes !== undefined ? { epubTotalVolumes } : {}),
       artifacts,
     };
   }

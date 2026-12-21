@@ -140,6 +140,36 @@ For automated Typst PDF and EPUB compilation outside the synchronous request pat
 - **`@kinloom/book-backend-github-actions`:** Scheduled GitHub Actions backend that polls archive content hashes, compiles Typst PDFs and EPUBs, uploads artifacts to Cloudflare R2, and syncs workflow YAML on package updates.
 - **`@kinloom/book-backend-cloudflare-container`:** Managed Cloudflare Containers backend that runs Typst inside a container with health checks, schedule controls, and image synchronization.
 
+## Publish Kindle-ready multi-volume EPUB editions
+
+Use `kinloom book publish` to build Portrait PDF, Landscape PDF, and Kindle-ready EPUB 3.0 editions from the same Book IR and upload them to R2. Small and medium archives publish as a single `book.epub` file. Larger archives split automatically into balanced volumes (`book-vol-01.epub`, `book-vol-02.epub`, and so on) so every volume fits under Amazon's 50 MB Send to Kindle app limit.
+
+```bash
+npx kinloom book publish \
+    --repo ./my-family-archive \
+    --media-dir ./my-family-archive/media \
+    --out ./dist-book-publish \
+    --formats portrait-pdf,landscape-pdf,epub \
+    --epub-max-mb 45 \
+    --epub-image-max-px 1000 \
+    --epub-image-quality 75
+```
+
+### E-reader optimization and Kindle compatibility flags
+
+- **`--epub-max-mb <number>` (default `45`):** Sets the maximum size per EPUB volume in MiB. The 45 MiB default stays safely below the 50 MB Send to Kindle app ceiling. Lower this flag (for example to `15`) if readers send files over email providers with smaller attachment caps.
+- **`--epub-image-max-px <number>` (default `1000`):** Caps the longest edge of embedded EPUB photos and scans in pixels while leaving print PDF images untouched.
+- **`--epub-image-quality <number>` (default `75`):** Sets baseline sRGB JPEG quality (`30` to `95`) for embedded EPUB raster images.
+- **`--media-dir <dir>`:** Overrides the local media directory when compiling from `--repo`.
+
+During EPUB packaging, Kinloom converts WebP and photographic PNG assets into baseline sRGB JPEG images flattened onto archival cream (`#FCF9F2`), strips EXIF metadata, deduplicates identical image hashes, rasterizes SVG charts into crisp PNG plates, and builds 1000 × 1600 JPEG shelf covers. Every endnote uses `<aside epub:type="footnote">` with bidirectional links for Kindle pop-up footnotes, and stylesheets use `currentColor` so text and plates stay readable in e-ink dark mode.
+
+### Multi-volume splitting and `.zip` box-set downloads
+
+When an archive splits into two or more EPUB volumes, Kinloom keeps spouse pairs together, rewrites cross-volume relative links into text references (such as `(Vol. 2, no. 42)`), writes EPUB 3 series metadata with Arabic volume numerals (`Vol. 1 of 3`), and runs a fail-closed package check before upload. It also packages an optional `epub-bundle` `.zip` archive (stored uncompressed with a plain-text `READ-ME.txt`) so desktop readers can save every volume at once.
+
+On `/books`, Kinloom lists individual **Volume 1** through **Volume N** `.epub` download buttons first and places **Download All Volumes (.zip)** as a secondary button underneath. Readers must unzip the `.zip` file on a computer or in Files first because Send to Kindle rejects `.zip` uploads.
+
 ## Configure Lulu Print API credentials
 
 Lulu Print API provides a free sandbox at `https://api.sandbox.lulu.com` and production fulfillment at `https://api.lulu.com` using OAuth2 `client_credentials` authentication and `Lulu-HMAC-SHA256` webhook signing.
@@ -199,7 +229,7 @@ When prebuilt or member-accessible book editions are enabled, visitors can go to
 
 - **Inline PDF preview modal:** Selecting **Read in browser** on any prebuilt or compiled interior PDF (or **Preview Cover** on a wraparound cover PDF) opens a lazy-loaded modal with a same-origin `<iframe>` backed by the server's `Content-Disposition: inline`, `X-Frame-Options: SAMEORIGIN`, and `frame-ancestors 'self'` headers. The modal includes an **Open in new tab** fallback and an explicit **Download PDF** action.
 - **Cover preview and chapter outline:** Prebuilt artifact entries in `BookPublishedManifestSchema` accept optional privacy-safe same-origin relative `coverPreviewUrl` paths and `chapterSummaries` (`BookPublishedChapterOutlineEntry`) fields. Edition cards render the cover thumbnail inside an archival mat (falling back to a typographic monograph cover labeled for the edition's privacy tier when thumbnails are unavailable) alongside a collapsible chapter outline.
-- **Kindle EPUB 3.0 downloads:** Reflowable EPUB editions appear as explicit downloads formatted for Kindle, Apple Books, and Kobo e-readers.
+- **Kindle EPUB 3.0 downloads:** Single-volume archives show one primary **Download E-Book (EPUB)** button. Multi-volume archives list individual **Volume 1** through **Volume N** `.epub` buttons first (each under 50 MB for Send to Kindle and Apple Books), followed by a secondary **Download All Volumes (.zip)** button with unzip instructions.
 - **Homepage discovery widget:** `IndexBookWidget` renders whenever PDF or EPUB editions are available, listing ready formats (Portrait PDF, Landscape Monograph, and Kindle EPUB 3.0) with an **Explore Family Book** link to `/books`.
 - **Sharing and Open Graph previews:** Selecting **Share** in the `/books` header banner or top navigation bar opens the share dialog with **Family Book** as the page title. On public archives with `brand.dynamicOg: true`, `/books` rewrites HTML `<head>` metadata to reference `/og/books.png`; anonymous requests on private archives fall back to generic site metadata and `/og/books.png` returns `403`.
 

@@ -105,6 +105,19 @@ export function createHttpBookPublishingClient(
     return out;
   };
 
+  const resolveCachedVolumeMap = (
+    map?: Readonly<Record<string, UiBookCachedRender>>
+  ): Readonly<Record<string, UiBookCachedRender>> | undefined => {
+    if (!map) return undefined;
+    const out: Record<string, UiBookCachedRender> = {};
+    for (const [k, v] of Object.entries(map)) {
+      if (v) {
+        out[k] = { ...v, artifacts: resolveArtifactsUrls(v.artifacts) };
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+
   const resolveArtifactsUrls = (
     artifacts: UiBookCompileResponse['artifacts']
   ): UiBookCompileResponse['artifacts'] => ({
@@ -274,6 +287,7 @@ export function createHttpBookPublishingClient(
         const raw: unknown = await res.json();
         const parsed = parseUiBookMemberStatusResponse(raw);
         const resolvedMap = resolveCachedMap(parsed.cached_renders_by_format);
+        const resolvedVolumeMap = resolveCachedVolumeMap(parsed.cached_renders_by_volume);
         return {
           ...parsed,
           ...(parsed.cached_render
@@ -285,6 +299,7 @@ export function createHttpBookPublishingClient(
               }
             : {}),
           ...(resolvedMap ? { cached_renders_by_format: resolvedMap } : {}),
+          ...(resolvedVolumeMap ? { cached_renders_by_volume: resolvedVolumeMap } : {}),
         };
       } catch (err) {
         throw new ApiClientError(
@@ -622,6 +637,14 @@ export function createStaticBookPublishingClient(
             }
           }
         }
+        const resolvedVolumeMap: Record<string, UiBookCachedRender> = {};
+        if (parsed.cached_renders_by_volume) {
+          for (const [k, v] of Object.entries(parsed.cached_renders_by_volume)) {
+            if (v) {
+              resolvedVolumeMap[k] = { ...v, artifacts: resolveStaticArtifacts(v.artifacts) };
+            }
+          }
+        }
         return {
           ...parsed,
           ...(parsed.cached_render
@@ -633,6 +656,9 @@ export function createStaticBookPublishingClient(
               }
             : {}),
           ...(Object.keys(resolvedMap).length > 0 ? { cached_renders_by_format: resolvedMap } : {}),
+          ...(Object.keys(resolvedVolumeMap).length > 0
+            ? { cached_renders_by_volume: resolvedVolumeMap }
+            : {}),
         };
       } catch {
         return null;
