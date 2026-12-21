@@ -1,16 +1,20 @@
-import type {
-  EmailSender,
-  PluginDatabasePort,
-  PluginSqlRunResult,
-  PluginSqlStatement,
-  PluginSqlValue,
+import {
+  asBatchId,
+  type EmailSender,
+  type PluginDatabasePort,
+  type PluginSqlRunResult,
+  type PluginSqlStatement,
+  type PluginSqlValue,
+  parseKinloomConfig,
 } from '@kinloom/core';
 import {
+  createInMemoryServerPorts,
   createWeeklyDigestPlugin,
   type DigestRunRow,
   FixedClock,
   processDigestRunChunk,
   SqlWeeklyDigestStore,
+  WEEKLY_DIGEST_PLUGIN_ID,
 } from '@kinloom/server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -427,5 +431,259 @@ describe('SqlWeeklyDigestStore on real Miniflare D1', () => {
     expect(roundTrips).toBeLessThanOrEqual(10);
     expect(roundTrips).toBe(9);
     expect(maxStatusQueryRows).toBeLessThanOrEqual(5);
+  });
+
+  it('instruments D1 query counts and runtime for filtered included-batch lookups and quiet vs active weeks', async () => {
+    const factory = new D1PluginDatabaseFactory(db);
+    const rawPort = factory.forPlugin('kinloom-weekly-digest', 'weekly_digest');
+
+    const nowIso = '2026-12-13T14:00:00.000Z';
+    const seedStore = new SqlWeeklyDigestStore(rawPort);
+    const histRun: DigestRunRow = {
+      run_id: 'run_d1_hist_seed',
+      week_key: '2026-W48',
+      trigger_kind: 'scheduled',
+      triggered_by: 'cron',
+      window_start: '2026-11-22T14:00:00.000Z',
+      window_end: '2026-11-29T14:00:00.000Z',
+      status: 'sent',
+      lease_owner: null,
+      lease_expires_at: null,
+      last_heartbeat_at: '2026-11-29T14:00:00.000Z',
+      tick_count: 1,
+      frozen_digest_json: null,
+      batch_count: 200,
+      recipient_count: 1,
+      sent_count: 1,
+      failed_count: 0,
+      excluded_summary_json: '{}',
+      subject: 'Weekly Archive Updates — Nov 22 – Nov 29, 2026',
+      error_summary: null,
+      started_at: '2026-11-29T14:00:00.000Z',
+      completed_at: '2026-11-29T14:00:00.000Z',
+    };
+    await seedStore.createRunWithDeliveries({ run: histRun, recipientEmails: [] });
+
+    const historicalBatchIds = Array.from(
+      { length: 200 },
+      (_, i) => `hist_batch_${String(i).padStart(3, '0')}`
+    );
+    for (let offset = 0; offset < historicalBatchIds.length; offset += 50) {
+      await seedStore.recordIncludedBatches(
+        histRun.run_id,
+        historicalBatchIds.slice(offset, offset + 50),
+        '2026-11-29T14:00:00.000Z'
+      );
+    }
+
+    interface RecordedQuery {
+      readonly sql: string;
+      readonly paramCount: number;
+      readonly rowCount: number;
+    }
+    const queries: RecordedQuery[] = [];
+    const instrumentedPort: PluginDatabasePort = {
+      adapterKind: rawPort.adapterKind,
+      namespace: rawPort.namespace,
+      async query<T>(
+        sql: string,
+        params: readonly PluginSqlValue[],
+        parseRow: (raw: Record<string, unknown>) => T
+      ): Promise<readonly T[]> {
+        const rows = await rawPort.query(sql, params, parseRow);
+        queries.push({ sql, paramCount: params.length, rowCount: rows.length });
+        return rows;
+      },
+      async first<T>(
+        sql: string,
+        params: readonly PluginSqlValue[],
+        parseRow: (raw: Record<string, unknown>) => T
+      ): Promise<T | null> {
+        const row = await rawPort.first(sql, params, parseRow);
+        queries.push({ sql, paramCount: params.length, rowCount: row ? 1 : 0 });
+        return row;
+      },
+      async run(sql: string, params?: readonly PluginSqlValue[]): Promise<PluginSqlRunResult> {
+        queries.push({ sql, paramCount: params?.length ?? 0, rowCount: 0 });
+        return rawPort.run(sql, params);
+      },
+      async batch(statements: readonly PluginSqlStatement[]): Promise<readonly PluginSqlRunResult[]> {
+        queries.push({ sql: `BATCH(${statements.length})`, paramCount: statements.length, rowCount: 0 });
+        return rawPort.batch(statements);
+      },
+    };
+    const instrumentedStore = new SqlWeeklyDigestStore(instrumentedPort);
+
+    // 1. Empty array -> 0 D1 queries
+    queries.length = 0;
+    expect([...(await instrumentedStore.listIncludedBatchIds([]))]).toEqual([]);
+    expect(queries.length).toBe(0);
+
+    // 2. Filtered lookup against 200 historical rows -> 1 indexed WHERE batch_id IN (...) query reading 2 rows
+    queries.length = 0;
+    const tFilteredStart = performance.now();
+    const filtered = await instrumentedStore.listIncludedBatchIds([
+      'hist_batch_005',
+      'hist_batch_150',
+      'window_new_001',
+    ]);
+    const filteredDurationMs = performance.now() - tFilteredStart;
+    expect([...filtered].toSorted()).toEqual(['hist_batch_005', 'hist_batch_150']);
+    expect(queries.length).toBe(1);
+    expect(queries[0]?.sql).toContain('WHERE batch_id IN (?, ?, ?)');
+    expect(queries[0]?.rowCount).toBe(2);
+    expect(filteredDurationMs).toBeGreaterThanOrEqual(0);
+
+    // 3. Quiet-week onScheduled vs active-week onScheduled backed by real Miniflare D1
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'The Jones Family Archive',
+        familyName: 'Jones Family',
+        gedcomSourceName: 'JONES_D1_BENCH',
+      },
+    });
+    const basePorts = createInMemoryServerPorts(siteConfig, { initialIso: nowIso });
+    await basePorts.pluginSettingsStore?.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: {
+        enabled: true,
+        delivery_provider: 'cloudflare_email',
+        schedule_timezone: 'America/New_York',
+        schedule_day_local: 'sunday',
+        schedule_hour_local: 9,
+        from_name: 'The Jones Family Archive',
+        from_email: 'updates@archive.example.org',
+      },
+      secretMutations: [
+        {
+          key: 'unsubscribe_hmac_secret',
+          action: 'set',
+          value: 'd1-bench-hmac-secret-at-least-32-chars',
+        },
+      ],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: nowIso,
+    });
+
+    let snapshotLoads = 0;
+    const origLoadActiveSnapshot = basePorts.repository.loadActiveSnapshot.bind(basePorts.repository);
+    basePorts.repository.loadActiveSnapshot = async () => {
+      snapshotLoads += 1;
+      return origLoadActiveSnapshot();
+    };
+
+    const plugin = createWeeklyDigestPlugin({
+      siteOrigin: 'https://archive.example.org',
+      storeOverride: instrumentedStore,
+    });
+
+    // Quiet week (0 revisions in window)
+    queries.length = 0;
+    snapshotLoads = 0;
+    const tQuietStart = performance.now();
+    await plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: basePorts.clock.now().getTime(),
+      siteConfig,
+      mode: 'private',
+      ports: basePorts,
+    });
+    const quietDurationMs = performance.now() - tQuietStart;
+    const quietIncludedQueries = queries.filter((q) =>
+      q.sql.includes('plugin_weekly_digest_included_batches')
+    );
+    expect(snapshotLoads).toBe(0);
+    expect(quietIncludedQueries.length).toBe(0);
+    expect(quietDurationMs).toBeGreaterThanOrEqual(0);
+
+    // Active week (next Sunday, 1 revision referencing window_new_001)
+    const activeIso = '2026-12-20T14:00:00.000Z';
+    const activePorts = createInMemoryServerPorts(siteConfig, { initialIso: activeIso });
+    await activePorts.pluginSettingsStore?.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: {
+        enabled: true,
+        delivery_provider: 'cloudflare_email',
+        schedule_timezone: 'America/New_York',
+        schedule_day_local: 'sunday',
+        schedule_hour_local: 9,
+        from_name: 'The Jones Family Archive',
+        from_email: 'updates@archive.example.org',
+      },
+      secretMutations: [
+        {
+          key: 'unsubscribe_hmac_secret',
+          action: 'set',
+          value: 'd1-bench-hmac-secret-at-least-32-chars',
+        },
+      ],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: activeIso,
+    });
+    await activePorts.repository.commitAtomicMutations({
+      batch_id: asBatchId('window_new_001'),
+      author: {
+        author_id: 'admin@archive.example.org',
+        author_name: 'Archive Admin',
+        author_type: 'human',
+      },
+      nowIso: activeIso,
+      batchMetadata: {
+        change_kind: 'addition',
+        title: 'Added Sidney Jones from 1900 census',
+        include_in_digest: true,
+      },
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_sidney_d1_bench',
+          expected_parent_revision_id: null,
+          summary: 'addition: Added Sidney Jones from 1900 census',
+          has_primary_source: true,
+          change_kind: 'addition',
+          include_in_digest: true,
+          before_json: null,
+          after_json: {
+            id: 'per_sidney_d1_bench',
+            slug: 'sidney-jones-d1',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            alt_names: [],
+            sex: 'M',
+            is_living: false,
+            birth_edtf: '1880-01-01',
+            death_edtf: '1950-01-01',
+          },
+        },
+      ],
+    });
+
+    let activeSnapshotLoads = 0;
+    const origActiveLoadSnapshot = activePorts.repository.loadActiveSnapshot.bind(activePorts.repository);
+    activePorts.repository.loadActiveSnapshot = async () => {
+      activeSnapshotLoads += 1;
+      return origActiveLoadSnapshot();
+    };
+
+    queries.length = 0;
+    const tActiveStart = performance.now();
+    await plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: activePorts.clock.now().getTime(),
+      siteConfig,
+      mode: 'private',
+      ports: activePorts,
+    });
+    const activeDurationMs = performance.now() - tActiveStart;
+    const activeIncludedQueries = queries.filter((q) =>
+      q.sql.includes('plugin_weekly_digest_included_batches')
+    );
+    expect(activeSnapshotLoads).toBe(1);
+    expect(activeIncludedQueries.length).toBe(1);
+    expect(activeIncludedQueries[0]?.sql).toContain('WHERE batch_id IN (?)');
+    expect(activeIncludedQueries[0]?.rowCount).toBe(0);
+    expect(activeDurationMs).toBeGreaterThanOrEqual(0);
   });
 });
