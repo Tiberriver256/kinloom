@@ -1,5 +1,12 @@
 import type { Clock, EmailSender, TransactionalEmailMessage } from '@kinloom/core';
-import { KinloomHttpError, randomBase64Url } from '@kinloom/server';
+import {
+  escapeHtml,
+  KinloomHttpError,
+  randomBase64Url,
+  renderArchivalCtaButtonHtml,
+  renderArchivalEmailDocument,
+  renderArchivalNoticeBoxHtml,
+} from '@kinloom/server';
 import type { SendEmailBinding, SendEmailMessageBuilder } from '../types.js';
 
 export const DEFAULT_EMAIL_FROM = 'noreply@kinloom.org';
@@ -103,15 +110,6 @@ function sanitizeCustomHeaders(
   return count > 0 ? sanitized : undefined;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function extractDomain(email: string): string {
   const atIdx = email.lastIndexOf('@');
   if (atIdx === -1) {
@@ -121,107 +119,51 @@ function extractDomain(email: string): string {
   return domain || 'kinloom.org';
 }
 
-function renderMagicLinkCtaHtml(safeUrl: string, safeTitle: string): string {
-  const label = `Sign in to ${safeTitle}`;
-  return [
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:8px 0 24px 0;">',
-    '<tr>',
-    '<td align="center" style="padding:0;">',
-    `<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${safeUrl}" style="height:48px;v-text-anchor:middle;width:300px;" arcsize="10%" strokecolor="#1B2A41" fillcolor="#1B2A41"><w:anchorlock/><center style="color:#FCF9F2;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;">${label}</center></v:roundrect><![endif]-->`,
-    '<!--[if !mso]><!-->',
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">',
-    '<tr>',
-    '<td class="kl-cta-cell" align="center" bgcolor="#1B2A41" style="background-color:#1B2A41;border-radius:6px;">',
-    `<a class="kl-cta" href="${safeUrl}" style="display:inline-block;min-height:48px;line-height:48px;padding:0 28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;font-weight:700;color:#FCF9F2;background-color:#1B2A41;text-decoration:none;border-radius:6px;mso-line-height-rule:exactly;">${label}</a>`,
-    '</td>',
-    '</tr>',
-    '</table>',
-    '<!--<![endif]-->',
-    '</td>',
-    '</tr>',
-    '</table>',
-  ].join('');
-}
-
 function renderMagicLinkEmailHtml(params: {
-  readonly safeTitle: string;
-  readonly safeUrl: string;
+  readonly siteTitle: string;
+  readonly magicLinkUrl: string;
   readonly expiresMinutes: number;
 }): string {
-  const { safeTitle, safeUrl, expiresMinutes } = params;
-  const preheader = `Your one-time sign-in link for ${safeTitle} (valid for ${expiresMinutes} minutes).`;
-  const styles = [
-    ':root{color-scheme:light dark;supported-color-schemes:light dark;}',
-    'body,table,td,p,a{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}',
-    'a[x-apple-data-detectors]{color:inherit !important;text-decoration:none !important;font-size:inherit !important;font-family:inherit !important;font-weight:inherit !important;line-height:inherit !important;}',
-    '.kl-link{color:#1D4E89;text-decoration:underline;}',
-    '@media (prefers-color-scheme: dark){',
-    '.kl-canvas{background-color:#171614 !important;color:#E4DDD0 !important;}',
-    '.kl-card{background-color:#1F1D1A !important;color:#E4DDD0 !important;border-color:#3A3630 !important;}',
-    '.kl-heading,.kl-ink{color:#E4DDD0 !important;}',
-    '.kl-muted{color:#D7CEC0 !important;}',
-    '.kl-divider{border-color:#3A3630 !important;}',
-    '.kl-note{background-color:#2A2723 !important;color:#E4DDD0 !important;border-color:#3A3630 !important;}',
-    '.kl-link{color:#F6D191 !important;}',
-    '.kl-cta,.kl-cta-cell{background-color:#F6D191 !important;color:#171614 !important;border-color:#F6D191 !important;}',
-    '}',
-    '[data-ogsb] .kl-canvas{background-color:#171614 !important;}',
-    '[data-ogsb] .kl-card{background-color:#1F1D1A !important;border-color:#3A3630 !important;}',
-    '[data-ogsb] .kl-note{background-color:#2A2723 !important;border-color:#3A3630 !important;}',
-    '[data-ogsb] .kl-cta,[data-ogsb] .kl-cta-cell{background-color:#F6D191 !important;}',
-    '[data-ogsc] .kl-canvas,[data-ogsc] .kl-card,[data-ogsc] .kl-heading,[data-ogsc] .kl-ink,[data-ogsc] .kl-note{color:#E4DDD0 !important;}',
-    '[data-ogsc] .kl-muted{color:#D7CEC0 !important;}',
-    '[data-ogsc] .kl-link{color:#F6D191 !important;}',
-    '[data-ogsc] .kl-cta{color:#171614 !important;}',
-  ].join('');
+  const { siteTitle, magicLinkUrl, expiresMinutes } = params;
+  const safeTitle = escapeHtml(siteTitle);
+  const safeUrl = escapeHtml(magicLinkUrl);
+  const preheader = `Your one-time sign-in link for ${siteTitle} (valid for ${expiresMinutes} minutes).`;
 
-  return [
-    '<!DOCTYPE html>',
-    '<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="X-UA-Compatible" content="IE=edge">',
-    '<meta name="x-apple-disable-message-reformatting">',
-    '<meta name="color-scheme" content="light dark">',
-    '<meta name="supported-color-schemes" content="light dark">',
-    `<title>Sign in to ${safeTitle}</title>`,
-    '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->',
-    `<style>${styles}</style>`,
-    '</head>',
-    '<body class="kl-canvas" style="margin:0;padding:0;background-color:#F5EFE2;color:#23272E;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;-webkit-text-size-adjust:100%;">',
-    `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:14px;line-height:1.4;color:#F5EFE2;">${preheader}</div>`,
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="kl-canvas" style="width:100%;border-collapse:collapse;background-color:#F5EFE2;">',
-    '<tr>',
-    '<td align="center" style="padding:24px 12px;">',
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="580" class="kl-card" style="width:100%;max-width:580px;border-collapse:collapse;background-color:#FCF9F2;border:1px solid #EAE1CE;border-radius:8px;">',
-    '<tr>',
-    '<td style="padding:32px 28px 24px 28px;">',
+  const bodyHtml = [
     '<p class="kl-muted" style="margin:0 0 12px 0;font-size:12px;line-height:1.4;letter-spacing:0.1em;text-transform:uppercase;font-weight:600;color:#4E4A42;">Private Family Archive</p>',
     `<h1 class="kl-heading" style="margin:0 0 14px 0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">Sign in to ${safeTitle}</h1>`,
     '<p class="kl-ink" style="margin:0 0 22px 0;font-size:16px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">Open your one-time sign-in link below, then select Continue on the confirmation page to enter your private family archive. No password is needed.</p>',
-    renderMagicLinkCtaHtml(safeUrl, safeTitle),
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:0 0 20px 0;">',
-    '<tr>',
-    `<td class="kl-note" style="padding:14px 16px;background-color:#F5EFE2;border:1px solid #EAE1CE;border-radius:6px;font-size:14px;line-height:1.6;mso-line-height-rule:exactly;color:#23272E;">This link expires in ${expiresMinutes} minutes and can only be used once.</td>`,
-    '</tr>',
-    '</table>',
+    renderArchivalCtaButtonHtml({
+      url: magicLinkUrl,
+      label: `Sign in to ${siteTitle}`,
+      vmlWidthPx: 300,
+      fontSizePx: 16,
+      marginTopPx: 8,
+    }),
+    renderArchivalNoticeBoxHtml({
+      message: `This link expires in ${expiresMinutes} minutes and can only be used once.`,
+      margin: '0 0 20px 0',
+      fontSizePx: 14,
+      lineHeight: '1.6',
+    }),
     `<p class="kl-muted" style="margin:0;font-size:13px;line-height:1.6;mso-line-height-rule:exactly;color:#4E4A42;word-break:break-all;">Or copy and paste this link into your browser:<br><a class="kl-link" href="${safeUrl}" style="color:#1D4E89;text-decoration:underline;word-break:break-all;">${safeUrl}</a></p>`,
-    '</td>',
-    '</tr>',
-    '<tr>',
-    '<td class="kl-divider" style="padding:20px 28px 24px 28px;border-top:1px solid #EAE1CE;font-size:13px;line-height:1.6;mso-line-height-rule:exactly;color:#4E4A42;">',
+  ].join('');
+
+  const footerHtml = [
     '<p class="kl-muted" style="margin:0 0 6px 0;font-size:13px;line-height:1.6;color:#4E4A42;">If you did not request this sign-in email, you can safely ignore it.</p>',
     `<p class="kl-muted" style="margin:0;font-size:13px;line-height:1.6;color:#4E4A42;">${safeTitle} &middot; Kinloom Private Family Archive</p>`,
-    '</td>',
-    '</tr>',
-    '</table>',
-    '</td>',
-    '</tr>',
-    '</table>',
-    '</body>',
-    '</html>',
   ].join('');
+
+  return renderArchivalEmailDocument({
+    title: `Sign in to ${siteTitle}`,
+    preheader,
+    bodyHtml,
+    footerHtml,
+    cardBodyPadding: '32px 28px 24px 28px',
+    footerPadding: '20px 28px 24px 28px',
+    footerFontSizePx: 13,
+    footerLineHeight: '1.6',
+  });
 }
 
 export function buildMagicLinkEmailMessage(params: {
@@ -247,11 +189,9 @@ export function buildMagicLinkEmailMessage(params: {
     'If you did not request this email, you can ignore it.',
   ].join('\n');
 
-  const safeTitle = escapeHtml(siteTitle);
-  const safeUrl = escapeHtml(params.magicLinkUrl);
   const html = renderMagicLinkEmailHtml({
-    safeTitle,
-    safeUrl,
+    siteTitle,
+    magicLinkUrl: params.magicLinkUrl,
     expiresMinutes: params.expiresMinutes,
   });
 

@@ -9,6 +9,12 @@ import {
   MAX_TOTAL_BULLETS,
   type UpcomingDigestMilestone,
 } from '@kinloom/core';
+import {
+  escapeHtml,
+  renderArchivalCtaButtonHtml,
+  renderArchivalEmailDocument,
+  renderArchivalNoticeBoxHtml,
+} from '../../email/archivalEmailPrimitives.js';
 
 /** Hard UTF-8 byte ceiling for rendered HTML (80 KiB — safely below Gmail's 102 KB clip threshold). */
 export const WEEKLY_DIGEST_HTML_MAX_BYTES = 81_920;
@@ -92,15 +98,6 @@ const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
 
 function utf8ByteLength(value: string): number {
   return UTF8_ENCODER.encode(value).byteLength;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }
 
 function normalizeSiteOrigin(rawOrigin: string): string {
@@ -483,28 +480,6 @@ function renderUpcomingMilestonesHtml(block: MutableMilestonesBlock, canonicalOr
   ].join('');
 }
 
-function renderPrimaryCtaHtml(archiveHomeUrl: string): string {
-  const escapedUrl = escapeHtml(archiveHomeUrl);
-  return [
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:8px 0 24px 0;">',
-    '<tr>',
-    '<td align="center" style="padding:0;">',
-    `<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${escapedUrl}" style="height:48px;v-text-anchor:middle;width:280px;" arcsize="10%" strokecolor="#1B2A41" fillcolor="#1B2A41"><w:anchorlock/><center style="color:#FCF9F2;font-family:Arial,sans-serif;font-size:17px;font-weight:bold;">Open the Family Archive</center></v:roundrect><![endif]-->`,
-    '<!--[if !mso]><!-->',
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">',
-    '<tr>',
-    '<td class="kl-cta-cell" align="center" bgcolor="#1B2A41" style="background-color:#1B2A41;border-radius:6px;">',
-    `<a class="kl-cta" href="${escapedUrl}" style="display:inline-block;min-height:48px;line-height:48px;padding:0 28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:17px;font-weight:700;color:#FCF9F2;background-color:#1B2A41;text-decoration:none;border-radius:6px;mso-line-height-rule:exactly;">Open the Family Archive</a>`,
-    '</td>',
-    '</tr>',
-    '</table>',
-    '<!--<![endif]-->',
-    '</td>',
-    '</tr>',
-    '</table>',
-  ].join('');
-}
-
 function renderEmailHtml(params: {
   readonly digest: CompiledWeeklyDigest;
   readonly sections: readonly MutableSection[];
@@ -543,7 +518,10 @@ function renderEmailHtml(params: {
 
   const privateNoteHtml =
     archiveMode === 'private'
-      ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:4px 0 18px 0;"><tr><td class="kl-note" data-private-archive-note="true" style="padding:14px 16px;background-color:#F5EFE2;border:1px solid #EAE1CE;border-radius:6px;font-size:16px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(PRIVATE_ARCHIVE_SIGN_IN_NOTE)}</td></tr></table>`
+      ? renderArchivalNoticeBoxHtml({
+          message: PRIVATE_ARCHIVE_SIGN_IN_NOTE,
+          dataAttributes: { 'data-private-archive-note': 'true' },
+        })
       : '';
 
   const unsubscribeHref =
@@ -551,75 +529,32 @@ function renderEmailHtml(params: {
       ? UNSUBSCRIBE_URL_PLACEHOLDER
       : escapeHtml(unsubscribeTarget);
 
-  const styles = [
-    ':root{color-scheme:light dark;supported-color-schemes:light dark;}',
-    'body,table,td,p,a{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}',
-    'a[x-apple-data-detectors]{color:inherit !important;text-decoration:none !important;font-size:inherit !important;font-family:inherit !important;font-weight:inherit !important;line-height:inherit !important;}',
-    '.kl-link{color:#1D4E89;text-decoration:underline;}',
-    '@media (prefers-color-scheme: dark){',
-    '.kl-canvas{background-color:#171614 !important;color:#E4DDD0 !important;}',
-    '.kl-card{background-color:#1F1D1A !important;color:#E4DDD0 !important;border-color:#3A3630 !important;}',
-    '.kl-heading,.kl-ink{color:#E4DDD0 !important;}',
-    '.kl-muted{color:#D7CEC0 !important;}',
-    '.kl-divider{border-color:#3A3630 !important;}',
-    '.kl-note{background-color:#2A2723 !important;color:#E4DDD0 !important;border-color:#3A3630 !important;}',
-    '.kl-link{color:#F6D191 !important;}',
-    '.kl-cta,.kl-cta-cell{background-color:#F6D191 !important;color:#171614 !important;border-color:#F6D191 !important;}',
-    '}',
-    '[data-ogsb] .kl-canvas{background-color:#171614 !important;}',
-    '[data-ogsb] .kl-card{background-color:#1F1D1A !important;border-color:#3A3630 !important;}',
-    '[data-ogsb] .kl-note{background-color:#2A2723 !important;border-color:#3A3630 !important;}',
-    '[data-ogsb] .kl-cta,[data-ogsb] .kl-cta-cell{background-color:#F6D191 !important;}',
-    '[data-ogsc] .kl-canvas,[data-ogsc] .kl-card,[data-ogsc] .kl-heading,[data-ogsc] .kl-ink,[data-ogsc] .kl-note{color:#E4DDD0 !important;}',
-    '[data-ogsc] .kl-muted{color:#D7CEC0 !important;}',
-    '[data-ogsc] .kl-link{color:#F6D191 !important;}',
-    '[data-ogsc] .kl-cta{color:#171614 !important;}',
-  ].join('');
-
-  return [
-    '<!DOCTYPE html>',
-    '<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="X-UA-Compatible" content="IE=edge">',
-    '<meta name="x-apple-disable-message-reformatting">',
-    '<meta name="color-scheme" content="light dark">',
-    '<meta name="supported-color-schemes" content="light dark">',
-    `<title>${escapeHtml(digest.subject)}</title>`,
-    '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->',
-    `<style>${styles}</style>`,
-    '</head>',
-    '<body class="kl-canvas" style="margin:0;padding:0;background-color:#F5EFE2;color:#23272E;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;-webkit-text-size-adjust:100%;">',
-    `<div data-digest-preheader="true" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:14px;line-height:1.4;color:#F5EFE2;">${escapeHtml(preheader)}</div>`,
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="kl-canvas" style="width:100%;border-collapse:collapse;background-color:#F5EFE2;">',
-    '<tr>',
-    '<td align="center" style="padding:24px 12px;">',
-    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="580" class="kl-card" style="width:100%;max-width:580px;border-collapse:collapse;background-color:#FCF9F2;border:1px solid #EAE1CE;border-radius:8px;">',
-    '<tr>',
-    '<td style="padding:28px 24px 20px 24px;">',
+  const bodyHtml = [
     `<h1 class="kl-heading" style="margin:0 0 6px 0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">${escapeHtml(siteTitle)}</h1>`,
     `<p class="kl-muted" style="margin:0 0 22px 0;font-size:15px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">Weekly Family Updates &middot; ${escapeHtml(digest.dateRange)}</p>`,
     salutationHtml,
     sectionsHtml,
     milestonesHtml,
     privateNoteHtml,
-    renderPrimaryCtaHtml(archiveHomeUrl),
-    '</td>',
-    '</tr>',
-    '<tr>',
-    '<td class="kl-divider" data-digest-footer="true" style="padding:20px 24px 26px 24px;border-top:1px solid #EAE1CE;font-size:14px;line-height:1.65;mso-line-height-rule:exactly;color:#4E4A42;">',
+    renderArchivalCtaButtonHtml({
+      url: archiveHomeUrl,
+      label: 'Open the Family Archive',
+    }),
+  ].join('');
+
+  const footerHtml = [
     `<p class="kl-ink" style="margin:0 0 12px 0;font-size:15px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(WARM_REPLY_PROMPT)}</p>`,
     `<p class="kl-muted" style="margin:0;font-size:14px;line-height:1.65;mso-line-height-rule:exactly;color:#4E4A42;">You are receiving this weekly summary from ${escapeHtml(siteTitle)}. <a class="kl-link" href="${unsubscribeHref}" style="color:#1D4E89;text-decoration:underline;font-size:14px;line-height:1.65;mso-line-height-rule:exactly;">Unsubscribe from weekly updates</a></p>`,
-    '</td>',
-    '</tr>',
-    '</table>',
-    '</td>',
-    '</tr>',
-    '</table>',
-    '</body>',
-    '</html>',
   ].join('');
+
+  return renderArchivalEmailDocument({
+    title: digest.subject,
+    preheader,
+    preheaderDataAttributes: { 'data-digest-preheader': 'true' },
+    bodyHtml,
+    footerHtml,
+    footerDataAttributes: { 'data-digest-footer': 'true' },
+  });
 }
 
 function renderEmailText(params: {
