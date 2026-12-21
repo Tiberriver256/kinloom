@@ -19,27 +19,28 @@ Historical records often preserve partial or conflicting dates instead of exact 
 | Label | What it means |
 | --- | --- |
 | `Feb 12, 1809` / `1880s` / `Bef.` / `Aft.` | Exact recorded date, known decade, or before (`Bef.`) or after (`Aft.`) the stated year. |
-| `c. 1884` / `est. 1914` | `c.` groups `~` (approximate) and `%` (approximate and uncertain); desktop mouse hover is required to separate `~` from `%`. `est.` marks an uncertain estimate (`?`). |
-| **Cited** / **Family memory** / **Discrepancy** | Top-level status badges: **Cited** (cataloged source, including cataloged derivative sources), **Family memory / Inferred** (recollection, uncataloged derivative indexes, or inference), **Discrepancy / Open question** (conflicting records or estimates over 6 years). |
-| **Original / Derivative / Authored** | Shown in **Source Inspector** and citation cards: **Original** (first record or scan), **Derivative** (copy or index), **Authored** (published book). |
-| **Primary / Secondary / Indeterminate** | Legend reference concepts only (not badges printed on individual records): eyewitness (**Primary**), secondhand (**Secondary**), or unknown (**Indeterminate**). |
-| **Direct / Indirect / Negative** | **Direct** answers a question alone and **Indirect** combines clues (shown on cards and **Source Inspector**); **Negative** (missing expected record) is a legend reference concept only, not a record badge. |
+| `c. 1884` / `est. 1914` | `c.` prints both `~` (approximate, like a census age) and `%` (approximate and uncertain, like rough clues). Desktop hover shows `Recorded date: 1884~` or `1884%`; phones show `c.` only. `est.` marks `?` (estimated without a direct date). |
+| **Cited** / **Family memory** / **Discrepancy** | Top-level badges: **Cited** (cataloged source, including derivative copies), **Family memory / Inferred** (recollection or nearby **Time** events within 6 years), **Discrepancy / Open question** (manually logged conflicting claims, or **Time** location estimates 7–15 years apart; gaps past 15 years show as **Location unrecorded**). |
+| **Original / Derivative / Authored** | Shown in **Source Inspector** (**Evidence & Sources → Sources & Citations → Inspect Source →**) and citation cards: **Original** (first record), **Derivative** (copy or index), **Authored** (published book). |
+| **Direct / Indirect** | Shown on citation cards and **Source Inspector**: **Direct** answers a question alone, while **Indirect** combines clues from multiple records. |
+
+The legend also lists **Primary** (eyewitness), **Secondary** (secondhand), **Indeterminate** (unknown informant), and **Negative** (missing record) as a **Genealogical Proof Standard** study checklist. Kinloom does not store those as fields, so judge informant knowledge from **Author / Creator**, date written, and **Specific Record** notes inside **Source Inspector**.
 
 ## Open the evidence legend and check labels
 
-1. Open any **Person Profile** (at **Life Timeline**), [Time Explorer](/exploring/time-explorer) (**Time**), **Evidence** (desktop top bar), or **Evidence & Sources** (phone menu).
+1. Open a **Person Profile** (at **Life Timeline**), [Time Explorer](/exploring/time-explorer) (**Time**), or **Evidence & Sources** (**Evidence** on computers; **Account menu** or **Archive menu** on phones).
 2. Select **How we weigh evidence** to open the evidence legend.
-3. Look for **Cited** when a cataloged source supports the entry. **Cited** includes cataloged **Derivative** or **Authored** sources, so verify the source tier inside **Source Inspector**.
-4. Look for **Family memory / Inferred** when an entry rests on family recollection, uncataloged derivative indexes, or nearby records without a cataloged source yet.
-5. Look for **Discrepancy / Open question** whenever two records disagree or an estimate exceeds 6 years from a dated anchor. For narrower disagreements under 6 years, editors log alternate dates or facts manually in event records or note them in a **Research Request**.
-6. Select **Inspect full Source Registry →** inside the legend to browse every cataloged source and preserved disagreement.
+3. Look for **Cited** when a cataloged source supports the entry. **Cited** groups **Original**, **Derivative**, and **Authored** tiers. Open **Source Inspector** (**Evidence & Sources → Sources & Citations → Inspect Source →**) to check the tier.
+4. Look for **Family memory / Inferred** when an entry rests on family recollection or inferred **Time** placement within 6 years of another event.
+5. Look for **Discrepancy / Open question** on logged conflicts or **Time** estimates 7–15 years apart. Gaps past 15 years show as **Location unrecorded**. Kinloom does not auto-flag conflicting dates between two letters. Compare sources in **Source Inspector** and submit a **Research Request** if you spot a conflict.
+6. Select **Inspect full Source Registry →** inside the legend to open **Evidence & Sources** and browse every cataloged source and logged disagreement.
 
 <Callout type="tip">
-Because `c.` combines both `~` (approximate) and `%` (approximate and uncertain), desktop mouse hover over a date stamp is required to read `Recorded date:` and tell them apart. **Primary / Secondary / Indeterminate** and **Negative** are legend reference concepts only, not badges printed on individual records.
+Kinloom prints archival **Extended Date/Time Format** (EDTF) codes `~` (approximate) and `%` (approximate and uncertain) as `c.`, and prints the estimated `?` code as `est.` on screen. Hover on a computer to read the raw code (`1884~` versus `1884%`).
 </Callout>
 
 <Callout type="note">
-Kinloom follows the **Genealogical Proof Standard**, separating the physical source, the informant's knowledge, and how the evidence supports a conclusion so conflicting records stay visible side by side.
+Kinloom follows the **Genealogical Proof Standard** (weighing the physical source, informant knowledge, and direct or indirect evidence separately) so conflicting records stay visible side by side.
 </Callout>
 
 ## Related tasks
@@ -47,3 +48,4 @@ Kinloom follows the **Genealogical Proof Standard**, separating the physical sou
 - [Read a Person Profile](/exploring/person-profile)
 - [Enter approximate or uncertain historical dates](/collaborating/uncertain-dates)
 - [Check sources, citations, and discrepancies](/exploring/evidence-and-sources)
+- [Ask a research question and manage email alerts](/collaborating/research-questions)

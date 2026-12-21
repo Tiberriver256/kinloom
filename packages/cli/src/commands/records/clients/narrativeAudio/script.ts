@@ -17,6 +17,7 @@ export const DEFAULT_LANGUAGE = 'en-US';
 export const DEFAULT_TTS_MODEL = 'gemini-3.8-flash-tts';
 export const DEFAULT_TEXT_MODEL = 'gemini-4-hydrogen';
 export const CHIRP_MAX_BYTES = 4500;
+export const CHIRP_MAX_NOTES_PER_CHUNK = 5;
 export const NOTES_MARKER = "# EDITOR'S NOTES";
 
 const MONTHS = 'January|February|March|April|May|June|July|August|September|October|November|December';
@@ -258,6 +259,51 @@ export function splitToByteLimit(text: string, maxBytes = CHIRP_MAX_BYTES): stri
   return parts;
 }
 
+export function ensureSentenceEnding(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return '';
+  }
+  return /[.!?]["')\]]*$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+export function buildChirpNotesChunks(
+  notes: readonly string[],
+  maxBytes = CHIRP_MAX_BYTES,
+  maxNotesPerChunk = CHIRP_MAX_NOTES_PER_CHUNK
+): string[] {
+  const normalized = notes.map(ensureSentenceEnding).filter((note) => note.length > 0);
+  if (normalized.length === 0) {
+    return [];
+  }
+
+  const prefix = "Editor's notes.";
+  const chunks: string[] = [];
+  let currentParts: string[] = [prefix];
+  let currentNoteCount = 0;
+  let currentBytes = Buffer.byteLength(prefix, 'utf8');
+
+  for (const note of normalized) {
+    const noteBytes = Buffer.byteLength(note, 'utf8');
+    const fitsByteLimit = currentBytes + 1 + noteBytes <= maxBytes;
+    const fitsNoteLimit = currentNoteCount < maxNotesPerChunk;
+
+    if (!fitsByteLimit || !fitsNoteLimit) {
+      chunks.push(currentParts.join(' '));
+      currentParts = [note];
+      currentNoteCount = 1;
+      currentBytes = noteBytes;
+    } else {
+      currentParts.push(note);
+      currentNoteCount += 1;
+      currentBytes += 1 + noteBytes;
+    }
+  }
+
+  chunks.push(currentParts.join(' '));
+  return chunks;
+}
+
 export function splitScript(script: string): {
   readonly sections: string[];
   readonly notes: string[];
@@ -401,8 +447,11 @@ export function buildSynthChunks(options: {
     }
   }
   if (notes.length > 0) {
-    const notesBody = `Editor's notes.\n\n${notes.join('\n\n')}`;
-    const subNotes = options.backend === 'chirp3-hd' ? splitToByteLimit(notesBody) : [notesBody];
+    const normalizedNotes = notes.map(ensureSentenceEnding);
+    const subNotes =
+      options.backend === 'chirp3-hd'
+        ? buildChirpNotesChunks(normalizedNotes)
+        : [`Editor's notes.\n\n${normalizedNotes.join('\n\n')}`];
     for (let idx = 0; idx < subNotes.length; idx += 1) {
       const subNote = subNotes[idx];
       if (subNote === undefined) continue;

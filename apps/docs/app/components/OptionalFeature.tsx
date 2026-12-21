@@ -1,11 +1,12 @@
 import type React from 'react';
+import { DEFAULT_OPTIONAL_FEATURE_LABEL } from '../lib/guideChrome.mjs';
 
 export interface OptionalFeatureProps {
   readonly label?: string;
 }
 
 export const OptionalFeature: React.FC<OptionalFeatureProps> = ({
-  label = 'Optional archive feature — ask your archive administrator to turn it on if you do not see it in your archive.',
+  label = DEFAULT_OPTIONAL_FEATURE_LABEL,
 }) => (
   <p className="kl-optional-feature" role="note">
     {label}

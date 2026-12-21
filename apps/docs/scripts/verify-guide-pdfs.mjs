@@ -11,6 +11,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { findLegacyCapabilityDrift } from '../app/lib/guideChrome.mjs';
 import { compileGuidePdfs, GUIDE_LAYOUT_SPEC } from './build-guide-pdfs.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -404,7 +405,7 @@ function lintTypstSourceGuardrails(typstSource, thresholds) {
   return violations;
 }
 
-function lintExtractedTextHygiene(bboxPages) {
+export function lintExtractedTextHygiene(bboxPages) {
   const violations = [];
   const gmailRe = new RegExp(`[a-z0-9._%+-]+@${['gmail', 'com'].join('\\.')}`, 'i');
   const exportRe = new RegExp(['ancestry', 'export'].join('-'), 'i');
@@ -414,6 +415,7 @@ function lintExtractedTextHygiene(bboxPages) {
 
   for (const page of bboxPages) {
     const fullText = page.lines.map((l) => l.text).join('\n');
+    const joinedText = page.lines.map((l) => l.text).join(' ');
     if (gmailRe.test(fullText) || exportRe.test(fullText)) {
       violations.push({
         code: 'PRIVATE_LEAK',
@@ -451,6 +453,15 @@ function lintExtractedTextHygiene(bboxPages) {
         physicalPage: page.physicalPage,
         message: `Page ${page.physicalPage} contains unresolved placeholder '${m?.[0]}'.`,
         measured: { token: m?.[0] ?? '' },
+      });
+    }
+    for (const drift of findLegacyCapabilityDrift(joinedText)) {
+      violations.push({
+        code: 'CAPABILITY_DRIFT',
+        severity: 'error',
+        physicalPage: page.physicalPage,
+        message: `Page ${page.physicalPage} contains banned legacy capability claim '${drift.match}': ${drift.reason}`,
+        measured: { ruleId: drift.ruleId, match: drift.match },
       });
     }
   }

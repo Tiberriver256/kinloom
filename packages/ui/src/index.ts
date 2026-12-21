@@ -167,7 +167,7 @@ export * from './components/discussions/index.js';
 // Core Explorer Components
 export { ExplorerTopBar } from './components/ExplorerTopBar.js';
 export { GlobalSearchModal } from './components/GlobalSearchModal.js';
-export { KeyboardShortcutsDialog, QuickArchiveGuideDialog } from './components/GuideOverlays.js';
+export { KeyboardShortcutsDialog } from './components/GuideOverlays.js';
 export type { InlineEntityMentionProps } from './components/InlineEntityMention.js';
 export { InlineEntityMention } from './components/InlineEntityMention.js';
 export { KinloomFooter, KinloomMark } from './components/KinloomFooter.js';
@@ -188,6 +188,8 @@ export { OnboardingChecklistCard } from './components/OnboardingChecklistCard.js
 export type { PronunciationBadgeProps } from './components/PronunciationBadge.js';
 export { PronunciationBadge } from './components/PronunciationBadge.js';
 export { ScrollMemory } from './components/ScrollMemory.js';
+export type { SelectProps, SelectVariant } from './components/Select.js';
+export { Select } from './components/Select.js';
 export { SourceInspectorDrawer } from './components/SourceInspectorDrawer.js';
 export { SourceReaderDrawer } from './components/SourceReaderDrawer.js';
 export type { StatusAnnouncerProps } from './components/StatusAnnouncer.js';
@@ -453,6 +455,8 @@ export type {
   KinloomUiPlugin,
   KinloomUiPluginNavMinRole,
   KinloomUiPluginRoute,
+  KinloomUiPluginRouteFooterLink,
+  KinloomUiPluginRoutePrivateGateCopy,
   KinloomUiPluginSlotContext,
   KinloomUiPluginSlotName,
   KinloomUiPluginSlotRenderer,

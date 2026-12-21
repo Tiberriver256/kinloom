@@ -1614,4 +1614,163 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     const recentRuns = await scheduledStore.listRecentRuns(5);
     expect(recentRuns.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('skips loadActiveSnapshot and listIncludedBatchIds on quiet weeks for onScheduled and send-now while preserving preview/send-test milestones', async () => {
+    // 1. Quiet-week onScheduled makes zero loadActiveSnapshot and zero listIncludedBatchIds calls
+    const hEmptyCron = await setupHarness({ withChanges: false });
+    const cronLoadSnapshotSpy = vi.spyOn(hEmptyCron.repository, 'loadActiveSnapshot');
+    const cronListRevisionsSpy = vi.spyOn(hEmptyCron.repository, 'listRevisions');
+    const cronIncludedBatchesSpy = vi.spyOn(hEmptyCron.store, 'listIncludedBatchIds');
+
+    await hEmptyCron.plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: hEmptyCron.clock.now().getTime(),
+      siteConfig: hEmptyCron.siteConfig,
+      mode: 'private',
+      ports: {
+        repository: hEmptyCron.repository,
+        bundleCache: hEmptyCron.bundleCache,
+        mediaStore: hEmptyCron.mediaStore,
+        emailSender: hEmptyCron.emailSender,
+        clock: hEmptyCron.clock,
+        pluginSettingsStore: hEmptyCron.pluginSettingsStore,
+      },
+    });
+
+    expect(cronListRevisionsSpy).toHaveBeenCalledTimes(1);
+    expect(cronLoadSnapshotSpy).not.toHaveBeenCalled();
+    expect(cronIncludedBatchesSpy).not.toHaveBeenCalled();
+    const emptyRuns = await hEmptyCron.store.listRecentRuns(5);
+    expect(emptyRuns[0]?.status).toBe('skipped_empty');
+    expect(emptyRuns[0]?.subject).toBe('Weekly Archive Updates — Nov 29 – Dec 6, 2026');
+    expect(JSON.parse(emptyRuns[0]?.excluded_summary_json ?? '{}')).toEqual({
+      privacy: 0,
+      system_seed: 0,
+      chore: 0,
+      reverted: 0,
+      create_delete_cancelled: 0,
+      previously_included: 0,
+      unreviewed_agent: 0,
+      outside_window: 0,
+    });
+
+    // 2. Quiet-week POST /api/plugins/weekly-digest/send-now makes zero loadActiveSnapshot calls
+    const hEmptySendNow = await setupHarness({ withChanges: false });
+    const sendNowLoadSnapshotSpy = vi.spyOn(hEmptySendNow.repository, 'loadActiveSnapshot');
+    const sendNowIncludedBatchesSpy = vi.spyOn(hEmptySendNow.store, 'listIncludedBatchIds');
+
+    const emptySendNowRes = await hEmptySendNow.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { ...hEmptySendNow.adminHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(emptySendNowRes.status).toBe(200);
+    expect((await emptySendNowRes.json()) as { status: string; recipient_count: number }).toEqual({
+      status: 'skipped_empty',
+      recipient_count: 0,
+    });
+    expect(sendNowLoadSnapshotSpy).not.toHaveBeenCalled();
+    expect(sendNowIncludedBatchesSpy).not.toHaveBeenCalled();
+
+    // 3. Active week calls listRevisions before loadActiveSnapshot and filters listIncludedBatchIds by window batchIds
+    const hActive = await setupHarness({ withChanges: true });
+    const callOrder: string[] = [];
+    const origListRevisions = hActive.repository.listRevisions.bind(hActive.repository);
+    const origLoadActiveSnapshot = hActive.repository.loadActiveSnapshot.bind(hActive.repository);
+    const origListIncludedBatchIds = hActive.store.listIncludedBatchIds.bind(hActive.store);
+
+    vi.spyOn(hActive.repository, 'listRevisions').mockImplementation(async (params) => {
+      callOrder.push('listRevisions');
+      return origListRevisions(params);
+    });
+    vi.spyOn(hActive.repository, 'loadActiveSnapshot').mockImplementation(async () => {
+      callOrder.push('loadActiveSnapshot');
+      return origLoadActiveSnapshot();
+    });
+    const activeIncludedSpy = vi
+      .spyOn(hActive.store, 'listIncludedBatchIds')
+      .mockImplementation(async (batchIds) => {
+        callOrder.push('listIncludedBatchIds');
+        return origListIncludedBatchIds(batchIds);
+      });
+
+    const activePreviewRes = await hActive.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hActive.adminHeaders })
+    );
+    expect(activePreviewRes.status).toBe(200);
+    expect(callOrder).toEqual(['listRevisions', 'loadActiveSnapshot', 'listIncludedBatchIds']);
+    expect(activeIncludedSpy).toHaveBeenCalledWith(['batch_digest_01']);
+
+    // 4. Quiet-week preview and send-test preserve upcomingMilestones output parity
+    const hMilestone = await setupHarness({ withChanges: false, provider: 'cloudflare_email' });
+    const deceasedWithMilestone = createSyntheticHistoricalPerson({
+      id: 'per_milestone_ancestor',
+      slug: 'milestone-ancestor',
+      full_name: 'Martha Jones',
+      given_name: 'Martha',
+      surname: 'Jones',
+      birth_edtf: '1890-12-12',
+      death_edtf: '1965-04-01',
+    });
+    // Seed person outside the upcoming 7-day window by writing at an earlier timestamp
+    const oldBatchRes = await hMilestone.server.fetch(
+      new Request(`${ORIGIN}/api/batches`, {
+        method: 'POST',
+        headers: {
+          ...hMilestone.adminHeaders,
+          'content-type': 'application/json',
+          'X-Kinloom-Changeset-Version': '1',
+        },
+        body: JSON.stringify({
+          batch_id: 'batch_old_milestone',
+          author_type: 'human',
+          change_kind: 'addition',
+          title: 'Seeded historical ancestor',
+          summary: 'addition: Seeded historical ancestor',
+          include_in_digest: true,
+          has_primary_source: true,
+          patches: [
+            {
+              action: 'create',
+              entity_type: 'person',
+              entity_id: deceasedWithMilestone.id,
+              data: deceasedWithMilestone,
+            },
+          ],
+        }),
+      })
+    );
+    expect(oldBatchRes.status).toBe(201);
+
+    // Force listRevisions to return 0 items (simulating a quiet week after the ancestor was seeded)
+    vi.spyOn(hMilestone.repository, 'listRevisions').mockResolvedValue({
+      items: [],
+      next_cursor: null,
+    });
+    const milestoneIncludedSpy = vi.spyOn(hMilestone.store, 'listIncludedBatchIds');
+
+    const quietPreviewRes = await hMilestone.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hMilestone.adminHeaders })
+    );
+    expect(quietPreviewRes.status).toBe(200);
+    const quietPreview = (await quietPreviewRes.json()) as {
+      digest: { isEmpty: boolean; upcomingMilestones?: Array<{ title: string }> };
+      html: string;
+    };
+    expect(quietPreview.digest.isEmpty).toBe(true);
+    expect(quietPreview.digest.upcomingMilestones?.length).toBeGreaterThanOrEqual(1);
+    expect(quietPreview.html).toContain('Martha Jones');
+    expect(milestoneIncludedSpy).toHaveBeenCalledWith([]);
+
+    const quietTestSendRes = await hMilestone.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, {
+        method: 'POST',
+        headers: hMilestone.adminHeaders,
+      })
+    );
+    expect(quietTestSendRes.status).toBe(200);
+    expect(hMilestone.sentEmails.length).toBe(1);
+  });
 });

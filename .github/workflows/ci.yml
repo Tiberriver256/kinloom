@@ -52,6 +52,23 @@ jobs:
       - name: Architecture, lint, build, typecheck, unit tests, contrast, and leak checks
         run: npm run check
 
+      - name: Verify User Guide PDFs (Typst warnings, margins, orphans, widows, TOC)
+        id: verify-guide-pdfs
+        run: npm run docs:verify:pdfs
+
+      - name: Verify User Guide web layout, navigation, and search
+        id: verify-guide-web
+        run: npm run docs:verify:web
+
+      - name: Upload User Guide audit artifacts on failure
+        if: failure() && (steps.verify-guide-pdfs.outcome == 'failure' || steps.verify-guide-web.outcome == 'failure')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: user-guide-audit-out
+          path: apps/docs/.audit-out/
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Verify Family Welcome Guide screenshots and PDF against live demo UI
         run: npm run check:welcome-guide
 

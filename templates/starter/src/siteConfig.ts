@@ -1,15 +1,17 @@
-import type { KinloomSiteConfig } from '@kinloom/core';
+import { type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
 
-export const siteConfig: KinloomSiteConfig = {
-  id: 'kinloom-family-archive',
-  title: 'Kinloom Family Archive',
-  subtitle: 'Family stories, places, and original records in one living archive.',
-  familyName: 'Family',
-  accentColor: '#7A4612',
+export const siteConfig: KinloomSiteConfig = parseKinloomConfig({
+  schemaVersion: 1,
+  site: {
+    title: 'Kinloom Family Archive',
+    familyName: 'Family',
+    gedcomSourceName: 'KINLOOM_ARCHIVE',
+    description: 'Family stories, places, and original records in one living archive.',
+  },
+  theme: {
+    accent: '#7A4612',
+  },
   privacy: {
     livingCutoffYears: 100,
-    redactLivingInPublicMode: true,
   },
-  branches: [],
-  lineageSections: [],
-};
+});

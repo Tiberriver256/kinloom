@@ -194,7 +194,7 @@ export interface WeeklyDigestStore {
   }): Promise<void>;
   recordChunkOutcomes(input: RecordChunkOutcomesInput): Promise<void>;
 
-  listIncludedBatchIds(): Promise<ReadonlySet<string>>;
+  listIncludedBatchIds(batchIds?: readonly string[]): Promise<ReadonlySet<string>>;
   recordIncludedBatches(runId: string, batchIds: readonly string[], nowIso: string): Promise<void>;
 
   getCronState(): Promise<DigestCronStateRow | null>;
@@ -574,8 +574,17 @@ export class InMemoryWeeklyDigestStore implements WeeklyDigestStore {
     }
   }
 
-  async listIncludedBatchIds(): Promise<ReadonlySet<string>> {
-    return new Set(this.includedBatches);
+  async listIncludedBatchIds(batchIds?: readonly string[]): Promise<ReadonlySet<string>> {
+    if (batchIds === undefined) {
+      return new Set(this.includedBatches);
+    }
+    const matched = new Set<string>();
+    for (const id of batchIds) {
+      if (this.includedBatches.has(id)) {
+        matched.add(id);
+      }
+    }
+    return matched;
   }
 
   async recordIncludedBatches(_runId: string, batchIds: readonly string[], _nowIso: string): Promise<void> {
@@ -1192,13 +1201,33 @@ export class SqlWeeklyDigestStore implements WeeklyDigestStore {
     await this.executeBatchedStatements(statements);
   }
 
-  async listIncludedBatchIds(): Promise<ReadonlySet<string>> {
-    const rows = await this.db.query<{ batch_id: string }>(
-      'SELECT batch_id FROM plugin_weekly_digest_included_batches',
-      [],
-      (r) => ({ batch_id: String(r['batch_id'] ?? '') })
-    );
-    return new Set(rows.map((r) => r.batch_id));
+  async listIncludedBatchIds(batchIds?: readonly string[]): Promise<ReadonlySet<string>> {
+    if (batchIds === undefined) {
+      const rows = await this.db.query<{ batch_id: string }>(
+        'SELECT batch_id FROM plugin_weekly_digest_included_batches',
+        [],
+        (r) => ({ batch_id: String(r['batch_id'] ?? '') })
+      );
+      return new Set(rows.map((r) => r.batch_id));
+    }
+    const uniqueBatchIds = [...new Set(batchIds)];
+    if (uniqueBatchIds.length === 0) {
+      return new Set();
+    }
+    const matched = new Set<string>();
+    for (let offset = 0; offset < uniqueBatchIds.length; offset += SQL_IN_CLAUSE_CHUNK_SIZE) {
+      const slice = uniqueBatchIds.slice(offset, offset + SQL_IN_CLAUSE_CHUNK_SIZE);
+      const placeholders = slice.map(() => '?').join(', ');
+      const rows = await this.db.query<{ batch_id: string }>(
+        `SELECT DISTINCT batch_id FROM plugin_weekly_digest_included_batches WHERE batch_id IN (${placeholders})`,
+        slice,
+        (r) => ({ batch_id: String(r['batch_id'] ?? '') })
+      );
+      for (const row of rows) {
+        matched.add(row.batch_id);
+      }
+    }
+    return matched;
   }
 
   async recordIncludedBatches(runId: string, batchIds: readonly string[], nowIso: string): Promise<void> {

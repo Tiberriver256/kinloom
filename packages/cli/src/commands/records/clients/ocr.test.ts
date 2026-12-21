@@ -6,13 +6,9 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRecordContext, type ExecFileFn, type RecordCommandContext } from '../runtime/index.js';
 import { createSyntheticPng } from '../testing/imageTestHelpers.js';
-import {
-  modeSlug,
-  parseTesseractTsv,
-  readImageDimensions,
-  rescaleTesseractTsv,
-  runOcrCommand,
-} from './ocr.js';
+import { parseTesseractTsv, readImageDimensions, rescaleTesseractTsv } from './ocr/imageAndTsv.js';
+import { modeSlug } from './ocr/types.js';
+import { runOcrCommand } from './ocr.js';
 
 const tempDirs: string[] = [];
 

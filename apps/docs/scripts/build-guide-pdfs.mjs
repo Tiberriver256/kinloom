@@ -15,6 +15,11 @@ import matter from 'gray-matter';
 import { remark } from 'remark';
 import remarkGfm from 'remark-gfm';
 import remarkMdx from 'remark-mdx';
+import {
+  ADMIN_COVER_TABLE_ROWS,
+  DEFAULT_OPTIONAL_FEATURE_LABEL,
+  PART_METADATA,
+} from '../app/lib/guideChrome.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DOCS_DIR = path.resolve(THIS_DIR, '..');
@@ -43,44 +48,6 @@ export const GUIDE_LAYOUT_SPEC = Object.freeze({
   tocTopicBelowPt: 15.8,
   inlineCodeBaselinePt: 0.0,
 });
-
-const PART_METADATA = {
-  1: {
-    kicker: 'Part 1',
-    title: 'Getting started',
-    fullTitle: 'Part 1: Getting started',
-    summary:
-      'Sign in, move around the archive, adjust light or dark reading themes, search records, and try interactive walkthroughs.',
-  },
-  2: {
-    kicker: 'Part 2',
-    title: 'Exploring your family history',
-    fullTitle: 'Part 2: Exploring your family history',
-    summary:
-      'Read Person Profiles and Place Profiles, trace the Family Tree and Migration Map, inspect original scans, and weigh historical evidence.',
-  },
-  3: {
-    kicker: 'Part 3',
-    title: 'Discussing, researching, and editing together',
-    fullTitle: 'Part 3: Discussing, researching, and editing together',
-    summary:
-      'Comment on biographies and photographs, ask or answer research questions, add records and uncertain dates, and review changes together.',
-  },
-  4: {
-    kicker: 'Part 4',
-    title: 'Optional archive features',
-    fullTitle: 'Part 4: Optional archive features',
-    summary:
-      'Explore optional family archive features enabled by your administrator, such as Family Books, Stories, Recipe Box, and Weekly Updates.',
-  },
-  5: {
-    kicker: 'Part 5',
-    title: 'Managing your archive',
-    fullTitle: 'Part 5: Managing your archive',
-    summary:
-      'Enroll family members, adjust permissions, manage invite links, configure optional plugins, run backups, and inspect diagnostics.',
-  },
-};
 
 const mdxProcessor = remark().use(remarkGfm).use(remarkMdx);
 
@@ -587,6 +554,21 @@ function renderBlockNodes(nodes, context, options = {}) {
         sawPreProcedureList = true;
       }
       const nextIsCallout = list[i + 1]?.type === 'mdxJsxFlowElement' && list[i + 1].name === 'Callout';
+      const nextIsPostProcedureHeading =
+        list[i + 1]?.type === 'heading' &&
+        !emittedProcedurePageBreak &&
+        extractPlainText(list[i + 1])
+          .trim()
+          .toLowerCase() !== 'related tasks';
+      if (node.ordered && context.hasScreenshot && items.length >= 6 && nextIsPostProcedureHeading) {
+        const splitAt = context.compactFigure ? items.length - 1 : Math.min(4, items.length - 2);
+        const headList = { ...node, children: items.slice(0, splitAt) };
+        const tailList = { ...node, children: items.slice(splitAt) };
+        blocks.push(renderListNode(headList, context));
+        blocks.push('#pagebreak()');
+        blocks.push(renderListNode(tailList, context, { startIndex: splitAt + 1 }));
+        continue;
+      }
       if (
         node.ordered &&
         context.hasScreenshot &&
@@ -659,9 +641,7 @@ function renderBlockNodes(nodes, context, options = {}) {
 
     if (node.type === 'mdxJsxFlowElement') {
       if (node.name === 'OptionalFeature') {
-        const label =
-          getJsxAttr(node, 'label') ??
-          'Optional archive feature — ask your archive administrator to turn it on if you do not see it in your archive.';
+        const label = getJsxAttr(node, 'label') ?? DEFAULT_OPTIONAL_FEATURE_LABEL;
         blocks.push(
           [
             '#block(breakable: false, above: 4pt, below: 14pt)[',
@@ -810,10 +790,9 @@ export function generateGuideTypstSource({
         '    stroke: 0.5pt + rgb("#ded5c3"),',
         '    fill: (_, y) => if y == 0 { rgb("#efe8d8") } else if calc.odd(y) { rgb("#fcf9f2") } else { white },',
         '    table.header([#strong[Section]], [#strong[What you manage]]),',
-        '    [#strong[People & Access]], [Add family members, adjust Viewer/Editor/Admin roles, and manage invite links and Access Tokens.],',
-        '    [#strong[Updates & Backups]], [Check for archive updates, set automatic update rules, and restore saved checkpoints.],',
-        '    [#strong[Plugins & Publishing]], [Enable optional features, compile Family Books, send Weekly Family Updates, and manage support links.],',
-        '    [#strong[Diagnostics & Docs]], [View technical diagnostics, copy privacy-safe bug reports, and read built-in release notes.],',
+        ...ADMIN_COVER_TABLE_ROWS.map(
+          (row) => `    [#strong[${escapeTypstText(row.section)}]], [${escapeTypstText(row.description)}],`
+        ),
         '  )',
         ']',
       ].join('\n')

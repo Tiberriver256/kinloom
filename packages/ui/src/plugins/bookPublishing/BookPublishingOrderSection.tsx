@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { FieldError, RequiredMark } from '../../components/FormValidationPrimitives.js';
+import { Select } from '../../components/Select.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import {
@@ -224,9 +225,8 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
           <label htmlFor={`${idPrefix}-ship-level`} className={cx(styles, 'bp-label')}>
             Shipping Speed
           </label>
-          <select
+          <Select
             id={`${idPrefix}-ship-level`}
-            className={cx(styles, 'bp-select')}
             value={shippingForm.shippingLevel}
             onChange={(e) => onUpdateShipping({ shippingLevel: e.target.value as UiBookShippingLevel })}
           >
@@ -235,7 +235,7 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
 

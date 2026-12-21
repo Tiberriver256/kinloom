@@ -55,15 +55,6 @@
 .recipe-filter-input,
 .recipe-filter-select {
   inline-size: 100%;
-  min-block-size: var(--control-height-md);
-  box-sizing: border-box;
-  padding: 6px 10px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-canvas);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
 }
 
 .recipe-filter-input:focus-visible,

@@ -263,7 +263,7 @@ describe('Admin Settings & SystemDiagnosticsSection behavioral flows', () => {
     };
 
     const container = mountEl(
-      <MemoryRouter initialEntries={['/admin']}>
+      <MemoryRouter initialEntries={['/admin?tab=system']}>
         <ArchiveProvider
           siteConfig={SITE_CONFIG}
           initialBundle={SAMPLE_BUNDLE}
@@ -298,9 +298,7 @@ describe('Admin Settings & SystemDiagnosticsSection behavioral flows', () => {
     expect(container.textContent).toContain('Warning');
     expect(container.textContent).toContain('Unavailable');
     expect(container.textContent).toContain('Needs attention');
-    expect(container.querySelector('[data-testid="plugin-admin-settings-slot"]')?.textContent).toBe(
-      'Plugin Settings Slot'
-    );
+    expect(container.querySelector('[data-testid="plugin-admin-settings-slot"]')).toBeNull();
     expect(container.querySelector('[data-testid="extra-settings-panel"]')?.textContent).toBe('Future Panel');
 
     const copyBtn = [...container.querySelectorAll('button')].find((b) =>
@@ -341,6 +339,14 @@ describe('Admin Settings & SystemDiagnosticsSection behavioral flows', () => {
       await Promise.resolve();
     });
     expect(diagnosticsCalls).toBe(2);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#admin-tab-plugins')?.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="plugin-admin-settings-slot"]')?.textContent).toBe(
+      'Plugin Settings Slot'
+    );
   });
 
   it('handles clipboard failure, long-URL fallback notice, and diagnostics load error cleanly', async () => {

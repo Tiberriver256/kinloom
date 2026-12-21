@@ -143,6 +143,8 @@ export interface WelcomeGuideReport {
   readonly ok: boolean;
   readonly archiveTitle: string;
   readonly siteUrl: string | null;
+  readonly inviteUrlEmbedded: boolean;
+  readonly qrCodeEmbedded: boolean;
   readonly steward: string | null;
   readonly stepsTotal: number;
   readonly stepsVerified: number;

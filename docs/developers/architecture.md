@@ -115,8 +115,8 @@ Complex display logic lives in pure TypeScript modules under `packages/ui/src/li
 
 Stateful asynchronous UI flows run as explicit XState v5 actors exported from `packages/ui/src/machines/index.ts`:
 
-- `authSessionMachine` (`AuthSessionActorContext`): Hydrates `/api/auth/me`, handles Google OAuth and magic-link callback errors, and transitions across sign-in, invite redemption, and sign-out states.
-- `entityEditorMachine` (aliased as `wikiEditorMachine`): Drives entity edit, save, delete, `409 Conflict` detection, reload-latest, and merge resolution.
+- `authSessionMachine` (mounted lazily through `createAuthSessionController` in `packages/ui/src/context/authActorRuntime.ts`): Hydrates `/api/auth/me`, handles Google OAuth and magic-link callback errors, and transitions across sign-in, invite redemption, and sign-out states.
+- `entityEditorMachine`: Drives entity edit, save, delete, `409 Conflict` detection, reload-latest, and merge resolution.
 - `mediaUploadMachine`: Coordinates client-side SHA-256 hashing (`defaultHashFileSha256`), file upload (`defaultUploadMediaActor`), and entity attachment (`defaultAttachMediaActor`).
 
 ### Photo and document media components

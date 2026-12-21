@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArchivalMarkdown } from '../../components/ArchivalMarkdown.js';
 import { ArchivalTabPanel, ArchivalTabs, ArchivalTagPill } from '../../components/ArchivalPrimitives.js';
+import { Select } from '../../components/Select.js';
 import { focusTargetElement } from '../../hooks/keyboardNav.js';
 import { cx } from '../../lib/cx.js';
 import {
@@ -93,11 +94,10 @@ export const RecipeDetailsFieldset: React.FC<RecipeDetailsFieldsetProps> = ({
           <label htmlFor={courseSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
             Course
           </label>
-          <select
+          <Select
             id={courseSelectId}
             name="course"
             value={draft.course}
-            className={cx(recipeStyles, 'recipe-filter-select')}
             onChange={(e) => {
               const parsed = UiRecipeCourseSchema.safeParse(e.target.value);
               if (parsed.success) {
@@ -110,7 +110,7 @@ export const RecipeDetailsFieldset: React.FC<RecipeDetailsFieldsetProps> = ({
                 {formatRecipeCourseLabel(c)}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div className={cx(recipeStyles, 'recipe-editor-field')}>

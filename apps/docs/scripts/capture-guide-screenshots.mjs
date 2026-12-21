@@ -1459,6 +1459,20 @@ export const SCREENSHOT_MANIFEST = [
     },
   },
   {
+    id: 'living-relatives-privacy',
+    filename: 'living-relatives-privacy.png',
+    mode: 'static',
+    route: '/privacy',
+    waitForSelector: 'h1:has-text("Privacy Policy")',
+    prepare: async (page) => {
+      await page.waitForSelector('h2:has-text("Protection of Living Relatives")', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.waitForTimeout(250);
+    },
+  },
+  {
     id: 'share-and-invite',
     filename: 'share-and-invite.png',
     mode: 'editor',
@@ -1495,6 +1509,7 @@ export const SCREENSHOT_MANIFEST = [
         state: 'visible',
         timeout: 10_000,
       });
+      await page.waitForSelector('text=Private archive feed:', { state: 'visible', timeout: 10_000 });
       await page.waitForSelector('text=Personal Subscription Link', { state: 'visible', timeout: 10_000 });
       await page.waitForSelector('button:has-text("Create New Link")', {
         state: 'visible',
@@ -2029,6 +2044,7 @@ async function startDemoCaptureServer(mode) {
             'https://archive.example.com/api/calendar/milestones.ics?token=demo-personal-calendar-link',
           webcal_url:
             'webcal://archive.example.com/api/calendar/milestones.ics?token=demo-personal-calendar-link',
+          archive_mode: 'private',
         });
         return;
       }
@@ -2211,6 +2227,14 @@ async function startDemoCaptureServer(mode) {
         return;
       }
       sendJson(res, 200, {});
+      return;
+    }
+
+    if (
+      mode !== 'static' &&
+      pathname === '/stories/stories-manifest.json' &&
+      handlePhase4MockApi(pathname, req, res, sendJson)
+    ) {
       return;
     }
 

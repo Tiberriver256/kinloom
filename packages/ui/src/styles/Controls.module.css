@@ -149,7 +149,7 @@ p.empty-state-notice-title,
   }
 }
 
-.pill-btn:not(select):not(:disabled):active {
+.pill-btn:not(:disabled):active {
   transform: scale(0.97);
 }
 
@@ -158,7 +158,7 @@ p.empty-state-notice-title,
     transition-property: color, border-color, background-color, opacity;
   }
 
-  .pill-btn:not(select):not(:disabled):active {
+  .pill-btn:not(:disabled):active {
     transform: none;
   }
 }
@@ -183,25 +183,6 @@ p.empty-state-notice-title,
   :global(html:not([data-theme="light"])) .pill-btn:disabled {
     opacity: 0.58;
   }
-}
-
-select.pill-btn {
-  border: var(--border-width-thin) solid var(--border-control);
-  border-radius: var(--radius-control);
-  background-color: var(--surface-subtle);
-  background-clip: padding-box;
-  color: var(--text-primary);
-  min-height: var(--control-height-md);
-  padding: 0 10px;
-  min-width: 0;
-  max-width: 100%;
-  text-overflow: ellipsis;
-}
-
-select.pill-btn option,
-select.pill-btn optgroup {
-  background-color: var(--surface-card);
-  color: var(--text-primary);
 }
 
 :global(.person-header-actions) .pill-btn,
@@ -358,11 +339,6 @@ select.pill-btn optgroup {
     min-height: var(--control-height-touch);
     width: 100%;
     min-width: 0;
-  }
-
-  select.pill-btn {
-    font-size: var(--text-base);
-    min-height: var(--control-height-touch);
   }
 
   .pill-btn,
@@ -622,7 +598,7 @@ select.pill-btn optgroup {
       opacity 160ms ease-out;
   }
 
-  .pill-btn:not(select):not(:disabled):active,
+  .pill-btn:not(:disabled):active,
   .source-read-btn:not(:disabled):active,
   .cta-btn-primary:not(:disabled):active,
   .cta-btn-secondary:not(:disabled):active {

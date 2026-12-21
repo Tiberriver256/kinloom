@@ -766,7 +766,7 @@ describe('ObservabilityStats UI plugin (AdminSettingsShell dashboard & per-page 
 
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={['/admin']}>
+        <MemoryRouter initialEntries={['/admin?tab=plugins']}>
           <ArchiveProvider
             siteConfig={siteConfig}
             initialBundle={testBundle}
@@ -813,7 +813,8 @@ describe('ObservabilityStats UI plugin (AdminSettingsShell dashboard & per-page 
     });
     expect(panelSwitch()?.checked).toBe(true);
     expect(container.querySelector('[data-testid="page-visit-badge-person"]')?.textContent).toBe('4 visits');
-    expect(getDiagnosticsCount).toBeGreaterThan(diagBefore);
+    // Diagnostics stays deferred while the admin remains on the plugins tab
+    expect(getDiagnosticsCount).toBe(diagBefore);
 
     // Toggle OFF inside ObservabilityStatsPanel -> AdminPage reloads pluginSettings via PluginSettingsBus!
     const settingsCountBefore = getPluginSettingsCount;
@@ -823,6 +824,14 @@ describe('ObservabilityStats UI plugin (AdminSettingsShell dashboard & per-page 
     });
     expect(getPluginSettingsCount).toBeGreaterThan(settingsCountBefore);
     expect(container.querySelector('[data-testid="page-visit-badge-person"]')).toBeNull();
+    expect(getDiagnosticsCount).toBe(diagBefore);
+
+    // Switching to Diagnostics & Docs loads fresh diagnostics automatically
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#admin-tab-system')?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(getDiagnosticsCount).toBeGreaterThan(diagBefore);
 
     act(() => {
       root.unmount();
