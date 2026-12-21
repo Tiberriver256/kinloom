@@ -1,7 +1,7 @@
 import type { ScrollStory, StoryCitation } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import { clampBeatIndex } from '../../lib/storiesModel.js';
 import styles from './Stories.module.css';
 import { BeatCitationPills, StoryReadingProse, useStoryUrlSync } from './StoryPlayerShared.js';
@@ -139,7 +139,7 @@ export const ScrollStoryPlayer: React.FC<{
                   }}
                   onFocus={() => selectChapter(idx)}
                   aria-pressed={isActive}
-                  className={cx(styles, 'player-btn')}
+                  className={joinClasses(cx(styles, 'player-btn scroll-focus-btn'), 'print-hide')}
                 >
                   {isActive ? 'Viewing' : 'Focus'}
                 </button>

@@ -24,6 +24,7 @@ import styles from './Stories.module.css';
 import { useStoriesPlugin } from './StoriesContext.js';
 import { StoryDraftEditorPanel } from './StoryDraftEditorPanel.js';
 import { StoryCitationsFooter } from './StoryPlayerShared.js';
+import { StoryPrintBooklet } from './StoryPrintBooklet.js';
 import {
   applyStoryEditorDraft,
   clearStoredStoryDraft,
@@ -238,6 +239,12 @@ export const StoryPlayerPage: React.FC = () => {
     }
   };
 
+  const handlePrint = (): void => {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
+  };
+
   return (
     <div>
       <ExplorerTopBar />
@@ -265,6 +272,13 @@ export const StoryPlayerPage: React.FC = () => {
               />
               <button
                 type="button"
+                className={joinClasses(cx(styles, 'player-btn'), 'print-hide')}
+                onClick={handlePrint}
+              >
+                Print Story
+              </button>
+              <button
+                type="button"
                 className={cx(styles, 'player-btn')}
                 aria-expanded={editing}
                 onClick={() => {
@@ -285,6 +299,7 @@ export const StoryPlayerPage: React.FC = () => {
           <ArchivalToast
             tone="success"
             message={draftToast}
+            className="print-hide"
             onDismiss={() => {
               setDraftToast(null);
             }}
@@ -336,6 +351,8 @@ export const StoryPlayerPage: React.FC = () => {
             ) : (
               <MapJourneyPlayer key={story.id} story={story} citationsById={citationsById} />
             )}
+
+            <StoryPrintBooklet story={story} citationsById={citationsById} />
 
             <StoryCitationsFooter citations={story.citations} />
           </>
