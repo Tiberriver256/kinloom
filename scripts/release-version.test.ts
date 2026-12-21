@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -7,10 +16,12 @@ import {
   applyVersionFiles,
   buildReleaseNotes,
   classifyCommit,
+  isReleasablePath,
   listPackageJsons,
   parseCommitMessage,
   planRelease,
   renderNotes,
+  rewriteKinloomDependenciesOnly,
   rewritePackageJson,
   rewriteSource,
   verifyRelease,
@@ -41,7 +52,22 @@ function git(cwd: string, args: string[]) {
   execFileSync('git', args, { cwd, stdio: 'pipe' });
 }
 
-function initRepo(message: string) {
+function commitFiles(cwd: string, message: string, files: Record<string, string>) {
+  const paths = Object.keys(files);
+  if (paths.length === 0) {
+    git(cwd, ['commit', '--allow-empty', '-m', message]);
+    return;
+  }
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(cwd, rel);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+  git(cwd, ['add', ...paths]);
+  git(cwd, ['commit', '-m', message]);
+}
+
+function initRepo(message: string, files: Record<string, string> = {}) {
   const cwd = mkdtempSync(path.join(tmpdir(), 'kinloom-release-'));
   git(cwd, ['init', '-b', 'main']);
   git(cwd, ['config', 'user.email', 'dev@example.com']);
@@ -52,7 +78,7 @@ function initRepo(message: string) {
   git(cwd, ['add', 'README.md']);
   git(cwd, ['commit', '-m', 'chore: init']);
   git(cwd, ['tag', 'v0.2.0']);
-  git(cwd, ['commit', '--allow-empty', '-m', message]);
+  commitFiles(cwd, message, files);
   return cwd;
 }
 
@@ -214,6 +240,58 @@ describe('version files', () => {
         '0.2.1'
       )
     ).toContain('"@kinloom/core": "0.2.1"');
+
+    const withPeerAndDev = `{
+  "name": "@kinloom/worker",
+  "version": "0.2.0",
+  "dependencies": {
+    "@kinloom/core": "^0.2.0"
+  },
+  "peerDependencies": {
+    "@kinloom/book-backend-github-actions": "^0.2.0"
+  },
+  "devDependencies": {
+    "@kinloom/book-backend-github-actions": "^0.2.0"
+  }
+}
+`;
+    expect(rewritePackageJson(withPeerAndDev, '0.2.1')).toBe(`{
+  "name": "@kinloom/worker",
+  "version": "0.2.1",
+  "dependencies": {
+    "@kinloom/core": "^0.2.1"
+  },
+  "peerDependencies": {
+    "@kinloom/book-backend-github-actions": "^0.2.1"
+  },
+  "devDependencies": {
+    "@kinloom/book-backend-github-actions": "^0.2.1"
+  }
+}
+`);
+
+    const starterPkg = `{
+  "name": "kinloom-family-archive",
+  "version": "0.1.0",
+  "dependencies": {
+    "@kinloom/core": "^0.2.0"
+  },
+  "devDependencies": {
+    "@kinloom/cli": "^0.2.0"
+  }
+}
+`;
+    expect(rewriteKinloomDependenciesOnly(starterPkg, '0.2.1')).toBe(`{
+  "name": "kinloom-family-archive",
+  "version": "0.1.0",
+  "dependencies": {
+    "@kinloom/core": "^0.2.1"
+  },
+  "devDependencies": {
+    "@kinloom/cli": "^0.2.1"
+  }
+}
+`);
   });
 
   it('keeps a source file byte-stable when the version does not change', () => {
@@ -247,6 +325,8 @@ describe('version files', () => {
         'packages/tokens/package.json': '{\n  "name": "@kinloom/tokens",\n  "version": "0.2.0"\n}\n',
         'examples/demo/package.json':
           '{\n  "name": "@kinloom/demo",\n  "version": "0.2.0",\n  "dependencies": {\n    "@kinloom/tokens": "0.2.0"\n  }\n}\n',
+        'templates/starter/package.json':
+          '{\n  "name": "kinloom-family-archive",\n  "version": "0.1.0",\n  "dependencies": {\n    "@kinloom/tokens": "^0.2.0"\n  }\n}\n',
         'packages/core/src/version.ts': "export const KINLOOM_CORE_VERSION = '0.2.0';\n",
         'packages/server/src/version.ts': "export const KINLOOM_SERVER_VERSION = '0.2.0';\n",
         'packages/worker/src/index.ts': "export const KINLOOM_WORKER_VERSION = '0.2.0';\n",
@@ -269,6 +349,11 @@ describe('version files', () => {
       expect(readFileSync(path.join(root, 'packages/cli/src/client.ts'), 'utf8')).toContain(
         'kinloom-cli/0.2.1'
       );
+      const bumpedStarter = JSON.parse(
+        readFileSync(path.join(root, 'templates/starter/package.json'), 'utf8')
+      ) as { version: string; dependencies: Record<string, string> };
+      expect(bumpedStarter.version).toBe('0.1.0');
+      expect(bumpedStarter.dependencies['@kinloom/tokens']).toBe('^0.2.1');
       const failed = spawnSync(process.execPath, [scriptPath, 'verify', '0.2.0'], {
         cwd: root,
         encoding: 'utf8',
@@ -287,9 +372,123 @@ describe('version files', () => {
   });
 });
 
+describe('releasable path allowlist', () => {
+  it('matches published package runtime/config/asset/migration files and rejects docs, skills, tests, and tooling', () => {
+    const releasable = [
+      'packages/core/package.json',
+      'packages/core/src/index.ts',
+      'packages/ui/src/components/Select.tsx',
+      'packages/ui/scripts/copy-assets.mjs',
+      'packages/cli/scripts/copy-migrations.mjs',
+      'packages/worker/migrations/0020_example.sql',
+      'packages/tokens/kinloom.css',
+      'packages/tokens/tokens.json',
+      'packages/tokens/kinloom.tokens.json',
+      'packages/tokens/kinloom.dark.tokens.json',
+      'packages/tokens/kinloom.resolver.json',
+      'scripts/worker-spa/src/main.tsx',
+      'scripts/worker-spa/index.html',
+      'scripts/package-worker-release.mjs',
+    ];
+    for (const filePath of releasable) {
+      expect(isReleasablePath(filePath), `expected ${filePath} to be releasable`).toBe(true);
+    }
+
+    const ignored = [
+      'apps/docs/content/docs/index.mdx',
+      'docs/developers/architecture.md',
+      'skills/kinloom-archive/SKILL.md',
+      'examples/demo/src/main.tsx',
+      'templates/starter/package.json',
+      'e2e/smoke.spec.ts',
+      'benchmarks/run-benchmarks.mjs',
+      '.github/workflows/ci.yml',
+      'README.md',
+      'packages/core/README.md',
+      'packages/ui/src/components/Select.test.tsx',
+      'packages/core/src/privacy.property.test.ts',
+      'packages/worker/src/worker.hegel.test.ts',
+      'packages/core/src/__tests__/helper.ts',
+      'scripts/worker-spa/src/main.test.tsx',
+      'scripts/release-version.mjs',
+      'scripts/release-version.test.ts',
+    ];
+    for (const filePath of ignored) {
+      expect(isReleasablePath(filePath), `expected ${filePath} to be ignored`).toBe(false);
+    }
+  });
+
+  it('covers every non-private packages/*/package.json files entry so published assets are never silently skipped', () => {
+    const packagesDir = path.join(repoRoot, 'packages');
+    const packageDirs = readdirSync(packagesDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+
+    expect(packageDirs.length).toBeGreaterThan(0);
+
+    for (const dirName of packageDirs) {
+      const pkgRel = `packages/${dirName}/package.json`;
+      const pkgAbs = path.join(repoRoot, pkgRel);
+      if (!existsSync(pkgAbs)) continue;
+      const pkgJson = JSON.parse(readFileSync(pkgAbs, 'utf8')) as {
+        private?: boolean;
+        files?: string[];
+      };
+      if (pkgJson.private) continue;
+
+      expect(isReleasablePath(pkgRel), `${pkgRel} must trigger releases`).toBe(true);
+      expect(Array.isArray(pkgJson.files) && pkgJson.files.length > 0, `${pkgRel} must declare files`).toBe(
+        true
+      );
+
+      for (const rawEntry of pkgJson.files ?? []) {
+        const entry = rawEntry.replace(/^\.\//, '').replace(/\/+$/, '');
+        if (entry === 'dist') {
+          const srcDir = path.join(repoRoot, 'packages', dirName, 'src');
+          expect(existsSync(srcDir), `packages/${dirName}/src must exist for dist output`).toBe(true);
+          expect(
+            isReleasablePath(`packages/${dirName}/src/index.ts`),
+            `packages/${dirName}/src/* must be releasable`
+          ).toBe(true);
+          const scriptsDir = path.join(repoRoot, 'packages', dirName, 'scripts');
+          if (existsSync(scriptsDir)) {
+            for (const scriptEntry of readdirSync(scriptsDir, { withFileTypes: true })) {
+              if (!scriptEntry.isFile()) continue;
+              const scriptRel = `packages/${dirName}/scripts/${scriptEntry.name}`;
+              if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(scriptEntry.name)) {
+                expect(isReleasablePath(scriptRel), `${scriptRel} must be releasable`).toBe(true);
+              }
+            }
+          }
+          continue;
+        }
+
+        const entryRel = `packages/${dirName}/${entry}`;
+        const entryAbs = path.join(repoRoot, entryRel);
+        expect(existsSync(entryAbs), `${entryRel} declared in ${pkgRel} files must exist`).toBe(true);
+
+        if (statSync(entryAbs).isDirectory()) {
+          const children = readdirSync(entryAbs, { withFileTypes: true })
+            .filter((child) => child.isFile() && !child.name.startsWith('.'))
+            .map((child) => `${entryRel}/${child.name}`);
+          expect(children.length, `${entryRel} must contain published files`).toBeGreaterThan(0);
+          for (const childRel of children) {
+            expect(isReleasablePath(childRel), `${childRel} must be releasable`).toBe(true);
+          }
+        } else {
+          expect(isReleasablePath(entryRel), `${entryRel} must be releasable`).toBe(true);
+        }
+      }
+    }
+  });
+});
+
 describe('next command', () => {
   it('reads commits since the tag and prints the minor plan as JSON', () => {
-    const cwd = initRepo('feat(cli): add dates');
+    const cwd = initRepo('feat(cli): add dates', {
+      'packages/cli/src/dates.ts': 'export const dates = true;\n',
+    });
     try {
       const result = spawnSync(process.execPath, [scriptPath, 'next', '--json'], {
         cwd,
@@ -323,8 +522,114 @@ describe('next command', () => {
     }
   });
 
+  it('skips releasing when feat or fix commits touch only docs, skills, e2e, or unit tests', () => {
+    const cases: Array<{ label: string; message: string; files: Record<string, string> }> = [
+      {
+        label: 'docs-only feat',
+        message: 'feat(docs): redesign guide home',
+        files: { 'apps/docs/content/docs/index.mdx': '# Guide\n' },
+      },
+      {
+        label: 'skills-only fix',
+        message: 'fix(skills): clarify research prompt',
+        files: { 'skills/kinloom-archive/SKILL.md': '# Skill\n' },
+      },
+      {
+        label: 'e2e-only fix',
+        message: 'fix(e2e): remove brittle selector',
+        files: { 'e2e/smoke.spec.ts': 'export {};\n' },
+      },
+      {
+        label: 'unit-test-only fix',
+        message: 'fix(ui): stabilize dropdown test',
+        files: {
+          'packages/ui/src/components/Select.test.tsx': 'export {};\n',
+          'packages/core/src/privacy.property.test.ts': 'export {};\n',
+        },
+      },
+    ];
+
+    for (const testCase of cases) {
+      const cwd = initRepo(testCase.message, testCase.files);
+      try {
+        const result = spawnSync(process.execPath, [scriptPath, 'next', '--json'], {
+          cwd,
+          encoding: 'utf8',
+        });
+        expect(result.status, testCase.label).toBe(0);
+        expect(JSON.parse(result.stdout), testCase.label).toMatchObject({
+          should_release: false,
+          version: null,
+          tag: null,
+          reason: 'no releasable commits',
+        });
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('plans a patch (not minor) when a docs-only feat and a real UI fix share the release window', () => {
+    const cwd = initRepo('feat(docs): add printable family manual', {
+      'apps/docs/content/docs/manual.mdx': '# Manual\n',
+    });
+    try {
+      commitFiles(cwd, 'fix(ui): preserve focus on dropdown close', {
+        'packages/ui/src/components/Select.tsx': 'export const Select = () => null;\n',
+      });
+      const result = spawnSync(process.execPath, [scriptPath, 'next', '--json'], {
+        cwd,
+        encoding: 'utf8',
+      });
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        should_release: true,
+        version: '0.2.1',
+        tag: 'v0.2.1',
+        bump: 'patch',
+        reason: 'conventional patch',
+      });
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('honors --force-version and --bump overrides even when zero releasable paths changed', () => {
+    const cwd = initRepo('feat(docs): update guide copy', {
+      'apps/docs/content/docs/guide.mdx': '# Guide\n',
+    });
+    try {
+      const forced = spawnSync(process.execPath, [scriptPath, 'next', '--json', '--force-version', '0.2.1'], {
+        cwd,
+        encoding: 'utf8',
+      });
+      expect(forced.status).toBe(0);
+      expect(JSON.parse(forced.stdout)).toMatchObject({
+        should_release: true,
+        version: '0.2.1',
+        tag: 'v0.2.1',
+        reason: 'force-version',
+      });
+
+      const bumped = spawnSync(process.execPath, [scriptPath, 'next', '--json', '--bump', 'patch'], {
+        cwd,
+        encoding: 'utf8',
+      });
+      expect(bumped.status).toBe(0);
+      expect(JSON.parse(bumped.stdout)).toMatchObject({
+        should_release: true,
+        version: '0.2.1',
+        tag: 'v0.2.1',
+        bump: 'patch',
+        reason: 'explicit patch',
+      });
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('exits 0 without a release when the only new commit is docs', () => {
-    const cwd = initRepo('docs: update readme');
+    const cwd = initRepo('docs: update readme', { 'README.md': 'updated\n' });
     try {
       const result = spawnSync(process.execPath, [scriptPath, 'next', '--json'], {
         cwd,
@@ -343,7 +648,7 @@ describe('next command', () => {
   });
 
   it('accepts an explicit patch version from the force-version flag', () => {
-    const cwd = initRepo('docs: update readme');
+    const cwd = initRepo('docs: update readme', { 'README.md': 'updated\n' });
     try {
       const result = spawnSync(process.execPath, [scriptPath, 'next', '--json', '--force-version', '0.2.1'], {
         cwd,
@@ -362,13 +667,15 @@ describe('next command', () => {
   });
 
   it('anchors on the highest semver tag and release commit when newer tags are detached from HEAD', () => {
-    const cwd = initRepo('feat(cli): initial feature');
+    const cwd = initRepo('feat(cli): initial feature', {
+      'packages/cli/src/initial.ts': 'export const initial = true;\n',
+    });
     try {
       // Simulate pre-rewrite branch that created tags v0.3.0 and v0.3.1 off main's later history.
       git(cwd, ['checkout', '-b', 'pre-rewrite']);
       git(cwd, ['commit', '--allow-empty', '-m', 'chore(release): v0.3.0']);
       git(cwd, ['tag', '-a', 'v0.3.0', '-m', 'v0.3.0']);
-      git(cwd, ['commit', '--allow-empty', '-m', 'fix(ui): patch']);
+      commitFiles(cwd, 'fix(ui): patch', { 'packages/ui/src/patch.ts': 'export const p = 1;\n' });
       git(cwd, ['commit', '--allow-empty', '-m', 'chore(release): v0.3.1']);
       git(cwd, ['tag', '-a', 'v0.3.1', '-m', 'v0.3.1']);
 
@@ -397,7 +704,9 @@ describe('next command', () => {
       });
 
       // Adding a feat after chore(release): v0.3.1 must plan v0.4.0 (never regress to v0.3.0).
-      git(cwd, ['commit', '--allow-empty', '-m', 'feat(obs): add telemetry']);
+      commitFiles(cwd, 'feat(obs): add telemetry', {
+        'packages/worker/src/telemetry.ts': 'export const telemetry = true;\n',
+      });
       const next = spawnSync(process.execPath, [scriptPath, 'next', '--json'], {
         cwd,
         encoding: 'utf8',

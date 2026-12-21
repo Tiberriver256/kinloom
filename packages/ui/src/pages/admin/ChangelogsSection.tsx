@@ -1,6 +1,7 @@
 import type { AdminChangelogsResponse, ChangelogCategory } from '@kinloom/core';
 import type React from 'react';
 import { useMemo, useState } from 'react';
+import { Select } from '../../components/Select.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import {
@@ -168,7 +169,8 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
               ))}
             </div>
 
-            <select
+            <Select
+              variant="compact"
               aria-label="Filter by module or plugin"
               className={cx(changelogStyles, 'changelog-select')}
               value={selectedId}
@@ -190,9 +192,10 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
                     {item.name} (v{item.current_version})
                   </option>
                 ))}
-            </select>
+            </Select>
 
-            <select
+            <Select
+              variant="compact"
               aria-label="Filter by change category"
               className={cx(changelogStyles, 'changelog-select')}
               value={categoryFilter}
@@ -206,7 +209,7 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
                   {CHANGELOG_CATEGORY_LABELS[cat]}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {visibleItems.length === 0 ? (

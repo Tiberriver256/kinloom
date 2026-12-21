@@ -69,16 +69,6 @@
 }
 
 .changelog-select {
-  max-width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  background: var(--surface-card);
-  border: var(--border-width-thin) solid var(--border-control);
-  border-radius: var(--radius-control);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  padding: 6px 12px;
   min-height: var(--control-height-touch);
 }
 

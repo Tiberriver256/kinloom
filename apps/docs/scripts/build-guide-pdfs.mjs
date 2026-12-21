@@ -466,7 +466,9 @@ function renderBlockNodes(nodes, context, options = {}) {
   const blocks = [];
   let sawLead = Boolean(options.skipLeadStyle);
   let sawPreProcedureSection = false;
+  let sawPreProcedureList = false;
   let sawTable = false;
+  let emittedProcedurePageBreak = false;
   const list = nodes ?? [];
 
   for (let i = 0; i < list.length; i += 1) {
@@ -501,13 +503,16 @@ function renderBlockNodes(nodes, context, options = {}) {
       }
 
       if (node.depth === 2) {
-        // On screenshot + table/summary-list pages, start the numbered procedure cleanly on Page 2
-        // so Page 1 holds the visual reference + overview without orphaning the procedure heading.
+        // On screenshot + table/summary-list pages, or no-screenshot pages with both a table
+        // and summary bullets, start the numbered procedure cleanly on Page 2.
         const startsPostSectionProcedure =
-          context.compactFigure &&
-          sawPreProcedureSection &&
+          ((context.compactFigure && sawPreProcedureSection) ||
+            (!context.hasScreenshot && sawTable && sawPreProcedureList)) &&
           list[i + 1]?.type === 'list' &&
           list[i + 1]?.ordered;
+        if (startsPostSectionProcedure) {
+          emittedProcedurePageBreak = true;
+        }
         blocks.push(
           [
             startsPostSectionProcedure ? '#pagebreak(weak: true)' : '',
@@ -517,6 +522,33 @@ function renderBlockNodes(nodes, context, options = {}) {
             .filter(Boolean)
             .join('\n')
         );
+      } else if (node.depth === 3 && list[i + 1]?.type === 'list' && !list[i + 1]?.ordered) {
+        const subSections = [];
+        let cursor = i;
+        while (
+          list[cursor]?.type === 'heading' &&
+          list[cursor].depth === 3 &&
+          list[cursor + 1]?.type === 'list' &&
+          !list[cursor + 1].ordered
+        ) {
+          const subPlain = extractPlainText(list[cursor]).trim();
+          const subText = renderInlineNodes(list[cursor].children, context);
+          const subList = renderListNode(list[cursor + 1], context);
+          const topGap = subSections.length === 0 ? '0pt' : '12pt';
+          subSections.push(
+            [
+              `  ${renderProbe({ kind: 'heading', level: 4, text: subPlain, route: context.route ?? '' })}`,
+              `  #block(above: ${topGap}, below: 8pt)[#text(weight: "semibold", size: 10.4pt, fill: rgb("#23272e"))[${subText}]]`,
+              `  ${subList}`,
+            ].join('\n')
+          );
+          cursor += 2;
+        }
+        const leadBreak = context.hasScreenshot && subSections.length >= 2 ? '#pagebreak(weak: true)\n' : '';
+        blocks.push(
+          `${leadBreak}${['#block(breakable: false, above: 14pt, below: 8pt)[', ...subSections, ']'].join('\n')}`
+        );
+        i = cursor - 1;
       } else {
         blocks.push(
           [
@@ -552,8 +584,24 @@ function renderBlockNodes(nodes, context, options = {}) {
       const items = node.children ?? [];
       if (!node.ordered) {
         sawPreProcedureSection = true;
+        sawPreProcedureList = true;
       }
       const nextIsCallout = list[i + 1]?.type === 'mdxJsxFlowElement' && list[i + 1].name === 'Callout';
+      const nextIsPostProcedureHeading =
+        list[i + 1]?.type === 'heading' &&
+        !emittedProcedurePageBreak &&
+        extractPlainText(list[i + 1])
+          .trim()
+          .toLowerCase() !== 'related tasks';
+      if (node.ordered && context.hasScreenshot && items.length >= 6 && nextIsPostProcedureHeading) {
+        const splitAt = context.compactFigure ? items.length - 1 : Math.min(4, items.length - 2);
+        const headList = { ...node, children: items.slice(0, splitAt) };
+        const tailList = { ...node, children: items.slice(splitAt) };
+        blocks.push(renderListNode(headList, context));
+        blocks.push('#pagebreak()');
+        blocks.push(renderListNode(tailList, context, { startIndex: splitAt + 1 }));
+        continue;
+      }
       if (
         node.ordered &&
         context.hasScreenshot &&
@@ -656,7 +704,7 @@ function renderBlockNodes(nodes, context, options = {}) {
           extractPlainText(nextNode).trim().toLowerCase() === 'related tasks' &&
           list[i + 2]?.type === 'list';
 
-        if (!context.hasScreenshot && sawTable && nextIsRelated) {
+        if (!context.hasScreenshot && sawTable && nextIsRelated && !emittedProcedurePageBreak) {
           const relatedHeadingText = renderInlineNodes(nextNode.children, context);
           const relatedList = renderListNode(list[i + 2], context);
           const relatedBlock = [

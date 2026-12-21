@@ -1,6 +1,7 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useId, useRef } from 'react';
+import { Select } from '../../components/Select.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
@@ -205,8 +206,8 @@ const KinshipSelectorGrid: React.FC<{
   <div className={cx(kinshipStyles, 'kinship-selector-grid')}>
     <label className={cx(kinshipStyles, 'kinship-field kinship-field-a')}>
       <span>Person A</span>
-      <select
-        className={cx(controlStyles, 'pill-btn')}
+      <Select
+        variant="compact"
         value={effectiveFromId}
         onChange={(e) => {
           onSyncPair(e.target.value, effectiveToId);
@@ -217,7 +218,7 @@ const KinshipSelectorGrid: React.FC<{
             {formatKinshipPersonOption(p)}
           </option>
         ))}
-      </select>
+      </Select>
     </label>
 
     <button
@@ -235,8 +236,8 @@ const KinshipSelectorGrid: React.FC<{
 
     <label className={cx(kinshipStyles, 'kinship-field kinship-field-b')}>
       <span>Person B</span>
-      <select
-        className={cx(controlStyles, 'pill-btn')}
+      <Select
+        variant="compact"
         value={effectiveToId}
         onChange={(e) => {
           onSyncPair(effectiveFromId, e.target.value);
@@ -247,7 +248,7 @@ const KinshipSelectorGrid: React.FC<{
             {formatKinshipPersonOption(p)}
           </option>
         ))}
-      </select>
+      </Select>
     </label>
   </div>
 );

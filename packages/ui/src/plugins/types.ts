@@ -76,6 +76,17 @@ export interface KinloomOnboardingStep {
   readonly isComplete?: (ctx: KinloomOnboardingContext) => boolean;
 }
 
+export interface KinloomUiPluginRouteFooterLink {
+  readonly label: string;
+  /** When true, suppresses the core fallback link to a featured person's family stories section. */
+  readonly replacesFeaturedStoriesFallback?: boolean | undefined;
+}
+
+export interface KinloomUiPluginRoutePrivateGateCopy {
+  readonly description: string;
+  readonly ctaLabel: string;
+}
+
 export interface KinloomUiPluginRoute {
   readonly path: string;
   /** Optional browser document title label for this route; falls back to `navLabel` when omitted. */
@@ -89,6 +100,14 @@ export interface KinloomUiPluginRoute {
   readonly navOrder?: number | undefined;
   /** Optional minimum visibility role for showing this link in navigation chrome. Defaults to 'public'. */
   readonly navMinRole?: KinloomUiPluginNavMinRole | undefined;
+  /** Optional declarative footer link rendered by KinloomFooter when the route is visible. */
+  readonly footerLink?: KinloomUiPluginRouteFooterLink | undefined;
+  /** Optional share-modal title override for this route. */
+  readonly shareTitle?: string | undefined;
+  /** Optional flag indicating whether this route supports Open Graph previews. */
+  readonly ogPreviewable?: boolean | undefined;
+  /** Optional private-archive sign-in gate copy for this route. */
+  readonly privateGateCopy?: KinloomUiPluginRoutePrivateGateCopy | undefined;
   readonly component: React.ComponentType;
 }
 
