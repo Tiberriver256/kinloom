@@ -1,6 +1,6 @@
 ---
 title: Configure recipes, email updates, and optional features
-description: Configure already-installed cards in Plugins & Publishing like Recipes and Email Updates (only your hosting helper installs missing cards).
+description: Configure installed feature cards like Recipes and Email Updates (only your hosting helper installs or enables missing features).
 part: 5
 audience: Administrators
 optionalFeature: false
@@ -19,13 +19,13 @@ Adjust settings, permissions, and service keys for optional features already ins
 
 ## Configure family features and technical tools
 
-1. Open **Site Administration** (**Account menu**, initials at top right) and select **Plugins & Publishing**.
-2. Installed cards show a colored status label (Active or Disabled), while missing cards do not appear. Review **Family Recipe Sharing**, **Weekly Family Updates Email**, **Pronunciation & TTS Settings** (text-to-speech), and **Archival Hardcover Book Publishing**.
-3. An installed **Family Recipe Sharing** card has no On/Off switch. Unchecking **Show Family Recipe Box shelf on Home page** hides the Home-page shelf only. The **Recipes** cookbook link stays visible in the main menu.
+1. Open **Site Administration** (**Account menu**, initials at top right) and select **Plugins & Publishing**. Opening this screen changes nothing until you select a **Save** button.
+2. Installed cards show a status badge (**Active**, **Disabled**, or **Needs attention**). Other cards (such as **Weekly Family Updates Email** or AI tools) show **Disabled** when their own switch is off.
+3. **Family Recipe Sharing** has no On/Off switch here. If the card is missing, shows **Needs attention**, or shows **Disabled** under **Diagnostics & Docs**, ask your hosting helper to install or enable it. Unchecking **Show Family Recipe Box shelf on Home page** hides the Home shelf only (the **Recipes** menu stays).
 4. Set **Create & Edit Recipes** and **Upload Recipe Card Photos** to **Editors & Admins** or **Admins only**. **Viewers** star (save to **My Favorites**) and comment; posting needs **Editor** access (also edits biographies). Sample note: *"Email me your recipe and photo, and an Editor will post it."*
-5. **Technical tools (leave untouched).** **Archive Traffic & Page Visit Stats** tracks admin totals (public counts **OFF**). **Cloudflare Backend & Observability** shows hosting status. **AI Assistants (Remote MCP)** and **In-Browser AI Tools (WebMCP)** stay **OFF**.
-6. To add or replace a private key, select **Set** or **Replace** (**Show** checks; **Clear** removes optional keys).
-7. Select **Save … Settings** to apply, **Reset Changes** to discard, **Pause / Resume in This Tab** for browser AI, or **Refresh Plugins**.
+5. **Technical tools (safe to view; leave untouched).** **Archive Traffic & Page Visit Stats** tracks admin totals (public counts **OFF**). **Cloudflare Backend & Observability** shows hosting status. Optional AI tools (**Remote MCP**, **WebMCP**) stay **OFF**.
+6. Skip this step for Recipes unless your hosting helper asks. For service keys (like email delivery), select **Set** or **Replace** (**Show** reveals typed text; **Clear** removes optional keys).
+7. Select **Save … Settings** to apply or **Reset Changes** to discard. Use **Pause / Resume in This Tab** for browser AI only, or **Refresh Plugins** to reload status.
 
 <Callout type="tip">
 Recipes sit outside [Revision History](/collaborating/revision-history-and-revert) and **Read-only archive backup** tokens (deletion has no in-app undo). Keep a local folder of original emails or scans, or save **Print Recipe Card** as a PDF.

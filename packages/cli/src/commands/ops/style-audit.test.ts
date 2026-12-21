@@ -851,7 +851,11 @@ describe('quote-aware style-audit', () => {
     ].join('\n');
 
     const findings = lintMarkdownProse(md, 'docs/unclosed.md', { profile: 'biography' });
-    expect(findings.map((f) => ({ line: f.line, column: f.column, match: f.match }))).toEqual([
+    expect(
+      findings
+        .filter((f) => f.rule === 'kinloom/archival-dates')
+        .map((f) => ({ line: f.line, column: f.column, match: f.match }))
+    ).toEqual([
       { line: 1, column: 33, match: 'A.D.' },
       { line: 3, column: 32, match: 'ca.' },
       { line: 5, column: 46, match: 'A.D.' },
@@ -1250,5 +1254,122 @@ describe('biography meta-researcher-chatter lint rules', () => {
       },
     });
     expect(disabledRes.ok).toBe(true);
+  });
+
+  it('flags Markdown inline backticks in public biography prose only and exempts research notes and docs', () => {
+    const peopleYaml = [
+      'people:',
+      '  - id: per_john_smith',
+      '    full_name: John Smith',
+      '    summary: "Stone inscribed `Gone Home` in Riverdale."',
+      '    bio: "Spelled ``Smyth`` in the 1850 register."',
+      '    caption: "Portrait labeled `J. Smith 1850`."',
+      '    extensions:',
+      '      biography: |',
+      '        The ledger recorded `Riverdale Mill` with an unclosed `tick.',
+      '      research_notes: |',
+      '        Verify `kinloom check --strict` and ``src_1850_census`` before merging.',
+      '      research_note:',
+      '        summary: "Compare `Smyth` spelling against `Smith` in Riverdale index."',
+    ].join('\n');
+
+    const peopleFindings = lintYamlBiographyProse(peopleYaml, 'data/people.yaml', { profile: 'biography' });
+    expect(
+      peopleFindings.map((f) => ({
+        rule: f.rule,
+        severity: f.severity,
+        fieldPath: f.fieldPath,
+        match: f.match,
+      }))
+    ).toEqual([
+      {
+        rule: 'kinloom/inline-code-in-biography',
+        severity: 'warning',
+        fieldPath: 'people[0].summary',
+        match: '`Gone Home`',
+      },
+      {
+        rule: 'kinloom/inline-code-in-biography',
+        severity: 'warning',
+        fieldPath: 'people[0].bio',
+        match: '``Smyth``',
+      },
+      {
+        rule: 'kinloom/inline-code-in-biography',
+        severity: 'warning',
+        fieldPath: 'people[0].caption',
+        match: '`J. Smith 1850`',
+      },
+      {
+        rule: 'kinloom/inline-code-in-biography',
+        severity: 'warning',
+        fieldPath: 'people[0].extensions.biography',
+        match: '`Riverdale Mill`',
+      },
+    ]);
+    expect(peopleFindings[0]?.message).toContain('monospace <code>');
+    expect(peopleFindings[0]?.message).toContain('quotation marks');
+    expect(peopleFindings[0]?.message).toContain('italics');
+
+    const narrativesYaml = [
+      'narratives:',
+      '  - id: nar_john_research',
+      '    kind: research_note',
+      '    body_md: |',
+      '      Run `kinloom sync` to verify `Riverdale` entries.',
+      '  - id: nar_john_bio',
+      '    kind: biography',
+      '    body_md: |',
+      '      John Smith carved `1850` onto the barn beam in Riverdale.',
+    ].join('\n');
+
+    const narrativeFindings = lintYamlBiographyProse(narrativesYaml, 'data/narratives.yaml', {
+      profile: 'biography',
+    });
+    expect(narrativeFindings).toEqual([
+      expect.objectContaining({
+        rule: 'kinloom/inline-code-in-biography',
+        severity: 'warning',
+        fieldPath: 'narratives[1].body_md',
+        match: '`1850`',
+      }),
+    ]);
+
+    // Exempt in docs profile, all profile, and research-note Markdown scope
+    const docsMd = 'Use `--profile docs` and `kinloom style-audit` for repository docs.';
+    expect(lintMarkdownProse(docsMd, 'docs/cli.md', { profile: 'docs' })).toEqual([]);
+    expect(lintMarkdownProse(docsMd, 'docs/cli.md', { profile: 'all' })).toEqual([]);
+    expect(
+      lintMarkdownProse(docsMd, 'notes.md', { profile: 'biography', proseScope: 'research-note' })
+    ).toEqual([]);
+    expect(lintYamlBiographyProse(peopleYaml, 'data/people.yaml', { profile: 'docs' })).toEqual([]);
+    expect(lintYamlBiographyProse(peopleYaml, 'data/people.yaml', { profile: 'all' })).toEqual([]);
+
+    // SARIF rule description, disabledRules, and acceptTerms support
+    const root = createTempDir();
+    writeFile(root, 'data/people.yaml', 'people:\n  - bio: "Marked `Riverdale` on the trunk."\n');
+    const res = runStyleAuditEngine({ rootDir: root, profile: 'biography' });
+    expect(res.ok).toBe(false);
+    const sarif = buildStyleAuditSarif(res);
+    const inlineRule = sarif.runs[0].tool.driver.rules.find(
+      (r) => r.id === 'kinloom/inline-code-in-biography'
+    );
+    expect(inlineRule?.shortDescription.text).toContain('inline backticks');
+    expect(inlineRule?.shortDescription.text).not.toBe('kinloom/inline-code-in-biography');
+
+    expect(
+      runStyleAuditEngine({
+        rootDir: root,
+        profile: 'biography',
+        config: { disabledRules: ['kinloom/inline-code-in-biography'] },
+      }).ok
+    ).toBe(true);
+    expect(
+      runStyleAuditEngine({
+        rootDir: root,
+        profile: 'biography',
+        config: { acceptTerms: ['`Riverdale`'] },
+      }).ok
+    ).toBe(true);
   });
 });

@@ -455,6 +455,8 @@ export type {
   KinloomUiPlugin,
   KinloomUiPluginNavMinRole,
   KinloomUiPluginRoute,
+  KinloomUiPluginRouteFooterLink,
+  KinloomUiPluginRoutePrivateGateCopy,
   KinloomUiPluginSlotContext,
   KinloomUiPluginSlotName,
   KinloomUiPluginSlotRenderer,
