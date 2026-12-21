@@ -360,11 +360,190 @@ function splitMarkdownTableRow(line) {
   return cells;
 }
 
+const FAMILY_GUIDE_MAX_SENTENCE_WORDS = 30;
+const ATX_HEADING_RE = /^\s{0,3}#{1,6}\s/;
+const LIST_ITEM_PREFIX_RE = /^\s*(?:[-*+]|\d+[.)])\s+/;
+
+function isFamilyGuideDoc(relFile) {
+  const normalized = normalizePosix(relFile);
+  return (
+    normalized.endsWith('.md') &&
+    (normalized.startsWith('docs/guide/') || normalized.includes('/docs/guide/'))
+  );
+}
+
+function isHorizontalRule(trimmed) {
+  if (trimmed.length < 3) {
+    return false;
+  }
+  let marker = '';
+  let count = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === ' ' || ch === '\t') {
+      continue;
+    }
+    if (ch !== '-' && ch !== '*' && ch !== '_') {
+      return false;
+    }
+    if (!marker) {
+      marker = ch;
+    } else if (ch !== marker) {
+      return false;
+    }
+    count += 1;
+  }
+  return count >= 3;
+}
+
+/**
+ * Strips inline code spans (replaced with a single placeholder token `Code`),
+ * Markdown images, Markdown link destinations (keeping link label text),
+ * bare URLs, and emphasis markers in linear time.
+ */
+function stripMarkdownInlineForSentences(text) {
+  let out = '';
+  let i = 0;
+  const n = text.length;
+
+  while (i < n) {
+    const ch = text[i];
+
+    // Inline code span -> single placeholder token 'Code'
+    if (ch === '`') {
+      let tickLen = 1;
+      while (i + tickLen < n && text[i + tickLen] === '`') {
+        tickLen += 1;
+      }
+      const closeIdx = text.indexOf('`'.repeat(tickLen), i + tickLen);
+      if (closeIdx !== -1) {
+        out += 'Code';
+        i = closeIdx + tickLen;
+        continue;
+      }
+    }
+
+    // Image ![alt](dest) -> omitted
+    if (ch === '!' && i + 1 < n && text[i + 1] === '[') {
+      const closeBracket = text.indexOf(']', i + 2);
+      if (closeBracket !== -1 && closeBracket + 1 < n && text[closeBracket + 1] === '(') {
+        let depth = 1;
+        let cursor = closeBracket + 2;
+        while (cursor < n && depth > 0) {
+          if (text[cursor] === '\\') {
+            cursor += 2;
+            continue;
+          }
+          if (text[cursor] === '(') {
+            depth += 1;
+          } else if (text[cursor] === ')') {
+            depth -= 1;
+          }
+          cursor += 1;
+        }
+        if (depth === 0) {
+          i = cursor;
+          continue;
+        }
+      }
+    }
+
+    // Link [label](dest) -> keep label only
+    if (ch === '[') {
+      const closeBracket = text.indexOf(']', i + 1);
+      if (closeBracket !== -1 && closeBracket + 1 < n && text[closeBracket + 1] === '(') {
+        let depth = 1;
+        let cursor = closeBracket + 2;
+        while (cursor < n && depth > 0) {
+          if (text[cursor] === '\\') {
+            cursor += 2;
+            continue;
+          }
+          if (text[cursor] === '(') {
+            depth += 1;
+          } else if (text[cursor] === ')') {
+            depth -= 1;
+          }
+          cursor += 1;
+        }
+        if (depth === 0) {
+          out += stripMarkdownInlineForSentences(text.slice(i + 1, closeBracket));
+          i = cursor;
+          continue;
+        }
+      }
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out.replace(/https?:\/\/\S+/gi, 'link').replace(/[*_~]+/g, '');
+}
+
+function splitGuideSentences(text) {
+  const normalized = text
+    .replace(/\be\.g\./gi, 'eg')
+    .replace(/\bi\.e\./gi, 'ie')
+    .replace(/\b(?:Dr|Mr|Mrs|Ms|St|Jr|Sr|vs|etc|ca|approx)\./gi, (m) => m.slice(0, -1))
+    .replace(/\bv\d+(?:\.\d+)*/gi, 'version')
+    .replace(/\b\d+\.\d+(?:\.\d+)*/g, 'num')
+    .replace(/\.[a-z0-9]{2,4}\b/gi, 'ext')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) {
+    return [];
+  }
+  return normalized
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'([])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function countGuideWords(sentence) {
+  return sentence
+    .trim()
+    .split(/\s+/)
+    .filter((token) => /[A-Za-z0-9]/.test(token)).length;
+}
+
 export function lintMarkdownProse(markdownText, relFile = '<input>') {
   const violations = [];
   const lines = markdownText.split(/\r?\n/);
+  const checkSentenceLength = isFamilyGuideDoc(relFile);
   let activeFence = null;
   let ignoreRegion = false;
+  let inHtmlComment = false;
+  let proseBlock = [];
+  let proseBlockStartLine = 0;
+  let proseBlockIsQuote = false;
+
+  const flushProseBlock = () => {
+    if (!checkSentenceLength || proseBlock.length === 0) {
+      proseBlock = [];
+      proseBlockStartLine = 0;
+      proseBlockIsQuote = false;
+      return;
+    }
+    const cleaned = stripMarkdownInlineForSentences(proseBlock.join(' '));
+    for (const sentence of splitGuideSentences(cleaned)) {
+      const words = countGuideWords(sentence);
+      if (words > FAMILY_GUIDE_MAX_SENTENCE_WORDS) {
+        const snippet = sentence.length > 70 ? `${sentence.slice(0, 70)}...` : sentence;
+        violations.push({
+          rule: 'kinloom/sentence-length',
+          severity: 'warning',
+          file: relFile,
+          line: proseBlockStartLine,
+          match: snippet,
+          message: `Sentence has ${words} words (recommended <= ${FAMILY_GUIDE_MAX_SENTENCE_WORDS} for family guides): "${snippet}"`,
+        });
+      }
+    }
+    proseBlock = [];
+    proseBlockStartLine = 0;
+    proseBlockIsQuote = false;
+  };
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx];
@@ -379,11 +558,13 @@ export function lintMarkdownProse(markdownText, relFile = '<input>') {
 
     const open = parseFenceOpen(line);
     if (open) {
+      flushProseBlock();
       activeFence = open;
       continue;
     }
 
     if (IGNORE_OFF_RE.test(line)) {
+      flushProseBlock();
       ignoreRegion = true;
       continue;
     }
@@ -427,6 +608,63 @@ export function lintMarkdownProse(markdownText, relFile = '<input>') {
       }
     }
 
+    if (checkSentenceLength) {
+      const trimmed = line.trim();
+      if (inHtmlComment) {
+        flushProseBlock();
+        if (trimmed.includes('-->')) {
+          inHtmlComment = false;
+        }
+      } else if (trimmed.startsWith('<!--')) {
+        flushProseBlock();
+        const closeIdx = trimmed.indexOf('-->', 4);
+        if (closeIdx === -1) {
+          inHtmlComment = true;
+        }
+      } else if (
+        trimmed.length === 0 ||
+        ATX_HEADING_RE.test(line) ||
+        tableCells !== null ||
+        TABLE_SEPARATOR_RE.test(trimmed) ||
+        isHorizontalRule(trimmed)
+      ) {
+        flushProseBlock();
+      } else if (trimmed.startsWith('>')) {
+        const inner = trimmed.replace(/^>+\s?/, '').trim();
+        if (!inner) {
+          flushProseBlock();
+        } else {
+          if (!proseBlockIsQuote) {
+            flushProseBlock();
+            proseBlockIsQuote = true;
+          }
+          if (LIST_ITEM_PREFIX_RE.test(inner)) {
+            flushProseBlock();
+            proseBlockIsQuote = true;
+            proseBlockStartLine = lineNo;
+            proseBlock.push(inner.replace(LIST_ITEM_PREFIX_RE, ''));
+          } else {
+            if (proseBlock.length === 0) {
+              proseBlockStartLine = lineNo;
+            }
+            proseBlock.push(inner);
+          }
+        }
+      } else if (LIST_ITEM_PREFIX_RE.test(line)) {
+        flushProseBlock();
+        proseBlockStartLine = lineNo;
+        proseBlock.push(line.replace(LIST_ITEM_PREFIX_RE, '').trim());
+      } else {
+        if (proseBlockIsQuote) {
+          flushProseBlock();
+        }
+        if (proseBlock.length === 0) {
+          proseBlockStartLine = lineNo;
+        }
+        proseBlock.push(trimmed);
+      }
+    }
+
     const proseLine = maskLinkDestinations(maskInlineCode(line));
     for (const ruleDef of PROSE_RULES) {
       ruleDef.pattern.lastIndex = 0;
@@ -443,6 +681,8 @@ export function lintMarkdownProse(markdownText, relFile = '<input>') {
       }
     }
   }
+
+  flushProseBlock();
 
   return violations;
 }
@@ -829,14 +1069,16 @@ export function lintUiSourceProse(sourceText, relFile = '<input>.tsx') {
   return violations;
 }
 
+const NON_BLOCKING_PROSE_RULES = new Set(['kinloom/sentence-length']);
+
 export function runProseCheck({ rootDir = DEFAULT_ROOT, files } = {}) {
   const checkedFiles = files ?? [...collectActiveDocFiles(rootDir), ...collectActiveUiFiles(rootDir)];
-  const violations = [];
+  const allFindings = [];
 
   for (const relFile of checkedFiles) {
     const absFile = path.isAbsolute(relFile) ? relFile : path.join(rootDir, relFile);
     if (!fs.existsSync(absFile)) {
-      violations.push({
+      allFindings.push({
         rule: 'kinloom/missing-file',
         severity: 'error',
         file: relFile,
@@ -849,15 +1091,22 @@ export function runProseCheck({ rootDir = DEFAULT_ROOT, files } = {}) {
     const content = fs.readFileSync(absFile, 'utf8');
     const normalized = normalizePosix(relFile);
     if (/\.(ts|tsx)$/.test(normalized)) {
-      violations.push(...lintUiSourceProse(content, normalized));
+      allFindings.push(...lintUiSourceProse(content, normalized));
     } else {
-      violations.push(...lintMarkdownProse(content, normalized));
+      allFindings.push(...lintMarkdownProse(content, normalized));
     }
   }
 
+  const violations = [];
+  const advisories = [];
   let errorCount = 0;
   let warningCount = 0;
-  for (const v of violations) {
+  for (const v of allFindings) {
+    if (NON_BLOCKING_PROSE_RULES.has(v.rule)) {
+      advisories.push(v);
+      continue;
+    }
+    violations.push(v);
     if (v.severity === 'error') {
       errorCount += 1;
     } else {
@@ -869,9 +1118,11 @@ export function runProseCheck({ rootDir = DEFAULT_ROOT, files } = {}) {
     ok: violations.length === 0,
     checkedFiles,
     violations,
+    advisories,
     counts: {
       error: errorCount,
       warning: warningCount,
+      advisory: advisories.length,
       total: violations.length,
     },
   };
@@ -911,7 +1162,11 @@ if (isMain) {
       printer(`  [${v.severity.toUpperCase()}][${v.rule}] ${v.file}:${v.line}: ${v.message}`);
     }
   } else {
-    console.log(`Prose check PASSED (${result.checkedFiles.length} files, 0 prose violations).`);
+    const advisorySuffix =
+      result.counts.advisory > 0 ? `, ${result.counts.advisory} advisory sentence-length note(s)` : '';
+    console.log(
+      `Prose check PASSED (${result.checkedFiles.length} files, 0 prose violations${advisorySuffix}).`
+    );
   }
 
   if (!result.ok && !reportOnly) {

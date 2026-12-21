@@ -339,6 +339,10 @@ export function toGuideRouteFromRelPath(relFile) {
   return `/${noExt}`;
 }
 
+const TABLE_SEPARATOR_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
+const DISABLE_PROSE_RE = /(?:<!--|\/\*)\s*(?:vale\s+off|check-prose-disable)\s*(?:-->|\*\/)/i;
+const ENABLE_PROSE_RE = /(?:<!--|\/\*)\s*(?:vale\s+on|check-prose-enable)\s*(?:-->|\*\/)/i;
+
 function extractNodeText(node) {
   if (!node || typeof node !== 'object') {
     return '';
@@ -374,15 +378,79 @@ function extractProseText(node) {
   return '';
 }
 
+function extractSentenceProseText(node) {
+  if (!node || typeof node !== 'object') {
+    return '';
+  }
+  if (node.type === 'inlineCode') {
+    return 'Code';
+  }
+  if (node.type === 'image' || node.type === 'code') {
+    return '';
+  }
+  if (
+    (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') &&
+    node.name === 'OptionalFeature'
+  ) {
+    return '';
+  }
+  if (typeof node.value === 'string') {
+    return node.value;
+  }
+  if (Array.isArray(node.children)) {
+    return node.children.map(extractSentenceProseText).join('');
+  }
+  return '';
+}
+
+function isTableParagraph(node, bodyLines) {
+  if (!node?.position) {
+    return false;
+  }
+  const start = Math.max(0, (node.position.start?.line ?? 1) - 1);
+  const end = Math.min(bodyLines.length - 1, (node.position.end?.line ?? 1) - 1);
+  const lines = [];
+  for (let i = start; i <= end; i += 1) {
+    const trimmed = bodyLines[i].trim();
+    if (trimmed.length > 0) {
+      lines.push(trimmed);
+    }
+  }
+  return lines.length >= 2 && lines[0].startsWith('|') && TABLE_SEPARATOR_RE.test(lines[1]);
+}
+
+function collectDisabledBodyLines(bodyLines) {
+  const disabled = new Set();
+  let inDisabled = false;
+  for (let idx = 0; idx < bodyLines.length; idx += 1) {
+    const line = bodyLines[idx];
+    const lineNo = idx + 1;
+    if (DISABLE_PROSE_RE.test(line)) {
+      inDisabled = true;
+      disabled.add(lineNo);
+      continue;
+    }
+    if (ENABLE_PROSE_RE.test(line)) {
+      inDisabled = false;
+      disabled.add(lineNo);
+      continue;
+    }
+    if (inDisabled) {
+      disabled.add(lineNo);
+    }
+  }
+  return disabled;
+}
+
 function countWords(text) {
   const cleaned = text
-    .replace(/`[^`]*`/g, ' code ')
-    .replace(/https?:\/\/\S+/g, ' link ')
+    .replace(/`[^`]*`/g, 'Code')
+    .replace(/https?:\/\/\S+/g, 'link')
     .trim();
   if (!cleaned) {
     return 0;
   }
-  return cleaned.split(/\s+/).filter(Boolean).length;
+  return cleaned.split(/\s+/).filter((token) => /[A-Za-z0-9]/.test(token)).length;
 }
 
 function splitSentences(text) {
@@ -399,7 +467,7 @@ function splitSentences(text) {
     return [];
   }
   return normalized
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'(\[])/)
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'([])/)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -657,6 +725,8 @@ export function lintUserGuidePage({
   }
 
   const topLevel = ast.children ?? [];
+  const bodyLines = body.split(/\r?\n/);
+  const disabledBodyLines = collectDisabledBodyLines(bodyLines);
 
   // 2. H1 must match frontmatter.title
   const h1Nodes = topLevel.filter((n) => n.type === 'heading' && n.depth === 1);
@@ -767,7 +837,7 @@ export function lintUserGuidePage({
           );
         }
 
-        const calloutText = extractNodeText(node).trim();
+        const calloutText = extractSentenceProseText(node).trim();
         const calloutSentences = splitSentences(calloutText);
         if (calloutSentences.length > 2) {
           add(
@@ -778,6 +848,85 @@ export function lintUserGuidePage({
           );
         }
       }
+    }
+  });
+
+  // 3b. Sentence length checks across all non-table MDX prose surfaces (advisory warnings to preserve natural plain-English copy)
+  const checkProseSentences = (proseText, line, surfaceLabel) => {
+    for (const sentence of splitSentences(proseText)) {
+      const words = countWords(sentence);
+      const snippet = sentence.length > 70 ? `${sentence.slice(0, 70)}...` : sentence;
+      if (words > 24) {
+        add(
+          'warning',
+          'user-guide/sentence-length',
+          line,
+          `${surfaceLabel} has a ${words}-word sentence (recommended <= 24; target <= 20): "${snippet}"`
+        );
+      } else if (words >= 21) {
+        add(
+          'warning',
+          'user-guide/sentence-length',
+          line,
+          `${surfaceLabel} has a ${words}-word sentence (target <= 20 words): "${snippet}"`
+        );
+      }
+    }
+  };
+
+  walkAst(ast, (node, ancestors) => {
+    const startLineInBody = node.position?.start?.line ?? 1;
+    if (disabledBodyLines.has(startLineInBody)) {
+      return;
+    }
+    const nodeLine = bodyLineOffset + startLineInBody;
+
+    if (
+      node.type === 'mdxJsxFlowElement' &&
+      node.name === 'Callout' &&
+      !(node.children ?? []).some((c) => c.type === 'paragraph')
+    ) {
+      const proseText = extractSentenceProseText(node).trim();
+      if (proseText) {
+        checkProseSentences(proseText, nodeLine, 'Callout');
+      }
+      return;
+    }
+
+    if (node.type !== 'paragraph') {
+      return;
+    }
+    if (ancestors.some((a) => a.type === 'table' || a.type === 'heading' || a.type === 'code')) {
+      return;
+    }
+    if (isTableParagraph(node, bodyLines)) {
+      return;
+    }
+    if (node.children?.length === 1 && node.children[0].type === 'image') {
+      return;
+    }
+
+    let surfaceLabel = 'Paragraph';
+    if (node === firstParagraph) {
+      surfaceLabel = 'Lead paragraph';
+    } else if (ancestors.some((a) => a.type === 'mdxJsxFlowElement' && a.name === 'Callout')) {
+      surfaceLabel = 'Callout';
+    } else {
+      const listAncestor = [...ancestors].reverse().find((a) => a.type === 'list');
+      if (listAncestor) {
+        if (listAncestor.ordered) {
+          const itemAncestor = [...ancestors].reverse().find((a) => a.type === 'listItem');
+          const stepIndex = itemAncestor ? (listAncestor.children ?? []).indexOf(itemAncestor) + 1 : 0;
+          surfaceLabel = stepIndex > 0 ? `Step ${stepIndex}` : 'Step';
+        } else {
+          surfaceLabel = 'Bullet';
+        }
+      }
+    }
+
+    const proseText = extractSentenceProseText(node).trim();
+    if (proseText) {
+      checkProseSentences(proseText, nodeLine, surfaceLabel);
     }
   });
 
@@ -985,23 +1134,6 @@ export function lintUserGuidePage({
           `Procedure '${headingText}' has ${steps.length} steps (target 5–7; warn at <4 or >7).`
         );
       }
-
-      for (let sIdx = 0; sIdx < steps.length; sIdx += 1) {
-        const stepNode = steps[sIdx];
-        const stepText = extractNodeText(stepNode).trim();
-        const stepLine = bodyLineOffset + (stepNode.position?.start?.line ?? 1);
-        for (const sentence of splitSentences(stepText)) {
-          const words = countWords(sentence);
-          if (words > 24) {
-            add(
-              'warning',
-              'user-guide/step-sentence-length',
-              stepLine,
-              `Step ${sIdx + 1} has a ${words}-word sentence (target <= 20 words): "${sentence.slice(0, 70)}..."`
-            );
-          }
-        }
-      }
     }
   }
 
@@ -1061,7 +1193,6 @@ export function lintUserGuidePage({
     add(v.severity === 'error' ? 'error' : 'warning', v.rule, bodyLineOffset + v.line, v.message);
   }
 
-  const bodyLines = body.split(/\r?\n/);
   const blocklistPatterns = extraBlocklistTerms.map(
     (term) => new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
   );

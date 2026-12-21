@@ -397,6 +397,67 @@ describe('scripts/check-prose.mjs', () => {
       )
     ).toEqual([]);
   });
+
+  it('flags sentences over 30 words as non-blocking advisories in docs/guide/*.md while leaving admin docs and README ungated', () => {
+    const over30 =
+      'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty thirty-one.';
+    const exactly30 =
+      'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty.';
+
+    const guideMd = ['# Family Guide', '', over30, '', exactly30].join('\n');
+    const guideViolations = lintMarkdownProse(guideMd, 'docs/guide/example.md');
+    expect(guideViolations).toHaveLength(1);
+    expect(guideViolations[0]).toMatchObject({
+      rule: 'kinloom/sentence-length',
+      severity: 'warning',
+      file: 'docs/guide/example.md',
+      line: 3,
+    });
+
+    expect(lintMarkdownProse(guideMd, 'docs/admin/operations.md')).toEqual([]);
+    expect(lintMarkdownProse(guideMd, 'README.md')).toEqual([]);
+
+    const repoDir = createTempRepo({
+      'docs/guide/long.md': guideMd,
+    });
+    const result = runProseCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.counts.advisory).toBe(1);
+    expect(result.advisories).toHaveLength(1);
+  });
+
+  it('exempts fenced code blocks, tables, headings, inline code spans, link destinations, and check-prose-disable regions from docs/guide sentence limits', () => {
+    const thirtyFiveWords =
+      'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty thirty-one thirty-two thirty-three thirty-four thirty-five.';
+
+    const md = [
+      `# ${thirtyFiveWords}`,
+      '',
+      '## Table exemption',
+      '',
+      '| Column A | Column B |',
+      '| --- | --- |',
+      `| Value | ${thirtyFiveWords} |`,
+      '',
+      '```yaml',
+      `# ${thirtyFiveWords}`,
+      '```',
+      '',
+      '<!-- check-prose-disable -->',
+      thirtyFiveWords,
+      '<!-- check-prose-enable -->',
+      '',
+      `<!-- ${thirtyFiveWords} -->`,
+      '',
+      '<!--',
+      thirtyFiveWords,
+      '-->',
+      '',
+      'Use `kinloom import --input a.ged --out data --root "Sidney Jones" --verify --strict --extra-flag-one --extra-flag-two --extra-flag-three --extra-flag-four` and read [the family guide](https://archive.example.com/very/long/path/with/many/segments/that/should/never/count/as/prose/words.html) today.',
+    ].join('\n');
+
+    expect(lintMarkdownProse(md, 'docs/guide/exemptions.md')).toEqual([]);
+  });
 });
 
 describe('scripts/check-docs.mjs collectCheckedDocFiles', () => {
