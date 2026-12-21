@@ -695,4 +695,168 @@ describe('narrative-audio markdown prep and archive batch mode', () => {
     // Empty markdown falls back to title heading
     expect(narrativeMarkdownToSpokenScript('   ', 'Hendrik van der Meer')).toBe('## Hendrik van der Meer');
   });
+
+  it('aligns synth and batch behavior for endpoint inference, early ref-pair validation, non-OpenAI phoneme defaults, and lazy batch runtime', async () => {
+    const repoDir = await makeTempDir();
+    seedSyntheticArchive(repoDir);
+    const scriptPath = path.join(repoDir, 'parity.script.txt');
+    const namesPath = path.join(repoDir, 'parity.names.json');
+    await writeFile(scriptPath, '## Arrival\nHendrik van der Meer arrived in Oakville on 9 May 1866.');
+    await writeFile(namesPath, JSON.stringify({ Oakville: '/ˈoʊk.vɪl/' }));
+
+    // 1. synth infers openai-speech + DEFAULT_OPENAI_SPEECH_MODEL + ipa phonemes from --endpoint and env vars
+    const synthEndpointFlag = await invokeNarrativeAudio([
+      'synth',
+      scriptPath,
+      '--names',
+      namesPath,
+      '--endpoint',
+      'http://127.0.0.1:8000',
+      '--dry-run',
+    ]);
+    expect(synthEndpointFlag.exitCode, synthEndpointFlag.stderr).toBe(0);
+    expect(synthEndpointFlag.stdout).toContain('openai-speech · fishaudio/drama-3:Charon · phonemes:ipa');
+    expect(synthEndpointFlag.stdout).toContain('<|phoneme_start|>ˈoʊk.vɪl<|phoneme_end|>');
+
+    const synthKinloomEnv = await invokeNarrativeAudio(
+      ['synth', scriptPath, '--names', namesPath, '--dry-run'],
+      { env: { KINLOOM_TTS_ENDPOINT: 'http://127.0.0.1:8001' } }
+    );
+    expect(synthKinloomEnv.exitCode, synthKinloomEnv.stderr).toBe(0);
+    expect(synthKinloomEnv.stdout).toContain('openai-speech · fishaudio/drama-3:Charon · phonemes:ipa');
+
+    const synthNarrativeEnv = await invokeNarrativeAudio(
+      ['synth', scriptPath, '--names', namesPath, '--dry-run'],
+      { env: { NARRATIVE_AUDIO_ENDPOINT: 'http://127.0.0.1:8002' } }
+    );
+    expect(synthNarrativeEnv.exitCode, synthNarrativeEnv.stderr).toBe(0);
+    expect(synthNarrativeEnv.stdout).toContain('openai-speech · fishaudio/drama-3:Charon · phonemes:ipa');
+
+    // Explicit --backend overrides endpoint auto-inference
+    const synthExplicitGemini = await invokeNarrativeAudio([
+      'synth',
+      scriptPath,
+      '--names',
+      namesPath,
+      '--endpoint',
+      'http://127.0.0.1:8000',
+      '--backend',
+      'gemini',
+      '--dry-run',
+    ]);
+    expect(synthExplicitGemini.exitCode, synthExplicitGemini.stderr).toBe(0);
+    expect(synthExplicitGemini.stdout).toContain('gemini · gemini-3.8-flash-tts:Charon');
+    expect(synthExplicitGemini.stdout).toContain('/ˈoʊk.vɪl/');
+    expect(synthExplicitGemini.stdout).not.toContain('<|phoneme_start|>');
+
+    // 2. Unpaired ref flags fail with exit code 2 before --dry-run in BOTH batch and synth even with empty PATH
+    const batchStoryRefDry = await invokeNarrativeAudio(
+      ['batch', '--repo', repoDir, '--dry-run', '--story-ref-audio', scriptPath],
+      { env: { PATH: '' } }
+    );
+    expect(batchStoryRefDry.exitCode).toBe(2);
+    expect(batchStoryRefDry.stderr).toContain('--story-ref-audio and --story-ref-text');
+
+    const batchNotesRefDry = await invokeNarrativeAudio(
+      ['batch', '--repo', repoDir, '--dry-run', '--notes-ref-text', 'Sample transcript'],
+      { env: { PATH: '' } }
+    );
+    expect(batchNotesRefDry.exitCode).toBe(2);
+    expect(batchNotesRefDry.stderr).toContain('--notes-ref-audio and --notes-ref-text');
+
+    const synthStoryRefDry = await invokeNarrativeAudio(
+      ['synth', scriptPath, '--dry-run', '--story-ref-audio', scriptPath],
+      { env: { PATH: '' } }
+    );
+    expect(synthStoryRefDry.exitCode).toBe(2);
+    expect(synthStoryRefDry.stderr).toContain('--story-ref-audio and --story-ref-text');
+
+    const synthNotesRefDry = await invokeNarrativeAudio(
+      ['synth', scriptPath, '--dry-run', '--notes-ref-text', 'Sample transcript'],
+      { env: { PATH: '' } }
+    );
+    expect(synthNotesRefDry.exitCode).toBe(2);
+    expect(synthNotesRefDry.stderr).toContain('--notes-ref-audio and --notes-ref-text');
+
+    // 3. Non-OpenAI batch leaves phonemeMode undefined unless --phoneme-mode is passed (preserving gemini applyNames)
+    const geminiManifestPath = path.join(repoDir, 'tmp', 'gemini-manifest.json');
+    const geminiExp = await invokeNarrativeAudio([
+      'batch',
+      '--repo',
+      repoDir,
+      '--backend',
+      'gemini',
+      '--export-manifest',
+      geminiManifestPath,
+      '--json',
+    ]);
+    expect(geminiExp.exitCode, geminiExp.stderr).toBe(0);
+    const geminiManifest = JSON.parse(fs.readFileSync(geminiManifestPath, 'utf8')) as NarrativeBatchManifest;
+    expect(geminiManifest.phoneme_mode).toBeUndefined();
+    expect(geminiManifest.narratives[0]?.chunks[0]?.text).toContain('/ˈoʊk.vɪl/');
+    expect(geminiManifest.narratives[0]?.chunks[0]?.text).not.toContain('<|phoneme_start|>');
+
+    const chirpDryJson = await invokeNarrativeAudio([
+      'batch',
+      '--repo',
+      repoDir,
+      '--backend',
+      'chirp3-hd',
+      '--dry-run',
+      '--json',
+    ]);
+    expect(chirpDryJson.exitCode, chirpDryJson.stderr).toBe(0);
+    expect(JSON.parse(chirpDryJson.stdout).phoneme_mode).toBeUndefined();
+
+    // Explicit --model overrides DEFAULT_OPENAI_SPEECH_MODEL when --endpoint is set
+    const synthCustomModel = await invokeNarrativeAudio([
+      'synth',
+      scriptPath,
+      '--names',
+      namesPath,
+      '--endpoint',
+      'http://127.0.0.1:8000',
+      '--model',
+      'custom-tts-model',
+      '--dry-run',
+    ]);
+    expect(synthCustomModel.exitCode, synthCustomModel.stderr).toBe(0);
+    expect(synthCustomModel.stdout).toContain('openai-speech · custom-tts-model:Charon · phonemes:ipa');
+
+    // Live batch synthesis with pending items still requires ffmpeg on PATH
+    const missingFfmpeg = await invokeNarrativeAudio(
+      ['batch', '--repo', repoDir, '--endpoint', 'http://127.0.0.1:8000'],
+      { env: { PATH: '' } }
+    );
+    expect(missingFfmpeg.exitCode).toBe(1);
+    expect(missingFfmpeg.stderr).toContain('ffmpeg not found on PATH');
+
+    // 4. Batch lazy initialization: when pendingItems.length === 0, do not require ffmpeg or load ref files
+    const existingOutDir = path.join(repoDir, 'existing-media');
+    fs.mkdirSync(existingOutDir, { recursive: true });
+    fs.writeFileSync(path.join(existingOutDir, 'audio-hendrik-van-der-meer.mp3'), Buffer.from('ID3-done'));
+    const lazyBatch = await invokeNarrativeAudio(
+      [
+        'batch',
+        '--repo',
+        repoDir,
+        '--out-dir',
+        existingOutDir,
+        '--backend',
+        'openai-speech',
+        '--endpoint',
+        'not-a-valid-url',
+        '--story-ref-audio',
+        path.join(repoDir, 'does-not-exist.wav'),
+        '--story-ref-text',
+        'Unused sample',
+        '--json',
+      ],
+      { env: { PATH: '' } }
+    );
+    expect(lazyBatch.exitCode, lazyBatch.stderr).toBe(0);
+    const lazySummary = JSON.parse(lazyBatch.stdout) as { synthesized: number; skipped_existing: number };
+    expect(lazySummary.synthesized).toBe(0);
+    expect(lazySummary.skipped_existing).toBe(1);
+  });
 });
