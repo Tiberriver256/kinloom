@@ -1,5 +1,6 @@
 import type React from 'react';
 import { cx } from '../lib/cx.js';
+import { QrCodeDisclosure } from './QrCodeDisclosure.js';
 
 export interface FeedCategoryOption<T extends string> {
   readonly id: T;
@@ -54,35 +55,50 @@ export const FeedLinkSection: React.FC<{
   readonly httpsUrl: string;
   readonly copied: boolean;
   readonly onCopy: () => void;
-}> = ({ styles, classPrefix, inputId, isPersonal, loadingToken, feedReady, httpsUrl, copied, onCopy }) => (
-  <div className={cx(styles, `${classPrefix}-link-section`)}>
-    <label htmlFor={inputId} className={cx(styles, `${classPrefix}-section-label`)}>
-      {isPersonal ? 'Personal Subscription Link' : 'Archive Subscription Link'}
-    </label>
-    <div className={cx(styles, `${classPrefix}-link-row`)}>
-      <input
-        id={inputId}
-        type="text"
-        readOnly
-        spellCheck={false}
-        translate="no"
-        className={cx(styles, `${classPrefix}-link-input`)}
-        value={loadingToken ? 'Preparing subscription link…' : httpsUrl}
-        onFocus={(e) => {
-          e.currentTarget.select();
-        }}
+}> = ({ styles, classPrefix, inputId, isPersonal, loadingToken, feedReady, httpsUrl, copied, onCopy }) => {
+  const feedKindLabel = classPrefix === 'calendar' ? 'calendar' : 'podcast';
+  const qrAriaLabel = isPersonal
+    ? `QR code for personal ${feedKindLabel} subscription link`
+    : `QR code for archive ${feedKindLabel} subscription link`;
+
+  return (
+    <div className={cx(styles, `${classPrefix}-link-section`)}>
+      <label htmlFor={inputId} className={cx(styles, `${classPrefix}-section-label`)}>
+        {isPersonal ? 'Personal Subscription Link' : 'Archive Subscription Link'}
+      </label>
+      <div className={cx(styles, `${classPrefix}-link-row`)}>
+        <input
+          id={inputId}
+          type="text"
+          readOnly
+          spellCheck={false}
+          translate="no"
+          className={cx(styles, `${classPrefix}-link-input`)}
+          value={loadingToken ? 'Preparing subscription link…' : httpsUrl}
+          onFocus={(e) => {
+            e.currentTarget.select();
+          }}
+        />
+        <button
+          type="button"
+          className={cx(styles, `${classPrefix}-copy-btn`)}
+          disabled={!feedReady}
+          onClick={onCopy}
+        >
+          {copied ? 'Copied' : 'Copy Link'}
+        </button>
+      </div>
+      <QrCodeDisclosure
+        url={httpsUrl}
+        disabled={!feedReady || loadingToken}
+        isSensitiveToken={isPersonal}
+        ariaLabel={qrAriaLabel}
+        downloadFilename={`kinloom-${feedKindLabel}-feed-qr`}
+        scanHint="Scan with your phone camera to open this feed."
       />
-      <button
-        type="button"
-        className={cx(styles, `${classPrefix}-copy-btn`)}
-        disabled={!feedReady}
-        onClick={onCopy}
-      >
-        {copied ? 'Copied' : 'Copy Link'}
-      </button>
     </div>
-  </div>
-);
+  );
+};
 
 export const FeedActionFooter: React.FC<{
   readonly styles: Readonly<Record<string, string>>;
