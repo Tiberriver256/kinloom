@@ -122,6 +122,10 @@ export function createStoriesUiPlugin(options: StoriesUiPluginOptions = {}): Kin
         navIcon: StoriesIcon,
         navOrder: options.navOrder,
         navMinRole: options.navMinRole ?? 'public',
+        footerLink: {
+          label: 'Family Stories',
+          replacesFeaturedStoriesFallback: true,
+        },
         component: StoriesIndexPage,
       },
       {
