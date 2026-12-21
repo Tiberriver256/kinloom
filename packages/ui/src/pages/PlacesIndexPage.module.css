@@ -398,11 +398,6 @@
     color: var(--surface-header);
   }
 
-  .places-jump-link:hover {
-    background: var(--surface-linen);
-    color: var(--radar-copresence);
-  }
-
   .places-section-scent:hover {
     border-bottom-color: var(--accent-primary);
   }
@@ -668,11 +663,6 @@
     align-items: center;
     min-height: var(--control-height-touch);
     padding: 4px 2px;
-  }
-
-  .places-jump-link {
-    min-height: var(--control-height-touch);
-    padding: 4px 8px;
   }
 
   .place-ledger-row {

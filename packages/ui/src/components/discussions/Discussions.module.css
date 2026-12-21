@@ -124,11 +124,6 @@
 }
 
 /* Two-column layout when Discussion Mode is ON (desktop >= 1024px) */
-.discussion-split-layout {
-  display: block;
-  min-width: 0;
-}
-
 .discussion-split-layout-active {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
