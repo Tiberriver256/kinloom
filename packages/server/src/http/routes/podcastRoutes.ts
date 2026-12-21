@@ -1,5 +1,5 @@
 import { KinloomHttpError } from '../../errors.js';
-import type { PodcastService } from '../../services/podcastService.js';
+import type { PodcastAudioResult, PodcastService } from '../../services/podcastService.js';
 import { enforceCsrfOrigin, requireMinRole } from '../authMiddleware.js';
 import { type HttpRequestContext, type HttpRouteHandler, jsonResponse } from '../httpPrimitives.js';
 import { timeSpan } from '../pluginLifecycle.js';
@@ -19,12 +19,48 @@ function requireSignedInViewerEmail(ctx: HttpRequestContext): string {
   return ctx.auth.principal.email;
 }
 
-function decodeAudioSegment(segment: string): string {
+function decodePathSegment(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {
-    throw new KinloomHttpError(400, 'BAD_REQUEST', 'Malformed audio path segment.');
+    throw new KinloomHttpError(400, 'BAD_REQUEST', 'Malformed podcast path segment.');
   }
+}
+
+function buildStreamedMediaResponse(result: PodcastAudioResult, headOnly: boolean): Response {
+  const contentLength =
+    result.status === 206 && result.object.range
+      ? result.object.range.end - result.object.range.start + 1
+      : result.object.sizeBytes;
+  const headers = new Headers({
+    'content-type': result.object.contentType,
+    'content-length': String(contentLength),
+    'accept-ranges': 'bytes',
+    'cache-control': result.isPrivateCache ? 'private, no-store' : 'public, max-age=3600',
+    'x-robots-tag': 'noindex, nofollow',
+    'referrer-policy': 'no-referrer',
+  });
+  const rawEtag = result.object.sha256 ?? result.object.etag;
+  if (rawEtag) {
+    headers.set('etag', rawEtag.startsWith('"') ? rawEtag : `"${rawEtag}"`);
+  }
+  if (result.status === 206 && result.object.range) {
+    const { start, end, total } = result.object.range;
+    headers.set('content-range', `bytes ${start}-${end}/${total}`);
+  }
+  if (headOnly) {
+    if (result.object.body instanceof ReadableStream) {
+      void result.object.body.cancel().catch(() => {});
+    }
+    return new Response(null, {
+      status: result.status,
+      headers,
+    });
+  }
+  return new Response(result.object.body, {
+    status: result.status,
+    headers,
+  });
 }
 
 export function createPodcastRouteHandler(deps: PodcastRouteHandlerDeps): HttpRouteHandler {
@@ -167,7 +203,7 @@ export function createPodcastRouteHandler(deps: PodcastRouteHandlerDeps): HttpRo
     ) {
       const headOnly = method === 'HEAD';
       const authenticatedUserEmail = auth.principal.kind === 'user' ? auth.principal.email : null;
-      const key = segments.slice(3).map(decodeAudioSegment).join('/');
+      const key = segments.slice(3).map(decodePathSegment).join('/');
       const result = await timeSpan(telemetry, 'r2', () =>
         podcastService.getAudioEnclosure({
           key,
@@ -177,39 +213,104 @@ export function createPodcastRouteHandler(deps: PodcastRouteHandlerDeps): HttpRo
           rangeHeader: request.headers.get('range'),
         })
       );
+      return buildStreamedMediaResponse(result, headOnly);
+    }
 
-      const contentLength =
-        result.status === 206 && result.object.range
-          ? result.object.range.end - result.object.range.start + 1
-          : result.object.sizeBytes;
-      const headers = new Headers({
-        'content-type': result.object.contentType,
-        'content-length': String(contentLength),
-        'accept-ranges': 'bytes',
-        'cache-control': result.isPrivateCache ? 'private, no-store' : 'public, max-age=3600',
-        'x-robots-tag': 'noindex, nofollow',
-        'referrer-policy': 'no-referrer',
+    if (
+      (method === 'GET' || method === 'HEAD') &&
+      segments.length >= 4 &&
+      segments[0] === 'api' &&
+      segments[1] === 'podcast' &&
+      segments[2] === 'image'
+    ) {
+      const headOnly = method === 'HEAD';
+      const authenticatedUserEmail = auth.principal.kind === 'user' ? auth.principal.email : null;
+      const key = segments.slice(3).map(decodePathSegment).join('/');
+      const result = await timeSpan(telemetry, 'r2', () =>
+        podcastService.getEpisodeArtwork({
+          key,
+          origin: url.origin,
+          token: url.searchParams.get('token'),
+          authenticatedUserEmail,
+          rangeHeader: request.headers.get('range'),
+        })
+      );
+      return buildStreamedMediaResponse(result, headOnly);
+    }
+
+    if (
+      (method === 'GET' || method === 'HEAD') &&
+      segments.length === 4 &&
+      segments[0] === 'api' &&
+      segments[1] === 'podcast' &&
+      segments[2] === 'chapters' &&
+      segments[3]?.endsWith('.json')
+    ) {
+      const rawEpisodeSegment = segments[3].slice(0, -'.json'.length);
+      if (rawEpisodeSegment.length === 0) {
+        return null;
+      }
+      const headOnly = method === 'HEAD';
+      const episodeId = decodePathSegment(rawEpisodeSegment);
+      const authenticatedUserEmail = auth.principal.kind === 'user' ? auth.principal.email : null;
+      const result = await timeSpan(telemetry, 'bundle', () =>
+        podcastService.getEpisodeChapters({
+          episodeId,
+          origin: url.origin,
+          token: url.searchParams.get('token'),
+          authenticatedUserEmail,
+        })
+      );
+      const bodyByteLength = new TextEncoder().encode(result.body).byteLength;
+      return new Response(headOnly ? null : result.body, {
+        status: 200,
+        headers: {
+          'content-type': 'application/json+chapters; charset=utf-8',
+          'content-length': String(bodyByteLength),
+          'cache-control': result.isPrivateCache ? 'private, no-store' : 'public, max-age=300',
+          vary: 'Cookie, Authorization',
+          'x-robots-tag': 'noindex, nofollow',
+          'referrer-policy': 'no-referrer',
+        },
       });
-      const rawEtag = result.object.sha256 ?? result.object.etag;
-      if (rawEtag) {
-        headers.set('etag', rawEtag.startsWith('"') ? rawEtag : `"${rawEtag}"`);
+    }
+
+    if (
+      (method === 'GET' || method === 'HEAD') &&
+      segments.length === 4 &&
+      segments[0] === 'api' &&
+      segments[1] === 'podcast' &&
+      segments[2] === 'transcript' &&
+      (segments[3]?.endsWith('.vtt') || segments[3]?.endsWith('.txt'))
+    ) {
+      const isVtt = segments[3].endsWith('.vtt');
+      const rawEpisodeSegment = segments[3].slice(0, -4);
+      if (rawEpisodeSegment.length === 0) {
+        return null;
       }
-      if (result.status === 206 && result.object.range) {
-        const { start, end, total } = result.object.range;
-        headers.set('content-range', `bytes ${start}-${end}/${total}`);
-      }
-      if (headOnly) {
-        if (result.object.body instanceof ReadableStream) {
-          void result.object.body.cancel().catch(() => {});
-        }
-        return new Response(null, {
-          status: result.status,
-          headers,
-        });
-      }
-      return new Response(result.object.body, {
-        status: result.status,
-        headers,
+      const headOnly = method === 'HEAD';
+      const episodeId = decodePathSegment(rawEpisodeSegment);
+      const authenticatedUserEmail = auth.principal.kind === 'user' ? auth.principal.email : null;
+      const result = await timeSpan(telemetry, 'bundle', () =>
+        podcastService.getEpisodeTranscript({
+          episodeId,
+          format: isVtt ? 'vtt' : 'plain',
+          origin: url.origin,
+          token: url.searchParams.get('token'),
+          authenticatedUserEmail,
+        })
+      );
+      const bodyByteLength = new TextEncoder().encode(result.body).byteLength;
+      return new Response(headOnly ? null : result.body, {
+        status: 200,
+        headers: {
+          'content-type': result.contentType,
+          'content-length': String(bodyByteLength),
+          'cache-control': result.isPrivateCache ? 'private, no-store' : 'public, max-age=300',
+          vary: 'Cookie, Authorization',
+          'x-robots-tag': 'noindex, nofollow',
+          'referrer-policy': 'no-referrer',
+        },
       });
     }
 
