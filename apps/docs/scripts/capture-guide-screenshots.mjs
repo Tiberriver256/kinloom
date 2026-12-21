@@ -1287,6 +1287,23 @@ export const SCREENSHOT_MANIFEST = [
     },
   },
   {
+    id: 'export-family-tree',
+    filename: 'export-family-tree.png',
+    mode: 'static',
+    route: '/?branch=lincoln',
+    waitForSelector: 'button:has-text("Export GEDCOM")',
+    prepare: async (page) => {
+      await waitForImagesLoaded(page);
+      const exportButton = page.getByRole('button', { name: /Export GEDCOM/i });
+      await exportButton.waitFor({ state: 'visible', timeout: 10_000 });
+      await exportButton.scrollIntoViewIfNeeded();
+      await page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+      });
+      await page.waitForTimeout(250);
+    },
+  },
+  {
     id: 'person-profile',
     filename: 'person-profile.png',
     mode: 'static',
