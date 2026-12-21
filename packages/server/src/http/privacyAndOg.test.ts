@@ -17,7 +17,12 @@ import { sha256Hex } from '../crypto.js';
 import { FixedClock } from '../index.js';
 import { InMemoryRecipesRepository } from '../plugins/recipes/inMemoryRecipesRepository.js';
 import { createRecipesServerPlugin } from '../plugins/recipes/serverPlugin.js';
-import { bytesToBase64, MAX_OG_VIGNETTE_BYTES, resolveVignetteDataUri } from '../services/ogImageHelpers.js';
+import {
+  bytesToBase64,
+  MAX_OG_VIGNETTE_BYTES,
+  resolveAssetVignetteDataUri,
+  resolveVignetteDataUri,
+} from '../services/ogImageHelpers.js';
 import { parseOgHtmlRoute } from './ogHeadRewrite.js';
 import {
   appendOgPreviewKeyToUrl,
@@ -4235,5 +4240,499 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     );
     expect(privateStoryOgRes.status).toBe(403);
     expect(pngSha.length).toBeGreaterThan(0);
+  });
+
+  it('covers resolveAssetVignetteDataUri validation guards and live story sitemap/OG edge branches', async () => {
+    // 1. Direct resolveAssetVignetteDataUri edge cases
+    const stubHandler: AssetHandler = {
+      async fetch(request: Request): Promise<Response> {
+        const pathname = new URL(request.url).pathname;
+        if (pathname === '/stories/throw.png') {
+          throw new Error('boom');
+        }
+        if (pathname === '/stories/missing.png') {
+          return new Response('not found', { status: 404 });
+        }
+        if (pathname === '/stories/bad-mime.svg') {
+          return new Response('<svg/>', { status: 200, headers: { 'content-type': 'image/svg+xml' } });
+        }
+        if (pathname === '/stories/no-mime.bin') {
+          return new Response(new Uint8Array(TINY_PNG_BYTES), { status: 200 });
+        }
+        if (pathname === '/stories/zero-len.png') {
+          return new Response(new Uint8Array(TINY_PNG_BYTES), {
+            status: 200,
+            headers: { 'content-type': 'image/png', 'content-length': '0' },
+          });
+        }
+        if (pathname === '/stories/too-big-header.png') {
+          return new Response(new Uint8Array(TINY_PNG_BYTES), {
+            status: 200,
+            headers: { 'content-type': 'image/png', 'content-length': String(MAX_OG_VIGNETTE_BYTES + 1) },
+          });
+        }
+        if (pathname === '/stories/bad-magic.png') {
+          return new Response(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), {
+            status: 200,
+            headers: { 'content-type': 'image/png', 'content-length': '8' },
+          });
+        }
+        return new Response(new Uint8Array(TINY_PNG_BYTES), {
+          status: 200,
+          headers: { 'content-type': 'image/png; charset=binary' },
+        });
+      },
+    };
+
+    expect(await resolveAssetVignetteDataUri(null, stubHandler, origin)).toBeUndefined();
+    expect(await resolveAssetVignetteDataUri('/stories/ok.png', undefined, origin)).toBeUndefined();
+    expect(
+      await resolveAssetVignetteDataUri('https://evil.example/a.png', stubHandler, origin)
+    ).toBeUndefined();
+    expect(await resolveAssetVignetteDataUri('/stories/throw.png', stubHandler, origin)).toBeUndefined();
+    expect(await resolveAssetVignetteDataUri('/stories/missing.png', stubHandler, origin)).toBeUndefined();
+    expect(await resolveAssetVignetteDataUri('/stories/bad-mime.svg', stubHandler, origin)).toBeUndefined();
+    expect(await resolveAssetVignetteDataUri('/stories/no-mime.bin', stubHandler, origin)).toBeUndefined();
+    expect(await resolveAssetVignetteDataUri('/stories/zero-len.png', stubHandler, origin)).toBeUndefined();
+    expect(
+      await resolveAssetVignetteDataUri('/stories/too-big-header.png', stubHandler, origin)
+    ).toBeUndefined();
+    expect(await resolveAssetVignetteDataUri('/stories/bad-magic.png', stubHandler, origin)).toBeUndefined();
+    const okUri = await resolveAssetVignetteDataUri('stories/ok.png', stubHandler, origin);
+    expect(okUri).toContain('data:image/png;base64,');
+
+    // 2. Live /sitemap.xml story filtering edge cases: missing handler, 404/invalid manifest, empty/unsafe slugs,
+    //    living narrative links, soft-deleted narrative/person, living title, and 0 surviving public stories.
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    // Seed a narrative linked to a living person, a soft-deleted narrative, and a soft-deleted person
+    const deletedPerson: RawPerson = {
+      ...deceased,
+      id: 'per_soft_deleted',
+      slug: 'soft-deleted-person',
+      full_name: 'Soft Deleted',
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deletedPerson.id,
+          slug: deletedPerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deleted person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(deletedPerson),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_living_linked',
+          slug: 'living-linked-narrative',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living-linked narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_living_linked',
+            slug: 'living-linked-narrative',
+            title: 'Family Notes',
+            narrative_kind: 'biography',
+            body_md: 'Notes.',
+            person_ids: [deceased.id, living.id],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_soft_deleted',
+          slug: 'soft-deleted-narrative',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed soft-deleted narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_soft_deleted',
+            slug: 'soft-deleted-narrative',
+            title: 'Old Notes',
+            narrative_kind: 'biography',
+            body_md: 'Old.',
+            person_ids: [deceased.id],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+      ],
+    });
+    const delPersonRow = await ports.repository.getEntity('person', deletedPerson.id);
+    const delNarRow = await ports.repository.getEntity('narrative', 'nar_soft_deleted');
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deletedPerson.id,
+          slug: deletedPerson.slug,
+          action: 'delete',
+          expected_parent_revision_id: delPersonRow?.current_revision_id ?? null,
+          summary: 'Soft-delete person',
+          has_primary_source: false,
+          before_json: toEntityPayload(deletedPerson),
+          after_json: null,
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_soft_deleted',
+          slug: 'soft-deleted-narrative',
+          action: 'delete',
+          expected_parent_revision_id: delNarRow?.current_revision_id ?? null,
+          summary: 'Soft-delete narrative',
+          has_primary_source: false,
+          before_json: delNarRow && 'data' in delNarRow ? delNarRow.data : null,
+          after_json: null,
+        },
+      ],
+    });
+
+    // 2a. Missing assetHandler still serves sitemap cleanly without /stories
+    const { assetHandler: _noHandler, ...portsWithoutHandler } = ports;
+    const noHandlerServer = createKinloomServer({
+      siteConfig,
+      ports: portsWithoutHandler,
+      sessionSecret,
+      mode: 'public',
+    });
+    const noHandlerXml = await (await noHandlerServer.fetch(new Request(`${origin}/sitemap.xml`))).text();
+    expect(noHandlerXml).not.toContain('/stories');
+
+    // 2b. Invalid manifest JSON schema and 404 manifest
+    for (const badManifestRes of [
+      () => new Response('missing', { status: 404 }),
+      () => new Response(JSON.stringify({ invalid: true }), { status: 200 }),
+      () =>
+        new Response(JSON.stringify({ version: 1, updatedAt: '2026-03-15T00:00:00Z', stories: [] }), {
+          status: 200,
+        }),
+      () =>
+        new Response(
+          JSON.stringify({
+            version: 1,
+            updatedAt: '2026-03-15T00:00:00Z',
+            stories: [
+              {
+                id: 's_bad',
+                slug: '../bad',
+                personId: deceased.id,
+                title: 'Bad',
+                summary: 'Bad',
+                format: 'scroll',
+                beatCount: 1,
+                citationCount: 0,
+              },
+            ],
+          }),
+          { status: 200 }
+        ),
+    ]) {
+      const srv = createKinloomServer({
+        siteConfig,
+        ports: {
+          ...ports,
+          assetHandler: { fetch: async () => badManifestRes() },
+        },
+        sessionSecret,
+        mode: 'public',
+      });
+      const xml = await (await srv.fetch(new Request(`${origin}/sitemap.xml`))).text();
+      expect(xml).not.toContain('/stories');
+    }
+
+    // 2c. Manifest with stories that all fail-closed filter out (404, invalid schema, living narrative, soft-deleted narrative/person, living title)
+    const filteredOutStories: Record<string, unknown> = {
+      'invalid-schema': { notAStory: true },
+      'living-linked-narrative': {
+        schemaVersion: 1,
+        format: 'scroll',
+        id: 'nar_living_linked',
+        slug: 'living-linked-narrative',
+        personId: deceased.id,
+        title: 'Linked Narrative Story',
+        summary: 'Summary.',
+        citations: [],
+        beats: [{ id: 'b1', key: 'b1', title: 'B1', body: 'Body', caption: 'Cap', citationIds: [] }],
+      },
+      'soft-deleted-narrative': {
+        schemaVersion: 1,
+        format: 'scroll',
+        id: 'nar_soft_deleted',
+        slug: 'soft-deleted-narrative',
+        personId: deceased.id,
+        title: 'Deleted Narrative Story',
+        summary: 'Summary.',
+        citations: [],
+        beats: [{ id: 'b1', key: 'b1', title: 'B1', body: 'Body', caption: 'Cap', citationIds: [] }],
+      },
+      'soft-deleted-person-story': {
+        schemaVersion: 1,
+        format: 'scroll',
+        id: 'story_del_person',
+        slug: 'soft-deleted-person-story',
+        personId: deletedPerson.id,
+        title: 'Deleted Person Story',
+        summary: 'Summary.',
+        citations: [],
+        beats: [{ id: 'b1', key: 'b1', title: 'B1', body: 'Body', caption: 'Cap', citationIds: [] }],
+      },
+      'living-title-story': {
+        schemaVersion: 1,
+        format: 'scroll',
+        id: 'story_living_title',
+        slug: 'living-title-story',
+        personId: deceased.id,
+        title: 'Memories with Jordan Alder',
+        summary: 'Summary.',
+        citations: [],
+        beats: [{ id: 'b1', key: 'b1', title: 'B1', body: 'Body', caption: 'Cap', citationIds: [] }],
+      },
+    };
+    const filteredManifest = {
+      version: 1,
+      updatedAt: '2026-03-15T00:00:00Z',
+      stories: [
+        'missing-story',
+        'invalid-schema',
+        'living-linked-narrative',
+        'soft-deleted-narrative',
+        'soft-deleted-person-story',
+        'living-title-story',
+      ].map((slug) => ({
+        id: `id_${slug}`,
+        slug,
+        personId: deceased.id,
+        title: slug,
+        summary: slug,
+        format: 'scroll',
+        beatCount: 1,
+        citationCount: 0,
+        publishedAt: '2026-03-15',
+      })),
+    };
+    const allFilteredServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: {
+          async fetch(request: Request): Promise<Response> {
+            const p = new URL(request.url).pathname;
+            if (p === '/stories/stories-manifest.json') {
+              return new Response(JSON.stringify(filteredManifest), { status: 200 });
+            }
+            const m = p.match(/^\/stories\/([^/]+)\.story\.json$/);
+            if (m?.[1] && filteredOutStories[m[1]]) {
+              return new Response(JSON.stringify(filteredOutStories[m[1]]), { status: 200 });
+            }
+            return new Response('missing', { status: 404 });
+          },
+        },
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+    const allFilteredXml = await (await allFilteredServer.fetch(new Request(`${origin}/sitemap.xml`))).text();
+    expect(allFilteredXml).not.toContain('/stories');
+
+    // 3. Story OG card with mediaStore cover vignette, plain typography card (no vignette), and fallback living-media loader
+    const pngBytes = new Uint8Array(TINY_PNG_BYTES);
+    const pngSha = await sha256Hex(pngBytes);
+    await ports.mediaStore.put({
+      key: 'media/safe-beat.png',
+      body: new Uint8Array(pngBytes).buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+    await ports.mediaStore.put({
+      key: 'media/living-beat-fallback.png',
+      body: new Uint8Array(pngBytes).buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+
+    const capturedSvgs: string[] = [];
+    const capturingRasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg: string) {
+        capturedSvgs.push(svg);
+        return new Uint8Array(TINY_PNG_BYTES);
+      },
+    };
+
+    const minimalRepo = {
+      getEntity: ports.repository.getEntity.bind(ports.repository),
+      ...(ports.repository.getEntityBySlug
+        ? { getEntityBySlug: ports.repository.getEntityBySlug.bind(ports.repository) }
+        : {}),
+      getLivingPersonIds: async () => new Set<string>([living.id]),
+      loadActiveSnapshot: async () => ({
+        head_revision_id: asRevisionId(1),
+        kinship: [],
+        entities: [
+          {
+            entity_type: 'person' as const,
+            entity_id: deceased.id,
+            slug: deceased.slug,
+            current_revision_id: asRevisionId(1),
+            has_primary_source: true,
+            deleted_at: null,
+            created_at: ports.clock.nowIso(),
+            updated_at: ports.clock.nowIso(),
+            data: toEntityPayload(deceased),
+          },
+          {
+            entity_type: 'media' as const,
+            entity_id: 'med_bad',
+            slug: 'med-bad',
+            current_revision_id: asRevisionId(1),
+            has_primary_source: true,
+            deleted_at: null,
+            created_at: ports.clock.nowIso(),
+            updated_at: ports.clock.nowIso(),
+            data: { invalid: true },
+          },
+          {
+            entity_type: 'media' as const,
+            entity_id: 'med_deceased',
+            slug: 'med-deceased',
+            current_revision_id: asRevisionId(1),
+            has_primary_source: true,
+            deleted_at: null,
+            created_at: ports.clock.nowIso(),
+            updated_at: ports.clock.nowIso(),
+            data: {
+              id: 'med_deceased',
+              file: '/media/safe-beat.png',
+              caption: 'Deceased beat',
+              kind: 'photo',
+              person_ids: [deceased.id],
+            },
+          },
+          {
+            entity_type: 'media' as const,
+            entity_id: 'med_living_fb',
+            slug: 'med-living-fb',
+            current_revision_id: asRevisionId(1),
+            has_primary_source: true,
+            deleted_at: null,
+            created_at: ports.clock.nowIso(),
+            updated_at: ports.clock.nowIso(),
+            data: {
+              id: 'med_living_fb',
+              file: '/media/living-beat-fallback.png',
+              caption: 'Living beat',
+              kind: 'photo',
+              person_ids: [living.id],
+            },
+          },
+        ],
+      }),
+    };
+
+    // 3a. Story whose first beat is living-linked (blocked via loadActiveSnapshot fallback) and second beat is in mediaStore
+    const mediaStoreStoryRes = await handleDynamicOgRequest({
+      pathname: '/og/story/media-store-story.png',
+      searchParams: new URLSearchParams(),
+      headOnly: false,
+      isSecure: true,
+      origin,
+      mode: 'public',
+      siteConfig,
+      repository: minimalRepo,
+      mediaStore: ports.mediaStore,
+      assetHandler: {
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              schemaVersion: 1,
+              format: 'scroll',
+              id: 'story_ms',
+              slug: 'media-store-story',
+              personId: deceased.id,
+              title: 'Media Store Story',
+              summary: 'Uses mediaStore cover.',
+              citations: [],
+              beats: [
+                {
+                  id: 'b1',
+                  key: 'b1',
+                  title: 'Blocked',
+                  body: 'Blocked',
+                  caption: 'Blocked',
+                  media: { asset: '/media/living-beat-fallback.png', alt: 'Blocked' },
+                  citationIds: [],
+                },
+                {
+                  id: 'b2',
+                  key: 'b2',
+                  title: 'Safe',
+                  body: 'Safe',
+                  caption: 'Safe',
+                  media: { asset: '/media/safe-beat.png', alt: 'Safe' },
+                  citationIds: [],
+                },
+              ],
+            }),
+            { status: 200 }
+          ),
+      },
+      ogImageRasterizer: capturingRasterizer,
+    });
+    expect(mediaStoreStoryRes?.status).toBe(200);
+    expect(capturedSvgs[0]).toContain('data:image/png;base64,');
+
+    // 3b. Plain story without cover media or portrait renders typography-only OG card
+    capturedSvgs.length = 0;
+    const plainStoryRes = await handleDynamicOgRequest({
+      pathname: '/og/story/plain-story.png',
+      searchParams: new URLSearchParams(),
+      headOnly: false,
+      isSecure: true,
+      origin,
+      mode: 'public',
+      siteConfig,
+      repository: {
+        getEntity: async () => null,
+      },
+      assetHandler: {
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              schemaVersion: 1,
+              format: 'scroll',
+              id: 'story_plain',
+              slug: 'plain-story',
+              personId: 'per_unknown',
+              title: 'Plain Typography Story',
+              summary: 'No images attached.',
+              citations: [],
+              beats: [{ id: 'b1', key: 'b1', title: 'B1', body: 'Text', caption: 'Cap', citationIds: [] }],
+            }),
+            { status: 200 }
+          ),
+      },
+      ogImageRasterizer: capturingRasterizer,
+    });
+    expect(plainStoryRes?.status).toBe(200);
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).not.toContain('data:image/');
   });
 });

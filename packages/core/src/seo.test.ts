@@ -888,4 +888,87 @@ describe('Schema.org Article JSON-LD builders', () => {
     });
     expect(missingFallback['@type']).toBe('WebSite');
   });
+
+  it('handles empty headlines, authorPerson fallback/redaction, and omitted optional fields in buildArticleJsonLd', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const deceasedAuthor = makePerson({
+      id: 'per_clara',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+      birth_edtf: '1855',
+      death_edtf: '1930',
+    });
+    const livingAuthor = makePerson({
+      id: 'per_living_author',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      is_living: true,
+      birth_edtf: '1990',
+      death_edtf: '',
+    });
+    const livingPattern = compileLivingNamePattern(['Alex Garcia']);
+
+    // Empty / whitespace headline returns null
+    expect(
+      buildArticleJsonLd({
+        siteConfig,
+        canonicalUrl: 'https://archive.example.com/stories/empty',
+        story: { title: '   ' },
+      })
+    ).toBeNull();
+
+    // Minimal story with deceased authorPerson and no description/image/datePublished
+    const minimalWithAuthorPerson = buildArticleJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/stories/minimal',
+      story: {
+        title: 'Minimal Story',
+        authorPerson: deceasedAuthor,
+      },
+    });
+    expect(minimalWithAuthorPerson).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'Article',
+      headline: 'Minimal Story',
+      url: 'https://archive.example.com/stories/minimal',
+      author: { '@type': 'Person', name: 'Clara Alder' },
+    });
+
+    // Deceased authorPerson with blank full_name falls back to story.author
+    const fallbackAuthorLd = buildArticleJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/stories/fallback-author',
+      story: {
+        title: 'Fallback Author Story',
+        author: 'Clara Alder',
+        authorPerson: { ...deceasedAuthor, full_name: '   ' },
+        livingNamePattern: livingPattern,
+      },
+    });
+    expect(fallbackAuthorLd?.['author']).toEqual({ '@type': 'Person', name: 'Clara Alder' });
+
+    // Deceased authorPerson whose name matches livingNamePattern or 'Living' is omitted; living authorPerson is omitted
+    const scrubbedAuthorPersonLd = buildArticleJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/stories/scrubbed-author',
+      story: {
+        title: 'Scrubbed Author Story',
+        authorPerson: { ...deceasedAuthor, full_name: 'Alex Garcia' },
+        subjectPerson: { ...deceasedAuthor, full_name: 'Alex Garcia' },
+        livingNamePattern: livingPattern,
+      },
+    });
+    expect(scrubbedAuthorPersonLd?.['author']).toBeUndefined();
+    expect(scrubbedAuthorPersonLd?.['about']).toBeUndefined();
+
+    const livingAuthorPersonLd = buildArticleJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/stories/living-author',
+      story: {
+        title: 'Living Author Story',
+        authorPerson: livingAuthor,
+      },
+    });
+    expect(livingAuthorPersonLd?.['author']).toBeUndefined();
+  });
 });

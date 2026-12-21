@@ -2292,4 +2292,95 @@ describe('kinloom prerender-static command', () => {
     expect(portraitSvgs).toHaveLength(1);
     expect(portraitSvgs[0]).toContain('data:image/jpeg;base64,');
   });
+
+  it('rejects external, traversal, oversized, and non-raster story beat assets and renders typography-only card when no vignette is available', async () => {
+    const dir = await makeTempDir('kinloom-prerender-story-invalid-assets-');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+    const distDir = path.join(dir, 'dist');
+    const distStoriesDir = path.join(distDir, 'stories');
+    const assetsDir = path.join(distStoriesDir, 'assets');
+    await mkdir(assetsDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+
+    // Oversized >2 MiB file and fake PNG with SVG bytes
+    await writeFile(path.join(assetsDir, 'oversized.png'), Buffer.alloc(2 * 1024 * 1024 + 32, 0x41));
+    await writeFile(
+      path.join(assetsDir, 'fake.png'),
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    );
+
+    const textOnlyStory = {
+      schemaVersion: 1,
+      format: 'scroll',
+      id: 'story_text_only',
+      slug: 'text-only-story',
+      personId: 'p_unknown_subject',
+      title: 'Text Only Story',
+      summary: 'All beat assets are invalid and subject has no portrait.',
+      citations: [],
+      beats: [
+        {
+          id: 'b1',
+          key: 'b1',
+          title: 'External',
+          body: 'External URL',
+          caption: 'External',
+          media: { asset: 'https://evil.example/a.png', alt: 'External' },
+          citationIds: [],
+        },
+        {
+          id: 'b2',
+          key: 'b2',
+          title: 'Traversal',
+          body: 'Traversal path',
+          caption: 'Traversal',
+          media: { asset: '../secret.png', alt: 'Traversal' },
+          citationIds: [],
+        },
+        {
+          id: 'b3',
+          key: 'b3',
+          title: 'Oversized',
+          body: 'Oversized asset',
+          caption: 'Oversized',
+          media: { asset: '/stories/assets/oversized.png', alt: 'Oversized' },
+          citationIds: [],
+        },
+        {
+          id: 'b4',
+          key: 'b4',
+          title: 'Fake PNG',
+          body: 'Non-raster bytes',
+          caption: 'Fake',
+          media: { asset: '/stories/assets/fake.png', alt: 'Fake' },
+          citationIds: [],
+        },
+      ],
+    };
+
+    await writeFile(
+      path.join(distStoriesDir, 'text-only-story.story.json'),
+      JSON.stringify(textOnlyStory),
+      'utf8'
+    );
+
+    const capturedSvgs: string[] = [];
+    const result = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      referenceYear: 2026,
+      rasterizeSvg: async (svg) => {
+        if (svg.includes('Text Only Story')) {
+          capturedSvgs.push(svg);
+        }
+        return Buffer.alloc(2048, 1);
+      },
+    });
+
+    expect(result.storyRoutesWritten).toBe(1);
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).not.toContain('data:image/');
+  });
 });
