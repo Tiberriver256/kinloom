@@ -1153,20 +1153,22 @@ function computeDiagramBounds(params: {
   };
 }
 
+export const EMPTY_DIAGRAM_LAYOUT: ArchivalDiagramLayout = Object.freeze({
+  nodes: Object.freeze([]),
+  byId: new Map(),
+  hubs: Object.freeze([]),
+  buses: Object.freeze([]),
+  hangingRails: Object.freeze([]),
+  siblingToggles: Object.freeze([]),
+  earlyLossStrips: Object.freeze([]),
+  genBands: Object.freeze([]),
+  bounds: Object.freeze({ minX: 0, maxX: 960, minY: 0, maxY: 600 }),
+});
+
 export function computeArchivalDiagramLayout(model: ArchivalTreeModel): ArchivalDiagramLayout {
   const numGens = model.generations.length;
   if (numGens === 0) {
-    return {
-      nodes: [],
-      byId: new Map(),
-      hubs: [],
-      buses: [],
-      hangingRails: [],
-      siblingToggles: [],
-      earlyLossStrips: [],
-      genBands: [],
-      bounds: { minX: 0, maxX: 960, minY: 0, maxY: 600 },
-    };
+    return EMPTY_DIAGRAM_LAYOUT;
   }
 
   const leftPad = 148;

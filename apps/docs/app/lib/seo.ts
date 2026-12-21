@@ -51,6 +51,18 @@ function normalizeBasePath(raw: string): string {
   return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
 }
 
+function normalizeDocsPathname(pathname: string): string {
+  const withoutSlashes = pathname.trim().replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!withoutSlashes) {
+    return '';
+  }
+  const lastSlashIndex = withoutSlashes.lastIndexOf('/');
+  const lastSegment = lastSlashIndex === -1 ? withoutSlashes : withoutSlashes.slice(lastSlashIndex + 1);
+  const dotIndex = lastSegment.lastIndexOf('.');
+  const hasExtension = dotIndex > 0 && dotIndex < lastSegment.length - 1;
+  return hasExtension ? withoutSlashes : `${withoutSlashes}/`;
+}
+
 export function resolveDocsUrl(
   pathname: string,
   options?: {
@@ -63,7 +75,7 @@ export function resolveDocsUrl(
     options && 'canonicalOrigin' in options
       ? normalizeCanonicalOrigin(options.canonicalOrigin)
       : getDocsCanonicalOrigin();
-  const cleanPath = pathname.replace(/^\/+/, '');
+  const cleanPath = normalizeDocsPathname(pathname);
   const relativeUrl = `${base}${cleanPath}`;
   return origin ? `${origin}${relativeUrl}` : relativeUrl;
 }

@@ -89,10 +89,22 @@ export function collectDocsGuideRoutes(contentDir = CONTENT_DIR) {
   return ['/', ...[...articleRoutes].toSorted((a, b) => a.localeCompare(b))];
 }
 
+function normalizeDocsRoutePath(routePath) {
+  const withoutSlashes = routePath.trim().replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!withoutSlashes) {
+    return '';
+  }
+  const lastSlashIndex = withoutSlashes.lastIndexOf('/');
+  const lastSegment = lastSlashIndex === -1 ? withoutSlashes : withoutSlashes.slice(lastSlashIndex + 1);
+  const dotIndex = lastSegment.lastIndexOf('.');
+  const hasExtension = dotIndex > 0 && dotIndex < lastSegment.length - 1;
+  return hasExtension ? withoutSlashes : `${withoutSlashes}/`;
+}
+
 function joinCanonicalDocsUrl(canonicalOrigin, basePath, routePath) {
   const origin = resolveDocsSitemapOrigin(canonicalOrigin);
   const normalizedBase = normalizeBasePath(basePath);
-  const cleanRoute = routePath.replace(/^\/+/, '');
+  const cleanRoute = normalizeDocsRoutePath(routePath);
   return `${origin}${normalizedBase}${cleanRoute}`;
 }
 

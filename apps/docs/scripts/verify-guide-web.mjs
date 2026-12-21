@@ -36,6 +36,7 @@ const MIME_TYPES = {
   '.webp': 'image/webp',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
+  '.xml': 'application/xml; charset=utf-8',
 };
 
 function parseArgs(argv) {
@@ -170,42 +171,62 @@ function readCanonicalMetaOrder(contentDir) {
   return parts;
 }
 
-function resolveDistFile(distDir, relPath) {
+export function resolveDistFile(distDir, relPath) {
+  const distRoot = path.resolve(distDir);
   const cleanRel = relPath.replace(/^\/+/, '');
-  const candidates = [];
+  const isWithinDist = (candidate) =>
+    candidate === distRoot || candidate.startsWith(`${distRoot}${path.sep}`);
 
   if (!cleanRel) {
-    candidates.push(path.join(distDir, 'index.html'));
-  } else {
-    const exact = path.join(distDir, cleanRel);
-    candidates.push(exact);
-    if (!path.extname(exact)) {
-      candidates.push(path.join(exact, 'index.html'));
-      candidates.push(`${exact}.html`);
+    const rootIndex = path.join(distRoot, 'index.html');
+    if (fs.existsSync(rootIndex) && fs.statSync(rootIndex).isFile()) {
+      return { kind: 'file', filePath: rootIndex };
     }
+    return null;
   }
 
-  for (const candidate of candidates) {
-    const normalized = path.resolve(candidate);
-    if (!normalized.startsWith(path.resolve(distDir))) {
-      continue;
+  const hasTrailingSlash = relPath.endsWith('/');
+  const trimmedRel = cleanRel.replace(/\/+$/, '');
+  const exact = path.resolve(distRoot, trimmedRel);
+  if (!isWithinDist(exact)) {
+    return null;
+  }
+
+  if (hasTrailingSlash) {
+    const dirIndex = path.join(exact, 'index.html');
+    if (isWithinDist(dirIndex) && fs.existsSync(dirIndex) && fs.statSync(dirIndex).isFile()) {
+      return { kind: 'file', filePath: dirIndex };
     }
-    if (fs.existsSync(normalized) && fs.statSync(normalized).isFile()) {
-      return normalized;
+    return null;
+  }
+
+  if (fs.existsSync(exact) && fs.statSync(exact).isFile()) {
+    return { kind: 'file', filePath: exact };
+  }
+
+  const dirIndex = path.join(exact, 'index.html');
+  if (isWithinDist(dirIndex) && fs.existsSync(dirIndex) && fs.statSync(dirIndex).isFile()) {
+    return { kind: 'redirect', redirectRel: `${trimmedRel}/` };
+  }
+
+  if (!path.extname(exact)) {
+    const htmlFallback = `${exact}.html`;
+    if (isWithinDist(htmlFallback) && fs.existsSync(htmlFallback) && fs.statSync(htmlFallback).isFile()) {
+      return { kind: 'file', filePath: htmlFallback };
     }
   }
 
   return null;
 }
 
-function startStaticServer(distDir, basePath, requestedPort) {
+export function startStaticServer(distDir, basePath, requestedPort) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const urlObj = new URL(req.url ?? '/', 'http://127.0.0.1');
       const pathname = decodeURIComponent(urlObj.pathname);
 
       if (basePath !== '/' && pathname === basePath.slice(0, -1)) {
-        res.writeHead(302, { Location: basePath });
+        res.writeHead(301, { Location: `${basePath}${urlObj.search}` });
         res.end();
         return;
       }
@@ -217,20 +238,29 @@ function startStaticServer(distDir, basePath, requestedPort) {
       }
 
       const relPath = pathname.slice(basePath.length);
-      const filePath = resolveDistFile(distDir, relPath);
-      if (!filePath) {
+      const resolved = resolveDistFile(distDir, relPath);
+      if (!resolved) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end(`Missing static artifact: ${pathname}`);
         return;
       }
 
-      const ext = path.extname(filePath).toLowerCase();
+      if (resolved.kind === 'redirect') {
+        res.writeHead(301, {
+          Location: `${basePath}${resolved.redirectRel}${urlObj.search}`,
+          'Cache-Control': 'no-store',
+        });
+        res.end();
+        return;
+      }
+
+      const ext = path.extname(resolved.filePath).toLowerCase();
       const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
       res.writeHead(200, {
         'Content-Type': mime,
         'Cache-Control': 'no-store',
       });
-      fs.createReadStream(filePath).pipe(res);
+      fs.createReadStream(resolved.filePath).pipe(res);
     });
 
     server.on('error', reject);
@@ -249,26 +279,166 @@ function startStaticServer(distDir, basePath, requestedPort) {
   });
 }
 
+function withTrailingSlash(rel) {
+  const trimmed = rel.replace(/^\/+/, '').replace(/\/+$/, '');
+  return trimmed ? `${trimmed}/` : '';
+}
+
 function resolveArticleRoutes(distDir, canonicalParts) {
   const routes = [
-    { key: 'welcome', rel: 'getting-started/welcome' },
-    { key: 'family-tree', rel: 'exploring/family-tree' },
-    { key: 'discussion-mode', rel: 'collaborating/discussion-mode' },
+    { key: 'welcome', rel: 'getting-started/welcome/' },
+    { key: 'family-tree', rel: 'exploring/family-tree/' },
+    { key: 'discussion-mode', rel: 'collaborating/discussion-mode/' },
   ];
 
-  const adminCandidates = ['admin/members-and-roles'];
+  const adminCandidates = ['admin/members-and-roles/'];
   const adminPart = canonicalParts.find((part) => part.folder === 'admin');
   if (adminPart && adminPart.pages.length > 0) {
-    adminCandidates.push(adminPart.pages[0].route);
+    adminCandidates.push(withTrailingSlash(adminPart.pages[0].route));
   }
-  const matchedAdmin = adminCandidates.find((rel) => resolveDistFile(distDir, rel) !== null);
+  const matchedAdmin = adminCandidates.find((rel) => resolveDistFile(distDir, rel)?.kind === 'file');
   if (matchedAdmin) {
     routes.push({ key: 'admin', rel: matchedAdmin });
   } else {
-    routes.push({ key: 'admin', rel: 'admin/members-and-roles' });
+    routes.push({ key: 'admin', rel: 'admin/members-and-roles/' });
   }
 
   return routes;
+}
+
+async function auditCanonicalAndSitemapUrls(origin, basePath, articleRoutes) {
+  const seoErrors = [];
+
+  const sampleArticle = articleRoutes[0];
+  if (sampleArticle) {
+    const slashlessPath = `${basePath}${sampleArticle.rel.replace(/\/+$/, '')}`;
+    const expectedRedirectLocation = `${basePath}${sampleArticle.rel}`;
+    const slashlessRes = await fetch(`${origin}${slashlessPath}`, { redirect: 'manual' });
+    if (slashlessRes.status !== 301) {
+      seoErrors.push(
+        `Slashless directory request ${slashlessPath} returned HTTP ${slashlessRes.status} (expected 301)`
+      );
+    } else if (slashlessRes.headers.get('location') !== expectedRedirectLocation) {
+      seoErrors.push(
+        `Slashless directory request ${slashlessPath} redirected to "${slashlessRes.headers.get('location')}" (expected "${expectedRedirectLocation}")`
+      );
+    }
+  }
+
+  const sitemapPath = `${basePath}sitemap.xml`;
+  const sitemapRes = await fetch(`${origin}${sitemapPath}`, { redirect: 'manual' });
+  if (sitemapRes.status !== 200) {
+    seoErrors.push(`sitemap.xml request ${sitemapPath} returned HTTP ${sitemapRes.status} (expected 200)`);
+    return {
+      check: 'static:seo-urls',
+      passed: false,
+      errors: seoErrors,
+      checkedSitemapUrls: 0,
+    };
+  }
+
+  const sitemapXml = await sitemapRes.text();
+  const locs = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1].trim());
+  if (locs.length === 0) {
+    seoErrors.push('sitemap.xml contains no <loc> entries');
+  }
+
+  const checkedAssets = new Set();
+
+  for (const loc of locs) {
+    let parsedLoc;
+    try {
+      parsedLoc = new URL(loc);
+    } catch {
+      seoErrors.push(`Invalid <loc> URL in sitemap.xml: "${loc}"`);
+      continue;
+    }
+
+    if (!parsedLoc.pathname.startsWith(basePath)) {
+      seoErrors.push(
+        `Sitemap URL "${loc}" pathname "${parsedLoc.pathname}" does not start with "${basePath}"`
+      );
+      continue;
+    }
+
+    if (!parsedLoc.pathname.endsWith('/')) {
+      seoErrors.push(`Sitemap URL "${loc}" does not end with a trailing slash`);
+    }
+
+    const pageRes = await fetch(`${origin}${parsedLoc.pathname}`, { redirect: 'manual' });
+    if (pageRes.status !== 200) {
+      seoErrors.push(
+        `Sitemap URL "${loc}" (${parsedLoc.pathname}) returned HTTP ${pageRes.status} (expected 200 without redirect)`
+      );
+      continue;
+    }
+
+    const html = await pageRes.text();
+    const dom = new JSDOM(html);
+    const { document } = dom.window;
+    const canonicalHref = document.querySelector('link[rel="canonical"]')?.getAttribute('href')?.trim() ?? '';
+    const ogUrl = document.querySelector('meta[property="og:url"]')?.getAttribute('content')?.trim() ?? '';
+    const ogImage =
+      document.querySelector('meta[property="og:image"]')?.getAttribute('content')?.trim() ?? '';
+
+    if (!canonicalHref) {
+      seoErrors.push(`Page ${parsedLoc.pathname} is missing <link rel="canonical">`);
+    } else {
+      const canonicalParsed = new URL(canonicalHref, origin);
+      if (canonicalParsed.pathname !== parsedLoc.pathname) {
+        seoErrors.push(
+          `Page ${parsedLoc.pathname} canonical "${canonicalHref}" does not match sitemap pathname "${parsedLoc.pathname}"`
+        );
+      }
+      const canonicalRes = await fetch(`${origin}${canonicalParsed.pathname}`, { redirect: 'manual' });
+      if (canonicalRes.status !== 200) {
+        seoErrors.push(
+          `Canonical URL "${canonicalHref}" returned HTTP ${canonicalRes.status} (expected 200 without redirect)`
+        );
+      }
+    }
+
+    if (!ogUrl) {
+      seoErrors.push(`Page ${parsedLoc.pathname} is missing <meta property="og:url">`);
+    } else {
+      if (canonicalHref && ogUrl !== canonicalHref) {
+        seoErrors.push(
+          `Page ${parsedLoc.pathname} og:url "${ogUrl}" does not match canonical "${canonicalHref}"`
+        );
+      }
+      const ogUrlParsed = new URL(ogUrl, origin);
+      const ogUrlRes = await fetch(`${origin}${ogUrlParsed.pathname}`, { redirect: 'manual' });
+      if (ogUrlRes.status !== 200) {
+        seoErrors.push(
+          `Open Graph URL "${ogUrl}" returned HTTP ${ogUrlRes.status} (expected 200 without redirect)`
+        );
+      }
+    }
+
+    if (!ogImage) {
+      seoErrors.push(`Page ${parsedLoc.pathname} is missing <meta property="og:image">`);
+    } else {
+      const ogImageParsed = new URL(ogImage, origin);
+      if (ogImageParsed.pathname.endsWith('/')) {
+        seoErrors.push(`Page ${parsedLoc.pathname} og:image "${ogImage}" must not end with a trailing slash`);
+      } else if (!checkedAssets.has(ogImageParsed.pathname)) {
+        checkedAssets.add(ogImageParsed.pathname);
+        const ogImageRes = await fetch(`${origin}${ogImageParsed.pathname}`, { redirect: 'manual' });
+        if (ogImageRes.status !== 200) {
+          seoErrors.push(
+            `Open Graph image "${ogImage}" returned HTTP ${ogImageRes.status} (expected 200 without redirect)`
+          );
+        }
+      }
+    }
+  }
+
+  return {
+    check: 'static:seo-urls',
+    passed: seoErrors.length === 0,
+    errors: seoErrors,
+    checkedSitemapUrls: locs.length,
+  };
 }
 
 async function applyTheme(page, theme) {
@@ -1357,7 +1527,7 @@ async function auditPrintMedia(browser, origin, args, canonicalParts) {
     page.on('pageerror', (err) => printErrors.push(`[article:dark] pageerror: ${err.message}`));
 
     await applyTheme(page, 'dark');
-    await page.goto(`${origin}${args.basePath}exploring/family-tree`, { waitUntil: 'networkidle' });
+    await page.goto(`${origin}${args.basePath}exploring/family-tree/`, { waitUntil: 'networkidle' });
     await waitForPageReady(page, 'dark');
     await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
     await page.waitForTimeout(100);
@@ -1466,6 +1636,12 @@ async function run() {
     ),
     findings: driftFindings,
   });
+
+  const seoAudit = await auditCanonicalAndSitemapUrls(origin, args.basePath, articleRoutes);
+  for (const err of seoAudit.errors) {
+    errors.push(`[${seoAudit.check}] ${err}`);
+  }
+  results.push(seoAudit);
 
   const appCssPath = path.join(DEFAULT_DOCS_DIR, 'app', 'app.css');
   const printCssFindings = fs.existsSync(appCssPath)
@@ -1586,6 +1762,8 @@ async function run() {
           const response = await page.goto(targetUrl, { waitUntil: 'networkidle' });
           if (!response || response.status() >= 400) {
             errors.push(`[${checkName}] HTTP ${response?.status() ?? 'NO_RESPONSE'} for ${targetUrl}`);
+          } else if (response.request().redirectedFrom() !== null) {
+            errors.push(`[${checkName}] Unexpected HTTP redirect for ${targetUrl} -> ${response.url()}`);
           }
 
           await waitForPageReady(page, theme);
