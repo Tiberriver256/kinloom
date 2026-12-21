@@ -1,6 +1,6 @@
 {
   "name": "@kinloom/core",
-  "version": "0.169.2",
+  "version": "0.172.2",
   "type": "module",
   "sideEffects": false,
   "license": "MIT",
@@ -36,6 +36,10 @@
     "./open-finance": {
       "types": "./dist/domain/openFinance.d.ts",
       "import": "./dist/domain/openFinance.js"
+    },
+    "./plugin-sdk": {
+      "types": "./dist/plugin-sdk.d.ts",
+      "import": "./dist/plugin-sdk.js"
     },
     "./schemas": {
       "types": "./dist/schemas/index.d.ts",

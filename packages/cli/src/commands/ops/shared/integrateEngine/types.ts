@@ -17,6 +17,8 @@ export const INTEGRATE_YAML_FILES = [
   'narratives.yaml',
 ] as const;
 
+export type IntegrateYamlFileName = (typeof INTEGRATE_YAML_FILES)[number];
+
 export interface IntegrateCommandOptions {
   repoDir?: string | undefined;
   personId: string;
@@ -25,6 +27,7 @@ export interface IntegrateCommandOptions {
   json?: boolean | undefined;
   preloadedRepo?: LoadedLocalArchiveRepo | undefined;
   preparsedPatch?: Record<string, unknown> | undefined;
+  skipValidation?: boolean | undefined;
 }
 
 export interface UpsertCounts {
@@ -128,7 +131,7 @@ export interface PackageFingerprints {
 }
 
 export interface IntegrateExecutionOverlay {
-  dataDirOverride: string;
+  dataDirOverride?: string | undefined;
   virtualStagedScans: Map<string, string>;
 }
 

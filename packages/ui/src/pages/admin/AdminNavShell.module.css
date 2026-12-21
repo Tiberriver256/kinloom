@@ -512,9 +512,16 @@
   .admin-table tbody th,
   .admin-table tbody td {
     display: block;
+    min-width: 0;
+    max-width: 100%;
     padding: 0;
     border-bottom: none;
     background: transparent;
+  }
+
+  .admin-table tbody td:has(select) {
+    flex: 1 1 100%;
+    width: 100%;
   }
 
   .admin-table tbody td[data-label] {

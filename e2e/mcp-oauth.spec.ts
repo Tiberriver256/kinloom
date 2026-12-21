@@ -152,7 +152,6 @@ test.describe('MCP OAuth 2.1 cross-origin Chromium E2E', () => {
           page.getByRole('button', { name: buttonLabel }).click(),
         ]);
       } catch (err) {
-        await page.waitForTimeout(100).catch(() => {});
         const message = err instanceof Error ? err.message : String(err);
         throw new Error(
           `Clicking "${buttonLabel}" did not navigate to ${callbackServer.callbackUrl}: ${message}\nCSP violations: ${JSON.stringify(cspViolations)}\nConsole errors: ${JSON.stringify(consoleErrors)}`

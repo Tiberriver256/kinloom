@@ -490,15 +490,6 @@ export interface CoPresenceItem {
   matchedEventId: string | null;
 }
 
-export interface RadarSnapshot {
-  coPresenceVisible: CoPresenceItem[];
-  coPresenceOverflow: CoPresenceItem[];
-  localVisible: ArchiveEvent[];
-  localOverflow: ArchiveEvent[];
-  macroVisible: ArchiveEvent[];
-  macroOverflow: ArchiveEvent[];
-}
-
 export interface SourceReaderRequest {
   sourceId: string;
   eventId?: string;

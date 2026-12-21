@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { FieldError, RequiredMark } from '../../components/FormValidationPrimitives.js';
+import { Select } from '../../components/Select.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { useRovingTabIndex } from '../../hooks/keyboardNav.js';
@@ -436,9 +437,8 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
           <label htmlFor={`${idPrefix}-trim`} className={cx(styles, 'bp-label')}>
             Trim Size
           </label>
-          <select
+          <Select
             id={`${idPrefix}-trim`}
-            className={cx(styles, 'bp-select')}
             value={specForm.trimPreset}
             onChange={(e) => onUpdateSpec({ trimPreset: e.target.value as UiBookTrimPresetId })}
           >
@@ -447,15 +447,14 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-binding`} className={cx(styles, 'bp-label')}>
             Hardcover Binding
           </label>
-          <select
+          <Select
             id={`${idPrefix}-binding`}
-            className={cx(styles, 'bp-select')}
             value={specForm.binding}
             onChange={(e) => onUpdateSpec({ binding: e.target.value as UiBookBindingStyle })}
           >
@@ -464,15 +463,14 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-paper`} className={cx(styles, 'bp-label')}>
             Paper Stock
           </label>
-          <select
+          <Select
             id={`${idPrefix}-paper`}
-            className={cx(styles, 'bp-select')}
             value={specForm.paperStock}
             onChange={(e) => onUpdateSpec({ paperStock: e.target.value as UiBookPaperStock })}
           >
@@ -481,15 +479,14 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-branch`} className={cx(styles, 'bp-label')}>
             Lineage Scope
           </label>
-          <select
+          <Select
             id={`${idPrefix}-branch`}
-            className={cx(styles, 'bp-select')}
             value={specForm.branchId}
             onChange={(e) => onUpdateSpec({ branchId: e.target.value })}
           >
@@ -499,15 +496,14 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
                 {b.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-edition`} className={cx(styles, 'bp-label')}>
             Privacy Edition
           </label>
-          <select
+          <Select
             id={`${idPrefix}-edition`}
-            className={cx(styles, 'bp-select')}
             value={specForm.edition}
             onChange={(e) =>
               onUpdateSpec({
@@ -518,7 +514,7 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
           >
             <option value="public">Public Redacted Edition (Default Safe)</option>
             <option value="private">Private Family Edition (Includes Living)</option>
-          </select>
+          </Select>
         </div>
       </div>
 

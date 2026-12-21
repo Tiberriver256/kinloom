@@ -407,10 +407,42 @@ function parseArgs(argv) {
   };
 }
 
+function buildSelfHostedReleaseEntrySource(workerEntryImportPath, factoryExportName) {
+  return [
+    `import { createGitHubActionsBookBackend } from '@kinloom/book-backend-github-actions';`,
+    `import { ${factoryExportName} } from ${JSON.stringify(workerEntryImportPath)};`,
+    '',
+    `export default ${factoryExportName}({`,
+    '  bookBackendFactory: ({ github, fetchImpl }) => {',
+    '    if (!github.owner || !github.repo) {',
+    '      return null;',
+    '    }',
+    '    return createGitHubActionsBookBackend({',
+    '      owner: github.owner,',
+    '      repo: github.repo,',
+    '      branch: github.branch,',
+    '      ...(github.workflowPath ? { workflowPath: github.workflowPath } : {}),',
+    '      githubToken: github.githubToken,',
+    '      ciPublishTokenConfigured: github.ciPublishTokenConfigured,',
+    '      fetchImpl,',
+    '    });',
+    '  },',
+    '});',
+    '',
+  ].join('\n');
+}
+
 export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_ROOT, spaDistDir }) {
   const tag = `v${version}`;
   const workerSelfHostedEntry = join(repoRoot, 'packages', 'worker', 'dist', 'selfHostedEntry.js');
   const workerDynamicOgEntry = join(repoRoot, 'packages', 'worker', 'dist', 'selfHostedDynamicOgEntry.js');
+  const githubBookBackendEntry = join(
+    repoRoot,
+    'packages',
+    'book-backend-github-actions',
+    'dist',
+    'index.js'
+  );
   const migrationsDir = join(repoRoot, 'packages', 'worker', 'migrations');
 
   if (!existsSync(workerSelfHostedEntry)) {
@@ -423,6 +455,11 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
       `Built self-hosted dynamic-OG worker entrypoint not found at ${workerDynamicOgEntry}. Run "npm run build" before packaging.`
     );
   }
+  if (!existsSync(githubBookBackendEntry)) {
+    throw new Error(
+      `Built GitHub Actions book backend entrypoint not found at ${githubBookBackendEntry}. Run "npm run build" before packaging.`
+    );
+  }
   if (!existsSync(migrationsDir)) {
     throw new Error(`Worker migrations directory not found at ${migrationsDir}.`);
   }
@@ -433,7 +470,15 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
   const workerBundlePath = join(outDir, workerBundleFilename);
 
   await esbuildBuild({
-    entryPoints: [workerSelfHostedEntry],
+    stdin: {
+      contents: buildSelfHostedReleaseEntrySource(
+        './packages/worker/dist/selfHostedEntry.js',
+        'createSelfHostedCloudflareWorker'
+      ),
+      resolveDir: repoRoot,
+      sourcefile: 'kinloom-self-hosted-release-entry.mjs',
+      loader: 'js',
+    },
     outfile: workerBundlePath,
     bundle: true,
     format: 'esm',
@@ -464,7 +509,15 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
   const dynamicOgWasmSha256 = sha256Hex(readFileSync(dynamicOgWasmPath));
 
   await esbuildBuild({
-    entryPoints: [workerDynamicOgEntry],
+    stdin: {
+      contents: buildSelfHostedReleaseEntrySource(
+        './packages/worker/dist/selfHostedDynamicOgEntry.js',
+        'createSelfHostedDynamicOgCloudflareWorker'
+      ),
+      resolveDir: repoRoot,
+      sourcefile: 'kinloom-self-hosted-dynamic-og-release-entry.mjs',
+      loader: 'js',
+    },
     outfile: dynamicOgWorkerBundlePath,
     bundle: true,
     format: 'esm',

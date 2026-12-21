@@ -185,6 +185,8 @@ const RULE_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Keep raw Kinloom internal entity and source IDs inside footnote citations or metadata rather than public biography prose.',
   'kinloom/researcher-meta-chatter':
     'Write public biographies about the subject’s life and move discovery-process or proof commentary to research notes.',
+  'kinloom/inline-code-in-biography':
+    'Avoid Markdown inline backticks in public biography prose; use quotation marks or italics instead of monospace code spans.',
   'kinloom/empty-table-cell': 'Fill empty Markdown table cells with explicit markers such as None or —.',
   'kinloom/generic-heading': 'Replace generic Markdown headings with topic-anchored headings.',
   'kinloom/broken-relative-link': 'Relative Markdown link target does not exist.',
@@ -476,8 +478,14 @@ function isFenceClose(line: string, fence: FenceState): boolean {
   return true;
 }
 
-function maskInlineCode(line: string): string {
-  let out = '';
+interface InlineCodeSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly match: string;
+}
+
+function findInlineCodeSpans(line: string): InlineCodeSpan[] {
+  const spans: InlineCodeSpan[] = [];
   let i = 0;
   const n = line.length;
   while (i < n) {
@@ -488,15 +496,30 @@ function maskInlineCode(line: string): string {
       }
       const closeIdx = line.indexOf('`'.repeat(tickLen), i + tickLen);
       if (closeIdx !== -1) {
-        out += ' '.repeat(closeIdx + tickLen - i);
-        i = closeIdx + tickLen;
+        const end = closeIdx + tickLen;
+        spans.push({ start: i, end, match: line.slice(i, end) });
+        i = end;
         continue;
       }
     }
-    out += line.charAt(i);
     i += 1;
   }
-  return out;
+  return spans;
+}
+
+function maskInlineCode(line: string): string {
+  const spans = findInlineCodeSpans(line);
+  if (spans.length === 0) {
+    return line;
+  }
+  let out = '';
+  let cursor = 0;
+  for (const span of spans) {
+    out += line.slice(cursor, span.start);
+    out += ' '.repeat(span.end - span.start);
+    cursor = span.end;
+  }
+  return out + line.slice(cursor);
 }
 
 function maskLinkDestinations(line: string): string {
@@ -1248,7 +1271,41 @@ function compileRuleSet(profile: StyleAuditProfile, config: StyleAuditConfig): C
   return { profile, disabledRules, acceptTerms, proseRules, customRules };
 }
 
+function checkInlineCodeInBiography(
+  rawLine: string,
+  relFile: string,
+  lineNo: number,
+  ruleSet: CompiledRuleSet,
+  fieldPath: string | undefined,
+  proseScope: StyleAuditProseScope,
+  findings: StyleAuditFinding[]
+): void {
+  if (
+    ruleSet.profile !== 'biography' ||
+    proseScope !== 'public-biography' ||
+    ruleSet.disabledRules.has('kinloom/inline-code-in-biography')
+  ) {
+    return;
+  }
+  for (const span of findInlineCodeSpans(rawLine)) {
+    if (ruleSet.acceptTerms.has(span.match.trim().toLowerCase())) {
+      continue;
+    }
+    findings.push({
+      rule: 'kinloom/inline-code-in-biography',
+      severity: 'warning',
+      file: relFile,
+      line: lineNo,
+      column: span.start + 1,
+      match: span.match,
+      message: `Avoid Markdown inline backticks '${span.match}' in public biography prose because backticks render as monospace <code> inside editorial serif prose; use quotation marks ("...") or italics (*...*) instead for inscriptions, verbatim spellings, or quotes.`,
+      ...(fieldPath ? { fieldPath } : {}),
+    });
+  }
+}
+
 function applyProseRulesToLine(
+  rawLine: string,
   proseLine: string,
   unquotedProseLine: string,
   relFile: string,
@@ -1258,6 +1315,8 @@ function applyProseRulesToLine(
   proseScope: StyleAuditProseScope,
   findings: StyleAuditFinding[]
 ): void {
+  checkInlineCodeInBiography(rawLine, relFile, lineNo, ruleSet, fieldPath, proseScope, findings);
+
   for (const ruleDef of ruleSet.proseRules) {
     if (ruleDef.publicBiographyOnly && proseScope !== 'public-biography') {
       continue;
@@ -1411,6 +1470,7 @@ export function lintMarkdownProse(
     const proseLine = proseLines[idx] ?? '';
     const unquotedProseLine = unquotedProseLines[idx] ?? proseLine;
     applyProseRulesToLine(
+      line,
       proseLine,
       unquotedProseLine,
       relFile,
@@ -1565,9 +1625,11 @@ export function lintYamlBiographyProse(
         continue;
       }
       const lineNo = field.startLine + idx;
+      const rawLine = lines[idx] ?? '';
       const proseLine = proseLines[idx] ?? '';
       const unquotedProseLine = unquotedProseLines[idx] ?? proseLine;
       applyProseRulesToLine(
+        rawLine,
         proseLine,
         unquotedProseLine,
         relFile,

@@ -759,7 +759,23 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
         await Promise.resolve();
       });
     }
-    expect(container.textContent).toContain('users string err');
+    expect(container.textContent).toContain('diag string err');
+    expect(container.textContent).toContain('changelogs string err');
+    expect(container.textContent).toContain('docs string err');
+    expect(container.textContent).not.toContain('users string err');
+
+    for (const [tabId, expectedErr] of [
+      ['#admin-tab-access', 'users string err'],
+      ['#admin-tab-plugins', 'plugins string err'],
+      ['#admin-tab-updates', 'updates string err'],
+    ] as const) {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(tabId)?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain(expectedErr);
+    }
 
     failLoads = false;
     await act(async () => {

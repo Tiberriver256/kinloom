@@ -6,6 +6,7 @@ import {
   type LayerItem,
   makeLayeredEdgeKey,
   minimizeLayeredCrossings,
+  minimizeLayeredCrossingsWithStats,
   orientCouplesTowardParents,
 } from './layeredChannels.js';
 import type { ArchivalTreeModel, TreeFamilyUnit } from './types.js';
@@ -982,5 +983,160 @@ describe('layeredChannels behavioral branch coverage', () => {
     // Verify p_multi's left port (-0.3 -> c_excl) lands left of its right port (+0.3 -> c_branch).
     const l2Ids = resA.layers[2]?.map((i) => i.id) ?? [];
     expect(l2Ids.indexOf('c_excl')).toBeLessThan(l2Ids.indexOf('c_branch'));
+  });
+
+  it('exits zero-crossing bands without Fenwick updates and reuses cached band counts on snapshot restore', () => {
+    const makeEdge = (
+      sourceId: string,
+      targetId: string,
+      sourceLayer: number,
+      targetLayer: number,
+      sourcePortNorm = 0,
+      targetPortNorm = 0
+    ) => ({
+      sourceId,
+      targetId,
+      sourceLayer,
+      targetLayer,
+      sourcePortOffsetX: 10,
+      targetPortOffsetX: 10,
+      sourcePortNorm,
+      targetPortNorm,
+      isInnerSegment: false,
+      isDirect: true,
+    });
+
+    // 1. Planar 3-layer graph with 0 crossings: must exit via monotonicity check with 0 Fenwick updates
+    //    and count each of the 2 bands exactly once (no recount after applySnapshot).
+    const planarGraph: LayeredGraph = {
+      layers: [
+        [makeDummyLayerItem('a0', 0), makeDummyLayerItem('a1', 0), makeDummyLayerItem('a2', 0)],
+        [makeDummyLayerItem('b0', 1), makeDummyLayerItem('b1', 1), makeDummyLayerItem('b2', 1)],
+        [makeDummyLayerItem('c0', 2), makeDummyLayerItem('c1', 2), makeDummyLayerItem('c2', 2)],
+      ],
+      edges: [
+        makeEdge('a0', 'b0', 0, 1, 0, -0.2),
+        makeEdge('a0', 'b0', 0, 1, 0, 0.2),
+        makeEdge('a1', 'b1', 0, 1, 0, 0),
+        makeEdge('a2', 'b2', 0, 1, 0, 0),
+        makeEdge('b0', 'c0', 1, 2, 0, 0),
+        makeEdge('b1', 'c1', 1, 2, 0, 0),
+        makeEdge('b2', 'c2', 1, 2, 0, 0),
+      ],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+
+    const planarResult = minimizeLayeredCrossingsWithStats(planarGraph);
+    expect(planarResult.stats.bandCountCalls).toBe(2);
+    expect(planarResult.stats.zeroCrossingFastExits).toBe(2);
+    expect(planarResult.stats.fenwickUpdates).toBe(0);
+    expect(planarResult.stats.snapshotRestoresWithCache).toBeGreaterThanOrEqual(2);
+
+    // 2. Irreducible K_{3,3} on band 0-1 + zero-crossing band 1-2:
+    //    - Band 0-1 retains crossings, so runOptimizationFromCurrent restores bestSnapshot with cached
+    //      band counts and enters siftLayerIncremental, which must hit hasBandCrossingsCacheHits > 0
+    //      instead of recounting clean bands from scratch.
+    //    - Band 1-2 has 0 crossings and exits via zeroCrossingFastExits.
+    const mixedGraph: LayeredGraph = {
+      layers: [
+        [makeDummyLayerItem('u0', 0), makeDummyLayerItem('u1', 0), makeDummyLayerItem('u2', 0)],
+        [makeDummyLayerItem('v0', 1), makeDummyLayerItem('v1', 1), makeDummyLayerItem('v2', 1)],
+        [makeDummyLayerItem('w0', 2), makeDummyLayerItem('w1', 2), makeDummyLayerItem('w2', 2)],
+      ],
+      edges: [
+        // Complete bipartite K_{3,3} between layers 0 and 1 (always >= 9 crossings)
+        makeEdge('u0', 'v0', 0, 1),
+        makeEdge('u0', 'v1', 0, 1),
+        makeEdge('u0', 'v2', 0, 1),
+        makeEdge('u1', 'v0', 0, 1),
+        makeEdge('u1', 'v1', 0, 1),
+        makeEdge('u1', 'v2', 0, 1),
+        makeEdge('u2', 'v0', 0, 1),
+        makeEdge('u2', 'v1', 0, 1),
+        makeEdge('u2', 'v2', 0, 1),
+        // Zero-crossing band between layers 1 and 2
+        makeEdge('v0', 'w0', 1, 2),
+        makeEdge('v1', 'w1', 1, 2),
+        makeEdge('v2', 'w2', 1, 2),
+      ],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+
+    const mixedResult = minimizeLayeredCrossingsWithStats(mixedGraph);
+    expect(mixedResult.stats.snapshotRestoresWithCache).toBeGreaterThan(0);
+    expect(mixedResult.stats.hasBandCrossingsCacheHits).toBeGreaterThan(0);
+    expect(mixedResult.stats.zeroCrossingFastExits).toBeGreaterThan(0);
+    expect(mixedResult.stats.fenwickUpdates).toBeGreaterThan(0);
+
+    // Must match minimizeLayeredCrossings identically.
+    const plain = minimizeLayeredCrossings(mixedGraph);
+    expect(mixedResult.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
+      plain.layers.map((l) => l.map((i) => i.id))
+    );
+  });
+
+  it('handles intra-slot target port offsets with exact CROSSING_EPS tolerance and out-of-range fallback', () => {
+    const makeEdge = (
+      sourceId: string,
+      targetId: string,
+      sourceLayer: number,
+      targetLayer: number,
+      sourcePortNorm = 0,
+      targetPortNorm = 0
+    ) => ({
+      sourceId,
+      targetId,
+      sourceLayer,
+      targetLayer,
+      sourcePortOffsetX: 10,
+      targetPortOffsetX: 10,
+      sourcePortNorm,
+      targetPortNorm,
+      isInnerSegment: false,
+      isDirect: true,
+    });
+
+    // Multiple edges targeting the same node (t0) with straddling neighborPortNorm values,
+    // including pairs within CROSSING_EPS (5e-7) and pairs strictly separated (> 1e-6).
+    const intraSlotGraph: LayeredGraph = {
+      layers: [
+        [makeDummyLayerItem('s0', 0), makeDummyLayerItem('s1', 0), makeDummyLayerItem('s2', 0)],
+        [makeDummyLayerItem('t0', 1), makeDummyLayerItem('t1', 1)],
+      ],
+      edges: [
+        makeEdge('s0', 't0', 0, 1, -0.2, 0.3),
+        makeEdge('s0', 't0', 0, 1, -0.2, -0.3),
+        makeEdge('s0', 't0', 0, 1, 0.2, 0.0),
+        makeEdge('s1', 't0', 0, 1, 0, 0.0 + 5e-7),
+        makeEdge('s1', 't0', 0, 1, 0, -0.1),
+        makeEdge('s2', 't0', 0, 1, 0, -0.3),
+        makeEdge('s2', 't1', 0, 1, 0, 0),
+        makeEdge('s0', 't1', 0, 1, 0.2, 0.2),
+      ],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+
+    const resIntra = minimizeLayeredCrossingsWithStats(intraSlotGraph);
+    expect(resIntra.graph.layers[0]).toHaveLength(3);
+    expect(resIntra.graph.layers[1]).toHaveLength(2);
+    expect(resIntra.stats.fenwickUpdates).toBeGreaterThan(0);
+
+    // Out-of-range targetPortNorm (|norm| >= 0.49) exercises the safe fallback path.
+    const fallbackGraph: LayeredGraph = {
+      layers: [
+        [makeDummyLayerItem('p0', 0), makeDummyLayerItem('p1', 0)],
+        [makeDummyLayerItem('q0', 1), makeDummyLayerItem('q1', 1)],
+      ],
+      edges: [makeEdge('p0', 'q0', 0, 1, 0, 0.8), makeEdge('p1', 'q1', 0, 1, 0, -0.8)],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+
+    const resFallback = minimizeLayeredCrossingsWithStats(fallbackGraph);
+    expect(resFallback.graph.layers[0]).toHaveLength(2);
+    expect(resFallback.graph.layers[1]).toHaveLength(2);
   });
 });

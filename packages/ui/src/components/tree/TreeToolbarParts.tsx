@@ -4,6 +4,7 @@ import type { TreeLineageMode, TreeSearchCandidate, TreeViewSurface } from '../.
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { Select } from '../Select.js';
 import { SharePageButton } from '../SharePageButton.js';
 import { TreeAnchorPicker } from './TreeAnchorPicker.js';
 import { TreePersonSearch } from './TreePersonSearch.js';
@@ -261,8 +262,9 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
     />
 
     {populatedBranches.length > 1 && (
-      <select
-        className={joinClasses(cx(controlStyles, 'pill-btn'), cx(treeToolbarStyles, 'tree-branch-select'))}
+      <Select
+        variant="compact"
+        className={cx(treeToolbarStyles, 'tree-branch-select')}
         aria-label={KINLOOM_VOCABULARY.tree.branchSelectAria}
         value={branchFilter}
         onChange={(e) => {
@@ -277,7 +279,7 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
             {branch.label} ({branchCounts[branch.id] || 0})
           </option>
         ))}
-      </select>
+      </Select>
     )}
 
     {showAnchorPicker && onSelectAnchor && onAnchorQueryChange && onResetAnchor && (

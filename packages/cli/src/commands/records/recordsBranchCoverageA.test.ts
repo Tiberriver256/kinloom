@@ -54,7 +54,8 @@ import {
 import { cachedGetJson, getJson, isTimeoutError, retryDelaySeconds } from './clients/chronam/httpFetch.js';
 import { cachedDownloadFile, streamDownloadToPath } from './clients/chronam/transport.js';
 import { runChronamCommand } from './clients/chronam.js';
-import { DIGIHAKEMISTO_SEARCH_URL, HISKI_ENDPOINT, runFiArchivesCommand } from './clients/fi-archives.js';
+import { runFiArchivesCommand } from './clients/fi-archives.js';
+import { DIGIHAKEMISTO_SEARCH_URL, HISKI_ENDPOINT } from './clients/fiArchives/domain.js';
 import {
   parseDigihakemistoArchive,
   parseDigihakemistoSearch,
@@ -152,8 +153,13 @@ import {
   mapDiscoveryHit,
   parseFreeregResults,
 } from './clients/ukArchives/domain.js';
-import { runVaArchivesCommand, CACHE_ENV as VA_CACHE_ENV } from './clients/va-archives.js';
-import { extForContentType, formatChanceryRecordText, parsePageSpec } from './clients/vaArchives/domain.js';
+import { runVaArchivesCommand } from './clients/va-archives.js';
+import {
+  extForContentType,
+  formatChanceryRecordText,
+  parsePageSpec,
+  CACHE_ENV as VA_CACHE_ENV,
+} from './clients/vaArchives/domain.js';
 import {
   parseCasePage,
   parseImagesPage,

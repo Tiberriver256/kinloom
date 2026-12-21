@@ -16,54 +16,6 @@ import {
   runUrl,
 } from './vaArchives/collectionCommands.js';
 
-export {
-  CACHE_ENV,
-  CHANCERY_AVAILABLE,
-  CHANCERY_BASE,
-  CHANCERY_DETAIL,
-  CHANCERY_IMAGES,
-  CHANCERY_SEARCH,
-  CHANCERY_ZIP,
-  type ChanceryCaseDetail,
-  type ChanceryImagesInfo,
-  type ChanceryLocalityRow,
-  type ChancerySearchPage,
-  type ChancerySearchRecord,
-  DUNMORE_CGI,
-  type DunmoreDrawerResult,
-  type DunmoreImage,
-  getCacheRoot,
-  LVA_IMAGE_BASE,
-  LVA_IMAGE_HOST,
-  normalizeLvaImageUrl,
-  PRIMO_BASE,
-  PRIMO_PNXS,
-  PRIMO_VID,
-  parsePageSpec,
-  ROSETTA_BASE,
-  ROSETTA_DELIVERY,
-  ROSETTA_HOST,
-  ROSETTA_VIEWER,
-  type RosettaDeliveryInfo,
-  type RosettaFileEntry,
-  type RosettaViewerInfo,
-  resolveTtlHours,
-  TTL_ENV,
-  TTL_ENV_ALIAS,
-  USER_AGENT,
-  validateFlId,
-  validateIeId,
-} from './vaArchives/domain.js';
-export {
-  parseCasePage,
-  parseDunmoreDrawer,
-  parseImagesPage,
-  parseLocalitiesPage,
-  parseRosettaDelivery,
-  parseRosettaViewer,
-  parseSearchPage,
-} from './vaArchives/parsers.js';
-
 export const runVaArchivesCommand: RecordHandler = async (args, ctx): Promise<RecordCommandOutcome> => {
   try {
     let globalRefresh = false;
