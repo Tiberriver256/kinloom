@@ -1,3 +1,4 @@
+import type { BrowserRenderBinding } from '@kinloom/core';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { inchesToPoints, roundToThousandth } from './geometry.js';
 import type {
@@ -1416,10 +1417,7 @@ export function inspectPdfPrepress(bytes: Uint8Array): InspectedPdfPrepress {
 
 export const CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE = '2026-03-24';
 
-export interface CloudflareBrowserBinding {
-  quickAction(action: 'pdf', payload: Record<string, unknown>): Promise<Response>;
-  fetch?(input: Request | string | URL, init?: RequestInit): Promise<Response>;
-}
+export type CloudflareBrowserBinding = BrowserRenderBinding;
 
 export interface CloudflareBrowserBindingPdfRendererOptions {
   readonly binding: CloudflareBrowserBinding;

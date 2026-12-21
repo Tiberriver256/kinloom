@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createRecordContext, type ExecFileFn, type RecordCommandContext } from '../runtime/index.js';
 import {
   applyNames,
+  buildChirpNotesChunks,
   buildChirpPronunciations,
+  CHIRP_MAX_NOTES_PER_CHUNK,
+  CHIRP_NOTES_WARN_COUNT,
+  CHIRP_SENTENCE_ERROR_BYTES,
+  ensureSentenceEnding,
   formatYamlSnippet,
   intToWords,
   ordinal,
@@ -213,6 +218,65 @@ describe('narrative-audio pure helpers', () => {
     expect(snippet).toContain('    notes_voice: Kore');
   });
 
+  it('normalizes editor-note punctuation and splits multi-bullet notes cleanly for Chirp 3 HD', () => {
+    expect(ensureSentenceEnding('   ')).toBe('');
+    expect(ensureSentenceEnding('Already ended.')).toBe('Already ended.');
+    expect(ensureSentenceEnding('Question?')).toBe('Question?');
+    expect(ensureSentenceEnding('Quoted "end."')).toBe('Quoted "end."');
+    expect(ensureSentenceEnding('Missing period')).toBe('Missing period.');
+
+    expect(buildChirpNotesChunks([])).toEqual([]);
+    expect(buildChirpNotesChunks(['  '])).toEqual([]);
+
+    const eightNotes = [
+      'Birth year from the 1850 Riverdale register',
+      'Marriage recorded in Oak County',
+      'Farm deed entered in 1856',
+      'Tax roll lists two horses in 1860',
+      'Census spells surname Smyth',
+      'Probate packet filed in 1892',
+      'Stone stands in Cedar Cemetery',
+      'No military pension exists',
+    ];
+    const noteChunks = buildChirpNotesChunks(eightNotes);
+    expect(noteChunks).toHaveLength(2);
+    expect(noteChunks[0]).toBe(
+      "Editor's notes. Birth year from the 1850 Riverdale register. Marriage recorded in Oak County. Farm deed entered in 1856. Tax roll lists two horses in 1860. Census spells surname Smyth."
+    );
+    expect(noteChunks[1]).toBe(
+      'Probate packet filed in 1892. Stone stands in Cedar Cemetery. No military pension exists.'
+    );
+    for (const chunk of noteChunks) {
+      expect(chunk).not.toContain('\n');
+    }
+
+    // Tight byte budget flushes "Editor's notes." before a single long note
+    const tightChunks = buildChirpNotesChunks(['A'.repeat(30)], 35, CHIRP_MAX_NOTES_PER_CHUNK);
+    expect(tightChunks).toEqual(["Editor's notes.", `${'A'.repeat(30)}.`]);
+
+    const synthChunks = buildSynthChunks({
+      rawText: [
+        '## Riverdale Years',
+        'John Smith farmed in Riverdale.',
+        '',
+        "# EDITOR'S NOTES",
+        ...eightNotes.map((line) => `- ${line}`),
+      ].join('\n'),
+      backend: 'chirp3-hd',
+      namesMap: {},
+      voice: 'Charon',
+      notesVoice: 'Kore',
+      sectionPause: 0.8,
+      notesPause: 2.0,
+    });
+    const notesOnly = synthChunks.filter((c) => c.isNotes);
+    expect(notesOnly).toHaveLength(2);
+    expect(notesOnly[0]?.pauseBefore).toBe(2.0);
+    expect(notesOnly[1]?.pauseBefore).toBe(0.4);
+    expect(notesOnly[0]?.text).not.toContain('\n');
+    expect(notesOnly[1]?.text).not.toContain('\n');
+  });
+
   it('strips RIFF/WAV headers using DataView and preserves raw PCM pass-through', () => {
     const pcm = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
     const wav = makeSyntheticWav(pcm, 44100);
@@ -322,12 +386,12 @@ describe('narrative-audio CLI subcommands', () => {
     expect(failRes.stdout).toContain('value is not /IPA/ in slashes');
   });
 
-  it('validates Chirp 3 HD sentence UTF-8 byte limits (warn >350, error >450) and non-en-US IPA phonemes', async () => {
+  it('validates Chirp 3 HD sentence UTF-8 byte limits (warn >350, error >400) and non-en-US IPA phonemes', async () => {
     const tmp = await makeTempDir();
     const warnSentence =
       'Arthur Alder worked along the cedar valley timber road during the autumn harvest season while hauling milled planks from the old creek sawmill toward the county landing and keeping detailed farm ledgers for every wagon load delivered before winter frost closed the narrow dirt pass across the limestone ridge near Springfield township in late November of that busy year.';
     expect(Buffer.byteLength(warnSentence, 'utf8')).toBeGreaterThan(350);
-    expect(Buffer.byteLength(warnSentence, 'utf8')).toBeLessThanOrEqual(450);
+    expect(Buffer.byteLength(warnSentence, 'utf8')).toBeLessThanOrEqual(CHIRP_SENTENCE_ERROR_BYTES);
 
     const warnScript = path.join(tmp, 'warn.script.txt');
     const validNames = path.join(tmp, 'valid.names.json');
@@ -384,6 +448,55 @@ describe('narrative-audio CLI subcommands', () => {
       "names: 'Skogholm' has non-en-US Chirp 3 HD IPA symbol(s) (ø, ɧ, œ) in /ˈskøːɧœlm/"
     );
     expect(failRes.stdout).not.toContain("'Clara Mercer' has non-en-US");
+  });
+
+  it('catches sentences expanding past 400 bytes after spoken normalization and warns on unpunctuated or numerous editor notes', async () => {
+    const tmp = await makeTempDir();
+    // Raw line is under 350 bytes and contains U.S. / No. / numeric dates / comma numbers
+    // that expand past 400 UTF-8 bytes once speakDates() and speakNumbers() run.
+    const expandingSentence =
+      'John Smith arrived on 27 September 1850 near Riverdale and served with U.S. Regiment No. 14 while recording 12,345 bushels of grain and 6,469 fence rails before surveying 2,487 timber lots across the northern bend of Cedar Creek and filing his final township assessment roll on 21 October 1862.';
+    expect(Buffer.byteLength(expandingSentence, 'utf8')).toBeLessThan(350);
+    expect(Buffer.byteLength(speakNumbers(speakDates(expandingSentence)), 'utf8')).toBeGreaterThan(
+      CHIRP_SENTENCE_ERROR_BYTES
+    );
+
+    const expandedScript = path.join(tmp, 'expanded.script.txt');
+    await writeFile(
+      expandedScript,
+      ['## Riverdale Survey', expandingSentence, '', "# EDITOR'S NOTES", '- Survey ledger on file.'].join(
+        '\n'
+      )
+    );
+
+    const expandedRes = await invokeNarrativeAudio(['check', expandedScript]);
+    expect(expandedRes.exitCode).toBe(1);
+    expect(expandedRes.stdout).toContain(`${expandedScript}:2: Chirp 3 HD sentence too long`);
+    expect(expandedRes.stdout).toContain('after spoken normalization');
+
+    // Many bullets + missing terminal punctuation emit clear warnings while exiting 0
+    const manyNotesScript = path.join(tmp, 'many-notes.script.txt');
+    const bullets = Array.from(
+      { length: CHIRP_NOTES_WARN_COUNT + 2 },
+      (_, idx) => `- Riverdale note number ${idx + 1}${idx === 0 ? '' : '.'}`
+    );
+    await writeFile(
+      manyNotesScript,
+      ['## Brief Sketch', 'John Smith lived in Riverdale in 1850.', '', "# EDITOR'S NOTES", ...bullets].join(
+        '\n'
+      )
+    );
+
+    const notesRes = await invokeNarrativeAudio(['check', manyNotesScript]);
+    expect(notesRes.exitCode, notesRes.stderr).toBe(0);
+    expect(notesRes.stdout).toContain(
+      'WARN: ' + `${manyNotesScript}:5: Editor's note bullet lacks terminal punctuation`
+    );
+    expect(notesRes.stdout).toContain(
+      `WARN: ${manyNotesScript}:4: # EDITOR'S NOTES has ${CHIRP_NOTES_WARN_COUNT + 2} bullet lines`
+    );
+    expect(notesRes.stdout).toContain(`groups of ${CHIRP_MAX_NOTES_PER_CHUNK}`);
+    expect(notesRes.stdout).toContain('\nok');
   });
 
   it('supports synth --dry-run for both chirp3-hd and gemini backends with env defaults', async () => {
