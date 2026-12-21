@@ -11,6 +11,7 @@ import {
   emitEpubFromBookIr,
   emitEpubFromBookIrAsync,
   validateEpubPackage,
+  validateEpubPackageAsync,
 } from './epubFromIr.js';
 
 interface ParsedZipEntry {
@@ -558,5 +559,118 @@ describe('EPUB craft, typography, Kindle KFX guards, WebP rejection, and validat
     const brokenValidation = validateEpubPackage(corruptBytes);
     expect(brokenValidation.valid).toBe(false);
     expect(brokenValidation.brokenLinks.some((l) => l.includes('#person-p-xxxxxx'))).toBe(true);
+  });
+
+  it('rejects malformed ZIP headers, bad mimetype/container/OPF/nav/NCX, WebP entries, and deflate failures in sync and async validators', async () => {
+    const enc = new TextEncoder();
+    const buildRawZip = (
+      entries: readonly { readonly name: string; readonly method?: number; readonly data: Uint8Array }[]
+    ): Uint8Array => {
+      const chunks: Uint8Array[] = [];
+      for (const e of entries) {
+        const nameBytes = enc.encode(e.name);
+        const header = new Uint8Array(30 + nameBytes.byteLength);
+        const view = new DataView(header.buffer);
+        view.setUint32(0, 0x04034b50, true);
+        view.setUint16(8, e.method ?? 0, true);
+        view.setUint32(18, e.data.byteLength, true);
+        view.setUint32(22, e.data.byteLength, true);
+        view.setUint16(26, nameBytes.byteLength, true);
+        header.set(nameBytes, 30);
+        chunks.push(header, e.data);
+      }
+      const total = chunks.reduce((s, c) => s + c.byteLength, 0);
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        out.set(c, off);
+        off += c.byteLength;
+      }
+      return out;
+    };
+
+    // 1. Corrupt / non-ZIP payload
+    const notZip = enc.encode('not-a-zip');
+    expect(validateEpubPackage(notZip).valid).toBe(false);
+    expect((await validateEpubPackageAsync(notZip)).valid).toBe(false);
+
+    // 2. Deflated mimetype + wrong mimetype text + container without rootfile + missing OPF/nav/NCX
+    const badMetaZip = buildRawZip([
+      { name: 'mimetype', method: 8, data: zlib.deflateRawSync(enc.encode('text/plain')) },
+      { name: 'META-INF/container.xml', data: enc.encode('<container></container>') },
+      { name: 'OEBPS/bad.webp', data: makeFakeWebpBytes() },
+    ]);
+    const syncNoInflate = validateEpubPackage(badMetaZip);
+    expect(syncNoInflate.valid).toBe(false);
+    expect(syncNoInflate.errors.some((e) => e.includes('options.inflateRaw'))).toBe(true);
+    expect(syncNoInflate.errors.some((e) => e.includes('rootfile full-path'))).toBe(true);
+    expect(syncNoInflate.errors.some((e) => e.includes('Missing OPF package document'))).toBe(true);
+    expect(syncNoInflate.errors.some((e) => e.includes('Forbidden WebP media entry'))).toBe(true);
+    expect(syncNoInflate.errors.some((e) => e.includes('Missing required EPUB 3 navigation'))).toBe(true);
+    expect(syncNoInflate.errors.some((e) => e.includes('Missing required backwards-compatible NCX'))).toBe(
+      true
+    );
+
+    const syncBadInflate = validateEpubPackage(badMetaZip, {
+      inflateRaw: () => {
+        throw new Error('bad inflate');
+      },
+    });
+    expect(syncBadInflate.errors.some((e) => e.includes('Failed to inflate entry'))).toBe(true);
+
+    const asyncBadInflate = await validateEpubPackageAsync(badMetaZip, {
+      inflateRaw: () => {
+        throw new Error('bad inflate');
+      },
+    });
+    expect(asyncBadInflate.errors.some((e) => e.includes('Failed to inflate entry'))).toBe(true);
+
+    // 3. Wrong first entry + unsupported compression method + OPF manifest WebP & missing file + missing spine toc + bad nav + mismatched NCX uid + broken file link
+    const brokenPkgZip = buildRawZip([
+      { name: 'not-mimetype.txt', data: enc.encode('oops') },
+      { name: 'OEBPS/bad-method.bin', method: 9, data: enc.encode('x') },
+      {
+        name: 'META-INF/container.xml',
+        data: enc.encode(
+          '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'
+        ),
+      },
+      {
+        name: 'OEBPS/content.opf',
+        data: enc.encode(
+          `<package><metadata><dc:identifier>uid-a</dc:identifier></metadata><manifest>` +
+            `<item id="i1" href="missing.jpg" media-type="image/webp"/>` +
+            `<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>` +
+            `<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>` +
+            `<item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>` +
+            `</manifest><spine><itemref idref="ch1"/></spine></package>`
+        ),
+      },
+      { name: 'OEBPS/nav.xhtml', data: enc.encode('<html><body><nav></nav></body></html>') },
+      {
+        name: 'OEBPS/toc.ncx',
+        data: enc.encode('<ncx><head><meta name="dtb:uid" content="uid-b"/></head></ncx>'),
+      },
+      {
+        name: 'OEBPS/ch1.xhtml',
+        data: enc.encode(
+          '<html><body><a href="../missing-page.xhtml">bad</a><a href="https://example.com">ext</a></body></html>'
+        ),
+      },
+    ]);
+    const pkgRes = validateEpubPackage(brokenPkgZip);
+    expect(pkgRes.valid).toBe(false);
+    expect(pkgRes.errors.some((e) => e.includes('First ZIP entry must be "mimetype"'))).toBe(true);
+    expect(pkgRes.errors.some((e) => e.includes('Unsupported ZIP compression method 9'))).toBe(true);
+    expect(pkgRes.errors.some((e) => e.includes('Forbidden image/webp manifest item'))).toBe(true);
+    expect(pkgRes.errors.some((e) => e.includes('Manifest item "missing.jpg" missing'))).toBe(true);
+    expect(pkgRes.errors.some((e) => e.includes('must wire toc.ncx'))).toBe(true);
+    expect(pkgRes.errors.some((e) => e.includes('must contain epub:type="toc"'))).toBe(true);
+    expect(pkgRes.errors.some((e) => e.includes('must contain a <navMap>'))).toBe(true);
+    expect(pkgRes.errors.some((e) => e.includes('does not match OPF dc:identifier'))).toBe(true);
+    expect(pkgRes.errors.some((e) => e.includes('Broken internal link in OEBPS/ch1.xhtml'))).toBe(true);
+
+    const asyncPkgRes = await validateEpubPackageAsync(brokenPkgZip);
+    expect(asyncPkgRes.errors.some((e) => e.includes('Unsupported ZIP compression method 9'))).toBe(true);
   });
 });
