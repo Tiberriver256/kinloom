@@ -4,6 +4,7 @@ import {
   type PluginSettingsSnapshot,
 } from '@kinloom/core';
 import type React from 'react';
+import { Select } from '../../components/Select.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { cx } from '../../lib/cx.js';
 import {
@@ -320,7 +321,7 @@ const PluginSelectField: React.FC<{
   return (
     <div className={cx(styles, 'plugin-field')}>
       <FieldLabel htmlFor={meta.inputId} label={field.label} required={field.required} />
-      <select
+      <Select
         id={meta.inputId}
         name={field.key}
         data-field-key={field.key}
@@ -339,7 +340,7 @@ const PluginSelectField: React.FC<{
             {opt.label}
           </option>
         ))}
-      </select>
+      </Select>
       <FieldFooter helpText={field.helpText} meta={meta} />
     </div>
   );

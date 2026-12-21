@@ -1,4 +1,5 @@
 import type {
+  BrowserRenderBinding,
   CallerPrincipal,
   Clock,
   KinloomServerPlugin as CoreKinloomServerPlugin,
@@ -13,8 +14,7 @@ import type {
   RawPerson,
 } from '@kinloom/core';
 import { hmacSignBase64Url } from '../crypto.js';
-import type { CloudflareBrowserBinding } from '../plugins/bookPublishing/pdfEngine.js';
-import type { PageVisitStatsStore } from '../plugins/pageVisitStatsTypes.js';
+import type { PageVisitStatsStore } from '../services/pageVisitStatsPort.js';
 import type { SiteUpdatePort } from '../services/siteUpdateService.js';
 import type { ServerDocumentContributions } from './documentContributions.js';
 import type { ServerSecurityEvent, ServerSecurityEventPayload } from './securityEvents.js';
@@ -199,7 +199,7 @@ export interface KinloomServerPorts extends Omit<CoreKinloomServerPorts, 'plugin
   plugins?: readonly KinloomServerPlugin[];
   pageVisitStatsStore?: PageVisitStatsStore;
   siteUpdatePort?: SiteUpdatePort;
-  browserBinding?: CloudflareBrowserBinding;
+  browserBinding?: BrowserRenderBinding;
   ogImageRasterizer?: OgImageRasterizer;
   ogImageCache?: OgImageCache;
 }

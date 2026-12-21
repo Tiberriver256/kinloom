@@ -182,27 +182,14 @@
   border: 0;
 }
 
-.map-trace-label > select:global(.pill-btn),
 .map-trace-select,
-.map-stage-label > select:global(.pill-btn),
 .map-stage-select {
   min-width: 0;
   min-height: var(--control-height-sm);
   max-width: 168px;
-  padding: 4px 26px 4px 8px;
-  border: var(--border-width-thin) solid var(--border-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-subtle);
-  background-clip: padding-box;
-  font-family: var(--font-ui);
   font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  touch-action: manipulation;
 }
 
-.map-stage-label > select:global(.pill-btn),
 .map-stage-select {
   max-width: 210px;
 }
@@ -752,19 +739,13 @@
     white-space: normal;
   }
 
-  .map-trace-label > select:global(.pill-btn),
   .map-trace-select,
-  .map-stage-label > select:global(.pill-btn),
   .map-stage-select {
     width: 100%;
     min-width: 0;
     max-width: none;
     min-height: var(--control-height-touch);
     font-size: var(--text-base);
-    padding: 0 26px 0 10px;
-    border: var(--border-width-thin) solid var(--border-control);
-    border-radius: var(--radius-control);
-    background: var(--surface-canvas);
   }
 
   .map-filters-clear-btn {

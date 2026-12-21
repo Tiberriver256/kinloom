@@ -2518,6 +2518,251 @@ describe('createRecipesServerPlugin (Issue #51 threaded comments, RBAC moderatio
     ).toBe(true);
   });
 
+  it('allows signed-in viewer members to star and comment under Signed-in members while blocking recipe authoring', async () => {
+    const { ports, recipesRepo, server, cookieForUser } = await createTestHarness();
+    await ports.repository.upsertUser({
+      email: 'viewer@archive.example.test',
+      display_name: 'Brenda Reader',
+      role: 'viewer',
+      added_by: 'admin@archive.example.test',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+
+    const adminCookie = await cookieForUser('admin@archive.example.test', 'admin');
+    const editorCookie = await cookieForUser('editor@archive.example.test', 'editor');
+    const viewerToken = await signSessionToken({
+      secret: SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'viewer@archive.example.test',
+        display_name: 'Brenda Reader',
+        role: 'viewer',
+      },
+    });
+    const viewerCookie = `${getSessionCookieName(false)}=${viewerToken}`;
+
+    const recipe = await recipesRepo.createRecipe({
+      id: 'rec_viewer_perm_1',
+      data: CreateRecipeInputSchema.parse({ title: 'Apple Pie', course: 'dessert' }),
+      actor: { id: 'editor@archive.example.test', name: 'Clara Baker' },
+      nowIso: '2026-11-27T09:00:00.000Z',
+    });
+
+    // Under default Signed-in members settings, signed-in viewer sees can_star: true, can_comment: true, can_edit/create/delete/upload: false
+    const catalogRes = await server.fetch(
+      new Request('http://localhost/api/plugins/recipes', { headers: { cookie: viewerCookie } })
+    );
+    expect(catalogRes.status).toBe(200);
+    expect(
+      ((await catalogRes.json()) as { permissions: { can_create: boolean; can_star: boolean } }).permissions
+    ).toEqual({ can_create: false, can_star: true });
+
+    const detailRes = await server.fetch(
+      new Request(`http://localhost/api/plugins/recipes/${recipe.slug}`, {
+        headers: { cookie: viewerCookie },
+      })
+    );
+    expect(detailRes.status).toBe(200);
+    expect(((await detailRes.json()) as { permissions: Record<string, boolean> }).permissions).toEqual({
+      can_edit: false,
+      can_delete: false,
+      can_upload: false,
+      can_star: true,
+      can_comment: true,
+    });
+
+    // Signed-in viewer can star and unstar under default star_min_role='editor'
+    const starRes = await server.fetch(
+      new Request(`http://localhost/api/plugins/recipes/${recipe.slug}/star`, {
+        method: 'POST',
+        headers: { cookie: viewerCookie, origin: 'http://localhost' },
+      })
+    );
+    expect(starRes.status).toBe(200);
+    expect(await starRes.json()).toEqual({
+      recipe_id: recipe.id,
+      star_count: 1,
+      viewer_has_starred: true,
+    });
+
+    const unstarRes = await server.fetch(
+      new Request(`http://localhost/api/plugins/recipes/${recipe.slug}/star`, {
+        method: 'DELETE',
+        headers: { cookie: viewerCookie, origin: 'http://localhost' },
+      })
+    );
+    expect(unstarRes.status).toBe(200);
+    expect(await unstarRes.json()).toEqual({
+      recipe_id: recipe.id,
+      star_count: 0,
+      viewer_has_starred: false,
+    });
+
+    // Signed-in viewer can post, edit, and delete their own comment under comment_min_role='editor'
+    const postCommentRes = await server.fetch(
+      new Request(`http://localhost/api/plugins/recipes/${recipe.slug}/comments`, {
+        method: 'POST',
+        headers: {
+          cookie: viewerCookie,
+          origin: 'http://localhost',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ body_md: 'We always add a pinch of nutmeg.' }),
+      })
+    );
+    expect(postCommentRes.status).toBe(201);
+    const posted = (await postCommentRes.json()) as {
+      comment: { id: string; can_edit: boolean; can_delete: boolean };
+    };
+    expect(posted.comment.can_edit).toBe(true);
+    expect(posted.comment.can_delete).toBe(true);
+
+    const editOwnCommentRes = await server.fetch(
+      new Request(`http://localhost/api/plugins/recipes/${recipe.slug}/comments/${posted.comment.id}`, {
+        method: 'PATCH',
+        headers: {
+          cookie: viewerCookie,
+          origin: 'http://localhost',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ body_md: 'We always add nutmeg and cinnamon.' }),
+      })
+    );
+    expect(editOwnCommentRes.status).toBe(200);
+    expect(((await editOwnCommentRes.json()) as { comment: { body_md: string } }).comment.body_md).toBe(
+      'We always add nutmeg and cinnamon.'
+    );
+
+    const deleteOwnCommentRes = await server.fetch(
+      new Request(`http://localhost/api/plugins/recipes/${recipe.slug}/comments/${posted.comment.id}`, {
+        method: 'DELETE',
+        headers: { cookie: viewerCookie, origin: 'http://localhost' },
+      })
+    );
+    expect(deleteOwnCommentRes.status).toBe(204);
+
+    // Signed-in viewer cannot edit or delete another member's comment, and cannot create/edit/delete recipes
+    const editorCommentRes = await server.fetch(
+      new Request(`http://localhost/api/plugins/recipes/${recipe.slug}/comments`, {
+        method: 'POST',
+        headers: {
+          cookie: editorCookie,
+          origin: 'http://localhost',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ body_md: 'Bake at 375F.' }),
+      })
+    );
+    const editorComment = ((await editorCommentRes.json()) as { comment: { id: string } }).comment;
+
+    expect(
+      (
+        await server.fetch(
+          new Request(`http://localhost/api/plugins/recipes/${recipe.slug}/comments/${editorComment.id}`, {
+            method: 'PATCH',
+            headers: {
+              cookie: viewerCookie,
+              origin: 'http://localhost',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ body_md: 'Hijack' }),
+          })
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await server.fetch(
+          new Request(`http://localhost/api/plugins/recipes/${recipe.slug}/comments/${editorComment.id}`, {
+            method: 'DELETE',
+            headers: { cookie: viewerCookie, origin: 'http://localhost' },
+          })
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await server.fetch(
+          new Request('http://localhost/api/plugins/recipes', {
+            method: 'POST',
+            headers: {
+              cookie: viewerCookie,
+              origin: 'http://localhost',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ title: 'Unauthorized Recipe', course: 'dessert' }),
+          })
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await server.fetch(
+          new Request(`http://localhost/api/plugins/recipes/${recipe.slug}`, {
+            method: 'PATCH',
+            headers: {
+              cookie: viewerCookie,
+              origin: 'http://localhost',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ title: 'Edited By Viewer', expected_version: 1 }),
+          })
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await server.fetch(
+          new Request(`http://localhost/api/plugins/recipes/${recipe.slug}`, {
+            method: 'DELETE',
+            headers: { cookie: viewerCookie, origin: 'http://localhost' },
+          })
+        )
+      ).status
+    ).toBe(403);
+
+    // Switching comment_min_role to 'admin' blocks signed-in viewer from posting new comments (403)
+    await server.fetch(
+      new Request(`http://localhost/api/admin/plugin-settings/${RECIPES_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'http://localhost',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: {
+            create_edit_min_role: 'editor',
+            upload_min_role: 'editor',
+            star_min_role: 'editor',
+            comment_min_role: 'admin',
+            max_photo_mb: 10,
+            max_photos_per_recipe: 12,
+            show_home_widget: true,
+          },
+        }),
+      })
+    );
+    expect(
+      (
+        await server.fetch(
+          new Request(`http://localhost/api/plugins/recipes/${recipe.slug}/comments`, {
+            method: 'POST',
+            headers: {
+              cookie: viewerCookie,
+              origin: 'http://localhost',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ body_md: 'Blocked when admin-only' }),
+          })
+        )
+      ).status
+    ).toBe(403);
+  });
+
   it('defaults readMinRole to archive_read, maps missing plugin_recipes_* tables to 503 PLUGIN_MIGRATION_REQUIRED + degraded diagnostics, and survives settings store errors', async () => {
     const ports = createInMemoryServerPorts(SITE_CONFIG, { initialIso: '2026-11-27T12:00:00.000Z' });
     await ports.repository.upsertUser({

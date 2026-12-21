@@ -7,6 +7,7 @@ import {
   ArchivalTagPill,
 } from '../../components/ArchivalPrimitives.js';
 import { ArchivalImage } from '../../components/Atoms.js';
+import { Select } from '../../components/Select.js';
 import { cx } from '../../lib/cx.js';
 import {
   formatRecipeCourseLabel,
@@ -148,7 +149,8 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
           <label htmlFor={courseSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
             Course
           </label>
-          <select
+          <Select
+            variant="compact"
             id={courseSelectId}
             className={cx(recipeStyles, 'recipe-filter-select')}
             value={course}
@@ -160,7 +162,7 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
                 {formatRecipeCourseLabel(c)}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {eraOptions.length > 0 && (
@@ -168,7 +170,8 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
             <label htmlFor={eraSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
               Era
             </label>
-            <select
+            <Select
+              variant="compact"
               id={eraSelectId}
               className={cx(recipeStyles, 'recipe-filter-select')}
               value={era}
@@ -180,7 +183,7 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
                   {itemEra}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         )}
 
@@ -189,7 +192,8 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
             <label htmlFor={tagSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
               Tag
             </label>
-            <select
+            <Select
+              variant="compact"
               id={tagSelectId}
               className={cx(recipeStyles, 'recipe-filter-select')}
               value={tag}
@@ -201,7 +205,7 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
                   #{t}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         )}
 
@@ -210,7 +214,8 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
             <label htmlFor={ancestorSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
               Ancestor
             </label>
-            <select
+            <Select
+              variant="compact"
               id={ancestorSelectId}
               className={cx(recipeStyles, 'recipe-filter-select')}
               value={ancestorId}
@@ -222,7 +227,7 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
                   {person.full_name}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         )}
 
@@ -230,7 +235,8 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
           <label htmlFor={sortSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
             Sort by
           </label>
-          <select
+          <Select
+            variant="compact"
             id={sortSelectId}
             className={cx(recipeStyles, 'recipe-filter-select')}
             value={sort}
@@ -239,7 +245,7 @@ export const RecipeCatalogFilterBar: React.FC<RecipeCatalogFilterBarProps> = ({
             <option value="most_starred">Most Starred</option>
             <option value="newest">Newest</option>
             <option value="alpha">Alphabetical</option>
-          </select>
+          </Select>
         </div>
       </div>
     </ArchivalFilterBar>

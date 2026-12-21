@@ -317,6 +317,22 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
       requestMagicLink: async () => ({ sent: true }),
     };
 
+    const waitForDomCondition = async (predicate: () => boolean, label: string): Promise<void> => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        if (predicate()) {
+          return;
+        }
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+      }
+      if (predicate()) {
+        return;
+      }
+      throw new Error(`Timed out waiting for ${label}`);
+    };
+
     await act(async () => {
       root.render(
         <KinloomApp
@@ -329,11 +345,10 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
         />
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 50);
-      });
-    });
+    await waitForDomCondition(
+      () => /private family archive/i.test(container.textContent ?? ''),
+      'PrivateArchiveGate on /ai-assistants'
+    );
 
     expect(container.querySelector('header')).toBeNull();
     expect(container.querySelector('footer nav')).toBeNull();
@@ -353,11 +368,13 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
         />
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 50);
-      });
-    });
+    await waitForDomCondition(
+      () =>
+        container.querySelectorAll('header').length === 1 &&
+        container.querySelectorAll('main#main-content').length === 1 &&
+        container.querySelectorAll('footer').length === 1,
+      'unlocked /ai-assistants landmarks'
+    );
 
     expect(container.querySelectorAll('header')).toHaveLength(1);
     expect(container.querySelectorAll('main#main-content')).toHaveLength(1);

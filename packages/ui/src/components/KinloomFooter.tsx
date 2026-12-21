@@ -8,9 +8,6 @@ import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PluginSlot, useKinloomPlugins } from '../plugins/PluginContext.js';
 import footerStyles from './KinloomFooter.module.css';
 
-const STORIES_UI_PLUGIN_ID = 'kinloom-stories-ui';
-const STORIES_DEFAULT_PATH = '/stories';
-
 export const KinloomMark: React.FC<{ size?: number }> = ({ size = 18 }) => (
   <svg
     xmlns="http://www.w3.org/2000/svg"
@@ -72,14 +69,16 @@ export const KinloomFooter: React.FC<{ hideNav?: boolean; isPrivacyPage?: boolea
   const { siteConfig, baseUrl, capabilities, session, bundle } = useArchiveData();
   const { routes: pluginRoutes } = useKinloomPlugins();
   const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
-  const storiesRoute =
-    pluginRoutes.find(
-      (r) =>
-        !r.path.includes(':') &&
-        (r.pluginId === STORIES_UI_PLUGIN_ID || r.path === STORIES_DEFAULT_PATH) &&
-        isPluginNavRouteVisible(r.navMinRole, session, capabilities)
-    ) ?? null;
-  const featuredStoryPerson = storiesRoute ? null : findFeaturedStoryPerson(bundle);
+  const footerPluginRoutes = pluginRoutes.filter(
+    (r) =>
+      !r.path.includes(':') &&
+      r.footerLink !== undefined &&
+      isPluginNavRouteVisible(r.navMinRole, session, capabilities)
+  );
+  const suppressesFeaturedStories = footerPluginRoutes.some(
+    (r) => r.footerLink?.replacesFeaturedStoriesFallback
+  );
+  const featuredStoryPerson = suppressesFeaturedStories ? null : findFeaturedStoryPerson(bundle);
   const inRouter = useInRouterContext();
   const credit = siteConfig.site.footerCredit || 'Built with Kinloom';
   const linkClass = cx(footerStyles, 'kinloom-footer-link');
@@ -95,16 +94,15 @@ export const KinloomFooter: React.FC<{ hideNav?: boolean; isPrivacyPage?: boolea
           <NavLink to="/evidence" end className={linkClass}>
             {KINLOOM_VOCABULARY.nav.evidenceFull}
           </NavLink>
-          {storiesRoute ? (
-            <NavLink to={storiesRoute.path} end className={linkClass}>
-              Family Stories
+          {footerPluginRoutes.map((route) => (
+            <NavLink key={route.path} to={route.path} end className={linkClass}>
+              {route.footerLink?.label}
             </NavLink>
-          ) : (
-            featuredStoryPerson && (
-              <Link to={`/person/${featuredStoryPerson.slug}#person-family-stories`} className={linkClass}>
-                Stories: {featuredStoryPerson.full_name}
-              </Link>
-            )
+          ))}
+          {!suppressesFeaturedStories && featuredStoryPerson && (
+            <Link to={`/person/${featuredStoryPerson.slug}#person-family-stories`} className={linkClass}>
+              Stories: {featuredStoryPerson.full_name}
+            </Link>
           )}
           {isSignedInMember && (
             <NavLink to="/changes" end className={linkClass}>
