@@ -52,10 +52,9 @@ import {
   resolveCanonicalPlace,
 } from './domain/placesDirectory.js';
 import {
-  computeRadarForEvent,
+  computeCoPresenceForEvent,
   findNearestEventForPerson,
   getEventsForPerson,
-  getKinshipInfo,
 } from './domain/radarEngine.js';
 import {
   computeTimeSnapshot,
@@ -1272,29 +1271,35 @@ describe('domain/radarEngine branch coverage', () => {
       ],
     });
 
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_spouse')).toEqual({ label: 'Spouse', rank: 1 });
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_child')).toEqual({ label: 'Child', rank: 1 });
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_parent')).toEqual({ label: 'Parent', rank: 1 });
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_sibling')).toEqual({ label: 'Sibling', rank: 2 });
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_other')).toEqual({ label: 'Relative', rank: 3 });
-
     const peopleById = new Map(people.map((p) => [p.id, p]));
     const placesById = new Map(places.map((p) => [p.id, p]));
 
-    expect(computeRadarForEvent(bundle, null, 'p_focus', peopleById, placesById).coPresenceVisible).toEqual(
-      []
-    );
+    expect(computeCoPresenceForEvent(bundle, null, 'p_focus', peopleById, placesById)).toEqual([]);
 
-    const radar = computeRadarForEvent(bundle, activeEvent, 'p_focus', peopleById, placesById);
-    expect(radar.coPresenceVisible.map((c) => c.person.id)).toEqual([
-      'p_spouse',
-      'p_child',
-      'p_parent',
-      'p_sibling',
-    ]);
-    expect(radar.coPresenceVisible[0]?.tier).toBe('Confirmed');
-    expect(radar.localVisible.map((e) => e.id)).toEqual(['ev_local_ok', 'ev_local_anc']);
-    expect(radar.macroVisible.map((e) => e.id)).toEqual(['ev_macro']);
+    const coPresence = computeCoPresenceForEvent(bundle, activeEvent, 'p_focus', peopleById, placesById);
+    expect(coPresence.map((c) => c.person.id)).toEqual(['p_spouse', 'p_child', 'p_parent', 'p_sibling']);
+    expect(coPresence[0]?.tier).toBe('Confirmed');
+
+    const kinshipById = new Map(
+      coPresence.map((c) => [c.person.id, { label: c.kinshipLabel, rank: c.kinshipRank }])
+    );
+    expect(kinshipById.get('p_spouse')).toEqual({ label: 'Spouse', rank: 1 });
+    expect(kinshipById.get('p_child')).toEqual({ label: 'Child', rank: 1 });
+    expect(kinshipById.get('p_parent')).toEqual({ label: 'Parent', rank: 1 });
+    expect(kinshipById.get('p_sibling')).toEqual({ label: 'Sibling', rank: 2 });
+
+    const withOtherEvent = {
+      ...activeEvent,
+      participants: [...activeEvent.participants, { person_id: 'p_other', role: 'witness' }],
+    };
+    const otherItem = computeCoPresenceForEvent(
+      bundle,
+      withOtherEvent,
+      'p_focus',
+      peopleById,
+      placesById
+    ).find((c) => c.person.id === 'p_other');
+    expect(otherItem).toMatchObject({ kinshipLabel: 'Relative', kinshipRank: 3 });
 
     expect(getEventsForPerson(bundle, 'p_focus')).toHaveLength(2);
     expect(findNearestEventForPerson(bundle, 'p_nobody', t1880)).toBeNull();
