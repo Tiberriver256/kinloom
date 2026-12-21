@@ -546,6 +546,7 @@ describe('verifyMediaFilesOnDiskAsync parity and hashFileSha256Async deduplicati
     const uniqueBytes = Buffer.concat([pngHeader, Buffer.from('unique-document-scan')]);
     const mismatchBytes = Buffer.concat([jpegHeader, Buffer.from('jpeg-saved-with-png-ext')]);
     const unreadablePath = path.join(mediaDir, 'unreadable.txt');
+    const unreadablePngPath = path.join(mediaDir, 'unreadable.png');
 
     await writeFile(path.join(mediaDir, 'z-dup.jpg'), dupBytes);
     await writeFile(path.join(mediaDir, 'a-dup.jpg'), dupBytes);
@@ -553,25 +554,28 @@ describe('verifyMediaFilesOnDiskAsync parity and hashFileSha256Async deduplicati
     await writeFile(path.join(mediaDir, 'mismatch.png'), mismatchBytes);
     await writeFile(path.join(mediaDir, 'empty.jpg'), Buffer.alloc(0));
     await writeFile(unreadablePath, Buffer.from('secret-bytes'));
+    await writeFile(unreadablePngPath, pngHeader);
 
     const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+    const unreadableResolved = new Set([path.resolve(unreadablePath), path.resolve(unreadablePngPath)]);
     if (runningAsRoot) {
       const realAccessSync = fs.accessSync.bind(fs);
       vi.spyOn(fs, 'accessSync').mockImplementation((target, mode) => {
-        if (path.resolve(String(target)) === path.resolve(unreadablePath)) {
+        if (unreadableResolved.has(path.resolve(String(target)))) {
           throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
         }
         return realAccessSync(target, mode);
       });
       const realAccessAsync = fs.promises.access.bind(fs.promises);
       vi.spyOn(fs.promises, 'access').mockImplementation(async (target, mode) => {
-        if (path.resolve(String(target)) === path.resolve(unreadablePath)) {
+        if (unreadableResolved.has(path.resolve(String(target)))) {
           throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
         }
         return realAccessAsync(target, mode);
       });
     } else {
       await chmod(unreadablePath, 0o000);
+      await chmod(unreadablePngPath, 0o000);
     }
 
     const items: MediaItem[] = [
@@ -581,6 +585,7 @@ describe('verifyMediaFilesOnDiskAsync parity and hashFileSha256Async deduplicati
       makeMediaItem('med_missing', '/media/does-not-exist.jpg'),
       makeMediaItem('med_empty', '/media/empty.jpg'),
       makeMediaItem('med_unreadable', '/media/unreadable.txt'),
+      makeMediaItem('med_unreadable_png', '/media/unreadable.png'),
       makeMediaItem('med_z', '/media/z-dup.jpg'),
       makeMediaItem('med_a', '/media/a-dup.jpg'),
       makeMediaItem('med_unique', '/media/unique.png'),
@@ -598,6 +603,7 @@ describe('verifyMediaFilesOnDiskAsync parity and hashFileSha256Async deduplicati
     } finally {
       if (!runningAsRoot) {
         await chmod(unreadablePath, 0o644);
+        await chmod(unreadablePngPath, 0o644);
       }
     }
   });
