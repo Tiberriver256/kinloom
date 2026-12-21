@@ -8,6 +8,7 @@ import { useCallback, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { withBasePath } from '../lib/basePath.js';
 import { getGuideLayoutOptions } from '../lib/layout.shared.js';
+import { buildDocsMeta } from '../lib/seo.js';
 import { source } from '../lib/source.js';
 import type { Route } from './+types/home';
 
@@ -134,15 +135,16 @@ function buildOrderedSections(
   return sections;
 }
 
+const HOME_DESCRIPTION =
+  'Calm, step-by-step instructions for browsing family records, exploring the tree, collaborating with relatives, and managing your archive.';
+
 export function meta() {
-  return [
-    { title: 'Kinloom User Guide' },
-    {
-      name: 'description',
-      content:
-        'Calm, step-by-step instructions for browsing family records, exploring the tree, collaborating with relatives, and managing your archive.',
-    },
-  ];
+  return buildDocsMeta({
+    title: 'Kinloom User Guide',
+    description: HOME_DESCRIPTION,
+    pathname: '/',
+    type: 'website',
+  });
 }
 
 export async function loader() {

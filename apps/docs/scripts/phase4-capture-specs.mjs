@@ -10,14 +10,13 @@
  * 1. Inject `<meta name="kinloom-all-plugins" content="true" />` when `mode` is
  *    `'editor-plugins'` or `'admin-plugins'` so `examples/demo/src/main.tsx` activates
  *    `observabilityStatsPlugin`, `openFinancePlugin`, `recipesPlugin`,
- *    `bookPublishingPlugin`, and `webMcpPlugin`.
+ *    `bookPublishingPlugin`, `storiesPlugin`, and `webMcpPlugin`.
  * 2. Include `hasMcp: true`, `mcpAuthMode: 'oauth'`, and
  *    `mcpEndpointUrl: 'https://archive.example.org/mcp'` in `buildAuthPayload` for
  *    `'editor-plugins'` and `'admin-plugins'` modes.
  * 3. Mount the route handlers in `PHASE4_MOCK_API_ROUTES` inside `startDemoCaptureServer`.
- * 4. Pages #39 (`family-stories.mdx`) and #42 (`weekly-family-updates.mdx`) intentionally
- *    keep `screenshot: null` because `createStoriesUiPlugin()` and `WeeklyDigestOptInBanner`
- *    are not auto-mounted in `examples/demo/src/main.tsx`.
+ * 4. Page #42 (`weekly-family-updates.mdx`) intentionally keeps `screenshot: null`
+ *    because `WeeklyDigestOptInBanner` is not auto-mounted in `examples/demo/src/main.tsx`.
  */
 
 export const PHASE4_SYNTHETIC_FIXTURES = {
@@ -204,6 +203,59 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
       allowSpineText: true,
       providerSku: '1100X0850FCSTDCW080CW444MXX',
     },
+  },
+
+  storiesManifest: {
+    version: 1,
+    updatedAt: '2026-04-12T18:00:00Z',
+    stories: [
+      {
+        id: 'story_lincoln_springfield',
+        slug: 'abraham-lincoln-springfield-years',
+        personId: 'p_abraham_lincoln_1809',
+        personName: 'Abraham Lincoln',
+        title: 'From Hardin County to Springfield',
+        subtitle: 'Frontier upbringing, New Salem, and the Illinois prairie',
+        summary:
+          'Narrated archival documentary tracing Abraham Lincoln from Kentucky and Indiana to his Springfield law practice.',
+        format: 'documentary',
+        beatCount: 6,
+        durationMs: 145_000,
+        citationCount: 4,
+        publishedAt: '2026-03-18T12:00:00Z',
+        bundlePath: 'abraham-lincoln-springfield-years.story.json',
+      },
+      {
+        id: 'story_mary_todd_lexington',
+        slug: 'mary-todd-lincoln-lexington-parlor',
+        personId: 'p_mary_todd_lincoln',
+        personName: 'Mary Ann Todd Lincoln',
+        title: 'Lexington to Eighth Street',
+        subtitle: 'Letters, household records, and family milestones',
+        summary:
+          'Illustrated scroll story following Mary Ann Todd Lincoln through family correspondence and Springfield records.',
+        format: 'scroll',
+        beatCount: 5,
+        citationCount: 3,
+        publishedAt: '2026-03-22T15:30:00Z',
+        bundlePath: 'mary-todd-lincoln-lexington-parlor.story.json',
+      },
+      {
+        id: 'story_lincoln_migration_map',
+        slug: 'lincoln-family-migration-westward',
+        personId: 'p_abraham_lincoln_1809',
+        personName: 'Abraham Lincoln',
+        title: 'Westward Across Four States',
+        subtitle: 'Virginia, Kentucky, Indiana, and Illinois (1782–1861)',
+        summary:
+          'Chronological journey map plotting documented Lincoln family residences and county land entries.',
+        format: 'map',
+        beatCount: 7,
+        citationCount: 5,
+        publishedAt: '2026-03-28T09:45:00Z',
+        bundlePath: 'lincoln-family-migration-westward.story.json',
+      },
+    ],
   },
 
   recipesList: {
@@ -754,7 +806,22 @@ export const PHASE4_SCREENSHOT_SPECS = [
       await page.waitForTimeout(250);
     },
   },
-  // Page #39 (family-stories.mdx): screenshot: null (createStoriesUiPlugin not yet mounted in examples/demo/src/main.tsx)
+  {
+    pageNumber: 39,
+    id: 'family-stories',
+    filename: 'family-stories.png',
+    mode: 'editor-plugins',
+    route: '/stories',
+    waitForSelector: 'h1:has-text("Family Stories")',
+    alt: 'Family Stories shelf showing All Formats, Documentary, Scroll Story, and Journey Map filters, story search input, and published Lincoln family story cards',
+    prepare: async (page) => {
+      await page.waitForSelector('text=From Hardin County to Springfield', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.waitForTimeout(250);
+    },
+  },
   {
     pageNumber: 40,
     id: 'family-recipe-box',
@@ -1025,6 +1092,10 @@ export function handlePhase4MockApi(pathname, req, res, sendJson) {
   }
   if (pathname.startsWith('/api/plugins/book-publishing/backend/')) {
     sendJson(res, 404, { error: 'Backend control plane omitted in synthetic capture' });
+    return true;
+  }
+  if (pathname === '/stories/stories-manifest.json') {
+    sendJson(res, 200, PHASE4_SYNTHETIC_FIXTURES.storiesManifest);
     return true;
   }
   if (pathname === '/api/plugins/recipes') {

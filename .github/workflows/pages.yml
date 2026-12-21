@@ -50,6 +50,12 @@ jobs:
           VITE_DOCS_BASE_PATH: /kinloom/
         run: npm run build
 
+      - name: Verify User Guide search ranking and PDF layouts
+        run: |
+          set -euo pipefail
+          npm run docs:verify:search
+          npm run docs:verify:pdfs
+
       - name: Build archival Typst PDF & EPUB book for Abraham Lincoln demo
         run: npm run build:book --workspace=@kinloom/demo
 
@@ -69,6 +75,14 @@ jobs:
           touch _site/.nojekyll
           test -f _site/index.html
           test -f _site/404.html
+          test -f _site/favicon.ico
+          test -f _site/favicon.svg
+          test -f _site/favicon-light.svg
+          test -f _site/favicon-dark.svg
+          test -f _site/apple-touch-icon.png
+          test -f _site/og-default.png
+          test -f _site/sitemap.xml
+          test -f _site/robots.txt
           test -f _site/kinloom-family-guide.pdf
           test -f _site/kinloom-admin-guide.pdf
           test -f _site/demo/index.html
