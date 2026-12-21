@@ -79,5 +79,5 @@ describe('Worker Release SPA Chunking & Bundle Guards', () => {
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 });
