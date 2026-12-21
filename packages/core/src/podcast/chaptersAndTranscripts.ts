@@ -91,7 +91,8 @@ export function buildDocumentaryChapterRecords(
   for (const beat of sortedBeats) {
     const startTime = Number.isFinite(beat.startMs) && beat.startMs >= 0 ? beat.startMs / 1000 : 0;
     const rawTitle = beat.title.trim();
-    const title = (livingPattern ? scrubLivingNames(rawTitle, livingPattern) : rawTitle).trim();
+    const scrubbedTitle = (livingPattern ? scrubLivingNames(rawTitle, livingPattern) : rawTitle).trim();
+    const title = scrubbedTitle || `Chapter ${chapters.length + 1}`;
     const imgMediaKey = beat.media?.asset ? normalizePodcastMediaKey(beat.media.asset) : null;
     chapters.push({
       startTime,
@@ -150,8 +151,10 @@ export function buildDocumentaryWebVtt(story: DocumentaryStory, livingPattern: R
     if (!cueText) {
       continue;
     }
-    const start = formatWebVttTimestamp(beat.startMs);
-    const end = formatWebVttTimestamp(beat.startMs + beat.durationMs);
+    const safeStartMs = Number.isFinite(beat.startMs) ? Math.max(0, beat.startMs) : 0;
+    const safeDurationMs = Number.isFinite(beat.durationMs) ? Math.max(0, beat.durationMs) : 0;
+    const start = formatWebVttTimestamp(safeStartMs);
+    const end = formatWebVttTimestamp(safeStartMs + safeDurationMs);
     cues.push(`${start} --> ${end}\n${cueText}`);
   }
 

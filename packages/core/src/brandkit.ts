@@ -170,6 +170,11 @@ export interface OgStoryMetadataInput {
   readonly personId?: string | null | undefined;
   /** Raw person record for the story subject; evaluated against living-person privacy policy. */
   readonly person?: RawPerson | null | undefined;
+  readonly publishedAt?: string | null | undefined;
+  /** Pre-filtered story author name (omitted when matching a living person). */
+  readonly author?: string | null | undefined;
+  /** Ordered relative asset paths from `beats[].media.asset` for cover vignette resolution. */
+  readonly coverMediaCandidates?: readonly string[] | undefined;
 }
 
 export interface OgRecipeMetadataInput {

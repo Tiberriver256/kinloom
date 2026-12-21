@@ -1686,4 +1686,178 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       window.history.pushState({}, '', prevPath || '/');
     }
   });
+
+  it('disables QR toggle while preparing, updates QR matrix on access toggle, and renders QR in native share mode', async () => {
+    let resolveInvite!: (value: {
+      invite: {
+        token: string;
+        label: string;
+        created_by: string;
+        created_at: string;
+        expires_at: string;
+        revoked_at: null;
+        uses: number;
+        last_used_at: null;
+      };
+      invite_url: string;
+      share_url: string;
+      reused: boolean;
+    }) => void;
+    const getOrCreatePersonalShareInvite = vi.fn(
+      () =>
+        new Promise<{
+          invite: {
+            token: string;
+            label: string;
+            created_by: string;
+            created_at: string;
+            expires_at: string;
+            revoked_at: null;
+            uses: number;
+            last_used_at: null;
+          };
+          invite_url: string;
+          share_url: string;
+          reused: boolean;
+        }>((resolve) => {
+          resolveInvite = resolve;
+        })
+    );
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getOrCreatePersonalShareInvite,
+            }}
+            session={{ authenticated: true, principal_kind: 'user', role: 'editor' }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+              canCreateInvites: true,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-alder"
+              pageTitle="Arthur Alder"
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    // While invite is preparing, QR toggle must be disabled
+    const qrToggle = document.body.querySelector<HTMLButtonElement>('[data-testid="qr-code-toggle"]');
+    expect(qrToggle).not.toBeNull();
+    expect(qrToggle?.disabled).toBe(true);
+
+    // Resolve invite
+    await act(async () => {
+      resolveInvite({
+        invite: {
+          token: 'inv_qr_1',
+          label: 'Family invite',
+          created_by: 'alex@example.com',
+          created_at: '2026-11-29T00:00:00Z',
+          expires_at: '2026-12-29T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+        },
+        invite_url: 'https://archive.example.org/invite/inv_qr_1',
+        share_url: 'https://archive.example.org/invite/inv_qr_1?next=%2Fperson%2Farthur-alder',
+        reused: false,
+      });
+      await Promise.resolve();
+    });
+
+    expect(qrToggle?.disabled).toBe(false);
+
+    // Expand QR disclosure for guest pass invite
+    await act(async () => {
+      qrToggle?.click();
+    });
+    const invitePath = document.body
+      .querySelector('svg[role="img"][aria-label="QR code for family invite link"] path')
+      ?.getAttribute('d');
+    expect(invitePath).toBeTruthy();
+    expect(document.body.querySelector('[data-testid="qr-privacy-note"]')?.textContent).toContain(
+      'Keep this QR code private'
+    );
+
+    // Switch ShareAccessToggle to plain link only (second radio option)
+    const radios = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(radios.length).toBe(2);
+    await act(async () => {
+      radios[1]?.click();
+    });
+
+    const plainPath = document.body
+      .querySelector('svg[role="img"][aria-label="QR code for archive link"] path')
+      ?.getAttribute('d');
+    expect(plainPath).toBeTruthy();
+    expect(plainPath).not.toBe(invitePath);
+    expect(document.body.querySelector('[data-testid="qr-privacy-note"]')).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+
+    // Also verify NativeShareActions renders QrCodeDisclosure
+    Object.defineProperty(navigator, 'share', {
+      value: vi.fn().mockResolvedValue(undefined),
+      configurable: true,
+    });
+    const nativeRoot = createRoot(container);
+    await act(async () => {
+      nativeRoot.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={publicBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-alder"
+              pageTitle="Arthur Alder"
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    const nativeQrToggle = document.body.querySelector<HTMLButtonElement>('[data-testid="qr-code-toggle"]');
+    expect(nativeQrToggle).not.toBeNull();
+    expect(nativeQrToggle?.disabled).toBe(false);
+    await act(async () => {
+      nativeQrToggle?.click();
+    });
+    expect(document.body.querySelector('svg[role="img"]')).not.toBeNull();
+
+    await act(async () => {
+      nativeRoot.unmount();
+    });
+    container.remove();
+  });
 });

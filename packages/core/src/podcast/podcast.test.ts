@@ -955,5 +955,25 @@ describe('podcast episode extraction and RSS serialization', () => {
       )
     ).toBeNull();
     expect(buildNarrativePlainTextTranscript({ ...narrative, body_md: '   ' }, null)).toBeNull();
+
+    // Negative/non-finite durations clamp end >= start in WebVTT and blank chapter titles fall back safely
+    const malformedBeatStory: DocumentaryStory = {
+      ...story,
+      beats: [
+        {
+          id: 'b-bad',
+          title: '   ',
+          startMs: 10_000,
+          durationMs: -5_000,
+          narration: 'Clamped cue.',
+          caption: 'Cap',
+          citationIds: [],
+        },
+      ],
+    };
+    expect(buildDocumentaryChapterRecords(malformedBeatStory, null)[0]?.title).toBe('Chapter 1');
+    expect(buildDocumentaryWebVtt(malformedBeatStory, null)).toContain(
+      '00:00:10.000 --> 00:00:10.000\nClamped cue.'
+    );
   });
 });

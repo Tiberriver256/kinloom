@@ -1,4 +1,4 @@
-import type { KinloomSiteConfig, MediaStore, StoredMediaObject } from '@kinloom/core';
+import type { AssetHandler, KinloomSiteConfig, MediaStore, StoredMediaObject } from '@kinloom/core';
 import { isSafeRelativeMediaKey, matchesMagicBytesForMime } from './mediaService.js';
 
 export const MAX_OG_VIGNETTE_BYTES = 2 * 1024 * 1024;
@@ -259,4 +259,72 @@ export async function resolveVignetteDataUri(
     return undefined;
   }
   return resolveFirstValidVignetteFromCandidates([candidateKeys], mediaStore, maxBytes);
+}
+
+/**
+ * Resolves a static story raster asset via `assetHandler` as a base64 data URI.
+ * Strictly blocks external URLs (SSRF prevention), validates relative paths via
+ * `normalizeVignetteCandidateKeys`, restricts to resvg-decodable raster formats (JPEG/PNG),
+ * verifies magic bytes, and enforces `maxBytes` (2 MiB default).
+ */
+export async function resolveAssetVignetteDataUri(
+  candidateUrl: string | null | undefined,
+  assetHandler: AssetHandler | undefined,
+  origin: string,
+  maxBytes: number = MAX_OG_VIGNETTE_BYTES
+): Promise<string | undefined> {
+  if (!assetHandler || !candidateUrl) {
+    return undefined;
+  }
+  const candidateKeys = normalizeVignetteCandidateKeys(candidateUrl);
+  if (!candidateKeys) {
+    return undefined;
+  }
+  const trimmed = candidateUrl.trim();
+  const normalizedPath = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
+  if (!normalizedPath) {
+    return undefined;
+  }
+
+  let response: Response;
+  try {
+    const baseOrigin = new URL(origin).origin;
+    const assetUrl = new URL(`/${normalizedPath}`, baseOrigin);
+    if (assetUrl.origin !== baseOrigin) {
+      return undefined;
+    }
+    response = await assetHandler.fetch(new Request(assetUrl.toString(), { method: 'GET' }));
+  } catch {
+    return undefined;
+  }
+
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+
+  const contentType = response.headers.get('content-type') ?? '';
+  const normalizedMime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!ALLOWED_VIGNETTE_MIMES.has(normalizedMime)) {
+    await response.body.cancel().catch(() => undefined);
+    return undefined;
+  }
+
+  const contentLengthHeader = response.headers.get('content-length');
+  if (contentLengthHeader !== null) {
+    const parsedLength = Number(contentLengthHeader);
+    if (Number.isFinite(parsedLength) && (parsedLength <= 0 || parsedLength > maxBytes)) {
+      await response.body.cancel().catch(() => undefined);
+      return undefined;
+    }
+  }
+
+  const bytes = await readStreamWithLimit(response.body, maxBytes);
+  if (!bytes || bytes.byteLength === 0) {
+    return undefined;
+  }
+  if (!matchesMagicBytesForMime(normalizedMime, bytes)) {
+    return undefined;
+  }
+  return `data:${normalizedMime};base64,${bytesToBase64(bytes)}`;
 }

@@ -2,6 +2,7 @@ import {
   type AssetHandler,
   type CallerPrincipal,
   type Clock,
+  collectLivingEventMediaUrls,
   type EntityReadStore,
   formatDeceasedLifespan,
   formatEvidenceTabLabel,
@@ -31,6 +32,7 @@ import {
   MAX_OG_VIGNETTE_BYTES,
   normalizeBoundedCacheSegment,
   normalizeVignetteCandidateKeys,
+  resolveAssetVignetteDataUri,
   resolveFirstValidVignetteFromCandidates,
   resolveVignetteDataUri,
 } from '../../services/ogImageHelpers.js';
@@ -918,16 +920,157 @@ function renderEvidenceOgCardSvg(
   });
 }
 
+async function loadLivingLinkedMediaKeySet(
+  repository: OgEntityStore,
+  livingIds: ReadonlySet<string>
+): Promise<ReadonlySet<string>> {
+  if (livingIds.size === 0) {
+    return new Set<string>();
+  }
+  const loaded =
+    typeof repository.loadActiveEntitiesByTypes === 'function'
+      ? await repository.loadActiveEntitiesByTypes(['person', 'media', 'event'])
+      : typeof repository.loadActiveSnapshot === 'function'
+        ? await repository.loadActiveSnapshot()
+        : null;
+  if (!loaded) {
+    return new Set<string>();
+  }
+
+  const blocked = new Set<string>();
+  const addBlockedPaths = (rawPaths: readonly (string | null | undefined)[]): void => {
+    for (const rawPath of rawPaths) {
+      const keys = normalizeVignetteCandidateKeys(rawPath);
+      if (keys) {
+        for (const key of keys) {
+          blocked.add(key);
+        }
+      }
+    }
+  };
+
+  for (const row of loaded.entities) {
+    if (row.deleted_at !== null) {
+      continue;
+    }
+    if (row.entity_type === 'person' && livingIds.has(row.entity_id)) {
+      const portraitUrl = typeof row.data['portrait_url'] === 'string' ? row.data['portrait_url'] : null;
+      const thumbUrl = typeof row.data['thumb_url'] === 'string' ? row.data['thumb_url'] : null;
+      addBlockedPaths([portraitUrl, thumbUrl]);
+      continue;
+    }
+    if (row.entity_type === 'event') {
+      addBlockedPaths(collectLivingEventMediaUrls(row.data, livingIds));
+      continue;
+    }
+    if (row.entity_type !== 'media') {
+      continue;
+    }
+    const parsed = safeParseEntityPayload('media', row.data);
+    if (!parsed.success) {
+      continue;
+    }
+    if (!getMediaPersonIds(parsed.data).some((pid) => livingIds.has(pid))) {
+      continue;
+    }
+    addBlockedPaths([parsed.data.file, parsed.data.thumb_file, parsed.data.poster_url]);
+  }
+  return blocked;
+}
+
+async function resolveStoryVignetteDataUri(params: {
+  story: OgStoryMetadataInput;
+  siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+  refYear?: number | undefined;
+}): Promise<{ readonly dataUri: string; readonly align: 'top' | 'center' } | null> {
+  const { story, siteConfig, repository, mediaStore, assetHandler, origin, refYear } = params;
+  const coverCandidates = story.coverMediaCandidates ?? [];
+
+  if (coverCandidates.length > 0 && (mediaStore || assetHandler)) {
+    const livingIds =
+      typeof repository.getLivingPersonIds === 'function' ? await repository.getLivingPersonIds() : null;
+    let cachedLivingMediaKeys: ReadonlySet<string> | null = null;
+
+    const isCandidateLinkedToLiving = async (
+      candidate: string,
+      candidateKeys: readonly string[]
+    ): Promise<boolean> => {
+      if (typeof repository.isMediaUrlLinkedToLiving === 'function') {
+        return repository.isMediaUrlLinkedToLiving(candidate);
+      }
+      if (
+        typeof repository.isMediaUrlLinkedToLivingPerson === 'function' &&
+        livingIds &&
+        livingIds.size > 0
+      ) {
+        return repository.isMediaUrlLinkedToLivingPerson(candidate, livingIds);
+      }
+      if (livingIds && livingIds.size > 0) {
+        if (cachedLivingMediaKeys === null) {
+          cachedLivingMediaKeys = await loadLivingLinkedMediaKeySet(repository, livingIds);
+        }
+        return candidateKeys.some((key) => cachedLivingMediaKeys?.has(key) === true);
+      }
+      return false;
+    };
+
+    for (const candidate of coverCandidates) {
+      const candidateKeys = normalizeVignetteCandidateKeys(candidate);
+      if (!candidateKeys) {
+        continue;
+      }
+      if (await isCandidateLinkedToLiving(candidate, candidateKeys)) {
+        continue;
+      }
+      if (mediaStore) {
+        const fromMediaStore = await resolveFirstValidVignetteFromCandidates(
+          [candidateKeys],
+          mediaStore,
+          MAX_OG_VIGNETTE_BYTES
+        );
+        if (fromMediaStore) {
+          return { dataUri: fromMediaStore, align: 'center' };
+        }
+      }
+      if (assetHandler) {
+        const fromAsset = await resolveAssetVignetteDataUri(
+          candidate,
+          assetHandler,
+          origin,
+          MAX_OG_VIGNETTE_BYTES
+        );
+        if (fromAsset) {
+          return { dataUri: fromAsset, align: 'center' };
+        }
+      }
+    }
+  }
+
+  if (story.person && !isOgPersonRedacted(story.person, siteConfig.privacy, refYear)) {
+    const portraitDataUri = await resolvePersonPortraitVignetteDataUri(story.person, repository, mediaStore);
+    if (portraitDataUri) {
+      return { dataUri: portraitDataUri, align: 'top' };
+    }
+  }
+
+  return null;
+}
+
 async function renderStoryOgCardSvg(params: {
   slug: string;
   prefetchedStory?: OgStoryMetadataInput | null | undefined;
   siteConfig: KinloomSiteConfig;
   repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
   assetHandler?: AssetHandler | undefined;
   origin: string;
   refYear?: number | undefined;
-}): Promise<string> {
-  const { slug, prefetchedStory, siteConfig, repository, assetHandler, origin, refYear } = params;
+}): Promise<ResolvedOgCardSvg> {
+  const { slug, prefetchedStory, siteConfig, repository, mediaStore, assetHandler, origin, refYear } = params;
   const story =
     prefetchedStory !== undefined
       ? prefetchedStory
@@ -943,12 +1086,21 @@ async function renderStoryOgCardSvg(params: {
           return resolvedStory.status === 'ok' ? resolvedStory.story : null;
         })();
   if (!story) {
-    return renderSiteCardSvg(siteConfig);
+    return { svg: renderSiteCardSvg(siteConfig), renderSvgWithoutVignette: null };
   }
   const spec = resolveBrandSpec(siteConfig);
   const storyTitle = story.title.trim() || 'Family Story';
   const subtitle = story.summary?.trim() || 'Illustrated family narrative';
-  return renderOgCardSvg({
+  const vignette = await resolveStoryVignetteDataUri({
+    story,
+    siteConfig,
+    repository,
+    mediaStore,
+    assetHandler,
+    origin,
+    refYear,
+  });
+  const baseCardOptions = {
     kicker: `${spec.title} · Story`,
     title: storyTitle,
     subtitle,
@@ -956,7 +1108,15 @@ async function renderStoryOgCardSvg(params: {
     footerCredit: spec.footerCredit,
     surface: spec.surface,
     accent: spec.accent,
-  });
+    vignetteAlign: vignette?.align ?? ('center' as const),
+  };
+  return {
+    svg: renderOgCardSvg({
+      ...baseCardOptions,
+      ...(vignette ? { vignetteDataUri: vignette.dataUri } : {}),
+    }),
+    renderSvgWithoutVignette: vignette ? () => renderOgCardSvg(baseCardOptions) : null,
+  };
 }
 
 async function renderRecipeOgCardSvg(params: {
@@ -1189,18 +1349,16 @@ async function resolveDynamicOgCardSvg(params: {
         renderSvgWithoutVignette: null,
       };
     case 'story':
-      return {
-        svg: await renderStoryOgCardSvg({
-          slug: parsed.slug,
-          prefetchedStory: prefetched.story,
-          siteConfig,
-          repository,
-          assetHandler,
-          origin,
-          refYear,
-        }),
-        renderSvgWithoutVignette: null,
-      };
+      return renderStoryOgCardSvg({
+        slug: parsed.slug,
+        prefetchedStory: prefetched.story,
+        siteConfig,
+        repository,
+        mediaStore,
+        assetHandler,
+        origin,
+        refYear,
+      });
     case 'recipes':
       return { svg: renderGenericRecipesCardSvg(siteConfig), renderSvgWithoutVignette: null };
     case 'books':

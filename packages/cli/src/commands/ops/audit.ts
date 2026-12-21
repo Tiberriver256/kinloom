@@ -109,6 +109,7 @@ async function runInProcessIntegrateDryRun(params: {
       dryRun: true,
       preloadedRepo: params.preloadedRepo,
       preparsedPatch: params.preparsedPatch,
+      skipValidation: true,
     });
     return {
       ok: res.ok,

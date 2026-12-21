@@ -1260,7 +1260,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     expect(mapDom.textContent).not.toContain('Journey Stops');
   });
 
-  it('invokes window.print() from Print Story and renders aria-hidden print booklets for documentary, scroll, and map stories', async () => {
+  it('mounts StoryPrintBooklet lazily on print triggers and unmounts on afterprint across documentary, scroll, and map stories', async () => {
     const printSpy = vi.fn();
     const origPrint = window.print;
     Object.defineProperty(window, 'print', {
@@ -1270,9 +1270,12 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
 
     try {
-      // 1. Documentary story print button + full-story booklet
+      // 1. Documentary story: absent on initial screen render, mounts on Print Story, unmounts on afterprint
       const docDom = await renderAt('/stories/ada-engine-film');
       await waitForCondition(() => (docDom.textContent ?? '').includes('Opening Scene'));
+
+      expect(docDom.querySelector('[data-story-print-booklet]')).toBeNull();
+      expect(docDom.querySelectorAll('img')).toHaveLength(1);
 
       const printBtn = Array.from(docDom.querySelectorAll('button')).find(
         (b) => b.textContent === 'Print Story'
@@ -1281,7 +1284,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
       await act(async () => {
         printBtn?.click();
       });
-      expect(printSpy).toHaveBeenCalledTimes(1);
 
       const docBooklet = docDom.querySelector<HTMLElement>('[data-story-print-booklet="documentary"]');
       expect(docBooklet).not.toBeNull();
@@ -1302,20 +1304,38 @@ describe('storiesUiPlugin behavioral rendering', () => {
       expect(docImg?.getAttribute('src')).toBe('https://archive.example/note-g.png');
       expect(docImg?.getAttribute('loading')).toBeNull();
 
+      await act(async () => {
+        docImg?.dispatchEvent(new Event('load'));
+        await Promise.resolve();
+      });
+      expect(printSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        window.dispatchEvent(new Event('afterprint'));
+      });
+      expect(docDom.querySelector('[data-story-print-booklet]')).toBeNull();
+
       act(() => {
         root?.unmount();
       });
       container?.remove();
 
-      // 2. Scroll story print booklet + print-hide on Focus/Viewing buttons + draft toast print-hide
+      // 2. Scroll story print booklet via beforeprint + print-hide on Focus/Viewing buttons + draft toast print-hide
       const scrollDom = await renderAt('/stories/ada-letters-scroll');
       await waitForCondition(() => (scrollDom.textContent ?? '').includes('Letters in Ink'));
+
+      expect(scrollDom.querySelector('[data-story-print-booklet]')).toBeNull();
+      expect(scrollDom.querySelectorAll('img')).toHaveLength(1);
 
       const scrollFocusBtns = scrollDom.querySelectorAll('[data-beat-index] button');
       expect(scrollFocusBtns.length).toBe(2);
       for (const btn of scrollFocusBtns) {
         expect(btn.className).toContain('print-hide');
       }
+
+      act(() => {
+        window.dispatchEvent(new Event('beforeprint'));
+      });
 
       const scrollBooklet = scrollDom.querySelector<HTMLElement>('[data-story-print-booklet="scroll"]');
       expect(scrollBooklet).not.toBeNull();
@@ -1336,6 +1356,11 @@ describe('storiesUiPlugin behavioral rendering', () => {
       const scrollImg = scrollBooklet?.querySelector('img');
       expect(scrollImg?.getAttribute('src')).toBe('https://archive.example/letter.png');
       expect(scrollImg?.getAttribute('loading')).toBeNull();
+
+      await act(async () => {
+        window.dispatchEvent(new Event('afterprint'));
+      });
+      expect(scrollDom.querySelector('[data-story-print-booklet]')).toBeNull();
 
       // Saving a draft updates booklet and marks toast print-hide
       const editBtn = Array.from(scrollDom.querySelectorAll('button')).find(
@@ -1362,6 +1387,13 @@ describe('storiesUiPlugin behavioral rendering', () => {
       const mapDom = await renderAt('/stories/ada-england-map');
       await waitForCondition(() => (mapDom.textContent ?? '').includes('Across England'));
 
+      expect(mapDom.querySelector('[data-story-print-booklet]')).toBeNull();
+      expect(mapDom.querySelectorAll('img')).toHaveLength(1);
+
+      act(() => {
+        window.dispatchEvent(new Event('beforeprint'));
+      });
+
       const mapBooklet = mapDom.querySelector<HTMLElement>('[data-story-print-booklet="map"]');
       expect(mapBooklet).not.toBeNull();
       expect(mapBooklet?.getAttribute('aria-hidden')).toBe('true');
@@ -1385,6 +1417,11 @@ describe('storiesUiPlugin behavioral rendering', () => {
       expect(mapImg?.getAttribute('src')).toBe('https://archive.example/piccadilly.png');
       expect(mapImg?.getAttribute('loading')).toBeNull();
 
+      await act(async () => {
+        window.dispatchEvent(new Event('afterprint'));
+      });
+      expect(mapDom.querySelector('[data-story-print-booklet]')).toBeNull();
+
       act(() => {
         root?.unmount();
       });
@@ -1402,10 +1439,232 @@ describe('storiesUiPlugin behavioral rendering', () => {
       };
       const noCapDom = await renderAt('/stories/no-caption-doc', { stories: [noCaptionDoc] });
       await waitForCondition(() => (noCapDom.textContent ?? '').includes('Opening Scene'));
+      expect(noCapDom.querySelector('[data-story-print-booklet]')).toBeNull();
+      act(() => {
+        window.dispatchEvent(new Event('beforeprint'));
+      });
       const noCapBooklet = noCapDom.querySelector<HTMLElement>('[data-story-print-booklet="documentary"]');
       expect(noCapBooklet?.querySelector('figcaption')).toBeNull();
       expect(noCapBooklet?.querySelector('img')).not.toBeNull();
     } finally {
+      Object.defineProperty(window, 'print', {
+        configurable: true,
+        writable: true,
+        value: origPrint,
+      });
+    }
+  });
+
+  it('keeps multi-beat screen loads at 1 img, responds to matchMedia(print), and awaits pending booklet images before window.print()', async () => {
+    const printSpy = vi.fn();
+    const origPrint = window.print;
+    const origMatchMedia = window.matchMedia;
+    const origCompleteDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete');
+    const mediaListeners = new Set<(event: MediaQueryListEvent) => void>();
+
+    Object.defineProperty(window, 'print', {
+      configurable: true,
+      writable: true,
+      value: printSpy,
+    });
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          mediaListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          mediaListeners.delete(listener);
+        },
+      })),
+    });
+
+    const multiMediaDoc: DocumentaryStory = {
+      ...DOC_STORY,
+      id: 'story-doc-multi-img',
+      slug: 'multi-img-doc',
+      beats: [
+        {
+          ...DOC_STORY.beats[0]!,
+          id: 'mb1',
+          media: { asset: 'https://archive.example/beat-1.png', alt: 'Beat 1' },
+        },
+        {
+          ...DOC_STORY.beats[1]!,
+          id: 'mb2',
+          media: { asset: 'https://archive.example/beat-2.png', alt: 'Beat 2' },
+        },
+        {
+          ...DOC_STORY.beats[1]!,
+          id: 'mb3',
+          title: 'Final Plate',
+          media: { asset: 'https://archive.example/beat-3.png', alt: 'Beat 3' },
+        },
+      ],
+    };
+
+    try {
+      const dom = await renderAt('/stories/multi-img-doc', { stories: [multiMediaDoc] });
+      await waitForCondition(() => (dom.textContent ?? '').includes('Opening Scene'));
+
+      // Initial screen render mounts only the 1 active beat <img> and 0 print booklet nodes
+      expect(dom.querySelector('[data-story-print-booklet]')).toBeNull();
+      expect(dom.querySelectorAll('img')).toHaveLength(1);
+
+      // matchMedia('print') change mounts and unmounts the booklet
+      act(() => {
+        for (const listener of mediaListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      const mediaBooklet = dom.querySelector<HTMLElement>('[data-story-print-booklet="documentary"]');
+      expect(mediaBooklet).not.toBeNull();
+      expect(mediaBooklet?.querySelectorAll('img')).toHaveLength(3);
+
+      act(() => {
+        for (const listener of mediaListeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      expect(dom.querySelector('[data-story-print-booklet]')).toBeNull();
+
+      // Simulate pending (incomplete) booklet images during Print Story click
+      Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+        configurable: true,
+        get: () => false,
+      });
+
+      const printBtn = Array.from(dom.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Print Story'
+      );
+      expect(printBtn).toBeDefined();
+
+      await act(async () => {
+        printBtn?.click();
+      });
+
+      const booklet = dom.querySelector<HTMLElement>('[data-story-print-booklet="documentary"]');
+      expect(booklet).not.toBeNull();
+      const imgs = Array.from(booklet?.querySelectorAll('img') ?? []);
+      expect(imgs).toHaveLength(3);
+      // Must wait for pending images before calling window.print()
+      expect(printSpy).not.toHaveBeenCalled();
+
+      // Re-entrant click while awaiting images must not trigger duplicate print calls
+      await act(async () => {
+        printBtn?.click();
+      });
+      expect(printSpy).not.toHaveBeenCalled();
+
+      // matchMedia('print') firing matches: false while awaiting images must NOT unmount the booklet
+      act(() => {
+        for (const listener of mediaListeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      expect(dom.querySelector('[data-story-print-booklet="documentary"]')).not.toBeNull();
+
+      // Resolve images via mix of load and error events
+      await act(async () => {
+        imgs[0]?.dispatchEvent(new Event('load'));
+        imgs[1]?.dispatchEvent(new Event('error'));
+        await Promise.resolve();
+      });
+      expect(printSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        imgs[2]?.dispatchEvent(new Event('load'));
+        await Promise.resolve();
+      });
+      expect(printSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        window.dispatchEvent(new Event('afterprint'));
+      });
+      expect(dom.querySelector('[data-story-print-booklet]')).toBeNull();
+
+      // Timeout fallback: if images never load, window.print() still runs after 3000 ms
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          printBtn?.click();
+        });
+        expect(printSpy).toHaveBeenCalledTimes(1);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000);
+        });
+        expect(printSpy).toHaveBeenCalledTimes(2);
+
+        // Unmounting while awaiting images aborts the pending print call
+        await act(async () => {
+          window.dispatchEvent(new Event('afterprint'));
+        });
+        await act(async () => {
+          printBtn?.click();
+        });
+        act(() => {
+          root?.unmount();
+        });
+        container?.remove();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000);
+        });
+        expect(printSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // Already-complete images invoke window.print() immediately without waiting
+      Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+        configurable: true,
+        get: () => true,
+      });
+      const cachedDom = await renderAt('/stories/multi-img-doc', { stories: [multiMediaDoc] });
+      await waitForCondition(() => (cachedDom.textContent ?? '').includes('Opening Scene'));
+      const cachedPrintBtn = Array.from(cachedDom.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Print Story'
+      );
+      await act(async () => {
+        cachedPrintBtn?.click();
+      });
+      expect(printSpy).toHaveBeenCalledTimes(3);
+
+      // Initial mount under active print media (e.g. emulateMedia({ media: 'print' })) mounts booklet immediately
+      act(() => {
+        root?.unmount();
+      });
+      container?.remove();
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: vi.fn((query: string) => ({
+          matches: query === 'print',
+          media: query,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        })),
+      });
+      const emulatedPrintDom = await renderAt('/stories/multi-img-doc', { stories: [multiMediaDoc] });
+      await waitForCondition(() => (emulatedPrintDom.textContent ?? '').includes('Opening Scene'));
+      const emulatedBooklet = emulatedPrintDom.querySelector<HTMLElement>(
+        '[data-story-print-booklet="documentary"]'
+      );
+      expect(emulatedBooklet).not.toBeNull();
+      expect(emulatedBooklet?.querySelectorAll('img')).toHaveLength(3);
+    } finally {
+      if (origCompleteDesc) {
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', origCompleteDesc);
+      } else {
+        delete (HTMLImageElement.prototype as { complete?: boolean }).complete;
+      }
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
       Object.defineProperty(window, 'print', {
         configurable: true,
         writable: true,

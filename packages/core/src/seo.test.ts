@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { compileLivingNamePattern } from './privacy.js';
 import { parseKinloomConfig } from './schemas/config.js';
 import type { Narrative, Place, RawEvent, RawPerson } from './schemas/entities.js';
 import {
+  buildArticleJsonLd,
   buildCanonicalRouteUrl,
   buildPersonJsonLd,
   buildPlaceJsonLd,
@@ -789,5 +791,206 @@ describe('Schema.org Recipe JSON-LD builders', () => {
     const parsed = JSON.parse(jsonMatch?.[1] ?? '{}') as Record<string, unknown>;
     expect(parsed['@type']).toBe('Recipe');
     expect(parsed['name']).toBe('Tart </script><img src=x>');
+  });
+});
+
+describe('Schema.org Article JSON-LD builders', () => {
+  it('emits valid Schema.org Article JSON-LD for public stories with deceased subject, author, datePublished, and image', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const deceased = makePerson({
+      id: 'per_arthur',
+      slug: 'arthur-alder',
+      full_name: 'Arthur Alder',
+      birth_edtf: '1850',
+      death_edtf: '1922',
+    });
+
+    const jsonLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'story', slug: 'harbor-crossing' },
+      canonicalUrl: 'https://archive.example.com/stories/harbor-crossing',
+      imageUrl: 'https://archive.example.com/og/story/harbor-crossing.png',
+      referenceYear: 2026,
+      story: {
+        title: 'Harbor Crossing',
+        description: 'Arthur Alder crossed Lake Erie in 1874.',
+        publishedAt: '2026-03-15T12:00:00Z',
+        author: 'Clara Alder',
+        subjectPerson: deceased,
+      },
+    });
+
+    expect(jsonLd).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'Article',
+      headline: 'Harbor Crossing',
+      url: 'https://archive.example.com/stories/harbor-crossing',
+      description: 'Arthur Alder crossed Lake Erie in 1874.',
+      image: 'https://archive.example.com/og/story/harbor-crossing.png',
+      datePublished: '2026-03-15T12:00:00Z',
+      author: { '@type': 'Person', name: 'Clara Alder' },
+      about: { '@type': 'Person', name: 'Arthur Alder' },
+    });
+  });
+
+  it('scrubs living names, omits living authors and subjects, and falls back to WebSite when redacted or missing', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const living = makePerson({
+      id: 'per_sidney',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      is_living: true,
+      birth_edtf: '1992',
+      death_edtf: '',
+    });
+    const livingPattern = compileLivingNamePattern(['Sidney Jones']);
+
+    const scrubbedLd = buildArticleJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/stories/harbor-notes',
+      referenceYear: 2026,
+      story: {
+        title: 'Harbor Notes with Sidney Jones',
+        description: 'Collected by Sidney Jones in 2025.',
+        publishedAt: '2026-03-15',
+        author: 'Sidney Jones',
+        subjectPerson: living,
+        livingNamePattern: livingPattern,
+      },
+    });
+
+    expect(scrubbedLd).not.toBeNull();
+    expect(scrubbedLd?.['@type']).toBe('Article');
+    expect(scrubbedLd?.['headline']).toBe('Harbor Notes with Living');
+    expect(scrubbedLd?.['description']).toBe('Collected by Living in 2025.');
+    expect(scrubbedLd?.['author']).toBeUndefined();
+    expect(scrubbedLd?.['about']).toBeUndefined();
+    expect(JSON.stringify(scrubbedLd)).not.toContain('Sidney Jones');
+
+    const redactedFallback = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'story', slug: 'redacted-story' },
+      canonicalUrl: 'https://archive.example.com/stories/redacted-story',
+      story: {
+        title: 'Private Story',
+        redacted: true,
+      },
+    });
+    expect(redactedFallback['@type']).toBe('WebSite');
+    expect(JSON.stringify(redactedFallback)).not.toContain('Private Story');
+
+    const missingFallback = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'story', slug: 'missing-story' },
+      canonicalUrl: 'https://archive.example.com/stories/missing-story',
+    });
+    expect(missingFallback['@type']).toBe('WebSite');
+  });
+
+  it('handles empty headlines, authorPerson fallback/redaction, and omitted optional fields in buildArticleJsonLd', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const deceasedAuthor = makePerson({
+      id: 'per_clara',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+      birth_edtf: '1855',
+      death_edtf: '1930',
+    });
+    const livingAuthor = makePerson({
+      id: 'per_living_author',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      is_living: true,
+      birth_edtf: '1990',
+      death_edtf: '',
+    });
+    const livingPattern = compileLivingNamePattern(['Alex Garcia']);
+
+    // Empty / whitespace headline returns null
+    expect(
+      buildArticleJsonLd({
+        siteConfig,
+        canonicalUrl: 'https://archive.example.com/stories/empty',
+        story: { title: '   ' },
+      })
+    ).toBeNull();
+
+    // Minimal story with deceased authorPerson and no description/image/datePublished
+    const minimalWithAuthorPerson = buildArticleJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/stories/minimal',
+      story: {
+        title: 'Minimal Story',
+        authorPerson: deceasedAuthor,
+      },
+    });
+    expect(minimalWithAuthorPerson).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'Article',
+      headline: 'Minimal Story',
+      url: 'https://archive.example.com/stories/minimal',
+      author: { '@type': 'Person', name: 'Clara Alder' },
+    });
+
+    // Deceased authorPerson with blank full_name falls back to story.author
+    const fallbackAuthorLd = buildArticleJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/stories/fallback-author',
+      story: {
+        title: 'Fallback Author Story',
+        author: 'Clara Alder',
+        authorPerson: { ...deceasedAuthor, full_name: '   ' },
+        livingNamePattern: livingPattern,
+      },
+    });
+    expect(fallbackAuthorLd?.['author']).toEqual({ '@type': 'Person', name: 'Clara Alder' });
+
+    // Deceased authorPerson whose name matches livingNamePattern or 'Living' is omitted; living authorPerson is omitted
+    const scrubbedAuthorPersonLd = buildArticleJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/stories/scrubbed-author',
+      story: {
+        title: 'Scrubbed Author Story',
+        authorPerson: { ...deceasedAuthor, full_name: 'Alex Garcia' },
+        subjectPerson: { ...deceasedAuthor, full_name: 'Alex Garcia' },
+        livingNamePattern: livingPattern,
+      },
+    });
+    expect(scrubbedAuthorPersonLd?.['author']).toBeUndefined();
+    expect(scrubbedAuthorPersonLd?.['about']).toBeUndefined();
+
+    const livingAuthorPersonLd = buildArticleJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/stories/living-author',
+      story: {
+        title: 'Living Author Story',
+        authorPerson: livingAuthor,
+      },
+    });
+    expect(livingAuthorPersonLd?.['author']).toBeUndefined();
+  });
+
+  it('escapes script-terminating characters and line separators in Article JSON-LD via renderJsonLdScriptTag', () => {
+    const ld = buildArticleJsonLd({
+      canonicalUrl: 'https://archive.example.com/stories/xss-story',
+      story: {
+        title: 'Crossing </script><img src=x> & Notes',
+        description: 'Line\u2028Break\u2029</script>',
+        author: 'Clara <script> Alder',
+      },
+    });
+    expect(ld).not.toBeNull();
+    const tag = renderJsonLdScriptTag(ld ?? {});
+    expect(tag).not.toContain('</script><img');
+    expect(tag).toContain('\\u003c/script\\u003e');
+    expect(tag).toContain('\\u0026');
+    expect(tag).toContain('\\u2028');
+    expect(tag).toContain('\\u2029');
+    const jsonMatch = tag.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    const parsed = JSON.parse(jsonMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(parsed['@type']).toBe('Article');
+    expect(parsed['headline']).toBe('Crossing </script><img src=x> & Notes');
   });
 });

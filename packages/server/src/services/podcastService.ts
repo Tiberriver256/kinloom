@@ -61,7 +61,7 @@ import {
   resolveFeedReferenceYear,
   stripTrailingSlashes,
 } from './feedHelpers.js';
-import type { MediaService } from './mediaService.js';
+import { isMediaBlobLinkedToLiving, type MediaService } from './mediaService.js';
 import { computeOgBrandConfigHash, DEFAULT_OG_RASTERIZE_TIMEOUT_MS } from './ogImageHelpers.js';
 import { signPodcastToken, verifyPodcastToken } from './podcastToken.js';
 
@@ -131,6 +131,7 @@ const VALID_KIND_SET = new Set<string>(PODCAST_EPISODE_KINDS);
 const PODCAST_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'narrative'];
 const SAFE_STORY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
 const MAX_AUDIO_HEAD_CONCURRENCY = 8;
+const ALLOWED_PODCAST_ARTWORK_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 async function runWithConcurrency<T>(
   items: readonly T[],
@@ -319,11 +320,43 @@ export class PodcastService {
 
         const survivingIds = new Set(episodes.map((ep) => ep.narrativeId));
         const eligibleAudioKeys = new Set(episodes.map((ep) => ep.mediaKey));
+
+        // Defense-in-depth living-person privacy fence: never emit or serve artwork linked to a living person
+        // (e.g. a group photo referenced by a documentary beat) in RSS, chapters JSON, or /api/podcast/image/*.
+        const candidateArtworkKeys = new Set<string>();
+        for (const ep of episodes) {
+          if (ep.artworkMediaKey) {
+            candidateArtworkKeys.add(ep.artworkMediaKey);
+          }
+        }
+        for (const [episodeId, chapters] of extractedExtras.chaptersByEpisodeId) {
+          if (!survivingIds.has(episodeId)) {
+            continue;
+          }
+          for (const chapter of chapters) {
+            if (chapter.imgMediaKey) {
+              candidateArtworkKeys.add(chapter.imgMediaKey);
+            }
+          }
+        }
+        const livingLinkedArtworkKeys = new Set<string>();
+        await runWithConcurrency([...candidateArtworkKeys], MAX_AUDIO_HEAD_CONCURRENCY, async (artKey) => {
+          if (await isMediaBlobLinkedToLiving(this.repository, `/media/${artKey}`)) {
+            livingLinkedArtworkKeys.add(artKey);
+          }
+        });
+
+        const safeEpisodes: PodcastEpisode[] = episodes.map((ep) =>
+          ep.artworkMediaKey && livingLinkedArtworkKeys.has(ep.artworkMediaKey)
+            ? { ...ep, artworkMediaKey: null }
+            : ep
+        );
+
         const eligibleArtworkKeys = new Set<string>();
         const chaptersByEpisodeId = new Map<string, readonly PodcastChapterRecord[]>();
         const transcriptsByEpisodeId = new Map<string, PodcastTranscriptRecord>();
 
-        for (const ep of episodes) {
+        for (const ep of safeEpisodes) {
           if (ep.artworkMediaKey) {
             eligibleArtworkKeys.add(ep.artworkMediaKey);
           }
@@ -332,8 +365,14 @@ export class PodcastService {
           if (!survivingIds.has(episodeId)) {
             continue;
           }
-          chaptersByEpisodeId.set(episodeId, chapters);
-          for (const chapter of chapters) {
+          const safeChapters = chapters.map((chapter): PodcastChapterRecord => {
+            if (chapter.imgMediaKey && livingLinkedArtworkKeys.has(chapter.imgMediaKey)) {
+              return { startTime: chapter.startTime, title: chapter.title };
+            }
+            return chapter;
+          });
+          chaptersByEpisodeId.set(episodeId, safeChapters);
+          for (const chapter of safeChapters) {
             if (chapter.imgMediaKey) {
               eligibleArtworkKeys.add(chapter.imgMediaKey);
             }
@@ -346,7 +385,7 @@ export class PodcastService {
         }
 
         return {
-          episodes,
+          episodes: safeEpisodes,
           eligibleAudioKeys,
           eligibleArtworkKeys,
           chaptersByEpisodeId,
@@ -560,23 +599,12 @@ export class PodcastService {
     readonly authenticatedUserEmail: string | null;
     readonly headOnly: boolean;
   }): Promise<PodcastArtworkResult> {
-    let isAuthenticatedUser = params.authenticatedUserEmail !== null;
-
-    if (params.token !== null && params.token.trim().length > 0) {
-      await this.verifyFeedToken({
-        token: params.token,
-        expectedOrigin: params.origin,
-      });
-      isAuthenticatedUser = true;
-    } else if (this.mode === 'private' && !isAuthenticatedUser) {
-      throw new KinloomHttpError(
-        401,
-        'UNAUTHORIZED',
-        'Authentication or a valid podcast feed token is required for private archive podcast artwork.'
-      );
-    }
-
-    const isPrivateCache = this.mode === 'private' || isAuthenticatedUser;
+    const { isPrivateCache } = await this.assertReadAccess({
+      origin: params.origin,
+      token: params.token,
+      authenticatedUserEmail: params.authenticatedUserEmail,
+      resourceLabel: 'podcast artwork',
+    });
 
     if (this.ogImageRasterizer) {
       if (this.artworkPngCache) {
@@ -729,6 +757,14 @@ export class PodcastService {
       key: normalizedKey,
       rangeHeader: params.rangeHeader,
     });
+
+    const normalizedMime = mediaResult.object.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!ALLOWED_PODCAST_ARTWORK_MIMES.has(normalizedMime)) {
+      if (mediaResult.object.body instanceof ReadableStream) {
+        void mediaResult.object.body.cancel().catch(() => {});
+      }
+      throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast episode artwork was not found.');
+    }
 
     return {
       status: mediaResult.status,

@@ -1783,4 +1783,198 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
       ).status
     ).toBe(401);
   });
+
+  it('strips living-linked beat artwork from RSS/chapters, rejects non-raster episode artwork, and sends sandbox CSP on podcast media', async () => {
+    const privEnv = await setupArchive('private');
+    const audioBytes = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 1, 2, 3, 4, 5, 6]);
+    const livingPhotoBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const svgBytes = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    );
+    const safeJpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+
+    await privEnv.ports.mediaStore.put({
+      key: 'media/audio/doc-security.mp3',
+      body: audioBytes.buffer,
+      contentType: 'audio/mpeg',
+      sha256: await sha256Hex(audioBytes),
+    });
+    await privEnv.ports.mediaStore.put({
+      key: 'media/photos/living-group.jpg',
+      body: livingPhotoBytes.buffer,
+      contentType: 'image/jpeg',
+      sha256: await sha256Hex(livingPhotoBytes),
+    });
+    await privEnv.ports.mediaStore.put({
+      key: 'media/photos/xss-vector.svg',
+      body: svgBytes.buffer,
+      contentType: 'image/svg+xml',
+      sha256: await sha256Hex(svgBytes),
+    });
+    await privEnv.ports.mediaStore.put({
+      key: 'media/photos/safe-chapter.jpg',
+      body: safeJpegBytes.buffer,
+      contentType: 'image/jpeg',
+      sha256: await sha256Hex(safeJpegBytes),
+    });
+
+    // Tag living-group.jpg as linked to the living person p-living
+    await privEnv.ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: privEnv.ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'media',
+          entity_id: 'med-living-group',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living-linked group photo',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'med-living-group',
+            kind: 'photo',
+            file: '/media/photos/living-group.jpg',
+            caption: 'Group photo with living relative',
+            person_ids: ['p-deceased', 'p-living'],
+          },
+        },
+      ],
+    });
+
+    const manifest = {
+      version: 1,
+      updatedAt: '2026-06-01T12:00:00.000Z',
+      stories: [
+        {
+          id: 'doc-sec',
+          slug: 'sidney-security',
+          personId: 'p-deceased',
+          personName: 'Sidney Jones',
+          title: 'Security Documentary',
+          summary: 'Deceased documentary with mixed beat artwork.',
+          format: 'documentary',
+          beatCount: 3,
+          durationMs: 30_000,
+          citationCount: 0,
+          publishedAt: '2026-05-25T12:00:00.000Z',
+        },
+      ],
+    };
+    const storyJson = {
+      schemaVersion: 1,
+      id: 'doc-sec',
+      slug: 'sidney-security',
+      personId: 'p-deceased',
+      personName: 'Sidney Jones',
+      title: 'Security Documentary',
+      summary: 'Deceased documentary with mixed beat artwork.',
+      publishedAt: '2026-05-25T12:00:00.000Z',
+      citations: [],
+      format: 'documentary',
+      aspectRatio: '16:9',
+      audio: { asset: '/media/audio/doc-security.mp3', durationMs: 30_000 },
+      beats: [
+        {
+          id: 'b-1',
+          title: 'Living Group Beat',
+          startMs: 0,
+          durationMs: 10_000,
+          narration: 'Beat one.',
+          caption: 'Beat one',
+          media: { asset: '/media/photos/living-group.jpg', alt: 'Living group' },
+          citationIds: [],
+        },
+        {
+          id: 'b-2',
+          title: 'Svg Beat',
+          startMs: 10_000,
+          durationMs: 10_000,
+          narration: 'Beat two.',
+          caption: 'Beat two',
+          media: { asset: '/media/photos/xss-vector.svg', alt: 'SVG' },
+          citationIds: [],
+        },
+        {
+          id: 'b-3',
+          title: 'Safe Beat',
+          startMs: 20_000,
+          durationMs: 10_000,
+          narration: 'Beat three.',
+          caption: 'Beat three',
+          media: { asset: '/media/photos/safe-chapter.jpg', alt: 'Safe' },
+          citationIds: [],
+        },
+      ],
+    };
+
+    const server = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: {
+        ...privEnv.ports,
+        assetHandler: {
+          async fetch(req: Request): Promise<Response> {
+            const p = new URL(req.url).pathname;
+            if (p === '/stories/stories-manifest.json') {
+              return new Response(JSON.stringify(manifest), { status: 200 });
+            }
+            if (p === '/stories/sidney-security.story.json') {
+              return new Response(JSON.stringify(storyJson), { status: 200 });
+            }
+            return new Response('Not Found', { status: 404 });
+          },
+        },
+      },
+      sessionSecret: SESSION_SECRET,
+      mode: 'private',
+    });
+
+    const cookie = await privEnv.makeUserCookie('steward@example.org', 'admin');
+    const tokRes = await server.fetch(new Request(`${ORIGIN}/api/podcast/token`, { headers: { cookie } }));
+    const { token } = (await tokRes.json()) as { token: string };
+
+    // Living-linked beat artwork must never appear in RSS XML or chapters JSON and must 404 on /api/podcast/image/*
+    const feedRes = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/feed.xml?token=${encodeURIComponent(token)}`)
+    );
+    expect(feedRes.status).toBe(200);
+    const feedXml = await feedRes.text();
+    expect(feedXml).not.toContain('living-group.jpg');
+
+    const chapRes = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/chapters/doc-sec.json?token=${encodeURIComponent(token)}`)
+    );
+    expect(chapRes.status).toBe(200);
+    const chapBody = await chapRes.text();
+    expect(chapBody).not.toContain('living-group.jpg');
+    expect(chapBody).toContain('safe-chapter.jpg');
+
+    const livingImgRes = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/image/photos/living-group.jpg?token=${encodeURIComponent(token)}`)
+    );
+    expect(livingImgRes.status).toBe(404);
+
+    // Non-raster SVG artwork is rejected with 404 even when referenced by a chapter
+    const svgImgRes = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/image/photos/xss-vector.svg?token=${encodeURIComponent(token)}`)
+    );
+    expect(svgImgRes.status).toBe(404);
+
+    // Safe raster image and audio enclosures carry sandboxed media CSP and nosniff
+    const safeImgRes = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/image/photos/safe-chapter.jpg?token=${encodeURIComponent(token)}`)
+    );
+    expect(safeImgRes.status).toBe(200);
+    expect(safeImgRes.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    expect(safeImgRes.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const audioRes = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/doc-security.mp3?token=${encodeURIComponent(token)}`)
+    );
+    expect(audioRes.status).toBe(200);
+    expect(audioRes.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    expect(audioRes.headers.get('x-content-type-options')).toBe('nosniff');
+  });
 });
