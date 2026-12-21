@@ -34,6 +34,102 @@ function resolveOpIncludeInDigestInt(
   return resolved ? 1 : 0;
 }
 
+type ParsedKinshipEdge = ReturnType<typeof parseEntityPayload<'kinship_edge'>>;
+
+function pushChunkCreateProjectionStatements(
+  db: D1Database,
+  params: {
+    chunkOps: readonly AtomicMutationOp[];
+    chunkStart: number;
+    parsedKinshipEdges: ReadonlyMap<number, ParsedKinshipEdge>;
+    nowIso: string;
+    statements: D1PreparedStatement[];
+  }
+): void {
+  const { chunkOps, chunkStart, parsedKinshipEdges, nowIso, statements } = params;
+  if (chunkOps.length === 0) {
+    return;
+  }
+
+  const entityRows: unknown[] = [];
+  const kinshipRows: unknown[] = [];
+  for (const [offset, op] of chunkOps.entries()) {
+    const deletedAt = op.soft_delete === true ? nowIso : null;
+    if (op.entity_type === 'kinship_edge') {
+      const edge = parsedKinshipEdges.get(chunkStart + offset);
+      if (!edge) {
+        throw new Error(`Missing parsed kinship_edge payload for '${op.entity_id}'.`);
+      }
+      kinshipRows.push([
+        op.entity_id,
+        edge.from,
+        edge.to,
+        edge.relation,
+        edge.family_xref ?? null,
+        deletedAt,
+      ]);
+    } else {
+      entityRows.push([op.entity_type, op.entity_id, resolveSlugForOp(op).value, deletedAt]);
+    }
+  }
+
+  const revisionWindowSpan = chunkOps.length - 1;
+
+  for (const rowsJson of chunkJsonArray(entityRows)) {
+    statements.push(
+      prepareD1Statement(
+        db,
+        `INSERT INTO entities (
+             entity_type, entity_id, slug, data_json, current_revision_id,
+             has_primary_source, deleted_at, updated_at
+           )
+           SELECT j.entity_type, j.entity_id, j.slug, r.after_json, r.revision_id,
+                  r.has_primary_source, j.deleted_at, ?
+           FROM (
+             SELECT json_extract(value, '$[0]') AS entity_type,
+                    json_extract(value, '$[1]') AS entity_id,
+                    json_extract(value, '$[2]') AS slug,
+                    json_extract(value, '$[3]') AS deleted_at
+             FROM json_each(?)
+           ) AS j
+           CROSS JOIN revisions AS r
+             ON r.entity_type = j.entity_type
+            AND r.entity_id = j.entity_id
+          WHERE r.revision_id BETWEEN (SELECT MAX(revision_id) FROM revisions) - ?
+                                  AND (SELECT MAX(revision_id) FROM revisions)`
+      ).bind(nowIso, rowsJson, revisionWindowSpan)
+    );
+  }
+
+  for (const rowsJson of chunkJsonArray(kinshipRows)) {
+    statements.push(
+      prepareD1Statement(
+        db,
+        `INSERT INTO kinship_edges (
+             edge_id, from_person_id, to_person_id, relation, family_xref,
+             current_revision_id, deleted_at, updated_at
+           )
+           SELECT j.edge_id, j.from_person_id, j.to_person_id, j.relation, j.family_xref,
+                  r.revision_id, j.deleted_at, ?
+           FROM (
+             SELECT json_extract(value, '$[0]') AS edge_id,
+                    json_extract(value, '$[1]') AS from_person_id,
+                    json_extract(value, '$[2]') AS to_person_id,
+                    json_extract(value, '$[3]') AS relation,
+                    json_extract(value, '$[4]') AS family_xref,
+                    json_extract(value, '$[5]') AS deleted_at
+             FROM json_each(?)
+           ) AS j
+           CROSS JOIN revisions AS r
+             ON r.entity_type = 'kinship_edge'
+            AND r.entity_id = j.edge_id
+          WHERE r.revision_id BETWEEN (SELECT MAX(revision_id) FROM revisions) - ?
+                                  AND (SELECT MAX(revision_id) FROM revisions)`
+      ).bind(nowIso, rowsJson, revisionWindowSpan)
+    );
+  }
+}
+
 export function pushCreateRunStatements(
   db: D1Database,
   params: {
@@ -65,10 +161,14 @@ export function pushCreateRunStatements(
     return;
   }
   const afterJsons = new Array<string>(ops.length);
+  const parsedKinshipEdges = new Map<number, ParsedKinshipEdge>();
   for (const [i, op] of ops.entries()) {
     const afterJson = op.after_json;
     if (!afterJson) {
       throw new Error(`Create ${op.entity_type} operation requires after_json.`);
+    }
+    if (op.entity_type === 'kinship_edge') {
+      parsedKinshipEdges.set(i, parseEntityPayload('kinship_edge', afterJson));
     }
     afterJsons[i] = JSON.stringify(afterJson);
   }
@@ -92,10 +192,11 @@ export function pushCreateRunStatements(
     const compactRows = ops.map((op, i) => [op.entity_type, op.entity_id, afterJsons[i]]);
     const uniformPrimaryInt = firstPrimary ? 1 : 0;
     for (const chunk of chunkJsonArrayWithRanges(compactRows)) {
+      const chunkOps = ops.slice(chunk.start, chunk.start + chunk.count);
       revisionResultEntries.push({
         stmtIndex: statements.length,
         kind: 'create',
-        ops: ops.slice(chunk.start, chunk.start + chunk.count),
+        ops: chunkOps,
       });
       if (includeChangesetColumns) {
         statements.push(
@@ -149,6 +250,13 @@ export function pushCreateRunStatements(
           )
         );
       }
+      pushChunkCreateProjectionStatements(db, {
+        chunkOps,
+        chunkStart: chunk.start,
+        parsedKinshipEdges,
+        nowIso,
+        statements,
+      });
     }
   } else {
     const revisionRows = includeChangesetColumns
@@ -173,10 +281,11 @@ export function pushCreateRunStatements(
           afterJsons[i],
         ]);
     for (const chunk of chunkJsonArrayWithRanges(revisionRows)) {
+      const chunkOps = ops.slice(chunk.start, chunk.start + chunk.count);
       revisionResultEntries.push({
         stmtIndex: statements.length,
         kind: 'create',
-        ops: ops.slice(chunk.start, chunk.start + chunk.count),
+        ops: chunkOps,
       });
       if (includeChangesetColumns) {
         statements.push(
@@ -215,89 +324,14 @@ export function pushCreateRunStatements(
           ).bind(batchId, author.author_id, author.author_name, author.author_type, nowIso, chunk.json)
         );
       }
+      pushChunkCreateProjectionStatements(db, {
+        chunkOps,
+        chunkStart: chunk.start,
+        parsedKinshipEdges,
+        nowIso,
+        statements,
+      });
     }
-  }
-
-  const entityRows: unknown[] = [];
-  const kinshipRows: unknown[] = [];
-  for (const [i, op] of ops.entries()) {
-    const afterPayload = op.after_json;
-    if (!afterPayload) {
-      throw new Error(`Create ${op.entity_type} operation requires after_json.`);
-    }
-    const deletedAt = op.soft_delete === true ? nowIso : null;
-    if (op.entity_type === 'kinship_edge') {
-      const edge = parseEntityPayload('kinship_edge', afterPayload);
-      kinshipRows.push([
-        op.entity_id,
-        edge.from,
-        edge.to,
-        edge.relation,
-        edge.family_xref ?? null,
-        deletedAt,
-      ]);
-    } else {
-      entityRows.push([
-        op.entity_type,
-        op.entity_id,
-        resolveSlugForOp(op).value,
-        afterJsons[i],
-        op.has_primary_source ? 1 : 0,
-        deletedAt,
-      ]);
-    }
-  }
-
-  for (const rowsJson of chunkJsonArray(entityRows)) {
-    statements.push(
-      prepareD1Statement(
-        db,
-        `INSERT INTO entities (
-             entity_type, entity_id, slug, data_json, current_revision_id,
-             has_primary_source, deleted_at, updated_at
-           )
-           SELECT j.entity_type, j.entity_id, j.slug, j.after_json,
-                  (SELECT r2.revision_id FROM revisions AS r2
-                   WHERE r2.entity_type = j.entity_type AND r2.entity_id = j.entity_id
-                   ORDER BY r2.revision_id DESC LIMIT 1),
-                  j.has_primary_source, j.deleted_at, ?
-           FROM (
-             SELECT json_extract(value, '$[0]') AS entity_type,
-                    json_extract(value, '$[1]') AS entity_id,
-                    json_extract(value, '$[2]') AS slug,
-                    json_extract(value, '$[3]') AS after_json,
-                    json_extract(value, '$[4]') AS has_primary_source,
-                    json_extract(value, '$[5]') AS deleted_at
-             FROM json_each(?)
-           ) AS j`
-      ).bind(nowIso, rowsJson)
-    );
-  }
-
-  for (const rowsJson of chunkJsonArray(kinshipRows)) {
-    statements.push(
-      prepareD1Statement(
-        db,
-        `INSERT INTO kinship_edges (
-             edge_id, from_person_id, to_person_id, relation, family_xref,
-             current_revision_id, deleted_at, updated_at
-           )
-           SELECT j.edge_id, j.from_person_id, j.to_person_id, j.relation, j.family_xref,
-                  (SELECT r.revision_id FROM revisions AS r
-                   WHERE r.entity_type = 'kinship_edge' AND r.entity_id = j.edge_id
-                   ORDER BY r.revision_id DESC LIMIT 1),
-                  j.deleted_at, ?
-           FROM (
-             SELECT json_extract(value, '$[0]') AS edge_id,
-                    json_extract(value, '$[1]') AS from_person_id,
-                    json_extract(value, '$[2]') AS to_person_id,
-                    json_extract(value, '$[3]') AS relation,
-                    json_extract(value, '$[4]') AS family_xref,
-                    json_extract(value, '$[5]') AS deleted_at
-             FROM json_each(?)
-           ) AS j`
-      ).bind(nowIso, rowsJson)
-    );
   }
 }
 
