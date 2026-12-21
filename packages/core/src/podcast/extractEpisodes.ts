@@ -50,6 +50,9 @@ export interface PodcastEpisode {
   readonly durationSeconds: number | null;
   readonly pubDateIso: string | null;
   readonly artworkUrl?: string | null | undefined;
+  readonly artworkMediaKey?: string | null | undefined;
+  readonly hasChapters?: boolean | undefined;
+  readonly transcriptFormat?: 'vtt' | 'plain' | null | undefined;
 }
 
 export interface ExtractPodcastEpisodesInput {
@@ -218,7 +221,7 @@ export function resolvePodcastEpisodeKind(narrative: Narrative): PodcastEpisodeK
   return 'family_story';
 }
 
-function stripMarkdownToPlainText(md: string): string {
+export function stripMarkdownToPlainText(md: string): string {
   return md
     .replaceAll(/```[\s\S]*?```/g, ' ')
     .replaceAll(/`([^`]+)`/g, '$1')
@@ -249,15 +252,31 @@ function parseSortableTimestamp(iso: string | undefined): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+export interface EligiblePodcastNarrative {
+  readonly narrative: Narrative;
+  readonly audioMeta: PodcastAudioMeta;
+  readonly kind: PodcastEpisodeKind;
+  readonly subjectPerson: RawPerson | undefined;
+}
+
+export interface EligiblePodcastDocumentary {
+  readonly story: DocumentaryStory;
+  readonly mediaKey: string;
+  readonly subjectPerson: RawPerson | undefined;
+}
+
+export interface EligiblePodcastSources {
+  readonly livingPattern: RegExp | null;
+  readonly narratives: readonly EligiblePodcastNarrative[];
+  readonly documentaries: readonly EligiblePodcastDocumentary[];
+}
+
 /**
- * Extracts eligible, privacy-safe podcast episodes from archive narratives and people.
- *
- * @remarks
- * Always excludes narratives whose `subject_person_id` or `person_ids` references a living person
- * (classified via {@link resolveEffectiveLiving}) and scrubs living relatives' names from all
- * episode titles and descriptions in both `public` and `private` modes.
+ * Resolves privacy-safe, non-living narratives and documentaries along with the compiled
+ * living-person name scrubber pattern. Shared by {@link extractPodcastEpisodes} and
+ * {@link extractPodcastChaptersAndTranscripts}.
  */
-export function extractPodcastEpisodes(input: ExtractPodcastEpisodesInput): PodcastEpisode[] {
+export function resolveEligiblePodcastSources(input: ExtractPodcastEpisodesInput): EligiblePodcastSources {
   const activeKinds = new Set<PodcastEpisodeKind>(
     input.kinds && input.kinds.length > 0 ? input.kinds : PODCAST_EPISODE_KINDS
   );
@@ -298,54 +317,28 @@ export function extractPodcastEpisodes(input: ExtractPodcastEpisodesInput): Podc
     }
   }
 
-  const episodes: PodcastEpisode[] = [];
-
+  const eligibleNarratives: EligiblePodcastNarrative[] = [];
   for (const narrative of input.narratives) {
     const audioMeta = readPodcastAudioMeta(narrative);
     if (!audioMeta) {
       continue;
     }
-
     const kind = resolvePodcastEpisodeKind(narrative);
     if (!kind || !activeKinds.has(kind)) {
       continue;
     }
-
     if (livingNarrativeIds.has(narrative.id)) {
       continue;
     }
-
     const subjectPerson = narrative.subject_person_id
       ? peopleById.get(narrative.subject_person_id)
       : narrative.person_ids.length === 1 && narrative.person_ids[0]
         ? peopleById.get(narrative.person_ids[0])
         : undefined;
-
-    const rawTitle = narrative.title.trim();
-    const title = livingPattern ? scrubLivingNames(rawTitle, livingPattern) : rawTitle;
-    const description = buildEpisodeDescription(narrative, livingPattern);
-
-    const canonicalPath = subjectPerson
-      ? `/person/${encodeURIComponent(subjectPerson.slug)}`
-      : `/stories/${encodeURIComponent(narrative.slug)}`;
-
-    episodes.push({
-      guid: `kinloom:podcast:${narrative.id}:${audioMeta.mediaKey}`,
-      narrativeId: narrative.id,
-      narrativeSlug: narrative.slug,
-      kind,
-      title,
-      description,
-      author: subjectPerson?.full_name.trim() || null,
-      canonicalPath,
-      mediaKey: audioMeta.mediaKey,
-      mimeType: audioMeta.mimeType,
-      sizeBytes: audioMeta.sizeBytes,
-      durationSeconds: audioMeta.durationSeconds ?? null,
-      pubDateIso: narrative.updated_at?.trim() || null,
-    });
+    eligibleNarratives.push({ narrative, audioMeta, kind, subjectPerson });
   }
 
+  const eligibleDocumentaries: EligiblePodcastDocumentary[] = [];
   if (activeKinds.has('documentary') && input.stories && input.stories.length > 0) {
     for (const story of input.stories) {
       if (story.format !== 'documentary' || !story.audio?.asset) {
@@ -372,42 +365,127 @@ export function extractPodcastEpisodes(input: ExtractPodcastEpisodesInput): Podc
       ) {
         continue;
       }
-
-      const rawTitle = story.title.trim();
-      const title = livingPattern ? scrubLivingNames(rawTitle, livingPattern) : rawTitle;
-      const rawSummary = story.summary.trim();
-      const scrubbedSummary = livingPattern ? scrubLivingNames(rawSummary, livingPattern) : rawSummary;
-      const description =
-        scrubbedSummary.length <= MAX_DESCRIPTION_LENGTH
-          ? scrubbedSummary
-          : `${scrubbedSummary.slice(0, MAX_DESCRIPTION_LENGTH - 1).trimEnd()}…`;
-      const rawAuthor = subjectPerson?.full_name.trim() || story.author?.trim() || '';
-      const author = rawAuthor
-        ? (livingPattern ? scrubLivingNames(rawAuthor, livingPattern).trim() : rawAuthor) || null
-        : null;
-      const durationSeconds =
-        typeof story.audio.durationMs === 'number' &&
-        Number.isFinite(story.audio.durationMs) &&
-        story.audio.durationMs > 0
-          ? Math.round(story.audio.durationMs / 1000)
-          : null;
-
-      episodes.push({
-        guid: `kinloom:podcast:story:${story.id}:${mediaKey}`,
-        narrativeId: story.id,
-        narrativeSlug: story.slug,
-        kind: 'documentary',
-        title,
-        description,
-        author,
-        canonicalPath: `/stories/${encodeURIComponent(story.slug)}`,
-        mediaKey,
-        mimeType: resolveAudioMimeTypeFromPath(mediaKey),
-        sizeBytes: 0,
-        durationSeconds,
-        pubDateIso: story.publishedAt?.trim() || null,
-      });
+      eligibleDocumentaries.push({ story, mediaKey, subjectPerson });
     }
+  }
+
+  return {
+    livingPattern,
+    narratives: eligibleNarratives,
+    documentaries: eligibleDocumentaries,
+  };
+}
+
+/**
+ * Extracts eligible, privacy-safe podcast episodes from archive narratives and people.
+ *
+ * @remarks
+ * Always excludes narratives whose `subject_person_id` or `person_ids` references a living person
+ * (classified via {@link resolveEffectiveLiving}) and scrubs living relatives' names from all
+ * episode titles and descriptions in both `public` and `private` modes.
+ */
+export function extractPodcastEpisodes(input: ExtractPodcastEpisodesInput): PodcastEpisode[] {
+  const { livingPattern, narratives, documentaries } = resolveEligiblePodcastSources(input);
+  const episodes: PodcastEpisode[] = [];
+
+  for (const { narrative, audioMeta, kind, subjectPerson } of narratives) {
+    const rawTitle = narrative.title.trim();
+    const title = livingPattern ? scrubLivingNames(rawTitle, livingPattern) : rawTitle;
+    const description = buildEpisodeDescription(narrative, livingPattern);
+
+    const canonicalPath = subjectPerson
+      ? `/person/${encodeURIComponent(subjectPerson.slug)}`
+      : `/stories/${encodeURIComponent(narrative.slug)}`;
+
+    const artworkMediaKey = subjectPerson?.portrait_url
+      ? normalizePodcastMediaKey(subjectPerson.portrait_url)
+      : null;
+    const plainBody = stripMarkdownToPlainText(narrative.body_md);
+    const scrubbedBody = livingPattern ? scrubLivingNames(plainBody, livingPattern).trim() : plainBody;
+    const transcriptFormat = scrubbedBody.length > 0 ? 'plain' : null;
+
+    episodes.push({
+      guid: `kinloom:podcast:${narrative.id}:${audioMeta.mediaKey}`,
+      narrativeId: narrative.id,
+      narrativeSlug: narrative.slug,
+      kind,
+      title,
+      description,
+      author: subjectPerson?.full_name.trim() || null,
+      canonicalPath,
+      mediaKey: audioMeta.mediaKey,
+      mimeType: audioMeta.mimeType,
+      sizeBytes: audioMeta.sizeBytes,
+      durationSeconds: audioMeta.durationSeconds ?? null,
+      pubDateIso: narrative.updated_at?.trim() || null,
+      artworkMediaKey,
+      hasChapters: false,
+      transcriptFormat,
+    });
+  }
+
+  for (const { story, mediaKey, subjectPerson } of documentaries) {
+    const rawTitle = story.title.trim();
+    const title = livingPattern ? scrubLivingNames(rawTitle, livingPattern) : rawTitle;
+    const rawSummary = story.summary.trim();
+    const scrubbedSummary = livingPattern ? scrubLivingNames(rawSummary, livingPattern) : rawSummary;
+    const description =
+      scrubbedSummary.length <= MAX_DESCRIPTION_LENGTH
+        ? scrubbedSummary
+        : `${scrubbedSummary.slice(0, MAX_DESCRIPTION_LENGTH - 1).trimEnd()}…`;
+    const rawAuthor = subjectPerson?.full_name.trim() || story.author?.trim() || '';
+    const author = rawAuthor
+      ? (livingPattern ? scrubLivingNames(rawAuthor, livingPattern).trim() : rawAuthor) || null
+      : null;
+    const durationSeconds =
+      typeof story.audio?.durationMs === 'number' &&
+      Number.isFinite(story.audio.durationMs) &&
+      story.audio.durationMs > 0
+        ? Math.round(story.audio.durationMs / 1000)
+        : null;
+
+    let artworkMediaKey: string | null = null;
+    for (const beat of story.beats) {
+      if (beat.media?.asset) {
+        const normalized = normalizePodcastMediaKey(beat.media.asset);
+        if (normalized) {
+          artworkMediaKey = normalized;
+          break;
+        }
+      }
+    }
+    if (!artworkMediaKey && subjectPerson?.portrait_url) {
+      artworkMediaKey = normalizePodcastMediaKey(subjectPerson.portrait_url);
+    }
+
+    const hasChapters = story.beats.length > 0;
+    const hasVttTranscript = story.beats.some((beat) => {
+      const trimmed = beat.narration.trim();
+      if (!trimmed) {
+        return false;
+      }
+      const scrubbed = livingPattern ? scrubLivingNames(trimmed, livingPattern).trim() : trimmed;
+      return scrubbed.length > 0;
+    });
+
+    episodes.push({
+      guid: `kinloom:podcast:story:${story.id}:${mediaKey}`,
+      narrativeId: story.id,
+      narrativeSlug: story.slug,
+      kind: 'documentary',
+      title,
+      description,
+      author,
+      canonicalPath: `/stories/${encodeURIComponent(story.slug)}`,
+      mediaKey,
+      mimeType: resolveAudioMimeTypeFromPath(mediaKey),
+      sizeBytes: 0,
+      durationSeconds,
+      pubDateIso: story.publishedAt?.trim() || null,
+      artworkMediaKey,
+      hasChapters,
+      transcriptFormat: hasVttTranscript ? 'vtt' : null,
+    });
   }
 
   episodes.sort((a, b) => {

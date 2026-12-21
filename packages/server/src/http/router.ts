@@ -1152,7 +1152,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       const isMediaPath =
         url.pathname.startsWith('/media/') ||
         url.pathname.startsWith('/sources/') ||
-        url.pathname.startsWith('/api/plugins/book-publishing/media/');
+        url.pathname.startsWith('/api/plugins/book-publishing/media/') ||
+        url.pathname.startsWith('/api/podcast/audio/') ||
+        url.pathname.startsWith('/api/podcast/image/');
 
       const buildHeadRewriter = (principal: CallerPrincipal) => async (html: string) => {
         const tagsBlock = await resolveRouteHeadTagsBlock({

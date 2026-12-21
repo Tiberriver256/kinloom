@@ -3,6 +3,14 @@ import { KINLOOM_PODCAST_ARTWORK_SIZE, renderPodcastArtworkSvg } from '../brandk
 import type { Narrative, RawPerson } from '../schemas/entities.js';
 import type { DocumentaryStory } from '../schemas/stories.js';
 import {
+  buildDocumentaryChapterRecords,
+  buildDocumentaryWebVtt,
+  buildNarrativePlainTextTranscript,
+  extractPodcastChaptersAndTranscripts,
+  formatWebVttTimestamp,
+  serializePodcastChaptersJson,
+} from './chaptersAndTranscripts.js';
+import {
   extractPodcastEpisodes,
   normalizePodcastMediaKey,
   PODCAST_EPISODE_KINDS,
@@ -12,7 +20,10 @@ import {
 } from './extractEpisodes.js';
 import {
   buildPodcastArtworkUrl,
+  buildPodcastChaptersUrl,
   buildPodcastEnclosureUrl,
+  buildPodcastEpisodeArtworkUrl,
+  buildPodcastTranscriptUrl,
   formatItunesDuration,
   serializePodcastFeedXml,
 } from './serializeRss.js';
@@ -576,5 +587,393 @@ describe('podcast episode extraction and RSS serialization', () => {
     expect(xml).not.toContain('\u0008');
     expect(xml).not.toContain('\u000b');
     expect(xml).not.toContain(']]>');
+  });
+
+  it('emits default and custom <itunes:category> tags with optional nested subcategory', () => {
+    const defaultXml = serializePodcastFeedXml([], {
+      title: 'Family Archive Podcast',
+      description: 'Narrated stories',
+      siteOrigin: 'https://archive.example.org',
+      selfFeedUrl: 'https://archive.example.org/api/podcast/feed.xml',
+      buildDate: new Date('2026-06-01T00:00:00.000Z'),
+    });
+    expect(defaultXml).toContain('    <itunes:category text="History" />');
+
+    const nestedXml = serializePodcastFeedXml([], {
+      title: 'Family Archive Podcast',
+      description: 'Narrated stories',
+      siteOrigin: 'https://archive.example.org',
+      selfFeedUrl: 'https://archive.example.org/api/podcast/feed.xml',
+      buildDate: new Date('2026-06-01T00:00:00.000Z'),
+      category: 'Society & Culture',
+      subcategory: 'Personal Journals',
+    });
+    expect(nestedXml).toContain(
+      '    <itunes:category text="Society &amp; Culture">\n      <itunes:category text="Personal Journals" />\n    </itunes:category>'
+    );
+  });
+
+  it('extracts artworkMediaKey, hasChapters, and transcriptFormat and serializes Podcasting 2.0 tags', () => {
+    const deceased = makePerson({
+      id: 'p-deceased',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      is_living: false,
+      birth_edtf: '1884-02-12',
+      death_edtf: '1958-10-03',
+      portrait_url: '/media/portraits/sidney.jpg',
+    });
+    const living = makePerson({
+      id: 'p-living',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      is_living: true,
+      birth_edtf: '1992-06-18',
+      death_edtf: '',
+      portrait_url: '/media/portraits/alex.jpg',
+    });
+
+    const narrative = makeNarrative({
+      id: 'n-bio',
+      slug: 'sidney-bio',
+      kind: 'biography',
+      subject_person_id: 'p-deceased',
+      person_ids: ['p-deceased'],
+      title: 'Sidney Jones Bio',
+      body_md: '## Early Years\nSidney Jones grew up with **Alex Garcia** in the valley.',
+      updated_at: '2026-05-10T10:00:00.000Z',
+      extensions: {
+        narrative_audio: {
+          file: '/media/audio/sidney.mp3',
+          size_bytes: 1024,
+        },
+      },
+    });
+
+    const docWithBeatMedia: DocumentaryStory = {
+      schemaVersion: 1,
+      id: 'doc-1',
+      slug: 'sidney-doc',
+      personId: 'p-deceased',
+      personName: 'Sidney Jones',
+      title: 'Sidney Documentary',
+      summary: 'Documentary summary.',
+      publishedAt: '2026-05-15T12:00:00.000Z',
+      citations: [],
+      format: 'documentary',
+      aspectRatio: '16:9',
+      audio: { asset: '/media/audio/sidney-doc.mp3', durationMs: 65_000 },
+      beats: [
+        {
+          id: 'b-1',
+          title: 'Arrival with Alex Garcia',
+          startMs: 0,
+          durationMs: 25_000,
+          narration: 'Sidney arrived with Alex Garcia in 1898.',
+          caption: 'Arrival',
+          media: { asset: '/media/photos/homestead-1898.jpg', alt: 'Homestead' },
+          citationIds: [],
+        },
+        {
+          id: 'b-2',
+          title: 'Later Years',
+          startMs: 25_000,
+          durationMs: 40_000,
+          narration: 'Later years on the farm.',
+          caption: 'Farm',
+          media: { asset: '/media/photos/farm-1920.jpg', alt: 'Farm' },
+          citationIds: [],
+        },
+      ],
+    };
+
+    const docFallbackPortrait: DocumentaryStory = {
+      ...docWithBeatMedia,
+      id: 'doc-2',
+      slug: 'sidney-doc-portrait',
+      beats: [
+        {
+          id: 'b-1',
+          title: 'Voice Only',
+          startMs: 0,
+          durationMs: 30_000,
+          narration: 'Only audio narration.',
+          caption: 'Audio',
+          citationIds: [],
+        },
+      ],
+    };
+
+    const episodes = extractPodcastEpisodes({
+      people: [deceased, living],
+      narratives: [narrative],
+      stories: [docWithBeatMedia, docFallbackPortrait],
+      referenceYear: 2026,
+    });
+
+    const bioEp = episodes.find((e) => e.narrativeId === 'n-bio')!;
+    expect(bioEp.artworkMediaKey).toBe('portraits/sidney.jpg');
+    expect(bioEp.hasChapters).toBe(false);
+    expect(bioEp.transcriptFormat).toBe('plain');
+
+    const docEp1 = episodes.find((e) => e.narrativeId === 'doc-1')!;
+    expect(docEp1.artworkMediaKey).toBe('photos/homestead-1898.jpg');
+    expect(docEp1.hasChapters).toBe(true);
+    expect(docEp1.transcriptFormat).toBe('vtt');
+
+    const docEp2 = episodes.find((e) => e.narrativeId === 'doc-2')!;
+    expect(docEp2.artworkMediaKey).toBe('portraits/sidney.jpg');
+    expect(docEp2.hasChapters).toBe(true);
+    expect(docEp2.transcriptFormat).toBe('vtt');
+
+    expect(
+      buildPodcastEpisodeArtworkUrl({
+        siteOrigin: 'https://archive.example.org/',
+        mediaKey: 'photos/homestead 1898.jpg',
+        token: 'v1.tok',
+      })
+    ).toBe('https://archive.example.org/api/podcast/image/photos/homestead%201898.jpg?token=v1.tok');
+    expect(
+      buildPodcastEpisodeArtworkUrl({
+        siteOrigin: 'https://archive.example.org',
+        mediaKey: 'portraits/sidney.jpg',
+      })
+    ).toBe('https://archive.example.org/api/podcast/image/portraits/sidney.jpg');
+    expect(
+      buildPodcastChaptersUrl({
+        siteOrigin: 'https://archive.example.org',
+        episodeId: 'doc-1',
+        token: 'v1.tok',
+      })
+    ).toBe('https://archive.example.org/api/podcast/chapters/doc-1.json?token=v1.tok');
+    expect(
+      buildPodcastChaptersUrl({
+        siteOrigin: 'https://archive.example.org',
+        episodeId: 'doc-1',
+      })
+    ).toBe('https://archive.example.org/api/podcast/chapters/doc-1.json');
+    expect(
+      buildPodcastTranscriptUrl({
+        siteOrigin: 'https://archive.example.org',
+        episodeId: 'doc-1',
+        format: 'vtt',
+        token: 'v1.tok',
+      })
+    ).toBe('https://archive.example.org/api/podcast/transcript/doc-1.vtt?token=v1.tok');
+    expect(
+      buildPodcastTranscriptUrl({
+        siteOrigin: 'https://archive.example.org',
+        episodeId: 'n-bio',
+        format: 'plain',
+      })
+    ).toBe('https://archive.example.org/api/podcast/transcript/n-bio.txt');
+
+    const xml = serializePodcastFeedXml([docEp1, bioEp], {
+      title: 'Test Family Archive Podcast',
+      description: 'Narrated stories',
+      siteOrigin: 'https://archive.example.org',
+      selfFeedUrl: 'https://archive.example.org/api/podcast/feed.xml?token=v1.tok',
+      buildDate: new Date('2026-06-01T00:00:00.000Z'),
+      token: 'v1.tok',
+    });
+
+    expect(xml).toContain(
+      '      <itunes:image href="https://archive.example.org/api/podcast/image/photos/homestead-1898.jpg?token=v1.tok" />'
+    );
+    expect(xml).toContain(
+      '      <podcast:chapters url="https://archive.example.org/api/podcast/chapters/doc-1.json?token=v1.tok" type="application/json+chapters" />'
+    );
+    expect(xml).toContain(
+      '      <podcast:transcript url="https://archive.example.org/api/podcast/transcript/doc-1.vtt?token=v1.tok" type="text/vtt" />'
+    );
+    expect(xml).toContain(
+      '      <itunes:image href="https://archive.example.org/api/podcast/image/portraits/sidney.jpg?token=v1.tok" />'
+    );
+    expect(xml).toContain(
+      '      <podcast:transcript url="https://archive.example.org/api/podcast/transcript/n-bio.txt?token=v1.tok" type="text/plain" />'
+    );
+  });
+
+  it('builds Podcasting 2.0 JSON Chapters v1.2.0, WebVTT cues, and plain-text transcripts with living-name scrubbing', () => {
+    expect(formatWebVttTimestamp(0)).toBe('00:00:00.000');
+    expect(formatWebVttTimestamp(15_450)).toBe('00:00:15.450');
+    expect(formatWebVttTimestamp(3_725_008)).toBe('01:02:05.008');
+    expect(formatWebVttTimestamp(-500)).toBe('00:00:00.000');
+    expect(formatWebVttTimestamp(Number.NaN)).toBe('00:00:00.000');
+
+    const deceased = makePerson({
+      id: 'p-deceased',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      is_living: false,
+    });
+    const living = makePerson({
+      id: 'p-living',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      is_living: true,
+      birth_edtf: '1992-06-18',
+      death_edtf: '',
+    });
+
+    const story: DocumentaryStory = {
+      schemaVersion: 1,
+      id: 'doc-1',
+      slug: 'sidney-doc',
+      personId: 'p-deceased',
+      personName: 'Sidney Jones',
+      title: 'Sidney Documentary',
+      summary: 'Summary.',
+      citations: [],
+      format: 'documentary',
+      aspectRatio: '16:9',
+      audio: { asset: '/media/audio/sidney-doc.mp3', durationMs: 45_500 },
+      beats: [
+        {
+          id: 'b-2',
+          title: 'Second Chapter',
+          startMs: 15_500,
+          durationMs: 30_000,
+          narration: 'Arrow --> cue\n\nSecond paragraph.',
+          caption: 'Second',
+          citationIds: [],
+        },
+        {
+          id: 'b-1',
+          title: 'Opening with Alex Garcia',
+          startMs: 0,
+          durationMs: 15_500,
+          narration: 'Remembered by Alex Garcia in 1898.',
+          caption: 'First',
+          media: { asset: '/media/photos/beat-1.jpg', alt: 'Beat 1' },
+          citationIds: [],
+        },
+      ],
+    };
+
+    const livingStory: DocumentaryStory = {
+      ...story,
+      id: 'doc-living',
+      slug: 'alex-doc',
+      personId: 'p-living',
+      personName: 'Alex Garcia',
+      audio: { asset: '/media/audio/alex-doc.mp3', durationMs: 30_000 },
+    };
+
+    const narrative = makeNarrative({
+      id: 'n-bio',
+      slug: 'sidney-bio',
+      kind: 'biography',
+      subject_person_id: 'p-deceased',
+      person_ids: ['p-deceased'],
+      title: 'Sidney Bio',
+      body_md: '# Heading\nPreserved by [Alex Garcia](/person/alex-garcia) for Sidney Jones.',
+      extensions: {
+        narrative_audio: { file: '/media/audio/sidney.mp3', size_bytes: 512 },
+      },
+    });
+
+    const livingNarrative = makeNarrative({
+      id: 'n-living',
+      slug: 'alex-bio',
+      kind: 'biography',
+      subject_person_id: 'p-living',
+      person_ids: ['p-living'],
+      title: 'Alex Bio',
+      body_md: 'Private living text.',
+      extensions: {
+        narrative_audio: { file: '/media/audio/alex.mp3', size_bytes: 512 },
+      },
+    });
+
+    const extracted = extractPodcastChaptersAndTranscripts({
+      people: [deceased, living],
+      narratives: [narrative, livingNarrative],
+      stories: [story, livingStory],
+      referenceYear: 2026,
+    });
+
+    // Living episodes excluded fail-closed
+    expect(extracted.chaptersByEpisodeId.has('doc-living')).toBe(false);
+    expect(extracted.transcriptsByEpisodeId.has('doc-living')).toBe(false);
+    expect(extracted.transcriptsByEpisodeId.has('n-living')).toBe(false);
+
+    // Documentary chapters sorted, scrubbed, and serialized with caller token
+    const chapters = extracted.chaptersByEpisodeId.get('doc-1')!;
+    expect(chapters).toHaveLength(2);
+    expect(chapters[0]?.startTime).toBe(0);
+    expect(chapters[0]?.title).not.toContain('Alex Garcia');
+    expect(chapters[0]?.imgMediaKey).toBe('photos/beat-1.jpg');
+    expect(chapters[1]?.startTime).toBe(15.5);
+    expect(chapters[1]?.imgMediaKey).toBeUndefined();
+
+    const jsonDoc = serializePodcastChaptersJson(chapters, {
+      siteOrigin: 'https://archive.example.org',
+      token: 'v1.user-a',
+    });
+    expect(jsonDoc).toEqual({
+      version: '1.2.0',
+      chapters: [
+        {
+          startTime: 0,
+          title: chapters[0]!.title,
+          img: 'https://archive.example.org/api/podcast/image/photos/beat-1.jpg?token=v1.user-a',
+        },
+        {
+          startTime: 15.5,
+          title: 'Second Chapter',
+        },
+      ],
+    });
+
+    // Documentary WebVTT transcript
+    const vtt = extracted.transcriptsByEpisodeId.get('doc-1')!;
+    expect(vtt.format).toBe('vtt');
+    expect(vtt.content).toMatch(/^WEBVTT\n\n/);
+    expect(vtt.content).toContain('00:00:00.000 --> 00:00:15.500\n');
+    expect(vtt.content).toContain('00:00:15.500 --> 00:00:45.500\nArrow -> cue\nSecond paragraph.');
+    expect(vtt.content).not.toContain('Alex Garcia');
+
+    // Narrative plain-text transcript
+    const plain = extracted.transcriptsByEpisodeId.get('n-bio')!;
+    expect(plain.format).toBe('plain');
+    expect(plain.content).toContain('Sidney Jones');
+    expect(plain.content).not.toContain('Alex Garcia');
+    expect(plain.content).not.toContain('# Heading');
+
+    // Direct helper checks with null livingPattern and empty inputs
+    expect(buildDocumentaryChapterRecords(story, null)[0]?.title).toBe('Opening with Alex Garcia');
+    expect(buildDocumentaryWebVtt(story, null)).toContain('Remembered by Alex Garcia in 1898.');
+    expect(buildNarrativePlainTextTranscript(narrative, null)).toContain('Alex Garcia');
+    expect(
+      buildDocumentaryWebVtt(
+        {
+          ...story,
+          beats: [{ ...story.beats[0]!, narration: '   ' }],
+        },
+        null
+      )
+    ).toBeNull();
+    expect(buildNarrativePlainTextTranscript({ ...narrative, body_md: '   ' }, null)).toBeNull();
+
+    // Negative/non-finite durations clamp end >= start in WebVTT and blank chapter titles fall back safely
+    const malformedBeatStory: DocumentaryStory = {
+      ...story,
+      beats: [
+        {
+          id: 'b-bad',
+          title: '   ',
+          startMs: 10_000,
+          durationMs: -5_000,
+          narration: 'Clamped cue.',
+          caption: 'Cap',
+          citationIds: [],
+        },
+      ],
+    };
+    expect(buildDocumentaryChapterRecords(malformedBeatStory, null)[0]?.title).toBe('Chapter 1');
+    expect(buildDocumentaryWebVtt(malformedBeatStory, null)).toContain(
+      '00:00:10.000 --> 00:00:10.000\nClamped cue.'
+    );
   });
 });
