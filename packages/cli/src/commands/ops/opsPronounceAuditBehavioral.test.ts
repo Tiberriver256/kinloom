@@ -918,21 +918,27 @@ describe('pronounce mediaWiki parsing and lookupCache retry/persistence', () => 
     ).toEqual({ recovered: true });
 
     // Timeout aborts via AbortController
-    const fetchTimeout = vi.fn<typeof fetch>(async (_input, init) => {
-      return await new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => {
-          reject(new Error('Aborted by timeout'));
+    vi.useFakeTimers();
+    try {
+      const fetchTimeout = vi.fn<typeof fetch>(async (_input, init) => {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new Error('Aborted by timeout'));
+          });
         });
       });
-    });
-    await expect(
-      fetchJsonWithRetry({
+      const pendingTimeout = fetchJsonWithRetry({
         url: 'https://archive.example.test/slow',
         fetchImpl: fetchTimeout,
         timeoutMs: 10,
         sleepFn: recordSleep,
-      })
-    ).rejects.toThrow('Aborted by timeout');
+      });
+      const expectedRejection = expect(pendingTimeout).rejects.toThrow('Aborted by timeout');
+      await vi.runAllTimersAsync();
+      await expectedRejection;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

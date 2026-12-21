@@ -1,9 +1,17 @@
-import { countWords, NOTES_MARKER, splitScript } from './script.js';
+import {
+  CHIRP_MAX_NOTES_PER_CHUNK,
+  countWords,
+  NOTES_MARKER,
+  speakDates,
+  speakNumbers,
+  splitScript,
+} from './script.js';
 
 const MONTHS = 'January|February|March|April|May|June|July|August|September|October|November|December';
 
 export const CHIRP_SENTENCE_WARN_BYTES = 350;
-export const CHIRP_SENTENCE_ERROR_BYTES = 450;
+export const CHIRP_SENTENCE_ERROR_BYTES = 400;
+export const CHIRP_NOTES_WARN_COUNT = 6;
 
 /**
  * IPA symbols outside Google Cloud TTS `en-US-Chirp3-HD-*` General American phoneme support.
@@ -88,6 +96,9 @@ function lintChirpSentenceLengths(
 
   let sentenceParts: string[] = [];
   let sentenceStartLine = 0;
+  let inNotes = false;
+  let notesHeadingLine = 0;
+  let notesBulletCount = 0;
 
   const flushSentence = (): void => {
     if (sentenceParts.length === 0) {
@@ -100,18 +111,28 @@ function lintChirpSentenceLengths(
     const byteLen = Buffer.byteLength(sentence, 'utf8');
     if (byteLen > CHIRP_SENTENCE_ERROR_BYTES) {
       errors.push(
-        `${scriptLabel}:${startLine}: Chirp 3 HD sentence too long (${byteLen} UTF-8 bytes > ${CHIRP_SENTENCE_ERROR_BYTES}; split at a clause boundary with a period): ${formatSentencePreview(sentence)}`
+        `${scriptLabel}:${startLine}: Chirp 3 HD sentence too long (${byteLen} UTF-8 bytes after spoken normalization > ${CHIRP_SENTENCE_ERROR_BYTES}; split at a clause boundary with a period): ${formatSentencePreview(sentence)}`
       );
     } else if (byteLen > CHIRP_SENTENCE_WARN_BYTES) {
       warnings.push(
-        `${scriptLabel}:${startLine}: Chirp 3 HD sentence near byte limit (${byteLen} UTF-8 bytes > ${CHIRP_SENTENCE_WARN_BYTES}; consider splitting at a clause boundary): ${formatSentencePreview(sentence)}`
+        `${scriptLabel}:${startLine}: Chirp 3 HD sentence near byte limit (${byteLen} UTF-8 bytes after spoken normalization > ${CHIRP_SENTENCE_WARN_BYTES}; consider splitting at a clause boundary): ${formatSentencePreview(sentence)}`
       );
     }
   };
 
   for (const [idx, rawLine] of lines.entries()) {
     const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
+    if (!trimmed) {
+      flushSentence();
+      continue;
+    }
+    if (trimmed === NOTES_MARKER) {
+      flushSentence();
+      inNotes = true;
+      notesHeadingLine = idx + 1;
+      continue;
+    }
+    if (trimmed.startsWith('#')) {
       flushSentence();
       continue;
     }
@@ -120,7 +141,16 @@ function lintChirpSentenceLengths(
       flushSentence();
     }
     const cleaned = isBullet ? trimmed.replace(/^[-*]\s+/, '') : trimmed;
-    const segments = cleaned.split(/(?<=[.!?])\s+/);
+    if (inNotes) {
+      notesBulletCount += 1;
+      if (!/[.!?]["')\]]*$/.test(cleaned)) {
+        warnings.push(
+          `${scriptLabel}:${idx + 1}: Editor's note bullet lacks terminal punctuation (add a period so Chirp 3 HD pauses cleanly between notes): ${cleaned.slice(0, 77)}`
+        );
+      }
+    }
+    const spoken = speakNumbers(speakDates(cleaned));
+    const segments = spoken.split(/(?<=[.!?])\s+/);
     for (const seg of segments) {
       if (sentenceParts.length === 0) {
         sentenceStartLine = idx + 1;
@@ -132,6 +162,12 @@ function lintChirpSentenceLengths(
     }
   }
   flushSentence();
+
+  if (notesBulletCount > CHIRP_NOTES_WARN_COUNT) {
+    warnings.push(
+      `${scriptLabel}:${notesHeadingLine}: ${NOTES_MARKER} has ${notesBulletCount} bullet lines (> ${CHIRP_NOTES_WARN_COUNT}); Chirp 3 HD synthesis auto-chunks notes in groups of ${CHIRP_MAX_NOTES_PER_CHUNK}`
+    );
+  }
 
   return { errors, warnings };
 }

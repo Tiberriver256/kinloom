@@ -1,3 +1,4 @@
+import { createGitHubActionsBookBackend } from '@kinloom/book-backend-github-actions';
 import { type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
 import { FixedClock, getSessionCookieName, signSessionToken } from '@kinloom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -20,7 +21,11 @@ import {
   RECIPES_PLUGIN_ID,
   WEEKLY_DIGEST_PLUGIN_ID,
 } from './index.js';
-import { buildFallbackSiteConfigFromEnv, createSelfHostedCloudflareWorker } from './selfHostedEntry.js';
+import {
+  buildFallbackSiteConfigFromEnv,
+  createSelfHostedCloudflareWorker,
+  type SelfHostedBookBackendFactory,
+} from './selfHostedEntry.js';
 import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 import type { D1Database } from './types.js';
 
@@ -633,7 +638,26 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     });
     const adminCookie = `${getSessionCookieName(true)}=${adminToken}`;
 
+    const githubBookBackendFactory: SelfHostedBookBackendFactory = ({ github, fetchImpl }) =>
+      github.owner && github.repo
+        ? createGitHubActionsBookBackend({
+            owner: github.owner,
+            repo: github.repo,
+            branch: github.branch,
+            ...(github.workflowPath ? { workflowPath: github.workflowPath } : {}),
+            githubToken: github.githubToken,
+            ciPublishTokenConfigured: github.ciPublishTokenConfigured,
+            fetchImpl,
+          })
+        : null;
+
     const selfHosted = createSelfHostedCloudflareWorker({
+      clock,
+      siteUpdateFetch: async () => new Response('not found', { status: 404 }),
+      bookBackendFactory: githubBookBackendFactory,
+    });
+
+    const selfHostedWithoutBookBackend = createSelfHostedCloudflareWorker({
       clock,
       siteUpdateFetch: async () => new Response('not found', { status: 404 }),
     });
@@ -767,6 +791,16 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     expect(fullPathCheckRes.status).toBe(200);
     const fullPathCheckJson = (await fullPathCheckRes.json()) as { backendKind: string };
     expect(fullPathCheckJson.backendKind).toBe('github-actions');
+
+    const decoupledCheckRes = await selfHostedWithoutBookBackend.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/build-check', {
+        headers: { authorization: `Bearer ${ciToken}` },
+      }),
+      ghEnv
+    );
+    expect(decoupledCheckRes.status).toBe(200);
+    const decoupledCheckJson = (await decoupledCheckRes.json()) as { backendKind: string };
+    expect(decoupledCheckJson.backendKind).toBe('static');
   });
 
   it('wires GitHub Actions book backend from D1 plugin_settings and secrets when BOOK_* env vars are absent', async () => {
@@ -794,6 +828,18 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     const selfHosted = createSelfHostedCloudflareWorker({
       clock,
       siteUpdateFetch: async () => new Response('not found', { status: 404 }),
+      bookBackendFactory: ({ github, fetchImpl }) =>
+        github.owner && github.repo
+          ? createGitHubActionsBookBackend({
+              owner: github.owner,
+              repo: github.repo,
+              branch: github.branch,
+              ...(github.workflowPath ? { workflowPath: github.workflowPath } : {}),
+              githubToken: github.githubToken,
+              ciPublishTokenConfigured: github.ciPublishTokenConfigured,
+              fetchImpl,
+            })
+          : null,
     });
 
     const envWithoutBookVars: KinloomWorkerEnv = {

@@ -10,6 +10,9 @@ import {
   RECIPES_PLUGIN_ID,
   RECIPES_PLUGIN_MIGRATIONS,
   validatePluginMigrations,
+  WEEKLY_DIGEST_DB_NAMESPACE,
+  WEEKLY_DIGEST_PLUGIN_ID,
+  WEEKLY_DIGEST_PLUGIN_MIGRATIONS,
 } from '@kinloom/server';
 import { parse as parseYaml } from 'yaml';
 import { pluginMigrationLedgerKey } from './pluginMigrations.js';
@@ -41,9 +44,23 @@ export const BUILTIN_SERVER_PLUGIN_MIGRATIONS: readonly BuiltInServerPluginMigra
   {
     pluginId: RECIPES_PLUGIN_ID,
     namespace: RECIPES_DATABASE_NAMESPACE,
-    aliases: ['recipes', RECIPES_PLUGIN_ID, '@kinloom/recipes'],
+    aliases: ['recipes', RECIPES_PLUGIN_ID, '@kinloom/recipes', '@kinloom/plugin-recipes'],
     workerFactoryNames: ['createRecipesServerPlugin'],
     migrations: RECIPES_PLUGIN_MIGRATIONS,
+  },
+  {
+    pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+    namespace: WEEKLY_DIGEST_DB_NAMESPACE,
+    aliases: [
+      'weekly-digest',
+      'weekly_digest',
+      'weeklydigest',
+      WEEKLY_DIGEST_PLUGIN_ID,
+      '@kinloom/weekly-digest',
+      '@kinloom/plugin-weekly-digest',
+    ],
+    workerFactoryNames: ['createWeeklyDigestPlugin'],
+    migrations: WEEKLY_DIGEST_PLUGIN_MIGRATIONS,
   },
 ];
 
@@ -301,22 +318,25 @@ export async function discoverBuiltInPluginMigrations(repoDir: string): Promise<
 }
 
 /**
- * Merges filesystem-discovered plugin migrations with built-in `@kinloom/server` plugin migrations.
- * Filesystem migrations take precedence when the same `(pluginId, version)` key is present in both.
+ * Merges plugin migrations in descending precedence order (for example: filesystem > installed
+ * `@kinloom/plugin-*` packages > built-in `@kinloom/server` plugins). Earlier lists win when the
+ * same `(pluginId, version)` key appears in multiple sources.
  */
 export function mergePluginMigrations(
-  filesystemMigrations: readonly DiscoveredPluginMigration[],
-  builtInMigrations: readonly DiscoveredPluginMigration[]
+  primaryMigrations: readonly DiscoveredPluginMigration[],
+  ...fallbackMigrationLists: readonly (readonly DiscoveredPluginMigration[])[]
 ): DiscoveredPluginMigration[] {
   const merged = new Map<string, DiscoveredPluginMigration>();
 
-  for (const item of filesystemMigrations) {
+  for (const item of primaryMigrations) {
     merged.set(pluginMigrationLedgerKey(item.pluginId, item.version), item);
   }
-  for (const item of builtInMigrations) {
-    const key = pluginMigrationLedgerKey(item.pluginId, item.version);
-    if (!merged.has(key)) {
-      merged.set(key, item);
+  for (const list of fallbackMigrationLists) {
+    for (const item of list) {
+      const key = pluginMigrationLedgerKey(item.pluginId, item.version);
+      if (!merged.has(key)) {
+        merged.set(key, item);
+      }
     }
   }
 

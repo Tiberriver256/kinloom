@@ -27,8 +27,10 @@ import {
 
 export {
   applyNames,
+  buildChirpNotesChunks,
   buildChirpPronunciations,
   CHIRP_MAX_BYTES,
+  CHIRP_MAX_NOTES_PER_CHUNK,
   type ChirpPronunciation,
   CLOUD_TTS_API,
   DEFAULT_BACKEND,
@@ -36,6 +38,7 @@ export {
   DEFAULT_OPENAI_SPEECH_MODEL,
   DEFAULT_TEXT_MODEL,
   DEFAULT_TTS_MODEL,
+  ensureSentenceEnding,
   formatYamlSnippet,
   GEMINI_API_BASE,
   intToWords,
@@ -51,6 +54,7 @@ export {
   type WavStripResult,
 } from './narrativeAudio/script.js';
 export {
+  CHIRP_NOTES_WARN_COUNT,
   CHIRP_SENTENCE_ERROR_BYTES,
   CHIRP_SENTENCE_WARN_BYTES,
   findNonEnUsChirpIpaSymbols,

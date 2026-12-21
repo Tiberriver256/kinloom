@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
+import { waitForLayoutSettled } from './helpers/deterministicWait.js';
 import {
   applyMobileTheme,
   assertCleanMobileScrollAndNoOverflow,
@@ -160,7 +161,7 @@ test('Invariant 1: Mobile OS selection safe-zone clearance for TextSelectionPopo
         .filter({ hasText: targetPhrase })
         .first();
       await inlineMarkBtn.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(80);
+      await waitForLayoutSettled(page);
       await tapAndAssertInViewportResponse(
         page,
         inlineMarkBtn,
@@ -212,7 +213,7 @@ test('Invariant 2: Tapping "Comment on section" responds inside the current mobi
         .filter({ hasText: 'Comment on section' })
         .first();
       await sectionCommentBtn.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(100);
+      await waitForLayoutSettled(page);
 
       const draftTextarea = page.getByPlaceholder(/Share a family memory|What should a family researcher/i);
       await tapAndAssertInViewportResponse(
@@ -320,7 +321,7 @@ test('Invariant 5a: Mobile Lightbox immediate annotation affordance, off-canvas 
 
     const firstMediaCard = page.locator('#person-media button[class*="person-media-card"]').first();
     await firstMediaCard.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(100);
+    await waitForLayoutSettled(page);
     await tapVisibleCenterRaw(page, firstMediaCard, 'First gallery media card');
 
     const dialog = page.locator('dialog[open]').last();
@@ -446,7 +447,7 @@ test('Invariant 5b: Mobile Lightbox touch swipe wrap-around, filmstrip active-sy
 
     const firstMediaCard = page.locator('#person-media button[class*="person-media-card"]').first();
     await firstMediaCard.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(100);
+    await waitForLayoutSettled(page);
     await tapVisibleCenterRaw(page, firstMediaCard, 'First gallery media card');
 
     const dialog = page.locator('dialog[open]').last();
@@ -668,7 +669,7 @@ test('Invariant 3 & 6: Multi-route mobile touch sweep (overflow, sticky chrome, 
       await applyMobileTheme(page, 'dark');
       await expect(page.locator('main')).toBeVisible();
       await expect(page.getByText('Loading archive…')).toHaveCount(0);
-      await page.waitForTimeout(180);
+      await waitForLayoutSettled(page);
 
       if (route.screenshotBase) {
         await captureDarkAndLightScreenshots(page, route.screenshotBase, 'dark');
@@ -688,7 +689,8 @@ test('Invariant 3 & 6: Multi-route mobile touch sweep (overflow, sticky chrome, 
       const scrollHeight = await page.evaluate(() => document.documentElement.scrollHeight);
       if (scrollHeight > 1400) {
         await page.evaluate(() => window.scrollTo(0, 900));
-        await page.waitForTimeout(160);
+        await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+        await waitForLayoutSettled(page);
         const midAudit = await auditTouchTargetsInViewport(page, {
           routeLabel: `${route.label} (scrolled)`,
         });
@@ -710,7 +712,8 @@ test('Invariant 3 & 6: Multi-route mobile touch sweep (overflow, sticky chrome, 
     const accountTrigger = page.getByRole('button', { name: /Account menu for Steward Admin/i });
     await expect(accountTrigger).toBeVisible();
     await tapVisibleCenterRaw(page, accountTrigger, 'TopBar Account Menu trigger');
-    await page.waitForTimeout(150);
+    await expect(page.getByRole('dialog', { name: 'Account options' })).toBeVisible();
+    await waitForLayoutSettled(page);
     await captureDarkAndLightScreenshots(page, '09-mobile-account-menu', 'dark');
 
     const accountMenuAudit = await auditTouchTargetsInViewport(page, {

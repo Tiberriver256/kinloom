@@ -225,10 +225,30 @@ function installFakeIndexedDb(): { restore: () => void; stores: Map<string, Map<
   };
 }
 
-async function flushUi(ticks = 6): Promise<void> {
-  for (let i = 0; i < ticks; i += 1) {
+async function waitForCondition(
+  predicate: () => boolean | Promise<boolean>,
+  label: string,
+  timeoutMs = 5_000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) {
+      return;
+    }
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  if (await predicate()) {
+    return;
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`);
+}
+
+async function flushUi(ticks = 4): Promise<void> {
+  for (let i = 0; i < ticks; i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
 }
@@ -248,7 +268,7 @@ function CaptureOnboarding({
 async function waitForText(
   container: HTMLElement,
   pattern: RegExp | string,
-  timeoutMs = 2000
+  timeoutMs = 5_000
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   const matches = (text: string) =>
@@ -338,7 +358,13 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
         );
       });
 
-      await flushUi(6);
+      await waitForCondition(
+        () =>
+          requestedUrls.includes('/api/bundle') &&
+          latestCtx.current?.readings?.documents['src_alder_letter']?.source_id === 'src_alder_letter' &&
+          latestCtx.current?.pronunciations['Alder']?.phonetic === 'AWL-der',
+        'parallel readings and pronunciations hydration while /api/bundle is gated'
+      );
 
       // While /api/bundle is STILL blocked on bundleGate, readings.json and /api/pronunciations
       // MUST already have been requested in parallel (fails if readings wait for bundle completion).
@@ -352,7 +378,10 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
       expect(latestCtx.current?.pronunciations['Alder']?.phonetic).toBe('AWL-der');
 
       releaseBundle();
-      await flushUi(6);
+      await waitForCondition(
+        () => latestCtx.current?.bundle?.people[0]?.id === 'per_henry',
+        'bundle hydration after releasing bundleGate'
+      );
       expect(latestCtx.current?.bundle?.people[0]?.id).toBe('per_henry');
     } finally {
       releaseBundle();
@@ -459,12 +488,16 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
         );
       });
 
-      await flushUi(6);
+      await waitForCondition(
+        () => currentTier.includes('/api/bundle') && currentTier.includes('/data/readings.json'),
+        'Tier 2 parallel /api/bundle and /data/readings.json dispatch'
+      );
       // Both /api/bundle and /data/readings.json must have fired in parallel in Tier 2
       // BEFORE /api/bundle even resolves.
       flushTier();
       releaseBundle();
-      await flushUi(8);
+      await waitForText(container, /Henry Alder/i);
+      await flushUi();
       flushTier();
 
       expect(tiers).toHaveLength(2);
@@ -653,7 +686,10 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
         );
       });
 
-      await flushUi(6);
+      await waitForCondition(
+        () => latestCtx.current?.bundle !== null && latestCtx.current?.readings !== null,
+        'initial authenticated bundle and readings hydration'
+      );
       expect(latestCtx.current?.bundle).not.toBeNull();
       expect(latestCtx.current?.readings).not.toBeNull();
       expect(latestCtx.current?.pronunciations['Alder']?.phonetic).toBe('AWL-der');
@@ -662,7 +698,13 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
       await act(async () => {
         await latestCtx.current?.refreshSession();
       });
-      await flushUi(6);
+      await waitForCondition(
+        () =>
+          latestCtx.current?.bundle === null &&
+          latestCtx.current?.readings === null &&
+          latestCtx.current?.capabilities.canReadArchive === false,
+        'cleared archive state after refreshSession downgrade to anonymous'
+      );
 
       expect(latestCtx.current?.bundle).toBeNull();
       expect(latestCtx.current?.readings).toBeNull();
@@ -755,7 +797,7 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
           </ArchiveProvider>
         );
       });
-      await flushUi(4);
+      await waitForCondition(() => latestOnb.current?.hydrated === true, 'initial onboarding hydration');
       expect(getCalls).toBe(0);
       expect(latestOnb.current?.hydrated).toBe(true);
 
@@ -781,7 +823,7 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
         latestOnb.current?.dismissTutorialModal();
         latestOnb.current?.resetProgress();
       });
-      await flushUi(4);
+      await flushUi();
 
       // Switching to a different email with the same initialOnboarding ref must refetch from server
       failGet = true;
@@ -797,7 +839,10 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
           </ArchiveProvider>
         );
       });
-      await flushUi(4);
+      await waitForCondition(
+        () => getCalls >= 1 && latestOnb.current?.hydrated === true,
+        'onboarding server refetch after account email switch'
+      );
       expect(getCalls).toBeGreaterThanOrEqual(1);
       expect(latestOnb.current?.hydrated).toBe(true);
     } finally {
@@ -965,7 +1010,13 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
           </ArchiveDataProvider>
         );
       });
-      await flushUi(6);
+      await waitForCondition(
+        async () =>
+          ctxVisit1.current?.bundle?.people[0]?.id === 'per_henry' &&
+          ctxVisit1.current?.etag === '"r21"' &&
+          (await dsVisit1.readCachedArchive('user:steward@example.org'))?.etag === '"r21"',
+        'Visit 1 bundle hydration and IndexedDB write'
+      );
       expect(ctxVisit1.current?.bundle?.people[0]?.id).toBe('per_henry');
       expect(ctxVisit1.current?.etag).toBe('"r21"');
 
@@ -978,6 +1029,7 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
       });
       const seenIfNoneMatch: Array<string | undefined> = [];
       let revalidateResponse: '304' | '200' = '304';
+      let completedRevalidates = 0;
 
       const dsVisit2 = createHttpWikiDataSource({
         fetchImpl: async (input, init) => {
@@ -986,6 +1038,7 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
             const headers = init?.headers as Record<string, string> | undefined;
             seenIfNoneMatch.push(headers?.['if-none-match']);
             await revalidateGate;
+            completedRevalidates += 1;
             if (revalidateResponse === '304') {
               return new Response(null, { status: 304, headers: { etag: '"r21"' } });
             }
@@ -1015,7 +1068,13 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
           </ArchiveDataProvider>
         );
       });
-      await flushUi(6);
+      await waitForCondition(
+        () =>
+          ctxVisit2.current?.loading === false &&
+          ctxVisit2.current?.bundle?.people[0]?.id === 'per_henry' &&
+          seenIfNoneMatch.length === 1,
+        'Visit 2 immediate IndexedDB hydration and background revalidation dispatch'
+      );
 
       // While /api/bundle is still blocked, the cached archive is already hydrated and ready.
       expect(ctxVisit2.current?.loading).toBe(false);
@@ -1025,23 +1084,30 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
       expect(seenIfNoneMatch).toEqual(['"r21"']);
 
       releaseRevalidate();
-      await flushUi(6);
+      await waitForCondition(() => completedRevalidates >= 1, 'Visit 2 304 revalidation completion');
+      await flushUi();
       expect(ctxVisit2.current?.status).toBe('ready');
       expect(ctxVisit2.current?.bundle?.people[0]?.id).toBe('per_henry');
       expect(ctxVisit2.current?.etag).toBe('"r21"');
 
       // Now trigger a reload that returns 200 OK with an updated bundle and verify IDB updates.
+      const dsCheck = createHttpWikiDataSource({
+        fetchImpl: async () => new Response('Not found', { status: 404 }),
+      });
       revalidateResponse = '200';
       await act(async () => {
         ctxVisit2.current?.reloadArchive();
       });
-      await flushUi(6);
+      await waitForCondition(
+        async () =>
+          ctxVisit2.current?.bundle?.people[0]?.id === 'per_clara' &&
+          ctxVisit2.current?.etag === '"r22"' &&
+          (await dsCheck.readCachedArchive('user:steward@example.org'))?.etag === '"r22"',
+        'Visit 2 200 OK bundle update and IndexedDB persistence'
+      );
       expect(ctxVisit2.current?.bundle?.people[0]?.id).toBe('per_clara');
       expect(ctxVisit2.current?.etag).toBe('"r22"');
 
-      const dsCheck = createHttpWikiDataSource({
-        fetchImpl: async () => new Response('Not found', { status: 404 }),
-      });
       const persisted = await dsCheck.readCachedArchive('user:steward@example.org');
       expect(persisted?.etag).toBe('"r22"');
       expect(persisted?.bundle.people[0]?.id).toBe('per_clara');
@@ -1118,18 +1184,28 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
         },
       });
       const observedBundleSnapshots: Array<ArchiveBundle | null> = [];
+      let gateCtx: ArchiveDataContextValue | null = null;
       await act(async () => {
         root.render(
           <ArchiveDataProvider siteConfig={TEST_SITE_CONFIG} dataSource={dsGate}>
             <CaptureConsumer
               onValue={(v) => {
+                gateCtx = v;
                 observedBundleSnapshots.push(v.bundle);
               }}
             />
           </ArchiveDataProvider>
         );
       });
-      await flushUi(6);
+      await waitForCondition(
+        () =>
+          gateRequestedUrls.includes('/api/auth/me') &&
+          gateCtx?.session?.principal_kind === 'anonymous' &&
+          gateCtx?.capabilities.canReadArchive === false &&
+          gateCtx?.loading === false,
+        'unauthenticated private gate session hydration'
+      );
+      await flushUi();
       expect(gateRequestedUrls).toEqual(['/api/auth/me']);
       expect(observedBundleSnapshots.every((b) => b === null)).toBe(true);
 
@@ -1141,10 +1217,12 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
       const revokeGate = new Promise<void>((resolve) => {
         releaseRevoke = resolve;
       });
+      let revokeFetchStarted = false;
       const dsRevoked = createHttpWikiDataSource({
         fetchImpl: async (input) => {
           const url = String(input);
           if (url.endsWith('/api/bundle')) {
+            revokeFetchStarted = true;
             await revokeGate;
             return jsonRes({ error: { code: 'UNAUTHORIZED', message: 'Session revoked' } }, 401);
           }
@@ -1172,11 +1250,20 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
           </ArchiveDataProvider>
         );
       });
-      await flushUi(6);
+      await waitForCondition(
+        () => ctxRevoked.current?.bundle?.people[0]?.id === 'per_henry' && revokeFetchStarted,
+        'cached hydration and background revocation fetch dispatch'
+      );
       expect(ctxRevoked.current?.bundle?.people[0]?.id).toBe('per_henry');
 
       releaseRevoke();
-      await flushUi(6);
+      await waitForCondition(
+        async () =>
+          ctxRevoked.current?.bundle === null &&
+          ctxRevoked.current?.status === 'error' &&
+          (await seeder.readCachedArchive('user:steward@example.org')) === null,
+        '401 revocation wipe of hydrated bundle and IndexedDB'
+      );
 
       expect(ctxRevoked.current?.bundle).toBeNull();
       expect(ctxRevoked.current?.etag).toBeNull();
@@ -1287,7 +1374,12 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
           </ArchiveDataProvider>
         );
       });
-      await flushUi(6);
+      await waitForCondition(
+        async () =>
+          latestCtx.current?.bundle?.people[0]?.id === 'per_henry' &&
+          (await ds.readCachedArchive('user:steward@example.org')) !== null,
+        'initial bundle load and IndexedDB write before downgrade'
+      );
       expect(latestCtx.current?.bundle?.people[0]?.id).toBe('per_henry');
       expect(await ds.readCachedArchive('user:steward@example.org')).not.toBeNull();
 
@@ -1295,7 +1387,12 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
       await act(async () => {
         await latestCtx.current?.refreshSession();
       });
-      await flushUi(6);
+      await waitForCondition(
+        async () =>
+          latestCtx.current?.bundle === null &&
+          (await ds.readCachedArchive('user:steward@example.org')) === null,
+        'IndexedDB wipe after refreshSession downgrade to anonymous'
+      );
 
       expect(latestCtx.current?.bundle).toBeNull();
       expect(await ds.readCachedArchive('user:steward@example.org')).toBeNull();
