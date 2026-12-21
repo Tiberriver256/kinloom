@@ -357,7 +357,7 @@ Choose between List, Chart, and Loom views depending on branch width.
     const longStep =
       'Open the navigation toolbar at the top of the screen and select every filter button before reviewing each individual branch card in the full family tree view.';
     const longCallout =
-      'Archives accept JPEG, PNG, and WebP images up to fifteen megabytes alongside PDF documents and spoken audio recordings when editors upload verified historical family materials.';
+      'Archives accept JPEG, PNG, and GIF images up to fifteen megabytes alongside PDF documents and spoken audio recordings when editors upload verified historical family materials.';
 
     const page = `---
 title: Explore the Family Tree
@@ -470,5 +470,125 @@ ${longCallout}
     );
     expect(lengthWarnings).toHaveLength(1);
     expect(lengthWarnings[0]?.message).toContain('Callout has a 22-word sentence');
+  });
+
+  it('rejects unglossed tracked technical terms in frontmatter.description and passes glossed or plain descriptions', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const unglossedSvg = VALID_PAGE.replace(
+      'description: Switch tree layouts, filter family branches, and inspect lineage details.',
+      'description: Design a printable family poster for deceased relatives, then save PDF, PNG, or SVG.'
+    );
+    const svgIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/wall-print.mdx',
+      rawSource: unglossedSvg,
+      rootDir: dir,
+      knownRoutes,
+    });
+    const svgGlossErrors = svgIssues.filter((i) => i.rule === 'user-guide/unglossed-term');
+    expect(svgGlossErrors).toHaveLength(1);
+    expect(svgGlossErrors[0]?.message).toContain("Frontmatter description: Technical term 'SVG'");
+
+    const unglossedCli = VALID_PAGE.replace(
+      'description: Switch tree layouts, filter family branches, and inspect lineage details.',
+      'description: Connect Claude, ChatGPT, or Gemini CLI to ask read-only questions about deceased ancestors.'
+    );
+    const cliIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/optional-features/ai-assistants.mdx',
+      rawSource: unglossedCli,
+      rootDir: dir,
+      knownRoutes,
+    });
+    const cliGlossErrors = cliIssues.filter((i) => i.rule === 'user-guide/unglossed-term');
+    expect(cliGlossErrors).toHaveLength(1);
+    expect(cliGlossErrors[0]?.message).toContain("Frontmatter description: Technical term 'CLI'");
+
+    const glossedDescription = VALID_PAGE.replace(
+      'description: Switch tree layouts, filter family branches, and inspect lineage details.',
+      'description: Export a family poster as an SVG (scalable vector file) or connect a CLI (command-line tool).'
+    );
+    const glossedIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/wall-print.mdx',
+      rawSource: glossedDescription,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(glossedIssues.filter((i) => i.rule === 'user-guide/unglossed-term')).toEqual([]);
+  });
+
+  it('enforces gloss checks across Part 5 admin pages outside order-printed-books.mdx and all newly tracked media/admin terms', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const adminUnglossed = VALID_PAGE.replace('part: 2', 'part: 5')
+      .replace('audience: Everyone', 'audience: Administrators')
+      .replace(
+        'In the top bar, select **Tree**.',
+        'Set **Schedule timezone (IANA)**, **Resend API key**, **Svix webhook secret**, **HMAC secret**, and UTC trends.'
+      )
+      .replace(
+        'Choose **List**, **Chart**, or **Loom**.',
+        'Inspect **Observability**, **Remote MCP**, and **WebMCP** cards.'
+      );
+    const adminIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/admin/weekly-updates-admin.mdx',
+      rawSource: adminUnglossed,
+      rootDir: dir,
+      knownRoutes,
+    });
+    const adminGlossErrors = adminIssues.filter((i) => i.rule === 'user-guide/unglossed-term');
+    expect(adminGlossErrors).toHaveLength(8);
+    const adminMsg = adminGlossErrors.map((i) => i.message).join('\n');
+    for (const term of ['IANA', 'API key', 'webhook', 'HMAC', 'UTC', 'Observability', 'MCP', 'WebMCP']) {
+      expect(adminMsg).toContain(`'${term}'`);
+    }
+
+    const adminGlossed = VALID_PAGE.replace('part: 2', 'part: 5')
+      .replace('audience: Everyone', 'audience: Administrators')
+      .replace(
+        'In the top bar, select **Tree**.',
+        'Set **Schedule timezone (IANA)** (region timezone name), **Resend API key** (service access credential), **Svix webhook secret** (automated delivery notification), **HMAC secret** (tamper-proof signing key), and UTC (Coordinated Universal Time) trends.'
+      )
+      .replace(
+        'Choose **List**, **Chart**, or **Loom**.',
+        'Inspect **Observability** (server health and logs), **Remote MCP** (AI assistant connection protocol), and **WebMCP** (in-browser AI tools) cards.'
+      );
+    const adminGlossedIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/admin/weekly-updates-admin.mdx',
+      rawSource: adminGlossed,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(adminGlossedIssues.filter((i) => i.rule === 'user-guide/unglossed-term')).toEqual([]);
+
+    const mediaUnglossed = VALID_PAGE.replace(
+      'In the top bar, select **Tree**.',
+      'Convert TIFF scans at 300 DPI without GPS tags, or upload WebP, WebM, OGG, and WAV files.'
+    );
+    const mediaIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/collaborating/upload-media.mdx',
+      rawSource: mediaUnglossed,
+      rootDir: dir,
+      knownRoutes,
+    });
+    const mediaGlossErrors = mediaIssues.filter((i) => i.rule === 'user-guide/unglossed-term');
+    expect(mediaGlossErrors).toHaveLength(7);
+    const mediaMsg = mediaGlossErrors.map((i) => i.message).join('\n');
+    for (const term of ['TIFF', 'DPI', 'GPS', 'WebP', 'WebM', 'OGG', 'WAV']) {
+      expect(mediaMsg).toContain(`'${term}'`);
+    }
+
+    const mediaGlossed = VALID_PAGE.replace(
+      'In the top bar, select **Tree**.',
+      'Convert TIFF (uncompressed archival image) scans at 300 DPI (dots per inch) without GPS (location coordinates), or upload WebP (modern web image), WebM (web video), OGG (open audio), and WAV (uncompressed audio).'
+    );
+    const mediaGlossedIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/collaborating/upload-media.mdx',
+      rawSource: mediaGlossed,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(mediaGlossedIssues.filter((i) => i.rule === 'user-guide/unglossed-term')).toEqual([]);
   });
 });

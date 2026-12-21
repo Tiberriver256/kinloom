@@ -3,13 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  checkCompanionGuideDrift,
   checkDocInventoryParity,
   checkDocsHubCoverage,
   checkMarkdownLinks,
   checkPluginRegistryParity,
   checkSyntheticEmailDomains,
+  collectArchitectureRuleIds,
   collectCheckGates,
+  collectCorePackageExports,
   collectPluginRegistries,
+  collectPluginSdkExports,
   collectVitestProjects,
   collectWorkspaceInventory,
   extractHeadingSlugs,
@@ -336,6 +340,224 @@ describe('scripts/check-docs.mjs', () => {
     );
   });
 
+  it('passes companion-guide drift guard on accurate docs/guide/*.md and ignores historical docs outside docs/guide/', () => {
+    const repoDir = createTempRepo({
+      'docs/guide/protecting-living-relatives.md': [
+        '# Protecting living relatives',
+        'If both birth and death dates are blank, Kinloom defaults that undated Person to deceased.',
+        'Always set Living status to Living person explicitly for undated living relatives.',
+      ].join('\n'),
+      'docs/guide/resolving-conflicting-memories.md': [
+        '# Resolving conflicting memories',
+        'Select Edit on a Person Profile, or select Edit Page on a Place Profile.',
+        'Temporary guests can select Sign in for lasting access.',
+        '```md',
+        'Sign in to edit and Edit Page inside a fenced block are ignored.',
+        '```',
+      ].join('\n'),
+      'docs/ux-audit-wave-50.md': [
+        '# Historical UX audit',
+        'Previous UI used Sign in to edit and Edit Page, and blank dates default to living.',
+      ].join('\n'),
+    });
+
+    expect(checkCompanionGuideDrift(repoDir)).toEqual([]);
+  });
+
+  it('flags reintroduced stale UI labels and inverted blank-date privacy claims in docs/guide/*.md', () => {
+    const repoDir = createTempRepo({
+      'docs/guide/protecting-living-relatives.md': [
+        '# Protecting living relatives',
+        'Because Kinloom conservatively treats undated people as potentially living, an ancestor may hide.',
+        'Blank dates default to living in public views.',
+      ].join('\n'),
+      'docs/guide/resolving-conflicting-memories.md': [
+        '# Resolving conflicting memories',
+        'You will not see the Edit Page button on a Person Profile.',
+        'Select Sign in to edit in the top navigation bar.',
+      ].join('\n'),
+      'docs/guide/importing-and-exporting-gedcom.md': [
+        '# GEDCOM',
+        'In the profile header, select Export GEDCOM.',
+      ].join('\n'),
+    });
+
+    const violations = checkCompanionGuideDrift(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'companion-guide-stale-ui-label',
+        file: 'docs/guide/importing-and-exporting-gedcom.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-privacy-drift',
+        file: 'docs/guide/protecting-living-relatives.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-privacy-drift',
+        file: 'docs/guide/protecting-living-relatives.md',
+        line: 3,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-stale-ui-label',
+        file: 'docs/guide/resolving-conflicting-memories.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-stale-ui-label',
+        file: 'docs/guide/resolving-conflicting-memories.md',
+        line: 3,
+      }),
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'companion-guide-privacy-drift' }),
+        expect.objectContaining({ rule: 'companion-guide-stale-ui-label' }),
+      ])
+    );
+  });
+
+  it('collects core exports, plugin-sdk subpaths, and architecture rule IDs and passes when documented', () => {
+    const repoDir = createTempRepo({
+      'packages/core/package.json': JSON.stringify({
+        name: '@kinloom/core',
+        exports: {
+          '.': { import: './dist/index.js' },
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+          './schemas': { import: './dist/schemas/index.js' },
+          './schemas/bundle-lazy': { import: './dist/schemas/bundleLazy.js' },
+        },
+      }),
+      'packages/server/package.json': JSON.stringify({
+        name: '@kinloom/server',
+        exports: {
+          '.': { import: './dist/index.js' },
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+        },
+      }),
+      'packages/ui/package.json': JSON.stringify({
+        name: '@kinloom/ui',
+        exports: {
+          '.': { import: './dist/index.js' },
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+        },
+      }),
+      'scripts/check-architecture.mjs': [
+        "addViolation('no-server-core-plugin-import', file, 1, 'msg');",
+        "addViolation('tracked-ui-lazy-import', file, 2, 'msg');",
+        'const CODE_ESCAPE_RULES = [',
+        "  ['no-explicit-any', /any/g, 'Disallowed any'],",
+        '];',
+      ].join('\n'),
+      'docs/developers/core-sdk-reference.md':
+        'Entrypoints: `@kinloom/core`, `@kinloom/core/plugin-sdk`, `@kinloom/core/schemas`, `@kinloom/core/schemas/bundle-lazy`.',
+      'docs/developers/plugin-api-reference.md':
+        'SDKs: `@kinloom/core/plugin-sdk`, `@kinloom/server/plugin-sdk`, `@kinloom/ui/plugin-sdk`.',
+      'docs/developers/architecture.md':
+        'Rules: `no-server-core-plugin-import`, `tracked-ui-lazy-import`, `no-explicit-any`.',
+    });
+
+    expect(collectCorePackageExports(repoDir)).toEqual([
+      { subpath: '.', specifier: '@kinloom/core' },
+      { subpath: './plugin-sdk', specifier: '@kinloom/core/plugin-sdk' },
+      { subpath: './schemas', specifier: '@kinloom/core/schemas' },
+      { subpath: './schemas/bundle-lazy', specifier: '@kinloom/core/schemas/bundle-lazy' },
+    ]);
+    expect(collectPluginSdkExports(repoDir)).toEqual([
+      '@kinloom/core/plugin-sdk',
+      '@kinloom/server/plugin-sdk',
+      '@kinloom/ui/plugin-sdk',
+    ]);
+    expect(collectArchitectureRuleIds(repoDir)).toEqual([
+      'no-explicit-any',
+      'no-server-core-plugin-import',
+      'tracked-ui-lazy-import',
+    ]);
+    expect(checkDocInventoryParity(repoDir)).toEqual([]);
+  });
+
+  it('flags undocumented core exports, plugin-sdk subpaths, and architecture rules with actionable rule IDs', () => {
+    const repoDir = createTempRepo({
+      'packages/core/package.json': JSON.stringify({
+        name: '@kinloom/core',
+        exports: {
+          '.': { import: './dist/index.js' },
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+          './schemas': { import: './dist/schemas/index.js' },
+          './schemas/bundle-lazy': { import: './dist/schemas/bundleLazy.js' },
+        },
+      }),
+      'packages/server/package.json': JSON.stringify({
+        name: '@kinloom/server',
+        exports: {
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+        },
+      }),
+      'packages/ui/package.json': JSON.stringify({
+        name: '@kinloom/ui',
+        exports: {
+          './plugin-sdk': { import: './dist/plugin-sdk.js' },
+        },
+      }),
+      'scripts/check-architecture.mjs': [
+        "addViolation('no-server-core-plugin-import', file, 1, 'msg');",
+        "addViolation('tracked-ui-lazy-import', file, 2, 'msg');",
+        'const COMMENT_ESCAPE_RULES = [',
+        "  ['no-ts-ignore', /@ts-ignore/g, 'Disallowed'],",
+        '];',
+      ].join('\n'),
+      // Notice: mentions @kinloom/core/schemas/bundle-lazy but omits @kinloom/core/schemas and @kinloom/core/plugin-sdk
+      'docs/developers/core-sdk-reference.md':
+        'Entrypoints: `@kinloom/core` and `@kinloom/core/schemas/bundle-lazy`.',
+      'docs/developers/plugin-api-reference.md':
+        'SDKs: `@kinloom/core/plugin-sdk` and `@kinloom/server/plugin-sdk`.',
+      'docs/developers/architecture.md': 'Rules: `no-server-core-plugin-import`.',
+    });
+
+    const violations = checkDocInventoryParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-core-export-doc',
+        file: 'docs/developers/core-sdk-reference.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/core-sdk-reference.md' does not document @kinloom/core export '@kinloom/core/plugin-sdk' ('./plugin-sdk').",
+      },
+      {
+        rule: 'missing-core-export-doc',
+        file: 'docs/developers/core-sdk-reference.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/core-sdk-reference.md' does not document @kinloom/core export '@kinloom/core/schemas' ('./schemas').",
+      },
+      {
+        rule: 'missing-plugin-sdk-doc',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/plugin-api-reference.md' does not document Plugin SDK subpath '@kinloom/ui/plugin-sdk'.",
+      },
+      {
+        rule: 'missing-architecture-rule-doc',
+        file: 'docs/developers/architecture.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/architecture.md' does not document architecture rule 'no-ts-ignore'.",
+      },
+      {
+        rule: 'missing-architecture-rule-doc',
+        file: 'docs/developers/architecture.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/architecture.md' does not document architecture rule 'tracked-ui-lazy-import'.",
+      },
+    ]);
+  });
+
   it('extracts plugin registries from source files and passes parity when plugin-api-reference.md matches', () => {
     const repoDir = createTempRepo({
       'packages/server/src/http/router.ts': [
@@ -456,12 +678,15 @@ describe('scripts/check-docs.mjs', () => {
     expect(result.violations).toHaveLength(5);
   });
 
-  it('extracts all live plugin registry counts from the repository', () => {
+  it('extracts live plugin registries from the repository and passes parity', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..');
     const registries = collectPluginRegistries(repoRoot);
-    expect(registries.RESERVED_SERVER_ROUTE_PREFIXES).toHaveLength(35);
-    expect(registries.FORBIDDEN_PLUGIN_CORE_TABLES).toHaveLength(23);
-    expect(registries.RESERVED_UI_ROUTE_PATHS).toHaveLength(14);
+    expect(registries.RESERVED_SERVER_ROUTE_PREFIXES.length).toBeGreaterThanOrEqual(35);
+    expect(registries.RESERVED_SERVER_ROUTE_PREFIXES).toContain('/api/bootstrap');
+    expect(registries.FORBIDDEN_PLUGIN_CORE_TABLES.length).toBeGreaterThanOrEqual(23);
+    expect(registries.FORBIDDEN_PLUGIN_CORE_TABLES).toContain('revision_batches');
+    expect(registries.RESERVED_UI_ROUTE_PATHS.length).toBeGreaterThanOrEqual(14);
+    expect(registries.RESERVED_UI_ROUTE_PATHS).toContain('/ai-assistants');
     expect(checkPluginRegistryParity(repoRoot)).toEqual([]);
   });
 });

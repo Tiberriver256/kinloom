@@ -137,33 +137,59 @@ export interface KinshipComputedView {
   readonly treePathUrl: string | null;
 }
 
-export function computeKinshipPageView(params: {
-  readonly bundle: ArchiveBundle | null;
-  readonly loading: boolean;
-  readonly siteConfig: ArchiveDataContextValue['siteConfig'];
-  readonly searchParams: URLSearchParams;
-  readonly personFilter: string;
+export interface KinshipPairSelection {
+  readonly effectiveFromId: string;
+  readonly effectiveToId: string;
+  readonly personA: Person | undefined;
+  readonly personB: Person | undefined;
+  readonly visiblePresets: readonly ResolvedKinshipPreset[];
+  readonly visiblePresetsKey: string;
+}
+
+export interface KinshipPathPresentation {
+  readonly result: KinshipPathResult | null;
+  readonly presentation: KinshipSummaryPresentation | null;
+  readonly topology: KinshipTopology | null;
+  readonly sparkline: LifespanOverlapSparkline | null;
+  readonly treePathUrl: string | null;
+}
+
+export interface KinshipFilterOptions {
+  readonly normalizedFilter: string;
+  readonly filteredPeople: readonly Person[];
+  readonly fromOptions: readonly Person[];
+  readonly toOptions: readonly Person[];
+}
+
+export function computeSelectableKinshipPeople(people: readonly Person[] | undefined): readonly Person[] {
+  if (!people) {
+    return [];
+  }
+  return people
+    .filter(isSelectableKinshipPerson)
+    .toSorted(
+      (a, b) => (a.birth_year ?? 9999) - (b.birth_year ?? 9999) || a.full_name.localeCompare(b.full_name)
+    );
+}
+
+export function computeKinshipPairSelection(params: {
+  readonly featuredPairs: ArchiveDataContextValue['siteConfig']['featuredKinshipPairs'];
+  readonly fromParam: string | null;
+  readonly toParam: string | null;
+  readonly selectablePeople: readonly Person[];
   readonly peopleById: ReadonlyMap<string, Person>;
   readonly peopleBySlug: ReadonlyMap<string, Person>;
-  readonly placesById: ReadonlyMap<string, Place>;
-}): KinshipComputedView {
-  const { bundle, loading, siteConfig, searchParams, personFilter, peopleById, peopleBySlug, placesById } =
+  readonly loading: boolean;
+  readonly bundle: ArchiveBundle | null;
+}): KinshipPairSelection {
+  const { featuredPairs, fromParam, toParam, selectablePeople, peopleById, peopleBySlug, loading, bundle } =
     params;
 
-  const selectablePeople = bundle
-    ? bundle.people
-        .filter(isSelectableKinshipPerson)
-        .toSorted(
-          (a, b) => (a.birth_year ?? 9999) - (b.birth_year ?? 9999) || a.full_name.localeCompare(b.full_name)
-        )
-    : [];
-
-  const resolvedPresets = resolveKinshipPresets(siteConfig.featuredKinshipPairs, peopleById, peopleBySlug);
+  const resolvedPresets = resolveKinshipPresets(featuredPairs, peopleById, peopleBySlug);
   const initialDefaultFrom = resolvedPresets[0]?.fromId || selectablePeople[0]?.id || '';
-  const effectiveFromId =
-    resolveSelectableParam(searchParams.get('from'), peopleById, peopleBySlug) || initialDefaultFrom;
+  const effectiveFromId = resolveSelectableParam(fromParam, peopleById, peopleBySlug) || initialDefaultFrom;
   const effectiveToId = resolveDefaultToId(
-    resolveSelectableParam(searchParams.get('to'), peopleById, peopleBySlug),
+    resolveSelectableParam(toParam, peopleById, peopleBySlug),
     effectiveFromId,
     resolvedPresets,
     selectablePeople
@@ -179,21 +205,29 @@ export function computeKinshipPageView(params: {
   const visiblePresetsKey =
     loading || !bundle ? '' : visiblePresets.map((p) => `${p.fromId}:${p.toId}`).join('|');
 
-  const normalizedFilter = personFilter.trim().toLowerCase();
-  const filteredPeople = normalizedFilter
-    ? selectablePeople.filter((p) => matchesKinshipFilter(p, normalizedFilter))
-    : selectablePeople;
-
   const personA = peopleById.get(effectiveFromId);
   const personB = peopleById.get(effectiveToId);
-  const fromOptions =
-    personA && !filteredPeople.some((p) => p.id === personA.id)
-      ? [personA, ...filteredPeople]
-      : filteredPeople;
-  const toOptions =
-    personB && !filteredPeople.some((p) => p.id === personB.id)
-      ? [personB, ...filteredPeople]
-      : filteredPeople;
+
+  return {
+    effectiveFromId,
+    effectiveToId,
+    personA,
+    personB,
+    visiblePresets,
+    visiblePresetsKey,
+  };
+}
+
+export function computeKinshipPathPresentation(params: {
+  readonly bundle: ArchiveBundle | null;
+  readonly effectiveFromId: string;
+  readonly effectiveToId: string;
+  readonly personA: Person | undefined;
+  readonly personB: Person | undefined;
+  readonly peopleById: ReadonlyMap<string, Person>;
+  readonly placesById: ReadonlyMap<string, Place>;
+}): KinshipPathPresentation {
+  const { bundle, effectiveFromId, effectiveToId, personA, personB, peopleById, placesById } = params;
 
   const result =
     bundle && effectiveFromId && effectiveToId
@@ -224,22 +258,89 @@ export function computeKinshipPageView(params: {
   const treePathUrl = buildKinshipTreePathUrl(result, personA, peopleById);
 
   return {
-    selectablePeople,
-    effectiveFromId,
-    effectiveToId,
-    visiblePresets,
-    visiblePresetsKey,
-    normalizedFilter,
-    filteredPeople,
-    fromOptions,
-    toOptions,
-    personA,
-    personB,
     result,
     presentation,
     topology,
     sparkline,
     treePathUrl,
+  };
+}
+
+export function computeKinshipFilterOptions(params: {
+  readonly selectablePeople: readonly Person[];
+  readonly personFilter: string;
+  readonly personA: Person | undefined;
+  readonly personB: Person | undefined;
+}): KinshipFilterOptions {
+  const { selectablePeople, personFilter, personA, personB } = params;
+
+  const normalizedFilter = personFilter.trim().toLowerCase();
+  const filteredPeople = normalizedFilter
+    ? selectablePeople.filter((p) => matchesKinshipFilter(p, normalizedFilter))
+    : selectablePeople;
+
+  const fromOptions =
+    personA && !filteredPeople.some((p) => p.id === personA.id)
+      ? [personA, ...filteredPeople]
+      : filteredPeople;
+  const toOptions =
+    personB && !filteredPeople.some((p) => p.id === personB.id)
+      ? [personB, ...filteredPeople]
+      : filteredPeople;
+
+  return {
+    normalizedFilter,
+    filteredPeople,
+    fromOptions,
+    toOptions,
+  };
+}
+
+export function computeKinshipPageView(params: {
+  readonly bundle: ArchiveBundle | null;
+  readonly loading: boolean;
+  readonly siteConfig: ArchiveDataContextValue['siteConfig'];
+  readonly searchParams: URLSearchParams;
+  readonly personFilter: string;
+  readonly peopleById: ReadonlyMap<string, Person>;
+  readonly peopleBySlug: ReadonlyMap<string, Person>;
+  readonly placesById: ReadonlyMap<string, Place>;
+}): KinshipComputedView {
+  const { bundle, loading, siteConfig, searchParams, personFilter, peopleById, peopleBySlug, placesById } =
+    params;
+
+  const selectablePeople = computeSelectableKinshipPeople(bundle?.people);
+  const pairSelection = computeKinshipPairSelection({
+    featuredPairs: siteConfig.featuredKinshipPairs,
+    fromParam: searchParams.get('from'),
+    toParam: searchParams.get('to'),
+    selectablePeople,
+    peopleById,
+    peopleBySlug,
+    loading,
+    bundle,
+  });
+  const pathPresentation = computeKinshipPathPresentation({
+    bundle,
+    effectiveFromId: pairSelection.effectiveFromId,
+    effectiveToId: pairSelection.effectiveToId,
+    personA: pairSelection.personA,
+    personB: pairSelection.personB,
+    peopleById,
+    placesById,
+  });
+  const filterOptions = computeKinshipFilterOptions({
+    selectablePeople,
+    personFilter,
+    personA: pairSelection.personA,
+    personB: pairSelection.personB,
+  });
+
+  return {
+    selectablePeople,
+    ...pairSelection,
+    ...filterOptions,
+    ...pathPresentation,
   };
 }
 
