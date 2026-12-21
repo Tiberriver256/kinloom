@@ -17,7 +17,7 @@ import {
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
-import { compileLivingNamePatternFromStore } from './invitePreviewDestination.js';
+import { compileLivingNamePatternFromStore } from '../services/livingPrivacy.js';
 import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent } from './pluginLifecycle.js';
 
 const MAX_OG_QUERY_PARAM_LENGTH = 128;
