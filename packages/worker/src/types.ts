@@ -49,9 +49,7 @@ export interface R2HTTPMetadata {
 }
 
 export type R2Range =
-  | { offset: number; length?: number }
-  | { offset?: number; length: number }
-  | { suffix: number };
+  { offset: number; length?: number } | { offset?: number; length: number } | { suffix: number };
 
 export interface R2GetOptions {
   range?: R2Range | Headers;

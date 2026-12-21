@@ -68,8 +68,7 @@ export function deriveCitationBadge(input: {
 }
 
 export type DraftValidationResult<T extends EntityType = EntityType> =
-  | { ok: true; data: TypedEntityByType[T] }
-  | { ok: false; errors: string[] };
+  { ok: true; data: TypedEntityByType[T] } | { ok: false; errors: string[] };
 
 /**
  * Validate an editor draft against the authoritative Zod schema for its entity type.

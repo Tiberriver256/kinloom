@@ -126,11 +126,7 @@ export interface CaptureThemeAudit {
 }
 
 export type DarkThemeVerificationStatus =
-  | 'not-requested'
-  | 'verified'
-  | 'partial-noop'
-  | 'noop'
-  | 'unverified';
+  'not-requested' | 'verified' | 'partial-noop' | 'noop' | 'unverified';
 
 export interface DarkThemeVerificationSummary {
   readonly status: DarkThemeVerificationStatus;

@@ -8,12 +8,7 @@ export const EXIT_CONFLICT = 3;
 export type CliExitCode = typeof EXIT_OK | typeof EXIT_ERROR | typeof EXIT_USAGE | typeof EXIT_CONFLICT;
 
 export type ApiErrorKind =
-  | 'unauthorized'
-  | 'forbidden'
-  | 'not_found'
-  | 'conflict'
-  | 'unprocessable'
-  | 'http_error';
+  'unauthorized' | 'forbidden' | 'not_found' | 'conflict' | 'unprocessable' | 'http_error';
 
 export function classifyHttpStatus(status: number): ApiErrorKind {
   switch (status) {

@@ -32,11 +32,7 @@ export type Pronunciation = z.infer<typeof PronunciationSchema>;
 export type PronunciationCoverage = 'full' | 'partial' | 'surname';
 
 export type PronunciationResolutionSource =
-  | 'person'
-  | 'lexicon_id'
-  | 'lexicon_full_name'
-  | 'composed'
-  | 'lexicon_surname';
+  'person' | 'lexicon_id' | 'lexicon_full_name' | 'composed' | 'lexicon_surname';
 
 export interface ResolvedPersonPronunciation extends Pronunciation {
   readonly coverage: PronunciationCoverage;

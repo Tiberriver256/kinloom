@@ -9,14 +9,7 @@ import {
 } from '@kinloom/core';
 
 export type PronunciationStringFieldKey =
-  | 'phonetic'
-  | 'ipa'
-  | 'language'
-  | 'audio_url'
-  | 'note'
-  | 'source_label'
-  | 'source_url'
-  | 'region';
+  'phonetic' | 'ipa' | 'language' | 'audio_url' | 'note' | 'source_label' | 'source_url' | 'region';
 
 export const PRONUNCIATION_STRING_KEYS: readonly PronunciationStringFieldKey[] = [
   'phonetic',

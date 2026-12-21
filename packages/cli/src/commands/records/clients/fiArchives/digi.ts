@@ -44,11 +44,7 @@ import {
 import { checkNotChallenged } from './transport.js';
 
 export type DigiErrorCode =
-  | 'timeout'
-  | 'unreachable'
-  | 'http_error'
-  | 'anti_bot_challenge'
-  | 'invalid_response';
+  'timeout' | 'unreachable' | 'http_error' | 'anti_bot_challenge' | 'invalid_response';
 
 export interface DigiErrorReport {
   readonly code: DigiErrorCode;

@@ -55,12 +55,7 @@ const NL_NATIONAAL_POLICY: UrlSecurityPolicy = {
 export type NlZeelandSource = 'zeeuws' | 'archieven';
 export type NlNationaalEndpoint = 'archive' | 'actoren';
 export type NlOaiVerb =
-  | 'Identify'
-  | 'ListSets'
-  | 'ListMetadataFormats'
-  | 'ListIdentifiers'
-  | 'ListRecords'
-  | 'GetRecord';
+  'Identify' | 'ListSets' | 'ListMetadataFormats' | 'ListIdentifiers' | 'ListRecords' | 'GetRecord';
 
 export interface NlArchiveHit {
   readonly record_id: string | null;

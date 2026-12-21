@@ -1,12 +1,5 @@
 export type CalloutQuadrant =
-  | 'top'
-  | 'bottom'
-  | 'left'
-  | 'right'
-  | 'top-left'
-  | 'top-right'
-  | 'bottom-left'
-  | 'bottom-right';
+  'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 export type WelcomeGuideLocatorRole = 'button' | 'link' | 'heading' | 'textbox' | 'status';
 

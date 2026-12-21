@@ -1,9 +1,5 @@
 export type ClientErrorKind =
-  | 'react_boundary'
-  | 'window_error'
-  | 'unhandled_rejection'
-  | 'chunk_preload'
-  | 'blank_screen';
+  'react_boundary' | 'window_error' | 'unhandled_rejection' | 'chunk_preload' | 'blank_screen';
 
 export interface ClientErrorReport {
   kind: ClientErrorKind;

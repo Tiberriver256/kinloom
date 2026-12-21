@@ -7,13 +7,7 @@
  */
 
 export type ChangeKindEntityType =
-  | 'person'
-  | 'event'
-  | 'place'
-  | 'source'
-  | 'media'
-  | 'narrative'
-  | 'kinship_edge';
+  'person' | 'event' | 'place' | 'source' | 'media' | 'narrative' | 'kinship_edge';
 
 export const CHANGE_KINDS = ['addition', 'story', 'research', 'fix', 'chore'] as const;
 

@@ -49,8 +49,7 @@ export interface BundleReadServiceDeps {
 }
 
 export type GetBundleResult =
-  | { status: 'not_modified'; etag: string }
-  | { status: 'hit'; object: CachedBundleObject };
+  { status: 'not_modified'; etag: string } | { status: 'hit'; object: CachedBundleObject };
 
 export type ExportYamlResult =
   | { status: 'not_modified'; etag: string; head_revision_id: RevisionId }

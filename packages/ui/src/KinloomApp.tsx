@@ -211,8 +211,7 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
 ];
 
 type ResolvedRouteTitle =
-  | { readonly matched: true; readonly pageTitle: string | null }
-  | { readonly matched: false };
+  { readonly matched: true; readonly pageTitle: string | null } | { readonly matched: false };
 
 function resolveRoutePageTitle(
   pathname: string,
@@ -353,9 +352,7 @@ function useTutorialQueryParamSync(): void {
 }
 
 type PrivateGateOutcome =
-  | { kind: 'redirect'; to: string }
-  | { kind: 'gate'; inviteToken?: string; inviteNextPath?: string }
-  | null;
+  { kind: 'redirect'; to: string } | { kind: 'gate'; inviteToken?: string; inviteNextPath?: string } | null;
 
 function resolvePrivateGateOutcome(params: {
   inviteRoute: ReturnType<typeof parseInviteRoutePath>;

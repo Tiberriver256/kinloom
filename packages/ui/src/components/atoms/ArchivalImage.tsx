@@ -11,8 +11,7 @@ export type ArchivalImageStatus =
   | { readonly kind: 'error'; readonly src: string };
 
 type LoadOutcome =
-  | { readonly kind: 'loaded'; readonly src: string }
-  | { readonly kind: 'error'; readonly src: string };
+  { readonly kind: 'loaded'; readonly src: string } | { readonly kind: 'error'; readonly src: string };
 
 function resolveImageStatus(resolvedSrc: string, outcome: LoadOutcome | null): ArchivalImageStatus {
   if (!resolvedSrc) {

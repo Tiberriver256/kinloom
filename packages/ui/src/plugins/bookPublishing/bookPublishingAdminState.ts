@@ -18,9 +18,7 @@ import {
 } from '../../lib/formValidation.js';
 
 export type BookPublishingFieldKey =
-  | 'confirmPrivateLiving'
-  | 'confirmProductionOrder'
-  | UiBookShippingFieldKey;
+  'confirmPrivateLiving' | 'confirmProductionOrder' | UiBookShippingFieldKey;
 
 export type ActionFeedback =
   | { readonly kind: 'idle' }

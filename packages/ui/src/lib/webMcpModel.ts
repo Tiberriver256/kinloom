@@ -265,13 +265,7 @@ export function checkWebMcpRateLimit(
 }
 
 export type WebMcpRouteScope =
-  | 'global'
-  | 'person_detail'
-  | 'place_detail'
-  | 'tree'
-  | 'time'
-  | 'kinship'
-  | 'evidence';
+  'global' | 'person_detail' | 'place_detail' | 'tree' | 'time' | 'kinship' | 'evidence';
 
 export function resolveWebMcpRouteScope(pathname: string): {
   readonly scope: WebMcpRouteScope;

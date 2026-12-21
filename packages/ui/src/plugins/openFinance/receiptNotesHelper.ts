@@ -13,8 +13,7 @@ const EMBEDDED_RECEIPT_MD_RE = /\s*\[Receipt\]\((https:\/\/[^)\s]+)\)\s*$/;
 const EMBEDDED_DATE_TAG_RE = /^\s*\[Date:\s*(\d{4}-\d{2}-\d{2})\]\s*/;
 
 export type UiReceiptUrlCheckResult =
-  | { readonly ok: true; readonly url: string }
-  | { readonly ok: false; readonly error: string };
+  { readonly ok: true; readonly url: string } | { readonly ok: false; readonly error: string };
 
 /**
  * Validates an optional HTTPS receipt or invoice link on a ledger cost item.

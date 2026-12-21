@@ -100,13 +100,7 @@ export interface QueryAppliedFilters {
 }
 
 export type QueryEntityRecord =
-  | RawPerson
-  | Place
-  | RawEvent
-  | Narrative
-  | SourceRecord
-  | MediaItem
-  | Record<string, unknown>;
+  RawPerson | Place | RawEvent | Narrative | SourceRecord | MediaItem | Record<string, unknown>;
 
 export interface QueryEntitiesReport {
   ok: true;

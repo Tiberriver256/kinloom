@@ -39,10 +39,7 @@ export type WriteForbiddenReason =
   | 'member_required';
 
 export type MediaUploadRejectedReason =
-  | 'magic_bytes_mismatch'
-  | 'unsupported_media_type'
-  | 'file_too_large'
-  | 'empty_file';
+  'magic_bytes_mismatch' | 'unsupported_media_type' | 'file_too_large' | 'empty_file';
 
 export type CsrfRejectedReason = 'missing_origin' | 'origin_mismatch';
 
@@ -67,9 +64,7 @@ export type DigestWebhookInvalidSignatureReason =
 export type DigestSendTriggeredReason = 'scheduled' | 'manual' | 'manual_force' | 'test';
 
 export type DigestPrivacyWithheldReason =
-  | 'living_person_excluded'
-  | 'living_name_matched'
-  | 'subject_fallback';
+  'living_person_excluded' | 'living_name_matched' | 'subject_fallback';
 
 export type ServerSecurityEventPayload =
   | {

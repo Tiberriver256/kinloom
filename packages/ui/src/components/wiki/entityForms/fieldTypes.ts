@@ -94,8 +94,7 @@ export function asStringArray(value: unknown): string[] {
 const DECIMAL_COORD_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 
 export type ParsedCoordinateResult =
-  | { readonly ok: true; readonly value: number }
-  | { readonly ok: false; readonly error: string };
+  { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string };
 
 export function parseDecimalCoordinate(raw: string, axis: 'lat' | 'lng'): ParsedCoordinateResult {
   const normalized = raw.trim().replaceAll('\u2212', '-');

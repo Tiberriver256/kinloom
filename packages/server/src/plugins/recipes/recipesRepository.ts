@@ -148,8 +148,7 @@ export interface UpdateRecipeCommentRepoInput {
 }
 
 export type UpdateRecipeCommentOutcome =
-  | { readonly kind: 'updated'; readonly comment: RecipeCommentRecord }
-  | { readonly kind: 'not_found' };
+  { readonly kind: 'updated'; readonly comment: RecipeCommentRecord } | { readonly kind: 'not_found' };
 
 export interface SoftDeleteRecipeCommentRepoInput {
   readonly recipe_id: string;
@@ -159,8 +158,7 @@ export interface SoftDeleteRecipeCommentRepoInput {
 }
 
 export type DeleteRecipeCommentOutcome =
-  | { readonly kind: 'deleted'; readonly comment_count: number }
-  | { readonly kind: 'not_found' };
+  { readonly kind: 'deleted'; readonly comment_count: number } | { readonly kind: 'not_found' };
 
 export interface RecipesRepository {
   readonly adapterKind: string;

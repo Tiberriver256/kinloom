@@ -329,12 +329,7 @@ export function formatBookJobStatusLabel(status: string): string {
 }
 
 export type UiBookShippingFieldKey =
-  | 'recipientName'
-  | 'street1'
-  | 'city'
-  | 'postalCode'
-  | 'countryCode'
-  | 'phoneNumber';
+  'recipientName' | 'street1' | 'city' | 'postalCode' | 'countryCode' | 'phoneNumber';
 
 export function validateUiShippingAddressFields(
   address: UiBookShippingAddress
@@ -704,12 +699,7 @@ export interface UiBookMemberStatusResponse {
 }
 
 export type UiBookCompileProgressStage =
-  | 'checking_cache'
-  | 'preparing_media'
-  | 'typesetting'
-  | 'rendering_interior'
-  | 'rendering_cover'
-  | 'saving';
+  'checking_cache' | 'preparing_media' | 'typesetting' | 'rendering_interior' | 'rendering_cover' | 'saving';
 
 export interface UiBookCompileProgress {
   readonly stage: UiBookCompileProgressStage;

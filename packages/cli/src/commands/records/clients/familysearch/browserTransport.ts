@@ -215,8 +215,7 @@ export function getDefaultDevToolsActivePortPaths(
 }
 
 type DevToolsPortParseResult =
-  | { readonly ok: true; readonly url: string }
-  | { readonly ok: false; readonly error: FamilySearchError };
+  { readonly ok: true; readonly url: string } | { readonly ok: false; readonly error: FamilySearchError };
 
 function parseDevToolsActivePortContent(content: string, sourcePath: string): DevToolsPortParseResult {
   const lines = content.split(/\r?\n/);

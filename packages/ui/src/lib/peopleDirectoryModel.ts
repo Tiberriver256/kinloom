@@ -15,13 +15,7 @@ import { isGenericFamilyName } from './vocabulary.js';
 export type PeopleDirectoryView = 'era' | 'az';
 
 export type EraBandId =
-  | 'before-1700'
-  | '1700s'
-  | '1800-1849'
-  | '1850-1899'
-  | '1900-1949'
-  | '1950-plus'
-  | 'undated';
+  'before-1700' | '1700s' | '1800-1849' | '1850-1899' | '1900-1949' | '1950-plus' | 'undated';
 
 export interface EraBandDefinition {
   readonly id: EraBandId;

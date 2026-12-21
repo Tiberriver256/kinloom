@@ -22,10 +22,7 @@ export type DesignAuditPillar = 'I' | 'II' | 'III' | 'IV';
 export type DesignAuditSeverity = 'error' | 'warning' | 'note';
 
 export type DesignAuditProvenance =
-  | 'deterministic'
-  | 'vlm-reference-anchored'
-  | 'vlm-uncalibrated'
-  | 'code-translated';
+  'deterministic' | 'vlm-reference-anchored' | 'vlm-uncalibrated' | 'code-translated';
 
 export interface DesignAuditViewport {
   readonly name: string;

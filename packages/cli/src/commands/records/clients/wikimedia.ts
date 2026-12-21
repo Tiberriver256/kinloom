@@ -33,10 +33,7 @@ const WIKIMEDIA_URL_POLICY: UrlSecurityPolicy = {
 };
 
 export type WikimediaRightsStatus =
-  | 'public-domain'
-  | 'cc-open'
-  | 'cc-noncommercial-or-restricted'
-  | 'unknown';
+  'public-domain' | 'cc-open' | 'cc-noncommercial-or-restricted' | 'unknown';
 
 export interface WikimediaSearchHit {
   readonly pageid: number;

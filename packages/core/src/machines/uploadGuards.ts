@@ -31,11 +31,7 @@ export interface MediaAttachTargets {
 }
 
 export type MediaValidationFailure =
-  | 'unsupported_mime'
-  | 'empty_file'
-  | 'file_too_large'
-  | 'living_person_blocked'
-  | 'hash_failed';
+  'unsupported_mime' | 'empty_file' | 'file_too_large' | 'living_person_blocked' | 'hash_failed';
 
 const ALLOWED_MIME_SET: ReadonlySet<string> = new Set(ALLOWED_MEDIA_MIMES);
 const ALLOWED_AUDIO_VIDEO_MIME_SET: ReadonlySet<string> = new Set(ALLOWED_AUDIO_VIDEO_MIMES);

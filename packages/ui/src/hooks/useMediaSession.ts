@@ -2,13 +2,7 @@ import { joinPwaBasePath } from '@kinloom/core';
 import { useEffect, useRef } from 'react';
 
 export type SupportedMediaSessionAction =
-  | 'play'
-  | 'pause'
-  | 'seekbackward'
-  | 'seekforward'
-  | 'seekto'
-  | 'previoustrack'
-  | 'nexttrack';
+  'play' | 'pause' | 'seekbackward' | 'seekforward' | 'seekto' | 'previoustrack' | 'nexttrack';
 
 const ALL_MANAGED_ACTIONS: readonly SupportedMediaSessionAction[] = [
   'play',

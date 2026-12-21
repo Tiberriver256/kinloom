@@ -1,11 +1,7 @@
 import type { RecordHandler } from './runtime/types.js';
 
 export type RecordCommandCategory =
-  | 'federal-general'
-  | 'state-archives'
-  | 'international'
-  | 'directories-guides'
-  | 'media-ocr';
+  'federal-general' | 'state-archives' | 'international' | 'directories-guides' | 'media-ocr';
 
 export interface RecordCommandCategoryInfo {
   readonly id: RecordCommandCategory;

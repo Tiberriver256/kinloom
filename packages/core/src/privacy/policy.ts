@@ -65,8 +65,7 @@ export class PrivacyViolationError extends Error {
 }
 
 export type MediaPrivacyCheckResult =
-  | { ok: true }
-  | { ok: false; code: 'LIVING_MEDIA_FORBIDDEN'; message: string; blockedPersonIds: string[] };
+  { ok: true } | { ok: false; code: 'LIVING_MEDIA_FORBIDDEN'; message: string; blockedPersonIds: string[] };
 
 /**
  * Evaluates the deterministic living-person privacy heuristic for a person record.

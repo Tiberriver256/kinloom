@@ -4,12 +4,7 @@ export type DigestConsentSource = 'self_opt_in' | 'onboarding';
 export type DigestSuppressionReason = 'hard_bounce' | 'complaint' | 'provider_suppressed';
 export type DigestTriggerKind = 'scheduled' | 'manual' | 'manual_force';
 export type DigestRunStatus =
-  | 'running'
-  | 'sent'
-  | 'partial'
-  | 'partial_complete'
-  | 'skipped_empty'
-  | 'failed';
+  'running' | 'sent' | 'partial' | 'partial_complete' | 'skipped_empty' | 'failed';
 export type DigestDeliveryStatus = 'pending' | 'sending' | 'sent' | 'failed_transient' | 'failed_permanent';
 
 export interface DigestSubscriberRow {

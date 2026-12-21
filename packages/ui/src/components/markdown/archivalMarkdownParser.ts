@@ -8,8 +8,7 @@ export type MarkdownBlock =
   | { kind: 'list'; ordered: boolean; items: string[] };
 
 export type AutoEntityTarget =
-  | { kind: 'person'; key: string; person: Person }
-  | { kind: 'place'; key: string; place: Place };
+  { kind: 'person'; key: string; person: Person } | { kind: 'place'; key: string; place: Place };
 
 export interface InlineEntityRenderContext {
   peopleById?: ReadonlyMap<string, Person> | undefined;
