@@ -58,7 +58,7 @@ export const ADMIN_COVER_TABLE_ROWS = Object.freeze([
   Object.freeze({
     section: 'Plugins & Publishing',
     description:
-      'Configure installed optional features, compile Family Books, send Weekly Family Updates, and manage support links.',
+      'Configure installed optional features, compile Family Books, configure Weekly Family Updates, and manage support links.',
   }),
   Object.freeze({
     section: 'Diagnostics & Docs',
