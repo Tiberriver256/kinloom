@@ -326,6 +326,7 @@ export {
 export {
   buildCrossVolumeTargetMap,
   type CompiledMultiVolumeEpubSet,
+  type EmitMultiVolumeEpubSetAsyncOptions,
   type EmitMultiVolumeEpubSetOptions,
   type EpubMediaByteMap,
   type EpubMediaMeasurement,

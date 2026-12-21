@@ -610,14 +610,16 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       const cliOpf = textDecoder.decode(epubEntries.get('OEBPS/content.opf'));
       expect(cliOpf).toContain('<meta name="cover" content="cover-image"/>');
       expect(cliOpf).toContain(
-        '<item id="cover-image" href="media/cover.png" media-type="image/png" properties="cover-image"/>'
+        '<item id="cover-image" href="media/cover.jpg" media-type="image/jpeg" properties="cover-image"/>'
       );
-      const cliCoverPng = epubEntries.get('OEBPS/media/cover.png');
-      expect(cliCoverPng).toBeDefined();
-      expect(cliCoverPng?.[0]).toBe(0x89);
-      expect(cliCoverPng?.[1]).toBe(0x50);
-      expect(cliCoverPng?.[2]).toBe(0x4e);
-      expect(cliCoverPng?.[3]).toBe(0x47);
+      const cliCoverJpg = epubEntries.get('OEBPS/media/cover.jpg');
+      expect(cliCoverJpg).toBeDefined();
+      expect(cliCoverJpg?.[0]).toBe(0xff);
+      expect(cliCoverJpg?.[1]).toBe(0xd8);
+      const coverMeta = await sharp(Buffer.from(cliCoverJpg!)).metadata();
+      expect(coverMeta.width).toBe(1000);
+      expect(coverMeta.height).toBe(1600);
+      expect(coverMeta.isProgressive).toBe(false);
       if (typstBin) {
         expect(fs.existsSync(path.join(outDir, 'book-portrait-v1.pdf'))).toBe(true);
         expect(fs.existsSync(path.join(outDir, 'book-portrait-v1-cover.pdf'))).toBe(true);
@@ -1602,10 +1604,10 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       const downloadedEpub = new Uint8Array(await epubRes.arrayBuffer());
       const diskEpub = new Uint8Array(fs.readFileSync(path.join(outDirMultipart, 'book.epub')));
       expect(downloadedEpub).toEqual(diskEpub);
-      // Verify EPUB ZIP contains deceased ancestor's real image entries and ZERO living image!
+      // Verify EPUB ZIP contains deceased ancestor's baseline JPEG-transcoded images and ZERO living image!
       const epubAscii = Buffer.from(downloadedEpub).toString('latin1');
       expect(epubAscii).toMatch(/OEBPS\/media\/[^/\s]*sidney-portrait\.jpg/);
-      expect(epubAscii).toMatch(/OEBPS\/media\/[^/\s]*sidney-homestead\.png/);
+      expect(epubAscii).toMatch(/OEBPS\/media\/[^/\s]*sidney-homestead\.jpg/);
       expect(epubAscii).not.toContain('alex-living');
 
       if (typstBin) {

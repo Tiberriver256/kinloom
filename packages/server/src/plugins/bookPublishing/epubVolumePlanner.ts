@@ -64,6 +64,19 @@ export interface EmitMultiVolumeEpubSetOptions extends EpubEmitOptions, PlanEpub
   readonly includeBundleZip?: boolean | undefined;
 }
 
+export interface EmitMultiVolumeEpubSetAsyncOptions
+  extends Omit<EmitMultiVolumeEpubSetOptions, 'coverImageForVolume'> {
+  /** Optional sync or async per-volume raster cover provider (for example Sharp 1000x1600 JPEG with volume badge). */
+  readonly coverImageForVolume?:
+    | ((
+        volumeNumber: number,
+        totalVolumes: number,
+        volumeIr: BookIntermediateRepresentation,
+        planEntry: EpubVolumePlanEntry
+      ) => Promise<EpubResolvedMediaAsset | undefined> | EpubResolvedMediaAsset | undefined)
+    | undefined;
+}
+
 export interface CompiledMultiVolumeEpubSet {
   readonly plan: EpubMultiVolumePlan;
   readonly volumes: readonly CompiledIrEpub[];
@@ -1088,7 +1101,7 @@ export function emitMultiVolumeEpubSet(
  */
 export async function emitMultiVolumeEpubSetAsync(
   ir: BookIntermediateRepresentation,
-  options?: EmitMultiVolumeEpubSetOptions
+  options?: EmitMultiVolumeEpubSetAsyncOptions
 ): Promise<CompiledMultiVolumeEpubSet> {
   const plan = planEpubVolumes(ir, options);
   const volumes: CompiledIrEpub[] = [];
@@ -1098,7 +1111,7 @@ export async function emitMultiVolumeEpubSetAsync(
     const volIr = sliceBookIrForEpubVolume(ir, plan, volEntry.volumeNumber);
     const crossVolumeTargetByPersonId = buildCrossVolumeTargetMap(ir, plan, volEntry.volumeNumber);
     const coverImage = options?.coverImageForVolume
-      ? options.coverImageForVolume(volEntry.volumeNumber, plan.totalVolumes, volIr, volEntry)
+      ? await options.coverImageForVolume(volEntry.volumeNumber, plan.totalVolumes, volIr, volEntry)
       : options?.coverImage;
 
     const compiled = await emitEpubFromBookIrAsync(volIr, {

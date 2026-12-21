@@ -70,19 +70,32 @@ interface ArtifactTokenPayload {
   readonly fn: string;
 }
 
-export function sanitizePdfFilename(raw: string): string {
+export function sanitizeBookArtifactFilename(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 96);
   if (!cleaned) {
     return 'kinloom-book.pdf';
   }
-  if (cleaned.endsWith('.pdf') || cleaned.endsWith('.epub')) {
+  if (cleaned.endsWith('.pdf') || cleaned.endsWith('.epub') || cleaned.endsWith('.zip')) {
     return cleaned;
   }
   return `${cleaned}.pdf`;
 }
 
+export const sanitizePdfFilename = sanitizeBookArtifactFilename;
+
+const EPUB_ARTIFACT_ID_PATTERN = /_epub(?:_v\d+)?$/;
+const ZIP_ARTIFACT_ID_PATTERN = /_(?:epub_bundle|zip)$/;
+
+export function isEpubArtifactId(artifactId: string): boolean {
+  return EPUB_ARTIFACT_ID_PATTERN.test(artifactId);
+}
+
+export function isZipArtifactId(artifactId: string): boolean {
+  return ZIP_ARTIFACT_ID_PATTERN.test(artifactId);
+}
+
 export function artifactMediaKey(artifactId: string): string {
-  const ext = artifactId.endsWith('_epub') ? '.epub' : '.pdf';
+  const ext = isZipArtifactId(artifactId) ? '.zip' : isEpubArtifactId(artifactId) ? '.epub' : '.pdf';
   return `${ARTIFACT_MEDIA_PREFIX}${artifactId}${ext}`;
 }
 
@@ -94,13 +107,23 @@ export function cachedArtifactIdsForHash(contentHash: string): {
   readonly interiorArtifactId: string;
   readonly coverArtifactId: string;
   readonly epubArtifactId: string;
+  readonly epubBundleArtifactId: string;
 } {
   const shortHash = contentHash.slice(0, 24);
   return {
     interiorArtifactId: `cache_${shortHash}_interior`,
     coverArtifactId: `cache_${shortHash}_cover`,
     epubArtifactId: `cache_${shortHash}_epub`,
+    epubBundleArtifactId: `cache_${shortHash}_epub_bundle`,
   };
+}
+
+export function cachedEpubArtifactIdForHash(contentHash: string, volumeNumber?: number): string {
+  const shortHash = contentHash.slice(0, 24);
+  if (typeof volumeNumber === 'number' && Number.isInteger(volumeNumber) && volumeNumber >= 1) {
+    return `cache_${shortHash}_epub_v${volumeNumber}`;
+  }
+  return `cache_${shortHash}_epub`;
 }
 
 export function memberFormatCacheKey(format: BookDownloadFormat): string {
@@ -266,7 +289,11 @@ export async function storeSignedArtifact(
       ? (params.bytes.buffer as ArrayBuffer)
       : params.bytes.slice().buffer;
 
-  const contentType = params.fileName.endsWith('.epub') ? 'application/epub+zip' : 'application/pdf';
+  const contentType = params.fileName.endsWith('.zip')
+    ? 'application/zip'
+    : params.fileName.endsWith('.epub')
+      ? 'application/epub+zip'
+      : 'application/pdf';
   await params.ports.mediaStore.put({
     key: artifactMediaKey(artifactId),
     body: arrayBuffer,

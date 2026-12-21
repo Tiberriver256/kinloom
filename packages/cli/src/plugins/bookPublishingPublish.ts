@@ -10,6 +10,10 @@ import {
   type BookIrGazetteerEntry,
   type BookIrVolume,
   compileArchive,
+  EPUB_COVER_HEIGHT_PX,
+  EPUB_COVER_WIDTH_PX,
+  EPUB_IMAGE_MAX_BYTES,
+  EPUB_KINDLE_HARD_CAP_BYTES,
   type KinloomSiteConfig,
   parseKinloomConfig,
 } from '@kinloom/core';
@@ -24,15 +28,17 @@ import {
   BOOK_PUBLISHING_BUNDLE_ROUTE,
   BOOK_PUBLISHING_CI_MEDIA_ROUTE,
   BOOK_TRIM_PRESETS,
+  buildEpubBundleZip,
   buildFallbackEpubCoverPng,
   buildShelfCoverSvg,
   compileBookIr,
   computeContinuationTailAdjustments,
   computeCoverDimensionsOffline,
   computeTightenedOpenerBudgetScales,
-  createSharpOgImageRasterizer,
+  type EpubMediaMeasurement,
   type EpubResolvedMediaAsset,
-  emitEpubFromBookIr,
+  type EpubSvgPlateRasterizer,
+  emitMultiVolumeEpubSetAsync,
   emitTypstCoverFromIr,
   emitTypstVolumeFromIr,
   extractSpilledOpenerColumns,
@@ -43,6 +49,7 @@ import {
   parseImageBytesDimensions,
   parseTypstPageMapEntries,
   stampPdfPrepressBoxes,
+  validateEpubPackageAsync,
 } from '@kinloom/server';
 import { safeParseArgs } from '../cli/types.js';
 import { loadLocalArchiveRepo } from '../commands/dataFiles.js';
@@ -151,6 +158,12 @@ export const PRINT_DPI_MAX_EDGE_PX = 1400;
 export const PRINT_DPI_JPEG_QUALITY = 84;
 export const PRINT_DPI_PNG_COMPRESSION = 8;
 
+export const EPUB_DEFAULT_IMAGE_MAX_EDGE_PX = 1000;
+export const EPUB_DEFAULT_IMAGE_QUALITY = 75;
+export const EPUB_DEFAULT_MAX_MB = 45;
+export const EPUB_PAPER_FLATTEN_BG = { r: 252, g: 249, b: 242 } as const;
+const EPUB_COVER_BG = { r: 29, g: 45, b: 68 } as const;
+
 type SharpModuleFn = typeof import('sharp')['default'];
 
 let cachedSharpFn: SharpModuleFn | null | undefined;
@@ -165,6 +178,298 @@ async function loadDefaultSharp(): Promise<SharpModuleFn | null> {
     cachedSharpFn = null;
     return null;
   }
+}
+
+function hasWebpMagicBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  );
+}
+
+function hasJpegMagicBytes(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8;
+}
+
+function hasPngMagicBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  );
+}
+
+const EPUB_RASTER_OPTIMIZABLE_EXTS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.avif',
+  '.tif',
+  '.tiff',
+]);
+
+export interface StageOptimizedEpubMediaOptions {
+  readonly maxEdgePx?: number | undefined;
+  readonly quality?: number | undefined;
+  readonly maxImageBytes?: number | undefined;
+  readonly sharpLoader?: (() => Promise<SharpModuleFn | null>) | undefined;
+}
+
+export interface StagedEpubMediaResult {
+  readonly bytes: Uint8Array;
+  readonly mediaType: string;
+  readonly sha256: string;
+  readonly converted: boolean;
+  readonly skipped: boolean;
+}
+
+/**
+ * Re-encodes any archival raster image (JPEG, PNG, WebP, GIF, AVIF, TIFF) into a Kindle-safe
+ * baseline sRGB JPEG (default <= 1000px longest edge, quality 75, flattened onto #FCF9F2 paper
+ * so transparent PNGs never turn into black boxes in Kindle Dark Mode, stripped of EXIF/ICC
+ * metadata, and zero WebP output).
+ */
+export async function stageOptimizedEpubMediaBytes(
+  rawBytes: Uint8Array,
+  ext: string,
+  options: StageOptimizedEpubMediaOptions = {}
+): Promise<StagedEpubMediaResult> {
+  const normExt = ext.toLowerCase();
+  const maxEdgePx = Math.max(200, Math.round(options.maxEdgePx ?? EPUB_DEFAULT_IMAGE_MAX_EDGE_PX));
+  const quality = Math.max(30, Math.min(95, Math.round(options.quality ?? EPUB_DEFAULT_IMAGE_QUALITY)));
+  const maxImageBytes = Math.max(64 * 1024, Math.round(options.maxImageBytes ?? EPUB_IMAGE_MAX_BYTES));
+  const sharpLoader = options.sharpLoader ?? loadDefaultSharp;
+
+  if (!EPUB_RASTER_OPTIMIZABLE_EXTS.has(normExt) && !hasWebpMagicBytes(rawBytes)) {
+    const fallbackMime = mimeForExtension(normExt);
+    return {
+      bytes: rawBytes,
+      mediaType: fallbackMime,
+      sha256: sha256HexOfBytes(rawBytes),
+      converted: false,
+      skipped: false,
+    };
+  }
+
+  const isWebpOrAvif = normExt === '.webp' || normExt === '.avif' || hasWebpMagicBytes(rawBytes);
+
+  try {
+    const sharpFn = await sharpLoader();
+    if (!sharpFn) {
+      if (isWebpOrAvif) {
+        return { bytes: new Uint8Array(0), mediaType: '', sha256: '', converted: false, skipped: true };
+      }
+      const fallbackMime = mimeForExtension(normExt);
+      return {
+        bytes: rawBytes,
+        mediaType: fallbackMime,
+        sha256: sha256HexOfBytes(rawBytes),
+        converted: false,
+        skipped: false,
+      };
+    }
+
+    const inputBuf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+    const encodeBaselineJpeg = async (edgePx: number, q: number): Promise<Uint8Array> => {
+      const outBuf = await sharpFn(inputBuf, { limitInputPixels: false })
+        .rotate()
+        .resize({
+          width: edgePx,
+          height: edgePx,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .flatten({ background: EPUB_PAPER_FLATTEN_BG })
+        .toColorspace('srgb')
+        .jpeg({
+          quality: q,
+          progressive: false,
+          chromaSubsampling: '4:2:0',
+          mozjpeg: false,
+        })
+        .toBuffer();
+      return new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength);
+    };
+
+    let outBytes = await encodeBaselineJpeg(maxEdgePx, quality);
+    if (outBytes.byteLength > maxImageBytes) {
+      const lowerQuality = Math.max(55, Math.min(quality - 10, 65));
+      outBytes = await encodeBaselineJpeg(maxEdgePx, lowerQuality);
+    }
+    if (outBytes.byteLength > maxImageBytes) {
+      const compactEdge = Math.min(maxEdgePx, 800);
+      outBytes = await encodeBaselineJpeg(compactEdge, 62);
+    }
+
+    return {
+      bytes: outBytes,
+      mediaType: 'image/jpeg',
+      sha256: sha256HexOfBytes(outBytes),
+      converted: true,
+      skipped: false,
+    };
+  } catch {
+    if (isWebpOrAvif) {
+      return { bytes: new Uint8Array(0), mediaType: '', sha256: '', converted: false, skipped: true };
+    }
+    const fallbackMime = mimeForExtension(normExt);
+    return {
+      bytes: rawBytes,
+      mediaType: fallbackMime,
+      sha256: sha256HexOfBytes(rawBytes),
+      converted: false,
+      skipped: false,
+    };
+  }
+}
+
+/**
+ * Creates a Sharp-backed SVG plate rasterizer for `emitMultiVolumeEpubSetAsync` so complex
+ * pedigree, timeline, and migration-atlas SVGs rasterize cleanly to crisp PNG plates for Kindle KFX.
+ */
+export function createSharpEpubSvgPlateRasterizer(
+  sharpLoader: () => Promise<SharpModuleFn | null> = loadDefaultSharp
+): EpubSvgPlateRasterizer {
+  return async (svg: string, widthPx: number, _heightPx: number): Promise<EpubResolvedMediaAsset | null> => {
+    try {
+      const sharpFn = await sharpLoader();
+      if (!sharpFn) return null;
+      const safeWidth = Number.isFinite(widthPx) && widthPx > 0 ? widthPx : 336;
+      const scale = safeWidth <= 64 ? 2 : Math.min(3, Math.max(2, 1200 / safeWidth));
+      const targetWidth = Math.min(1200, Math.max(64, Math.round(safeWidth * scale)));
+      const density = Math.min(300, Math.max(96, Math.round(72 * scale)));
+      const outBuf = await sharpFn(Buffer.from(svg, 'utf8'), {
+        density,
+        limitInputPixels: false,
+      })
+        .resize({ width: targetWidth })
+        .flatten({ background: EPUB_PAPER_FLATTEN_BG })
+        .toColorspace('srgb')
+        .png({ compressionLevel: 9 })
+        .toBuffer();
+      const bytes = new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength);
+      if (!hasPngMagicBytes(bytes)) {
+        return null;
+      }
+      return {
+        bytes,
+        mediaType: 'image/png',
+        sha256: sha256HexOfBytes(bytes),
+      };
+    } catch {
+      return null;
+    }
+  };
+}
+
+/**
+ * Rasterizes the 1000x1600 EPUB shelf cover SVG into a baseline sRGB JPEG (or falls back to
+ * a deterministic 1000x1600 PNG cover when Sharp is unavailable).
+ */
+export async function rasterizeEpubShelfCoverJpeg(
+  svg: string,
+  sharpLoader: () => Promise<SharpModuleFn | null> = loadDefaultSharp
+): Promise<EpubResolvedMediaAsset> {
+  try {
+    const sharpFn = await sharpLoader();
+    if (sharpFn) {
+      const outBuf = await sharpFn(Buffer.from(svg, 'utf8'), {
+        density: 144,
+        limitInputPixels: false,
+      })
+        .resize(EPUB_COVER_WIDTH_PX, EPUB_COVER_HEIGHT_PX, { fit: 'fill' })
+        .flatten({ background: EPUB_COVER_BG })
+        .toColorspace('srgb')
+        .jpeg({ quality: 84, progressive: false, chromaSubsampling: '4:2:0', mozjpeg: false })
+        .toBuffer();
+      const bytes = new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength);
+      if (hasJpegMagicBytes(bytes)) {
+        return {
+          bytes,
+          mediaType: 'image/jpeg',
+          sha256: sha256HexOfBytes(bytes),
+        };
+      }
+    }
+  } catch {
+    // Fall back to deterministic PNG cover below.
+  }
+  const fallbackBytes = buildFallbackEpubCoverPng(EPUB_COVER_WIDTH_PX, EPUB_COVER_HEIGHT_PX);
+  return {
+    bytes: fallbackBytes,
+    mediaType: 'image/png',
+    sha256: sha256HexOfBytes(fallbackBytes),
+  };
+}
+
+/**
+ * Resolves local archive media search roots in priority order so `--repo` builds locate images
+ * across `mediaDir` overrides, `archive-media/` (with `media/` and `sources/`), `public/`, and repo root.
+ */
+export function resolveLocalArchiveMediaSearchDirs(
+  repoDir: string,
+  explicitMediaDir?: string | undefined
+): readonly string[] {
+  const candidates: string[] = [];
+  const pushIfDir = (dirPath: string): void => {
+    const resolved = path.resolve(dirPath);
+    if (!candidates.includes(resolved) && existsSync(resolved)) {
+      candidates.push(resolved);
+    }
+  };
+  if (explicitMediaDir?.trim()) {
+    pushIfDir(explicitMediaDir.trim());
+  }
+  pushIfDir(path.join(repoDir, 'archive-media'));
+  pushIfDir(path.join(repoDir, 'public'));
+  pushIfDir(repoDir);
+  return candidates;
+}
+
+/**
+ * Resolves a single `/media/...` or `/sources/...` archive reference against ordered local
+ * media search directories while preventing directory traversal outside each search root.
+ */
+export function resolveLocalArchiveMediaSourcePath(
+  fileRef: string,
+  searchDirs: readonly string[]
+): string | null {
+  const cleanRef = stripQueryAndHash(fileRef.trim());
+  if (!cleanRef.startsWith('/')) return null;
+  const safeRel = cleanRef.replace(/^\/+/, '');
+  if (!safeRel || safeRel.includes('..') || safeRel.includes('\\')) return null;
+  const subMediaRel = safeRel.startsWith('media/') ? safeRel.slice('media/'.length) : null;
+
+  for (const rootDir of searchDirs) {
+    const resolvedRoot = path.resolve(rootDir);
+    const rootPrefix = `${resolvedRoot}${path.sep}`;
+    const candidateRelPaths = subMediaRel ? [safeRel, subMediaRel] : [safeRel];
+    for (const rel of candidateRelPaths) {
+      const candidate = path.resolve(resolvedRoot, rel);
+      if (!candidate.startsWith(rootPrefix)) {
+        continue;
+      }
+      if (existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -219,8 +524,8 @@ export const BOOK_ARTIFACT_MULTIPART_CHUNK_BYTES = 20 * 1024 * 1024;
 export const BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_MEDIA_FETCH_CONCURRENCY = 8;
 
-const DOWNLOADABLE_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg']);
-const RASTER_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp']);
+const DOWNLOADABLE_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.svg']);
+const RASTER_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif']);
 
 export interface RunBookPublishOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
@@ -230,6 +535,7 @@ export interface RunBookPublishOptions {
   readonly multipartThresholdBytes?: number | undefined;
   readonly multipartChunkBytes?: number | undefined;
   readonly mediaFetchConcurrency?: number | undefined;
+  readonly sharpLoader?: (() => Promise<SharpModuleFn | null>) | undefined;
 }
 
 interface BuildCheckResponse {
@@ -243,17 +549,26 @@ interface BuildCheckResponse {
 
 interface CompiledArtifactDescriptor {
   readonly artifactId: string;
-  readonly format: 'portrait-pdf' | 'landscape-pdf' | 'epub';
-  readonly kind: 'interior' | 'cover' | 'epub';
+  readonly format: 'portrait-pdf' | 'landscape-pdf' | 'epub' | 'epub-bundle';
+  readonly kind: 'interior' | 'cover' | 'epub' | 'epub-bundle';
   readonly volumeNumber: number;
   readonly totalVolumes: number;
   readonly volumeTitle: string;
   readonly filename: string;
-  readonly contentType: 'application/pdf' | 'application/epub+zip';
+  readonly contentType: 'application/pdf' | 'application/epub+zip' | 'application/zip';
   readonly pageCount?: number | undefined;
+  readonly epubVolumeCount?: number | undefined;
+  readonly kindleCompatible?: boolean | undefined;
   readonly filePath: string;
   readonly byteLength: number;
   readonly sha256Hex: string;
+}
+
+interface StagedEpubMediaEntry {
+  readonly filePath: string;
+  readonly mediaType: string;
+  readonly bytes: number;
+  readonly sha256: string;
 }
 
 interface RemoteMediaStageSummary {
@@ -418,6 +733,51 @@ async function fetchWithSingleRetry(
   return { error: new Error(`Failed to fetch ${url}`) };
 }
 
+function epubStagedRelativePath(safeRel: string, mediaType: string): string {
+  if (mediaType === 'image/jpeg') {
+    const ext = path.extname(safeRel);
+    return ext ? `${safeRel.slice(0, -ext.length)}.jpg` : `${safeRel}.jpg`;
+  }
+  return safeRel;
+}
+
+async function stageSingleEpubMediaFile(params: {
+  readonly fileRef: string;
+  readonly safeRel: string;
+  readonly ext: string;
+  readonly rawBytes: Uint8Array;
+  readonly epubMediaDir: string;
+  readonly epubMediaIndex: Map<string, StagedEpubMediaEntry>;
+  readonly epubImageOptions: StageOptimizedEpubMediaOptions;
+}): Promise<void> {
+  if (params.ext === '.svg') {
+    const dest = path.join(params.epubMediaDir, params.safeRel);
+    await mkdir(path.dirname(dest), { recursive: true });
+    await writeFile(dest, params.rawBytes);
+    params.epubMediaIndex.set(params.fileRef, {
+      filePath: dest,
+      mediaType: 'image/svg+xml',
+      bytes: params.rawBytes.byteLength,
+      sha256: sha256HexOfBytes(params.rawBytes),
+    });
+    return;
+  }
+  const optimized = await stageOptimizedEpubMediaBytes(params.rawBytes, params.ext, params.epubImageOptions);
+  if (optimized.skipped || optimized.bytes.byteLength === 0) {
+    return;
+  }
+  const stagedRel = epubStagedRelativePath(params.safeRel, optimized.mediaType);
+  const dest = path.join(params.epubMediaDir, stagedRel);
+  await mkdir(path.dirname(dest), { recursive: true });
+  await writeFile(dest, optimized.bytes);
+  params.epubMediaIndex.set(params.fileRef, {
+    filePath: dest,
+    mediaType: optimized.mediaType,
+    bytes: optimized.bytes.byteLength,
+    sha256: optimized.sha256,
+  });
+}
+
 async function stageRemoteArchiveMedia(params: {
   readonly siteUrl: string;
   readonly token: string;
@@ -425,6 +785,9 @@ async function stageRemoteArchiveMedia(params: {
   readonly mediaRootDir: string;
   readonly fetchImpl: typeof fetch;
   readonly concurrency: number;
+  readonly epubMediaDir?: string | undefined;
+  readonly epubMediaIndex?: Map<string, StagedEpubMediaEntry> | undefined;
+  readonly epubImageOptions?: StageOptimizedEpubMediaOptions | undefined;
 }): Promise<RemoteMediaStageSummary> {
   const uniqueRefs = collectDownloadableImageRefs(params.bundle);
   let staged = 0;
@@ -491,10 +854,25 @@ async function stageRemoteArchiveMedia(params: {
       skippedOrFailed += 1;
       return;
     }
-    const optimized = await stageOptimizedPrintMediaBytes(rawBytes, ext);
+    const optimized = await stageOptimizedPrintMediaBytes(
+      rawBytes,
+      ext,
+      params.epubImageOptions?.sharpLoader
+    );
     const dest = path.join(params.mediaRootDir, safeRel);
     await mkdir(path.dirname(dest), { recursive: true });
     await writeFile(dest, optimized.bytes);
+    if (params.epubMediaDir && params.epubMediaIndex) {
+      await stageSingleEpubMediaFile({
+        fileRef,
+        safeRel,
+        ext,
+        rawBytes,
+        epubMediaDir: params.epubMediaDir,
+        epubMediaIndex: params.epubMediaIndex,
+        epubImageOptions: params.epubImageOptions ?? {},
+      });
+    }
     staged += 1;
     if (optimized.downscaled) {
       downscaled += 1;
@@ -660,20 +1038,25 @@ function defaultSiteConfigFromBundle(bundle: ArchiveBundle): KinloomSiteConfig {
 export const BOOK_PUBLISH_HELP = `Usage: kinloom book publish [options]
 
 Poll Kinloom Server for archive or Typst engine changes, compile Portrait PDF,
-Landscape PDF, and EPUB 3.0 from the unified Book IR, and upload artifacts to R2.
+Landscape PDF, and Kindle-ready multi-volume EPUB 3.0 from the unified Book IR,
+and upload artifacts to R2.
 
 Options:
-  --site-url <url>     Target Kinloom server URL (or KINLOOM_SITE_URL)
-  --token <secret>     Book CI Publish bearer token (or KINLOOM_BOOK_CI_TOKEN)
-  --repo <dir>         Compile from a local archive repository instead of fetching from server
-  --data <dir>         Override local data/ directory when using --repo
-  --out <dir>          Output directory for compiled files (default: dist-book-publish)
-  --typst-bin <path>   Typst binary path (default: typst or KINLOOM_TYPST_BIN)
-  --formats <list>     Comma-separated formats: portrait-pdf,landscape-pdf,epub
-  --edition <mode>     Book edition: public or private (defaults to server mode with --site-url, or public with --repo)
-  --force              Rebuild and upload even if content hash is unchanged
-  --json               Emit structured JSON summary
-  -h, --help           Show this help message`;
+  --site-url <url>             Target Kinloom server URL (or KINLOOM_SITE_URL)
+  --token <secret>             Book CI Publish bearer token (or KINLOOM_BOOK_CI_TOKEN)
+  --repo <dir>                 Compile from a local archive repository instead of fetching from server
+  --data <dir>                 Override local data/ directory when using --repo
+  --media-dir <dir>            Override local media root directory when using --repo
+  --out <dir>                  Output directory for compiled files (default: dist-book-publish)
+  --typst-bin <path>           Typst binary path (default: typst or KINLOOM_TYPST_BIN)
+  --formats <list>             Comma-separated formats: portrait-pdf,landscape-pdf,epub
+  --edition <mode>             Book edition: public or private (defaults to server mode with --site-url, or public with --repo)
+  --epub-max-mb <number>       Maximum size per EPUB volume in MiB (default: 45)
+  --epub-image-max-px <number> Maximum longest edge in pixels for EPUB raster images (default: 1000)
+  --epub-image-quality <num>   Baseline JPEG quality for EPUB raster images, 30-95 (default: 75)
+  --force                      Rebuild and upload even if content hash is unchanged
+  --json                       Emit structured JSON summary
+  -h, --help                   Show this help message`;
 
 function parseBundleAndSiteConfigResponse(raw: unknown): {
   readonly bundle: ArchiveBundle;
@@ -716,14 +1099,72 @@ export async function runBookPublishSubcommand(
       token: { type: 'string' },
       repo: { type: 'string' },
       data: { type: 'string' },
+      'media-dir': { type: 'string' },
       out: { type: 'string' },
       'typst-bin': { type: 'string', default: 'typst' },
       formats: { type: 'string', default: 'portrait-pdf,landscape-pdf,epub' },
+      'epub-max-mb': { type: 'string' },
+      'epub-image-max-px': { type: 'string' },
+      'epub-image-quality': { type: 'string' },
       force: { type: 'boolean', default: false },
       edition: { type: 'string', default: 'public' },
       json: { type: 'boolean', default: false },
     },
   });
+
+  const parseBoundedNumberFlag = (
+    raw: string | undefined,
+    flagName: string,
+    defaultValue: number,
+    min: number,
+    max: number,
+    requireInteger: boolean
+  ): number => {
+    if (raw === undefined || raw.trim().length === 0) return defaultValue;
+    const parsed = Number(raw.trim());
+    if (
+      !Number.isFinite(parsed) ||
+      parsed < min ||
+      parsed > max ||
+      (requireInteger && !Number.isInteger(parsed))
+    ) {
+      throw new CliValidationError(
+        `Invalid ${flagName} '${raw}'. Expected a ${requireInteger ? 'whole ' : ''}number between ${min} and ${max}.`
+      );
+    }
+    return parsed;
+  };
+
+  const epubMaxMb = parseBoundedNumberFlag(
+    values['epub-max-mb'],
+    '--epub-max-mb',
+    EPUB_DEFAULT_MAX_MB,
+    0.05,
+    200,
+    false
+  );
+  const epubMaxBytes = Math.round(epubMaxMb * 1024 * 1024);
+  const epubImageMaxPx = parseBoundedNumberFlag(
+    values['epub-image-max-px'],
+    '--epub-image-max-px',
+    EPUB_DEFAULT_IMAGE_MAX_EDGE_PX,
+    200,
+    4000,
+    true
+  );
+  const epubImageQuality = parseBoundedNumberFlag(
+    values['epub-image-quality'],
+    '--epub-image-quality',
+    EPUB_DEFAULT_IMAGE_QUALITY,
+    30,
+    95,
+    true
+  );
+  const epubImageOptions: StageOptimizedEpubMediaOptions = {
+    maxEdgePx: epubImageMaxPx,
+    quality: epubImageQuality,
+    sharpLoader: options.sharpLoader,
+  };
 
   const env = options.env ?? process.env;
   const siteUrl = (values['site-url']?.trim() || readDictString(env, 'KINLOOM_SITE_URL') || '').replace(
@@ -793,6 +1234,9 @@ export async function runBookPublishSubcommand(
   const outDir = path.resolve(ctx.cwd, values.out?.trim() || 'dist-book-publish');
   await mkdir(outDir, { recursive: true });
   const mediaRootDir = outDir;
+  const epubMediaDir = path.join(outDir, 'epub-media');
+  const epubMediaIndex = new Map<string, StagedEpubMediaEntry>();
+  const stageEpubMedia = requestedFormats.has('epub');
 
   let bundle: ArchiveBundle;
   let siteConfig: KinloomSiteConfig;
@@ -863,6 +1307,7 @@ export async function runBookPublishSubcommand(
       mediaRootDir,
       fetchImpl,
       concurrency: options.mediaFetchConcurrency ?? DEFAULT_MEDIA_FETCH_CONCURRENCY,
+      ...(stageEpubMedia ? { epubMediaDir, epubMediaIndex, epubImageOptions } : {}),
     });
     if (!values.json) {
       ctx.io.stdout(
@@ -872,35 +1317,45 @@ export async function runBookPublishSubcommand(
   }
 
   if (localRepoDir) {
-    const candidateMedia = existsSync(path.join(localRepoDir, 'public', 'media'))
-      ? path.join(localRepoDir, 'public', 'media')
-      : existsSync(path.join(localRepoDir, 'media'))
-        ? path.join(localRepoDir, 'media')
-        : null;
-    if (candidateMedia && path.resolve(candidateMedia) !== path.resolve(path.join(outDir, 'media'))) {
-      const stagedRels = new Set<string>();
-      for (const item of bundle.media ?? []) {
-        const fileRef = item.file?.trim();
-        if (!fileRef?.startsWith('/')) continue;
-        const safeRel = fileRef.replace(/^\/+/, '');
-        if (safeRel.includes('..') || stagedRels.has(safeRel)) continue;
-        const subRel = safeRel.startsWith('media/') ? safeRel.slice('media/'.length) : safeRel;
-        const srcAbs = path.join(candidateMedia, subRel);
-        if (!existsSync(srcAbs)) continue;
-        const destAbs = path.join(outDir, safeRel);
+    const explicitMediaDir = values['media-dir']?.trim()
+      ? path.resolve(ctx.cwd, values['media-dir'].trim())
+      : undefined;
+    const searchDirs = resolveLocalArchiveMediaSearchDirs(localRepoDir, explicitMediaDir);
+    const localRefs = collectDownloadableImageRefs(bundle);
+    const stagedRels = new Set<string>();
+    for (const fileRef of localRefs) {
+      const cleanRef = stripQueryAndHash(fileRef.trim());
+      const safeRel = cleanRef.replace(/^\/+/, '');
+      if (!safeRel || safeRel.includes('..') || stagedRels.has(safeRel)) continue;
+      const srcAbs = resolveLocalArchiveMediaSourcePath(cleanRef, searchDirs);
+      if (!srcAbs) continue;
+      const destAbs = path.join(outDir, safeRel);
+      const ext = path.extname(srcAbs).toLowerCase();
+      const rawBytes = new Uint8Array(await readFile(srcAbs));
+      if (path.resolve(srcAbs) !== path.resolve(destAbs)) {
         await mkdir(path.dirname(destAbs), { recursive: true });
-        const rawBytes = new Uint8Array(await readFile(srcAbs));
-        const staged = await stageOptimizedPrintMediaBytes(rawBytes, path.extname(srcAbs));
+        const staged = await stageOptimizedPrintMediaBytes(rawBytes, ext, options.sharpLoader);
         await writeFile(destAbs, staged.bytes);
-        stagedRels.add(safeRel);
       }
+      if (stageEpubMedia) {
+        await stageSingleEpubMediaFile({
+          fileRef,
+          safeRel,
+          ext,
+          rawBytes,
+          epubMediaDir,
+          epubMediaIndex,
+          epubImageOptions,
+        });
+      }
+      stagedRels.add(safeRel);
     }
   }
   const typstRootDir = outDir;
 
   const resolveLocalFileAbs = (mediaFile: string): string | null => {
     if (!mediaFile?.startsWith('/')) return null;
-    const rel = mediaFile.replace(/^\/+/, '');
+    const rel = stripQueryAndHash(mediaFile).replace(/^\/+/, '');
     if (rel.includes('..')) return null;
     const abs = path.join(typstRootDir, rel);
     if (!existsSync(abs)) return null;
@@ -915,14 +1370,26 @@ export async function runBookPublishSubcommand(
     return `/${path.relative(typstRootDir, abs).replaceAll(path.sep, '/')}`;
   };
 
-  const resolveMediaAsset = (mediaFile: string): EpubResolvedMediaAsset | null => {
+  const resolveEpubMediaAsset = (mediaFile: string): EpubResolvedMediaAsset | null => {
+    const cleanKey = stripQueryAndHash(mediaFile.trim());
+    const stagedEntry = epubMediaIndex.get(mediaFile.trim()) ?? epubMediaIndex.get(cleanKey);
+    if (stagedEntry && existsSync(stagedEntry.filePath)) {
+      return {
+        bytes: new Uint8Array(readFileSync(stagedEntry.filePath)),
+        mediaType: stagedEntry.mediaType,
+        sha256: stagedEntry.sha256,
+      };
+    }
     const abs = resolveLocalFileAbs(mediaFile);
     if (!abs) return null;
     const ext = path.extname(abs).toLowerCase();
-    if (!DOWNLOADABLE_IMAGE_EXTS.has(ext)) return null;
+    if (!DOWNLOADABLE_IMAGE_EXTS.has(ext) || ext === '.webp' || ext === '.avif') return null;
+    const bytes = new Uint8Array(readFileSync(abs));
+    if (hasWebpMagicBytes(bytes)) return null;
     return {
-      bytes: new Uint8Array(readFileSync(abs)),
+      bytes,
       mediaType: mimeForExtension(ext),
+      sha256: sha256HexOfBytes(bytes),
     };
   };
 
@@ -1277,48 +1744,142 @@ export async function runBookPublishSubcommand(
     }
   }
 
+  let epubTotalVolumes: number | undefined;
   if (requestedFormats.has('epub')) {
-    let coverPngBytes: Uint8Array | null = null;
-    try {
-      const renderedCover = await createSharpOgImageRasterizer().rasterizeSvgToPng(buildShelfCoverSvg(ir), {
-        width: 600,
-        height: 900,
-      });
-      if (
-        renderedCover.byteLength >= 24 &&
-        renderedCover[0] === 0x89 &&
-        renderedCover[1] === 0x50 &&
-        renderedCover[2] === 0x4e &&
-        renderedCover[3] === 0x47
-      ) {
-        coverPngBytes = renderedCover;
+    const epubMediaBytesByFile = new Map<string, EpubMediaMeasurement>();
+    for (const [fileRef, entry] of epubMediaIndex.entries()) {
+      epubMediaBytesByFile.set(fileRef, { bytes: entry.bytes, sha256: entry.sha256 });
+      const cleanRef = stripQueryAndHash(fileRef);
+      if (cleanRef !== fileRef) {
+        epubMediaBytesByFile.set(cleanRef, { bytes: entry.bytes, sha256: entry.sha256 });
       }
-    } catch {
-      // Fall back to deterministic raster PNG cover if Sharp is unavailable.
     }
-    const epub = emitEpubFromBookIr(ir, {
-      resolveMediaAsset,
+
+    const svgPlateRasterizer = createSharpEpubSvgPlateRasterizer(options.sharpLoader);
+    const epubSet = await emitMultiVolumeEpubSetAsync(ir, {
+      mediaBytesByFile: epubMediaBytesByFile,
+      resolveMediaAsset: resolveEpubMediaAsset,
+      maxBytes: epubMaxBytes,
       deflateRaw: (buf) => new Uint8Array(zlib.deflateRawSync(buf)),
-      coverImage: {
-        bytes: coverPngBytes ?? buildFallbackEpubCoverPng(600, 900),
-        mediaType: 'image/png',
+      rasterizeSvgPlate: svgPlateRasterizer,
+      onWebpMedia: 'throw',
+      includeBundleZip: false,
+      coverImageForVolume: async (volumeNumber, totalVolumes, volumeIr, planEntry) => {
+        const coverSvg = buildShelfCoverSvg(
+          volumeIr,
+          undefined,
+          totalVolumes > 1
+            ? {
+                volumeNumber,
+                totalVolumes,
+                yearSpanLabel: planEntry.yearSpan,
+              }
+            : undefined
+        );
+        return rasterizeEpubShelfCoverJpeg(coverSvg, options.sharpLoader);
       },
     });
-    const epubPath = path.join(outDir, 'book.epub');
-    await writeFile(epubPath, epub.bytes);
-    compiledArtifacts.push({
-      artifactId: 'epub-complete',
-      format: 'epub',
-      kind: 'epub',
-      volumeNumber: 1,
-      totalVolumes: 1,
-      volumeTitle: ir.title,
-      filename: 'book.epub',
-      contentType: 'application/epub+zip',
-      filePath: epubPath,
-      byteLength: epub.bytes.byteLength,
-      sha256Hex: sha256HexOfBytes(epub.bytes),
-    });
+
+    const totalEpubVolumes = epubSet.volumes.length;
+    epubTotalVolumes = totalEpubVolumes;
+    const enforceKindleHardCap = epubMaxMb <= 47;
+    const validationMaxBytes = enforceKindleHardCap
+      ? Math.min(epubMaxBytes, EPUB_KINDLE_HARD_CAP_BYTES)
+      : epubMaxBytes;
+
+    const validatedVolumes: Array<{
+      readonly volumeNumber: number;
+      readonly totalVolumes: number;
+      readonly bytes: Uint8Array;
+      readonly filename: string;
+      readonly volumeTitle: string;
+      readonly yearSpan: string;
+      readonly kindleCompatible: boolean;
+    }> = [];
+
+    for (let idx = 0; idx < epubSet.volumes.length; idx += 1) {
+      const compiledEpub = epubSet.volumes[idx];
+      const planEntry = epubSet.plan.volumes[idx];
+      if (!compiledEpub || !planEntry) continue;
+      const volumeNumber = idx + 1;
+      const paddedVol = String(volumeNumber).padStart(2, '0');
+      const filename = totalEpubVolumes >= 2 ? `book-vol-${paddedVol}.epub` : 'book.epub';
+      const validation = await validateEpubPackageAsync(compiledEpub.bytes, {
+        maxBytes: validationMaxBytes,
+        inflateRaw: (buf) => new Uint8Array(zlib.inflateRawSync(buf)),
+      });
+      if (!validation.valid) {
+        throw new CliValidationError(
+          `EPUB Poka-yoke validation failed for '${filename}': ${validation.errors.join('; ')}`
+        );
+      }
+      const kindleCompatible =
+        validation.byteLength <= EPUB_KINDLE_HARD_CAP_BYTES &&
+        validation.webpEntries.length === 0 &&
+        validation.brokenLinks.length === 0 &&
+        validation.hasTocNcx;
+
+      const epubPath = path.join(outDir, filename);
+      await writeFile(epubPath, compiledEpub.bytes);
+      compiledArtifacts.push({
+        artifactId: totalEpubVolumes >= 2 ? `epub-vol-${paddedVol}` : 'epub-complete',
+        format: 'epub',
+        kind: 'epub',
+        volumeNumber,
+        totalVolumes: totalEpubVolumes,
+        volumeTitle: totalEpubVolumes >= 2 ? planEntry.volumeTitle : ir.title,
+        filename,
+        contentType: 'application/epub+zip',
+        kindleCompatible,
+        filePath: epubPath,
+        byteLength: compiledEpub.bytes.byteLength,
+        sha256Hex: sha256HexOfBytes(compiledEpub.bytes),
+      });
+      validatedVolumes.push({
+        volumeNumber,
+        totalVolumes: totalEpubVolumes,
+        bytes: compiledEpub.bytes,
+        filename,
+        volumeTitle: planEntry.volumeTitle,
+        yearSpan: planEntry.yearSpan,
+        kindleCompatible,
+      });
+    }
+
+    if (totalEpubVolumes >= 2) {
+      const bundleZip = buildEpubBundleZip(
+        validatedVolumes.map((v) => ({
+          volumeNumber: v.volumeNumber,
+          totalVolumes: v.totalVolumes,
+          bytes: v.bytes,
+          filename: v.filename,
+          volumeTitle: v.volumeTitle,
+          yearSpan: v.yearSpan,
+        })),
+        {
+          title: ir.title,
+          familyName: ir.familyName,
+          editionLabel: ir.editionLabel,
+        }
+      );
+      const bundleZipPath = path.join(outDir, bundleZip.filename);
+      await writeFile(bundleZipPath, bundleZip.bytes);
+      compiledArtifacts.push({
+        artifactId: 'epub-bundle',
+        format: 'epub-bundle',
+        kind: 'epub-bundle',
+        volumeNumber: 1,
+        totalVolumes: 1,
+        volumeTitle: `${ir.title} (All ${totalEpubVolumes} EPUB Volumes)`,
+        filename: bundleZip.filename,
+        contentType: 'application/zip',
+        epubVolumeCount: totalEpubVolumes,
+        kindleCompatible: validatedVolumes.every((v) => v.kindleCompatible),
+        filePath: bundleZipPath,
+        byteLength: bundleZip.bytes.byteLength,
+        sha256Hex: sha256HexOfBytes(bundleZip.bytes),
+      });
+    }
   }
 
   const contentHash = expectedContentHash ?? ir.contentHash;
@@ -1383,6 +1944,10 @@ export async function runBookPublishSubcommand(
             filename: artifact.filename,
             contentType: artifact.contentType,
             ...(artifact.pageCount !== undefined ? { pageCount: artifact.pageCount } : {}),
+            ...(artifact.epubVolumeCount !== undefined ? { epubVolumeCount: artifact.epubVolumeCount } : {}),
+            ...(artifact.kindleCompatible !== undefined
+              ? { kindleCompatible: artifact.kindleCompatible }
+              : {}),
             contentBase64: (await readFile(artifact.filePath)).toString('base64'),
           }))
         )
@@ -1396,6 +1961,8 @@ export async function runBookPublishSubcommand(
           filename: artifact.filename,
           contentType: artifact.contentType,
           ...(artifact.pageCount !== undefined ? { pageCount: artifact.pageCount } : {}),
+          ...(artifact.epubVolumeCount !== undefined ? { epubVolumeCount: artifact.epubVolumeCount } : {}),
+          ...(artifact.kindleCompatible !== undefined ? { kindleCompatible: artifact.kindleCompatible } : {}),
           preuploaded: true as const,
           byteLength: artifact.byteLength,
           sha256: `sha256:${artifact.sha256Hex}`,
@@ -1414,6 +1981,7 @@ export async function runBookPublishSubcommand(
         irSchemaVersion: ir.schemaVersion,
         totalPeople: ir.stats.includedPeople,
         totalVolumes: ir.volumes.length,
+        ...(epubTotalVolumes !== undefined ? { epubTotalVolumes } : {}),
         publishedBy: readDictString(env, 'GITHUB_ACTIONS') === 'true' ? 'github-actions' : 'kinloom-cli',
         artifacts: manifestArtifacts,
       }),
@@ -1432,6 +2000,7 @@ export async function runBookPublishSubcommand(
     contentHash,
     totalPeople: ir.stats.includedPeople,
     totalVolumes: ir.volumes.length,
+    ...(epubTotalVolumes !== undefined ? { epubTotalVolumes } : {}),
     artifactCount: compiledArtifacts.length,
     ...(remoteMediaSummary
       ? {

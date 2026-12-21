@@ -25,11 +25,14 @@ import {
   BOOK_RENDER_CACHE_LATEST_KEY,
   type CachedBookRenderManifest,
   cachedArtifactIdsForHash,
+  cachedEpubArtifactIdForHash,
   cacheManifestKey,
   computeBookContentHash,
   deleteArtifactObjects,
   EPUB_IR_RENDERER_KIND,
   inferDownloadFormatFromTrimPreset,
+  isEpubArtifactId,
+  isZipArtifactId,
   loadCachedRenderManifest,
   memberFormatCacheKey,
   memberVolumeCacheKey,
@@ -694,6 +697,7 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
         const volumePlansByFormat: Record<string, Record<string, Record<string, unknown>>> = {
           'portrait-pdf': portraitPlans.byBranch,
           'landscape-pdf': landscapePlans.byBranch,
+          epub: portraitPlans.byBranch,
         };
 
         const nowMs = Date.parse(nowIso) || Date.now();
@@ -841,16 +845,17 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
         );
 
         const cachedRendersByVolume: Record<string, Record<string, unknown>> = {};
+        const volumeCacheTasks: Promise<void>[] = [];
         if (pdfAvailable) {
           const formatPlanPairs: readonly [BookDownloadFormat, BookVolumePlan][] = [
             ['portrait-pdf', portraitPlans.complete],
             ['landscape-pdf', landscapePlans.complete],
           ];
-          await Promise.all(
-            formatPlanPairs
-              .filter(([, plan]) => plan.isMultiVolume)
-              .flatMap(([fmt, plan]) =>
-                plan.volumes.map(async (vol) => {
+          for (const [fmt, plan] of formatPlanPairs) {
+            if (!plan.isMultiVolume) continue;
+            for (const vol of plan.volumes) {
+              volumeCacheTasks.push(
+                (async () => {
                   const volCached = await loadCachedRenderManifest(
                     serverPorts,
                     memberVolumeCacheKey(fmt, '', vol.volumeNumber)
@@ -905,9 +910,69 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
                       expires_at: intTok.expiresAtIso,
                     },
                   };
-                })
-              )
-          );
+                })()
+              );
+            }
+          }
+        }
+        if (portraitPlans.complete.isMultiVolume) {
+          for (const vol of portraitPlans.complete.volumes) {
+            volumeCacheTasks.push(
+              (async () => {
+                const volCached = await loadCachedRenderManifest(
+                  serverPorts,
+                  memberVolumeCacheKey('epub', '', vol.volumeNumber)
+                );
+                if (
+                  !volCached ||
+                  volCached.renderer !== EPUB_IR_RENDERER_KIND ||
+                  volCached.spec.edition !== 'public' ||
+                  volCached.spec.includeLiving ||
+                  volCached.spec.allowLivingPortraits ||
+                  !volCached.epubArtifactId
+                ) {
+                  return;
+                }
+                const volBundle = filterBundleForBookVolume(bundle, vol.personIds);
+                const volHash = await computeBookContentHash({
+                  bundle: volBundle,
+                  siteConfig: ctx.siteConfig,
+                  spec: volCached.spec,
+                  rendererKind: EPUB_IR_RENDERER_KIND,
+                });
+                const epubTok = await signExistingArtifactToken(runtime, {
+                  ctx,
+                  artifactId: volCached.epubArtifactId,
+                  fileName: `kinloom-family-book-vol-${vol.volumeNumber}.epub`,
+                  nowMs,
+                });
+                cachedRendersByVolume[`epub::::vol-${vol.volumeNumber}`] = {
+                  content_hash: volCached.contentHash,
+                  compiled_at: volCached.compiledAt,
+                  renderer: volCached.renderer,
+                  format: 'epub',
+                  volume_number: vol.volumeNumber,
+                  total_volumes: portraitPlans.complete.totalVolumes,
+                  volume_title: vol.title,
+                  up_to_date: volCached.contentHash === volHash,
+                  spec: volCached.spec,
+                  report: volCached.report,
+                  artifacts: {
+                    interior_pdf_url: '',
+                    cover_pdf_url: '',
+                    interior_bytes: 0,
+                    cover_bytes: 0,
+                    epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubTok.token}`,
+                    epub_bytes: volCached.epubBytes ?? 0,
+                    expires_at: epubTok.expiresAtIso,
+                  },
+                };
+              })()
+            );
+          }
+        }
+        if (volumeCacheTasks.length > 0) {
+          await Promise.all(volumeCacheTasks);
         }
 
         const safeCachedMatchesDefaultSpec =
@@ -1016,56 +1081,236 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
           );
 
           if (effectiveFormat === 'epub') {
-            const epubContentHash = await computeBookContentHash({
+            const rawQueryVolume = ctx.url.searchParams.get('volume')?.trim();
+            let queryVolumeNumber: number | undefined;
+            if (rawQueryVolume !== undefined && rawQueryVolume.length > 0) {
+              if (!/^\d+$/.test(rawQueryVolume)) {
+                throw new KinloomHttpError(
+                  422,
+                  'INVALID_VOLUME_NUMBER',
+                  'Query parameter volume must be a positive integer.'
+                );
+              }
+              const parsedQueryVol = Number.parseInt(rawQueryVolume, 10);
+              if (!Number.isSafeInteger(parsedQueryVol) || parsedQueryVol < 1) {
+                throw new KinloomHttpError(
+                  422,
+                  'INVALID_VOLUME_NUMBER',
+                  'Query parameter volume must be a positive integer.'
+                );
+              }
+              queryVolumeNumber = parsedQueryVol;
+            }
+            const requestedEpubVolumeNumber = parsed.data.volumeNumber ?? queryVolumeNumber;
+            const epubBaseTitle = normalizedSpec.title || ctx.siteConfig.site.title || 'Family Archive';
+            const epubReferenceYear = parseReferenceYear(nowIso);
+            const epubPlanOptions = {
+              trimPreset: normalizedSpec.trimPreset,
+              binding: normalizedSpec.binding,
+              paperStock: normalizedSpec.paperStock,
+              edition: 'public' as const,
+              includeLiving: false,
+              allowLivingPortraits: false,
+              branchId: normalizedSpec.branchId || undefined,
+            };
+
+            const trySignCachedEpubResponse = async (
+              cachedEpub: CachedBookRenderManifest | null,
+              contentHashValue: string,
+              selected: BookVolumePlan['volumes'][number] | undefined,
+              totalVolumes: number
+            ): Promise<Record<string, unknown> | null> => {
+              if (
+                !cachedEpub?.epubArtifactId ||
+                cachedEpub.renderer !== EPUB_IR_RENDERER_KIND ||
+                cachedEpub.spec.edition !== 'public' ||
+                cachedEpub.spec.includeLiving
+              ) {
+                return null;
+              }
+              const epubHead = await serverPorts.mediaStore.head(artifactMediaKey(cachedEpub.epubArtifactId));
+              if (!epubHead.exists) {
+                return null;
+              }
+              const epubArtifact = await signExistingArtifactToken(runtime, {
+                ctx,
+                artifactId: cachedEpub.epubArtifactId,
+                fileName: selected
+                  ? `kinloom-family-book-vol-${selected.volumeNumber}.epub`
+                  : 'kinloom-family-book.epub',
+                nowMs,
+              });
+              return {
+                cached: true,
+                format: 'epub',
+                volume_number: selected?.volumeNumber ?? null,
+                total_volumes: totalVolumes,
+                volume_title: selected?.title ?? null,
+                content_hash: contentHashValue,
+                compiled_at: cachedEpub.compiledAt,
+                spec: cachedEpub.spec,
+                report: cachedEpub.report,
+                renderer: cachedEpub.renderer,
+                artifacts: {
+                  interior_pdf_url: '',
+                  cover_pdf_url: '',
+                  interior_bytes: 0,
+                  cover_bytes: 0,
+                  epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubArtifact.token}`,
+                  epub_bytes: cachedEpub.epubBytes ?? 0,
+                  expires_at: epubArtifact.expiresAtIso,
+                },
+              };
+            };
+
+            const { redactedBundle: epubRedactedBundle } = buildPublicRedactedArchiveForReadiness({
               bundle: rawBundle,
               siteConfig: ctx.siteConfig,
-              spec: normalizedSpec,
-              rendererKind: EPUB_IR_RENDERER_KIND,
+              referenceYear: epubReferenceYear,
             });
-            const cachedEpub = await loadCachedRenderManifest(serverPorts, cacheManifestKey(epubContentHash));
+            const cachedEpubMediaBytes = await readCachedArchiveMediaBytes({
+              bundle: epubRedactedBundle,
+              ports: serverPorts,
+              origin: ctx.url.origin,
+            });
+
             if (
-              cachedEpub?.epubArtifactId &&
-              cachedEpub.renderer === EPUB_IR_RENDERER_KIND &&
-              cachedEpub.spec.edition === 'public' &&
-              !cachedEpub.spec.includeLiving
+              cachedEpubMediaBytes === null &&
+              !hasMutableArchiveMediaPaths(epubRedactedBundle, ctx.url.origin)
             ) {
-              const epubHead = await serverPorts.mediaStore.head(artifactMediaKey(cachedEpub.epubArtifactId));
-              if (epubHead.exists) {
-                const epubArtifact = await signExistingArtifactToken(runtime, {
-                  ctx,
-                  artifactId: cachedEpub.epubArtifactId,
-                  fileName: 'kinloom-family-book.epub',
-                  nowMs,
+              if (requestedEpubVolumeNumber === undefined || requestedEpubVolumeNumber === 1) {
+                const singleEpubHash = await computeBookContentHash({
+                  bundle: rawBundle,
+                  siteConfig: ctx.siteConfig,
+                  spec: normalizedSpec,
+                  rendererKind: EPUB_IR_RENDERER_KIND,
                 });
-                return {
-                  cached: true,
-                  format: 'epub',
-                  content_hash: epubContentHash,
-                  compiled_at: cachedEpub.compiledAt,
-                  spec: cachedEpub.spec,
-                  report: cachedEpub.report,
-                  renderer: cachedEpub.renderer,
-                  artifacts: {
-                    interior_pdf_url: '',
-                    cover_pdf_url: '',
-                    interior_bytes: 0,
-                    cover_bytes: 0,
-                    epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubArtifact.token}`,
-                    epub_bytes: cachedEpub.epubBytes ?? 0,
-                    expires_at: epubArtifact.expiresAtIso,
-                  },
-                };
+                const singleCachedEpub = await loadCachedRenderManifest(
+                  serverPorts,
+                  cacheManifestKey(singleEpubHash)
+                );
+                if (singleCachedEpub && singleCachedEpub.spec.volumeNumber === undefined) {
+                  const cachedPayload = await trySignCachedEpubResponse(
+                    singleCachedEpub,
+                    singleEpubHash,
+                    undefined,
+                    1
+                  );
+                  if (cachedPayload) {
+                    return cachedPayload;
+                  }
+                }
+              }
+
+              const unprobedEpubPlan = planArchivalBookVolumes({
+                bundle: rawBundle,
+                siteConfig: ctx.siteConfig,
+                options: epubPlanOptions,
+              });
+              const fallbackVolNum = requestedEpubVolumeNumber ?? 1;
+              if (
+                unprobedEpubPlan.isMultiVolume &&
+                fallbackVolNum >= 1 &&
+                fallbackVolNum <= unprobedEpubPlan.totalVolumes
+              ) {
+                const fallbackSelected = unprobedEpubPlan.volumes[fallbackVolNum - 1];
+                if (fallbackSelected) {
+                  const fallbackSpec: NormalizedBookRenderSpec = {
+                    ...normalizedSpec,
+                    title: `${epubBaseTitle} — ${fallbackSelected.title}`,
+                    subtitle: fallbackSelected.subtitle,
+                    volumeNumber: fallbackSelected.volumeNumber,
+                  };
+                  const fallbackBundle = filterBundleForBookVolume(rawBundle, fallbackSelected.personIds);
+                  const fallbackHash = await computeBookContentHash({
+                    bundle: fallbackBundle,
+                    siteConfig: ctx.siteConfig,
+                    spec: fallbackSpec,
+                    rendererKind: EPUB_IR_RENDERER_KIND,
+                  });
+                  const fallbackCached = await loadCachedRenderManifest(
+                    serverPorts,
+                    cacheManifestKey(fallbackHash)
+                  );
+                  if (fallbackCached && fallbackCached.spec.volumeNumber === fallbackSelected.volumeNumber) {
+                    const cachedPayload = await trySignCachedEpubResponse(
+                      fallbackCached,
+                      fallbackHash,
+                      fallbackSelected,
+                      unprobedEpubPlan.totalVolumes
+                    );
+                    if (cachedPayload) {
+                      return cachedPayload;
+                    }
+                  }
+                }
               }
             }
 
-            const epubReferenceYear = parseReferenceYear(nowIso);
-            const hydratedMedia = await hydrateBookMediaForEpub({
+            const epubMediaBytesByFile =
+              cachedEpubMediaBytes ??
+              (await probeArchiveMediaBytes({
+                bundle: epubRedactedBundle,
+                ports: serverPorts,
+                origin: ctx.url.origin,
+              }));
+            const epubVolumePlan = planArchivalBookVolumes({
               bundle: rawBundle,
+              siteConfig: ctx.siteConfig,
+              mediaBytesByFile: epubMediaBytesByFile,
+              options: epubPlanOptions,
+            });
+            if (
+              requestedEpubVolumeNumber !== undefined &&
+              (requestedEpubVolumeNumber < 1 ||
+                requestedEpubVolumeNumber > Math.max(1, epubVolumePlan.totalVolumes))
+            ) {
+              throw new KinloomHttpError(
+                422,
+                'INVALID_VOLUME_NUMBER',
+                `Requested volume ${requestedEpubVolumeNumber} is out of range (1–${Math.max(1, epubVolumePlan.totalVolumes)}).`
+              );
+            }
+            const selectedEpubVolume = epubVolumePlan.isMultiVolume
+              ? epubVolumePlan.volumes[(requestedEpubVolumeNumber ?? 1) - 1]
+              : undefined;
+            const effectiveEpubSpec: NormalizedBookRenderSpec = selectedEpubVolume
+              ? {
+                  ...normalizedSpec,
+                  title: `${epubBaseTitle} — ${selectedEpubVolume.title}`,
+                  subtitle: selectedEpubVolume.subtitle,
+                  volumeNumber: selectedEpubVolume.volumeNumber,
+                }
+              : normalizedSpec;
+            const targetEpubBundle = selectedEpubVolume
+              ? filterBundleForBookVolume(rawBundle, selectedEpubVolume.personIds)
+              : rawBundle;
+
+            const epubContentHash = await computeBookContentHash({
+              bundle: targetEpubBundle,
+              siteConfig: ctx.siteConfig,
+              spec: effectiveEpubSpec,
+              rendererKind: EPUB_IR_RENDERER_KIND,
+            });
+            const cachedEpub = await loadCachedRenderManifest(serverPorts, cacheManifestKey(epubContentHash));
+            const cachedEpubPayload = await trySignCachedEpubResponse(
+              cachedEpub,
+              epubContentHash,
+              selectedEpubVolume,
+              epubVolumePlan.totalVolumes
+            );
+            if (cachedEpubPayload) {
+              return cachedEpubPayload;
+            }
+
+            const epubVolumePrefix = selectedEpubVolume ? `${selectedEpubVolume.title} · ` : '';
+            const hydratedMedia = await hydrateBookMediaForEpub({
+              bundle: targetEpubBundle,
               ctx,
               ports: serverPorts,
               includeLiving: false,
               allowLivingPortraits: false,
-              branchId: normalizedSpec.branchId || undefined,
+              branchId: effectiveEpubSpec.branchId || undefined,
               referenceYear: epubReferenceYear,
               onProgress: (completed, total) => {
                 const pct = total > 0 ? Math.min(36, 10 + Math.round((completed / total) * 26)) : 20;
@@ -1073,7 +1318,7 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
                   type: 'progress',
                   stage: 'preparing_media',
                   percent: pct,
-                  message: `Preparing archival photos & portraits (${completed} of ${total})…`,
+                  message: `${epubVolumePrefix}Preparing archival photos & portraits (${completed} of ${total})…`,
                   completed,
                   total,
                 });
@@ -1084,27 +1329,45 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
               type: 'progress',
               stage: 'typesetting',
               percent: 45,
-              message: 'Building Kindle EPUB 3.0 chapters, charts, endnotes & index…',
+              message: `${epubVolumePrefix}Building Kindle EPUB 3.0 chapters, charts, endnotes & index…`,
             });
             let ir: BookIntermediateRepresentation;
             let epubResult: Awaited<ReturnType<typeof emitEpubFromBookIrAsync>>;
             try {
               ir = await compileBookIr({
-                bundle: rawBundle,
+                bundle: targetEpubBundle,
                 siteConfig: ctx.siteConfig,
                 options: {
-                  title: normalizedSpec.title || undefined,
+                  title: effectiveEpubSpec.title || undefined,
+                  subtitle: effectiveEpubSpec.subtitle || undefined,
                   edition: 'public',
                   includeLiving: false,
                   allowLivingPortraits: false,
                   acknowledgeReviewFlags: true,
-                  branchId: normalizedSpec.branchId || undefined,
+                  branchId: effectiveEpubSpec.branchId || undefined,
                   generatedAtIso: nowIso,
                   referenceYear: epubReferenceYear,
                   imageDimensionsByFile: hydratedMedia.imageDimensionsByFile,
                 },
               });
-              const coverSvg = buildShelfCoverSvg(ir);
+              const personVolumeMap: Record<string, number> | undefined = selectedEpubVolume
+                ? Object.fromEntries(
+                    epubVolumePlan.volumes.flatMap((vol) =>
+                      vol.personIds.map((pid) => [pid, vol.volumeNumber])
+                    )
+                  )
+                : undefined;
+              const coverSvg = buildShelfCoverSvg(
+                ir,
+                undefined,
+                selectedEpubVolume
+                  ? {
+                      volumeNumber: selectedEpubVolume.volumeNumber,
+                      totalVolumes: epubVolumePlan.totalVolumes,
+                      yearSpanLabel: selectedEpubVolume.subtitle,
+                    }
+                  : undefined
+              );
               const coverPngBytes = serverPorts.ogImageRasterizer
                 ? await rasterizeEpubCoverWithTimeout(serverPorts.ogImageRasterizer, coverSvg)
                 : null;
@@ -1117,22 +1380,37 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
               epubResult = await emitEpubFromBookIrAsync(ir, {
                 resolveMediaAsset: hydratedMedia.resolveMediaAsset,
                 coverImage,
+                onWebpMedia: 'skip',
+                ...(selectedEpubVolume
+                  ? {
+                      volumeContext: {
+                        volumeNumber: selectedEpubVolume.volumeNumber,
+                        totalVolumes: epubVolumePlan.totalVolumes,
+                        collectionTitle: epubBaseTitle,
+                        yearSpanLabel: selectedEpubVolume.subtitle,
+                        personVolumeMap,
+                      },
+                    }
+                  : {}),
               });
             } catch (err) {
               throw wrapBookRenderError('building the Kindle EPUB 3.0 edition', err);
             }
             const epubReport = buildEpubBuildReportFromIr({
               ir,
-              spec: normalizedSpec,
+              spec: effectiveEpubSpec,
               chapterCount: epubResult.chapterCount,
             });
             emitProgress?.({
               type: 'progress',
               stage: 'saving',
               percent: 88,
-              message: 'Saving & signing Kindle EPUB file…',
+              message: `${epubVolumePrefix}Saving & signing Kindle EPUB file…`,
             });
-            const { epubArtifactId } = cachedArtifactIdsForHash(epubContentHash);
+            const epubArtifactId = cachedEpubArtifactIdForHash(
+              epubContentHash,
+              selectedEpubVolume?.volumeNumber
+            );
             const epubArtifact = await storeSignedArtifact(runtime, {
               ctx,
               ports: serverPorts,
@@ -1147,7 +1425,7 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
               compiledAt: nowIso,
               renderer: EPUB_IR_RENDERER_KIND,
               format: 'epub',
-              spec: normalizedSpec,
+              spec: effectiveEpubSpec,
               report: epubReport,
               interiorArtifactId: '',
               coverArtifactId: '',
@@ -1164,22 +1442,36 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
               contentType: 'application/json',
               sha256: epubManifestSha,
             });
-            if (!normalizedSpec.branchId) {
-              await serverPorts.mediaStore.put({
-                key: memberFormatCacheKey('epub'),
-                body: epubManifestBody.buffer.slice(0),
-                contentType: 'application/json',
-                sha256: epubManifestSha,
-              });
+            if (!effectiveEpubSpec.branchId) {
+              if (selectedEpubVolume) {
+                await serverPorts.mediaStore.put({
+                  key: memberVolumeCacheKey('epub', '', selectedEpubVolume.volumeNumber),
+                  body: epubManifestBody.buffer.slice(0),
+                  contentType: 'application/json',
+                  sha256: epubManifestSha,
+                });
+              } else {
+                await serverPorts.mediaStore.put({
+                  key: memberFormatCacheKey('epub'),
+                  body: epubManifestBody.buffer.slice(0),
+                  contentType: 'application/json',
+                  sha256: epubManifestSha,
+                });
+              }
             }
+            const combinedWarnings = [...hydratedMedia.warnings, ...(epubResult.warnings ?? [])];
             return {
               cached: false,
               format: 'epub',
+              volume_number: selectedEpubVolume?.volumeNumber ?? null,
+              total_volumes: epubVolumePlan.totalVolumes,
+              volume_title: selectedEpubVolume?.title ?? null,
               content_hash: epubContentHash,
               compiled_at: nowIso,
-              spec: normalizedSpec,
+              spec: effectiveEpubSpec,
               report: epubReport,
               renderer: EPUB_IR_RENDERER_KIND,
+              ...(combinedWarnings.length > 0 ? { warnings: combinedWarnings } : {}),
               artifacts: {
                 interior_pdf_url: '',
                 cover_pdf_url: '',
@@ -2053,15 +2345,24 @@ function createMediaArtifactAndWebhookRoutes(
             'Book artifact token is invalid, expired, or revoked.'
           );
         }
-        const isEpub = verified.fileName.endsWith('.epub') || verified.artifactId.endsWith('_epub');
+        const isZip = verified.fileName.endsWith('.zip') || isZipArtifactId(verified.artifactId);
+        const isEpub =
+          !isZip && (verified.fileName.endsWith('.epub') || isEpubArtifactId(verified.artifactId));
         const forceDownload = ctx.url.searchParams.get('download') === '1';
-        const isAttachment = isEpub || forceDownload;
+        const isAttachment = isEpub || isZip || forceDownload;
         return new Response(stored.body, {
           status: 200,
           headers: {
-            'content-type': isEpub ? 'application/epub+zip' : 'application/pdf',
+            'content-type': isZip ? 'application/zip' : isEpub ? 'application/epub+zip' : 'application/pdf',
             'content-disposition': `${isAttachment ? 'attachment' : 'inline'}; filename="${verified.fileName}"`,
-            ...(isAttachment ? {} : { 'content-security-policy': PDF_MEDIA_CONTENT_SECURITY_POLICY }),
+            ...(isZip
+              ? {
+                  'content-security-policy': MEDIA_CONTENT_SECURITY_POLICY,
+                  'x-content-type-options': 'nosniff',
+                }
+              : isAttachment
+                ? {}
+                : { 'content-security-policy': PDF_MEDIA_CONTENT_SECURITY_POLICY }),
             'cache-control': 'private, no-store',
             'x-robots-tag': 'noindex, nofollow',
           },

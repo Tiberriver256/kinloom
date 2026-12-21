@@ -61,6 +61,22 @@ function isValidPngSignature(bytes: Uint8Array): boolean {
   );
 }
 
+function isWebpSignature(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  );
+}
+
+const EPUB_ON_DEMAND_ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/gif']);
+
 export async function rasterizeEpubCoverWithTimeout(
   rasterizer: NonNullable<KinloomServerPorts['ogImageRasterizer']>,
   svg: string
@@ -488,6 +504,8 @@ export async function hydrateBookMediaForEpub(params: {
   >;
   readonly hydratedCount: number;
   readonly hydratedBytes: number;
+  readonly skippedWebpCount: number;
+  readonly warnings: readonly string[];
 }> {
   const {
     bundle,
@@ -504,6 +522,8 @@ export async function hydrateBookMediaForEpub(params: {
   const allowLivingMedia = includeLiving === true && allowLivingPortraits === true;
   const assetsByPath = new Map<string, EpubResolvedMediaAsset>();
   const imageDimensionsByFile: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
+  const warnings: string[] = [];
+  let skippedWebpCount = 0;
 
   if (!ports.mediaStore || typeof ports.mediaStore.get !== 'function') {
     return {
@@ -511,6 +531,8 @@ export async function hydrateBookMediaForEpub(params: {
       imageDimensionsByFile,
       hydratedCount: 0,
       hydratedBytes: 0,
+      skippedWebpCount: 0,
+      warnings,
     };
   }
 
@@ -604,7 +626,15 @@ export async function hydrateBookMediaForEpub(params: {
           const rawMime =
             (obj.contentType || inferImageMimeFromPath(key) || '').split(';')[0]?.trim().toLowerCase() ?? '';
           const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
-          if (!mime.startsWith('image/') || mime === 'image/svg+xml') {
+          if (mime === 'image/webp') {
+            skippedWebpCount += 1;
+            warnings.push(
+              `Skipped WebP image '${rawPath}' during on-demand Worker EPUB hydration because Kindle requires JPEG or PNG.`
+            );
+            await obj.body.cancel().catch(() => undefined);
+            break;
+          }
+          if (!EPUB_ON_DEMAND_ALLOWED_MIMES.has(mime)) {
             await obj.body.cancel().catch(() => undefined);
             continue;
           }
@@ -617,7 +647,17 @@ export async function hydrateBookMediaForEpub(params: {
             continue;
           }
           const bytes = await readStreamUpToLimit(obj.body, effectiveLimit);
-          if (!bytes || bytes.byteLength === 0 || !matchesMagicBytesForMime(mime, bytes)) {
+          if (!bytes || bytes.byteLength === 0) {
+            continue;
+          }
+          if (isWebpSignature(bytes)) {
+            skippedWebpCount += 1;
+            warnings.push(
+              `Skipped WebP-encoded image '${rawPath}' during on-demand Worker EPUB hydration because Kindle requires JPEG or PNG.`
+            );
+            break;
+          }
+          if (!matchesMagicBytesForMime(mime, bytes)) {
             continue;
           }
           if (totalHydratedBytes + bytes.byteLength > maxTotalBytes) {
@@ -669,6 +709,8 @@ export async function hydrateBookMediaForEpub(params: {
     imageDimensionsByFile,
     hydratedCount: assetsByPath.size > 0 ? uniquePaths.filter((p) => assetsByPath.has(p)).length : 0,
     hydratedBytes: totalHydratedBytes,
+    skippedWebpCount,
+    warnings,
   };
 }
 

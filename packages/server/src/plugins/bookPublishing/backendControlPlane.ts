@@ -12,6 +12,8 @@ import {
   BookBackendTriggerRequestSchema,
   type BookContentHashSiteConfigSlice,
   type BookPublishedArtifactEntry,
+  BookPublishedArtifactFormatSchema,
+  BookPublishedArtifactKindSchema,
   BookPublishedChapterOutlineEntrySchema,
   type BookPublishedManifest,
   type BookPublishingBackend,
@@ -56,7 +58,7 @@ export const BOOK_PUBLISHING_BACKEND_SETUP_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREF
 export const BOOK_PUBLISHING_BACKEND_SYNC_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/backend/sync`;
 
 const PUBLISH_CONTENT_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/i;
-const PUBLISH_ARTIFACT_FILENAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(pdf|epub)$/;
+const PUBLISH_ARTIFACT_FILENAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(pdf|epub|zip)$/;
 const SHORT_HEX_HASH_PATTERN = /^[0-9a-f]{16}$/;
 const SHA256_HEX_64_PATTERN = /^[0-9a-f]{64}$/i;
 const MAX_SINGLE_ARTIFACT_UPLOAD_BYTES = 45 * 1024 * 1024;
@@ -88,8 +90,25 @@ function inferCiImageMimeFromPath(rawPath: string): string {
   return CI_MEDIA_EXT_TO_MIME[clean.slice(dotIdx + 1)] ?? '';
 }
 
-function expectedArtifactContentType(filename: string): 'application/pdf' | 'application/epub+zip' {
-  return filename.endsWith('.epub') ? 'application/epub+zip' : 'application/pdf';
+type BookArtifactContentType = 'application/pdf' | 'application/epub+zip' | 'application/zip';
+type BookArtifactExtension = '.pdf' | '.epub' | '.zip';
+
+function expectedArtifactContentType(filename: string): BookArtifactContentType {
+  if (filename.endsWith('.epub')) return 'application/epub+zip';
+  if (filename.endsWith('.zip')) return 'application/zip';
+  return 'application/pdf';
+}
+
+function expectedDownloadExtensionForEntry(
+  entry: Pick<BookPublishedArtifactEntry, 'format' | 'kind'>
+): BookArtifactExtension {
+  if (entry.format === 'epub-bundle' || entry.kind === 'epub-bundle') {
+    return '.zip';
+  }
+  if (entry.format === 'epub' || entry.kind === 'epub') {
+    return '.epub';
+  }
+  return '.pdf';
 }
 
 function parseOptionalSha256Header(rawHeader: string | null): ReturnType<typeof asSha256Hex> | undefined {
@@ -178,13 +197,12 @@ function buildSafeBookArtifactKey(contentHash: string, filename: string): string
   return r2Key;
 }
 
-function sanitizeDownloadFilename(rawFilename: string, isEpub: boolean): string {
-  const expectedExtension = isEpub ? '.epub' : '.pdf';
+function sanitizeDownloadFilename(rawFilename: string, expectedExtension: BookArtifactExtension): string {
   if (isValidArtifactFilename(rawFilename) && rawFilename.endsWith(expectedExtension)) {
     return rawFilename;
   }
   const basename = rawFilename.split(/[/\\]/).at(-1) ?? '';
-  const withoutExtension = basename.replace(/\.(?:pdf|epub)$/i, '');
+  const withoutExtension = basename.replace(/\.(?:pdf|epub|zip)$/i, '');
   const cleaned = withoutExtension
     .replaceAll(/[^A-Za-z0-9_-]+/g, '-')
     .replace(/^-+/, '')
@@ -196,15 +214,15 @@ function sanitizeDownloadFilename(rawFilename: string, isEpub: boolean): string 
 
 const PublishArtifactBaseSchema = z.object({
   artifactId: z.string().min(1),
-  format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
-  kind: z.enum(['interior', 'cover', 'epub']),
+  format: BookPublishedArtifactFormatSchema,
+  kind: BookPublishedArtifactKindSchema,
   volumeNumber: z.number().int().min(1),
   totalVolumes: z.number().int().min(1),
   volumeTitle: z.string().min(1),
   filename: z.string().refine(isValidArtifactFilename, {
-    message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+    message: 'Artifact filename must be a safe basename ending in .pdf, .epub, or .zip.',
   }),
-  contentType: z.enum(['application/pdf', 'application/epub+zip']),
+  contentType: z.enum(['application/pdf', 'application/epub+zip', 'application/zip']),
   pageCount: z.number().int().min(0).optional(),
   coverPreviewUrl: z
     .string()
@@ -214,6 +232,8 @@ const PublishArtifactBaseSchema = z.object({
     })
     .optional(),
   chapterSummaries: z.array(BookPublishedChapterOutlineEntrySchema).optional(),
+  epubVolumeCount: z.number().int().min(1).optional(),
+  kindleCompatible: z.boolean().optional(),
 });
 
 const PublishArtifactItemSchema = z
@@ -231,9 +251,54 @@ const PublishArtifactItemSchema = z
     }),
   ])
   .superRefine((item, ctx) => {
-    const isEpubFormat = item.format === 'epub';
-    const expectedExtension = isEpubFormat ? '.epub' : '.pdf';
-    const expectedContentType = isEpubFormat ? 'application/epub+zip' : 'application/pdf';
+    const isZipBundle = item.format === 'epub-bundle' || item.kind === 'epub-bundle';
+    const isEpubFormat = item.format === 'epub' || item.kind === 'epub';
+    const expectedExtension: BookArtifactExtension = isZipBundle ? '.zip' : isEpubFormat ? '.epub' : '.pdf';
+    const expectedContentType: BookArtifactContentType = isZipBundle
+      ? 'application/zip'
+      : isEpubFormat
+        ? 'application/epub+zip'
+        : 'application/pdf';
+
+    if (isZipBundle) {
+      if (item.format !== 'epub-bundle' || item.kind !== 'epub-bundle') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['kind'],
+          message: "EPUB bundle artifacts require both format 'epub-bundle' and kind 'epub-bundle'.",
+        });
+      }
+      if (item.volumeNumber !== 1 || item.totalVolumes !== 1) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['volumeNumber'],
+          message:
+            'EPUB bundle artifacts require volumeNumber 1 and totalVolumes 1 (use epubVolumeCount for volume count).',
+        });
+      }
+    } else if (isEpubFormat) {
+      if (item.format !== 'epub' || item.kind !== 'epub') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['kind'],
+          message: "EPUB artifacts require both format 'epub' and kind 'epub'.",
+        });
+      }
+    } else if (item.kind !== 'interior' && item.kind !== 'cover') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['kind'],
+        message: `PDF format '${item.format}' requires kind 'interior' or 'cover'.`,
+      });
+    }
+
+    if (item.volumeNumber > item.totalVolumes) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['volumeNumber'],
+        message: `Artifact volumeNumber (${item.volumeNumber}) must not exceed totalVolumes (${item.totalVolumes}).`,
+      });
+    }
 
     if (!item.filename.endsWith(expectedExtension)) {
       ctx.addIssue({
@@ -257,9 +322,9 @@ const MultipartStartPayloadSchema = z
       message: 'contentHash must match sha256:<64 hex characters>.',
     }),
     filename: z.string().refine(isValidArtifactFilename, {
-      message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+      message: 'Artifact filename must be a safe basename ending in .pdf, .epub, or .zip.',
     }),
-    contentType: z.enum(['application/pdf', 'application/epub+zip']),
+    contentType: z.enum(['application/pdf', 'application/epub+zip', 'application/zip']),
     sha256: z
       .string()
       .regex(PUBLISH_CONTENT_HASH_PATTERN, {
@@ -283,7 +348,7 @@ const MultipartCompletePayloadSchema = z.object({
     message: 'contentHash must match sha256:<64 hex characters>.',
   }),
   filename: z.string().refine(isValidArtifactFilename, {
-    message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+    message: 'Artifact filename must be a safe basename ending in .pdf, .epub, or .zip.',
   }),
   uploadId: z.string().min(1),
   parts: z
@@ -301,7 +366,7 @@ const MultipartAbortPayloadSchema = z.object({
     message: 'contentHash must match sha256:<64 hex characters>.',
   }),
   filename: z.string().refine(isValidArtifactFilename, {
-    message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+    message: 'Artifact filename must be a safe basename ending in .pdf, .epub, or .zip.',
   }),
   uploadId: z.string().min(1),
 });
@@ -315,6 +380,7 @@ const PublishArtifactsPayloadSchema = z.object({
   edition: z.enum(['public', 'private']).optional(),
   totalPeople: z.number().int().min(0),
   totalVolumes: z.number().int().min(1),
+  epubTotalVolumes: z.number().int().min(1).optional(),
   publishedBy: z.string().min(1).default('github-actions'),
   artifacts: z.array(PublishArtifactItemSchema).min(1),
 });
@@ -954,16 +1020,27 @@ export function createBookBackendControlPlaneRoutes(
             volumeTitle: item.volumeTitle,
             filename: item.filename,
             contentType: item.contentType,
-            byteLength,
             pageCount: item.pageCount,
             ...(item.coverPreviewUrl ? { coverPreviewUrl: item.coverPreviewUrl } : {}),
             ...(item.chapterSummaries && item.chapterSummaries.length > 0
               ? { chapterSummaries: item.chapterSummaries }
               : {}),
+            ...(item.epubVolumeCount !== undefined ? { epubVolumeCount: item.epubVolumeCount } : {}),
+            ...(item.kindleCompatible !== undefined ? { kindleCompatible: item.kindleCompatible } : {}),
+            byteLength,
             sha256: sha256Label,
             r2Key,
           });
         }
+
+        const epubEntries = storedEntries.filter((e) => e.format === 'epub');
+        const epubBundleEntry = storedEntries.find((e) => e.format === 'epub-bundle');
+        const derivedEpubTotalVolumes =
+          payload.epubTotalVolumes ??
+          epubBundleEntry?.epubVolumeCount ??
+          (epubEntries.length > 0
+            ? Math.max(...epubEntries.map((e) => e.totalVolumes), epubEntries.length)
+            : undefined);
 
         const manifest: BookPublishedManifest = {
           contentHash: payload.contentHash,
@@ -975,6 +1052,7 @@ export function createBookBackendControlPlaneRoutes(
           backendKind: backend.kind,
           totalPeople: payload.totalPeople,
           totalVolumes: payload.totalVolumes,
+          ...(derivedEpubTotalVolumes !== undefined ? { epubTotalVolumes: derivedEpubTotalVolumes } : {}),
           artifacts: storedEntries,
         };
 
@@ -1005,8 +1083,40 @@ export function createBookBackendControlPlaneRoutes(
           const artifactId = decodeURIComponent(
             cleanPath.slice(BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE.length + 1)
           );
+          const rawVolumeParam = ctx.url.searchParams.get('volume')?.trim();
+          let requestedVolume: number | undefined;
+          if (rawVolumeParam !== undefined && rawVolumeParam.length > 0) {
+            if (!/^\d+$/.test(rawVolumeParam)) {
+              throw new KinloomHttpError(
+                400,
+                'INVALID_VOLUME_NUMBER',
+                'volume query parameter must be a positive integer.'
+              );
+            }
+            const parsedVol = Number.parseInt(rawVolumeParam, 10);
+            if (!Number.isSafeInteger(parsedVol) || parsedVol < 1) {
+              throw new KinloomHttpError(
+                400,
+                'INVALID_VOLUME_NUMBER',
+                'volume query parameter must be a positive integer.'
+              );
+            }
+            requestedVolume = parsedVol;
+          }
           const state = await deps.resolveStateStore(ctx).getState();
-          const entry = state?.manifest?.artifacts.find((a) => a.artifactId === artifactId);
+          const artifacts = state?.manifest?.artifacts ?? [];
+          let entry = artifacts.find((a) => a.artifactId === artifactId);
+          if (requestedVolume !== undefined) {
+            if (!entry && (artifactId === 'epub' || artifactId === 'epub-complete')) {
+              entry = artifacts.find((a) => a.format === 'epub' && a.volumeNumber === requestedVolume);
+            } else if (entry && entry.format === 'epub' && entry.volumeNumber !== requestedVolume) {
+              entry = artifacts.find((a) => a.format === 'epub' && a.volumeNumber === requestedVolume);
+            }
+          } else if (!entry && artifactId === 'epub') {
+            entry = artifacts.find((a) => a.format === 'epub' && a.volumeNumber === 1);
+          } else if (!entry && artifactId === 'epub-bundle') {
+            entry = artifacts.find((a) => a.format === 'epub-bundle' || a.kind === 'epub-bundle');
+          }
           if (!entry) {
             throw new KinloomHttpError(
               404,
@@ -1023,17 +1133,25 @@ export function createBookBackendControlPlaneRoutes(
               'Book file is no longer in storage.'
             );
           }
-          const isEpub = entry.format === 'epub';
-          const safeFilename = sanitizeDownloadFilename(entry.filename, isEpub);
+          const expectedExt = expectedDownloadExtensionForEntry(entry);
+          const isZipBundle = expectedExt === '.zip';
+          const isEpub = expectedExt === '.epub';
+          const isAttachment = isEpub || isZipBundle;
+          const safeFilename = sanitizeDownloadFilename(entry.filename, expectedExt);
           return new Response(stored.body, {
             status: 200,
             headers: {
-              'content-type': isEpub ? 'application/epub+zip' : 'application/pdf',
+              'content-type': isZipBundle
+                ? 'application/zip'
+                : isEpub
+                  ? 'application/epub+zip'
+                  : 'application/pdf',
               'content-length': String(stored.sizeBytes),
-              'content-disposition': `${isEpub ? 'attachment' : 'inline'}; filename="${safeFilename}"`,
-              'content-security-policy': isEpub
+              'content-disposition': `${isAttachment ? 'attachment' : 'inline'}; filename="${safeFilename}"`,
+              'content-security-policy': isAttachment
                 ? MEDIA_CONTENT_SECURITY_POLICY
                 : PDF_MEDIA_CONTENT_SECURITY_POLICY,
+              'x-content-type-options': 'nosniff',
               'cache-control': 'private, max-age=300',
               'x-robots-tag': 'noindex, nofollow',
             },
