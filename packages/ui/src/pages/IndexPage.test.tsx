@@ -369,11 +369,12 @@ describe('IndexPage People Directory (#65)', () => {
 
     // Export GEDCOM creates blob download and status message
     const exportBtn = container.querySelector<HTMLButtonElement>('.index-export-link');
-    await act(async () => {
+    act(() => {
       exportBtn?.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    });
     expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
 
     // Empty filter state with both query + photos active, blur whitespace trim, single-field clear button, and Clear filters button
