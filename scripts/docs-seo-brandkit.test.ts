@@ -14,6 +14,7 @@ import {
   REQUIRED_DOCS_DIST_FILES,
   resolveDocsSitemapOrigin,
 } from '../apps/docs/scripts/finalize-dist.mjs';
+import { resolveDistFile, startStaticServer } from '../apps/docs/scripts/verify-guide-web.mjs';
 import { KINLOOM_ICON_SIZES, KINLOOM_OG_DIMENSIONS } from '../packages/core/src/brandkitSvg.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -54,7 +55,14 @@ describe('apps/docs SEO metadata and URL resolution', () => {
         canonicalOrigin: 'https://tiberriver256.github.io',
         basePath: '/kinloom/',
       })
-    ).toBe('https://tiberriver256.github.io/kinloom/getting-started/welcome');
+    ).toBe('https://tiberriver256.github.io/kinloom/getting-started/welcome/');
+
+    expect(
+      resolveDocsUrl('/getting-started/welcome/', {
+        canonicalOrigin: 'https://tiberriver256.github.io',
+        basePath: '/kinloom/',
+      })
+    ).toBe('https://tiberriver256.github.io/kinloom/getting-started/welcome/');
 
     expect(
       resolveDocsUrl('/og-default.png', {
@@ -63,12 +71,28 @@ describe('apps/docs SEO metadata and URL resolution', () => {
       })
     ).toBe('https://tiberriver256.github.io/kinloom/og-default.png');
 
+    for (const assetPath of ['/sitemap.xml', '/api/search.json', '/kinloom-family-guide.pdf', '/404.html']) {
+      expect(
+        resolveDocsUrl(assetPath, {
+          canonicalOrigin: 'https://tiberriver256.github.io',
+          basePath: '/kinloom/',
+        })
+      ).toBe(`https://tiberriver256.github.io/kinloom${assetPath}`);
+    }
+
     expect(
       resolveDocsUrl('/getting-started/welcome', {
         canonicalOrigin: null,
         basePath: '/',
       })
-    ).toBe('/getting-started/welcome');
+    ).toBe('/getting-started/welcome/');
+
+    expect(
+      resolveDocsUrl('/', {
+        canonicalOrigin: null,
+        basePath: '/',
+      })
+    ).toBe('/');
 
     expect(
       resolveDocsUrl('/', {
@@ -124,12 +148,20 @@ describe('apps/docs SEO metadata and URL resolution', () => {
     expect(articleMeta).toContainEqual({ property: 'og:type', content: 'article' });
     expect(articleMeta).toContainEqual({
       property: 'og:url',
-      content: 'https://tiberriver256.github.io/kinloom/exploring/family-tree',
+      content: 'https://tiberriver256.github.io/kinloom/exploring/family-tree/',
+    });
+    expect(articleMeta).toContainEqual({
+      property: 'og:image',
+      content: 'https://tiberriver256.github.io/kinloom/og-default.png',
+    });
+    expect(articleMeta).toContainEqual({
+      name: 'twitter:image',
+      content: 'https://tiberriver256.github.io/kinloom/og-default.png',
     });
     expect(articleMeta).toContainEqual({
       tagName: 'link',
       rel: 'canonical',
-      href: 'https://tiberriver256.github.io/kinloom/exploring/family-tree',
+      href: 'https://tiberriver256.github.io/kinloom/exploring/family-tree/',
     });
   });
 });
@@ -151,10 +183,24 @@ describe('apps/docs brandkit assets, sitemap.xml, and robots.txt', () => {
     expect(sitemapXml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
     expect(sitemapXml).toContain('<url><loc>https://tiberriver256.github.io/kinloom/</loc></url>');
     expect(sitemapXml).toContain(
-      '<url><loc>https://tiberriver256.github.io/kinloom/getting-started/welcome</loc></url>'
+      '<url><loc>https://tiberriver256.github.io/kinloom/getting-started/welcome/</loc></url>'
     );
-    const locMatches = sitemapXml.match(/<loc>[^<]+<\/loc>/g) ?? [];
+    const locMatches = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1] ?? '');
     expect(locMatches).toHaveLength(56);
+    for (const loc of locMatches) {
+      expect(loc.endsWith('/')).toBe(true);
+      expect(loc.endsWith('//')).toBe(false);
+    }
+
+    const rootBaseSitemap = buildDocsSitemapXml({
+      canonicalOrigin: 'https://tiberriver256.github.io',
+      basePath: '/',
+      routes: ['/', '/getting-started/welcome/'],
+    });
+    expect(rootBaseSitemap).toContain('<url><loc>https://tiberriver256.github.io/</loc></url>');
+    expect(rootBaseSitemap).toContain(
+      '<url><loc>https://tiberriver256.github.io/getting-started/welcome/</loc></url>'
+    );
 
     const robotsTxt = buildDocsRobotsTxt({
       canonicalOrigin: 'https://tiberriver256.github.io',
@@ -166,6 +212,59 @@ describe('apps/docs brandkit assets, sitemap.xml, and robots.txt', () => {
     expect(resolveDocsSitemapOrigin(undefined)).toBe(DEFAULT_DOCS_CANONICAL_ORIGIN);
     for (const file of [...DOCS_BRAND_ASSET_FILES, 'sitemap.xml', 'robots.txt']) {
       expect(REQUIRED_DOCS_DIST_FILES).toContain(file);
+    }
+  });
+
+  it('models GitHub Pages 301 directory redirects and 200 trailing-slash responses in verify-guide-web static server', async () => {
+    const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-docs-server-'));
+    tempDirs.push(distDir);
+
+    fs.mkdirSync(path.join(distDir, 'getting-started', 'welcome'), { recursive: true });
+    fs.writeFileSync(path.join(distDir, 'index.html'), '<html><body>Home</body></html>', 'utf8');
+    fs.writeFileSync(
+      path.join(distDir, 'getting-started', 'welcome', 'index.html'),
+      '<html><body>Welcome</body></html>',
+      'utf8'
+    );
+    fs.writeFileSync(path.join(distDir, 'sitemap.xml'), '<urlset></urlset>', 'utf8');
+    fs.writeFileSync(path.join(distDir, 'og-default.png'), 'png-bytes', 'utf8');
+
+    expect(resolveDistFile(distDir, 'getting-started/welcome')).toEqual({
+      kind: 'redirect',
+      redirectRel: 'getting-started/welcome/',
+    });
+    expect(resolveDistFile(distDir, 'getting-started/welcome/')?.kind).toBe('file');
+    expect(resolveDistFile(distDir, 'og-default.png')?.kind).toBe('file');
+
+    const { server, origin } = await startStaticServer(distDir, '/kinloom/', 0);
+    try {
+      const slashlessBase = await fetch(`${origin}/kinloom`, { redirect: 'manual' });
+      expect(slashlessBase.status).toBe(301);
+      expect(slashlessBase.headers.get('location')).toBe('/kinloom/');
+
+      const homeRes = await fetch(`${origin}/kinloom/`, { redirect: 'manual' });
+      expect(homeRes.status).toBe(200);
+
+      const slashlessArticle = await fetch(`${origin}/kinloom/getting-started/welcome?tab=1`, {
+        redirect: 'manual',
+      });
+      expect(slashlessArticle.status).toBe(301);
+      expect(slashlessArticle.headers.get('location')).toBe('/kinloom/getting-started/welcome/?tab=1');
+
+      const trailingArticle = await fetch(`${origin}/kinloom/getting-started/welcome/`, {
+        redirect: 'manual',
+      });
+      expect(trailingArticle.status).toBe(200);
+
+      const sitemapRes = await fetch(`${origin}/kinloom/sitemap.xml`, { redirect: 'manual' });
+      expect(sitemapRes.status).toBe(200);
+
+      const ogRes = await fetch(`${origin}/kinloom/og-default.png`, { redirect: 'manual' });
+      expect(ogRes.status).toBe(200);
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
     }
   });
 

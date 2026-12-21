@@ -3,13 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  checkCompanionGuideDrift,
   checkDocInventoryParity,
   checkDocsHubCoverage,
   checkMarkdownLinks,
+  checkPluginRegistryParity,
   checkSyntheticEmailDomains,
   collectArchitectureRuleIds,
   collectCheckGates,
   collectCorePackageExports,
+  collectPluginRegistries,
   collectPluginSdkExports,
   collectVitestProjects,
   collectWorkspaceInventory,
@@ -337,6 +340,87 @@ describe('scripts/check-docs.mjs', () => {
     );
   });
 
+  it('passes companion-guide drift guard on accurate docs/guide/*.md and ignores historical docs outside docs/guide/', () => {
+    const repoDir = createTempRepo({
+      'docs/guide/protecting-living-relatives.md': [
+        '# Protecting living relatives',
+        'If both birth and death dates are blank, Kinloom defaults that undated Person to deceased.',
+        'Always set Living status to Living person explicitly for undated living relatives.',
+      ].join('\n'),
+      'docs/guide/resolving-conflicting-memories.md': [
+        '# Resolving conflicting memories',
+        'Select Edit on a Person Profile, or select Edit Page on a Place Profile.',
+        'Temporary guests can select Sign in for lasting access.',
+        '```md',
+        'Sign in to edit and Edit Page inside a fenced block are ignored.',
+        '```',
+      ].join('\n'),
+      'docs/ux-audit-wave-50.md': [
+        '# Historical UX audit',
+        'Previous UI used Sign in to edit and Edit Page, and blank dates default to living.',
+      ].join('\n'),
+    });
+
+    expect(checkCompanionGuideDrift(repoDir)).toEqual([]);
+  });
+
+  it('flags reintroduced stale UI labels and inverted blank-date privacy claims in docs/guide/*.md', () => {
+    const repoDir = createTempRepo({
+      'docs/guide/protecting-living-relatives.md': [
+        '# Protecting living relatives',
+        'Because Kinloom conservatively treats undated people as potentially living, an ancestor may hide.',
+        'Blank dates default to living in public views.',
+      ].join('\n'),
+      'docs/guide/resolving-conflicting-memories.md': [
+        '# Resolving conflicting memories',
+        'You will not see the Edit Page button on a Person Profile.',
+        'Select Sign in to edit in the top navigation bar.',
+      ].join('\n'),
+      'docs/guide/importing-and-exporting-gedcom.md': [
+        '# GEDCOM',
+        'In the profile header, select Export GEDCOM.',
+      ].join('\n'),
+    });
+
+    const violations = checkCompanionGuideDrift(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'companion-guide-stale-ui-label',
+        file: 'docs/guide/importing-and-exporting-gedcom.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-privacy-drift',
+        file: 'docs/guide/protecting-living-relatives.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-privacy-drift',
+        file: 'docs/guide/protecting-living-relatives.md',
+        line: 3,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-stale-ui-label',
+        file: 'docs/guide/resolving-conflicting-memories.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-stale-ui-label',
+        file: 'docs/guide/resolving-conflicting-memories.md',
+        line: 3,
+      }),
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'companion-guide-privacy-drift' }),
+        expect.objectContaining({ rule: 'companion-guide-stale-ui-label' }),
+      ])
+    );
+  });
+
   it('collects core exports, plugin-sdk subpaths, and architecture rule IDs and passes when documented', () => {
     const repoDir = createTempRepo({
       'packages/core/package.json': JSON.stringify({
@@ -472,5 +556,137 @@ describe('scripts/check-docs.mjs', () => {
           "Core doc 'docs/developers/architecture.md' does not document architecture rule 'tracked-ui-lazy-import'.",
       },
     ]);
+  });
+
+  it('extracts plugin registries from source files and passes parity when plugin-api-reference.md matches', () => {
+    const repoDir = createTempRepo({
+      'packages/server/src/http/router.ts': [
+        'export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [',
+        "  '/api/health',",
+        "  '/api/bootstrap',",
+        "  '/robots.txt',",
+        '];',
+      ].join('\n'),
+      'packages/server/src/http/pluginMigrations.ts': [
+        'export const FORBIDDEN_PLUGIN_CORE_TABLES: ReadonlySet<string> = new Set([',
+        "  'entities',",
+        "  'revision_batches',",
+        ']);',
+      ].join('\n'),
+      'packages/ui/src/plugins/validatePlugins.ts': [
+        'export const RESERVED_UI_ROUTE_PATHS: readonly string[] = [',
+        "  '/',",
+        "  '/research',",
+        "  '/ai-assistants',",
+        '];',
+      ].join('\n'),
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        '',
+        '### Reserved server route prefixes',
+        'Collisions with `RESERVED_SERVER_ROUTE_PREFIXES`: `/api/health`, `/api/bootstrap`, and `/robots.txt`.',
+        '',
+        '### SQL namespace and scope guard rules',
+        'Rejects all 2 core tables in `FORBIDDEN_PLUGIN_CORE_TABLES`: `entities` and `revision_batches`.',
+        '',
+        '## UI plugin contracts (`@kinloom/ui`)',
+        'Rejects collisions with `RESERVED_UI_ROUTE_PATHS` (`/`, `/research`, `/ai-assistants`).',
+      ].join('\n'),
+    });
+
+    expect(collectPluginRegistries(repoDir)).toEqual({
+      RESERVED_SERVER_ROUTE_PREFIXES: ['/api/health', '/api/bootstrap', '/robots.txt'],
+      FORBIDDEN_PLUGIN_CORE_TABLES: ['entities', 'revision_batches'],
+      RESERVED_UI_ROUTE_PATHS: ['/', '/research', '/ai-assistants'],
+    });
+    expect(checkPluginRegistryParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags missing entries, obsolete entries, and stale counts in plugin-api-reference.md', () => {
+    const repoDir = createTempRepo({
+      'packages/server/src/http/router.ts': [
+        'export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [',
+        "  '/api/health',",
+        "  '/api/bootstrap',",
+        '];',
+      ].join('\n'),
+      'packages/server/src/http/pluginMigrations.ts': [
+        'export const FORBIDDEN_PLUGIN_CORE_TABLES: ReadonlySet<string> = new Set([',
+        "  'entities',",
+        "  'revision_batches',",
+        ']);',
+      ].join('\n'),
+      'packages/ui/src/plugins/validatePlugins.ts': [
+        'export const RESERVED_UI_ROUTE_PATHS: readonly string[] = [',
+        "  '/',",
+        "  '/research',",
+        '];',
+      ].join('\n'),
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        '',
+        'Collisions with `RESERVED_SERVER_ROUTE_PREFIXES`: `/api/health` and `/api/legacy`.',
+        'Rejects all 17 core tables in `FORBIDDEN_PLUGIN_CORE_TABLES`: `entities`.',
+        'Rejects collisions with `RESERVED_UI_ROUTE_PATHS` (`/`).',
+      ].join('\n'),
+    });
+
+    const violations = checkPluginRegistryParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-plugin-registry-entry',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 3,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' is missing '/api/bootstrap' from 'RESERVED_SERVER_ROUTE_PREFIXES' (packages/server/src/http/router.ts).",
+      },
+      {
+        rule: 'obsolete-plugin-registry-entry',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 3,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' lists obsolete entry '/api/legacy' not present in 'RESERVED_SERVER_ROUTE_PREFIXES' (packages/server/src/http/router.ts).",
+      },
+      {
+        rule: 'stale-plugin-registry-count',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 4,
+        message:
+          "Stated count for 'FORBIDDEN_PLUGIN_CORE_TABLES' is 17, but 'packages/server/src/http/pluginMigrations.ts' defines 2 entries.",
+      },
+      {
+        rule: 'missing-plugin-registry-entry',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 4,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' is missing 'revision_batches' from 'FORBIDDEN_PLUGIN_CORE_TABLES' (packages/server/src/http/pluginMigrations.ts).",
+      },
+      {
+        rule: 'missing-plugin-registry-entry',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 5,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' is missing '/research' from 'RESERVED_UI_ROUTE_PATHS' (packages/ui/src/plugins/validatePlugins.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(5);
+  });
+
+  it('extracts live plugin registries from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const registries = collectPluginRegistries(repoRoot);
+    expect(registries.RESERVED_SERVER_ROUTE_PREFIXES.length).toBeGreaterThanOrEqual(35);
+    expect(registries.RESERVED_SERVER_ROUTE_PREFIXES).toContain('/api/bootstrap');
+    expect(registries.FORBIDDEN_PLUGIN_CORE_TABLES.length).toBeGreaterThanOrEqual(23);
+    expect(registries.FORBIDDEN_PLUGIN_CORE_TABLES).toContain('revision_batches');
+    expect(registries.RESERVED_UI_ROUTE_PATHS.length).toBeGreaterThanOrEqual(14);
+    expect(registries.RESERVED_UI_ROUTE_PATHS).toContain('/ai-assistants');
+    expect(checkPluginRegistryParity(repoRoot)).toEqual([]);
   });
 });

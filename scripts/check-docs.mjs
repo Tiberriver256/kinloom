@@ -3,9 +3,10 @@
  * Documentation integrity gate for Kinloom:
  * 1. Verifies relative Markdown links and #heading-anchor targets across README.md, CONTRIBUTING.md, ROADMAP.md, AGENTS.md, and docs/**\/*.md.
  * 2. Enforces synthetic email domains across docs/**\/*.md.
- * 3. Verifies workspace, `npm run check` gate, and Vitest project inventory parity across core docs.
+ * 3. Verifies workspace, `npm run check` gate, Vitest project, `@kinloom/core` export, Plugin SDK subpath, architecture rule, and plugin registry parity across core docs.
  * 4. Verifies that every active top-level docs/*.md guide is linked from docs/README.md (excluding docs/plans/).
- * 5. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
+ * 5. Checks docs/guide/*.md companion guides for stale UI labels and inverted blank-date privacy claims.
+ * 6. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
  *    from docs/developers/*.md and verifies them with `tsc --noEmit` against workspace builds.
  */
 import { spawnSync } from 'node:child_process';
@@ -603,6 +604,23 @@ const PLUGIN_SDK_PACKAGES = [
   { pkgPath: 'packages/ui/package.json', defaultName: '@kinloom/ui' },
 ];
 
+export const PLUGIN_REGISTRY_REFERENCE_DOC = 'docs/developers/plugin-api-reference.md';
+
+export const PLUGIN_REGISTRY_SOURCES = [
+  {
+    name: 'RESERVED_SERVER_ROUTE_PREFIXES',
+    sourceFile: 'packages/server/src/http/router.ts',
+  },
+  {
+    name: 'FORBIDDEN_PLUGIN_CORE_TABLES',
+    sourceFile: 'packages/server/src/http/pluginMigrations.ts',
+  },
+  {
+    name: 'RESERVED_UI_ROUTE_PATHS',
+    sourceFile: 'packages/ui/src/plugins/validatePlugins.ts',
+  },
+];
+
 function formatPackageExportSpecifier(packageName, subpath) {
   if (subpath === '.') {
     return packageName;
@@ -611,6 +629,61 @@ function formatPackageExportSpecifier(packageName, subpath) {
   return `${packageName}/${normalized}`;
 }
 
+function findMatchingBracket(source, openBracket) {
+  let depth = 0;
+  let activeQuote = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = openBracket; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (activeQuote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === activeQuote) {
+        activeQuote = null;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      activeQuote = ch;
+      continue;
+    }
+    if (ch === '[') {
+      depth += 1;
+    } else if (ch === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
 function isTokenBoundaryChar(ch) {
   if (!ch) {
     return true;
@@ -747,33 +820,7 @@ export function collectVitestProjects(rootDir = DEFAULT_ROOT) {
     return [];
   }
 
-  let depth = 0;
-  let closeBracket = -1;
-  let activeQuote = null;
-  for (let i = openBracket; i < source.length; i += 1) {
-    const ch = source[i];
-    if (activeQuote) {
-      if (ch === '\\') {
-        i += 1;
-      } else if (ch === activeQuote) {
-        activeQuote = null;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      activeQuote = ch;
-      continue;
-    }
-    if (ch === '[') {
-      depth += 1;
-    } else if (ch === ']') {
-      depth -= 1;
-      if (depth === 0) {
-        closeBracket = i;
-        break;
-      }
-    }
-  }
+  const closeBracket = findMatchingBracket(source, openBracket);
   if (closeBracket === -1) {
     return [];
   }
@@ -1038,6 +1085,326 @@ export function checkDocInventoryParity(
   return violations;
 }
 
+function isIdentChar(ch) {
+  return Boolean(ch) && /[A-Za-z0-9_$]/.test(ch);
+}
+
+function extractExportedStringList(source, exportName) {
+  const needle = `export const ${exportName}`;
+  let searchFrom = 0;
+  let exportIdx = -1;
+  while (searchFrom < source.length) {
+    const idx = source.indexOf(needle, searchFrom);
+    if (idx === -1) {
+      break;
+    }
+    const afterChar = source[idx + needle.length];
+    if (!isIdentChar(afterChar)) {
+      exportIdx = idx;
+      break;
+    }
+    searchFrom = idx + needle.length;
+  }
+  if (exportIdx === -1) {
+    return [];
+  }
+
+  const equalsIdx = source.indexOf('=', exportIdx + needle.length);
+  if (equalsIdx === -1) {
+    return [];
+  }
+
+  const openBracket = source.indexOf('[', equalsIdx + 1);
+  if (openBracket === -1) {
+    return [];
+  }
+
+  const closeBracket = findMatchingBracket(source, openBracket);
+  if (closeBracket === -1) {
+    return [];
+  }
+
+  const block = source.slice(openBracket + 1, closeBracket);
+  const values = [];
+  const seen = new Set();
+  let i = 0;
+  while (i < block.length) {
+    const ch = block[i];
+    const next = block[i + 1];
+    if (ch === '/' && next === '/') {
+      const nl = block.indexOf('\n', i + 2);
+      i = nl === -1 ? block.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = block.indexOf('*/', i + 2);
+      i = end === -1 ? block.length : end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      i += 1;
+      let literal = '';
+      while (i < block.length) {
+        const cur = block[i];
+        if (cur === '\\' && i + 1 < block.length) {
+          literal += block[i + 1];
+          i += 2;
+          continue;
+        }
+        if (cur === quote) {
+          i += 1;
+          break;
+        }
+        literal += cur;
+        i += 1;
+      }
+      if (literal.length > 0 && !seen.has(literal)) {
+        seen.add(literal);
+        values.push(literal);
+      }
+      continue;
+    }
+    i += 1;
+  }
+
+  return values;
+}
+
+export function collectPluginRegistries(rootDir = DEFAULT_ROOT) {
+  const result = {};
+  for (const registry of PLUGIN_REGISTRY_SOURCES) {
+    const absPath = path.join(rootDir, registry.sourceFile);
+    if (!fs.existsSync(absPath)) {
+      result[registry.name] = [];
+      continue;
+    }
+    const source = fs.readFileSync(absPath, 'utf8');
+    result[registry.name] = extractExportedStringList(source, registry.name);
+  }
+  return result;
+}
+
+function extractInlineBacktickTokens(text) {
+  const tokens = [];
+  const seen = new Set();
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '`') {
+      const end = text.indexOf('`', i + 1);
+      if (end === -1) {
+        break;
+      }
+      const token = text.slice(i + 1, end);
+      if (token.length > 0 && !seen.has(token)) {
+        seen.add(token);
+        tokens.push(token);
+      }
+      i = end + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return tokens;
+}
+
+function sliceUntilSentenceEnd(text) {
+  let inBacktick = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '`') {
+      inBacktick = !inBacktick;
+      continue;
+    }
+    if (!inBacktick && ch === '.') {
+      const next = text[i + 1];
+      if (!next || /\s/.test(next)) {
+        return text.slice(0, i);
+      }
+    }
+  }
+  return text;
+}
+
+function sliceBalancedParens(text) {
+  let depth = 0;
+  let inBacktick = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '`') {
+      inBacktick = !inBacktick;
+      continue;
+    }
+    if (inBacktick) {
+      continue;
+    }
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(1, i);
+      }
+    }
+  }
+  return text.slice(1);
+}
+
+function extractDocumentedPluginRegistry(content, registryName) {
+  const lines = content.split(/\r?\n/);
+  const token = `\`${registryName}\``;
+  let fence = null;
+  let canonicalMatch = null;
+  let fallbackMatch = null;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    if (fence) {
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
+      continue;
+    }
+    const openFence = parseFenceOpen(line);
+    if (openFence) {
+      fence = openFence;
+      continue;
+    }
+
+    const pos = line.indexOf(token);
+    if (pos === -1) {
+      continue;
+    }
+    const after = line.slice(pos + token.length);
+    if (!fallbackMatch) {
+      fallbackMatch = { idx, pos, line };
+    }
+    if (after.startsWith(':') || after.startsWith(' (')) {
+      canonicalMatch = { idx, pos, line };
+      break;
+    }
+  }
+
+  const target = canonicalMatch ?? fallbackMatch;
+  if (!target) {
+    return null;
+  }
+
+  const before = maskInlineCode(target.line.slice(0, target.pos)).slice(-80);
+  const countMatch = /\b(\d+)\s+(?:[A-Za-z-]+\s+){1,6}(?:in|of)\s+$/i.exec(before);
+  const statedCount = countMatch ? Number.parseInt(countMatch[1], 10) : null;
+
+  const after = target.line.slice(target.pos + token.length);
+  let entries = [];
+  if (after.startsWith(' (')) {
+    const insideParens = sliceBalancedParens(after.slice(1));
+    entries = extractInlineBacktickTokens(insideParens);
+  } else if (after.startsWith(':')) {
+    const sentenceSlice = sliceUntilSentenceEnd(after.slice(1));
+    entries = extractInlineBacktickTokens(sentenceSlice);
+    if (entries.length === 0) {
+      const listLines = [];
+      for (let j = target.idx + 1; j < lines.length; j += 1) {
+        const trimmed = lines[j].trim();
+        if (trimmed.length === 0) {
+          if (listLines.length > 0) {
+            break;
+          }
+          continue;
+        }
+        if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+          listLines.push(trimmed);
+        } else {
+          break;
+        }
+      }
+      entries = extractInlineBacktickTokens(listLines.join(' '));
+    }
+  }
+
+  return {
+    line: target.idx + 1,
+    statedCount,
+    entries,
+  };
+}
+
+export function checkPluginRegistryParity(
+  rootDir = DEFAULT_ROOT,
+  { referenceDoc = PLUGIN_REGISTRY_REFERENCE_DOC } = {}
+) {
+  const registries = collectPluginRegistries(rootDir);
+  const activeRegistries = PLUGIN_REGISTRY_SOURCES.filter((registry) => registries[registry.name].length > 0);
+  if (activeRegistries.length === 0) {
+    return [];
+  }
+
+  const absDocPath = path.join(rootDir, referenceDoc);
+  if (!fs.existsSync(absDocPath)) {
+    return [
+      {
+        rule: 'missing-plugin-registry-doc',
+        file: referenceDoc,
+        line: 1,
+        message: `Canonical plugin reference doc '${referenceDoc}' is missing for plugin registry parity verification.`,
+      },
+    ];
+  }
+
+  const docContent = fs.readFileSync(absDocPath, 'utf8');
+  const violations = [];
+
+  for (const registry of activeRegistries) {
+    const sourceEntries = registries[registry.name];
+    const sourceSet = new Set(sourceEntries);
+    const documented = extractDocumentedPluginRegistry(docContent, registry.name);
+
+    if (!documented) {
+      violations.push({
+        rule: 'missing-plugin-registry-section',
+        file: referenceDoc,
+        line: 1,
+        message: `Canonical plugin reference '${referenceDoc}' does not document '${registry.name}' (defined in ${registry.sourceFile}).`,
+      });
+      continue;
+    }
+
+    if (documented.statedCount !== null && documented.statedCount !== sourceEntries.length) {
+      violations.push({
+        rule: 'stale-plugin-registry-count',
+        file: referenceDoc,
+        line: documented.line,
+        message: `Stated count for '${registry.name}' is ${documented.statedCount}, but '${registry.sourceFile}' defines ${sourceEntries.length} entries.`,
+      });
+    }
+
+    const documentedSet = new Set(documented.entries);
+    for (const entry of sourceEntries) {
+      if (!documentedSet.has(entry)) {
+        violations.push({
+          rule: 'missing-plugin-registry-entry',
+          file: referenceDoc,
+          line: documented.line,
+          message: `Canonical plugin reference '${referenceDoc}' is missing '${entry}' from '${registry.name}' (${registry.sourceFile}).`,
+        });
+      }
+    }
+
+    for (const entry of documented.entries) {
+      if (!sourceSet.has(entry)) {
+        violations.push({
+          rule: 'obsolete-plugin-registry-entry',
+          file: referenceDoc,
+          line: documented.line,
+          message: `Canonical plugin reference '${referenceDoc}' lists obsolete entry '${entry}' not present in '${registry.name}' (${registry.sourceFile}).`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
 export function checkDocsHubCoverage(rootDir = DEFAULT_ROOT) {
   const docsDir = path.join(rootDir, 'docs');
   if (!fs.existsSync(docsDir)) {
@@ -1102,13 +1469,100 @@ export function checkDocsHubCoverage(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+const COMPANION_GUIDE_STALE_UI_RULES = [
+  {
+    pattern: /\bSign in to edit\b/i,
+    message: "Stale UI label 'Sign in to edit' in companion guide. Use 'Sign in for lasting access' instead.",
+  },
+  {
+    pattern: /\bEdit Page\b/i,
+    allowIf: (line) => /\bPlace Profiles?\b/i.test(line),
+    message:
+      "Stale UI label 'Edit Page' on Person Profiles in companion guide. Use 'Edit' for Person Profiles (reserve 'Edit Page' for Place Profiles).",
+  },
+  {
+    pattern: /\bprofile header\b[^.\n]*\bExport GEDCOM\b/i,
+    message:
+      "Stale UI location for 'Export GEDCOM' in companion guide. Direct readers to More Actions instead of the profile header.",
+  },
+];
+
+const COMPANION_GUIDE_PRIVACY_DRIFT_PATTERNS = [
+  /\b(?:blank|missing|undated)\b[^.\n]{0,100}\b(?:treats?|treated|defaults?|defaulted|classif(?:y|ies|ied))\b[^.\n]{0,45}\b(?:as\s+(?:potentially\s+)?living|to\s+living)\b/i,
+  /\b(?:conservatively\s+)?treats?\s+(?:that\s+)?undated\b[^.\n]{0,45}\bliving\b/i,
+  /\b(?:birth\s+and\s+death\s+dates|birth\s+date[^.\n]{0,30}death\s+date)\b[^.\n]{0,60}\bblank\b[^.\n]{0,60}\b(?:as\s+(?:potentially\s+)?living|defaults?\s+to\s+living)\b/i,
+];
+
+export function checkCompanionGuideDrift(rootDir = DEFAULT_ROOT) {
+  const guideDir = path.join(rootDir, 'docs', 'guide');
+  if (!fs.existsSync(guideDir)) {
+    return [];
+  }
+
+  const guideFiles = fs
+    .readdirSync(guideDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => normalizePosix(path.join('docs', 'guide', entry.name)))
+    .toSorted();
+
+  const violations = [];
+  for (const relFile of guideFiles) {
+    const content = fs.readFileSync(path.join(rootDir, relFile), 'utf8');
+    const lines = content.split(/\r?\n/);
+    let activeFence = null;
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+
+      for (const rule of COMPANION_GUIDE_STALE_UI_RULES) {
+        if (rule.pattern.test(line) && !rule.allowIf?.(line)) {
+          violations.push({
+            rule: 'companion-guide-stale-ui-label',
+            file: relFile,
+            line: idx + 1,
+            message: rule.message,
+          });
+        }
+      }
+
+      for (const pattern of COMPANION_GUIDE_PRIVACY_DRIFT_PATTERNS) {
+        if (pattern.test(line)) {
+          violations.push({
+            rule: 'companion-guide-privacy-drift',
+            file: relFile,
+            line: idx + 1,
+            message:
+              'Inverted blank-date privacy claim in companion guide. Blank birth and death dates default to deceased; direct maintainers to set Living status to Living person explicitly.',
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
   const linkViolations = checkMarkdownLinks(rootDir, checkedFiles);
   const emailViolations = checkSyntheticEmailDomains(rootDir, docsOnlyFiles);
   const inventoryViolations = checkDocInventoryParity(rootDir);
+  const pluginRegistryViolations = checkPluginRegistryParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
+  const companionGuideViolations = checkCompanionGuideDrift(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
     : { snippetCount: 0, violations: [] };
@@ -1117,7 +1571,9 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...linkViolations,
     ...emailViolations,
     ...inventoryViolations,
+    ...pluginRegistryViolations,
     ...hubCoverageViolations,
+    ...companionGuideViolations,
     ...snippetResult.violations,
   ];
   return {
