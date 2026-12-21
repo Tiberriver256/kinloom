@@ -10,14 +10,10 @@ import {
 } from '@kinloom/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRecordContext, type ExecFileFn, type RecordCommandContext } from '../../runtime/index.js';
-import {
-  type AudioQaSummary,
-  buildScriptNamesMap,
-  type NarrativeBatchManifest,
-  parseBatchSlice,
-  runNarrativeAudioCommand,
-  type ScaffoldSummary,
-} from '../narrative-audio.js';
+import { runNarrativeAudioCommand } from '../narrative-audio.js';
+import { type NarrativeBatchManifest, parseBatchSlice } from './batch.js';
+import type { AudioQaSummary } from './qa.js';
+import { buildScriptNamesMap, type ScaffoldSummary } from './scaffold.js';
 
 const tempDirs: string[] = [];
 

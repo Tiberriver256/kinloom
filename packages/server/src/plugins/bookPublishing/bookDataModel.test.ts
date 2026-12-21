@@ -1,23 +1,41 @@
-import type { KinloomSiteConfig, KinshipEdge, MediaItem, Person } from '@kinloom/core';
+import type {
+  ArchiveBundle,
+  ArchiveEvent,
+  KinloomSiteConfig,
+  KinshipEdge,
+  MediaItem,
+  Narrative,
+  Person,
+  Place,
+  SourceRecord,
+} from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
   buildAhnentafelPedigreeCharts,
   buildBranchLegend,
   buildSafeAncestralKinshipMaps,
+  buildScopedKinshipIndex,
   type ContinuationGeometryConfig,
   classifyProofPrintLayout,
+  collectNormalizedAltNamesAndPlaces,
+  collectPersonSiblings,
   compareEdtfDates,
   comparePeopleChronologically,
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
   extractEdtfYear,
+  filterExhibitionPhotoPlates,
   groupScopedPeopleIntoChapters,
+  indexScopedBookEntities,
+  lookupImageDimensions,
   packPedigreeChartsIntoPlates,
   paginateBiographyContinuationPages,
   parseEdtfSortDate,
   parseImageBytesDimensions,
   parseImageDataUriDimensions,
+  prepareBookArchive,
+  resolveMediaPersonIds,
   type SelectedInlineProofExhibit,
   selectInlineBiographyProofMedia,
   selectPersonNarratives,
@@ -28,6 +46,8 @@ import {
 import {
   formatArchivalDate,
   formatInlineProofCaption,
+  formatVitalCoverageNote,
+  normalizeEventTitleProse,
   type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
 } from './bookFormatting.js';
@@ -1872,5 +1892,395 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     const chapters = groupScopedPeopleIntoChapters([person, otherPerson], siteConfig);
     expect(chapters[0]?.title).toBe('  Oakwood → Riverbend → Harbor  ');
     expect(chapters[1]?.title).toBe(`${' '.repeat(40_000)}x`);
+  });
+
+  it('looks up image dimensions via direct match, query-stripped/decoded basenames, and data URI fallback', () => {
+    // 1x1 PNG header with 400x300 IHDR dimensions
+    const pngBytes = Buffer.alloc(24);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(pngBytes, 0);
+    pngBytes.writeUInt32BE(13, 8);
+    pngBytes.write('IHDR', 12, 'ascii');
+    pngBytes.writeUInt32BE(400, 16);
+    pngBytes.writeUInt32BE(300, 20);
+    const pngDataUri = `data:image/png;base64,${pngBytes.toString('base64')}`;
+
+    const dimMap = {
+      'https://archive.example.com/media/exact.jpg': { widthPx: 1200, heightPx: 800 },
+      'family photo.jpg': { widthPx: 900, heightPx: 600 },
+      'raw%ZZname.jpg': { widthPx: 640, heightPx: 480 },
+      'zero.jpg': { widthPx: 0, heightPx: 400 },
+    } as const;
+
+    expect(lookupImageDimensions('https://archive.example.com/media/exact.jpg', dimMap)).toEqual({
+      width: 1200,
+      height: 800,
+      aspectRatio: 1.5,
+    });
+    expect(lookupImageDimensions('https://archive.example.com/media/family%20photo.jpg?v=2', dimMap)).toEqual(
+      {
+        width: 900,
+        height: 600,
+        aspectRatio: 1.5,
+      }
+    );
+    expect(lookupImageDimensions('https://archive.example.com/media/raw%ZZname.jpg?cache=1', dimMap)).toEqual(
+      {
+        width: 640,
+        height: 480,
+        aspectRatio: 1.333,
+      }
+    );
+    expect(lookupImageDimensions('zero.jpg', dimMap)).toBeNull();
+    expect(lookupImageDimensions(pngDataUri, dimMap)).toEqual({
+      width: 400,
+      height: 300,
+      aspectRatio: 1.333,
+    });
+    expect(lookupImageDimensions(pngDataUri)).toEqual({
+      width: 400,
+      height: 300,
+      aspectRatio: 1.333,
+    });
+  });
+
+  it('prepares book archives and indexes entities in both compileBookIr and compileArchivalBook modes', () => {
+    const deceased = makePerson('p-dec', 'Sidney Jones', '1880', 'oakwood', {
+      death_edtf: '1950',
+      death_year: 1950,
+    });
+    const otherBranchDeceased = makePerson('p-other-dec', 'Zhang Wei', '1885', 'riverbend', {
+      death_edtf: '1960',
+      death_year: 1960,
+    });
+    const living = makePerson('p-liv', 'Alex Garcia', '1990', 'oakwood', {
+      is_living: true,
+    });
+    const mediaPrimary: MediaItem = {
+      ...makeMediaItem('m-1', 'portrait', 'media/sidney.jpg', 'Sidney portrait', 'src-1'),
+      person_id: 'p-dec',
+    };
+    const mediaSecondaryOnly: MediaItem = {
+      ...makeMediaItem('m-2', 'milestone', 'media/group.jpg', 'Group photo', 'src-1'),
+      person_id: 'p-other-dec',
+      person_ids: ['p-dec'],
+    };
+    const singlePersonNarrative: Narrative = {
+      id: 'nar-single',
+      title: 'Sidney Memoir',
+      slug: 'sidney-memoir',
+      body_md: 'Archival memoir.',
+      person_ids: ['p-dec'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: ['src-1'],
+    };
+    const subjectNarrative: Narrative = {
+      id: 'nar-subj',
+      title: 'Subject Essay',
+      slug: 'subject-essay',
+      body_md: 'Essay mentioning living relative.',
+      subject_person_id: 'p-dec',
+      person_ids: ['p-dec', 'p-liv'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+    const event: ArchiveEvent = {
+      id: 'ev-1',
+      title: 'Resided in Oakwood',
+      scope: 'personal',
+      event_kind: 'point_event',
+      category: 'residence',
+      edtf_date: '1910',
+      display_date: '1910',
+      time_min: 1910,
+      time_max: 1910,
+      year: 1910,
+      place_id: 'pl-1',
+      summary: 'Resided in Oakwood.',
+      participants: [
+        { person_id: 'p-dec', role: 'principal' },
+        { person_id: 'p-dec', role: 'witness' },
+      ],
+      sources: [],
+    };
+    const place: Place = {
+      id: 'pl-1',
+      slug: 'fayette-county',
+      name: 'Fayette County',
+      full_name: 'Fayette County, Kentucky, United States',
+      place_type: 'county',
+      parent_id: null,
+      lat: 38.04,
+      lng: -84.5,
+    };
+    const source: SourceRecord = {
+      id: 'src-1',
+      source_type: 'census',
+      citation: '1910 Census, Fayette County',
+    };
+    const bundle: ArchiveBundle = {
+      people: [deceased, otherBranchDeceased, living],
+      kinship: [{ from: 'p-dec', to: 'p-liv', relation: 'parent' }],
+      events: [event],
+      places: [place],
+      sources: [source],
+      media: [mediaPrimary, mediaSecondaryOnly],
+      narratives: [singlePersonNarrative, subjectNarrative],
+      residence_spans: [],
+    } as unknown as ArchiveBundle;
+    const siteConfig = {
+      site: {
+        title: 'Jones Family History',
+        familyName: '',
+        description: 'Interactive Family History Explorer',
+      },
+      privacy: {
+        livingCutoffYears: 110,
+        privateEditionShowLivingBirthYear: true,
+      },
+    } as unknown as KinloomSiteConfig;
+
+    // Mode A: compileBookIr options
+    const irPrepared = prepareBookArchive({
+      bundle,
+      siteConfig,
+      edition: 'private',
+      referenceYear: 2026,
+      branchId: 'oakwood',
+      includeLiving: true,
+      acknowledgeReviewFlags: true,
+      useSiteTitleForFamilyNameFallback: true,
+      formatDefaultTitle: (fam) => `${fam} — Archival Family History`,
+      formatDefaultSubtitle: () => 'A Documented Genealogy & Biographical Chronicle',
+      useRedactedPeopleForSubtitleSpan: true,
+      rewriteExplorerSubtitle: true,
+      excludeLivingFromScopedPeople: true,
+      resolveMediaPersonIds,
+    });
+    expect(irPrepared.familyName).toBe('Jones Family History');
+    expect(irPrepared.subtitle).toBe('Interactive Family History Chronicle');
+    expect(irPrepared.scopedPeople.map((p) => p.id)).toEqual(['p-dec']);
+    expect(irPrepared.livingScopedPeople.map((p) => p.id)).toEqual(['p-liv']);
+    expect(irPrepared.personById.has('p-liv')).toBe(true);
+    expect(irPrepared.scopedMedia.map((m) => m.id)).toEqual(['m-1', 'm-2']);
+
+    // Title-derived familyName extraction (including word-boundary, newline, and linear-time adversarial whitespace cases)
+    const makeTitlePrepared = (title: string) =>
+      prepareBookArchive({
+        bundle,
+        siteConfig,
+        edition: 'public',
+        referenceYear: 2026,
+        title,
+        useSiteTitleForFamilyNameFallback: false,
+        useRedactedPeopleForSubtitleSpan: false,
+        rewriteExplorerSubtitle: false,
+        excludeLivingFromScopedPeople: false,
+        resolveMediaPersonIds,
+      });
+    expect(makeTitlePrepared('The Jones & Garcia Family of Oakwood').familyName).toBe(
+      'Jones & Garcia Family'
+    );
+    expect(makeTitlePrepared('  the   Jones\nFamily Chronicle').familyName).toBe('Jones Family');
+    expect(makeTitlePrepared('The Jones\nGarcia Family').familyName).toBe('Family Archive');
+    expect(makeTitlePrepared('The Jones FamilyTree').familyName).toBe('Family Archive');
+    expect(makeTitlePrepared('The Jones Family-Tree').familyName).toBe('Jones Family');
+    const adversarialStart = performance.now();
+    expect(makeTitlePrepared(`the ${'  '.repeat(20_000)}x`).familyName).toBe('Family Archive');
+    expect(makeTitlePrepared(`the a${' '.repeat(20_000)}x`).familyName).toBe('Family Archive');
+    expect(performance.now() - adversarialStart).toBeLessThan(2000);
+
+    const irIndexed = indexScopedBookEntities({
+      scopedEvents: irPrepared.scopedEvents,
+      scopedMedia: irPrepared.scopedMedia,
+      scopedNarratives: irPrepared.scopedNarratives,
+      treatSinglePersonNarrativeAsDedicated: true,
+      resolveMediaPersonIds,
+    });
+    expect(irIndexed.eventsByPersonId.get('p-dec')?.length).toBe(1);
+    expect(irIndexed.primaryMediaByPersonId.get('p-dec')?.map((m) => m.id)).toEqual(['m-1']);
+    expect(irIndexed.allLinkedMediaByPersonId.get('p-dec')?.map((m) => m.id)).toEqual(['m-1', 'm-2']);
+    expect(irIndexed.mediaBySourceId.get('src-1')?.map((m) => m.id)).toEqual(['m-1', 'm-2']);
+    expect(irIndexed.mediaIdsByFile.get('media/sidney.jpg')).toEqual(['m-1']);
+    expect(irIndexed.dedicatedNarrativesByPersonId.get('p-dec')?.map((n) => n.id)).toEqual([
+      'nar-single',
+      'nar-subj',
+    ]);
+    expect(irIndexed.sharedNarrativesByPersonId.size).toBe(0);
+    expect(irIndexed.mentioningSubjectNarrativesByPersonId.get('p-liv')?.map((n) => n.id)).toEqual([
+      'nar-subj',
+    ]);
+
+    // Mode B: compileArchivalBook options
+    const htmlPrepared = prepareBookArchive({
+      bundle,
+      siteConfig,
+      edition: 'private',
+      referenceYear: 2026,
+      branchId: 'oakwood',
+      includeLiving: true,
+      acknowledgeReviewFlags: true,
+      useSiteTitleForFamilyNameFallback: false,
+      formatDefaultTitle: (fam) => `${fam} Family Archive`,
+      formatDefaultSubtitle: (fam) => `An Archival Monograph of the ${fam} Lineage`,
+      useRedactedPeopleForSubtitleSpan: false,
+      rewriteExplorerSubtitle: false,
+      excludeLivingFromScopedPeople: false,
+      resolveMediaPersonIds: (m) => (m.person_id ? [m.person_id] : []),
+    });
+    expect(htmlPrepared.familyName).toBe('Family Archive');
+    expect(htmlPrepared.subtitle).toBe('Interactive Family History Explorer');
+    expect(htmlPrepared.scopedPeople.map((p) => p.id)).toEqual(['p-dec', 'p-liv']);
+    expect(htmlPrepared.livingScopedPeople).toEqual([]);
+    // Only m-1 matches because compileArchivalBook checks m.person_id exclusively
+    expect(htmlPrepared.scopedMedia.map((m) => m.id)).toEqual(['m-1']);
+
+    const htmlIndexed = indexScopedBookEntities({
+      scopedEvents: htmlPrepared.scopedEvents,
+      scopedMedia: htmlPrepared.scopedMedia,
+      scopedNarratives: htmlPrepared.scopedNarratives,
+      treatSinglePersonNarrativeAsDedicated: false,
+    });
+    expect(htmlIndexed.dedicatedNarrativesByPersonId.get('p-dec')?.map((n) => n.id)).toEqual(['nar-subj']);
+    expect(htmlIndexed.sharedNarrativesByPersonId.get('p-dec')?.map((n) => n.id)).toEqual(['nar-single']);
+  });
+
+  it('builds scoped kinship index in both unidirectional and bidirectional/child-edge modes', () => {
+    const parent = makePerson('p-1', 'Sidney Jones', '1860');
+    const child = makePerson('p-2', 'Zhang Wei', '1890');
+    const spouse = makePerson('p-3', 'Alex Garcia', '1892');
+    const kinship: KinshipEdge[] = [
+      { from: 'p-2', to: 'p-1', relation: 'child' },
+      { from: 'p-2', to: 'p-3', relation: 'spouse' },
+    ];
+
+    const irKinship = buildScopedKinshipIndex({
+      kinship,
+      people: [parent, child, spouse],
+      includeChildEdges: true,
+      symmetricSpouses: true,
+    });
+    expect(irKinship.parentsOf.get('p-2')?.map((p) => p.id)).toEqual(['p-1']);
+    expect(irKinship.childrenOf.get('p-1')?.map((p) => p.id)).toEqual(['p-2']);
+    expect(irKinship.spousesOf.get('p-2')?.map((p) => p.id)).toEqual(['p-3']);
+    expect(irKinship.spousesOf.get('p-3')?.map((p) => p.id)).toEqual(['p-2']);
+    expect(irKinship.spousePairs.has('p-2::p-3')).toBe(true);
+    expect(irKinship.spousePairs.has('p-3::p-2')).toBe(true);
+    expect(irKinship.genNum.size).toBe(0);
+
+    const htmlKinship = buildScopedKinshipIndex({
+      kinship: [
+        { from: 'p-1', to: 'p-2', relation: 'parent' },
+        { from: 'p-3', to: 'p-1', relation: 'child' },
+        { from: 'p-3', to: 'p-2', relation: 'spouse' },
+      ],
+      people: [parent, child, spouse],
+      includeChildEdges: false,
+      symmetricSpouses: false,
+      computeGenerations: true,
+    });
+    expect(htmlKinship.parentsOf.get('p-3')).toBeUndefined();
+    expect(htmlKinship.spousesOf.get('p-3')?.map((p) => p.id)).toEqual(['p-2']);
+    expect(htmlKinship.spousesOf.get('p-2')).toBeUndefined();
+    expect(htmlKinship.genNum.get('p-1')).toBe(1);
+    expect(htmlKinship.genNum.get('p-2')).toBe(2);
+    // Spouse without recorded parents aligns to spouse's generation
+    expect(htmlKinship.genNum.get('p-3')).toBe(2);
+  });
+
+  it('normalizes event titles, siblings, alt names/places, vital notes, and exhibition photo plates', () => {
+    // 1. normalizeEventTitleProse
+    expect(
+      normalizeEventTitleProse('Resided in Rural and Graduated from Academy in Fayette', {
+        cleanPlaceName: 'Fayette County',
+        baseCounty: 'Fayette',
+      })
+    ).toBe('resided in rural township and graduated from Academy in Fayette County');
+    expect(
+      normalizeEventTitleProse('Attended school in Vastergotland', {
+        restoreNordicDiacritics: true,
+      })
+    ).toBe('attended school in Västergötland');
+    expect(
+      normalizeEventTitleProse('Attended school in Vastergotland', {
+        restoreNordicDiacritics: false,
+      })
+    ).toBe('attended school in Vastergotland');
+
+    // 2. collectPersonSiblings
+    const par = makePerson('p-par', 'Parent Jones', '1850');
+    const self = makePerson('p-self', 'Self Jones', '1880');
+    const olderSib = makePerson('p-older', 'Older Jones', '1875');
+    const youngerSib = makePerson('p-younger', 'Younger Jones', '1885');
+    const siblings = collectPersonSiblings({
+      personId: self.id,
+      parents: [par],
+      childrenOf: new Map([[par.id, [self, youngerSib]]]),
+      safeFullChildrenOf: new Map([[par.id, [youngerSib, olderSib]]]),
+    });
+    expect(siblings.map((s) => s.id)).toEqual(['p-older', 'p-younger']);
+
+    // 3. collectNormalizedAltNamesAndPlaces
+    const placeMap = new Map<string, Pick<Place, 'full_name' | 'name'>>([
+      ['pl-us', { name: 'Springfield', full_name: 'Springfield, Illinois, United States' }],
+      ['pl-name-only', { name: 'Vastergotland', full_name: undefined as unknown as string }],
+    ]);
+    const personForPlaces = makePerson('p-alt', 'Sidney Jones', '1880', 'oakwood', {
+      alt_names: ['Sidney Jones', 'Sid Jones', ''],
+      primary_place_id: 'pl-us',
+    });
+    const eventsForPlaces: Pick<ArchiveEvent, 'place_id'>[] = [{ place_id: 'pl-name-only' }];
+    const withFallback = collectNormalizedAltNamesAndPlaces({
+      person: personForPlaces,
+      cleanName: 'Sidney Jones',
+      personEvents: eventsForPlaces,
+      placeById: placeMap,
+      fallbackToPlaceName: true,
+    });
+    expect(withFallback.altNamesClean).toEqual(['Sid Jones']);
+    expect([...withFallback.recordedPlaceIds]).toEqual(['pl-us', 'pl-name-only']);
+    expect(withFallback.recordedPlaces).toEqual(['Springfield, Illinois', 'Västergötland']);
+
+    const withoutFallback = collectNormalizedAltNamesAndPlaces({
+      person: personForPlaces,
+      cleanName: 'Sidney Jones',
+      personEvents: eventsForPlaces,
+      placeById: placeMap,
+      fallbackToPlaceName: false,
+    });
+    expect(withoutFallback.recordedPlaces).toEqual(['Springfield, Illinois']);
+
+    // 4. formatVitalCoverageNote (all 4 branches)
+    expect(formatVitalCoverageNote({ birth_edtf: '1880', death_edtf: '1950' })).toBe(
+      'Birth and mortality dates documented in archival registers.'
+    );
+    expect(formatVitalCoverageNote({ birth_edtf: '1880', death_edtf: '' })).toBe(
+      'Birth date documented in civil/parish registers; subsequent death or marriage entry not yet located in extant records.'
+    );
+    expect(formatVitalCoverageNote({ birth_edtf: '', death_edtf: '1950' })).toBe(
+      'Death/burial entry documented; birth register entry remains unlocated.'
+    );
+    expect(formatVitalCoverageNote({ birth_edtf: '', death_edtf: '' })).toBe(
+      'Vital dates unrecorded in extant indexed registers; identity established via kinship records.'
+    );
+
+    // 5. filterExhibitionPhotoPlates
+    const candidates: MediaItem[] = [
+      makeMediaItem('m-ok', 'milestone', 'https://archive.example.com/ok.jpg', 'OK photo'),
+      makeMediaItem('m-cameo', 'portrait', 'https://archive.example.com/cameo.jpg', 'Cameo'),
+      makeMediaItem('m-embedded', 'milestone', 'https://archive.example.com/emb.jpg', 'Embedded'),
+      makeMediaItem('m-scan', 'record_scan', 'https://archive.example.com/scan.jpg', 'Scan'),
+      makeMediaItem('m-doc', 'document_scan', 'https://archive.example.com/doc.jpg', 'Doc'),
+      makeMediaItem('m-stone', 'headstone', 'https://archive.example.com/stone.jpg', 'Headstone'),
+      makeMediaItem('m-bad', 'milestone', 'javascript:alert(1)', 'Bad URI'),
+    ];
+    const filtered = filterExhibitionPhotoPlates({
+      media: candidates,
+      isRenderableFile: (uri) => uri.startsWith('https://'),
+      embeddedMediaIds: new Set(['m-embedded']),
+      cameoMediaId: 'm-cameo',
+    });
+    expect(filtered.map((m) => m.id)).toEqual(['m-ok']);
   });
 });

@@ -1,10 +1,12 @@
 import fs from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { QR_MAX_UTF8_BYTES, renderQrCodeSvg } from '@kinloom/core';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../cli/runCli.js';
+import { CliValidationError } from '../../errors.js';
 import {
   patchSpaIndexHtmlForLoopback,
   preparePublicWelcomeArchive,
@@ -403,6 +405,8 @@ describe('welcomeGuideCommand and CLI integration', () => {
     });
     expect(helpExit).toBe(0);
     expect(helpLines.join('\n')).toContain('Usage: kinloom welcome-guide');
+    expect(helpLines.join('\n')).toContain('--invite-url');
+    expect(helpLines.join('\n')).toContain('--no-qr');
 
     // 2. CLI invalid --timeout-ms exits 2
     const errLines: string[] = [];
@@ -441,6 +445,9 @@ describe('welcomeGuideCommand and CLI integration', () => {
     expect(okExit, `stdout=${jsonLines.join('\n')}\nstderr=${okStderr.join('\n')}`).toBe(0);
     const parsedReport = JSON.parse(jsonLines.join('\n')) as {
       ok: boolean;
+      siteUrl: string | null;
+      inviteUrlEmbedded: boolean;
+      qrCodeEmbedded: boolean;
       stepsVerified: number;
       screensVerified: number;
       pdfPages: number;
@@ -448,11 +455,19 @@ describe('welcomeGuideCommand and CLI integration', () => {
       pdfPath: string;
     };
     expect(parsedReport.ok).toBe(true);
+    expect(parsedReport.siteUrl).toBe('https://archive.example.com');
+    expect(parsedReport.inviteUrlEmbedded).toBe(false);
+    expect(parsedReport.qrCodeEmbedded).toBe(true);
     expect(parsedReport.stepsVerified).toBe(4);
     expect(parsedReport.screensVerified).toBe(5);
     expect(parsedReport.pdfPages).toBe(2);
     expect(fs.existsSync(parsedReport.htmlPath)).toBe(true);
     expect(fs.existsSync(parsedReport.pdfPath)).toBe(true);
+    const siteHtml = await readFile(parsedReport.htmlPath, 'utf8');
+    expect(siteHtml).toContain('href="https://archive.example.com"');
+    expect(siteHtml).toContain(
+      renderQrCodeSvg('https://archive.example.com', { darkColor: '#1C1B18', lightColor: '#FFFFFF' })
+    );
     expect(fs.existsSync(path.join(outDir, 'screenshots', 'step-1-open-invite.png'))).toBe(true);
     expect(fs.existsSync(path.join(outDir, 'screenshots', 'step-4b-email-confirm.png'))).toBe(true);
 
@@ -635,5 +650,151 @@ describe('welcomeGuideCommand and CLI integration', () => {
         browserFactory: async () => createFakeBrowser(rawPng),
       })
     ).rejects.toThrow(/Built SPA index\.html not found/);
+  });
+
+  it('supports --invite-url, --no-qr, and rejects invalid or oversized URLs cleanly', async () => {
+    const repoDir = await makeTempDir('kinloom-wg-invite-');
+    const distDir = path.join(repoDir, 'dist');
+    fs.mkdirSync(distDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), '<html><head></head><body></body></html>');
+    const rawPng = await makeBlankPng();
+
+    // 1. --invite-url embeds clickable invite link + QR code for invite URL without leaking raw token into report
+    const inviteUrl = 'https://archive.example.com/invite/family-reunion-pass';
+    const inviteOutDir = path.join(repoDir, 'out-invite');
+    const inviteJsonLines: string[] = [];
+    const inviteExit = await runCli(
+      [
+        'welcome-guide',
+        '--repo',
+        repoDir,
+        '--dist',
+        distDir,
+        '--out',
+        inviteOutDir,
+        '--site-url',
+        'https://archive.example.com',
+        '--invite-url',
+        inviteUrl,
+        '--json',
+      ],
+      {
+        cwd: repoDir,
+        io: { stdout: (l) => inviteJsonLines.push(l), stderr: () => {} },
+        welcomeGuideBrowserFactory: async () => createFakeBrowser(rawPng),
+      }
+    );
+    expect(inviteExit).toBe(0);
+    const inviteReportRaw = inviteJsonLines.join('\n');
+    expect(inviteReportRaw).not.toContain('family-reunion-pass');
+    const inviteReport = JSON.parse(inviteReportRaw) as {
+      ok: boolean;
+      inviteUrlEmbedded: boolean;
+      qrCodeEmbedded: boolean;
+      pdfPages: number;
+      htmlPath: string;
+    };
+    expect(inviteReport.ok).toBe(true);
+    expect(inviteReport.inviteUrlEmbedded).toBe(true);
+    expect(inviteReport.qrCodeEmbedded).toBe(true);
+    expect(inviteReport.pdfPages).toBe(2);
+
+    const inviteHtml = await readFile(inviteReport.htmlPath, 'utf8');
+    expect(inviteHtml).toContain('Private invitation link:');
+    expect(inviteHtml).toContain(`href="${inviteUrl}"`);
+    expect(inviteHtml).toContain(renderQrCodeSvg(inviteUrl, { darkColor: '#1C1B18', lightColor: '#FFFFFF' }));
+
+    // 2. --no-qr omits QR card while keeping clickable links
+    const noQrOutDir = path.join(repoDir, 'out-noqr');
+    const noQrJsonLines: string[] = [];
+    const noQrExit = await runCli(
+      [
+        'welcome-guide',
+        '--repo',
+        repoDir,
+        '--dist',
+        distDir,
+        '--out',
+        noQrOutDir,
+        '--site-url',
+        'https://archive.example.com',
+        '--no-qr',
+        '--json',
+      ],
+      {
+        cwd: repoDir,
+        io: { stdout: (l) => noQrJsonLines.push(l), stderr: () => {} },
+        welcomeGuideBrowserFactory: async () => createFakeBrowser(rawPng),
+      }
+    );
+    expect(noQrExit).toBe(0);
+    const noQrReport = JSON.parse(noQrJsonLines.join('\n')) as {
+      ok: boolean;
+      inviteUrlEmbedded: boolean;
+      qrCodeEmbedded: boolean;
+      htmlPath: string;
+    };
+    expect(noQrReport.ok).toBe(true);
+    expect(noQrReport.inviteUrlEmbedded).toBe(false);
+    expect(noQrReport.qrCodeEmbedded).toBe(false);
+    const noQrHtml = await readFile(noQrReport.htmlPath, 'utf8');
+    expect(noQrHtml).toContain('href="https://archive.example.com"');
+    expect(noQrHtml).not.toContain('class="wg-qr-card"');
+    expect(noQrHtml).not.toContain('<svg ');
+
+    // 3. javascript: URL fails validation cleanly with exit 2 and writes no HTML
+    const jsErrLines: string[] = [];
+    const jsOutDir = path.join(repoDir, 'out-js');
+    const jsExit = await runCli(
+      [
+        'welcome-guide',
+        '--repo',
+        repoDir,
+        '--dist',
+        distDir,
+        '--out',
+        jsOutDir,
+        '--invite-url',
+        'javascript:alert(1)',
+      ],
+      {
+        cwd: repoDir,
+        io: { stdout: () => {}, stderr: (l) => jsErrLines.push(l) },
+        welcomeGuideBrowserFactory: async () => createFakeBrowser(rawPng),
+      }
+    );
+    expect(jsExit).toBe(2);
+    expect(jsErrLines.join('\n')).toContain('http:// or https://');
+    expect(fs.existsSync(path.join(jsOutDir, 'family-welcome-guide.html'))).toBe(false);
+
+    // 4. Over-limit URL (> QR_MAX_UTF8_BYTES) rejects cleanly via runWelcomeGuideCommand
+    const overLimitUrl = `https://archive.example.com/invite/${'a'.repeat(QR_MAX_UTF8_BYTES)}`;
+    await expect(
+      runWelcomeGuideCommand({
+        repoDir,
+        distDir,
+        outDir: path.join(repoDir, 'out-overlimit'),
+        inviteUrl: overLimitUrl,
+        browserFactory: async () => createFakeBrowser(rawPng),
+      })
+    ).rejects.toThrow(CliValidationError);
+
+    // 5. Living-person name inside --invite-url is caught by privacy guard and blocks writing HTML/PDF
+    const plainLeakResult = await runWelcomeGuideCommand({
+      repoDir,
+      distDir,
+      outDir: path.join(repoDir, 'out-invite-plain-leak'),
+      inviteUrl: 'https://archive.example.com/invite/Sidney-Jones',
+      prepareArchive: (dir) => ({
+        ...preparePublicWelcomeArchive(dir),
+        livingNames: ['Sidney-Jones'],
+      }),
+      browserFactory: async () => createFakeBrowser(rawPng),
+    });
+    expect(plainLeakResult.ok).toBe(false);
+    expect(plainLeakResult.report.livingLeaks).toEqual(['Sidney-Jones']);
+    expect(plainLeakResult.report.htmlPath).toBeNull();
+    expect(plainLeakResult.report.inviteUrlEmbedded).toBe(false);
+    expect(plainLeakResult.report.qrCodeEmbedded).toBe(false);
   });
 });

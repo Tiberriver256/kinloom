@@ -1041,7 +1041,7 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
     };
 
     const renderView = (session: ArchiveSessionState, showAdmin: boolean) => (
-      <MemoryRouter initialEntries={['/admin']}>
+      <MemoryRouter initialEntries={['/admin?tab=plugins']}>
         <ArchiveProvider
           siteConfig={siteConfig}
           initialBundle={emptyBundle}

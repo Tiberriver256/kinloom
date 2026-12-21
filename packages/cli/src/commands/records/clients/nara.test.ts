@@ -11,22 +11,17 @@ import {
   type RecordHandler,
   RecordRuntimeError,
 } from '../runtime/index.js';
+import { apiGetJson } from './nara/catalogTransport.js';
+import { census1950FetchJpeg, census1950FetchJson, parseCensus1950ImageSource } from './nara/census1950.js';
+import { normalizeQueryForWafRetry, resolveSafeChild, safeObjectFilename } from './nara/queryAndRecords.js';
 import {
-  apiGetJson,
   CENSUS1950_RETRY_AFTER_CAP_S,
-  census1950FetchJpeg,
-  census1950FetchJson,
-  createNaraCommand,
   type NaraBrowserOverrides,
   type NaraSearchPayload,
   NaraWafOrNonJsonError,
-  normalizeQueryForWafRetry,
-  parseCensus1950ImageSource,
-  resolveSafeChild,
-  runNaraCommand,
-  safeObjectFilename,
   USER_AGENT,
-} from './nara.js';
+} from './nara/types.js';
+import { createNaraCommand, runNaraCommand } from './nara.js';
 
 const LINCOLN_ED_IMAGE =
   '1950census/43290879-Illinois/43290879-Illinois-087558/43290879-Illinois-087558-0002.jpg';

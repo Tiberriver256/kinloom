@@ -559,5 +559,3 @@ export const entityEditorMachine = setup({
     },
   },
 });
-
-export const wikiEditorMachine = entityEditorMachine;

@@ -1,4 +1,5 @@
 import {
+  type ArchiveBundle,
   type ArchiveEvent,
   formatDeceasedLifespan,
   type KinloomSiteConfig,
@@ -8,6 +9,7 @@ import {
   type Person,
   type Place,
   resolveEffectiveLiving,
+  type SourceRecord,
 } from '@kinloom/core';
 import {
   cleanPersonDisplayName,
@@ -16,6 +18,8 @@ import {
   restoreNordicPlaceDiacritics,
   typographize,
 } from './bookFormatting.js';
+import { type RedactedBookArchive, runBookPrivacyGate } from './privacyGate.js';
+import type { BookEdition } from './types.js';
 
 export const ARCHIVAL_BRANCH_PALETTE = [
   '#1B2A4A', // Archival Navy
@@ -1903,37 +1907,7 @@ export function selectInlineBiographyProofMedia(params: {
       return;
     }
 
-    const lookupExternalDims = (fileUri: string): ImageDimensions | null => {
-      const map = params.imageDimensionsByFile;
-      if (!map) return null;
-      const direct = map[fileUri];
-      if (direct && direct.widthPx > 0 && direct.heightPx > 0) {
-        return {
-          width: direct.widthPx,
-          height: direct.heightPx,
-          aspectRatio: Number((direct.widthPx / direct.heightPx).toFixed(3)),
-        };
-      }
-      const cleanPath = fileUri.split('?')[0] ?? fileUri;
-      const lastSlash = cleanPath.lastIndexOf('/');
-      const rawBase = lastSlash >= 0 ? cleanPath.slice(lastSlash + 1) : cleanPath;
-      let decodedBase = rawBase;
-      try {
-        decodedBase = decodeURIComponent(rawBase);
-      } catch {
-        decodedBase = rawBase;
-      }
-      const byBase = map[decodedBase] ?? map[rawBase];
-      if (byBase && byBase.widthPx > 0 && byBase.heightPx > 0) {
-        return {
-          width: byBase.widthPx,
-          height: byBase.heightPx,
-          aspectRatio: Number((byBase.widthPx / byBase.heightPx).toFixed(3)),
-        };
-      }
-      return null;
-    };
-    const dims = lookupExternalDims(media.file) ?? parseImageDataUriDimensions(media.file);
+    const dims = lookupImageDimensions(media.file, params.imageDimensionsByFile);
     if (dims && (dims.width < 120 || dims.height < 80)) {
       return; // Skip tiny unreadable thumbnails
     }
@@ -3409,4 +3383,605 @@ export function buildSafeAncestralKinshipMaps(
     safeFullParentsOf,
     safeFullChildrenOf,
   };
+}
+
+/**
+ * Looks up image dimensions by checking `imageDimensionsByFile` directly,
+ * then query-stripped and percent-decoded basenames, and finally falling back
+ * to `parseImageDataUriDimensions`.
+ */
+export function lookupImageDimensions(
+  fileUri: string,
+  imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>
+): ImageDimensions | null {
+  if (imageDimensionsByFile) {
+    const direct = imageDimensionsByFile[fileUri];
+    if (direct && direct.widthPx > 0 && direct.heightPx > 0) {
+      return {
+        width: direct.widthPx,
+        height: direct.heightPx,
+        aspectRatio: Number((direct.widthPx / direct.heightPx).toFixed(3)),
+      };
+    }
+    const cleanPath = fileUri.split('?')[0] ?? fileUri;
+    const lastSlash = cleanPath.lastIndexOf('/');
+    const rawBase = lastSlash >= 0 ? cleanPath.slice(lastSlash + 1) : cleanPath;
+    let decodedBase = rawBase;
+    try {
+      decodedBase = decodeURIComponent(rawBase);
+    } catch {
+      decodedBase = rawBase;
+    }
+    const byBase = imageDimensionsByFile[decodedBase] ?? imageDimensionsByFile[rawBase];
+    if (byBase && byBase.widthPx > 0 && byBase.heightPx > 0) {
+      return {
+        width: byBase.widthPx,
+        height: byBase.heightPx,
+        aspectRatio: Number((byBase.widthPx / byBase.heightPx).toFixed(3)),
+      };
+    }
+  }
+  return parseImageDataUriDimensions(fileUri);
+}
+
+/**
+ * Returns deduplicated person IDs linked to a media item (`person_id` followed by `person_ids`).
+ */
+export function resolveMediaPersonIds(media: MediaItem): string[] {
+  const out: string[] = [];
+  if (media.person_id) {
+    out.push(media.person_id);
+  }
+  for (const pid of media.person_ids ?? []) {
+    if (pid && !out.includes(pid)) {
+      out.push(pid);
+    }
+  }
+  return out;
+}
+
+export interface PrepareBookArchiveParams {
+  readonly bundle: ArchiveBundle;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly edition: BookEdition;
+  readonly referenceYear: number;
+  readonly title?: string | undefined;
+  readonly subtitle?: string | undefined;
+  readonly dedication?: string | undefined;
+  readonly includeLiving?: boolean | undefined;
+  readonly allowLivingPortraits?: boolean | undefined;
+  readonly acknowledgeReviewFlags?: boolean | undefined;
+  readonly branchId?: string | undefined;
+  readonly rootPersonId?: string | undefined;
+  /** When true, fall back to `siteConfig.site.title` before `'Family Archive'` for `rawFamilyName`. */
+  readonly useSiteTitleForFamilyNameFallback?: boolean | undefined;
+  /** Default title builder when neither `title` nor `siteConfig.site.title` is set. */
+  readonly formatDefaultTitle?: ((familyName: string) => string) | undefined;
+  /** Default subtitle builder when no explicit/site subtitle or year span is available. */
+  readonly formatDefaultSubtitle?: ((familyName: string) => string) | undefined;
+  /** When true, derive `lifeSpanForSubtitle` from `redacted.people`; when false, from `bundle.people`. */
+  readonly useRedactedPeopleForSubtitleSpan: boolean;
+  /** When true, rewrite "family history explorer" to "family history chronicle" with case preservation. */
+  readonly rewriteExplorerSubtitle: boolean;
+  /** When true, exclude `is_living` people from `scopedPeople` (placing them in `livingScopedPeople` when `includeLiving`). */
+  readonly excludeLivingFromScopedPeople: boolean;
+  /** Resolver returning linked person IDs for scoping media items. */
+  readonly resolveMediaPersonIds: (media: MediaItem) => readonly string[];
+}
+
+export interface PreparedBookArchive {
+  readonly redacted: RedactedBookArchive;
+  readonly familyName: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly lifeSpanForSubtitle: ReturnType<typeof computeArchiveYearSpan>;
+  readonly includeLiving: boolean;
+  readonly scopedAllPeople: readonly Person[];
+  readonly scopedSortYears: ReadonlyMap<string, number>;
+  readonly scopedPeople: readonly Person[];
+  readonly livingScopedPeople: Person[];
+  readonly scopedPersonIds: Set<string>;
+  readonly personById: Map<string, Person>;
+  readonly placeById: Map<string, Place>;
+  readonly sourceById: Map<string, SourceRecord>;
+  readonly scopedEvents: ArchiveEvent[];
+  readonly scopedMedia: MediaItem[];
+  readonly scopedNarratives: Narrative[];
+}
+
+function isAsciiWordChar(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) || // 0-9
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    code === 95 // _
+  );
+}
+
+function isLineTerminator(code: number): boolean {
+  return code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+}
+
+function matchesAsciiIgnoreCase(str: string, offset: number, lowerAscii: string): boolean {
+  if (offset + lowerAscii.length > str.length) {
+    return false;
+  }
+  for (let i = 0; i < lowerAscii.length; i += 1) {
+    const c = str.charCodeAt(offset + i);
+    const normalized = c >= 65 && c <= 90 ? c + 32 : c;
+    if (normalized !== lowerAscii.charCodeAt(i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Linear-time replacement for `/^The\s+(.+?)\s+Family\b/i` to avoid polynomial
+ * regex backtracking on titles with long runs of whitespace.
+ */
+function extractTitleFamilyName(rawTitle: string | undefined): string | null {
+  const trimmed = rawTitle?.trim();
+  if (!trimmed || trimmed.length < 12) {
+    return null;
+  }
+  if (!matchesAsciiIgnoreCase(trimmed, 0, 'the') || trimmed.charAt(3).trim().length !== 0) {
+    return null;
+  }
+  let start = 4;
+  while (start < trimmed.length && trimmed.charAt(start).trim().length === 0) {
+    start += 1;
+  }
+  for (let i = start; i <= trimmed.length - 6; i += 1) {
+    if (isLineTerminator(trimmed.charCodeAt(i))) {
+      let wsEnd = i + 1;
+      while (wsEnd < trimmed.length && trimmed.charAt(wsEnd).trim().length === 0) {
+        wsEnd += 1;
+      }
+      if (
+        wsEnd <= trimmed.length - 6 &&
+        matchesAsciiIgnoreCase(trimmed, wsEnd, 'family') &&
+        (wsEnd + 6 === trimmed.length || !isAsciiWordChar(trimmed.charCodeAt(wsEnd + 6)))
+      ) {
+        let nameEnd = i;
+        while (nameEnd > start && trimmed.charAt(nameEnd - 1).trim().length === 0) {
+          nameEnd -= 1;
+        }
+        return nameEnd > start ? trimmed.slice(start, nameEnd) : null;
+      }
+      return null;
+    }
+    if (
+      i > start &&
+      trimmed.charAt(i - 1).trim().length === 0 &&
+      matchesAsciiIgnoreCase(trimmed, i, 'family') &&
+      (i + 6 === trimmed.length || !isAsciiWordChar(trimmed.charCodeAt(i + 6)))
+    ) {
+      let nameEnd = i - 1;
+      while (nameEnd > start && trimmed.charAt(nameEnd - 1).trim().length === 0) {
+        nameEnd -= 1;
+      }
+      if (nameEnd > start) {
+        return trimmed.slice(start, nameEnd);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Shared archive-preparation pipeline for both `compileBookIr` and `compileArchivalBook`:
+ * runs `runBookPrivacyGate` (enforcing living-person privacy filtering before any book data
+ * is assembled), derives typographized family/title/subtitle metadata, scopes people, and
+ * filters events, media, and narratives according to explicit compiler options.
+ */
+export function prepareBookArchive(params: PrepareBookArchiveParams): PreparedBookArchive {
+  const redacted = runBookPrivacyGate({
+    bundle: params.bundle,
+    siteConfig: params.siteConfig,
+    edition: params.edition,
+    includeLiving: params.includeLiving,
+    allowLivingPortraits: params.allowLivingPortraits,
+    acknowledgeReviewFlags: params.acknowledgeReviewFlags,
+    referenceYear: params.referenceYear,
+    dedication: params.dedication,
+  });
+
+  const rawFamilyNameSource = params.useSiteTitleForFamilyNameFallback
+    ? params.siteConfig.site.familyName || params.siteConfig.site.title || 'Family Archive'
+    : params.siteConfig.site.familyName || 'Family Archive';
+  const rawFamilyName = typographize(rawFamilyNameSource);
+  const titleFamilyName = extractTitleFamilyName(params.title);
+  const familyName = titleFamilyName ? typographize(`${titleFamilyName} Family`) : rawFamilyName;
+  const defaultTitle = params.formatDefaultTitle
+    ? params.formatDefaultTitle(familyName)
+    : `${familyName} Family Archive`;
+  const title = typographize(params.title?.trim() || params.siteConfig.site.title || defaultTitle);
+
+  const subtitleSpanPeople = params.useRedactedPeopleForSubtitleSpan ? redacted.people : params.bundle.people;
+  const lifeSpanForSubtitle = computeArchiveYearSpan(
+    [],
+    subtitleSpanPeople.filter((p) => !p.is_living)
+  );
+  const defaultSubtitle = params.formatDefaultSubtitle
+    ? params.formatDefaultSubtitle(familyName)
+    : `An Archival Monograph of the ${familyName} Lineage`;
+  const rawSubtitle =
+    params.subtitle?.trim() ||
+    params.siteConfig.site.description ||
+    (lifeSpanForSubtitle.earliestYear !== '—'
+      ? `Documented Lives, Lineage & Original Records, ${lifeSpanForSubtitle.earliestYear}–${lifeSpanForSubtitle.latestYear}`
+      : defaultSubtitle);
+  const adaptedSubtitle = params.rewriteExplorerSubtitle
+    ? rawSubtitle.replace(/\bfamily history explorer\b/gi, (match) => {
+        if (match === match.toUpperCase()) return 'FAMILY HISTORY CHRONICLE';
+        if (match[0] === 'F' && match.includes('History Explorer')) return 'Family History Chronicle';
+        if (match[0] === 'F') return 'Family history chronicle';
+        return 'family history chronicle';
+      })
+    : rawSubtitle;
+  const subtitle = typographize(adaptedSubtitle);
+
+  const includeLiving = params.edition === 'private' && params.includeLiving === true;
+  const { people: scopedAllPeople, sortYears: scopedSortYears } = selectScopedPeople({
+    people: redacted.people,
+    kinship: [...redacted.kinship],
+    events: [...redacted.events],
+    siteConfig: params.siteConfig,
+    branchId: params.branchId,
+    rootPersonId: params.rootPersonId,
+  });
+
+  const scopedPeople = params.excludeLivingFromScopedPeople
+    ? scopedAllPeople.filter((p) => !p.is_living)
+    : scopedAllPeople;
+  const livingScopedPeople =
+    params.excludeLivingFromScopedPeople && includeLiving ? scopedAllPeople.filter((p) => p.is_living) : [];
+  const scopedPersonIds = new Set(scopedPeople.map((p) => p.id));
+  const personById = new Map<string, Person>(scopedAllPeople.map((p) => [p.id, p]));
+  const placeById = new Map<string, Place>(redacted.places.map((pl) => [pl.id, pl]));
+  const sourceById = new Map<string, SourceRecord>(redacted.sources.map((s) => [s.id, s]));
+
+  const scopedEvents = sortEventsChronologically(
+    redacted.events.filter(
+      (ev) =>
+        (ev.participants?.length ?? 0) === 0 ||
+        ev.participants.some((pt) => scopedPersonIds.has(pt.person_id))
+    )
+  );
+  const scopedMedia = redacted.media.filter((m) => {
+    const linked = params.resolveMediaPersonIds(m);
+    return linked.length === 0 || linked.some((pid) => scopedPersonIds.has(pid));
+  });
+  const scopedNarratives = redacted.narratives.filter(
+    (n) =>
+      (!n.subject_person_id || scopedPersonIds.has(n.subject_person_id)) &&
+      ((n.person_ids?.length ?? 0) === 0 || n.person_ids.some((id) => scopedPersonIds.has(id)))
+  );
+
+  return {
+    redacted,
+    familyName,
+    title,
+    subtitle,
+    lifeSpanForSubtitle,
+    includeLiving,
+    scopedAllPeople,
+    scopedSortYears,
+    scopedPeople,
+    livingScopedPeople,
+    scopedPersonIds,
+    personById,
+    placeById,
+    sourceById,
+    scopedEvents,
+    scopedMedia,
+    scopedNarratives,
+  };
+}
+
+export interface IndexScopedBookEntitiesParams {
+  readonly scopedEvents: readonly ArchiveEvent[];
+  readonly scopedMedia: readonly MediaItem[];
+  readonly scopedNarratives: readonly Narrative[];
+  /** When true, a narrative without `subject_person_id` but with exactly one `person_ids` entry is indexed as dedicated. */
+  readonly treatSinglePersonNarrativeAsDedicated?: boolean | undefined;
+  /** Optional custom resolver for `allLinkedMediaByPersonId` (defaults to `resolveMediaPersonIds`). */
+  readonly resolveMediaPersonIds?: ((media: MediaItem) => readonly string[]) | undefined;
+}
+
+export interface IndexedScopedBookEntities {
+  readonly eventsByPersonId: Map<string, ArchiveEvent[]>;
+  readonly primaryMediaByPersonId: Map<string, MediaItem[]>;
+  readonly allLinkedMediaByPersonId: Map<string, MediaItem[]>;
+  readonly mediaById: Map<string, MediaItem>;
+  readonly mediaBySourceId: Map<string, MediaItem[]>;
+  readonly mediaIdsByFile: Map<string, string[]>;
+  readonly dedicatedNarrativesByPersonId: Map<string, Narrative[]>;
+  readonly sharedNarrativesByPersonId: Map<string, Narrative[]>;
+  readonly mentioningSubjectNarrativesByPersonId: Map<string, Narrative[]>;
+}
+
+/**
+ * Pre-indexes scoped events, media, and narratives in O(E + M + N) to eliminate
+ * repeated per-person scans across dossier compilation.
+ */
+export function indexScopedBookEntities(params: IndexScopedBookEntitiesParams): IndexedScopedBookEntities {
+  const eventsByPersonId = new Map<string, ArchiveEvent[]>();
+  for (const ev of params.scopedEvents) {
+    const seen = new Set<string>();
+    for (const pt of ev.participants ?? []) {
+      if (seen.has(pt.person_id)) continue;
+      seen.add(pt.person_id);
+      const list = eventsByPersonId.get(pt.person_id);
+      if (list) list.push(ev);
+      else eventsByPersonId.set(pt.person_id, [ev]);
+    }
+  }
+
+  const primaryMediaByPersonId = new Map<string, MediaItem[]>();
+  const allLinkedMediaByPersonId = new Map<string, MediaItem[]>();
+  const mediaById = new Map<string, MediaItem>();
+  const mediaBySourceId = new Map<string, MediaItem[]>();
+  const mediaIdsByFile = new Map<string, string[]>();
+  const resolveLinked = params.resolveMediaPersonIds ?? resolveMediaPersonIds;
+  for (const m of params.scopedMedia) {
+    mediaById.set(m.id, m);
+    const fList = mediaIdsByFile.get(m.file);
+    if (fList) fList.push(m.id);
+    else mediaIdsByFile.set(m.file, [m.id]);
+    if (m.source_id) {
+      const sList = mediaBySourceId.get(m.source_id) ?? [];
+      sList.push(m);
+      mediaBySourceId.set(m.source_id, sList);
+    }
+    if (m.person_id) {
+      const pList = primaryMediaByPersonId.get(m.person_id) ?? [];
+      pList.push(m);
+      primaryMediaByPersonId.set(m.person_id, pList);
+    }
+    for (const pid of resolveLinked(m)) {
+      const aList = allLinkedMediaByPersonId.get(pid) ?? [];
+      aList.push(m);
+      allLinkedMediaByPersonId.set(pid, aList);
+    }
+  }
+
+  const dedicatedNarrativesByPersonId = new Map<string, Narrative[]>();
+  const sharedNarrativesByPersonId = new Map<string, Narrative[]>();
+  const mentioningSubjectNarrativesByPersonId = new Map<string, Narrative[]>();
+  for (const n of params.scopedNarratives) {
+    const dedicatedSubjectId = params.treatSinglePersonNarrativeAsDedicated
+      ? (n.subject_person_id ?? (n.person_ids?.length === 1 ? n.person_ids[0] : undefined))
+      : n.subject_person_id;
+    if (dedicatedSubjectId) {
+      const dList = dedicatedNarrativesByPersonId.get(dedicatedSubjectId) ?? [];
+      dList.push(n);
+      dedicatedNarrativesByPersonId.set(dedicatedSubjectId, dList);
+      for (const pid of n.person_ids ?? []) {
+        if (pid === dedicatedSubjectId) continue;
+        const mList = mentioningSubjectNarrativesByPersonId.get(pid) ?? [];
+        mList.push(n);
+        mentioningSubjectNarrativesByPersonId.set(pid, mList);
+      }
+    } else {
+      for (const pid of n.person_ids ?? []) {
+        const sList = sharedNarrativesByPersonId.get(pid) ?? [];
+        sList.push(n);
+        sharedNarrativesByPersonId.set(pid, sList);
+      }
+    }
+  }
+
+  return {
+    eventsByPersonId,
+    primaryMediaByPersonId,
+    allLinkedMediaByPersonId,
+    mediaById,
+    mediaBySourceId,
+    mediaIdsByFile,
+    dedicatedNarrativesByPersonId,
+    sharedNarrativesByPersonId,
+    mentioningSubjectNarrativesByPersonId,
+  };
+}
+
+export interface BuildScopedKinshipIndexParams {
+  readonly kinship: readonly KinshipEdge[];
+  readonly people: readonly Person[];
+  readonly includeChildEdges: boolean;
+  readonly symmetricSpouses: boolean;
+  readonly computeGenerations?: boolean | undefined;
+}
+
+export interface ScopedKinshipIndex {
+  readonly parentsOf: Map<string, Person[]>;
+  readonly spousesOf: Map<string, Person[]>;
+  readonly spousePairs: Set<string>;
+  readonly childrenOf: Map<string, Person[]>;
+  readonly genNum: Map<string, number>;
+}
+
+/**
+ * Builds scoped kinship adjacency maps (`parentsOf`, `spousesOf`, `spousePairs`, `childrenOf`)
+ * and optional topological generation numbers (`genNum`) with explicit flags for `child` edge
+ * handling and symmetric spouse insertion.
+ */
+export function buildScopedKinshipIndex(params: BuildScopedKinshipIndexParams): ScopedKinshipIndex {
+  const byId = new Map(params.people.map((p) => [p.id, p]));
+  const parentsOf = new Map<string, Person[]>();
+  const spousesOf = new Map<string, Person[]>();
+  const spousePairs = new Set<string>();
+  const childrenOf = new Map<string, Person[]>();
+
+  for (const edge of params.kinship) {
+    const fromP = byId.get(edge.from);
+    const toP = byId.get(edge.to);
+    if (!fromP || !toP) {
+      continue;
+    }
+    if (edge.relation === 'parent') {
+      const pList = parentsOf.get(toP.id) ?? [];
+      if (!pList.some((x) => x.id === fromP.id)) {
+        pList.push(fromP);
+        parentsOf.set(toP.id, pList);
+      }
+      const cList = childrenOf.get(fromP.id) ?? [];
+      if (!cList.some((x) => x.id === toP.id)) {
+        cList.push(toP);
+        childrenOf.set(fromP.id, cList);
+      }
+    } else if (params.includeChildEdges && edge.relation === 'child') {
+      const pList = parentsOf.get(fromP.id) ?? [];
+      if (!pList.some((x) => x.id === toP.id)) {
+        pList.push(toP);
+        parentsOf.set(fromP.id, pList);
+      }
+      const cList = childrenOf.get(toP.id) ?? [];
+      if (!cList.some((x) => x.id === fromP.id)) {
+        cList.push(fromP);
+        childrenOf.set(toP.id, cList);
+      }
+    } else if (edge.relation === 'spouse') {
+      spousePairs.add(`${fromP.id}::${toP.id}`);
+      const sListA = spousesOf.get(fromP.id) ?? [];
+      if (!sListA.some((x) => x.id === toP.id)) {
+        sListA.push(toP);
+        spousesOf.set(fromP.id, sListA);
+      }
+      if (params.symmetricSpouses) {
+        spousePairs.add(`${toP.id}::${fromP.id}`);
+        const sListB = spousesOf.get(toP.id) ?? [];
+        if (!sListB.some((x) => x.id === fromP.id)) {
+          sListB.push(fromP);
+          spousesOf.set(toP.id, sListB);
+        }
+      }
+    }
+  }
+
+  const genNum = new Map<string, number>();
+  if (params.computeGenerations) {
+    const computeGen = (id: string, visiting = new Set<string>()): number => {
+      const cached = genNum.get(id);
+      if (cached !== undefined) {
+        return cached;
+      }
+      if (visiting.has(id)) {
+        return 1;
+      }
+      visiting.add(id);
+      const parents = parentsOf.get(id) ?? [];
+      if (parents.length === 0) {
+        genNum.set(id, 1);
+        return 1;
+      }
+      const maxP = Math.max(...parents.map((p) => computeGen(p.id, visiting)));
+      const g = maxP + 1;
+      genNum.set(id, g);
+      return g;
+    };
+    for (const p of params.people) {
+      computeGen(p.id);
+    }
+    for (const p of params.people) {
+      if ((parentsOf.get(p.id) ?? []).length === 0) {
+        for (const sp of spousesOf.get(p.id) ?? []) {
+          const spGen = genNum.get(sp.id) ?? 1;
+          if (spGen > (genNum.get(p.id) ?? 1)) {
+            genNum.set(p.id, spGen);
+          }
+        }
+      }
+    }
+  }
+
+  return { parentsOf, spousesOf, spousePairs, childrenOf, genNum };
+}
+
+/**
+ * Collects and chronologically sorts a person's deduplicated siblings across
+ * scoped `childrenOf` and full-archive `safeFullChildrenOf` maps.
+ */
+export function collectPersonSiblings(params: {
+  readonly personId: string;
+  readonly parents: readonly Person[];
+  readonly childrenOf: ReadonlyMap<string, readonly Person[]>;
+  readonly safeFullChildrenOf: ReadonlyMap<string, readonly Person[]>;
+  readonly sortYears?: ReadonlyMap<string, number> | undefined;
+}): Person[] {
+  const siblingMap = new Map<string, Person>();
+  for (const par of params.parents) {
+    for (const sib of params.childrenOf.get(par.id) ?? []) {
+      if (sib.id !== params.personId) siblingMap.set(sib.id, sib);
+    }
+    for (const sib of params.safeFullChildrenOf.get(par.id) ?? []) {
+      if (sib.id !== params.personId && !siblingMap.has(sib.id)) siblingMap.set(sib.id, sib);
+    }
+  }
+  return [...siblingMap.values()].toSorted((a, b) => comparePeopleChronologically(a, b, params.sortYears));
+}
+
+/**
+ * Normalizes a person's alternate names (excluding duplicates of `cleanName`)
+ * and collects deduplicated recorded place IDs and display-formatted place names.
+ */
+export function collectNormalizedAltNamesAndPlaces(params: {
+  readonly person: Pick<Person, 'alt_names' | 'primary_place_id'>;
+  readonly cleanName: string;
+  readonly personEvents: readonly Pick<ArchiveEvent, 'place_id'>[];
+  readonly placeById: ReadonlyMap<string, Pick<Place, 'full_name' | 'name'>>;
+  readonly fallbackToPlaceName?: boolean | undefined;
+}): {
+  readonly altNamesClean: string[];
+  readonly recordedPlaceIds: Set<string>;
+  readonly recordedPlaces: string[];
+} {
+  const altNamesClean = (params.person.alt_names ?? [])
+    .map((a) => cleanPersonDisplayName(a))
+    .filter((a) => a.length > 0 && a.toLowerCase() !== params.cleanName.toLowerCase());
+
+  const recordedPlaceIds = new Set<string>();
+  if (params.person.primary_place_id) recordedPlaceIds.add(params.person.primary_place_id);
+  for (const ev of params.personEvents) {
+    if (ev.place_id) recordedPlaceIds.add(ev.place_id);
+  }
+
+  const recordedPlaces = [...recordedPlaceIds]
+    .map((pid) => {
+      const place = params.placeById.get(pid);
+      if (params.fallbackToPlaceName) {
+        return place?.full_name ?? place?.name ?? '';
+      }
+      return place?.full_name ?? '';
+    })
+    .filter(Boolean)
+    .map((pl) =>
+      restoreNordicPlaceDiacritics(
+        typographize(pl.replace(/,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i, '').trim())
+      )
+    );
+
+  return { altNamesClean, recordedPlaceIds, recordedPlaces };
+}
+
+/**
+ * Filters candidate person media down to renderable, non-embedded, non-cameo
+ * exhibition photo plates (excluding documentary record scans and headstones).
+ */
+export function filterExhibitionPhotoPlates(params: {
+  readonly media: readonly MediaItem[];
+  readonly isRenderableFile: (fileUri: string) => boolean;
+  readonly embeddedMediaIds: ReadonlySet<string>;
+  readonly cameoMediaId?: string | undefined;
+}): MediaItem[] {
+  return params.media.filter(
+    (m) =>
+      params.isRenderableFile(m.file) &&
+      !params.embeddedMediaIds.has(m.id) &&
+      (!params.cameoMediaId || m.id !== params.cameoMediaId) &&
+      m.kind !== 'record_scan' &&
+      m.kind !== 'document_scan' &&
+      m.kind !== 'headstone'
+  );
 }

@@ -19,6 +19,7 @@ import {
 } from '../../lib/discussionModel.js';
 import { resolveAssetUrl } from '../Atoms.js';
 import { CopyThreadLinkButton } from './CopyThreadLinkButton.js';
+import { DiscussionComposerForm, type DiscussionComposerSubmitPayload } from './DiscussionComposerForm.js';
 import { DiscussionMobileSheet } from './DiscussionMobileSheet.js';
 import {
   type DiscussionDraftAnchor,
@@ -237,43 +238,16 @@ const DraftComposerCard: React.FC<{
   readonly mediaById: ReadonlyMap<string, MediaItem>;
   readonly baseUrl?: string | undefined;
   readonly onCancel: () => void;
-  readonly onSubmit: (params: {
-    readonly threadKind: DiscussionThreadKind;
-    readonly bodyMd: string;
-    readonly notifyOnComplete: boolean;
-  }) => Promise<void>;
+  readonly onSubmit: (params: DiscussionComposerSubmitPayload) => Promise<void>;
 }> = ({ draft, mediaById, baseUrl, onCancel, onSubmit }) => {
   const [threadKind, setThreadKind] = useState<DiscussionThreadKind>(draft.threadKind);
-  const [bodyMd, setBodyMd] = useState('');
-  const [notifyOnComplete, setNotifyOnComplete] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-
-  const handleSubmit = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
-    const trimmed = bodyMd.trim();
-    if (!trimmed || submitting) {
-      return;
-    }
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      await onSubmit({
-        threadKind,
-        bodyMd: trimmed,
-        notifyOnComplete: threadKind === 'research_request' ? notifyOnComplete : false,
-      });
-    } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Unable to save note.');
-      setSubmitting(false);
-    }
-  };
+  const isResearch = threadKind === 'research_request';
 
   return (
     <article
       className={cx(
         styles,
-        threadKind === 'research_request'
+        isResearch
           ? 'discussion-card discussion-card-active discussion-card-research'
           : 'discussion-card discussion-card-active'
       )}
@@ -283,12 +257,12 @@ const DraftComposerCard: React.FC<{
         <span
           className={cx(
             styles,
-            threadKind === 'research_request'
+            isResearch
               ? 'discussion-kind-chip discussion-kind-research'
               : 'discussion-kind-chip discussion-kind-comment'
           )}
         >
-          {threadKind === 'research_request' ? 'New Research Request' : 'New Comment'}
+          {isResearch ? 'New Research Request' : 'New Comment'}
         </span>
         {draft.label && <span className={cx(styles, 'discussion-role-chip')}>{draft.label}</span>}
       </div>
@@ -301,94 +275,25 @@ const DraftComposerCard: React.FC<{
           anchor={draft.anchor}
           media={mediaById.get(draft.anchor.media_id)}
           baseUrl={baseUrl}
-          isResearch={threadKind === 'research_request'}
+          isResearch={isResearch}
         />
       )}
 
-      <form
-        className={cx(styles, 'discussion-form')}
-        onSubmit={(event) => {
-          void handleSubmit(event);
-        }}
-      >
-        <div className={cx(styles, 'discussion-mode-row')} role="group" aria-label="Note type">
-          <button
-            type="button"
-            className={cx(styles, 'discussion-secondary-btn')}
-            aria-pressed={threadKind === 'comment'}
-            onClick={() => {
-              setThreadKind('comment');
-            }}
-          >
-            Family Comment
-          </button>
-          <button
-            type="button"
-            className={cx(styles, 'discussion-secondary-btn')}
-            aria-pressed={threadKind === 'research_request'}
-            onClick={() => {
-              setThreadKind('research_request');
-            }}
-          >
-            Research Request
-          </button>
-        </div>
-
-        <label>
-          <span className={cx(styles, 'visually-hidden')}>
-            {threadKind === 'research_request' ? 'Research question' : 'Family comment'}
-          </span>
-          <textarea
-            className={cx(styles, 'discussion-textarea')}
-            placeholder={
-              threadKind === 'research_request'
-                ? 'What should a family researcher verify or investigate?'
-                : 'Share a family memory, detail, or note about this passage…'
-            }
-            value={bodyMd}
-            onChange={(event) => {
-              setBodyMd(event.target.value);
-            }}
-          />
-        </label>
-
-        {threadKind === 'research_request' && (
-          <label className={cx(styles, 'discussion-checkbox-label')}>
-            <input
-              type="checkbox"
-              checked={notifyOnComplete}
-              onChange={(event) => {
-                setNotifyOnComplete(event.target.checked);
-              }}
-            />
-            <span>Notify me by email when answered</span>
-          </label>
-        )}
-
-        {submitError && (
-          <p className={cx(styles, 'discussion-error-banner')} role="alert">
-            {submitError}
-          </p>
-        )}
-
-        <div className={cx(styles, 'discussion-form-actions')}>
-          <button
-            type="submit"
-            className={cx(styles, 'discussion-primary-btn')}
-            disabled={!bodyMd.trim() || submitting}
-          >
-            {submitting ? 'Saving…' : threadKind === 'research_request' ? 'Submit Request' : 'Post Comment'}
-          </button>
-          <button
-            type="button"
-            className={cx(styles, 'discussion-secondary-btn')}
-            disabled={submitting}
-            onClick={onCancel}
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
+      <DiscussionComposerForm
+        threadKind={threadKind}
+        onThreadKindChange={setThreadKind}
+        modeGroupLabel="Note type"
+        textareaLabel={isResearch ? 'Research question' : 'Family comment'}
+        textareaPlaceholder={
+          isResearch
+            ? 'What should a family researcher verify or investigate?'
+            : 'Share a family memory, detail, or note about this passage…'
+        }
+        submitLabel={isResearch ? 'Submit Request' : 'Post Comment'}
+        fallbackErrorMessage="Unable to save note."
+        onCancel={onCancel}
+        onSubmit={onSubmit}
+      />
     </article>
   );
 };
