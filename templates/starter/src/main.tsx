@@ -1,12 +1,16 @@
-import '@kinloom/tokens/css';
+import '@kinloom/ui/styles/archival.css';
 import { createHttpWikiDataSource, KinloomApp } from '@kinloom/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { siteConfig } from './siteConfig.js';
 
-const dataSource = createHttpWikiDataSource({ baseUrl: '' });
+const dataSource = createHttpWikiDataSource({ apiBaseUrl: '' });
+const rootEl = document.getElementById('root');
+if (!rootEl) {
+  throw new Error('Root element #root not found');
+}
 
-createRoot(document.getElementById('root')!).render(
+createRoot(rootEl).render(
   <StrictMode>
     <KinloomApp dataSource={dataSource} siteConfig={siteConfig} />
   </StrictMode>

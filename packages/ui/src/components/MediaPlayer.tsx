@@ -6,8 +6,6 @@ import { ArchiveDataContext } from '../context/archiveDataContextCore.js';
 import { buildSafeMediaSessionArtwork, useMediaSession } from '../hooks/useMediaSession.js';
 import { cx } from '../lib/cx.js';
 import { formatDurationSeconds } from '../lib/formatDuration.js';
-import { buildNarrativeAudioDownload } from '../lib/narrativeAudioDownload.js';
-import audioPluginStyles from '../plugins/narrativeAudioPlugin.module.css';
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import overlayStyles from '../styles/Overlays.module.css';
 import { ArchivalPdfViewer, supportsInlinePdfViewer } from './ArchivalPdfViewer.js';
@@ -15,6 +13,8 @@ import { ArchivalImage, resolveAssetUrl } from './Atoms.js';
 import atomStyles from './Atoms.module.css';
 import { AudioScrubBar } from './AudioScrubBar.js';
 import mediaGalleryStyles from './MediaGallery.module.css';
+import { buildNarrativeAudioDownload } from './mediaDownload.js';
+import audioPluginStyles from './mediaDownload.module.css';
 
 export { ArchivalPdfViewer, formatDurationSeconds, supportsInlinePdfViewer };
 

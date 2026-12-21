@@ -1,4 +1,5 @@
 import type React from 'react';
+import { Select } from '../../components/Select.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { cx } from '../../lib/cx.js';
 import {
@@ -142,9 +143,8 @@ export const OpenFinanceVisibilityFieldset: React.FC<OpenFinanceVisibilityFields
         <label htmlFor={`${idPrefix}-currency`} className={cx(styles, 'of-admin-label')}>
           Currency
         </label>
-        <select
+        <Select
           id={`${idPrefix}-currency`}
-          className={cx(styles, 'of-admin-select')}
           value={draft.currency}
           onChange={(e) => onUpdateDraft({ currency: e.target.value as UiOpenFinanceCurrency })}
         >
@@ -153,7 +153,7 @@ export const OpenFinanceVisibilityFieldset: React.FC<OpenFinanceVisibilityFields
               {code}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
     </div>
 
@@ -331,9 +331,10 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
 
     {availablePlatformsToAdd.length > 0 && (
       <div className={cx(styles, 'of-admin-row-actions')}>
-        <select
+        <Select
+          variant="compact"
           aria-label="Choose donation platform to add"
-          className={cx(styles, 'of-admin-select of-admin-inline-select')}
+          className={cx(styles, 'of-admin-inline-select')}
           value={platformToAdd}
           onChange={(e) => onSelectPlatformToAdd(e.target.value as UiDonationPlatformId)}
         >
@@ -342,7 +343,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
               {UI_DONATION_PLATFORM_REGISTRY[id].name}
             </option>
           ))}
-        </select>
+        </Select>
         <button
           type="button"
           className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
@@ -389,9 +390,8 @@ export const OpenFinanceFundingGoalFieldset: React.FC<OpenFinanceFundingGoalFiel
           <label htmlFor={`${idPrefix}-goal-period`} className={cx(styles, 'of-admin-label')}>
             Goal Period
           </label>
-          <select
+          <Select
             id={`${idPrefix}-goal-period`}
-            className={cx(styles, 'of-admin-select')}
             value={draft.goalPeriod}
             onChange={(e) =>
               onUpdateDraft({ goalPeriod: e.target.value === 'monthly' ? 'monthly' : 'annual' })
@@ -399,7 +399,7 @@ export const OpenFinanceFundingGoalFieldset: React.FC<OpenFinanceFundingGoalFiel
           >
             <option value="annual">Annual</option>
             <option value="monthly">Monthly</option>
-          </select>
+          </Select>
         </div>
         <div className={cx(styles, 'of-admin-field')}>
           <label htmlFor={`${idPrefix}-goal-target`} className={cx(styles, 'of-admin-label')}>

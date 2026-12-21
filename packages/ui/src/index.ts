@@ -188,6 +188,8 @@ export { OnboardingChecklistCard } from './components/OnboardingChecklistCard.js
 export type { PronunciationBadgeProps } from './components/PronunciationBadge.js';
 export { PronunciationBadge } from './components/PronunciationBadge.js';
 export { ScrollMemory } from './components/ScrollMemory.js';
+export type { SelectProps, SelectVariant } from './components/Select.js';
+export { Select } from './components/Select.js';
 export { SourceInspectorDrawer } from './components/SourceInspectorDrawer.js';
 export { SourceReaderDrawer } from './components/SourceReaderDrawer.js';
 export type { StatusAnnouncerProps } from './components/StatusAnnouncer.js';
@@ -453,6 +455,8 @@ export type {
   KinloomUiPlugin,
   KinloomUiPluginNavMinRole,
   KinloomUiPluginRoute,
+  KinloomUiPluginRouteFooterLink,
+  KinloomUiPluginRoutePrivateGateCopy,
   KinloomUiPluginSlotContext,
   KinloomUiPluginSlotName,
   KinloomUiPluginSlotRenderer,

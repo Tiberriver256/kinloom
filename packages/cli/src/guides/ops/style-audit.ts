@@ -26,7 +26,7 @@ Use \`kinloom context <personId> --audit\` for a single-shot profile audit combi
 | --- | --- | --- |
 | \`all\` | Full repository or archive | Combines \`docs\` and \`biography\` rulesets |
 | \`docs\` | Technical docs, guides, READMEs | Minimizing words (\`simply\`, \`easily\`, \`just\`, \`quick\`, \`quickly\`), heading depth \`<= ###\`, section length, input-neutral UI verbs, synthetic PII, code-block hygiene |
-| \`biography\` | Biographies, narratives, archival copy | GPS three-layer terms (flags \`primary source\` / \`secondary source\`), archival dates, ubiquitous language, and biography researcher-chatter rules (\`kinloom/archival-filing-chatter\`, \`kinloom/leaked-internal-id\`, \`kinloom/researcher-meta-chatter\`) |
+| \`biography\` | Biographies, narratives, archival copy | GPS three-layer terms (flags \`primary source\` / \`secondary source\`), archival dates, ubiquitous language, and public biography editorial rules (\`kinloom/archival-filing-chatter\`, \`kinloom/leaked-internal-id\`, \`kinloom/researcher-meta-chatter\`, \`kinloom/inline-code-in-biography\`) |
 
 ## Common Flags & Output Formats
 
@@ -62,7 +62,7 @@ Pass \`--include-quotes\` (or set \`"includeQuotes": true\` in \`.kinloom/style-
 
 The \`--profile biography\` ruleset separates public biography prose from scholarly apparatus so family stories stay focused on the subject's life:
 
-- **Flagged in public biography prose:** Archival record-group or catalog IDs and census filing coordinates (\`kinloom/archival-filing-chatter\`), bare internal IDs outside \`[^...]\` footnote markers (\`kinloom/leaked-internal-id\`), and biographer discovery or proof-process commentary (\`kinloom/researcher-meta-chatter\`).
+- **Flagged in public biography prose:** Archival record-group or catalog IDs and census filing coordinates (\`kinloom/archival-filing-chatter\`), bare internal IDs outside \`[^...]\` footnote markers (\`kinloom/leaked-internal-id\`), biographer discovery or proof-process commentary (\`kinloom/researcher-meta-chatter\`), and Markdown inline backtick spans (\`kinloom/inline-code-in-biography\`).
 - **Exempt by design:** Inline footnote citations (\`[^src_...]\`), \`extensions.research_notes\` fields, and \`narratives.yaml\` entries with \`kind: research_note\` stay exempt so researchers can document NAIDs, record groups, census coordinates, and negative searches where they belong.
 
 ## Custom Rules (\`.kinloom/style-audit.json\`)

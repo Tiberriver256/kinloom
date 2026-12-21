@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getSessionCookieName, signSessionToken } from '@kinloom/server';
 import { expect, type Page, test } from '@playwright/test';
+import { waitForLayoutSettled } from './helpers/deterministicWait.js';
 import { type LiveWikiTestHarness, startLiveWikiTestServer } from './helpers/wikiTestServer.js';
 
 const STATIC_DEMO_ORIGIN = 'http://127.0.0.1:4173';
@@ -305,7 +306,7 @@ async function navigateAndWaitReady(page: Page, url: string): Promise<void> {
     },
     { timeout: 10_000 }
   );
-  await page.waitForTimeout(80);
+  await waitForLayoutSettled(page);
 }
 
 test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and tree clarity gates', () => {
@@ -508,8 +509,10 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
     await maybeScreenshot(page, 'tree-direct-expanded-390x844.png');
 
     // Switch to Full Tree and verify counts stay transparent and consistent
-    await page.locator('.tree-scope-segmented .tree-seg-btn', { hasText: 'Full Tree' }).click();
-    await page.waitForTimeout(100);
+    const fullTreeBtn = page.locator('.tree-scope-segmented .tree-seg-btn', { hasText: 'Full Tree' });
+    await fullTreeBtn.click();
+    await expect(fullTreeBtn).toHaveClass(/\bactive\b/);
+    await waitForLayoutSettled(page);
     const fullPills = await page.locator('button.tree-sibling-pill').allTextContents();
     for (const text of fullPills) {
       expect(text).not.toMatch(/\bsibling/i);
@@ -591,7 +594,8 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
 
       const drawer = page.getByRole('dialog', { name: /Edit Abraham Lincoln/ });
       await expect(drawer).toBeVisible();
-      await page.waitForTimeout(150);
+      await expect(drawer.locator('.wiki-drawer-footer')).toBeVisible();
+      await waitForLayoutSettled(page);
 
       const stickyCheck = await page.evaluate(() => {
         const top = document.querySelector('.wiki-edit-drawer-panel > .drawer-top')!.getBoundingClientRect();
@@ -642,7 +646,8 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
 
     const drawer = page.getByRole('dialog', { name: /Edit Mary Ann Todd/ });
     await expect(drawer).toBeVisible();
-    await page.waitForTimeout(150);
+    await expect(drawer.locator('.wiki-pronunciation-fieldset')).toBeVisible();
+    await waitForLayoutSettled(page);
 
     const tokenChips = drawer.locator('[data-pronunciation-token]');
     await expect(tokenChips).toHaveCount(3);
