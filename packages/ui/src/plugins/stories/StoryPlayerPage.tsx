@@ -41,33 +41,29 @@ import {
 const EMPTY_STORY_FIELD_ERRORS: FieldErrorMap<StoryDraftFieldKey> = {};
 const PRINT_IMAGE_WAIT_TIMEOUT_MS = 3000;
 
+function isPrintMediaActive(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    Boolean(window.matchMedia('print')?.matches)
+  );
+}
+
 function waitForImages(
   images: readonly HTMLImageElement[],
   timeoutMs: number,
   signal: AbortSignal
 ): Promise<void> {
-  if (images.length === 0 || signal.aborted) {
-    return Promise.resolve();
-  }
   return new Promise<void>((resolve) => {
     let remaining = images.length;
-    let settled = false;
 
-    const cleanup = (): void => {
+    const finish = (): void => {
       clearTimeout(timerId);
       signal.removeEventListener('abort', finish);
       for (const img of images) {
         img.removeEventListener('load', onImageSettled);
         img.removeEventListener('error', onImageSettled);
       }
-    };
-
-    const finish = (): void => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      cleanup();
       resolve();
     };
 
@@ -82,12 +78,8 @@ function waitForImages(
     signal.addEventListener('abort', finish, { once: true });
 
     for (const img of images) {
-      if (img.complete) {
-        onImageSettled();
-      } else {
-        img.addEventListener('load', onImageSettled, { once: true });
-        img.addEventListener('error', onImageSettled, { once: true });
-      }
+      img.addEventListener('load', onImageSettled, { once: true });
+      img.addEventListener('error', onImageSettled, { once: true });
     }
   });
 }
@@ -116,7 +108,7 @@ export const StoryPlayerPage: React.FC = () => {
     useState<FieldErrorMap<StoryDraftFieldKey>>(EMPTY_STORY_FIELD_ERRORS);
   const [draftToast, setDraftToast] = useState<string | null>(null);
   const [leaveTarget, setLeaveTarget] = useState<'index' | 'close_editor' | null>(null);
-  const [printBookletMounted, setPrintBookletMounted] = useState(false);
+  const [printBookletMounted, setPrintBookletMounted] = useState(isPrintMediaActive);
   const mainRef = useRef<HTMLElement | null>(null);
   const editorFormRef = useRef<HTMLFormElement | null>(null);
   const printAbortControllerRef = useRef<AbortController | null>(null);
@@ -129,7 +121,7 @@ export const StoryPlayerPage: React.FC = () => {
     printAbortControllerRef.current = null;
     printingRef.current = false;
     awaitingPrintImagesRef.current = false;
-    setPrintBookletMounted(false);
+    setPrintBookletMounted(isPrintMediaActive());
     setEditing(false);
     setDraftValidationError(null);
     setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);

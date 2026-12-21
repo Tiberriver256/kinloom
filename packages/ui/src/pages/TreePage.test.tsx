@@ -11,6 +11,8 @@ import treeFocusStyles from '../components/tree/TreeFocusDrawer.module.css';
 import { DiagramNodeCard, SiblingToggleItem } from '../components/tree/TreeNodesLayer.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { buildArchivalTreeModel, EMPTY_DIAGRAM_LAYOUT } from '../lib/archivalTreeModel.js';
+import * as diagramLayoutMod from '../lib/tree/diagramLayout.js';
 import { buildSynthetic145PersonArchive } from '../lib/tree/largeMultiBranchTree.test.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { TreePage } from './TreePage.js';
@@ -1888,6 +1890,104 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
       );
     } finally {
       haleLoaded.unmount();
+    }
+  });
+
+  it('skips computeArchivalDiagramLayout on Roll and Loom mounts and filter updates, and computes it on switch to Diagram', () => {
+    const emptyModel = buildArchivalTreeModel({ people: [], kinship: [], mode: 'full' });
+    expect(diagramLayoutMod.computeArchivalDiagramLayout(emptyModel)).toBe(EMPTY_DIAGRAM_LAYOUT);
+
+    const layoutSpy = vi.spyOn(diagramLayoutMod, 'computeArchivalDiagramLayout');
+    try {
+      // 1. Mobile default mount (390px -> Roll) + branch/mode/sibling filter updates never invoke layout
+      const rollMount = mountTreeAtWidth(390, '/tree');
+      expect(rollMount.container.querySelector('main.tree-page')?.getAttribute('data-surface')).toBe('roll');
+      expect(layoutSpy).not.toHaveBeenCalled();
+
+      const rollSibToggle = rollMount.container.querySelector<HTMLButtonElement>('button.tree-sibling-pill');
+      expect(rollSibToggle).not.toBeNull();
+      act(() => {
+        rollSibToggle?.click();
+      });
+      expect(layoutSpy).not.toHaveBeenCalled();
+
+      const fullBtn = [...rollMount.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Full'
+      );
+      expect(fullBtn).not.toBeNull();
+      act(() => {
+        fullBtn?.click();
+      });
+      expect(layoutSpy).not.toHaveBeenCalled();
+
+      const rollBranchSelect = rollMount.container.querySelector<HTMLSelectElement>(
+        'select[aria-label="Select family branch"]'
+      );
+      expect(rollBranchSelect).not.toBeNull();
+      act(() => {
+        if (rollBranchSelect) {
+          rollBranchSelect.value = 'hale_line';
+          rollBranchSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+        }
+      });
+      expect(layoutSpy).not.toHaveBeenCalled();
+
+      // Switching from Roll -> Diagram computes layout, renders canvas nodes, and runs initial viewport fit
+      const chartBtnFromRoll = [...rollMount.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Chart'
+      );
+      expect(chartBtnFromRoll).not.toBeNull();
+      act(() => {
+        chartBtnFromRoll?.click();
+      });
+      expect(rollMount.container.querySelector('main.tree-page')?.getAttribute('data-surface')).toBe(
+        'diagram'
+      );
+      expect(layoutSpy).toHaveBeenCalledTimes(1);
+      expect(rollMount.container.querySelectorAll('.tree-node-card').length).toBeGreaterThan(0);
+      expect(
+        Number(rollMount.container.querySelector('main.tree-page')?.getAttribute('data-zoom') ?? '0')
+      ).toBeGreaterThan(0);
+
+      activeCleanup?.();
+      activeCleanup = null;
+      layoutSpy.mockClear();
+
+      // 2. Desktop Loom mount + branch filter update never invoke layout
+      const loomMount = mountTreeAtWidth(1280, '/tree?surface=loom&mode=full');
+      expect(loomMount.container.querySelector('main.tree-page')?.getAttribute('data-surface')).toBe('loom');
+      expect(layoutSpy).not.toHaveBeenCalled();
+
+      const loomBranchSelect = loomMount.container.querySelector<HTMLSelectElement>(
+        'select[aria-label="Select family branch"]'
+      );
+      expect(loomBranchSelect).not.toBeNull();
+      act(() => {
+        if (loomBranchSelect) {
+          loomBranchSelect.value = 'hale_line';
+          loomBranchSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+        }
+      });
+      expect(layoutSpy).not.toHaveBeenCalled();
+
+      // Switching from Loom -> Diagram computes layout, renders canvas nodes, and runs initial viewport fit
+      const chartBtnFromLoom = [...loomMount.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Chart'
+      );
+      expect(chartBtnFromLoom).not.toBeNull();
+      act(() => {
+        chartBtnFromLoom?.click();
+      });
+      expect(loomMount.container.querySelector('main.tree-page')?.getAttribute('data-surface')).toBe(
+        'diagram'
+      );
+      expect(layoutSpy).toHaveBeenCalledTimes(1);
+      expect(loomMount.container.querySelectorAll('.tree-node-card').length).toBeGreaterThan(0);
+      expect(
+        Number(loomMount.container.querySelector('main.tree-page')?.getAttribute('data-zoom') ?? '0')
+      ).toBeGreaterThan(0);
+    } finally {
+      layoutSpy.mockRestore();
     }
   });
 });

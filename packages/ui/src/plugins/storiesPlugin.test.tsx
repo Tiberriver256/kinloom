@@ -1631,6 +1631,29 @@ describe('storiesUiPlugin behavioral rendering', () => {
         cachedPrintBtn?.click();
       });
       expect(printSpy).toHaveBeenCalledTimes(3);
+
+      // Initial mount under active print media (e.g. emulateMedia({ media: 'print' })) mounts booklet immediately
+      act(() => {
+        root?.unmount();
+      });
+      container?.remove();
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: vi.fn((query: string) => ({
+          matches: query === 'print',
+          media: query,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        })),
+      });
+      const emulatedPrintDom = await renderAt('/stories/multi-img-doc', { stories: [multiMediaDoc] });
+      await waitForCondition(() => (emulatedPrintDom.textContent ?? '').includes('Opening Scene'));
+      const emulatedBooklet = emulatedPrintDom.querySelector<HTMLElement>(
+        '[data-story-print-booklet="documentary"]'
+      );
+      expect(emulatedBooklet).not.toBeNull();
+      expect(emulatedBooklet?.querySelectorAll('img')).toHaveLength(3);
     } finally {
       if (origCompleteDesc) {
         Object.defineProperty(HTMLImageElement.prototype, 'complete', origCompleteDesc);

@@ -1,4 +1,4 @@
-export { computeArchivalDiagramLayout } from './tree/diagramLayout.js';
+export { computeArchivalDiagramLayout, EMPTY_DIAGRAM_LAYOUT } from './tree/diagramLayout.js';
 export { buildArchivalTreeModel } from './tree/treeGraphBuilder.js';
 export {
   computeLineageSpotlight,

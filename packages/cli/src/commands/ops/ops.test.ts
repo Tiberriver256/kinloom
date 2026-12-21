@@ -29,7 +29,7 @@ import {
   serializePlacesYaml,
   serializeSourcesYaml,
 } from '@kinloom/core';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../../cli.js';
 import { CliValidationError, EXIT_ERROR, EXIT_OK, EXIT_USAGE } from '../../errors.js';
 import { loadLocalArchiveRepo } from '../dataFiles.js';
@@ -67,6 +67,7 @@ import {
   stripJsoncCommentsAndTrailingCommas,
   type WranglerExecutor,
 } from './index.js';
+import * as bundlePrivacy from './shared/bundlePrivacy.js';
 
 const tempDirs: string[] = [];
 
@@ -3512,6 +3513,65 @@ describe('ops/audit', () => {
     expect(audit.checks.scans.files[0]?.height).toBe(480);
     expect(audit.checks.dryRun.ok).toBe(true);
     expect(audit.checks.dryRun.inlineCitationCount).toBe(2);
+  });
+
+  it('skips full-archive dual compilation during audit dry-run while preserving DryRunCheckResult fields', async () => {
+    const repoDir = await createSyntheticRepo();
+    await dropArthurLivingVisit(repoDir);
+    const packageDir = path.join(repoDir, 'research', 'people', 'per_arthur_alder');
+    await mkdir(packageDir, { recursive: true });
+    await writeFile(
+      path.join(packageDir, 'dossier.md'),
+      '# Research Dossier: Arthur Alder\n\nVerified records in Oak County.\n',
+      'utf8'
+    );
+    const patch = {
+      person_id: 'per_arthur_alder',
+      events: [
+        {
+          id: 'evt_arthur_burial_skip',
+          title: 'Burial of Arthur Alder',
+          scope: 'personal',
+          event_kind: 'point_event',
+          edtf_date: '1932-09-21',
+          place_id: 'plc_oak_county_ohio',
+          summary: 'Buried in Oak County cemetery.',
+          participants: [{ person_id: 'per_arthur_alder', role: 'principal' }],
+          sources: [{ source_id: 'src_1932_death_cert', confidence: 'high' }],
+        },
+      ],
+      narratives: [
+        {
+          id: 'nar_arthur_bio_skip',
+          slug: 'arthur-alder-bio-skip',
+          title: 'Arthur Alder Biography',
+          person_ids: ['per_arthur_alder'],
+          place_ids: ['plc_oak_county_ohio'],
+          event_ids: ['evt_arthur_burial_skip'],
+          source_ids: ['src_1880_census', 'src_1932_death_cert'],
+          body_md:
+            '## Summary\n\nArthur Alder lived in Oak County in 1880.[^src_1880_census] He was buried in 1932.[^src_1932_death_cert]',
+        },
+      ],
+    };
+    await writeFile(path.join(packageDir, 'patch.json'), JSON.stringify(patch, null, 2), 'utf8');
+
+    const compileSpy = vi.spyOn(bundlePrivacy, 'compileAndAuditMergedArchive');
+    try {
+      const audit = await runAuditCommand({ repoDir, personId: 'per_arthur_alder' });
+      expect(compileSpy).toHaveBeenCalledTimes(0);
+      expect(audit.ok).toBe(true);
+      expect(audit.checks.dryRun.ok).toBe(true);
+      expect(audit.checks.dryRun.error).toBeNull();
+      expect(audit.checks.dryRun.reviewFlags).toBe(0);
+      expect(audit.checks.dryRun.livingLeaks).toBe(0);
+      expect(audit.checks.dryRun.inlineCitationCount).toBe(2);
+      expect(audit.checks.dryRun.counts?.events.added).toBe(1);
+      expect(audit.checks.dryRun.counts?.narratives.added).toBe(1);
+      expect(audit.rendered).toContain('reviewFlags=0 livingLeaks=0 zeroCoordPlaces=0');
+    } finally {
+      compileSpy.mockRestore();
+    }
   });
 
   it('catches chronology, privacy/style, uncited prose, bad scan headers, and dry-run failures', async () => {
