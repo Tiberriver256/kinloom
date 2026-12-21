@@ -26,7 +26,11 @@ import type {
 import { computeSiteConfigHash, R2IncrementalPatchBundleCache } from '../r2BundleCache.js';
 import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
 import { D1AtomicMutationStore } from './atomicMutationStore.js';
-import { pushUpdateRunStatements, type RevisionResultEntry } from './createRunStatements.js';
+import {
+  pushCreateRunStatements,
+  pushUpdateRunStatements,
+  type RevisionResultEntry,
+} from './createRunStatements.js';
 import { D1EntityReadStore } from './entityReadStore.js';
 import {
   parseDbAgentTokenRow,
@@ -1142,6 +1146,176 @@ describe('D1AccessAndTalkStore and D1EntityReadStore edge and query behaviors', 
     await expect(brokenStore.getRevisionsByBatch(asBatchId('batch_legacy'))).rejects.toThrow(
       /disk I\/O error/
     );
+  });
+
+  it('pushCreateRunStatements joins newly inserted revisions per chunk without duplicating after_json or correlated subqueries, and safely handles mixed entity/kinship chunks', async () => {
+    const { db, recorded } = createStubD1Database({});
+    const sentinelMarker = 'UNIQUE_CREATE_AFTER_JSON_SENTINEL_123456789';
+    const largePad = 'Q'.repeat(320_000);
+
+    const makeEntityOp = (idx: number, summary: string, softDelete = false): AtomicMutationOp => ({
+      entity_type: 'place',
+      entity_id: `plc_create_${idx}`,
+      slug: `create-slug-${idx}`,
+      action: 'create',
+      expected_parent_revision_id: null,
+      summary,
+      has_primary_source: idx % 2 === 0,
+      before_json: null,
+      after_json: {
+        id: `plc_create_${idx}`,
+        slug: `create-slug-${idx}`,
+        name: `Place ${idx} ${sentinelMarker}`,
+        notes: largePad,
+      },
+      ...(softDelete ? { soft_delete: true } : {}),
+    });
+
+    const makeKinshipOp = (idx: number, summary: string): AtomicMutationOp => ({
+      entity_type: 'kinship_edge',
+      entity_id: `edge_create_${idx}`,
+      action: 'create',
+      expected_parent_revision_id: null,
+      summary,
+      has_primary_source: true,
+      before_json: null,
+      after_json: {
+        from: `per_a_${idx}`,
+        to: `per_b_${idx}`,
+        relation: 'parent',
+        family_xref: `@F${idx}@`,
+      },
+    });
+
+    for (const uniform of [true, false]) {
+      for (const includeChangesetColumns of [true, false]) {
+        recorded.length = 0;
+        const ops: AtomicMutationOp[] = [
+          makeEntityOp(0, 'addition: Uniform create'),
+          makeKinshipOp(0, uniform ? 'addition: Uniform create' : 'research: Different summary'),
+          makeEntityOp(1, 'addition: Uniform create', true),
+          makeEntityOp(2, 'addition: Uniform create'),
+          makeKinshipOp(1, 'addition: Uniform create'),
+        ];
+        const statements: D1PreparedStatement[] = [];
+        const revisionResultEntries: RevisionResultEntry[] = [];
+
+        pushCreateRunStatements(db, {
+          ops,
+          batchId: asBatchId('batch_create_check'),
+          author: { author_id: 'steward@example.org', author_name: 'Sidney Jones', author_type: 'agent' },
+          nowIso: NOW_ISO,
+          statements,
+          revisionResultEntries,
+          includeChangesetColumns,
+        });
+
+        await db.batch(statements);
+
+        // Multi-chunk (> 900 KB) produces >= 2 revision inserts and accurate stmtIndex mapping
+        expect(revisionResultEntries.length).toBeGreaterThanOrEqual(2);
+        const totalChunkOps = revisionResultEntries.reduce((sum, entry) => sum + entry.ops.length, 0);
+        expect(totalChunkOps).toBe(ops.length);
+
+        for (let entryIdx = 0; entryIdx < revisionResultEntries.length; entryIdx += 1) {
+          const entry = revisionResultEntries[entryIdx]!;
+          const nextEntryStmtIdx =
+            entryIdx + 1 < revisionResultEntries.length
+              ? revisionResultEntries[entryIdx + 1]!.stmtIndex
+              : recorded.length;
+          const revStmt = recorded[entry.stmtIndex]!;
+          expect(revStmt.sql).toContain('INSERT INTO revisions');
+          expect(entry.kind).toBe('create');
+
+          const projectionStmts = recorded.slice(entry.stmtIndex + 1, nextEntryStmtIdx);
+          expect(projectionStmts.length).toBeGreaterThanOrEqual(1);
+
+          for (const projStmt of projectionStmts) {
+            // Zero correlated subqueries on revisions
+            expect(projStmt.sql).not.toMatch(/SELECT\s+r2?\.revision_id\s+FROM\s+revisions/i);
+            expect(projStmt.sql).not.toMatch(/ORDER\s+BY\s+.*revision_id\s+DESC\s+LIMIT\s+1/i);
+
+            // Uses O(1) MAX(revision_id) range bound and CROSS JOIN revisions so json_each is always the outer loop
+            expect(projStmt.sql).toContain('CROSS JOIN revisions AS r');
+            expect(projStmt.sql).toMatch(
+              /r\.revision_id BETWEEN \(SELECT MAX\(revision_id\) FROM revisions\) - \?\s+AND \(SELECT MAX\(revision_id\) FROM revisions\)/
+            );
+            expect(projStmt.sql).not.toContain('last_insert_rowid()');
+
+            // No duplicated after_json in projection bindings
+            expect(projStmt.bindings).toHaveLength(3);
+            expect(projStmt.bindings[0]).toBe(NOW_ISO);
+            expect(String(projStmt.bindings[1])).not.toContain(sentinelMarker);
+            expect(String(projStmt.bindings[1])).not.toContain(largePad);
+            expect(projStmt.bindings[2]).toBe(entry.ops.length - 1);
+
+            if (projStmt.sql.includes('INSERT INTO entities')) {
+              expect(projStmt.sql).toContain('r.after_json');
+              expect(projStmt.sql).toContain('r.revision_id');
+              expect(projStmt.sql).toContain('r.has_primary_source');
+            } else {
+              expect(projStmt.sql).toContain('INSERT INTO kinship_edges');
+              expect(projStmt.sql).toContain('r.revision_id');
+            }
+          }
+        }
+
+        // Verify soft_delete timestamp preserved in entity metadata tuple
+        const entityStmts = recorded.filter((s) => s.sql.includes('INSERT INTO entities'));
+        const allEntityRows = entityStmts.flatMap((s) => JSON.parse(String(s.bindings[1])) as unknown[][]);
+        const softDeletedRow = allEntityRows.find((row) => row[1] === 'plc_create_1');
+        expect(softDeletedRow).toEqual(['place', 'plc_create_1', 'create-slug-1', NOW_ISO]);
+      }
+    }
+
+    // Kinship-only chunk uses MAX(revision_id) range bound
+    recorded.length = 0;
+    const kinshipOnlyStmts: D1PreparedStatement[] = [];
+    const kinshipOnlyEntries: RevisionResultEntry[] = [];
+    pushCreateRunStatements(db, {
+      ops: [makeKinshipOp(9, 'addition: Kinship only')],
+      batchId: null,
+      author: AUTHOR,
+      nowIso: NOW_ISO,
+      statements: kinshipOnlyStmts,
+      revisionResultEntries: kinshipOnlyEntries,
+      includeChangesetColumns: true,
+    });
+    await db.batch(kinshipOnlyStmts);
+    expect(recorded).toHaveLength(2);
+    expect(recorded[1]?.sql).toContain('INSERT INTO kinship_edges');
+    expect(recorded[1]?.sql).toMatch(
+      /r\.revision_id BETWEEN \(SELECT MAX\(revision_id\) FROM revisions\) - \?\s+AND \(SELECT MAX\(revision_id\) FROM revisions\)/
+    );
+    expect(recorded[1]?.bindings[2]).toBe(0);
+
+    // Invalid kinship_edge payload fails upfront before pushing any statements
+    const invalidStmts: D1PreparedStatement[] = [];
+    const invalidEntries: RevisionResultEntry[] = [];
+    expect(() =>
+      pushCreateRunStatements(db, {
+        ops: [
+          makeEntityOp(0, 'addition: Valid entity'),
+          {
+            entity_type: 'kinship_edge',
+            entity_id: 'edge_invalid',
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Invalid edge',
+            has_primary_source: false,
+            before_json: null,
+            after_json: { from: 'per_1' },
+          },
+        ],
+        batchId: null,
+        author: AUTHOR,
+        nowIso: NOW_ISO,
+        statements: invalidStmts,
+        revisionResultEntries: invalidEntries,
+      })
+    ).toThrow();
+    expect(invalidStmts).toHaveLength(0);
+    expect(invalidEntries).toHaveLength(0);
   });
 
   it('pushUpdateRunStatements emits per-chunk UPDATE entities joined on last_insert_rowid() with no correlated subquery and no duplicated after_json binds', async () => {

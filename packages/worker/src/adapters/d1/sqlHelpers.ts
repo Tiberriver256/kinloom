@@ -18,13 +18,35 @@ import type { D1Database, D1PreparedStatement } from '../../types.js';
 const D1_JSON_PARAM_MAX_BYTES = 900_000;
 const PREPARED_STATEMENT_CACHE_LIMIT = 64;
 
-const utf8 = new TextEncoder();
 const preparedStatementCaches = new WeakMap<D1Database, Map<string, D1PreparedStatement>>();
 
 export interface JsonArrayChunk {
   readonly json: string;
   readonly start: number;
   readonly count: number;
+}
+
+export function utf8ByteLength(value: string): number {
+  const len = value.length;
+  let bytes = len;
+  for (let i = 0; i < len; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x80) {
+      continue;
+    }
+    if (code < 0x800) {
+      bytes += 1;
+    } else {
+      bytes += 2;
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+        const next = value.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i += 1;
+        }
+      }
+    }
+  }
+  return bytes;
 }
 
 export function prepareD1Statement(db: D1Database, sql: string): D1PreparedStatement {
@@ -57,15 +79,19 @@ export function chunkJsonArrayWithRanges(items: readonly unknown[]): JsonArrayCh
 
     if (current.length > 0 && currentMaxBytes + itemMaxBytes > D1_JSON_PARAM_MAX_BYTES) {
       if (exactStale) {
-        currentExactBytes = utf8.encode(current.join(',')).length + 2;
+        currentExactBytes = 2 + current.length - 1;
+        for (const item of current) {
+          currentExactBytes += utf8ByteLength(item);
+        }
         exactStale = false;
       }
-      const itemExactBytes = utf8.encode(encoded).length + 1;
+      const encodedBytes = utf8ByteLength(encoded);
+      const itemExactBytes = encodedBytes + 1;
       if (currentExactBytes + itemExactBytes > D1_JSON_PARAM_MAX_BYTES) {
         chunks.push({ json: `[${current.join(',')}]`, start: chunkStart, count: current.length });
         current = [encoded];
         currentMaxBytes = 2 + itemMaxBytes;
-        currentExactBytes = 2 + itemExactBytes;
+        currentExactBytes = 2 + encodedBytes;
         exactStale = false;
         chunkStart = i;
         continue;
