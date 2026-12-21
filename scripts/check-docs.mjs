@@ -5,7 +5,8 @@
  * 2. Enforces synthetic email domains across docs/**\/*.md.
  * 3. Verifies workspace, `npm run check` gate, and Vitest project inventory parity across core docs.
  * 4. Verifies that every active top-level docs/*.md guide is linked from docs/README.md (excluding docs/plans/).
- * 5. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
+ * 5. Checks docs/guide/*.md companion guides for stale UI labels and inverted blank-date privacy claims.
+ * 6. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
  *    from docs/developers/*.md and verifies them with `tsc --noEmit` against workspace builds.
  */
 import { spawnSync } from 'node:child_process';
@@ -937,6 +938,91 @@ export function checkDocsHubCoverage(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+const COMPANION_GUIDE_STALE_UI_RULES = [
+  {
+    pattern: /\bSign in to edit\b/i,
+    message: "Stale UI label 'Sign in to edit' in companion guide. Use 'Sign in for lasting access' instead.",
+  },
+  {
+    pattern: /\bEdit Page\b/i,
+    allowIf: (line) => /\bPlace Profiles?\b/i.test(line),
+    message:
+      "Stale UI label 'Edit Page' on Person Profiles in companion guide. Use 'Edit' for Person Profiles (reserve 'Edit Page' for Place Profiles).",
+  },
+  {
+    pattern: /\bprofile header\b[^.\n]*\bExport GEDCOM\b/i,
+    message:
+      "Stale UI location for 'Export GEDCOM' in companion guide. Direct readers to More Actions instead of the profile header.",
+  },
+];
+
+const COMPANION_GUIDE_PRIVACY_DRIFT_PATTERNS = [
+  /\b(?:blank|missing|undated)\b[^.\n]{0,100}\b(?:treats?|treated|defaults?|defaulted|classif(?:y|ies|ied))\b[^.\n]{0,45}\b(?:as\s+(?:potentially\s+)?living|to\s+living)\b/i,
+  /\b(?:conservatively\s+)?treats?\s+(?:that\s+)?undated\b[^.\n]{0,45}\bliving\b/i,
+  /\b(?:birth\s+and\s+death\s+dates|birth\s+date[^.\n]{0,30}death\s+date)\b[^.\n]{0,60}\bblank\b[^.\n]{0,60}\b(?:as\s+(?:potentially\s+)?living|defaults?\s+to\s+living)\b/i,
+];
+
+export function checkCompanionGuideDrift(rootDir = DEFAULT_ROOT) {
+  const guideDir = path.join(rootDir, 'docs', 'guide');
+  if (!fs.existsSync(guideDir)) {
+    return [];
+  }
+
+  const guideFiles = fs
+    .readdirSync(guideDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => normalizePosix(path.join('docs', 'guide', entry.name)))
+    .toSorted();
+
+  const violations = [];
+  for (const relFile of guideFiles) {
+    const content = fs.readFileSync(path.join(rootDir, relFile), 'utf8');
+    const lines = content.split(/\r?\n/);
+    let activeFence = null;
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+
+      for (const rule of COMPANION_GUIDE_STALE_UI_RULES) {
+        if (rule.pattern.test(line) && !rule.allowIf?.(line)) {
+          violations.push({
+            rule: 'companion-guide-stale-ui-label',
+            file: relFile,
+            line: idx + 1,
+            message: rule.message,
+          });
+        }
+      }
+
+      for (const pattern of COMPANION_GUIDE_PRIVACY_DRIFT_PATTERNS) {
+        if (pattern.test(line)) {
+          violations.push({
+            rule: 'companion-guide-privacy-drift',
+            file: relFile,
+            line: idx + 1,
+            message:
+              'Inverted blank-date privacy claim in companion guide. Blank birth and death dates default to deceased; direct maintainers to set Living status to Living person explicitly.',
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
@@ -944,6 +1030,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const emailViolations = checkSyntheticEmailDomains(rootDir, docsOnlyFiles);
   const inventoryViolations = checkDocInventoryParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
+  const companionGuideViolations = checkCompanionGuideDrift(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
     : { snippetCount: 0, violations: [] };
@@ -953,6 +1040,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...emailViolations,
     ...inventoryViolations,
     ...hubCoverageViolations,
+    ...companionGuideViolations,
     ...snippetResult.violations,
   ];
   return {
