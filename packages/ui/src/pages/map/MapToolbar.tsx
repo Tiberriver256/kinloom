@@ -1,6 +1,7 @@
 import type { LineageRouteMode, MigrationEraConfig, Person } from '@kinloom/core';
 import type React from 'react';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Select } from '../../components/Select.js';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -206,8 +207,9 @@ const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
 
     <label data-map-trace-label="true" className={cx(mapStyles, 'map-trace-label')}>
       <span className={cx(mapStyles, 'map-trace-label-text')}>Trace:</span>
-      <select
-        className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-trace-select'))}
+      <Select
+        variant="compact"
+        className={cx(mapStyles, 'map-trace-select')}
         value={selectedPersonId}
         onChange={(event) => {
           onSelectPersonId(event.target.value);
@@ -219,13 +221,14 @@ const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
             {person.full_name} ({formatYearSpan(person.birth_year || '?', person.death_year || '?')})
           </option>
         ))}
-      </select>
+      </Select>
     </label>
 
     <label data-map-stage-label="true" className={cx(mapStyles, 'map-stage-label')}>
       <span className={cx(mapStyles, 'map-trace-label-text')}>Stage:</span>
-      <select
-        className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-stage-select'))}
+      <Select
+        variant="compact"
+        className={cx(mapStyles, 'map-stage-select')}
         value={selectedEraId}
         onChange={(event) => {
           onSelectEraId(event.target.value);
@@ -239,7 +242,7 @@ const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
             {era.label} ({eraStopCounts.get(era.id) ?? 0})
           </option>
         ))}
-      </select>
+      </Select>
     </label>
 
     {activeFilterCount > 0 && (

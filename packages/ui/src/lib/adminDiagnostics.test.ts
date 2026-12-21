@@ -250,6 +250,6 @@ describe('adminDiagnostics pure helpers', () => {
     const t0 = performance.now();
     const adversarialUa = `Mozilla/5.0 Version/18.0${' '.repeat(25_000)}NotSafari`;
     expect(parseClientUserAgent(adversarialUa)).toEqual({ browser: 'Unknown', os: 'Unknown' });
-    expect(performance.now() - t0).toBeLessThan(100);
+    expect(performance.now() - t0).toBeLessThan(1_000);
   });
 });

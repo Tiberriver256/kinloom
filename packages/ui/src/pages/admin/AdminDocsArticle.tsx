@@ -1,6 +1,7 @@
 import type { AdminDocEntry } from '@kinloom/core';
 import type React from 'react';
 import { ArchivalMarkdown } from '../../components/ArchivalMarkdown.js';
+import { Select } from '../../components/Select.js';
 import { type AdminDocsKindFilter, getAdminDocKindLabel } from '../../lib/adminDocsModel.js';
 import { cx } from '../../lib/cx.js';
 import docsStyles from './AdminDocsSection.module.css';
@@ -93,7 +94,8 @@ export const AdminDocsReader: React.FC<AdminDocsReaderProps> = ({
   <div className={cx(docsStyles, 'docs-layout')}>
     <label className={cx(docsStyles, 'docs-mobile-jump')}>
       <span className={cx(docsStyles, 'docs-mobile-jump-label')}>Topic</span>
-      <select
+      <Select
+        variant="compact"
         aria-label="Jump to documentation topic"
         className={cx(docsStyles, 'docs-mobile-select')}
         value={activeDoc.id}
@@ -119,7 +121,7 @@ export const AdminDocsReader: React.FC<AdminDocsReaderProps> = ({
             ))}
           </optgroup>
         )}
-      </select>
+      </Select>
     </label>
 
     <nav aria-label="Documentation topics" className={cx(docsStyles, 'docs-nav')}>
