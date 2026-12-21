@@ -1,10 +1,8 @@
 import * as hegel from '@hegeldev/hegel';
 import * as gs from '@hegeldev/hegel/generators';
 import {
-  applyEntityPatch,
   asBatchId,
   asRevisionId,
-  buildBatchRevertPayloads,
   buildRevertPayload,
   computeEntityDiff,
   type EntityPayload,
@@ -471,16 +469,20 @@ function createStatefulWikiServer(options?: { rejectConflictingReviews?: boolean
       if (batchRevs.length === 0) {
         return jsonRes({ error: { code: 'NOT_FOUND', message: 'Batch not found' } }, 404);
       }
-      const currentMap = new Map<string, EntityPayload | null>();
+      const workingState = new Map<string, EntityPayload | null>();
       for (const [k, v] of entities.entries()) {
-        currentMap.set(k, v.deleted_at === null ? structuredClone(v.data) : null);
+        workingState.set(k, v.deleted_at === null ? structuredClone(v.data) : null);
       }
       const summaryPrefix = typeof parsedBody['summary'] === 'string' ? parsedBody['summary'] : undefined;
-      const payloads = buildBatchRevertPayloads(
-        currentMap,
-        batchRevs,
-        summaryPrefix !== undefined ? { summaryPrefix } : undefined
-      );
+      const orderedRevs = [...batchRevs].toSorted((a, b) => b.revision_id - a.revision_id);
+      const payloads = orderedRevs.map((rev) => {
+        const key = keyOf(rev.entity_type, rev.entity_id);
+        const current = workingState.get(key) ?? null;
+        const summary = summaryPrefix ? `${summaryPrefix}: revert r${rev.revision_id}` : undefined;
+        const payload = buildRevertPayload(current, rev, summary !== undefined ? { summary } : undefined);
+        workingState.set(key, payload.after_json ? structuredClone(payload.after_json) : null);
+        return payload;
+      });
       const created: RevisionRecord[] = [];
       for (const p of payloads) {
         const revId = nextRevId++;
@@ -1166,156 +1168,36 @@ describe('Entity editing, revisions, revert/diff & stewardship conflicts (Hegel 
       }, PASS_SETTINGS);
     });
 
-    it('enforces state-machine transitions and optimistic concurrency in applyEntityPatch', () => {
+    it('restores before_json cleanly in buildRevertPayload', () => {
       hegel.test((tc) => {
         const entityType = tc.draw(gs.sampledFrom([...ENTITY_TYPES]));
         const entityId = tc.draw(entityIdGen());
-        const initial = tc.draw(entityPayloadGen());
-        const patchData = tc.draw(entityPayloadGen());
-        const merge = tc.draw(gs.booleans());
+        const before = tc.draw(entityPayloadGen());
+        const after = tc.draw(entityPayloadGen());
         const revId = tc.draw(gs.integers({ minValue: 1, maxValue: 500 }));
-        const staleDelta = tc.draw(gs.integers({ minValue: 1, maxValue: 50 }));
 
-        // Create from null succeeds
-        const created = applyEntityPatch(null, {
-          action: 'create',
+        const rev: RevisionRecord = {
+          revision_id: revId,
+          batch_id: null,
           entity_type: entityType,
           entity_id: entityId,
-          data: initial,
-        });
-        expect(created.before).toBeNull();
-        expect(created.after).toEqual(initial);
+          parent_revision_id: null,
+          action: 'update',
+          reverted_revision_id: null,
+          author_id: 'agent:1',
+          author_name: 'Agent',
+          author_type: 'agent',
+          summary: 'Property edit',
+          has_primary_source: true,
+          before_json: structuredClone(before),
+          after_json: structuredClone(after),
+          created_at: '2026-12-03T00:00:00Z',
+        };
 
-        // Duplicate create on active entity throws
-        expect(() =>
-          applyEntityPatch(
-            { data: initial, deletedAt: null, revisionId: revId },
-            { action: 'create', entity_type: entityType, entity_id: entityId, data: initial }
-          )
-        ).toThrow(/already exists/i);
-
-        // Update with stale parent_revision_id throws conflict
-        expect(() =>
-          applyEntityPatch(
-            { data: initial, deletedAt: null, revisionId: revId },
-            {
-              action: 'update',
-              entity_type: entityType,
-              entity_id: entityId,
-              parent_revision_id: revId + staleDelta,
-              data: patchData,
-              merge,
-            }
-          )
-        ).toThrow(/optimistic concurrency conflict/i);
-
-        // Update with matching parent_revision_id succeeds
-        const updated = applyEntityPatch(
-          { data: initial, deletedAt: null, revisionId: revId },
-          {
-            action: 'update',
-            entity_type: entityType,
-            entity_id: entityId,
-            parent_revision_id: revId,
-            data: patchData,
-            merge,
-          }
-        );
-        const expectedAfter = merge ? { ...initial, ...patchData } : patchData;
-        expect(updated.after).toEqual(expectedAfter);
-        expect(updated.diff).toEqual(computeEntityDiff(initial, expectedAfter));
-
-        // Delete and restore lifecycle
-        const deleted = applyEntityPatch(
-          { data: expectedAfter, deletedAt: null, revisionId: revId + 1 },
-          {
-            action: 'delete',
-            entity_type: entityType,
-            entity_id: entityId,
-            parent_revision_id: revId + 1,
-          }
-        );
-        expect(deleted.after).toBeNull();
-
-        // Updating a soft-deleted entity throws
-        expect(() =>
-          applyEntityPatch(
-            { data: expectedAfter, deletedAt: '2026-12-03T00:00:00Z', revisionId: revId + 2 },
-            { action: 'update', entity_type: entityType, entity_id: entityId, data: patchData, merge: true }
-          )
-        ).toThrow(/deleted/i);
-
-        // Restoring a soft-deleted entity succeeds
-        const restored = applyEntityPatch(
-          { data: expectedAfter, deletedAt: '2026-12-03T00:00:00Z', revisionId: revId + 2 },
-          {
-            action: 'restore',
-            entity_type: entityType,
-            entity_id: entityId,
-            parent_revision_id: revId + 2,
-          }
-        );
-        expect(restored.before).toBeNull();
-        expect(restored.after).toEqual(expectedAfter);
-      }, PASS_SETTINGS);
-    });
-
-    it('unwinds multi-step batches identically regardless of input revision order in buildBatchRevertPayloads', () => {
-      hegel.test((tc) => {
-        const entityType = tc.draw(gs.sampledFrom([...ENTITY_TYPES]));
-        const entityId = tc.draw(entityIdGen());
-        const states = tc.draw(gs.arrays(entityPayloadGen(), { minSize: 2, maxSize: 5 }));
-        const reverseInput = tc.draw(gs.booleans());
-
-        const initial = states[0] ?? {};
-        const revisions: RevisionRecord[] = [];
-        for (let i = 1; i < states.length; i += 1) {
-          revisions.push({
-            revision_id: i * 10,
-            batch_id: 'batch_unwind',
-            entity_type: entityType,
-            entity_id: entityId,
-            parent_revision_id: i > 1 ? (i - 1) * 10 : null,
-            action: 'update',
-            reverted_revision_id: null,
-            author_id: 'agent:1',
-            author_name: 'Agent',
-            author_type: 'agent',
-            summary: `Step ${i}`,
-            has_primary_source: true,
-            before_json: structuredClone(states[i - 1] ?? {}),
-            after_json: structuredClone(states[i] ?? {}),
-            created_at: '2026-12-03T00:00:00Z',
-          });
-        }
-
-        const finalState = states[states.length - 1] ?? {};
-        const key = `${entityType}:${entityId}`;
-        const currentMap = new Map<string, EntityPayload | null>([[key, structuredClone(finalState)]]);
-        const inputOrder = reverseInput ? [...revisions].toReversed() : [...revisions];
-
-        const payloads = buildBatchRevertPayloads(currentMap, inputOrder, { summaryPrefix: 'Batch undo' });
-
-        expect(payloads.length).toBe(revisions.length);
-        // Processed strictly in descending revision_id order
-        for (let i = 1; i < payloads.length; i += 1) {
-          expect(payloads[i - 1]?.reverted_revision_id).toBeGreaterThan(
-            payloads[i]?.reverted_revision_id ?? 0
-          );
-        }
-        // Last payload restores the initial state
-        expect(payloads[payloads.length - 1]?.after_json).toEqual(initial);
-        // Caller map was not mutated
-        expect(currentMap.get(key)).toEqual(finalState);
-
-        // Single revert round-trip matches inverse diff
-        const lastRev = revisions[revisions.length - 1];
-        if (lastRev) {
-          const single = buildRevertPayload(finalState, lastRev);
-          expect(single.after_json).toEqual(lastRev.before_json);
-          expect(single.soft_delete).toBe(false);
-          expect(single.restore_deleted).toBe(false);
-        }
+        const single = buildRevertPayload(after, rev);
+        expect(single.after_json).toEqual(rev.before_json);
+        expect(single.soft_delete).toBe(false);
+        expect(single.restore_deleted).toBe(false);
       }, PASS_SETTINGS);
     });
   });

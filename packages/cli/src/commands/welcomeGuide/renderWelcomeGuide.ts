@@ -1,10 +1,16 @@
+import { QR_MAX_UTF8_BYTES, renderQrCodeSvg } from '@kinloom/core';
+import { CliValidationError } from '../../errors.js';
 import { DEFAULT_ANNOTATION_ACCENT } from './annotateScreenshot.js';
 import type { CapturedScreenArtifact, CapturedStepArtifact } from './types.js';
+
+const UTF8_URL_ENCODER = new TextEncoder();
 
 export interface RenderWelcomeGuideInput {
   readonly archiveTitle: string;
   readonly familyName?: string | undefined;
   readonly siteUrl?: string | null | undefined;
+  readonly inviteUrl?: string | null | undefined;
+  readonly includeQr?: boolean | undefined;
   readonly steward?: string | null | undefined;
   readonly accentColor?: string | undefined;
   readonly steps: readonly CapturedStepArtifact[];
@@ -25,7 +31,7 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function sanitizeDisplayUrl(rawUrl: string | null | undefined): string | null {
+export function sanitizeDisplayUrl(rawUrl: string | null | undefined): string | null {
   if (!rawUrl) {
     return null;
   }
@@ -38,10 +44,51 @@ function sanitizeDisplayUrl(rawUrl: string | null | undefined): string | null {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       return null;
     }
-    return parsed.toString().replace(/\/$/, '');
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    const rawNormalized = parsed.toString();
+    const normalized = rawNormalized.endsWith('/') ? rawNormalized.slice(0, -1) : rawNormalized;
+    if (UTF8_URL_ENCODER.encode(normalized).byteLength > QR_MAX_UTF8_BYTES) {
+      return null;
+    }
+    return normalized;
   } catch {
     return null;
   }
+}
+
+export function validateWelcomeGuideUrl(rawUrl: string | null | undefined, flagName: string): string | null {
+  if (rawUrl === undefined || rawUrl === null) {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new CliValidationError(`Option \`${flagName}\` must be a valid http:// or https:// URL.`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new CliValidationError(`Option \`${flagName}\` must be a valid http:// or https:// URL.`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new CliValidationError(
+      `Option \`${flagName}\` must use the http:// or https:// scheme (received "${parsed.protocol}").`
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new CliValidationError(`Option \`${flagName}\` must not include embedded credentials.`);
+  }
+  const rawNormalized = parsed.toString();
+  const normalized = rawNormalized.endsWith('/') ? rawNormalized.slice(0, -1) : rawNormalized;
+  const byteLength = UTF8_URL_ENCODER.encode(normalized).byteLength;
+  if (byteLength > QR_MAX_UTF8_BYTES) {
+    throw new CliValidationError(
+      `Option \`${flagName}\` exceeds the maximum supported QR URL length (${byteLength} UTF-8 bytes; max ${QR_MAX_UTF8_BYTES} bytes).`
+    );
+  }
+  return normalized;
 }
 
 function renderScreenFigure(screen: CapturedScreenArtifact, showCaption: boolean): string {
@@ -105,6 +152,9 @@ function renderStepCard(step: CapturedStepArtifact): string {
 export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
   const safeTitle = input.archiveTitle.trim() || 'Family Archive';
   const safeDisplayUrl = sanitizeDisplayUrl(input.siteUrl);
+  const safeInviteUrl = sanitizeDisplayUrl(input.inviteUrl);
+  const includeQr = input.includeQr !== false;
+  const qrTargetUrl = includeQr ? (safeInviteUrl ?? safeDisplayUrl) : null;
   const safeSteward = input.steward?.trim() || null;
   const safeAccent =
     input.accentColor && /^#[0-9a-fA-F]{6}$/.test(input.accentColor)
@@ -113,7 +163,20 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
 
   const stepsHtml = input.steps.map(renderStepCard).join('\n');
   const urlRowHtml = safeDisplayUrl
-    ? `<p class="wg-site-pill"><code>${escapeHtml(safeDisplayUrl)}</code></p>`
+    ? `<p class="wg-site-pill"><a class="wg-site-link" href="${escapeHtml(safeDisplayUrl)}" target="_blank" rel="noopener noreferrer"><code>${escapeHtml(safeDisplayUrl)}</code></a></p>`
+    : '';
+  const inviteRowHtml = safeInviteUrl
+    ? `<p class="wg-invite-row"><span class="wg-invite-label">Private invitation link:</span> <a class="wg-invite-link" href="${escapeHtml(safeInviteUrl)}" target="_blank" rel="noopener noreferrer"><code>${escapeHtml(safeInviteUrl)}</code></a></p>`
+    : '';
+  const qrLabel = safeInviteUrl ? 'Scan invitation link' : 'Scan to open archive';
+  const qrCardHtml = qrTargetUrl
+    ? `<aside class="wg-qr-card" aria-label="${qrLabel}"><div class="wg-qr-svg" aria-hidden="true">${renderQrCodeSvg(
+        qrTargetUrl,
+        {
+          darkColor: '#1C1B18',
+          lightColor: '#FFFFFF',
+        }
+      )}</div><p class="wg-qr-caption">${qrLabel}</p></aside>`
     : '';
   const stewardNoteHtml = safeSteward
     ? `Ask <strong>${escapeHtml(safeSteward)}</strong> if you need a fresh invitation link, or check your spam or junk folder if the sign-in email does not arrive within a minute. You can save or print this 2-page guide to view offline.`
@@ -169,6 +232,18 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       border-bottom: 1px solid var(--wg-border);
     }
 
+    .wg-hero-with-qr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .wg-hero-main {
+      min-width: 0;
+      flex: 1;
+    }
+
     .wg-hero-top {
       display: flex;
       flex-wrap: wrap;
@@ -197,6 +272,18 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       color: var(--wg-muted);
     }
 
+    .wg-site-link {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .wg-site-link:hover code,
+    .wg-site-link:focus-visible code {
+      border-color: var(--wg-accent);
+      color: var(--wg-accent);
+      text-decoration: underline;
+    }
+
     .wg-site-pill code {
       display: inline-block;
       padding: 2px 9px;
@@ -206,6 +293,84 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       color: var(--wg-ink);
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
       font-size: 11.5px;
+      overflow-wrap: anywhere;
+    }
+
+    .wg-invite-row {
+      margin: 7px 0 0;
+      font-size: 12.5px;
+      line-height: 1.38;
+      color: var(--wg-ink);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 3px 6px;
+    }
+
+    .wg-invite-label {
+      font-weight: 700;
+      color: var(--wg-accent);
+      white-space: nowrap;
+    }
+
+    .wg-invite-link {
+      color: var(--wg-ink);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      min-width: 0;
+    }
+
+    .wg-invite-link:hover,
+    .wg-invite-link:focus-visible {
+      color: var(--wg-accent);
+    }
+
+    .wg-invite-link code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+      font-size: 11.5px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .wg-qr-card {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 6px;
+      border-radius: 10px;
+      background: var(--wg-card);
+      border: 1px solid var(--wg-border);
+    }
+
+    .wg-qr-svg {
+      width: 78px;
+      height: 78px;
+      display: block;
+    }
+
+    .wg-qr-svg svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .wg-qr-caption {
+      margin: 0;
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 1.2;
+      color: var(--wg-muted);
+      text-align: center;
+      max-width: 86px;
+    }
+
+    @media (max-width: 640px) {
+      .wg-hero-with-qr {
+        flex-direction: column;
+        align-items: flex-start;
+      }
     }
 
     .wg-title {
@@ -428,6 +593,12 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
         margin-bottom: 11px;
       }
 
+      .wg-hero-with-qr {
+        flex-direction: row;
+        align-items: center;
+        gap: 12px;
+      }
+
       .wg-hero-top {
         margin-bottom: 4px;
       }
@@ -440,6 +611,32 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       .wg-site-pill code {
         font-size: 10.5px;
         padding: 2px 8px;
+      }
+
+      .wg-invite-row {
+        margin-top: 4px;
+        font-size: 10.5px;
+        line-height: 1.3;
+      }
+
+      .wg-invite-link code {
+        font-size: 10px;
+      }
+
+      .wg-qr-card {
+        padding: 4px;
+        border-radius: 8px;
+        gap: 3px;
+      }
+
+      .wg-qr-svg {
+        width: 0.68in;
+        height: 0.68in;
+      }
+
+      .wg-qr-caption {
+        font-size: 8px;
+        max-width: 0.78in;
       }
 
       .wg-title {
@@ -550,13 +747,17 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
 </head>
 <body>
   <main class="wg-page">
-    <header class="wg-hero">
-      <div class="wg-hero-top">
-        <p class="wg-kicker">Account Sign-Up Guide</p>
-        ${urlRowHtml}
+    <header class="wg-hero${qrCardHtml ? ' wg-hero-with-qr' : ''}">
+      <div class="wg-hero-main">
+        <div class="wg-hero-top">
+          <p class="wg-kicker">Account Sign-Up Guide</p>
+          ${urlRowHtml}
+        </div>
+        <h1 class="wg-title">${escapeHtml(safeTitle)}</h1>
+        <p class="wg-lead">Create your lasting family account in under a minute — no password to invent or remember.</p>
+        ${inviteRowHtml}
       </div>
-      <h1 class="wg-title">${escapeHtml(safeTitle)}</h1>
-      <p class="wg-lead">Create your lasting family account in under a minute — no password to invent or remember.</p>
+      ${qrCardHtml}
     </header>
 ${stepsHtml}
     <footer class="wg-footer" aria-labelledby="wg-help-heading">

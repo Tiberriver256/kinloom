@@ -7,10 +7,7 @@ import type {
   KinshipRelation,
   Person,
   Place,
-  RadarSnapshot,
 } from '../schemas/entities.js';
-
-const RING_CAP = 8;
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
@@ -35,8 +32,6 @@ interface CompiledRadarIndex {
   readonly directByFrom: ReadonlyMap<string, ReadonlyMap<string, KinshipRelation>>;
   readonly parentsByChild: ReadonlyMap<string, ReadonlySet<string>>;
   readonly personalAndFamilyEvents: readonly IndexedPersonalEvent[];
-  readonly localEvents: readonly ArchiveEvent[];
-  readonly macroEvents: readonly ArchiveEvent[];
   readonly ancestorSetByPlaceId: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
@@ -66,8 +61,6 @@ function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
   }
 
   const personalAndFamilyEvents: IndexedPersonalEvent[] = [];
-  const localEvents: ArchiveEvent[] = [];
-  const macroEvents: ArchiveEvent[] = [];
 
   for (const ev of bundle.events) {
     if (ev.scope === 'personal' || ev.scope === 'family') {
@@ -76,10 +69,6 @@ function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
         event: ev,
         ancestorSet: anc && anc.length > 0 ? new Set(anc) : EMPTY_STRING_SET,
       });
-    } else if (ev.scope === 'local' || ev.scope === 'state') {
-      localEvents.push(ev);
-    } else if (ev.scope === 'national' || ev.scope === 'global') {
-      macroEvents.push(ev);
     }
   }
 
@@ -100,8 +89,6 @@ function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
     directByFrom,
     parentsByChild,
     personalAndFamilyEvents,
-    localEvents,
-    macroEvents,
     ancestorSetByPlaceId,
   };
 }
@@ -155,14 +142,6 @@ function getKinshipInfoFromIndex(
     }
   }
   return { label: 'Relative', rank: 3 };
-}
-
-export function getKinshipInfo(
-  bundle: ArchiveBundle,
-  fromPersonId: string,
-  toPersonId: string
-): { label: string; rank: number } {
-  return getKinshipInfoFromIndex(getOrBuildRadarIndex(bundle), fromPersonId, toPersonId);
 }
 
 function placesMatchSpatial(
@@ -357,72 +336,6 @@ export function computeCoPresenceForEvent(
   }
   const index = getOrBuildRadarIndex(bundle);
   return computeCoPresenceWithIndex(bundle, index, activeEvent, focusedPersonId, peopleById, placesById);
-}
-
-export function computeRadarForEvent(
-  bundle: ArchiveBundle,
-  activeEvent: ArchiveEvent | null,
-  focusedPersonId: string,
-  peopleById: ReadonlyMap<string, Person>,
-  placesById: ReadonlyMap<string, Place>
-): RadarSnapshot {
-  if (!activeEvent || activeEvent.time_min === null || activeEvent.time_max === null) {
-    return {
-      coPresenceVisible: [],
-      coPresenceOverflow: [],
-      localVisible: [],
-      localOverflow: [],
-      macroVisible: [],
-      macroOverflow: [],
-    };
-  }
-
-  const index = getOrBuildRadarIndex(bundle);
-  const coAll = computeCoPresenceWithIndex(
-    bundle,
-    index,
-    activeEvent,
-    focusedPersonId,
-    peopleById,
-    placesById
-  );
-
-  const activePlace = activeEvent.place_id ? placesById.get(activeEvent.place_id) : undefined;
-  const activeAncestors = activeEvent.place_ancestors ?? [];
-  const activeAncSet = new Set(activeAncestors);
-
-  const isCountryPlace = (placeId: string): boolean => placesById.get(placeId)?.place_type === 'country';
-
-  const localAll = index.localEvents
-    .filter((ev) => {
-      if (!intervalsOverlap(activeEvent.time_min, activeEvent.time_max, ev.time_min, ev.time_max, 365)) {
-        return false;
-      }
-      if (!activePlace || !ev.place_id) {
-        return false;
-      }
-      if (activeAncSet.has(ev.place_id)) {
-        return !isCountryPlace(ev.place_id);
-      }
-      const evAnc = ev.place_ancestors ?? [];
-      return evAnc.some((id) => activeAncSet.has(id) && !isCountryPlace(id));
-    })
-    .toSorted((a, b) => (b.severity_rank ?? 0) - (a.severity_rank ?? 0));
-
-  const macroAll = index.macroEvents
-    .filter((ev) =>
-      intervalsOverlap(activeEvent.time_min, activeEvent.time_max, ev.time_min, ev.time_max, 180)
-    )
-    .toSorted((a, b) => (b.severity_rank ?? 0) - (a.severity_rank ?? 0));
-
-  return {
-    coPresenceVisible: coAll.slice(0, RING_CAP),
-    coPresenceOverflow: coAll.slice(RING_CAP),
-    localVisible: localAll.slice(0, RING_CAP),
-    localOverflow: localAll.slice(RING_CAP),
-    macroVisible: macroAll.slice(0, RING_CAP),
-    macroOverflow: macroAll.slice(RING_CAP),
-  };
 }
 
 export function getEventsForPerson(bundle: ArchiveBundle, personId: string): ArchiveEvent[] {

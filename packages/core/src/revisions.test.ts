@@ -1,11 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import {
-  applyEntityPatch,
-  buildBatchRevertPayloads,
-  buildRevertPayload,
-  computeEntityDiff,
-} from './revisions.js';
+import { buildRevertPayload, computeEntityDiff } from './revisions.js';
 import {
   AgentTokenScopeSchema,
   ApiErrorEnvelopeSchema,
@@ -44,56 +39,6 @@ describe('revision diff and revert engine', () => {
       'changed:full_name',
       'changed:meta.verified',
     ]);
-  });
-
-  it('enforces valid state transitions in applyEntityPatch and rejects illegal transitions', () => {
-    const created = applyEntityPatch(null, {
-      action: 'create',
-      entity_type: 'person',
-      entity_id: 'per_1',
-      data: { id: 'per_1', full_name: 'Arthur Alder' },
-    });
-    expect(created.before).toBeNull();
-    expect(created.after).toEqual({ id: 'per_1', full_name: 'Arthur Alder' });
-
-    expect(() =>
-      applyEntityPatch(
-        { data: created.after!, deletedAt: null },
-        { action: 'create', entity_type: 'person', entity_id: 'per_1', data: {} }
-      )
-    ).toThrow(/already exists/);
-
-    const updated = applyEntityPatch(
-      { data: created.after!, deletedAt: null },
-      {
-        action: 'update',
-        entity_type: 'person',
-        entity_id: 'per_1',
-        data: { birth_edtf: '1850' },
-        merge: true,
-      }
-    );
-    expect(updated.after).toEqual({ id: 'per_1', full_name: 'Arthur Alder', birth_edtf: '1850' });
-
-    const deleted = applyEntityPatch(
-      { data: updated.after!, deletedAt: null },
-      { action: 'delete', entity_type: 'person', entity_id: 'per_1' }
-    );
-    expect(deleted.after).toBeNull();
-
-    // Soft-deleted entity must reject action: 'create' and require restore/revert
-    expect(() =>
-      applyEntityPatch(
-        { data: updated.after!, deletedAt: '2026-11-24T00:00:00Z', revisionId: 3 },
-        { action: 'create', entity_type: 'person', entity_id: 'per_1', data: { id: 'per_1' } }
-      )
-    ).toThrow(/soft-deleted/);
-
-    const restored = applyEntityPatch(
-      { data: updated.after!, deletedAt: '2026-11-24T00:00:00Z' },
-      { action: 'restore', entity_type: 'person', entity_id: 'per_1' }
-    );
-    expect(restored.after).toEqual(updated.after);
   });
 
   it('validates typed entity payloads, kinship edge IDs, and Phase 3 API schemas', () => {
@@ -157,25 +102,7 @@ describe('revision diff and revert engine', () => {
     ).toThrow();
   });
 
-  it('builds Wikipedia-style non-destructive revert payloads and unwinds agent batches in reverse order', () => {
-    const rev1 = RevisionRecordSchema.parse({
-      revision_id: 10,
-      batch_id: 'batch_001',
-      entity_type: 'person',
-      entity_id: 'per_1',
-      parent_revision_id: 9,
-      action: 'update',
-      reverted_revision_id: null,
-      author_id: 'agent_token_1',
-      author_name: 'Research Agent',
-      author_type: 'agent',
-      summary: 'Update birth date from 1880 census',
-      has_primary_source: 1,
-      before_json: { id: 'per_1', birth_edtf: '1850' },
-      after_json: { id: 'per_1', birth_edtf: '1851' },
-      created_at: '2026-11-24T12:00:00Z',
-    });
-
+  it('builds Wikipedia-style non-destructive revert payloads and validates batch submissions', () => {
     const rev2 = RevisionRecordSchema.parse({
       revision_id: 11,
       batch_id: 'batch_001',
@@ -199,10 +126,6 @@ describe('revision diff and revert engine', () => {
     expect(singleRevert.reverted_revision_id).toBe(11);
     expect(singleRevert.after_json).toEqual({ id: 'per_1', birth_edtf: '1851' });
 
-    const batchReverts = buildBatchRevertPayloads(new Map([['person:per_1', rev2.after_json]]), [rev1, rev2]);
-    expect(batchReverts.map((r) => r.reverted_revision_id)).toEqual([11, 10]);
-    expect(batchReverts[1]?.after_json).toEqual({ id: 'per_1', birth_edtf: '1850' });
-
     const validBatch = BatchSubmissionSchema.parse({
       batch_id: 'batch_002',
       summary: 'Attach census records',
@@ -219,7 +142,7 @@ describe('revision diff and revert engine', () => {
     expect(validBatch.patches).toHaveLength(1);
   });
 
-  it('property: applying an update patch then reverting restores exact original snapshot', () => {
+  it('property: reverting an update revision restores exact original snapshot', () => {
     const payloadArb = fc.dictionary(
       fc.stringMatching(/^[a-z][a-z_]{1,9}$/),
       fc.oneof(fc.string({ maxLength: 20 }), fc.integer({ min: 0, max: 3000 }), fc.boolean()),
@@ -228,16 +151,7 @@ describe('revision diff and revert engine', () => {
 
     fc.assert(
       fc.property(payloadArb, payloadArb, (initial, patchData) => {
-        const applied = applyEntityPatch(
-          { data: initial, deletedAt: null },
-          {
-            action: 'update',
-            entity_type: 'person',
-            entity_id: 'per_prop',
-            data: patchData,
-            merge: true,
-          }
-        );
+        const merged = { ...structuredClone(initial), ...structuredClone(patchData) };
         const rev = RevisionRecordSchema.parse({
           revision_id: 42,
           entity_type: 'person',
@@ -248,11 +162,11 @@ describe('revision diff and revert engine', () => {
           author_type: 'human',
           summary: 'Property edit',
           has_primary_source: true,
-          before_json: applied.before,
-          after_json: applied.after,
+          before_json: initial,
+          after_json: merged,
           created_at: '2026-11-24T00:00:00Z',
         });
-        const reverted = buildRevertPayload(applied.after, rev);
+        const reverted = buildRevertPayload(merged, rev);
         expect(reverted.after_json).toEqual(initial);
       }),
       { numRuns: 60 }

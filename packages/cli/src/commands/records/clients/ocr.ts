@@ -18,53 +18,6 @@ import {
   resolveOcrCacheDir,
 } from './ocr/types.js';
 
-export { runWithConcurrency } from '../runtime/primitives.js';
-export { formatOcrBatchUsage, formatOcrUsage, parseOcrArgs, parseOcrBatchArgs } from './ocr/cliArgs.js';
-export { createDefaultExecFile, resolveExecutable } from './ocr/engines.js';
-export {
-  parseTesseractTsv,
-  readImageDimensions,
-  rescaleTesseractTsv,
-  validateImageFile,
-} from './ocr/imageAndTsv.js';
-export { expandBatchInputs } from './ocr/pipeline.js';
-export {
-  type BatchFileResult,
-  type BatchGrepMatch,
-  CURSIVE_MAX_INPUT_BYTES,
-  CURSIVE_TARGET_KB,
-  CURSIVE_TARGET_MAX_WIDTH,
-  type CursiveEffort,
-  type CursiveProvider,
-  DEFAULT_CURSIVE_EFFORT,
-  DEFAULT_CURSIVE_GEMINI_MODEL,
-  DEFAULT_CURSIVE_PROMPT,
-  DEFAULT_CURSIVE_TIMEOUT_S,
-  DEFAULT_MAX_WORKERS,
-  DEFAULT_PRINTED_MAX_DIM,
-  DEFAULT_PRINTED_TIMEOUT_S,
-  DEFAULT_VISION_CLI,
-  IMAGE_EXTENSIONS,
-  InputImageError,
-  MAX_WORKERS_CAP,
-  modeSlug,
-  type OcrLayoutRecord,
-  type OcrLineBox,
-  type OcrMode,
-  type OcrTextRecord,
-  OcrTimeoutError,
-  type OcrTimeoutPayload,
-  type OcrWordBox,
-  type ParsedBatchOptions,
-  type ParsedOcrOptions,
-  type ParsedTsvLayout,
-  resolveOcrCacheDir,
-  resolveVisionCli,
-  VALID_EFFORTS,
-  VALID_MODES,
-  VALID_PROVIDERS,
-} from './ocr/types.js';
-
 export const runOcrCommand: RecordHandler = async (args, ctx): Promise<RecordCommandOutcome> => {
   let emitJsonError = false;
   try {

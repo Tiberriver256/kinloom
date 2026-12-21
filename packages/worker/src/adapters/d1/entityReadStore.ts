@@ -1376,7 +1376,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       bindings.push(query.author_type);
     }
     if (query.change_kind) {
-      conditions.push('change_kind = ?');
+      conditions.push('change_kind = ? AND change_kind IS NOT NULL');
       bindings.push(query.change_kind);
     }
     if (query.from) {

@@ -7,7 +7,6 @@ export type {
   HydrateOutcome,
 } from './authSessionMachine.js';
 export {
-  AuthSessionActorContext,
   authSessionMachine,
   deriveSessionFromAuthSnapshot,
 } from './authSessionMachine.js';
@@ -26,7 +25,6 @@ export type {
 export {
   defaultSaveEntityActor,
   entityEditorMachine,
-  wikiEditorMachine,
 } from './entityEditorMachine.js';
 export type {
   AttachActorOutcome,

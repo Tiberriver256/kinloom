@@ -37,7 +37,7 @@ export interface NarrativeBatchManifest {
   readonly model: string;
   readonly voice: string;
   readonly notes_voice: string;
-  readonly phoneme_mode: PhonemeMode;
+  readonly phoneme_mode?: PhonemeMode | undefined;
   readonly section_pause: number;
   readonly notes_pause: number;
   readonly living_skipped: number;

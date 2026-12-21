@@ -638,7 +638,6 @@
   }
 
   .bp-input,
-  .bp-select,
   .bp-textarea {
     min-height: var(--control-height-touch);
     font-size: var(--text-base);
@@ -660,7 +659,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bp-input,
-  .bp-select,
   .bp-textarea,
   .bp-download-link,
   .bp-preview-tab {

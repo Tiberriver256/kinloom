@@ -19,7 +19,9 @@ export {
   type OfflinePrivacyValidationResult,
   type RenderWelcomeGuideInput,
   renderWelcomeGuideHtml,
+  sanitizeDisplayUrl,
   validateOfflineAndPrivacySafety,
+  validateWelcomeGuideUrl,
 } from './renderWelcomeGuide.js';
 export type {
   AnnotatedCalloutTarget,

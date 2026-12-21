@@ -52,10 +52,9 @@ import {
   resolveCanonicalPlace,
 } from './domain/placesDirectory.js';
 import {
-  computeRadarForEvent,
+  computeCoPresenceForEvent,
   findNearestEventForPerson,
   getEventsForPerson,
-  getKinshipInfo,
 } from './domain/radarEngine.js';
 import {
   computeTimeSnapshot,
@@ -114,12 +113,7 @@ import {
   redactSingleNarrative,
   redactSingleSource,
 } from './privacy/redaction.js';
-import {
-  applyEntityPatch,
-  buildBatchRevertPayloads,
-  buildRevertPayload,
-  computeEntityDiff,
-} from './revisions.js';
+import { buildRevertPayload, computeEntityDiff } from './revisions.js';
 import { parseKinloomConfig } from './schemas/config.js';
 import type {
   ArchiveBundle,
@@ -1277,29 +1271,35 @@ describe('domain/radarEngine branch coverage', () => {
       ],
     });
 
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_spouse')).toEqual({ label: 'Spouse', rank: 1 });
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_child')).toEqual({ label: 'Child', rank: 1 });
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_parent')).toEqual({ label: 'Parent', rank: 1 });
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_sibling')).toEqual({ label: 'Sibling', rank: 2 });
-    expect(getKinshipInfo(bundle, 'p_focus', 'p_other')).toEqual({ label: 'Relative', rank: 3 });
-
     const peopleById = new Map(people.map((p) => [p.id, p]));
     const placesById = new Map(places.map((p) => [p.id, p]));
 
-    expect(computeRadarForEvent(bundle, null, 'p_focus', peopleById, placesById).coPresenceVisible).toEqual(
-      []
-    );
+    expect(computeCoPresenceForEvent(bundle, null, 'p_focus', peopleById, placesById)).toEqual([]);
 
-    const radar = computeRadarForEvent(bundle, activeEvent, 'p_focus', peopleById, placesById);
-    expect(radar.coPresenceVisible.map((c) => c.person.id)).toEqual([
-      'p_spouse',
-      'p_child',
-      'p_parent',
-      'p_sibling',
-    ]);
-    expect(radar.coPresenceVisible[0]?.tier).toBe('Confirmed');
-    expect(radar.localVisible.map((e) => e.id)).toEqual(['ev_local_ok', 'ev_local_anc']);
-    expect(radar.macroVisible.map((e) => e.id)).toEqual(['ev_macro']);
+    const coPresence = computeCoPresenceForEvent(bundle, activeEvent, 'p_focus', peopleById, placesById);
+    expect(coPresence.map((c) => c.person.id)).toEqual(['p_spouse', 'p_child', 'p_parent', 'p_sibling']);
+    expect(coPresence[0]?.tier).toBe('Confirmed');
+
+    const kinshipById = new Map(
+      coPresence.map((c) => [c.person.id, { label: c.kinshipLabel, rank: c.kinshipRank }])
+    );
+    expect(kinshipById.get('p_spouse')).toEqual({ label: 'Spouse', rank: 1 });
+    expect(kinshipById.get('p_child')).toEqual({ label: 'Child', rank: 1 });
+    expect(kinshipById.get('p_parent')).toEqual({ label: 'Parent', rank: 1 });
+    expect(kinshipById.get('p_sibling')).toEqual({ label: 'Sibling', rank: 2 });
+
+    const withOtherEvent = {
+      ...activeEvent,
+      participants: [...activeEvent.participants, { person_id: 'p_other', role: 'witness' }],
+    };
+    const otherItem = computeCoPresenceForEvent(
+      bundle,
+      withOtherEvent,
+      'p_focus',
+      peopleById,
+      placesById
+    ).find((c) => c.person.id === 'p_other');
+    expect(otherItem).toMatchObject({ kinshipLabel: 'Relative', kinshipRank: 3 });
 
     expect(getEventsForPerson(bundle, 'p_focus')).toHaveLength(2);
     expect(findNearestEventForPerson(bundle, 'p_nobody', t1880)).toBeNull();
@@ -3178,111 +3178,6 @@ describe('patchArchive, revisions, and entityLifecycle branch coverage', () => {
     expect(diff.removedCount).toBe(2);
     expect(diff.changedCount).toBe(2);
 
-    expect(() =>
-      applyEntityPatch(
-        { data: { id: '1' }, deletedAt: '2026-01-01T00:00:00Z' },
-        {
-          entity_type: 'source',
-          entity_id: '1',
-          action: 'create',
-          data: { id: '1' },
-          summary: 'c',
-        }
-      )
-    ).toThrow(/soft-deleted/);
-    expect(() =>
-      applyEntityPatch(
-        { data: { id: '1' }, deletedAt: null },
-        {
-          entity_type: 'source',
-          entity_id: '1',
-          action: 'create',
-          data: { id: '1' },
-          summary: 'c',
-        }
-      )
-    ).toThrow(/already exists/);
-    expect(() =>
-      applyEntityPatch(null, {
-        entity_type: 'source',
-        entity_id: '1',
-        action: 'update',
-        merge: true,
-        data: { id: '1' },
-        summary: 'u',
-      })
-    ).toThrow(/does not exist/);
-    expect(() =>
-      applyEntityPatch(
-        { data: { id: '1' }, deletedAt: null, revisionId: 2 },
-        {
-          entity_type: 'source',
-          entity_id: '1',
-          action: 'update',
-          merge: true,
-          parent_revision_id: 1,
-          data: { id: '1' },
-          summary: 'u',
-        }
-      )
-    ).toThrow(/Optimistic concurrency/);
-    const replaceUpdate = applyEntityPatch(
-      { data: { id: '1', old: true }, deletedAt: null },
-      {
-        entity_type: 'source',
-        entity_id: '1',
-        action: 'update',
-        merge: false,
-        data: { id: '1' },
-        summary: 'u',
-      }
-    );
-    expect(replaceUpdate.after).toEqual({ id: '1' });
-
-    expect(() =>
-      applyEntityPatch(null, { entity_type: 'source', entity_id: '1', action: 'delete', summary: 'd' })
-    ).toThrow(/already deleted/);
-    expect(() =>
-      applyEntityPatch(
-        { data: { id: '1' }, deletedAt: null, revisionId: 2 },
-        {
-          entity_type: 'source',
-          entity_id: '1',
-          action: 'delete',
-          parent_revision_id: 1,
-          summary: 'd',
-        }
-      )
-    ).toThrow(/Optimistic concurrency/);
-    expect(() =>
-      applyEntityPatch(
-        { data: { id: '1' }, deletedAt: null },
-        {
-          entity_type: 'source',
-          entity_id: '1',
-          action: 'restore',
-          summary: 'r',
-        }
-      )
-    ).toThrow(/not soft-deleted/);
-    expect(() =>
-      applyEntityPatch(
-        { data: { id: '1' }, deletedAt: '2026-01-01T00:00:00Z', revisionId: 2 },
-        {
-          entity_type: 'source',
-          entity_id: '1',
-          action: 'restore',
-          parent_revision_id: 1,
-          summary: 'r',
-        }
-      )
-    ).toThrow(/Optimistic concurrency/);
-    const restoredWithData = applyEntityPatch(
-      { data: { id: '1', a: 1 }, deletedAt: '2026-01-01T00:00:00Z' },
-      { entity_type: 'source', entity_id: '1', action: 'restore', data: { b: 2 }, summary: 'r' }
-    );
-    expect(restoredWithData.after).toEqual({ id: '1', a: 1, b: 2 });
-
     const rev1: RevisionRecord = {
       revision_id: 1,
       batch_id: null,
@@ -3311,13 +3206,9 @@ describe('patchArchive, revisions, and entityLifecycle branch coverage', () => {
     };
 
     expect(buildRevertPayload({ id: 's1', citation: 'V2' }, rev2).summary).toContain('Revert revision r2');
-    const batchPayloads = buildBatchRevertPayloads(
-      new Map([['source:s1', { id: 's1', citation: 'V2' }]]),
-      [rev1, rev2],
-      { summaryPrefix: 'Undo batch' }
-    );
-    expect(batchPayloads).toHaveLength(2);
-    expect(batchPayloads[1]?.soft_delete).toBe(true);
+    const revertCreate = buildRevertPayload({ id: 's1', citation: 'V1' }, rev1, { summary: 'Undo create' });
+    expect(revertCreate.soft_delete).toBe(true);
+    expect(revertCreate.summary).toBe('Undo create');
 
     // entityLifecycle machine
     const nonExistent: EntityLifecycleState = { kind: 'nonExistent' };

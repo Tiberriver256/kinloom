@@ -23,6 +23,7 @@ import { PersonPage } from '../../pages/PersonPage.js';
 import { PlacePage } from '../../pages/PlacePage.js';
 import { resolveMediaRegionLightboxState } from '../../pages/person/usePersonPageState.js';
 import { ArchivalLightbox } from '../ArchivalLightbox.js';
+import { DiscussionComposerForm } from './DiscussionComposerForm.js';
 import {
   AnnotatedTextRegion,
   DEFAULT_KEYBOARD_PHOTO_REGION,
@@ -3214,5 +3215,108 @@ describe('Discussion Mode UI on PersonPage', () => {
     const activeMarks = [...(bioRegion?.querySelectorAll('button[aria-pressed="true"]') ?? [])];
     expect(activeMarks.length).toBeGreaterThan(0);
     expect(activeMarks.map((el) => el.textContent ?? '').join('')).toContain('taught piano');
+  });
+
+  it('DiscussionComposerForm handles uncontrolled toggles, blank/in-flight guards, non-Error fallback, resetBodyOnSuccess, and finally re-enable', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    let resolveSubmit: (() => void) | null = null;
+    const onSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSubmit = resolve;
+        })
+    );
+    const onCancel = vi.fn();
+
+    act(() => {
+      root.render(
+        <DiscussionComposerForm
+          modeGroupLabel="Photo note type"
+          textareaLabel="Photo annotation note"
+          textareaPlaceholder="Who or what is shown in this marked area?"
+          submitLabel="Save Photo Note"
+          fallbackErrorMessage="Unable to save photo note."
+          resetBodyOnSuccess
+          onCancel={onCancel}
+          onSubmit={onSubmit}
+        />
+      );
+    });
+
+    const form = container.querySelector<HTMLFormElement>('form')!;
+    const commentBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Family Comment'
+    )!;
+    const requestBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Research Request'
+    )!;
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea')!;
+    const submitBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+    // Blank submission is ignored even when dispatched directly on the form
+    act(() => {
+      setTextareaValue(textarea, '   ');
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // Uncontrolled mode toggles Research Request -> Family Comment
+    act(() => {
+      requestBtn.click();
+    });
+    expect(requestBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('input[type="checkbox"]')).not.toBeNull();
+
+    act(() => {
+      commentBtn.click();
+    });
+    expect(commentBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+
+    // In-flight submission disables controls, ignores duplicate submit, resets body & re-enables in finally
+    act(() => {
+      setTextareaValue(textarea, '  Porch railing detail  ');
+    });
+    act(() => {
+      submitBtn.click();
+    });
+    expect(submitBtn.disabled).toBe(true);
+    expect(submitBtn.textContent?.trim()).toBe('Saving…');
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith({
+      threadKind: 'comment',
+      bodyMd: 'Porch railing detail',
+      notifyOnComplete: false,
+    });
+
+    await act(async () => {
+      resolveSubmit?.();
+    });
+    expect(textarea.value).toBe('');
+    expect(submitBtn.textContent?.trim()).toBe('Save Photo Note');
+
+    // Non-Error rejection displays caller fallbackErrorMessage and re-enables controls
+    onSubmit.mockRejectedValueOnce('network down');
+    act(() => {
+      setTextareaValue(textarea, 'Second attempt');
+    });
+    await act(async () => {
+      submitBtn.click();
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Unable to save photo note.');
+    expect(submitBtn.disabled).toBe(false);
+    expect(submitBtn.textContent?.trim()).toBe('Save Photo Note');
   });
 });

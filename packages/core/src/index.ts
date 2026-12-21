@@ -60,6 +60,8 @@ export * from './prints/index.js';
 export * from './privacy.js';
 // Standalone PWA Manifest, Asset Specs & Privacy-Safe Service Worker
 export * from './pwa.js';
+// Deterministic Zero-Dependency ISO/IEC 18004 QR Code SVG Renderer
+export * from './qrCodeSvg.js';
 // Recent Changes Field Report Formatter & Duplicate Event Detector (UI-agnostic)
 export * from './recentChanges/fieldReportFormatter.js';
 // Residence Spans & Place Ancestor Graph
