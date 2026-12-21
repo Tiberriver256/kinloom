@@ -54,12 +54,14 @@ import { computeCoverDimensionsOffline, resolveLuluPodPackageId } from './geomet
 import {
   EPUB_COVER_HEIGHT_PX,
   EPUB_COVER_WIDTH_PX,
+  hasMutableArchiveMediaPaths,
   hydrateBookMediaForEpub,
   inferImageMimeFromPath,
   isValidBookMediaStoreKey,
   prepareBookMediaForServerRender,
   probeArchiveMediaBytes,
   rasterizeEpubCoverWithTimeout,
+  readCachedArchiveMediaBytes,
   verifyBookMediaToken,
 } from './mediaHydration.js';
 import { loadEffectiveConfigAndSecrets, resolveActivePublisherLabel } from './pluginSettings.js';
@@ -1203,52 +1205,206 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
             );
           }
 
-          const mediaBytesByFile = await probeArchiveMediaBytes({
+          const requestedVolumeNumber = parsed.data.volumeNumber;
+          const baseTitle = normalizedSpec.title || ctx.siteConfig.site.title || 'Family Archive';
+          const buildPlanOptions = {
+            trimPreset: normalizedSpec.trimPreset,
+            binding: normalizedSpec.binding,
+            paperStock: normalizedSpec.paperStock,
+            edition: 'public' as const,
+            includeLiving: false,
+            allowLivingPortraits: false,
+            branchId: normalizedSpec.branchId || undefined,
+          };
+
+          const buildVolumeRenderInputs = (plan: BookVolumePlan) => {
+            if (
+              requestedVolumeNumber !== undefined &&
+              (requestedVolumeNumber < 1 || requestedVolumeNumber > Math.max(1, plan.totalVolumes))
+            ) {
+              throw new KinloomHttpError(
+                422,
+                'INVALID_VOLUME_NUMBER',
+                `Requested volume ${requestedVolumeNumber} is out of range (1–${Math.max(1, plan.totalVolumes)}).`
+              );
+            }
+            const selected = plan.isMultiVolume ? plan.volumes[(requestedVolumeNumber ?? 1) - 1] : undefined;
+            const spec: NormalizedBookRenderSpec = selected
+              ? {
+                  ...normalizedSpec,
+                  title: `${baseTitle} — ${selected.title}`,
+                  subtitle: selected.subtitle,
+                  volumeNumber: selected.volumeNumber,
+                }
+              : normalizedSpec;
+            const target = selected ? filterBundleForBookVolume(rawBundle, selected.personIds) : rawBundle;
+            return { selected, spec, target };
+          };
+
+          const trySignCachedPdfResponse = async (
+            cached: CachedBookRenderManifest | null,
+            contentHashValue: string,
+            selected: BookVolumePlan['volumes'][number] | undefined,
+            totalVolumes: number
+          ): Promise<Record<string, unknown> | null> => {
+            if (
+              cached?.spec.edition !== 'public' ||
+              cached.spec.includeLiving ||
+              !cached.interiorArtifactId ||
+              !cached.coverArtifactId
+            ) {
+              return null;
+            }
+            const [intHead, covHead] = await Promise.all([
+              serverPorts.mediaStore.head(artifactMediaKey(cached.interiorArtifactId)),
+              serverPorts.mediaStore.head(artifactMediaKey(cached.coverArtifactId)),
+            ]);
+            if (!intHead.exists || !covHead.exists) {
+              return null;
+            }
+            const [interiorArtifact, coverArtifact] = await Promise.all([
+              signExistingArtifactToken(runtime, {
+                ctx,
+                artifactId: cached.interiorArtifactId,
+                fileName: selected
+                  ? `kinloom-book-${effectiveFormat}-vol-${selected.volumeNumber}-interior.pdf`
+                  : 'kinloom-book-interior.pdf',
+                nowMs,
+              }),
+              signExistingArtifactToken(runtime, {
+                ctx,
+                artifactId: cached.coverArtifactId,
+                fileName: selected
+                  ? `kinloom-book-${effectiveFormat}-vol-${selected.volumeNumber}-cover.pdf`
+                  : 'kinloom-book-cover.pdf',
+                nowMs,
+              }),
+            ]);
+            return {
+              cached: true,
+              format: effectiveFormat,
+              volume_number: selected?.volumeNumber ?? null,
+              total_volumes: totalVolumes,
+              volume_title: selected?.title ?? null,
+              content_hash: contentHashValue,
+              compiled_at: cached.compiledAt,
+              spec: cached.spec,
+              report: cached.report,
+              renderer: cached.renderer,
+              artifacts: {
+                interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${interiorArtifact.token}`,
+                cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${coverArtifact.token}`,
+                interior_bytes: cached.interiorBytes,
+                cover_bytes: cached.coverBytes,
+                expires_at: interiorArtifact.expiresAtIso,
+              },
+            };
+          };
+
+          const { redactedBundle: publicRedactedBundle } = buildPublicRedactedArchiveForReadiness({
             bundle: rawBundle,
+            siteConfig: ctx.siteConfig,
+            referenceYear: parseReferenceYear(nowIso),
+          });
+
+          const cachedMediaBytes = await readCachedArchiveMediaBytes({
+            bundle: publicRedactedBundle,
             ports: serverPorts,
             origin: ctx.url.origin,
           });
+
+          if (
+            cachedMediaBytes === null &&
+            !hasMutableArchiveMediaPaths(publicRedactedBundle, ctx.url.origin)
+          ) {
+            if (requestedVolumeNumber === undefined || requestedVolumeNumber === 1) {
+              const singleVolumeHash = await computeBookContentHash({
+                bundle: rawBundle,
+                siteConfig: ctx.siteConfig,
+                spec: normalizedSpec,
+                rendererKind: activePdfRenderer.adapterKind,
+              });
+              const singleCached = await loadCachedRenderManifest(
+                serverPorts,
+                cacheManifestKey(singleVolumeHash)
+              );
+              if (singleCached && singleCached.spec.volumeNumber === undefined) {
+                const cachedPayload = await trySignCachedPdfResponse(
+                  singleCached,
+                  singleVolumeHash,
+                  undefined,
+                  1
+                );
+                if (cachedPayload) {
+                  return cachedPayload;
+                }
+              }
+            }
+
+            const unprobedVolumePlan = planArchivalBookVolumes({
+              bundle: rawBundle,
+              siteConfig: ctx.siteConfig,
+              options: buildPlanOptions,
+            });
+            const fallbackVolumeNumber = requestedVolumeNumber ?? 1;
+            if (
+              unprobedVolumePlan.isMultiVolume &&
+              fallbackVolumeNumber >= 1 &&
+              fallbackVolumeNumber <= unprobedVolumePlan.totalVolumes
+            ) {
+              const fallbackSelected = unprobedVolumePlan.volumes[fallbackVolumeNumber - 1];
+              if (fallbackSelected) {
+                const fallbackSpec: NormalizedBookRenderSpec = {
+                  ...normalizedSpec,
+                  title: `${baseTitle} — ${fallbackSelected.title}`,
+                  subtitle: fallbackSelected.subtitle,
+                  volumeNumber: fallbackSelected.volumeNumber,
+                };
+                const fallbackBundle = filterBundleForBookVolume(rawBundle, fallbackSelected.personIds);
+                const fallbackHash = await computeBookContentHash({
+                  bundle: fallbackBundle,
+                  siteConfig: ctx.siteConfig,
+                  spec: fallbackSpec,
+                  rendererKind: activePdfRenderer.adapterKind,
+                });
+                const fallbackCached = await loadCachedRenderManifest(
+                  serverPorts,
+                  cacheManifestKey(fallbackHash)
+                );
+                if (fallbackCached && fallbackCached.spec.volumeNumber === fallbackSelected.volumeNumber) {
+                  const cachedPayload = await trySignCachedPdfResponse(
+                    fallbackCached,
+                    fallbackHash,
+                    fallbackSelected,
+                    unprobedVolumePlan.totalVolumes
+                  );
+                  if (cachedPayload) {
+                    return cachedPayload;
+                  }
+                }
+              }
+            }
+          }
+
+          const mediaBytesByFile =
+            cachedMediaBytes ??
+            (await probeArchiveMediaBytes({
+              bundle: publicRedactedBundle,
+              ports: serverPorts,
+              origin: ctx.url.origin,
+            }));
           const volumePlan = planArchivalBookVolumes({
             bundle: rawBundle,
             siteConfig: ctx.siteConfig,
             mediaBytesByFile,
-            options: {
-              trimPreset: normalizedSpec.trimPreset,
-              binding: normalizedSpec.binding,
-              paperStock: normalizedSpec.paperStock,
-              edition: 'public',
-              includeLiving: false,
-              allowLivingPortraits: false,
-              branchId: normalizedSpec.branchId || undefined,
-            },
+            options: buildPlanOptions,
           });
-          const requestedVolumeNumber = parsed.data.volumeNumber;
-          if (
-            requestedVolumeNumber !== undefined &&
-            (requestedVolumeNumber < 1 || requestedVolumeNumber > Math.max(1, volumePlan.totalVolumes))
-          ) {
-            throw new KinloomHttpError(
-              422,
-              'INVALID_VOLUME_NUMBER',
-              `Requested volume ${requestedVolumeNumber} is out of range (1–${Math.max(1, volumePlan.totalVolumes)}).`
-            );
-          }
-          const selectedVolume = volumePlan.isMultiVolume
-            ? volumePlan.volumes[(requestedVolumeNumber ?? 1) - 1]
-            : undefined;
+          const {
+            selected: selectedVolume,
+            spec: effectiveSpec,
+            target: targetBundle,
+          } = buildVolumeRenderInputs(volumePlan);
           const volumePrefix = selectedVolume ? `${selectedVolume.title} · ` : '';
-          const baseTitle = normalizedSpec.title || ctx.siteConfig.site.title || 'Family Archive';
-          const effectiveSpec: NormalizedBookRenderSpec = selectedVolume
-            ? {
-                ...normalizedSpec,
-                title: `${baseTitle} — ${selectedVolume.title}`,
-                subtitle: selectedVolume.subtitle,
-                volumeNumber: selectedVolume.volumeNumber,
-              }
-            : normalizedSpec;
-          const targetBundle = selectedVolume
-            ? filterBundleForBookVolume(rawBundle, selectedVolume.personIds)
-            : rawBundle;
 
           const contentHash = await computeBookContentHash({
             bundle: targetBundle,
@@ -1258,50 +1414,14 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
           });
 
           const cached = await loadCachedRenderManifest(serverPorts, cacheManifestKey(contentHash));
-          if (cached && cached.spec.edition === 'public' && !cached.spec.includeLiving) {
-            const [intHead, covHead] = await Promise.all([
-              serverPorts.mediaStore.head(artifactMediaKey(cached.interiorArtifactId)),
-              serverPorts.mediaStore.head(artifactMediaKey(cached.coverArtifactId)),
-            ]);
-            if (intHead.exists && covHead.exists) {
-              const [interiorArtifact, coverArtifact] = await Promise.all([
-                signExistingArtifactToken(runtime, {
-                  ctx,
-                  artifactId: cached.interiorArtifactId,
-                  fileName: selectedVolume
-                    ? `kinloom-book-${effectiveFormat}-vol-${selectedVolume.volumeNumber}-interior.pdf`
-                    : 'kinloom-book-interior.pdf',
-                  nowMs,
-                }),
-                signExistingArtifactToken(runtime, {
-                  ctx,
-                  artifactId: cached.coverArtifactId,
-                  fileName: selectedVolume
-                    ? `kinloom-book-${effectiveFormat}-vol-${selectedVolume.volumeNumber}-cover.pdf`
-                    : 'kinloom-book-cover.pdf',
-                  nowMs,
-                }),
-              ]);
-              return {
-                cached: true,
-                format: effectiveFormat,
-                volume_number: selectedVolume?.volumeNumber ?? null,
-                total_volumes: volumePlan.totalVolumes,
-                volume_title: selectedVolume?.title ?? null,
-                content_hash: contentHash,
-                compiled_at: cached.compiledAt,
-                spec: cached.spec,
-                report: cached.report,
-                renderer: cached.renderer,
-                artifacts: {
-                  interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${interiorArtifact.token}`,
-                  cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${coverArtifact.token}`,
-                  interior_bytes: cached.interiorBytes,
-                  cover_bytes: cached.coverBytes,
-                  expires_at: interiorArtifact.expiresAtIso,
-                },
-              };
-            }
+          const cachedPayload = await trySignCachedPdfResponse(
+            cached,
+            contentHash,
+            selectedVolume,
+            volumePlan.totalVolumes
+          );
+          if (cachedPayload) {
+            return cachedPayload;
           }
 
           const { bundle, imageDimensionsByFile } = await prepareBookMediaForServerRender(runtime, {
