@@ -12,6 +12,9 @@ import {
   type RawPerson,
   resolveAllowedOgBranch,
   resolveAllowedOgEra,
+  type SeoRecipeIngredientInput,
+  type SeoRecipeJsonLdInput,
+  type SeoRecipeStepInput,
   type SpecialtyStory,
   SpecialtyStorySchema,
   scrubLivingNames,
@@ -265,7 +268,7 @@ export async function resolveSafeStoryForOg(params: {
     }
   }
 
-  let safeTitle = loadedStory.title.trim();
+  const safeTitle = loadedStory.title.trim();
   let safeSummary = loadedStory.summary.trim();
   if (entityStore.getLivingPersonIds && livingIds.size > 0) {
     const livingPattern = await compileLivingNamePatternFromStore(
@@ -413,6 +416,72 @@ export async function resolvePluginOgContentForRoute(params: {
         }
       }
 
+      let safeRecipeJsonLd: SeoRecipeJsonLdInput | null | undefined = resolved.recipeJsonLd;
+      if (safeRecipeJsonLd) {
+        const scrubText = (value: string | null | undefined): string => {
+          const trimmed = value?.trim() ?? '';
+          if (!trimmed) {
+            return '';
+          }
+          return livingPattern ? scrubLivingNames(trimmed, livingPattern).trim() : trimmed;
+        };
+        const scrubbedIngredients: SeoRecipeIngredientInput[] | undefined = safeRecipeJsonLd.ingredients
+          ? safeRecipeJsonLd.ingredients
+              .map((ing): SeoRecipeIngredientInput | null => {
+                if (typeof ing === 'string') {
+                  const clean = scrubText(ing);
+                  return clean || null;
+                }
+                const cleanItem = scrubText(ing.item);
+                if (!cleanItem) {
+                  return null;
+                }
+                return {
+                  quantity: scrubText(ing.quantity),
+                  unit: scrubText(ing.unit),
+                  item: cleanItem,
+                  note: scrubText(ing.note),
+                  group: scrubText(ing.group),
+                };
+              })
+              .filter((ing): ing is SeoRecipeIngredientInput => ing !== null)
+          : undefined;
+        const scrubbedSteps: SeoRecipeStepInput[] | undefined = safeRecipeJsonLd.steps
+          ? safeRecipeJsonLd.steps
+              .map((step): SeoRecipeStepInput | null => {
+                if (typeof step === 'string') {
+                  const clean = scrubText(step);
+                  return clean || null;
+                }
+                const cleanInstruction = scrubText(step.instruction);
+                if (!cleanInstruction) {
+                  return null;
+                }
+                return {
+                  instruction: cleanInstruction,
+                  note: scrubText(step.note),
+                };
+              })
+              .filter((step): step is SeoRecipeStepInput => step !== null)
+          : undefined;
+        const scrubbedTags = safeRecipeJsonLd.tags
+          ? safeRecipeJsonLd.tags.map((tag) => scrubText(tag)).filter((tag) => tag.length > 0)
+          : undefined;
+        const recipeAuthorRedacted = attributedPersonRedacted || safeRecipeJsonLd.authorRedacted === true;
+        safeRecipeJsonLd = {
+          ...safeRecipeJsonLd,
+          title: safeTitle || scrubText(safeRecipeJsonLd.title),
+          description: safeSummary ?? (scrubText(safeRecipeJsonLd.description) || null),
+          ...(scrubbedIngredients !== undefined ? { ingredients: scrubbedIngredients } : {}),
+          ...(scrubbedSteps !== undefined ? { steps: scrubbedSteps } : {}),
+          servings: scrubText(safeRecipeJsonLd.servings) || null,
+          ...(scrubbedTags !== undefined ? { tags: scrubbedTags } : {}),
+          authorPerson: recipeAuthorRedacted ? null : attributedPerson,
+          authorName: recipeAuthorRedacted ? null : attributedPersonName,
+          authorRedacted: recipeAuthorRedacted,
+        };
+      }
+
       return {
         ...resolved,
         title: safeTitle,
@@ -422,6 +491,7 @@ export async function resolvePluginOgContentForRoute(params: {
         attributedPerson: attributedPersonRedacted ? null : attributedPerson,
         attributedPersonRedacted,
         coverMediaKey: attributedPersonRedacted ? null : (resolved.coverMediaKey ?? null),
+        ...(safeRecipeJsonLd !== undefined ? { recipeJsonLd: safeRecipeJsonLd } : {}),
       };
     } catch {
       // Isolate plugin OG lookup failures so HTML/OG requests never fail.

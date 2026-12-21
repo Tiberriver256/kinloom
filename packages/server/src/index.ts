@@ -148,6 +148,8 @@ export {
   type OgImageRasterizeOptions,
   type OgImageRasterizer,
   type PluginOgResolveContext,
+  type PluginSitemapRoutesContext,
+  type PluginSitemapRoutesResult,
   type RecordableServerTimingSpanName,
   type ResolvedPluginOgContent,
   runPluginScheduledHooks,

@@ -1940,4 +1940,197 @@ describe('kinloom prerender-static command', () => {
       }
     }
   });
+
+  it('prerenders /recipes and static /recipes/:slug HTML with Schema.org Recipe JSON-LD, living-person scrubbing, and sitemap.xml entries', async () => {
+    const dir = await makeTempDir('kinloom-prerender-recipes-');
+    const dataDir = path.join(dir, 'data');
+    await mkdir(dataDir, { recursive: true });
+    const configPath = path.join(dataDir, 'kinloom.config.yaml');
+    await writeFile(
+      configPath,
+      [
+        'schemaVersion: 1',
+        'site:',
+        '  title: Alder Family Archive',
+        '  familyName: Alder',
+        '  gedcomSourceName: ALDER_ARCHIVE',
+        '  canonicalUrl: https://archive.example.com/alder',
+        'plugins:',
+        '  - kinloom-recipes',
+        'privacy:',
+        '  livingCutoffYears: 101',
+        '  referenceYear: 2026',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    await writeFile(
+      path.join(dataDir, 'people.yaml'),
+      serializePeopleYaml([
+        {
+          id: 'p_clara',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          birth_edtf: '1875',
+          death_edtf: '1952',
+          lineage_group: 'ancestors',
+          portrait_url: null,
+        },
+        {
+          id: 'p_living',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'U',
+          is_living: true,
+          birth_edtf: '1992',
+          death_edtf: '',
+          lineage_group: 'descendants',
+          portrait_url: null,
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(path.join(dataDir, 'places.yaml'), serializePlacesYaml([]), 'utf8');
+
+    const distDir = path.join(dir, 'dist');
+    const distRecipesDir = path.join(distDir, 'recipes');
+    await mkdir(distRecipesDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+
+    await writeFile(
+      path.join(distRecipesDir, 'catalog.json'),
+      JSON.stringify({
+        recipes: [
+          {
+            slug: 'heirloom-apple-pie',
+            title: 'Heirloom Apple Pie',
+            summary: 'Autumn orchard pie enjoyed by Sidney Jones.',
+            ingredients: [
+              { quantity: '6', unit: 'cups', item: 'tart apples </script>', note: 'sliced by Sidney Jones' },
+            ],
+            steps: [{ instruction: 'Bake at 400F until golden.', note: 'Serve warm' }],
+            prep_minutes: 25,
+            cook_minutes: 50,
+            servings: '8 slices',
+            course: 'dessert',
+            tags: ['heirloom', 'pie'],
+            attributed_person_id: 'p_clara',
+          },
+          {
+            slug: 'living-attributed-stew',
+            title: 'Sidney Jones Winter Stew',
+            summary: 'Hearty winter stew.',
+            ingredients: ['2 cups broth'],
+            steps: ['Simmer 1 hour.'],
+            prep_minutes: 15,
+            cook_minutes: 60,
+            course: 'main',
+            attributed_person_id: 'p_living',
+          },
+          {
+            slug: 'sidney-jones-birthday-cake',
+            title: 'Birthday Cake',
+            summary: 'Simple vanilla cake.',
+            ingredients: ['2 cups flour'],
+            steps: ['Bake 30 minutes.'],
+            course: 'dessert',
+          },
+          {
+            slug: 'unverified-author-bread',
+            title: 'Farmhouse Loaf',
+            summary: 'Crusty sourdough.',
+            ingredients: ['3 cups flour'],
+            steps: ['Bake at 450F.'],
+            course: 'bread',
+            attributed_person_name: 'Jordan Alder',
+          },
+        ],
+      }),
+      'utf8'
+    );
+
+    const smallPng = Buffer.alloc(4096, 1);
+    const res = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      baseUrl: '/alder/',
+      canonicalOrigin: 'https://archive.example.com',
+      referenceYear: 2026,
+      rasterizeSvg: async () => smallPng,
+    });
+
+    expect(res.recipeRoutesWritten).toBe(4);
+    expect(res.sitemapWritten).toBe(true);
+    expect(await exists(path.join(distRecipesDir, 'index.html'))).toBe(true);
+    expect(await exists(path.join(distRecipesDir, 'heirloom-apple-pie', 'index.html'))).toBe(true);
+    expect(await exists(path.join(distRecipesDir, 'living-attributed-stew', 'index.html'))).toBe(true);
+
+    // 1. sitemap.xml includes safe recipes and excludes living-attributed and living-slug recipes
+    const sitemap = await readFile(path.join(distDir, 'sitemap.xml'), 'utf8');
+    expect(sitemap).toContain('<loc>https://archive.example.com/alder/recipes</loc>');
+    expect(sitemap).toContain('<loc>https://archive.example.com/alder/recipes/heirloom-apple-pie</loc>');
+    expect(sitemap).toContain('<loc>https://archive.example.com/alder/recipes/unverified-author-bread</loc>');
+    expect(sitemap).not.toContain('living-attributed-stew');
+    expect(sitemap).not.toContain('sidney-jones-birthday-cake');
+    expect(sitemap).not.toContain('sidney-jones');
+
+    // 2. Deceased-attributed recipe HTML emits Schema.org Recipe JSON-LD with escaped script tags and scrubbed living names
+    const pieHtml = await readFile(path.join(distRecipesDir, 'heirloom-apple-pie', 'index.html'), 'utf8');
+    expect(pieHtml).not.toContain('Sidney Jones');
+    const pieLdMatch = pieHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    expect(pieLdMatch?.[1]).toBeDefined();
+    expect(pieLdMatch?.[1]).not.toContain('</script>');
+    expect(pieLdMatch?.[1]).toContain('\\u003c/script\\u003e');
+    const pieLd = JSON.parse(pieLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(pieLd['@type']).toBe('Recipe');
+    expect(pieLd['name']).toBe('Heirloom Apple Pie');
+    expect(pieLd['prepTime']).toBe('PT25M');
+    expect(pieLd['cookTime']).toBe('PT50M');
+    expect(pieLd['totalTime']).toBe('PT1H15M');
+    expect(pieLd['recipeYield']).toBe('8 slices');
+    expect(pieLd['recipeCategory']).toBe('Dessert');
+    expect(pieLd['keywords']).toBe('heirloom, pie');
+    expect(pieLd['author']).toEqual({ '@type': 'Person', name: 'Clara Alder' });
+    expect(pieLd['recipeIngredient']).toEqual(['6 cups tart apples </script>, sliced by Living']);
+    expect(pieLd['recipeInstructions']).toEqual([
+      { '@type': 'HowToStep', text: 'Bake at 400F until golden. (Serve warm)' },
+    ]);
+
+    // 3. Living-attributed recipe HTML scrubs living name and omits author from Recipe JSON-LD
+    const stewHtml = await readFile(
+      path.join(distRecipesDir, 'living-attributed-stew', 'index.html'),
+      'utf8'
+    );
+    expect(stewHtml).not.toContain('Sidney Jones');
+    const stewLdMatch = stewHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    const stewLd = JSON.parse(stewLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(stewLd['@type']).toBe('Recipe');
+    expect(stewLd['author']).toBeUndefined();
+    expect(stewLd['prepTime']).toBe('PT15M');
+    expect(stewLd['cookTime']).toBe('PT1H');
+    expect(stewLd['totalTime']).toBe('PT1H15M');
+
+    // 4. Unverified attributed_person_name without a verified deceased RawPerson must NOT populate Recipe JSON-LD author
+    const unverifiedHtml = await readFile(
+      path.join(distRecipesDir, 'unverified-author-bread', 'index.html'),
+      'utf8'
+    );
+    expect(unverifiedHtml).not.toContain('Jordan Alder');
+    const unverifiedLdMatch = unverifiedHtml.match(
+      /<script type="application\/ld\+json">([\s\S]*?)<\/script>/
+    );
+    const unverifiedLd = JSON.parse(unverifiedLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(unverifiedLd['@type']).toBe('Recipe');
+    expect(unverifiedLd['author']).toBeUndefined();
+  });
 });

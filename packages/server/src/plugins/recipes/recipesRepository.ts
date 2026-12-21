@@ -55,6 +55,14 @@ export interface RecipeListFacets {
   readonly tags: readonly string[];
 }
 
+export interface RecipeSitemapEntry {
+  readonly slug: string;
+  readonly title: string;
+  readonly attributed_person_id: string | null;
+  readonly updated_at: string;
+  readonly version: number;
+}
+
 export interface ListRecipesResult {
   readonly items: readonly RecipeListItem[];
   readonly total: number;
@@ -162,6 +170,7 @@ export interface RecipesRepository {
   getRecipeBySlug(slug: string): Promise<RecipeRecord | null>;
   getRecipeBySlugOrId(slugOrId: string): Promise<RecipeRecord | null>;
   listRecipes(query?: ListRecipesQuery): Promise<ListRecipesResult>;
+  listActiveSitemapEntries(): Promise<readonly RecipeSitemapEntry[]>;
   getCatalogFacets(): Promise<RecipeListFacets>;
   countActiveRecipes(): Promise<number>;
   updateRecipe(input: UpdateRecipeRepoInput): Promise<UpdateRecipeOutcome>;

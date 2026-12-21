@@ -11,6 +11,7 @@ import {
   matchesRecipeSearchQuery,
   type RecipeActorIdentity,
   type RecipeListFacets,
+  type RecipeSitemapEntry,
   type RecipesRepository,
   type SoftDeleteRecipeCommentRepoInput,
   type SoftDeleteRecipePhotoResult,
@@ -286,6 +287,24 @@ export class InMemoryRecipesRepository implements RecipesRepository {
       total: filtered.length,
       facets,
     };
+  }
+
+  async listActiveSitemapEntries(): Promise<readonly RecipeSitemapEntry[]> {
+    const entries: RecipeSitemapEntry[] = [];
+    for (const recipe of this.recipes.values()) {
+      if (recipe.deleted_at !== null) {
+        continue;
+      }
+      entries.push({
+        slug: recipe.slug,
+        title: recipe.title,
+        attributed_person_id: recipe.attributed_person_id,
+        updated_at: recipe.updated_at,
+        version: recipe.version,
+      });
+    }
+    entries.sort((a, b) => a.slug.localeCompare(b.slug));
+    return entries;
   }
 
   async countActiveRecipes(): Promise<number> {

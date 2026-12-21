@@ -2,6 +2,7 @@ import {
   isOgPersonRedacted,
   parseEntityPayload,
   type RawPerson,
+  type SeoRecipeJsonLdInput,
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
@@ -89,6 +90,52 @@ export async function resolveRecipesOgContent(
   const finalRedacted = attributedPersonRedacted || titleContainedLivingName;
   const coverMediaKey = !finalRedacted ? (photo?.r2_key ?? null) : null;
 
+  const scrubField = (value: string): string =>
+    livingPattern ? scrubLivingNames(value, livingPattern).trim() : value.trim();
+  const scrubbedIngredients = recipe.ingredients
+    .map((ing) => {
+      const item = scrubField(ing.item);
+      if (!item) {
+        return null;
+      }
+      return {
+        quantity: scrubField(ing.quantity),
+        unit: scrubField(ing.unit),
+        item,
+        note: scrubField(ing.note),
+        group: scrubField(ing.group),
+      };
+    })
+    .filter((ing): ing is NonNullable<typeof ing> => ing !== null);
+  const scrubbedSteps = recipe.steps
+    .map((step) => {
+      const instruction = scrubField(step.instruction);
+      if (!instruction) {
+        return null;
+      }
+      return {
+        instruction,
+        note: scrubField(step.note),
+      };
+    })
+    .filter((step): step is NonNullable<typeof step> => step !== null);
+  const scrubbedServings = recipe.servings ? scrubField(recipe.servings) : null;
+  const scrubbedTags = recipe.tags.map((tag) => scrubField(tag)).filter((tag) => tag.length > 0);
+  const recipeJsonLd: SeoRecipeJsonLdInput = {
+    title: scrubbedTitle,
+    description: scrubbedSummary,
+    ingredients: scrubbedIngredients,
+    steps: scrubbedSteps,
+    prepMinutes: recipe.prep_minutes,
+    cookMinutes: recipe.cook_minutes,
+    servings: scrubbedServings,
+    course: recipe.course,
+    tags: scrubbedTags,
+    authorPerson: finalRedacted ? null : attributedPerson,
+    authorName: finalRedacted ? null : attributedPersonName,
+    authorRedacted: finalRedacted,
+  };
+
   return {
     title: scrubbedTitle,
     summary: scrubbedSummary,
@@ -99,5 +146,6 @@ export async function resolveRecipesOgContent(
     sourceEra: recipe.source_era,
     course: recipe.course,
     coverMediaKey,
+    recipeJsonLd,
   };
 }

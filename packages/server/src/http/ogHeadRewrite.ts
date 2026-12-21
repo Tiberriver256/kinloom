@@ -18,6 +18,7 @@ import {
   resolveBrandSpec,
   resolveRouteOgMetadata,
   resolveSeoCanonicalOrigin,
+  type SeoRecipeJsonLdInput,
 } from '@kinloom/core';
 import { sanitizeNextPath } from '../services/authService.js';
 import {
@@ -781,6 +782,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   let toPerson: RawPerson | null = null;
   let story: OgStoryMetadataInput | null = null;
   let recipe: OgRecipeMetadataInput | null = null;
+  let recipeJsonLd: SeoRecipeJsonLdInput | null = null;
 
   if (route.kind === 'person' && route.id) {
     person = await lookupOgPersonEntity(entityStore, route.id);
@@ -840,16 +842,30 @@ export async function resolveRouteHeadTagsBlock(params: {
       const extraRedacted = Boolean(
         attributedPerson && isOgPersonRedacted(attributedPerson, siteConfig.privacy, refYear)
       );
+      const isAuthorRedacted = resolvedRecipe.attributedPersonRedacted || extraRedacted;
       recipe = {
         slug: route.slug,
         title: resolvedRecipe.title,
         summary: resolvedRecipe.summary,
-        attributedPersonName: extraRedacted ? null : resolvedRecipe.attributedPersonName,
-        attributedPerson: extraRedacted ? null : attributedPerson,
-        attributedPersonRedacted: resolvedRecipe.attributedPersonRedacted || extraRedacted,
+        attributedPersonName: isAuthorRedacted ? null : resolvedRecipe.attributedPersonName,
+        attributedPerson: isAuthorRedacted ? null : attributedPerson,
+        attributedPersonRedacted: isAuthorRedacted,
         sourceEra: resolvedRecipe.sourceEra,
         course: resolvedRecipe.course,
       };
+      if (resolvedRecipe.recipeJsonLd) {
+        const finalAuthorRedacted = isAuthorRedacted || resolvedRecipe.recipeJsonLd.authorRedacted === true;
+        recipeJsonLd = {
+          ...resolvedRecipe.recipeJsonLd,
+          authorPerson: finalAuthorRedacted
+            ? null
+            : (attributedPerson ?? resolvedRecipe.recipeJsonLd.authorPerson ?? null),
+          authorName: finalAuthorRedacted
+            ? null
+            : (resolvedRecipe.attributedPersonName ?? resolvedRecipe.recipeJsonLd.authorName ?? null),
+          authorRedacted: finalAuthorRedacted,
+        };
+      }
     }
   }
 
@@ -880,6 +896,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     canonicalUrl,
     person,
     place,
+    recipe: recipeJsonLd,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
     imageUrl: absoluteImageUrl,
   });

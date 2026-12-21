@@ -756,5 +756,70 @@ export function runRecipesRepositoryContractSuite(
         await dispose?.();
       }
     }, 30_000);
+
+    it('lists active sitemap entries sorted by slug, excludes soft-deleted recipes, and reflects updates', async () => {
+      const { repo, dispose } = await createRepo();
+      try {
+        const actor = { id: 'clara@archive.example.test', name: 'Clara Alder' };
+        expect(await repo.listActiveSitemapEntries()).toEqual([]);
+
+        const b = await repo.createRecipe({
+          id: 'rec_sm_b',
+          data: CreateRecipeInputSchema.parse({ title: 'Zesty Lemon Bars', slug: 'zesty-lemon-bars' }),
+          actor,
+          nowIso: '2026-11-27T10:00:00.000Z',
+        });
+        const a = await repo.createRecipe({
+          id: 'rec_sm_a',
+          data: CreateRecipeInputSchema.parse({ title: 'Apple Crisp', slug: 'apple-crisp' }),
+          actor,
+          nowIso: '2026-11-27T10:01:00.000Z',
+        });
+
+        expect(await repo.listActiveSitemapEntries()).toEqual([
+          {
+            slug: 'apple-crisp',
+            title: 'Apple Crisp',
+            attributed_person_id: null,
+            updated_at: '2026-11-27T10:01:00.000Z',
+            version: 1,
+          },
+          {
+            slug: 'zesty-lemon-bars',
+            title: 'Zesty Lemon Bars',
+            attributed_person_id: null,
+            updated_at: '2026-11-27T10:00:00.000Z',
+            version: 1,
+          },
+        ]);
+
+        await repo.updateRecipe({
+          id: a.id,
+          data: {
+            ...CreateRecipeInputSchema.parse({
+              title: 'Apple Crisp',
+              slug: 'apple-crisp',
+              summary: 'Updated',
+            }),
+            expected_version: 1,
+          },
+          actor,
+          nowIso: '2026-11-27T11:00:00.000Z',
+        });
+        await repo.softDeleteRecipe(b.id, '2026-11-27T11:05:00.000Z', actor);
+
+        expect(await repo.listActiveSitemapEntries()).toEqual([
+          {
+            slug: 'apple-crisp',
+            title: 'Apple Crisp',
+            attributed_person_id: null,
+            updated_at: '2026-11-27T11:00:00.000Z',
+            version: 2,
+          },
+        ]);
+      } finally {
+        await dispose?.();
+      }
+    });
   });
 }

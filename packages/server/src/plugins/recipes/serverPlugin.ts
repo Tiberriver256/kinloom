@@ -2,7 +2,14 @@ import type {
   KinloomServerPluginReadonlySettingsContext,
   KinloomServerPluginStatusContext,
 } from '@kinloom/core';
-import type { KinloomServerPlugin, PluginOgResolveContext } from '../../http/pluginLifecycle.js';
+import { sha256Hex } from '../../crypto.js';
+import type {
+  KinloomServerPlugin,
+  PluginOgResolveContext,
+  PluginSitemapRoutesContext,
+  PluginSitemapRoutesResult,
+} from '../../http/pluginLifecycle.js';
+import { compileLivingNamePatternFromStore } from '../../services/livingPrivacy.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { createRecipesHttpRoutes } from './httpRoutes.js';
 import { RECIPES_PLUGIN_MIGRATIONS } from './migrations.js';
@@ -13,7 +20,11 @@ import {
   getRecipesStatus,
   mergeRecipesSettings,
 } from './pluginSettings.js';
-import { createRecipesRuntimeContext, type RecipesServerPluginOptions } from './runtimeContext.js';
+import {
+  createRecipesRuntimeContext,
+  isMissingRecipesTableError,
+  type RecipesServerPluginOptions,
+} from './runtimeContext.js';
 import { RECIPES_DATABASE_NAMESPACE, RECIPES_PLUGIN_ID } from './schemas.js';
 
 export {
@@ -98,5 +109,66 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
       runtime.cachedSettings = mergeRecipesSettings(runtime.initialSettings, event.values);
     },
     resolveOgContent: (ctx: PluginOgResolveContext) => resolveRecipesOgContent(runtime, ctx),
+    async listPublicSitemapRoutes(
+      ctx: PluginSitemapRoutesContext
+    ): Promise<PluginSitemapRoutesResult | null> {
+      if (ctx.mode !== 'public') {
+        return null;
+      }
+      const repo = runtime.resolveOgRepository(ctx);
+      const refYear =
+        ctx.siteConfig.privacy.referenceYear ?? ctx.clock?.currentYear() ?? new Date().getUTCFullYear();
+      try {
+        const [entries, livingIds] = await Promise.all([
+          repo.listActiveSitemapEntries(),
+          ctx.ports.repository.getLivingPersonIds(),
+        ]);
+        const livingPattern =
+          livingIds.size > 0
+            ? await compileLivingNamePatternFromStore(
+                ctx.ports.repository,
+                ctx.siteConfig,
+                refYear,
+                livingIds
+              )
+            : null;
+        // compileLivingNamePattern uses case-sensitive 'gu'; slugs are lowercase, so derive a case-insensitive matcher.
+        const caseInsensitiveLivingPattern = livingPattern ? new RegExp(livingPattern.source, 'giu') : null;
+        const matchesLivingName = (text: string): boolean => {
+          if (!caseInsensitiveLivingPattern || !text) {
+            return false;
+          }
+          caseInsensitiveLivingPattern.lastIndex = 0;
+          return caseInsensitiveLivingPattern.test(text);
+        };
+        const safeEntries = entries.filter((entry) => {
+          if (entry.attributed_person_id !== null && livingIds.has(entry.attributed_person_id)) {
+            return false;
+          }
+          if (matchesLivingName(entry.title)) {
+            return false;
+          }
+          if (matchesLivingName(entry.slug.replaceAll(/[-_]+/g, ' '))) {
+            return false;
+          }
+          return true;
+        });
+        const routes = [
+          '/recipes',
+          ...safeEntries.map((entry) => `/recipes/${encodeURIComponent(entry.slug)}`),
+        ];
+        const watermarkRaw =
+          safeEntries.length === 0
+            ? '0'
+            : `${safeEntries.length}:${safeEntries.map((entry) => `${entry.slug}@${entry.version}:${entry.updated_at}`).join('|')}`;
+        const watermark = safeEntries.length === 0 ? '0' : (await sha256Hex(watermarkRaw)).slice(0, 16);
+        return { routes, watermark };
+      } catch (err) {
+        if (isMissingRecipesTableError(err)) {
+          return null;
+        }
+        throw err;
+      }
+    },
   };
 }

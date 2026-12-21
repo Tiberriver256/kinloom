@@ -671,4 +671,70 @@ describe('mode-aware /robots.txt and X-Robots-Tag crawler policy', () => {
     );
     expect(customRes.headers.get('x-robots-tag')).toBe('noindex, noarchive');
   });
+
+  it('merges plugin sitemap routes, updates ETag on plugin watermark change, and isolates plugin sitemap errors', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    let watermark = 'v1';
+    let pluginRoutes = ['/recipes', '/recipes/apple-pie'];
+    const reportedErrors: Array<{ pluginId: string; error: unknown }> = [];
+
+    ports.plugins = [
+      {
+        id: 'test-sitemap-plugin',
+        name: 'Test Sitemap Plugin',
+        version: '1.0.0',
+        routes: [],
+        listPublicSitemapRoutes: () => ({
+          routes: pluginRoutes,
+          watermark,
+        }),
+      },
+      {
+        id: 'failing-sitemap-plugin',
+        name: 'Failing Sitemap Plugin',
+        version: '1.0.0',
+        routes: [],
+        listPublicSitemapRoutes: () => {
+          throw new Error('simulated plugin sitemap failure');
+        },
+      },
+    ];
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret,
+      mode: 'public',
+      onPluginError: (pluginId, error) => {
+        reportedErrors.push({ pluginId, error });
+      },
+    });
+
+    const res1 = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(res1.status).toBe(200);
+    const etag1 = res1.headers.get('etag');
+    const xml1 = await res1.text();
+    expect(xml1).toContain(`<loc>${origin}/recipes</loc>`);
+    expect(xml1).toContain(`<loc>${origin}/recipes/apple-pie</loc>`);
+    expect(reportedErrors.some((e) => e.pluginId === 'failing-sitemap-plugin')).toBe(true);
+
+    // Updating plugin watermark and routes busts cache, produces a new ETag, and drops protocol-relative / traversal routes
+    watermark = 'v2';
+    pluginRoutes = [
+      '/recipes',
+      '/recipes/apple-pie',
+      '/recipes/plum-jam',
+      '//evil.example/phish',
+      '/recipes/../admin',
+    ];
+    const res2 = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(res2.status).toBe(200);
+    const etag2 = res2.headers.get('etag');
+    const xml2 = await res2.text();
+    expect(etag2).not.toBe(etag1);
+    expect(xml2).toContain(`<loc>${origin}/recipes/plum-jam</loc>`);
+    expect(xml2).not.toContain('evil.example');
+    expect(xml2).not.toContain('/admin');
+  });
 });

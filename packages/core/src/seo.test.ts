@@ -5,6 +5,7 @@ import {
   buildCanonicalRouteUrl,
   buildPersonJsonLd,
   buildPlaceJsonLd,
+  buildRecipeJsonLd,
   buildRouteJsonLd,
   buildSitemapXml,
   buildWebSiteJsonLd,
@@ -597,5 +598,196 @@ describe('XSS-safe JSON-LD serialization and Schema.org builders', () => {
     expect(xml).toContain('/place/harbor-ohio');
     expect(xml).not.toContain('sidney-jones');
     expect(xml).not.toContain('oak-lane');
+  });
+});
+
+describe('Schema.org Recipe JSON-LD builders', () => {
+  it('emits valid Schema.org Recipe JSON-LD with ISO 8601 durations, HowToStep instructions, ingredients, category, keywords, and deceased author', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const deceased = makePerson({
+      id: 'per_clara_alder',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+      birth_edtf: '1875',
+      death_edtf: '1952',
+    });
+
+    const jsonLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'recipe', slug: 'heirloom-apple-pie' },
+      canonicalUrl: 'https://archive.example.com/recipes/heirloom-apple-pie',
+      imageUrl: 'https://archive.example.com/og/recipe/heirloom-apple-pie.png',
+      referenceYear: 2026,
+      recipe: {
+        title: 'Heirloom Apple Pie',
+        description: 'Flaky lattice pie baked every autumn.',
+        ingredients: [
+          { quantity: '6', unit: 'cups', item: 'tart apples', note: 'peeled and sliced' },
+          { quantity: '1', unit: 'tsp', item: 'cinnamon' },
+          '2 tbsp cold butter',
+          { item: '   ' },
+        ],
+        steps: [
+          { instruction: 'Toss sliced apples with cinnamon and sugar.', note: 'Use tart orchard apples' },
+          'Bake at 400F until golden and bubbling.',
+          { instruction: '   ' },
+        ],
+        prepMinutes: 30,
+        cookMinutes: 60,
+        servings: '8 slices',
+        course: 'dessert',
+        tags: ['heirloom', 'pie', 'Heirloom', 'autumn', '  '],
+        authorPerson: deceased,
+      },
+    });
+
+    expect(jsonLd).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'Recipe',
+      name: 'Heirloom Apple Pie',
+      url: 'https://archive.example.com/recipes/heirloom-apple-pie',
+      description: 'Flaky lattice pie baked every autumn.',
+      image: 'https://archive.example.com/og/recipe/heirloom-apple-pie.png',
+      author: {
+        '@type': 'Person',
+        name: 'Clara Alder',
+      },
+      prepTime: 'PT30M',
+      cookTime: 'PT1H',
+      totalTime: 'PT1H30M',
+      recipeYield: '8 slices',
+      recipeCategory: 'Dessert',
+      keywords: 'heirloom, pie, autumn',
+      recipeIngredient: ['6 cups tart apples, peeled and sliced', '1 tsp cinnamon', '2 tbsp cold butter'],
+      recipeInstructions: [
+        {
+          '@type': 'HowToStep',
+          text: 'Toss sliced apples with cinnamon and sugar. (Use tart orchard apples)',
+        },
+        { '@type': 'HowToStep', text: 'Bake at 400F until golden and bubbling.' },
+      ],
+    });
+    expect(jsonLd['nutrition']).toBeUndefined();
+    expect(jsonLd['aggregateRating']).toBeUndefined();
+  });
+
+  it('omits author fail-closed for living, undated, or redacted attributions and falls back cleanly on blank titles', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const living = makePerson({
+      id: 'per_sidney',
+      full_name: 'Sidney Jones',
+      is_living: true,
+      birth_edtf: '1988',
+      death_edtf: '',
+    });
+    const undated = makePerson({
+      id: 'per_undated',
+      full_name: 'Alex Garcia',
+      is_living: false,
+      birth_edtf: '',
+      death_edtf: '',
+    });
+
+    const livingRecipeLd = buildRecipeJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/recipes/sunday-bread',
+      referenceYear: 2026,
+      recipe: {
+        title: 'Sunday Bread',
+        prepMinutes: 15,
+        cookMinutes: 0,
+        course: 'other',
+        authorPerson: living,
+        authorName: 'Sidney Jones',
+      },
+    });
+    expect(livingRecipeLd).not.toBeNull();
+    expect(livingRecipeLd?.['author']).toBeUndefined();
+    expect(livingRecipeLd?.['prepTime']).toBe('PT15M');
+    expect(livingRecipeLd?.['cookTime']).toBeUndefined();
+    expect(livingRecipeLd?.['totalTime']).toBe('PT15M');
+    expect(livingRecipeLd?.['recipeCategory']).toBeUndefined();
+
+    const undatedRecipeLd = buildRecipeJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/recipes/soup',
+      referenceYear: 2026,
+      recipe: {
+        title: 'Winter Soup',
+        authorPerson: undated,
+      },
+    });
+    expect(undatedRecipeLd?.['author']).toBeUndefined();
+
+    const redactedFlagLd = buildRecipeJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/recipes/cake',
+      recipe: {
+        title: 'Spice Cake',
+        authorName: 'Should Be Omitted',
+        authorRedacted: true,
+      },
+    });
+    expect(redactedFlagLd?.['author']).toBeUndefined();
+
+    // Unverified authorName without a verified deceased authorPerson must fail closed and omit author.
+    const unverifiedAuthorLd = buildRecipeJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/recipes/unverified-cake',
+      referenceYear: 2026,
+      recipe: {
+        title: 'Unverified Cake',
+        authorName: 'Jordan Alder',
+      },
+    });
+    expect(unverifiedAuthorLd?.['author']).toBeUndefined();
+
+    // Redacted 'Living' full_name on a person must also omit author.
+    const livingPlaceholderPerson = makePerson({
+      id: 'per_placeholder',
+      full_name: 'Living',
+      is_living: false,
+      birth_edtf: '1880',
+      death_edtf: '1950',
+    });
+    const placeholderAuthorLd = buildRecipeJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/recipes/placeholder-cake',
+      referenceYear: 2026,
+      recipe: {
+        title: 'Placeholder Cake',
+        authorPerson: livingPlaceholderPerson,
+      },
+    });
+    expect(placeholderAuthorLd?.['author']).toBeUndefined();
+
+    const blankTitleFallback = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'recipe', slug: 'blank' },
+      canonicalUrl: 'https://archive.example.com/recipes/blank',
+      recipe: { title: '   ' },
+    });
+    expect(blankTitleFallback['@type']).toBe('WebSite');
+  });
+
+  it('escapes script-terminating characters in recipe ingredients and steps via renderJsonLdScriptTag', () => {
+    const ld = buildRecipeJsonLd({
+      canonicalUrl: 'https://archive.example.com/recipes/xss-tart',
+      recipe: {
+        title: 'Tart </script><img src=x>',
+        ingredients: [{ quantity: '1', unit: 'cup', item: 'sugar & </script> spice' }],
+        steps: [{ instruction: 'Stir well\u2028 </script> before baking.' }],
+      },
+    });
+    expect(ld).not.toBeNull();
+    const tag = renderJsonLdScriptTag(ld ?? {});
+    expect(tag).not.toContain('</script><img');
+    expect(tag).toContain('\\u003c/script\\u003e');
+    expect(tag).toContain('\\u0026');
+    expect(tag).toContain('\\u2028');
+    const jsonMatch = tag.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    const parsed = JSON.parse(jsonMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(parsed['@type']).toBe('Recipe');
+    expect(parsed['name']).toBe('Tart </script><img src=x>');
   });
 });

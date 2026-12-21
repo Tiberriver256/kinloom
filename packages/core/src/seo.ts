@@ -83,12 +83,57 @@ export interface BuildPlaceJsonLdOptions {
   readonly imageUrl?: string | undefined;
 }
 
+export interface SeoRecipeIngredientObject {
+  readonly quantity?: string | null | undefined;
+  readonly unit?: string | null | undefined;
+  readonly item: string;
+  readonly note?: string | null | undefined;
+  readonly group?: string | null | undefined;
+}
+
+export type SeoRecipeIngredientInput = string | SeoRecipeIngredientObject;
+
+export interface SeoRecipeStepObject {
+  readonly instruction: string;
+  readonly note?: string | null | undefined;
+}
+
+export type SeoRecipeStepInput = string | SeoRecipeStepObject;
+
+export interface SeoRecipeJsonLdInput {
+  readonly title: string;
+  readonly description?: string | null | undefined;
+  readonly ingredients?: readonly SeoRecipeIngredientInput[] | undefined;
+  readonly steps?: readonly SeoRecipeStepInput[] | undefined;
+  readonly prepMinutes?: number | null | undefined;
+  readonly cookMinutes?: number | null | undefined;
+  readonly servings?: string | null | undefined;
+  readonly course?: string | null | undefined;
+  readonly tags?: readonly string[] | undefined;
+  /** Optional raw person record for recipe attribution; evaluated fail-closed via `isPersonPubliclyIndexable`. */
+  readonly authorPerson?: RawPerson | null | undefined;
+  /** Pre-filtered deceased author display name (omitted when `authorRedacted` is true or `authorPerson` is living). */
+  readonly authorName?: string | null | undefined;
+  /** True when the attributed person was living or redacted; forces omission of `author`. */
+  readonly authorRedacted?: boolean | undefined;
+}
+
+export interface BuildRecipeJsonLdOptions {
+  readonly recipe: SeoRecipeJsonLdInput;
+  readonly canonicalUrl: string;
+  readonly siteConfig?: KinloomSiteConfig | null | undefined;
+  readonly privacyConfig?: Partial<PrivacyConfig> | undefined;
+  readonly referenceYear?: number | undefined;
+  readonly imageUrl?: string | undefined;
+}
+
 export interface BuildRouteJsonLdOptions {
   readonly siteConfig?: KinloomSiteConfig | null | undefined;
   readonly route: SeoRouteDescriptor;
   readonly canonicalUrl: string;
   readonly person?: RawPerson | null | undefined;
   readonly place?: Place | null | undefined;
+  readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
   readonly privacyConfig?: Partial<PrivacyConfig> | undefined;
   readonly referenceYear?: number | undefined;
   readonly imageUrl?: string | undefined;
@@ -549,13 +594,193 @@ export function buildPlaceJsonLd(options: BuildPlaceJsonLdOptions): Record<strin
   };
 }
 
+const RECIPE_COURSE_CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  breakfast: 'Breakfast',
+  appetizer: 'Appetizer',
+  soup_salad: 'Soup & Salad',
+  main: 'Main Dish',
+  side: 'Side Dish',
+  bread: 'Bread & Baking',
+  dessert: 'Dessert',
+  beverage: 'Beverage',
+  preserve: 'Preserve & Pantry',
+};
+
+function formatIso8601DurationMinutes(minutes: number | null | undefined): string | null {
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes)) {
+    return null;
+  }
+  const rounded = Math.floor(minutes);
+  if (rounded <= 0) {
+    return null;
+  }
+  const hours = Math.floor(rounded / 60);
+  const remainingMinutes = rounded % 60;
+  if (hours > 0 && remainingMinutes > 0) {
+    return `PT${hours}H${remainingMinutes}M`;
+  }
+  if (hours > 0) {
+    return `PT${hours}H`;
+  }
+  return `PT${remainingMinutes}M`;
+}
+
+function formatRecipeIngredient(ingredient: SeoRecipeIngredientInput): string | null {
+  if (typeof ingredient === 'string') {
+    const trimmed = ingredient.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  const item = ingredient.item.trim();
+  if (!item) {
+    return null;
+  }
+  const quantity = ingredient.quantity?.trim() ?? '';
+  const unit = ingredient.unit?.trim() ?? '';
+  const note = ingredient.note?.trim() ?? '';
+  const main = [quantity, unit, item].filter((part) => part.length > 0).join(' ');
+  return note ? `${main}, ${note}` : main;
+}
+
+function formatRecipeStep(step: SeoRecipeStepInput): Record<string, unknown> | null {
+  if (typeof step === 'string') {
+    const trimmed = step.trim();
+    return trimmed.length > 0 ? { '@type': 'HowToStep', text: trimmed } : null;
+  }
+  const instruction = step.instruction.trim();
+  if (!instruction) {
+    return null;
+  }
+  const note = step.note?.trim() ?? '';
+  const text = note ? `${instruction} (${note})` : instruction;
+  return { '@type': 'HowToStep', text };
+}
+
+function resolveRecipeCategory(course: string | null | undefined): string | null {
+  const trimmed = course?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const lowered = trimmed.toLowerCase();
+  if (lowered === 'other') {
+    return null;
+  }
+  return RECIPE_COURSE_CATEGORY_LABELS[lowered] ?? trimmed;
+}
+
+/**
+ * Builds a Schema.org `Recipe` JSON-LD object for a public heirloom recipe route,
+ * or returns `null` when the recipe has no usable title.
+ *
+ * @remarks
+ * Living-person privacy filter: `author` is evaluated fail-closed via
+ * {@link isPersonPubliclyIndexable} whenever `authorPerson` is provided, and omitted
+ * whenever `authorRedacted` is true or the attributed person is living or undated
+ * without a death record. Callers must scrub living names from text fields via
+ * `scrubLivingNames` prior to emission. Nutrition facts and ratings are intentionally
+ * omitted.
+ */
+export function buildRecipeJsonLd(options: BuildRecipeJsonLdOptions): Record<string, unknown> | null {
+  const { recipe } = options;
+  const name = recipe.title.trim();
+  if (!name) {
+    return null;
+  }
+
+  const description = recipe.description?.trim() || '';
+  const imageUrl = options.imageUrl?.trim() || '';
+
+  const recipeIngredient: string[] = [];
+  if (recipe.ingredients) {
+    for (const ingredient of recipe.ingredients) {
+      const formatted = formatRecipeIngredient(ingredient);
+      if (formatted) {
+        recipeIngredient.push(formatted);
+      }
+    }
+  }
+
+  const recipeInstructions: Record<string, unknown>[] = [];
+  if (recipe.steps) {
+    for (const step of recipe.steps) {
+      const formatted = formatRecipeStep(step);
+      if (formatted) {
+        recipeInstructions.push(formatted);
+      }
+    }
+  }
+
+  const prepMinutes =
+    typeof recipe.prepMinutes === 'number' && Number.isFinite(recipe.prepMinutes) && recipe.prepMinutes > 0
+      ? Math.floor(recipe.prepMinutes)
+      : 0;
+  const cookMinutes =
+    typeof recipe.cookMinutes === 'number' && Number.isFinite(recipe.cookMinutes) && recipe.cookMinutes > 0
+      ? Math.floor(recipe.cookMinutes)
+      : 0;
+  const prepTime = formatIso8601DurationMinutes(prepMinutes);
+  const cookTime = formatIso8601DurationMinutes(cookMinutes);
+  const totalTime =
+    prepMinutes > 0 || cookMinutes > 0 ? formatIso8601DurationMinutes(prepMinutes + cookMinutes) : null;
+
+  const recipeYield = recipe.servings?.trim() || '';
+  const recipeCategory = resolveRecipeCategory(recipe.course);
+
+  let keywords = '';
+  if (recipe.tags && recipe.tags.length > 0) {
+    const seenTags = new Set<string>();
+    const cleanTags: string[] = [];
+    for (const rawTag of recipe.tags) {
+      const trimmed = rawTag.trim();
+      const dedupeKey = trimmed.toLowerCase();
+      if (trimmed.length > 0 && !seenTags.has(dedupeKey)) {
+        seenTags.add(dedupeKey);
+        cleanTags.push(trimmed);
+      }
+    }
+    keywords = cleanTags.join(', ');
+  }
+
+  const privacy = options.privacyConfig ?? options.siteConfig?.privacy;
+  const referenceYear = options.referenceYear ?? privacy?.referenceYear;
+  let authorName: string | null = null;
+  if (
+    recipe.authorRedacted !== true &&
+    recipe.authorPerson &&
+    isPersonPubliclyIndexable(recipe.authorPerson, privacy, referenceYear)
+  ) {
+    const candidate = recipe.authorPerson.full_name.trim() || recipe.authorName?.trim() || null;
+    if (candidate && candidate.toLowerCase() !== 'living') {
+      authorName = candidate;
+    }
+  }
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Recipe',
+    name,
+    url: options.canonicalUrl,
+    ...(description ? { description } : {}),
+    ...(imageUrl ? { image: imageUrl } : {}),
+    ...(authorName ? { author: { '@type': 'Person', name: authorName } } : {}),
+    ...(prepTime ? { prepTime } : {}),
+    ...(cookTime ? { cookTime } : {}),
+    ...(totalTime ? { totalTime } : {}),
+    ...(recipeYield ? { recipeYield } : {}),
+    ...(recipeCategory ? { recipeCategory } : {}),
+    ...(keywords ? { keywords } : {}),
+    ...(recipeIngredient.length > 0 ? { recipeIngredient } : {}),
+    ...(recipeInstructions.length > 0 ? { recipeInstructions } : {}),
+  };
+}
+
 /**
  * Builds route-appropriate Schema.org JSON-LD for public HTML routes (`/`, `/tree`,
- * `/map`, `/kinship`, deceased `/person/:slug`, and `/place/:slug`).
+ * `/map`, `/kinship`, deceased `/person/:slug`, `/place/:slug`, and `/recipes/:slug`).
  *
  * @remarks
  * Living-person privacy filter: living or undated people without a death record never
- * produce `Person` JSON-LD and fall back to generic `WebSite` JSON-LD.
+ * produce `Person` JSON-LD (falling back to generic `WebSite` JSON-LD) and are omitted
+ * from `Recipe` `author` attribution.
  */
 export function buildRouteJsonLd(options: BuildRouteJsonLdOptions): Record<string, unknown> {
   if (options.route.kind === 'person' && options.person) {
@@ -578,6 +803,20 @@ export function buildRouteJsonLd(options: BuildRouteJsonLdOptions): Record<strin
       canonicalUrl: options.canonicalUrl,
       imageUrl: options.imageUrl,
     });
+  }
+
+  if (options.route.kind === 'recipe' && options.recipe) {
+    const recipeJsonLd = buildRecipeJsonLd({
+      recipe: options.recipe,
+      canonicalUrl: options.canonicalUrl,
+      siteConfig: options.siteConfig,
+      privacyConfig: options.privacyConfig,
+      referenceYear: options.referenceYear,
+      imageUrl: options.imageUrl,
+    });
+    if (recipeJsonLd) {
+      return recipeJsonLd;
+    }
   }
 
   return buildWebSiteJsonLd({

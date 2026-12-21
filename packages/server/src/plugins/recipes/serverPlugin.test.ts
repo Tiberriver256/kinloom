@@ -2896,4 +2896,279 @@ describe('createRecipesServerPlugin (Issue #51 threaded comments, RBAC moderatio
     const resilientRes = await resilientServer.fetch(new Request('http://localhost/api/plugins/recipes'));
     expect(resilientRes.status).toBe(200);
   });
+
+  it('emits Schema.org Recipe JSON-LD on public /recipes/:slug HTML, scrubs living names, omits living authors, and keeps private unauthenticated HTML at jsonLd: null', async () => {
+    const htmlTemplate =
+      '<!doctype html><html><head><title>Archive</title></head><body><div id="root"></div></body></html>';
+    const assetHandler = {
+      fetch: async () =>
+        new Response(htmlTemplate, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+    };
+
+    const { ports, recipesRepo } = await createTestHarness();
+    const publicServer = createKinloomServer({
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      ports: {
+        ...ports,
+        assetHandler,
+        plugins: [createRecipesServerPlugin({ repository: recipesRepo })],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    await recipesRepo.createRecipe({
+      id: 'rec_jsonld_public',
+      data: CreateRecipeInputSchema.parse({
+        title: 'Orchard Apple Pie',
+        slug: 'orchard-apple-pie',
+        summary: 'Baked every autumn and loved by Clara Example.',
+        ingredients: [
+          {
+            id: 'i1',
+            quantity: '6',
+            unit: 'cups',
+            item: 'apples from Clara Example </script>',
+            note: 'sliced',
+            group: '',
+          },
+        ],
+        steps: [
+          { id: 's1', instruction: 'Bake until golden while Clara Example sets the table.', note: '400F' },
+        ],
+        prep_minutes: 20,
+        cook_minutes: 45,
+        servings: '8 slices',
+        course: 'dessert',
+        tags: ['autumn', 'heirloom'],
+        attributed_person_id: 'p_ada',
+      }),
+      actor: { id: 'admin@archive.example.test', name: 'Archive Steward' },
+      nowIso: '2026-11-27T12:00:00.000Z',
+    });
+
+    // Public deceased-attributed recipe emits full Schema.org Recipe JSON-LD with living names scrubbed
+    const publicHtmlRes = await publicServer.fetch(
+      new Request('https://archive.example.test/recipes/orchard-apple-pie')
+    );
+    expect(publicHtmlRes.status).toBe(200);
+    const publicHtml = await publicHtmlRes.text();
+    const jsonLdMatch = publicHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    expect(jsonLdMatch?.[1]).toBeDefined();
+    const rawJsonLd = jsonLdMatch?.[1] ?? '';
+    expect(rawJsonLd).not.toContain('Clara Example');
+    expect(rawJsonLd).not.toContain('</script>');
+    expect(rawJsonLd).toContain('\\u003c/script\\u003e');
+    const parsedLd = JSON.parse(rawJsonLd) as Record<string, unknown>;
+    expect(parsedLd['@type']).toBe('Recipe');
+    expect(parsedLd['name']).toBe('Orchard Apple Pie');
+    expect(parsedLd['prepTime']).toBe('PT20M');
+    expect(parsedLd['cookTime']).toBe('PT45M');
+    expect(parsedLd['totalTime']).toBe('PT1H5M');
+    expect(parsedLd['recipeYield']).toBe('8 slices');
+    expect(parsedLd['recipeCategory']).toBe('Dessert');
+    expect(parsedLd['keywords']).toBe('autumn, heirloom');
+    expect(parsedLd['author']).toEqual({ '@type': 'Person', name: 'Ada Lovelace' });
+    expect(parsedLd['recipeIngredient']).toEqual(['6 cups apples from Living </script>, sliced']);
+    expect(parsedLd['recipeInstructions']).toEqual([
+      { '@type': 'HowToStep', text: 'Bake until golden while Living sets the table. (400F)' },
+    ]);
+
+    // Recipe attributed to a living person omits author from JSON-LD and scrubs living names
+    await recipesRepo.createRecipe({
+      id: 'rec_jsonld_living',
+      data: CreateRecipeInputSchema.parse({
+        title: 'Clara Example Sunday Soup',
+        slug: 'sunday-soup',
+        summary: 'Warm vegetable soup.',
+        ingredients: [{ id: 'i2', quantity: '2', unit: 'cups', item: 'broth', note: '', group: '' }],
+        steps: [{ id: 's2', instruction: 'Simmer gently.', note: '' }],
+        prep_minutes: 10,
+        cook_minutes: 25,
+        course: 'soup_salad',
+        attributed_person_id: 'p_living',
+      }),
+      actor: { id: 'admin@archive.example.test', name: 'Archive Steward' },
+      nowIso: '2026-11-27T12:05:00.000Z',
+    });
+
+    const livingHtmlRes = await publicServer.fetch(
+      new Request('https://archive.example.test/recipes/sunday-soup')
+    );
+    expect(livingHtmlRes.status).toBe(200);
+    const livingHtml = await livingHtmlRes.text();
+    expect(livingHtml).not.toContain('Clara Example');
+    const livingLdMatch = livingHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    const livingLd = JSON.parse(livingLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(livingLd['@type']).toBe('Recipe');
+    expect(livingLd['author']).toBeUndefined();
+    expect(livingLd['prepTime']).toBe('PT10M');
+    expect(livingLd['cookTime']).toBe('PT25M');
+    expect(livingLd['totalTime']).toBe('PT35M');
+
+    // Private archive unauthenticated request emits zero JSON-LD and leaks no recipe details
+    const privateServer = createKinloomServer({
+      siteConfig: SITE_CONFIG,
+      mode: 'private',
+      ports: {
+        ...ports,
+        assetHandler,
+        plugins: [createRecipesServerPlugin({ repository: recipesRepo })],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+    const privateHtmlRes = await privateServer.fetch(
+      new Request('https://archive.example.test/recipes/orchard-apple-pie')
+    );
+    expect(privateHtmlRes.status).toBe(200);
+    const privateHtml = await privateHtmlRes.text();
+    expect(privateHtml).not.toContain('application/ld+json');
+    expect(privateHtml).not.toContain('Orchard Apple Pie');
+    expect(privateHtml).not.toContain('Ada Lovelace');
+  });
+
+  it('exposes /recipes and active /recipes/:slug in public /sitemap.xml with ETag updates, degrades gracefully when unmigrated, and returns 404 in private mode', async () => {
+    const { ports, recipesRepo } = await createTestHarness();
+    const publicServer = createKinloomServer({
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ repository: recipesRepo })],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const initialRes = await publicServer.fetch(new Request('https://archive.example.test/sitemap.xml'));
+    expect(initialRes.status).toBe(200);
+    const etag0 = initialRes.headers.get('etag');
+    const xml0 = await initialRes.text();
+    expect(xml0).toContain('<loc>https://archive.example.test/recipes</loc>');
+    expect(xml0).not.toContain('/recipes/apple-crisp');
+
+    const created = await recipesRepo.createRecipe({
+      id: 'rec_sitemap_1',
+      data: CreateRecipeInputSchema.parse({ title: 'Apple Crisp', slug: 'apple-crisp' }),
+      actor: { id: 'admin@archive.example.test', name: 'Archive Steward' },
+      nowIso: '2026-11-27T13:00:00.000Z',
+    });
+
+    const addedRes = await publicServer.fetch(new Request('https://archive.example.test/sitemap.xml'));
+    expect(addedRes.status).toBe(200);
+    const etag1 = addedRes.headers.get('etag');
+    const xml1 = await addedRes.text();
+    expect(etag1).not.toBe(etag0);
+    expect(xml1).toContain('<loc>https://archive.example.test/recipes</loc>');
+    expect(xml1).toContain('<loc>https://archive.example.test/recipes/apple-crisp</loc>');
+
+    // Adversarial living-person sitemap checks:
+    // 1) living attributed_person_id, 2) living name in title, and 3) living name in hyphenated slug must all be excluded.
+    await recipesRepo.createRecipe({
+      id: 'rec_sitemap_living_attr',
+      data: CreateRecipeInputSchema.parse({
+        title: 'Family Chili',
+        slug: 'family-chili',
+        attributed_person_id: 'p_living',
+      }),
+      actor: { id: 'admin@archive.example.test', name: 'Archive Steward' },
+      nowIso: '2026-11-27T13:02:00.000Z',
+    });
+    await recipesRepo.createRecipe({
+      id: 'rec_sitemap_living_title',
+      data: CreateRecipeInputSchema.parse({
+        title: 'Clara Example Birthday Cake',
+        slug: 'birthday-cake',
+      }),
+      actor: { id: 'admin@archive.example.test', name: 'Archive Steward' },
+      nowIso: '2026-11-27T13:03:00.000Z',
+    });
+    await recipesRepo.createRecipe({
+      id: 'rec_sitemap_living_slug',
+      data: CreateRecipeInputSchema.parse({
+        title: 'Secret Pound Cake',
+        slug: 'clara-example-pound-cake',
+      }),
+      actor: { id: 'admin@archive.example.test', name: 'Archive Steward' },
+      nowIso: '2026-11-27T13:04:00.000Z',
+    });
+
+    const filteredRes = await publicServer.fetch(new Request('https://archive.example.test/sitemap.xml'));
+    expect(filteredRes.status).toBe(200);
+    const filteredXml = await filteredRes.text();
+    expect(filteredXml).toContain('<loc>https://archive.example.test/recipes/apple-crisp</loc>');
+    expect(filteredXml).not.toContain('/recipes/family-chili');
+    expect(filteredXml).not.toContain('/recipes/birthday-cake');
+    expect(filteredXml).not.toContain('clara-example');
+    expect(filteredXml).not.toContain('Clara Example');
+
+    await recipesRepo.softDeleteRecipe(created.id, '2026-11-27T13:10:00.000Z', {
+      id: 'admin@archive.example.test',
+      name: 'Archive Steward',
+    });
+
+    const deletedRes = await publicServer.fetch(new Request('https://archive.example.test/sitemap.xml'));
+    expect(deletedRes.status).toBe(200);
+    const etag2 = deletedRes.headers.get('etag');
+    const xml2 = await deletedRes.text();
+    expect(etag2).not.toBe(etag1);
+    expect(xml2).toContain('<loc>https://archive.example.test/recipes</loc>');
+    expect(xml2).not.toContain('/recipes/apple-crisp');
+
+    // Unmigrated recipes plugin table fails gracefully without returning 500
+    const missingDbPort = {
+      pluginId: RECIPES_PLUGIN_ID,
+      namespace: 'recipes',
+      adapterKind: 'd1',
+      query: async () => {
+        throw new Error('D1_ERROR: no such table: plugin_recipes_items');
+      },
+      first: async () => {
+        throw new Error('D1_ERROR: no such table: plugin_recipes_items');
+      },
+      run: async () => {
+        throw new Error('D1_ERROR: no such table: plugin_recipes_items');
+      },
+      batch: async () => {
+        throw new Error('D1_ERROR: no such table: plugin_recipes_items');
+      },
+    };
+    const unmigratedServer = createKinloomServer({
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      ports: {
+        ...ports,
+        pluginDatabaseFactory: {
+          adapterKind: 'd1',
+          forPlugin: () => missingDbPort,
+        },
+        plugins: [createRecipesServerPlugin()],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+    const unmigratedRes = await unmigratedServer.fetch(
+      new Request('https://archive.example.test/sitemap.xml')
+    );
+    expect(unmigratedRes.status).toBe(200);
+    const unmigratedXml = await unmigratedRes.text();
+    expect(unmigratedXml).not.toContain('/recipes');
+
+    // Private mode returns 404 no-store
+    const privateServer = createKinloomServer({
+      siteConfig: SITE_CONFIG,
+      mode: 'private',
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ repository: recipesRepo })],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+    const privateSitemapRes = await privateServer.fetch(
+      new Request('https://archive.example.test/sitemap.xml')
+    );
+    expect(privateSitemapRes.status).toBe(404);
+    expect(privateSitemapRes.headers.get('cache-control')).toBe('no-store');
+  });
 });
