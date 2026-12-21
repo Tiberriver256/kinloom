@@ -129,7 +129,7 @@ Kinloom is an eleven-workspace TypeScript monorepo (nine published packages plus
 
 ### Local development verification
 
-Run the full monorepo verification suite (`check:arch`, `lint`, `build`, `typecheck`, `test`, `check:contrast`, `check:label-in-name`, `check:leaks`, `check:changelogs`, `check:docs`, `check:prose`, `check:user-guide`, and `docs:verify:search`) after installing dependencies:
+Run the full monorepo verification suite (`check:arch`, `lint`, `build`, `typecheck`, `test`, `check:contrast`, `check:label-in-name`, `check:leaks`, `check:changelogs`, `check:docs`, `check:prose`, `check:vale`, `check:user-guide`, and `docs:verify:search`) after installing dependencies:
 
 ```bash
 npm ci

@@ -16,17 +16,11 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'vite';
+import { collectCheckedDocFiles } from './check-docs.mjs';
+import { GENERIC_HEADING_RE, PROSE_RULES } from './prose-rules.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const ACTIVE_TOP_LEVEL_DOCS = [
-  'README.md',
-  'CONTRIBUTING.md',
-  'ROADMAP.md',
-  'AGENTS.md',
-  'docs/README.md',
-];
-export const ACTIVE_DOC_DIRS = ['docs/adr', 'docs/admin', 'docs/developers', 'docs/guide'];
 export const ACTIVE_UI_DIRS = ['packages/ui/src'];
 
 const COPY_JSX_ATTRIBUTES = new Set([
@@ -139,112 +133,6 @@ const NON_COPY_CALLEES = new Set([
   'removeItem',
 ]);
 
-const PROSE_RULES = [
-  {
-    rule: 'kinloom/minimizing-words',
-    severity: 'warning',
-    pattern: /\b(simply|easily|just|quick|quickly|obviously|trivial|trivially)\b/gi,
-    formatMessage: (match) =>
-      `Avoid minimizing word '${match[0]}'; state the step directly without assuming difficulty.`,
-  },
-  {
-    rule: 'kinloom/inclusive-language',
-    severity: 'error',
-    pattern: /\b(whitelist(?:ed|ing)?)\b/gi,
-    formatMessage: (match) => {
-      const lower = match[0].toLowerCase();
-      const replacement = lower.replace('white', 'allow');
-      return `Use '${replacement}' instead of '${match[0]}' for inclusive language.`;
-    },
-  },
-  {
-    rule: 'kinloom/inclusive-language',
-    severity: 'error',
-    pattern: /\b(blacklist(?:ed|ing)?)\b/gi,
-    formatMessage: (match) => {
-      const lower = match[0].toLowerCase();
-      const replacement = lower.replace('black', 'deny');
-      return `Use '${replacement}' instead of '${match[0]}' for inclusive language.`;
-    },
-  },
-  {
-    rule: 'kinloom/inclusive-language',
-    severity: 'error',
-    pattern: /\b(sanity[- ]check)\b/gi,
-    formatMessage: (match) => `Use 'verification check' instead of '${match[0]}' for inclusive language.`,
-  },
-  {
-    rule: 'kinloom/inclusive-language',
-    severity: 'error',
-    pattern: /\b((?:the\s+)?elderly|senior\s+citizens?)\b/gi,
-    formatMessage: (match) => `Use 'older adults' instead of '${match[0]}' for inclusive language.`,
-  },
-  {
-    rule: 'kinloom/inclusive-language',
-    severity: 'error',
-    pattern: /\b(wheelchair[- ]bound)\b/gi,
-    formatMessage: (match) => `Use 'uses a wheelchair' instead of '${match[0]}' for inclusive language.`,
-  },
-  {
-    rule: 'kinloom/genealogy-terminology',
-    severity: 'warning',
-    pattern: /\b(primary\s+sources?)\b/gi,
-    formatMessage: (match) =>
-      `Use GPS 3-layer source terminology ('original source' or 'primary information') instead of '${match[0]}'.`,
-  },
-  {
-    rule: 'kinloom/genealogy-terminology',
-    severity: 'warning',
-    pattern: /\b(secondary\s+sources?)\b/gi,
-    formatMessage: (match) =>
-      `Use GPS 3-layer source terminology ('derivative source' or 'authored work') instead of '${match[0]}'.`,
-  },
-  {
-    rule: 'kinloom/input-neutral-ui',
-    severity: 'warning',
-    pattern: /\b(click\s+(?:on|to)|tap\s+(?:on|to))\b/gi,
-    formatMessage: (match) => `Use input-neutral verb 'select' instead of '${match[0]}'.`,
-  },
-  {
-    rule: 'kinloom/input-neutral-ui',
-    severity: 'warning',
-    pattern: /\b(type\s+into)\b/gi,
-    formatMessage: (match) => `Use input-neutral phrasing 'enter in' instead of '${match[0]}'.`,
-  },
-  {
-    rule: 'kinloom/input-neutral-ui',
-    severity: 'warning',
-    pattern: /\b(click\s+here)\b/gi,
-    formatMessage: (match) => `Use descriptive link text instead of '${match[0]}'.`,
-  },
-  {
-    rule: 'kinloom/ubiquitous-language',
-    severity: 'warning',
-    pattern: /\b(reading\s+room)\b/gi,
-    formatMessage: (match) => `Use canonical Kinloom term 'Source Reader' instead of '${match[0]}'.`,
-  },
-  {
-    rule: 'kinloom/ubiquitous-language',
-    severity: 'warning',
-    pattern: /\b(archival\s+media)\b/gi,
-    formatMessage: (match) => `Use canonical Kinloom term 'Photos & Documents' instead of '${match[0]}'.`,
-  },
-  {
-    rule: 'kinloom/ubiquitous-language',
-    severity: 'warning',
-    pattern: /\b(person\s+dossier)\b/gi,
-    formatMessage: (match) => `Use canonical Kinloom term 'Person Profile' instead of '${match[0]}'.`,
-  },
-  {
-    rule: 'kinloom/anthropomorphism',
-    severity: 'warning',
-    pattern:
-      /\b((?:Kinloom|the\s+(?:system|app|application|compiler|parser|filter|privacy\s+filter|worker|CLI))\s+(?:thinks|knows|wants|decides|tries|believes|remembers|understands|feels))\b/gi,
-    formatMessage: (match) =>
-      `Describe system mechanics objectively instead of anthropomorphizing ('${match[0]}').`,
-  },
-];
-
 const UI_ONLY_PROSE_RULES = [
   {
     rule: 'kinloom/ui-cli-command',
@@ -329,7 +217,6 @@ const UI_ONLY_PROSE_RULES = [
 
 const UI_PROSE_RULES = [...PROSE_RULES, ...UI_ONLY_PROSE_RULES];
 
-const GENERIC_HEADING_RE = /^\s{0,3}(#{2,6})\s+(overview|introduction|known\s+limitations)\s*#*\s*$/i;
 const TABLE_SEPARATOR_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
 const IGNORE_OFF_RE = /<!--\s*(?:vale\s+off|check-prose-disable)\s*-->/i;
 const IGNORE_ON_RE = /<!--\s*(?:vale\s+on|check-prose-enable)\s*-->/i;
@@ -338,46 +225,8 @@ function normalizePosix(relPath) {
   return relPath.replaceAll(path.sep, '/');
 }
 
-function walkMarkdownFiles(rootDir, relDir, out = []) {
-  const absDir = path.join(rootDir, relDir);
-  if (!fs.existsSync(absDir)) {
-    return out;
-  }
-  for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'dist') {
-      continue;
-    }
-    const nextRel = path.join(relDir, entry.name);
-    if (entry.isDirectory()) {
-      walkMarkdownFiles(rootDir, nextRel, out);
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
-      out.push(normalizePosix(nextRel));
-    }
-  }
-  return out;
-}
-
 export function collectActiveDocFiles(rootDir = DEFAULT_ROOT) {
-  const files = [];
-  const seen = new Set();
-
-  for (const relFile of ACTIVE_TOP_LEVEL_DOCS) {
-    if (fs.existsSync(path.join(rootDir, relFile)) && !seen.has(relFile)) {
-      seen.add(relFile);
-      files.push(relFile);
-    }
-  }
-
-  for (const relDir of ACTIVE_DOC_DIRS) {
-    for (const file of walkMarkdownFiles(rootDir, relDir).toSorted()) {
-      if (!seen.has(file)) {
-        seen.add(file);
-        files.push(file);
-      }
-    }
-  }
-
-  return files;
+  return collectCheckedDocFiles(rootDir);
 }
 
 function parseFenceOpen(line) {
@@ -406,7 +255,7 @@ function isFenceClose(line, fence) {
   return true;
 }
 
-function maskInlineCode(line) {
+export function maskInlineCode(line) {
   let out = '';
   let i = 0;
   const n = line.length;
@@ -418,7 +267,7 @@ function maskInlineCode(line) {
       }
       const closeIdx = line.indexOf('`'.repeat(tickLen), i + tickLen);
       if (closeIdx !== -1) {
-        out += ' '.repeat(closeIdx + tickLen - i);
+        out += '§';
         i = closeIdx + tickLen;
         continue;
       }

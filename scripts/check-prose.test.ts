@@ -10,8 +10,10 @@ import {
   collectActiveUiFiles,
   lintMarkdownProse,
   lintUiSourceProse,
+  maskInlineCode,
   runProseCheck,
 } from './check-prose.mjs';
+import { checkValeSync, syncValeStyles } from './sync-vale.mjs';
 
 const tempDirs: string[] = [];
 
@@ -140,37 +142,61 @@ describe('scripts/check-prose.mjs', () => {
     ]);
   });
 
-  it('scopes active docs to top-level docs and active docs/ subdirectories only', () => {
+  it('does not merge words across inline backtick spans while still flagging real click/tap phrases', () => {
+    const md = [
+      '# Admin Role Controls',
+      'Admins can click `Demote to Editor` on their own row.',
+      'Or tap `Confirm` to finish.',
+      'Real click on, click to, tap on, and tap to phrases must still fail.',
+    ].join('\n');
+
+    expect(maskInlineCode('Admins can click `Demote to Editor` on their own row.')).toBe(
+      'Admins can click § on their own row.'
+    );
+
+    const violations = lintMarkdownProse(md, 'docs/admin/roles.md');
+    expect(violations.map((v) => ({ rule: v.rule, line: v.line, match: v.match.toLowerCase() }))).toEqual([
+      { rule: 'kinloom/input-neutral-ui', line: 4, match: 'click on' },
+      { rule: 'kinloom/input-neutral-ui', line: 4, match: 'click to' },
+      { rule: 'kinloom/input-neutral-ui', line: 4, match: 'tap on' },
+      { rule: 'kinloom/input-neutral-ui', line: 4, match: 'tap to' },
+    ]);
+  });
+
+  it('collects the same Markdown files as collectCheckedDocFiles including top-level docs and plans', () => {
     const repoDir = createTempRepo({
       'README.md': '# Kinloom\n',
       'CONTRIBUTING.md': '# Contributing\n',
       'ROADMAP.md': '# Roadmap\n',
       'AGENTS.md': '# Agents\n',
       'docs/README.md': '# Docs\n',
+      'docs/ubiquitous-language.md': '# Ubiquitous language\n',
       'docs/adr/0001-yaml.md': '# ADR 1\n',
       'docs/admin/self-hosting.md': '# Self-hosting\n',
       'docs/developers/plugins.md': '# Plugins\n',
       'docs/guide/dates.md': '# Dates\n',
-      'docs/archive/legacy-draft.md': '# Legacy\nSimply ignore me.\n',
-      'docs/plans/2026-scratch.md': '# Scratch\nSimply ignore me.\n',
+      'docs/plans/2026-plan.md': '# Plan\nSimply flag me.\n',
     });
 
     const activeFiles = collectActiveDocFiles(repoDir);
-    expect(activeFiles).toEqual([
-      'README.md',
-      'CONTRIBUTING.md',
-      'ROADMAP.md',
-      'AGENTS.md',
-      'docs/README.md',
-      'docs/adr/0001-yaml.md',
-      'docs/admin/self-hosting.md',
-      'docs/developers/plugins.md',
-      'docs/guide/dates.md',
-    ]);
+    const checkedFiles = collectCheckedDocFiles(repoDir);
+    expect(activeFiles).toEqual(checkedFiles);
+    expect(activeFiles).toContain('docs/ubiquitous-language.md');
+    expect(activeFiles).toContain('docs/plans/2026-plan.md');
 
     const result = runProseCheck({ rootDir: repoDir });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual([
+      expect.objectContaining({
+        rule: 'kinloom/minimizing-words',
+        file: 'docs/plans/2026-plan.md',
+        line: 2,
+      }),
+    ]);
+
+    // Repository root parity: collectActiveDocFiles matches collectCheckedDocFiles exactly
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    expect(collectActiveDocFiles(repoRoot)).toEqual(collectCheckedDocFiles(repoRoot));
   });
 
   it('supports --report-only exit code 0 and strict exit code 1 via CLI', () => {
@@ -400,5 +426,69 @@ describe('scripts/check-docs.mjs collectCheckedDocFiles', () => {
       'AGENTS.md',
       'docs/guide/start.md',
     ]);
+  });
+});
+
+describe('scripts/sync-vale.mjs and .vale.ini parity', () => {
+  it('syncs all eight Vale rules and detects drifted, missing, or unexpected rule files', () => {
+    const repoDir = createTempRepo({});
+
+    const beforeSync = checkValeSync(repoDir);
+    expect(beforeSync.ok).toBe(false);
+    expect(beforeSync.diffs).toHaveLength(8);
+
+    const synced = syncValeStyles(repoDir);
+    expect(synced.ruleCount).toBe(8);
+    expect(synced.writtenFiles).toEqual([
+      'Anthropomorphism.yml',
+      'EmptyTableCell.yml',
+      'GenealogyTerminology.yml',
+      'GenericHeading.yml',
+      'InclusiveLanguage.yml',
+      'InputNeutralUI.yml',
+      'MinimizingWords.yml',
+      'UbiquitousLanguage.yml',
+    ]);
+
+    expect(checkValeSync(repoDir)).toEqual({ ok: true, ruleCount: 8, diffs: [] });
+
+    // Stale edit is detected
+    const inputNeutralPath = path.join(repoDir, '.vale/styles/Kinloom/InputNeutralUI.yml');
+    const originalYaml = fs.readFileSync(inputNeutralPath, 'utf8');
+    expect(originalYaml).toContain('click to: select');
+    expect(originalYaml).toContain('tap to: select');
+    fs.writeFileSync(inputNeutralPath, `${originalYaml}\n# stale\n`, 'utf8');
+
+    const afterDrift = checkValeSync(repoDir);
+    expect(afterDrift.ok).toBe(false);
+    expect(afterDrift.diffs).toEqual([
+      '.vale/styles/Kinloom/InputNeutralUI.yml is out of sync with scripts/prose-rules.mjs.',
+    ]);
+
+    // Unexpected extra rule file is detected and removed on next sync
+    fs.writeFileSync(inputNeutralPath, originalYaml, 'utf8');
+    const extraPath = path.join(repoDir, '.vale/styles/Kinloom/OrphanRule.yml');
+    fs.writeFileSync(extraPath, 'extends: existence\n', 'utf8');
+    const afterExtra = checkValeSync(repoDir);
+    expect(afterExtra.ok).toBe(false);
+    expect(afterExtra.diffs).toEqual([
+      '.vale/styles/Kinloom/OrphanRule.yml is not defined in scripts/prose-rules.mjs.',
+    ]);
+
+    syncValeStyles(repoDir);
+    expect(fs.existsSync(extraPath)).toBe(false);
+    expect(checkValeSync(repoDir).ok).toBe(true);
+  });
+
+  it('keeps repository .vale.ini (md + mdx) and .vale/styles/Kinloom/*.yml in sync via CLI --check', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const valeIni = fs.readFileSync(path.join(repoRoot, '.vale.ini'), 'utf8');
+    expect(valeIni).toContain('[*.{md,mdx}]');
+    expect(valeIni).toContain('BasedOnStyles = Kinloom');
+
+    const scriptPath = path.resolve(import.meta.dirname, 'sync-vale.mjs');
+    const cliCheck = spawnSync(process.execPath, [scriptPath, '--check'], { encoding: 'utf8' });
+    expect(cliCheck.status).toBe(0);
+    expect(cliCheck.stdout).toContain('PASS [vale-sync]');
   });
 });

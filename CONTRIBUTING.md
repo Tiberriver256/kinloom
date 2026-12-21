@@ -121,6 +121,7 @@ Fast local and CI checks intercept formatting, architecture, privacy, and docume
 | `npm run check:changelogs` | Package changelogs | Verifies package changelog synchronization. |
 | `npm run check:docs` | `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `ROADMAP.md`, `docs/` | Verifies relative Markdown links, `#heading-anchor` targets, synthetic email domains, docs hub coverage, and workspace/gate/Vitest documentation parity. |
 | `npm run check:prose` | Docs and `packages/ui/src` | Runs Kinloom's Vale-aligned prose linter for inclusive language, GPS terminology, input-neutral verbs, and minimizing-word bans. |
+| `npm run check:vale` | `.vale/styles/Kinloom/` | Verifies generated Vale YAML rules match `scripts/prose-rules.mjs` (`npm run vale:sync`). |
 | `npm run check:user-guide` | `apps/docs/content/docs/` | Validates end-user guide MDX frontmatter, title jargon rules, screenshots, procedure structure, internal routes, and privacy rules. |
 | `npm run docs:verify:search` | `apps/docs` | Verifies the built User Guide search index covers every guide page. |
 

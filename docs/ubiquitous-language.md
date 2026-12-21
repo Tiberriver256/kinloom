@@ -12,7 +12,7 @@ Keep reader copy direct, warm, and free of internal developer jargon or dark eup
 | --- | --- | --- | --- |
 | **Archive** | UI, CLI, Docs, Code | Build, Bundle (in reader copy), Instance | A family history site and its underlying YAML, media, and source collection. |
 | **Person** | UI, CLI, Docs, Code | Archived relative (in generic lists), Individual (in reader copy) | An individual recorded in `data/people.yaml`. Plural: **People**. |
-| **Person Profile** | UI, Docs | Dossier, Person dossier, Individual dossier, Person timeline (when naming the whole page) | The detail page (`/person/:slug`) for one person, containing vital dates, family links, biography, family stories, photos and documents, and life timeline. |
+| **Person Profile** | UI, Docs | Dossier, `Person dossier`, Individual dossier, Person timeline (when naming the whole page) | The detail page (`/person/:slug`) for one person, containing vital dates, family links, biography, family stories, photos and documents, and life timeline. |
 | **Place** | UI, CLI, Docs, Code | Community (as a blanket substitute for all place types) | A town, county, state, country, or homestead in `data/places.yaml`. Plural: **Places**. |
 | **Place Profile** | UI, Docs | Place dossier, Place timeline (when naming the whole page) | The detail page (`/place/:slug`) for one place, showing the survey map, historical profile, residents over time, and local history. |
 | **Life Timeline** | UI, Docs | Biographical timeline, Story stream (in reader copy) | The chronological stream of events on a **Person Profile**. |
@@ -58,16 +58,16 @@ Keep reader copy direct, warm, and free of internal developer jargon or dark eup
 
 ## Records and evidence (GPS three-layer taxonomy)
 
-Kinloom classifies archival material using the Genealogical Proof Standard (GPS) three-layer model. Never label a document a "primary source" or "secondary source" in reader copy, CLI help text, or documentation—classify **Sources** as **Original**, **Derivative**, or **Authored**, **Information** as **Primary**, **Secondary**, or **Indeterminate**, and **Evidence** as **Direct**, **Indirect**, or **Negative**. See [ADR 0003: EDTF date representation and GPS three-layer source taxonomy](adr/0003-edtf-level-2-date-ast-and-gps-three-layer-taxonomy.md).
+Kinloom classifies archival material using the Genealogical Proof Standard (GPS) three-layer model. Never label a document a `primary source` or `secondary source` in reader copy, CLI help text, or documentation—classify **Sources** as **Original**, **Derivative**, or **Authored**, **Information** as **Primary**, **Secondary**, or **Indeterminate**, and **Evidence** as **Direct**, **Indirect**, or **Negative**. See [ADR 0003: EDTF date representation and GPS three-layer source taxonomy](adr/0003-edtf-level-2-date-ast-and-gps-three-layer-taxonomy.md).
 
 ### GPS source, information, and evidence layers
 
 | Canonical term | Where used | Avoid (deprecated synonyms) | Description |
 | --- | --- | --- | --- |
-| **Source** | UI, CLI, Docs, Code | Primary source, Secondary source, Reference record, Proof item | A cataloged historical record, census, vital register, book, or collection in `data/sources.yaml`, classified under GPS as **Original**, **Derivative**, or **Authored**. |
-| **Original Source** | UI, CLI, Docs | Primary source, Firsthand record | A first-recorded artifact in its original form (or faithful digital image of it), such as a parish register page, original census sheet, or signed marriage certificate. |
-| **Derivative Source** | UI, CLI, Docs | Secondary source, Copy record | A transcription, abstract, index, database extract, or translation produced from an earlier record. |
-| **Authored Source** | UI, CLI, Docs | Secondary source, Compiled book | A synthesized work combining multiple sources into a new narrative or genealogy, such as a published county history or family memoir. |
+| **Source** | UI, CLI, Docs, Code | `Primary source`, `Secondary source`, Reference record, Proof item | A cataloged historical record, census, vital register, book, or collection in `data/sources.yaml`, classified under GPS as **Original**, **Derivative**, or **Authored**. |
+| **Original Source** | UI, CLI, Docs | `Primary source`, Firsthand record | A first-recorded artifact in its original form (or faithful digital image of it), such as a parish register page, original census sheet, or signed marriage certificate. |
+| **Derivative Source** | UI, CLI, Docs | `Secondary source`, Copy record | A transcription, abstract, index, database extract, or translation produced from an earlier record. |
+| **Authored Source** | UI, CLI, Docs | `Secondary source`, Compiled book | A synthesized work combining multiple sources into a new narrative or genealogy, such as a published county history or family memoir. |
 | **Information** | UI, Docs | Source-level "primary"/"secondary" labels | Claim-by-claim informant proximity inside a **Source**: **Primary** (firsthand informant), **Secondary** (hearsay), or **Indeterminate**. |
 | **Evidence** | UI, Docs | Proof item | How **Information** answers a specific research question: **Direct**, **Indirect**, or **Negative**. |
 | **Citation** | UI, CLI, Docs, Code | Proof, Footnote entry (when referring to structured links) | A link attaching a **Source** to an **Event**, **Person**, **Place**, or **Narrative**, with optional page, roll, or folio detail. |
@@ -78,17 +78,17 @@ Kinloom classifies archival material using the Genealogical Proof Standard (GPS)
 | --- | --- | --- | --- |
 | **Source Inspector** | UI, Docs | Source bibliographic inspector | The drawer displaying bibliographic metadata, formatted citation, record scan preview, and every archive usage of a **Source**. |
 | **Source Reader** | UI, Docs | Sources (as a menu label), Archival Source Reader, Primary Text Reader | The drawer for reading transcribed source pages and original scans in **Text**, **Side-by-Side**, or **Original Scan** modes, opened from **Evidence & Sources** (`/evidence`), mobile **Archive menu**, and citation links. |
-| **Source Page** | UI, Docs | Primary Source Page, Reading item | A single transcribed or scanned page inside the **Source Reader** (`readings.json`). |
-| **Evidence & Sources** | UI, Docs | Evidence, Citations & Archival Media Ledger; Proof Ledger | The audit and catalog page (`/evidence`) with tabs for **Source Discrepancies**, **Sources & Citations**, **Needs Citation**, and **Photos & Documents**, plus a direct **Open Source Reader** trigger. |
+| **Source Page** | UI, Docs | `Primary Source Page`, Reading item | A single transcribed or scanned page inside the **Source Reader** (`readings.json`). |
+| **Evidence & Sources** | UI, Docs | `Evidence, Citations & Archival Media Ledger`; Proof Ledger | The audit and catalog page (`/evidence`) with tabs for **Source Discrepancies**, **Sources & Citations**, **Needs Citation**, and **Photos & Documents**, plus a direct **Open Source Reader** trigger. |
 | **Source Discrepancy** | UI, Docs | Date & Fact Conflict (prefer Discrepancy for historical records) | A preserved difference in date, place, or fact across two or more historical sources. Distinct from a wiki **Edit Conflict**. |
 | **Cited** | UI, Docs, Code | Verified, Proven | Badge indicating a record or edit is backed by an original or corroborated archival source. |
 | **Family memory** | UI, Docs, Code | Unverified (for oral family edits) | Badge indicating a record or edit comes from family knowledge without a documentary source citation yet. |
 
-### Archival media, narratives, and events
+### Photos & Documents, narratives, and events
 
 | Canonical term | Where used | Avoid (deprecated synonyms) | Description |
 | --- | --- | --- | --- |
-| **Photos & Documents** | UI, Docs | Digitized Media, Archival Media, Media Gallery, Scans (when used inconsistently) | The unified reader label for attached portraits, family photos, headstones, record scans, document scans, videos, and oral histories (`data/media.yaml`). |
+| **Photos & Documents** | UI, Docs | Digitized Media, `Archival Media`, Media Gallery, Scans (when used inconsistently) | The unified reader label for attached portraits, family photos, headstones, record scans, document scans, videos, and oral histories (`data/media.yaml`). |
 | **Record Scan** | UI, Docs | Primary Record Scan | A digitized image of an original official record such as a census sheet or vital certificate (`kind: 'record_scan'`). |
 | **Document Scan** | UI, Docs | Manuscript scan | A digitized page from a book, letter, manuscript, or family document (`kind: 'document_scan'`). |
 | **Oral History** | UI, Docs | Audio Oral History | An audio recording of a family interview or spoken account (`kind: 'audio_oral_history'`). |

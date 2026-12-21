@@ -263,7 +263,7 @@ Rather than putting the MCP HTTP transport or OAuth 2.1 verifier into `@kinloom/
 
 ### 8.1 Curated Archival Tools vs. Cloudflare Code Mode
 
-Cloudflare's API MCP server uses **Code Mode** (exposing just 2 meta-tools, `search` and `execute`, in a sandbox) because exposing Cloudflare's entire REST API would consume **over 1 million tokens**, whereas Code Mode uses **~1,000 tokens** ([Cloudflare's Own MCP Servers](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/)).
+Cloudflare's API MCP server uses **Code Mode** (exposing only 2 meta-tools, `search` and `execute`, in a sandbox) because exposing Cloudflare's entire REST API would consume **over 1 million tokens**, whereas Code Mode uses **~1,000 tokens** ([Cloudflare's Own MCP Servers](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/)).
 
 Kinloom's surface area is fundamentally different:
 - Kinloom is a focused archival domain (7 entity types: `person`, `event`, `place`, `source`, `media`, `narrative`, `kinship_edge`), not a 2,500-endpoint cloud control plane.
@@ -277,15 +277,15 @@ All tools declare explicit MCP annotations (`readOnlyHint`, `destructiveHint`, `
 #### Read Tools (`archive:read` — v1)
 1. `archive_overview` — Site title, family branches, archive mode (`public`/`private`), head revision ID, entity counts, and privacy policy summary.
 2. `search_people` — Filter by name/surname, branch, birth/death year range, living status (filtered by mode), with compact summary rows (never full biographies).
-3. `get_person` — Privacy-redacted person dossier by ID or slug: vital facts, linked events, family relationships, primary-source badge, and `kinloom://` resource URIs.
+3. `get_person` — Privacy-redacted Person Profile by ID or slug: vital facts, linked events, family relationships, original-source badge, and `kinloom://` resource URIs.
 4. `get_kinship_path` — Shortest documented relationship path between two people (using Kinloom's kinship graph), respecting living-person redaction.
 5. `search_events` — Filter archival events by type, EDTF date range, place ID, participant ID, or `has_primary_source` / `has_fact_conflicts`.
 6. `get_event` — Privacy-redacted event detail including participants, place, alternate dates/places, fact conflicts, and source citations.
 7. `search_places` — Search historic places by name, hierarchy, or coordinates; returns linked event counts.
-8. `search_sources` — Search primary/secondary sources by title, repository, date, or citation keyword; returns redacted citations and scan metadata.
+8. `search_sources` — Search original, derivative, and authored sources by title, repository, date, or citation keyword; returns redacted citations and scan metadata.
 9. `get_narrative` — Fetch a biographical essay or family narrative by ID/slug, wrapped with `content_trust: "untrusted_archival_data"` framing.
 10. `list_recent_revisions` — Paginated revision/batch history (filterable by entity, `author_type`, or `unreviewed_only`) showing `StewardReviewStamp` status.
-11. `get_evidence_gaps` — High-signal research helper: lists deceased ancestors missing primary sources, unresolved `fact_conflicts`, or orphan citations.
+11. `get_evidence_gaps` — High-signal research helper: lists deceased ancestors missing original sources, unresolved `fact_conflicts`, or orphan citations.
 
 #### Write & Proposal Tools (`archive:propose` / `archive:write` — v2, OFF by default)
 12. `validate_batch` (`archive:read`) — Dry-run a `BatchSubmissionSchema` payload against Zod schemas, entity existence, optimistic `parent_revision_id` checks, and living-person privacy flags without mutating D1.
@@ -301,7 +301,7 @@ All tools declare explicit MCP annotations (`readOnlyHint`, `destructiveHint`, `
   - `kinloom://narrative/{slug}` — Markdown narrative with untrusted-content header.
   - `kinloom://revisions/recent` — Latest 25 revisions with steward review status.
 - **Prompts (`archive:read`):**
-  - `verify_person_citations` — Guided workflow to audit a deceased ancestor's events against primary sources and flag conflicts.
+  - `verify_person_citations` — Guided workflow to audit a deceased ancestor's events against original sources and flag conflicts.
   - `draft_biography_from_sources` — Synthesize a cited biographical draft strictly from `get_person` + `search_sources` outputs.
   - `resolve_fact_conflict` — Compare conflicting dates/places across sources and prepare a `validate_batch` proposal.
   - `prepare_research_batch` — Step-by-step checklist for formatting a clean, primary-source-backed `propose_batch` payload.

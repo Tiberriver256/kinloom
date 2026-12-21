@@ -199,7 +199,7 @@ npm run test:cwv
 npm run format
 ```
 
-`npm run check` executes the full 13-gate CI chain: `check:arch`, `lint`, `build`, `typecheck`, `test`, `check:contrast`, `check:label-in-name`, `check:leaks`, `check:changelogs`, `check:docs`, `check:prose`, `check:user-guide`, and `docs:verify:search`.
+`npm run check` executes the full 14-gate CI chain: `check:arch`, `lint`, `build`, `typecheck`, `test`, `check:contrast`, `check:label-in-name`, `check:leaks`, `check:changelogs`, `check:docs`, `check:prose`, `check:vale`, `check:user-guide`, and `docs:verify:search`.
 
 ### Vitest projects and V8 coverage thresholds
 

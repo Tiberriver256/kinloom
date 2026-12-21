@@ -32,6 +32,7 @@ Individual gate commands:
 - `npm run check:changelogs`: Verifies package changelog synchronization.
 - `npm run check:docs`: Runs `node scripts/check-docs.mjs` (relative links, `#heading-anchor` targets, synthetic email domains, docs hub coverage, and workspace/gate/Vitest documentation parity).
 - `npm run check:prose`: Runs `node scripts/check-prose.mjs` (Vale-aligned prose rules across docs and UI copy).
+- `npm run check:vale`: Runs `node scripts/sync-vale.mjs --check` (verifies `.vale/styles/Kinloom/*.yml` matches `scripts/prose-rules.mjs`).
 - `npm run check:user-guide`: Runs `node scripts/check-user-guide.mjs` (end-user guide MDX contract checks).
 - `npm run docs:verify:search`: Verifies the built User Guide search index covers every guide page.
 - `node scripts/check-docs.mjs --typecheck-snippets`: Typechecks `ts kinloom-check` snippets after `npm run build`.
