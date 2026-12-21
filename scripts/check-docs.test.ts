@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  checkCompanionGuideDrift,
   checkDocInventoryParity,
   checkDocsHubCoverage,
   checkMarkdownLinks,
@@ -331,6 +332,87 @@ describe('scripts/check-docs.mjs', () => {
         rule: 'unindexed-doc-guide',
         file: 'docs/README.md',
       })
+    );
+  });
+
+  it('passes companion-guide drift guard on accurate docs/guide/*.md and ignores historical docs outside docs/guide/', () => {
+    const repoDir = createTempRepo({
+      'docs/guide/protecting-living-relatives.md': [
+        '# Protecting living relatives',
+        'If both birth and death dates are blank, Kinloom defaults that undated Person to deceased.',
+        'Always set Living status to Living person explicitly for undated living relatives.',
+      ].join('\n'),
+      'docs/guide/resolving-conflicting-memories.md': [
+        '# Resolving conflicting memories',
+        'Select Edit on a Person Profile, or select Edit Page on a Place Profile.',
+        'Temporary guests can select Sign in for lasting access.',
+        '```md',
+        'Sign in to edit and Edit Page inside a fenced block are ignored.',
+        '```',
+      ].join('\n'),
+      'docs/ux-audit-wave-50.md': [
+        '# Historical UX audit',
+        'Previous UI used Sign in to edit and Edit Page, and blank dates default to living.',
+      ].join('\n'),
+    });
+
+    expect(checkCompanionGuideDrift(repoDir)).toEqual([]);
+  });
+
+  it('flags reintroduced stale UI labels and inverted blank-date privacy claims in docs/guide/*.md', () => {
+    const repoDir = createTempRepo({
+      'docs/guide/protecting-living-relatives.md': [
+        '# Protecting living relatives',
+        'Because Kinloom conservatively treats undated people as potentially living, an ancestor may hide.',
+        'Blank dates default to living in public views.',
+      ].join('\n'),
+      'docs/guide/resolving-conflicting-memories.md': [
+        '# Resolving conflicting memories',
+        'You will not see the Edit Page button on a Person Profile.',
+        'Select Sign in to edit in the top navigation bar.',
+      ].join('\n'),
+      'docs/guide/importing-and-exporting-gedcom.md': [
+        '# GEDCOM',
+        'In the profile header, select Export GEDCOM.',
+      ].join('\n'),
+    });
+
+    const violations = checkCompanionGuideDrift(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'companion-guide-stale-ui-label',
+        file: 'docs/guide/importing-and-exporting-gedcom.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-privacy-drift',
+        file: 'docs/guide/protecting-living-relatives.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-privacy-drift',
+        file: 'docs/guide/protecting-living-relatives.md',
+        line: 3,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-stale-ui-label',
+        file: 'docs/guide/resolving-conflicting-memories.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'companion-guide-stale-ui-label',
+        file: 'docs/guide/resolving-conflicting-memories.md',
+        line: 3,
+      }),
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'companion-guide-privacy-drift' }),
+        expect.objectContaining({ rule: 'companion-guide-stale-ui-label' }),
+      ])
     );
   });
 });
