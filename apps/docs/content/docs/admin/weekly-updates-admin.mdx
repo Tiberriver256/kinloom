@@ -19,10 +19,10 @@ Configure the weekly family summary email schedule, delivery provider, sender de
 ## Configure schedule, sender, and secret settings
 
 1. Open **Site Administration** from **Account menu** (your initials at top right), select **Plugins & Publishing**, and locate **Weekly Family Updates Email**.
-2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email**, then set **Schedule timezone (IANA)**, **Delivery day**, and **Delivery hour (0-23)**.
+2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email**. Set **Schedule timezone (IANA)** (region timezone name, such as `America/New_York`), **Delivery day**, and **Delivery hour (0-23)**.
 3. Set **Delivery provider** (`resend` or `cloudflare_email`), then enter your **Sender display name**, **Sender email address**, and optional **Reply-to email address**.
 4. Set **AI research batch policy** to `require_review` (default, holds unreviewed AI research batches until an editor marks them reviewed) or `include_all`.
-5. Select **Set** or **Replace** to store a write-only secret, or **Clear** to remove an optional one. Supported fields are **Resend API key (write-only fallback)** and **Resend Svix webhook secret (write-only fallback)**. You can also configure **Unsubscribe HMAC secret** and **Previous unsubscribe HMAC secret (rotation)**.
+5. Select **Set** or **Replace** to store a write-only secret, or **Clear** to remove an optional one. Supported fields include **Resend API key (write-only fallback)** (service access credential) for sending email. For delivery status, set **Resend Svix webhook secret (write-only fallback)** (automated delivery notification secret). You can also configure **Unsubscribe HMAC secret** (tamper-proof signing key) and **Previous unsubscribe HMAC secret (rotation)**.
 6. Select **Save Weekly Family Updates Email Settings** to apply your changes, or **Reset Changes** to discard unsaved edits.
 
 <Callout type="tip">
