@@ -3,8 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  checkDocInventoryParity,
+  checkDocsHubCoverage,
   checkMarkdownLinks,
   checkSyntheticEmailDomains,
+  collectCheckGates,
+  collectVitestProjects,
+  collectWorkspaceInventory,
   extractHeadingSlugs,
   extractTypecheckSnippets,
   runDocsCheck,
@@ -188,5 +193,144 @@ describe('scripts/check-docs.mjs', () => {
     } finally {
       fs.rmSync(badAbsPath, { force: true });
     }
+  });
+
+  it('collects workspace, check-gate, and Vitest project inventories and passes when core docs match', () => {
+    const repoDir = createTempRepo({
+      'package.json': JSON.stringify({
+        workspaces: ['packages/*', 'apps/*'],
+        scripts: {
+          check: 'npm run check:arch && npm run lint && npm test && npm run check:prose',
+        },
+      }),
+      'packages/core/package.json': JSON.stringify({ name: '@kinloom/core' }),
+      'apps/docs/package.json': JSON.stringify({ name: '@kinloom/docs' }),
+      'vitest.config.ts': [
+        'export default defineConfig({',
+        '  test: {',
+        '    projects: [',
+        "      { test: { name: 'node' } },",
+        "      { test: { name: 'ui-jsdom' } },",
+        '    ],',
+        '  },',
+        '});',
+      ].join('\n'),
+      'README.md':
+        'Workspaces: `@kinloom/core`, `apps/docs`. Gates: `check:arch`, `lint`, `test`, `check:prose`.',
+      'CONTRIBUTING.md':
+        'Workspaces: `packages/core`, `@kinloom/docs`. Gates: `npm run check:arch`, `npm run lint`, `npm test`, `npm run check:prose`.',
+      'AGENTS.md':
+        'Workspaces: `packages/core`, `apps/docs`. Gates: `npm run check:arch`, `npm run lint`, `npm test`, `npm run check:prose`.',
+      'docs/developers/architecture.md':
+        'Workspaces: `@kinloom/core`, `@kinloom/docs`. Gates: `check:arch`, `lint`, `test`, `check:prose`. Projects: `node`, `ui-jsdom`.',
+    });
+
+    expect(collectWorkspaceInventory(repoDir)).toEqual([
+      { relDir: 'apps/docs', name: '@kinloom/docs' },
+      { relDir: 'packages/core', name: '@kinloom/core' },
+    ]);
+    expect(collectCheckGates(repoDir)).toEqual(['check:arch', 'lint', 'test', 'check:prose']);
+    expect(collectVitestProjects(repoDir)).toEqual(['node', 'ui-jsdom']);
+    expect(checkDocInventoryParity(repoDir)).toEqual([]);
+  });
+
+  it('flags missing workspace names, omitted check gates, and omitted Vitest projects with file paths', () => {
+    const repoDir = createTempRepo({
+      'package.json': JSON.stringify({
+        workspaces: ['packages/*'],
+        scripts: {
+          check: 'npm run check:arch && npm test && npm run check:user-guide',
+        },
+      }),
+      'packages/core/package.json': JSON.stringify({ name: '@kinloom/core' }),
+      'packages/book-backend-static/package.json': JSON.stringify({
+        name: '@kinloom/book-backend-static',
+      }),
+      'vitest.config.ts': [
+        'export default defineConfig({',
+        '  test: {',
+        '    projects: [',
+        "      { test: { name: 'node' } },",
+        "      { test: { name: 'typst-pdf' } },",
+        '    ],',
+        '  },',
+        '});',
+      ].join('\n'),
+      'README.md': 'Only `@kinloom/core`. Gates: `check:arch`, `test`.',
+      'CONTRIBUTING.md':
+        'Workspaces: `@kinloom/core`, `@kinloom/book-backend-static`. Gates: `npm run check:arch`, `npm test`, `npm run check:user-guide`.',
+      'AGENTS.md':
+        'Workspaces: `packages/core`, `packages/book-backend-static`. Gates: `npm run check:arch`, `npm test`, `npm run check:user-guide`.',
+      'docs/developers/architecture.md':
+        'Workspaces: `@kinloom/core`, `@kinloom/book-backend-static`. Gates: `check:arch`, `test`, `check:user-guide`. Projects: `node`.',
+    });
+
+    const violations = checkDocInventoryParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-workspace-doc',
+        file: 'README.md',
+        line: 1,
+        message:
+          "Core doc 'README.md' does not document workspace '@kinloom/book-backend-static' (packages/book-backend-static).",
+      },
+      {
+        rule: 'missing-check-gate-doc',
+        file: 'README.md',
+        line: 1,
+        message: "Core doc 'README.md' does not document npm run check gate 'check:user-guide'.",
+      },
+      {
+        rule: 'missing-vitest-project-doc',
+        file: 'docs/developers/architecture.md',
+        line: 1,
+        message: "Core doc 'docs/developers/architecture.md' does not document Vitest project 'typst-pdf'.",
+      },
+    ]);
+  });
+
+  it('passes docs hub coverage when every top-level docs/*.md guide is linked and ignores docs/plans/', () => {
+    const repoDir = createTempRepo({
+      'docs/README.md': [
+        '# Docs hub',
+        '- [Weekly Digest](weekly-digest.md)',
+        '- [Onboarding](./onboarding-ux.md#role-tailored-journeys)',
+      ].join('\n'),
+      'docs/weekly-digest.md': '# Weekly Digest\n',
+      'docs/onboarding-ux.md': '# Onboarding\n## Role-Tailored Journeys\n',
+      'docs/plans/archived-plan.md': '# Archived Plan\n',
+    });
+
+    expect(checkDocsHubCoverage(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('fails docs hub coverage when an active top-level docs/*.md guide is missing from docs/README.md', () => {
+    const repoDir = createTempRepo({
+      'docs/README.md': ['# Docs hub', '- [Weekly Digest](weekly-digest.md)'].join('\n'),
+      'docs/weekly-digest.md': '# Weekly Digest\n',
+      'docs/unlisted-guide.md': '# Unlisted Guide\n',
+      'docs/plans/archived-plan.md': '# Archived Plan\n',
+    });
+
+    const violations = checkDocsHubCoverage(repoDir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatchObject({
+      rule: 'unindexed-doc-guide',
+      file: 'docs/README.md',
+      line: 1,
+    });
+    expect(violations[0].message).toContain('docs/unlisted-guide.md');
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        rule: 'unindexed-doc-guide',
+        file: 'docs/README.md',
+      })
+    );
   });
 });

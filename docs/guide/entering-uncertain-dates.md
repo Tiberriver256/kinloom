@@ -1,5 +1,7 @@
 # Recording approximate and uncertain historical dates
 
+> **Canonical User Guide:** For step-by-step web instructions, read [Enter approximate or uncertain historical dates](https://tiberriver256.github.io/kinloom/collaborating/uncertain-dates) in the published Kinloom End-User Guide (source: [`apps/docs/content/docs/collaborating/uncertain-dates.mdx`](../../apps/docs/content/docs/collaborating/uncertain-dates.mdx)). This companion guide covers deep-dive EDTF notation, interval rules, and century or BCE edge cases.
+
 Historical records rarely agree on exact dates. A census sheet might list Sidney Jones as born "about 1884," a gravestone might show only a year for Zhang Wei, or an older adult relative might recall that Alex Garcia moved "sometime in the 1940s."
 
 Kinloom stores historical dates using **Extended Date/Time Format (EDTF)**—an archival standard designed for approximate, partial, and uncertain dates. When you enter a date in Kinloom, it sorts accurately on your **Life Timeline** and **Family Tree** while displaying in plain, readable language for family readers.
@@ -31,7 +33,7 @@ Follow these steps to record a birth or death date for a relative:
 2. In the profile header, select **Edit**.
 3. Under **Birth date (optional)** or **Death date (optional)**, enter an EDTF date (such as `1884~` or `188X`) or a plain phrase (such as `about 1884` or `1880s`).
 4. Check the green checkmark preview beneath the field (for example, `✓ About 1884` or `✓ 1880s`) to confirm Kinloom read your date as intended.
-5. Recommended. Enter a short edit summary naming the record you consulted (such as `"1900 US Federal Census"`), then select **Save**.
+5. Recommended. Enter a short edit summary naming the record you consulted (such as `"1900 US Federal Census"`), then select **Save to Archive** or **Save Changes**.
 
 ## Telling time spans apart from uncertain ranges
 

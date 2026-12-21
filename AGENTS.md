@@ -13,7 +13,7 @@ Kinloom is a public MIT repository. Enforce these boundaries on every edit:
 
 ## Build, lint, test, and documentation commands
 
-Kinloom uses **Biome**, **Vitest**, and **TypeScript** across seven workspaces (`packages/tokens`, `packages/core`, `packages/server`, `packages/worker`, `packages/ui`, `packages/cli`, `examples/demo`). Run the full gate from the repository root:
+Kinloom uses **Biome**, **Vitest**, and **TypeScript** across eleven workspaces (`packages/tokens`, `packages/core`, `packages/book-backend-static`, `packages/book-backend-github-actions`, `packages/book-backend-cloudflare-container`, `packages/server`, `packages/worker`, `packages/ui`, `packages/cli`, `examples/demo`, `apps/docs`). Run the full gate from the repository root:
 
 ```bash
 npm run check
@@ -21,14 +21,19 @@ npm run check
 
 Individual gate commands:
 
+- `npm run check:arch`: Enforces unidirectional layering, zero circular imports, and zero `any` escape hatches.
 - `npm run lint`: Runs `biome check` and `npm run check:counts`.
 - `npm run format`: Formats modified files with `biome format --write`.
 - `npm run build` and `npm run typecheck`: Builds and typechecks all workspaces and `e2e/`.
 - `npm test`: Runs Vitest (`vitest run`).
-- `npm run check:arch`: Enforces unidirectional layering, zero circular imports, and zero `any` escape hatches.
 - `npm run check:contrast`: Verifies WCAG 2.2 AA and AAA contrast in `@kinloom/tokens`.
+- `npm run check:label-in-name`: Verifies WCAG 2.5.3 Label in Name parity in `@kinloom/ui`.
 - `npm run check:leaks`: Blocks forbidden `.ged` files, personal export names, and `@gmail.com` leaks.
-- `npm run check:docs`: Runs `node scripts/check-docs.mjs` (relative links, `#heading-anchor` targets, synthetic email domains).
+- `npm run check:changelogs`: Verifies package changelog synchronization.
+- `npm run check:docs`: Runs `node scripts/check-docs.mjs` (relative links, `#heading-anchor` targets, synthetic email domains, docs hub coverage, and workspace/gate/Vitest documentation parity).
+- `npm run check:prose`: Runs `node scripts/check-prose.mjs` (Vale-aligned prose rules across docs and UI copy).
+- `npm run check:user-guide`: Runs `node scripts/check-user-guide.mjs` (end-user guide MDX contract checks).
+- `npm run docs:verify:search`: Verifies the built User Guide search index covers every guide page.
 - `node scripts/check-docs.mjs --typecheck-snippets`: Typechecks `ts kinloom-check` snippets after `npm run build`.
 
 ## Cloudflare D1 local-only and destructive command boundaries

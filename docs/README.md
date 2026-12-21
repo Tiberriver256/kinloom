@@ -4,14 +4,17 @@ Use this Diátaxis-mapped index to find end-user family researcher guides, self-
 
 ## Family researchers and archive readers
 
+Start with the 55-page [Kinloom End-User Guide](https://tiberriver256.github.io/kinloom/) for step-by-step web instructions, printable [Family Guide PDF](https://tiberriver256.github.io/kinloom/kinloom-family-guide.pdf) and [Administrator Guide PDF](https://tiberriver256.github.io/kinloom/kinloom-admin-guide.pdf) manuals, or browse the canonical Markdown source in [`apps/docs/content/docs/`](../apps/docs/content/docs/). Use the six `docs/guide/` files below as deep-dive archival methodology and CLI/YAML companions to the User Guide.
+
 | Guide | Diátaxis quadrant | Topics covered |
 | --- | --- | --- |
-| [Entering uncertain and approximate dates](guide/entering-uncertain-dates.md) | How-to guide | Jargon-free EDTF date table ("What your record says" to "What to enter"), `/` spans vs. `[..]` ranges, `18XX` century offsets, `0000` BCE handling, and humanized display output. |
-| [Protecting living relatives in your family archive](guide/protecting-living-relatives.md) | How-to guide | Living Privacy Rule automatic redaction, 100-year privacy cutoff, tagging undated historical ancestors with `188X`, and verifying redacted public views. |
-| [Importing and exporting GEDCOM files](guide/importing-and-exporting-gedcom.md) | How-to guide | GEDCOM 5.5.1 vs. 7.0 comparison, what transfers cleanly, and ANSEL vs. UTF-8 character encoding recovery. |
-| [Recording and preserving oral histories](guide/recording-oral-histories.md) | How-to guide | Interview preparation with older adults, informed consent, living-person privacy checks, and attaching audio recordings and transcripts. |
-| [Citing family sources](guide/citing-family-sources.md) | How-to guide | Do/Don't source citation examples using the Genealogical Proof Standard (GPS) three-layer taxonomy (**Original**, **Derivative**, and **Authored** Sources). |
-| [Resolving conflicting family memories](guide/resolving-conflicting-memories.md) | Explanation and how-to | Preserving conflicting dates, spellings, and family stories as Source Discrepancies without erasing relatives' accounts. |
+| [**Kinloom End-User Guide (55 pages)**](https://tiberriver256.github.io/kinloom/) | Primary end-user manual | Canonical task-by-task manual for browsing, collaborating, privacy, and site administration, with printable [Family Guide PDF](https://tiberriver256.github.io/kinloom/kinloom-family-guide.pdf), [Administrator Guide PDF](https://tiberriver256.github.io/kinloom/kinloom-admin-guide.pdf), and repository source in [`apps/docs/content/docs/`](../apps/docs/content/docs/). |
+| [Entering uncertain and approximate dates](guide/entering-uncertain-dates.md) | Companion how-to guide | Deep-dive EDTF methodology companion: `/` spans vs. `[..]` ranges, `18XX` century offsets, `0000` BCE handling, and humanized display output. |
+| [Protecting living relatives in your family archive](guide/protecting-living-relatives.md) | Companion how-to guide | Deep-dive privacy and CLI companion: Living Privacy Rule redaction across private accounts, temporary guest links, and public archives, 100-year cutoff, `188X` estimates, and `npx kinloom verify`. |
+| [Importing and exporting GEDCOM files](guide/importing-and-exporting-gedcom.md) | Companion how-to guide | Deep-dive GEDCOM and CLI companion: GEDCOM 5.5.1 vs. 7.0 comparison, `npx kinloom slice-gedcom` YAML import, and ANSEL vs. UTF-8 character encoding recovery. |
+| [Recording and preserving oral histories](guide/recording-oral-histories.md) | Companion how-to guide | Deep-dive interview and YAML companion: interview preparation with older adults, spoken consent, living-person privacy checks, and `data/media.yaml` transcript links. |
+| [Citing family sources](guide/citing-family-sources.md) | Companion how-to guide | Deep-dive GPS methodology and YAML companion: Do/Don't source citation examples across **Original**, **Derivative**, and **Authored** Sources and `data/sources.yaml` / `data/events.yaml` schemas. |
+| [Resolving conflicting family memories](guide/resolving-conflicting-memories.md) | Companion explanation and how-to | Deep-dive discrepancy and YAML companion: preserving conflicting dates, places, spellings, and stories in `data/events.yaml` (`alternate_dates`, `alternate_places`, `fact_conflicts`) without erasing relatives' accounts. |
 
 ## Self-hosting and instance administration
 
@@ -39,7 +42,7 @@ Use this Diátaxis-mapped index to find end-user family researcher guides, self-
 
 | Guide | Diátaxis quadrant | Topics covered |
 | --- | --- | --- |
-| [Kinloom architecture](developers/architecture.md) | Explanation and reference | Six-package monorepo DAG, hexagonal ports and adapters, incremental bundle patching, XState v5 UI actors, living-person privacy boundary, and `scripts/check-architecture.mjs` invariants. |
+| [Kinloom architecture](developers/architecture.md) | Explanation and reference | Eleven-workspace monorepo DAG, hexagonal ports and adapters, incremental bundle patching, XState v5 UI actors, living-person privacy boundary, and `scripts/check-architecture.mjs` invariants. |
 | [Architecture Decision Records (ADRs)](adr/README.md) | Explanation | Immutable Nygard-format records explaining why Kinloom uses Cloudflare D1/R2, build-and-runtime privacy redaction, EDTF/GPS modeling, and isolated plugin migrations. |
 | [Kinloom ubiquitous language](ubiquitous-language.md) | Reference | Canonical reader, family tree, GPS three-layer evidence, and wiki vocabulary required across UI, CLI, and documentation. |
 | [Kinloom design system](../DESIGN.md) | Reference | Paper & Ink color palette, `Newsreader` and `IBM Plex Mono` typography scale, spacing, and WCAG 2.2 AAA rules. |
@@ -54,6 +57,8 @@ Use this Diátaxis-mapped index to find end-user family researcher guides, self-
 | [Observability, telemetry, and page visit stats](observability.md) | Reference and how-to | Cloudflare Workers Observability, security telemetry, WAF rate-limiting rules, `kinloom probe`, CWV budgets, and Page Visit Stats. |
 | [Open Finance and donations plugin](open-finance.md) | Reference and how-to | Opt-in transparent operating cost ledger and allowlisted zero-custody external donation links. |
 | [Archival hardcover book publishing plugin](book-publishing.md) | Reference and how-to | Opt-in landscape hardcover PDF compilation, living-person privacy gating, and Lulu Print API or mock fulfillment. |
+| [Weekly Family Updates Email (`kinloom-weekly-digest`)](weekly-digest.md) | Reference and how-to | Opt-in weekly family email digest compiling archival changesets, 14-day upcoming milestones, Resend delivery, RFC 8058 one-click unsubscribe, and fail-closed living-person redaction. |
+| [First-Time User Onboarding, Empty States, and Plugin Seam](onboarding-ux.md) | Reference and explanation | Role-tailored onboarding checklists (`viewer`, `editor`, `admin`), contextual empty states, `KinloomUiPlugin` onboarding steps, and fail-closed enriched invite previews. |
 | [Colab GPU TTS backend](colab-gpu-tts.md) | How-to guide | Running an OpenAI-compatible Colab GPU text-to-speech server for CLI narrative audio workflows. |
 | [UI review screenshots](ui-screenshots.md) | Reference and how-to | Capturing full-page, component, and plugin screenshots across viewports and light/dark themes with `kinloom screenshots`. |
 

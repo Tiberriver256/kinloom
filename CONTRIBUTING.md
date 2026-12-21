@@ -68,17 +68,21 @@ npm run test:coverage
 
 ## Monorepo workspace boundaries
 
-Kinloom uses npm workspaces with six packages and one public-domain demo application. Keep imports aligned with the unidirectional dependency graph documented in [Kinloom architecture](docs/developers/architecture.md):
+Kinloom uses npm workspaces with nine published packages, one public-domain demo application, and one end-user documentation site (eleven workspaces total). Keep imports aligned with the unidirectional dependency graph documented in [Kinloom architecture](docs/developers/architecture.md):
 
 | Workspace path | Package | Description |
 | --- | --- | --- |
 | `packages/tokens` | `@kinloom/tokens` | Paper & Ink DTCG design tokens (`tokens.json`) compiled to CSS custom properties in `kinloom.css`. |
 | `packages/core` | `@kinloom/core` | Domain schemas, EDTF date parser, archive compiler, living-person privacy filter, GEDCOM 7 engine, YAML serializer, and revision diff/revert logic. |
+| `packages/book-backend-static` | `@kinloom/book-backend-static` | Static build-time book publishing backend rendering Typst PDF and EPUB artifacts inside the static site publish pipeline. |
+| `packages/book-backend-github-actions` | `@kinloom/book-backend-github-actions` | GitHub Actions scheduled book publishing backend polling archive hashes, building Typst PDFs and EPUBs, uploading to R2, and syncing workflow YAML. |
+| `packages/book-backend-cloudflare-container` | `@kinloom/book-backend-cloudflare-container` | Cloudflare Containers book publishing backend running Typst inside a managed container with health checks and schedule controls. |
 | `packages/server` | `@kinloom/server` | Zero-Cloudflare Web-Fetch HTTP router, auth, RBAC, CSRF protection, optimistic concurrency, revision ledger, media byte-range streaming, and `InMemory` test adapters. |
 | `packages/worker` | `@kinloom/worker` | Thin Cloudflare Workers adapter binding `@kinloom/server` to D1 SQLite and R2 object storage. |
 | `packages/ui` | `@kinloom/ui` | React 19 archival explorer, Family Tree, Migration Map, Kinship Finder, Evidence & Sources browser, and inline wiki editors. |
-| `packages/cli` | `@kinloom/cli` | Pure-TypeScript CLI for archive lifecycle, 23 archival/OCR/audio commands, and 26 embedded guides. Do not add Python files, `uv` scripts, or a `skills/` directory under `packages/cli/`. |
+| `packages/cli` | `@kinloom/cli` | Pure-TypeScript CLI for archive lifecycle, 49 archival/OCR/audio commands, and 56 embedded guides. Do not add Python files, `uv` scripts, or a `skills/` directory under `packages/cli/`. |
 | `examples/demo` | `@kinloom/demo` | Public-domain Lincoln and Todd historical archive built as a static SPA. |
+| `apps/docs` | `@kinloom/docs` | End-user documentation guide and printable Family and Administrator PDF manuals built with React Router and Fumadocs. |
 
 ## Pre-labeled starter and documentation issues
 
@@ -108,13 +112,17 @@ Fast local and CI checks intercept formatting, architecture, privacy, and docume
 | --- | --- | --- |
 | `npm run check:arch` | `packages/*`, `examples/demo` | Enforces zero circular imports, unidirectional package layering, pure UI view models, zero `any` escape hatches, and explicit reference years in privacy logic. |
 | `npm run lint` | Entire repository | Runs Biome lint and format checks (`biome check`) plus `npm run check:counts` (`scripts/check-archive-counts.mjs`). |
-| `npm run build` | All seven workspaces | Compiles TypeScript and bundle outputs across all six packages and `examples/demo`. Do not delete `packages/*/dist` wholesale if you symlink `kinloom` locally. |
+| `npm run build` | All eleven workspaces | Compiles TypeScript and bundle outputs across all nine packages, `examples/demo`, and `apps/docs`. Do not delete `packages/*/dist` wholesale if you symlink `kinloom` locally. |
 | `npm run typecheck` | Workspaces and `e2e/` | Runs `tsc --noEmit` across every workspace and the Playwright test suite. |
 | `npm test` | All test suites | Runs Vitest unit, contract, and property tests. |
 | `npm run check:contrast` | `packages/tokens` | Verifies WCAG 2.2 AA and AAA foreground-to-background contrast pairs. |
+| `npm run check:label-in-name` | `packages/ui` | Verifies WCAG 2.5.3 Label in Name parity between visible UI button/link labels and accessible names. |
 | `npm run check:leaks` | Entire repository | Blocks forbidden `.ged` exports, personal genealogy export filenames, and non-synthetic `@gmail.com` leaks. |
 | `npm run check:changelogs` | Package changelogs | Verifies package changelog synchronization. |
-| `npm run check:docs` | `README.md`, `CONTRIBUTING.md`, `docs/` | Verifies relative Markdown links, `#heading-anchor` targets, and synthetic email domains. |
+| `npm run check:docs` | `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `ROADMAP.md`, `docs/` | Verifies relative Markdown links, `#heading-anchor` targets, synthetic email domains, docs hub coverage, and workspace/gate/Vitest documentation parity. |
+| `npm run check:prose` | Docs and `packages/ui/src` | Runs Kinloom's Vale-aligned prose linter for inclusive language, GPS terminology, input-neutral verbs, and minimizing-word bans. |
+| `npm run check:user-guide` | `apps/docs/content/docs/` | Validates end-user guide MDX frontmatter, title jargon rules, screenshots, procedure structure, internal routes, and privacy rules. |
+| `npm run docs:verify:search` | `apps/docs` | Verifies the built User Guide search index covers every guide page. |
 
 Run `npm run format` to format modified source files with Biome. After running `npm run build`, typecheck all `ts kinloom-check` plugin code blocks in developer docs:
 

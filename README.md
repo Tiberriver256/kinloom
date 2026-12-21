@@ -81,6 +81,8 @@ Extend any private archive without forking core packages. Every built-in plugin 
 | **Narrative Audio** | UI, CLI | [Colab GPU TTS backend](docs/colab-gpu-tts.md) | Spoken family biographies with a persistent playback dock and narrated editor notes. |
 | **Pronunciation Guide** | UI, Server, CLI | [Declarative plugin settings schema](docs/plugin-settings.md) | Canonical surname and place IPA and respelling lexicon with cached neural TTS audio clips. |
 | **Book Publishing** | UI, Server, CLI | [Archival hardcover book publishing plugin](docs/book-publishing.md) | Print-ready archival hardcover PDF compilation with mandatory living-person privacy gating and Lulu Print API export. |
+| **Specialty Stories** | UI, CLI | [Specialty Stories authoring guide](docs/developers/specialty-stories.md) | Interactive, citation-grounded `documentary`, `scroll`, and `map` visual stories (`kinloom-stories-ui`) for deceased ancestors with `kinloom stories` CLI scaffolding, validation, and publishing. |
+| **Weekly Family Updates Email** | Server, UI | [Weekly Family Updates Email](docs/weekly-digest.md) | Opt-in weekly family email digest (`kinloom-weekly-digest`) compiling archival changesets and 14-day upcoming milestones with Resend delivery, RFC 8058 one-click unsubscribe, and fail-closed living-person redaction. |
 | **Open Finance** | UI, Server | [Open Finance and donations plugin](docs/open-finance.md) | Transparent archive operating-cost ledger and allowlisted zero-custody family donation links. |
 | **Page Visit Stats** | UI, Server | [Observability, telemetry, and page visit stats](docs/observability.md) | Cookieless, IP-free aggregate readership counts for deceased people, places, and narratives. |
 | **Workers Observability** | Server, CLI | [Observability, telemetry, and page visit stats](docs/observability.md) | Structured JSON request logs, `Server-Timing` spans (`d1`, `r2`, `bundle`), and synthetic `kinloom probe` checks. |
@@ -109,21 +111,25 @@ For full production deployment, authentication, invitations, and operations, rea
 
 ## Monorepo workspace architecture
 
-Kinloom is a seven-workspace TypeScript monorepo (six published packages plus one public-domain demo application) with a unidirectional dependency graph and a zero-Cloudflare portable HTTP core:
+Kinloom is an eleven-workspace TypeScript monorepo (nine published packages plus a public-domain demo application and end-user documentation site) with a unidirectional dependency graph and a zero-Cloudflare portable HTTP core:
 
 | Workspace path | Package | Description |
 | --- | --- | --- |
 | `packages/tokens` | `@kinloom/tokens` | Paper & Ink DTCG design tokens (`Newsreader` and `IBM Plex Mono`) compiled to `kinloom.css` and verified to WCAG 2.2 AA and AAA contrast. |
 | `packages/core` | `@kinloom/core` | Shared TypeScript domain model, Zod schemas, EDTF date parser, archive compiler, living-person privacy filter, YAML serializer, GEDCOM 7 engine, and revision diff/revert logic. |
+| `packages/book-backend-static` | `@kinloom/book-backend-static` | Static build-time book publishing backend rendering Typst PDF and EPUB artifacts inside the static site publish pipeline. |
+| `packages/book-backend-github-actions` | `@kinloom/book-backend-github-actions` | GitHub Actions scheduled book publishing backend polling archive hashes, building Typst PDFs and EPUBs, uploading to R2, and syncing workflow YAML. |
+| `packages/book-backend-cloudflare-container` | `@kinloom/book-backend-cloudflare-container` | Cloudflare Containers book publishing backend running Typst inside a managed container with health checks and schedule controls. |
 | `packages/server` | `@kinloom/server` | Zero-Cloudflare Web-Standard Fetch HTTP router, authentication, invitations, RBAC, CSRF protection, revision ledger, byte-range media streaming, `KinloomServerPlugin` contracts, and `InMemory` test adapters. |
 | `packages/worker` | `@kinloom/worker` | Thin Cloudflare Workers adapter binding `@kinloom/server` to Cloudflare D1 SQLite and Cloudflare R2 object storage, including D1 SQL migrations. |
 | `packages/ui` | `@kinloom/ui` | Capability-driven React 19 archival explorer, Family Tree, Migration Map, Kinship Finder, Evidence & Sources browser, inline wiki editors, Admin hub, and `KinloomUiPlugin` slots. |
-| `packages/cli` | `@kinloom/cli` | Pure-TypeScript operator and research CLI covering archive lifecycle (`init`, `seed`, `sync`, `export-yaml`, `doctor`, `setup`), 46 archival/OCR/audio commands, and 55 embedded guides (`kinloom guide`). |
+| `packages/cli` | `@kinloom/cli` | Pure-TypeScript operator and research CLI covering archive lifecycle (`init`, `seed`, `sync`, `export-yaml`, `doctor`, `setup`), 49 archival/OCR/audio commands, and 56 embedded guides (`kinloom guide`). |
 | `examples/demo` | `@kinloom/demo` | Private static SPA showcasing the public-domain Lincoln and Todd historical archive with Vite. |
+| `apps/docs` | `@kinloom/docs` | End-user documentation guide and printable Family and Administrator PDF manuals built with React Router and Fumadocs. |
 
 ### Local development verification
 
-Run the full monorepo verification suite (architecture checks, Biome linting, archive count rules, workspace builds, TypeScript typechecking, Vitest unit tests, WCAG contrast checks, public leak checks, changelog checks, and documentation checks) after installing dependencies:
+Run the full monorepo verification suite (`check:arch`, `lint`, `build`, `typecheck`, `test`, `check:contrast`, `check:label-in-name`, `check:leaks`, `check:changelogs`, `check:docs`, `check:prose`, `check:user-guide`, and `docs:verify:search`) after installing dependencies:
 
 ```bash
 npm ci

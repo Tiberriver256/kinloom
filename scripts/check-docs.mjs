@@ -3,7 +3,9 @@
  * Documentation integrity gate for Kinloom:
  * 1. Verifies relative Markdown links and #heading-anchor targets across README.md, CONTRIBUTING.md, ROADMAP.md, AGENTS.md, and docs/**\/*.md.
  * 2. Enforces synthetic email domains across docs/**\/*.md.
- * 3. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
+ * 3. Verifies workspace, `npm run check` gate, and Vitest project inventory parity across core docs.
+ * 4. Verifies that every active top-level docs/*.md guide is linked from docs/README.md (excluding docs/plans/).
+ * 5. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
  *    from docs/developers/*.md and verifies them with `tsc --noEmit` against workspace builds.
  */
 import { spawnSync } from 'node:child_process';
@@ -573,16 +575,386 @@ export function typecheckDocSnippets(rootDir = DEFAULT_ROOT, relFiles) {
   }
 }
 
+export const WORKSPACE_INVENTORY_DOCS = [
+  'README.md',
+  'CONTRIBUTING.md',
+  'AGENTS.md',
+  'docs/developers/architecture.md',
+];
+
+export const CHECK_GATE_INVENTORY_DOCS = [
+  'README.md',
+  'CONTRIBUTING.md',
+  'AGENTS.md',
+  'docs/developers/architecture.md',
+];
+
+export const VITEST_PROJECT_INVENTORY_DOCS = ['docs/developers/architecture.md'];
+
+function isTokenBoundaryChar(ch) {
+  if (!ch) {
+    return true;
+  }
+  return !/[A-Za-z0-9_:/-]/.test(ch);
+}
+
+function mentionsToken(content, token) {
+  if (!token) {
+    return false;
+  }
+  let idx = content.indexOf(token);
+  while (idx !== -1) {
+    const before = idx > 0 ? content[idx - 1] : '';
+    const after = idx + token.length < content.length ? content[idx + token.length] : '';
+    if (isTokenBoundaryChar(before) && isTokenBoundaryChar(after)) {
+      return true;
+    }
+    idx = content.indexOf(token, idx + 1);
+  }
+  return false;
+}
+
+function mentionsCheckGate(content, gate) {
+  if (content.includes(`\`${gate}\``) || content.includes(`\`npm run ${gate}\``)) {
+    return true;
+  }
+  if (gate === 'test' && content.includes('`npm test`')) {
+    return true;
+  }
+  return false;
+}
+
+function mentionsVitestProject(content, project) {
+  return content.includes(`\`${project}\``);
+}
+
+export function collectWorkspaceInventory(rootDir = DEFAULT_ROOT) {
+  const pkgPath = path.join(rootDir, 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    return [];
+  }
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const patterns = Array.isArray(pkg.workspaces) ? pkg.workspaces : [];
+  const workspaces = [];
+  const seen = new Set();
+
+  for (const rawPattern of patterns) {
+    if (typeof rawPattern !== 'string' || rawPattern.trim().length === 0) {
+      continue;
+    }
+    const pattern = normalizePosix(rawPattern.trim());
+    if (pattern.endsWith('/*')) {
+      const parentRel = pattern.slice(0, -2);
+      const parentAbs = path.join(rootDir, parentRel);
+      if (!fs.existsSync(parentAbs) || !fs.statSync(parentAbs).isDirectory()) {
+        continue;
+      }
+      for (const entry of fs.readdirSync(parentAbs, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) {
+          continue;
+        }
+        const relDir = normalizePosix(path.join(parentRel, entry.name));
+        const wsPkgPath = path.join(rootDir, relDir, 'package.json');
+        if (!fs.existsSync(wsPkgPath) || seen.has(relDir)) {
+          continue;
+        }
+        const wsPkg = JSON.parse(fs.readFileSync(wsPkgPath, 'utf8'));
+        if (typeof wsPkg.name === 'string' && wsPkg.name.trim().length > 0) {
+          seen.add(relDir);
+          workspaces.push({ relDir, name: wsPkg.name.trim() });
+        }
+      }
+    } else {
+      const wsPkgPath = path.join(rootDir, pattern, 'package.json');
+      if (!fs.existsSync(wsPkgPath) || seen.has(pattern)) {
+        continue;
+      }
+      const wsPkg = JSON.parse(fs.readFileSync(wsPkgPath, 'utf8'));
+      if (typeof wsPkg.name === 'string' && wsPkg.name.trim().length > 0) {
+        seen.add(pattern);
+        workspaces.push({ relDir: pattern, name: wsPkg.name.trim() });
+      }
+    }
+  }
+
+  return workspaces.toSorted((a, b) => a.relDir.localeCompare(b.relDir));
+}
+
+export function collectCheckGates(rootDir = DEFAULT_ROOT) {
+  const pkgPath = path.join(rootDir, 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    return [];
+  }
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const checkCmd = pkg?.scripts?.check;
+  if (typeof checkCmd !== 'string' || checkCmd.trim().length === 0) {
+    return [];
+  }
+
+  const gates = [];
+  const seen = new Set();
+  for (const segment of checkCmd.split('&&')) {
+    const trimmed = segment.trim();
+    const runMatch = /^npm\s+run\s+([A-Za-z0-9:_-]+)/.exec(trimmed);
+    if (runMatch) {
+      const gate = runMatch[1];
+      if (!seen.has(gate)) {
+        seen.add(gate);
+        gates.push(gate);
+      }
+      continue;
+    }
+    if (/^npm\s+test\b/.test(trimmed) && !seen.has('test')) {
+      seen.add('test');
+      gates.push('test');
+    }
+  }
+  return gates;
+}
+
+export function collectVitestProjects(rootDir = DEFAULT_ROOT) {
+  const configPath = path.join(rootDir, 'vitest.config.ts');
+  if (!fs.existsSync(configPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(configPath, 'utf8');
+  const projectsIdx = source.indexOf('projects:');
+  if (projectsIdx === -1) {
+    return [];
+  }
+  const openBracket = source.indexOf('[', projectsIdx);
+  if (openBracket === -1) {
+    return [];
+  }
+
+  let depth = 0;
+  let closeBracket = -1;
+  let activeQuote = null;
+  for (let i = openBracket; i < source.length; i += 1) {
+    const ch = source[i];
+    if (activeQuote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === activeQuote) {
+        activeQuote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      activeQuote = ch;
+      continue;
+    }
+    if (ch === '[') {
+      depth += 1;
+    } else if (ch === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        closeBracket = i;
+        break;
+      }
+    }
+  }
+  if (closeBracket === -1) {
+    return [];
+  }
+
+  const block = source.slice(openBracket + 1, closeBracket);
+  const projects = [];
+  const seen = new Set();
+  const nameRe = /\bname\s*:\s*['"]([^'"]+)['"]/g;
+  let match;
+  while ((match = nameRe.exec(block)) !== null) {
+    const name = match[1].trim();
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      projects.push(name);
+    }
+  }
+  return projects;
+}
+
+export function checkDocInventoryParity(
+  rootDir = DEFAULT_ROOT,
+  {
+    workspaceDocs = WORKSPACE_INVENTORY_DOCS,
+    checkGateDocs = CHECK_GATE_INVENTORY_DOCS,
+    vitestProjectDocs = VITEST_PROJECT_INVENTORY_DOCS,
+  } = {}
+) {
+  const violations = [];
+  const workspaces = collectWorkspaceInventory(rootDir);
+  const checkGates = collectCheckGates(rootDir);
+  const vitestProjects = collectVitestProjects(rootDir);
+  const contentCache = new Map();
+
+  function readDoc(relFile) {
+    if (!contentCache.has(relFile)) {
+      const absFile = path.join(rootDir, relFile);
+      contentCache.set(relFile, fs.existsSync(absFile) ? fs.readFileSync(absFile, 'utf8') : null);
+    }
+    return contentCache.get(relFile);
+  }
+
+  if (workspaces.length > 0) {
+    for (const relFile of workspaceDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for workspace inventory verification.`,
+        });
+        continue;
+      }
+      for (const ws of workspaces) {
+        if (!mentionsToken(content, ws.name) && !mentionsToken(content, ws.relDir)) {
+          violations.push({
+            rule: 'missing-workspace-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document workspace '${ws.name}' (${ws.relDir}).`,
+          });
+        }
+      }
+    }
+  }
+
+  if (checkGates.length > 0) {
+    for (const relFile of checkGateDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for npm run check gate verification.`,
+        });
+        continue;
+      }
+      for (const gate of checkGates) {
+        if (!mentionsCheckGate(content, gate)) {
+          violations.push({
+            rule: 'missing-check-gate-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document npm run check gate '${gate}'.`,
+          });
+        }
+      }
+    }
+  }
+
+  if (vitestProjects.length > 0) {
+    for (const relFile of vitestProjectDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for Vitest project verification.`,
+        });
+        continue;
+      }
+      for (const project of vitestProjects) {
+        if (!mentionsVitestProject(content, project)) {
+          violations.push({
+            rule: 'missing-vitest-project-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document Vitest project '${project}'.`,
+          });
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
+export function checkDocsHubCoverage(rootDir = DEFAULT_ROOT) {
+  const docsDir = path.join(rootDir, 'docs');
+  if (!fs.existsSync(docsDir)) {
+    return [];
+  }
+
+  const topLevelGuides = fs
+    .readdirSync(docsDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'README.md')
+    .map((entry) => normalizePosix(path.join('docs', entry.name)))
+    .toSorted();
+
+  if (topLevelGuides.length === 0) {
+    return [];
+  }
+
+  const hubAbsPath = path.join(docsDir, 'README.md');
+  if (!fs.existsSync(hubAbsPath)) {
+    return [
+      {
+        rule: 'missing-docs-hub',
+        file: 'docs/README.md',
+        line: 1,
+        message: "Documentation hub 'docs/README.md' does not exist.",
+      },
+    ];
+  }
+
+  const hubContent = fs.readFileSync(hubAbsPath, 'utf8');
+  const hubLinks = extractMarkdownLinks(hubContent);
+  const linkedPaths = new Set();
+
+  for (const link of hubLinks) {
+    const target = link.target;
+    if (EXTERNAL_SCHEME_RE.test(target) || target.startsWith('//')) {
+      continue;
+    }
+    const hashIdx = target.indexOf('#');
+    const rawPath = hashIdx === -1 ? target : target.slice(0, hashIdx);
+    const decodedPath = safeDecodeUri(rawPath.split('?')[0]);
+    if (decodedPath.length === 0) {
+      continue;
+    }
+    const resolvedTarget = decodedPath.startsWith('/')
+      ? path.join(rootDir, decodedPath.slice(1))
+      : path.resolve(path.dirname(hubAbsPath), decodedPath);
+    linkedPaths.add(normalizePosix(path.relative(rootDir, resolvedTarget)));
+  }
+
+  const violations = [];
+  for (const relGuide of topLevelGuides) {
+    if (!linkedPaths.has(relGuide)) {
+      violations.push({
+        rule: 'unindexed-doc-guide',
+        file: 'docs/README.md',
+        line: 1,
+        message: `Active guide '${relGuide}' is not linked from 'docs/README.md'. Add it to the appropriate index section.`,
+      });
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
   const linkViolations = checkMarkdownLinks(rootDir, checkedFiles);
   const emailViolations = checkSyntheticEmailDomains(rootDir, docsOnlyFiles);
+  const inventoryViolations = checkDocInventoryParity(rootDir);
+  const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
     : { snippetCount: 0, violations: [] };
 
-  const violations = [...linkViolations, ...emailViolations, ...snippetResult.violations];
+  const violations = [
+    ...linkViolations,
+    ...emailViolations,
+    ...inventoryViolations,
+    ...hubCoverageViolations,
+    ...snippetResult.violations,
+  ];
   return {
     ok: violations.length === 0,
     checkedFiles,
@@ -608,6 +980,6 @@ if (isMain) {
 
   const snippetSuffix = typecheckSnippets ? `, ${result.snippetCount} TypeScript snippet(s) compiled` : '';
   console.log(
-    `Docs check PASSED (${result.checkedFiles.length} markdown files, 0 broken links or anchors, 0 disallowed email domains${snippetSuffix}).`
+    `Docs check PASSED (${result.checkedFiles.length} markdown files, 0 broken links or anchors, 0 disallowed email domains, 0 inventory drift issues, 0 unindexed docs/*.md guides${snippetSuffix}).`
   );
 }
