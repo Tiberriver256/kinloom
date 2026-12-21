@@ -427,4 +427,132 @@ describe('SubscribePodcastModal', () => {
       root.unmount();
     });
   });
+
+  it('updates QR code on episode kind toggle and token rotation, and omits QR in static and sign-in-required states', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const getPodcastToken = vi.fn().mockResolvedValue({
+      token: 'v1.pod-initial',
+      feed_url: 'https://archive.example.org/api/podcast/feed.xml?token=v1.pod-initial',
+      archive_mode: 'private' as const,
+      created_at: '2026-06-01T00:00:00.000Z',
+    });
+    const rotatePodcastToken = vi.fn().mockResolvedValue({
+      token: 'v1.pod-rotated',
+      feed_url: 'https://archive.example.org/api/podcast/feed.xml?token=v1.pod-rotated',
+      archive_mode: 'private' as const,
+      created_at: '2026-06-02T00:00:00.000Z',
+    });
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getPodcastToken,
+      rotatePodcastToken,
+    };
+
+    const session = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      email: 'alex@example.com',
+      role: 'viewer' as const,
+    };
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('private')}
+          session={session}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    const modal = document.querySelector('[data-testid="subscribe-podcast-modal"]');
+    const qrToggle = modal?.querySelector<HTMLButtonElement>('[data-testid="qr-code-toggle"]');
+    expect(qrToggle).not.toBeNull();
+    expect(qrToggle?.getAttribute('aria-expanded')).toBe('false');
+
+    await act(async () => {
+      qrToggle?.click();
+    });
+
+    const initialPath = modal
+      ?.querySelector('svg[role="img"][aria-label="QR code for personal podcast subscription link"] path')
+      ?.getAttribute('d');
+    expect(initialPath).toBeTruthy();
+    expect(modal?.querySelector('[data-testid="qr-privacy-note"]')?.textContent).toContain(
+      'Keep this QR code private'
+    );
+
+    // Toggle an episode kind -> QR matrix updates
+    const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
+    await act(async () => {
+      checkboxes[2]?.click();
+    });
+    const afterKindPath = modal?.querySelector('svg[role="img"] path')?.getAttribute('d');
+    expect(afterKindPath).toBeTruthy();
+    expect(afterKindPath).not.toBe(initialPath);
+
+    // Rotate personal token -> QR matrix updates
+    const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+      (b) => b.textContent?.trim() === 'Create New Link'
+    );
+    await act(async () => {
+      rotateBtn?.click();
+    });
+    const afterRotatePath = modal?.querySelector('svg[role="img"] path')?.getAttribute('d');
+    expect(afterRotatePath).toBeTruthy();
+    expect(afterRotatePath).not.toBe(afterKindPath);
+
+    // Static unsupported mode (no getPodcastToken) must not render QR disclosure
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={{
+            async loadArchive() {
+              return { bundle: makeBundle('public'), etag: null, notModified: false };
+            },
+            async loadReadings() {
+              return null;
+            },
+          }}
+          initialBundle={makeBundle('public')}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+    expect(document.querySelector('[data-testid="podcast-static-unsupported"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="qr-code-disclosure"]')).toBeNull();
+
+    // Sign-in-required private state must not render QR disclosure
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('private')}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+    expect(document.querySelector('[data-testid="podcast-signin-required"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="qr-code-disclosure"]')).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
