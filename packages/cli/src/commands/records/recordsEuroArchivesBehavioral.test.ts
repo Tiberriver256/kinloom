@@ -23,11 +23,13 @@ import {
   parsePortalItemHtml,
   parsePortalSearchHtml,
 } from './clients/caArchives/domain.js';
-import { DIGIHAKEMISTO_SEARCH_URL, HISKI_ENDPOINT, runFiArchivesCommand } from './clients/fi-archives.js';
+import { runFiArchivesCommand } from './clients/fi-archives.js';
 import {
   ALLOWED_HISKI_HOSTS,
+  DIGIHAKEMISTO_SEARCH_URL,
   encodeIso88591Form,
   getCacheDir as getFiCacheDir,
+  HISKI_ENDPOINT,
   hiskiMaxkpl,
   parseEventRef,
   parseArchiveId as parseFiArchiveId,

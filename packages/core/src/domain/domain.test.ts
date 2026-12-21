@@ -30,7 +30,7 @@ import {
   MAP_JOURNEY_INITIAL,
 } from './mapJourney.js';
 import { formatPublicCitation, formatPublicProvenance, formatPublicRepository } from './publicDisplay.js';
-import { computeRadarForEvent } from './radarEngine.js';
+import { computeCoPresenceForEvent } from './radarEngine.js';
 import { polarPointAvoidingTopLabel } from './radarGeometry.js';
 import { buildFullSourceText, buildSourceTextFilename, formatFileSize } from './sourceExport.js';
 import {
@@ -358,8 +358,8 @@ describe('decoupled core domain algorithms', () => {
 
   it('computes radar co-presence, geometry, journey state machine, archiveStatus, and timeYear', () => {
     const thomasEv = bundle.events.find((e) => e.id === 'evt_resi_thomas_1880')!;
-    const radar = computeRadarForEvent(bundle, thomasEv, 'per_child_a', peopleById, placesById);
-    expect(radar.coPresenceVisible.some((c) => c.person.id === 'per_child_b')).toBe(true);
+    const coPresence = computeCoPresenceForEvent(bundle, thomasEv, 'per_child_a', peopleById, placesById);
+    expect(coPresence.some((c) => c.person.id === 'per_child_b')).toBe(true);
 
     const pt = polarPointAvoidingTopLabel(100, 100, 80, 0, 4, 0);
     expect(Math.hypot(pt.x - 100, pt.y - 100)).toBeCloseTo(80, 5);

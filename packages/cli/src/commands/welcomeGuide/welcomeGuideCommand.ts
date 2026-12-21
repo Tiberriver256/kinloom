@@ -9,7 +9,12 @@ import {
   startWelcomeGuideLoopbackServer,
   type WelcomeGuideLoopbackServer,
 } from './loopbackServer.js';
-import { renderWelcomeGuideHtml, validateOfflineAndPrivacySafety } from './renderWelcomeGuide.js';
+import {
+  renderWelcomeGuideHtml,
+  sanitizeDisplayUrl,
+  validateOfflineAndPrivacySafety,
+  validateWelcomeGuideUrl,
+} from './renderWelcomeGuide.js';
 import type {
   AnnotatedCalloutTarget,
   BoundingBox,
@@ -331,6 +336,8 @@ export interface WelcomeGuideCommandOptions {
   readonly distDir?: string | undefined;
   readonly outDir: string;
   readonly siteUrl?: string | undefined;
+  readonly inviteUrl?: string | undefined;
+  readonly noQr?: boolean | undefined;
   readonly steward?: string | undefined;
   readonly keepScreenshots?: boolean | undefined;
   readonly check?: boolean | undefined;
@@ -414,7 +421,14 @@ export async function runWelcomeGuideCommand(
 
   const archive = (options.prepareArchive ?? preparePublicWelcomeArchive)(repoDir);
   const archiveTitle = archive.siteConfig.site.title;
-  const siteUrl = options.siteUrl?.trim() || archive.siteConfig.site.canonicalUrl || null;
+  const validatedSiteUrl =
+    options.siteUrl !== undefined
+      ? validateWelcomeGuideUrl(options.siteUrl, '--site-url')
+      : sanitizeDisplayUrl(archive.siteConfig.site.canonicalUrl);
+  const validatedInviteUrl =
+    options.inviteUrl !== undefined ? validateWelcomeGuideUrl(options.inviteUrl, '--invite-url') : null;
+  const includeQr = !options.noQr;
+  const siteUrl = validatedSiteUrl;
   const steward = options.steward?.trim() || null;
 
   await mkdir(outDir, { recursive: true });
@@ -483,6 +497,8 @@ export async function runWelcomeGuideCommand(
         archiveTitle,
         familyName: archive.siteConfig.site.familyName,
         siteUrl,
+        inviteUrl: validatedInviteUrl,
+        includeQr,
         steward,
         steps: capturedSteps,
       });
@@ -560,11 +576,16 @@ export async function runWelcomeGuideCommand(
     htmlPath !== null &&
     pdfPath !== null;
 
+  const inviteUrlEmbedded = htmlPath !== null && validatedInviteUrl !== null;
+  const qrCodeEmbedded = htmlPath !== null && includeQr && (validatedInviteUrl !== null || siteUrl !== null);
+
   const reportPath = path.join(outDir, 'welcome-guide-report.json');
   const report: WelcomeGuideReport = {
     ok,
     archiveTitle,
     siteUrl,
+    inviteUrlEmbedded,
+    qrCodeEmbedded,
     steward,
     stepsTotal: steps.length,
     stepsVerified: capturedSteps.length,

@@ -5,8 +5,14 @@
  */
 
 import {
+  CHANGE_KIND_DIGEST_SECTIONS,
+  type CompiledWeeklyDigest,
   compileArchive,
   compileWeeklyDigest,
+  DIGEST_SECTION_KINDS,
+  type DigestSection,
+  extractCollectionsFromSnapshot,
+  formatDigestDateRange,
   type KinloomServerPlugin,
   type KinloomServerPluginContext,
   type KinloomServerPluginScheduledContext,
@@ -265,6 +271,51 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     };
   }
 
+  function buildEmptyWeeklyDigest(
+    siteConfig: KinloomSiteConfig,
+    windowStart: string,
+    windowEnd: string
+  ): CompiledWeeklyDigest {
+    const dateRange = formatDigestDateRange(windowStart, windowEnd);
+    const safeStaticSubject = `Weekly Archive Updates — ${dateRange}`;
+    const sections: DigestSection[] = DIGEST_SECTION_KINDS.map((kind) => ({
+      kind,
+      heading: CHANGE_KIND_DIGEST_SECTIONS[kind] as string,
+      bullets: [],
+      totalCount: 0,
+      overflowCount: 0,
+      overflowLabel: null,
+      overflowPath: null,
+    }));
+
+    return {
+      subject: safeStaticSubject,
+      subjectFallbackUsed: siteConfig.site.title.trim().length > 0,
+      dateRange,
+      windowStart,
+      windowEnd,
+      isEmpty: true,
+      totalSubstantiveItems: 0,
+      totalVisibleBullets: 0,
+      sections,
+      includedBatchIds: [],
+      excluded_summary: {
+        privacy: 0,
+        system_seed: 0,
+        chore: 0,
+        reverted: 0,
+        create_delete_cancelled: 0,
+        previously_included: 0,
+        unreviewed_agent: 0,
+        outside_window: 0,
+      },
+      excluded_items: [],
+      held_unreviewed_batches: [],
+      duplicate_event_warnings: [],
+      upcomingMilestones: [],
+    };
+  }
+
   async function compileLiveDigest(
     ports: KinloomServerPorts,
     siteConfig: KinloomSiteConfig,
@@ -274,49 +325,48 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       readonly windowStart: string;
       readonly windowEnd: string;
       readonly triggerKind: 'scheduled' | 'manual' | 'manual_force';
+      readonly skipCompileWhenNoRevisions?: boolean;
     }
   ) {
     const settings = await loadSettings(ports);
+    const listed = await ports.repository.listRevisions({
+      from: params.windowStart,
+      to: params.windowEnd,
+      limit: 500,
+    });
+
+    if (listed.items.length === 0 && params.skipCompileWhenNoRevisions) {
+      const digest = buildEmptyWeeklyDigest(siteConfig, params.windowStart, params.windowEnd);
+      return {
+        digest,
+        rendered: {
+          subject: digest.subject,
+          html: '',
+          text: '',
+          htmlBytes: 0,
+          trimmedCount: 0,
+        },
+        settings,
+      };
+    }
+
     const snapshot = await ports.repository.loadActiveSnapshot();
-    const rawPeople = snapshot.entities
-      .filter((e) => e.entity_type === 'person' && !e.deleted_at)
-      .map((e) => e.data as never);
-    const rawEvents = snapshot.entities
-      .filter((e) => e.entity_type === 'event' && !e.deleted_at)
-      .map((e) => e.data as never);
-    const rawPlaces = snapshot.entities
-      .filter((e) => e.entity_type === 'place' && !e.deleted_at)
-      .map((e) => e.data as never);
-    const rawSources = snapshot.entities
-      .filter((e) => e.entity_type === 'source' && !e.deleted_at)
-      .map((e) => e.data as never);
-    const rawMedia = snapshot.entities
-      .filter((e) => e.entity_type === 'media' && !e.deleted_at)
-      .map((e) => e.data as never);
-    const rawNarratives = snapshot.entities
-      .filter((e) => e.entity_type === 'narrative' && !e.deleted_at)
-      .map((e) => e.data as never);
-    const rawKinship = snapshot.kinship.filter((k) => !k.deleted_at).map((k) => k.edge);
+    const collections = extractCollectionsFromSnapshot(snapshot);
 
     // Fail-closed: ALWAYS compile in 'public' mode even on private archives
     const compiled = compileArchive({
       mode: 'public',
       referenceYear: ports.clock.currentYear(),
       siteConfig,
-      people: rawPeople,
-      events: rawEvents,
-      places: rawPlaces,
-      sources: rawSources,
-      media: rawMedia,
-      narratives: rawNarratives,
-      kinship: rawKinship,
+      people: collections.people,
+      events: collections.events,
+      places: collections.places,
+      sources: collections.sources,
+      media: collections.media,
+      narratives: collections.narratives,
+      kinship: collections.kinship,
     });
 
-    const listed = await ports.repository.listRevisions({
-      from: params.windowStart,
-      to: params.windowEnd,
-      limit: 500,
-    });
     const batchIds = [
       ...new Set(listed.items.map((r) => r.batch_id).filter((id): id is string => Boolean(id))),
     ];
@@ -324,14 +374,14 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       ports.repository.listRevisionBatchesByIds && batchIds.length > 0
         ? await ports.repository.listRevisionBatchesByIds(batchIds)
         : new Map<string, RevisionBatchMeta>();
-    const previouslyIncludedBatchIds = await store.listIncludedBatchIds();
+    const previouslyIncludedBatchIds = await store.listIncludedBatchIds(batchIds);
 
     const digest = compileWeeklyDigest({
       publicBundle: compiled.bundle,
-      rawPeople,
-      rawEvents,
-      rawNarratives,
-      rawMedia,
+      rawPeople: collections.people,
+      rawEvents: collections.events,
+      rawNarratives: collections.narratives,
+      rawMedia: collections.media,
       siteConfig,
       referenceYear: ports.clock.currentYear(),
       revisions: listed.items,
@@ -482,6 +532,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           windowStart,
           windowEnd: nowIso,
           triggerKind: 'scheduled',
+          skipCompileWhenNoRevisions: true,
         }
       );
 
@@ -782,6 +833,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               windowStart,
               windowEnd: nowIso,
               triggerKind,
+              skipCompileWhenNoRevisions: true,
             }
           );
 

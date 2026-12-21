@@ -143,6 +143,7 @@ export async function classifyStagedPackages(
         dryRun: true,
         json: false,
         preloadedRepo: sharedRepo ?? undefined,
+        skipValidation: true,
       });
       if (!hasUnintegratedEffect(dryRunResult)) {
         alreadyIntegrated.push(personId);

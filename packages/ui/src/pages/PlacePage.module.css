@@ -9,15 +9,6 @@
   max-width: 1200px;
 }
 
-.place-utility-bar {
-  margin-bottom: 12px;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px 16px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
 .place-utility-actions {
   display: inline-flex;
   flex-wrap: wrap;
@@ -570,11 +561,6 @@
 @media (max-width: 768px) {
   .place-folio-shell {
     padding-top: 4px;
-  }
-
-  .place-utility-bar {
-    margin-bottom: 2px;
-    gap: 4px 10px;
   }
 
   .place-header-top {

@@ -3,7 +3,7 @@ import { compileArchive } from '../compileArchive.js';
 import { parseKinloomConfig } from '../schemas/config.js';
 import type { ArchiveBundle, ArchiveEvent, KinshipEdge, Person, Place } from '../schemas/entities.js';
 import { RawEventSchema, RawPersonSchema } from '../schemas/entities.js';
-import { computeCoPresenceForEvent, computeRadarForEvent, getKinshipInfo } from './radarEngine.js';
+import { computeCoPresenceForEvent } from './radarEngine.js';
 
 const SITE_CONFIG = parseKinloomConfig({
   site: {
@@ -287,8 +287,8 @@ function buildFixture(options?: {
 }
 
 describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
-  it('preserves exact getKinshipInfo labels, ranks, and first-match precedence on duplicate edges', () => {
-    const { bundle } = buildFixture({
+  it('preserves exact kinship labels, ranks, and first-match precedence on duplicate edges', () => {
+    const { bundle, peopleById, placesById } = buildFixture({
       kinship: [
         // Duplicate (per_focus, per_spouse): first edge is 'spouse', second is 'parent' -> 'Spouse' must win
         { from: 'per_focus', to: 'per_spouse', relation: 'spouse' },
@@ -302,15 +302,41 @@ describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
       ],
     });
 
-    expect(getKinshipInfo(bundle, 'per_focus', 'per_spouse')).toEqual({ label: 'Spouse', rank: 1 });
-    expect(getKinshipInfo(bundle, 'per_focus', 'per_child')).toEqual({ label: 'Child', rank: 1 });
-    expect(getKinshipInfo(bundle, 'per_focus', 'per_parent_1')).toEqual({ label: 'Parent', rank: 1 });
-    expect(getKinshipInfo(bundle, 'per_focus', 'per_sibling')).toEqual({ label: 'Sibling', rank: 2 });
-    expect(getKinshipInfo(bundle, 'per_sibling', 'per_focus')).toEqual({ label: 'Sibling', rank: 2 });
-    expect(getKinshipInfo(bundle, 'per_focus', 'per_relative')).toEqual({ label: 'Relative', rank: 3 });
+    const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880')!;
+    const allRelativesEvent: ArchiveEvent = {
+      ...activeEvent,
+      participants: [
+        { person_id: 'per_focus', role: 'head' },
+        { person_id: 'per_spouse', role: 'spouse' },
+        { person_id: 'per_child', role: 'household' },
+        { person_id: 'per_parent_1', role: 'household' },
+        { person_id: 'per_sibling', role: 'household' },
+        { person_id: 'per_relative', role: 'witness' },
+      ],
+    };
+
+    const fromFocus = new Map(
+      computeCoPresenceForEvent(bundle, allRelativesEvent, 'per_focus', peopleById, placesById).map((c) => [
+        c.person.id,
+        { label: c.kinshipLabel, rank: c.kinshipRank },
+      ])
+    );
+    const fromSibling = new Map(
+      computeCoPresenceForEvent(bundle, allRelativesEvent, 'per_sibling', peopleById, placesById).map((c) => [
+        c.person.id,
+        { label: c.kinshipLabel, rank: c.kinshipRank },
+      ])
+    );
+
+    expect(fromFocus.get('per_spouse')).toEqual({ label: 'Spouse', rank: 1 });
+    expect(fromFocus.get('per_child')).toEqual({ label: 'Child', rank: 1 });
+    expect(fromFocus.get('per_parent_1')).toEqual({ label: 'Parent', rank: 1 });
+    expect(fromFocus.get('per_sibling')).toEqual({ label: 'Sibling', rank: 2 });
+    expect(fromSibling.get('per_focus')).toEqual({ label: 'Sibling', rank: 2 });
+    expect(fromFocus.get('per_relative')).toEqual({ label: 'Relative', rank: 3 });
   });
 
-  it('returns identical co-presence results from computeCoPresenceForEvent and computeRadarForEvent', () => {
+  it('computes all co-present relatives across active event, residence spans, nearby places, and shared county', () => {
     const extraPeople = Array.from({ length: 10 }, (_, idx) =>
       RawPersonSchema.parse({
         id: `per_extra_${idx}`,
@@ -341,13 +367,8 @@ describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
     const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880')!;
 
     const coPresence = computeCoPresenceForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
-    const radar = computeRadarForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
 
-    expect(coPresence).toEqual([...radar.coPresenceVisible, ...radar.coPresenceOverflow]);
-    expect(radar.coPresenceVisible).toHaveLength(8);
-    expect(radar.coPresenceOverflow.length).toBeGreaterThanOrEqual(5);
-    expect(radar.localVisible.map((e) => e.id)).toEqual(['evt_local_1880']);
-    expect(radar.macroVisible.map((e) => e.id)).toEqual(['evt_macro_1880']);
+    expect(coPresence.length).toBeGreaterThanOrEqual(13);
 
     // Verify spouse (activeEvent participant), child (residence span), sibling (nearby), relative (shared county)
     const byId = new Map(coPresence.map((item) => [item.person.id, item]));
@@ -450,23 +471,33 @@ describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
   it('invalidates WeakMap cache when kinship, events, residence_spans, or place_ancestors references change', () => {
     const { bundle, peopleById, placesById } = buildFixture();
     const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880')!;
+    const getKinship = (targetBundle: ArchiveBundle, personId: string) => {
+      const item = computeCoPresenceForEvent(
+        targetBundle,
+        activeEvent,
+        'per_focus',
+        peopleById,
+        placesById
+      ).find((c) => c.person.id === personId);
+      return item ? { label: item.kinshipLabel, rank: item.kinshipRank } : undefined;
+    };
 
     // Prime cache on bundle
-    expect(getKinshipInfo(bundle, 'per_focus', 'per_relative')).toEqual({ label: 'Relative', rank: 3 });
+    expect(getKinship(bundle, 'per_relative')).toEqual({ label: 'Relative', rank: 3 });
 
     // Shallow clone with updated kinship array reference
     const updatedKinshipBundle: ArchiveBundle = {
       ...bundle,
       kinship: [...bundle.kinship, { from: 'per_focus', to: 'per_relative', relation: 'spouse' }],
     };
-    expect(getKinshipInfo(updatedKinshipBundle, 'per_focus', 'per_relative')).toEqual({
+    expect(getKinship(updatedKinshipBundle, 'per_relative')).toEqual({
       label: 'Spouse',
       rank: 1,
     });
 
     // Mutate property reference on the SAME bundle object (in-memory replacement)
     const mutableBundle: ArchiveBundle = { ...bundle };
-    expect(getKinshipInfo(mutableBundle, 'per_focus', 'per_relative')).toEqual({
+    expect(getKinship(mutableBundle, 'per_relative')).toEqual({
       label: 'Relative',
       rank: 3,
     });
@@ -474,26 +505,32 @@ describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
       ...mutableBundle.kinship,
       { from: 'per_focus', to: 'per_relative', relation: 'parent' },
     ];
-    expect(getKinshipInfo(mutableBundle, 'per_focus', 'per_relative')).toEqual({
+    expect(getKinship(mutableBundle, 'per_relative')).toEqual({
       label: 'Child',
       rank: 1,
     });
 
-    // Replace events reference on same bundle object -> new local event appears
-    const newLocalEvent: ArchiveEvent = {
-      ...bundle.events.find((e) => e.id === 'evt_local_1880')!,
-      id: 'evt_local_added',
-      severity_rank: 99,
+    // Replace events reference on same bundle object -> new personal event participant appears
+    expect(
+      computeCoPresenceForEvent(mutableBundle, activeEvent, 'per_focus', peopleById, placesById).some(
+        (c) => c.person.id === 'per_parent_2'
+      )
+    ).toBe(false);
+    const newPersonalEvent: ArchiveEvent = {
+      ...activeEvent,
+      id: 'evt_personal_added',
+      scope: 'personal',
+      participants: [{ person_id: 'per_parent_2', role: 'subject' }],
     };
-    mutableBundle.events = [...mutableBundle.events, newLocalEvent];
-    const radarAfterEvents = computeRadarForEvent(
+    mutableBundle.events = [...mutableBundle.events, newPersonalEvent];
+    const coAfterEvents = computeCoPresenceForEvent(
       mutableBundle,
       activeEvent,
       'per_focus',
       peopleById,
       placesById
     );
-    expect(radarAfterEvents.localVisible[0]?.id).toBe('evt_local_added');
+    expect(coAfterEvents.some((c) => c.person.id === 'per_parent_2')).toBe(true);
 
     // Replace residence_spans reference -> removing spans removes per_child co-presence
     mutableBundle.residence_spans = [];
@@ -600,7 +637,6 @@ describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
     for (const ev of focusEvents) {
       const items = computeCoPresenceForEvent(instrumentedBundle, ev, 'per_focus', peopleById, placesById);
       expect(items.length).toBeGreaterThanOrEqual(20);
-      computeRadarForEvent(instrumentedBundle, ev, 'per_focus', peopleById, placesById);
     }
 
     // Must never fall back to find/filter/some linear scans and must only iterate kinship once to build index
@@ -611,29 +647,36 @@ describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
   it('invalidates the WeakMap radar index if kinship or events arrays are mutated in place via push', () => {
     const { bundle, peopleById, placesById } = buildFixture({ kinship: [] });
     const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880')!;
-    expect(getKinshipInfo(bundle, 'per_focus', 'per_spouse')).toEqual({ label: 'Relative', rank: 3 });
-
-    // In-place push on bundle.kinship invalidates the WeakMap entry via kinshipLength
-    bundle.kinship.push({ from: 'per_focus', to: 'per_spouse', relation: 'spouse' });
-    expect(getKinshipInfo(bundle, 'per_focus', 'per_spouse')).toEqual({ label: 'Spouse', rank: 1 });
-
-    // In-place push on bundle.events invalidates the WeakMap entry via eventsLength
-    const beforeCount = computeCoPresenceForEvent(
+    const beforeSpouse = computeCoPresenceForEvent(
       bundle,
       activeEvent,
       'per_focus',
       peopleById,
       placesById
-    ).length;
-    const localEv = bundle.events.find((e) => e.id === 'evt_local_1880');
-    expect(localEv).toBeDefined();
+    ).find((item) => item.person.id === 'per_spouse');
+    expect(beforeSpouse).toMatchObject({ kinshipLabel: 'Relative', kinshipRank: 3 });
+
+    // In-place push on bundle.kinship invalidates the WeakMap entry via kinshipLength
+    bundle.kinship.push({ from: 'per_focus', to: 'per_spouse', relation: 'spouse' });
+    const afterSpouse = computeCoPresenceForEvent(
+      bundle,
+      activeEvent,
+      'per_focus',
+      peopleById,
+      placesById
+    ).find((item) => item.person.id === 'per_spouse');
+    expect(afterSpouse).toMatchObject({ kinshipLabel: 'Spouse', kinshipRank: 1 });
+
+    // In-place push on bundle.events invalidates the WeakMap entry via eventsLength
+    const beforeCo = computeCoPresenceForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
+    expect(beforeCo.some((item) => item.person.id === 'per_parent_1')).toBe(false);
     bundle.events.push({
       ...activeEvent,
       id: 'evt_pushed_1880',
-      participants: [{ person_id: 'per_sibling', role: 'guest' }],
+      participants: [{ person_id: 'per_parent_1', role: 'guest' }],
     });
     const afterCo = computeCoPresenceForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
-    expect(afterCo.length).toBeGreaterThanOrEqual(beforeCount);
-    expect(afterCo.some((item) => item.person.id === 'per_sibling')).toBe(true);
+    expect(afterCo.length).toBeGreaterThan(beforeCo.length);
+    expect(afterCo.some((item) => item.person.id === 'per_parent_1')).toBe(true);
   });
 });

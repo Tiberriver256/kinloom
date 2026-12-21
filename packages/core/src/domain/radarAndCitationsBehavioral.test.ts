@@ -9,7 +9,7 @@ import {
   SourceRecordSchema,
 } from '../schemas/entities.js';
 import { findSourceUsages, summarizeEventCitations } from './citations.js';
-import { computeRadarForEvent } from './radarEngine.js';
+import { computeCoPresenceForEvent } from './radarEngine.js';
 
 const SITE_CONFIG = parseKinloomConfig({
   site: {
@@ -21,8 +21,8 @@ const SITE_CONFIG = parseKinloomConfig({
   branches: [{ id: 'alder_main', label: 'Alder Main' }],
 });
 
-describe('radarEngine overflow & spatial matching + domain citations behavioral suite', () => {
-  it('handles radar ring overflow (>8 co-present relatives), shared-county and same-parent spatial matches, and source usages', () => {
+describe('radarEngine co-presence & spatial matching + domain citations behavioral suite', () => {
+  it('handles >8 co-present relatives, shared-county and same-parent spatial matches, and source usages', () => {
     const places = [
       {
         id: 'pl_us',
@@ -249,16 +249,12 @@ describe('radarEngine overflow & spatial matching + domain citations behavioral 
     const sourcesById = new Map(bundle.sources.map((s) => [s.id, s]));
 
     const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880')!;
-    const radar = computeRadarForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
+    const coPresence = computeCoPresenceForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
 
-    // Ring cap is 8 -> 11 co-present relatives split across visible (8) and overflow (3)
-    expect(radar.coPresenceVisible).toHaveLength(8);
-    expect(radar.coPresenceOverflow.length).toBeGreaterThanOrEqual(3);
-    expect(radar.localVisible).toHaveLength(8);
-    expect(radar.localOverflow.length).toBeGreaterThanOrEqual(2);
-    expect(radar.macroVisible).toHaveLength(8);
-    expect(radar.macroOverflow.length).toBeGreaterThanOrEqual(2);
-    expect(radar.localVisible.some((e) => e.id === 'evt_distant')).toBe(false);
+    // All 11 co-present relatives are returned (6 in Hudsonville + 5 in Grand Haven via shared county)
+    expect(coPresence).toHaveLength(11);
+    expect(coPresence.some((c) => c.person.id === 'per_rel_0' && c.kinshipLabel === 'Spouse')).toBe(true);
+    expect(coPresence.some((c) => c.person.id === 'per_rel_6' && c.placeId === 'pl_grand_haven')).toBe(true);
 
     // summarizeEventCitations across all tiers + empty + unverified-only
     expect(summarizeEventCitations([], sourcesById).onlyUnverified).toBe(true);

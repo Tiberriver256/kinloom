@@ -17,7 +17,7 @@ import {
   UNVERIFIED_TREE_SOURCE_ID,
 } from './gedcom/citations.js';
 import { sliceGedcom } from './gedcom/slice.js';
-import { applyEntityPatch, computeEntityDiff } from './revisions.js';
+import { computeEntityDiff } from './revisions.js';
 import { parseKinloomConfig } from './schemas/config.js';
 import type {
   ArchiveEvent,
@@ -543,7 +543,7 @@ describe('GEDCOM slicing behavioral contract', () => {
     expect(sliced.places.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('exercises applyEntityPatch illegal transitions, computeEntityDiff, and deterministic sorted YAML helpers', () => {
+  it('exercises computeEntityDiff and deterministic sorted YAML helpers', () => {
     // computeEntityDiff across null/null, nested object changes, additions, and removals
     expect(computeEntityDiff(null, null).hasChanges).toBe(false);
     const diff = computeEntityDiff(
@@ -560,79 +560,6 @@ describe('GEDCOM slicing behavioral contract', () => {
     expect(diff.addedCount).toBe(1);
     expect(diff.removedCount).toBe(1);
     expect(diff.changedCount).toBeGreaterThanOrEqual(3);
-
-    // applyEntityPatch legal + illegal transitions
-    const active = { data: { id: 'per_1', full_name: 'Henry Alder' }, deletedAt: null, revisionId: 2 };
-    const deleted = {
-      data: { id: 'per_1', full_name: 'Henry Alder' },
-      deletedAt: '2026-01-01T00:00:00Z',
-      revisionId: 3,
-    };
-    expect(() =>
-      applyEntityPatch(active, {
-        action: 'create',
-        entity_type: 'person',
-        entity_id: 'per_1',
-        data: { id: 'per_1' },
-      })
-    ).toThrow(/already exists/i);
-    expect(() =>
-      applyEntityPatch(deleted, {
-        action: 'create',
-        entity_type: 'person',
-        entity_id: 'per_1',
-        data: { id: 'per_1' },
-      })
-    ).toThrow(/soft-deleted/i);
-    expect(() =>
-      applyEntityPatch(null, {
-        action: 'update',
-        merge: true,
-        entity_type: 'person',
-        entity_id: 'per_1',
-        data: { id: 'per_1' },
-      })
-    ).toThrow(/does not exist/i);
-    expect(() =>
-      applyEntityPatch(active, {
-        action: 'update',
-        merge: true,
-        entity_type: 'person',
-        entity_id: 'per_1',
-        parent_revision_id: 1,
-        data: { id: 'per_1' },
-      })
-    ).toThrow(/conflict/i);
-    expect(() =>
-      applyEntityPatch(null, { action: 'delete', entity_type: 'person', entity_id: 'per_1' })
-    ).toThrow(/does not exist/i);
-    expect(() =>
-      applyEntityPatch(active, {
-        action: 'delete',
-        entity_type: 'person',
-        entity_id: 'per_1',
-        parent_revision_id: 1,
-      })
-    ).toThrow(/conflict/i);
-    expect(() =>
-      applyEntityPatch(active, { action: 'restore', entity_type: 'person', entity_id: 'per_1' })
-    ).toThrow(/not soft-deleted/i);
-    expect(() =>
-      applyEntityPatch(deleted, {
-        action: 'restore',
-        entity_type: 'person',
-        entity_id: 'per_1',
-        parent_revision_id: 1,
-      })
-    ).toThrow(/conflict/i);
-    const restored = applyEntityPatch(deleted, {
-      action: 'restore',
-      entity_type: 'person',
-      entity_id: 'per_1',
-      parent_revision_id: 3,
-      data: { full_name: 'Henry Alder Restored' },
-    });
-    expect(restored.after?.['full_name']).toBe('Henry Alder Restored');
 
     // YAML scalar helpers, empty parse, and deterministic sorted serializers
     expect(parseYaml('   ')).toBeNull();

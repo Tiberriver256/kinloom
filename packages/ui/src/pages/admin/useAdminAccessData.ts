@@ -11,24 +11,55 @@ import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard } from '../../components/shareHelpers.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
+import type { AdminSectionTabId } from './AdminSettingsShell.js';
 import type { AdminConfirmState } from './adminHelpers.js';
 
 export interface UseAdminAccessDataOptions {
   readonly client: AdminDataSource | null;
   readonly canManageSite: boolean;
+  readonly activeTab: AdminSectionTabId;
   readonly recordOnboardingSignal: OnboardingContextValue['recordSignal'] | undefined;
+}
+
+const EMPTY_USERS: readonly UserRecord[] = [];
+const EMPTY_INVITES: readonly InviteRecord[] = [];
+const EMPTY_TOKENS: readonly PublicAgentTokenRecord[] = [];
+
+interface AccessDataSnapshot {
+  readonly ownerClient: AdminDataSource | null;
+  readonly ownerCanManage: boolean;
+  readonly users: readonly UserRecord[];
+  readonly invites: readonly InviteRecord[];
+  readonly tokens: readonly PublicAgentTokenRecord[];
+  readonly loading: boolean;
+  readonly error: string | null;
+}
+
+function emptyAccessSnapshot(
+  ownerClient: AdminDataSource | null,
+  ownerCanManage: boolean,
+  loading = false
+): AccessDataSnapshot {
+  return {
+    ownerClient,
+    ownerCanManage,
+    users: EMPTY_USERS,
+    invites: EMPTY_INVITES,
+    tokens: EMPTY_TOKENS,
+    loading,
+    error: null,
+  };
 }
 
 export function useAdminAccessData({
   client,
   canManageSite,
+  activeTab,
   recordOnboardingSignal,
 }: UseAdminAccessDataOptions) {
-  const [users, setUsers] = useState<readonly UserRecord[]>([]);
-  const [invites, setInvites] = useState<readonly InviteRecord[]>([]);
-  const [tokens, setTokens] = useState<readonly PublicAgentTokenRecord[]>([]);
-  const [loading, setLoading] = useState<boolean>(Boolean(client && canManageSite));
-  const [error, setError] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<AccessDataSnapshot>(() =>
+    emptyAccessSnapshot(client, canManageSite, Boolean(client && canManageSite && activeTab === 'access'))
+  );
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<AdminConfirmState | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -49,11 +80,36 @@ export function useAdminAccessData({
   const copyTimerRef = useRef<number | null>(null);
   const secretCopyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef<boolean>(true);
+  const requestSeqRef = useRef<number>(0);
+  const loadedKeyRef = useRef<{ client: AdminDataSource; canManageSite: boolean } | null>(null);
+  const prevContextRef = useRef<{ client: AdminDataSource | null; canManageSite: boolean }>({
+    client,
+    canManageSite,
+  });
+
+  const activeSnapshot =
+    snapshot.ownerClient === client && snapshot.ownerCanManage === canManageSite
+      ? snapshot
+      : emptyAccessSnapshot(client, canManageSite);
+
+  const setAccessError = useCallback(
+    (nextError: string | null): void => {
+      setSnapshot((prev) => {
+        const base =
+          prev.ownerClient === client && prev.ownerCanManage === canManageSite
+            ? prev
+            : emptyAccessSnapshot(client, canManageSite);
+        return { ...base, error: nextError };
+      });
+    },
+    [client, canManageSite]
+  );
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      requestSeqRef.current += 1;
       if (typeof window !== 'undefined') {
         if (copyTimerRef.current !== null) {
           window.clearTimeout(copyTimerRef.current);
@@ -68,34 +124,80 @@ export function useAdminAccessData({
   }, []);
 
   const loadAll = useCallback(async (): Promise<void> => {
+    const seq = requestSeqRef.current + 1;
+    requestSeqRef.current = seq;
     if (!client || !canManageSite) {
-      setLoading(false);
+      loadedKeyRef.current = null;
+      setSnapshot(emptyAccessSnapshot(client, canManageSite, false));
       return;
     }
-    setLoading(true);
-    setError(null);
+    loadedKeyRef.current = { client, canManageSite };
+    setSnapshot((prev) => {
+      const base =
+        prev.ownerClient === client && prev.ownerCanManage === canManageSite
+          ? prev
+          : emptyAccessSnapshot(client, canManageSite);
+      return { ...base, loading: true, error: null };
+    });
     try {
       const [u, inv, tok] = await Promise.all([
         client.listUsers(),
         client.listInvites(),
         client.listAgentTokens(),
       ]);
-      setUsers(u);
-      setInvites(inv);
-      setTokens(tok);
+      if (!mountedRef.current || requestSeqRef.current !== seq) {
+        return;
+      }
+      setSnapshot({
+        ownerClient: client,
+        ownerCanManage: canManageSite,
+        users: u,
+        invites: inv,
+        tokens: tok,
+        loading: false,
+        error: null,
+      });
       if (inv.some((item) => !item.revoked_at)) {
         recordOnboardingSignal?.('admin_invite_created');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
+      if (!mountedRef.current || requestSeqRef.current !== seq) {
+        return;
+      }
+      loadedKeyRef.current = null;
+      const message = err instanceof Error ? err.message : String(err);
+      setSnapshot((prev) => {
+        const base =
+          prev.ownerClient === client && prev.ownerCanManage === canManageSite
+            ? prev
+            : emptyAccessSnapshot(client, canManageSite);
+        return { ...base, loading: false, error: message };
+      });
     }
   }, [client, canManageSite, recordOnboardingSignal]);
 
   useEffect(() => {
+    if (prevContextRef.current.client !== client || prevContextRef.current.canManageSite !== canManageSite) {
+      prevContextRef.current = { client, canManageSite };
+      requestSeqRef.current += 1;
+      loadedKeyRef.current = null;
+    }
+    if (!client || !canManageSite) {
+      loadedKeyRef.current = null;
+      return;
+    }
+    if (activeTab !== 'access') {
+      return;
+    }
+    if (
+      loadedKeyRef.current &&
+      loadedKeyRef.current.client === client &&
+      loadedKeyRef.current.canManageSite === canManageSite
+    ) {
+      return;
+    }
     void loadAll();
-  }, [loadAll]);
+  }, [activeTab, canManageSite, client, loadAll]);
 
   const copyText = (key: string, text: string): void => {
     void copyToClipboard(text).then((ok) => {
@@ -158,12 +260,16 @@ export function useAdminAccessData({
     }
     setBusyKey(`role:${user.email}`);
     setPendingConfirm(null);
-    setError(null);
+    setAccessError(null);
     try {
       const updated = await client.updateUserRole(user.email, { role: nextRole });
-      setUsers((prev) => prev.map((u) => (u.email === updated.email ? updated : u)));
+      setSnapshot((prev) =>
+        prev.ownerClient === client && prev.ownerCanManage === canManageSite
+          ? { ...prev, users: prev.users.map((u) => (u.email === updated.email ? updated : u)) }
+          : prev
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setAccessError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
     }
@@ -180,19 +286,23 @@ export function useAdminAccessData({
       return;
     }
     setBusyKey('create_user');
-    setError(null);
+    setAccessError(null);
     try {
       const created = await client.createUser({
         email: newMemberEmail.trim(),
         display_name: newMemberName.trim(),
         role: newMemberRole,
       });
-      setUsers((prev) => [...prev.filter((u) => u.email !== created.email), created]);
+      setSnapshot((prev) =>
+        prev.ownerClient === client && prev.ownerCanManage === canManageSite
+          ? { ...prev, users: [...prev.users.filter((u) => u.email !== created.email), created] }
+          : prev
+      );
       setNewMemberEmail('');
       setNewMemberName('');
       setNewMemberRole('viewer');
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setAccessError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
     }
@@ -204,7 +314,7 @@ export function useAdminAccessData({
       return;
     }
     setBusyKey('create_invite');
-    setError(null);
+    setAccessError(null);
     try {
       const parsedDays = Number(inviteDays);
       const res = await client.createInvite({
@@ -213,10 +323,14 @@ export function useAdminAccessData({
       });
       setCreatedInviteUrl(res.invite_url);
       setInviteLabel('');
-      setInvites((prev) => [res.invite, ...prev]);
+      setSnapshot((prev) =>
+        prev.ownerClient === client && prev.ownerCanManage === canManageSite
+          ? { ...prev, invites: [res.invite, ...prev.invites] }
+          : prev
+      );
       recordOnboardingSignal?.('admin_invite_created');
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setAccessError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
     }
@@ -228,14 +342,21 @@ export function useAdminAccessData({
     }
     setBusyKey(`revoke_invite:${token}`);
     setPendingConfirm(null);
-    setError(null);
+    setAccessError(null);
     try {
       await client.revokeInvite(token);
-      setInvites((prev) =>
-        prev.map((inv) => (inv.token === token ? { ...inv, revoked_at: new Date().toISOString() } : inv))
+      setSnapshot((prev) =>
+        prev.ownerClient === client && prev.ownerCanManage === canManageSite
+          ? {
+              ...prev,
+              invites: prev.invites.map((inv) =>
+                inv.token === token ? { ...inv, revoked_at: new Date().toISOString() } : inv
+              ),
+            }
+          : prev
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setAccessError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
     }
@@ -247,7 +368,7 @@ export function useAdminAccessData({
       return;
     }
     setBusyKey('create_token');
-    setError(null);
+    setAccessError(null);
     try {
       const created = await client.createAgentToken({
         label: tokenLabel.trim(),
@@ -259,7 +380,7 @@ export function useAdminAccessData({
       recordOnboardingSignal?.('admin_settings_or_token_saved');
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setAccessError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
     }
@@ -271,25 +392,32 @@ export function useAdminAccessData({
     }
     setBusyKey(`revoke_token:${tokenId}`);
     setPendingConfirm(null);
-    setError(null);
+    setAccessError(null);
     try {
       await client.revokeAgentToken(tokenId);
-      setTokens((prev) =>
-        prev.map((t) => (t.token_id === tokenId ? { ...t, revoked_at: new Date().toISOString() } : t))
+      setSnapshot((prev) =>
+        prev.ownerClient === client && prev.ownerCanManage === canManageSite
+          ? {
+              ...prev,
+              tokens: prev.tokens.map((t) =>
+                t.token_id === tokenId ? { ...t, revoked_at: new Date().toISOString() } : t
+              ),
+            }
+          : prev
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setAccessError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
     }
   };
 
   return {
-    users,
-    invites,
-    tokens,
-    loading,
-    error,
+    users: activeSnapshot.users,
+    invites: activeSnapshot.invites,
+    tokens: activeSnapshot.tokens,
+    loading: activeSnapshot.loading,
+    error: activeSnapshot.error,
     busyKey,
     pendingConfirm,
     setPendingConfirm,

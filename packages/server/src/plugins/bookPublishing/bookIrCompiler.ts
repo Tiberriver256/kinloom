@@ -35,9 +35,7 @@ import {
   formatDeceasedLifespan,
   type KinloomSiteConfig,
   type MediaItem,
-  type Narrative,
   type Person,
-  type Place,
   resolveSeoCanonicalOrigin,
   type SourceRecord,
 } from '@kinloom/core';
@@ -45,18 +43,23 @@ import { resolveIndexCollationKey, splitArchivalPlateCaption } from './bookBackM
 import {
   buildAhnentafelPedigreeCharts,
   buildSafeAncestralKinshipMaps,
+  buildScopedKinshipIndex,
+  collectNormalizedAltNamesAndPlaces,
+  collectPersonSiblings,
   comparePeopleChronologically,
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
   extractEdtfYear,
+  filterExhibitionPhotoPlates,
   groupScopedPeopleIntoChapters,
+  indexScopedBookEntities,
   parseImageDataUriDimensions,
+  prepareBookArchive,
+  resolveMediaPersonIds,
   type SelectedInlineProofExhibit,
   selectInlineBiographyProofMedia,
   selectPersonNarratives,
-  selectScopedPeople,
-  sortEventsChronologically,
 } from './bookDataModel.js';
 import {
   buildPersonIndexName,
@@ -72,7 +75,9 @@ import {
   formatInlineProofCaption,
   formatLongProseDate,
   formatUniquePlateMeta,
+  formatVitalCoverageNote,
   isDraftPlaceholderSource,
+  normalizeEventTitleProse,
   normalizeSingleNewlineMarkdownParagraphs,
   pluralize,
   type RenderedNarrativeBlock,
@@ -104,7 +109,6 @@ import {
   packSectionsIntoBalancedVolumes,
   sequenceNgsqBook,
 } from './ngsqSequencer.js';
-import { runBookPrivacyGate } from './privacyGate.js';
 import { QR_MAX_UTF8_BYTES } from './qrCodeSvg.js';
 import type { BookEdition, BookTrimPresetId } from './types.js';
 
@@ -468,19 +472,6 @@ function formatPersonRange(people: readonly BookIrPersonDossier[]): string {
   return `${first.displayName} to ${last.displayName}`;
 }
 
-function resolveMediaPersonIds(med: MediaItem): string[] {
-  const out: string[] = [];
-  if (med.person_id) {
-    out.push(med.person_id);
-  }
-  for (const pid of med.person_ids ?? []) {
-    if (pid && !out.includes(pid)) {
-      out.push(pid);
-    }
-  }
-  return out;
-}
-
 function areAdjacentSpouses(
   a: BookIrPersonDossier,
   b: BookIrPersonDossier,
@@ -734,44 +725,47 @@ export async function compileBookIr(params: {
   const compiledDateLabel = formatArchivalDate(generatedAt) || formatLongProseDate(generatedAt);
   const referenceYear = opts.referenceYear ?? (Number.parseInt(editionYear, 10) || 2026);
 
-  const redacted = runBookPrivacyGate({
+  const {
+    redacted,
+    familyName,
+    title,
+    subtitle,
+    lifeSpanForSubtitle,
+    includeLiving,
+    scopedAllPeople,
+    scopedSortYears,
+    scopedPeople,
+    livingScopedPeople,
+    scopedPersonIds,
+    personById,
+    placeById,
+    sourceById,
+    scopedEvents,
+    scopedMedia,
+    scopedNarratives,
+  } = prepareBookArchive({
     bundle: params.bundle,
     siteConfig: params.siteConfig,
     edition,
+    referenceYear,
+    title: opts.title,
+    subtitle: opts.subtitle,
+    dedication: opts.dedication,
     includeLiving: opts.includeLiving,
     allowLivingPortraits: opts.allowLivingPortraits,
     acknowledgeReviewFlags: opts.acknowledgeReviewFlags,
-    referenceYear,
-    dedication: opts.dedication,
+    branchId: opts.branchId,
+    rootPersonId: opts.rootPersonId,
+    useSiteTitleForFamilyNameFallback: true,
+    formatDefaultTitle: (fam) => `${fam} — Archival Family History`,
+    formatDefaultSubtitle: () => 'A Documented Genealogy & Biographical Chronicle',
+    useRedactedPeopleForSubtitleSpan: true,
+    rewriteExplorerSubtitle: true,
+    excludeLivingFromScopedPeople: true,
+    resolveMediaPersonIds,
   });
-
-  const rawFamilyName = typographize(
-    params.siteConfig.site.familyName || params.siteConfig.site.title || 'Family Archive'
-  );
-  const titleFamilyMatch = opts.title?.trim() ? /^The\s+(.+?)\s+Family\b/i.exec(opts.title.trim()) : null;
-  const familyName = titleFamilyMatch ? typographize(`${titleFamilyMatch[1]} Family`) : rawFamilyName;
-  const title = typographize(
-    opts.title?.trim() || params.siteConfig.site.title || `${familyName} — Archival Family History`
-  );
 
   const rawBundlePeople = Array.isArray(params.bundle.people) ? params.bundle.people : [];
-  const lifeSpanForSubtitle = computeArchiveYearSpan(
-    [],
-    redacted.people.filter((p) => !p.is_living)
-  );
-  const rawSubtitle =
-    opts.subtitle?.trim() ||
-    params.siteConfig.site.description ||
-    (lifeSpanForSubtitle.earliestYear !== '—'
-      ? `Documented Lives, Lineage & Original Records, ${lifeSpanForSubtitle.earliestYear}–${lifeSpanForSubtitle.latestYear}`
-      : 'A Documented Genealogy & Biographical Chronicle');
-  const printAdaptedSubtitle = rawSubtitle.replace(/\bfamily history explorer\b/gi, (match) => {
-    if (match === match.toUpperCase()) return 'FAMILY HISTORY CHRONICLE';
-    if (match[0] === 'F' && match.includes('History Explorer')) return 'Family History Chronicle';
-    if (match[0] === 'F') return 'Family history chronicle';
-    return 'family history chronicle';
-  });
-  const subtitle = typographize(printAdaptedSubtitle);
 
   const contentHash = await computeBookContentHash(params.bundle, {
     edition,
@@ -781,41 +775,6 @@ export async function compileBookIr(params: {
     subtitle,
     dedication: opts.dedication,
   });
-
-  const includeLiving = edition === 'private' && opts.includeLiving === true;
-  const { people: scopedAllPeople, sortYears: scopedSortYears } = selectScopedPeople({
-    people: redacted.people,
-    kinship: [...redacted.kinship],
-    events: [...redacted.events],
-    siteConfig: params.siteConfig,
-    branchId: opts.branchId,
-    rootPersonId: opts.rootPersonId,
-  });
-  // Full biographical dossiers are compiled ONLY for deceased individuals.
-  // In Private Family Editions, living relatives appear strictly via minimal Tier 2 links & livingLedger.
-  const scopedPeople = scopedAllPeople.filter((p) => !p.is_living);
-  const livingScopedPeople = includeLiving ? scopedAllPeople.filter((p) => p.is_living) : [];
-  const scopedPersonIds = new Set(scopedPeople.map((p) => p.id));
-  const personById = new Map<string, Person>(scopedAllPeople.map((p) => [p.id, p]));
-  const placeById = new Map<string, Place>(redacted.places.map((pl) => [pl.id, pl]));
-  const sourceById = new Map<string, SourceRecord>(redacted.sources.map((s) => [s.id, s]));
-
-  const scopedEvents = sortEventsChronologically(
-    redacted.events.filter(
-      (ev) =>
-        (ev.participants?.length ?? 0) === 0 ||
-        ev.participants.some((pt) => scopedPersonIds.has(pt.person_id))
-    )
-  );
-  const scopedMedia = redacted.media.filter((m) => {
-    const linked = resolveMediaPersonIds(m);
-    return linked.length === 0 || linked.some((pid) => scopedPersonIds.has(pid));
-  });
-  const scopedNarratives = redacted.narratives.filter(
-    (n) =>
-      (!n.subject_person_id || scopedPersonIds.has(n.subject_person_id)) &&
-      ((n.person_ids?.length ?? 0) === 0 || n.person_ids.some((id) => scopedPersonIds.has(id)))
-  );
 
   // Ancestral full-archive context for generation depth & pedigree roots (strictly respecting living redaction!)
   const rawFullPeople = rawBundlePeople.length > 0 ? rawBundlePeople : redacted.people;
@@ -854,116 +813,31 @@ export async function compileBookIr(params: {
   });
 
   // Pre-index events, media, narratives, and kinship
-  const eventsByPersonId = new Map<string, (typeof scopedEvents)[number][]>();
-  for (const ev of scopedEvents) {
-    const seen = new Set<string>();
-    for (const pt of ev.participants ?? []) {
-      if (seen.has(pt.person_id)) continue;
-      seen.add(pt.person_id);
-      const list = eventsByPersonId.get(pt.person_id);
-      if (list) list.push(ev);
-      else eventsByPersonId.set(pt.person_id, [ev]);
-    }
-  }
-
-  const primaryMediaByPersonId = new Map<string, MediaItem[]>();
-  const allLinkedMediaByPersonId = new Map<string, MediaItem[]>();
-  const mediaById = new Map<string, MediaItem>();
-  const mediaBySourceId = new Map<string, MediaItem[]>();
-  const mediaIdsByFile = new Map<string, string[]>();
-  for (const m of scopedMedia) {
-    mediaById.set(m.id, m);
-    const fList = mediaIdsByFile.get(m.file);
-    if (fList) fList.push(m.id);
-    else mediaIdsByFile.set(m.file, [m.id]);
-    if (m.source_id) {
-      const sList = mediaBySourceId.get(m.source_id) ?? [];
-      sList.push(m);
-      mediaBySourceId.set(m.source_id, sList);
-    }
-    if (m.person_id) {
-      const pList = primaryMediaByPersonId.get(m.person_id) ?? [];
-      pList.push(m);
-      primaryMediaByPersonId.set(m.person_id, pList);
-    }
-    for (const pid of resolveMediaPersonIds(m)) {
-      const aList = allLinkedMediaByPersonId.get(pid) ?? [];
-      aList.push(m);
-      allLinkedMediaByPersonId.set(pid, aList);
-    }
-  }
-
-  const dedicatedNarrativesByPersonId = new Map<string, Narrative[]>();
-  const sharedNarrativesByPersonId = new Map<string, Narrative[]>();
-  const mentioningSubjectNarrativesByPersonId = new Map<string, Narrative[]>();
-  for (const n of scopedNarratives) {
-    const dedicatedSubjectId =
-      n.subject_person_id ?? (n.person_ids?.length === 1 ? n.person_ids[0] : undefined);
-    if (dedicatedSubjectId) {
-      const dList = dedicatedNarrativesByPersonId.get(dedicatedSubjectId) ?? [];
-      dList.push(n);
-      dedicatedNarrativesByPersonId.set(dedicatedSubjectId, dList);
-      for (const pid of n.person_ids ?? []) {
-        if (pid === dedicatedSubjectId) continue;
-        const mList = mentioningSubjectNarrativesByPersonId.get(pid) ?? [];
-        mList.push(n);
-        mentioningSubjectNarrativesByPersonId.set(pid, mList);
-      }
-    } else {
-      for (const pid of n.person_ids ?? []) {
-        const sList = sharedNarrativesByPersonId.get(pid) ?? [];
-        sList.push(n);
-        sharedNarrativesByPersonId.set(pid, sList);
-      }
-    }
-  }
+  const {
+    eventsByPersonId,
+    primaryMediaByPersonId,
+    allLinkedMediaByPersonId,
+    mediaById,
+    mediaBySourceId,
+    mediaIdsByFile,
+    dedicatedNarrativesByPersonId,
+    sharedNarrativesByPersonId,
+    mentioningSubjectNarrativesByPersonId,
+  } = indexScopedBookEntities({
+    scopedEvents,
+    scopedMedia,
+    scopedNarratives,
+    treatSinglePersonNarrativeAsDedicated: true,
+    resolveMediaPersonIds,
+  });
 
   // Kinship graph across scoped people
-  const parentsOf = new Map<string, Person[]>();
-  const spousesOf = new Map<string, Person[]>();
-  const spousePairs = new Set<string>();
-  const childrenOf = new Map<string, Person[]>();
-  for (const edge of redacted.kinship) {
-    const fromP = personById.get(edge.from);
-    const toP = personById.get(edge.to);
-    if (!fromP || !toP) continue;
-    if (edge.relation === 'parent') {
-      const pList = parentsOf.get(toP.id) ?? [];
-      if (!pList.some((x) => x.id === fromP.id)) {
-        pList.push(fromP);
-        parentsOf.set(toP.id, pList);
-      }
-      const cList = childrenOf.get(fromP.id) ?? [];
-      if (!cList.some((x) => x.id === toP.id)) {
-        cList.push(toP);
-        childrenOf.set(fromP.id, cList);
-      }
-    } else if (edge.relation === 'child') {
-      const pList = parentsOf.get(fromP.id) ?? [];
-      if (!pList.some((x) => x.id === toP.id)) {
-        pList.push(toP);
-        parentsOf.set(fromP.id, pList);
-      }
-      const cList = childrenOf.get(toP.id) ?? [];
-      if (!cList.some((x) => x.id === fromP.id)) {
-        cList.push(fromP);
-        childrenOf.set(toP.id, cList);
-      }
-    } else if (edge.relation === 'spouse') {
-      spousePairs.add(`${fromP.id}::${toP.id}`);
-      spousePairs.add(`${toP.id}::${fromP.id}`);
-      const sListA = spousesOf.get(fromP.id) ?? [];
-      if (!sListA.some((x) => x.id === toP.id)) {
-        sListA.push(toP);
-        spousesOf.set(fromP.id, sListA);
-      }
-      const sListB = spousesOf.get(toP.id) ?? [];
-      if (!sListB.some((x) => x.id === fromP.id)) {
-        sListB.push(fromP);
-        spousesOf.set(toP.id, sListB);
-      }
-    }
-  }
+  const { parentsOf, spousesOf, spousePairs, childrenOf } = buildScopedKinshipIndex({
+    kinship: redacted.kinship,
+    people: scopedAllPeople,
+    includeChildEdges: true,
+    symmetricSpouses: true,
+  });
 
   // Homonym & near-homonym detection for NGSQ disambiguated personal-name indexing
   // (shared surname + primary given token, e.g. Mary/Mary Ann/Mary “Mamie”, Robert/Robert Smith/Robert Todd, “Virginia” John)
@@ -2013,22 +1887,11 @@ export async function compileBookIr(params: {
           : '';
         const baseCounty = cleanPlName.replace(/\s+County$/i, '').trim();
 
-        let evTitle = restoreNordicPlaceDiacritics(
-          typographize(ev.title ?? ev.summary ?? ev.category ?? 'Recorded event')
-        )
-          .replace(/\bresided in Rural\b/gi, 'resided in rural township')
-          .replace(/\bResided in\b/g, 'resided in')
-          .replace(/\bGraduated from\b/g, 'graduated from')
-          .replace(/\bAttended\b/g, 'attended');
-
-        if (
-          cleanPlName &&
-          baseCounty &&
-          baseCounty !== cleanPlName &&
-          evTitle.toLowerCase().endsWith(`in ${baseCounty.toLowerCase()}`)
-        ) {
-          evTitle = `${evTitle.slice(0, evTitle.length - baseCounty.length)}${cleanPlName}`;
-        }
+        let evTitle = normalizeEventTitleProse(ev.title ?? ev.summary ?? ev.category ?? 'Recorded event', {
+          cleanPlaceName: cleanPlName,
+          baseCounty,
+          restoreNordicDiacritics: true,
+        });
         const evYr = extractEdtfYear(ev.edtf_date) ?? ev.year;
         if (
           deathYr &&
@@ -2219,18 +2082,13 @@ export async function compileBookIr(params: {
       // Compute full vs half-siblings for all dossiers (feeds both EPUB vital-box parity & stub kinship ledgers)
       const fullParents = parents.length > 0 ? parents : (safeFullParentsOf.get(person.id) ?? []);
       const myParentIdSet = new Set(fullParents.map((p) => p.id));
-      const siblingMap = new Map<string, Person>();
-      for (const par of fullParents) {
-        for (const sib of childrenOf.get(par.id) ?? []) {
-          if (sib.id !== person.id) siblingMap.set(sib.id, sib);
-        }
-        for (const sib of safeFullChildrenOf.get(par.id) ?? []) {
-          if (sib.id !== person.id && !siblingMap.has(sib.id)) siblingMap.set(sib.id, sib);
-        }
-      }
-      const sortedAllSiblings = [...siblingMap.values()].toSorted((a, b) =>
-        comparePeopleChronologically(a, b, scopedSortYears)
-      );
+      const sortedAllSiblings = collectPersonSiblings({
+        personId: person.id,
+        parents: fullParents,
+        childrenOf,
+        safeFullChildrenOf,
+        sortYears: scopedSortYears,
+      });
       const isHalfSibling = (sib: Person): boolean => {
         const sibParents = parentsOf.get(sib.id) ?? safeFullParentsOf.get(sib.id) ?? [];
         const sharedCount = sibParents.filter((sp) => myParentIdSet.has(sp.id)).length;
@@ -2301,22 +2159,13 @@ export async function compileBookIr(params: {
           stubSourceIds.length > 0;
 
         if (hasGroundedStub) {
-          const altNamesClean = (person.alt_names ?? [])
-            .map((a) => cleanPersonDisplayName(a))
-            .filter((a) => a.length > 0 && a.toLowerCase() !== cleanName.toLowerCase());
-          const recordedPlaceIds = new Set<string>();
-          if (person.primary_place_id) recordedPlaceIds.add(person.primary_place_id);
-          for (const ev of personEvents) {
-            if (ev.place_id) recordedPlaceIds.add(ev.place_id);
-          }
-          const recordedPlaces = [...recordedPlaceIds]
-            .map((pid) => placeById.get(pid)?.full_name ?? placeById.get(pid)?.name ?? '')
-            .filter(Boolean)
-            .map((pl) =>
-              restoreNordicPlaceDiacritics(
-                typographize(pl.replace(/,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i, '').trim())
-              )
-            );
+          const { altNamesClean, recordedPlaceIds, recordedPlaces } = collectNormalizedAltNamesAndPlaces({
+            person,
+            cleanName,
+            personEvents,
+            placeById,
+            fallbackToPlaceName: true,
+          });
 
           const makePersonSeg = (rel: Person): BookIrStubSegment => {
             const rName = cleanPersonDisplayName(rel.full_name);
@@ -2515,14 +2364,7 @@ export async function compileBookIr(params: {
             });
           }
 
-          const vitalCoverageNote =
-            person.birth_edtf && person.death_edtf
-              ? 'Birth and mortality dates documented in archival registers.'
-              : person.birth_edtf && !person.death_edtf
-                ? 'Birth date documented in civil/parish registers; subsequent death or marriage entry not yet located in extant records.'
-                : !person.birth_edtf && person.death_edtf
-                  ? 'Death/burial entry documented; birth register entry remains unlocated.'
-                  : 'Vital dates unrecorded in extant indexed registers; identity established via kinship records.';
+          const vitalCoverageNote = formatVitalCoverageNote(person);
           const statusParts = [
             pluralize(irEvents.length, 'chronological life event'),
             pluralize(stubSourceIds.length, 'cited archival source'),
@@ -2605,15 +2447,12 @@ export async function compileBookIr(params: {
       }
 
       // Per-person exhibition plates (non-cameo, non-inline, non-scan photos)
-      const rawPersonPlates = primaryPersonMedia.filter(
-        (m) =>
-          isIrRenderableImageFile(m.file) &&
-          !actuallyEmbeddedMediaIds.has(m.id) &&
-          (!cameoMedia || m.id !== cameoMedia.id) &&
-          m.kind !== 'record_scan' &&
-          m.kind !== 'document_scan' &&
-          m.kind !== 'headstone'
-      );
+      const rawPersonPlates = filterExhibitionPhotoPlates({
+        media: primaryPersonMedia,
+        isRenderableFile: isIrRenderableImageFile,
+        embeddedMediaIds: actuallyEmbeddedMediaIds,
+        cameoMediaId: cameoMedia?.id,
+      });
       const resolvePlateMaxHeightIn = (fileUri: string): number | undefined => {
         const extD =
           opts.imageDimensionsByFile?.[fileUri] ??
