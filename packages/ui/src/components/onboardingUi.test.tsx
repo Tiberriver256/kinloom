@@ -32,7 +32,8 @@ import {
   validateAndCompileUiPlugins,
 } from '../plugins/validatePlugins.js';
 import { ExplorerTopBar } from './ExplorerTopBar.js';
-import { KeyboardShortcutsDialog, QuickArchiveGuideDialog } from './GuideOverlays.js';
+import { KeyboardShortcutsDialog } from './GuideOverlays.js';
+import { TutorialModal } from './tutorials/TutorialModal.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -657,7 +658,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
           <ExplorerTopBar />
           <IndexPage />
           <KeyboardShortcutsDialog />
-          <QuickArchiveGuideDialog />
+          <TutorialModal />
         </MemoryRouter>
       </ArchiveProvider>
     );

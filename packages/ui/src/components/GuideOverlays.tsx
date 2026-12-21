@@ -5,7 +5,6 @@ import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { getFocusableElements, useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import styles from './GuideOverlays.module.css';
-import { TutorialModal } from './tutorials/TutorialModal.js';
 
 interface ShortcutEntry {
   readonly keys: readonly string[];
@@ -148,9 +147,3 @@ export const KeyboardShortcutsDialog: React.FC = () => {
     </dialog>
   );
 };
-
-/**
- * Legacy export kept for backwards compatibility with #54 callers; always renders the
- * full interactive TutorialModal rather than static placeholder cards.
- */
-export const QuickArchiveGuideDialog: React.FC = () => <TutorialModal />;
