@@ -4,7 +4,7 @@ import { useSearchContext } from 'fumadocs-ui/contexts/search';
 import { DocsLayout } from 'fumadocs-ui/layouts/docs';
 import { DocsPage } from 'fumadocs-ui/layouts/docs/page';
 import { ChevronRight, Download, ExternalLink, Search } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { withBasePath } from '../lib/basePath.js';
 import { getGuideLayoutOptions } from '../lib/layout.shared.js';
@@ -229,6 +229,38 @@ export default function GuideHome({ loaderData }: Route.ComponentProps) {
     }
     setAllExpanded(nextOpen);
   }, [allExpanded]);
+
+  useEffect(() => {
+    const openedForPrint = new Set<HTMLDetailsElement>();
+
+    const handleBeforePrint = () => {
+      const container = accordionRef.current;
+      if (!container) {
+        return;
+      }
+      for (const item of container.querySelectorAll<HTMLDetailsElement>('details.kl-toc-part')) {
+        if (!item.open) {
+          openedForPrint.add(item);
+          item.open = true;
+        }
+      }
+    };
+
+    const handleAfterPrint = () => {
+      for (const item of openedForPrint) {
+        item.open = false;
+      }
+      openedForPrint.clear();
+      syncAllExpanded();
+    };
+
+    window.addEventListener('beforeprint', handleBeforePrint);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', handleBeforePrint);
+      window.removeEventListener('afterprint', handleAfterPrint);
+    };
+  }, [syncAllExpanded]);
 
   return (
     <DocsLayout {...getGuideLayoutOptions()} tree={pageTree}>

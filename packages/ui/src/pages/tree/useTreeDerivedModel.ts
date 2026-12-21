@@ -8,6 +8,7 @@ import {
   buildArchivalTreeModel,
   computeArchivalDiagramLayout,
   computeLineageSpotlight,
+  EMPTY_DIAGRAM_LAYOUT,
   isTreeSearchEligible,
   searchTreePeople,
 } from '../../lib/archivalTreeModel.js';
@@ -151,7 +152,10 @@ export function useTreeDerivedModel({
     ]
   );
 
-  const diagramLayout = useMemo(() => computeArchivalDiagramLayout(model), [model]);
+  const diagramLayout = useMemo(
+    () => (surface === 'diagram' ? computeArchivalDiagramLayout(model) : EMPTY_DIAGRAM_LAYOUT),
+    [surface, model]
+  );
   const selectedPerson = useMemo(
     () => (selectedPersonId ? (model.peopleById.get(selectedPersonId) ?? null) : null),
     [selectedPersonId, model.peopleById]
