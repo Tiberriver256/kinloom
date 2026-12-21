@@ -160,6 +160,58 @@ Verify three operational invariants before publishing `dist/`:
 2. Confirm every generated HTML file contains absolute `og:url` and `og:image` values matching your configured origin and subpath without duplicate slashes.
 3. Confirm every PNG under `dist/og/` is `1200x630` and under `300 KB` (cards with oversized portraits fall back to vignette-free SVG automatically and report the count in `vignetteFallbacks`).
 
+<!-- kinloom-section id=welcome-guide kind=guide keywords=welcome-guide,invite-url,qr,pdf,onboarding,no-qr,privacy -->
+## Generate a printable family welcome guide
+
+After building your archive (`npm run build`), run `npx kinloom welcome-guide` to generate a self-contained, 2-page Account Sign-Up Guide (offline HTML and printable US Letter PDF) with annotated screenshots for relatives. Generating the guide requires Playwright (`playwright-core`, `playwright`, or `@playwright/test`) with Chromium available locally.
+
+1. Build your archive and generate a printable welcome handout with your site URL, a private family invite link encoded in an inline SVG QR code, and end-to-end verification:
+
+```bash
+npm run build
+npx kinloom welcome-guide \
+    --site-url https://archive.example.com \
+    --invite-url "https://archive.example.com/?invite=EXAMPLE_INVITE_TOKEN" \
+    --steward "Alex Garcia" \
+    --check
+```
+
+2. To generate an offline welcome handout without a QR code card, pass `--no-qr` alongside `--check`:
+
+```bash
+npx kinloom welcome-guide \
+    --site-url https://archive.example.com \
+    --no-qr \
+    --check
+```
+
+### Welcome guide CLI options
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--repo <dir>` | `.` | Archive repository directory. |
+| `--dist <dir>` | `<repo>/dist` | Built SPA `dist` directory (falls back to `<repo>/examples/demo/dist` when present). |
+| `--out <dir>` | `dist-welcome-guide` | Output directory for the generated HTML, PDF, report, and optional screenshots. |
+| `--site-url <url>` | `site.canonicalUrl` from `kinloom.config.yaml` | Display archive URL linked in the guide header (also used for the QR code when `--invite-url` is omitted). |
+| `--invite-url <url>` | None | Private family invitation URL linked in the header and encoded in the inline SVG QR code. Must use `http://` or `https://` with no embedded credentials. |
+| `--no-qr` | Off (`false`) | Omits the inline SVG QR code card from the guide header. |
+| `--steward <name>` | None | Steward contact name printed in the help footer. |
+| `--keep-screenshots` | Off (`false`) | Saves individual annotated step PNGs under `<out>/screenshots/`. |
+| `--timeout-ms <ms>` | `15000` | Per-step Playwright wait timeout in milliseconds. |
+| `--check` | Off (`false`) | Verifies every sign-up control, live submit, confirmation page, privacy guard, and 2-page PDF integrity. |
+| `--json` | Off (`false`) | Prints the structured JSON verification report to stdout. |
+
+### Output artifacts and privacy guard
+
+`kinloom welcome-guide` writes the following artifacts under `dist-welcome-guide` (or your `--out` directory):
+
+- `family-welcome-guide.html`: 100% offline single-file HTML with embedded base64 PNG screenshots, zero `<script>` tags, and zero external asset URLs.
+- `family-welcome-guide.pdf`: 2-page printable US Letter PDF rendered from the offline HTML.
+- `<out>/screenshots/*.png`: Optional individual annotated step PNGs written only when `--keep-screenshots` is passed.
+- `welcome-guide-report.json`: Structured verification report with step counts, byte sizes, page count, and privacy checks.
+
+Before writing HTML or PDF files, the command runs a living-person privacy guard across all visible rendered text (including `--invite-url`). If any living person's name from the archive appears in `--invite-url` or rendered guide text, generation fails closed without writing `family-welcome-guide.html` or `family-welcome-guide.pdf` and records the matched names in `livingLeaks`. To keep private credentials out of logs and CI artifacts, `welcome-guide-report.json` records only `inviteUrlEmbedded` and `qrCodeEmbedded` booleans and never writes raw invite URLs or tokens.
+
 <!-- kinloom-section id=automated-backups kind=guide keywords=backup,export-yaml,github-actions,d1-export,r2,rclone,time-travel -->
 ## Configure a 3-2-1 backup strategy
 
