@@ -4568,6 +4568,20 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       contentType: 'image/png',
       sha256: pngSha,
     });
+    const livingJpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+    const livingJpegSha = await sha256Hex(livingJpegBytes);
+    await ports.mediaStore.put({
+      key: 'media/living-direct-portrait.jpg',
+      body: new Uint8Array(livingJpegBytes).buffer,
+      contentType: 'image/jpeg',
+      sha256: livingJpegSha,
+    });
+    await ports.mediaStore.put({
+      key: 'media/living-event-photo.jpg',
+      body: new Uint8Array(livingJpegBytes).buffer,
+      contentType: 'image/jpeg',
+      sha256: livingJpegSha,
+    });
 
     const capturedSvgs: string[] = [];
     const capturingRasterizer: OgImageRasterizer = {
@@ -4597,6 +4611,38 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
             created_at: ports.clock.nowIso(),
             updated_at: ports.clock.nowIso(),
             data: toEntityPayload(deceased),
+          },
+          {
+            entity_type: 'person' as const,
+            entity_id: living.id,
+            slug: living.slug,
+            current_revision_id: asRevisionId(1),
+            has_primary_source: false,
+            deleted_at: null,
+            created_at: ports.clock.nowIso(),
+            updated_at: ports.clock.nowIso(),
+            data: toEntityPayload({
+              ...living,
+              portrait_url: '/media/living-direct-portrait.jpg',
+              thumb_url: '/media/living-direct-portrait.jpg',
+            }),
+          },
+          {
+            entity_type: 'event' as const,
+            entity_id: 'evt_living_photo',
+            slug: null,
+            current_revision_id: asRevisionId(1),
+            has_primary_source: false,
+            deleted_at: null,
+            created_at: ports.clock.nowIso(),
+            updated_at: ports.clock.nowIso(),
+            data: {
+              id: 'evt_living_photo',
+              category: 'residence',
+              title: 'Family Reunion',
+              participants: [{ person_id: living.id, role: 'subject' }],
+              photo_url: '/media/living-event-photo.jpg',
+            },
           },
           {
             entity_type: 'media' as const,
@@ -4647,7 +4693,8 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       }),
     };
 
-    // 3a. Story whose first beat is living-linked (blocked via loadActiveSnapshot fallback) and second beat is in mediaStore
+    // 3a. Story whose first beats reference living media, direct living person portrait, and living event photo
+    // (all blocked via loadActiveSnapshot fallback), falling through to the safe deceased beat in mediaStore
     const mediaStoreStoryRes = await handleDynamicOgRequest({
       pathname: '/og/story/media-store-story.png',
       searchParams: new URLSearchParams(),
@@ -4671,6 +4718,24 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
               summary: 'Uses mediaStore cover.',
               citations: [],
               beats: [
+                {
+                  id: 'b0a',
+                  key: 'b0a',
+                  title: 'Blocked Direct Portrait',
+                  body: 'Blocked',
+                  caption: 'Blocked',
+                  media: { asset: '/media/living-direct-portrait.jpg', alt: 'Blocked' },
+                  citationIds: [],
+                },
+                {
+                  id: 'b0b',
+                  key: 'b0b',
+                  title: 'Blocked Event Photo',
+                  body: 'Blocked',
+                  caption: 'Blocked',
+                  media: { asset: '/media/living-event-photo.jpg', alt: 'Blocked' },
+                  citationIds: [],
+                },
                 {
                   id: 'b1',
                   key: 'b1',
@@ -4698,6 +4763,61 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     });
     expect(mediaStoreStoryRes?.status).toBe(200);
     expect(capturedSvgs[0]).toContain('data:image/png;base64,');
+
+    // 3a-ii. Story referencing only living person direct portrait + living event photo embeds no vignette
+    capturedSvgs.length = 0;
+    const onlyLivingMediaStoryRes = await handleDynamicOgRequest({
+      pathname: '/og/story/living-media-only-story.png',
+      searchParams: new URLSearchParams(),
+      headOnly: false,
+      isSecure: true,
+      origin,
+      mode: 'public',
+      siteConfig,
+      repository: minimalRepo,
+      mediaStore: ports.mediaStore,
+      assetHandler: {
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              schemaVersion: 1,
+              format: 'scroll',
+              id: 'story_living_media_only',
+              slug: 'living-media-only-story',
+              personId: deceased.id,
+              title: 'Living Media Only Story',
+              summary: 'All cover candidates are living-linked.',
+              citations: [],
+              beats: [
+                {
+                  id: 'b1',
+                  key: 'b1',
+                  title: 'Blocked Direct Portrait',
+                  body: 'Blocked',
+                  caption: 'Blocked',
+                  media: { asset: '/media/living-direct-portrait.jpg', alt: 'Blocked' },
+                  citationIds: [],
+                },
+                {
+                  id: 'b2',
+                  key: 'b2',
+                  title: 'Blocked Event Photo',
+                  body: 'Blocked',
+                  caption: 'Blocked',
+                  media: { asset: '/media/living-event-photo.jpg', alt: 'Blocked' },
+                  citationIds: [],
+                },
+              ],
+            }),
+            { status: 200 }
+          ),
+      },
+      ogImageRasterizer: capturingRasterizer,
+    });
+    expect(onlyLivingMediaStoryRes?.status).toBe(200);
+    // Both living-linked JPEG beat candidates must be blocked; only the deceased subject's portrait fallback (top-aligned PNG) may render.
+    expect(capturedSvgs[0]).not.toContain('data:image/jpeg;base64,');
+    expect(capturedSvgs[0]).toContain('preserveAspectRatio="xMidYMin slice"');
 
     // 3b. Plain story without cover media or portrait renders typography-only OG card
     capturedSvgs.length = 0;

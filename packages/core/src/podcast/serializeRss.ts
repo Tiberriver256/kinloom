@@ -16,10 +16,14 @@ export interface SerializePodcastFeedOptions {
   readonly author?: string | undefined;
   readonly language?: string | undefined;
   readonly buildDate?: Date | undefined;
-  /** Optional capability token appended to each `/api/podcast/audio/...` enclosure URL. */
+  /** Optional capability token appended to each `/api/podcast/...` tokenized URL. */
   readonly token?: string | null | undefined;
   /** Optional square cover artwork URL emitted as `<itunes:image>` and `<image>` at the channel level. */
   readonly artworkUrl?: string | null | undefined;
+  /** Optional iTunes top-level category (defaults to `History`). */
+  readonly category?: string | undefined;
+  /** Optional iTunes subcategory nested inside the top-level `<itunes:category>`. */
+  readonly subcategory?: string | undefined;
 }
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strip illegal XML 1.0 control characters before emitting RSS
@@ -108,6 +112,51 @@ export function buildPodcastArtworkUrl(params: {
   return baseUrl;
 }
 
+export function buildPodcastEpisodeArtworkUrl(params: {
+  readonly siteOrigin: string;
+  readonly mediaKey: string;
+  readonly token?: string | null | undefined;
+}): string {
+  const cleanOrigin = stripTrailingSlashes(params.siteOrigin);
+  const encodedPath = encodeMediaKeyPath(params.mediaKey);
+  const baseUrl = `${cleanOrigin}/api/podcast/image/${encodedPath}`;
+  const trimmedToken = params.token?.trim();
+  if (trimmedToken) {
+    return `${baseUrl}?token=${encodeURIComponent(trimmedToken)}`;
+  }
+  return baseUrl;
+}
+
+export function buildPodcastChaptersUrl(params: {
+  readonly siteOrigin: string;
+  readonly episodeId: string;
+  readonly token?: string | null | undefined;
+}): string {
+  const cleanOrigin = stripTrailingSlashes(params.siteOrigin);
+  const baseUrl = `${cleanOrigin}/api/podcast/chapters/${encodeURIComponent(params.episodeId)}.json`;
+  const trimmedToken = params.token?.trim();
+  if (trimmedToken) {
+    return `${baseUrl}?token=${encodeURIComponent(trimmedToken)}`;
+  }
+  return baseUrl;
+}
+
+export function buildPodcastTranscriptUrl(params: {
+  readonly siteOrigin: string;
+  readonly episodeId: string;
+  readonly format: 'vtt' | 'plain';
+  readonly token?: string | null | undefined;
+}): string {
+  const cleanOrigin = stripTrailingSlashes(params.siteOrigin);
+  const ext = params.format === 'vtt' ? 'vtt' : 'txt';
+  const baseUrl = `${cleanOrigin}/api/podcast/transcript/${encodeURIComponent(params.episodeId)}.${ext}`;
+  const trimmedToken = params.token?.trim();
+  if (trimmedToken) {
+    return `${baseUrl}?token=${encodeURIComponent(trimmedToken)}`;
+  }
+  return baseUrl;
+}
+
 /**
  * Serializes extracted {@link PodcastEpisode} records into a standards-compliant
  * RSS 2.0 + iTunes + Podcast Index XML document.
@@ -121,6 +170,8 @@ export function serializePodcastFeedXml(
   const language = options.language?.trim() || 'en';
   const author = options.author?.trim() || options.title.trim();
   const channelArtworkUrl = options.artworkUrl?.trim() || null;
+  const category = options.category?.trim() || 'History';
+  const subcategory = options.subcategory?.trim() || null;
 
   const lines: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -137,6 +188,14 @@ export function serializePodcastFeedXml(
     `    <itunes:author>${escapeXml(author)}</itunes:author>`,
     '    <itunes:explicit>false</itunes:explicit>',
   ];
+
+  if (subcategory) {
+    lines.push(`    <itunes:category text="${escapeXml(category)}">`);
+    lines.push(`      <itunes:category text="${escapeXml(subcategory)}" />`);
+    lines.push('    </itunes:category>');
+  } else {
+    lines.push(`    <itunes:category text="${escapeXml(category)}" />`);
+  }
 
   if (channelArtworkUrl) {
     lines.push(`    <itunes:image href="${escapeXml(channelArtworkUrl)}" />`);
@@ -155,7 +214,15 @@ export function serializePodcastFeedXml(
     });
     const itemLink = `${cleanOrigin}${episode.canonicalPath}`;
     const pubDate = resolveEpisodePubDate(episode.pubDateIso, buildDate);
-    const itemArtworkUrl = episode.artworkUrl?.trim() || null;
+    const itemArtworkUrl =
+      episode.artworkUrl?.trim() ||
+      (episode.artworkMediaKey
+        ? buildPodcastEpisodeArtworkUrl({
+            siteOrigin: cleanOrigin,
+            mediaKey: episode.artworkMediaKey,
+            token: options.token,
+          })
+        : null);
 
     lines.push('    <item>');
     lines.push(`      <title>${escapeXml(episode.title)}</title>`);
@@ -176,6 +243,26 @@ export function serializePodcastFeedXml(
     }
     if (itemArtworkUrl) {
       lines.push(`      <itunes:image href="${escapeXml(itemArtworkUrl)}" />`);
+    }
+    if (episode.hasChapters) {
+      const chaptersUrl = buildPodcastChaptersUrl({
+        siteOrigin: cleanOrigin,
+        episodeId: episode.narrativeId,
+        token: options.token,
+      });
+      lines.push(
+        `      <podcast:chapters url="${escapeXml(chaptersUrl)}" type="application/json+chapters" />`
+      );
+    }
+    if (episode.transcriptFormat) {
+      const transcriptUrl = buildPodcastTranscriptUrl({
+        siteOrigin: cleanOrigin,
+        episodeId: episode.narrativeId,
+        format: episode.transcriptFormat,
+        token: options.token,
+      });
+      const transcriptType = episode.transcriptFormat === 'vtt' ? 'text/vtt' : 'text/plain';
+      lines.push(`      <podcast:transcript url="${escapeXml(transcriptUrl)}" type="${transcriptType}" />`);
     }
     lines.push('    </item>');
   }

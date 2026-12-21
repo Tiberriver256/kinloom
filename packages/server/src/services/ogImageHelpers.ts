@@ -288,7 +288,11 @@ export async function resolveAssetVignetteDataUri(
 
   let response: Response;
   try {
-    const assetUrl = new URL(`/${normalizedPath}`, origin);
+    const baseOrigin = new URL(origin).origin;
+    const assetUrl = new URL(`/${normalizedPath}`, baseOrigin);
+    if (assetUrl.origin !== baseOrigin) {
+      return undefined;
+    }
     response = await assetHandler.fetch(new Request(assetUrl.toString(), { method: 'GET' }));
   } catch {
     return undefined;

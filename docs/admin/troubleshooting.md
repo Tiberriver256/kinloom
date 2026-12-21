@@ -74,7 +74,7 @@ Replace the following:
 
 - `DATABASE_NAME`: Your Cloudflare D1 `database_name` from `wrangler.jsonc` (for example `kinloom-archive-db`).
 
-If a database-backed plugin (such as Family Recipes) reports missing `plugin_<namespace>_*` tables, include `--plugin-migrations ./migrations/plugins`. Refresh `/admin` Diagnostics and confirm `schema_migration_level` updated.
+`kinloom migrate` automatically discovers SQL migrations from installed `@kinloom/plugin-*` packages declared in `dependencies` or `optionalDependencies` whose `package.json` defines a `kinloom` manifest (`pluginId`, `databaseNamespace`, and `migrationsExport`). Pass `--plugin-migrations ./migrations/plugins` only when applying local directory-based plugin SQL files or custom plugins that are not installed as `@kinloom/plugin-*` manifest packages. Refresh `/admin` Diagnostics and confirm `schema_migration_level` updated.
 
 ### "Reconcile" exit code 1 or stale R2 compiled bundle
 

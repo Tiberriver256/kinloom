@@ -817,7 +817,7 @@ export async function resolveRouteHeadTagsBlock(params: {
         siteConfig,
         route: { kind: 'site' },
       });
-      const redactedCanonicalUrl = `${canonicalOrigin}${url.pathname}`;
+      const redactedCanonicalUrl = buildCanonicalRouteUrl(canonicalOrigin, url.pathname);
       const redactedImageUrl = toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath);
       return renderRouteOgHeadTags({
         metadata: { ...genericMeta, redacted: true },

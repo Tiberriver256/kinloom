@@ -5,6 +5,7 @@ import {
   applyPrivacyFilter,
   buildRouteJsonLd,
   buildSitemapXml,
+  collectLivingEventMediaUrls,
   collectLivingNames,
   compileArchive,
   compileLivingNamePattern,
@@ -1155,15 +1156,26 @@ export async function runPrerenderStaticCommand(
 
   const portraitMediaUrlsByPersonId = new Map<string, string[]>();
   const livingLinkedMediaKeys = new Set<string>();
+  const addLivingMediaVariants = (rawPath: string | null | undefined): void => {
+    for (const variant of normalizeStaticMediaKeyVariants(rawPath)) {
+      livingLinkedMediaKeys.add(variant);
+    }
+  };
+  for (const person of effectiveLivingPeople) {
+    addLivingMediaVariants(person.portrait_url);
+    addLivingMediaVariants(person.thumb_url);
+  }
+  for (const event of events) {
+    for (const url of collectLivingEventMediaUrls(event, livingPersonIds)) {
+      addLivingMediaVariants(url);
+    }
+  }
   for (const item of media) {
     const personIds = getMediaPersonIds(item);
     if (personIds.some((pid) => livingPersonIds.has(pid))) {
-      for (const variant of [
-        ...normalizeStaticMediaKeyVariants(item.file),
-        ...normalizeStaticMediaKeyVariants(item.thumb_file),
-      ]) {
-        livingLinkedMediaKeys.add(variant);
-      }
+      addLivingMediaVariants(item.file);
+      addLivingMediaVariants(item.thumb_file);
+      addLivingMediaVariants(item.poster_url);
       continue;
     }
     if (item.kind !== 'portrait') {

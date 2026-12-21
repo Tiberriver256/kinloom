@@ -2,6 +2,7 @@ import {
   type AssetHandler,
   type CallerPrincipal,
   type Clock,
+  collectLivingEventMediaUrls,
   type EntityReadStore,
   formatDeceasedLifespan,
   formatEvidenceTabLabel,
@@ -928,7 +929,7 @@ async function loadLivingLinkedMediaKeySet(
   }
   const loaded =
     typeof repository.loadActiveEntitiesByTypes === 'function'
-      ? await repository.loadActiveEntitiesByTypes(['media'])
+      ? await repository.loadActiveEntitiesByTypes(['person', 'media', 'event'])
       : typeof repository.loadActiveSnapshot === 'function'
         ? await repository.loadActiveSnapshot()
         : null;
@@ -937,8 +938,32 @@ async function loadLivingLinkedMediaKeySet(
   }
 
   const blocked = new Set<string>();
+  const addBlockedPaths = (rawPaths: readonly (string | null | undefined)[]): void => {
+    for (const rawPath of rawPaths) {
+      const keys = normalizeVignetteCandidateKeys(rawPath);
+      if (keys) {
+        for (const key of keys) {
+          blocked.add(key);
+        }
+      }
+    }
+  };
+
   for (const row of loaded.entities) {
-    if (row.entity_type !== 'media' || row.deleted_at !== null) {
+    if (row.deleted_at !== null) {
+      continue;
+    }
+    if (row.entity_type === 'person' && livingIds.has(row.entity_id)) {
+      const portraitUrl = typeof row.data['portrait_url'] === 'string' ? row.data['portrait_url'] : null;
+      const thumbUrl = typeof row.data['thumb_url'] === 'string' ? row.data['thumb_url'] : null;
+      addBlockedPaths([portraitUrl, thumbUrl]);
+      continue;
+    }
+    if (row.entity_type === 'event') {
+      addBlockedPaths(collectLivingEventMediaUrls(row.data, livingIds));
+      continue;
+    }
+    if (row.entity_type !== 'media') {
       continue;
     }
     const parsed = safeParseEntityPayload('media', row.data);
@@ -948,14 +973,7 @@ async function loadLivingLinkedMediaKeySet(
     if (!getMediaPersonIds(parsed.data).some((pid) => livingIds.has(pid))) {
       continue;
     }
-    for (const rawPath of [parsed.data.file, parsed.data.thumb_file]) {
-      const keys = normalizeVignetteCandidateKeys(rawPath);
-      if (keys) {
-        for (const key of keys) {
-          blocked.add(key);
-        }
-      }
-    }
+    addBlockedPaths([parsed.data.file, parsed.data.thumb_file, parsed.data.poster_url]);
   }
   return blocked;
 }

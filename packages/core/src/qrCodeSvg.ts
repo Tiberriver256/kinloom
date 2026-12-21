@@ -618,19 +618,10 @@ export function generateQrCodeMatrix(text: string): QrCodeMatrix {
 }
 
 /**
- * Renders a deterministic, crisp SVG QR code with a 4-module quiet zone (ISO/IEC 18004, EC Level M).
+ * Encodes dark modules of a {@link QrCodeMatrix} into a single run-length-compressed SVG `<path>` `d`
+ * attribute string offset by `quietZone` modules.
  */
-export function renderQrCodeSvg(text: string, options: RenderQrCodeSvgOptions = {}): string {
-  const rawQuietZone = options.quietZoneModules;
-  const quietZone =
-    typeof rawQuietZone === 'number' && Number.isFinite(rawQuietZone)
-      ? Math.max(QR_DEFAULT_QUIET_ZONE_MODULES, Math.floor(rawQuietZone))
-      : QR_DEFAULT_QUIET_ZONE_MODULES;
-  const darkColor = sanitizeQrHexColor(options.darkColor, '#1B2A4A');
-  const lightColor = sanitizeQrHexColor(options.lightColor, '#FFFFFF');
-  const matrix = generateQrCodeMatrix(text);
-  const totalModules = matrix.size + quietZone * 2;
-
+export function buildQrCodeSvgPathData(matrix: QrCodeMatrix, quietZone: number): string {
   const pathSegments: string[] = [];
   for (let r = 0; r < matrix.size; r += 1) {
     let c = 0;
@@ -647,11 +638,28 @@ export function renderQrCodeSvg(text: string, options: RenderQrCodeSvgOptions = 
       }
     }
   }
+  return pathSegments.join('');
+}
+
+/**
+ * Renders a deterministic, crisp SVG QR code with a 4-module quiet zone (ISO/IEC 18004, EC Level M).
+ */
+export function renderQrCodeSvg(text: string, options: RenderQrCodeSvgOptions = {}): string {
+  const rawQuietZone = options.quietZoneModules;
+  const quietZone =
+    typeof rawQuietZone === 'number' && Number.isFinite(rawQuietZone)
+      ? Math.max(QR_DEFAULT_QUIET_ZONE_MODULES, Math.floor(rawQuietZone))
+      : QR_DEFAULT_QUIET_ZONE_MODULES;
+  const darkColor = sanitizeQrHexColor(options.darkColor, '#1B2A4A');
+  const lightColor = sanitizeQrHexColor(options.lightColor, '#FFFFFF');
+  const matrix = generateQrCodeMatrix(text);
+  const totalModules = matrix.size + quietZone * 2;
+  const pathData = buildQrCodeSvgPathData(matrix, quietZone);
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalModules} ${totalModules}" shape-rendering="crispEdges">` +
     `<rect width="${totalModules}" height="${totalModules}" fill="${lightColor}"/>` +
-    `<path d="${pathSegments.join('')}" fill="${darkColor}"/>` +
+    `<path d="${pathData}" fill="${darkColor}"/>` +
     `</svg>`
   );
 }

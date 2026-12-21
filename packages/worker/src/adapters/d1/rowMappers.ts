@@ -13,6 +13,7 @@ import {
   type InviteRecord,
   isChangeKind,
   type KinshipEdge,
+  type LinkedNarrativeMetadataRow,
   type MagicLinkRecord,
   parseEntityPayload,
   type RevisionAction,
@@ -55,6 +56,19 @@ export interface RawDbEntityRow {
   has_primary_source: number;
   deleted_at: string | null;
   updated_at: string;
+}
+
+export interface RawDbLinkedNarrativeRow {
+  entity_id: string;
+  slug: string | null;
+  current_revision_id: number;
+  has_primary_source: number;
+  deleted_at: string | null;
+  updated_at: string;
+  subject_person_id: string | null;
+  person_ids_json: string | null;
+  event_ids_json: string | null;
+  living_redacted: number;
 }
 
 export interface RawDbKinshipRow {
@@ -245,6 +259,54 @@ export function parseDbEntityRow(raw: unknown): RawDbEntityRow {
     has_primary_source: expectNumber(raw, 'has_primary_source'),
     deleted_at: expectNullableString(raw, 'deleted_at'),
     updated_at: expectString(raw, 'updated_at'),
+  };
+}
+
+export function parseDbLinkedNarrativeRow(raw: unknown): RawDbLinkedNarrativeRow {
+  if (!isRecord(raw)) {
+    throw new Error('Expected D1 linked narrative row object.');
+  }
+  return {
+    entity_id: expectString(raw, 'entity_id'),
+    slug: expectNullableString(raw, 'slug'),
+    current_revision_id: expectNumber(raw, 'current_revision_id'),
+    has_primary_source: expectNumber(raw, 'has_primary_source'),
+    deleted_at: expectNullableString(raw, 'deleted_at'),
+    updated_at: expectString(raw, 'updated_at'),
+    subject_person_id: expectNullableString(raw, 'subject_person_id'),
+    person_ids_json: expectNullableString(raw, 'person_ids_json'),
+    event_ids_json: expectNullableString(raw, 'event_ids_json'),
+    living_redacted: expectNumber(raw, 'living_redacted'),
+  };
+}
+
+function parseJsonStringArray(rawJson: string | null): readonly string[] {
+  if (rawJson === null) {
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter((value): value is string => typeof value === 'string');
+  } catch {
+    return [];
+  }
+}
+
+export function mapLinkedNarrativeRow(row: RawDbLinkedNarrativeRow): LinkedNarrativeMetadataRow {
+  return {
+    entity_id: row.entity_id,
+    slug: row.slug,
+    current_revision_id: asRevisionId(row.current_revision_id),
+    has_primary_source: row.has_primary_source !== 0,
+    deleted_at: row.deleted_at,
+    updated_at: row.updated_at,
+    subject_person_id: row.subject_person_id,
+    person_ids: parseJsonStringArray(row.person_ids_json),
+    event_ids: parseJsonStringArray(row.event_ids_json),
+    living_redacted: row.living_redacted !== 0,
   };
 }
 

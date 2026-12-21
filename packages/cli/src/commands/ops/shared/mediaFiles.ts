@@ -14,6 +14,26 @@ export function hashFileSha256(filePath: string, cache?: Map<string, string>): s
   return digest;
 }
 
+export async function hashFileSha256Async(
+  filePath: string,
+  cache?: Map<string, Promise<string>>
+): Promise<string> {
+  const resolved = path.resolve(filePath);
+  const cached = cache?.get(resolved);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const digestPromise = fs.promises
+    .readFile(resolved)
+    .then((buf) => createHash('sha256').update(buf).digest('hex'))
+    .catch((error: unknown) => {
+      cache?.delete(resolved);
+      throw error;
+    });
+  cache?.set(resolved, digestPromise);
+  return digestPromise;
+}
+
 export function indexDirectorySha256(dirPath: string, cache?: Map<string, string>): Map<string, string[]> {
   const resolvedRoot = path.resolve(dirPath);
   const byHash = new Map<string, string[]>();

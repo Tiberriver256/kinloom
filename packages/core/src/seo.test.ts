@@ -971,4 +971,26 @@ describe('Schema.org Article JSON-LD builders', () => {
     });
     expect(livingAuthorPersonLd?.['author']).toBeUndefined();
   });
+
+  it('escapes script-terminating characters and line separators in Article JSON-LD via renderJsonLdScriptTag', () => {
+    const ld = buildArticleJsonLd({
+      canonicalUrl: 'https://archive.example.com/stories/xss-story',
+      story: {
+        title: 'Crossing </script><img src=x> & Notes',
+        description: 'Line\u2028Break\u2029</script>',
+        author: 'Clara <script> Alder',
+      },
+    });
+    expect(ld).not.toBeNull();
+    const tag = renderJsonLdScriptTag(ld ?? {});
+    expect(tag).not.toContain('</script><img');
+    expect(tag).toContain('\\u003c/script\\u003e');
+    expect(tag).toContain('\\u0026');
+    expect(tag).toContain('\\u2028');
+    expect(tag).toContain('\\u2029');
+    const jsonMatch = tag.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    const parsed = JSON.parse(jsonMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(parsed['@type']).toBe('Article');
+    expect(parsed['headline']).toBe('Crossing </script><img src=x> & Notes');
+  });
 });

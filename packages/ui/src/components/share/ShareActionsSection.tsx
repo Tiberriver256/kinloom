@@ -1,5 +1,6 @@
 import type React from 'react';
 import { cx } from '../../lib/cx.js';
+import { QrCodeDisclosure } from '../QrCodeDisclosure.js';
 import styles from '../ShareInviteModal.module.css';
 import { buildMailtoUrl, buildSmsUrl } from '../shareHelpers.js';
 
@@ -47,6 +48,8 @@ export interface ShareActionsSectionProps {
   readonly isPreparing: boolean;
   readonly isSharing: boolean;
   readonly copiedTarget: 'link' | 'message' | null;
+  readonly effectiveUrl: string;
+  readonly includeInvite: boolean;
   readonly emailSubject: string;
   readonly emailBody: string;
   readonly messageText: string;
@@ -59,9 +62,25 @@ export interface ShareActionsSectionProps {
 const NativeShareActions: React.FC<
   Pick<
     ShareActionsSectionProps,
-    'linkReady' | 'isPreparing' | 'isSharing' | 'copiedTarget' | 'onNativeShare' | 'onCopyLink'
+    | 'linkReady'
+    | 'isPreparing'
+    | 'isSharing'
+    | 'copiedTarget'
+    | 'effectiveUrl'
+    | 'includeInvite'
+    | 'onNativeShare'
+    | 'onCopyLink'
   >
-> = ({ linkReady, isPreparing, isSharing, copiedTarget, onNativeShare, onCopyLink }) => (
+> = ({
+  linkReady,
+  isPreparing,
+  isSharing,
+  copiedTarget,
+  effectiveUrl,
+  includeInvite,
+  onNativeShare,
+  onCopyLink,
+}) => (
   <div className={cx(styles, 'share-actions')}>
     <button
       type="button"
@@ -82,6 +101,14 @@ const NativeShareActions: React.FC<
     >
       <CopyButtonContent isCopied={copiedTarget === 'link'} copiedLabel="Link Copied" idleLabel="Copy Link" />
     </button>
+    <QrCodeDisclosure
+      url={effectiveUrl}
+      disabled={!linkReady || isPreparing}
+      isSensitiveToken={includeInvite}
+      ariaLabel={includeInvite ? 'QR code for family invite link' : 'QR code for archive link'}
+      downloadFilename={includeInvite ? 'kinloom-invite-qr' : 'kinloom-share-qr'}
+      scanHint="Scan with your phone camera to open this link."
+    />
   </div>
 );
 
@@ -92,6 +119,8 @@ const DesktopShareActions: React.FC<
     | 'linkReady'
     | 'isPreparing'
     | 'copiedTarget'
+    | 'effectiveUrl'
+    | 'includeInvite'
     | 'emailSubject'
     | 'emailBody'
     | 'messageText'
@@ -103,6 +132,8 @@ const DesktopShareActions: React.FC<
   linkReady,
   isPreparing,
   copiedTarget,
+  effectiveUrl,
+  includeInvite,
   emailSubject,
   emailBody,
   messageText,
@@ -160,6 +191,14 @@ const DesktopShareActions: React.FC<
         </a>
       )}
     </div>
+    <QrCodeDisclosure
+      url={effectiveUrl}
+      disabled={!linkReady || isPreparing}
+      isSensitiveToken={includeInvite}
+      ariaLabel={includeInvite ? 'QR code for family invite link' : 'QR code for archive link'}
+      downloadFilename={includeInvite ? 'kinloom-invite-qr' : 'kinloom-share-qr'}
+      scanHint="Scan with your phone camera to open this link."
+    />
   </div>
 );
 
@@ -181,6 +220,8 @@ export const ShareActionsSection: React.FC<ShareActionsSectionProps> = (props) =
         isPreparing={props.isPreparing}
         isSharing={props.isSharing}
         copiedTarget={props.copiedTarget}
+        effectiveUrl={props.effectiveUrl}
+        includeInvite={props.includeInvite}
         onNativeShare={props.onNativeShare}
         onCopyLink={props.onCopyLink}
       />
@@ -193,6 +234,8 @@ export const ShareActionsSection: React.FC<ShareActionsSectionProps> = (props) =
       linkReady={props.linkReady}
       isPreparing={props.isPreparing}
       copiedTarget={props.copiedTarget}
+      effectiveUrl={props.effectiveUrl}
+      includeInvite={props.includeInvite}
       emailSubject={props.emailSubject}
       emailBody={props.emailBody}
       messageText={props.messageText}

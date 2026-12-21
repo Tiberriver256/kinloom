@@ -19,10 +19,10 @@ Before you press record, explain where the recording will live and who can liste
 
 > "Today is March 15, 2024. I'm Alex Garcia, speaking with my great-aunt about her memories of Sidney Jones. Do I have your permission to record our conversation and add it to our family archive?"
 
-If your archive uses `ARCHIVE_MODE=public`, keep two privacy rules in mind before you upload:
+Keep two privacy rules in mind before you upload:
 
-1. **Kinloom blocks media linked to living people.** When you upload an audio file, Kinloom checks every linked person against the Living Privacy Rule. If a recording links to anyone marked living—or anyone without a death date who falls inside the 101-year living cutoff—the upload fails with `422 LIVING_MEDIA_FORBIDDEN` before any bytes reach storage.
-2. **Audio cannot be automatically redacted.** Kinloom scrubs living relatives' names from written narratives in public builds, but it cannot bleep spoken names out of an audio track. If your interviewee mentions living children or grandchildren by name, either trim those segments before uploading or keep your archive in `ARCHIVE_MODE=private`.
+1. **Kinloom blocks media linked to living people in both private and public archives.** Whether your archive runs in `ARCHIVE_MODE=private` or `ARCHIVE_MODE=public`, Kinloom checks every linked person against the Living Privacy Rule when you upload an audio file. If a recording links to anyone marked living—or anyone without a death date who falls inside the 101-year living cutoff—the upload fails with `422 LIVING_MEDIA_FORBIDDEN` before any bytes reach storage.
+2. **Audio cannot be automatically redacted in public archives.** Kinloom scrubs living relatives' names from written narratives in `ARCHIVE_MODE=public` builds, but it cannot bleep spoken names out of an audio track. If your interviewee mentions living children or grandchildren by name, either trim those segments before uploading or keep your archive in `ARCHIVE_MODE=private`.
 
 Always link an uploaded Oral History recording to the **deceased ancestor** the story is about, and credit the living interviewee in the caption or provenance note only with their permission (or by relationship, such as "Recorded with a granddaughter of Sidney Jones").
 
@@ -46,7 +46,7 @@ You don't need studio equipment to preserve a voice for future generations. A sm
 Before you upload, confirm that you're signed in as an editor or administrator and that the target Person Profile belongs to a deceased ancestor.
 
 1. In the top navigation bar, go to **People** and select the deceased ancestor's Person Profile.
-2. In the profile action bar, select **Add Photo**.
+2. Scroll between **Biography** and **Life Timeline** to **Photos & Documents** and select **Add Photo** (or open `⋯` **More Actions** near the top; on desktop, **Add Photo** also appears directly in the profile action bar when a profile has zero photos).
 3. In the **Add a Photo or Document** dialog, select your audio file. Kinloom automatically sets the media category to **Oral History** when it detects an audio file.
 4. Enter a clear **Caption** that names the subject, topic, and recording year (for example, `Memories of Sidney Jones's general store, recorded March 15, 2024`).
 5. Optional. Enter an approximate or exact date in **Approximate date (optional)** (such as `194X` for the era described, or `2024-03-15` for the interview date) and add recording provenance in **Short note**.
@@ -86,7 +86,7 @@ When an interview covers several relatives or a memorable family milestone, you 
 
 ### Upload fails with `422 LIVING_MEDIA_FORBIDDEN`
 
-Kinloom rejected the file because it links to a person classified as living under the Living Privacy Rule. Link the Oral History recording to a deceased ancestor's Person Profile instead, or add a verified `death_edtf` value (or an estimated historical birth decade such as `188X`) if the ancestor is deceased but undated.
+Kinloom rejected the file because it links to a person classified as living under the Living Privacy Rule (this block applies in both private and public archives). Link the Oral History recording to a deceased ancestor's Person Profile instead, or mark the ancestor as **Deceased ancestor** and add a verified `death_edtf` value (or an estimated historical birth decade such as `188X`).
 
 ### Upload fails with `415 UNSUPPORTED_MEDIA_TYPE`
 

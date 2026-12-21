@@ -27,21 +27,25 @@ import {
   DocumentaryStorySchema,
   type EntityReadStore,
   extractCollectionsFromEntityRows,
+  extractPodcastChaptersAndTranscripts,
   extractPodcastEpisodes,
   KINLOOM_PODCAST_ARTWORK_SIZE,
   type KinloomSiteConfig,
   type NonKinshipEntityType,
   normalizePodcastMediaKey,
   PODCAST_EPISODE_KINDS,
+  type PodcastChapterRecord,
   type PodcastEpisode,
   type PodcastEpisodeKind,
   type PodcastTokenResponse,
+  type PodcastTranscriptRecord,
   type RevisionId,
   type RevisionLogStore,
   renderPodcastArtworkSvg,
   resolveBrandSpec,
   type StoredMediaObject,
   StoryManifestSchema,
+  serializePodcastChaptersJson,
   serializePodcastFeedXml,
 } from '@kinloom/core';
 import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
@@ -57,7 +61,7 @@ import {
   resolveFeedReferenceYear,
   stripTrailingSlashes,
 } from './feedHelpers.js';
-import type { MediaService } from './mediaService.js';
+import { isMediaBlobLinkedToLiving, type MediaService } from './mediaService.js';
 import { computeOgBrandConfigHash, DEFAULT_OG_RASTERIZE_TIMEOUT_MS } from './ogImageHelpers.js';
 import { signPodcastToken, verifyPodcastToken } from './podcastToken.js';
 
@@ -112,9 +116,45 @@ export interface PodcastAudioResult {
   readonly isPrivateCache: boolean;
 }
 
+export interface PodcastChaptersResult {
+  readonly body: string;
+  readonly isPrivateCache: boolean;
+}
+
+export interface PodcastTranscriptResult {
+  readonly contentType: 'text/vtt; charset=utf-8' | 'text/plain; charset=utf-8';
+  readonly body: string;
+  readonly isPrivateCache: boolean;
+}
+
 const VALID_KIND_SET = new Set<string>(PODCAST_EPISODE_KINDS);
 const PODCAST_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'narrative'];
 const SAFE_STORY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+const MAX_AUDIO_HEAD_CONCURRENCY = 8;
+const ALLOWED_PODCAST_ARTWORK_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) {
+    return;
+  }
+  let nextIndex = 0;
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const idx = nextIndex++;
+        const item = items[idx];
+        if (item !== undefined) {
+          await worker(item);
+        }
+      }
+    })
+  );
+}
 
 function isValidPngBytes(bytes: Uint8Array): boolean {
   return (
@@ -159,6 +199,9 @@ async function rasterizePodcastArtworkWithTimeout(
 interface CachedPodcastArchiveData {
   readonly episodes: readonly PodcastEpisode[];
   readonly eligibleAudioKeys: ReadonlySet<string>;
+  readonly eligibleArtworkKeys: ReadonlySet<string>;
+  readonly chaptersByEpisodeId: ReadonlyMap<string, readonly PodcastChapterRecord[]>;
+  readonly transcriptsByEpisodeId: ReadonlyMap<string, PodcastTranscriptRecord>;
 }
 
 export function parseRequestedPodcastKinds(raw: string | null): readonly PodcastEpisodeKind[] {
@@ -232,19 +275,121 @@ export class PodcastService {
       repository: deps.repository,
       entityTypes: PODCAST_ENTITY_TYPES,
       loadExtra: (origin: string) => this.loadDocumentaryStories(origin),
-      buildData: ({ entities, referenceYear, extra: stories }) => {
+      buildData: async ({ entities, referenceYear, extra: stories }) => {
         const collections = extractCollectionsFromEntityRows(entities, PODCAST_ENTITY_TYPES);
-        // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives/stories).
-        const episodes = extractPodcastEpisodes({
+        const extractInput = {
           people: collections.people,
           narratives: collections.narratives,
           stories,
           privacy: this.siteConfig.privacy,
           referenceYear,
+        };
+        // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives/stories).
+        const rawEpisodes = extractPodcastEpisodes(extractInput);
+        const extractedExtras = extractPodcastChaptersAndTranscripts(extractInput);
+
+        const keysToHydrate = [
+          ...new Set(rawEpisodes.filter((ep) => ep.sizeBytes <= 0).map((ep) => ep.mediaKey)),
+        ];
+        const hydratedSizes = new Map<string, number>();
+        await runWithConcurrency(keysToHydrate, MAX_AUDIO_HEAD_CONCURRENCY, async (mediaKey) => {
+          try {
+            const head = await this.mediaService.headMedia({ prefix: 'media', key: mediaKey });
+            if (head.status === 200 && head.sizeBytes > 0) {
+              hydratedSizes.set(mediaKey, head.sizeBytes);
+            }
+          } catch (err) {
+            if (err instanceof KinloomHttpError && err.status === 404) {
+              return;
+            }
+            throw err;
+          }
         });
+
+        const episodes: PodcastEpisode[] = [];
+        for (const ep of rawEpisodes) {
+          if (ep.sizeBytes > 0) {
+            episodes.push(ep);
+            continue;
+          }
+          const resolvedSize = hydratedSizes.get(ep.mediaKey);
+          if (resolvedSize !== undefined && resolvedSize > 0) {
+            episodes.push({ ...ep, sizeBytes: resolvedSize });
+          }
+        }
+
+        const survivingIds = new Set(episodes.map((ep) => ep.narrativeId));
+        const eligibleAudioKeys = new Set(episodes.map((ep) => ep.mediaKey));
+
+        // Defense-in-depth living-person privacy fence: never emit or serve artwork linked to a living person
+        // (e.g. a group photo referenced by a documentary beat) in RSS, chapters JSON, or /api/podcast/image/*.
+        const candidateArtworkKeys = new Set<string>();
+        for (const ep of episodes) {
+          if (ep.artworkMediaKey) {
+            candidateArtworkKeys.add(ep.artworkMediaKey);
+          }
+        }
+        for (const [episodeId, chapters] of extractedExtras.chaptersByEpisodeId) {
+          if (!survivingIds.has(episodeId)) {
+            continue;
+          }
+          for (const chapter of chapters) {
+            if (chapter.imgMediaKey) {
+              candidateArtworkKeys.add(chapter.imgMediaKey);
+            }
+          }
+        }
+        const livingLinkedArtworkKeys = new Set<string>();
+        await runWithConcurrency([...candidateArtworkKeys], MAX_AUDIO_HEAD_CONCURRENCY, async (artKey) => {
+          if (await isMediaBlobLinkedToLiving(this.repository, `/media/${artKey}`)) {
+            livingLinkedArtworkKeys.add(artKey);
+          }
+        });
+
+        const safeEpisodes: PodcastEpisode[] = episodes.map((ep) =>
+          ep.artworkMediaKey && livingLinkedArtworkKeys.has(ep.artworkMediaKey)
+            ? { ...ep, artworkMediaKey: null }
+            : ep
+        );
+
+        const eligibleArtworkKeys = new Set<string>();
+        const chaptersByEpisodeId = new Map<string, readonly PodcastChapterRecord[]>();
+        const transcriptsByEpisodeId = new Map<string, PodcastTranscriptRecord>();
+
+        for (const ep of safeEpisodes) {
+          if (ep.artworkMediaKey) {
+            eligibleArtworkKeys.add(ep.artworkMediaKey);
+          }
+        }
+        for (const [episodeId, chapters] of extractedExtras.chaptersByEpisodeId) {
+          if (!survivingIds.has(episodeId)) {
+            continue;
+          }
+          const safeChapters = chapters.map((chapter): PodcastChapterRecord => {
+            if (chapter.imgMediaKey && livingLinkedArtworkKeys.has(chapter.imgMediaKey)) {
+              return { startTime: chapter.startTime, title: chapter.title };
+            }
+            return chapter;
+          });
+          chaptersByEpisodeId.set(episodeId, safeChapters);
+          for (const chapter of safeChapters) {
+            if (chapter.imgMediaKey) {
+              eligibleArtworkKeys.add(chapter.imgMediaKey);
+            }
+          }
+        }
+        for (const [episodeId, transcript] of extractedExtras.transcriptsByEpisodeId) {
+          if (survivingIds.has(episodeId)) {
+            transcriptsByEpisodeId.set(episodeId, transcript);
+          }
+        }
+
         return {
-          episodes,
-          eligibleAudioKeys: new Set(episodes.map((ep) => ep.mediaKey)),
+          episodes: safeEpisodes,
+          eligibleAudioKeys,
+          eligibleArtworkKeys,
+          chaptersByEpisodeId,
+          transcriptsByEpisodeId,
         };
       },
     });
@@ -333,22 +478,21 @@ export class PodcastService {
     }
   }
 
-  private async getEligibleAudioAllowlist(
+  private async loadCachedArchiveData(
     referenceYear: number,
     origin: string
-  ): Promise<ReadonlySet<string>> {
+  ): Promise<CachedPodcastArchiveData> {
     const headRevisionId = await this.repository.getHeadRevisionId();
     const cached = await this.episodeCache.load(headRevisionId, referenceYear, origin);
-    return cached.data.eligibleAudioKeys;
+    return cached.data;
   }
 
-  async getFeedXml(params: {
+  private async assertReadAccess(params: {
     readonly origin: string;
     readonly token: string | null;
     readonly authenticatedUserEmail: string | null;
-    readonly kindsParam: string | null;
-    readonly ifNoneMatch: string | null;
-  }): Promise<PodcastFeedResult> {
+    readonly resourceLabel: string;
+  }): Promise<{ readonly verifiedToken: string | null; readonly isPrivateCache: boolean }> {
     let isAuthenticatedUser = params.authenticatedUserEmail !== null;
     let verifiedToken: string | null = null;
 
@@ -363,9 +507,29 @@ export class PodcastService {
       throw new KinloomHttpError(
         401,
         'UNAUTHORIZED',
-        'Authentication or a valid podcast feed token is required for private archive podcasts.'
+        `Authentication or a valid podcast feed token is required for private archive ${params.resourceLabel}.`
       );
     }
+
+    return {
+      verifiedToken,
+      isPrivateCache: this.mode === 'private' || isAuthenticatedUser,
+    };
+  }
+
+  async getFeedXml(params: {
+    readonly origin: string;
+    readonly token: string | null;
+    readonly authenticatedUserEmail: string | null;
+    readonly kindsParam: string | null;
+    readonly ifNoneMatch: string | null;
+  }): Promise<PodcastFeedResult> {
+    const { verifiedToken, isPrivateCache } = await this.assertReadAccess({
+      origin: params.origin,
+      token: params.token,
+      authenticatedUserEmail: params.authenticatedUserEmail,
+      resourceLabel: 'podcasts',
+    });
 
     const kinds = parseRequestedPodcastKinds(params.kindsParam);
     const referenceYear = resolveFeedReferenceYear(this.siteConfig, this.clock);
@@ -373,8 +537,7 @@ export class PodcastService {
     const headRevisionId = await this.repository.getHeadRevisionId();
     const kindsKey = [...kinds].toSorted().join('.');
     const tokenTag = verifiedToken ? (await sha256Hex(verifiedToken)).slice(0, 16) : 'anon';
-    const etag = `W/"pod-r${headRevisionId}-${this.mode}-${kindsKey}-${referenceYear}-${tokenTag}"`;
-    const isPrivateCache = this.mode === 'private' || isAuthenticatedUser;
+    const etag = `W/"pod2-r${headRevisionId}-${this.mode}-${kindsKey}-${referenceYear}-${tokenTag}"`;
 
     if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
       return {
@@ -419,7 +582,7 @@ export class PodcastService {
     const effectiveEtag =
       cached.headRevisionId === headRevisionId
         ? etag
-        : `W/"pod-r${cached.headRevisionId}-${this.mode}-${kindsKey}-${referenceYear}-${tokenTag}"`;
+        : `W/"pod2-r${cached.headRevisionId}-${this.mode}-${kindsKey}-${referenceYear}-${tokenTag}"`;
 
     return {
       status: 'ok',
@@ -436,23 +599,12 @@ export class PodcastService {
     readonly authenticatedUserEmail: string | null;
     readonly headOnly: boolean;
   }): Promise<PodcastArtworkResult> {
-    let isAuthenticatedUser = params.authenticatedUserEmail !== null;
-
-    if (params.token !== null && params.token.trim().length > 0) {
-      await this.verifyFeedToken({
-        token: params.token,
-        expectedOrigin: params.origin,
-      });
-      isAuthenticatedUser = true;
-    } else if (this.mode === 'private' && !isAuthenticatedUser) {
-      throw new KinloomHttpError(
-        401,
-        'UNAUTHORIZED',
-        'Authentication or a valid podcast feed token is required for private archive podcast artwork.'
-      );
-    }
-
-    const isPrivateCache = this.mode === 'private' || isAuthenticatedUser;
+    const { isPrivateCache } = await this.assertReadAccess({
+      origin: params.origin,
+      token: params.token,
+      authenticatedUserEmail: params.authenticatedUserEmail,
+      resourceLabel: 'podcast artwork',
+    });
 
     if (this.ogImageRasterizer) {
       if (this.artworkPngCache) {
@@ -541,21 +693,12 @@ export class PodcastService {
     readonly authenticatedUserEmail: string | null;
     readonly rangeHeader: string | null;
   }): Promise<PodcastAudioResult> {
-    let isAuthenticatedUser = params.authenticatedUserEmail !== null;
-
-    if (params.token !== null && params.token.trim().length > 0) {
-      await this.verifyFeedToken({
-        token: params.token,
-        expectedOrigin: params.origin,
-      });
-      isAuthenticatedUser = true;
-    } else if (this.mode === 'private' && !isAuthenticatedUser) {
-      throw new KinloomHttpError(
-        401,
-        'UNAUTHORIZED',
-        'Authentication or a valid podcast feed token is required for private archive audio.'
-      );
-    }
+    const { isPrivateCache } = await this.assertReadAccess({
+      origin: params.origin,
+      token: params.token,
+      authenticatedUserEmail: params.authenticatedUserEmail,
+      resourceLabel: 'audio',
+    });
 
     const normalizedKey = normalizePodcastMediaKey(params.key);
     if (!normalizedKey) {
@@ -565,8 +708,8 @@ export class PodcastService {
     // Restrict /api/podcast/audio/* strictly to audio files referenced by eligible (non-living) narratives/stories.
     // Cached by (headRevisionId, referenceYear) so 206 byte-range chunk requests never reload the full snapshot.
     const referenceYear = resolveFeedReferenceYear(this.siteConfig, this.clock);
-    const eligibleAudioKeys = await this.getEligibleAudioAllowlist(referenceYear, params.origin);
-    if (!eligibleAudioKeys.has(normalizedKey)) {
+    const cachedData = await this.loadCachedArchiveData(referenceYear, params.origin);
+    if (!cachedData.eligibleAudioKeys.has(normalizedKey)) {
       throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast audio enclosure was not found.');
     }
 
@@ -580,7 +723,112 @@ export class PodcastService {
     return {
       status: mediaResult.status,
       object: mediaResult.object,
-      isPrivateCache: this.mode === 'private' || isAuthenticatedUser,
+      isPrivateCache,
+    };
+  }
+
+  async getEpisodeArtwork(params: {
+    readonly key: string;
+    readonly origin: string;
+    readonly token: string | null;
+    readonly authenticatedUserEmail: string | null;
+    readonly rangeHeader: string | null;
+  }): Promise<PodcastAudioResult> {
+    const { isPrivateCache } = await this.assertReadAccess({
+      origin: params.origin,
+      token: params.token,
+      authenticatedUserEmail: params.authenticatedUserEmail,
+      resourceLabel: 'podcast episode artwork',
+    });
+
+    const normalizedKey = normalizePodcastMediaKey(params.key);
+    if (!normalizedKey) {
+      throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast episode artwork was not found.');
+    }
+
+    const referenceYear = resolveFeedReferenceYear(this.siteConfig, this.clock);
+    const cachedData = await this.loadCachedArchiveData(referenceYear, params.origin);
+    if (!cachedData.eligibleArtworkKeys.has(normalizedKey)) {
+      throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast episode artwork was not found.');
+    }
+
+    const mediaResult = await this.mediaService.getMedia({
+      prefix: 'media',
+      key: normalizedKey,
+      rangeHeader: params.rangeHeader,
+    });
+
+    const normalizedMime = mediaResult.object.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!ALLOWED_PODCAST_ARTWORK_MIMES.has(normalizedMime)) {
+      if (mediaResult.object.body instanceof ReadableStream) {
+        void mediaResult.object.body.cancel().catch(() => {});
+      }
+      throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast episode artwork was not found.');
+    }
+
+    return {
+      status: mediaResult.status,
+      object: mediaResult.object,
+      isPrivateCache,
+    };
+  }
+
+  async getEpisodeChapters(params: {
+    readonly episodeId: string;
+    readonly origin: string;
+    readonly token: string | null;
+    readonly authenticatedUserEmail: string | null;
+  }): Promise<PodcastChaptersResult> {
+    const { verifiedToken, isPrivateCache } = await this.assertReadAccess({
+      origin: params.origin,
+      token: params.token,
+      authenticatedUserEmail: params.authenticatedUserEmail,
+      resourceLabel: 'podcast chapters',
+    });
+
+    const referenceYear = resolveFeedReferenceYear(this.siteConfig, this.clock);
+    const cachedData = await this.loadCachedArchiveData(referenceYear, params.origin);
+    const chapters = cachedData.chaptersByEpisodeId.get(params.episodeId);
+    if (!chapters) {
+      throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast chapters were not found.');
+    }
+
+    const document = serializePodcastChaptersJson(chapters, {
+      siteOrigin: params.origin,
+      token: verifiedToken,
+    });
+
+    return {
+      body: JSON.stringify(document),
+      isPrivateCache,
+    };
+  }
+
+  async getEpisodeTranscript(params: {
+    readonly episodeId: string;
+    readonly format: 'vtt' | 'plain';
+    readonly origin: string;
+    readonly token: string | null;
+    readonly authenticatedUserEmail: string | null;
+  }): Promise<PodcastTranscriptResult> {
+    const { isPrivateCache } = await this.assertReadAccess({
+      origin: params.origin,
+      token: params.token,
+      authenticatedUserEmail: params.authenticatedUserEmail,
+      resourceLabel: 'podcast transcript',
+    });
+
+    const referenceYear = resolveFeedReferenceYear(this.siteConfig, this.clock);
+    const cachedData = await this.loadCachedArchiveData(referenceYear, params.origin);
+    const transcript = cachedData.transcriptsByEpisodeId.get(params.episodeId);
+    if (!transcript || transcript.format !== params.format) {
+      throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast transcript was not found.');
+    }
+
+    return {
+      contentType: transcript.format === 'vtt' ? 'text/vtt; charset=utf-8' : 'text/plain; charset=utf-8',
+      body: transcript.content,
+      isPrivateCache,
     };
   }
 }

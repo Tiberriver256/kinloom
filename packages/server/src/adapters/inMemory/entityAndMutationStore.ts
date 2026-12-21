@@ -23,6 +23,7 @@ import {
   inferLegacyChangeKind,
   isChangeKind,
   type KinshipEdge,
+  type LinkedNarrativeMetadataRow,
   type MediaItem,
   type NonKinshipEntityType,
   normalizeMediaReferencePath,
@@ -146,6 +147,43 @@ export class InMemoryEntityAndMutationStore
       }
     }
     matches.sort((a, b) => fastLocaleCompare(a.id, b.id));
+    return matches;
+  }
+
+  async listLinkedNarrativesForPerson(personId: string): Promise<readonly LinkedNarrativeMetadataRow[]> {
+    const matches: LinkedNarrativeMetadataRow[] = [];
+    for (const row of this.entities.values()) {
+      if (row.entity_type !== 'narrative' || row.deleted_at !== null) {
+        continue;
+      }
+      const data = row.data;
+      const subjectPersonId =
+        typeof data['subject_person_id'] === 'string' ? data['subject_person_id'] : null;
+      const personIds = Array.isArray(data['person_ids'])
+        ? data['person_ids'].filter((value): value is string => typeof value === 'string')
+        : [];
+      const matchesSubject = subjectPersonId !== null && subjectPersonId.trim() === personId;
+      const matchesPersonIds = personIds.some((pid) => pid.trim() === personId);
+      if (!matchesSubject && !matchesPersonIds) {
+        continue;
+      }
+      const eventIds = Array.isArray(data['event_ids'])
+        ? data['event_ids'].filter((value): value is string => typeof value === 'string')
+        : [];
+      matches.push({
+        entity_id: row.entity_id,
+        slug: row.slug,
+        current_revision_id: row.current_revision_id,
+        has_primary_source: row.has_primary_source,
+        deleted_at: row.deleted_at,
+        updated_at: row.updated_at,
+        subject_person_id: subjectPersonId,
+        person_ids: personIds,
+        event_ids: eventIds,
+        living_redacted: data['living_redacted'] === true,
+      });
+    }
+    matches.sort((a, b) => fastLocaleCompare(a.entity_id, b.entity_id));
     return matches;
   }
 
