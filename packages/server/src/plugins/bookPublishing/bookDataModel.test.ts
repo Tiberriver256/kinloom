@@ -268,7 +268,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       death_edtf: '1973-03-16',
       lineage_group: 'adoptive_ancestor',
     });
-    const rose = makePerson('p-rose', 'Rose Mabel Potter', '1888-01-01', 'oakwood', {
+    const rose = makePerson('p-rose', 'Clara Mae Mercer', '1888-01-01', 'oakwood', {
       sex: 'F',
       death_edtf: '1970-01-01',
       lineage_group: 'adoptive_ancestor',
@@ -283,18 +283,18 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       death_edtf: '1920-06-20',
       lineage_group: 'adoptive_ancestor',
     });
-    const jefferson = makePerson('p-jefferson', 'Jefferson Ross Rardon', '1811', 'oakwood', {
+    const jefferson = makePerson('p-jefferson', 'Jefferson Ross Oakwood', '1811', 'oakwood', {
       sex: 'M',
       death_edtf: '1883-06-12',
       lineage_group: 'adoptive_ancestor',
     });
-    const fannie = makePerson('p-fannie', 'Fannie Maria Caldwell', '1818-09-09', 'oakwood', {
+    const fannie = makePerson('p-fannie', 'Martha Maria Mercer', '1818-09-09', 'oakwood', {
       sex: 'F',
       death_edtf: '1909-09-16',
       lineage_group: 'adoptive_ancestor',
     });
     // Gen 5 parents of Jefferson -> should trigger a continuation chart from Chart 1, #8!
-    const henry = makePerson('p-henry', 'Henry Rariden', '1771', 'oakwood', {
+    const henry = makePerson('p-henry', 'Henry Oakwood', '1771', 'oakwood', {
       sex: 'M',
       death_edtf: '1824-07-08',
       lineage_group: 'adoptive_ancestor',
@@ -311,7 +311,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       death_edtf: '1942-03-04',
       lineage_group: 'biological_ancestor',
     });
-    const bertha = makePerson('p-bertha', 'Bertha June Moomey', '1901-05-30', 'fostrom', {
+    const bertha = makePerson('p-bertha', 'Hannah June Garland', '1901-05-30', 'fostrom', {
       sex: 'F',
       death_edtf: '1973-09-06',
       lineage_group: 'biological_ancestor',

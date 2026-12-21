@@ -1,6 +1,6 @@
 # Kinloom roadmap
 
-This document tracks planned and exploratory capabilities for **Kinloom** (`Tiberriver256/kinloom`), Micah Rairdon's open-source, privacy-first family archive wiki and genealogy research toolkit. Keeping strategic plans in `ROADMAP.md` ensures that reference guides, tutorials, and contributor documentation describe strictly committed, shipped behavior.
+This document tracks planned and exploratory capabilities for **Kinloom** (`Tiberriver256/kinloom`), an open-source, privacy-first family archive wiki and genealogy research toolkit. Keeping strategic plans in `ROADMAP.md` ensures that reference guides, tutorials, and contributor documentation describe strictly committed, shipped behavior.
 
 Items listed here are not yet committed to `main` and may change in scope or priority based on contributor feedback and archival requirements.
 

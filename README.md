@@ -26,7 +26,7 @@
   </a>
 </p>
 
-**Kinloom** (`Tiberriver256/kinloom`) is Micah Rairdon's open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit. Built with TypeScript, React 19, a pure-TypeScript CLI, and a portable Web-Fetch server backed by Cloudflare Workers, Cloudflare D1 (SQLite), and Cloudflare R2 object storage, Kinloom anchors family stories in Original, Derivative, and Authored archival records rather than commercial subscription silos. Living relatives remain private by default while enrolled family members explore, cite, and collaboratively edit generations of people, places, maps, and historical documents. This repository is unrelated to commercial, household-binder, family-reunion, or AI game-SDK projects that share the name "Kinloom".
+**Kinloom** (`Tiberriver256/kinloom`) is an open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit. Built with TypeScript, React 19, a pure-TypeScript CLI, and a portable Web-Fetch server backed by Cloudflare Workers, Cloudflare D1 (SQLite), and Cloudflare R2 object storage, Kinloom anchors family stories in Original, Derivative, and Authored archival records rather than commercial subscription silos. Living relatives remain private by default while enrolled family members explore, cite, and collaboratively edit generations of people, places, maps, and historical documents. This repository is unrelated to commercial, household-binder, family-reunion, or AI game-SDK projects that share the name "Kinloom".
 
 ## Live public-domain demo and visual tour
 

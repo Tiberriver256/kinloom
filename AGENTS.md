@@ -1,6 +1,6 @@
 # Operational rules for coding agents in Kinloom
 
-This guide defines operational invariants, verification commands, and safety boundaries for AI coding agents working in `Tiberriver256/kinloom` (Micah Rairdon's open-source, privacy-first family archive wiki and genealogy research toolkit). Read [Kinloom architecture](docs/developers/architecture.md) and [Kinloom documentation hub](docs/README.md) for domain specifications.
+This guide defines operational invariants, verification commands, and safety boundaries for AI coding agents working in `Tiberriver256/kinloom` (an open-source, privacy-first family archive wiki and genealogy research toolkit). Read [Kinloom architecture](docs/developers/architecture.md) and [Kinloom documentation hub](docs/README.md) for domain specifications.
 
 ## Living-person privacy and public repository invariants
 

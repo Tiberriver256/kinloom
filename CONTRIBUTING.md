@@ -1,6 +1,6 @@
 # Contributing to Kinloom
 
-Thank you for contributing to Kinloom (`Tiberriver256/kinloom`), Micah Rairdon's open-source, privacy-first family archive wiki and genealogy research toolkit. This guide covers the living-person privacy boundary, local development setup, pre-labeled starter issues, automated quality gates, and pull request workflow.
+Thank you for contributing to Kinloom (`Tiberriver256/kinloom`), an open-source, privacy-first family archive wiki and genealogy research toolkit. This guide covers the living-person privacy boundary, local development setup, pre-labeled starter issues, automated quality gates, and pull request workflow.
 
 ## Non-negotiable living-person privacy boundary
 

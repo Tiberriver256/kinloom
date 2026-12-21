@@ -14,12 +14,18 @@ if (blocklistIdx !== -1 && args[blocklistIdx + 1]) {
   }
 }
 
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 const forbiddenFilePatterns = [/\.ged$/i, /ancestry-export/i];
-const forbiddenTextPatterns = [
-  /ancestry-export/i,
-  /[a-z0-9._%+-]+@gmail\.com/i,
-  ...extraTerms.map((term) => new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')),
-];
+const ancestryExportPattern = /ancestry-export/i;
+// Single leading char before @gmail.com matches the exact same strings as `[...]+@gmail.com`
+// without quadratic backtracking on long base64 font payloads.
+const gmailPattern = /[a-z0-9._%+-]@gmail\.com/i;
+const extraTermPatterns = extraTerms.map((term) => new RegExp(`\\b${escapeRegex(term)}\\b`, 'i'));
+const combinedExtraTermsPattern =
+  extraTerms.length > 0 ? new RegExp(`\\b(?:${extraTerms.map(escapeRegex).join('|')})\\b`, 'i') : null;
 
 const skipDirs = new Set([
   '.git',
@@ -53,11 +59,23 @@ function walk(dir) {
     const buf = fs.readFileSync(full);
     if (buf.includes(0)) continue;
     const text = buf.toString('utf8');
+    const hasAncestryExport = ancestryExportPattern.test(text);
+    const hasGmail = text.includes('@') && gmailPattern.test(text);
+    const hasExtraTerm = combinedExtraTermsPattern !== null && combinedExtraTermsPattern.test(text);
+    if (!hasAncestryExport && !hasGmail && !hasExtraTerm) continue;
     const lines = text.split(/\r?\n/);
     lines.forEach((line, idx) => {
-      for (const pat of forbiddenTextPatterns) {
-        if (pat.test(line)) {
-          findings.push(`${rel}:${idx + 1} matched ${pat}`);
+      if (hasAncestryExport && ancestryExportPattern.test(line)) {
+        findings.push(`${rel}:${idx + 1} matched ${ancestryExportPattern}`);
+      }
+      if (hasGmail && line.includes('@') && gmailPattern.test(line)) {
+        findings.push(`${rel}:${idx + 1} matched ${gmailPattern}`);
+      }
+      if (hasExtraTerm && combinedExtraTermsPattern.test(line)) {
+        for (const pat of extraTermPatterns) {
+          if (pat.test(line)) {
+            findings.push(`${rel}:${idx + 1} matched ${pat}`);
+          }
         }
       }
     });
