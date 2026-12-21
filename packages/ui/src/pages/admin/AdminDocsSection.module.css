@@ -108,16 +108,6 @@
 
 .docs-mobile-select {
   width: 100%;
-  min-height: var(--control-height-touch);
-  padding: 8px 12px;
-  padding-inline-end: 32px;
-  border: var(--border-width-thin) solid var(--border-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-card);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  box-sizing: border-box;
 }
 
 .docs-nav {

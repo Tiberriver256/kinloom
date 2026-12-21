@@ -31,6 +31,7 @@ export function formatMigrateReport(result: Omit<MigrateCommandResult, 'rendered
 
   const hasPluginSection =
     Boolean(result.pluginMigrationsDir) ||
+    (result.discoveredPluginPackages?.length ?? 0) > 0 ||
     (result.enabledBuiltInPlugins?.length ?? 0) > 0 ||
     (result.pluginApplied?.length ?? 0) > 0 ||
     (result.pluginPending?.length ?? 0) > 0;
@@ -41,6 +42,9 @@ export function formatMigrateReport(result: Omit<MigrateCommandResult, 'rendered
     const pluginExecuted = result.pluginExecuted ?? [];
     if (result.pluginMigrationsDir) {
       lines.push(`Plugin migrations: ${result.pluginMigrationsDir}`);
+    }
+    if (result.discoveredPluginPackages && result.discoveredPluginPackages.length > 0) {
+      lines.push(`Plugin packages: ${result.discoveredPluginPackages.join(', ')}`);
     }
     if (result.enabledBuiltInPlugins && result.enabledBuiltInPlugins.length > 0) {
       lines.push(`Built-in plugins: ${result.enabledBuiltInPlugins.join(', ')}`);

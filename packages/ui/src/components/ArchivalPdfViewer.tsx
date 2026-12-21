@@ -1,11 +1,11 @@
 import type { MediaItem } from '@kinloom/core';
 import type React from 'react';
 import { cx } from '../lib/cx.js';
-import { buildMediaDownloadHref, sanitizeAudioFilenameStem } from '../lib/narrativeAudioDownload.js';
-import audioPluginStyles from '../plugins/narrativeAudioPlugin.module.css';
 import controlStyles from '../styles/Controls.module.css';
 import { ArchivalImage, resolveAssetUrl } from './Atoms.js';
 import mediaGalleryStyles from './MediaGallery.module.css';
+import { buildMediaDownloadHref, sanitizeAudioFilenameStem } from './mediaDownload.js';
+import audioPluginStyles from './mediaDownload.module.css';
 
 export function supportsInlinePdfViewer(): boolean {
   return !(typeof navigator !== 'undefined' && navigator.pdfViewerEnabled === false);

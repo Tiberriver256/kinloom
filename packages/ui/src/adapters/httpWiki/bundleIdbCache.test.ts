@@ -1,6 +1,6 @@
 import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ARCHIVE_CACHE_STORE_NAME,
   buildArchiveCacheKey,
@@ -371,20 +371,24 @@ describe('bundleIdbCache', () => {
       principalKey: 'user:steward@example.org',
     });
 
-    const wedged = createFakeIdbHarness({ openBehavior: 'wedge' });
-    const started = Date.now();
-    const result = await readCachedArchiveBundle(key, { idb: wedged.factory, timeoutMs: 25 });
-    const elapsedMs = Date.now() - started;
+    vi.useFakeTimers();
+    try {
+      const wedged = createFakeIdbHarness({ openBehavior: 'wedge' });
+      const wedgedPending = readCachedArchiveBundle(key, { idb: wedged.factory, timeoutMs: 25 });
+      await vi.advanceTimersByTimeAsync(30);
+      expect(await wedgedPending).toBeNull();
 
-    expect(result).toBeNull();
-    expect(elapsedMs).toBeLessThan(200);
+      const late = createFakeIdbHarness({ openBehavior: 'late-open', lateOpenDelayMs: 40 });
+      const latePending = readCachedArchiveBundle(key, { idb: late.factory, timeoutMs: 10 });
+      await vi.advanceTimersByTimeAsync(15);
+      expect(await latePending).toBeNull();
+      expect(late.closedCount()).toBe(0);
 
-    const late = createFakeIdbHarness({ openBehavior: 'late-open', lateOpenDelayMs: 40 });
-    const lateResult = await readCachedArchiveBundle(key, { idb: late.factory, timeoutMs: 10 });
-    expect(lateResult).toBeNull();
-
-    await new Promise((resolve) => setTimeout(resolve, 70));
-    expect(late.closedCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(40);
+      expect(late.closedCount()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('handles globalThis.indexedDB getter throwing SecurityError cleanly', async () => {

@@ -25,5 +25,8 @@
       "binding": "MEDIA_BUCKET",
       "bucket_name": "kinloom-archive-media"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": ["0 * * * *"]
+  }
 }

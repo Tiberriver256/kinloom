@@ -1,5 +1,5 @@
 import { asBatchId, asRevisionId } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ARCHIVE_CACHE_STORE_NAME } from './httpWiki/bundleIdbCache.js';
 import { normalizeConflict } from './httpWiki/httpClient.js';
 import { HttpWikiDataSource } from './httpWikiDataSource.js';
@@ -650,8 +650,9 @@ describe('HttpWikiDataSource', () => {
         name: 'ApiClientError',
         status: 401,
       });
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(await ds2.readCachedArchive('user:alice@example.org')).toBeNull();
+      await vi.waitFor(async () => {
+        expect(await ds2.readCachedArchive('user:alice@example.org')).toBeNull();
+      });
 
       await ds2.writeCachedArchive('user:alice@example.org', {
         bundle: loaded.bundle,
@@ -660,8 +661,9 @@ describe('HttpWikiDataSource', () => {
       expect(await ds2.readCachedArchive('user:alice@example.org')).not.toBeNull();
 
       await ds2.logout();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(await ds2.readCachedArchive('user:alice@example.org')).toBeNull();
+      await vi.waitFor(async () => {
+        expect(await ds2.readCachedArchive('user:alice@example.org')).toBeNull();
+      });
     } finally {
       idb.restore();
     }

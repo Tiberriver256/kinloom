@@ -4,6 +4,7 @@ import { useId, useRef } from 'react';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { readerNextPage, readerPrevPage } from '../../lib/sourceReaderNav.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { Select } from '../Select.js';
 import readerStyles from '../SourceReaderDrawer.module.css';
 import { TogglePillGroup, type TogglePillOption } from '../TogglePillGroup.js';
 import type { ReaderViewMode } from './SourceReaderStage.js';
@@ -61,8 +62,9 @@ export const SourceReaderToolbar: React.FC<SourceReaderToolbarProps> = ({
             <span aria-hidden="true">←</span>
             <span className={cx(readerStyles, 'source-pager-nav-label')}> Prev</span>
           </button>
-          <select
-            className={joinClasses(cx(controlStyles, 'pill-btn'), cx(readerStyles, 'source-page-indicator'))}
+          <Select
+            variant="compact"
+            className={cx(readerStyles, 'source-page-indicator')}
             aria-label="Select transcription page"
             value={safeIdx}
             onChange={(e) => {
@@ -74,7 +76,7 @@ export const SourceReaderToolbar: React.FC<SourceReaderToolbarProps> = ({
                 {idx + 1}/{currentDoc.pages.length} · {p.label}
               </option>
             ))}
-          </select>
+          </Select>
           <button
             type="button"
             className={joinClasses(cx(controlStyles, 'pill-btn'), cx(readerStyles, 'source-pager-nav-btn'))}
