@@ -1788,3 +1788,57 @@ export function createBookCitationRegistry(params: CreateBookCitationRegistryPar
     citedSourcesOrdered,
   };
 }
+
+export interface NormalizeEventTitleProseOptions {
+  readonly cleanPlaceName?: string | undefined;
+  readonly baseCounty?: string | undefined;
+  readonly restoreNordicDiacritics?: boolean | undefined;
+}
+
+/**
+ * Normalizes event title typography, lowers mid-sentence prose verbs, and expands
+ * trailing county abbreviations (e.g. "in Fayette" -> "in Fayette County") when
+ * the linked place name provides the full county suffix.
+ */
+export function normalizeEventTitleProse(
+  rawTitle: string,
+  options?: NormalizeEventTitleProseOptions
+): string {
+  const typographized = typographize(rawTitle);
+  let evTitle = (
+    options?.restoreNordicDiacritics ? restoreNordicPlaceDiacritics(typographized) : typographized
+  )
+    .replace(/\bresided in Rural\b/gi, 'resided in rural township')
+    .replace(/\bResided in\b/g, 'resided in')
+    .replace(/\bGraduated from\b/g, 'graduated from')
+    .replace(/\bAttended\b/g, 'attended');
+
+  const cleanPlaceName = options?.cleanPlaceName;
+  const baseCounty = options?.baseCounty;
+  if (
+    cleanPlaceName &&
+    baseCounty &&
+    baseCounty !== cleanPlaceName &&
+    evTitle.toLowerCase().endsWith(`in ${baseCounty.toLowerCase()}`)
+  ) {
+    evTitle = `${evTitle.slice(0, evTitle.length - baseCounty.length)}${cleanPlaceName}`;
+  }
+  return evTitle;
+}
+
+/**
+ * Returns the archival vital-record coverage summary note for a person dossier
+ * based on whether birth and death EDTF dates are present.
+ */
+export function formatVitalCoverageNote(person: Pick<Person, 'birth_edtf' | 'death_edtf'>): string {
+  if (person.birth_edtf && person.death_edtf) {
+    return 'Birth and mortality dates documented in archival registers.';
+  }
+  if (person.birth_edtf && !person.death_edtf) {
+    return 'Birth date documented in civil/parish registers; subsequent death or marriage entry not yet located in extant records.';
+  }
+  if (!person.birth_edtf && person.death_edtf) {
+    return 'Death/burial entry documented; birth register entry remains unlocated.';
+  }
+  return 'Vital dates unrecorded in extant indexed registers; identity established via kinship records.';
+}

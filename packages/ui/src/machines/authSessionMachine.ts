@@ -1,4 +1,3 @@
-import { createActorContext } from '@xstate/react';
 import type { SnapshotFrom } from 'xstate';
 import { assign, setup } from 'xstate';
 import { authSessionActors, hydrateOutcomeFromSession, readHydrateOutput } from './authSession/actors.js';
@@ -532,7 +531,5 @@ export const authSessionMachine = setup({
     },
   },
 });
-
-export const AuthSessionActorContext = createActorContext(authSessionMachine);
 
 export type AuthSessionSnapshot = SnapshotFrom<typeof authSessionMachine>;

@@ -666,17 +666,6 @@
   color: var(--radar-local);
 }
 
-.person-card-branch {
-  font-family: var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--text-2xs);
-  font-feature-settings: "case" 1;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--radar-local);
-  margin-bottom: 2px;
-}
-
 .person-header-top {
   display: flex;
   justify-content: space-between;
@@ -967,23 +956,8 @@
   flex-wrap: wrap;
 }
 
-.person-export-gedcom-btn {
-  touch-action: manipulation;
-  transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out,
-    color 140ms ease-out,
-    transform 100ms ease-out;
-}
-
-.person-export-gedcom-btn:active:not(:disabled),
 .person-family-add-btn:active:not(:disabled) {
   transform: scale(0.97);
-}
-
-.person-export-gedcom-btn:focus-visible {
-  outline: var(--border-width-emphasis) solid var(--action-focus);
-  outline-offset: 2px;
 }
 
 .person-family-disclosure {
@@ -1286,7 +1260,6 @@
 @media (prefers-reduced-motion: reduce) {
   .scrubber-tick,
   .person-portrait-btn,
-  .person-export-gedcom-btn,
   .person-family-chip,
   .person-family-add-btn,
   .person-family-disclosure-toggle,
@@ -1298,7 +1271,6 @@
 
   .scrubber-tick:active,
   .person-portrait-btn:active,
-  .person-export-gedcom-btn:active:not(:disabled),
   .person-family-add-btn:active:not(:disabled) {
     transform: none;
   }

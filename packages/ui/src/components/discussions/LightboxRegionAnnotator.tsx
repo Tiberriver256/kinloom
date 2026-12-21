@@ -1,14 +1,10 @@
-import {
-  clampMediaRegion,
-  type DiscussionThread,
-  type DiscussionThreadKind,
-  type NormalizedRect,
-} from '@kinloom/core';
+import { clampMediaRegion, type DiscussionThread, type NormalizedRect } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import { formatDiscussionAuthorRoleLabel, formatDiscussionStatusLabel } from '../../lib/discussionModel.js';
 import { CopyThreadLinkButton } from './CopyThreadLinkButton.js';
+import { DiscussionComposerForm } from './DiscussionComposerForm.js';
 import {
   type DiscussionModeContextValue,
   useHoveredThreadId,
@@ -407,11 +403,6 @@ const LightboxDraftNoteForm: React.FC<{
   readonly onSubmitThread: DiscussionModeContextValue['submitNewThread'];
   readonly onClearDraftRegion: () => void;
 }> = ({ mediaId, draftRegion, currentRevisionId, onSubmitThread, onClearDraftRegion }) => {
-  const [threadKind, setThreadKind] = useState<DiscussionThreadKind>('comment');
-  const [bodyMd, setBodyMd] = useState('');
-  const [notifyOnComplete, setNotifyOnComplete] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
@@ -428,113 +419,34 @@ const LightboxDraftNoteForm: React.FC<{
     form.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
   }, [draftRegion]);
 
-  const handleSubmitDraft = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (!bodyMd.trim() || submitting) {
-      return;
-    }
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      await onSubmitThread({
-        anchor: {
-          kind: 'media_region',
-          media_id: mediaId,
-          x: draftRegion.x,
-          y: draftRegion.y,
-          w: draftRegion.w,
-          h: draftRegion.h,
-          revision_id: currentRevisionId,
-        },
-        thread_kind: threadKind,
-        body_md: bodyMd.trim(),
-        notify_on_complete: threadKind === 'research_request' ? notifyOnComplete : false,
-      });
-      setBodyMd('');
-      onClearDraftRegion();
-    } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Unable to save photo note.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
-    <form
-      ref={formRef}
-      className={cx(styles, 'discussion-form')}
-      onSubmit={(event) => {
-        void handleSubmitDraft(event);
+    <DiscussionComposerForm
+      formRef={formRef}
+      modeGroupLabel="Photo note type"
+      textareaLabel="Photo annotation note"
+      textareaPlaceholder="Who or what is shown in this marked area?"
+      submitLabel="Save Photo Note"
+      fallbackErrorMessage="Unable to save photo note."
+      resetBodyOnSuccess
+      onCancel={onClearDraftRegion}
+      onSubmit={async ({ threadKind, bodyMd, notifyOnComplete }) => {
+        await onSubmitThread({
+          anchor: {
+            kind: 'media_region',
+            media_id: mediaId,
+            x: draftRegion.x,
+            y: draftRegion.y,
+            w: draftRegion.w,
+            h: draftRegion.h,
+            revision_id: currentRevisionId,
+          },
+          thread_kind: threadKind,
+          body_md: bodyMd,
+          notify_on_complete: notifyOnComplete,
+        });
+        onClearDraftRegion();
       }}
-    >
-      <div className={cx(styles, 'discussion-mode-row')} role="group" aria-label="Photo note type">
-        <button
-          type="button"
-          className={cx(styles, 'discussion-secondary-btn')}
-          aria-pressed={threadKind === 'comment'}
-          onClick={() => {
-            setThreadKind('comment');
-          }}
-        >
-          Family Comment
-        </button>
-        <button
-          type="button"
-          className={cx(styles, 'discussion-secondary-btn')}
-          aria-pressed={threadKind === 'research_request'}
-          onClick={() => {
-            setThreadKind('research_request');
-          }}
-        >
-          Research Request
-        </button>
-      </div>
-      <label>
-        <span className={cx(styles, 'visually-hidden')}>Photo annotation note</span>
-        <textarea
-          className={cx(styles, 'discussion-textarea')}
-          placeholder="Who or what is shown in this marked area?"
-          value={bodyMd}
-          onChange={(event) => {
-            setBodyMd(event.target.value);
-          }}
-        />
-      </label>
-      {threadKind === 'research_request' && (
-        <label className={cx(styles, 'discussion-checkbox-label')}>
-          <input
-            type="checkbox"
-            checked={notifyOnComplete}
-            onChange={(event) => {
-              setNotifyOnComplete(event.target.checked);
-            }}
-          />
-          <span>Notify me by email when answered</span>
-        </label>
-      )}
-      {submitError && (
-        <p className={cx(styles, 'discussion-error-banner')} role="alert">
-          {submitError}
-        </p>
-      )}
-      <div className={cx(styles, 'discussion-form-actions')}>
-        <button
-          type="submit"
-          className={cx(styles, 'discussion-primary-btn')}
-          disabled={!bodyMd.trim() || submitting}
-        >
-          {submitting ? 'Saving…' : 'Save Photo Note'}
-        </button>
-        <button
-          type="button"
-          className={cx(styles, 'discussion-secondary-btn')}
-          disabled={submitting}
-          onClick={onClearDraftRegion}
-        >
-          Cancel
-        </button>
-      </div>
-    </form>
+    />
   );
 };
 

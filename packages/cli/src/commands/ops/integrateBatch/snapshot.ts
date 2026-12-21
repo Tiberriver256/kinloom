@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomicBuffer } from '../shared/atomicIo.js';
 import { detectMediaLayout } from '../shared/integrateEngine/media.js';
@@ -98,18 +97,4 @@ export function restoreBatchSnapshot(snapshot: BatchSnapshot): RollbackStats {
   }
 
   return { restoredYamlFiles, removedMediaFiles, restoredMediaFiles, restoredReceiptFiles };
-}
-
-export function createDryRunDataDirCopy(repoDir: string): string {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-integrate-dryrun-'));
-  const sourceDataDir = path.join(repoDir, 'data');
-  if (fs.existsSync(sourceDataDir) && fs.statSync(sourceDataDir).isDirectory()) {
-    const entries = fs.readdirSync(sourceDataDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name.endsWith('.yaml')) {
-        fs.copyFileSync(path.join(sourceDataDir, entry.name), path.join(tmpDir, entry.name));
-      }
-    }
-  }
-  return tmpDir;
 }

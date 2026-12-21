@@ -494,12 +494,15 @@ function runWeeklyDigestStoreContractSuite(
         expect(cFinal?.status).toBe('failed_permanent');
         expect(cFinal?.error_code).toBe('CRASH_AFTER_DISPATCH');
 
-        // Included batch IDs (empty no-op + idempotent insert)
+        // Included batch IDs (empty no-op + idempotent insert + filtered lookup)
         expect([...(await store.listIncludedBatchIds())]).toEqual([]);
+        expect([...(await store.listIncludedBatchIds([]))]).toEqual([]);
         await store.recordIncludedBatches('run_chunk', [], '2026-12-06T14:15:00.000Z');
         await store.recordIncludedBatches('run_chunk', ['batch_1', 'batch_2'], '2026-12-06T14:15:00.000Z');
         await store.recordIncludedBatches('run_chunk', ['batch_1'], '2026-12-06T14:16:00.000Z');
         expect([...(await store.listIncludedBatchIds())].toSorted()).toEqual(['batch_1', 'batch_2']);
+        expect([...(await store.listIncludedBatchIds([]))]).toEqual([]);
+        expect([...(await store.listIncludedBatchIds(['batch_1', 'batch_missing']))]).toEqual(['batch_1']);
 
         // Cron state insert + update
         expect(await store.getCronState()).toBeNull();
@@ -934,6 +937,83 @@ describe('SqlWeeklyDigestStore defensive error and sparse-row mapping', () => {
         suppressions: [],
       });
       expect(batchSizes).toEqual([100, 5]);
+    } finally {
+      close();
+    }
+  });
+
+  it('filters listIncludedBatchIds with parameterized WHERE IN chunks and runs zero queries for empty arrays', async () => {
+    const { port, close } = createNodeSqliteDigestDb();
+    try {
+      const store = new SqlWeeklyDigestStore(port);
+      await store.createRunWithDeliveries({
+        run: makeRun({ run_id: 'run_batches', recipient_count: 1 }),
+        recipientEmails: ['a@example.com'],
+      });
+
+      const seededBatchIds = Array.from({ length: 175 }, (_, i) => `batch_${String(i).padStart(3, '0')}`);
+      for (let offset = 0; offset < seededBatchIds.length; offset += 50) {
+        await store.recordIncludedBatches(
+          'run_batches',
+          seededBatchIds.slice(offset, offset + 50),
+          '2026-12-06T14:15:00.000Z'
+        );
+      }
+
+      const recordedQueries: Array<{ sql: string; params: readonly PluginSqlValue[] }> = [];
+      const trackingPort: PluginDatabasePort = {
+        ...port,
+        async query<T>(
+          sql: string,
+          params: readonly PluginSqlValue[],
+          parseRow: (raw: Record<string, unknown>) => T
+        ): Promise<readonly T[]> {
+          recordedQueries.push({ sql, params });
+          return port.query(sql, params, parseRow);
+        },
+      };
+      const trackingStore = new SqlWeeklyDigestStore(trackingPort);
+
+      // 1. Empty array runs zero SQL queries
+      expect([...(await trackingStore.listIncludedBatchIds([]))]).toEqual([]);
+      expect(recordedQueries).toHaveLength(0);
+
+      // 2. Small batch list runs 1 parameterized WHERE batch_id IN (?, ?) query
+      const smallMatch = await trackingStore.listIncludedBatchIds(['batch_005', 'batch_not_present']);
+      expect([...smallMatch]).toEqual(['batch_005']);
+      expect(recordedQueries).toHaveLength(1);
+      expect(recordedQueries[0]?.sql).toContain(
+        'FROM plugin_weekly_digest_included_batches WHERE batch_id IN (?, ?)'
+      );
+      expect(recordedQueries[0]?.params).toEqual(['batch_005', 'batch_not_present']);
+
+      // 3. Large input (> 80 bind limit) deduplicates and chunks into <= 80 params per query
+      recordedQueries.length = 0;
+      const largeLookup = [
+        ...seededBatchIds,
+        'batch_000',
+        'batch_001',
+        'batch_missing_1',
+        'batch_missing_2',
+        'batch_missing_3',
+      ];
+      const largeMatch = await trackingStore.listIncludedBatchIds(largeLookup);
+      expect(largeMatch.size).toBe(175);
+      expect(largeMatch.has('batch_000')).toBe(true);
+      expect(largeMatch.has('batch_174')).toBe(true);
+      expect(largeMatch.has('batch_missing_1')).toBe(false);
+      // 178 unique IDs -> ceil(178 / 80) = 3 chunks: [80, 80, 18]
+      expect(recordedQueries.map((q) => q.params.length)).toEqual([80, 80, 18]);
+      for (const q of recordedQueries) {
+        expect(q.sql).toContain('WHERE batch_id IN (');
+      }
+
+      // 4. Zero-argument signature still returns all recorded batch IDs
+      recordedQueries.length = 0;
+      const allBatches = await trackingStore.listIncludedBatchIds();
+      expect(allBatches.size).toBe(175);
+      expect(recordedQueries).toHaveLength(1);
+      expect(recordedQueries[0]?.sql).toBe('SELECT batch_id FROM plugin_weekly_digest_included_batches');
     } finally {
       close();
     }

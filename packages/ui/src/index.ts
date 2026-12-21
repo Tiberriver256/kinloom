@@ -167,7 +167,7 @@ export * from './components/discussions/index.js';
 // Core Explorer Components
 export { ExplorerTopBar } from './components/ExplorerTopBar.js';
 export { GlobalSearchModal } from './components/GlobalSearchModal.js';
-export { KeyboardShortcutsDialog, QuickArchiveGuideDialog } from './components/GuideOverlays.js';
+export { KeyboardShortcutsDialog } from './components/GuideOverlays.js';
 export type { InlineEntityMentionProps } from './components/InlineEntityMention.js';
 export { InlineEntityMention } from './components/InlineEntityMention.js';
 export { KinloomFooter, KinloomMark } from './components/KinloomFooter.js';

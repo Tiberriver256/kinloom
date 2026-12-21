@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import fs, { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,10 +26,15 @@ import {
   serializePlacesYaml,
   serializeSourcesYaml,
 } from '@kinloom/core';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../../cli.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_USAGE } from '../../errors.js';
+import * as dataFiles from '../dataFiles.js';
 import { classifyStagedPackages, isPackagePending, type OpsIo, runIntegrateCommand } from './index.js';
+import { executeBatchTargets } from './integrateBatch/executor.js';
+import * as bundlePrivacy from './shared/bundlePrivacy.js';
+import * as primitives from './shared/integrateEngine/primitives.js';
+import * as receipts from './shared/integrateEngine/receipts.js';
 
 const tempDirs: string[] = [];
 
@@ -40,6 +45,7 @@ async function makeTempDir(prefix: string): Promise<string> {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   delete process.env['KINLOOM_TELEMETRY_FILE'];
   delete process.env['KINLOOM_TELEMETRY_PARENT'];
   while (tempDirs.length > 0) {
@@ -1503,6 +1509,294 @@ describe('kinloom batch integrate and --pending-only', () => {
     expect(rbCode).toBe(EXIT_ERROR);
     expect(rbCap.stderr.join('\n')).toContain('Rollback succeeded:');
     expect((await readFile(receiptPath)).equals(prevReceiptBytes)).toBe(true);
+    expect(existsSync(path.join(repoDir, 'research', 'people', 'per_helen_maple', '.integrated.json'))).toBe(
+      false
+    );
+  });
+
+  it('keeps archive loads, dual compiles, and YAML writes O(1) as batch size K grows in dry-run and live modes', async () => {
+    async function setupBatchRepo(packageCount: number): Promise<{ repoDir: string; targetIds: string[] }> {
+      const repoDir = await createSyntheticRepo();
+      const peoplePath = path.join(repoDir, 'data', 'people.yaml');
+      const existingPeople = parsePeopleYaml(await readFile(peoplePath, 'utf8'));
+      const targetIds: string[] = [];
+
+      for (let i = 0; i < packageCount; i += 1) {
+        const personId = `per_batch_scale_${i}`;
+        targetIds.push(personId);
+        existingPeople.push({
+          id: personId,
+          slug: `batch-scale-${i}`,
+          gedcom_xref: `@I${100 + i}@`,
+          full_name: `Scale Person ${i}`,
+          given_name: `Scale${i}`,
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'ancestor',
+          branch: 'alder',
+          birth_edtf: '1870-01-01',
+          death_edtf: '1935-01-01',
+          portrait_url: null,
+        });
+      }
+      await writeFile(peoplePath, serializePeopleYaml(existingPeople, { sortById: true }), 'utf8');
+
+      for (let i = 0; i < packageCount; i += 1) {
+        const personId = targetIds[i]!;
+        await writeStagedPackage({
+          repoDir,
+          personId,
+          fullName: `Scale Person ${i}`,
+          eventId: `evt_scale_${i}`,
+          eventDate: '1900-06-01',
+          eventTitle: `Scale Person ${i} 1900 residence`,
+          scanName: `scale-${i}.png`,
+          scanBytes: makeMinimalPng(320, 240, 1024),
+        });
+      }
+      return { repoDir, targetIds };
+    }
+
+    for (const k of [2, 5]) {
+      const { repoDir, targetIds } = await setupBatchRepo(k);
+      const loadSpy = vi.spyOn(dataFiles, 'loadLocalArchiveRepoSync');
+      const compileSpy = vi.spyOn(bundlePrivacy, 'compileAndAuditMergedArchive');
+      const writeSpy = vi.spyOn(primitives, 'writeFileAtomic');
+      const mkdtempSpy = vi.spyOn(fs, 'mkdtempSync');
+
+      // Dry-run: 1 load, 1 compile, 0 YAML writes, 0 temp data dir copies.
+      const dryOutput = await executeBatchTargets(repoDir, targetIds, true);
+      expect(dryOutput.results).toHaveLength(k);
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      expect(compileSpy).toHaveBeenCalledTimes(1);
+      expect(writeSpy).toHaveBeenCalledTimes(0);
+      expect(mkdtempSpy).toHaveBeenCalledTimes(0);
+      expect(dryOutput.writtenSet.size).toBe(0);
+
+      loadSpy.mockClear();
+      compileSpy.mockClear();
+      writeSpy.mockClear();
+      mkdtempSpy.mockClear();
+
+      // Live: 1 load, 1 compile, each modified YAML file written at most once (<= 7 regardless of K).
+      const liveOutput = await executeBatchTargets(repoDir, targetIds, false);
+      expect(liveOutput.results).toHaveLength(k);
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      expect(compileSpy).toHaveBeenCalledTimes(1);
+      const yamlWritePaths = writeSpy.mock.calls
+        .map((call) => String(call[0]))
+        .filter((filePath) => filePath.endsWith('.yaml'));
+      expect(yamlWritePaths.length).toBe(liveOutput.writtenSet.size);
+      expect(new Set(yamlWritePaths).size).toBe(yamlWritePaths.length);
+      expect(yamlWritePaths.length).toBeLessThanOrEqual(7);
+      for (const personId of targetIds) {
+        expect(existsSync(path.join(repoDir, 'research', 'people', personId, '.integrated.json'))).toBe(true);
+      }
+
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('skips compileAndAuditMergedArchive during classifyStagedPackages while still flagging malformed patches as error', async () => {
+    const repoDir = await createSyntheticRepo();
+
+    await writeStagedPackage({
+      repoDir,
+      personId: 'per_arthur_alder',
+      fullName: 'Arthur Alder',
+      eventId: 'evt_arthur_classify',
+      eventDate: '1900-06-01',
+      eventTitle: 'Arthur Alder 1900 residence',
+      scanName: 'arthur-classify.png',
+      scanBytes: makeMinimalPng(320, 240, 1024),
+    });
+    await writeStagedPackage({
+      repoDir,
+      personId: 'per_helen_maple',
+      fullName: 'Helen Maple',
+      eventId: 'evt_helen_classify',
+      eventDate: '1901-06-01',
+      eventTitle: 'Helen Maple 1901 residence',
+      scanName: 'helen-classify.png',
+      scanBytes: makeMinimalPng(320, 240, 1024),
+    });
+    await writeStagedPackage({
+      repoDir,
+      personId: 'per_clara_birch',
+      fullName: 'Clara Birch',
+      eventId: 'evt_clara_malformed',
+      eventDate: '1902-06-01',
+      eventTitle: 'Clara Birch broken place',
+      placeId: 'plc_nonexistent_classify',
+      scanName: 'clara-classify.png',
+      scanBytes: makeMinimalPng(320, 240, 1024),
+    });
+
+    const compileSpy = vi.spyOn(bundlePrivacy, 'compileAndAuditMergedArchive');
+    const classified = await classifyStagedPackages(repoDir);
+
+    expect(compileSpy).toHaveBeenCalledTimes(0);
+    expect(classified.pending).toEqual(['per_arthur_alder', 'per_clara_birch', 'per_helen_maple']);
+    expect(classified.statuses).toEqual([
+      { kind: 'pending', personId: 'per_arthur_alder', reason: 'changes' },
+      expect.objectContaining({ kind: 'pending', personId: 'per_clara_birch', reason: 'error' }),
+      { kind: 'pending', personId: 'per_helen_maple', reason: 'changes' },
+    ]);
+  });
+
+  it('blocks all live YAML, scan, and receipt writes when final privacy/compile audit fails', async () => {
+    const repoDir = await createSyntheticRepo();
+
+    await writeStagedPackage({
+      repoDir,
+      personId: 'per_arthur_alder',
+      fullName: 'Arthur Alder',
+      eventId: 'evt_arthur_priv',
+      eventDate: '1900-06-01',
+      eventTitle: 'Arthur Alder 1900 residence',
+      scanName: 'arthur-priv.png',
+      scanBytes: makeMinimalPng(320, 240, 1024),
+    });
+    await writeStagedPackage({
+      repoDir,
+      personId: 'per_helen_maple',
+      fullName: 'Helen Maple',
+      eventId: 'evt_helen_priv',
+      eventDate: '1901-06-01',
+      eventTitle: 'Helen Maple 1901 residence',
+      scanName: 'helen-priv.png',
+      scanBytes: makeMinimalPng(320, 240, 1024),
+    });
+
+    const yamlNames = [
+      'people.yaml',
+      'events.yaml',
+      'places.yaml',
+      'sources.yaml',
+      'kinship.yaml',
+      'media.yaml',
+      'narratives.yaml',
+    ];
+    const beforeBytes = new Map<string, Buffer>();
+    for (const name of yamlNames) {
+      beforeBytes.set(name, await readFile(path.join(repoDir, 'data', name)));
+    }
+
+    vi.spyOn(bundlePrivacy, 'compileAndAuditMergedArchive').mockImplementation(() => {
+      throw new Error('PRIVACY LEAK DETECTED (1): public:person:per_living_test:full_name');
+    });
+
+    await expect(
+      executeBatchTargets(repoDir, ['per_arthur_alder', 'per_helen_maple'], false)
+    ).rejects.toThrow(/Batch integrate failed during final compile\/privacy audit.*PRIVACY LEAK DETECTED/);
+
+    for (const name of yamlNames) {
+      const after = await readFile(path.join(repoDir, 'data', name));
+      expect(after.equals(beforeBytes.get(name)!), `${name} must remain untouched`).toBe(true);
+    }
+    expect(existsSync(path.join(repoDir, 'media', 'arthur-priv.png'))).toBe(false);
+    expect(existsSync(path.join(repoDir, 'media', 'helen-priv.png'))).toBe(false);
+    expect(existsSync(path.join(repoDir, 'research', 'people', 'per_arthur_alder', '.integrated.json'))).toBe(
+      false
+    );
+    expect(existsSync(path.join(repoDir, 'research', 'people', 'per_helen_maple', '.integrated.json'))).toBe(
+      false
+    );
+  });
+
+  it('rolls back partially written YAML files if an error occurs during the final live flush', async () => {
+    const repoDir = await createSyntheticRepo();
+
+    await writeStagedPackage({
+      repoDir,
+      personId: 'per_arthur_alder',
+      fullName: 'Arthur Alder',
+      eventId: 'evt_arthur_flush',
+      eventDate: '1900-06-01',
+      eventTitle: 'Arthur Alder 1900 residence',
+      scanName: 'arthur-flush.png',
+      scanBytes: makeMinimalPng(320, 240, 1024),
+    });
+
+    const yamlNames = [
+      'people.yaml',
+      'events.yaml',
+      'places.yaml',
+      'sources.yaml',
+      'kinship.yaml',
+      'media.yaml',
+      'narratives.yaml',
+    ];
+    const beforeBytes = new Map<string, Buffer>();
+    for (const name of yamlNames) {
+      beforeBytes.set(name, await readFile(path.join(repoDir, 'data', name)));
+    }
+
+    const originalWriteFileAtomic = primitives.writeFileAtomic;
+    let writeCount = 0;
+    vi.spyOn(primitives, 'writeFileAtomic').mockImplementation((filePath, content) => {
+      writeCount += 1;
+      if (writeCount === 2) {
+        throw new Error('Simulated disk full during flush');
+      }
+      originalWriteFileAtomic(filePath, content);
+    });
+
+    await expect(executeBatchTargets(repoDir, ['per_arthur_alder'], false)).rejects.toThrow(
+      /Batch integrate failed during final flush.*Simulated disk full during flush.*Rollback succeeded: 1 YAML file\(s\) restored/
+    );
+
+    for (const name of yamlNames) {
+      const after = await readFile(path.join(repoDir, 'data', name));
+      expect(after.equals(beforeBytes.get(name)!), `${name} must be rolled back byte-for-byte`).toBe(true);
+    }
+    expect(existsSync(path.join(repoDir, 'media', 'arthur-flush.png'))).toBe(false);
+    expect(existsSync(path.join(repoDir, 'research', 'people', 'per_arthur_alder', '.integrated.json'))).toBe(
+      false
+    );
+
+    // Also verify rollback restores YAML, newly staged scans, and receipts when receipt write fails on package 2.
+    vi.restoreAllMocks();
+    await writeStagedPackage({
+      repoDir,
+      personId: 'per_helen_maple',
+      fullName: 'Helen Maple',
+      eventId: 'evt_helen_flush',
+      eventDate: '1901-06-01',
+      eventTitle: 'Helen Maple 1901 residence',
+      scanName: 'helen-flush.png',
+      scanBytes: makeMinimalPng(320, 240, 1024),
+    });
+
+    const originalWriteReceipt = receipts.writeIntegrationReceipt;
+    let receiptCalls = 0;
+    vi.spyOn(receipts, 'writeIntegrationReceipt').mockImplementation((pkgDir, receipt) => {
+      receiptCalls += 1;
+      if (receiptCalls === 2) {
+        throw new Error('Simulated receipt write failure');
+      }
+      return originalWriteReceipt(pkgDir, receipt);
+    });
+
+    await expect(
+      executeBatchTargets(repoDir, ['per_arthur_alder', 'per_helen_maple'], false)
+    ).rejects.toThrow(
+      /Batch integrate failed during final flush.*Simulated receipt write failure.*Rollback succeeded:/
+    );
+
+    for (const name of yamlNames) {
+      const after = await readFile(path.join(repoDir, 'data', name));
+      expect(after.equals(beforeBytes.get(name)!), `${name} must be rolled back after receipt failure`).toBe(
+        true
+      );
+    }
+    expect(existsSync(path.join(repoDir, 'media', 'arthur-flush.png'))).toBe(false);
+    expect(existsSync(path.join(repoDir, 'media', 'helen-flush.png'))).toBe(false);
+    expect(existsSync(path.join(repoDir, 'research', 'people', 'per_arthur_alder', '.integrated.json'))).toBe(
+      false
+    );
     expect(existsSync(path.join(repoDir, 'research', 'people', 'per_helen_maple', '.integrated.json'))).toBe(
       false
     );

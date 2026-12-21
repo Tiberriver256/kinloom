@@ -44,12 +44,7 @@ import {
   MAP_JOURNEY_INITIAL,
 } from './mapJourney.js';
 import { formatPublicCitation, formatPublicProvenance, formatPublicRepository } from './publicDisplay.js';
-import {
-  computeRadarForEvent,
-  findNearestEventForPerson,
-  getEventsForPerson,
-  getKinshipInfo,
-} from './radarEngine.js';
+import { computeCoPresenceForEvent, findNearestEventForPerson, getEventsForPerson } from './radarEngine.js';
 import { polarPointAvoidingTopLabel } from './radarGeometry.js';
 import {
   buildAllSourcesText,
@@ -622,24 +617,42 @@ describe('Kinship pathfinding, radar co-presence, and time snapshot behavior', (
     expect(computeLifeOverlap(henry, isolated, 2026)).not.toBeNull();
   });
 
-  it('computes radar co-presence rings, local/macro context, and polar ring geometry', () => {
+  it('computes radar co-presence, kinship labels, and polar ring geometry', () => {
     const { bundle, placesById, peopleById } = buildRichArchiveFixture();
-    expect(getKinshipInfo(bundle, 'per_henry', 'per_clara').label).toBe('Spouse');
-    expect(getKinshipInfo(bundle, 'per_henry', 'per_arthur').label).toBe('Child');
-    expect(getKinshipInfo(bundle, 'per_arthur', 'per_henry').label).toBe('Parent');
-    expect(getKinshipInfo(bundle, 'per_arthur', 'per_martha').label).toBe('Sibling');
-    expect(getKinshipInfo(bundle, 'per_henry', 'per_isolated').label).toBe('Relative');
-
-    expect(computeRadarForEvent(bundle, null, 'per_henry', peopleById, placesById).coPresenceVisible).toEqual(
-      []
-    );
+    expect(computeCoPresenceForEvent(bundle, null, 'per_henry', peopleById, placesById)).toEqual([]);
 
     const activeEvent = bundle.events.find((e) => e.id === 'evt_1880')!;
-    const radar = computeRadarForEvent(bundle, activeEvent, 'per_henry', peopleById, placesById);
-    expect(radar.coPresenceVisible.some((c) => c.person.id === 'per_clara' && c.sameHousehold)).toBe(true);
-    expect(radar.coPresenceVisible.some((c) => c.person.id === 'per_arthur')).toBe(true);
-    expect(radar.localVisible.some((e) => e.id === 'evt_1880_local')).toBe(true);
-    expect(radar.macroVisible.some((e) => e.id === 'evt_1880_national')).toBe(true);
+    const coPresence = computeCoPresenceForEvent(bundle, activeEvent, 'per_henry', peopleById, placesById);
+    expect(coPresence.some((c) => c.person.id === 'per_clara' && c.sameHousehold)).toBe(true);
+    expect(coPresence.some((c) => c.person.id === 'per_arthur')).toBe(true);
+
+    const kinshipProbeEvent = {
+      ...activeEvent,
+      participants: [
+        { person_id: 'per_henry', role: 'head' },
+        { person_id: 'per_clara', role: 'spouse' },
+        { person_id: 'per_arthur', role: 'household' },
+        { person_id: 'per_martha', role: 'household' },
+        { person_id: 'per_isolated', role: 'witness' },
+      ],
+    };
+    const henryKinship = new Map(
+      computeCoPresenceForEvent(bundle, kinshipProbeEvent, 'per_henry', peopleById, placesById).map((c) => [
+        c.person.id,
+        c.kinshipLabel,
+      ])
+    );
+    const arthurKinship = new Map(
+      computeCoPresenceForEvent(bundle, kinshipProbeEvent, 'per_arthur', peopleById, placesById).map((c) => [
+        c.person.id,
+        c.kinshipLabel,
+      ])
+    );
+    expect(henryKinship.get('per_clara')).toBe('Spouse');
+    expect(henryKinship.get('per_arthur')).toBe('Child');
+    expect(arthurKinship.get('per_henry')).toBe('Parent');
+    expect(arthurKinship.get('per_martha')).toBe('Sibling');
+    expect(henryKinship.get('per_isolated')).toBe('Relative');
 
     expect(getEventsForPerson(bundle, 'per_henry').length).toBeGreaterThanOrEqual(2);
     expect(findNearestEventForPerson(bundle, 'per_henry', activeEvent.time_min)?.id).toBe('evt_1880');

@@ -1,4 +1,4 @@
-import { asSha256Hex } from '@kinloom/core';
+import { asRevisionId, asSha256Hex } from '@kinloom/core';
 import { FixedClock } from '@kinloom/server';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createMiniflareWorker } from '../../testing/createMiniflareWorker.js';
@@ -12,6 +12,7 @@ import {
   ensureMagicLinksNextPathColumn,
   ensureMediaUrlReferencesSchema,
   ensurePortraitMediaLinksSchema,
+  ensureRevisionsChangeKindIndex,
   ensureRevisionsChangesetColumns,
   ensureRevisionsTypeRevEntityIndex,
 } from './autoBootstrap.js';
@@ -30,6 +31,8 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       LEGACY_0014_DB: 'test-auto-bootstrap-legacy-0014',
       LEGACY_0017_DB: 'test-auto-bootstrap-legacy-0017',
       LEGACY_0018_DB: 'test-auto-bootstrap-legacy-0018',
+      LEGACY_0020_DB: 'test-auto-bootstrap-legacy-0020',
+      CHANGE_KIND_BENCH_DB: 'test-auto-bootstrap-change-kind-bench',
       LEGACY_MAGIC_FALLBACK_DB: 'test-auto-bootstrap-legacy-magic-fallback',
       PARITY_DB: 'test-auto-bootstrap-schema-parity',
     },
@@ -86,6 +89,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(indexNames.has('idx_revisions_created_at')).toBe(true);
     expect(indexNames.has('idx_revisions_reverted_target')).toBe(true);
     expect(indexNames.has('idx_revisions_type_rev_entity')).toBe(true);
+    expect(indexNames.has('idx_revisions_change_kind_recent')).toBe(true);
     expect(indexNames.has('idx_media_url_references_dedupe')).toBe(true);
     expect(indexNames.has('idx_media_url_references_url')).toBe(true);
     expect(indexNames.has('idx_portrait_media_links_media')).toBe(true);
@@ -230,6 +234,13 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     const cols = await legacyDb.prepare('PRAGMA table_info(revisions)').all<{ name: string }>();
     expect(cols.results.some((c) => c.name === 'change_kind')).toBe(true);
     expect(cols.results.some((c) => c.name === 'include_in_digest')).toBe(true);
+
+    const changeKindIdx = await legacyDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_revisions_change_kind_recent'"
+      )
+      .first<{ name: string }>();
+    expect(changeKindIdx?.name).toBe('idx_revisions_change_kind_recent');
 
     // Calling ensureRevisionsChangesetColumns again is an idempotent no-op
     expect(await ensureRevisionsChangesetColumns(legacyDb)).toBe(true);
@@ -528,5 +539,149 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
 
     expect(await ensureMediaUrlReferencesSchema(legacyDb)).toBe(true);
     expect(await ensurePortraitMediaLinksSchema(legacyDb)).toBe(true);
+  });
+
+  it('heals pre-0021 databases missing idx_revisions_change_kind_recent on fast-path boot idempotently', async () => {
+    const legacyDb = (await mf.getD1Database('LEGACY_0020_DB')) as unknown as D1Database;
+    for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
+      if (!sql.includes('idx_revisions_change_kind_recent')) {
+        await legacyDb.prepare(sql).run();
+      }
+    }
+
+    const beforeIdx = await legacyDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_revisions_change_kind_recent'"
+      )
+      .first<{ name: string }>();
+    expect(beforeIdx).toBeNull();
+
+    const fastBoot = await ensureD1SchemaBootstrapped(legacyDb);
+    expect(fastBoot.bootstrapped).toBe(false);
+    expect(fastBoot.statementsExecuted).toBe(0);
+
+    const afterIdx = await legacyDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_revisions_change_kind_recent'"
+      )
+      .first<{ name: string }>();
+    expect(afterIdx?.name).toBe('idx_revisions_change_kind_recent');
+
+    // Second call hits the WeakSet cache as an idempotent no-op
+    expect(await ensureRevisionsChangeKindIndex(legacyDb)).toBe(true);
+  });
+
+  it('uses idx_revisions_change_kind_recent without temp sort and bounds rows_read for rare change_kind queries', async () => {
+    const db = (await mf.getD1Database('CHANGE_KIND_BENCH_DB')) as unknown as D1Database;
+    const boot = await ensureD1SchemaBootstrapped(db);
+    expect(boot.bootstrapped).toBe(true);
+
+    // Seed 600 revisions: 500 common 'chore', 95 legacy NULL change_kind, and 5 rare 'story' rows
+    const insertSql = `INSERT INTO revisions (
+      entity_type, entity_id, parent_revision_id, action, author_id, author_name,
+      author_type, summary, has_primary_source, change_kind, include_in_digest,
+      before_json, after_json, created_at
+    ) VALUES ('person', ?, NULL, 'create', 'steward@archive.example', 'Steward', 'human', ?, 1, ?, 1, NULL, '{}', '2026-12-04T12:00:00Z')`;
+
+    const rarePositions = new Set([10, 150, 300, 450, 590]);
+    const batchSize = 100;
+    for (let start = 1; start <= 600; start += batchSize) {
+      const stmts = [];
+      for (let i = start; i < start + batchSize; i += 1) {
+        const changeKind = rarePositions.has(i) ? 'story' : i <= 95 ? null : 'chore';
+        stmts.push(db.prepare(insertSql).bind(`per_${i}`, `Seed revision ${i}`, changeKind));
+      }
+      await db.batch(stmts);
+    }
+
+    const baseQuerySql = `SELECT revision_id, entity_type, entity_id, change_kind, summary
+      FROM revisions
+      WHERE change_kind = ? AND change_kind IS NOT NULL
+      ORDER BY revision_id DESC
+      LIMIT ?`;
+    const cursorQuerySql = `SELECT r.revision_id, r.entity_type, r.entity_id, r.change_kind, r.summary
+      FROM revisions AS r
+      LEFT JOIN steward_reviews AS sr_rev
+        ON sr_rev.target_kind = 'revision' AND sr_rev.target_id = CAST(r.revision_id AS TEXT)
+      LEFT JOIN steward_reviews AS sr_batch
+        ON sr_batch.target_kind = 'batch' AND sr_batch.target_id = r.batch_id
+      WHERE change_kind = ? AND change_kind IS NOT NULL AND revision_id < ?
+      ORDER BY revision_id DESC
+      LIMIT ?`;
+
+    const indexedPlanRes = await db
+      .prepare(`EXPLAIN QUERY PLAN ${baseQuerySql}`)
+      .bind('story', 3)
+      .all<{ detail: string }>();
+    const indexedPlan = indexedPlanRes.results.map((r) => r.detail).join(' | ');
+    expect(indexedPlan).toContain('SEARCH revisions USING INDEX idx_revisions_change_kind_recent');
+    expect(indexedPlan).not.toContain('TEMP B-TREE');
+
+    const cursorPlanRes = await db
+      .prepare(`EXPLAIN QUERY PLAN ${cursorQuerySql}`)
+      .bind('story', 590, 3)
+      .all<{ detail: string }>();
+    const cursorPlan = cursorPlanRes.results.map((r) => r.detail).join(' | ');
+    expect(cursorPlan).toContain('SEARCH r USING INDEX idx_revisions_change_kind_recent');
+    expect(cursorPlan).not.toContain('TEMP B-TREE');
+
+    // Verify D1EntityReadStore.listRevisions returns exact descending results and cursor pagination
+    const readStore = new D1EntityReadStore(db);
+    const page1 = await readStore.listRevisions({ change_kind: 'story', limit: 2 });
+    expect(page1.items.map((r) => r.revision_id)).toEqual([asRevisionId(590), asRevisionId(450)]);
+    expect(page1.next_cursor).toBe(asRevisionId(450));
+    if (page1.next_cursor === null) {
+      throw new Error('Expected non-null next_cursor on page 1');
+    }
+
+    const page2 = await readStore.listRevisions({
+      change_kind: 'story',
+      limit: 2,
+      cursor: page1.next_cursor,
+    });
+    expect(page2.items.map((r) => r.revision_id)).toEqual([asRevisionId(300), asRevisionId(150)]);
+    expect(page2.next_cursor).toBe(asRevisionId(150));
+    if (page2.next_cursor === null) {
+      throw new Error('Expected non-null next_cursor on page 2');
+    }
+
+    const page3 = await readStore.listRevisions({
+      change_kind: 'story',
+      limit: 2,
+      cursor: page2.next_cursor,
+    });
+    expect(page3.items.map((r) => r.revision_id)).toEqual([asRevisionId(10)]);
+    expect(page3.next_cursor).toBeNull();
+
+    // Measure indexed rows_read and runtime vs unindexed table scan (regression guard if index is removed)
+    const indexedStart = performance.now();
+    const indexedRes = await db.prepare(baseQuerySql).bind('story', 3).all<{ revision_id: number }>();
+    const indexedMs = performance.now() - indexedStart;
+    const indexedRowsRead = indexedRes.meta.rows_read ?? 0;
+
+    expect(indexedRes.results.map((r) => r.revision_id)).toEqual([590, 450, 300]);
+    expect(indexedRowsRead).toBeGreaterThan(0);
+    expect(indexedRowsRead).toBeLessThanOrEqual(20);
+    expect(indexedMs).toBeGreaterThanOrEqual(0);
+
+    await db.prepare('DROP INDEX idx_revisions_change_kind_recent').run();
+
+    const unindexedPlanRes = await db
+      .prepare(`EXPLAIN QUERY PLAN ${baseQuerySql}`)
+      .bind('story', 3)
+      .all<{ detail: string }>();
+    const unindexedPlan = unindexedPlanRes.results.map((r) => r.detail).join(' | ');
+    expect(unindexedPlan).toContain('SCAN revisions');
+    expect(unindexedPlan).not.toContain('idx_revisions_change_kind_recent');
+
+    const unindexedStart = performance.now();
+    const unindexedRes = await db.prepare(baseQuerySql).bind('story', 3).all<{ revision_id: number }>();
+    const unindexedMs = performance.now() - unindexedStart;
+    const unindexedRowsRead = unindexedRes.meta.rows_read ?? 0;
+
+    expect(unindexedRes.results.map((r) => r.revision_id)).toEqual([590, 450, 300]);
+    expect(unindexedRowsRead).toBeGreaterThanOrEqual(300);
+    expect(indexedRowsRead).toBeLessThan(unindexedRowsRead / 10);
+    expect(unindexedMs).toBeGreaterThanOrEqual(0);
   });
 });

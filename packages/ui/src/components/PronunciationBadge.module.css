@@ -248,11 +248,6 @@
   background: transparent;
 }
 
-.wiki-pronunciation-shared-hint {
-  font-size: var(--text-2xs);
-  color: var(--text-secondary);
-}
-
 :global(.wiki-pronunciation-shared-save-btn) {
   display: inline-flex;
   align-items: center;
