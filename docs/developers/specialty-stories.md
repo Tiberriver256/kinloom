@@ -174,7 +174,15 @@ export const ArchiveStoriesApp: React.FC<ArchiveStoriesAppProps> = ({
 
 - **`personDetail` slot:** Renders a compact **Specialty Stories** shelf on deceased Person Profiles (hidden automatically when no stories exist or when `person.is_living` is `true`).
 - **`/stories` route:** Filterable index of published stories (`All Formats`, `Documentary`, `Scroll Story`, `Journey Map`).
-- **`/stories/:slug` route:** Accessible Story Player supporting light and dark themes and `prefers-reduced-motion` across all three formats.
+- **`/stories/:slug` route:** Accessible Story Player (`StoryPlayerPage`) supporting light and dark themes, `prefers-reduced-motion`, a **Print Story** button (`window.print()`), and automatic `StoryPrintBooklet` output across all three formats.
+
+### Printable story booklets
+
+`StoryPlayerPage` renders a **Print Story** button beside **Share** and **Edit Story** in the player top bar and mounts `StoryPrintBooklet` alongside the interactive player and `StoryCitationsFooter`. On screen, `StoryPrintBooklet` stays hidden (`display: none`). When the user prints, `@media print` rules and `print-hide` classes suppress interactive chrome—including the player top bar, **Share** and **Print Story** buttons, draft toasts, the draft editor form, playback controls, transcripts, map steppers, and `ScrollStoryPlayer` chapter **Focus** buttons—and reveal the full booklet for the active story (including any saved local draft preview):
+
+- **`documentary`:** Renders every beat in sequence with its beat counter, optional date, place, and duration metadata, title, media image and caption, narration prose, and inline citation pills.
+- **`scroll`:** Renders every chapter in sequence with its chapter counter, optional date and place metadata, title, media image and caption, body prose, optional `pullQuote` blockquote, and inline citation pills.
+- **`map`:** Renders a chronological route map SVG (`polyline` route line and labeled stop pins) followed by every stop with its stop counter, date, place label, WGS-84 coordinates (`lat`, `lng`), title, media image and caption, narrative prose, and inline citation pills.
 
 ## Related topics
 
