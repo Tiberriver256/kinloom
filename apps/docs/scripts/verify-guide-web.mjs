@@ -1103,6 +1103,98 @@ export function stripHtmlToVisibleText(html) {
   return chunks.join('').replace(/\s+/g, ' ').trim();
 }
 
+export function extractMediaPrintBlocks(cssSource) {
+  const source = String(cssSource ?? '');
+  const blocks = [];
+  const regex = /@media\s+print\s*\{/g;
+  let match = regex.exec(source);
+
+  while (match !== null) {
+    let depth = 1;
+    let index = match.index + match[0].length;
+    const start = index;
+    while (index < source.length && depth > 0) {
+      const ch = source[index];
+      if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+      }
+      index += 1;
+    }
+    if (depth === 0) {
+      blocks.push(source.slice(start, index - 1));
+    }
+    regex.lastIndex = index;
+    match = regex.exec(source);
+  }
+
+  return blocks;
+}
+
+export function auditPrintStylesheet(cssSource) {
+  const findings = [];
+  const printBlocks = extractMediaPrintBlocks(cssSource);
+  if (printBlocks.length === 0) {
+    return ['Missing @media print block in apps/docs/app/app.css'];
+  }
+
+  const combined = printBlocks.join('\n');
+  const ruleRegex = /([^{}]+)\{([^{}]*)\}/g;
+  const rules = [];
+  let match = ruleRegex.exec(combined);
+  while (match !== null) {
+    const selectors = match[1]
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const body = match[2].replace(/\/\*[\s\S]*?\*\//g, '');
+    rules.push({ selectors, body });
+    match = ruleRegex.exec(combined);
+  }
+
+  const hasRule = (selector, propRegex) =>
+    rules.some((rule) => rule.selectors.includes(selector) && propRegex.test(rule.body));
+
+  const requiredHiddenSelectors = [
+    '#nd-sidebar',
+    '#nd-subnav',
+    '#nd-toc',
+    '.kl-home-search-trigger',
+    '.kl-toc-toggle-all',
+    '.kl-toc-part-chevron',
+  ];
+  for (const selector of requiredHiddenSelectors) {
+    if (!hasRule(selector, /display\s*:\s*none\b/i)) {
+      findings.push(`@media print missing display: none rule for ${selector}`);
+    }
+  }
+
+  if (
+    !hasRule('.kl-toc-part:not([open])::details-content', /block-size\s*:\s*auto\b/i) ||
+    !hasRule('.kl-toc-part:not([open])::details-content', /content-visibility\s*:\s*visible\b/i)
+  ) {
+    findings.push(
+      '@media print missing .kl-toc-part:not([open])::details-content expansion (block-size: auto and content-visibility: visible)'
+    );
+  }
+
+  for (const selector of ['.kl-guide-figure', '.kl-guide-callout']) {
+    if (!hasRule(selector, /break-inside\s*:\s*avoid\b/i)) {
+      findings.push(`@media print missing break-inside: avoid rule for ${selector}`);
+    }
+  }
+
+  for (const selector of ['.kl-toc-part-summary', '.kl-guide-body h2', '.kl-guide-body h3']) {
+    if (!hasRule(selector, /break-after\s*:\s*avoid\b/i)) {
+      findings.push(`@media print missing break-after: avoid rule for ${selector}`);
+    }
+  }
+
+  return findings;
+}
+
 export function scanBuiltWebCapabilityDrift(distDir) {
   const findings = [];
   if (!fs.existsSync(distDir)) {
@@ -1295,6 +1387,216 @@ async function auditHomeAccordionInteraction(browser, origin, args, theme, canon
   };
 }
 
+async function auditPrintMedia(browser, origin, args, canonicalParts) {
+  const checkName = 'print:media-emulation';
+  const printErrors = [];
+  const metrics = {
+    home: {},
+    beforeAfterPrint: null,
+    article: null,
+  };
+
+  const expectedGuideCount = canonicalParts.reduce((sum, part) => sum + part.pages.length, 0);
+
+  for (const theme of ['light', 'dark']) {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: 2,
+      colorScheme: theme,
+    });
+    const page = await context.newPage();
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') printErrors.push(`[home:${theme}] console.error: ${msg.text()}`);
+    });
+    page.on('pageerror', (err) => printErrors.push(`[home:${theme}] pageerror: ${err.message}`));
+
+    await applyTheme(page, theme);
+    await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
+    await waitForPageReady(page, theme);
+    await page.emulateMedia({ media: 'print', colorScheme: theme });
+    await page.waitForTimeout(100);
+
+    const homePrint = await page.evaluate(() => {
+      const checkHidden = (selector) => {
+        const els = [...document.querySelectorAll(selector)];
+        if (els.length === 0) return { present: false, allHidden: true };
+        return {
+          present: true,
+          allHidden: els.every((el) => window.getComputedStyle(el).display === 'none'),
+        };
+      };
+
+      const rows = [...document.querySelectorAll('.kl-toc-row')];
+      const visibleRows = rows.filter((row) => {
+        const style = window.getComputedStyle(row);
+        const rect = row.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      });
+
+      const bodyStyle = window.getComputedStyle(document.body);
+      const h1 = document.querySelector('h1');
+      const h1Rect = h1 ? h1.getBoundingClientRect() : null;
+      return {
+        sidebar: checkHidden('#nd-sidebar'),
+        subnav: checkHidden('#nd-subnav'),
+        searchTrigger: checkHidden('.kl-home-search-trigger'),
+        toggleAll: checkHidden('.kl-toc-toggle-all'),
+        partChevron: checkHidden('.kl-toc-part-chevron'),
+        totalRows: rows.length,
+        visibleRows: visibleRows.length,
+        h1Top: h1Rect ? Math.round(h1Rect.y * 10) / 10 : null,
+        bodyBg: bodyStyle.backgroundColor,
+        bodyColor: bodyStyle.color,
+      };
+    });
+
+    metrics.home[theme] = homePrint;
+
+    for (const [label, state] of [
+      ['#nd-sidebar', homePrint.sidebar],
+      ['#nd-subnav', homePrint.subnav],
+      ['.kl-home-search-trigger', homePrint.searchTrigger],
+      ['.kl-toc-toggle-all', homePrint.toggleAll],
+      ['.kl-toc-part-chevron', homePrint.partChevron],
+    ]) {
+      if (state.present && !state.allHidden) {
+        printErrors.push(`[home:${theme}] ${label} remained visible in print media`);
+      }
+    }
+
+    if (homePrint.h1Top === null || homePrint.h1Top > 120) {
+      printErrors.push(
+        `[home:${theme}] <h1> top offset in print is ${homePrint.h1Top}px (expected <= 120px; check hidden layout wrappers)`
+      );
+    }
+
+    if (homePrint.bodyBg !== 'rgb(255, 255, 255)') {
+      printErrors.push(
+        `[home:${theme}] body background in print is "${homePrint.bodyBg}", expected rgb(255, 255, 255)`
+      );
+    }
+
+    if (expectedGuideCount > 0 && homePrint.visibleRows !== expectedGuideCount) {
+      printErrors.push(
+        `[home:${theme}] expected ${expectedGuideCount} visible .kl-toc-row links in print, got ${homePrint.visibleRows} (total=${homePrint.totalRows})`
+      );
+    }
+
+    if (theme === 'light') {
+      await page.emulateMedia({ media: 'screen', colorScheme: 'light' });
+      await page.locator('details.kl-toc-part > summary.kl-toc-part-summary').nth(1).click();
+      await page.waitForTimeout(150);
+
+      const lifecycle = await page.evaluate(() => {
+        const getStates = () => [...document.querySelectorAll('details.kl-toc-part')].map((el) => el.open);
+        const before = getStates();
+        window.dispatchEvent(new Event('beforeprint'));
+        const during = getStates();
+        window.dispatchEvent(new Event('afterprint'));
+        const after = getStates();
+        return { before, during, after };
+      });
+
+      metrics.beforeAfterPrint = lifecycle;
+      if (!lifecycle.during.every(Boolean)) {
+        printErrors.push(
+          `[home:lifecycle] beforeprint did not open all details.kl-toc-part sections: ${JSON.stringify(lifecycle.during)}`
+        );
+      }
+      if (JSON.stringify(lifecycle.after) !== JSON.stringify(lifecycle.before)) {
+        printErrors.push(
+          `[home:lifecycle] afterprint did not restore prior open state: expected ${JSON.stringify(lifecycle.before)}, got ${JSON.stringify(lifecycle.after)}`
+        );
+      }
+    }
+
+    await context.close();
+  }
+
+  // Verify article print rules (chrome hidden, dark mode reset, break-inside: avoid)
+  {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: 2,
+      colorScheme: 'dark',
+    });
+    const page = await context.newPage();
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') printErrors.push(`[article:dark] console.error: ${msg.text()}`);
+    });
+    page.on('pageerror', (err) => printErrors.push(`[article:dark] pageerror: ${err.message}`));
+
+    await applyTheme(page, 'dark');
+    await page.goto(`${origin}${args.basePath}exploring/family-tree/`, { waitUntil: 'networkidle' });
+    await waitForPageReady(page, 'dark');
+    await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
+    await page.waitForTimeout(100);
+
+    const articlePrint = await page.evaluate(() => {
+      const checkHidden = (selector) => {
+        const els = [...document.querySelectorAll(selector)];
+        if (els.length === 0) return { present: false, allHidden: true };
+        return {
+          present: true,
+          allHidden: els.every((el) => window.getComputedStyle(el).display === 'none'),
+        };
+      };
+
+      const figures = [...document.querySelectorAll('.kl-guide-figure')];
+      const callouts = [...document.querySelectorAll('.kl-guide-callout')];
+      const bodyStyle = window.getComputedStyle(document.body);
+      const guideBody = document.querySelector('.kl-guide-body');
+      const guideBodyStyle = guideBody ? window.getComputedStyle(guideBody) : null;
+
+      return {
+        sidebar: checkHidden('#nd-sidebar'),
+        subnav: checkHidden('#nd-subnav'),
+        toc: checkHidden('#nd-toc'),
+        bodyBg: bodyStyle.backgroundColor,
+        bodyColor: bodyStyle.color,
+        guideBodyMaxWidth: guideBodyStyle?.maxWidth ?? null,
+        figureCount: figures.length,
+        figuresAvoidBreak: figures.every((el) => window.getComputedStyle(el).breakInside === 'avoid'),
+        calloutCount: callouts.length,
+        calloutsAvoidBreak: callouts.every((el) => window.getComputedStyle(el).breakInside === 'avoid'),
+      };
+    });
+
+    metrics.article = articlePrint;
+
+    for (const [label, state] of [
+      ['#nd-sidebar', articlePrint.sidebar],
+      ['#nd-subnav', articlePrint.subnav],
+      ['#nd-toc', articlePrint.toc],
+    ]) {
+      if (state.present && !state.allHidden) {
+        printErrors.push(`[article:dark] ${label} remained visible in print media`);
+      }
+    }
+
+    if (articlePrint.bodyBg !== 'rgb(255, 255, 255)') {
+      printErrors.push(
+        `[article:dark] body background in print is "${articlePrint.bodyBg}", expected rgb(255, 255, 255)`
+      );
+    }
+    if (articlePrint.figureCount > 0 && !articlePrint.figuresAvoidBreak) {
+      printErrors.push('[article:dark] .kl-guide-figure missing computed break-inside: avoid in print');
+    }
+    if (articlePrint.calloutCount > 0 && !articlePrint.calloutsAvoidBreak) {
+      printErrors.push('[article:dark] .kl-guide-callout missing computed break-inside: avoid in print');
+    }
+
+    await context.close();
+  }
+
+  return {
+    check: checkName,
+    passed: printErrors.length === 0,
+    errors: printErrors,
+    metrics,
+  };
+}
+
 async function run() {
   const args = parseArgs(process.argv.slice(2));
   if (!fs.existsSync(args.dist)) {
@@ -1340,6 +1642,19 @@ async function run() {
     errors.push(`[${seoAudit.check}] ${err}`);
   }
   results.push(seoAudit);
+
+  const appCssPath = path.join(DEFAULT_DOCS_DIR, 'app', 'app.css');
+  const printCssFindings = fs.existsSync(appCssPath)
+    ? auditPrintStylesheet(fs.readFileSync(appCssPath, 'utf8'))
+    : [`Missing stylesheet: ${appCssPath}`];
+  for (const finding of printCssFindings) {
+    errors.push(`[print-css] ${finding}`);
+  }
+  results.push({
+    check: 'static:print-css',
+    passed: printCssFindings.length === 0,
+    errors: printCssFindings,
+  });
 
   const viewports = [
     { name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true, themes: ['light', 'dark'] },
@@ -1676,6 +1991,13 @@ async function run() {
       });
 
       await context.close();
+    }
+
+    // Print media audit: chrome hidden, all 55 home links visible, beforeprint/afterprint restoration, break-inside
+    {
+      const printResult = await auditPrintMedia(browser, origin, args, canonicalParts);
+      errors.push(...printResult.errors.map((e) => `[${printResult.check}] ${e}`));
+      results.push(printResult);
     }
 
     await generateContactSheet(browser, contactCards, args.contactSheetPath);

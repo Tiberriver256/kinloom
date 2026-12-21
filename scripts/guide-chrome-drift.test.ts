@@ -12,6 +12,7 @@ import {
 import { generateGuideTypstSource } from '../apps/docs/scripts/build-guide-pdfs.mjs';
 import { lintExtractedTextHygiene } from '../apps/docs/scripts/verify-guide-pdfs.mjs';
 import {
+  auditPrintStylesheet,
   scanBuiltWebCapabilityDrift,
   stripHtmlToVisibleText,
 } from '../apps/docs/scripts/verify-guide-web.mjs';
@@ -192,5 +193,22 @@ describe('guideChrome shared metadata and capability drift checks', () => {
 
     expect(typst).toContain(DEFAULT_OPTIONAL_FEATURE_LABEL);
     expect(typst).toContain('Custom hosting-helper override banner.');
+  });
+
+  it('verifies print stylesheet rules in apps/docs/app/app.css and flags missing print rules', () => {
+    const appCssPath = path.resolve(import.meta.dirname, '..', 'apps', 'docs', 'app', 'app.css');
+    const appCss = fs.readFileSync(appCssPath, 'utf8');
+    expect(auditPrintStylesheet(appCss)).toEqual([]);
+
+    const missingFindings = auditPrintStylesheet('body { color: black; }');
+    expect(missingFindings).toEqual(['Missing @media print block in apps/docs/app/app.css']);
+
+    const incompleteFindings = auditPrintStylesheet('@media print { #nd-sidebar { display: none; } }');
+    expect(incompleteFindings.some((msg) => msg.includes('#nd-subnav'))).toBe(true);
+    expect(incompleteFindings.some((msg) => msg.includes('.kl-toc-part:not([open])::details-content'))).toBe(
+      true
+    );
+    expect(incompleteFindings.some((msg) => msg.includes('.kl-guide-figure'))).toBe(true);
+    expect(incompleteFindings.some((msg) => msg.includes('.kl-guide-callout'))).toBe(true);
   });
 });
