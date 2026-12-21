@@ -2133,4 +2133,163 @@ describe('kinloom prerender-static command', () => {
     expect(unverifiedLd['@type']).toBe('Recipe');
     expect(unverifiedLd['author']).toBeUndefined();
   });
+
+  it('emits Article JSON-LD and embeds safe story beat/portrait vignettes with fallbackSvg byte-budget protection', async () => {
+    const dir = await makeTempDir('kinloom-prerender-story-parity-');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+    const distDir = path.join(dir, 'dist');
+    const distStoriesDir = path.join(distDir, 'stories');
+    const assetsDir = path.join(distStoriesDir, 'assets');
+    const mediaDir = path.join(distDir, 'media');
+    await mkdir(assetsDir, { recursive: true });
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+
+    const validPng = await sharp({
+      create: { width: 64, height: 64, channels: 3, background: { r: 120, g: 85, b: 60 } },
+    })
+      .png()
+      .toBuffer();
+    const validJpeg = await sharp({
+      create: { width: 64, height: 64, channels: 3, background: { r: 60, g: 95, b: 130 } },
+    })
+      .jpeg()
+      .toBuffer();
+
+    await writeFile(path.join(assetsDir, 'cover.png'), validPng);
+    await writeFile(path.join(mediaDir, 'arthur-portrait.jpg'), validJpeg);
+    await writeFile(path.join(mediaDir, 'living-beat.jpg'), validJpeg);
+    await writeFile(
+      path.join(dataDir, 'media.yaml'),
+      serializeMediaYaml([
+        {
+          id: 'med_arthur_portrait',
+          file: '/media/arthur-portrait.jpg',
+          caption: 'Arthur Alder portrait',
+          kind: 'portrait',
+          person_ids: ['p_arthur_alder_1850'],
+        },
+        {
+          id: 'med_living_beat',
+          file: '/media/living-beat.jpg',
+          caption: 'Living relative photo',
+          kind: 'family_photo',
+          person_ids: ['p_sidney_jones_living'],
+        },
+      ]),
+      'utf8'
+    );
+
+    const harborStory = {
+      schemaVersion: 1,
+      format: 'scroll',
+      id: 'story_harbor',
+      slug: 'harbor-crossing',
+      personId: 'p_arthur_alder_1850',
+      title: 'Harbor Crossing',
+      summary: 'Arthur Alder sailed across the lake in 1874.',
+      publishedAt: '2026-03-15',
+      author: 'Clara Alder',
+      citations: [],
+      beats: [
+        {
+          id: 'b1',
+          key: 'b1',
+          title: 'Departure',
+          body: 'Departing Ohio.',
+          caption: 'Cover',
+          media: { asset: '/stories/assets/cover.png', alt: 'Harbor cover' },
+          citationIds: [],
+        },
+      ],
+    };
+    const portraitFallbackStory = {
+      schemaVersion: 1,
+      format: 'scroll',
+      id: 'story_portrait',
+      slug: 'portrait-fallback',
+      personId: 'p_arthur_alder_1850',
+      title: 'Portrait Fallback',
+      summary: 'Falls back to deceased portrait when beat asset is linked to living person.',
+      publishedAt: '2026-03-16',
+      author: 'Sidney Jones',
+      citations: [],
+      beats: [
+        {
+          id: 'b1',
+          key: 'b1',
+          title: 'Living photo rejected',
+          body: 'Should skip living-linked beat asset.',
+          caption: 'Living photo',
+          media: { asset: '/media/living-beat.jpg', alt: 'Living photo' },
+          citationIds: [],
+        },
+      ],
+    };
+
+    await writeFile(
+      path.join(distStoriesDir, 'harbor-crossing.story.json'),
+      JSON.stringify(harborStory),
+      'utf8'
+    );
+    await writeFile(
+      path.join(distStoriesDir, 'portrait-fallback.story.json'),
+      JSON.stringify(portraitFallbackStory),
+      'utf8'
+    );
+
+    const capturedStorySvgs: string[] = [];
+    const smallPng = Buffer.alloc(4096, 1);
+    const oversizedPng = Buffer.alloc(1_500_100, 2);
+
+    const result = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      referenceYear: 2026,
+      rasterizeSvg: async (svg) => {
+        if (svg.includes('Harbor Crossing') || svg.includes('Portrait Fallback')) {
+          capturedStorySvgs.push(svg);
+        }
+        if (svg.includes('Harbor Crossing') && svg.includes('data:image/jpeg;base64,')) {
+          return oversizedPng;
+        }
+        return smallPng;
+      },
+    });
+
+    expect(result.storyRoutesWritten).toBe(2);
+    expect(result.vignetteFallbacks).toBeGreaterThanOrEqual(1);
+
+    // 1. Harbor Crossing HTML emits Schema.org Article JSON-LD
+    const harborHtml = await readFile(path.join(distStoriesDir, 'harbor-crossing', 'index.html'), 'utf8');
+    const harborLdMatch = harborHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    const harborLd = JSON.parse(harborLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(harborLd['@type']).toBe('Article');
+    expect(harborLd['headline']).toBe('Harbor Crossing');
+    expect(harborLd['datePublished']).toBe('2026-03-15');
+    expect(harborLd['author']).toEqual({ '@type': 'Person', name: 'Clara Alder' });
+    expect(harborLd['about']).toEqual({ '@type': 'Person', name: 'Arthur Alder' });
+
+    // 2. Portrait Fallback HTML omits living author from Article JSON-LD
+    const portraitHtml = await readFile(path.join(distStoriesDir, 'portrait-fallback', 'index.html'), 'utf8');
+    const portraitLdMatch = portraitHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    const portraitLd = JSON.parse(portraitLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(portraitLd['@type']).toBe('Article');
+    expect(portraitLd['author']).toBeUndefined();
+    expect(portraitLd['about']).toEqual({ '@type': 'Person', name: 'Arthur Alder' });
+    expect(portraitHtml).not.toContain('Sidney Jones');
+
+    // 3. Harbor Crossing attempted vignette then fell back to text-only SVG due to byte budget
+    const harborSvgs = capturedStorySvgs.filter((svg) => svg.includes('Harbor Crossing'));
+    expect(harborSvgs).toHaveLength(2);
+    expect(harborSvgs[0]).toContain('data:image/jpeg;base64,');
+    expect(harborSvgs[1]).not.toContain('data:image/');
+
+    // 4. Portrait Fallback skipped living-linked beat asset and embedded deceased portrait vignette
+    const portraitSvgs = capturedStorySvgs.filter((svg) => svg.includes('Portrait Fallback'));
+    expect(portraitSvgs).toHaveLength(1);
+    expect(portraitSvgs[0]).toContain('data:image/jpeg;base64,');
+  });
 });

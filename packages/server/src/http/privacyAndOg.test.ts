@@ -3899,4 +3899,341 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     });
     expect(unmatchedRes).toBeNull();
   });
+
+  it('serves live /sitemap.xml with public stories and manifest ETag invalidation, emits Article JSON-LD on /stories/:slug, and embeds safe story OG vignettes with byte-budget fallback', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const pngBytes = new Uint8Array(TINY_PNG_BYTES);
+    const pngSha = await sha256Hex(pngBytes);
+    const jpegBytes = Uint8Array.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+    ]);
+    const jpegSha = await sha256Hex(jpegBytes);
+
+    await ports.mediaStore.put({
+      key: 'media/deceased-portrait.jpg',
+      body: new Uint8Array(jpegBytes).buffer,
+      contentType: 'image/jpeg',
+      sha256: jpegSha,
+    });
+    await ports.mediaStore.put({
+      key: 'media/living-linked-beat.jpg',
+      body: new Uint8Array(jpegBytes).buffer,
+      contentType: 'image/jpeg',
+      sha256: jpegSha,
+    });
+
+    // Attach deceased portrait and a living-linked media item in repository
+    const deceasedRow = await ports.repository.getEntity('person', deceased.id);
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deceased.id,
+          slug: deceased.slug,
+          action: 'update',
+          expected_parent_revision_id: deceasedRow?.current_revision_id ?? null,
+          summary: 'Add deceased portrait',
+          has_primary_source: true,
+          before_json: toEntityPayload(deceased),
+          after_json: toEntityPayload({
+            ...deceased,
+            thumb_url: null,
+            portrait_url: '/media/deceased-portrait.jpg',
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'med_living_beat',
+          slug: 'living-linked-beat',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living-linked beat media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_living_beat',
+            file: '/media/living-linked-beat.jpg',
+            caption: 'Family photo with living relative',
+            kind: 'family_photo',
+            person_ids: [living.id],
+          },
+        },
+      ],
+    });
+
+    const makeStoryJson = (overrides: Record<string, unknown>): Record<string, unknown> => ({
+      schemaVersion: 1,
+      format: 'scroll',
+      id: 'story_harbor',
+      slug: 'harbor-crossing',
+      personId: deceased.id,
+      title: 'Harbor Crossing',
+      summary: 'Arthur Alder crossed Lake Erie in 1874.',
+      publishedAt: '2026-03-15',
+      author: 'Clara Alder',
+      citations: [],
+      beats: [
+        {
+          id: 'b1',
+          key: 'b1',
+          title: 'Departure',
+          body: 'Departing the harbor.',
+          caption: 'Harbor illustration',
+          media: { asset: '/stories/assets/harbor-cover.png', alt: 'Harbor cover' },
+          citationIds: [],
+        },
+      ],
+      ...overrides,
+    });
+
+    let manifestVersion = 1;
+    const storiesMap: Record<string, Record<string, unknown>> = {
+      'harbor-crossing': makeStoryJson({}),
+      'portrait-fallback-story': makeStoryJson({
+        id: 'story_portrait_fallback',
+        slug: 'portrait-fallback-story',
+        title: 'Portrait Fallback Story',
+        beats: [
+          {
+            id: 'b1',
+            key: 'b1',
+            title: 'External URL blocked',
+            body: 'Should ignore external URL.',
+            caption: 'Blocked',
+            media: { asset: 'https://evil.example/ssrf.png', alt: 'External' },
+            citationIds: [],
+          },
+          {
+            id: 'b2',
+            key: 'b2',
+            title: 'Living-linked media blocked',
+            body: 'Should ignore living-linked media.',
+            caption: 'Living linked',
+            media: { asset: '/media/living-linked-beat.jpg', alt: 'Living photo' },
+            citationIds: [],
+          },
+          {
+            id: 'b3',
+            key: 'b3',
+            title: 'Oversized asset blocked',
+            body: 'Should ignore >2MiB asset.',
+            caption: 'Oversized',
+            media: { asset: '/stories/assets/oversized.png', alt: 'Oversized' },
+            citationIds: [],
+          },
+        ],
+      }),
+      'living-story': makeStoryJson({
+        id: 'story_living',
+        slug: 'living-story',
+        personId: living.id,
+        title: 'Modern Story',
+      }),
+      'jordan-alder-story': makeStoryJson({
+        id: 'story_living_slug',
+        slug: 'jordan-alder-story',
+        personId: deceased.id,
+        title: 'Safe Title',
+      }),
+    };
+
+    const oversizedAssetBytes = new Uint8Array(2 * 1024 * 1024 + 64);
+    oversizedAssetBytes.set(pngBytes, 0);
+
+    const baseHtml =
+      '<!doctype html><html><head><title>App</title></head><body><div id="root"></div></body></html>';
+    const assetHandler: AssetHandler = {
+      async fetch(request: Request): Promise<Response> {
+        const pathname = new URL(request.url).pathname;
+        if (pathname === '/stories/stories-manifest.json') {
+          const stories = [
+            {
+              id: 'story_harbor',
+              slug: 'harbor-crossing',
+              personId: deceased.id,
+              title: 'Harbor Crossing',
+              summary: 'Arthur Alder crossed Lake Erie in 1874.',
+              format: 'scroll',
+              beatCount: 1,
+              citationCount: 0,
+              publishedAt: '2026-03-15',
+            },
+            {
+              id: 'story_portrait_fallback',
+              slug: 'portrait-fallback-story',
+              personId: deceased.id,
+              title: 'Portrait Fallback Story',
+              summary: 'Falls back to deceased portrait.',
+              format: 'scroll',
+              beatCount: 3,
+              citationCount: 0,
+              publishedAt: '2026-03-16',
+            },
+            {
+              id: 'story_living',
+              slug: 'living-story',
+              personId: living.id,
+              title: 'Modern Story',
+              summary: 'Living person story.',
+              format: 'scroll',
+              beatCount: 1,
+              citationCount: 0,
+              publishedAt: '2026-03-17',
+            },
+            {
+              id: 'story_living_slug',
+              slug: 'jordan-alder-story',
+              personId: deceased.id,
+              title: 'Safe Title',
+              summary: 'Living name in slug.',
+              format: 'scroll',
+              beatCount: 1,
+              citationCount: 0,
+              publishedAt: '2026-03-18',
+            },
+          ];
+          return new Response(
+            JSON.stringify({
+              version: 1,
+              updatedAt: manifestVersion === 1 ? '2026-03-15T00:00:00Z' : '2026-03-20T00:00:00Z',
+              stories,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        const storyMatch = pathname.match(/^\/stories\/([^/]+)\.story\.json$/);
+        if (storyMatch?.[1] && storiesMap[storyMatch[1]]) {
+          return new Response(JSON.stringify(storiesMap[storyMatch[1]]), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (pathname === '/stories/assets/harbor-cover.png') {
+          return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        if (pathname === '/stories/assets/oversized.png') {
+          return new Response(oversizedAssetBytes, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        return new Response(baseHtml, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      },
+    };
+
+    const capturedSvgs: string[] = [];
+    let forceOversizedFirstPng = false;
+    const rasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg: string) {
+        capturedSvgs.push(svg);
+        if (forceOversizedFirstPng && svg.includes('data:image/')) {
+          return new Uint8Array(KINLOOM_OG_DIMENSIONS.recommendedMaxBytes + 100);
+        }
+        return new Uint8Array(TINY_PNG_BYTES);
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, assetHandler, ogImageRasterizer: rasterizer },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    // 1. Live /sitemap.xml includes /stories and public stories, excludes living stories, and invalidates ETag on manifest change
+    const sitemapRes1 = await publicServer.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(sitemapRes1.status).toBe(200);
+    const etag1 = sitemapRes1.headers.get('etag');
+    expect(etag1).toBeTruthy();
+    const sitemapXml1 = await sitemapRes1.text();
+    expect(sitemapXml1).toContain(`<loc>${origin}/stories</loc>`);
+    expect(sitemapXml1).toContain(`<loc>${origin}/stories/harbor-crossing</loc>`);
+    expect(sitemapXml1).toContain(`<loc>${origin}/stories/portrait-fallback-story</loc>`);
+    expect(sitemapXml1).not.toContain('living-story');
+    expect(sitemapXml1).not.toContain('jordan-alder-story');
+
+    manifestVersion = 2;
+    const sitemapRes2 = await publicServer.fetch(
+      new Request(`${origin}/sitemap.xml`, { headers: { 'if-none-match': etag1 ?? '' } })
+    );
+    expect(sitemapRes2.status).toBe(200);
+    const etag2 = sitemapRes2.headers.get('etag');
+    expect(etag2).toBeTruthy();
+    expect(etag2).not.toBe(etag1);
+
+    // 2. Public /stories/:slug emits Article JSON-LD; living /stories/:slug falls back to WebSite JSON-LD
+    const storyHtml = await (
+      await publicServer.fetch(new Request(`${origin}/stories/harbor-crossing`))
+    ).text();
+    const storyLdMatch = storyHtml.match(/<script type="application\/ld\+json">([^<]+)<\/script>/);
+    expect(storyLdMatch?.[1]).toBeTruthy();
+    const storyLd = JSON.parse(storyLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(storyLd['@type']).toBe('Article');
+    expect(storyLd['headline']).toBe('Harbor Crossing');
+    expect(storyLd['datePublished']).toBe('2026-03-15');
+    expect(storyLd['author']).toEqual({ '@type': 'Person', name: 'Clara Alder' });
+    expect(storyLd['about']).toEqual({ '@type': 'Person', name: 'Arthur Alder' });
+
+    const livingStoryHtml = await (
+      await publicServer.fetch(new Request(`${origin}/stories/living-story`))
+    ).text();
+    const livingLdMatch = livingStoryHtml.match(/<script type="application\/ld\+json">([^<]+)<\/script>/);
+    expect(livingLdMatch?.[1]).toBeTruthy();
+    const livingLd = JSON.parse(livingLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(livingLd['@type']).toBe('WebSite');
+    expect(livingStoryHtml).not.toContain('Modern Story');
+
+    // 3. /og/story/:slug.png embeds beat PNG asset from assetHandler
+    capturedSvgs.length = 0;
+    const harborOgRes = await publicServer.fetch(new Request(`${origin}/og/story/harbor-crossing.png`));
+    expect(harborOgRes.status).toBe(200);
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).toContain('data:image/png;base64,');
+
+    // 4. Rejects SSRF external URL, living-linked media, and oversized >2MiB asset, falling back to deceased subject portrait
+    capturedSvgs.length = 0;
+    const fallbackOgRes = await publicServer.fetch(
+      new Request(`${origin}/og/story/portrait-fallback-story.png`)
+    );
+    expect(fallbackOgRes.status).toBe(200);
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).toContain('data:image/jpeg;base64,');
+
+    // 5. Triggers renderSvgWithoutVignette when rasterized PNG exceeds 1_500_000 bytes
+    capturedSvgs.length = 0;
+    forceOversizedFirstPng = true;
+    const { ogImageCache: _omittedCache, ...uncachedPorts } = ports;
+    const uncachedPublicServer = createKinloomServer({
+      siteConfig,
+      ports: { ...uncachedPorts, assetHandler, ogImageRasterizer: rasterizer },
+      sessionSecret,
+      mode: 'public',
+    });
+    const budgetOgRes = await uncachedPublicServer.fetch(
+      new Request(`${origin}/og/story/harbor-crossing.png`)
+    );
+    expect(budgetOgRes.status).toBe(200);
+    expect(capturedSvgs).toHaveLength(2);
+    expect(capturedSvgs[0]).toContain('data:image/png;base64,');
+    expect(capturedSvgs[1]).not.toContain('data:image/');
+
+    // 6. Private mode blocks unauthenticated /og/story/:slug.png
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, assetHandler, ogImageRasterizer: rasterizer },
+      sessionSecret,
+      mode: 'private',
+    });
+    const privateStoryOgRes = await privateServer.fetch(
+      new Request(`${origin}/og/story/harbor-crossing.png`)
+    );
+    expect(privateStoryOgRes.status).toBe(403);
+    expect(pngSha.length).toBeGreaterThan(0);
+  });
 });

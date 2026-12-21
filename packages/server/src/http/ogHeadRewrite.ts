@@ -2,6 +2,7 @@ import {
   type AssetHandler,
   buildCanonicalRouteUrl,
   buildRouteJsonLd,
+  buildWebSiteJsonLd,
   type CallerPrincipal,
   type Clock,
   escapeXml,
@@ -19,6 +20,7 @@ import {
   resolveRouteOgMetadata,
   resolveSeoCanonicalOrigin,
   type SeoRecipeJsonLdInput,
+  type SeoStoryJsonLdInput,
 } from '@kinloom/core';
 import { sanitizeNextPath } from '../services/authService.js';
 import {
@@ -781,6 +783,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   let fromPerson: RawPerson | null = null;
   let toPerson: RawPerson | null = null;
   let story: OgStoryMetadataInput | null = null;
+  let storyJsonLd: SeoStoryJsonLdInput | null = null;
   let recipe: OgRecipeMetadataInput | null = null;
   let recipeJsonLd: SeoRecipeJsonLdInput | null = null;
 
@@ -814,15 +817,29 @@ export async function resolveRouteHeadTagsBlock(params: {
         siteConfig,
         route: { kind: 'site' },
       });
+      const redactedCanonicalUrl = `${canonicalOrigin}${url.pathname}`;
+      const redactedImageUrl = toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath);
       return renderRouteOgHeadTags({
         metadata: { ...genericMeta, redacted: true },
         siteName: spec.siteName,
-        canonicalUrl: `${canonicalOrigin}${url.pathname}`,
-        absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath),
+        canonicalUrl: redactedCanonicalUrl,
+        absoluteImageUrl: redactedImageUrl,
+        jsonLd: buildWebSiteJsonLd({
+          siteConfig,
+          canonicalUrl: redactedCanonicalUrl,
+          imageUrl: redactedImageUrl,
+        }),
       });
     }
     if (resolvedStory.status === 'ok') {
       story = resolvedStory.story;
+      storyJsonLd = {
+        title: resolvedStory.story.title,
+        description: resolvedStory.story.summary ?? null,
+        publishedAt: resolvedStory.story.publishedAt ?? null,
+        author: resolvedStory.story.author ?? null,
+        subjectPerson: resolvedStory.story.person ?? null,
+      };
     }
   } else if (route.kind === 'recipe' && route.slug) {
     const resolvedRecipe = await resolvePluginOgContentForRoute({
@@ -897,6 +914,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     person,
     place,
     recipe: recipeJsonLd,
+    story: storyJsonLd,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
     imageUrl: absoluteImageUrl,
   });

@@ -37,7 +37,10 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
       | 'getEntitiesBatch'
       | 'getHeadRevisionId'
       | 'getLivingPersonIds'
+      | 'isMediaUrlLinkedToLiving'
+      | 'isMediaUrlLinkedToLivingPerson'
       | 'listPortraitMediaForPerson'
+      | 'loadActiveEntitiesByTypes'
       | 'loadActiveSnapshot'
     >
   >;
@@ -270,6 +273,10 @@ export async function resolveSafeStoryForOg(params: {
 
   const safeTitle = loadedStory.title.trim();
   let safeSummary = loadedStory.summary.trim();
+  let safeAuthor: string | null = loadedStory.author?.trim() || null;
+  if (safeAuthor && safeAuthor.toLowerCase() === 'living') {
+    safeAuthor = null;
+  }
   if (entityStore.getLivingPersonIds && livingIds.size > 0) {
     const livingPattern = await compileLivingNamePatternFromStore(
       entityStore,
@@ -278,10 +285,28 @@ export async function resolveSafeStoryForOg(params: {
       livingIds
     );
     if (livingPattern) {
-      if (scrubLivingNames(safeTitle, livingPattern) !== safeTitle) {
+      const slugSpaced = loadedStory.slug.replaceAll(/[-_]+/g, ' ');
+      const caseInsensitiveLivingPattern = new RegExp(livingPattern.source, 'giu');
+      if (
+        caseInsensitiveLivingPattern.test(slugSpaced) ||
+        scrubLivingNames(safeTitle, livingPattern) !== safeTitle
+      ) {
         return { status: 'redacted' };
       }
       safeSummary = scrubLivingNames(safeSummary, livingPattern).trim();
+      if (safeAuthor && scrubLivingNames(safeAuthor, livingPattern) !== safeAuthor) {
+        safeAuthor = null;
+      }
+    }
+  }
+
+  const coverMediaCandidates: string[] = [];
+  const seenAssets = new Set<string>();
+  for (const beat of loadedStory.beats) {
+    const asset = beat.media?.asset?.trim();
+    if (asset && !seenAssets.has(asset)) {
+      seenAssets.add(asset);
+      coverMediaCandidates.push(asset);
     }
   }
 
@@ -293,6 +318,9 @@ export async function resolveSafeStoryForOg(params: {
       summary: safeSummary,
       personId: loadedStory.personId,
       person: storyPerson,
+      publishedAt: loadedStory.publishedAt?.trim() || null,
+      author: safeAuthor,
+      coverMediaCandidates,
     },
   };
 }

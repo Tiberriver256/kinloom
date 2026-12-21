@@ -37,6 +37,7 @@ import {
   type SeoRecipeJsonLdInput,
   type SeoRecipeStepInput,
   type SeoRouteDescriptor,
+  type SeoStoryJsonLdInput,
   type SpecialtyStory,
   SpecialtyStorySchema,
   scrubLivingNames,
@@ -226,14 +227,66 @@ export async function defaultRasterizeSvgToPng(
 
 type VignettePromiseCache = Map<string, Promise<string | null>>;
 
+const MAX_STORY_VIGNETTE_BYTES = 2 * 1024 * 1024;
+
+function isJpegOrPngMagicBytes(buf: Buffer): boolean {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return true;
+  }
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeStaticMediaKeyVariants(rawPath: string | null | undefined): readonly string[] {
+  const trimmed = rawPath?.trim();
+  if (
+    !trimmed ||
+    trimmed.includes('://') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes(':') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#')
+  ) {
+    return [];
+  }
+  const normalized = trimmed.replace(/^\/+/, '');
+  if (!normalized || normalized.includes('..') || normalized.includes('\0')) {
+    return [];
+  }
+  return normalized.startsWith('media/') || normalized.startsWith('sources/')
+    ? [normalized]
+    : [`media/${normalized}`, normalized];
+}
+
 async function loadLocalVignetteDataUri(
   mediaPath: string | null | undefined,
   searchDirs: readonly string[],
   position: 'north' | 'attention',
-  cache: VignettePromiseCache
+  cache: VignettePromiseCache,
+  validation?: { readonly maxBytes?: number; readonly allowedRasterOnly?: boolean }
 ): Promise<string | null> {
   const trimmed = mediaPath?.trim();
-  if (!trimmed || /^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
+  if (
+    !trimmed ||
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes(':') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#')
+  ) {
     return null;
   }
   const normalizedRel = trimmed.replace(/^\/+/, '');
@@ -248,7 +301,8 @@ async function loadLocalVignetteDataUri(
     if (rel.startsWith('..') || path.isAbsolute(rel)) {
       continue;
     }
-    const cacheKey = `${candidate}\0${position}`;
+    const validationKey = `${validation?.maxBytes ?? ''}:${validation?.allowedRasterOnly ? '1' : '0'}`;
+    const cacheKey = `${candidate}\0${position}\0${validationKey}`;
     const cachedBeforeAccess = cache.get(cacheKey);
     if (cachedBeforeAccess) {
       return cachedBeforeAccess;
@@ -263,6 +317,15 @@ async function loadLocalVignetteDataUri(
     const loadPromise = (async (): Promise<string | null> => {
       try {
         const raw = await readFile(candidate);
+        if (
+          validation?.maxBytes !== undefined &&
+          (raw.byteLength <= 0 || raw.byteLength > validation.maxBytes)
+        ) {
+          return null;
+        }
+        if (validation?.allowedRasterOnly && !isJpegOrPngMagicBytes(raw)) {
+          return null;
+        }
         const compressed = await sharp(raw)
           .rotate()
           .resize(VIGNETTE_WIDTH, VIGNETTE_HEIGHT, { fit: 'cover', position })
@@ -289,7 +352,8 @@ async function loadFirstLocalVignetteDataUri(
   candidates: readonly (string | null | undefined)[],
   searchDirs: readonly string[],
   position: 'north' | 'attention',
-  cache: VignettePromiseCache
+  cache: VignettePromiseCache,
+  validation?: { readonly maxBytes?: number; readonly allowedRasterOnly?: boolean }
 ): Promise<string | null> {
   const seen = new Set<string>();
   for (const raw of candidates) {
@@ -298,7 +362,7 @@ async function loadFirstLocalVignetteDataUri(
       continue;
     }
     seen.add(trimmed);
-    const loaded = await loadLocalVignetteDataUri(trimmed, searchDirs, position, cache);
+    const loaded = await loadLocalVignetteDataUri(trimmed, searchDirs, position, cache, validation);
     if (loaded) {
       return loaded;
     }
@@ -770,6 +834,7 @@ interface HtmlWriteJob {
   readonly person?: RawPerson | null | undefined;
   readonly place?: Place | null | undefined;
   readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
+  readonly story?: SeoStoryJsonLdInput | null | undefined;
 }
 
 interface OgRenderJob {
@@ -893,6 +958,7 @@ export async function runPrerenderStaticCommand(
       readonly person?: RawPerson | null | undefined;
       readonly place?: Place | null | undefined;
       readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
+      readonly story?: SeoStoryJsonLdInput | null | undefined;
     }
   ): void => {
     const safeTarget = assertPathWithinDir(distDir, targetPath);
@@ -905,6 +971,7 @@ export async function runPrerenderStaticCommand(
       ...(entity?.person !== undefined ? { person: entity.person } : {}),
       ...(entity?.place !== undefined ? { place: entity.place } : {}),
       ...(entity?.recipe !== undefined ? { recipe: entity.recipe } : {}),
+      ...(entity?.story !== undefined ? { story: entity.story } : {}),
     });
   };
 
@@ -1087,12 +1154,19 @@ export async function runPrerenderStaticCommand(
     .map((normalized) => ` ${normalized} `);
 
   const portraitMediaUrlsByPersonId = new Map<string, string[]>();
+  const livingLinkedMediaKeys = new Set<string>();
   for (const item of media) {
-    if (item.kind !== 'portrait') {
-      continue;
-    }
     const personIds = getMediaPersonIds(item);
     if (personIds.some((pid) => livingPersonIds.has(pid))) {
+      for (const variant of [
+        ...normalizeStaticMediaKeyVariants(item.file),
+        ...normalizeStaticMediaKeyVariants(item.thumb_file),
+      ]) {
+        livingLinkedMediaKeys.add(variant);
+      }
+      continue;
+    }
+    if (item.kind !== 'portrait') {
       continue;
     }
     for (const pid of personIds) {
@@ -1310,6 +1384,14 @@ export async function runPrerenderStaticCommand(
       safeSummary = scrubLivingNames(safeSummary, livingNamePattern).trim();
     }
 
+    let safeAuthor: string | null = story.author?.trim() || null;
+    if (safeAuthor && safeAuthor.toLowerCase() === 'living') {
+      safeAuthor = null;
+    }
+    if (safeAuthor && livingNamePattern && scrubLivingNames(safeAuthor, livingNamePattern) !== safeAuthor) {
+      safeAuthor = null;
+    }
+
     const storyRoute: SeoRouteDescriptor = { kind: 'story', slug: safeSegment };
     const rawStoryMeta = resolveRouteOgMetadata({
       siteConfig: effectiveSiteConfig,
@@ -1320,6 +1402,8 @@ export async function runPrerenderStaticCommand(
         summary: safeSummary,
         personId: story.personId,
         person: storyPerson,
+        publishedAt: story.publishedAt?.trim() || null,
+        author: safeAuthor,
       },
       referenceYear,
     });
@@ -1331,18 +1415,64 @@ export async function runPrerenderStaticCommand(
       ...rawStoryMeta,
       imagePath: `/og/story/${encodeURIComponent(safeSegment)}.png`,
     };
+    const storyJsonLd: SeoStoryJsonLdInput = {
+      title: safeTitle,
+      description: safeSummary || null,
+      publishedAt: story.publishedAt?.trim() || null,
+      author: safeAuthor,
+      subjectPerson: storyPerson,
+    };
     enqueueRouteHtml(
       path.join(distDir, 'stories', safeSegment, 'index.html'),
       `stories/${safeSegment}`,
       storyRoute,
-      storyMeta
+      storyMeta,
+      { story: storyJsonLd }
     );
     publicStorySlugs.push(safeSegment);
     storyRoutesWritten += 1;
 
     const cardSubtitle = safeSummary || 'Illustrated family narrative';
-    enqueueOgJob(path.join(distDir, 'og', 'story', `${safeSegment}.png`), async () => ({
-      svg: renderOgCardSvg({
+    const beatMediaCandidates: string[] = [];
+    for (const beat of story.beats) {
+      const asset = beat.media?.asset?.trim();
+      if (!asset) {
+        continue;
+      }
+      const variants = normalizeStaticMediaKeyVariants(asset);
+      if (variants.length === 0 || variants.some((variant) => livingLinkedMediaKeys.has(variant))) {
+        continue;
+      }
+      beatMediaCandidates.push(asset);
+    }
+    const storyPortraitCandidates = storyPerson
+      ? [
+          storyPerson.thumb_url,
+          storyPerson.portrait_url,
+          ...(portraitMediaUrlsByPersonId.get(storyPerson.id) ?? []),
+        ]
+      : [];
+    enqueueOgJob(path.join(distDir, 'og', 'story', `${safeSegment}.png`), async () => {
+      let vignetteDataUri = await loadFirstLocalVignetteDataUri(
+        beatMediaCandidates,
+        mediaSearchDirs,
+        'attention',
+        vignetteCache,
+        { maxBytes: MAX_STORY_VIGNETTE_BYTES, allowedRasterOnly: true }
+      );
+      let vignetteAlign: 'top' | 'center' = 'center';
+      if (!vignetteDataUri && storyPortraitCandidates.length > 0) {
+        vignetteDataUri = await loadFirstLocalVignetteDataUri(
+          storyPortraitCandidates,
+          mediaSearchDirs,
+          'north',
+          vignetteCache
+        );
+        if (vignetteDataUri) {
+          vignetteAlign = 'top';
+        }
+      }
+      const baseCardOptions = {
         kicker: `${spec.title} · Story`,
         title: safeTitle,
         subtitle: cardSubtitle,
@@ -1350,9 +1480,16 @@ export async function runPrerenderStaticCommand(
         footerCredit: spec.footerCredit,
         surface: spec.surface,
         accent: spec.accent,
-      }),
-      fallbackSvg: null,
-    }));
+        vignetteAlign,
+      };
+      return {
+        svg: renderOgCardSvg({
+          ...baseCardOptions,
+          ...(vignetteDataUri ? { vignetteDataUri } : {}),
+        }),
+        fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+      };
+    });
   }
 
   // 5b. Public static heirloom recipes (/recipes/:slug) discovered from dist/recipes/ or public/recipes/
@@ -1539,6 +1676,7 @@ export async function runPrerenderStaticCommand(
         person: job.person,
         place: job.place,
         recipe: job.recipe,
+        story: job.story,
         referenceYear,
         imageUrl: absoluteImageUrl,
       });
