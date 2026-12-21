@@ -1,6 +1,7 @@
 import type { SpecialtyStory, StoryCitation } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
@@ -38,6 +39,58 @@ import {
 } from './storyDraftHelpers.js';
 
 const EMPTY_STORY_FIELD_ERRORS: FieldErrorMap<StoryDraftFieldKey> = {};
+const PRINT_IMAGE_WAIT_TIMEOUT_MS = 3000;
+
+function waitForImages(
+  images: readonly HTMLImageElement[],
+  timeoutMs: number,
+  signal: AbortSignal
+): Promise<void> {
+  if (images.length === 0 || signal.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let remaining = images.length;
+    let settled = false;
+
+    const cleanup = (): void => {
+      clearTimeout(timerId);
+      signal.removeEventListener('abort', finish);
+      for (const img of images) {
+        img.removeEventListener('load', onImageSettled);
+        img.removeEventListener('error', onImageSettled);
+      }
+    };
+
+    const finish = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve();
+    };
+
+    const onImageSettled = (): void => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        finish();
+      }
+    };
+
+    const timerId = setTimeout(finish, timeoutMs);
+    signal.addEventListener('abort', finish, { once: true });
+
+    for (const img of images) {
+      if (img.complete) {
+        onImageSettled();
+      } else {
+        img.addEventListener('load', onImageSettled, { once: true });
+        img.addEventListener('error', onImageSettled, { once: true });
+      }
+    }
+  });
+}
 
 export const StoryPlayerPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
@@ -63,10 +116,20 @@ export const StoryPlayerPage: React.FC = () => {
     useState<FieldErrorMap<StoryDraftFieldKey>>(EMPTY_STORY_FIELD_ERRORS);
   const [draftToast, setDraftToast] = useState<string | null>(null);
   const [leaveTarget, setLeaveTarget] = useState<'index' | 'close_editor' | null>(null);
+  const [printBookletMounted, setPrintBookletMounted] = useState(false);
+  const mainRef = useRef<HTMLElement | null>(null);
   const editorFormRef = useRef<HTMLFormElement | null>(null);
+  const printAbortControllerRef = useRef<AbortController | null>(null);
+  const printingRef = useRef(false);
+  const awaitingPrintImagesRef = useRef(false);
   const invalidFocusTimer = useManagedTimeout();
 
   useEffect(() => {
+    printAbortControllerRef.current?.abort();
+    printAbortControllerRef.current = null;
+    printingRef.current = false;
+    awaitingPrintImagesRef.current = false;
+    setPrintBookletMounted(false);
     setEditing(false);
     setDraftValidationError(null);
     setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
@@ -239,16 +302,85 @@ export const StoryPlayerPage: React.FC = () => {
     }
   };
 
-  const handlePrint = (): void => {
-    if (typeof window !== 'undefined' && typeof window.print === 'function') {
-      window.print();
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
     }
+    const onBeforePrint = (): void => {
+      flushSync(() => {
+        setPrintBookletMounted(true);
+      });
+    };
+    const onAfterPrint = (): void => {
+      setPrintBookletMounted(false);
+    };
+    const onPrintMediaChange = (event: MediaQueryListEvent): void => {
+      if (event.matches) {
+        flushSync(() => {
+          setPrintBookletMounted(true);
+        });
+      } else if (!awaitingPrintImagesRef.current) {
+        setPrintBookletMounted(false);
+      }
+    };
+
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    const mediaQuery = typeof window.matchMedia === 'function' ? window.matchMedia('print') : undefined;
+    if (mediaQuery && typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', onPrintMediaChange);
+    }
+
+    return (): void => {
+      printAbortControllerRef.current?.abort();
+      printAbortControllerRef.current = null;
+      printingRef.current = false;
+      awaitingPrintImagesRef.current = false;
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+      if (mediaQuery && typeof mediaQuery.removeEventListener === 'function') {
+        mediaQuery.removeEventListener('change', onPrintMediaChange);
+      }
+    };
+  }, []);
+
+  const handlePrint = (): void => {
+    if (typeof window === 'undefined' || typeof window.print !== 'function' || printingRef.current) {
+      return;
+    }
+    printingRef.current = true;
+    flushSync(() => {
+      setPrintBookletMounted(true);
+    });
+    const booklet = mainRef.current?.querySelector('[data-story-print-booklet]');
+    const pendingImages = booklet
+      ? Array.from(booklet.querySelectorAll('img')).filter((img) => !img.complete)
+      : [];
+    if (pendingImages.length === 0) {
+      printingRef.current = false;
+      window.print();
+      return;
+    }
+    const controller = new AbortController();
+    printAbortControllerRef.current = controller;
+    awaitingPrintImagesRef.current = true;
+    void waitForImages(pendingImages, PRINT_IMAGE_WAIT_TIMEOUT_MS, controller.signal).finally(() => {
+      const aborted = controller.signal.aborted;
+      if (printAbortControllerRef.current === controller) {
+        printAbortControllerRef.current = null;
+      }
+      awaitingPrintImagesRef.current = false;
+      printingRef.current = false;
+      if (!aborted && typeof window !== 'undefined' && typeof window.print === 'function') {
+        window.print();
+      }
+    });
   };
 
   return (
     <div>
       <ExplorerTopBar />
-      <main id="main-content" tabIndex={-1} className={cx(styles, 'player-shell')}>
+      <main ref={mainRef} id="main-content" tabIndex={-1} className={cx(styles, 'player-shell')}>
         <div className={cx(styles, 'player-topbar')}>
           <Link
             to={basePath}
@@ -352,7 +484,7 @@ export const StoryPlayerPage: React.FC = () => {
               <MapJourneyPlayer key={story.id} story={story} citationsById={citationsById} />
             )}
 
-            <StoryPrintBooklet story={story} citationsById={citationsById} />
+            {printBookletMounted ? <StoryPrintBooklet story={story} citationsById={citationsById} /> : null}
 
             <StoryCitationsFooter citations={story.citations} />
           </>
