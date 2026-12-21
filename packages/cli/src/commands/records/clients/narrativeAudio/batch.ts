@@ -2,14 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { serializeNarrativesYaml } from '@kinloom/core';
 import { CliValidationError } from '../../../../errors.js';
-import {
-  DEFAULT_OPENAI_SPEECH_MODEL,
-  loadVoiceCloneReference,
-  normalizeSpeechEndpointUrl,
-  parsePhonemeMode,
-  type VoiceCloneReference,
-} from '../../../ops/shared/audio/index.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import { getBooleanOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
 import { atomicWriteFileSync } from '../../runtime/cache.js';
 import { resolveUserPathFromContext } from '../../runtime/primitives.js';
 import {
@@ -17,7 +10,6 @@ import {
   emitStdout,
   type RecordCommandContext,
   type RecordCommandOutcome,
-  RecordRuntimeError,
 } from '../../runtime/types.js';
 import {
   collectArchiveLexiconHints,
@@ -33,20 +25,13 @@ import {
   withNarrativeAudioExtension,
 } from './batchPrep.js';
 import { BATCH_PARSE_SPEC, renderBatchHelp } from './batchSpec.js';
-import { synthesizeWithOpenAiSpeech } from './openaiSynthesis.js';
+import { buildSynthChunks } from './script.js';
 import {
-  buildSynthChunks,
-  DEFAULT_BACKEND,
-  DEFAULT_LANGUAGE,
-  DEFAULT_TTS_MODEL,
-  type TtsBackend,
-} from './script.js';
-import {
-  encodePcmToMp3,
-  findExecutableOnPath,
-  synthesizeWithChirp,
-  synthesizeWithGemini,
-} from './synthesis.js';
+  prepareNarrativeSynthesisRuntime,
+  resolveNarrativeTtsConfig,
+  synthesizeNarrativeToMp3,
+  validateVoiceCloneRefPairs,
+} from './ttsConfig.js';
 
 export {
   collectArchiveLexiconHints,
@@ -80,46 +65,9 @@ export async function runBatch(
   const importDirArg = getStringOption(parsed, 'importDir');
   const updateYaml = getBooleanOption(parsed, 'updateYaml') || Boolean(importDirArg);
 
-  const rawEndpoint = (
-    getStringOption(parsed, 'endpoint') ??
-    ctx.env['KINLOOM_TTS_ENDPOINT'] ??
-    ctx.env['NARRATIVE_AUDIO_ENDPOINT'] ??
-    ''
-  ).trim();
-
-  const rawBackend = (
-    getStringOption(parsed, 'backend') ??
-    ctx.env['NARRATIVE_AUDIO_BACKEND'] ??
-    (rawEndpoint ? 'openai-speech' : DEFAULT_BACKEND)
-  )
-    .trim()
-    .toLowerCase();
-  if (rawBackend !== 'chirp3-hd' && rawBackend !== 'gemini' && rawBackend !== 'openai-speech') {
-    throw new CliValidationError(
-      `Invalid --backend '${rawBackend}': choose from chirp3-hd, gemini, openai-speech.`
-    );
-  }
-  const backend: TtsBackend = rawBackend;
-
-  const model = parsed.provided.has('model')
-    ? (getStringOption(parsed, 'model') ?? DEFAULT_TTS_MODEL)
-    : backend === 'openai-speech'
-      ? DEFAULT_OPENAI_SPEECH_MODEL
-      : DEFAULT_TTS_MODEL;
-  const voice = getStringOption(parsed, 'voice') ?? 'Charon';
-  const notesVoice = getStringOption(parsed, 'notesVoice') ?? 'Kore';
-  const phonemeMode = parsePhonemeMode(getStringOption(parsed, 'phonemeMode'), 'ipa');
-  const sectionPause = getNumberOption(parsed, 'sectionPause') ?? 0.8;
-  const notesPause = getNumberOption(parsed, 'notesPause') ?? 2.0;
-  const bitrate = getStringOption(parsed, 'bitrate') ?? '96k';
-  const languageCode = (
-    getStringOption(parsed, 'languageCode') ??
-    ctx.env['NARRATIVE_AUDIO_LANGUAGE'] ??
-    DEFAULT_LANGUAGE
-  ).trim();
-  const gcpProject = getStringOption(parsed, 'gcpProject');
-  const keyFile = getStringOption(parsed, 'keyFile');
-  const apiKey = getStringOption(parsed, 'apiKey') ?? ctx.env['OPENAI_SPEECH_API_KEY'];
+  const ttsConfig = resolveNarrativeTtsConfig(parsed, ctx.env);
+  validateVoiceCloneRefPairs(ttsConfig);
+  const { backend, model, voice, notesVoice, phonemeMode, sectionPause, notesPause } = ttsConfig;
   const outDirArg = getStringOption(parsed, 'outDir');
   const outDir = outDirArg ? resolveUserPathFromContext(outDirArg, ctx) : path.join(repoDir, 'media');
 
@@ -336,17 +284,6 @@ export async function runBatch(
     return { exitCode: 0, bytesOut };
   }
 
-  const storyRefAudio = getStringOption(parsed, 'storyRefAudio');
-  const storyRefText = getStringOption(parsed, 'storyRefText');
-  const notesRefAudio = getStringOption(parsed, 'notesRefAudio');
-  const notesRefText = getStringOption(parsed, 'notesRefText');
-  if ((storyRefAudio || storyRefText) && (!storyRefAudio || !storyRefText)) {
-    throw new CliValidationError('Pass both --story-ref-audio and --story-ref-text together.');
-  }
-  if ((notesRefAudio || notesRefText) && (!notesRefAudio || !notesRefText)) {
-    throw new CliValidationError('Pass both --notes-ref-audio and --notes-ref-text together.');
-  }
-
   const pendingItems: NarrativeBatchManifestItem[] = [];
   const skippedExistingIds: string[] = [];
   for (const item of manifestItems) {
@@ -356,24 +293,6 @@ export async function runBatch(
       continue;
     }
     pendingItems.push(item);
-  }
-
-  let endpointUrl = '';
-  let storyRef: VoiceCloneReference | undefined;
-  let notesRef: VoiceCloneReference | undefined;
-
-  if (pendingItems.length > 0) {
-    endpointUrl = backend === 'openai-speech' ? normalizeSpeechEndpointUrl(rawEndpoint) : '';
-    if (storyRefAudio && storyRefText) {
-      storyRef = loadVoiceCloneReference(resolveUserPathFromContext(storyRefAudio, ctx), storyRefText);
-    }
-    if (notesRefAudio && notesRefText) {
-      notesRef = loadVoiceCloneReference(resolveUserPathFromContext(notesRefAudio, ctx), notesRefText);
-    }
-
-    if (ctx.execFileImpl === undefined && findExecutableOnPath('ffmpeg', ctx.env) === null) {
-      throw new RecordRuntimeError('ffmpeg not found on PATH');
-    }
   }
 
   const synthesizedIds: string[] = [];
@@ -388,53 +307,29 @@ export async function runBatch(
     }
   >();
 
-  for (const item of pendingItems) {
-    const destPath = path.join(outDir, `audio-${item.slug}.mp3`);
+  if (pendingItems.length > 0) {
+    const runtime = prepareNarrativeSynthesisRuntime(ttsConfig, ctx);
+    for (const item of pendingItems) {
+      const destPath = path.join(outDir, `audio-${item.slug}.mp3`);
+      const synthesis = await synthesizeNarrativeToMp3({
+        config: ttsConfig,
+        runtime,
+        chunks: item.chunks,
+        namesMap: lexiconHints,
+        outPath: destPath,
+        ctx,
+      });
 
-    const synthesis =
-      backend === 'openai-speech'
-        ? await synthesizeWithOpenAiSpeech({
-            chunks: item.chunks,
-            endpoint: endpointUrl,
-            model,
-            apiKey,
-            storyRef,
-            notesRef,
-            ctx,
-          })
-        : backend === 'chirp3-hd'
-          ? await synthesizeWithChirp({
-              chunks: item.chunks,
-              namesMap: lexiconHints,
-              languageCode,
-              gcpProject,
-              keyFile,
-              ctx,
-            })
-          : await synthesizeWithGemini({
-              chunks: item.chunks,
-              model,
-              keyFile,
-              ctx,
-            });
-
-    await encodePcmToMp3({
-      pcm: synthesis.combinedPcm,
-      sampleRate: synthesis.sampleRate,
-      bitrate,
-      outPath: destPath,
-      ctx,
-    });
-
-    const totalSec = synthesis.combinedPcm.length / 2 / synthesis.sampleRate;
-    synthesizedIds.push(item.id);
-    updatesById.set(item.id, {
-      publicUrl: item.public_url,
-      durationSeconds: totalSec,
-      editorNotesStartSeconds: synthesis.notesStartSec,
-      storyVoice: voice,
-      notesVoice,
-    });
+      const totalSec = synthesis.combinedPcm.length / 2 / synthesis.sampleRate;
+      synthesizedIds.push(item.id);
+      updatesById.set(item.id, {
+        publicUrl: item.public_url,
+        durationSeconds: totalSec,
+        editorNotesStartSeconds: synthesis.notesStartSec,
+        storyVoice: voice,
+        notesVoice,
+      });
+    }
   }
 
   if (updateYaml && updatesById.size > 0) {

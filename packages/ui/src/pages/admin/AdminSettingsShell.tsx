@@ -11,6 +11,7 @@ import type {
   UpdateSiteUpdatePolicyRequest,
 } from '@kinloom/core';
 import type React from 'react';
+import { useState } from 'react';
 import type { ChangelogCategoryFilter, ChangelogKindFilter } from '../../lib/adminChangelogsModel.js';
 import type { AdminDocsKindFilter } from '../../lib/adminDocsModel.js';
 import { cx } from '../../lib/cx.js';
@@ -94,6 +95,14 @@ const PanelContainer: React.FC<{
 
 const EMPTY_PLUGIN_SETTINGS: readonly PluginSettingsSnapshot[] = [];
 
+function isPanelHidden(activeTab: AdminSectionTabId | undefined, tab: AdminSectionTabId): boolean {
+  return activeTab !== undefined && activeTab !== tab;
+}
+
+function isPluginsTabActive(activeTab: AdminSectionTabId | undefined): boolean {
+  return activeTab === undefined || activeTab === 'plugins';
+}
+
 /**
  * Composable Admin Settings area inside AdminPage.
  * Hosts Updates & Backups, Plugins & Publishing, and Diagnostics & Docs in dedicated tab panels
@@ -146,6 +155,12 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
 }) => {
   const isTabbed = activeTab !== undefined;
   const panelClass = cx(navStyles, 'admin-tab-panel');
+  const pluginsActive = isPluginsTabActive(activeTab);
+  const [pluginsVisited, setPluginsVisited] = useState<boolean>(pluginsActive);
+  if (!pluginsVisited && pluginsActive) {
+    setPluginsVisited(true);
+  }
+  const mountPluginsSlot = pluginsVisited || pluginsActive;
 
   return (
     <div data-testid="admin-settings-shell">
@@ -154,7 +169,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
         tabId="admin-tab-updates"
         isTabbed={isTabbed}
         className={panelClass}
-        hidden={isTabbed && activeTab !== 'updates'}
+        hidden={isPanelHidden(activeTab, 'updates')}
       >
         {siteUpdatesSupported &&
           onCheckSiteUpdates &&
@@ -179,7 +194,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
         tabId="admin-tab-plugins"
         isTabbed={isTabbed}
         className={panelClass}
-        hidden={isTabbed && activeTab !== 'plugins'}
+        hidden={isPanelHidden(activeTab, 'plugins')}
       >
         {pluginSettingsSupported && onRefreshPluginSettings && onUpdatePluginSettings && (
           <div id="plugin-settings">
@@ -193,7 +208,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
             />
           </div>
         )}
-        <PluginSlot name="adminSettings" />
+        {mountPluginsSlot && <PluginSlot name="adminSettings" />}
         {extraPanels}
       </PanelContainer>
 
@@ -202,7 +217,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
         tabId="admin-tab-system"
         isTabbed={isTabbed}
         className={panelClass}
-        hidden={isTabbed && activeTab !== 'system'}
+        hidden={isPanelHidden(activeTab, 'system')}
       >
         <SystemDiagnosticsSection
           report={diagnostics}

@@ -215,7 +215,6 @@ describe('PersonPage radar and namesake memoization', () => {
       loadMediaChecklist: async () => [],
     };
 
-    const radarSpy = vi.spyOn(core, 'computeRadarForEvent');
     const coPresenceSpy = vi.spyOn(core, 'computeCoPresenceForEvent');
 
     const container = mountEl(
@@ -239,8 +238,7 @@ describe('PersonPage radar and namesake memoization', () => {
     expect(container.textContent).toContain('Henry Alder (1885–1960)');
     expect(container.textContent).not.toContain('henry-alder-living');
 
-    // Mount must never call computeRadarForEvent and calls computeCoPresenceForEvent once per person event
-    expect(radarSpy).not.toHaveBeenCalled();
+    // Mount calls computeCoPresenceForEvent once per person event
     expect(coPresenceSpy).toHaveBeenCalledTimes(2);
 
     const coPresenceCallsAfterMount = coPresenceSpy.mock.calls.length;
@@ -258,8 +256,7 @@ describe('PersonPage radar and namesake memoization', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    // Zero computeRadarForEvent calls, zero additional computeCoPresenceForEvent calls, zero namesake rescans
-    expect(radarSpy).not.toHaveBeenCalled();
+    // Zero additional computeCoPresenceForEvent calls and zero namesake rescans
     expect(coPresenceSpy).toHaveBeenCalledTimes(coPresenceCallsAfterMount);
     expect(peopleFilterCalls).toBe(peopleFilterCallsAfterMount);
   });

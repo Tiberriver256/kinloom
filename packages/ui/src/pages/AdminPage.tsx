@@ -39,11 +39,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   const access = useAdminAccessData({
     client,
     canManageSite: capabilities.canManageSite,
+    activeTab: nav.activeTab,
     recordOnboardingSignal,
   });
   const system = useAdminSystemData({
     client,
     canManageSite: capabilities.canManageSite,
+    activeTab: nav.activeTab,
     recordOnboardingSignal,
   });
 

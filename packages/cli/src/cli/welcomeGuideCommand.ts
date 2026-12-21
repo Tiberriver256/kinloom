@@ -16,7 +16,9 @@ Options:
   --repo <dir>         Archive repository directory (default: .)
   --dist <dir>         Built SPA dist directory (default: <repo>/dist)
   --out <dir>          Output directory (default: dist-welcome-guide)
-  --site-url <url>     Display archive URL printed in the guide header
+  --site-url <url>     Display archive URL linked in the guide header
+  --invite-url <url>   Private family invitation URL linked and encoded in the header QR code
+  --no-qr              Omit the inline SVG QR code card from the guide header
   --steward <name>     Steward contact name printed in the help footer
   --keep-screenshots   Also save individual annotated step PNGs under <out>/screenshots/
   --timeout-ms <ms>    Per-step Playwright wait timeout in milliseconds (default: 15000)
@@ -36,6 +38,8 @@ export async function runWelcomeGuideCli(
       dist: { type: 'string' },
       out: { type: 'string' },
       'site-url': { type: 'string' },
+      'invite-url': { type: 'string' },
+      'no-qr': { type: 'boolean', default: false },
       steward: { type: 'string' },
       'keep-screenshots': { type: 'boolean', default: false },
       'timeout-ms': { type: 'string' },
@@ -55,6 +59,8 @@ export async function runWelcomeGuideCli(
     distDir,
     outDir,
     siteUrl: values['site-url'],
+    inviteUrl: values['invite-url'],
+    noQr: values['no-qr'],
     steward: values.steward,
     keepScreenshots: values['keep-screenshots'],
     check: values.check,

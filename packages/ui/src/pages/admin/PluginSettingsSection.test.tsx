@@ -311,7 +311,7 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     };
 
     const container = mountEl(
-      <MemoryRouter initialEntries={['/admin']}>
+      <MemoryRouter initialEntries={['/admin?tab=plugins']}>
         <ArchiveProvider
           siteConfig={SITE_CONFIG}
           initialBundle={SAMPLE_BUNDLE}

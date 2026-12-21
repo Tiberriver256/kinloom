@@ -311,6 +311,17 @@ function pairCrossingDeltaSorted(
   return delta;
 }
 
+export interface LayeredCrossingInstrumentation {
+  bandCountCalls: number;
+  zeroCrossingFastExits: number;
+  fenwickUpdates: number;
+  snapshotRestoresWithCache: number;
+  snapshotRestoresUncached: number;
+  hasBandCrossingsCacheHits: number;
+  hasBandCrossingsEarlyExits: number;
+  hasBandCrossingsZeroCached: number;
+}
+
 function upperBoundFloat64(arr: Float64Array, len: number, target: number): number {
   let lo = 0;
   let hi = len;
@@ -326,51 +337,31 @@ function upperBoundFloat64(arr: Float64Array, len: number, target: number): numb
 }
 
 interface FenwickScratch {
+  edgeSlots: Int32Array;
   edgeCoords: Float64Array;
-  sortedCoords: Float64Array;
-  uniqueCoords: Float64Array;
+  edgeNext: Int32Array;
+  groupEnds: Int32Array;
   bit: Int32Array;
+  slotCount: Int32Array;
+  slotHead: Int32Array;
+  slotMinCoord: Float64Array;
+  slotMaxCoord: Float64Array;
 }
 
-function countBandCrossings(
-  row: readonly number[] | undefined,
-  downRefs: readonly (readonly PortEdgeRef[])[],
-  posInLayer: Int32Array,
-  scratch: FenwickScratch
+function countBandCrossingsFallback(
+  edgeCoords: Float64Array,
+  groupEnds: Int32Array,
+  groupCount: number,
+  edgeCount: number,
+  stats?: LayeredCrossingInstrumentation
 ): number {
-  if (!row || row.length === 0) {
-    return 0;
-  }
-  const { edgeCoords, sortedCoords, uniqueCoords, bit } = scratch;
-  let edgeCount = 0;
-  let sourcePortGroups = 0;
-  for (let i = 0; i < row.length; i += 1) {
-    const ri = row[i] as number;
-    const aDown = downRefs[ri];
-    if (!aDown || aDown.length === 0) {
-      continue;
-    }
-    let lastPort = Number.NaN;
-    for (const ref of aDown) {
-      if (Number.isNaN(lastPort) || Math.abs(ref.selfPortNorm - lastPort) > CROSSING_EPS) {
-        sourcePortGroups += 1;
-        lastPort = ref.selfPortNorm;
-      }
-      const coord = (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm;
-      edgeCoords[edgeCount] = coord;
-      sortedCoords[edgeCount] = coord;
-      edgeCount += 1;
-    }
-  }
-  if (sourcePortGroups <= 1 || edgeCount <= 1) {
-    return 0;
-  }
-
+  const sortedCoords = Float64Array.from(edgeCoords.subarray(0, edgeCount));
   if (edgeCount <= 48) {
     sortFloat64Range(sortedCoords, 0, edgeCount);
   } else {
-    sortedCoords.subarray(0, edgeCount).sort();
+    sortedCoords.sort();
   }
+  const uniqueCoords = new Float64Array(edgeCount);
   let uniqueLen = 0;
   let prev = Number.NaN;
   for (let i = 0; i < edgeCount; i += 1) {
@@ -384,11 +375,68 @@ function countBandCrossings(
   if (uniqueLen <= 1) {
     return 0;
   }
-
-  bit.fill(0, 0, uniqueLen + 1);
+  const bit = new Int32Array(uniqueLen + 1);
   let total = 0;
-  let cursor = 0;
+  let groupStart = 0;
   let insertedCount = 0;
+  for (let g = 0; g < groupCount; g += 1) {
+    const groupEnd = groupEnds[g] as number;
+    if (insertedCount > 0) {
+      for (let e = groupStart; e < groupEnd; e += 1) {
+        const bPos = edgeCoords[e] as number;
+        const ub = upperBoundFloat64(uniqueCoords, uniqueLen, bPos + CROSSING_EPS);
+        let leqCount = 0;
+        for (let k = ub; k > 0; k -= k & -k) {
+          leqCount += bit[k] as number;
+        }
+        total += insertedCount - leqCount;
+      }
+    }
+    if (g + 1 < groupCount) {
+      for (let e = groupStart; e < groupEnd; e += 1) {
+        const aPos = edgeCoords[e] as number;
+        const bitIdx = upperBoundFloat64(uniqueCoords, uniqueLen, aPos);
+        for (let k = bitIdx; k <= uniqueLen; k += k & -k) {
+          bit[k] = (bit[k] as number) + 1;
+        }
+      }
+      if (stats) {
+        stats.fenwickUpdates += groupEnd - groupStart;
+      }
+      insertedCount += groupEnd - groupStart;
+    }
+    groupStart = groupEnd;
+  }
+  return total;
+}
+
+function countBandCrossings(
+  row: readonly number[] | undefined,
+  nextLayerLen: number,
+  downRefs: readonly (readonly PortEdgeRef[])[],
+  posInLayer: Int32Array,
+  scratch: FenwickScratch,
+  stats?: LayeredCrossingInstrumentation
+): number {
+  if (stats) {
+    stats.bandCountCalls += 1;
+  }
+  if (!row || row.length === 0) {
+    if (stats) {
+      stats.zeroCrossingFastExits += 1;
+    }
+    return 0;
+  }
+  const { edgeSlots, edgeCoords, edgeNext, groupEnds, bit, slotCount, slotHead, slotMinCoord, slotMaxCoord } =
+    scratch;
+  let edgeCount = 0;
+  let groupCount = 0;
+  let prevGroupsMax = Number.NEGATIVE_INFINITY;
+  let hasInversion = false;
+  let minSlot = nextLayerLen;
+  let maxSlot = -1;
+  let allPortsBounded = true;
+
   for (let i = 0; i < row.length; i += 1) {
     const ri = row[i] as number;
     const aDown = downRefs[ri];
@@ -396,39 +444,124 @@ function countBandCrossings(
       continue;
     }
     let groupStart = 0;
-    while (groupStart < aDown.length) {
-      const groupPort = aDown[groupStart]?.selfPortNorm ?? 0;
-      let groupEnd = groupStart + 1;
-      while (
-        groupEnd < aDown.length &&
-        Math.abs((aDown[groupEnd]?.selfPortNorm ?? 0) - groupPort) <= CROSSING_EPS
-      ) {
-        groupEnd += 1;
+    const dLen = aDown.length;
+    while (groupStart < dLen) {
+      const groupPort = (aDown[groupStart] as PortEdgeRef).selfPortNorm;
+      let groupMax = Number.NEGATIVE_INFINITY;
+      let k = groupStart;
+      while (k < dLen) {
+        const ref = aDown[k] as PortEdgeRef;
+        if (k > groupStart && Math.abs(ref.selfPortNorm - groupPort) > CROSSING_EPS) {
+          break;
+        }
+        const slot = posInLayer[ref.neighborIdx] as number;
+        const norm = ref.neighborPortNorm;
+        const coord = slot + norm;
+        if (norm <= -0.49 || norm >= 0.49 || slot < 0 || slot >= nextLayerLen) {
+          allPortsBounded = false;
+        }
+        if (prevGroupsMax > coord + CROSSING_EPS) {
+          hasInversion = true;
+        }
+        if (coord > groupMax) {
+          groupMax = coord;
+        }
+        if (slot < minSlot) {
+          minSlot = slot;
+        }
+        if (slot > maxSlot) {
+          maxSlot = slot;
+        }
+        edgeSlots[edgeCount] = slot;
+        edgeCoords[edgeCount] = coord;
+        edgeCount += 1;
+        k += 1;
       }
-      const groupLen = groupEnd - groupStart;
-      const end = cursor + groupLen;
-      if (insertedCount > 0) {
-        for (let e = cursor; e < end; e += 1) {
-          const bPos = edgeCoords[e] as number;
-          const ub = upperBoundFloat64(uniqueCoords, uniqueLen, bPos + CROSSING_EPS);
-          let leqCount = 0;
-          for (let k = ub; k > 0; k -= k & -k) {
-            leqCount += bit[k] as number;
+      if (groupMax > prevGroupsMax) {
+        prevGroupsMax = groupMax;
+      }
+      groupEnds[groupCount] = edgeCount;
+      groupCount += 1;
+      groupStart = k;
+    }
+  }
+
+  if (!hasInversion || groupCount <= 1 || edgeCount <= 1) {
+    if (stats) {
+      stats.zeroCrossingFastExits += 1;
+    }
+    return 0;
+  }
+
+  if (!allPortsBounded) {
+    return countBandCrossingsFallback(edgeCoords, groupEnds, groupCount, edgeCount, stats);
+  }
+
+  const bitLen = maxSlot - minSlot + 1;
+  bit.fill(0, 0, bitLen + 1);
+  slotCount.fill(0, 0, bitLen);
+  slotHead.fill(-1, 0, bitLen);
+
+  let total = 0;
+  let groupStart = 0;
+  let insertedCount = 0;
+
+  for (let g = 0; g < groupCount; g += 1) {
+    const groupEnd = groupEnds[g] as number;
+    if (insertedCount > 0) {
+      for (let e = groupStart; e < groupEnd; e += 1) {
+        const s = (edgeSlots[e] as number) - minSlot;
+        const bCoord = edgeCoords[e] as number;
+        let leqSlotCount = 0;
+        for (let k = s + 1; k > 0; k -= k & -k) {
+          leqSlotCount += bit[k] as number;
+        }
+        total += insertedCount - leqSlotCount;
+
+        const sc = slotCount[s] as number;
+        if (sc > 0) {
+          const threshold = bCoord + CROSSING_EPS;
+          if ((slotMinCoord[s] as number) > threshold) {
+            total += sc;
+          } else if ((slotMaxCoord[s] as number) > threshold) {
+            for (let prev = slotHead[s] as number; prev !== -1; prev = edgeNext[prev] as number) {
+              if ((edgeCoords[prev] as number) > threshold) {
+                total += 1;
+              }
+            }
           }
-          total += insertedCount - leqCount;
         }
       }
-      for (let e = cursor; e < end; e += 1) {
-        const aPos = edgeCoords[e] as number;
-        const bitIdx = upperBoundFloat64(uniqueCoords, uniqueLen, aPos);
-        for (let k = bitIdx; k <= uniqueLen; k += k & -k) {
+    }
+    if (g + 1 < groupCount) {
+      for (let e = groupStart; e < groupEnd; e += 1) {
+        const s = (edgeSlots[e] as number) - minSlot;
+        const aCoord = edgeCoords[e] as number;
+        for (let k = s + 1; k <= bitLen; k += k & -k) {
           bit[k] = (bit[k] as number) + 1;
         }
+        const sc = slotCount[s] as number;
+        if (sc === 0) {
+          slotMinCoord[s] = aCoord;
+          slotMaxCoord[s] = aCoord;
+        } else {
+          if (aCoord < (slotMinCoord[s] as number)) {
+            slotMinCoord[s] = aCoord;
+          }
+          if (aCoord > (slotMaxCoord[s] as number)) {
+            slotMaxCoord[s] = aCoord;
+          }
+        }
+        slotCount[s] = sc + 1;
+        edgeNext[e] = slotHead[s] as number;
+        slotHead[s] = e;
       }
-      insertedCount += groupLen;
-      cursor = end;
-      groupStart = groupEnd;
+      if (stats) {
+        stats.fenwickUpdates += groupEnd - groupStart;
+      }
+      insertedCount += groupEnd - groupStart;
     }
+    groupStart = groupEnd;
   }
   return total;
 }
@@ -472,7 +605,8 @@ function computeNodeSpanAtPosNorm(
 
 function optimizeLayeredCrossingsInternal(
   graph: LayeredGraph,
-  polishLayers?: ReadonlySet<number>
+  polishLayers?: ReadonlySet<number>,
+  stats?: LayeredCrossingInstrumentation
 ): LayeredGraph {
   const numLayers = graph.layers.length;
   let totalItems = 0;
@@ -551,18 +685,29 @@ function optimizeLayeredCrossingsInternal(
   const localIdxOfNode = new Int32Array(totalItems);
   const dirtyBuf = new Uint8Array(Math.max(1, maxLayerLen));
   const siftSnapshotBuf = isFastPolishOnly ? new Int32Array(0) : new Int32Array(Math.max(1, maxLayerLen));
+  const slotBufCap = Math.max(1, maxLayerLen);
   const fenwickScratch: FenwickScratch = isFastPolishOnly
     ? {
+        edgeSlots: new Int32Array(0),
         edgeCoords: new Float64Array(0),
-        sortedCoords: new Float64Array(0),
-        uniqueCoords: new Float64Array(0),
+        edgeNext: new Int32Array(0),
+        groupEnds: new Int32Array(0),
         bit: new Int32Array(0),
+        slotCount: new Int32Array(0),
+        slotHead: new Int32Array(0),
+        slotMinCoord: new Float64Array(0),
+        slotMaxCoord: new Float64Array(0),
       }
     : {
+        edgeSlots: new Int32Array(edgeBufCap),
         edgeCoords: new Float64Array(edgeBufCap),
-        sortedCoords: new Float64Array(edgeBufCap),
-        uniqueCoords: new Float64Array(edgeBufCap),
-        bit: new Int32Array(edgeBufCap + 1),
+        edgeNext: new Int32Array(edgeBufCap),
+        groupEnds: new Int32Array(edgeBufCap),
+        bit: new Int32Array(slotBufCap + 1),
+        slotCount: new Int32Array(slotBufCap),
+        slotHead: new Int32Array(slotBufCap),
+        slotMinCoord: new Float64Array(slotBufCap),
+        slotMaxCoord: new Float64Array(slotBufCap),
       };
 
   const bandCount = Math.max(0, numLayers - 1);
@@ -582,9 +727,77 @@ function optimizeLayeredCrossingsInternal(
   const getBandCrossings = (b: number): number => {
     if (bandDirty[b] === 1) {
       bandDirty[b] = 0;
-      bandCrossings[b] = countBandCrossings(rowIndicesByLayer[b], downRefs, posInLayer, fenwickScratch);
+      const nextLayerLen = rowIndicesByLayer[b + 1]?.length ?? 0;
+      bandCrossings[b] = countBandCrossings(
+        rowIndicesByLayer[b],
+        nextLayerLen,
+        downRefs,
+        posInLayer,
+        fenwickScratch,
+        stats
+      );
     }
     return bandCrossings[b] as number;
+  };
+
+  const hasBandCrossings = (b: number): boolean => {
+    if (bandDirty[b] === 0) {
+      if (stats) {
+        stats.hasBandCrossingsCacheHits += 1;
+      }
+      return (bandCrossings[b] as number) > 0;
+    }
+    const row = rowIndicesByLayer[b];
+    if (!row || row.length === 0) {
+      bandCrossings[b] = 0;
+      bandDirty[b] = 0;
+      if (stats) {
+        stats.hasBandCrossingsZeroCached += 1;
+      }
+      return false;
+    }
+    let prevGroupsMax = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < row.length; i += 1) {
+      const ri = row[i] as number;
+      const aDown = downRefs[ri];
+      if (!aDown || aDown.length === 0) {
+        continue;
+      }
+      let groupStart = 0;
+      const dLen = aDown.length;
+      while (groupStart < dLen) {
+        const groupPort = (aDown[groupStart] as PortEdgeRef).selfPortNorm;
+        let groupMax = Number.NEGATIVE_INFINITY;
+        let k = groupStart;
+        while (k < dLen) {
+          const ref = aDown[k] as PortEdgeRef;
+          if (k > groupStart && Math.abs(ref.selfPortNorm - groupPort) > CROSSING_EPS) {
+            break;
+          }
+          const coord = (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm;
+          if (prevGroupsMax > coord + CROSSING_EPS) {
+            if (stats) {
+              stats.hasBandCrossingsEarlyExits += 1;
+            }
+            return true;
+          }
+          if (coord > groupMax) {
+            groupMax = coord;
+          }
+          k += 1;
+        }
+        if (groupMax > prevGroupsMax) {
+          prevGroupsMax = groupMax;
+        }
+        groupStart = k;
+      }
+    }
+    bandCrossings[b] = 0;
+    bandDirty[b] = 0;
+    if (stats) {
+      stats.hasBandCrossingsZeroCached += 1;
+    }
+    return false;
   };
 
   const computeTotalCrossings = (): number => {
@@ -753,9 +966,10 @@ function optimizeLayeredCrossingsInternal(
     if (!row || row.length <= 2) {
       return false;
     }
-    const hasUpCross = layerIdx > 0 && getBandCrossings(layerIdx - 1) > 0;
-    const hasDownCross = layerIdx < bandCount && getBandCrossings(layerIdx) > 0;
-    if (!hasUpCross && !hasDownCross) {
+    if (
+      !(layerIdx > 0 && hasBandCrossings(layerIdx - 1)) &&
+      !(layerIdx < bandCount && hasBandCrossings(layerIdx))
+    ) {
       return false;
     }
     const curLen = row.length;
@@ -1050,18 +1264,45 @@ function optimizeLayeredCrossingsInternal(
     return span;
   };
 
-  const applySnapshot = (snapRows: readonly Int32Array[]): void => {
+  const applySnapshot = (snapRows: readonly Int32Array[], cachedBandCrossings?: Int32Array): void => {
+    if (cachedBandCrossings) {
+      for (let l = 0; l < numLayers; l += 1) {
+        const row = rowIndicesByLayer[l];
+        const snap = snapRows[l];
+        if (!row || !snap) continue;
+        for (let r = 0; r < snap.length; r += 1) {
+          const idx = snap[r] as number;
+          row[r] = idx;
+          posInLayer[idx] = r;
+        }
+      }
+      bandCrossings.set(cachedBandCrossings);
+      bandDirty.fill(0);
+      if (stats) {
+        stats.snapshotRestoresWithCache += 1;
+      }
+      return;
+    }
     for (let l = 0; l < numLayers; l += 1) {
       const row = rowIndicesByLayer[l];
       const snap = snapRows[l];
       if (!row || !snap) continue;
+      let layerChanged = false;
       for (let r = 0; r < snap.length; r += 1) {
         const idx = snap[r] as number;
-        row[r] = idx;
-        posInLayer[idx] = r;
+        if (row[r] !== idx) {
+          row[r] = idx;
+          posInLayer[idx] = r;
+          layerChanged = true;
+        }
+      }
+      if (layerChanged) {
+        markLayerDirty(l);
       }
     }
-    bandDirty.fill(1);
+    if (stats) {
+      stats.snapshotRestoresUncached += 1;
+    }
   };
 
   const cloneCurrentRows = (): Int32Array[] => rowIndicesByLayer.map((row) => Int32Array.from(row));
@@ -1439,19 +1680,18 @@ function optimizeLayeredCrossingsInternal(
 
   const runOptimizationFromCurrent = (): {
     readonly snapshot: Int32Array[];
+    readonly bandCrossings: Int32Array;
     readonly crossings: number;
     readonly span: number;
   } => {
     let currentTotalCrossings = 0;
-    bandDirty.fill(0);
     for (let l = 0; l < bandCount; l += 1) {
-      const c = countBandCrossings(rowIndicesByLayer[l], downRefs, posInLayer, fenwickScratch);
-      bandCrossings[l] = c;
-      currentTotalCrossings += c;
+      currentTotalCrossings += getBandCrossings(l);
     }
 
     let bestCrossings = currentTotalCrossings;
     let bestSnapshot = cloneCurrentRows();
+    let bestBandCrossings = Int32Array.from(bandCrossings);
 
     const copyCurrentToBestSnapshot = (): void => {
       for (let l = 0; l < numLayers; l += 1) {
@@ -1462,13 +1702,22 @@ function optimizeLayeredCrossingsInternal(
           snap[r] = row[r] as number;
         }
       }
+      bestBandCrossings.set(bandCrossings);
     };
 
     const maybeRecordBest = (): void => {
       for (let l = 0; l < bandCount; l += 1) {
         if (bandDirty[l] === 1) {
           bandDirty[l] = 0;
-          const next = countBandCrossings(rowIndicesByLayer[l], downRefs, posInLayer, fenwickScratch);
+          const nextLayerLen = rowIndicesByLayer[l + 1]?.length ?? 0;
+          const next = countBandCrossings(
+            rowIndicesByLayer[l],
+            nextLayerLen,
+            downRefs,
+            posInLayer,
+            fenwickScratch,
+            stats
+          );
           currentTotalCrossings += next - (bandCrossings[l] as number);
           bandCrossings[l] = next;
         }
@@ -1531,13 +1780,12 @@ function optimizeLayeredCrossingsInternal(
       }
     }
 
-    applySnapshot(bestSnapshot);
+    applySnapshot(bestSnapshot, bestBandCrossings);
 
     if (bestCrossings === 0) {
-      bandCrossings.fill(0);
-      bandDirty.fill(0);
       return {
         snapshot: bestSnapshot,
+        bandCrossings: bestBandCrossings,
         crossings: 0,
         span: computeTotalNormalizedEdgeSpan(),
       };
@@ -1563,15 +1811,22 @@ function optimizeLayeredCrossingsInternal(
     const finalCrossings = computeTotalCrossings();
     const finalSpan = computeTotalNormalizedEdgeSpan();
     if (finalCrossings > bestCrossings) {
-      applySnapshot(bestSnapshot);
+      applySnapshot(bestSnapshot, bestBandCrossings);
       return {
         snapshot: bestSnapshot,
+        bandCrossings: bestBandCrossings,
         crossings: bestCrossings,
         span: computeTotalNormalizedEdgeSpan(),
       };
     }
     bestSnapshot = cloneCurrentRows();
-    return { snapshot: bestSnapshot, crossings: finalCrossings, span: finalSpan };
+    bestBandCrossings = Int32Array.from(bandCrossings);
+    return {
+      snapshot: bestSnapshot,
+      bandCrossings: bestBandCrossings,
+      crossings: finalCrossings,
+      span: finalSpan,
+    };
   };
 
   const buildSubtreeSeed = (direction: 'top-down' | 'bottom-up', reverseOrder: boolean): Int32Array[] => {
@@ -1676,7 +1931,7 @@ function optimizeLayeredCrossingsInternal(
       }
     }
   }
-  applySnapshot(winner.snapshot);
+  applySnapshot(winner.snapshot, winner.bandCrossings);
 
   // Run bounded joint parent + exclusive-leaf sifting at most once on the winning layout.
   if (winner.crossings > 0) {
@@ -1709,7 +1964,7 @@ function optimizeLayeredCrossingsInternal(
     }
     const postJointCrossings = computeTotalCrossings();
     if (postJointCrossings > winner.crossings) {
-      applySnapshot(winner.snapshot);
+      applySnapshot(winner.snapshot, winner.bandCrossings);
     }
   }
 
@@ -1738,6 +1993,27 @@ function optimizeLayeredCrossingsInternal(
  */
 export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
   return optimizeLayeredCrossingsInternal(graph);
+}
+
+/** @internal Test-only entry point returning crossing-counter instrumentation alongside the minimized graph. */
+export function minimizeLayeredCrossingsWithStats(graph: LayeredGraph): {
+  readonly graph: LayeredGraph;
+  readonly stats: LayeredCrossingInstrumentation;
+} {
+  const stats: LayeredCrossingInstrumentation = {
+    bandCountCalls: 0,
+    zeroCrossingFastExits: 0,
+    fenwickUpdates: 0,
+    snapshotRestoresWithCache: 0,
+    snapshotRestoresUncached: 0,
+    hasBandCrossingsCacheHits: 0,
+    hasBandCrossingsEarlyExits: 0,
+    hasBandCrossingsZeroCached: 0,
+  };
+  return {
+    graph: optimizeLayeredCrossingsInternal(graph, undefined, stats),
+    stats,
+  };
 }
 
 /**

@@ -4,34 +4,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRecordContext, type ExecFileFn, type RecordCommandContext } from '../runtime/index.js';
+import { runNarrativeAudioCommand } from './narrative-audio.js';
 import {
   applyNames,
   buildChirpNotesChunks,
   buildChirpPronunciations,
+  buildSynthChunks,
   CHIRP_MAX_NOTES_PER_CHUNK,
-  CHIRP_NOTES_WARN_COUNT,
-  CHIRP_SENTENCE_ERROR_BYTES,
+  countWords,
+  defaultMp3Path,
+  defaultTranscriptPath,
   ensureSentenceEnding,
+  formatDryRunPlan,
   formatYamlSnippet,
+  inferAudioMimeType,
   intToWords,
   ordinal,
+  parseNarrativesYaml,
   resolveChirpVoice,
-  runNarrativeAudioCommand,
   speakDates,
   speakNumbers,
   splitScript,
   splitToByteLimit,
   stripWavHeader,
-} from './narrative-audio.js';
-import {
-  buildSynthChunks,
-  countWords,
-  defaultMp3Path,
-  defaultTranscriptPath,
-  formatDryRunPlan,
-  inferAudioMimeType,
-  parseNarrativesYaml,
 } from './narrativeAudio/script.js';
+import { CHIRP_NOTES_WARN_COUNT, CHIRP_SENTENCE_ERROR_BYTES } from './narrativeAudio/scriptLint.js';
 
 const tempDirs: string[] = [];
 
