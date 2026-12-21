@@ -1,6 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { fastLocaleCompare, type KinloomSiteConfig, parseYaml } from '@kinloom/core';
 import {
   checkFaviconLightAccentDrift,
@@ -292,35 +293,32 @@ export function scanExternalMediaUrls(
   };
 }
 
+const execFileAsync = promisify(execFile);
+const GIT_LS_FILES_MAX_BUFFER = 64 * 1024 * 1024;
+
 function defaultExecGitLsFiles(cwd: string): string {
   return execFileSync('git', ['ls-files', '-z'], {
     cwd,
     encoding: 'utf8',
+    maxBuffer: GIT_LS_FILES_MAX_BUFFER,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+}
+
+async function defaultExecGitLsFilesAsync(cwd: string): Promise<string> {
+  const { stdout } = await execFileAsync('git', ['ls-files', '-z'], {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: GIT_LS_FILES_MAX_BUFFER,
+  });
+  return stdout;
 }
 
 function isTrackedBinaryExtension(ext: string): ext is VerifyTrackedBinaryExtension {
   return TRACKED_BINARY_EXTENSIONS.has(ext as VerifyTrackedBinaryExtension);
 }
 
-export function scanTrackedBinaryMedia(
-  repoDir: string,
-  options?: { execGitLsFiles?: (cwd: string) => string }
-): VerifyTrackedMediaResult {
-  const runner = options?.execGitLsFiles ?? defaultExecGitLsFiles;
-  let stdout: string;
-  try {
-    stdout = runner(repoDir);
-  } catch {
-    return {
-      ok: true,
-      isGitRepo: false,
-      trackedCount: 0,
-      files: [],
-    };
-  }
-
+function parseTrackedBinaryMediaOutput(stdout: string): VerifyTrackedMediaResult {
   const trackedPaths = stdout.split('\0').filter((entry) => entry.length > 0);
   const files: VerifyTrackedMediaFile[] = [];
 
@@ -342,6 +340,46 @@ export function scanTrackedBinaryMedia(
     trackedCount: trackedPaths.length,
     files,
   };
+}
+
+export function scanTrackedBinaryMedia(
+  repoDir: string,
+  options?: { execGitLsFiles?: (cwd: string) => string }
+): VerifyTrackedMediaResult {
+  const runner = options?.execGitLsFiles ?? defaultExecGitLsFiles;
+  let stdout: string;
+  try {
+    stdout = runner(repoDir);
+  } catch {
+    return {
+      ok: true,
+      isGitRepo: false,
+      trackedCount: 0,
+      files: [],
+    };
+  }
+
+  return parseTrackedBinaryMediaOutput(stdout);
+}
+
+export async function scanTrackedBinaryMediaAsync(
+  repoDir: string,
+  options?: { execGitLsFiles?: (cwd: string) => Promise<string> | string }
+): Promise<VerifyTrackedMediaResult> {
+  const runner = options?.execGitLsFiles ?? defaultExecGitLsFilesAsync;
+  let stdout: string;
+  try {
+    stdout = await runner(repoDir);
+  } catch {
+    return {
+      ok: true,
+      isGitRepo: false,
+      trackedCount: 0,
+      files: [],
+    };
+  }
+
+  return parseTrackedBinaryMediaOutput(stdout);
 }
 
 function readOptionalUtf8(filePath: string): string | null {

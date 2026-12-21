@@ -22,6 +22,7 @@ import {
   extractExternalAssetHost,
   scanExternalMediaUrls,
   scanTrackedBinaryMedia,
+  scanTrackedBinaryMediaAsync,
 } from './verify/assetChecks.js';
 import {
   checkDuplicateEntityIds,
@@ -36,7 +37,11 @@ import {
 } from './verify/checks.js';
 import { checkExtensionThemeTokens, scanCssForHardcodedColors } from './verify/extensionThemeTokens.js';
 import { loadVerifyArchive } from './verify/loader.js';
-import { findDuplicateNormalizedMediaFiles, verifyMediaFilesOnDisk } from './verify/mediaCheck.js';
+import {
+  findDuplicateNormalizedMediaFiles,
+  verifyMediaFilesOnDisk,
+  verifyMediaFilesOnDiskAsync,
+} from './verify/mediaCheck.js';
 import {
   buildVerifyErrorReport,
   collectVerifyDiagnostics,
@@ -95,6 +100,7 @@ export {
   scanExternalMediaUrls,
   scanPublicLivingNames,
   scanTrackedBinaryMedia,
+  scanTrackedBinaryMediaAsync,
   scanYamlFilesForSsns,
   TREE_HYGIENE_CATEGORIES,
   type TreeHygieneCategory,
@@ -102,6 +108,7 @@ export {
   type TreeHygieneWarning,
   validatePlaceCoordinates,
   verifyMediaFilesOnDisk,
+  verifyMediaFilesOnDiskAsync,
 };
 
 export async function runVerifyCommand(options: VerifyCommandOptions = {}): Promise<VerifyCommandResult> {
@@ -110,114 +117,157 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
   const { repoDir, dataDir, siteConfig, people, events, places, sources, kinship, media, narratives } =
     archive;
 
-  // 0. Reject duplicate entity IDs and unknown top-level YAML keys across all 6 entity collections.
-  const duplicateIdsCheck = checkDuplicateEntityIds(archive);
-  const unknownKeysCheck = checkUnknownYamlKeys(archive.yamlTexts, archive.parsedYamlCollections);
+  // Kick off independent I/O-bound checks immediately so they overlap with synchronous CPU work.
+  const mediaCheckPromise = verifyMediaFilesOnDiskAsync(repoDir, media);
+  const trackedMediaPromise = scanTrackedBinaryMediaAsync(repoDir);
+  const discoveredPluginsPromise =
+    options.plugins === undefined ? discoverSiteCliPlugins(repoDir) : Promise.resolve(null);
 
-  // 1. Validate narrative inline citations against known source and media IDs.
-  const sourceIds = new Set<string>();
-  for (const src of sources) {
-    sourceIds.add(src.id);
+  // Prevent unhandled rejection warnings if a synchronous check throws before Promise.all awaits these.
+  const backgroundPromises: readonly Promise<unknown>[] = [
+    mediaCheckPromise,
+    trackedMediaPromise,
+    discoveredPluginsPromise,
+  ];
+  for (const promise of backgroundPromises) {
+    promise.catch(() => {});
   }
-  const mediaIds = new Set<string>();
-  for (const item of media) {
-    mediaIds.add(item.id);
-  }
-  const citationErrors = validateNarrativeCitations(narratives, sourceIds, mediaIds);
-  const citations: VerifyCitationsResult = {
-    ok: citationErrors.length === 0,
-    narrativesChecked: narratives.length,
-    errors: citationErrors,
-  };
 
-  // 2. Validate place coordinates.
-  const placesCheck = validatePlaceCoordinates(places);
+  let duplicateIdsCheck: ReturnType<typeof checkDuplicateEntityIds>;
+  let unknownKeysCheck: ReturnType<typeof checkUnknownYamlKeys>;
+  let citations: VerifyCitationsResult;
+  let placesCheck: ReturnType<typeof validatePlaceCoordinates>;
+  let ssnCheck: ReturnType<typeof scanYamlFilesForSsns>;
+  let compileCheck: ReturnType<typeof runDualCompileCheckWithArtifacts>['result'];
+  let mediaCheck: Awaited<typeof mediaCheckPromise>;
+  let livingNames: ReturnType<typeof scanPublicLivingNames>;
+  let hygiene: ReturnType<typeof analyzeTreeHygiene>;
+  let pronunciationCheck: ExecutedPluginCheckResult;
+  let externalMedia: ReturnType<typeof scanExternalMediaUrls>;
+  let trackedMedia: Awaited<typeof trackedMediaPromise>;
+  let brandkitManifest: ReturnType<typeof checkBrandkitManifest>;
+  let extensionThemeTokens: ReturnType<typeof checkExtensionThemeTokens>;
+  let pluginDiscoveryWarnings: string[] = [];
+  let pluginChecks: ExecutedPluginCheckResult[];
 
-  // 3. Scan every data/*.yaml file for SSN patterns.
-  const ssnCheck = scanYamlFilesForSsns(archive.yamlTexts);
-
-  // 4. Run dual-mode compilation (private and public) via @kinloom/core.
-  //    Input entities were just schema-validated by loadVerifyArchive and placesCheck validates coordinate bounds.
-  const {
-    result: compileCheck,
-    publicNarratives,
-    publicMedia,
-    publicLivingIds,
-    publicLivingNameMatcher,
-  } = runDualCompileCheckWithArtifacts(archive, {
-    skipBundleRevalidation: placesCheck.ok,
-  });
-
-  // 5. Verify every media.yaml file path exists on disk under archive-media/ or media/.
-  const mediaCheck = verifyMediaFilesOnDisk(repoDir, media);
-
-  // 6. Living names on text that public export keeps (reusing already-scrubbed public narratives, media,
-  //    living classification, and compiled living-name matcher).
-  const livingNames = scanPublicLivingNames({
-    people,
-    events,
-    sources,
-    media,
-    narratives,
-    privacy: siteConfig.privacy,
-    precomputedPublicNarratives: publicNarratives,
-    precomputedPublicMedia: publicMedia ?? [],
-    precomputedLivingIds: publicLivingIds,
-    precomputedLivingNameMatcher: publicLivingNameMatcher,
-  });
-
-  // 7. Non-breaking tree-hygiene diagnostics (fail only when --strict-hygiene is enabled).
   const strictHygiene = Boolean(options.strictHygiene);
   const strictPronunciation = Boolean(options.strictPronunciation);
   const strictExternalMedia = Boolean(options.strictExternalMedia);
   const strictTrackedMedia = Boolean(options.strictTrackedMedia);
   const strictBrandkit = Boolean(options.strictBrandkit);
   const strictExtensionCss = Boolean(options.strictExtensionCss);
-  const hygiene = analyzeTreeHygiene({ people, events, kinship });
 
-  // 8. Built-in pronunciation check + site plugin verifyChecks.
-  const verifyCheckCtx: KinloomVerifyCheckContext = {
-    repoDir,
-    dataDir,
-    siteConfig,
-    people,
-    events,
-    places,
-    sources,
-    kinship,
-    media,
-    narratives,
-    strictHygiene,
-    strictPronunciation,
-  };
-  const pronunciationCheck = await runRegisteredCheck(
-    'builtin',
-    createPronunciationVerifyCheck(),
-    verifyCheckCtx
-  );
+  try {
+    // 0. Reject duplicate entity IDs and unknown top-level YAML keys across all 6 entity collections.
+    duplicateIdsCheck = checkDuplicateEntityIds(archive);
+    unknownKeysCheck = checkUnknownYamlKeys(archive.yamlTexts, archive.parsedYamlCollections);
 
-  // 9. External media/audio URL CSP check (warnings by default; fail with --strict-external-media or --strict).
-  const externalMedia = scanExternalMediaUrls(archive);
+    // 1. Validate narrative inline citations against known source and media IDs.
+    const sourceIds = new Set<string>();
+    for (const src of sources) {
+      sourceIds.add(src.id);
+    }
+    const mediaIds = new Set<string>();
+    for (const item of media) {
+      mediaIds.add(item.id);
+    }
+    const citationErrors = validateNarrativeCitations(narratives, sourceIds, mediaIds);
+    citations = {
+      ok: citationErrors.length === 0,
+      narrativesChecked: narratives.length,
+      errors: citationErrors,
+    };
 
-  // 10. Tracked Git binary audio/video check (warnings by default; fail with --strict-tracked-media or --strict).
-  const trackedMedia = scanTrackedBinaryMedia(repoDir);
+    // 2. Validate place coordinates.
+    placesCheck = validatePlaceCoordinates(places);
 
-  // 11. Brandkit manifest and asset drift check (warnings by default; fail with --strict-brandkit or --strict).
-  const brandkitManifest = checkBrandkitManifest(repoDir, siteConfig);
+    // 3. Scan every data/*.yaml file for SSN patterns.
+    ssnCheck = scanYamlFilesForSsns(archive.yamlTexts);
 
-  // 12. Extension stylesheet theme-token check (warnings by default; fail with --strict-extension-css or --strict).
-  const extensionThemeTokens = checkExtensionThemeTokens(repoDir);
+    // 4. Run dual-mode compilation (private and public) via @kinloom/core.
+    //    Input entities were just schema-validated by loadVerifyArchive and placesCheck validates coordinate bounds.
+    const {
+      result: dualCompileResult,
+      publicNarratives,
+      publicMedia,
+      publicLivingIds,
+      publicLivingNameMatcher,
+    } = runDualCompileCheckWithArtifacts(archive, {
+      skipBundleRevalidation: placesCheck.ok,
+    });
+    compileCheck = dualCompileResult;
 
-  let pluginDiscoveryWarnings: string[] = [];
-  let resolvedPluginVerifyChecks = resolvePluginCommands(options.plugins ?? []);
-  if (options.plugins === undefined) {
-    const discovered = await discoverSiteCliPlugins(repoDir);
-    resolvedPluginVerifyChecks = resolvePluginCommands(discovered.plugins);
-    pluginDiscoveryWarnings = discovered.warnings;
-  }
-  const pluginChecks: ExecutedPluginCheckResult[] = [];
-  for (const reg of resolvedPluginVerifyChecks.verifyChecks) {
-    pluginChecks.push(await runRegisteredCheck(reg.pluginId, reg.check, verifyCheckCtx));
+    // 6. Living names on text that public export keeps (reusing already-scrubbed public narratives, media,
+    //    living classification, and compiled living-name matcher).
+    livingNames = scanPublicLivingNames({
+      people,
+      events,
+      sources,
+      media,
+      narratives,
+      privacy: siteConfig.privacy,
+      precomputedPublicNarratives: publicNarratives,
+      precomputedPublicMedia: publicMedia ?? [],
+      precomputedLivingIds: publicLivingIds,
+      precomputedLivingNameMatcher: publicLivingNameMatcher,
+    });
+
+    // 7. Non-breaking tree-hygiene diagnostics (fail only when --strict-hygiene is enabled).
+    hygiene = analyzeTreeHygiene({ people, events, kinship });
+
+    // 9. External media/audio URL CSP check (warnings by default; fail with --strict-external-media or --strict).
+    externalMedia = scanExternalMediaUrls(archive);
+
+    // 11. Brandkit manifest and asset drift check (warnings by default; fail with --strict-brandkit or --strict).
+    brandkitManifest = checkBrandkitManifest(repoDir, siteConfig);
+
+    // 12. Extension stylesheet theme-token check (warnings by default; fail with --strict-extension-css or --strict).
+    extensionThemeTokens = checkExtensionThemeTokens(repoDir);
+
+    // 8. Built-in pronunciation check + site plugin verifyChecks.
+    const verifyCheckCtx: KinloomVerifyCheckContext = {
+      repoDir,
+      dataDir,
+      siteConfig,
+      people,
+      events,
+      places,
+      sources,
+      kinship,
+      media,
+      narratives,
+      strictHygiene,
+      strictPronunciation,
+    };
+    const pronunciationCheckPromise = runRegisteredCheck(
+      'builtin',
+      createPronunciationVerifyCheck(),
+      verifyCheckCtx
+    );
+
+    // 5, 8, 10, & plugin discovery: await all background I/O checks together.
+    let discoveredPlugins: Awaited<typeof discoveredPluginsPromise>;
+    [mediaCheck, trackedMedia, pronunciationCheck, discoveredPlugins] = await Promise.all([
+      mediaCheckPromise,
+      trackedMediaPromise,
+      pronunciationCheckPromise,
+      discoveredPluginsPromise,
+    ]);
+
+    let resolvedPluginVerifyChecks = resolvePluginCommands(options.plugins ?? []);
+    if (discoveredPlugins !== null) {
+      resolvedPluginVerifyChecks = resolvePluginCommands(discoveredPlugins.plugins);
+      pluginDiscoveryWarnings = discoveredPlugins.warnings;
+    }
+
+    pluginChecks = await Promise.all(
+      resolvedPluginVerifyChecks.verifyChecks.map((reg) =>
+        runRegisteredCheck(reg.pluginId, reg.check, verifyCheckCtx)
+      )
+    );
+  } catch (error) {
+    await Promise.allSettled(backgroundPromises);
+    throw error;
   }
 
   const { warnings, errors } = collectVerifyDiagnostics({

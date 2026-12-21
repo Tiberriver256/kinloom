@@ -152,6 +152,15 @@ export interface DiscussionStore {
     entityType: DiscussionEntityType,
     entityId: string
   ): Promise<readonly StoredDiscussionThreadWithComments[]>;
+  /**
+   * Batch-lists active (non-deleted) discussion threads and comments across multiple entities
+   * of the same `entityType`, sorted deterministically by `created_at ASC`.
+   * Raw store output (callers must enforce living-person privacy filtering).
+   */
+  listThreadsForEntities?(
+    entityType: DiscussionEntityType,
+    entityIds: readonly string[]
+  ): Promise<readonly StoredDiscussionThreadWithComments[]>;
   getThreadById(threadId: string): Promise<StoredDiscussionThreadWithComments | null>;
   getCommentById(commentId: string): Promise<StoredDiscussionComment | null>;
   countRecentCommentsByAuthor(authorId: string, sinceIso: string): Promise<number>;

@@ -18,6 +18,7 @@ import {
   getMediaPersonIds,
   inferLegacyChangeKind,
   isChangeKind,
+  type LinkedNarrativeMetadataRow,
   type MediaItem,
   normalizeMediaReferencePath,
   type PrefetchedWriteContext,
@@ -54,6 +55,7 @@ import {
 import {
   mapEntityRow,
   mapKinshipRow,
+  mapLinkedNarrativeRow,
   mapRevisionBatchRow,
   mapRevisionRow,
   type NonKinshipEntityType,
@@ -61,6 +63,7 @@ import {
   parseDbEntityTypeCountRow,
   parseDbHeadRevisionRow,
   parseDbKinshipRow,
+  parseDbLinkedNarrativeRow,
   parseDbLivingPersonDeltaRow,
   parseDbLivingPersonProjectionRow,
   parseDbRevisionBatchRow,
@@ -1223,6 +1226,61 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       .all<unknown>();
 
     return this.parsePortraitMediaRows(res.results, personId);
+  }
+
+  async listLinkedNarrativesForPerson(personId: string): Promise<readonly LinkedNarrativeMetadataRow[]> {
+    const res = await prepareD1Statement(
+      this.db,
+      `SELECT entity_id,
+              slug,
+              current_revision_id,
+              has_primary_source,
+              deleted_at,
+              updated_at,
+              CASE
+                WHEN json_type(data_json, '$.subject_person_id') = 'text'
+                THEN json_extract(data_json, '$.subject_person_id')
+                ELSE NULL
+              END AS subject_person_id,
+              CASE
+                WHEN json_type(data_json, '$.person_ids') = 'array'
+                THEN json_extract(data_json, '$.person_ids')
+                ELSE NULL
+              END AS person_ids_json,
+              CASE
+                WHEN json_type(data_json, '$.event_ids') = 'array'
+                THEN json_extract(data_json, '$.event_ids')
+                ELSE NULL
+              END AS event_ids_json,
+              CASE
+                WHEN json_type(data_json, '$.living_redacted') = 'true'
+                THEN 1
+                ELSE 0
+              END AS living_redacted
+         FROM entities
+        WHERE entity_type = 'narrative'
+          AND deleted_at IS NULL
+          AND (
+            (
+              json_type(data_json, '$.subject_person_id') = 'text'
+              AND trim(json_extract(data_json, '$.subject_person_id'), ' ' || char(9, 10, 11, 12, 13)) = ?
+            )
+            OR (
+              json_type(data_json, '$.person_ids') = 'array'
+              AND EXISTS (
+                SELECT 1
+                  FROM json_each(data_json, '$.person_ids')
+                 WHERE type = 'text'
+                   AND trim(value, ' ' || char(9, 10, 11, 12, 13)) = ?
+              )
+            )
+          )
+        ORDER BY entity_id`
+    )
+      .bind(personId, personId)
+      .all<unknown>();
+
+    return res.results.map((rawRow) => mapLinkedNarrativeRow(parseDbLinkedNarrativeRow(rawRow)));
   }
 
   async loadActiveEntitiesByTypes(

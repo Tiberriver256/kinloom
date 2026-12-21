@@ -4,6 +4,7 @@ import {
   mapEntityRow,
   mapInviteRow,
   mapKinshipRow,
+  mapLinkedNarrativeRow,
   mapMagicLinkRow,
   mapRevisionRow,
   mapTalkRow,
@@ -11,6 +12,7 @@ import {
   parseDbEntityRow,
   parseDbHeadRevisionRow,
   parseDbKinshipRow,
+  parseDbLinkedNarrativeRow,
   parseDbReturningRevisionIdRow,
   parseDbReturningRevisionPairRow,
 } from './rowMappers.js';
@@ -200,5 +202,43 @@ describe('D1 rowMappers validation and domain mapping behaviors', () => {
         revoked_at: null,
       }).scope
     ).toBe('write_batch');
+
+    expect(() => parseDbLinkedNarrativeRow(null)).toThrow(/linked narrative row object/);
+    const linkedRaw = parseDbLinkedNarrativeRow({
+      entity_id: 'nar_1',
+      slug: 'family-story',
+      current_revision_id: 7,
+      has_primary_source: 1,
+      deleted_at: null,
+      updated_at: '2026-01-01T00:00:00Z',
+      subject_person_id: 'per_1',
+      person_ids_json: JSON.stringify(['per_1', 42, 'per_2']),
+      event_ids_json: '{"not":"an-array"}',
+      living_redacted: 0,
+    });
+    expect(mapLinkedNarrativeRow(linkedRaw)).toEqual({
+      entity_id: 'nar_1',
+      slug: 'family-story',
+      current_revision_id: 7,
+      has_primary_source: true,
+      deleted_at: null,
+      updated_at: '2026-01-01T00:00:00Z',
+      subject_person_id: 'per_1',
+      person_ids: ['per_1', 'per_2'],
+      event_ids: [],
+      living_redacted: false,
+    });
+    expect(
+      mapLinkedNarrativeRow({
+        ...linkedRaw,
+        person_ids_json: null,
+        event_ids_json: '{bad-json',
+        living_redacted: 1,
+      })
+    ).toMatchObject({
+      person_ids: [],
+      event_ids: [],
+      living_redacted: true,
+    });
   });
 });

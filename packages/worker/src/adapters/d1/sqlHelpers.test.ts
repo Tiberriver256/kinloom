@@ -26,6 +26,7 @@ describe('d1 sqlHelpers seam', () => {
       '\u0080\u07ff',
       '\u0800\ud7ff\ue000\uffff',
       'café naïve résumé Ω λ',
+      'Åsa Lindström, Willem van der Meer, Łukasz Świątek-Żółć',
       '家族の記録 — 1880年 €',
       '🌳📜𝄞👨‍👩‍👧‍👦',
       '\ud800',

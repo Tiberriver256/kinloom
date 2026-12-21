@@ -103,6 +103,24 @@ export interface ActiveEntitiesByTypesResult {
   entities: readonly StoredEntityRow[];
 }
 
+/**
+ * Lightweight projection of an active (non-deleted) `narrative` row linked to a person,
+ * omitting `body_md` prose while retaining metadata required for privacy checks and revision tracking.
+ * Raw store output (unfiltered for living-person privacy; callers must apply living-person redaction).
+ */
+export interface LinkedNarrativeMetadataRow {
+  readonly entity_id: string;
+  readonly slug: string | null;
+  readonly current_revision_id: RevisionId;
+  readonly has_primary_source: boolean;
+  readonly deleted_at: string | null;
+  readonly updated_at: string;
+  readonly subject_person_id: string | null;
+  readonly person_ids: readonly string[];
+  readonly event_ids: readonly string[];
+  readonly living_redacted: boolean;
+}
+
 export interface ActiveEntityCountsResult {
   head_revision_id: RevisionId;
   person: number;

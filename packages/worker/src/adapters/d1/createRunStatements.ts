@@ -34,46 +34,36 @@ function resolveOpIncludeInDigestInt(
   return resolved ? 1 : 0;
 }
 
-type ParsedKinshipEdge = ReturnType<typeof parseEntityPayload<'kinship_edge'>>;
+type PreparedCreateProjectionRow =
+  | {
+      readonly kind: 'entity';
+      readonly row: readonly [string, string, string | null, string | null];
+    }
+  | {
+      readonly kind: 'kinship';
+      readonly row: readonly [string, string, string, string, string | null, string | null];
+    };
 
 function pushChunkCreateProjectionStatements(
   db: D1Database,
   params: {
-    chunkOps: readonly AtomicMutationOp[];
-    chunkStart: number;
-    parsedKinshipEdges: ReadonlyMap<number, ParsedKinshipEdge>;
+    chunkProjectionRows: readonly PreparedCreateProjectionRow[];
     nowIso: string;
     statements: D1PreparedStatement[];
   }
 ): void {
-  const { chunkOps, chunkStart, parsedKinshipEdges, nowIso, statements } = params;
-  if (chunkOps.length === 0) {
-    return;
-  }
-
+  const { chunkProjectionRows, nowIso, statements } = params;
   const entityRows: unknown[] = [];
   const kinshipRows: unknown[] = [];
-  for (const [offset, op] of chunkOps.entries()) {
-    const deletedAt = op.soft_delete === true ? nowIso : null;
-    if (op.entity_type === 'kinship_edge') {
-      const edge = parsedKinshipEdges.get(chunkStart + offset);
-      if (!edge) {
-        throw new Error(`Missing parsed kinship_edge payload for '${op.entity_id}'.`);
-      }
-      kinshipRows.push([
-        op.entity_id,
-        edge.from,
-        edge.to,
-        edge.relation,
-        edge.family_xref ?? null,
-        deletedAt,
-      ]);
+  for (const item of chunkProjectionRows) {
+    if (item.kind === 'kinship') {
+      kinshipRows.push(item.row);
     } else {
-      entityRows.push([op.entity_type, op.entity_id, resolveSlugForOp(op).value, deletedAt]);
+      entityRows.push(item.row);
     }
   }
 
-  const revisionWindowSpan = chunkOps.length - 1;
+  const revisionWindowSpan = chunkProjectionRows.length - 1;
 
   for (const rowsJson of chunkJsonArray(entityRows)) {
     statements.push(
@@ -161,14 +151,24 @@ export function pushCreateRunStatements(
     return;
   }
   const afterJsons = new Array<string>(ops.length);
-  const parsedKinshipEdges = new Map<number, ParsedKinshipEdge>();
+  const projectionRows = new Array<PreparedCreateProjectionRow>(ops.length);
   for (const [i, op] of ops.entries()) {
     const afterJson = op.after_json;
     if (!afterJson) {
       throw new Error(`Create ${op.entity_type} operation requires after_json.`);
     }
+    const deletedAt = op.soft_delete === true ? nowIso : null;
     if (op.entity_type === 'kinship_edge') {
-      parsedKinshipEdges.set(i, parseEntityPayload('kinship_edge', afterJson));
+      const edge = parseEntityPayload('kinship_edge', afterJson);
+      projectionRows[i] = {
+        kind: 'kinship',
+        row: [op.entity_id, edge.from, edge.to, edge.relation, edge.family_xref ?? null, deletedAt],
+      };
+    } else {
+      projectionRows[i] = {
+        kind: 'entity',
+        row: [op.entity_type, op.entity_id, resolveSlugForOp(op).value, deletedAt],
+      };
     }
     afterJsons[i] = JSON.stringify(afterJson);
   }
@@ -251,9 +251,7 @@ export function pushCreateRunStatements(
         );
       }
       pushChunkCreateProjectionStatements(db, {
-        chunkOps,
-        chunkStart: chunk.start,
-        parsedKinshipEdges,
+        chunkProjectionRows: projectionRows.slice(chunk.start, chunk.start + chunk.count),
         nowIso,
         statements,
       });
@@ -325,9 +323,7 @@ export function pushCreateRunStatements(
         );
       }
       pushChunkCreateProjectionStatements(db, {
-        chunkOps,
-        chunkStart: chunk.start,
-        parsedKinshipEdges,
+        chunkProjectionRows: projectionRows.slice(chunk.start, chunk.start + chunk.count),
         nowIso,
         statements,
       });

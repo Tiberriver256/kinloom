@@ -1024,4 +1024,214 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
       await mf.dispose();
     }
   }, 30_000);
+
+  it('commits multi-chunk mixed UTF-8 creates with identical D1/InMemory parity, rolls back duplicate create conflicts atomically, and uses idx_revisions_entity_history', async () => {
+    const mf = createMiniflareWorker({
+      d1Databases: {
+        DB_MULTI_CREATE: 'kinloom-diff-multi-create-db',
+      },
+    });
+
+    try {
+      const db = (await mf.getD1Database('DB_MULTI_CREATE')) as unknown as D1Database;
+      await applySqlScript(db, INITIAL_MIGRATION_SQL);
+
+      const siteConfig = createSyntheticSiteConfig();
+      const memRepo = createInMemoryServerPorts(siteConfig).repository;
+      const d1Repo = createD1ArchiveRepository(db);
+
+      // Verify EXPLAIN QUERY PLAN uses json_each as outer loop and probes idx_revisions_entity_history
+      const planRes = await db
+        .prepare(
+          `EXPLAIN QUERY PLAN
+           INSERT INTO entities (
+             entity_type, entity_id, slug, data_json, current_revision_id,
+             has_primary_source, deleted_at, updated_at
+           )
+           SELECT j.entity_type, j.entity_id, j.slug, r.after_json, r.revision_id,
+                  r.has_primary_source, j.deleted_at, ?
+           FROM (
+             SELECT json_extract(value, '$[0]') AS entity_type,
+                    json_extract(value, '$[1]') AS entity_id,
+                    json_extract(value, '$[2]') AS slug,
+                    json_extract(value, '$[3]') AS deleted_at
+             FROM json_each(?)
+           ) AS j
+           CROSS JOIN revisions AS r
+             ON r.entity_type = j.entity_type
+            AND r.entity_id = j.entity_id
+          WHERE r.revision_id BETWEEN (SELECT MAX(revision_id) FROM revisions) - ?
+                                  AND (SELECT MAX(revision_id) FROM revisions)`
+        )
+        .bind('2026-06-12T12:00:00.000Z', '[]', 0)
+        .all<{ detail?: string }>();
+      const planText = planRes.results.map((r) => String(r.detail ?? '')).join('\n');
+      expect(planText).toMatch(/SCAN json_each/i);
+      expect(planText).toMatch(/SEARCH r USING INDEX idx_revisions_entity_history/i);
+
+      const author = {
+        author_id: 'usr_utf8',
+        author_name: 'Åsa Lindström',
+        author_type: 'agent' as const,
+      };
+      const utf8Pad = 'Åsa Lindström • Łukasz Świątek-Żółć • 家族🌳 '.repeat(6_000);
+      const p1 = {
+        ...makePerson(101, 1875, false, 'Lindström'),
+        full_name: 'Åsa Lindström',
+        given_name: 'Åsa',
+        notes: utf8Pad,
+      };
+      const p2 = {
+        ...makePerson(102, 1899, false, 'Świątek-Żółć'),
+        full_name: 'Łukasz Świątek-Żółć',
+        given_name: 'Łukasz',
+        notes: utf8Pad,
+      };
+      const p3 = {
+        ...makePerson(103, 1922, false, 'van der Meer'),
+        full_name: 'Willem van der Meer',
+        given_name: 'Willem',
+        notes: utf8Pad,
+      };
+      const p4Deleted = {
+        ...makePerson(104, 1850, false, 'Klooster'),
+        full_name: 'Hendrik Klooster',
+        given_name: 'Hendrik',
+        notes: utf8Pad,
+      };
+
+      const multiChunkParams = {
+        batch_id: null,
+        author,
+        nowIso: '2026-06-12T12:00:00.000Z',
+        operations: [
+          {
+            entity_type: 'person' as const,
+            entity_id: p1.id,
+            slug: p1.slug,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Multi-chunk UTF-8 seed',
+            has_primary_source: true,
+            before_json: null,
+            after_json: p1,
+          },
+          {
+            entity_type: 'kinship_edge' as const,
+            entity_id: 'edge_utf8_1',
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Multi-chunk UTF-8 seed',
+            has_primary_source: true,
+            before_json: null,
+            after_json: { from: p1.id, to: p2.id, relation: 'parent', family_xref: '@F101@' },
+          },
+          {
+            entity_type: 'person' as const,
+            entity_id: p2.id,
+            slug: p2.slug,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Multi-chunk UTF-8 seed',
+            has_primary_source: true,
+            before_json: null,
+            after_json: p2,
+          },
+          {
+            entity_type: 'person' as const,
+            entity_id: p3.id,
+            slug: p3.slug,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Multi-chunk UTF-8 seed',
+            has_primary_source: true,
+            before_json: null,
+            after_json: p3,
+          },
+          {
+            entity_type: 'kinship_edge' as const,
+            entity_id: 'edge_utf8_2',
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Multi-chunk UTF-8 seed',
+            has_primary_source: true,
+            before_json: null,
+            after_json: { from: p2.id, to: p3.id, relation: 'parent', family_xref: '@F102@' },
+          },
+          {
+            entity_type: 'person' as const,
+            entity_id: p4Deleted.id,
+            slug: p4Deleted.slug,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Multi-chunk UTF-8 seed',
+            has_primary_source: true,
+            soft_delete: true,
+            before_json: null,
+            after_json: p4Deleted,
+          },
+        ],
+      };
+
+      const memRes = await memRepo.commitAtomicMutations(multiChunkParams);
+      const d1Res = await d1Repo.commitAtomicMutations(multiChunkParams);
+      expect(memRes).toEqual(d1Res);
+      expect(d1Res.kind).toBe('committed');
+      if (d1Res.kind === 'committed') {
+        expect(d1Res.head_revision_id).toBe(asRevisionId(6));
+        expect(d1Res.revisions.map((r) => r.revision_id)).toEqual([1, 2, 3, 4, 5, 6]);
+      }
+
+      const memSnap = await memRepo.loadActiveSnapshot();
+      const d1Snap = await d1Repo.loadActiveSnapshot();
+      expect(d1Snap).toEqual(memSnap);
+      expect(d1Snap.entities.find((e) => e.entity_id === p1.id)?.data).toEqual(p1);
+      expect(d1Snap.entities.find((e) => e.entity_id === p2.id)?.data).toEqual(p2);
+      expect(d1Snap.entities.find((e) => e.entity_id === p3.id)?.data).toEqual(p3);
+      expect(d1Snap.kinship.map((k) => [k.edge_id, k.current_revision_id])).toEqual([
+        ['edge_utf8_1', 2],
+        ['edge_utf8_2', 5],
+      ]);
+
+      // Duplicate entity_id in the same create batch must roll back atomically with zero partial inserts
+      const pDupNew = makePerson(105, 1910, false, 'DupNew');
+      const dupParams = {
+        batch_id: null,
+        author,
+        nowIso: '2026-06-12T12:05:00.000Z',
+        operations: [
+          {
+            entity_type: 'person' as const,
+            entity_id: pDupNew.id,
+            slug: pDupNew.slug,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Duplicate batch rollback check',
+            has_primary_source: false,
+            before_json: null,
+            after_json: pDupNew,
+          },
+          {
+            entity_type: 'person' as const,
+            entity_id: pDupNew.id,
+            slug: 'dup-new-2',
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Duplicate batch rollback check',
+            has_primary_source: false,
+            before_json: null,
+            after_json: { ...pDupNew, slug: 'dup-new-2' },
+          },
+        ],
+      };
+      const dupMemRes = await memRepo.commitAtomicMutations(dupParams);
+      const dupD1Res = await d1Repo.commitAtomicMutations(dupParams);
+      expect(dupMemRes.kind).toBe('conflict');
+      expect(dupD1Res.kind).toBe('conflict');
+      expect(await d1Repo.getHeadRevisionId()).toBe(asRevisionId(6));
+      expect(await d1Repo.getEntity('person', pDupNew.id)).toBeNull();
+    } finally {
+      await mf.dispose();
+    }
+  }, 30_000);
 });
