@@ -6,7 +6,24 @@ import appCss from './app.css?url';
 import GuideSearchDialog from './components/GuideSearchDialog.js';
 import { withBasePath } from './lib/basePath.js';
 
-export const links: Route.LinksFunction = () => [{ rel: 'stylesheet', href: appCss }];
+export const links: Route.LinksFunction = () => [
+  { rel: 'stylesheet', href: appCss },
+  { rel: 'icon', href: withBasePath('/favicon.ico'), sizes: '48x48' },
+  {
+    rel: 'icon',
+    type: 'image/svg+xml',
+    media: '(prefers-color-scheme: light)',
+    href: withBasePath('/favicon-light.svg'),
+  },
+  {
+    rel: 'icon',
+    type: 'image/svg+xml',
+    media: '(prefers-color-scheme: dark)',
+    href: withBasePath('/favicon-dark.svg'),
+  },
+  { rel: 'icon', type: 'image/svg+xml', href: withBasePath('/favicon.svg') },
+  { rel: 'apple-touch-icon', sizes: '180x180', href: withBasePath('/apple-touch-icon.png') },
+];
 
 export function Layout({ children }: { readonly children: React.ReactNode }) {
   return (
@@ -14,6 +31,8 @@ export function Layout({ children }: { readonly children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="theme-color" content="#F5EFE2" media="(prefers-color-scheme: light)" />
+        <meta name="theme-color" content="#1B2A41" media="(prefers-color-scheme: dark)" />
         <Meta />
         <Links />
       </head>
