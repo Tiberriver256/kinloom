@@ -7,6 +7,7 @@ import {
   parseKinloomConfig,
   type StoredEntityRecord,
   type StoredEntityRow,
+  storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
@@ -647,5 +648,230 @@ describe('resolveInvitePreviewDestination', () => {
     expect(receivedLivingPattern).toBeInstanceOf(RegExp);
     expect(getLivingCalls).toBe(1);
     expect(getEntitiesBatchCalls).toBe(0);
+  });
+
+  it('resolves compiled specialty stories without a narrative record via assetHandler while failing closed on living or soft-deleted stories', async () => {
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    const repo = ports.repository;
+
+    await repo.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        author_type: 'human' as const,
+      },
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-deceased',
+          slug: 'sidney-jones',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-deceased',
+            slug: 'sidney-jones',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            is_living: false,
+            birth_edtf: '1875-03-10',
+            death_edtf: '1945-08-22',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed deceased ancestor',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-living',
+          slug: 'alex-garcia',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-living',
+            slug: 'alex-garcia',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            is_living: true,
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed living relative',
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'story-deleted',
+          slug: 'deleted-specialty-story',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'story-deleted',
+            slug: 'deleted-specialty-story',
+            title: 'Deleted Specialty Story',
+            summary: 'Will be soft-deleted.',
+            body_md: 'Notes.',
+            person_ids: ['p-deceased'],
+            place_ids: [],
+            source_ids: [],
+          },
+          summary: 'Seed narrative to delete',
+        },
+      ],
+    });
+
+    const deletedNar = await repo.getEntity('narrative', 'story-deleted');
+    await repo.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        author_type: 'human' as const,
+      },
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'delete',
+          entity_type: 'narrative',
+          entity_id: 'story-deleted',
+          slug: 'deleted-specialty-story',
+          expected_parent_revision_id: deletedNar?.current_revision_id ?? null,
+          has_primary_source: false,
+          before_json: deletedNar ? storedRecordToEntityPayload(deletedNar) : null,
+          after_json: deletedNar ? storedRecordToEntityPayload(deletedNar) : null,
+          summary: 'Soft-delete narrative',
+        },
+      ],
+    });
+
+    const compiledStories: Record<string, Record<string, unknown>> = {
+      'prairie-crossing': {
+        schemaVersion: 1,
+        format: 'scroll',
+        id: 'story-prairie-crossing',
+        slug: 'prairie-crossing',
+        personId: 'p-deceased',
+        title: 'Prairie Crossing',
+        summary: 'A compiled specialty story with no narrative entity.',
+        citations: [],
+        beats: [
+          {
+            id: 'b1',
+            key: 'b1',
+            title: 'Departure',
+            body: 'Heading west in 1882.',
+            caption: '1882 departure',
+            citationIds: [],
+          },
+        ],
+      },
+      'living-subject-story': {
+        schemaVersion: 1,
+        format: 'scroll',
+        id: 'story-living-subject',
+        slug: 'living-subject-story',
+        personId: 'p-living',
+        title: 'Modern Travels',
+        summary: 'About a living relative.',
+        citations: [],
+        beats: [
+          {
+            id: 'b1',
+            key: 'b1',
+            title: 'Start',
+            body: 'Modern chapter.',
+            caption: 'Modern',
+            citationIds: [],
+          },
+        ],
+      },
+      'deleted-specialty-story': {
+        schemaVersion: 1,
+        format: 'scroll',
+        id: 'story-deleted',
+        slug: 'deleted-specialty-story',
+        personId: 'p-deceased',
+        title: 'Deleted Specialty Story',
+        summary: 'Matches a soft-deleted narrative.',
+        citations: [],
+        beats: [
+          {
+            id: 'b1',
+            key: 'b1',
+            title: 'Start',
+            body: 'Deleted chapter.',
+            caption: 'Deleted',
+            citationIds: [],
+          },
+        ],
+      },
+    };
+
+    const assetHandler = {
+      fetch: async (request: Request): Promise<Response> => {
+        const pathname = new URL(request.url).pathname;
+        const match = pathname.match(/^\/stories\/([^/]+)\.story\.json$/);
+        const payload = match?.[1] ? compiledStories[match[1]] : undefined;
+        if (!payload) {
+          return new Response('Not Found', { status: 404 });
+        }
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    };
+
+    const baseArgs = {
+      repository: repo,
+      siteConfig: SITE_CONFIG,
+      clock: CLOCK,
+      plugins: [] as readonly KinloomServerPlugin[],
+      ports,
+      assetHandler,
+    };
+
+    // Compiled specialty story without a narrative record resolves via assetHandler
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/stories/prairie-crossing' })
+    ).toEqual({
+      kind: 'story',
+      title: 'Prairie Crossing',
+    });
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/story/prairie-crossing' })
+    ).toEqual({
+      kind: 'story',
+      title: 'Prairie Crossing',
+    });
+
+    // Living-subject compiled story returns null
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/stories/living-subject-story' })
+    ).toBeNull();
+
+    // Soft-deleted story returns null
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/stories/deleted-specialty-story' })
+    ).toBeNull();
+
+    // Missing story returns null
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/stories/nonexistent-story' })
+    ).toBeNull();
   });
 });

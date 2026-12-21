@@ -127,6 +127,31 @@ export interface BuildRecipeJsonLdOptions {
   readonly imageUrl?: string | undefined;
 }
 
+export interface SeoStoryJsonLdInput {
+  readonly title: string;
+  readonly description?: string | null | undefined;
+  readonly publishedAt?: string | null | undefined;
+  /** Pre-filtered story author display name (omitted when matching a living person or `'Living'`). */
+  readonly author?: string | null | undefined;
+  /** Optional raw person record for story author attribution; evaluated fail-closed via `isPersonPubliclyIndexable`. */
+  readonly authorPerson?: RawPerson | null | undefined;
+  /** Optional raw person record for the story subject; evaluated fail-closed via `isPersonPubliclyIndexable`. */
+  readonly subjectPerson?: RawPerson | null | undefined;
+  /** Optional living-person name scrubber pattern applied defensively to text and author fields. */
+  readonly livingNamePattern?: RegExp | null | undefined;
+  /** True when the story was redacted for living-person privacy; forces `null` return and `WebSite` fallback. */
+  readonly redacted?: boolean | undefined;
+}
+
+export interface BuildArticleJsonLdOptions {
+  readonly story: SeoStoryJsonLdInput;
+  readonly canonicalUrl: string;
+  readonly siteConfig?: KinloomSiteConfig | null | undefined;
+  readonly privacyConfig?: Partial<PrivacyConfig> | undefined;
+  readonly referenceYear?: number | undefined;
+  readonly imageUrl?: string | undefined;
+}
+
 export interface BuildRouteJsonLdOptions {
   readonly siteConfig?: KinloomSiteConfig | null | undefined;
   readonly route: SeoRouteDescriptor;
@@ -134,12 +159,14 @@ export interface BuildRouteJsonLdOptions {
   readonly person?: RawPerson | null | undefined;
   readonly place?: Place | null | undefined;
   readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
+  readonly story?: SeoStoryJsonLdInput | null | undefined;
   readonly privacyConfig?: Partial<PrivacyConfig> | undefined;
   readonly referenceYear?: number | undefined;
   readonly imageUrl?: string | undefined;
 }
 
 const ISO_DATE_PATTERN = /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/;
+const ISO_DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /**
  * Validates and normalizes an absolute `http://` or `https://` base URL, stripping
@@ -364,6 +391,17 @@ function toSchemaIsoDate(edtf: string | null | undefined): string | null {
   }
   const year = edtfYear(trimmed);
   return year !== null ? String(year) : null;
+}
+
+function toSchemaIsoDateTime(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (ISO_DATETIME_PATTERN.test(trimmed) && Number.isFinite(Date.parse(trimmed))) {
+    return trimmed;
+  }
+  return toSchemaIsoDate(trimmed);
 }
 
 /**
@@ -774,13 +812,93 @@ export function buildRecipeJsonLd(options: BuildRecipeJsonLdOptions): Record<str
 }
 
 /**
+ * Builds a Schema.org `Article` JSON-LD object for a public illustrated story route,
+ * or returns `null` when the story is redacted or has no usable headline.
+ *
+ * @remarks
+ * Living-person privacy filter: `subjectPerson` (emitted as `about`) and optional
+ * `authorPerson` are evaluated fail-closed via {@link isPersonPubliclyIndexable}.
+ * When `livingNamePattern` is supplied, living names are scrubbed from `headline` and
+ * `description`, and any `author` matching a living person is omitted.
+ */
+export function buildArticleJsonLd(options: BuildArticleJsonLdOptions): Record<string, unknown> | null {
+  const { story } = options;
+  if (story.redacted === true) {
+    return null;
+  }
+
+  const livingPattern = story.livingNamePattern ?? null;
+  const rawHeadline = story.title.trim();
+  const headline = livingPattern ? scrubLivingNames(rawHeadline, livingPattern).trim() : rawHeadline;
+  if (!headline) {
+    return null;
+  }
+
+  const rawDescription = story.description?.trim() ?? '';
+  const description =
+    rawDescription && livingPattern ? scrubLivingNames(rawDescription, livingPattern).trim() : rawDescription;
+  const imageUrl = options.imageUrl?.trim() || '';
+  const datePublished = toSchemaIsoDateTime(story.publishedAt);
+
+  const privacy = options.privacyConfig ?? options.siteConfig?.privacy;
+  const referenceYear = options.referenceYear ?? privacy?.referenceYear;
+
+  let authorName: string | null = null;
+  if (story.authorPerson) {
+    if (isPersonPubliclyIndexable(story.authorPerson, privacy, referenceYear)) {
+      const candidate = story.authorPerson.full_name.trim() || story.author?.trim() || null;
+      if (candidate && candidate.toLowerCase() !== 'living') {
+        if (!livingPattern || scrubLivingNames(candidate, livingPattern) === candidate) {
+          authorName = candidate;
+        }
+      }
+    }
+  } else if (story.author) {
+    const candidate = story.author.trim();
+    if (
+      candidate.length > 0 &&
+      candidate.toLowerCase() !== 'living' &&
+      (!livingPattern || scrubLivingNames(candidate, livingPattern) === candidate)
+    ) {
+      authorName = candidate;
+    }
+  }
+
+  let aboutName: string | null = null;
+  if (story.subjectPerson && isPersonPubliclyIndexable(story.subjectPerson, privacy, referenceYear)) {
+    const candidate = story.subjectPerson.full_name.trim();
+    if (
+      candidate.length > 0 &&
+      candidate.toLowerCase() !== 'living' &&
+      (!livingPattern || scrubLivingNames(candidate, livingPattern) === candidate)
+    ) {
+      aboutName = candidate;
+    }
+  }
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Article',
+    headline,
+    url: options.canonicalUrl,
+    ...(description ? { description } : {}),
+    ...(imageUrl ? { image: imageUrl } : {}),
+    ...(datePublished ? { datePublished } : {}),
+    ...(authorName ? { author: { '@type': 'Person', name: authorName } } : {}),
+    ...(aboutName ? { about: { '@type': 'Person', name: aboutName } } : {}),
+  };
+}
+
+/**
  * Builds route-appropriate Schema.org JSON-LD for public HTML routes (`/`, `/tree`,
- * `/map`, `/kinship`, deceased `/person/:slug`, `/place/:slug`, and `/recipes/:slug`).
+ * `/map`, `/kinship`, deceased `/person/:slug`, `/place/:slug`, `/recipes/:slug`,
+ * and `/stories/:slug`).
  *
  * @remarks
  * Living-person privacy filter: living or undated people without a death record never
- * produce `Person` JSON-LD (falling back to generic `WebSite` JSON-LD) and are omitted
- * from `Recipe` `author` attribution.
+ * produce `Person` JSON-LD (falling back to generic `WebSite` JSON-LD), are omitted
+ * from `Recipe` `author` and `Article` `author`/`about` attribution, and redacted
+ * stories fall back to generic `WebSite` JSON-LD.
  */
 export function buildRouteJsonLd(options: BuildRouteJsonLdOptions): Record<string, unknown> {
   if (options.route.kind === 'person' && options.person) {
@@ -816,6 +934,20 @@ export function buildRouteJsonLd(options: BuildRouteJsonLdOptions): Record<strin
     });
     if (recipeJsonLd) {
       return recipeJsonLd;
+    }
+  }
+
+  if (options.route.kind === 'story' && options.story) {
+    const articleJsonLd = buildArticleJsonLd({
+      story: options.story,
+      canonicalUrl: options.canonicalUrl,
+      siteConfig: options.siteConfig,
+      privacyConfig: options.privacyConfig,
+      referenceYear: options.referenceYear,
+      imageUrl: options.imageUrl,
+    });
+    if (articleJsonLd) {
+      return articleJsonLd;
     }
   }
 

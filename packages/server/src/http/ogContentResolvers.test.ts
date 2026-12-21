@@ -671,4 +671,146 @@ describe('resolvePluginOgContentForRoute', () => {
     expect(leakedAttributionName?.attributedPersonName).toBeNull();
     expect(leakedAttributionName?.coverMediaKey).toBeNull();
   });
+
+  it('extracts publishedAt, safe author, and coverMediaCandidates in resolveSafeStoryForOg while redacting living slugs and authors', async () => {
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward', author_type: 'human' },
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-deceased',
+          slug: 'sidney-jones',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: makePersonData('p-deceased', 'Sidney Jones'),
+          summary: 'Seed deceased subject',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-living',
+          slug: 'alex-garcia',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: makePersonData('p-living', 'Alex Garcia', {
+            is_living: true,
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+          }),
+          summary: 'Seed living relative',
+        },
+      ],
+    });
+
+    const storiesBySlug: Record<string, Record<string, unknown>> = {
+      'homestead-letters': makeStoryPayload({
+        publishedAt: '2026-03-15',
+        author: 'Archive Steward',
+        beats: [
+          {
+            id: 'beat-1',
+            key: 'opening',
+            title: 'Opening',
+            body: 'First letter.',
+            caption: 'Cover illustration',
+            media: { asset: '/stories/assets/cover.png', alt: 'Homestead cover' },
+            citationIds: [],
+          },
+          {
+            id: 'beat-2',
+            key: 'duplicate',
+            title: 'Duplicate',
+            body: 'Second letter.',
+            caption: 'Duplicate asset',
+            media: { asset: '/stories/assets/cover.png', alt: 'Duplicate' },
+            citationIds: [],
+          },
+          {
+            id: 'beat-3',
+            key: 'map',
+            title: 'Map',
+            body: 'Third letter.',
+            caption: 'Map scan',
+            media: { asset: 'media/harbor-map.jpg', alt: 'Harbor map' },
+            citationIds: [],
+          },
+        ],
+      }),
+      'living-author-story': makeStoryPayload({
+        id: 'nar-living-author',
+        slug: 'living-author-story',
+        title: 'Harbor Crossing',
+        author: 'Alex Garcia',
+        publishedAt: '2026-04-01T10:00:00Z',
+      }),
+      'alex-garcia-memoir': makeStoryPayload({
+        id: 'nar-living-slug',
+        slug: 'alex-garcia-memoir',
+        title: 'Harbor Memoir',
+      }),
+    };
+
+    const assetHandler: AssetHandler = {
+      fetch: async (request) => {
+        const pathname = new URL(request.url).pathname;
+        const match = pathname.match(/^\/stories\/([^/]+)\.story\.json$/);
+        const payload = match?.[1] ? storiesBySlug[match[1]] : undefined;
+        if (!payload) {
+          return new Response('Not Found', { status: 404 });
+        }
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    };
+
+    const okResult = await resolveSafeStoryForOg({
+      slug: 'homestead-letters',
+      assetHandler,
+      origin: ORIGIN,
+      entityStore: ports.repository,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(okResult.status).toBe('ok');
+    if (okResult.status === 'ok') {
+      expect(okResult.story.publishedAt).toBe('2026-03-15');
+      expect(okResult.story.author).toBe('Archive Steward');
+      expect(okResult.story.coverMediaCandidates).toEqual([
+        '/stories/assets/cover.png',
+        'media/harbor-map.jpg',
+      ]);
+    }
+
+    const livingAuthorResult = await resolveSafeStoryForOg({
+      slug: 'living-author-story',
+      assetHandler,
+      origin: ORIGIN,
+      entityStore: ports.repository,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(livingAuthorResult.status).toBe('ok');
+    if (livingAuthorResult.status === 'ok') {
+      expect(livingAuthorResult.story.author).toBeNull();
+      expect(livingAuthorResult.story.publishedAt).toBe('2026-04-01T10:00:00Z');
+    }
+
+    const livingSlugResult = await resolveSafeStoryForOg({
+      slug: 'alex-garcia-memoir',
+      assetHandler,
+      origin: ORIGIN,
+      entityStore: ports.repository,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(livingSlugResult.status).toBe('redacted');
+  });
 });
