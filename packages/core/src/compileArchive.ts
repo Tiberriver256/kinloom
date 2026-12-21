@@ -15,8 +15,7 @@ import { markTrustedArchiveBundle } from './fastCompare.js';
 import { applyCitationCleanings } from './gedcom/citations.js';
 import {
   applyPrivacyFilter,
-  collectLivingNames,
-  compileLivingNamePattern,
+  buildCompiledPrivacyContext,
   filterNarrativesForPrivacy,
   resolveEffectiveLiving,
   scrubLivingNames,
@@ -307,21 +306,16 @@ function compileArchiveInternal(
     timedEvents.sort(compareArchiveEvents);
   }
 
-  let narrativeLivingPattern: RegExp | null = null;
-  let narrativeUnlinkedLivingPattern: RegExp | null = null;
-  let publicUnlinkedTextPattern: RegExp | null = null;
-  if (mode === 'public') {
-    const unlinkedLivingNames = collectLivingNames(rawPeople, { excludeDeceasedNamesakes: true });
-    publicUnlinkedTextPattern = compileLivingNamePattern(unlinkedLivingNames);
-    if (input.narratives && input.narratives.length > 0) {
-      const allLivingNames = collectLivingNames(rawPeople);
-      narrativeLivingPattern = compileLivingNamePattern(allLivingNames);
-      narrativeUnlinkedLivingPattern =
-        unlinkedLivingNames.length === allLivingNames.length
-          ? narrativeLivingPattern
-          : publicUnlinkedTextPattern;
-    }
-  }
+  // Build shared living classification and (in public mode) compiled living-name patterns once,
+  // reusing Stage 1 / compileArchiveDual's pre-resolved `is_living` flags.
+  const privacyContext = buildCompiledPrivacyContext(rawPeople, mode, {
+    privacy,
+    referenceYear: effectiveReferenceYear,
+    preClassified: true,
+  });
+  const publicUnlinkedTextPattern = privacyContext.unlinkedEventTextPattern;
+  const narrativeLivingPattern = privacyContext.livingPattern;
+  const narrativeUnlinkedLivingPattern = privacyContext.unlinkedEventTextPattern;
 
   // Stage 3: Apply living-person privacy filter before deriving residence spans so redacted events cannot leak.
   const {
@@ -333,6 +327,7 @@ function compileArchiveInternal(
     referenceYear: effectiveReferenceYear,
     cloneInputs: false,
     sources: uniqueSources,
+    privacyContext,
   });
 
   let sortedEvents = redactedEvents;
@@ -635,6 +630,7 @@ function compileArchiveInternal(
     bundle,
     reviewFlags,
     enrichedHouseholdCount,
+    ...(mode === 'public' ? { privacyContext } : {}),
   };
 }
 

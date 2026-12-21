@@ -1,6 +1,7 @@
 import {
   type ArchiveBundle,
   ArchiveBundleSchema,
+  type CompiledLivingNameMatcher,
   collectLivingNameHitsWithMatcher,
   collectLivingNames,
   compileArchiveDual,
@@ -401,6 +402,8 @@ export function runDualCompileCheckWithArtifacts(
   result: VerifyCompileResult;
   publicNarratives: readonly Narrative[] | undefined;
   publicMedia: readonly MediaItem[] | undefined;
+  publicLivingIds: ReadonlySet<string> | undefined;
+  publicLivingNameMatcher: CompiledLivingNameMatcher | undefined;
 } {
   const compileBase = {
     people: archive.people,
@@ -432,6 +435,8 @@ export function runDualCompileCheckWithArtifacts(
     ...findDuplicateResidenceSpans(publicResult.bundle, 'public'),
   ];
 
+  const publicPrivacyContext = publicResult.privacyContext;
+
   return {
     result: {
       ok:
@@ -450,6 +455,8 @@ export function runDualCompileCheckWithArtifacts(
     },
     publicNarratives: publicResult.bundle.narratives,
     publicMedia: publicResult.bundle.media,
+    publicLivingIds: publicPrivacyContext?.livingIds,
+    publicLivingNameMatcher: publicPrivacyContext?.getLivingNameMatcher(),
   };
 }
 
@@ -479,27 +486,67 @@ export function scanPublicLivingNames(input: {
   privacy?: Partial<PrivacyConfig> | undefined;
   precomputedPublicNarratives?: readonly Narrative[] | undefined;
   precomputedPublicMedia?: readonly MediaItem[];
+  precomputedLivingIds?: ReadonlySet<string> | undefined;
+  precomputedLivingNameMatcher?: CompiledLivingNameMatcher | undefined;
 }): VerifyLivingNamesResult {
-  const livingIds = new Set<string>();
-  const livingPeople: RawPerson[] = [];
-  const deceasedPeople: RawPerson[] = [];
-  const referenceYear = input.privacy?.referenceYear ?? getCurrentReferenceYear();
-  for (let i = 0; i < input.people.length; i += 1) {
-    const person = input.people[i];
-    if (person === undefined) continue;
-    if (resolveEffectiveLiving(person, input.privacy, referenceYear)) {
-      livingIds.add(person.id);
-      livingPeople.push(person);
-    } else {
-      deceasedPeople.push(person);
+  let livingIds: ReadonlySet<string>;
+  let livingPeople: RawPerson[] | null = null;
+  let deceasedPeople: RawPerson[] | null = null;
+
+  if (input.precomputedLivingIds !== undefined) {
+    livingIds = input.precomputedLivingIds;
+    if (livingIds.size === 0) {
+      return { ok: true, hits: [] };
     }
+  } else {
+    const resolvedLivingIds = new Set<string>();
+    const resolvedLivingPeople: RawPerson[] = [];
+    const resolvedDeceasedPeople: RawPerson[] = [];
+    const referenceYear = input.privacy?.referenceYear ?? getCurrentReferenceYear();
+    for (let i = 0; i < input.people.length; i += 1) {
+      const person = input.people[i];
+      if (person === undefined) continue;
+      if (resolveEffectiveLiving(person, input.privacy, referenceYear)) {
+        resolvedLivingIds.add(person.id);
+        resolvedLivingPeople.push(person);
+      } else {
+        resolvedDeceasedPeople.push(person);
+      }
+    }
+    if (resolvedLivingPeople.length === 0) {
+      return { ok: true, hits: [] };
+    }
+    livingIds = resolvedLivingIds;
+    livingPeople = resolvedLivingPeople;
+    deceasedPeople = resolvedDeceasedPeople;
   }
 
-  if (livingPeople.length === 0) {
-    return { ok: true, hits: [] };
-  }
+  const ensurePartitionedPeople = (): { livingPeople: RawPerson[]; deceasedPeople: RawPerson[] } => {
+    if (livingPeople && deceasedPeople) {
+      return { livingPeople, deceasedPeople };
+    }
+    const lp: RawPerson[] = [];
+    const dp: RawPerson[] = [];
+    for (let i = 0; i < input.people.length; i += 1) {
+      const person = input.people[i];
+      if (person === undefined) continue;
+      if (livingIds.has(person.id)) {
+        lp.push(person);
+      } else {
+        dp.push(person);
+      }
+    }
+    livingPeople = lp;
+    deceasedPeople = dp;
+    return { livingPeople: lp, deceasedPeople: dp };
+  };
 
-  const matcher = compileLivingNameMatcher(livingPeople, deceasedPeople);
+  const matcher =
+    input.precomputedLivingNameMatcher ??
+    (() => {
+      const partitioned = ensurePartitionedPeople();
+      return compileLivingNameMatcher(partitioned.livingPeople, partitioned.deceasedPeople);
+    })();
   if (!matcher.exactPattern && matcher.derivedRules.length === 0) {
     return { ok: true, hits: [] };
   }
@@ -508,13 +555,14 @@ export function scanPublicLivingNames(input: {
   if (input.precomputedPublicNarratives !== undefined) {
     publicNarratives = input.precomputedPublicNarratives;
   } else {
+    const partitioned = ensurePartitionedPeople();
     const effectivePeople = [
-      ...livingPeople.map((person) => ({
+      ...partitioned.livingPeople.map((person) => ({
         is_living: true,
         full_name: person.full_name,
         alt_names: person.alt_names,
       })),
-      ...deceasedPeople.map((person) => ({
+      ...partitioned.deceasedPeople.map((person) => ({
         is_living: false,
         full_name: person.full_name,
         alt_names: person.alt_names,
@@ -668,11 +716,6 @@ export function scanPublicLivingNames(input: {
   }
 
   for (const event of sortByIdIfNeeded(input.events)) {
-    const titleHit = Boolean(event.title && mayMatchLivingNameMatcher(matcher, event.title));
-    const summaryHit = Boolean(event.summary && mayMatchLivingNameMatcher(matcher, event.summary));
-    if (!titleHit && !summaryHit) {
-      continue;
-    }
     let hasLivingParticipant = false;
     for (const pt of event.participants) {
       if (livingIds.has(pt.person_id)) {
@@ -681,6 +724,11 @@ export function scanPublicLivingNames(input: {
       }
     }
     if (hasLivingParticipant) {
+      continue;
+    }
+    const titleHit = Boolean(event.title && mayMatchLivingNameMatcher(matcher, event.title));
+    const summaryHit = Boolean(event.summary && mayMatchLivingNameMatcher(matcher, event.summary));
+    if (!titleHit && !summaryHit) {
       continue;
     }
     const eventMaxYear = ensureEventAndSourceYears().eventMaxYearById.get(event.id) ?? null;

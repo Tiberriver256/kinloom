@@ -1,3 +1,4 @@
+import type { CompiledPrivacyContext } from '../privacy/context.js';
 import type { KinloomSiteConfig } from '../schemas/config.js';
 import type {
   ArchiveBundle,
@@ -67,6 +68,12 @@ export interface CompileArchiveResult {
   bundle: ArchiveBundle;
   reviewFlags: string[];
   enrichedHouseholdCount: number;
+  /**
+   * Optional shared privacy classification and compiled living-name patterns built
+   * during `'public'` compilation, reusable by downstream verifiers such as
+   * `scanPublicLivingNames`.
+   */
+  privacyContext?: CompiledPrivacyContext | undefined;
 }
 
 export const ALLOWED_MANUAL_MEDIA_KINDS = new Set([

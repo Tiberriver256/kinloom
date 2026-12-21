@@ -1,4 +1,10 @@
 export {
+  type BuildCompiledPrivacyContextOptions,
+  buildCompiledPrivacyContext,
+  type CompiledPrivacyContext,
+  type PrivacyPersonSlice,
+} from './privacy/context.js';
+export {
   type CompiledLivingNameMatcher,
   type CompileLivingNameMatcherOptions,
   collectLivingNameHits,
@@ -19,7 +25,6 @@ export {
   type SourceCitingEventLike,
 } from './privacy/livingNameMatcher.js';
 export {
-  type ApplyPrivacyFilterOptions,
   assertMediaAllowedForPrivacy,
   type CollectLivingNamesOptions,
   collectLivingEventMediaUrls,
@@ -46,6 +51,7 @@ export {
   validateMediaForPrivacy,
 } from './privacy/policy.js';
 export {
+  type ApplyPrivacyFilterOptions,
   applyPrivacyFilter,
   filterMediaForPrivacy,
   filterNarrativesForPrivacy,

@@ -141,6 +141,8 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     result: compileCheck,
     publicNarratives,
     publicMedia,
+    publicLivingIds,
+    publicLivingNameMatcher,
   } = runDualCompileCheckWithArtifacts(archive, {
     skipBundleRevalidation: placesCheck.ok,
   });
@@ -148,7 +150,8 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
   // 5. Verify every media.yaml file path exists on disk under archive-media/ or media/.
   const mediaCheck = verifyMediaFilesOnDisk(repoDir, media);
 
-  // 6. Living names on text that public export keeps (reusing already-scrubbed public narratives and media).
+  // 6. Living names on text that public export keeps (reusing already-scrubbed public narratives, media,
+  //    living classification, and compiled living-name matcher).
   const livingNames = scanPublicLivingNames({
     people,
     events,
@@ -158,6 +161,8 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     privacy: siteConfig.privacy,
     precomputedPublicNarratives: publicNarratives,
     precomputedPublicMedia: publicMedia ?? [],
+    precomputedLivingIds: publicLivingIds,
+    precomputedLivingNameMatcher: publicLivingNameMatcher,
   });
 
   // 7. Non-breaking tree-hygiene diagnostics (fail only when --strict-hygiene is enabled).
