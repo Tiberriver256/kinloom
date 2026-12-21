@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   composeLanguageTag,
@@ -23,8 +23,8 @@ const suffixArb = fc.constantFrom('Jr.', 'Sr.', 'II', 'III', 'IV');
 const initialArb = fc.constantFrom('A.', 'B', 'J.', 'M', 'W.');
 
 describe('Pronunciation composition, tokenization, and disambiguation property invariants', () => {
-  it('composes hyphenated tokens, initials, and suffixes consistently across resolve and inspect', () => {
-    fc.assert(
+  it('composes hyphenated tokens, initials, and suffixes consistently across resolve and inspect', async () => {
+    await fc.assert(
       fc.property(
         alphaWordArb,
         alphaWordArb,
@@ -98,8 +98,8 @@ describe('Pronunciation composition, tokenization, and disambiguation property i
     );
   });
 
-  it('groups unmatched multi-word surnames and reports missing hyphenated sub-tokens accurately', () => {
-    fc.assert(
+  it('groups unmatched multi-word surnames and reports missing hyphenated sub-tokens accurately', async () => {
+    await fc.assert(
       fc.property(alphaWordArb, alphaWordArb, alphaWordArb, alphaWordArb, (given, subA, sur1, sur2) => {
         fc.pre(
           new Set([given.toLowerCase(), subA.toLowerCase(), sur1.toLowerCase(), sur2.toLowerCase()]).size ===
@@ -144,8 +144,8 @@ describe('Pronunciation composition, tokenization, and disambiguation property i
     );
   });
 
-  it('enforces match_full_name_contains disambiguation, precedence order, and audio invalidation on merge', () => {
-    fc.assert(
+  it('enforces match_full_name_contains disambiguation, precedence order, and audio invalidation on merge', async () => {
+    await fc.assert(
       fc.property(alphaWordArb, alphaWordArb, alphaWordArb, (given, surA, surB) => {
         fc.pre(new Set([given.toLowerCase(), surA.toLowerCase(), surB.toLowerCase()]).size === 3);
 
@@ -202,8 +202,8 @@ describe('Pronunciation composition, tokenization, and disambiguation property i
     );
   });
 
-  it('enforces place pronunciation specificity and rejects incompatible bare entries across regions', () => {
-    fc.assert(
+  it('enforces place pronunciation specificity and rejects incompatible bare entries across regions', async () => {
+    await fc.assert(
       fc.property(alphaWordArb, alphaWordArb, (city, state) => {
         fc.pre(city.toLowerCase() !== state.toLowerCase());
         const place = {

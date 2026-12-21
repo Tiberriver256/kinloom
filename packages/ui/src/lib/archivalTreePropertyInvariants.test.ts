@@ -1,5 +1,5 @@
 import type { KinshipEdge, Person } from '@kinloom/core';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   ARCHIVAL_NODE_W,
@@ -66,8 +66,8 @@ const dagFamilyArb = fc.integer({ min: 2, max: 14 }).chain((count) =>
 );
 
 describe('UI archival tree model & diagram layout property invariants', () => {
-  it('excludes redacted Living placeholders, produces finite non-overlapping coordinates, and stays deterministic across input order', () => {
-    fc.assert(
+  it('excludes redacted Living placeholders, produces finite non-overlapping coordinates, and stays deterministic across input order', async () => {
+    await fc.assert(
       fc.property(dagFamilyArb, ({ count, redactedCount, parentPairs, spousePairs }) => {
         const historicalPeople = Array.from({ length: count }, (_, idx) => makeSyntheticPerson(idx));
         const redactedPeople = Array.from({ length: redactedCount }, (_, idx) =>
@@ -267,13 +267,13 @@ describe('UI archival tree model & diagram layout property invariants', () => {
     );
   });
 
-  it('maintains monotonic semantic zoom thresholds and responsive surface preferences across viewport widths', () => {
+  it('maintains monotonic semantic zoom thresholds and responsive surface preferences across viewport widths', async () => {
     const rank: Record<ReturnType<typeof resolveSemanticZoomLevel>, number> = {
       overview: 0,
       compact: 1,
       detail: 2,
     };
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.double({ min: 0.1, max: 2.5, noNaN: true }),
         fc.double({ min: 0.1, max: 2.5, noNaN: true }),

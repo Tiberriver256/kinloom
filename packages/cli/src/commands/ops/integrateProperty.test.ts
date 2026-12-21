@@ -12,7 +12,7 @@ import {
   serializePlacesYaml,
   serializeSourcesYaml,
 } from '@kinloom/core';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
 import { INTEGRATE_YAML_FILES, INTEGRATION_RECEIPT_FILENAME, runIntegrateCommand } from './integrate.js';
 import { runIntegrateBatchCommand } from './integrate-batch.js';
@@ -170,7 +170,7 @@ describe('Property-based batch integrate & rollback atomicity (deterministic see
       'missing_source',
       'living_media'
     );
-    const samples = fc.sample(
+    const samples = await fc.sample(
       fc.record({
         birthYear: fc.integer({ min: 1850, max: 1870 }),
         eventYear: fc.integer({ min: 1880, max: 1920 }),

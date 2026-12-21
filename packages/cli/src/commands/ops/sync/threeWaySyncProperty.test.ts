@@ -1,5 +1,5 @@
 import { computeEntityDiff, type EntityPatch, type EntityPayload, type EntityType } from '@kinloom/core';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   canonicalStringify,
@@ -480,8 +480,8 @@ function referenceThreeWaySyncPlan(params: {
 }
 
 describe('3-way sync property & differential verification', () => {
-  it('differential: normalizedEntitiesEqual matches canonical normalizeSyncEntityForMerge equality across all entity types', () => {
-    fc.assert(
+  it('differential: normalizedEntitiesEqual matches canonical normalizeSyncEntityForMerge equality across all entity types', async () => {
+    await fc.assert(
       fc.property(
         entityTypeArb.chain((entityType) =>
           fc.tuple(
@@ -504,8 +504,8 @@ describe('3-way sync property & differential verification', () => {
     );
   });
 
-  it('property: mergeEntity3Way satisfies idempotence, identity, conflict-free commutativity, and living privacy monotonicity', () => {
-    fc.assert(
+  it('property: mergeEntity3Way satisfies idempotence, identity, conflict-free commutativity, and living privacy monotonicity', async () => {
+    await fc.assert(
       fc.property(
         entityTypeArb.chain((entityType) =>
           fc.tuple(
@@ -564,7 +564,7 @@ describe('3-way sync property & differential verification', () => {
     );
   });
 
-  it('differential: optimized computeSyncPlan matches unoptimized canonical 3-way oracle bit-for-bit', () => {
+  it('differential: optimized computeSyncPlan matches unoptimized canonical 3-way oracle bit-for-bit', async () => {
     const scenarioArb = fc.record({
       includeLiving: fc.boolean(),
       allowDeletes: fc.boolean(),
@@ -606,7 +606,7 @@ describe('3-way sync property & differential verification', () => {
       ),
     });
 
-    fc.assert(
+    await fc.assert(
       fc.property(scenarioArb, (scenario) => {
         const baseByType: Record<EntityType, Map<string, EntityPayload>> = {
           place: new Map(),
@@ -700,7 +700,7 @@ describe('3-way sync property & differential verification', () => {
     );
   });
 
-  it('property: 3 concurrent co-authors applying disjoint edits converge with zero lost updates in any sync order', () => {
+  it('property: 3 concurrent co-authors applying disjoint edits converge with zero lost updates in any sync order', async () => {
     const orderArb = fc.shuffledSubarray([0, 1, 2], { minLength: 3, maxLength: 3 });
     const aliasSetsArb = fc.tuple(
       fc.uniqueArray(fc.constantFrom('A1', 'A2', 'A3'), { minLength: 1, maxLength: 2 }),
@@ -708,7 +708,7 @@ describe('3-way sync property & differential verification', () => {
       fc.uniqueArray(fc.constantFrom('C1', 'C2', 'C3'), { minLength: 1, maxLength: 2 })
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(orderArb, aliasSetsArb, (syncOrder, [aliases0, aliases1, aliases2]) => {
         const seedPerson: EntityPayload = {
           id: 'per_shared',

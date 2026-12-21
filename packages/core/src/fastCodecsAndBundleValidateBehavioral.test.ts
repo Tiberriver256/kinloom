@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { CORE_SCHEMA, load as loadJsYaml } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 import {
@@ -617,7 +617,7 @@ describe('YAML fast reader, canonical emitter, and fast entity parsers', () => {
     }
   });
 
-  it('round-trips canonical and fallback values through stringifyYaml and parseYaml', () => {
+  it('round-trips canonical and fallback values through stringifyYaml and parseYaml', async () => {
     const complexValue = {
       id: 'per_bramwell_1',
       true: 'keyword-key',
@@ -653,7 +653,7 @@ describe('YAML fast reader, canonical emitter, and fast entity parsers', () => {
     expect(yamlStr('plain_value')).toBe('plain_value');
     expect(yamlStr('needs: quoting')).toBe('"needs: quoting"');
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(
           fc.record({

@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileArchive } from './compileArchive.js';
 import { type BundlePatchMutation, patchCompiledBundle } from './patchArchive.js';
@@ -463,8 +463,8 @@ function buildMutation(step: StepSpec, state: MutableArchiveState, revisionId: n
 }
 
 describe('Differential: chained & batched patchCompiledBundle() vs full compileArchive()', () => {
-  it('matches full compileArchive() identically across multi-step seeded mutation sequences in both modes', () => {
-    fc.assert(
+  it('matches full compileArchive() identically across multi-step seeded mutation sequences in both modes', async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom<BuildMode>('public', 'private'),
         fc.array(stepArb, { minLength: 2, maxLength: 6 }),

@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileArchive } from './compileArchive.js';
 import { type BundlePatchMutation, patchCompiledBundle } from './patchArchive.js';
@@ -364,7 +364,7 @@ function compileState(state: SyntheticArchiveState, mode: BuildMode, maxRevision
 }
 
 describe('patchCompiledBundle differential equivalence', () => {
-  it('property: patchCompiledBundle matches full compileArchive across all entity types, actions, and build modes', () => {
+  it('property: patchCompiledBundle matches full compileArchive across all entity types, actions, and build modes', async () => {
     const modeArb = fc.constantFrom<BuildMode>('private', 'public');
     const actionArb = fc.constantFrom<'create' | 'update' | 'delete' | 'restore' | 'revert'>(
       'create',
@@ -377,7 +377,7 @@ describe('patchCompiledBundle differential equivalence', () => {
       'person' | 'event' | 'place' | 'source' | 'media' | 'narrative' | 'kinship_edge'
     >('person', 'event', 'place', 'source', 'media', 'narrative', 'kinship_edge');
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         modeArb,
         entityKindArb,

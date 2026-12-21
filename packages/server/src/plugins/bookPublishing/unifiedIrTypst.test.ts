@@ -1,5 +1,5 @@
 import type { ArchiveBundle, KinloomSiteConfig, MediaItem, Person } from '@kinloom/core';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileBookIr } from './bookIrCompiler.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
@@ -365,7 +365,7 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
 
   it('satisfies scale, conservation, privacy, and determinism invariants across arbitrary family shapes (property-based)', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           peopleCount: fc.integer({ min: 0, max: 65 }),
           bioParagraphsPerPerson: fc.integer({ min: 0, max: 6 }),

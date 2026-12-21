@@ -28,7 +28,7 @@ import {
   parseSourcesYaml,
   type SourceRecord,
 } from '@kinloom/core';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { buildSyntheticArchetypeFixture } from '../../testing/syntheticArchetypeFixture.js';
 import { runTypstBoundedSync } from '../../testing/typstTestRunner.js';
@@ -3028,7 +3028,7 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
       });
 
       await fc.assert(
-        fc.asyncProperty(arbConfig, async ({ trimPreset, ...cfg }) => {
+        fc.property(arbConfig, async ({ trimPreset, ...cfg }) => {
           const { bundle, siteConfig, extraFiles } = buildAdversarialSyntheticBundle(cfg);
           const ir = await compileBookIr({
             bundle,

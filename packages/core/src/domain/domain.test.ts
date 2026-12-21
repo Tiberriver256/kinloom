@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileArchive } from '../compileArchive.js';
 import { parseKinloomConfig } from '../schemas/config.js';
@@ -485,8 +485,8 @@ describe('decoupled core domain algorithms', () => {
     expect(thumbs.has('per_non_portrait_only')).toBe(false);
   });
 
-  it('property: kinshipFinder connectivity is symmetric across undirected edges', () => {
-    fc.assert(
+  it('property: kinshipFinder connectivity is symmetric across undirected edges', async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...bundle.people.map((p) => p.id)),
         fc.constantFrom(...bundle.people.map((p) => p.id)),

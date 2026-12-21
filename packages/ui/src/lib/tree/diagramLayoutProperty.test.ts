@@ -1,5 +1,5 @@
 import type { ArchiveBundle, KinshipEdge, Person, Place } from '@kinloom/core';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   ARCHIVAL_NODE_H,
@@ -367,8 +367,8 @@ function polylineIntersectsRect(
 }
 
 describe('Tree layout property-based invariants (deterministic seed)', () => {
-  it('produces deterministic, finite, non-overlapping boxes and valid buses across generated family DAGs', () => {
-    fc.assert(
+  it('produces deterministic, finite, non-overlapping boxes and valid buses across generated family DAGs', async () => {
+    await fc.assert(
       fc.property(dagSpecArb, (spec) => {
         const { people, kinship } = buildSyntheticDag(spec);
 
@@ -558,14 +558,14 @@ describe('Tree layout property-based invariants (deterministic seed)', () => {
     );
   });
 
-  it('keeps lineage spotlight, search ranking, focus plans, and empty models internally consistent', () => {
+  it('keeps lineage spotlight, search ranking, focus plans, and empty models internally consistent', async () => {
     const emptyModel = buildArchivalTreeModel({ people: [], kinship: [], mode: 'full' });
     const emptyLayout = computeArchivalDiagramLayout(emptyModel);
     expect(emptyLayout.nodes).toEqual([]);
     expect(emptyLayout.bounds).toEqual({ minX: 0, maxX: 960, minY: 0, maxY: 600 });
     expect(computeLineageSpotlight({ selectedPersonId: 'per_missing', model: emptyModel })).toBeNull();
 
-    fc.assert(
+    await fc.assert(
       fc.property(dagSpecArb, (spec) => {
         const { people, kinship, placesById, bundle } = buildSyntheticDag(spec);
         const model = buildArchivalTreeModel({
@@ -656,8 +656,8 @@ describe('Tree layout property-based invariants (deterministic seed)', () => {
     ).toBe('Hide 2 other children (1 in direct line below)');
   });
 
-  it('maintains zero empty generations and non-overlapping layout for arbitrary anchorPersonId across generated DAGs', () => {
-    fc.assert(
+  it('maintains zero empty generations and non-overlapping layout for arbitrary anchorPersonId across generated DAGs', async () => {
+    await fc.assert(
       fc.property(dagSpecArb, fc.nat({ max: 100 }), (spec, anchorSeed) => {
         const { people, kinship } = buildSyntheticDag(spec);
         const visibleCandidates = people.filter((p) => p.full_name.trim() !== 'Living');

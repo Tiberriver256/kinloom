@@ -20,7 +20,7 @@ import {
   WikiWriteService,
 } from '@kinloom/server';
 import { createSyntheticSiteConfig } from '@kinloom/server/testing';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   createD1ArchiveRepository,
@@ -168,7 +168,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
 
       const siteConfig = createSyntheticSiteConfig();
 
-      const sequences = fc.sample(fc.array(opSpecArb, { minLength: 6, maxLength: 8 }), {
+      const sequences = await fc.sample(fc.array(opSpecArb, { minLength: 6, maxLength: 8 }), {
         seed: REPO_DIFF_SEED,
         numRuns: 4,
       });

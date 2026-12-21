@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../../cli/runCli.js';
 import { FAMILYSEARCH_GUIDE } from '../../../guides/records/familysearch.js';
@@ -4849,7 +4849,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     expect(oauthAncCap.calls[0]?.url).toContain('personDetails=true');
   });
 
-  it('satisfies property-based invariants for HTML stripping, year ranges, name splitting, search params, and spouse filtering', () => {
+  it('satisfies property-based invariants for HTML stripping, year ranges, name splitting, search params, and spouse filtering', async () => {
     // 1. stripHtmlTags never leaves angle-bracketed tags (including nested tags) and never double-unescapes &amp;lt;
     expect(stripHtmlTags('<i>FamilySearch</i> &amp;lt;b&amp;gt;')).toBe('FamilySearch &lt;b&gt;');
     expect(stripHtmlTags('<script<br>alert(1)')).toBe('alert(1)');
@@ -4859,7 +4859,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
         online_urls: ['<a href="https://example.org/item?q=&amp;quot;test&amp;quot;&amp;p=1">Link</a>'],
       })
     ).toEqual(['https://example.org/item?q=&quot;test&quot;&p=1']);
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(fc.stringMatching(/^[A-Za-z0-9 ,.:;()'"/-]{1,12}$/), { minLength: 1, maxLength: 6 }),
         (segments) => {
@@ -4871,7 +4871,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     );
 
     // 2. parseYearOrRange accepts valid YYYY and ordered YYYY-YYYY, rejects inverted ranges
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: 1000, max: 2099 }), fc.integer({ min: 1000, max: 2099 }), (a, b) => {
         const single = parseYearOrRange(String(a));
         expect(single).toEqual({ from: String(a), to: String(a) });
@@ -4886,7 +4886,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     );
 
     // 3. splitCombinedName + buildSearchQueryParams never emit deprecated q=
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(fc.stringMatching(/^[A-Za-z]{2,10}$/), { minLength: 1, maxLength: 4 }),
         fc.constantFrom<'records' | 'tree'>('records', 'tree'),
@@ -4907,7 +4907,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     );
 
     // 4. normalizeAncestryResponse excludes every non-numeric ascendancyNumber (e.g., "<N>-S")
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: 1, max: 128 }), (n) => {
         const res = normalizeAncestryResponse(
           {
@@ -6068,9 +6068,9 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
     expect(ancestryHelpCap.stdout.join('\n')).toContain('Ahnentafel 1..15');
   });
 
-  it('satisfies Dogfood #2 property-based invariants for catalog query clauses, SSN stripping, matched persona ARKs, and .exact=on', () => {
+  it('satisfies Dogfood #2 property-based invariants for catalog query clauses, SSN stripping, matched persona ARKs, and .exact=on', async () => {
     // 1. Catalog URL builder never emits q.any, q.place, q.surname, or q.keywords and encodes structured +place/+keywords/+surname clauses in query=
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.stringMatching(/^[A-Za-z]{2,10}$/),
         fc.stringMatching(/^[A-Za-z]{2,10}$/),
@@ -6092,7 +6092,7 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
     );
 
     // 2. SSN fields are NEVER exposed in record_fields or indexed_fields under any key/labelId casing
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom(
           'SourceSsn',
@@ -6131,7 +6131,7 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
     );
 
     // 3. Records search always derives canonical ark/url from valid entry.id even when citation contains household head ARK
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
         fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
@@ -6179,7 +6179,7 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
     );
 
     // 4. --exact always sets .exact=on (never true) only on supplied name/date/place filters
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.boolean(),
         fc.boolean(),
@@ -6939,9 +6939,9 @@ describe('Dogfood #3 live defect fixes & invariants', () => {
     expect(suggestFamilySearchOption('--', [{ key: 'json', kind: 'boolean', flags: ['--json'] }])).toBeNull();
   });
 
-  it('satisfies Dogfood #3 property-based invariants for records search, catalog olib:/koha: IDs, and ExtData safety', () => {
+  it('satisfies Dogfood #3 property-based invariants for records search, catalog olib:/koha: IDs, and ExtData safety', async () => {
     // 1. Records search NEVER emits q.any and always maps filmNumber/country faithfully.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.stringMatching(/^[A-Za-z]{2,12}$/),
         fc.stringMatching(/^[A-Za-z]{2,12}$/),
@@ -6964,7 +6964,7 @@ describe('Dogfood #3 live defect fixes & invariants', () => {
     );
 
     // 2. Catalog item URLs with koha:/olib:/marc: always normalize to bare numeric id and canonical human URL.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom('koha', 'olib', 'marc'),
         fc.stringMatching(/^\d{4,9}$/),
@@ -6999,7 +6999,7 @@ describe('Dogfood #3 live defect fixes & invariants', () => {
     );
 
     // 3. Arbitrary malformed or adversarial ExtData JSON NEVER throws, NEVER pollutes prototype, and NEVER leaks SSNs.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.string({ minLength: 0, maxLength: 60 }),
         fc.stringMatching(/^\d{9}$/),
@@ -7576,9 +7576,9 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
     expect(FAMILYSEARCH_GUIDE.body).toContain('IMAGE_RESTRICTED');
   });
 
-  it('satisfies Dogfood #4 property-based invariants for parts[] names, MARC authors, normalized places, and 3:1 ARK rejection', () => {
+  it('satisfies Dogfood #4 property-based invariants for parts[] names, MARC authors, normalized places, and 3:1 ARK rejection', async () => {
     // 1. Any permutation of Prefix/Given/Surname/Suffix parts reconstructs canonical order and replaces <Unknown>, prefix.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom('Dr.', 'Rev.', 'Mr.'),
         fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
@@ -7612,7 +7612,7 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
     );
 
     // 2. MARC titles with optional space before / + role verb always extract the author; date/fraction slashes never do.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom(
           'compiled by',
@@ -7639,7 +7639,7 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
     );
 
     // 3. normalizePlaceText never leaves stray leading/trailing/empty commas, and generic countries yield to multi-segment fact places.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom('United States', 'Canada', 'England', 'Germany'),
         fc.stringMatching(/^[A-Z][a-z]{2,10}$/),
@@ -7671,7 +7671,7 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
     );
 
     // 4. Every 3:1 digitized image ARK (bare or URL) parses to a canonical record_image_ark target.
-    fc.assert(
+    await fc.assert(
       fc.property(fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/), fc.boolean(), (suffix, asUrl) => {
         const raw = asUrl
           ? `https://www.familysearch.org/ark:/61903/3:1:${suffix}`
@@ -8884,9 +8884,9 @@ describe('Wave 2–3 performance and schema optimizations', () => {
     expect(FAMILYSEARCH_GUIDE.body).toContain('--continue-on-error');
   });
 
-  it('satisfies property-based invariants for record privacy thresholds, spouse marriage place cleanup, and 3:1 ARK rejection', () => {
+  it('satisfies property-based invariants for record privacy thresholds, spouse marriage place cleanup, and 3:1 ARK rejection', async () => {
     // 1. Event year threshold: with pre-1900 non-principals, privacy_warning is set iff event year >= 1945.
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: 1700, max: 2025 }), (eventYear) => {
         const rec = normalizeRecordResponse(
           {
@@ -8919,7 +8919,7 @@ describe('Wave 2–3 performance and schema optimizations', () => {
     );
 
     // 2. Non-principal birth year window: on a pre-1945 record, privacy_warning is set iff currentYear - birthYear <= 105.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.integer({ min: 2000, max: 2040 }),
         fc.integer({ min: 1850, max: 1999 }),
@@ -8955,7 +8955,7 @@ describe('Wave 2–3 performance and schema optimizations', () => {
     );
 
     // 3. Spouse marriage place normalization strips leading/empty/trailing commas cleanly.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.stringMatching(/^[A-Z][a-z]{2,10}$/),
         fc.stringMatching(/^[A-Z][a-z]{2,10}$/),
@@ -8994,7 +8994,7 @@ describe('Wave 2–3 performance and schema optimizations', () => {
     );
 
     // 4. parseRecordTarget accepts 1:1 and 1:2 ARKs and rejects all 3:1 viewer ARKs with INVALID_ARGUMENT (exit 2).
-    fc.assert(
+    await fc.assert(
       fc.property(fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/), fc.boolean(), (suffix, asUrl) => {
         const personaRaw = asUrl
           ? `https://www.familysearch.org/ark:/61903/1:1:${suffix}`
@@ -10228,7 +10228,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
     });
   });
 
-  it('satisfies Wave 5 property-based invariants for source memory extraction, dossier deduplication, and numeric collection validation', () => {
+  it('satisfies Wave 5 property-based invariants for source memory extraction, dossier deduplication, and numeric collection validation', async () => {
     const digitsArb = fc.stringMatching(/^[0-9]{1,12}$/);
     const pathKindArb = fc.constantFrom(
       '/photos/artifacts/',
@@ -10244,7 +10244,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
       'beta.familysearch.org'
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(hostArb, pathKindArb, digitsArb, (host, prefix, id) => {
         expect(extractSourceMemoryId(`https://${host}${prefix}${id}?cid=mem_copy`)).toBe(id);
         expect(extractSourceMemoryId(`https://archive.example.com${prefix}${id}`)).toBeNull();
@@ -10252,7 +10252,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
       { numRuns: 50 }
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(digitsArb, { maxLength: 10 }),
         fc.array(digitsArb, { maxLength: 10 }),
@@ -10309,7 +10309,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
       { numRuns: 50 }
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(digitsArb, (digits) => {
         expect(validateCollectionId(digits)).toBe(digits);
         const qs = buildSearchQueryParams({
@@ -10324,7 +10324,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
     );
 
     const nonNumericArb = fc.string({ minLength: 1, maxLength: 32 }).filter((s) => !/^\d+$/.test(s.trim()));
-    fc.assert(
+    await fc.assert(
       fc.property(nonNumericArb, (bad) => {
         let caught: unknown;
         try {
@@ -10774,9 +10774,9 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
     expect(textCap.stdout.join('\n')).toContain('1882-1954');
   });
 
-  it('satisfies property-based invariants for relationship search params and tree hit lifespan/relatives extraction', () => {
+  it('satisfies property-based invariants for relationship search params and tree hit lifespan/relatives extraction', async () => {
     const tokenArb = fc.stringMatching(/^[A-Za-z]{2,12}$/);
-    fc.assert(
+    await fc.assert(
       fc.property(
         tokenArb,
         tokenArb,
@@ -10822,7 +10822,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
     );
 
     const yearArb = fc.integer({ min: 1700, max: 2020 }).map(String);
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.uniqueArray(tokenArb, { minLength: 0, maxLength: 3 }),
         fc.uniqueArray(tokenArb, { minLength: 0, maxLength: 3 }),
@@ -12223,8 +12223,8 @@ describe('Between-Wave Pass #10: records relatives, strict --exact, 3:1 image do
     expect(JSON.parse(oauthUnavailCap.stdout.join('\n'))).toMatchObject({ error_code: 'IMAGE_UNAVAILABLE' });
   });
 
-  it('satisfies Pass #10 property-based invariants for --exact m.queryRequireDefault and idempotent source deduplication', () => {
-    fc.assert(
+  it('satisfies Pass #10 property-based invariants for --exact m.queryRequireDefault and idempotent source deduplication', async () => {
+    await fc.assert(
       fc.property(
         fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
         fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
@@ -12239,7 +12239,7 @@ describe('Between-Wave Pass #10: records relatives, strict --exact, 3:1 image do
       { numRuns: 50 }
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
         fc.integer({ min: 2, max: 5 }),
@@ -13173,8 +13173,8 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
     expect(minTextCap.stdout.join('\n')).toContain('Catalog item [888888]: (untitled catalog entry)');
   });
 
-  it('satisfies Pass #11 property-based invariants for bounded rate-limit delays and --exact-surname query params', () => {
-    fc.assert(
+  it('satisfies Pass #11 property-based invariants for bounded rate-limit delays and --exact-surname query params', async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 10 }),
         fc.double({ min: 0, max: 1, noNaN: true }),
@@ -13193,7 +13193,7 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
       { numRuns: 100 }
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
         fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
@@ -14319,8 +14319,8 @@ describe('Between-Wave Pass #12: record film metadata, film command + download -
     );
   });
 
-  it('satisfies Pass #12 property-based invariants for --exact-year/--exact-place and DGS film metadata', () => {
-    fc.assert(
+  it('satisfies Pass #12 property-based invariants for --exact-year/--exact-place and DGS film metadata', async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 1750, max: 1950 }).map(String),
         fc.stringMatching(/^[A-Z][a-z]{3,10}$/),
@@ -14351,7 +14351,7 @@ describe('Between-Wave Pass #12: record film metadata, film command + download -
       { numRuns: 50 }
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.stringMatching(/^\d{9}$/), fc.integer({ min: 1, max: 9999 }), (dgs, imgNum) => {
         const padded = String(imgNum).padStart(5, '0');
         const extracted = extractRecordFilmMetadata({
@@ -15192,8 +15192,8 @@ describe('Between-Wave Pass #13: 9-digit DGS padding, HTTP 410 NOT_FOUND, downlo
     expect(FAMILYSEARCH_GUIDE.body).toContain('--exact-relatives');
   });
 
-  it('satisfies Pass #13 property-based invariants for normalizeDgsNumber and --exact-relatives', () => {
-    fc.assert(
+  it('satisfies Pass #13 property-based invariants for normalizeDgsNumber and --exact-relatives', async () => {
+    await fc.assert(
       fc.property(fc.stringMatching(/^\d{1,9}$/), (rawDigits) => {
         const normalized = normalizeDgsNumber(rawDigits);
         expect(normalized).toMatch(/^\d{9}$/);
@@ -15203,7 +15203,7 @@ describe('Between-Wave Pass #13: 9-digit DGS padding, HTTP 410 NOT_FOUND, downlo
       { numRuns: 50 }
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.stringMatching(/^[A-Za-z]{2,12}$/),
         fc.stringMatching(/^[A-Za-z]{2,12}$/),

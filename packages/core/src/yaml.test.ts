@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { parseKinloomConfig } from './schemas/config.js';
 import type { MediaItem, Narrative, Place, RawEvent, RawPerson, SourceRecord } from './schemas/entities.js';
@@ -162,7 +162,7 @@ theme:
     ).toThrow();
   });
 
-  it('property: YAML serialization is idempotent for arbitrary valid RawPerson lists', () => {
+  it('property: YAML serialization is idempotent for arbitrary valid RawPerson lists', async () => {
     const personArb = fc.record({
       id: fc.stringMatching(/^per_[a-z]{3,8}$/),
       slug: fc.stringMatching(/^[a-z]{3,8}$/),
@@ -178,7 +178,7 @@ theme:
       portrait_url: fc.constantFrom(null, '/media/photos/a.jpg'),
     });
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(personArb, { maxLength: 5 }), (people) => {
         const y1 = serializePeopleYaml(people, { sortById: true });
         const roundTripped = parsePeopleYaml(y1);

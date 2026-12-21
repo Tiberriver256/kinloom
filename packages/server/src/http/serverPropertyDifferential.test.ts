@@ -1,5 +1,5 @@
 import type { RawPerson } from '@kinloom/core';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
 import {
@@ -43,7 +43,7 @@ const actionArb: fc.Arbitrary<ServerAction> = fc.oneof(
 describe('Server HTTP transport property & differential parity invariants', () => {
   it('preserves exact parity between HTTP export/entity routes and repository state while rejecting stale or unauthenticated writes without drift', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(actionArb, { minLength: 3, maxLength: 14 }), async (actions) => {
+      fc.property(fc.array(actionArb, { minLength: 3, maxLength: 14 }), async (actions) => {
         const siteConfig = createSyntheticSiteConfig();
         const ports = createInMemoryServerPorts(siteConfig);
         const server = createKinloomServer({

@@ -16,7 +16,7 @@ import {
   sanitizeRawEventForWrite,
   toEntityPayload,
 } from '@kinloom/core';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import { BundleReadService, type BundleReadTelemetry } from '../bundleReadService.js';
@@ -49,7 +49,7 @@ const VALID_ENTITY_TYPES: readonly EntityType[] = [
 ];
 
 describe('server sync optimization property & differential tests', () => {
-  it('differential: tryFastValidateBatchSubmission matches BatchSubmissionSchema.parse on valid and invalid inputs', () => {
+  it('differential: tryFastValidateBatchSubmission matches BatchSubmissionSchema.parse on valid and invalid inputs', async () => {
     const validPatchArb = fc.oneof(
       fc.record({
         action: fc.constant('create'),
@@ -131,7 +131,7 @@ describe('server sync optimization property & differential tests', () => {
       extra_unknown_key: fc.option(fc.constant('should-be-stripped'), { nil: undefined }),
     });
 
-    fc.assert(
+    await fc.assert(
       fc.property(candidateSubmissionArb, (raw) => {
         const fast = tryFastValidateBatchSubmission(raw);
         const zod = BatchSubmissionSchema.safeParse(raw);
@@ -165,7 +165,7 @@ describe('server sync optimization property & differential tests', () => {
     });
 
     await fc.assert(
-      fc.asyncProperty(archiveGenArb, async (spec) => {
+      fc.property(archiveGenArb, async (spec) => {
         const ports = createInMemoryServerPorts(TEST_CONFIG);
         const ops = [];
         const nowIso = '2026-12-08T00:00:00.000Z';
@@ -373,7 +373,7 @@ describe('server sync optimization property & differential tests', () => {
 
   it('property: copy-on-write commitAtomicMutations rolls back atomically on mid-batch conflict and keeps living index exact', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.array(fc.boolean(), { minLength: 1, maxLength: 6 }),
         fc.boolean(),
         async (livingFlags, injectConflict) => {

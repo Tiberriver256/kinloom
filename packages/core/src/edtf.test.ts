@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   daysSinceEpoch,
@@ -175,8 +175,8 @@ describe('edtf utilities', () => {
     expect(Math.round(haversineMiles(40.7128, -74.006, 42.3601, -71.0589))).toBe(190);
   });
 
-  it('property: edtfToBounds always yields min <= max and monotonic year sort keys', () => {
-    fc.assert(
+  it('property: edtfToBounds always yields min <= max and monotonic year sort keys', async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 1500, max: 2050 }),
         fc.integer({ min: 1, max: 12 }),
@@ -197,8 +197,8 @@ describe('edtf utilities', () => {
     );
   });
 
-  it('property: haversineMiles is symmetric and non-negative', () => {
-    fc.assert(
+  it('property: haversineMiles is symmetric and non-negative', async () => {
+    await fc.assert(
       fc.property(
         fc.double({ min: -89, max: 89, noNaN: true }),
         fc.double({ min: -179, max: 179, noNaN: true }),

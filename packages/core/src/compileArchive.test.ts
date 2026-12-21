@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import { compileArchive, compileArchiveDual } from './compileArchive.js';
 import { computeLifeOverlap } from './domain/kinshipFinder.js';
@@ -504,8 +504,8 @@ describe('compileArchive and living-person privacy', () => {
     ]);
   });
 
-  it('property: living exact birthdates and portraits never survive private or public privacy filter', () => {
-    fc.assert(
+  it('property: living exact birthdates and portraits never survive private or public privacy filter', async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 1930, max: 2025 }),
         fc.integer({ min: 1, max: 12 }),

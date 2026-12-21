@@ -1,5 +1,5 @@
 import type { ArchiveBundle, KinloomSiteConfig, MediaItem, Person } from '@kinloom/core';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileBookIr } from './bookIrCompiler.js';
 import { createMentionMatcher } from './bookMentionMatcher.js';
@@ -179,7 +179,7 @@ describe('bookMentionMatcher (Aho-Corasick parity with reference regexes)', () =
     }
   });
 
-  it('matches reference place and person regexes on arbitrary generated inputs (property-based)', () => {
+  it('matches reference place and person regexes on arbitrary generated inputs (property-based)', async () => {
     const tokenArb = fc.stringMatching(/^[A-Za-z0-9 .,'()-]{4,14}$/);
     const dictArb = fc.array(tokenArb, { minLength: 1, maxLength: 15 });
     const textChunkArb = fc.oneof(
@@ -188,7 +188,7 @@ describe('bookMentionMatcher (Aho-Corasick parity with reference regexes)', () =
     );
     const textArb = fc.array(textChunkArb, { minLength: 1, maxLength: 24 }).map((parts) => parts.join(''));
 
-    fc.assert(
+    await fc.assert(
       fc.property(dictArb, textArb, (dict, text) => {
         const placeMatcher = createMentionMatcher(dict, { rejectQuotedNicknames: true });
         const placeRef = buildReferencePlaceRegex(dict);

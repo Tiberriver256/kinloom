@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { edtfToBounds } from './edtf.js';
 import {
@@ -337,8 +337,8 @@ describe('residenceSpans and place ancestors', () => {
     ]);
   });
 
-  it('property: living people never receive residence spans and every span has time_min <= time_max', () => {
-    fc.assert(
+  it('property: living people never receive residence spans and every span has time_min <= time_max', async () => {
+    await fc.assert(
       fc.property(
         fc.boolean(),
         fc.array(

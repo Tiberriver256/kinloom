@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { buildRevertPayload, computeEntityDiff } from './revisions.js';
 import {
@@ -142,14 +142,14 @@ describe('revision diff and revert engine', () => {
     expect(validBatch.patches).toHaveLength(1);
   });
 
-  it('property: reverting an update revision restores exact original snapshot', () => {
+  it('property: reverting an update revision restores exact original snapshot', async () => {
     const payloadArb = fc.dictionary(
       fc.stringMatching(/^[a-z][a-z_]{1,9}$/),
       fc.oneof(fc.string({ maxLength: 20 }), fc.integer({ min: 0, max: 3000 }), fc.boolean()),
       { minKeys: 1, maxKeys: 6 }
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(payloadArb, payloadArb, (initial, patchData) => {
         const merged = { ...structuredClone(initial), ...structuredClone(patchData) };
         const rev = RevisionRecordSchema.parse({

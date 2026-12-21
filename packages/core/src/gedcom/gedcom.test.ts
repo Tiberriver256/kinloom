@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileArchive } from '../compileArchive.js';
 import { parseKinloomConfig } from '../schemas/config.js';
@@ -286,8 +286,8 @@ describe('GEDCOM citations, parse, export, and sliceGedcom', () => {
     ).toBe('alder-family-ancestor-with-media-springfield-sorted-birth-6-relatives.ged');
   });
 
-  it('property: redactSensitiveCitationDetail removes every SSN pattern and formatEdtfToGedcomDate never throws', () => {
-    fc.assert(
+  it('property: redactSensitiveCitationDetail removes every SSN pattern and formatEdtfToGedcomDate never throws', async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 100, max: 999 }),
         fc.integer({ min: 10, max: 99 }),
@@ -302,7 +302,7 @@ describe('GEDCOM citations, parse, export, and sliceGedcom', () => {
       { numRuns: 50 }
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.integer({ min: 1600, max: 2020 }),
         fc.integer({ min: 1, max: 12 }),

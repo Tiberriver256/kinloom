@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileArchive } from './compileArchive.js';
 import {
@@ -102,8 +102,8 @@ function formatYmd(year: number, month: number, day: number): string {
 }
 
 describe('EDTF property-based invariants (deterministic seed)', () => {
-  it('lastDayOfMonth obeys Gregorian leap-year rules across all years and months', () => {
-    fc.assert(
+  it('lastDayOfMonth obeys Gregorian leap-year rules across all years and months', async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 1583, max: 2400 }), fc.integer({ min: 1, max: 12 }), (year, month) => {
         const last = lastDayOfMonth(year, month);
         expect(last).toBeGreaterThanOrEqual(28);
@@ -121,8 +121,8 @@ describe('EDTF property-based invariants (deterministic seed)', () => {
     );
   });
 
-  it('toJulianDayNumber and daysSinceEpoch are strictly monotonic with calendar ordering', () => {
-    fc.assert(
+  it('toJulianDayNumber and daysSinceEpoch are strictly monotonic with calendar ordering', async () => {
+    await fc.assert(
       fc.property(validDateTripleArb, validDateTripleArb, (a, b) => {
         const jdnA = toJulianDayNumber(a.year, a.month, a.day);
         const jdnB = toJulianDayNumber(b.year, b.month, b.day);
@@ -144,7 +144,7 @@ describe('EDTF property-based invariants (deterministic seed)', () => {
     );
   });
 
-  it('edtfToBounds, edtfYear, edtfSortKey, and formatEdtfDisplay preserve ordering and never throw', () => {
+  it('edtfToBounds, edtfYear, edtfSortKey, and formatEdtfDisplay preserve ordering and never throw', async () => {
     const qualifierArb = fc.constantFrom('', '~', '?', '%');
     const edtfArb = fc.oneof(
       fc
@@ -172,7 +172,7 @@ describe('EDTF property-based invariants (deterministic seed)', () => {
       })
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(edtfArb, ({ raw, expectedYear }) => {
         const bounds = edtfToBounds(raw);
         expect(bounds).not.toBeNull();
@@ -188,7 +188,7 @@ describe('EDTF property-based invariants (deterministic seed)', () => {
       { seed: FIXED_SEED + 2, numRuns: 200 }
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(validDateTripleArb, validDateTripleArb, (a, b) => {
         const keyA = edtfSortKey(formatYmd(a.year, a.month, a.day));
         const keyB = edtfSortKey(formatYmd(b.year, b.month, b.day));
@@ -236,8 +236,8 @@ describe('Privacy redaction invariants across arbitrary graph topologies', () =>
     })
   );
 
-  it('never leaks living names, birth dates, portraits, residence spans, media, or narratives in public mode', () => {
-    fc.assert(
+  it('never leaks living names, birth dates, portraits, residence spans, media, or narratives in public mode', async () => {
+    await fc.assert(
       fc.property(randomGraphArb, ({ count, livingFlags, birthYears, edges, eventSpecs }) => {
         const places: Place[] = [
           {
@@ -418,8 +418,8 @@ describe('Privacy redaction invariants across arbitrary graph topologies', () =>
     );
   });
 
-  it('redactSinglePerson and applyPrivacyFilter never leak living portraits in either mode', () => {
-    fc.assert(
+  it('redactSinglePerson and applyPrivacyFilter never leak living portraits in either mode', async () => {
+    await fc.assert(
       fc.property(
         safeWordArb,
         safeWordArb,
@@ -466,8 +466,8 @@ describe('Privacy redaction invariants across arbitrary graph topologies', () =>
 });
 
 describe('GEDCOM 7 export / parse round-trip invariants', () => {
-  it('escapeGedcomValue and unescapeGedcomValue round-trip arbitrary strings containing @', () => {
-    fc.assert(
+  it('escapeGedcomValue and unescapeGedcomValue round-trip arbitrary strings containing @', async () => {
+    await fc.assert(
       fc.property(fc.string({ minLength: 0, maxLength: 80 }), (input) => {
         const escaped = escapeGedcomValue(input);
         expect(unescapeGedcomValue(escaped)).toBe(input.trim());
@@ -476,8 +476,8 @@ describe('GEDCOM 7 export / parse round-trip invariants', () => {
     );
   });
 
-  it('buildFilteredGedcom7 -> parseGedcom preserves names, counts, and RESN CONFIDENTIAL for living people', () => {
-    fc.assert(
+  it('buildFilteredGedcom7 -> parseGedcom preserves names, counts, and RESN CONFIDENTIAL for living people', async () => {
+    await fc.assert(
       fc.property(
         fc.array(
           fc.record({
@@ -568,8 +568,8 @@ describe('GEDCOM 7 export / parse round-trip invariants', () => {
 describe('YAML parse / serialize deterministic round-trip invariants', () => {
   const safeTextArb = fc.stringMatching(/^[A-Za-z0-9 ,.:;'\-()]{1,40}$/);
 
-  it('round-trips and idempotently serializes all 7 YAML entity types and kinloom.config.yaml', () => {
-    fc.assert(
+  it('round-trips and idempotently serializes all 7 YAML entity types and kinloom.config.yaml', async () => {
+    await fc.assert(
       fc.property(safeIdArb, safeWordArb, safeWordArb, safeTextArb, (id, given, sur, text) => {
         const people: RawPerson[] = [
           {
@@ -694,8 +694,8 @@ describe('YAML parse / serialize deterministic round-trip invariants', () => {
 describe('Pronunciation composition & disambiguation invariants', () => {
   const tokenWordArb = fc.stringMatching(/^[A-Z][a-z]{3,9}$/);
 
-  it('living people always resolve to null regardless of lexicon or explicit override', () => {
-    fc.assert(
+  it('living people always resolve to null regardless of lexicon or explicit override', async () => {
+    await fc.assert(
       fc.property(tokenWordArb, tokenWordArb, (given, surname) => {
         const lexicon: Record<string, Pronunciation> = {
           [given]: { phonetic: `${given.toUpperCase()}-1` },
@@ -718,8 +718,8 @@ describe('Pronunciation composition & disambiguation invariants', () => {
     );
   });
 
-  it('composes full-name pronunciations when all tokens exist and falls back to surname otherwise', () => {
-    fc.assert(
+  it('composes full-name pronunciations when all tokens exist and falls back to surname otherwise', async () => {
+    await fc.assert(
       fc.property(
         tokenWordArb,
         tokenWordArb.filter((s) => s.length >= 4),
@@ -767,8 +767,8 @@ describe('Pronunciation composition & disambiguation invariants', () => {
     );
   });
 
-  it('mergePronunciationLexicons deduplicates case-insensitively with override precedence and disambiguates qualified places', () => {
-    fc.assert(
+  it('mergePronunciationLexicons deduplicates case-insensitively with override precedence and disambiguates qualified places', async () => {
+    await fc.assert(
       fc.property(tokenWordArb, tokenWordArb, (city, state) => {
         fc.pre(city.toLowerCase() !== state.toLowerCase());
         const merged = mergePronunciationLexicons(
@@ -798,8 +798,8 @@ describe('Pronunciation composition & disambiguation invariants', () => {
     );
   });
 
-  it('findIpaGlyphsInPhonetic and hasIpaGlyphsInPhonetic agree on plain ASCII vs IPA strings', () => {
-    fc.assert(
+  it('findIpaGlyphsInPhonetic and hasIpaGlyphsInPhonetic agree on plain ASCII vs IPA strings', async () => {
+    await fc.assert(
       fc.property(fc.stringMatching(/^[A-Za-z \-']{1,24}$/), (asciiRespelling) => {
         expect(findIpaGlyphsInPhonetic(asciiRespelling)).toEqual([]);
         expect(hasIpaGlyphsInPhonetic(asciiRespelling)).toBe(false);
