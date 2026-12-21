@@ -87,6 +87,10 @@ export function collectVerifyDiagnostics(input: {
       (dup) =>
         `media: duplicate file '${dup.file}' on ${dup.mediaIds.join(', ')}. Run 'kinloom media dedupe' to preview a safe merge plan (pass '--apply' to write).`
     ),
+    ...(input.media.formatMismatches ?? []).map(
+      (mismatch) =>
+        `media: '${mismatch.id}' (${mismatch.file}) contains ${mismatch.detectedFormat.toUpperCase()} bytes; rename to '${mismatch.expectedExtension}' or re-encode to match extension so Typst PDF compilation does not fail`
+    ),
     ...input.livingNames.hits.map((hit) => `living-name: ${hit.location} matched '${hit.match}'`),
     ...input.pronunciation.errors.map((e) => `pronunciation: ${e}`),
     ...input.pluginChecks.flatMap((pc) => pc.errors.map((e) => `plugin(${pc.id}): ${e}`)),
@@ -151,7 +155,7 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
     `  2. Places: ${report.checks.places.ok ? 'PASS' : 'FAIL'} | checked=${report.checks.places.placesChecked} invalid=${report.checks.places.invalidPlaces.length}`,
     `  3. SSN scan: ${report.checks.ssn.ok ? 'PASS' : 'FAIL'} | files=${report.checks.ssn.filesScanned} hits=${report.checks.ssn.hits.length}`,
     `  4. Dual compile: ${report.checks.compile.ok ? 'PASS' : 'FAIL'} | private(people=${report.checks.compile.privateCounts.people}, events=${report.checks.compile.privateCounts.events}, spans=${report.checks.compile.privateCounts.residence_spans}, flags=${report.checks.compile.privateReviewFlags.length}, leaks=${report.checks.compile.privateLivingLeaks.length}) public(people=${report.checks.compile.publicCounts.people}, living_redacted=${report.checks.compile.publicCounts.living_redacted}, flags=${report.checks.compile.publicReviewFlags.length}, leaks=${report.checks.compile.publicLivingLeaks.length}) dupSpans=${report.checks.compile.duplicateResidenceSpans.length}`,
-    `  5. Media disk: ${report.checks.media.ok ? 'PASS' : 'FAIL'} | layout=${report.checks.media.mediaLayout} checked=${report.checks.media.checkedCount} missing=${report.checks.media.missingFiles.length} duplicates=${report.checks.media.duplicateFiles.length} dupHashes=${report.checks.media.duplicateHashes?.length ?? 0}`,
+    `  5. Media disk: ${report.checks.media.ok ? 'PASS' : 'FAIL'} | layout=${report.checks.media.mediaLayout} checked=${report.checks.media.checkedCount} missing=${report.checks.media.missingFiles.length} duplicates=${report.checks.media.duplicateFiles.length} dupHashes=${report.checks.media.duplicateHashes?.length ?? 0} formatMismatches=${report.checks.media.formatMismatches?.length ?? 0}`,
     `  6. Living names: ${report.checks.livingNames.ok ? 'PASS' : 'FAIL'} | hits=${report.checks.livingNames.hits.length}`,
     `  7. Tree hygiene: ${hygieneStatus} | warnings=${hygieneWarningCount}${hygieneSuffix}`,
     `  8. Pronunciation: ${

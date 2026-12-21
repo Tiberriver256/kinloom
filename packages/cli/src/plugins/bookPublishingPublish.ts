@@ -53,6 +53,12 @@ import {
 } from '@kinloom/server';
 import { safeParseArgs } from '../cli/types.js';
 import { loadLocalArchiveRepo } from '../commands/dataFiles.js';
+import {
+  canonicalExtensionForRasterFormat,
+  detectRasterFormatFromMagicBytes,
+  mimeTypeForRasterFormat,
+  rasterFormatForExtension,
+} from '../commands/ops/shared/imageHeader.js';
 import { type CliExitCode, CliValidationError, EXIT_OK } from '../errors.js';
 import type { KinloomCliPluginContext } from '../pluginTypes.js';
 import { runTypstAsync } from './typstRunner.js';
@@ -180,38 +186,6 @@ async function loadDefaultSharp(): Promise<SharpModuleFn | null> {
   }
 }
 
-function hasWebpMagicBytes(bytes: Uint8Array): boolean {
-  return (
-    bytes.byteLength >= 12 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  );
-}
-
-function hasJpegMagicBytes(bytes: Uint8Array): boolean {
-  return bytes.byteLength >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8;
-}
-
-function hasPngMagicBytes(bytes: Uint8Array): boolean {
-  return (
-    bytes.byteLength >= 24 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  );
-}
-
 const EPUB_RASTER_OPTIMIZABLE_EXTS = new Set([
   '.jpg',
   '.jpeg',
@@ -254,9 +228,10 @@ export async function stageOptimizedEpubMediaBytes(
   const quality = Math.max(30, Math.min(95, Math.round(options.quality ?? EPUB_DEFAULT_IMAGE_QUALITY)));
   const maxImageBytes = Math.max(64 * 1024, Math.round(options.maxImageBytes ?? EPUB_IMAGE_MAX_BYTES));
   const sharpLoader = options.sharpLoader ?? loadDefaultSharp;
+  const detectedFormat = detectRasterFormatFromMagicBytes(rawBytes);
+  const fallbackMime = detectedFormat ? mimeTypeForRasterFormat(detectedFormat) : mimeForExtension(normExt);
 
-  if (!EPUB_RASTER_OPTIMIZABLE_EXTS.has(normExt) && !hasWebpMagicBytes(rawBytes)) {
-    const fallbackMime = mimeForExtension(normExt);
+  if (!EPUB_RASTER_OPTIMIZABLE_EXTS.has(normExt) && detectedFormat === null) {
     return {
       bytes: rawBytes,
       mediaType: fallbackMime,
@@ -266,7 +241,8 @@ export async function stageOptimizedEpubMediaBytes(
     };
   }
 
-  const isWebpOrAvif = normExt === '.webp' || normExt === '.avif' || hasWebpMagicBytes(rawBytes);
+  const isWebpOrAvif =
+    detectedFormat === 'webp' || (detectedFormat === null && (normExt === '.webp' || normExt === '.avif'));
 
   try {
     const sharpFn = await sharpLoader();
@@ -274,7 +250,6 @@ export async function stageOptimizedEpubMediaBytes(
       if (isWebpOrAvif) {
         return { bytes: new Uint8Array(0), mediaType: '', sha256: '', converted: false, skipped: true };
       }
-      const fallbackMime = mimeForExtension(normExt);
       return {
         bytes: rawBytes,
         mediaType: fallbackMime,
@@ -327,7 +302,6 @@ export async function stageOptimizedEpubMediaBytes(
     if (isWebpOrAvif) {
       return { bytes: new Uint8Array(0), mediaType: '', sha256: '', converted: false, skipped: true };
     }
-    const fallbackMime = mimeForExtension(normExt);
     return {
       bytes: rawBytes,
       mediaType: fallbackMime,
@@ -363,7 +337,7 @@ export function createSharpEpubSvgPlateRasterizer(
         .png({ compressionLevel: 9 })
         .toBuffer();
       const bytes = new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength);
-      if (!hasPngMagicBytes(bytes)) {
+      if (bytes.byteLength < 24 || detectRasterFormatFromMagicBytes(bytes) !== 'png') {
         return null;
       }
       return {
@@ -398,7 +372,7 @@ export async function rasterizeEpubShelfCoverJpeg(
         .jpeg({ quality: 84, progressive: false, chromaSubsampling: '4:2:0', mozjpeg: false })
         .toBuffer();
       const bytes = new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength);
-      if (hasJpegMagicBytes(bytes)) {
+      if (detectRasterFormatFromMagicBytes(bytes) === 'jpeg') {
         return {
           bytes,
           mediaType: 'image/jpeg',
@@ -472,24 +446,37 @@ export function resolveLocalArchiveMediaSourcePath(
   return null;
 }
 
+export interface StagedPrintMediaResult {
+  readonly bytes: Uint8Array;
+  readonly downscaled: boolean;
+  readonly ext: string;
+  readonly formatNormalized: boolean;
+}
+
 /**
  * Downscales large raster images to print-DPI dimensions (<= 1400px longest side, auto-EXIF
  * oriented, JPEG quality 84 / PNG compression 8) before staging into the Typst workdir.
- * Falls back cleanly to original bytes when sharp is unavailable or the image is SVG/tiny.
+ * Sniffs magic bytes so misnamed images (for example JPEG bytes stored under a `.png` filename)
+ * always report their true canonical extension and never reach Typst with a mismatched decoder.
  */
 export async function stageOptimizedPrintMediaBytes(
   rawBytes: Uint8Array,
   ext: string,
   sharpLoader: () => Promise<SharpModuleFn | null> = loadDefaultSharp
-): Promise<{ readonly bytes: Uint8Array; readonly downscaled: boolean }> {
+): Promise<StagedPrintMediaResult> {
   const normExt = ext.toLowerCase();
-  if (!['.jpg', '.jpeg', '.png', '.webp'].includes(normExt)) {
-    return { bytes: rawBytes, downscaled: false };
+  const detectedFormat = detectRasterFormatFromMagicBytes(rawBytes);
+  const declaredFormat = rasterFormatForExtension(normExt);
+  const formatNormalized = detectedFormat !== null && detectedFormat !== declaredFormat;
+  const effectiveExt = formatNormalized ? canonicalExtensionForRasterFormat(detectedFormat) : normExt;
+
+  if (!['.jpg', '.jpeg', '.png', '.webp'].includes(effectiveExt)) {
+    return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized };
   }
   try {
     const sharpFn = await sharpLoader();
     if (!sharpFn) {
-      return { bytes: rawBytes, downscaled: false };
+      return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized };
     }
     const inputBuf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
     const meta = await sharpFn(inputBuf, { limitInputPixels: false }).metadata();
@@ -497,7 +484,7 @@ export async function stageOptimizedPrintMediaBytes(
     const h = meta.height ?? 0;
     const needsRotate = (meta.orientation ?? 1) > 1;
     if (w > 0 && h > 0 && w <= PRINT_DPI_MAX_EDGE_PX && h <= PRINT_DPI_MAX_EDGE_PX && !needsRotate) {
-      return { bytes: rawBytes, downscaled: false };
+      return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized };
     }
     let pipeline = sharpFn(inputBuf, { limitInputPixels: false }).rotate().resize({
       width: PRINT_DPI_MAX_EDGE_PX,
@@ -505,17 +492,17 @@ export async function stageOptimizedPrintMediaBytes(
       fit: 'inside',
       withoutEnlargement: true,
     });
-    if (normExt === '.png') {
+    if (effectiveExt === '.png') {
       pipeline = pipeline.png({ compressionLevel: PRINT_DPI_PNG_COMPRESSION });
-    } else if (normExt === '.webp') {
+    } else if (effectiveExt === '.webp') {
       pipeline = pipeline.webp({ quality: PRINT_DPI_JPEG_QUALITY });
     } else {
       pipeline = pipeline.jpeg({ quality: PRINT_DPI_JPEG_QUALITY });
     }
     const outBuf = await pipeline.toBuffer();
-    return { bytes: new Uint8Array(outBuf), downscaled: true };
+    return { bytes: new Uint8Array(outBuf), downscaled: true, ext: effectiveExt, formatNormalized };
   } catch {
-    return { bytes: rawBytes, downscaled: false };
+    return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized };
   }
 }
 
@@ -733,10 +720,22 @@ async function fetchWithSingleRetry(
   return { error: new Error(`Failed to fetch ${url}`) };
 }
 
+function printStagedRelativePath(safeRel: string, stagedExt: string, formatNormalized: boolean): string {
+  return formatNormalized ? `${safeRel}${stagedExt}` : safeRel;
+}
+
 function epubStagedRelativePath(safeRel: string, mediaType: string): string {
-  if (mediaType === 'image/jpeg') {
+  const targetExt =
+    mediaType === 'image/jpeg'
+      ? '.jpg'
+      : mediaType === 'image/png'
+        ? '.png'
+        : mediaType === 'image/gif'
+          ? '.gif'
+          : null;
+  if (targetExt) {
     const ext = path.extname(safeRel);
-    return ext ? `${safeRel.slice(0, -ext.length)}.jpg` : `${safeRel}.jpg`;
+    return ext ? `${safeRel.slice(0, -ext.length)}${targetExt}` : `${safeRel}${targetExt}`;
   }
   return safeRel;
 }
@@ -750,7 +749,7 @@ async function stageSingleEpubMediaFile(params: {
   readonly epubMediaIndex: Map<string, StagedEpubMediaEntry>;
   readonly epubImageOptions: StageOptimizedEpubMediaOptions;
 }): Promise<void> {
-  if (params.ext === '.svg') {
+  if (params.ext === '.svg' && detectRasterFormatFromMagicBytes(params.rawBytes) === null) {
     const dest = path.join(params.epubMediaDir, params.safeRel);
     await mkdir(path.dirname(dest), { recursive: true });
     await writeFile(dest, params.rawBytes);
@@ -783,6 +782,7 @@ async function stageRemoteArchiveMedia(params: {
   readonly token: string;
   readonly bundle: ArchiveBundle;
   readonly mediaRootDir: string;
+  readonly printMediaIndex: Map<string, string>;
   readonly fetchImpl: typeof fetch;
   readonly concurrency: number;
   readonly epubMediaDir?: string | undefined;
@@ -859,9 +859,12 @@ async function stageRemoteArchiveMedia(params: {
       ext,
       params.epubImageOptions?.sharpLoader
     );
-    const dest = path.join(params.mediaRootDir, safeRel);
+    const stagedRel = printStagedRelativePath(safeRel, optimized.ext, optimized.formatNormalized);
+    const dest = path.join(params.mediaRootDir, stagedRel);
     await mkdir(path.dirname(dest), { recursive: true });
     await writeFile(dest, optimized.bytes);
+    params.printMediaIndex.set(fileRef, dest);
+    params.printMediaIndex.set(cleanRef, dest);
     if (params.epubMediaDir && params.epubMediaIndex) {
       await stageSingleEpubMediaFile({
         fileRef,
@@ -1234,6 +1237,7 @@ export async function runBookPublishSubcommand(
   const outDir = path.resolve(ctx.cwd, values.out?.trim() || 'dist-book-publish');
   await mkdir(outDir, { recursive: true });
   const mediaRootDir = outDir;
+  const printMediaIndex = new Map<string, string>();
   const epubMediaDir = path.join(outDir, 'epub-media');
   const epubMediaIndex = new Map<string, StagedEpubMediaEntry>();
   const stageEpubMedia = requestedFormats.has('epub');
@@ -1305,6 +1309,7 @@ export async function runBookPublishSubcommand(
       token,
       bundle,
       mediaRootDir,
+      printMediaIndex,
       fetchImpl,
       concurrency: options.mediaFetchConcurrency ?? DEFAULT_MEDIA_FETCH_CONCURRENCY,
       ...(stageEpubMedia ? { epubMediaDir, epubMediaIndex, epubImageOptions } : {}),
@@ -1329,14 +1334,17 @@ export async function runBookPublishSubcommand(
       if (!safeRel || safeRel.includes('..') || stagedRels.has(safeRel)) continue;
       const srcAbs = resolveLocalArchiveMediaSourcePath(cleanRef, searchDirs);
       if (!srcAbs) continue;
-      const destAbs = path.join(outDir, safeRel);
       const ext = path.extname(srcAbs).toLowerCase();
       const rawBytes = new Uint8Array(await readFile(srcAbs));
+      const staged = await stageOptimizedPrintMediaBytes(rawBytes, ext, options.sharpLoader);
+      const stagedRel = printStagedRelativePath(safeRel, staged.ext, staged.formatNormalized);
+      const destAbs = path.join(outDir, stagedRel);
       if (path.resolve(srcAbs) !== path.resolve(destAbs)) {
         await mkdir(path.dirname(destAbs), { recursive: true });
-        const staged = await stageOptimizedPrintMediaBytes(rawBytes, ext, options.sharpLoader);
         await writeFile(destAbs, staged.bytes);
       }
+      printMediaIndex.set(fileRef, destAbs);
+      printMediaIndex.set(cleanRef, destAbs);
       if (stageEpubMedia) {
         await stageSingleEpubMediaFile({
           fileRef,
@@ -1354,8 +1362,14 @@ export async function runBookPublishSubcommand(
   const typstRootDir = outDir;
 
   const resolveLocalFileAbs = (mediaFile: string): string | null => {
-    if (!mediaFile?.startsWith('/')) return null;
-    const rel = stripQueryAndHash(mediaFile).replace(/^\/+/, '');
+    const trimmed = mediaFile?.trim();
+    if (!trimmed?.startsWith('/')) return null;
+    const cleanKey = stripQueryAndHash(trimmed);
+    const stagedAbs = printMediaIndex.get(trimmed) ?? printMediaIndex.get(cleanKey);
+    if (stagedAbs && existsSync(stagedAbs)) {
+      return stagedAbs;
+    }
+    const rel = cleanKey.replace(/^\/+/, '');
     if (rel.includes('..')) return null;
     const abs = path.join(typstRootDir, rel);
     if (!existsSync(abs)) return null;
@@ -1385,10 +1399,11 @@ export async function runBookPublishSubcommand(
     const ext = path.extname(abs).toLowerCase();
     if (!DOWNLOADABLE_IMAGE_EXTS.has(ext) || ext === '.webp' || ext === '.avif') return null;
     const bytes = new Uint8Array(readFileSync(abs));
-    if (hasWebpMagicBytes(bytes)) return null;
+    const detectedFormat = detectRasterFormatFromMagicBytes(bytes);
+    if (detectedFormat === 'webp') return null;
     return {
       bytes,
-      mediaType: mimeForExtension(ext),
+      mediaType: detectedFormat ? mimeTypeForRasterFormat(detectedFormat) : mimeForExtension(ext),
       sha256: sha256HexOfBytes(bytes),
     };
   };

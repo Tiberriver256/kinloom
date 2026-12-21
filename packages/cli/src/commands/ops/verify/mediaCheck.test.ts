@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fastLocaleCompare, type MediaItem } from '@kinloom/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { verifyMediaFilesOnDisk } from './mediaCheck.js';
+import { collectVerifyDiagnostics, formatVerifyTextReport } from './report.js';
+import type { VerifyCommandResult } from './types.js';
 
 const tempDirs: string[] = [];
 
@@ -62,6 +64,7 @@ describe('verifyMediaFilesOnDisk size-bucket pre-filtering', () => {
       missingFiles: [],
       duplicateFiles: [],
       duplicateHashes: [],
+      formatMismatches: [],
     });
     expect(readSpy).not.toHaveBeenCalled();
   });
@@ -272,5 +275,218 @@ describe('verifyMediaFilesOnDisk size-bucket pre-filtering', () => {
         await chmod(unreadablePath, 0o644);
       }
     }
+  });
+});
+
+describe('verifyMediaFilesOnDisk raster magic-byte extension check', () => {
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  const jpegHeader = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+  const webpHeader = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+  const gif89aHeader = Buffer.from('GIF89a\x01\x00\x01\x00\x80\x00', 'ascii');
+  const gif87aHeader = Buffer.from('GIF87a\x01\x00\x01\x00\x80\x00', 'ascii');
+
+  it('passes cleanly when raster extensions match magic bytes and skips non-raster assets without calling readFileSync', async () => {
+    const repoDir = await makeTempDir('kinloom-media-magic-ok-');
+    const mediaDir = path.join(repoDir, 'media');
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(path.join(mediaDir, 'scan.png'), Buffer.concat([pngHeader, Buffer.alloc(10, 1)]));
+    await writeFile(path.join(mediaDir, 'portrait.jpg'), Buffer.concat([jpegHeader, Buffer.alloc(20, 2)]));
+    await writeFile(path.join(mediaDir, 'letter.jpeg'), Buffer.concat([jpegHeader, Buffer.alloc(30, 3)]));
+    await writeFile(path.join(mediaDir, 'map.webp'), Buffer.concat([webpHeader, Buffer.alloc(40, 4)]));
+    await writeFile(path.join(mediaDir, 'seal-a.gif'), Buffer.concat([gif89aHeader, Buffer.alloc(50, 5)]));
+    await writeFile(path.join(mediaDir, 'seal-b.gif'), Buffer.concat([gif87aHeader, Buffer.alloc(60, 6)]));
+    await writeFile(
+      path.join(mediaDir, 'crest.svg'),
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    );
+
+    const readSpy = vi.spyOn(fs, 'readFileSync');
+
+    const result = verifyMediaFilesOnDisk(repoDir, [
+      makeMediaItem('med_png', '/media/scan.png'),
+      makeMediaItem('med_jpg', '/media/portrait.jpg'),
+      makeMediaItem('med_jpeg', '/media/letter.jpeg'),
+      makeMediaItem('med_webp', '/media/map.webp'),
+      makeMediaItem('med_gif_a', '/media/seal-a.gif'),
+      makeMediaItem('med_gif_b', '/media/seal-b.gif'),
+      makeMediaItem('med_svg', '/media/crest.svg'),
+    ]);
+
+    expect(result.ok).toBe(true);
+    expect(result.formatMismatches).toEqual([]);
+    expect(readSpy).not.toHaveBeenCalled();
+  });
+
+  it('flags extension vs magic-byte mismatches across PNG, JPEG, WebP, and GIF and reports actionable verify errors', async () => {
+    const repoDir = await makeTempDir('kinloom-media-magic-mismatch-');
+    const mediaDir = path.join(repoDir, 'media');
+    await mkdir(mediaDir, { recursive: true });
+
+    const jpegInPngPath = path.join(mediaDir, 'alder-1925-notice.png');
+    const pngInJpgPath = path.join(mediaDir, 'alder-1880-census.jpg');
+    const webpInPngPath = path.join(mediaDir, 'zhang-1900-map.png');
+    const gifInWebpPath = path.join(mediaDir, 'garcia-1910-seal.webp');
+
+    await writeFile(jpegInPngPath, Buffer.concat([jpegHeader, Buffer.alloc(16, 0xaa)]));
+    await writeFile(pngInJpgPath, Buffer.concat([pngHeader, Buffer.alloc(24, 0xbb)]));
+    await writeFile(webpInPngPath, Buffer.concat([webpHeader, Buffer.alloc(32, 0xcc)]));
+    await writeFile(gifInWebpPath, Buffer.concat([gif89aHeader, Buffer.alloc(40, 0xdd)]));
+
+    const result = verifyMediaFilesOnDisk(repoDir, [
+      makeMediaItem('med_z_gif', '/media/garcia-1910-seal.webp'),
+      makeMediaItem('med_a_jpeg_png', '/media/alder-1925-notice.png'),
+      makeMediaItem('med_b_png_jpg', '/media/alder-1880-census.jpg'),
+      makeMediaItem('med_c_webp_png', '/media/zhang-1900-map.png'),
+    ]);
+
+    expect(result.ok).toBe(false);
+    expect(result.missingFiles).toEqual([]);
+    expect(result.duplicateFiles).toEqual([]);
+    expect(result.formatMismatches).toEqual([
+      {
+        id: 'med_a_jpeg_png',
+        file: '/media/alder-1925-notice.png',
+        expectedPath: jpegInPngPath,
+        declaredFormat: 'png',
+        detectedFormat: 'jpeg',
+        expectedExtension: '.jpg',
+      },
+      {
+        id: 'med_b_png_jpg',
+        file: '/media/alder-1880-census.jpg',
+        expectedPath: pngInJpgPath,
+        declaredFormat: 'jpeg',
+        detectedFormat: 'png',
+        expectedExtension: '.png',
+      },
+      {
+        id: 'med_c_webp_png',
+        file: '/media/zhang-1900-map.png',
+        expectedPath: webpInPngPath,
+        declaredFormat: 'png',
+        detectedFormat: 'webp',
+        expectedExtension: '.webp',
+      },
+      {
+        id: 'med_z_gif',
+        file: '/media/garcia-1910-seal.webp',
+        expectedPath: gifInWebpPath,
+        declaredFormat: 'webp',
+        detectedFormat: 'gif',
+        expectedExtension: '.gif',
+      },
+    ]);
+
+    const emptyCounts = {
+      people: 1,
+      living_redacted: 0,
+      events: 0,
+      residence_spans: 0,
+      places: 0,
+      sources: 0,
+      media: 4,
+      narratives: 0,
+    };
+    const diagInput = {
+      duplicateIds: { ok: true, duplicates: [] },
+      unknownKeys: { ok: true, filesChecked: 0, entriesChecked: 0, hits: [] },
+      citations: { ok: true, narrativesChecked: 0, errors: [] },
+      places: { ok: true, placesChecked: 0, invalidPlaces: [] },
+      ssn: { ok: true, filesScanned: 0, hits: [] },
+      compile: {
+        ok: true,
+        privateCounts: emptyCounts,
+        publicCounts: emptyCounts,
+        privateReviewFlags: [],
+        publicReviewFlags: [],
+        privateLivingLeaks: [],
+        publicLivingLeaks: [],
+        duplicateResidenceSpans: [],
+      },
+      media: result,
+      livingNames: { ok: true, hits: [] },
+      hygiene: {
+        warnings: [],
+        counts: {
+          duplicate_vital_event: 0,
+          child_marriage: 0,
+          parent_child_chronology: 0,
+          excess_parents: 0,
+          placeholder_event: 0,
+        },
+      },
+      pronunciation: {
+        pluginId: 'builtin',
+        id: 'pronunciation',
+        name: 'Pronunciation',
+        ok: true,
+        strictOk: true,
+        durationMs: 0,
+        errors: [],
+        warnings: [],
+        strictFailures: [],
+      },
+      externalMedia: { ok: true, checkedCount: 0, hits: [] },
+      trackedMedia: { ok: true, isGitRepo: false, trackedCount: 0, files: [] },
+      brandkitManifest: {
+        ok: true,
+        manifestPath: 'public/site.webmanifest',
+        manifestExists: false,
+        configuredTitle: 'Alder Archive',
+        expectedAccent: '#7A4612',
+        manifestName: null,
+        manifestShortName: null,
+        faviconLightAccent: null,
+        swAccent: null,
+        warnings: [],
+      },
+      extensionThemeTokens: { ok: true, filesScanned: 0, hits: [] },
+      pluginDiscoveryWarnings: [],
+      pluginChecks: [],
+      strictHygiene: false,
+      strictPronunciation: false,
+      strictExternalMedia: false,
+      strictTrackedMedia: false,
+      strictBrandkit: false,
+      strictExtensionCss: false,
+    };
+    const { errors } = collectVerifyDiagnostics(diagInput);
+    expect(errors).toContain(
+      "media: 'med_a_jpeg_png' (/media/alder-1925-notice.png) contains JPEG bytes; rename to '.jpg' or re-encode to match extension so Typst PDF compilation does not fail"
+    );
+
+    const rendered = formatVerifyTextReport({
+      ok: false,
+      repo: repoDir,
+      duration_ms: 5,
+      strictHygiene: false,
+      strictPronunciation: false,
+      strictExternalMedia: false,
+      strictTrackedMedia: false,
+      strictBrandkit: false,
+      strictExtensionCss: false,
+      checks: {
+        duplicateIds: diagInput.duplicateIds,
+        unknownKeys: diagInput.unknownKeys,
+        citations: diagInput.citations,
+        places: diagInput.places,
+        ssn: diagInput.ssn,
+        compile: diagInput.compile,
+        media: result,
+        livingNames: diagInput.livingNames,
+        pronunciation: diagInput.pronunciation,
+        externalMedia: diagInput.externalMedia,
+        trackedMedia: diagInput.trackedMedia,
+        brandkitManifest: diagInput.brandkitManifest,
+        extensionThemeTokens: diagInput.extensionThemeTokens,
+      },
+      pluginChecks: [],
+      hygiene: diagInput.hygiene,
+      warnings: [],
+      errors,
+    } satisfies Omit<VerifyCommandResult, 'rendered'>);
+    expect(rendered).toContain('5. Media disk: FAIL');
+    expect(rendered).toContain('formatMismatches=4');
+    expect(rendered).toContain('contains JPEG bytes; rename to');
   });
 });

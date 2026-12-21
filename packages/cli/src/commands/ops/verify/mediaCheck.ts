@@ -1,10 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fastLocaleCompare, type MediaItem } from '@kinloom/core';
+import {
+  canonicalExtensionForRasterFormat,
+  detectRasterFormatFromMagicBytes,
+  rasterFormatForExtension,
+} from '../shared/imageHeader.js';
 import { findDuplicateNormalizedMediaFiles, hashFileSha256 } from '../shared/mediaFiles.js';
-import type { VerifyDuplicateMediaHash, VerifyMediaResult, VerifyMissingMediaFile } from './types.js';
+import type {
+  VerifyDuplicateMediaHash,
+  VerifyMediaFormatMismatch,
+  VerifyMediaResult,
+  VerifyMissingMediaFile,
+} from './types.js';
 
 export { findDuplicateNormalizedMediaFiles };
+
+function readFileHeaderBytesSync(filePath: string, maxBytes = 12): Uint8Array {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+    return new Uint8Array(buf.buffer, buf.byteOffset, bytesRead);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 interface MediaSizeBucketEntry {
   readonly id: string;
@@ -28,6 +49,7 @@ export function verifyMediaFilesOnDisk(repoDir: string, mediaItems: readonly Med
   const rootPrefix = `${path.resolve(mediaRoot)}${path.sep}`;
 
   const missingFiles: VerifyMissingMediaFile[] = [];
+  const formatMismatches: VerifyMediaFormatMismatch[] = [];
   const bySize = new Map<number, MediaSizeBucket>();
   let checkedCount = 0;
 
@@ -120,6 +142,21 @@ export function verifyMediaFilesOnDisk(repoDir: string, mediaItems: readonly Med
       continue;
     }
 
+    const declaredFormat = rasterFormatForExtension(path.extname(expectedPath));
+    if (declaredFormat !== null) {
+      const detectedFormat = detectRasterFormatFromMagicBytes(readFileHeaderBytesSync(expectedPath));
+      if (detectedFormat !== null && detectedFormat !== declaredFormat) {
+        formatMismatches.push({
+          id: item.id,
+          file: fileUrl,
+          expectedPath,
+          declaredFormat,
+          detectedFormat,
+          expectedExtension: canonicalExtensionForRasterFormat(detectedFormat),
+        });
+      }
+    }
+
     let bucket = bySize.get(stat.size);
     if (!bucket) {
       bucket = { distinctFiles: new Set(), entries: [] };
@@ -158,14 +195,16 @@ export function verifyMediaFilesOnDisk(repoDir: string, mediaItems: readonly Med
     }
   }
   duplicateHashes.sort((a, b) => fastLocaleCompare(a.sha256, b.sha256));
+  formatMismatches.sort((a, b) => fastLocaleCompare(a.id, b.id) || fastLocaleCompare(a.file, b.file));
 
   const duplicateFiles = findDuplicateNormalizedMediaFiles(mediaItems);
   return {
-    ok: missingFiles.length === 0 && duplicateFiles.length === 0,
+    ok: missingFiles.length === 0 && duplicateFiles.length === 0 && formatMismatches.length === 0,
     mediaLayout,
     checkedCount,
     missingFiles,
     duplicateFiles,
     duplicateHashes,
+    formatMismatches,
   };
 }

@@ -15,6 +15,7 @@ import type {
 } from '@kinloom/core';
 import type { ExecutedPluginCheckResult, KinloomCliPlugin } from '../../../plugins.js';
 import type { ArchiveLoadIssue } from '../../dataFiles.js';
+import type { KnownRasterFormat } from '../shared/imageHeader.js';
 import type { TreeHygieneSummary } from '../tree-hygiene.js';
 
 export type VerifyErrorCode =
@@ -126,6 +127,15 @@ export interface VerifyDuplicateMediaHash {
   mediaIds: string[];
 }
 
+export interface VerifyMediaFormatMismatch {
+  id: string;
+  file: string;
+  expectedPath: string;
+  declaredFormat: KnownRasterFormat;
+  detectedFormat: KnownRasterFormat;
+  expectedExtension: string;
+}
+
 export interface VerifyMediaResult {
   ok: boolean;
   mediaLayout: 'archive-media' | 'media';
@@ -133,6 +143,7 @@ export interface VerifyMediaResult {
   missingFiles: VerifyMissingMediaFile[];
   duplicateFiles: VerifyDuplicateMediaFile[];
   duplicateHashes?: VerifyDuplicateMediaHash[];
+  formatMismatches?: VerifyMediaFormatMismatch[];
 }
 
 export interface VerifyLivingNamesResult {

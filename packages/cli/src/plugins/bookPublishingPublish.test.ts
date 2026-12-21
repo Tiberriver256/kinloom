@@ -31,6 +31,7 @@ import { createBookPublishingCliPlugin } from './bookPublishing.js';
 import {
   PRINT_DPI_MAX_EDGE_PX,
   runBookPublishSubcommand,
+  stageOptimizedEpubMediaBytes,
   stageOptimizedPrintMediaBytes,
 } from './bookPublishingPublish.js';
 import {
@@ -2231,6 +2232,326 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       );
       expect(extractedFiles.get('OEBPS/colophon.xhtml')).toContain(
         '<a href="https://alder-cli.example.org">alder-cli.example.org</a>'
+      );
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('normalizes misnamed raster images by magic bytes during print and EPUB staging and never writes JPEG bytes to a .png file', async () => {
+    const smallJpeg = new Uint8Array(
+      await sharp({
+        create: { width: 420, height: 300, channels: 3, background: { r: 140, g: 120, b: 95 } },
+      })
+        .jpeg({ quality: 88 })
+        .toBuffer()
+    );
+    const largeJpeg = new Uint8Array(
+      await sharp({
+        create: { width: 2200, height: 1500, channels: 3, background: { r: 100, g: 90, b: 80 } },
+      })
+        .jpeg({ quality: 90 })
+        .toBuffer()
+    );
+    const smallPng = new Uint8Array(
+      await sharp({
+        create: { width: 240, height: 180, channels: 4, background: { r: 40, g: 70, b: 100, alpha: 1 } },
+      })
+        .png()
+        .toBuffer()
+    );
+    const smallWebp = new Uint8Array(
+      await sharp({
+        create: { width: 240, height: 180, channels: 3, background: { r: 60, g: 80, b: 110 } },
+      })
+        .webp({ quality: 85 })
+        .toBuffer()
+    );
+    const smallGif = new Uint8Array(
+      await sharp({
+        create: { width: 64, height: 64, channels: 3, background: { r: 90, g: 110, b: 130 } },
+      })
+        .gif()
+        .toBuffer()
+    );
+
+    const stagedSmallJpgAsPng = await stageOptimizedPrintMediaBytes(smallJpeg, '.png');
+    expect(stagedSmallJpgAsPng.formatNormalized).toBe(true);
+    expect(stagedSmallJpgAsPng.ext).toBe('.jpg');
+    expect(stagedSmallJpgAsPng.downscaled).toBe(false);
+    expect(stagedSmallJpgAsPng.bytes[0]).toBe(0xff);
+    expect(stagedSmallJpgAsPng.bytes[1]).toBe(0xd8);
+
+    const stagedLargeJpgAsPng = await stageOptimizedPrintMediaBytes(largeJpeg, '.png');
+    expect(stagedLargeJpgAsPng.formatNormalized).toBe(true);
+    expect(stagedLargeJpgAsPng.ext).toBe('.jpg');
+    expect(stagedLargeJpgAsPng.downscaled).toBe(true);
+    const largeMeta = await sharp(Buffer.from(stagedLargeJpgAsPng.bytes)).metadata();
+    expect(largeMeta.format).toBe('jpeg');
+    expect(largeMeta.width).toBe(PRINT_DPI_MAX_EDGE_PX);
+
+    const stagedPngAsJpg = await stageOptimizedPrintMediaBytes(smallPng, '.jpg');
+    expect(stagedPngAsJpg.formatNormalized).toBe(true);
+    expect(stagedPngAsJpg.ext).toBe('.png');
+
+    const stagedWebpAsPng = await stageOptimizedPrintMediaBytes(smallWebp, '.png');
+    expect(stagedWebpAsPng.formatNormalized).toBe(true);
+    expect(stagedWebpAsPng.ext).toBe('.webp');
+
+    const stagedGifAsPng = await stageOptimizedPrintMediaBytes(smallGif, '.png');
+    expect(stagedGifAsPng.formatNormalized).toBe(true);
+    expect(stagedGifAsPng.ext).toBe('.gif');
+
+    const stagedNoSharp = await stageOptimizedPrintMediaBytes(smallJpeg, '.png', async () => null);
+    expect(stagedNoSharp.formatNormalized).toBe(true);
+    expect(stagedNoSharp.ext).toBe('.jpg');
+
+    const epubJpgAsPng = await stageOptimizedEpubMediaBytes(smallJpeg, '.png');
+    expect(epubJpgAsPng.skipped).toBe(false);
+    expect(epubJpgAsPng.converted).toBe(true);
+    expect(epubJpgAsPng.mediaType).toBe('image/jpeg');
+    expect(epubJpgAsPng.bytes[0]).toBe(0xff);
+    expect(epubJpgAsPng.bytes[1]).toBe(0xd8);
+
+    const epubFallbackJpg = await stageOptimizedEpubMediaBytes(smallJpeg, '.png', {
+      sharpLoader: async () => null,
+    });
+    expect(epubFallbackJpg.skipped).toBe(false);
+    expect(epubFallbackJpg.mediaType).toBe('image/jpeg');
+
+    const epubFallbackPng = await stageOptimizedEpubMediaBytes(smallPng, '.jpg', {
+      sharpLoader: async () => null,
+    });
+    expect(epubFallbackPng.skipped).toBe(false);
+    expect(epubFallbackPng.mediaType).toBe('image/png');
+
+    const epubFallbackGif = await stageOptimizedEpubMediaBytes(smallGif, '.png', {
+      sharpLoader: async () => null,
+    });
+    expect(epubFallbackGif.skipped).toBe(false);
+    expect(epubFallbackGif.mediaType).toBe('image/gif');
+
+    const epubFallbackWebp = await stageOptimizedEpubMediaBytes(smallWebp, '.png', {
+      sharpLoader: async () => null,
+    });
+    expect(epubFallbackWebp.skipped).toBe(true);
+
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-misnamed-raster-'));
+    try {
+      const repoDir = path.join(workDir, 'repo');
+      const dataDir = path.join(repoDir, 'data');
+      const mediaDir = path.join(repoDir, 'media');
+      const outDir = path.join(workDir, 'out');
+      await mkdir(dataDir, { recursive: true });
+      await mkdir(mediaDir, { recursive: true });
+
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: Alder Family Archive',
+          '  familyName: Alder',
+          '  description: Synthetic Alder family archive',
+          '  gedcomSourceName: ALDER_ARCHIVE',
+          'branches:',
+          '  - id: main',
+          '    label: Main Line',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'people.yaml'),
+        [
+          '- id: p_sidney',
+          '  slug: sidney-alder',
+          '  full_name: Sidney Alder',
+          '  given_name: Sidney',
+          '  surname: Alder',
+          '  sex: M',
+          '  birth_edtf: "1852"',
+          '  death_edtf: "1925"',
+          '  is_living: false',
+          '  lineage_group: main',
+          '  portrait_url: /media/sidney-1925-notice.png',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'media.yaml'),
+        [
+          '- id: m_notice',
+          '  kind: document_scan',
+          '  person_id: p_sidney',
+          '  file: /media/sidney-1925-notice.png',
+          '  caption: Sidney Alder 1925 notice scan',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(path.join(mediaDir, 'sidney-1925-notice.png'), smallJpeg);
+
+      const typstBin = findTypstBin();
+      const compiledTypSources: string[] = [];
+      const code = await runBookPublishSubcommand(
+        [
+          '--repo',
+          repoDir,
+          '--out',
+          outDir,
+          '--formats',
+          'portrait-pdf,epub',
+          ...(typstBin ? ['--typst-bin', typstBin] : []),
+          '--json',
+        ],
+        {
+          cwd: repoDir,
+          io: { stdout: () => {}, stderr: () => {} },
+        },
+        typstBin
+          ? undefined
+          : {
+              typstCompile: async ({ inputPath, outputPath }) => {
+                compiledTypSources.push(fs.readFileSync(inputPath, 'utf8'));
+                await writeFile(outputPath, Buffer.from('%PDF-1.4\n/Type /Page\n%%EOF\n'));
+              },
+            }
+      );
+      expect(code).toBe(EXIT_OK);
+
+      expect(fs.existsSync(path.join(outDir, 'media', 'sidney-1925-notice.png'))).toBe(false);
+      const stagedPrintPath = path.join(outDir, 'media', 'sidney-1925-notice.png.jpg');
+      expect(fs.existsSync(stagedPrintPath)).toBe(true);
+      const stagedPrintBytes = fs.readFileSync(stagedPrintPath);
+      expect(stagedPrintBytes[0]).toBe(0xff);
+      expect(stagedPrintBytes[1]).toBe(0xd8);
+      const emittedTyp = fs.readFileSync(path.join(outDir, 'book-portrait-v1.typ'), 'utf8');
+      expect(emittedTyp).toContain('/media/sidney-1925-notice.png.jpg');
+      if (typstBin) {
+        const compiledPdf = new Uint8Array(fs.readFileSync(path.join(outDir, 'book-portrait-v1.pdf')));
+        expect(inspectPdfPrepress(compiledPdf).embeddedImageCount).toBeGreaterThanOrEqual(1);
+      } else {
+        expect(compiledTypSources.some((src) => src.includes('/media/sidney-1925-notice.png.jpg'))).toBe(
+          true
+        );
+      }
+
+      const stagedEpubPath = path.join(outDir, 'epub-media', 'media', 'sidney-1925-notice.jpg');
+      expect(fs.existsSync(stagedEpubPath)).toBe(true);
+      const epubImgMeta = await sharp(stagedEpubPath).metadata();
+      expect(epubImgMeta.format).toBe('jpeg');
+      expect(epubImgMeta.isProgressive).toBe(false);
+      expect(fs.existsSync(path.join(outDir, 'book.epub'))).toBe(true);
+
+      const remoteOutDir = path.join(workDir, 'remote-out');
+      const remoteTypSources: string[] = [];
+      const remoteFetch = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              needsRebuild: true,
+              reason: 'no_published_release',
+              currentContentHash: 'sha256:misnamedremote',
+              engineVersion: '2.0.0',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              edition: 'public',
+              bundle: {
+                schemaVersion: 1,
+                generatedAt: '2026-12-21T00:00:00Z',
+                people: [
+                  {
+                    id: 'p_sidney',
+                    slug: 'sidney-alder',
+                    full_name: 'Sidney Alder',
+                    given_name: 'Sidney',
+                    surname: 'Alder',
+                    alt_names: [],
+                    sex: 'M',
+                    birth_edtf: '1852',
+                    death_edtf: '1925',
+                    is_living: false,
+                    lineage_group: 'main',
+                    portrait_url: '/media/sidney-1925-notice.png',
+                    primary_place_id: null,
+                  },
+                ],
+                events: [],
+                places: [],
+                sources: [],
+                media: [
+                  {
+                    id: 'm_notice',
+                    kind: 'document_scan',
+                    person_id: 'p_sidney',
+                    file: '/media/sidney-1925-notice.png',
+                    caption: 'Sidney Alder 1925 notice scan',
+                  },
+                ],
+                narratives: [],
+                kinship: [],
+                residence_spans: [],
+              },
+              siteConfig: parseKinloomConfig({
+                site: {
+                  title: 'Alder Family Archive',
+                  familyName: 'Alder',
+                  gedcomSourceName: 'ALDER_ARCHIVE',
+                },
+              }),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.includes('/media/sidney-1925-notice.png')) {
+          return new Response(smallJpeg, {
+            status: 200,
+            headers: { 'content-type': 'image/png' },
+          });
+        }
+        if (
+          url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE) ||
+          url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)
+        ) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      const remoteCode = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://alder.example.org',
+          '--token',
+          'ci-tok',
+          '--out',
+          remoteOutDir,
+          '--formats',
+          'portrait-pdf,epub',
+          '--json',
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: () => {}, stderr: () => {} },
+          fetchImpl: remoteFetch,
+        },
+        {
+          typstCompile: async ({ inputPath, outputPath }) => {
+            remoteTypSources.push(fs.readFileSync(inputPath, 'utf8'));
+            await writeFile(outputPath, Buffer.from('%PDF-1.4\n/Type /Page\n%%EOF\n'));
+          },
+        }
+      );
+      expect(remoteCode).toBe(EXIT_OK);
+      expect(fs.existsSync(path.join(remoteOutDir, 'media', 'sidney-1925-notice.png'))).toBe(false);
+      expect(fs.existsSync(path.join(remoteOutDir, 'media', 'sidney-1925-notice.png.jpg'))).toBe(true);
+      expect(remoteTypSources.some((src) => src.includes('/media/sidney-1925-notice.png.jpg'))).toBe(true);
+      expect(fs.existsSync(path.join(remoteOutDir, 'epub-media', 'media', 'sidney-1925-notice.jpg'))).toBe(
+        true
       );
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });

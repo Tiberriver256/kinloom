@@ -63,6 +63,7 @@ export type {
   VerifyExternalMediaResult,
   VerifyInvalidPlace,
   VerifyLivingNamesResult,
+  VerifyMediaFormatMismatch,
   VerifyMediaResult,
   VerifyMissingMediaFile,
   VerifyPlacesResult,

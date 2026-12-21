@@ -550,6 +550,7 @@ export {
   type VerifyExternalMediaHit,
   type VerifyExternalMediaResult,
   type VerifyInvalidPlace,
+  type VerifyMediaFormatMismatch,
   type VerifyMediaResult,
   type VerifyMissingMediaFile,
   type VerifyPlacesResult,
