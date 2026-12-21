@@ -61,7 +61,7 @@ flowchart TB
 
 ## Hexagonal ports and adapters
 
-Core services under `packages/server/src/services/` depend exclusively on interfaces declared in `packages/core/src/contracts.ts` plus server-scoped ports (`PageVisitStatsStore` in `packages/server/src/plugins/pageVisitStatsTypes.ts` and `SiteUpdatePort` in `packages/server/src/services/siteUpdateService.ts`). Concrete storage and network integrations live in `packages/server/src/adapters/` (portable and in-memory) and `packages/worker/src/adapters/` (Cloudflare).
+Core services under `packages/server/src/services/` depend exclusively on interfaces declared in `packages/core/src/contracts.ts` plus server-scoped ports (`PageVisitStatsStore` in `packages/server/src/services/pageVisitStatsPort.ts` and `SiteUpdatePort` in `packages/server/src/services/siteUpdateService.ts`). Concrete storage and network integrations live in `packages/server/src/adapters/` (portable and in-memory) and `packages/worker/src/adapters/` (Cloudflare).
 
 ### Server ports and adapters
 
@@ -174,8 +174,9 @@ Living-person privacy is enforced across three layers so private details never d
 | --- | --- | --- |
 | Zero circular imports (Tarjan SCC) | `no-circular-imports-runtime`, `no-circular-imports-type-inclusive`, `no-circular-imports-dynamic` | Blocks runtime, `import type`, and `import()` dependency cycles across `packages/**`. |
 | Zero reverse-layer imports | `no-reverse-layer-server`, `no-reverse-layer-ui-css`, `no-peer-ops-imports`, `no-reverse-layer-core`, `no-reverse-layer-server-pkg`, `no-ui-adapter-leak`, `no-cross-page-css-import`, `no-atom-drawer-css-import` | Prevents server services importing adapters, core or server depending on higher packages, UI layers importing adapters, peer CLI ops commands importing each other, and cross-page or atom-drawer CSS module imports. |
+| Plugin boundary and SDK isolation | `no-server-core-plugin-import`, `no-ui-core-plugin-import`, `no-kinloom-app-plugin-sdk-import`, `no-plugin-package-relative-escape`, `no-plugin-package-internal-import` | Prevents core server and UI modules from importing plugin implementations, keeps `KinloomApp.tsx` decoupled from `./plugin-sdk`, blocks `packages/plugin-*` relative escapes, and requires public or `plugin-sdk` subpath imports. |
 | Pure UI lib and view models | `pure-ui-model-imports`, `pure-ui-model-globals` | Prevents `packages/ui/src/lib/**` and `*ViewModel.ts` files from importing `react`, `react-dom`, or `maplibre-gl`, or referencing `window`, `document`, `navigator`, or `fetch`. |
-| UI boundary discipline | `no-instanceof-http-datasource`, `no-css-module-spread`, `no-raw-ui-api-fetch` | Blocks `instanceof HttpWikiDataSource` checks, `{ ...aStyles, ...bStyles }` CSS module spreads, and raw `fetch` or `navigator.sendBeacon` calls targeting `api/` outside `packages/ui/src/adapters/**`. |
+| UI boundary discipline | `no-instanceof-http-datasource`, `no-css-module-spread`, `no-raw-ui-api-fetch`, `tracked-ui-lazy-import` | Blocks `instanceof HttpWikiDataSource` checks, `{ ...aStyles, ...bStyles }` CSS module spreads, raw `fetch` or `navigator.sendBeacon` calls targeting `api/` outside `packages/ui/src/adapters/**`, and raw `React.lazy(...)` calls outside `lazyImport(...)`. |
 | Zero type or lint escape hatches | `no-as-unknown-as`, `no-explicit-any`, `no-ts-ignore`, `no-ts-expect-error`, `no-ts-nocheck`, `no-eslint-disable` | Forbids unsafe casts, explicit `any`, and compiler or linter suppression comments in source files. |
 | Lazy CLI record registry | `lazy-record-registry` | Requires `packages/cli/src/commands/records/registry.ts` to lazy-load `.js` record clients via dynamic `import()`. |
 | Deterministic privacy clock | `no-ambient-date-in-privacy` | Forbids ambient `new Date()` calls inside `packages/core/src/privacy.ts` and `packages/core/src/privacy/**`. |
