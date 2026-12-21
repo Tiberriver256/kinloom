@@ -11,6 +11,8 @@ import {
   runClientHegelNetemSuite,
 } from '../testing/hegelArbitraries.js';
 import { createNetemContext } from '../testing/netem.js';
+import { runFiArchivesCommand } from './fi-archives.js';
+import { parseDigiHtmlResponse, parseDigiJsonResponse } from './fiArchives/digi.js';
 import {
   DIGI_NEWSPAPERS_URL,
   DIGIHAKEMISTO_SEARCH_URL,
@@ -18,12 +20,8 @@ import {
   EMIGRANT_SEARCH_API_URL,
   encodeIso88591Form,
   HISKI_ENDPOINT,
-  parseDigiHtmlResponse,
-  parseDigiJsonResponse,
-  parseEmigrantSearchHtml,
-  parseEmigrantSearchJson,
-  runFiArchivesCommand,
-} from './fi-archives.js';
+} from './fiArchives/domain.js';
+import { parseEmigrantSearchHtml, parseEmigrantSearchJson } from './fiArchives/emigrants.js';
 
 const HISKI_PARISHES_BYTES = Buffer.from(
   `

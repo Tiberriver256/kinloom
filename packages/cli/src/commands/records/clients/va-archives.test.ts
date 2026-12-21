@@ -6,19 +6,17 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CliValidationError } from '../../../errors.js';
 import { createRecordContext } from '../runtime/index.js';
+import { runVaArchivesCommand } from './va-archives.js';
 import {
   CACHE_ENV,
   getCacheRoot,
   normalizeLvaImageUrl,
-  parseDunmoreDrawer,
-  parseRosettaDelivery,
-  parseRosettaViewer,
-  runVaArchivesCommand,
   TTL_ENV,
   TTL_ENV_ALIAS,
   validateFlId,
   validateIeId,
-} from './va-archives.js';
+} from './vaArchives/domain.js';
+import { parseDunmoreDrawer, parseRosettaDelivery, parseRosettaViewer } from './vaArchives/parsers.js';
 
 const FAKE_TIFF = Buffer.concat([
   Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]),

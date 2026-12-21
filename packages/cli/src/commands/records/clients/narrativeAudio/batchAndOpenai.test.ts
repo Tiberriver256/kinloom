@@ -11,11 +11,8 @@ import {
 } from '@kinloom/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRecordContext, type ExecFileFn, type RecordCommandContext } from '../../runtime/index.js';
-import {
-  type NarrativeBatchManifest,
-  narrativeMarkdownToSpokenScript,
-  runNarrativeAudioCommand,
-} from '../narrative-audio.js';
+import { runNarrativeAudioCommand } from '../narrative-audio.js';
+import { type NarrativeBatchManifest, narrativeMarkdownToSpokenScript } from './batch.js';
 
 const tempDirs: string[] = [];
 
