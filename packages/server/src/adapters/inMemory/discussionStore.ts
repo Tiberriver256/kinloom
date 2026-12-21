@@ -88,6 +88,20 @@ export class InMemoryDiscussionStore implements DiscussionStore {
       .map((t) => this.hydrateThread(t));
   }
 
+  async listThreadsForEntities(
+    entityType: DiscussionEntityType,
+    entityIds: readonly string[]
+  ): Promise<readonly StoredDiscussionThreadWithComments[]> {
+    const idSet = new Set(entityIds);
+    if (idSet.size === 0) {
+      return [];
+    }
+    return [...this.threads.values()]
+      .filter((t) => t.entity_type === entityType && idSet.has(t.entity_id) && t.deleted_at === null)
+      .toSorted((a, b) => a.created_at.localeCompare(b.created_at) || a.thread_id.localeCompare(b.thread_id))
+      .map((t) => this.hydrateThread(t));
+  }
+
   async getThreadById(threadId: string): Promise<StoredDiscussionThreadWithComments | null> {
     const thread = this.threads.get(threadId);
     if (!thread || thread.deleted_at !== null) {

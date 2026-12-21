@@ -20,6 +20,7 @@ import {
   type EntityReadStore,
   entityLookupCompositeKey,
   type KinloomSiteConfig,
+  type LinkedNarrativeMetadataRow,
   type RawEvent,
   type ResearchQueueCounts,
   type ResearchQueueItem,
@@ -492,7 +493,34 @@ export class DiscussionService {
     return row;
   }
 
+  private mapLinkedNarrativeMetadataToRow(item: LinkedNarrativeMetadataRow): StoredEntityRow {
+    return {
+      entity_type: 'narrative',
+      entity_id: item.entity_id,
+      slug: item.slug,
+      data: {
+        id: item.entity_id,
+        ...(item.slug !== null ? { slug: item.slug } : {}),
+        ...(item.subject_person_id !== null ? { subject_person_id: item.subject_person_id } : {}),
+        person_ids: [...item.person_ids],
+        event_ids: [...item.event_ids],
+        living_redacted: item.living_redacted,
+      },
+      current_revision_id: item.current_revision_id,
+      has_primary_source: item.has_primary_source,
+      deleted_at: item.deleted_at,
+      updated_at: item.updated_at,
+    };
+  }
+
   private async loadLinkedNarrativeRowsForPerson(personId: string): Promise<readonly StoredEntityRow[]> {
+    if (this.repository.listLinkedNarrativesForPerson) {
+      const linked = await this.repository.listLinkedNarrativesForPerson(personId);
+      return linked
+        .filter((item) => item.deleted_at === null)
+        .map((item) => this.mapLinkedNarrativeMetadataToRow(item));
+    }
+
     let narrativeRows: readonly StoredEntityRow[];
     if (this.repository.loadActiveEntitiesByTypes) {
       const loaded = await this.repository.loadActiveEntitiesByTypes(['narrative']);
@@ -992,16 +1020,24 @@ export class DiscussionService {
       }
     }
 
-    const storedThreads = await this.discussionStore.listThreadsForEntity(params.entityType, params.entityId);
-
     // Include threads attached directly to narratives whose subject/linked person is this person
     // so /person/<slug>?discussion=1&thread=<id> deep links render and highlight narrative threads.
+    let storedThreads: readonly StoredDiscussionThreadWithComments[];
+    let linkedNarratives: readonly StoredEntityRow[] = [];
+    if (params.entityType === 'person') {
+      [storedThreads, linkedNarratives] = await Promise.all([
+        this.discussionStore.listThreadsForEntity(params.entityType, params.entityId),
+        this.loadLinkedNarrativeRowsForPerson(params.entityId),
+      ]);
+    } else {
+      storedThreads = await this.discussionStore.listThreadsForEntity(params.entityType, params.entityId);
+    }
+
     let narrativeThreadGroups: Array<{
       readonly narRow: StoredEntityRow;
       readonly threads: readonly StoredDiscussionThreadWithComments[];
     }> = [];
     if (params.entityType === 'person') {
-      const linkedNarratives = await this.loadLinkedNarrativeRowsForPerson(params.entityId);
       for (const narRow of linkedNarratives) {
         rowCache.set(entityLookupCompositeKey('narrative', narRow.entity_id), narRow);
       }
@@ -1024,12 +1060,32 @@ export class DiscussionService {
       }
 
       if (eligibleNarratives.length > 0) {
-        narrativeThreadGroups = await Promise.all(
-          eligibleNarratives.map(async (narRow) => ({
+        if (this.discussionStore.listThreadsForEntities) {
+          const allNarrativeThreads = await this.discussionStore.listThreadsForEntities(
+            'narrative',
+            eligibleNarratives.map((narRow) => narRow.entity_id)
+          );
+          const threadsByNarrativeId = new Map<string, StoredDiscussionThreadWithComments[]>();
+          for (const thread of allNarrativeThreads) {
+            const existing = threadsByNarrativeId.get(thread.entity_id);
+            if (existing) {
+              existing.push(thread);
+            } else {
+              threadsByNarrativeId.set(thread.entity_id, [thread]);
+            }
+          }
+          narrativeThreadGroups = eligibleNarratives.map((narRow) => ({
             narRow,
-            threads: await this.discussionStore.listThreadsForEntity('narrative', narRow.entity_id),
-          }))
-        );
+            threads: threadsByNarrativeId.get(narRow.entity_id) ?? [],
+          }));
+        } else {
+          narrativeThreadGroups = await Promise.all(
+            eligibleNarratives.map(async (narRow) => ({
+              narRow,
+              threads: await this.discussionStore.listThreadsForEntity('narrative', narRow.entity_id),
+            }))
+          );
+        }
       }
     }
 

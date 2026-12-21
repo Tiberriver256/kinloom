@@ -10,6 +10,7 @@ import type {
   EntityLookupKey,
   EntitySlugLookupKey,
   InviteRecord,
+  LinkedNarrativeMetadataRow,
   MagicLinkRecord,
   NonKinshipEntityType,
   RevisionAuthor,
@@ -77,6 +78,7 @@ export {
   entityLookupCompositeKey,
   entitySlugLookupCompositeKey,
   type InviteRecord,
+  type LinkedNarrativeMetadataRow,
   type MagicLinkRecord,
   type NonKinshipEntityType,
   type OptimisticConflictError,
@@ -181,6 +183,12 @@ export interface EntityReadStore {
    * via `person_id` or `person_ids[]`. Raw store output; callers must enforce living-person privacy.
    */
   listPortraitMediaForPerson?(personId: string): Promise<readonly MediaItem[]>;
+  /**
+   * Lists lightweight metadata projections for active (non-deleted) `narrative` entities linked
+   * to `personId` via trimmed `subject_person_id` or `person_ids[]`, omitting `body_md` prose.
+   * Raw store output (unfiltered for living-person privacy; callers must apply living-person redaction).
+   */
+  listLinkedNarrativesForPerson?(personId: string): Promise<readonly LinkedNarrativeMetadataRow[]>;
   /**
    * Loads active (non-deleted) entity rows for a subset of non-kinship entity types alongside the
    * current `head_revision_id`, sorted by `(entity_type, entity_id)`.
