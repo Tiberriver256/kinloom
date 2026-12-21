@@ -371,9 +371,10 @@ describe('IndexPage People Directory (#65)', () => {
     const exportBtn = container.querySelector<HTMLButtonElement>('.index-export-link');
     await act(async () => {
       exportBtn?.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.waitFor(() => {
+        expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      });
     });
-    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
     expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
 
     // Empty filter state with both query + photos active, blur whitespace trim, single-field clear button, and Clear filters button
