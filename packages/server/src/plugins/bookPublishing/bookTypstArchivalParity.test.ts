@@ -291,7 +291,9 @@ describe('Real Abraham Lincoln Archive: Unified Single-IR -> Typst 0.15+ & EPUB 
 
       const cssText = fs.readFileSync(path.join(unpackDir, 'OEBPS/styles.css'), 'utf8');
       expect(cssText).toContain('[hidden]{display:none!important;}');
-      expect(cssText).toContain('object-fit:contain;');
+      expect(cssText).not.toContain('object-fit:contain');
+      expect(cssText).not.toMatch(/\d+vh\b/);
+      expect(cssText).toContain('break-before:avoid;');
 
       const ch1Xml = fs.readFileSync(path.join(unpackDir, 'OEBPS/ch-001.xhtml'), 'utf8');
       expect(ch1Xml).toContain('epub:type="noteref"');

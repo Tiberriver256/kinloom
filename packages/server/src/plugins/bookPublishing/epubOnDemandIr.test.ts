@@ -447,7 +447,7 @@ describe('Book IR EPUB raster covers & on-demand member compilation', () => {
     });
 
     const coverSvg = buildShelfCoverSvg(ir);
-    expect(coverSvg).toContain('viewBox="0 0 600 900"');
+    expect(coverSvg).toContain('viewBox="0 0 1000 1600"');
     expect(coverSvg).toContain('ALDER FAMILY');
 
     const uncompressedEpub = emitEpubFromBookIr(ir, {

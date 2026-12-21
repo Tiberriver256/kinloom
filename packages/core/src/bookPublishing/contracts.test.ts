@@ -3,8 +3,18 @@ import type { ArchiveBundle } from '../schemas/index.js';
 import { computeBookContentHash } from './contentHash.js';
 import {
   BOOK_IR_SCHEMA_VERSION,
+  BOOK_PUBLISHED_ARTIFACT_FORMATS,
+  BOOK_PUBLISHED_ARTIFACT_KINDS,
   BOOK_TYPST_ENGINE_VERSION,
   BookBackendScheduleUpdateSchema,
+  BookPublishedManifestSchema,
+  EPUB_COVER_HEIGHT_PX,
+  EPUB_COVER_WIDTH_PX,
+  EPUB_DEFAULT_MAX_BYTES,
+  EPUB_IMAGE_MAX_BYTES,
+  EPUB_IMAGE_MAX_EDGE_PX,
+  EPUB_KINDLE_HARD_CAP_BYTES,
+  EPUB_TARGET_BYTES,
   evaluateBookBackendChangeCheck,
 } from './contracts.js';
 
@@ -252,5 +262,106 @@ describe('bookPublishing contracts & deterministic content hashing', () => {
     expect(() =>
       BookBackendScheduleUpdateSchema.parse({ enabled: true, cron: '0 6 * * * ; rm -rf /' })
     ).toThrow();
+  });
+
+  it('exports canonical Kindle-safe EPUB byte budgets and preserves backward compatibility for published manifests', () => {
+    expect(EPUB_KINDLE_HARD_CAP_BYTES).toBe(50_000_000);
+    expect(EPUB_DEFAULT_MAX_BYTES).toBe(45 * 1024 * 1024);
+    expect(EPUB_TARGET_BYTES).toBe(42 * 1024 * 1024);
+    expect(EPUB_TARGET_BYTES).toBeLessThan(EPUB_DEFAULT_MAX_BYTES);
+    expect(EPUB_DEFAULT_MAX_BYTES).toBeLessThan(EPUB_KINDLE_HARD_CAP_BYTES);
+    expect(EPUB_COVER_WIDTH_PX).toBe(1000);
+    expect(EPUB_COVER_HEIGHT_PX).toBe(1600);
+    expect(EPUB_IMAGE_MAX_EDGE_PX).toBe(1200);
+    expect(EPUB_IMAGE_MAX_BYTES).toBe(1_572_864);
+    expect(BOOK_PUBLISHED_ARTIFACT_FORMATS).toContain('epub-bundle');
+    expect(BOOK_PUBLISHED_ARTIFACT_KINDS).toContain('epub-bundle');
+
+    // Legacy R2 manifest containing only PDFs and a single monolithic EPUB parses unchanged.
+    const legacyManifest = BookPublishedManifestSchema.parse({
+      contentHash: 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      engineVersion: BOOK_TYPST_ENGINE_VERSION,
+      irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
+      edition: 'public',
+      publishedAt: '2026-12-19T00:00:00Z',
+      publishedBy: 'github-actions',
+      backendKind: 'github-actions',
+      totalPeople: 42,
+      totalVolumes: 2,
+      artifacts: [
+        {
+          artifactId: 'portrait-pdf-v1-interior',
+          format: 'portrait-pdf',
+          kind: 'interior',
+          volumeNumber: 1,
+          totalVolumes: 2,
+          volumeTitle: 'Volume I',
+          filename: 'book-portrait-v1.pdf',
+          contentType: 'application/pdf',
+          byteLength: 18_400_000,
+          pageCount: 210,
+          sha256: 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          r2Key: 'plugins/book-publishing/prebuilt/abc/book-portrait-v1.pdf',
+        },
+        {
+          artifactId: 'epub-complete',
+          format: 'epub',
+          kind: 'epub',
+          volumeNumber: 1,
+          totalVolumes: 1,
+          volumeTitle: 'The Example Family Archive',
+          filename: 'book.epub',
+          contentType: 'application/epub+zip',
+          byteLength: 31_000_000,
+          sha256: 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+          r2Key: 'plugins/book-publishing/prebuilt/abc/book.epub',
+        },
+      ],
+    });
+    expect(legacyManifest.artifacts).toHaveLength(2);
+    expect(legacyManifest.epubTotalVolumes).toBeUndefined();
+
+    // Multi-volume EPUB + single-file `.zip` box-set manifest parses with additive metadata.
+    const multiVolManifest = BookPublishedManifestSchema.parse({
+      ...legacyManifest,
+      epubTotalVolumes: 2,
+      artifacts: [
+        ...legacyManifest.artifacts,
+        {
+          artifactId: 'epub-vol-1',
+          format: 'epub',
+          kind: 'epub',
+          volumeNumber: 1,
+          totalVolumes: 2,
+          volumeTitle: 'The Example Family Archive — Volume 1 of 2',
+          filename: 'example-family-vol-01.epub',
+          contentType: 'application/epub+zip',
+          byteLength: 38_000_000,
+          kindleCompatible: true,
+          sha256: 'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+          r2Key: 'plugins/book-publishing/prebuilt/abc/example-family-vol-01.epub',
+        },
+        {
+          artifactId: 'epub-bundle-zip',
+          format: 'epub-bundle',
+          kind: 'epub-bundle',
+          volumeNumber: 1,
+          totalVolumes: 2,
+          volumeTitle: 'Complete EPUB Box Set (2 Volumes)',
+          filename: 'example-family-epub-volumes.zip',
+          contentType: 'application/zip',
+          byteLength: 74_500_000,
+          epubVolumeCount: 2,
+          kindleCompatible: true,
+          sha256: 'sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+          r2Key: 'plugins/book-publishing/prebuilt/abc/example-family-epub-volumes.zip',
+        },
+      ],
+    });
+    expect(multiVolManifest.epubTotalVolumes).toBe(2);
+    expect(multiVolManifest.artifacts[3]?.format).toBe('epub-bundle');
+    expect(multiVolManifest.artifacts[3]?.kind).toBe('epub-bundle');
+    expect(multiVolManifest.artifacts[3]?.epubVolumeCount).toBe(2);
+    expect(multiVolManifest.artifacts[3]?.kindleCompatible).toBe(true);
   });
 });

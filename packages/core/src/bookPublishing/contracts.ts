@@ -4,6 +4,19 @@ import type { BookLedgerV2 } from './bookLedger.js';
 export const BOOK_IR_SCHEMA_VERSION = '2.1.0' as const;
 export const BOOK_TYPST_ENGINE_VERSION = '2.3.4' as const;
 
+/** Amazon Send to Kindle app and service hard file-size cap (50 MB decimal). */
+export const EPUB_KINDLE_HARD_CAP_BYTES = 50_000_000 as const;
+/** Default Poka-yoke maximum size per emitted EPUB volume (45 MiB). */
+export const EPUB_DEFAULT_MAX_BYTES = 45 * 1024 * 1024;
+/** Planning target size per emitted EPUB volume (42 MiB). */
+export const EPUB_TARGET_BYTES = 42 * 1024 * 1024;
+/** KDP-recommended 1.6:1 shelf cover pixel dimensions. */
+export const EPUB_COVER_WIDTH_PX = 1000 as const;
+export const EPUB_COVER_HEIGHT_PX = 1600 as const;
+/** E-reader interior raster image ceiling (fits Kindle 5 MB and Apple Books 4M-pixel caps). */
+export const EPUB_IMAGE_MAX_EDGE_PX = 1200 as const;
+export const EPUB_IMAGE_MAX_BYTES = 1_572_864 as const;
+
 export const BOOK_BACKEND_KINDS = ['static', 'github-actions', 'cloudflare-container'] as const;
 export const BookBackendKindSchema = z.enum(BOOK_BACKEND_KINDS);
 export type BookBackendKind = z.infer<typeof BookBackendKindSchema>;
@@ -229,10 +242,23 @@ export const BookPublishedChapterOutlineEntrySchema = z.object({
 });
 export type BookPublishedChapterOutlineEntry = z.infer<typeof BookPublishedChapterOutlineEntrySchema>;
 
+export const BOOK_PUBLISHED_ARTIFACT_FORMATS = [
+  'portrait-pdf',
+  'landscape-pdf',
+  'epub',
+  'epub-bundle',
+] as const;
+export const BookPublishedArtifactFormatSchema = z.enum(BOOK_PUBLISHED_ARTIFACT_FORMATS);
+export type BookPublishedArtifactFormat = z.infer<typeof BookPublishedArtifactFormatSchema>;
+
+export const BOOK_PUBLISHED_ARTIFACT_KINDS = ['interior', 'cover', 'epub', 'epub-bundle'] as const;
+export const BookPublishedArtifactKindSchema = z.enum(BOOK_PUBLISHED_ARTIFACT_KINDS);
+export type BookPublishedArtifactKind = z.infer<typeof BookPublishedArtifactKindSchema>;
+
 export const BookPublishedArtifactEntrySchema = z.object({
   artifactId: z.string().min(1),
-  format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
-  kind: z.enum(['interior', 'cover', 'epub']),
+  format: BookPublishedArtifactFormatSchema,
+  kind: BookPublishedArtifactKindSchema,
   volumeNumber: z.number().int().min(1),
   totalVolumes: z.number().int().min(1),
   volumeTitle: z.string().min(1),
@@ -250,6 +276,10 @@ export const BookPublishedArtifactEntrySchema = z.object({
     .optional(),
   /** Optional privacy-safe chapter outline entries for this edition. */
   chapterSummaries: z.array(BookPublishedChapterOutlineEntrySchema).optional(),
+  /** Total EPUB volumes packaged inside a multi-volume `.zip` box-set bundle. */
+  epubVolumeCount: z.number().int().min(1).optional(),
+  /** True when the artifact passed Kindle-safe size, media-type, and link validation gates. */
+  kindleCompatible: z.boolean().optional(),
   sha256: z.string().min(1),
   r2Key: z.string().min(1),
 });
@@ -265,9 +295,57 @@ export const BookPublishedManifestSchema = z.object({
   backendKind: BookBackendKindSchema,
   totalPeople: z.number().int().min(0),
   totalVolumes: z.number().int().min(1),
+  /** Optional EPUB volume count when byte-budget splitting differs from print volume count. */
+  epubTotalVolumes: z.number().int().min(1).optional(),
   artifacts: z.array(BookPublishedArtifactEntrySchema),
 });
 export type BookPublishedManifest = z.infer<typeof BookPublishedManifestSchema>;
+
+/**
+ * Target locator used by multi-volume EPUB rendering to rewrite links pointing to
+ * relatives whose full biographical dossier lives in a different EPUB volume.
+ */
+export interface EpubVolumeCrossRefTarget {
+  readonly volumeNumber: number;
+  readonly totalVolumes: number;
+  readonly registerNumber?: string | undefined;
+  readonly dossierNumber?: number | undefined;
+}
+
+/**
+ * Planned EPUB volume slice produced by `@kinloom/server`'s byte-budgeted EPUB planner.
+ * Lives outside `BookLedgerV2` so ephemeral byte splits never mutate permanent NGSQ numbering.
+ */
+export interface EpubVolumePlanEntry {
+  readonly volumeNumber: number;
+  readonly totalVolumes: number;
+  readonly volumeTitle: string;
+  readonly yearSpan: string;
+  readonly personRangeLabel: string;
+  readonly registerRangeLabel?: string | undefined;
+  readonly personIds: readonly string[];
+  readonly chapterIds: readonly string[];
+  readonly personCount: number;
+  readonly estimatedBytes: number;
+  readonly estimatedMediaBytes: number;
+  readonly estimatedTextBytes: number;
+  readonly uniqueMediaCount: number;
+  readonly sourcePdfVolumeNumber?: number | undefined;
+}
+
+/**
+ * Deterministic multi-volume EPUB split plan shared across CLI publishing, on-demand routes, and UI.
+ */
+export interface EpubMultiVolumePlan {
+  readonly volumes: readonly EpubVolumePlanEntry[];
+  readonly totalVolumes: number;
+  readonly maxBytes: number;
+  readonly targetBytes: number;
+  readonly totalEstimatedBytes: number;
+  readonly alignedWithPdfVolumes: boolean;
+  readonly personVolumeMap: Readonly<Record<string, number>>;
+  readonly warnings: readonly string[];
+}
 
 /**
  * Runtime context passed by Kinloom Server into any BookPublishingBackend plugin.
