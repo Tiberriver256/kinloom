@@ -12,11 +12,41 @@ import {
   isTransientD1Error,
   isTransientSqliteBusyError,
   resolveSlugForOp,
+  utf8ByteLength,
   withTransientD1Retry,
 } from './sqlHelpers.js';
 
 describe('d1 sqlHelpers seam', () => {
-  it('chunks large JSON arrays under the D1 parameter byte cap with accurate index ranges', () => {
+  it('computes exact UTF-8 byte lengths matching TextEncoder for ASCII, multi-byte, surrogate pairs, and lone surrogates', () => {
+    const encoder = new TextEncoder();
+    const samples = [
+      '',
+      'hello world',
+      '\u0000\u007f',
+      '\u0080\u07ff',
+      '\u0800\ud7ff\ue000\uffff',
+      'café naïve résumé Ω λ',
+      'Åsa Lindström, Willem van der Meer, Łukasz Świątek-Żółć',
+      '家族の記録 — 1880年 €',
+      '🌳📜𝄞👨‍👩‍👧‍👦',
+      '\ud800',
+      '\udbff',
+      '\udc00',
+      '\udfff',
+      '\ud800A',
+      'A\udc00B',
+      '\udc00\ud800',
+      '\ud800\ud800\udc00',
+      `mixed-\u00e9-\u4e2d-🌳-\ud800-\udc00-end`,
+    ];
+
+    for (const sample of samples) {
+      expect(utf8ByteLength(sample)).toBe(encoder.encode(sample).length);
+    }
+  });
+
+  it('chunks large JSON arrays under the D1 parameter byte cap with accurate index ranges for ASCII, multi-byte UTF-8, emoji, and lone surrogates', () => {
+    const encoder = new TextEncoder();
     const payload = 'x'.repeat(250_000);
     const items = [payload, payload, payload, payload, payload];
     const chunks = chunkJsonArrayWithRanges(items);
@@ -26,13 +56,35 @@ describe('d1 sqlHelpers seam', () => {
     let expectedStart = 0;
     for (const chunk of chunks) {
       expect(chunk.start).toBe(expectedStart);
-      expect(new TextEncoder().encode(chunk.json).length).toBeLessThanOrEqual(900_000);
+      expect(encoder.encode(chunk.json).length).toBeLessThanOrEqual(900_000);
       const parsed = JSON.parse(chunk.json) as unknown[];
       expect(parsed.length).toBe(chunk.count);
       reconstructed.push(...parsed);
       expectedStart += chunk.count;
     }
     expect(reconstructed).toEqual(items);
+
+    // Multi-byte UTF-8 (2-byte, 3-byte, 4-byte emoji surrogate pairs, and lone surrogates) crossing 900 KB
+    const multiBytePayloads = [
+      'é'.repeat(160_000), // 320 KB UTF-8
+      '漢'.repeat(110_000), // 330 KB UTF-8
+      '🌳'.repeat(80_000), // 320 KB UTF-8 (surrogate pairs)
+      `prefix-\ud800-${'a'.repeat(300_000)}-\udc00`, // lone surrogates + ASCII > 300 KB
+      '家族🌳é'.repeat(50_000), // mixed 1/2/3/4-byte > 600 KB
+    ];
+    const multiChunks = chunkJsonArrayWithRanges(multiBytePayloads);
+    expect(multiChunks.length).toBeGreaterThanOrEqual(2);
+    let multiStart = 0;
+    const multiReconstructed: unknown[] = [];
+    for (const chunk of multiChunks) {
+      expect(chunk.start).toBe(multiStart);
+      expect(encoder.encode(chunk.json).length).toBeLessThanOrEqual(900_000);
+      const parsed = JSON.parse(chunk.json) as unknown[];
+      expect(parsed.length).toBe(chunk.count);
+      multiReconstructed.push(...parsed);
+      multiStart += chunk.count;
+    }
+    expect(multiReconstructed).toEqual(multiBytePayloads);
   });
 
   it('detects missing-table and missing-column errors across direct, primitive, nested cause, and cyclic errors', () => {

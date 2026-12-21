@@ -1,4 +1,5 @@
 import {
+  type AssetHandler,
   type Clock,
   type EntityReadStore,
   type InvitePreviewDestination,
@@ -13,6 +14,7 @@ import {
   storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { compileLivingNamePatternFromStore, type LivingNamePatternStore } from '../services/livingPrivacy.js';
+import { resolveSafeStoryForOg } from './ogContentResolvers.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from './pluginLifecycle.js';
 
 export { compileLivingNamePatternFromStore, type LivingNamePatternStore };
@@ -85,8 +87,9 @@ export async function resolveInvitePreviewDestination(params: {
   readonly siteConfig: KinloomSiteConfig;
   readonly plugins: readonly KinloomServerPlugin[];
   readonly ports: KinloomServerPorts;
+  readonly assetHandler?: AssetHandler | undefined;
 }): Promise<InvitePreviewDestination | null> {
-  const { nextPath, repository, clock, siteConfig, plugins, ports } = params;
+  const { nextPath, repository, clock, siteConfig, plugins, ports, assetHandler } = params;
   if (!nextPath || nextPath === '/') {
     return null;
   }
@@ -139,7 +142,23 @@ export async function resolveInvitePreviewDestination(params: {
       repository.getLivingPersonIds(),
     ]);
     if (!narrative) {
-      return null;
+      const effectiveAssetHandler = assetHandler ?? ports.assetHandler;
+      if (!effectiveAssetHandler) {
+        return null;
+      }
+      const resolvedStory = await resolveSafeStoryForOg({
+        slug,
+        assetHandler: effectiveAssetHandler,
+        origin: 'https://kinloom.local',
+        entityStore: repository,
+        siteConfig,
+        referenceYear,
+      });
+      if (resolvedStory.status !== 'ok') {
+        return null;
+      }
+      const storyTitle = resolvedStory.story.title.trim();
+      return storyTitle ? { kind: 'story', title: storyTitle } : null;
     }
     if (
       (narrative.subject_person_id && livingIds.has(narrative.subject_person_id)) ||

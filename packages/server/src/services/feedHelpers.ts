@@ -216,7 +216,7 @@ export interface FeedRevisionCacheConfig<TData, TContext = undefined, TExtra = u
     readonly entities: readonly StoredEntityRow[];
     readonly referenceYear: number;
     readonly extra: TExtra;
-  }) => TData;
+  }) => TData | Promise<TData>;
 }
 
 export interface FeedRevisionCache<TData, TContext = undefined> {
@@ -282,7 +282,7 @@ export function createFeedRevisionCache<TData, TContext = undefined, TExtra = un
         const entry: CachedFeedRevisionData<TData> = {
           headRevisionId: loaded.head_revision_id,
           referenceYear,
-          data: config.buildData({ entities: loaded.entities, referenceYear, extra }),
+          data: await config.buildData({ entities: loaded.entities, referenceYear, extra }),
         };
         if (cachedEntry === null || entry.headRevisionId >= cachedEntry.headRevisionId) {
           cachedEntry = entry;

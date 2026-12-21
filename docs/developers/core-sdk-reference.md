@@ -12,13 +12,18 @@ Every caller of `@kinloom/core` must preserve three domain invariants across web
 
 ## Package entrypoints and module map
 
-`@kinloom/core` exposes three ESM package entrypoints in `packages/core/package.json` with bundled TypeScript declarations. Each module in `packages/core/src/index.ts` maps directly to a domain boundary:
+`@kinloom/core` exposes eight ESM package entrypoints in `packages/core/package.json` with bundled TypeScript declarations. Each entrypoint maps directly to a domain or consumer boundary:
 
 | Entrypoint or module | Primary exports | Description |
 | --- | --- | --- |
 | `@kinloom/core` | `compileArchive`, `applyPrivacyFilter`, `parseEdtfInterval`, `buildFilteredGedcom7`, `parsePeopleYaml`, `searchArchive`, `findKinshipPath` | Root barrel re-exporting compiler, privacy, EDTF, GEDCOM, YAML, domain algorithms, contracts, and schemas. |
-| `@kinloom/core/schemas` | `RawPersonSchema`, `PersonSchema`, `RawEventSchema`, `ArchiveEventSchema`, `SourceRecordSchema`, `ArchiveBundleSchema`, `KinloomSiteConfigSchema` | Zod validation schemas, inferred TypeScript domain types, pronunciation helpers, and plugin settings schemas. |
+| `@kinloom/core/changesets` | `CHANGE_KINDS`, `CHANGE_KIND_LABELS`, `CHANGE_KIND_DIGEST_SECTIONS`, `CHANGE_KIND_ALIASES`, `DEFAULT_INCLUDE_IN_DIGEST` | Zero-Zod 5-kind archival change taxonomy and Conventional-Commit prefix parser for lightweight UI reader bundles. |
+| `@kinloom/core/gedcom-export` | `buildFilteredGedcom7`, `buildGedcomExportFilename`, `escapeGedcomValue`, `formatEdtfToGedcomDate`, `selectGedcomExportNarratives` | Standalone UTF-8 GEDCOM 7.0 exporter and narrative privacy selector without pulling unrelated core modules. |
 | `@kinloom/core/machines` | Auth guards, editor guards, upload guards, and entity lifecycle state tables | Zero-dependency state machine guards shared across server and UI surfaces. |
+| `@kinloom/core/open-finance` | `OPEN_FINANCE_PLUGIN_ID`, `DONATION_PLATFORM_REGISTRY`, `OPEN_FINANCE_COST_CATEGORIES`, `OPEN_FINANCE_CURRENCIES` | Domain constants, allowlisted donation platform registry, and cost-breakdown types for the opt-in Open Finance plugin. |
+| `@kinloom/core/plugin-sdk` | `KinloomServerPlugin`, `KinloomServerPluginContext`, `PluginSettingsSchema`, `PluginSqlMigration`, `applyPrivacyFilter`, `namespaceAgentToolName` | Narrow, stable public Plugin SDK barrel for extracted `@kinloom/plugin-*` packages covering plugin contracts, privacy guards, MCP/WebMCP contracts, settings helpers, and SSRF IP policy helpers. |
+| `@kinloom/core/schemas` | `RawPersonSchema`, `PersonSchema`, `RawEventSchema`, `ArchiveEventSchema`, `SourceRecordSchema`, `ArchiveBundleSchema`, `KinloomSiteConfigSchema` | Zod validation schemas, inferred TypeScript domain types, pronunciation helpers, and plugin settings schemas. |
+| `@kinloom/core/schemas/bundle-lazy` | `ArchiveBundleSchema`, `MediaChecklistItemSchema`, `ReadingsBundleSchema` | Minimal Zod bundle schema slice for lazy-loaded reader validation without importing full entity write schemas. |
 
 ## Domain schemas and archive bundle types
 

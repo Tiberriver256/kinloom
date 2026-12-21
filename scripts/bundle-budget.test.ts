@@ -55,6 +55,7 @@ describe('demo initial bundle budget regression', () => {
       { label: 'ArchivalPdfViewer', pattern: /media-player-pdf-open-link|media-player-pdf-fallback/ },
       { label: 'coreTutorialChapters', pattern: /Read vital facts, evidence badges/ },
       { label: 'validatePlugins', pattern: /Step IDs within a tutorial chapter must be unique\./ },
+      { label: 'QrCodeDisclosure', pattern: /qr-download-svg-btn/ },
     ];
 
     const initialSet = new Set(initialAssets);

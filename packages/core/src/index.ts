@@ -52,6 +52,7 @@ export * from './machines/index.js';
 export * from './mcpToolNames.js';
 export * from './onboardingHelpers.js';
 export * from './patchArchive.js';
+export * from './podcast/chaptersAndTranscripts.js';
 export * from './podcast/extractEpisodes.js';
 export * from './podcast/serializeRss.js';
 // Archival Wall Prints Engine (5 Heirloom Plates)

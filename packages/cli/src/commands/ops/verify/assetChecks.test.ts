@@ -29,6 +29,7 @@ import {
   extractExternalAssetHost,
   scanExternalMediaUrls,
   scanTrackedBinaryMedia,
+  scanTrackedBinaryMediaAsync,
 } from './assetChecks.js';
 import type { LoadedVerifyArchive, VerifyCommandResult } from './types.js';
 
@@ -744,6 +745,72 @@ describe('scanTrackedBinaryMedia', () => {
         { path: 'media/nested/clip.MP4', extension: '.mp4' },
         { path: 'media/voice.mp3', extension: '.mp3' },
       ],
+    });
+  });
+});
+
+describe('scanTrackedBinaryMediaAsync', () => {
+  it('matches scanTrackedBinaryMedia on non-git directories without throwing', async () => {
+    const nonGitDir = await makeTempDir('kinloom-non-git-async-');
+    const syncResult = scanTrackedBinaryMedia(nonGitDir);
+    const asyncResult = await scanTrackedBinaryMediaAsync(nonGitDir);
+    expect(asyncResult).toEqual(syncResult);
+    expect(asyncResult).toEqual({
+      ok: true,
+      isGitRepo: false,
+      trackedCount: 0,
+      files: [],
+    });
+  });
+
+  it('matches scanTrackedBinaryMedia on clean and failing Git repositories', async () => {
+    const gitRepo = await makeTempDir('kinloom-git-media-async-');
+    execFileSync('git', ['init', '-q'], { cwd: gitRepo });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: gitRepo });
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: gitRepo });
+
+    await mkdir(path.join(gitRepo, 'media', 'audio'), { recursive: true });
+    await writeFile(path.join(gitRepo, 'README.md'), '# Archive\n', 'utf8');
+    await writeFile(path.join(gitRepo, 'media', 'photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    await writeFile(path.join(gitRepo, 'media', 'untracked.mp3'), Buffer.from('ID3'));
+    execFileSync('git', ['add', 'README.md', 'media/photo.jpg'], { cwd: gitRepo });
+
+    expect(await scanTrackedBinaryMediaAsync(gitRepo)).toEqual(scanTrackedBinaryMedia(gitRepo));
+
+    await writeFile(path.join(gitRepo, 'media', 'audio', 'voice.mp3'), Buffer.from('ID3'));
+    await writeFile(path.join(gitRepo, 'media', 'audio', 'pronunciation.WAV'), Buffer.from('RIFF'));
+    await writeFile(path.join(gitRepo, 'media', 'clip.mp4'), Buffer.from('ftyp'));
+    execFileSync('git', ['add', 'media/audio/voice.mp3', 'media/audio/pronunciation.WAV', 'media/clip.mp4'], {
+      cwd: gitRepo,
+    });
+
+    expect(await scanTrackedBinaryMediaAsync(gitRepo)).toEqual(scanTrackedBinaryMedia(gitRepo));
+  });
+
+  it('supports injected async execGitLsFiles runner and returns non-git result on rejection', async () => {
+    const result = await scanTrackedBinaryMediaAsync('/virtual/repo', {
+      execGitLsFiles: async () => 'data\\people.yaml\0media\\nested\\clip.MP4\0media\\voice.mp3\0',
+    });
+    expect(result).toEqual({
+      ok: false,
+      isGitRepo: true,
+      trackedCount: 3,
+      files: [
+        { path: 'media/nested/clip.MP4', extension: '.mp4' },
+        { path: 'media/voice.mp3', extension: '.mp3' },
+      ],
+    });
+
+    const failed = await scanTrackedBinaryMediaAsync('/virtual/repo', {
+      execGitLsFiles: async () => {
+        throw new Error('git not found');
+      },
+    });
+    expect(failed).toEqual({
+      ok: true,
+      isGitRepo: false,
+      trackedCount: 0,
+      files: [],
     });
   });
 });

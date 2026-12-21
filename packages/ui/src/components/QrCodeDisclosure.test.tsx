@@ -253,4 +253,45 @@ describe('QrCodeDisclosure', () => {
       root.unmount();
     });
   });
+
+  it('shows a link-not-ready notice for empty urls and tolerates missing canvas 2d context on PNG export', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<QrCodeDisclosure url="   " ariaLabel="QR code for empty link" />);
+    });
+
+    const toggle = container.querySelector<HTMLButtonElement>('[data-testid="qr-code-toggle"]');
+    await act(async () => {
+      toggle?.click();
+    });
+
+    expect(container.querySelector('[data-testid="qr-fallback-notice"]')?.textContent).toBe(
+      'This link is not ready yet.'
+    );
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:unused');
+
+    await act(async () => {
+      root.render(
+        <QrCodeDisclosure
+          url="https://archive.example.org/person/sidney-jones"
+          ariaLabel="QR code for archive link"
+        />
+      );
+    });
+
+    const pngBtn = container.querySelector<HTMLButtonElement>('[data-testid="qr-download-png-btn"]');
+    await act(async () => {
+      pngBtn?.click();
+    });
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });

@@ -1,4 +1,5 @@
 import {
+  buildQrCodeSvgPathData,
   generateQrCodeMatrix,
   QR_DEFAULT_QUIET_ZONE_MODULES,
   QR_MAX_UTF8_BYTES,
@@ -26,26 +27,6 @@ type EncodedQrResult =
   | { readonly status: 'too-long' }
   | { readonly status: 'empty' };
 
-function buildQrPathData(matrix: QrCodeMatrix, quietZone: number): string {
-  const segments: string[] = [];
-  for (let r = 0; r < matrix.size; r += 1) {
-    let c = 0;
-    while (c < matrix.size) {
-      if ((matrix.modules[r * matrix.size + c] ?? 0) === 1) {
-        const startCol = c;
-        while (c < matrix.size && (matrix.modules[r * matrix.size + c] ?? 0) === 1) {
-          c += 1;
-        }
-        const runWidth = c - startCol;
-        segments.push(`M${startCol + quietZone} ${r + quietZone}h${runWidth}v1h-${runWidth}Z`);
-      } else {
-        c += 1;
-      }
-    }
-  }
-  return segments.join('');
-}
-
 function encodeQrUrl(url: string): EncodedQrResult {
   const trimmed = url.trim();
   if (trimmed.length === 0) {
@@ -57,7 +38,7 @@ function encodeQrUrl(url: string): EncodedQrResult {
   try {
     const matrix = generateQrCodeMatrix(trimmed);
     const totalModules = matrix.size + QR_DEFAULT_QUIET_ZONE_MODULES * 2;
-    const pathData = buildQrPathData(matrix, QR_DEFAULT_QUIET_ZONE_MODULES);
+    const pathData = buildQrCodeSvgPathData(matrix, QR_DEFAULT_QUIET_ZONE_MODULES);
     return { status: 'ready', matrix, totalModules, pathData };
   } catch (err) {
     if (err instanceof RangeError) {
@@ -164,7 +145,7 @@ export const QrCodeDisclosure: React.FC<QrCodeDisclosureProps> = ({
   }, [isOpen, url]);
 
   const handleDownloadSvg = (): void => {
-    if (!qrResult || qrResult.status !== 'ready') {
+    if (qrResult?.status !== 'ready') {
       return;
     }
     const svgText = renderQrCodeSvg(url.trim(), {
@@ -177,7 +158,7 @@ export const QrCodeDisclosure: React.FC<QrCodeDisclosureProps> = ({
   };
 
   const handleDownloadPng = (): void => {
-    if (!qrResult || qrResult.status !== 'ready') {
+    if (qrResult?.status !== 'ready') {
       return;
     }
     const canvas = renderQrMatrixToCanvas(qrResult.matrix, QR_DEFAULT_QUIET_ZONE_MODULES);
@@ -253,7 +234,9 @@ export const QrCodeDisclosure: React.FC<QrCodeDisclosureProps> = ({
             </>
           ) : (
             <p className={cx(styles, 'qr-fallback')} data-testid="qr-fallback-notice">
-              This link is too long for a QR code. Copy the link instead.
+              {qrResult.status === 'empty'
+                ? 'This link is not ready yet.'
+                : 'This link is too long for a QR code. Copy the link instead.'}
             </p>
           )}
         </div>

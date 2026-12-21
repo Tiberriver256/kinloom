@@ -31,7 +31,7 @@ Kinloom exports clean, UTF-8 **GEDCOM 7.0** (`.ged`) files directly from your br
 ### Export a single Person Profile
 
 1. In the top navigation bar, go to **People** and select the relative's name to open their **Person Profile**.
-2. In the profile header, select **Export GEDCOM**.
+2. In the profile action bar, open `⋯` (**More Actions**) and select **Export GEDCOM**.
 
 > **Note:** Public-archive exports omit living relatives who have already been redacted to `Living`. In private mode, Kinloom omits living relatives' places and event notes and exports only the birth year when allowed by your privacy settings.
 

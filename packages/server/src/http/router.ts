@@ -1,13 +1,25 @@
 import {
   buildSitemapXml,
   type CallerPrincipal,
+  collectLivingNames,
+  compileLivingNamePattern,
   DEFAULT_PUBLIC_SITEMAP_ROUTES,
   extractCollectionsFromEntityRows,
+  fastLocaleCompare,
+  isLivingOnlyNarrative,
+  isPersonPubliclyIndexable,
   type KinloomServerPluginRoute,
   type KinloomSiteConfig,
+  type Narrative,
   type NonKinshipEntityType,
+  type RawPerson,
   resolveBrandSpec,
   resolveSeoCanonicalOrigin,
+  type SpecialtyStory,
+  SpecialtyStorySchema,
+  type StoryManifest,
+  StoryManifestSchema,
+  scrubLivingNames,
   validatePluginDocumentation,
 } from '@kinloom/core';
 import { InMemoryDiscussionStore } from '../adapters/inMemory/discussionStore.js';
@@ -528,6 +540,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           siteConfig: config.siteConfig,
           plugins,
           ports: config.ports,
+          assetHandler: config.ports.assetHandler,
         }),
       resolveMcpCapability,
       assetHandler: config.ports.assetHandler,
@@ -581,7 +594,207 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     enabledServerPluginIds.includes('kinloom-book-publishing') || Boolean(config.siteConfig.book);
   const sitemapPlugins = plugins.filter((plugin) => typeof plugin.listPublicSitemapRoutes === 'function');
   const SITEMAP_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'place', 'event', 'narrative'];
+  const SAFE_STORY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
   const MAX_IN_FLIGHT_SITEMAPS = 16;
+
+  async function loadStoriesManifestForSitemap(
+    origin: string
+  ): Promise<{ readonly manifest: StoryManifest; readonly watermark: string } | null> {
+    const assetHandler = config.ports.assetHandler;
+    if (!assetHandler) {
+      return null;
+    }
+    try {
+      const manifestUrl = new URL('/stories/stories-manifest.json', origin);
+      const manifestRes = await assetHandler.fetch(new Request(manifestUrl.toString(), { method: 'GET' }));
+      if (!manifestRes.ok) {
+        await manifestRes.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      const rawText = await manifestRes.text();
+      const rawManifest: unknown = JSON.parse(rawText);
+      const parsedManifest = StoryManifestSchema.safeParse(rawManifest);
+      if (!parsedManifest.success) {
+        return null;
+      }
+      const watermark = (await sha256Hex(rawText)).slice(0, 12);
+      return { manifest: parsedManifest.data, watermark };
+    } catch {
+      return null;
+    }
+  }
+
+  async function resolvePublicStorySitemapRoutes(params: {
+    readonly manifest: StoryManifest;
+    readonly origin: string;
+    readonly people: readonly RawPerson[];
+    readonly narratives: readonly Narrative[];
+    readonly refYear: number;
+  }): Promise<readonly string[]> {
+    const assetHandler = config.ports.assetHandler;
+    if (!assetHandler || params.manifest.stories.length === 0) {
+      return [];
+    }
+
+    const validEntries = params.manifest.stories.filter((entry) =>
+      SAFE_STORY_SLUG_PATTERN.test(entry.slug.trim())
+    );
+    if (validEntries.length === 0) {
+      return [];
+    }
+
+    const loadedStories = await Promise.all(
+      validEntries.map(async (entry): Promise<SpecialtyStory | null> => {
+        try {
+          const slug = entry.slug.trim();
+          const storyUrl = new URL(`/stories/${encodeURIComponent(slug)}.story.json`, params.origin);
+          const res = await assetHandler.fetch(new Request(storyUrl.toString(), { method: 'GET' }));
+          if (!res.ok) {
+            await res.body?.cancel().catch(() => undefined);
+            return null;
+          }
+          const rawStory: unknown = await res.json();
+          const parsedStory = SpecialtyStorySchema.safeParse(rawStory);
+          return parsedStory.success ? parsedStory.data : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    const livingPersonIds = new Set<string>();
+    const effectiveLivingPeople: RawPerson[] = [];
+    const activePeopleById = new Map<string, RawPerson>();
+    const activePeopleBySlug = new Map<string, RawPerson>();
+    for (const person of params.people) {
+      activePeopleById.set(person.id, person);
+      const trimmedSlug = person.slug?.trim();
+      if (trimmedSlug) {
+        activePeopleBySlug.set(trimmedSlug, person);
+      }
+      if (!isPersonPubliclyIndexable(person, config.siteConfig.privacy, params.refYear)) {
+        livingPersonIds.add(person.id);
+        if (trimmedSlug) {
+          livingPersonIds.add(trimmedSlug);
+        }
+        effectiveLivingPeople.push({ ...person, is_living: true });
+      }
+    }
+
+    const livingNames = effectiveLivingPeople.length > 0 ? collectLivingNames(effectiveLivingPeople) : [];
+    const livingNamePattern = livingNames.length > 0 ? compileLivingNamePattern(livingNames) : null;
+    const caseInsensitiveLivingPattern = livingNamePattern
+      ? new RegExp(livingNamePattern.source, 'giu')
+      : null;
+    const livingSlugNeedles = livingNames
+      .map((name) =>
+        name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim()
+      )
+      .filter((normalized) => normalized.length >= 3)
+      .map((normalized) => ` ${normalized} `);
+
+    const activeNarrativesById = new Map<string, Narrative>();
+    const activeNarrativesBySlug = new Map<string, Narrative>();
+    for (const narrative of params.narratives) {
+      activeNarrativesById.set(narrative.id, narrative);
+      const trimmedSlug = narrative.slug?.trim();
+      if (trimmedSlug) {
+        activeNarrativesBySlug.set(trimmedSlug, narrative);
+      }
+    }
+
+    const hasSoftDeletedRecord = async (
+      entityType: 'person' | 'narrative',
+      id: string,
+      slug?: string
+    ): Promise<boolean> => {
+      const byId = await config.ports.repository.getEntity(entityType, id);
+      if (byId?.deleted_at) {
+        return true;
+      }
+      if (slug && config.ports.repository.getEntityBySlug) {
+        const bySlug = await config.ports.repository.getEntityBySlug(entityType, slug);
+        if (bySlug?.deleted_at) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const publicSlugs: string[] = [];
+    const seenSlugs = new Set<string>();
+    for (const story of loadedStories) {
+      if (!story) {
+        continue;
+      }
+      const safeSlug = story.slug.trim();
+      if (!safeSlug || seenSlugs.has(safeSlug) || !SAFE_STORY_SLUG_PATTERN.test(safeSlug)) {
+        continue;
+      }
+
+      const matchingNarrative =
+        activeNarrativesById.get(story.id) ?? activeNarrativesBySlug.get(safeSlug) ?? null;
+      if (matchingNarrative) {
+        if (
+          (matchingNarrative.subject_person_id && livingPersonIds.has(matchingNarrative.subject_person_id)) ||
+          isLivingOnlyNarrative(matchingNarrative, livingPersonIds) ||
+          matchingNarrative.person_ids.some((pid) => livingPersonIds.has(pid))
+        ) {
+          continue;
+        }
+      } else if (await hasSoftDeletedRecord('narrative', story.id, safeSlug)) {
+        continue;
+      }
+
+      if (livingPersonIds.has(story.personId)) {
+        continue;
+      }
+      const storyPerson =
+        activePeopleById.get(story.personId) ?? activePeopleBySlug.get(story.personId) ?? null;
+      if (storyPerson) {
+        if (!isPersonPubliclyIndexable(storyPerson, config.siteConfig.privacy, params.refYear)) {
+          continue;
+        }
+      } else if (await hasSoftDeletedRecord('person', story.personId, story.personId)) {
+        continue;
+      }
+
+      const safeTitle = story.title.trim();
+      if (!safeTitle) {
+        continue;
+      }
+      if (livingSlugNeedles.length > 0) {
+        const normalizedSlug = ` ${safeSlug
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim()} `;
+        if (livingSlugNeedles.some((needle) => normalizedSlug.includes(needle))) {
+          continue;
+        }
+      }
+      if (caseInsensitiveLivingPattern) {
+        caseInsensitiveLivingPattern.lastIndex = 0;
+        if (caseInsensitiveLivingPattern.test(safeSlug.replaceAll(/[-_]+/g, ' '))) {
+          continue;
+        }
+      }
+      if (livingNamePattern && scrubLivingNames(safeTitle, livingNamePattern) !== safeTitle) {
+        continue;
+      }
+
+      seenSlugs.add(safeSlug);
+      publicSlugs.push(safeSlug);
+    }
+
+    if (publicSlugs.length === 0) {
+      return [];
+    }
+    publicSlugs.sort(fastLocaleCompare);
+    return ['/stories', ...publicSlugs.map((slug) => `/stories/${encodeURIComponent(slug)}`)];
+  }
   interface CachedSitemapEntry {
     readonly key: string;
     readonly headRevisionId: number;
@@ -703,8 +916,10 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
         }
       }
 
+      const storiesManifestInfo = await loadStoriesManifestForSitemap(url.origin);
+      const storiesWatermarkSuffix = storiesManifestInfo ? `:s=${storiesManifestInfo.watermark}` : '';
       const pluginWatermarkSuffix = pluginWatermarks.length > 0 ? `:p=${pluginWatermarks.join(';')}` : '';
-      const cacheKey = `${headRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}${pluginWatermarkSuffix}`;
+      const cacheKey = `${headRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}${pluginWatermarkSuffix}${storiesWatermarkSuffix}`;
       const etag = `"sitemap-r${headRevisionId}-${(await sha256Hex(cacheKey)).slice(0, 12)}"`;
       const cacheControl = 'public, max-age=300, must-revalidate';
 
@@ -735,16 +950,26 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
             const effectiveKey =
               effectiveHeadRevisionId === headRevisionId
                 ? cacheKey
-                : `${effectiveHeadRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}${pluginWatermarkSuffix}`;
+                : `${effectiveHeadRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}${pluginWatermarkSuffix}${storiesWatermarkSuffix}`;
             const effectiveEtag =
               effectiveKey === cacheKey
                 ? etag
                 : `"sitemap-r${effectiveHeadRevisionId}-${(await sha256Hex(effectiveKey)).slice(0, 12)}"`;
             const collections = extractCollectionsFromEntityRows(loaded.entities, SITEMAP_ENTITY_TYPES);
+            const storyRoutes = storiesManifestInfo
+              ? await resolvePublicStorySitemapRoutes({
+                  manifest: storiesManifestInfo.manifest,
+                  origin: url.origin,
+                  people: collections.people,
+                  narratives: collections.narratives,
+                  refYear,
+                })
+              : [];
             const publicRoutes = [
               ...DEFAULT_PUBLIC_SITEMAP_ROUTES,
               ...(sitemapIncludesBooks ? ['/books'] : []),
               ...pluginRoutes,
+              ...storyRoutes,
             ];
             const builtXml = buildSitemapXml({
               siteConfig: config.siteConfig,
@@ -927,7 +1152,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       const isMediaPath =
         url.pathname.startsWith('/media/') ||
         url.pathname.startsWith('/sources/') ||
-        url.pathname.startsWith('/api/plugins/book-publishing/media/');
+        url.pathname.startsWith('/api/plugins/book-publishing/media/') ||
+        url.pathname.startsWith('/api/podcast/audio/') ||
+        url.pathname.startsWith('/api/podcast/image/');
 
       const buildHeadRewriter = (principal: CallerPrincipal) => async (html: string) => {
         const tagsBlock = await resolveRouteHeadTagsBlock({
