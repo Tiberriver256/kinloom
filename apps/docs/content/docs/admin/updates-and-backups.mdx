@@ -1,6 +1,6 @@
 ---
 title: Update Kinloom software and plan backups
-description: Check software updates, restore backup checkpoints, and plan scheduled off-site backup copies with your hosting helper.
+description: Check software updates and restore backup checkpoints here (your hosting helper sets up automatic full-site off-site backup copies).
 part: 5
 audience: Administrators
 optionalFeature: false
@@ -21,8 +21,8 @@ Check verified Kinloom software updates, undo updates with rollback checkpoints,
 
 | Backup type | What it covers | Who manages it |
 | --- | --- | --- |
-| **Pre-update checkpoints** | Saved software version info for undoing updates (never copies photos, stories, recipes, or comments). | Automatic here; software only. |
-| **Off-site archive backups** | **Read-only archive backup** tokens copy deceased data and living birth years (no recipes or comments); full backups run outside Kinloom. | Your hosting helper. |
+| **Pre-update checkpoints** | Saved software version info for undoing updates (never copies or overwrites photos, stories, recipes, or comments). | Automatic here; software only. |
+| **Off-site archive backups** | Full backups cover the whole database (living records, recipes, comments) and all photos (including recipe cards); **Read-only archive backup** tokens copy deceased data and living birth years only. | Your hosting helper outside Kinloom (no status timer here). |
 
 ![Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy, and Safety Checkpoints & Rollback](/images/admin-updates-and-backups.png)
 
@@ -32,18 +32,18 @@ Check verified Kinloom software updates, undo updates with rollback checkpoints,
 2. Select **Check for Updates** to look for verified releases and run safety checks (read-only; changes nothing).
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
 4. Keep **Save a backup checkpoint before updating** checked (software rollback only), confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, leave **Patch updates only (recommended)** selected for bug and security fixes. Or choose **Minor & patch updates** or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
-6. Under **Safety Checkpoints & Rollback**, **Restore** asks for **Confirm Restore** before undoing a recent software update (so you cannot trigger it by accident).
+5. Under **Automatic Update Policy**, leave **Patch updates only (recommended)** for bug and security fixes. Or pick **Minor & patch updates** (adds new features) or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked (software rollback only, not a full data backup), then select **Save Update Policy**.
+6. Under **Safety Checkpoints & Rollback**, select **Restore** then **Confirm Restore** to undo a recent software update. Restoring rolls back Kinloom software only and leaves recent photos, stories, recipes, and comments intact.
 
 ## Copy-ready note for your hosting helper
 
 Send this to your hosting helper (who installed the site):
 
-- **Full off-site backups:** Are scheduled automatic backups running for the full database (living records, recipes, comments) plus photos? Where are they stored, and when did the last copy finish? Do you need a **Read-only archive backup** token (create on a phone call or share via **WhatsApp** or **Signal** encrypted messaging)?
-- **Missing features & typos:** Can you install missing features (such as **Family Recipe Sharing**) under **Plugins & Publishing**, or delete mistyped member emails?
+- **Full off-site backups:** Are automatic off-site backups running for the full database (living records, recipes, comments) and all photos (including recipe card photos)? Where are they stored, and when did the last copy finish? Do you need a **Read-only archive backup** token (share by phone or encrypted app like **WhatsApp** or **Signal**, never plain email)?
+- **Missing features & typos:** Can you install or enable missing features (such as **Family Recipe Sharing**), or fix mistyped member names or emails?
 
 <Callout type="tip">
-Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked. Both roll back software versions only and never copy archive records or photos off-site.
+Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked. Both revert software only if an update fails to load and never copy archive data off-site.
 </Callout>
 
 ## Related tasks

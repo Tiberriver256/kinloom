@@ -38,7 +38,7 @@ export interface AppliedPluginLedgerEntry {
   readonly checksumSha256: string;
 }
 
-export type PluginMigrationSource = 'filesystem' | 'builtin';
+export type PluginMigrationSource = 'filesystem' | 'package' | 'builtin';
 
 export interface DiscoveredPluginMigration {
   readonly pluginId: string;
@@ -106,6 +106,7 @@ export interface MigrateCommandResult {
   readonly verified: boolean;
   readonly rendered: string;
   readonly pluginMigrationsDir?: string;
+  readonly discoveredPluginPackages?: readonly string[];
   readonly enabledBuiltInPlugins?: readonly string[];
   readonly pluginApplied?: readonly PluginMigrationStatusEntry[];
   readonly pluginPending?: readonly PluginMigrationStatusEntry[];
