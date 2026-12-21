@@ -17,6 +17,7 @@ import {
 } from '../bookPublishing.js';
 import { BOOK_MEDIA_BYTES_CACHE_LATEST_KEY, BOOK_RENDER_CACHE_PREFIX } from './artifactCache.js';
 import {
+  BOOK_MEDIA_BYTES_CACHE_MAX_BYTES,
   isContentAddressedMediaPath,
   probeArchiveMediaBytes,
   readCachedArchiveMediaBytes,
@@ -399,6 +400,20 @@ describe('book publishing media byte map cache and render-cache-first compile', 
       [`/${contentAddressedKey}`]: 250_000,
     });
 
+    // Replace legacy file size WITHOUT changing the fingerprint (same bundle1) -> must still re-probe mutable path
+    legacySize = 777_000;
+    counting.resetCounts();
+    expect(await readCachedArchiveMediaBytes({ bundle: bundle1, ports, origin: ORIGIN })).toBeNull();
+    expect(counting.headCalls).toEqual([]);
+
+    const sameFpProbe = await probeArchiveMediaBytes({ bundle: bundle1, ports, origin: ORIGIN });
+    expect(sameFpProbe).toEqual({
+      '/media/legacy-portrait.jpg': 777_000,
+      [`/${contentAddressedKey}`]: 250_000,
+    });
+    expect(counting.headCalls).toEqual(['media/legacy-portrait.jpg']);
+    expect(counting.putCalls).toEqual([]);
+
     // Replace legacy file size and change fingerprint by adding a new media item
     legacySize = 999_000;
     const newCaKey = makeContentAddressedKey(43);
@@ -418,6 +433,16 @@ describe('book publishing media byte map cache and render-cache-first compile', 
     expect(counting.headCalls).not.toContain(contentAddressedKey);
     expect(counting.headCalls).toContain('media/legacy-portrait.jpg');
     expect(counting.headCalls).toContain(newCaKey);
+    // Persisted cache only writes to BOOK_MEDIA_BYTES_CACHE_LATEST_KEY and omits mutable paths
+    expect(counting.putCalls).toEqual([BOOK_MEDIA_BYTES_CACHE_LATEST_KEY]);
+    const persistedObj = await basePorts.mediaStore.get(BOOK_MEDIA_BYTES_CACHE_LATEST_KEY);
+    expect(persistedObj).not.toBeNull();
+    const persistedJson = (await new Response(persistedObj?.body).json()) as {
+      bytesByFile: Record<string, number>;
+    };
+    expect(Object.hasOwn(persistedJson.bytesByFile, '/media/legacy-portrait.jpg')).toBe(false);
+    expect(persistedJson.bytesByFile[`/${contentAddressedKey}`]).toBe(250_000);
+    expect(persistedJson.bytesByFile[`/${newCaKey}`]).toBe(300_000);
   });
 
   it('short-circuits cached single-volume and volume-specific PDF manifests before uncached probing when media-bytes cache is missing', async () => {
@@ -737,34 +762,20 @@ describe('book publishing media byte map cache and render-cache-first compile', 
     expect(counting.getCalls).toEqual([]);
     expect(counting.headCalls).toEqual([]);
 
-    // 2. Seed valid cache first to learn the exact fingerprint key
+    // 2. Seed valid cache first and verify only BOOK_MEDIA_BYTES_CACHE_LATEST_KEY is written (no per-fingerprint keys)
     const initial = await probeArchiveMediaBytes({ bundle, ports, origin: ORIGIN });
     expect(initial).toEqual({ [`/${imgKey}`]: 54_321 });
-    const fpKey = counting.putCalls.find(
-      (k) =>
-        k.startsWith(`${BOOK_RENDER_CACHE_PREFIX}media-bytes-`) && k !== BOOK_MEDIA_BYTES_CACHE_LATEST_KEY
-    );
-    expect(fpKey).toBeDefined();
+    expect(counting.putCalls).toEqual([BOOK_MEDIA_BYTES_CACHE_LATEST_KEY]);
+    const seededObj = await basePorts.mediaStore.get(BOOK_MEDIA_BYTES_CACHE_LATEST_KEY);
+    expect(seededObj).not.toBeNull();
+    const seededJson = (await new Response(seededObj?.body).json()) as { fingerprint: string };
+    const validFp = seededJson.fingerprint;
+    expect(validFp.length).toBeGreaterThan(0);
 
-    // 3. Corrupt the fingerprint cache and latest cache with invalid JSON -> live probe recovers & repopulates
-    if (fpKey) {
-      await basePorts.mediaStore.put({
-        key: fpKey,
-        body: new TextEncoder().encode('{not-valid-json').buffer,
-        contentType: 'application/json',
-      });
-    }
+    // 3. Corrupt the latest cache with invalid JSON -> live probe recovers & repopulates
     await basePorts.mediaStore.put({
       key: BOOK_MEDIA_BYTES_CACHE_LATEST_KEY,
-      body: new TextEncoder().encode(
-        JSON.stringify({
-          version: 1,
-          schema: 'kinloom-book-media-bytes-v1',
-          fingerprint: 'x',
-          origin: ORIGIN,
-          bytesByFile: { [`/${imgKey}`]: -5 },
-        })
-      ).buffer,
+      body: new TextEncoder().encode('{not-valid-json').buffer,
       contentType: 'application/json',
     });
 
@@ -772,12 +783,35 @@ describe('book publishing media byte map cache and render-cache-first compile', 
     const recovered = await probeArchiveMediaBytes({ bundle, ports, origin: ORIGIN });
     expect(recovered).toEqual({ [`/${imgKey}`]: 54_321 });
     expect(counting.headCalls).toEqual([imgKey]);
+    expect(counting.putCalls).toEqual([BOOK_MEDIA_BYTES_CACHE_LATEST_KEY]);
 
-    // After repopulation, a warm call uses 0 HEAD calls again
+    // Also recover when cached byte map contains negative values
+    await basePorts.mediaStore.put({
+      key: BOOK_MEDIA_BYTES_CACHE_LATEST_KEY,
+      body: new TextEncoder().encode(
+        JSON.stringify({
+          version: 1,
+          schema: 'kinloom-book-media-bytes-v1',
+          fingerprint: validFp,
+          origin: ORIGIN,
+          bytesByFile: { [`/${imgKey}`]: -5 },
+        })
+      ).buffer,
+      contentType: 'application/json',
+    });
+    counting.resetCounts();
+    expect(await readCachedArchiveMediaBytes({ bundle, ports, origin: ORIGIN })).toBeNull();
+    expect(await probeArchiveMediaBytes({ bundle, ports, origin: ORIGIN })).toEqual({
+      [`/${imgKey}`]: 54_321,
+    });
+    expect(counting.headCalls).toEqual([imgKey]);
+
+    // After repopulation, a warm call uses 0 HEAD calls and 0 PUT calls
     counting.resetCounts();
     const warmAfterRecovery = await probeArchiveMediaBytes({ bundle, ports, origin: ORIGIN });
     expect(warmAfterRecovery).toEqual({ [`/${imgKey}`]: 54_321 });
     expect(counting.headCalls).toEqual([]);
+    expect(counting.putCalls).toEqual([]);
 
     // 4. Throwing get and put fall back cleanly to live probing
     const throwingPorts = {
@@ -825,56 +859,500 @@ describe('book publishing media byte map cache and render-cache-first compile', 
     expect(await probeArchiveMediaBytes({ bundle, ports: noHeadPorts, origin: ORIGIN })).toEqual({});
 
     // 7. Rejects array JSON, wrong version/origin, mismatched fingerprint, non-object bytesByFile, and skips forbidden keys
-    if (fpKey) {
-      for (const badPayload of [
-        JSON.stringify(['not-an-object']),
-        JSON.stringify({
-          version: 2,
-          schema: 'kinloom-book-media-bytes-v1',
-          fingerprint: 'x',
-          origin: ORIGIN,
-          bytesByFile: {},
-        }),
-        JSON.stringify({
-          version: 1,
-          schema: 'kinloom-book-media-bytes-v1',
-          fingerprint: 'wrong-fp',
-          origin: ORIGIN,
-          bytesByFile: {},
-        }),
-        JSON.stringify({
-          version: 1,
-          schema: 'kinloom-book-media-bytes-v1',
-          fingerprint: fpKey.slice(`${BOOK_RENDER_CACHE_PREFIX}media-bytes-`.length, -'.json'.length),
-          origin: ORIGIN,
-          bytesByFile: [],
-        }),
-      ]) {
-        await basePorts.mediaStore.put({
-          key: fpKey,
-          body: new TextEncoder().encode(badPayload).buffer,
-          contentType: 'application/json',
-        });
-        expect(await readCachedArchiveMediaBytes({ bundle, ports, origin: ORIGIN })).toBeNull();
-      }
-
-      const validFp = fpKey.slice(`${BOOK_RENDER_CACHE_PREFIX}media-bytes-`.length, -'.json'.length);
+    for (const badPayload of [
+      JSON.stringify(['not-an-object']),
+      JSON.stringify({
+        version: 2,
+        schema: 'kinloom-book-media-bytes-v1',
+        fingerprint: validFp,
+        origin: ORIGIN,
+        bytesByFile: {},
+      }),
+      JSON.stringify({
+        version: 1,
+        schema: 'kinloom-book-media-bytes-v1',
+        fingerprint: 'wrong-fp',
+        origin: ORIGIN,
+        bytesByFile: {},
+      }),
+      JSON.stringify({
+        version: 1,
+        schema: 'kinloom-book-media-bytes-v1',
+        fingerprint: validFp,
+        origin: ORIGIN,
+        bytesByFile: [],
+      }),
+      JSON.stringify({
+        version: 1,
+        schema: 'kinloom-book-media-bytes-v1',
+        fingerprint: validFp,
+        origin: ORIGIN,
+        bytesByFile: {},
+      }),
+    ]) {
       await basePorts.mediaStore.put({
-        key: fpKey,
-        body: new TextEncoder().encode(
-          JSON.stringify({
-            version: 1,
-            schema: 'kinloom-book-media-bytes-v1',
-            fingerprint: validFp,
-            origin: ORIGIN,
-            bytesByFile: { [`/${imgKey}`]: 54_321, constructor: 1 },
-          })
-        ).buffer,
+        key: BOOK_MEDIA_BYTES_CACHE_LATEST_KEY,
+        body: new TextEncoder().encode(badPayload).buffer,
         contentType: 'application/json',
       });
-      const sanitized = await readCachedArchiveMediaBytes({ bundle, ports, origin: ORIGIN });
-      expect(sanitized).toEqual({ [`/${imgKey}`]: 54_321 });
-      expect(Object.hasOwn(sanitized ?? {}, 'constructor')).toBe(false);
+      expect(await readCachedArchiveMediaBytes({ bundle, ports, origin: ORIGIN })).toBeNull();
     }
+
+    await basePorts.mediaStore.put({
+      key: BOOK_MEDIA_BYTES_CACHE_LATEST_KEY,
+      body: new TextEncoder().encode(
+        JSON.stringify({
+          version: 1,
+          schema: 'kinloom-book-media-bytes-v1',
+          fingerprint: validFp,
+          origin: ORIGIN,
+          bytesByFile: { [`/${imgKey}`]: 54_321, constructor: 1 },
+        })
+      ).buffer,
+      contentType: 'application/json',
+    });
+    const sanitized = await readCachedArchiveMediaBytes({ bundle, ports, origin: ORIGIN });
+    expect(sanitized).toEqual({ [`/${imgKey}`]: 54_321 });
+    expect(Object.hasOwn(sanitized ?? {}, 'constructor')).toBe(false);
+  });
+
+  it('excludes living-person media from R2 cache and shares exact fingerprint between member/status and member/compile', async () => {
+    const siteConfig = makeSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminSession(basePorts);
+    const authHeaders = {
+      cookie: adminCookie,
+      'content-type': 'application/json',
+      origin: ORIGIN,
+    };
+
+    const deceasedKey = makeContentAddressedKey(501);
+    const livingPortraitKey = makeContentAddressedKey(502);
+    const livingMediaKey = makeContentAddressedKey(503);
+    const livingEventMediaKey = makeContentAddressedKey(504);
+    const cutoffLivingMediaKey = makeContentAddressedKey(505);
+
+    await basePorts.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-12-08T00:00:00.000Z',
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'p-deceased-1',
+          slug: 'sidney-jones',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased Sidney Jones',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'p-deceased-1',
+            slug: 'sidney-jones',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            alt_names: [],
+            sex: 'M',
+            is_living: false,
+            lineage_group: 'direct',
+            branch: 'alder',
+            birth_edtf: '1860',
+            death_edtf: '1930',
+            portrait_url: `/${deceasedKey}`,
+          }),
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'p-living-1',
+          slug: 'alex-garcia',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living Alex Garcia',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'p-living-1',
+            slug: 'alex-garcia',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            alt_names: [],
+            sex: 'X',
+            is_living: true,
+            lineage_group: 'direct',
+            branch: 'alder',
+            birth_edtf: '1992',
+            portrait_url: `/${livingPortraitKey}`,
+          }),
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'p-cutoff-living-1',
+          slug: 'zhang-wei',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed cutoff-living Zhang Wei',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'p-cutoff-living-1',
+            slug: 'zhang-wei',
+            full_name: 'Zhang Wei',
+            given_name: 'Zhang',
+            surname: 'Wei',
+            alt_names: [],
+            sex: 'F',
+            is_living: false,
+            lineage_group: 'direct',
+            branch: 'alder',
+            birth_edtf: '1990',
+          }),
+        },
+        {
+          entity_type: 'event',
+          entity_id: 'ev-living-1',
+          slug: 'ev-living-1',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living event',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'ev-living-1',
+            title: 'Birth of Alex Garcia',
+            scope: 'family',
+            event_kind: 'point_event',
+            edtf_date: '1992',
+            participants: [{ person_id: 'p-living-1', role: 'principal' }],
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'm-deceased',
+          slug: 'm-deceased',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm-deceased',
+            kind: 'family_photo',
+            person_id: 'p-deceased-1',
+            file: `/${deceasedKey}`,
+            caption: 'Sidney Jones archival photo',
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'm-living',
+          slug: 'm-living',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm-living',
+            kind: 'family_photo',
+            person_id: 'p-living-1',
+            file: `/${livingMediaKey}`,
+            caption: 'Alex Garcia photo',
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'm-living-event',
+          slug: 'm-living-event',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living event media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm-living-event',
+            kind: 'family_photo',
+            event_id: 'ev-living-1',
+            file: `/${livingEventMediaKey}`,
+            caption: 'Living event photo',
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'm-cutoff-living',
+          slug: 'm-cutoff-living',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed cutoff-living media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm-cutoff-living',
+            kind: 'family_photo',
+            person_id: 'p-cutoff-living-1',
+            file: `/${cutoffLivingMediaKey}`,
+            caption: 'Zhang Wei photo',
+          }),
+        },
+      ],
+    });
+
+    const counting = createCountingMediaStore(basePorts.mediaStore, (key) => {
+      if (key.startsWith('media/')) return 42_000;
+      return undefined;
+    });
+
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createStubPdfRenderer(),
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+      artifactSigningSecret: 'living-privacy-cache-signing-secret-32-chars!!',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...basePorts, mediaStore: counting.store, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    // 1. Cold GET /member/status probes ONLY deceased media and writes ONLY deceased paths to R2 cache
+    const statusRes = await server.fetch(
+      new Request(`${ORIGIN}${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(statusRes.status).toBe(200);
+    expect(counting.headCalls.filter(isArchiveMediaKey)).toEqual([deceasedKey]);
+    const cacheAfterStatus = await basePorts.mediaStore.get(BOOK_MEDIA_BYTES_CACHE_LATEST_KEY);
+    expect(cacheAfterStatus).not.toBeNull();
+    const cacheTextAfterStatus = await new Response(cacheAfterStatus?.body).text();
+    expect(cacheTextAfterStatus).toContain(deceasedKey);
+    expect(cacheTextAfterStatus).not.toContain(livingPortraitKey);
+    expect(cacheTextAfterStatus).not.toContain(livingMediaKey);
+    expect(cacheTextAfterStatus).not.toContain(livingEventMediaKey);
+    expect(cacheTextAfterStatus).not.toContain(cutoffLivingMediaKey);
+
+    // 2. POST /member/compile uses the EXACT SAME public-redacted fingerprint -> 0 archive HEADs, 0 cache PUTs
+    counting.resetCounts();
+    const compileRes = await server.fetch(
+      new Request(`${ORIGIN}${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'portrait-pdf' }),
+      })
+    );
+    expect(compileRes.status).toBe(200);
+    expect(counting.headCalls.filter(isArchiveMediaKey)).toEqual([]);
+    expect(counting.putCalls).not.toContain(BOOK_MEDIA_BYTES_CACHE_LATEST_KEY);
+
+    // 3. Direct defense-in-depth check on probeArchiveMediaBytes with raw unredacted bundle
+    const rawBundle = {
+      people: [
+        { id: 'p-d', is_living: false, portrait_url: `/${deceasedKey}` },
+        { id: 'p-l', is_living: true, portrait_url: `/${livingPortraitKey}` },
+      ],
+      events: [{ id: 'ev-l', participants: [{ person_id: 'p-l', role: 'principal' }] }],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [
+        { id: 'm-1', person_id: 'p-l', file: `/${livingMediaKey}` },
+        { id: 'm-2', event_id: 'ev-l', file: `/${livingEventMediaKey}` },
+      ],
+      narratives: [],
+    } as unknown as Parameters<typeof probeArchiveMediaBytes>[0]['bundle'];
+
+    await basePorts.mediaStore.delete?.(BOOK_MEDIA_BYTES_CACHE_LATEST_KEY);
+    counting.resetCounts();
+    const directRes = await probeArchiveMediaBytes({
+      bundle: rawBundle,
+      ports: { ...basePorts, mediaStore: counting.store },
+      origin: ORIGIN,
+    });
+    expect(directRes).toEqual({ [`/${deceasedKey}`]: 42_000 });
+    expect(counting.headCalls).toEqual([deceasedKey]);
+  });
+
+  it('skips persisting incomplete probe runs on transient R2 HEAD errors or missing objects', async () => {
+    const siteConfig = makeSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+    const key1 = makeContentAddressedKey(601);
+    const key2 = makeContentAddressedKey(602);
+    const bundle = {
+      people: [
+        { id: 'p-1', is_living: false, portrait_url: `/${key1}` },
+        { id: 'p-2', is_living: false, portrait_url: `/${key2}` },
+      ],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+    } as unknown as Parameters<typeof probeArchiveMediaBytes>[0]['bundle'];
+
+    let mode: 'throw' | 'missing' | 'ok' = 'throw';
+    const putCalls: string[] = [];
+    const headCalls: string[] = [];
+    const customStore: MediaStore = {
+      async head(key) {
+        headCalls.push(key);
+        if (key === key1) {
+          return { exists: true, sizeBytes: 11_111, contentType: 'image/jpeg' };
+        }
+        if (key === key2) {
+          if (mode === 'throw') {
+            throw new Error('Transient R2 HEAD failure');
+          }
+          if (mode === 'missing') {
+            return { exists: false };
+          }
+          return { exists: true, sizeBytes: 22_222, contentType: 'image/jpeg' };
+        }
+        return { exists: false };
+      },
+      async get(key, options) {
+        return basePorts.mediaStore.get(key, options);
+      },
+      async put(params) {
+        putCalls.push(params.key);
+        return basePorts.mediaStore.put(params);
+      },
+    };
+    const ports = { ...basePorts, mediaStore: customStore };
+
+    // 1. Transient HEAD throw -> partial result returned, cache NOT written
+    const partialOnThrow = await probeArchiveMediaBytes({ bundle, ports, origin: ORIGIN });
+    expect(partialOnThrow).toEqual({ [`/${key1}`]: 11_111 });
+    expect(putCalls).toEqual([]);
+    expect(await basePorts.mediaStore.get(BOOK_MEDIA_BYTES_CACHE_LATEST_KEY)).toBeNull();
+
+    // 2. Missing object -> partial result returned, cache STILL NOT written
+    mode = 'missing';
+    const partialOnMissing = await probeArchiveMediaBytes({ bundle, ports, origin: ORIGIN });
+    expect(partialOnMissing).toEqual({ [`/${key1}`]: 11_111 });
+    expect(putCalls).toEqual([]);
+
+    // 3. Recovery -> complete probe persists cache once
+    mode = 'ok';
+    headCalls.length = 0;
+    const complete = await probeArchiveMediaBytes({ bundle, ports, origin: ORIGIN });
+    expect(complete).toEqual({ [`/${key1}`]: 11_111, [`/${key2}`]: 22_222 });
+    expect(putCalls).toEqual([BOOK_MEDIA_BYTES_CACHE_LATEST_KEY]);
+
+    // 4. Warm call after recovery -> 0 HEAD calls, 0 PUT calls
+    headCalls.length = 0;
+    putCalls.length = 0;
+    const warm = await probeArchiveMediaBytes({ bundle, ports, origin: ORIGIN });
+    expect(warm).toEqual({ [`/${key1}`]: 11_111, [`/${key2}`]: 22_222 });
+    expect(headCalls).toEqual([]);
+    expect(putCalls).toEqual([]);
+  });
+
+  it('bounds cache JSON reads to BOOK_MEDIA_BYTES_CACHE_MAX_BYTES and keeps R2 cache keys bounded to 1 latest key', async () => {
+    const siteConfig = makeSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+    const key1 = makeContentAddressedKey(701);
+    const bundle = {
+      people: [{ id: 'p-1', is_living: false, portrait_url: `/${key1}` }],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+    } as unknown as Parameters<typeof probeArchiveMediaBytes>[0]['bundle'];
+
+    // 1. Oversized cache object with declared sizeBytes > cap is cancelled without reading
+    let cancelledOnSizeBytes = false;
+    const oversizedMetaStore: MediaStore = {
+      async head(key) {
+        return key === key1
+          ? { exists: true, sizeBytes: 33_333, contentType: 'image/jpeg' }
+          : { exists: false };
+      },
+      async get() {
+        return {
+          key: BOOK_MEDIA_BYTES_CACHE_LATEST_KEY,
+          sizeBytes: BOOK_MEDIA_BYTES_CACHE_MAX_BYTES + 1,
+          contentType: 'application/json',
+          body: new ReadableStream<Uint8Array>({
+            cancel() {
+              cancelledOnSizeBytes = true;
+            },
+          }),
+        };
+      },
+      async put() {},
+    };
+    expect(
+      await readCachedArchiveMediaBytes({
+        bundle,
+        ports: { ...basePorts, mediaStore: oversizedMetaStore },
+        origin: ORIGIN,
+      })
+    ).toBeNull();
+    expect(cancelledOnSizeBytes).toBe(true);
+
+    // 2. Oversized stream without sizeBytes metadata is capped by readStreamUpToLimit and cancelled
+    let cancelledOnStream = false;
+    const chunkSize = 512 * 1024;
+    let chunksSent = 0;
+    const oversizedStreamStore: MediaStore = {
+      async head(key) {
+        return key === key1
+          ? { exists: true, sizeBytes: 33_333, contentType: 'image/jpeg' }
+          : { exists: false };
+      },
+      async get() {
+        return {
+          key: BOOK_MEDIA_BYTES_CACHE_LATEST_KEY,
+          sizeBytes: 1024,
+          contentType: 'application/json',
+          body: new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (chunksSent < 10) {
+                chunksSent += 1;
+                controller.enqueue(new Uint8Array(chunkSize).fill(0x20));
+              } else {
+                controller.close();
+              }
+            },
+            cancel() {
+              cancelledOnStream = true;
+            },
+          }),
+        };
+      },
+      async put() {},
+    };
+    expect(
+      await readCachedArchiveMediaBytes({
+        bundle,
+        ports: { ...basePorts, mediaStore: oversizedStreamStore },
+        origin: ORIGIN,
+      })
+    ).toBeNull();
+    expect(cancelledOnStream).toBe(true);
+
+    // 3. Repeated archive mutations only ever write to the single BOOK_MEDIA_BYTES_CACHE_LATEST_KEY (O(1) R2 keys)
+    const counting = createCountingMediaStore(basePorts.mediaStore, (key) =>
+      key.startsWith('media/') ? 10_000 : undefined
+    );
+    const ports = { ...basePorts, mediaStore: counting.store };
+    for (let n = 1; n <= 5; n += 1) {
+      const mutBundle = {
+        ...bundle,
+        media: Array.from({ length: n }, (_, idx) => ({
+          id: `m-${idx}`,
+          file: `/${makeContentAddressedKey(710 + idx)}`,
+        })),
+      } as unknown as Parameters<typeof probeArchiveMediaBytes>[0]['bundle'];
+      await probeArchiveMediaBytes({ bundle: mutBundle, ports, origin: ORIGIN });
+    }
+    const uniqueCacheKeysWritten = new Set(
+      counting.putCalls.filter((k) => k.startsWith(BOOK_RENDER_CACHE_PREFIX))
+    );
+    expect([...uniqueCacheKeysWritten]).toEqual([BOOK_MEDIA_BYTES_CACHE_LATEST_KEY]);
   });
 });

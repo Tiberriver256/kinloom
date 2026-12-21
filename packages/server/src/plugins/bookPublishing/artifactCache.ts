@@ -90,10 +90,6 @@ export function cacheManifestKey(contentHash: string): string {
   return `${BOOK_RENDER_CACHE_PREFIX}${contentHash}.json`;
 }
 
-export function mediaBytesCacheKey(fingerprint: string): string {
-  return `${BOOK_RENDER_CACHE_PREFIX}media-bytes-${fingerprint}.json`;
-}
-
 export function cachedArtifactIdsForHash(contentHash: string): {
   readonly interiorArtifactId: string;
   readonly coverArtifactId: string;

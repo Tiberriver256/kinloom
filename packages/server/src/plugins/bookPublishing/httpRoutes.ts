@@ -1293,8 +1293,14 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
             };
           };
 
-          const cachedMediaBytes = await readCachedArchiveMediaBytes({
+          const { redactedBundle: publicRedactedBundle } = buildPublicRedactedArchiveForReadiness({
             bundle: rawBundle,
+            siteConfig: ctx.siteConfig,
+            referenceYear: parseReferenceYear(nowIso),
+          });
+
+          const cachedMediaBytes = await readCachedArchiveMediaBytes({
+            bundle: publicRedactedBundle,
             ports: serverPorts,
             origin: ctx.url.origin,
           });
@@ -1372,7 +1378,7 @@ function createStatusAndCompileRoutes(runtime: BookPublishingRuntimeContext): Ki
           const mediaBytesByFile =
             cachedMediaBytes ??
             (await probeArchiveMediaBytes({
-              bundle: rawBundle,
+              bundle: publicRedactedBundle,
               ports: serverPorts,
               origin: ctx.url.origin,
             }));
