@@ -707,6 +707,15 @@ export interface UserOnboardingStore {
 }
 
 /**
+ * Runtime-agnostic headless browser binding capable of rendering HTML to PDF
+ * (for example Cloudflare Workers Browser Rendering `env.BROWSER`).
+ */
+export interface BrowserRenderBinding {
+  quickAction(action: 'pdf', payload: Record<string, unknown>): Promise<Response>;
+  fetch?(input: Request | string | URL, init?: RequestInit): Promise<Response>;
+}
+
+/**
  * Hexagonal port container injected into Kinloom server handlers and plugins.
  */
 export interface KinloomServerPorts {
@@ -724,6 +733,9 @@ export interface KinloomServerPorts {
   pluginDatabaseFactory?: PluginDatabaseFactory;
   userOnboardingStore?: UserOnboardingStore;
   discussionStore?: DiscussionStore;
+  browserBinding?: BrowserRenderBinding;
+  /** Optional generic runtime bindings bag for plugin-specific platform bindings. */
+  runtimeBindings?: Readonly<Record<string, unknown>>;
   plugins?: readonly KinloomServerPlugin[];
 }
 

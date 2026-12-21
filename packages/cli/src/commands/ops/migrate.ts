@@ -20,6 +20,10 @@ import {
   resolveWranglerBin,
 } from './migrate/discovery.js';
 import {
+  discoverInstalledPluginPackageMigrations,
+  type KinloomPluginPackageManifest,
+} from './migrate/packagePlugins.js';
+import {
   buildPluginLedgerInsertSql,
   discoverPluginMigrations,
   evaluatePluginMigrationStatus,
@@ -59,11 +63,13 @@ export {
   type BuiltInServerPluginMigrationSpec,
   detectEnabledBuiltInPlugins,
   discoverBuiltInPluginMigrations,
+  discoverInstalledPluginPackageMigrations,
   discoverMigrations,
   discoverPluginMigrations,
   evaluateMigrationStatus,
   evaluatePluginMigrationStatus,
   formatMigrateReport,
+  type KinloomPluginPackageManifest,
   mergePluginMigrations,
   parseMigrationSchemaRequirements,
   resolveD1DatabaseBinding,
@@ -83,11 +89,23 @@ export async function runMigrateCommand(options: MigrateCommandOptions = {}): Pr
   const filesystemPluginMigrations = pluginMigrationsDir
     ? await discoverPluginMigrations(pluginMigrationsDir)
     : [];
+  const packageDiscovery = includeEnabledPlugins
+    ? await discoverInstalledPluginPackageMigrations(repoDir)
+    : {
+        discoveredPackages: [] as readonly string[],
+        manifests: [] as readonly KinloomPluginPackageManifest[],
+        migrations: [] as readonly never[],
+      };
   const builtInDiscovery = includeEnabledPlugins
     ? await discoverBuiltInPluginMigrations(repoDir)
     : { enabledPlugins: [] as readonly string[], migrations: [] };
-  const pluginMigrations = mergePluginMigrations(filesystemPluginMigrations, builtInDiscovery.migrations);
+  const pluginMigrations = mergePluginMigrations(
+    filesystemPluginMigrations,
+    packageDiscovery.migrations,
+    builtInDiscovery.migrations
+  );
   const hasPluginMigrations = pluginMigrations.length > 0;
+  const discoveredPluginPackages = packageDiscovery.discoveredPackages;
   const enabledBuiltInPlugins = builtInDiscovery.enabledPlugins;
 
   const ctx: MigrateExecContext = {
@@ -124,6 +142,7 @@ export async function runMigrateCommand(options: MigrateCommandOptions = {}): Pr
       executed: [] as string[],
       verified: pending.length === 0 && pluginPendingBefore.length === 0,
       ...(pluginMigrationsDir ? { pluginMigrationsDir } : {}),
+      ...(discoveredPluginPackages.length > 0 ? { discoveredPluginPackages } : {}),
       ...(enabledBuiltInPlugins.length > 0 ? { enabledBuiltInPlugins } : {}),
       ...(hasPluginMigrations
         ? {
@@ -194,6 +213,7 @@ export async function runMigrateCommand(options: MigrateCommandOptions = {}): Pr
     executed,
     verified,
     ...(pluginMigrationsDir ? { pluginMigrationsDir } : {}),
+    ...(discoveredPluginPackages.length > 0 ? { discoveredPluginPackages } : {}),
     ...(enabledBuiltInPlugins.length > 0 ? { enabledBuiltInPlugins } : {}),
     ...(hasPluginMigrations
       ? {

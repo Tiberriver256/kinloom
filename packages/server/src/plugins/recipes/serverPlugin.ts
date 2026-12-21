@@ -19,7 +19,6 @@ import { z } from 'zod';
 import { randomBytes, toHex } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import { decodeSegment, jsonResponse, readJsonBody } from '../../http/httpPrimitives.js';
-import { compileLivingNamePatternFromStore } from '../../http/invitePreviewDestination.js';
 import {
   hasSecurityEventEmitter,
   type KinloomServerPlugin,
@@ -27,6 +26,7 @@ import {
   type ResolvedPluginOgContent,
   sanitizeMediaContentType,
 } from '../../http/pluginLifecycle.js';
+import { compileLivingNamePatternFromStore } from '../../services/livingPrivacy.js';
 import type { MediaUploadRejectionInfo } from '../../services/mediaService.js';
 import { extensionForImageMime, PluginMediaService } from '../../services/pluginMediaService.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
