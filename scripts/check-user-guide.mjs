@@ -13,7 +13,7 @@ import matter from 'gray-matter';
 import { remark } from 'remark';
 import remarkMdx from 'remark-mdx';
 import { ALLOWED_DOC_EMAIL_DOMAINS } from './check-docs.mjs';
-import { lintMarkdownProse, maskInlineCode } from './check-prose.mjs';
+import { lintMarkdownProse, maskInlineCode, UI_ONLY_PROSE_RULES } from './check-prose.mjs';
 import { GENERIC_HEADINGS, USER_GUIDE_SHARED_PROSE_RULES } from './prose-rules.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,6 +39,184 @@ const BANNED_TITLE_JARGON_RE = new RegExp(
 );
 
 const BANNED_PROCEDURE_HEADINGS = new Set([...GENERIC_HEADINGS, 'steps', 'instructions']);
+
+export const IMPERATIVE_PROCEDURE_VERBS = new Set([
+  'add',
+  'adjust',
+  'approve',
+  'assign',
+  'attach',
+  'browse',
+  'build',
+  'change',
+  'check',
+  'choose',
+  'claim',
+  'clear',
+  'compare',
+  'configure',
+  'confirm',
+  'connect',
+  'copy',
+  'create',
+  'customize',
+  'delete',
+  'download',
+  'edit',
+  'enable',
+  'enter',
+  'estimate',
+  'explore',
+  'export',
+  'filter',
+  'find',
+  'follow',
+  'generate',
+  'hide',
+  'import',
+  'inspect',
+  'install',
+  'invite',
+  'link',
+  'manage',
+  'mark',
+  'match',
+  'merge',
+  'move',
+  'open',
+  'order',
+  'outline',
+  'pause',
+  'pick',
+  'play',
+  'preview',
+  'print',
+  'publish',
+  'quote',
+  'read',
+  'record',
+  'remove',
+  'rename',
+  'reply',
+  'request',
+  'reset',
+  'resolve',
+  'restore',
+  'review',
+  'revert',
+  'revoke',
+  'run',
+  'save',
+  'schedule',
+  'search',
+  'select',
+  'send',
+  'set',
+  'share',
+  'show',
+  'sign',
+  'sort',
+  'start',
+  'submit',
+  'subscribe',
+  'switch',
+  'toggle',
+  'trace',
+  'track',
+  'transcribe',
+  'turn',
+  'undo',
+  'unsubscribe',
+  'update',
+  'upload',
+  'use',
+  'verify',
+  'view',
+  'write',
+  'zoom',
+]);
+
+export const TRACKED_ADMIN_GLOSS_PAGES = new Set(['apps/docs/content/docs/admin/order-printed-books.mdx']);
+
+export const TRACKED_TECHNICAL_TERMS = [
+  {
+    term: 'GEDCOM',
+    pattern: /\bGEDCOM\b/i,
+    glossPattern:
+      /\b(?:family[- ]tree\s+(?:exchange|file|transfer)\s+format|standard\s+family[- ]tree\s+format|genealogy\s+(?:exchange|file|transfer)\s+format)\b/i,
+    hint: "for example, 'standard family-tree exchange format'",
+  },
+  {
+    term: 'EPUB',
+    pattern: /\bEPUB\b/i,
+    glossPattern: /\b(?:e-?book|e-?reader)\b/i,
+    hint: "for example, 'e-reader file format' or 'e-book format'",
+  },
+  {
+    term: 'JSON',
+    pattern: /\bJSON\b/i,
+    glossPattern:
+      /\b(?:setup\s+text|configuration\s+text|structured\s+text|plain[- ]text\s+(?:data|format|record|snapshot)|raw\s+record\s+data)\b/i,
+    hint: "for example, 'setup text' or 'plain-text data format'",
+  },
+  {
+    term: 'CLI',
+    pattern: /\bCLI\b/,
+    glossPattern: /\b(?:command[- ]line(?:\s+(?:tool|interface|app))?|terminal\s+(?:tool|app))\b/i,
+    hint: "for example, 'command-line tool'",
+  },
+  {
+    term: 'SVG',
+    pattern: /\bSVG\b/,
+    glossPattern: /\b(?:scalable\s+vector|vector\s+(?:files?|graphics?|prints?|formats?))\b/i,
+    hint: "for example, 'scalable vector file'",
+  },
+  {
+    term: 'Diff',
+    pattern: /\bDiff\b/i,
+    glossPattern:
+      /\b(?:before-and-after|field\s+differences|side-by-side\s+(?:changes|comparison)|exact\s+changes)\b/i,
+    hint: "for example, 'before-and-after changes' or 'field differences'",
+  },
+  {
+    term: 'Rebase',
+    pattern: /\bRebase\b/i,
+    glossPattern:
+      /\b(?:keeps?\s+your\s+edits\s+on\s+top|applies?\s+your\s+edits\s+on\s+top|combines?\s+your\s+edits\s+with\s+the\s+newer|re-?applies?\s+your\s+changes)\b/i,
+    hint: "for example, 'keeps your edits on top of the newer version'",
+  },
+  {
+    term: 'Ahnentafel',
+    pattern: /\bAhnentafel\b/i,
+    glossPattern:
+      /\b(?:circular\s+ancestor|generation\s+rings?|numbered\s+ancestor|ancestor\s+(?:ring|chart|numbering))\b/i,
+    hint: "for example, 'circular ancestor chart' or 'generation rings'",
+  },
+  {
+    term: 'ISO-2',
+    pattern: /\bISO-2\b/i,
+    glossPattern: /\b(?:2-letter|two-letter)\s+country\s+code\b/i,
+    hint: "for example, '2-letter country code'",
+  },
+  {
+    term: 'POD',
+    pattern: /\bPOD\b/,
+    glossPattern: /\bprint-on-demand\b/i,
+    hint: "for example, 'print-on-demand'",
+  },
+  {
+    term: 'Sandbox',
+    pattern: /\bSandbox\b/i,
+    glossPattern: /\b(?:test\s+mode|dry\s+run|non-?paid\s+test)\b/i,
+    hint: "for example, 'test mode'",
+  },
+  {
+    term: 'UTC',
+    pattern: /\bUTC\b/,
+    glossPattern: /\b(?:Coordinated\s+Universal\s+Time|universal\s+time)\b/i,
+    hint: "for example, 'Coordinated Universal Time'",
+  },
+];
 
 const ALLOWED_JSX_COMPONENTS = new Set(['Callout', 'OptionalFeature']);
 
@@ -116,14 +294,6 @@ const USER_GUIDE_STRICT_PROSE_RULES = [
   },
 ];
 
-const READER_SUBSCRIPTION_RULES = [
-  {
-    rule: 'user-guide/reader-subscription-wording',
-    pattern: /\b(rotate\s+(?:your\s+)?(?:feed\s+)?links?|rotate\s+it|have\s+been\s+revoked)\b/gi,
-    message: (m) => `Use plain reader wording ('Create New Link' / 'no longer works') instead of '${m[0]}'.`,
-  },
-];
-
 const EMAIL_RE =
   /(?<![A-Za-z0-9._%+-/])([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g;
 
@@ -178,6 +348,28 @@ function extractNodeText(node) {
   }
   if (Array.isArray(node.children)) {
     return node.children.map(extractNodeText).join('');
+  }
+  return '';
+}
+
+function extractProseText(node) {
+  if (!node || typeof node !== 'object') {
+    return '';
+  }
+  if (node.type === 'image' || node.type === 'inlineCode' || node.type === 'code') {
+    return '';
+  }
+  if (
+    (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') &&
+    node.name === 'OptionalFeature'
+  ) {
+    return '';
+  }
+  if (typeof node.value === 'string') {
+    return node.value;
+  }
+  if (Array.isArray(node.children)) {
+    return node.children.map(extractProseText).join('');
   }
   return '';
 }
@@ -369,6 +561,16 @@ export function lintUserGuidePage({
     }
   }
 
+  const part = fm.part;
+  if (!Number.isInteger(part) || part < 1 || part > 5) {
+    add(
+      'error',
+      'user-guide/part-range',
+      1,
+      `Frontmatter 'part' must be an integer 1..5 (got ${String(part)}).`
+    );
+  }
+
   const description = typeof fm.description === 'string' ? fm.description.trim() : '';
   if (!description) {
     add('error', 'user-guide/description-empty', 1, 'Frontmatter `description` must be a non-empty string.');
@@ -389,16 +591,34 @@ export function lintUserGuidePage({
         'Frontmatter description must be a single sentence.'
       );
     }
-  }
-
-  const part = fm.part;
-  if (!Number.isInteger(part) || part < 1 || part > 5) {
-    add(
-      'error',
-      'user-guide/part-range',
-      1,
-      `Frontmatter 'part' must be an integer 1..5 (got ${String(part)}).`
-    );
+    const descJargonMatch = BANNED_TITLE_JARGON_RE.exec(description);
+    if (descJargonMatch) {
+      add(
+        'error',
+        'user-guide/description-banned-jargon',
+        1,
+        `Frontmatter description contains banned jargon '${descJargonMatch[0]}'.`
+      );
+    }
+    for (const ruleDef of USER_GUIDE_STRICT_PROSE_RULES) {
+      ruleDef.pattern.lastIndex = 0;
+      let match;
+      while ((match = ruleDef.pattern.exec(description)) !== null) {
+        add('error', ruleDef.rule, 1, `Frontmatter description: ${ruleDef.message(match)}`);
+      }
+    }
+    for (const v of lintMarkdownProse(description, relFile)) {
+      add(v.severity === 'error' ? 'error' : 'warning', v.rule, 1, `Frontmatter description: ${v.message}`);
+    }
+    if (typeof part === 'number' && part <= 4) {
+      for (const ruleDef of UI_ONLY_PROSE_RULES) {
+        ruleDef.pattern.lastIndex = 0;
+        let match;
+        while ((match = ruleDef.pattern.exec(description)) !== null) {
+          add('error', ruleDef.rule, 1, `Frontmatter description: ${ruleDef.formatMessage(match)}`);
+        }
+      }
+    }
   }
 
   if (typeof fm.audience !== 'string' || !ALLOWED_AUDIENCES.has(fm.audience)) {
@@ -736,6 +956,18 @@ export function lintUserGuidePage({
 
     if (sectionOrderedList) {
       foundProcedure = true;
+      if (!BANNED_PROCEDURE_HEADINGS.has(headingLower)) {
+        const firstWordMatch = /^([A-Za-z]+)/.exec(headingText);
+        const firstWord = firstWordMatch ? firstWordMatch[1].toLowerCase() : '';
+        if (!IMPERATIVE_PROCEDURE_VERBS.has(firstWord)) {
+          add(
+            'error',
+            'user-guide/procedure-h2-imperative',
+            headingLine,
+            `Procedure H2 heading '${headingText}' must start with an imperative verb (got '${firstWord || headingText}').`
+          );
+        }
+      }
       const steps = sectionOrderedList.children ?? [];
       const listLine = bodyLineOffset + (sectionOrderedList.position?.start?.line ?? 1);
       if (steps.length > 8) {
@@ -848,11 +1080,11 @@ export function lintUserGuidePage({
     }
 
     if (typeof part === 'number' && part <= 4) {
-      for (const ruleDef of READER_SUBSCRIPTION_RULES) {
+      for (const ruleDef of UI_ONLY_PROSE_RULES) {
         ruleDef.pattern.lastIndex = 0;
         let match;
         while ((match = ruleDef.pattern.exec(maskedLine)) !== null) {
-          add('error', ruleDef.rule, lineNo, ruleDef.message(match));
+          add('error', ruleDef.rule, lineNo, ruleDef.formatMessage(match));
         }
       }
     }
@@ -881,6 +1113,47 @@ export function lintUserGuidePage({
         );
       }
     }
+  }
+
+  // 8. First-use plain-language gloss check for tracked technical terms
+  const shouldCheckGlosses =
+    (typeof part === 'number' && part <= 4) || TRACKED_ADMIN_GLOSS_PAGES.has(relFile);
+  if (shouldCheckGlosses) {
+    const seenTerms = new Set();
+    walkAst(ast, (node) => {
+      if (node.type !== 'paragraph' && !(node.type === 'heading' && node.depth >= 2)) {
+        return;
+      }
+      const text = extractProseText(node).trim();
+      if (!text) {
+        return;
+      }
+      const baseLine = bodyLineOffset + (node.position?.start?.line ?? 1);
+      const rawLines = text.split(/\r?\n/);
+      const isTableBlock = rawLines.some((l) => l.trim().startsWith('|'));
+      const segments = isTableBlock
+        ? rawLines.map((l, i) => ({ text: l.trim(), line: baseLine + i })).filter((s) => s.text.length > 0)
+        : splitSentences(text).map((s) => ({ text: s, line: baseLine }));
+
+      for (const segment of segments) {
+        for (const termDef of TRACKED_TECHNICAL_TERMS) {
+          if (seenTerms.has(termDef.term)) {
+            continue;
+          }
+          if (termDef.pattern.test(segment.text)) {
+            seenTerms.add(termDef.term);
+            if (!termDef.glossPattern.test(segment.text)) {
+              add(
+                'error',
+                'user-guide/unglossed-term',
+                segment.line,
+                `Technical term '${termDef.term}' must be glossed in plain language on first use (${termDef.hint}).`
+              );
+            }
+          }
+        }
+      }
+    });
   }
 
   return issues;

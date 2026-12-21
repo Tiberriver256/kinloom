@@ -133,7 +133,7 @@ const NON_COPY_CALLEES = new Set([
   'removeItem',
 ]);
 
-const UI_ONLY_PROSE_RULES = [
+export const UI_ONLY_PROSE_RULES = [
   {
     rule: 'kinloom/ui-cli-command',
     severity: 'error',
