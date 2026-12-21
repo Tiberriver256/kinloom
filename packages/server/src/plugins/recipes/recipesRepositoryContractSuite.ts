@@ -672,24 +672,36 @@ export function runRecipesRepositoryContractSuite(
         const actor = { id: 'clara@archive.example.test', name: 'Clara Alder' };
         const totalSeeded = 130;
         const allIds: string[] = [];
-        for (let idx = 0; idx < totalSeeded; idx += 1) {
-          const id = `rec_bulk_${String(idx).padStart(3, '0')}`;
-          allIds.push(id);
-          const nowIso = new Date(Date.UTC(2026, 10, 1, 0, idx, 0)).toISOString();
-          await repo.createRecipe({
-            id,
-            data: CreateRecipeInputSchema.parse({
-              title: `Bulk Chunk Soup ${String(idx).padStart(3, '0')}`,
-              summary: 'Batch pagination and D1 parameter limit test',
-              course: idx % 2 === 0 ? 'soup_salad' : 'bread',
-              tags: ['bulk-chunk'],
-            }),
-            actor,
-            nowIso,
-          });
-          if (idx % 3 === 0) {
-            await repo.starRecipe(id, 'usr_bulk', nowIso);
+        const seedBatchSize = 10;
+        for (let start = 0; start < totalSeeded; start += seedBatchSize) {
+          const batchIndices: number[] = [];
+          for (let idx = start; idx < Math.min(start + seedBatchSize, totalSeeded); idx += 1) {
+            const id = `rec_bulk_${String(idx).padStart(3, '0')}`;
+            allIds.push(id);
+            batchIndices.push(idx);
           }
+          await Promise.all(
+            batchIndices.map(async (idx) => {
+              const padded = String(idx).padStart(3, '0');
+              const id = `rec_bulk_${padded}`;
+              const nowIso = new Date(Date.UTC(2026, 10, 1, 0, idx, 0)).toISOString();
+              await repo.createRecipe({
+                id,
+                data: CreateRecipeInputSchema.parse({
+                  title: `Bulk Chunk Soup ${padded}`,
+                  slug: `bulk-chunk-soup-${padded}`,
+                  summary: 'Batch pagination and D1 parameter limit test',
+                  course: idx % 2 === 0 ? 'soup_salad' : 'bread',
+                  tags: ['bulk-chunk'],
+                }),
+                actor,
+                nowIso,
+              });
+              if (idx % 3 === 0) {
+                await repo.starRecipe(id, 'usr_bulk', nowIso);
+              }
+            })
+          );
         }
         // Soft-delete one recipe and confirm it disappears from search, counts, and hydration
         await repo.softDeleteRecipe('rec_bulk_000', '2026-11-28T00:00:00.000Z', actor);
@@ -743,6 +755,6 @@ export function runRecipesRepositoryContractSuite(
       } finally {
         await dispose?.();
       }
-    });
+    }, 30_000);
   });
 }

@@ -28,7 +28,11 @@ import {
   createSyntheticSiteConfig,
 } from '../../testing/adapterContractSuite.js';
 import { InMemoryRecipesRepository } from './inMemoryRecipesRepository.js';
-import { RECIPES_INITIAL_MIGRATION_SQL, RECIPES_PLUGIN_MIGRATIONS } from './migrations.js';
+import {
+  RECIPES_INITIAL_MIGRATION_SQL,
+  RECIPES_PLUGIN_MIGRATIONS,
+  RECIPES_SEARCH_INDEXES_MIGRATION_SQL,
+} from './migrations.js';
 import { runRecipesRepositoryContractSuite } from './recipesRepositoryContractSuite.js';
 import {
   assertDeceasedRecipeAttribution,
@@ -51,12 +55,15 @@ import { SqlRecipesRepository } from './sqlRecipesRepository.js';
 
 function createNodeSqlitePluginDb(namespace: string): {
   readonly port: PluginDatabasePort;
+  readonly db: DatabaseSync;
   readonly close: () => void;
 } {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON;');
-  for (const stmt of splitPluginSqlStatements(RECIPES_INITIAL_MIGRATION_SQL)) {
-    db.exec(stmt);
+  for (const migration of RECIPES_PLUGIN_MIGRATIONS) {
+    for (const stmt of splitPluginSqlStatements(migration.sql)) {
+      db.exec(stmt);
+    }
   }
 
   const port: PluginDatabasePort = {
@@ -112,7 +119,7 @@ function createNodeSqlitePluginDb(namespace: string): {
     },
   };
 
-  return { port, close: () => db.close() };
+  return { port, db, close: () => db.close() };
 }
 
 runRecipesRepositoryContractSuite('InMemoryRecipesRepository', async () => ({
@@ -136,9 +143,152 @@ describe('Recipes plugin migrations, schemas, privacy guard, and default-off inv
       databaseNamespace: RECIPES_DATABASE_NAMESPACE,
       migrations: RECIPES_PLUGIN_MIGRATIONS,
     });
-    expect(validated).toHaveLength(1);
+    expect(validated).toHaveLength(2);
     expect(validated[0]!.migration.id).toBe('0001_recipes_initial');
     expect(validated[0]!.statements.length).toBeGreaterThanOrEqual(13);
+    expect(validated[1]!.migration.id).toBe('0002_recipes_search_indexes');
+    expect(validated[1]!.statements).toHaveLength(5);
+  });
+
+  it('backfills active recipe tags during v2 migration, keeps tags synchronized on writes, and uses secondary indexes in EXPLAIN QUERY PLAN', async () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys = ON;');
+    try {
+      // Apply v1 migration only and seed existing active + soft-deleted rows directly.
+      for (const stmt of splitPluginSqlStatements(RECIPES_INITIAL_MIGRATION_SQL)) {
+        db.exec(stmt);
+      }
+      db.prepare(
+        `INSERT INTO plugin_recipes_items (
+          id, slug, title, summary, story_md, ingredients_json, steps_json,
+          prep_minutes, cook_minutes, servings, course, tags_json,
+          provenance_note, source_era, attributed_person_id, cover_photo_id,
+          star_count, comment_count, version,
+          created_by_id, created_by_name, updated_by_id, updated_by_name,
+          created_at, updated_at, deleted_at
+        ) VALUES
+          ('rec_active_1', 'active-one', 'Autumn Pie', 'Spiced pie', '', '[]', '[]', NULL, NULL, '', 'dessert', '["Autumn", "Pie", "autumn", "  Holiday  "]', '', '1940s', NULL, NULL, 5, 0, 1, 'a', 'A', 'a', 'A', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z', NULL),
+          ('rec_active_empty', 'active-empty', 'Plain Broth', '', '', '[]', '[]', NULL, NULL, '', 'soup_salad', '[]', '', '1930s', NULL, NULL, 1, 0, 1, 'a', 'A', 'a', 'A', '2026-01-01T00:01:00.000Z', '2026-01-01T00:01:00.000Z', NULL),
+          ('rec_deleted_1', 'deleted-one', 'Deleted Cake', '', '', '[]', '[]', NULL, NULL, '', 'dessert', '["ghost-tag", "autumn"]', '', '1920s', NULL, NULL, 9, 0, 1, 'a', 'A', 'a', 'A', '2026-01-01T00:02:00.000Z', '2026-01-01T00:02:00.000Z', '2026-01-03T00:00:00.000Z')`
+      ).run();
+
+      // Apply v2 forward migration.
+      for (const stmt of splitPluginSqlStatements(RECIPES_SEARCH_INDEXES_MIGRATION_SQL)) {
+        db.exec(stmt);
+      }
+
+      const backfilled = db
+        .prepare('SELECT recipe_id, tag FROM plugin_recipes_tags ORDER BY recipe_id ASC, tag ASC')
+        .all() as Array<{ recipe_id: string; tag: string }>;
+      expect(backfilled).toEqual([
+        { recipe_id: 'rec_active_1', tag: 'autumn' },
+        { recipe_id: 'rec_active_1', tag: 'holiday' },
+        { recipe_id: 'rec_active_1', tag: 'pie' },
+      ]);
+
+      // Verify EXPLAIN QUERY PLAN uses indexes for course, source_era, tag, most_starred, and facets.
+      const explain = (sql: string, params: readonly PluginSqlValue[] = []): string => {
+        const rows = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail?: string }>;
+        return rows.map((r) => r.detail ?? '').join(' | ');
+      };
+
+      expect(
+        explain(
+          'SELECT id FROM plugin_recipes_items WHERE deleted_at IS NULL AND course = ? ORDER BY created_at DESC LIMIT 40 OFFSET 0',
+          ['dessert']
+        )
+      ).toContain('idx_plugin_recipes_items_course');
+
+      expect(
+        explain(
+          'SELECT id FROM plugin_recipes_items WHERE deleted_at IS NULL AND LOWER(TRIM(source_era)) = ? ORDER BY created_at DESC LIMIT 40 OFFSET 0',
+          ['1940s']
+        )
+      ).toContain('idx_plugin_recipes_items_source_era');
+
+      expect(
+        explain(
+          'SELECT r.id FROM plugin_recipes_items r INNER JOIN plugin_recipes_tags ft ON ft.recipe_id = r.id WHERE r.deleted_at IS NULL AND ft.tag = ? LIMIT 40 OFFSET 0',
+          ['autumn']
+        )
+      ).toContain('idx_plugin_recipes_tags_tag_recipe');
+
+      expect(
+        explain(
+          'SELECT id FROM plugin_recipes_items WHERE deleted_at IS NULL ORDER BY star_count DESC, updated_at DESC, created_at DESC, id ASC LIMIT 40 OFFSET 0'
+        )
+      ).toContain('idx_plugin_recipes_items_star_order');
+
+      expect(explain('SELECT DISTINCT tag FROM plugin_recipes_tags ORDER BY tag ASC')).toContain(
+        'idx_plugin_recipes_tags_tag_recipe'
+      );
+    } finally {
+      db.close();
+    }
+
+    // Verify tag sync on update, optimistic version conflict non-corruption, and softDelete.
+    const { port, db: syncDb, close } = createNodeSqlitePluginDb(RECIPES_DATABASE_NAMESPACE);
+    try {
+      const repo = new SqlRecipesRepository(port);
+      const actor = { id: 'clara@archive.example.test', name: 'Clara Alder' };
+      await repo.createRecipe({
+        id: 'rec_sync',
+        data: CreateRecipeInputSchema.parse({
+          title: 'Sync Loaf',
+          course: 'bread',
+          tags: ['sourdough', 'winter'],
+        }),
+        actor,
+        nowIso: '2026-01-01T00:00:00.000Z',
+      });
+      expect((await repo.getCatalogFacets()).tags).toEqual(['sourdough', 'winter']);
+
+      // Stale-version conflict must NOT modify plugin_recipes_tags.
+      const conflict = await repo.updateRecipe({
+        id: 'rec_sync',
+        data: {
+          ...CreateRecipeInputSchema.parse({
+            title: 'Sync Loaf v2',
+            course: 'bread',
+            tags: ['corrupted'],
+          }),
+          expected_version: 99,
+        },
+        actor,
+        nowIso: '2026-01-01T01:00:00.000Z',
+      });
+      expect(conflict.kind).toBe('conflict');
+      expect((await repo.getCatalogFacets()).tags).toEqual(['sourdough', 'winter']);
+
+      // Valid update replaces tags atomically.
+      const updated = await repo.updateRecipe({
+        id: 'rec_sync',
+        data: {
+          ...CreateRecipeInputSchema.parse({
+            title: 'Sync Loaf v2',
+            course: 'bread',
+            tags: ['rye', 'heritage'],
+          }),
+          expected_version: 1,
+        },
+        actor,
+        nowIso: '2026-01-01T02:00:00.000Z',
+      });
+      expect(updated.kind).toBe('updated');
+      expect((await repo.getCatalogFacets()).tags).toEqual(['heritage', 'rye']);
+      expect((await repo.listRecipes({ tag: 'sourdough' })).total).toBe(0);
+      expect((await repo.listRecipes({ tag: 'rye' })).total).toBe(1);
+
+      // Soft delete clears plugin_recipes_tags rows for the deleted recipe.
+      expect(await repo.softDeleteRecipe('rec_sync', '2026-01-01T03:00:00.000Z', actor)).toBe(true);
+      expect((await repo.getCatalogFacets()).tags).toEqual([]);
+      const remainingTagRows = syncDb
+        .prepare('SELECT COUNT(*) AS count FROM plugin_recipes_tags WHERE recipe_id = ?')
+        .get('rec_sync') as { count: number };
+      expect(remainingTagRows.count).toBe(0);
+    } finally {
+      close();
+    }
   });
 
   it('slugifies titles, validates schemas, derives non-reversible actor keys, and redacts emails in public comments', async () => {
@@ -777,7 +927,7 @@ describe('Recipes plugin migrations, schemas, privacy guard, and default-off inv
       expect(executedSql.every((q) => q.sql.includes('SELECT DISTINCT'))).toBe(true);
       expect(executedSql.some((q) => q.sql.includes('COUNT(*)'))).toBe(false);
 
-      // 5. ?q= search fetches lightweight columns for candidates and hydrates only sliced page IDs (and chunks <= 81 params at limit=100)
+      // 5. ?q= search executes bounded SQL pagination (LIMIT/OFFSET + COUNT(*)) with zero hydration queries and queries plugin_recipes_tags for tag facets
       resetMetrics();
       const resSearch = await server.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes?q=Heritage+Harvest&limit=100`, {
@@ -788,21 +938,68 @@ describe('Recipes plugin migrations, schemas, privacy guard, and default-off inv
       const bodySearch = (await resSearch.json()) as {
         recipes: Array<{ id: string; viewer_has_starred: boolean }>;
         total: number;
+        facets: { courses: string[]; tags: string[] };
       };
       expect(bodySearch.total).toBe(120);
       expect(bodySearch.recipes).toHaveLength(100);
-      // Candidate query must not select ingredients_json or steps_json
-      const candidateQuery = executedSql.find((q) => q.sql.includes('LOWER(r.title) LIKE'));
-      expect(candidateQuery).toBeDefined();
-      expect(candidateQuery?.sql).not.toContain('ingredients_json');
-      expect(candidateQuery?.sql).not.toContain('steps_json');
-      // Every hydration chunk stays strictly <= 75 IDs (<= 76 params with viewerActorKey),
-      // well below D1's 100 bind-parameter cap
+      expect(bodySearch.facets.tags).toEqual(['autumn', 'family', 'holiday']);
+      // Search page query must be bounded with LIMIT ? OFFSET ? and use plugin_recipes_tags (never tags_json)
+      const searchPageQuery = executedSql.find(
+        (q) => q.sql.includes('LOWER(r.title) LIKE') && q.sql.includes('LIMIT ? OFFSET ?')
+      );
+      expect(searchPageQuery).toBeDefined();
+      expect(searchPageQuery?.sql).toContain('plugin_recipes_tags');
+      expect(searchPageQuery?.sql).not.toContain('LOWER(r.tags_json)');
+      // Search count query must use COUNT(*)
+      const searchCountQuery = executedSql.find(
+        (q) => q.sql.includes('SELECT COUNT(*) AS count') && q.sql.includes('LOWER(r.title) LIKE')
+      );
+      expect(searchCountQuery).toBeDefined();
+      // No second-round hydration query (r.id IN (...))
       const hydrationQueries = executedSql.filter((q) => q.sql.includes('r.id IN ('));
-      expect(hydrationQueries.length).toBe(2);
-      for (const q of hydrationQueries) {
-        expect(q.paramCount).toBeLessThanOrEqual(76);
-      }
+      expect(hydrationQueries).toHaveLength(0);
+      // Tag facet query reads directly from plugin_recipes_tags (not tags_json)
+      const tagFacetQuery = executedSql.find((q) =>
+        q.sql.includes('SELECT DISTINCT tag FROM plugin_recipes_tags')
+      );
+      expect(tagFacetQuery).toBeDefined();
+      expect(executedSql.some((q) => q.sql.includes('SELECT DISTINCT tags_json'))).toBe(false);
+
+      // 5a. GET /api/plugins/recipes?include_facets=0 skips facet queries while keeping pagination accurate
+      resetMetrics();
+      const resNoFacets = await server.fetch(
+        new Request(
+          `${CONTRACT_TEST_ORIGIN}/api/plugins/recipes?q=Heritage+Harvest&limit=20&offset=20&include_facets=0`,
+          { headers: authHeaders }
+        )
+      );
+      expect(resNoFacets.status).toBe(200);
+      const bodyNoFacets = (await resNoFacets.json()) as {
+        recipes: Array<{ id: string }>;
+        total: number;
+        facets: { courses: string[]; tags: string[] };
+      };
+      expect(bodyNoFacets.total).toBe(120);
+      expect(bodyNoFacets.recipes).toHaveLength(20);
+      expect(bodyNoFacets.facets).toEqual({ courses: [], tags: [] });
+      expect(executedSql.some((q) => q.sql.includes('SELECT DISTINCT'))).toBe(false);
+      expect(executedSql.filter((q) => q.sql.includes('r.id IN ('))).toHaveLength(0);
+
+      // Anonymous favorites=1&include_facets=0 skips facet queries too
+      resetMetrics();
+      const resAnonFavNoFacets = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes?favorites=1&include_facets=0`)
+      );
+      expect(resAnonFavNoFacets.status).toBe(200);
+      const bodyAnonFavNoFacets = (await resAnonFavNoFacets.json()) as {
+        recipes: unknown[];
+        total: number;
+        facets: { courses: string[]; tags: string[] };
+      };
+      expect(bodyAnonFavNoFacets.recipes).toEqual([]);
+      expect(bodyAnonFavNoFacets.total).toBe(0);
+      expect(bodyAnonFavNoFacets.facets).toEqual({ courses: [], tags: [] });
+      expect(executedSql).toHaveLength(0);
 
       // 5b. getStarredRecipeIds with > 120 IDs chunks <= 76 params per query and short-circuits empty arrays
       resetMetrics();
@@ -835,6 +1032,138 @@ describe('Recipes plugin migrations, schemas, privacy guard, and default-off inv
       expect(livingAttributedRecipe?.attributed_person).toBeNull();
     } finally {
       close();
+    }
+  });
+
+  it('0002_recipes_search_indexes CTE handles NULL, empty, malformed, and non-array tags_json idempotently', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      // Create a permissive plugin_recipes_items table (allowing NULL tags_json to prove CTE safety on legacy rows).
+      db.exec(`
+        CREATE TABLE plugin_recipes_items (
+          id TEXT PRIMARY KEY,
+          slug TEXT NOT NULL,
+          title TEXT NOT NULL,
+          tags_json TEXT,
+          source_era TEXT NOT NULL DEFAULT '',
+          star_count INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        );
+      `);
+      const insert = db.prepare(
+        `INSERT INTO plugin_recipes_items (id, slug, title, tags_json, source_era, star_count, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, '1940s', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?)`
+      );
+      insert.run('r_null', 'r-null', 'Null tags', null, null);
+      insert.run('r_empty', 'r-empty', 'Empty tags', '', null);
+      insert.run('r_invalid', 'r-invalid', 'Malformed JSON', '{not valid json', null);
+      insert.run('r_object', 'r-object', 'JSON object', '{"a":"b"}', null);
+      insert.run('r_number', 'r-number', 'JSON number', '42', null);
+      insert.run('r_string', 'r-string', 'JSON string', '"hello"', null);
+      insert.run('r_jnull', 'r-jnull', 'JSON null', 'null', null);
+      insert.run(
+        'r_mixed',
+        'r-mixed',
+        'Mixed array',
+        '["Autumn", "  Pie  ", "autumn", "", "   ", 123, null, {"a":1}, true]',
+        null
+      );
+      insert.run('r_deleted', 'r-deleted', 'Soft deleted', '["ghost"]', '2026-01-02T00:00:00.000Z');
+
+      // Run migration 0002 twice to confirm both backfill correctness and idempotency.
+      for (let pass = 0; pass < 2; pass += 1) {
+        for (const stmt of splitPluginSqlStatements(RECIPES_SEARCH_INDEXES_MIGRATION_SQL)) {
+          db.exec(stmt);
+        }
+      }
+
+      const rows = db
+        .prepare('SELECT recipe_id, tag FROM plugin_recipes_tags ORDER BY recipe_id ASC, tag ASC')
+        .all() as Array<{ recipe_id: string; tag: string }>;
+      expect(rows).toEqual([
+        { recipe_id: 'r_mixed', tag: 'autumn' },
+        { recipe_id: 'r_mixed', tag: 'pie' },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('reports degraded status and 503 PLUGIN_MIGRATION_REQUIRED when 0001 is applied without 0002 plugin_recipes_tags', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      for (const stmt of splitPluginSqlStatements(RECIPES_INITIAL_MIGRATION_SQL)) {
+        db.exec(stmt);
+      }
+      const unmigratedPort: PluginDatabasePort = {
+        adapterKind: 'node-sqlite',
+        namespace: RECIPES_DATABASE_NAMESPACE,
+        async query<T>(
+          sql: string,
+          params: readonly PluginSqlValue[],
+          parseRow: (raw: Record<string, unknown>) => T
+        ): Promise<readonly T[]> {
+          const scoped = assertScopedPluginSql(RECIPES_DATABASE_NAMESPACE, sql);
+          const rows = db.prepare(scoped).all(...params) as Record<string, unknown>[];
+          return rows.map((row) => parseRow(row));
+        },
+        async first<T>(
+          sql: string,
+          params: readonly PluginSqlValue[],
+          parseRow: (raw: Record<string, unknown>) => T
+        ): Promise<T | null> {
+          const scoped = assertScopedPluginSql(RECIPES_DATABASE_NAMESPACE, sql);
+          const row = db.prepare(scoped).get(...params) as Record<string, unknown> | undefined;
+          return row ? parseRow(row) : null;
+        },
+        async run(sql: string, params: readonly PluginSqlValue[] = []): Promise<PluginSqlRunResult> {
+          const scoped = assertScopedPluginSql(RECIPES_DATABASE_NAMESPACE, sql);
+          const res = db.prepare(scoped).run(...params);
+          return { changes: Number(res.changes), lastRowId: Number(res.lastInsertRowid) };
+        },
+        async batch(statements: readonly PluginSqlStatement[]): Promise<readonly PluginSqlRunResult[]> {
+          return statements.map((s) => {
+            const scoped = assertScopedPluginSql(RECIPES_DATABASE_NAMESPACE, s.sql);
+            const res = db.prepare(scoped).run(...(s.params ?? []));
+            return { changes: Number(res.changes), lastRowId: Number(res.lastInsertRowid) };
+          });
+        },
+      };
+
+      const siteConfig = createSyntheticSiteConfig();
+      const basePorts = createInMemoryServerPorts(siteConfig);
+      const plugin = createRecipesServerPlugin({ readMinRole: 'public' });
+      const pluginDatabaseFactory = {
+        adapterKind: 'node-sqlite',
+        forPlugin: () => unmigratedPort,
+      };
+
+      const status = await plugin.getStatus?.({
+        mode: 'public',
+        siteConfig,
+        ports: { ...basePorts, pluginDatabaseFactory },
+      });
+      expect(status?.status).toBe('degraded');
+      expect(status?.detail).toContain('0002_recipes_search_indexes');
+
+      const server = createKinloomServer({
+        siteConfig,
+        ports: {
+          ...basePorts,
+          pluginDatabaseFactory,
+          plugins: [plugin],
+        },
+        sessionSecret: CONTRACT_SESSION_SECRET,
+      });
+      const res = await server.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes`));
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as { error?: { code?: string; message?: string } };
+      expect(body.error?.code).toBe('PLUGIN_MIGRATION_REQUIRED');
+      expect(body.error?.message).toContain('0002_recipes_search_indexes');
+    } finally {
+      db.close();
     }
   });
 });

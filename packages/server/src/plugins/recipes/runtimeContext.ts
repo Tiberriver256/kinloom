@@ -69,7 +69,7 @@ export function wrapRecipesRouteHandler(
         throw new KinloomHttpError(
           503,
           'PLUGIN_MIGRATION_REQUIRED',
-          'Family Recipe Sharing database tables (plugin_recipes_*) are missing. Apply plugin migration 0001_recipes_initial before using this endpoint.'
+          'Family Recipe Sharing database tables (plugin_recipes_*) are missing. Apply plugin migrations 0001_recipes_initial and 0002_recipes_search_indexes before using this endpoint.'
         );
       }
       throw err;

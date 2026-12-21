@@ -114,11 +114,69 @@ CREATE INDEX IF NOT EXISTS idx_plugin_recipes_comments_parent
   WHERE parent_comment_id IS NOT NULL;
 `;
 
+export const RECIPES_SEARCH_INDEXES_MIGRATION_SQL = `-- Kinloom Family Recipe Sharing Plugin (namespace: recipes, version: 2)
+-- Normalize active recipe tags into plugin_recipes_tags and add secondary B-tree indexes
+-- for tag, source_era, and star-order queries.
+
+CREATE TABLE IF NOT EXISTS plugin_recipes_tags AS
+WITH RECURSIVE tag_walk(recipe_id, tags_json, idx, len, tag) AS (
+  SELECT
+    id,
+    tags_json,
+    0,
+    CASE
+      WHEN json_valid(tags_json) AND json_type(tags_json) = 'array' THEN json_array_length(tags_json)
+      ELSE 0
+    END,
+    NULL
+  FROM plugin_recipes_items
+  WHERE deleted_at IS NULL AND tags_json != '[]'
+  UNION ALL
+  SELECT
+    recipe_id,
+    tags_json,
+    idx + 1,
+    len,
+    CASE
+      WHEN json_type(tags_json, '$[' || idx || ']') = 'text'
+        THEN LOWER(TRIM(json_extract(tags_json, '$[' || idx || ']')))
+      ELSE NULL
+    END
+  FROM tag_walk
+  WHERE idx < len
+)
+SELECT DISTINCT
+  CAST(recipe_id AS TEXT) AS recipe_id,
+  CAST(tag AS TEXT) AS tag
+FROM tag_walk
+WHERE tag IS NOT NULL AND tag != '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_recipes_tags_recipe_tag
+  ON plugin_recipes_tags (recipe_id, tag);
+
+CREATE INDEX IF NOT EXISTS idx_plugin_recipes_tags_tag_recipe
+  ON plugin_recipes_tags (tag, recipe_id);
+
+CREATE INDEX IF NOT EXISTS idx_plugin_recipes_items_source_era
+  ON plugin_recipes_items (LOWER(TRIM(source_era)), created_at DESC)
+  WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_plugin_recipes_items_star_order
+  ON plugin_recipes_items (star_count DESC, updated_at DESC, created_at DESC, id ASC)
+  WHERE deleted_at IS NULL;
+`;
+
 export const RECIPES_PLUGIN_MIGRATIONS: readonly PluginSqlMigration[] = [
   {
     version: 1,
     id: '0001_recipes_initial',
     description: 'Create Family Recipe Sharing tables and indexes.',
     sql: RECIPES_INITIAL_MIGRATION_SQL,
+  },
+  {
+    version: 2,
+    id: '0002_recipes_search_indexes',
+    description: 'Normalize active recipe tags and add search, era, and star-order indexes.',
+    sql: RECIPES_SEARCH_INDEXES_MIGRATION_SQL,
   },
 ];

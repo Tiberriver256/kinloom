@@ -201,6 +201,9 @@ export async function getRecipesStatus(
   const repo = runtime.resolveRepositoryFromFactory(ctx?.ports.pluginDatabaseFactory);
   try {
     const count = await repo.countActiveRecipes();
+    if (typeof repo.getCatalogFacets === 'function') {
+      await repo.getCatalogFacets();
+    }
     return {
       status: 'active' as const,
       detail: `storage=${repo.adapterKind}, recipes=${count}`,
@@ -209,7 +212,8 @@ export async function getRecipesStatus(
     if (runtime.isMissingTableError(err)) {
       return {
         status: 'degraded' as const,
-        detail: 'Pending plugin migration 0001_recipes_initial (plugin_recipes_* tables missing)',
+        detail:
+          'Pending plugin migrations 0001_recipes_initial / 0002_recipes_search_indexes (plugin_recipes_* tables missing)',
       };
     }
     return {
@@ -226,6 +230,9 @@ export async function getRecipesReadonlySettings(
   const repo = runtime.resolveRepositoryFromFactory(ctx.ports.pluginDatabaseFactory);
   try {
     const recipeCount = await repo.countActiveRecipes();
+    if (typeof repo.getCatalogFacets === 'function') {
+      await repo.getCatalogFacets();
+    }
     return {
       storage_adapter: repo.adapterKind,
       recipe_count: recipeCount,
@@ -233,7 +240,7 @@ export async function getRecipesReadonlySettings(
   } catch (err) {
     if (runtime.isMissingTableError(err)) {
       return {
-        storage_adapter: `${repo.adapterKind} (migration required: 0001_recipes_initial)`,
+        storage_adapter: `${repo.adapterKind} (migration required: 0001_recipes_initial / 0002_recipes_search_indexes)`,
         recipe_count: 'migration required',
       };
     }

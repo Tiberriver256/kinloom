@@ -10,12 +10,10 @@ import {
   type DeleteRecipeCommentOutcome,
   type ListRecipesQuery,
   type ListRecipesResult,
-  matchesRecipeSearchQuery,
   type RecipeActorIdentity,
   type RecipeListFacets,
   type RecipeListItem,
   type RecipesRepository,
-  type SearchableRecipeFields,
   type SoftDeleteRecipeCommentRepoInput,
   type SoftDeleteRecipePhotoResult,
   type ToggleRecipeStarOutcome,
@@ -45,22 +43,13 @@ const IdRowSchema = z.object({ id: z.string().min(1) });
 const RecipeIdRowSchema = z.object({ recipe_id: z.string().min(1) });
 const MaxSortRowSchema = z.object({ max_sort: z.number().int().nullable() });
 const CourseFacetRowSchema = z.object({ course: RecipeCourseSchema });
-const TagsFacetRowSchema = z.object({ tags_json: z.string() });
+const TagFacetRowSchema = z.object({ tag: z.string() });
 const ViewerStarRowSchema = z.object({
   viewer_has_starred: z.union([z.number().int(), z.boolean()]),
-});
-const SearchCandidateRowSchema = z.object({
-  id: z.string().min(1),
-  title: z.string(),
-  summary: z.string(),
-  provenance_note: z.string(),
-  source_era: z.string(),
-  tags_json: z.string(),
 });
 const CoverRowSchema = z.object({ cover_photo_id: z.string().nullable() });
 const StarCountRowSchema = z.object({ star_count: z.number().int().min(0) });
 const CommentCountRowSchema = z.object({ comment_count: z.number().int().min(0) });
-const TagsArraySchema = z.array(z.string());
 
 // Keep IN (...) queries strictly <= 75 IDs per chunk (<= 76 params with actor_key),
 // well below Cloudflare D1's 100 bind-parameter cap.
@@ -85,28 +74,12 @@ function chunkUniqueIds(ids: readonly string[]): string[][] {
   return chunks;
 }
 
-interface SearchCandidateRecord extends SearchableRecipeFields {
-  readonly id: string;
-}
-
 function parseRecipeListItemDbRow(raw: Record<string, unknown>): RecipeListItem {
   const recipe = parseRecipeItemDbRow(raw);
   const { viewer_has_starred } = ViewerStarRowSchema.parse(raw);
   return {
     recipe,
     viewer_has_starred: viewer_has_starred === 1 || viewer_has_starred === true,
-  };
-}
-
-function parseSearchCandidateDbRow(raw: Record<string, unknown>): SearchCandidateRecord {
-  const row = SearchCandidateRowSchema.parse(raw);
-  return {
-    id: row.id,
-    title: row.title,
-    summary: row.summary,
-    provenance_note: row.provenance_note,
-    source_era: row.source_era,
-    tags: TagsArraySchema.parse(JSON.parse(row.tags_json)),
   };
 }
 
@@ -189,39 +162,46 @@ export class SqlRecipesRepository implements RecipesRepository {
   async createRecipe(input: CreateRecipeRepoInput): Promise<RecipeRecord> {
     const slug = await this.resolveUniqueSlug(input.data.title, input.data.slug);
     const tags = normalizeRecipeTags(input.data.tags);
-    await this.db.run(
-      `INSERT INTO plugin_recipes_items (
-        id, slug, title, summary, story_md, ingredients_json, steps_json,
-        prep_minutes, cook_minutes, servings, course, tags_json,
-        provenance_note, source_era, attributed_person_id, cover_photo_id,
-        star_count, comment_count, version,
-        created_by_id, created_by_name, updated_by_id, updated_by_name,
-        created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, 1, ?, ?, ?, ?, ?, ?, NULL)`,
-      [
-        input.id,
-        slug,
-        input.data.title,
-        input.data.summary,
-        input.data.story_md,
-        JSON.stringify(input.data.ingredients),
-        JSON.stringify(input.data.steps),
-        input.data.prep_minutes,
-        input.data.cook_minutes,
-        input.data.servings,
-        input.data.course,
-        JSON.stringify(tags),
-        input.data.provenance_note,
-        input.data.source_era,
-        input.data.attributed_person_id,
-        input.actor.id,
-        input.actor.name,
-        input.actor.id,
-        input.actor.name,
-        input.nowIso,
-        input.nowIso,
-      ]
-    );
+    const statements: PluginSqlStatement[] = [
+      {
+        sql: `INSERT INTO plugin_recipes_items (
+          id, slug, title, summary, story_md, ingredients_json, steps_json,
+          prep_minutes, cook_minutes, servings, course, tags_json,
+          provenance_note, source_era, attributed_person_id, cover_photo_id,
+          star_count, comment_count, version,
+          created_by_id, created_by_name, updated_by_id, updated_by_name,
+          created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, 1, ?, ?, ?, ?, ?, ?, NULL)`,
+        params: [
+          input.id,
+          slug,
+          input.data.title,
+          input.data.summary,
+          input.data.story_md,
+          JSON.stringify(input.data.ingredients),
+          JSON.stringify(input.data.steps),
+          input.data.prep_minutes,
+          input.data.cook_minutes,
+          input.data.servings,
+          input.data.course,
+          JSON.stringify(tags),
+          input.data.provenance_note,
+          input.data.source_era,
+          input.data.attributed_person_id,
+          input.actor.id,
+          input.actor.name,
+          input.actor.id,
+          input.actor.name,
+          input.nowIso,
+          input.nowIso,
+        ],
+      },
+      ...tags.map((tag) => ({
+        sql: 'INSERT OR IGNORE INTO plugin_recipes_tags (recipe_id, tag) VALUES (?, ?)',
+        params: [input.id, tag] as readonly PluginSqlValue[],
+      })),
+    ];
+    await this.db.batch(statements);
     const created = await this.getRecipeById(input.id);
     if (!created) {
       throw new Error(`Failed to reload newly created recipe '${input.id}'.`);
@@ -264,69 +244,15 @@ export class SqlRecipesRepository implements RecipesRepository {
         (raw) => CourseFacetRowSchema.parse(raw).course
       ),
       this.db.query(
-        "SELECT DISTINCT tags_json FROM plugin_recipes_items WHERE deleted_at IS NULL AND tags_json != '[]'",
+        'SELECT DISTINCT tag FROM plugin_recipes_tags ORDER BY tag ASC',
         [],
-        (raw) => TagsFacetRowSchema.parse(raw).tags_json
+        (raw) => TagFacetRowSchema.parse(raw).tag
       ),
     ]);
-    const courseSet = new Set<RecipeCourse>(courseRows);
-    const tagSet = new Set<string>();
-    for (const tagsJson of tagRows) {
-      for (const tag of TagsArraySchema.parse(JSON.parse(tagsJson))) {
-        tagSet.add(tag);
-      }
-    }
     return {
-      courses: [...courseSet].sort((a, b) => a.localeCompare(b)),
-      tags: [...tagSet].sort((a, b) => a.localeCompare(b)),
+      courses: [...new Set<RecipeCourse>(courseRows)].sort((a, b) => a.localeCompare(b)),
+      tags: [...new Set<string>(tagRows)].sort((a, b) => a.localeCompare(b)),
     };
-  }
-
-  private async hydrateRecipeListItemsByIds(
-    orderedIds: readonly string[],
-    rColumns: string,
-    viewerActorKey: string | undefined
-  ): Promise<RecipeListItem[]> {
-    const chunks = chunkUniqueIds(orderedIds);
-    if (chunks.length === 0) {
-      return [];
-    }
-    const chunkResults = await Promise.all(
-      chunks.map((chunk) => {
-        const placeholders = chunk.map(() => '?').join(', ');
-        if (viewerActorKey !== undefined) {
-          return this.db.query(
-            `SELECT ${rColumns}, CASE WHEN vs.recipe_id IS NOT NULL THEN 1 ELSE 0 END AS viewer_has_starred
-             FROM plugin_recipes_items r
-             LEFT JOIN plugin_recipes_stars vs ON vs.recipe_id = r.id AND vs.actor_key = ?
-             WHERE r.deleted_at IS NULL AND r.id IN (${placeholders})`,
-            [viewerActorKey, ...chunk],
-            parseRecipeListItemDbRow
-          );
-        }
-        return this.db.query(
-          `SELECT ${rColumns}, 0 AS viewer_has_starred
-           FROM plugin_recipes_items r
-           WHERE r.deleted_at IS NULL AND r.id IN (${placeholders})`,
-          chunk,
-          parseRecipeListItemDbRow
-        );
-      })
-    );
-    const byId = new Map<string, RecipeListItem>();
-    for (const rows of chunkResults) {
-      for (const item of rows) {
-        byId.set(item.recipe.id, item);
-      }
-    }
-    const ordered: RecipeListItem[] = [];
-    for (const id of orderedIds) {
-      const item = byId.get(id);
-      if (item) {
-        ordered.push(item);
-      }
-    }
-    return ordered;
   }
 
   async listRecipes(query: ListRecipesQuery = {}): Promise<ListRecipesResult> {
@@ -361,9 +287,11 @@ export class SqlRecipesRepository implements RecipesRepository {
       params.push(normalizedEra);
     }
 
-    if (query.tag !== undefined && query.tag.trim().length > 0) {
-      where.push('instr(r.tags_json, ?) > 0');
-      params.push(JSON.stringify(query.tag.trim().toLowerCase()));
+    const normalizedTag = query.tag?.trim().toLowerCase();
+    if (normalizedTag && normalizedTag.length > 0) {
+      joins.push('INNER JOIN plugin_recipes_tags ft ON ft.recipe_id = r.id');
+      where.push('ft.tag = ?');
+      params.push(normalizedTag);
     }
 
     if (query.attributed_person_id !== undefined) {
@@ -375,7 +303,7 @@ export class SqlRecipesRepository implements RecipesRepository {
     if (searchNeedle && searchNeedle.length > 0) {
       const likeArg = `%${escapeSqlLikePattern(searchNeedle.toLowerCase())}%`;
       where.push(
-        "(LOWER(r.title) LIKE ? ESCAPE '\\' OR LOWER(r.summary) LIKE ? ESCAPE '\\' OR LOWER(r.provenance_note) LIKE ? ESCAPE '\\' OR LOWER(r.source_era) LIKE ? ESCAPE '\\' OR LOWER(r.tags_json) LIKE ? ESCAPE '\\')"
+        "(LOWER(r.title) LIKE ? ESCAPE '\\' OR LOWER(r.summary) LIKE ? ESCAPE '\\' OR LOWER(r.provenance_note) LIKE ? ESCAPE '\\' OR LOWER(r.source_era) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM plugin_recipes_tags st WHERE st.recipe_id = r.id AND LOWER(st.tag) LIKE ? ESCAPE '\\'))"
       );
       params.push(likeArg, likeArg, likeArg, likeArg, likeArg);
     }
@@ -405,61 +333,32 @@ export class SqlRecipesRepository implements RecipesRepository {
       ? this.getCatalogFacets()
       : Promise.resolve(emptyFacets);
 
-    let pageItems: readonly RecipeListItem[];
-    let total: number;
-    let facets: RecipeListFacets;
-
-    if (searchNeedle && searchNeedle.length > 0) {
-      // Fetch lightweight searchable columns only, filter in JS so JSON punctuation
-      // inside tags_json never creates false hits, and hydrate full rows for the page slice only.
-      const [resolvedFacets, candidates] = await Promise.all([
-        facetsPromise,
-        this.db.query(
-          `SELECT r.id, r.title, r.summary, r.provenance_note, r.source_era, r.tags_json
+    const pageSql =
+      viewerActorKey !== undefined
+        ? `SELECT ${rColumns}, CASE WHEN vs.recipe_id IS NOT NULL THEN 1 ELSE 0 END AS viewer_has_starred
+           FROM plugin_recipes_items r${joinSql}
+           LEFT JOIN plugin_recipes_stars vs ON vs.recipe_id = r.id AND vs.actor_key = ?
+           WHERE ${whereSql}
+           ORDER BY ${orderBy}
+           LIMIT ? OFFSET ?`
+        : `SELECT ${rColumns}, 0 AS viewer_has_starred
            FROM plugin_recipes_items r${joinSql}
            WHERE ${whereSql}
-           ORDER BY ${orderBy}`,
-          params,
-          parseSearchCandidateDbRow
-        ),
-      ]);
-      facets = resolvedFacets;
-      const matched = candidates.filter((candidate) => matchesRecipeSearchQuery(candidate, searchNeedle));
-      total = matched.length;
-      const pageIds = matched.slice(offset, offset + limit).map((candidate) => candidate.id);
-      pageItems = await this.hydrateRecipeListItemsByIds(pageIds, rColumns, viewerActorKey);
-    } else {
-      const pageSql =
-        viewerActorKey !== undefined
-          ? `SELECT ${rColumns}, CASE WHEN vs.recipe_id IS NOT NULL THEN 1 ELSE 0 END AS viewer_has_starred
-             FROM plugin_recipes_items r${joinSql}
-             LEFT JOIN plugin_recipes_stars vs ON vs.recipe_id = r.id AND vs.actor_key = ?
-             WHERE ${whereSql}
-             ORDER BY ${orderBy}
-             LIMIT ? OFFSET ?`
-          : `SELECT ${rColumns}, 0 AS viewer_has_starred
-             FROM plugin_recipes_items r${joinSql}
-             WHERE ${whereSql}
-             ORDER BY ${orderBy}
-             LIMIT ? OFFSET ?`;
-      const pageParams: PluginSqlValue[] =
-        viewerActorKey !== undefined
-          ? [viewerActorKey, ...params, limit, offset]
-          : [...params, limit, offset];
+           ORDER BY ${orderBy}
+           LIMIT ? OFFSET ?`;
+    const pageParams: PluginSqlValue[] =
+      viewerActorKey !== undefined ? [viewerActorKey, ...params, limit, offset] : [...params, limit, offset];
 
-      const [resolvedFacets, countRow, fetched] = await Promise.all([
-        facetsPromise,
-        this.db.first(
-          `SELECT COUNT(*) AS count FROM plugin_recipes_items r${joinSql} WHERE ${whereSql}`,
-          params,
-          (raw) => CountRowSchema.parse(raw)
-        ),
-        this.db.query(pageSql, pageParams, parseRecipeListItemDbRow),
-      ]);
-      facets = resolvedFacets;
-      total = countRow?.count ?? 0;
-      pageItems = fetched;
-    }
+    const [facets, countRow, pageItems] = await Promise.all([
+      facetsPromise,
+      this.db.first(
+        `SELECT COUNT(*) AS count FROM plugin_recipes_items r${joinSql} WHERE ${whereSql}`,
+        params,
+        (raw) => CountRowSchema.parse(raw)
+      ),
+      this.db.query(pageSql, pageParams, parseRecipeListItemDbRow),
+    ]);
+    const total = countRow?.count ?? 0;
 
     const items: RecipeListItem[] = livingIds
       ? pageItems.map((item) => ({
@@ -511,41 +410,60 @@ export class SqlRecipesRepository implements RecipesRepository {
     }
 
     const tags = normalizeRecipeTags(input.data.tags);
-    const runResult = await this.db.run(
-      `UPDATE plugin_recipes_items
-       SET slug = ?, title = ?, summary = ?, story_md = ?,
-           ingredients_json = ?, steps_json = ?,
-           prep_minutes = ?, cook_minutes = ?, servings = ?, course = ?,
-           tags_json = ?, provenance_note = ?, source_era = ?,
-           attributed_person_id = ?,
-           version = version + 1,
-           updated_by_id = ?, updated_by_name = ?, updated_at = ?
-       WHERE id = ? AND version = ? AND deleted_at IS NULL`,
-      [
-        nextSlug,
-        input.data.title,
-        input.data.summary,
-        input.data.story_md,
-        JSON.stringify(input.data.ingredients),
-        JSON.stringify(input.data.steps),
-        input.data.prep_minutes,
-        input.data.cook_minutes,
-        input.data.servings,
-        input.data.course,
-        JSON.stringify(tags),
-        input.data.provenance_note,
-        input.data.source_era,
-        input.data.attributed_person_id,
-        input.actor.id,
-        input.actor.name,
-        input.nowIso,
-        input.id,
-        input.data.expected_version,
-      ]
-    );
+    const statements: PluginSqlStatement[] = [
+      {
+        sql: `DELETE FROM plugin_recipes_tags
+              WHERE recipe_id = ?
+                AND EXISTS (
+                  SELECT 1 FROM plugin_recipes_items
+                  WHERE id = ? AND version = ? AND deleted_at IS NULL
+                )`,
+        params: [input.id, input.id, input.data.expected_version],
+      },
+      ...tags.map((tag) => ({
+        sql: `INSERT OR IGNORE INTO plugin_recipes_tags (recipe_id, tag)
+              SELECT id, ? FROM plugin_recipes_items
+              WHERE id = ? AND version = ? AND deleted_at IS NULL`,
+        params: [tag, input.id, input.data.expected_version] as readonly PluginSqlValue[],
+      })),
+      {
+        sql: `UPDATE plugin_recipes_items
+              SET slug = ?, title = ?, summary = ?, story_md = ?,
+                  ingredients_json = ?, steps_json = ?,
+                  prep_minutes = ?, cook_minutes = ?, servings = ?, course = ?,
+                  tags_json = ?, provenance_note = ?, source_era = ?,
+                  attributed_person_id = ?,
+                  version = version + 1,
+                  updated_by_id = ?, updated_by_name = ?, updated_at = ?
+              WHERE id = ? AND version = ? AND deleted_at IS NULL`,
+        params: [
+          nextSlug,
+          input.data.title,
+          input.data.summary,
+          input.data.story_md,
+          JSON.stringify(input.data.ingredients),
+          JSON.stringify(input.data.steps),
+          input.data.prep_minutes,
+          input.data.cook_minutes,
+          input.data.servings,
+          input.data.course,
+          JSON.stringify(tags),
+          input.data.provenance_note,
+          input.data.source_era,
+          input.data.attributed_person_id,
+          input.actor.id,
+          input.actor.name,
+          input.nowIso,
+          input.id,
+          input.data.expected_version,
+        ],
+      },
+    ];
+    const batchResults = await this.db.batch(statements);
+    const updateChanges = batchResults[batchResults.length - 1]?.changes ?? 0;
 
     const latest = await this.getRecipeById(input.id);
-    if (runResult.changes === 0) {
+    if (updateChanges === 0) {
       if (!latest) {
         return { kind: 'not_found' };
       }
@@ -564,13 +482,19 @@ export class SqlRecipesRepository implements RecipesRepository {
   }
 
   async softDeleteRecipe(id: string, deletedAt: string, actor: RecipeActorIdentity): Promise<boolean> {
-    const result = await this.db.run(
-      `UPDATE plugin_recipes_items
-       SET deleted_at = ?, updated_at = ?, updated_by_id = ?, updated_by_name = ?
-       WHERE id = ? AND deleted_at IS NULL`,
-      [deletedAt, deletedAt, actor.id, actor.name, id]
-    );
-    return result.changes > 0;
+    const results = await this.db.batch([
+      {
+        sql: `UPDATE plugin_recipes_items
+              SET deleted_at = ?, updated_at = ?, updated_by_id = ?, updated_by_name = ?
+              WHERE id = ? AND deleted_at IS NULL`,
+        params: [deletedAt, deletedAt, actor.id, actor.name, id],
+      },
+      {
+        sql: 'DELETE FROM plugin_recipes_tags WHERE recipe_id = ?',
+        params: [id],
+      },
+    ]);
+    return (results[0]?.changes ?? 0) > 0;
   }
 
   async addPhoto(

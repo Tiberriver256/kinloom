@@ -13,6 +13,7 @@ import {
   FixedClock,
   RECIPES_INITIAL_MIGRATION_SQL,
   RECIPES_PLUGIN_ID,
+  RECIPES_SEARCH_INDEXES_MIGRATION_SQL,
   runPluginMigrations,
   splitPluginSqlStatements,
 } from '@kinloom/server';
@@ -1006,6 +1007,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       'book_publishing/0002_book_publishing_state',
       'book_publishing/0003_book_publishing_hash_cache',
       'recipes/0001_recipes_initial',
+      'recipes/0002_recipes_search_indexes',
     ]);
     expect(dry.rendered).toContain(`Built-in plugins: ${BOOK_PUBLISHING_PLUGIN_ID}, ${RECIPES_PLUGIN_ID}`);
     expect(dry.rendered).toContain('Plugin pending:');
@@ -1040,19 +1042,25 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       'book_publishing/0002_book_publishing_state',
       'book_publishing/0003_book_publishing_hash_cache',
       'recipes/0001_recipes_initial',
+      'recipes/0002_recipes_search_indexes',
     ]);
     expect(live.pluginApplied?.map((p) => [p.namespace, p.satisfiedBy])).toEqual([
       ['book_publishing', 'applied_now'],
       ['book_publishing', 'applied_now'],
       ['book_publishing', 'applied_now'],
       ['recipes', 'applied_now'],
+      ['recipes', 'applied_now'],
     ]);
     expect(live.rendered).toContain('Plugin applied:');
     expect(state.tables.has('plugin_recipes_items')).toBe(true);
+    expect(state.tables.has('plugin_recipes_tags')).toBe(true);
     expect(state.tables.has('plugin_book_publishing_jobs')).toBe(true);
 
     // Verify exact checksum parity with @kinloom/server's computeMigrationChecksum and runPluginMigrations
     const expectedRecipesChecksum = await computeMigrationChecksum(RECIPES_INITIAL_MIGRATION_SQL);
+    const expectedRecipesSearchChecksum = await computeMigrationChecksum(
+      RECIPES_SEARCH_INDEXES_MIGRATION_SQL
+    );
     const expectedBookChecksum = await computeMigrationChecksum(BOOK_PUBLISHING_INITIAL_MIGRATION_SQL);
     const expectedBookStateChecksum = await computeMigrationChecksum(BOOK_PUBLISHING_STATE_MIGRATION_SQL);
     const expectedBookHashCacheChecksum = await computeMigrationChecksum(
@@ -1060,6 +1068,9 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     );
     const ledgerByMigration = new Map((state.pluginLedger ?? []).map((row) => [row.migration_id, row]));
     expect(ledgerByMigration.get('0001_recipes_initial')?.checksum_sha256).toBe(expectedRecipesChecksum);
+    expect(ledgerByMigration.get('0002_recipes_search_indexes')?.checksum_sha256).toBe(
+      expectedRecipesSearchChecksum
+    );
     expect(ledgerByMigration.get('0001_book_publishing_initial')?.checksum_sha256).toBe(expectedBookChecksum);
     expect(ledgerByMigration.get('0002_book_publishing_state')?.checksum_sha256).toBe(
       expectedBookStateChecksum
@@ -1084,6 +1095,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     expect(serverRun.applied).toEqual([]);
     expect(serverRun.skipped.map((r) => r.plugin_id)).toEqual([
       RECIPES_PLUGIN_ID,
+      RECIPES_PLUGIN_ID,
       BOOK_PUBLISHING_PLUGIN_ID,
       BOOK_PUBLISHING_PLUGIN_ID,
       BOOK_PUBLISHING_PLUGIN_ID,
@@ -1101,6 +1113,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     expect(second.verified).toBe(true);
     expect(second.pluginExecuted).toEqual([]);
     expect(second.pluginApplied?.map((p) => p.satisfiedBy)).toEqual([
+      'plugin_migrations',
       'plugin_migrations',
       'plugin_migrations',
       'plugin_migrations',
@@ -1128,7 +1141,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     const builtIn = await discoverBuiltInPluginMigrations(repoDir);
     const merged = mergePluginMigrations(fsMigrations, builtIn.migrations);
 
-    expect(merged).toHaveLength(4);
+    expect(merged).toHaveLength(5);
     const recipesEntry = merged.find((m) => m.pluginId === RECIPES_PLUGIN_ID);
     const bookEntry = merged.find((m) => m.pluginId === BOOK_PUBLISHING_PLUGIN_ID);
     expect(recipesEntry?.source).toBe('filesystem');
@@ -1213,6 +1226,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
         'book_publishing/0002_book_publishing_state',
         'book_publishing/0003_book_publishing_hash_cache',
         'recipes/0001_recipes_initial',
+        'recipes/0002_recipes_search_indexes',
       ]);
 
       const ledgerRes = await db
@@ -1220,7 +1234,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
           'SELECT plugin_id, namespace, version, migration_id, checksum_sha256, applied_at FROM plugin_migrations ORDER BY plugin_id ASC;'
         )
         .all<AppliedPluginMigrationRecord>();
-      expect(ledgerRes.results).toHaveLength(4);
+      expect(ledgerRes.results).toHaveLength(5);
 
       const serverRun = await runPluginMigrations(
         {
@@ -1235,7 +1249,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
         new FixedClock('2026-11-28T16:00:00.000Z')
       );
       expect(serverRun.applied).toEqual([]);
-      expect(serverRun.skipped).toHaveLength(4);
+      expect(serverRun.skipped).toHaveLength(5);
 
       const execsBeforeSecond = fileExecCount;
       const second = await runMigrateCommand({
