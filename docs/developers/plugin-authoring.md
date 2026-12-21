@@ -643,13 +643,7 @@ Follow these four rules in every GEDCOM import or export plugin:
 
 ### Route roles, CSRF checks, and reserved server prefixes
 
-`createKinloomServer` runs `validateAndCompilePluginRoutes(plugins)` at startup and throws a `RangeError` if any plugin ID is empty or duplicated, if two routes overlap on method and prefix, or if a route collides with `RESERVED_SERVER_ROUTE_PREFIXES` (`packages/server/src/http/router.ts`):
-
-- `/api/bundle`, `/api/entities`, `/api/revisions`, `/api/batches`, `/api/export`, `/api/calendar`
-- `/api/auth`, `/api/media`, `/api/talk`
-- `/api/admin/invites`, `/api/admin/agent-tokens`, `/api/admin/users`, `/api/admin/system`, `/api/admin/plugin-settings`
-- `/api/pronunciations`, `/api/pronunciation`
-- `/privacy`, `/og`, `/invite`, `/media`, `/sources`, `/data`
+`createKinloomServer` runs `validateAndCompilePluginRoutes(plugins)` at startup and throws a `RangeError` if any plugin ID is empty or duplicated, if two routes overlap on method and prefix, or if a route collides with `RESERVED_SERVER_ROUTE_PREFIXES` (`packages/server/src/http/router.ts`). See [Reserved server route prefixes](plugin-api-reference.md#reserved-server-route-prefixes) for the full canonical list of reserved prefixes.
 
 Mount all plugin HTTP endpoints under `/api/plugins/PLUGIN_SLUG`. Before calling `route.handle(ctx)`, Kinloom enforces same-origin CSRF checks (`enforceCsrfOrigin`, rejecting mismatched cookie-authenticated writes with `403 CSRF_ORIGIN_MISMATCH`) and `PluginRouteMinRole`:
 
@@ -679,11 +673,11 @@ Server plugins execute sequentially in the order declared in the host `plugins` 
 
 Plugins storing relational data declare `databaseNamespace` matching `/^[a-z][a-z0-9_]{1,24}$/` and ordered `migrations: readonly PluginSqlMigration[]`. Every table and view must start with `plugin_PLUGIN_NAMESPACE_`, and every index must start with `idx_plugin_PLUGIN_NAMESPACE_`.
 
-Both registration-time DDL validation (`validatePluginMigrationSql`) and runtime query guards (`assertScopedPluginSql`) reject `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `CREATE TRIGGER`, schema-qualified targets (`main.*`), `sqlite_*` catalogs, and all 16 core tables in `FORBIDDEN_PLUGIN_CORE_TABLES`. Runtime violations throw `KinloomHttpError(500, 'PLUGIN_SQL_SCOPE_VIOLATION', ...)`.
+Both registration-time DDL validation (`validatePluginMigrationSql`) and runtime query guards (`assertScopedPluginSql`) reject `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `CREATE TRIGGER`, schema-qualified targets (`main.*`), `sqlite_*` catalogs, and all protected core tables in `FORBIDDEN_PLUGIN_CORE_TABLES` (see [SQL namespace and scope guard rules](plugin-api-reference.md#sql-namespace-and-scope-guard-rules) for the full canonical list). Runtime violations throw `KinloomHttpError(500, 'PLUGIN_SQL_SCOPE_VIOLATION', ...)`.
 
 ## UI plugin slots, reserved routes, and styling rules
 
-`validateAndCompileUiPlugins` (`packages/ui/src/plugins/validatePlugins.ts`) throws a `RangeError` on empty or duplicate plugin IDs, duplicate routes, non-finite `navOrder`, duplicate `entityEditForms` or `entityCreateForms` overrides, or collisions with `RESERVED_UI_ROUTE_PATHS` (`/`, `/people`, `/person/:slug`, `/places`, `/place/:slug`, `/time`, `/tree`, `/map`, `/kinship`, `/evidence`, `/changes`, `/admin`).
+`validateAndCompileUiPlugins` (`packages/ui/src/plugins/validatePlugins.ts`) throws a `RangeError` on empty or duplicate plugin IDs, duplicate routes, non-finite `navOrder`, duplicate `entityEditForms` or `entityCreateForms` overrides, or collisions with `RESERVED_UI_ROUTE_PATHS` (see [UI plugin contracts](plugin-api-reference.md#ui-plugin-contracts-kinloomui) for the full canonical list).
 
 All 13 slots in `KinloomUiPluginSlots` (`packages/ui/src/plugins/types.ts`) receive `KinloomUiPluginSlotContext`:
 

@@ -253,7 +253,7 @@ flowchart TD
 
 ### Reserved server route prefixes
 
-`validateAndCompilePluginRoutes` throws a `RangeError` at startup if any plugin route collides with `RESERVED_SERVER_ROUTE_PREFIXES`: `/api/health`, `/api/site-config`, `/api/bundle`, `/api/entities`, `/api/revisions`, `/api/batches`, `/api/export`, `/api/calendar`, `/api/auth`, `/api/media`, `/api/talk`, `/api/invites`, `/api/admin/invites`, `/api/admin/agent-tokens`, `/api/admin/users`, `/api/admin/system`, `/api/admin/updates`, `/api/admin/changelogs`, `/api/admin/docs`, `/api/admin/plugin-settings`, `/api/pronunciations`, `/api/pronunciation`, `/privacy`, `/og`, `/invite`, `/media`, `/sources`, and `/data`.
+`validateAndCompilePluginRoutes` throws a `RangeError` at startup if any plugin route collides with `RESERVED_SERVER_ROUTE_PREFIXES`: `/api/health`, `/api/bootstrap`, `/api/site-config`, `/api/bundle`, `/api/entities`, `/api/revisions`, `/api/batches`, `/api/export`, `/api/calendar`, `/api/podcast`, `/api/auth`, `/api/media`, `/api/talk`, `/api/discussions`, `/api/research-requests`, `/api/invites`, `/api/admin/invites`, `/api/admin/agent-tokens`, `/api/admin/users`, `/api/admin/system`, `/api/admin/updates`, `/api/admin/changelogs`, `/api/admin/docs`, `/api/admin/plugin-settings`, `/api/pronunciations`, `/api/pronunciation`, `/api/og`, `/privacy`, `/og`, `/robots.txt`, `/sitemap.xml`, `/invite`, `/media`, `/sources`, and `/data`.
 
 ## Scoped SQL migrations (`databaseNamespace` and `migrations`)
 
@@ -267,7 +267,7 @@ flowchart TD
 
 ### SQL namespace and scope guard rules
 
-Every table or view in migration DDL and runtime DML must start with `plugin_<namespace>_`, and every index must start with `idx_plugin_<namespace>_`. Both `validatePluginMigrationSql` (startup `RangeError`) and `assertScopedPluginSql` (runtime `KinloomHttpError(500, 'PLUGIN_SQL_SCOPE_VIOLATION', ...)`) reject `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `CREATE TRIGGER`, schema-qualified targets (`main.*`), any `sqlite_*` catalog, multi-statement runtime calls (use `batch()` instead), and all 17 core tables in `FORBIDDEN_PLUGIN_CORE_TABLES`: `entities`, `kinship_edges`, `revisions`, `users`, `invites`, `magic_links`, `agent_tokens`, `talk_comments`, `watchlists`, `pronunciation_lexicon`, `plugin_settings`, `plugin_setting_secrets`, `page_visit_daily`, `observability_cache_daily`, `d1_migrations`, `plugin_migrations`, and `steward_reviews`.
+Every table or view in migration DDL and runtime DML must start with `plugin_<namespace>_`, and every index must start with `idx_plugin_<namespace>_`. Both `validatePluginMigrationSql` (startup `RangeError`) and `assertScopedPluginSql` (runtime `KinloomHttpError(500, 'PLUGIN_SQL_SCOPE_VIOLATION', ...)`) reject `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `CREATE TRIGGER`, schema-qualified targets (`main.*`), any `sqlite_*` catalog, multi-statement runtime calls (use `batch()` instead), and all 23 core tables in `FORBIDDEN_PLUGIN_CORE_TABLES`: `entities`, `kinship_edges`, `revisions`, `users`, `invites`, `magic_links`, `agent_tokens`, `talk_comments`, `watchlists`, `pronunciation_lexicon`, `plugin_settings`, `plugin_setting_secrets`, `page_visit_daily`, `observability_cache_daily`, `d1_migrations`, `plugin_migrations`, `steward_reviews`, `user_onboarding_state`, `site_update_policy`, `site_update_checkpoints`, `site_update_runs`, `site_runtime_config`, and `revision_batches`.
 
 ## Settings lifecycle (`settingsSchema`, `getReadonlySettings`, `onSettingsUpdated`)
 
@@ -357,7 +357,7 @@ All four request-lifecycle hooks below are fault-isolated: thrown errors are for
 
 ## UI plugin contracts (`@kinloom/ui`)
 
-`KinloomPluginProvider` runs `validateAndCompileUiPlugins(plugins)` at startup and throws a `RangeError` on empty or duplicate plugin IDs, invalid `documentation`, non-finite `navOrder`, conflicting `entityEditForms` or `entityCreateForms`, invalid `onboardingSteps` or `tutorialChapters`, or route collisions with `RESERVED_UI_ROUTE_PATHS` (`/`, `/people`, `/person/:slug`, `/places`, `/place/:slug`, `/time`, `/tree`, `/map`, `/kinship`, `/evidence`, `/changes`, `/admin`).
+`KinloomPluginProvider` runs `validateAndCompileUiPlugins(plugins)` at startup and throws a `RangeError` on empty or duplicate plugin IDs, invalid `documentation`, non-finite `navOrder`, conflicting `entityEditForms` or `entityCreateForms`, invalid `onboardingSteps` or `tutorialChapters`, or route collisions with `RESERVED_UI_ROUTE_PATHS` (`/`, `/people`, `/person/:slug`, `/places`, `/place/:slug`, `/time`, `/tree`, `/map`, `/kinship`, `/evidence`, `/changes`, `/research`, `/admin`, `/ai-assistants`).
 
 ### UI routes, providers, renderers, and form overrides
 
