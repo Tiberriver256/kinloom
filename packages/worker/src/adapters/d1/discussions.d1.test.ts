@@ -48,6 +48,7 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
       BOOTSTRAP_FRESH_DB: 'test-discussions-bootstrap-fresh',
       BOOTSTRAP_UPGRADE_DB: 'test-discussions-bootstrap-upgrade',
       BATCH_PERF_DB: 'test-discussions-batch-perf',
+      NARRATIVE_BATCH_DB: 'test-discussions-narrative-batch',
     },
   });
 
@@ -1515,5 +1516,441 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
     expect(duplicateComplete).toBeNull();
     expect(d1RoundTrips).toBe(1);
     expect(batchCalls).toBe(1);
+  });
+
+  it('filters linked narratives in SQLite without body_md, chunks listThreadsForEntities over 75 IDs, and keeps person discussion D1 round-trips constant', async () => {
+    const rawDb = (await mf.getD1Database('NARRATIVE_BATCH_DB')) as unknown as D1Database;
+    await applyMigrationsThrough(rawDb, 9999);
+
+    const clock: Clock = {
+      now: () => new Date('2026-06-15T12:00:00.000Z'),
+      nowIso: () => '2026-06-15T12:00:00.000Z',
+      currentYear: () => 2026,
+    };
+    const siteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        description: 'Synthetic D1 narrative batch test archive.',
+      },
+      brand: { canonicalUrl: 'https://archive.example.com' },
+      privacy: { livingCutoffYears: 110, stripLivingPortraits: true, referenceYear: 2026 },
+    });
+
+    const rawRepo = createD1ArchiveRepository(rawDb, { privacyConfig: siteConfig.privacy, clock });
+    const rawStore = new D1DiscussionStore(rawDb);
+
+    // Seed persons, living media, and narratives with edge cases
+    const prose = 'Archival story prose paragraph for byte-size verification. '.repeat(80);
+    await rawRepo.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Alex Steward', author_type: 'human' },
+      nowIso: '2026-06-01T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_arthur',
+          slug: 'arthur-alder',
+          expected_parent_revision_id: null,
+          summary: 'Seed Arthur',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_arthur',
+            slug: 'arthur-alder',
+            full_name: 'Arthur Alder',
+            given_name: 'Arthur',
+            surname: 'Alder',
+            is_living: false,
+            birth_edtf: '1884-03-14',
+            death_edtf: '1958-11-02',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_living',
+          slug: 'maya-alder',
+          expected_parent_revision_id: null,
+          summary: 'Seed Maya',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'per_living',
+            slug: 'maya-alder',
+            full_name: 'Maya Alder',
+            given_name: 'Maya',
+            surname: 'Alder',
+            is_living: true,
+            birth_edtf: '1994-01-01',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_living_photo',
+          expected_parent_revision_id: null,
+          summary: 'Seed living portrait',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'med_living_photo',
+            kind: 'portrait',
+            title: 'Maya Portrait',
+            file: '/media/maya.jpg',
+            person_id: 'per_living',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_edge_subject',
+          slug: 'edge-subject',
+          expected_parent_revision_id: null,
+          summary: 'Trimmed subject_person_id',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_edge_subject',
+            slug: 'edge-subject',
+            title: 'Edge Subject',
+            subject_person_id: ' \tper_arthur\n ',
+            person_ids: [42, 'per_other'],
+            event_ids: [],
+            living_redacted: 1,
+            body_md: prose,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_edge_array',
+          slug: 'edge-array',
+          expected_parent_revision_id: null,
+          summary: 'Trimmed person_ids entry',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar_edge_array',
+            slug: 'edge-array',
+            title: 'Edge Array',
+            subject_person_id: 999,
+            person_ids: [true, '  per_arthur  '],
+            event_ids: [],
+            body_md: prose,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_edge_redacted',
+          slug: 'edge-redacted',
+          expected_parent_revision_id: null,
+          summary: 'Strict boolean living_redacted',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar_edge_redacted',
+            slug: 'edge-redacted',
+            title: 'Edge Redacted',
+            subject_person_id: 'per_arthur',
+            person_ids: [],
+            event_ids: [],
+            living_redacted: true,
+            body_md: prose,
+          },
+        },
+      ],
+    });
+
+    // Verify D1EntityReadStore.listLinkedNarrativesForPerson semantics directly
+    const linkedEdge = await rawRepo.listLinkedNarrativesForPerson?.('per_arthur');
+    expect(linkedEdge?.map((r) => r.entity_id)).toEqual([
+      'nar_edge_array',
+      'nar_edge_redacted',
+      'nar_edge_subject',
+    ]);
+    // living_redacted: 1 (numeric) must NOT be treated as boolean true; only JSON true is true
+    expect(linkedEdge?.find((r) => r.entity_id === 'nar_edge_subject')?.living_redacted).toBe(false);
+    expect(linkedEdge?.find((r) => r.entity_id === 'nar_edge_redacted')?.living_redacted).toBe(true);
+    // Numeric/boolean entries in person_ids are stripped, strings preserved
+    expect(linkedEdge?.find((r) => r.entity_id === 'nar_edge_array')?.person_ids).toEqual(['  per_arthur  ']);
+
+    // Instrument D1Database to count round-trips and measure result payload bytes
+    let d1RoundTrips = 0;
+    let d1BatchCalls = 0;
+    let narrativeQueryBytes = 0;
+    const rawStmtMap = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
+    const stmtSqlMap = new WeakMap<D1PreparedStatement, string>();
+    const proxiedDb: D1Database = {
+      prepare(query: string): D1PreparedStatement {
+        const realStmt = rawDb.prepare(query);
+        const wrap = (inner: D1PreparedStatement, sql: string): D1PreparedStatement => {
+          const wrapped: D1PreparedStatement = {
+            bind(...values: unknown[]): D1PreparedStatement {
+              return wrap(inner.bind(...values), sql);
+            },
+            first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+              d1RoundTrips += 1;
+              return colName !== undefined ? inner.first<T>(colName) : inner.first<T>();
+            },
+            run<T = Record<string, unknown>>() {
+              d1RoundTrips += 1;
+              return inner.run<T>();
+            },
+            async all<T = Record<string, unknown>>() {
+              d1RoundTrips += 1;
+              const res = await inner.all<T>();
+              if (/FROM entities/i.test(sql) && /narrative/i.test(sql)) {
+                narrativeQueryBytes += Buffer.byteLength(JSON.stringify(res.results), 'utf8');
+              }
+              return res;
+            },
+          };
+          rawStmtMap.set(wrapped, inner);
+          stmtSqlMap.set(wrapped, sql);
+          return wrapped;
+        };
+        return wrap(realStmt, query);
+      },
+      async batch<T = Record<string, unknown>>(statements: D1PreparedStatement[]) {
+        d1RoundTrips += 1;
+        d1BatchCalls += 1;
+        const unwrapped = statements.map((s) => rawStmtMap.get(s) ?? s);
+        const results = await rawDb.batch<T>(unwrapped);
+        for (let i = 0; i < statements.length; i += 1) {
+          const sql = stmtSqlMap.get(statements[i]!) ?? '';
+          if (/FROM entities/i.test(sql) && /narrative/i.test(sql)) {
+            narrativeQueryBytes += Buffer.byteLength(JSON.stringify(results[i]?.results ?? []), 'utf8');
+          }
+        }
+        return results;
+      },
+      exec(query: string) {
+        d1RoundTrips += 1;
+        return rawDb.exec(query);
+      },
+    };
+
+    const proxiedStore = new D1DiscussionStore(proxiedDb);
+
+    // Empty entityIds short-circuits with 0 round-trips
+    d1RoundTrips = 0;
+    expect(await proxiedStore.listThreadsForEntities('narrative', [])).toEqual([]);
+    expect(d1RoundTrips).toBe(0);
+
+    // Over-75 entity ID chunking: seed threads across 80 entity IDs (chunk 1 + chunk 2)
+    const manyEntityIds = Array.from({ length: 80 }, (_, idx) => `nar_chunk_${String(idx).padStart(3, '0')}`);
+    await rawStore.createThreadWithOpeningComment({
+      thread_id: 'thr_chunk_b',
+      entity_type: 'narrative',
+      entity_id: manyEntityIds[0]!,
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'comment',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      created_at: '2026-06-10T10:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_chunk_b',
+        thread_id: 'thr_chunk_b',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Chunk 1 thread',
+        is_resolution: false,
+        created_at: '2026-06-10T10:00:00.000Z',
+      },
+    });
+    await rawStore.createThreadWithOpeningComment({
+      thread_id: 'thr_chunk_a',
+      entity_type: 'narrative',
+      entity_id: manyEntityIds[79]!,
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'comment',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      created_at: '2026-06-10T10:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_chunk_a',
+        thread_id: 'thr_chunk_a',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Chunk 2 thread',
+        is_resolution: false,
+        created_at: '2026-06-10T10:00:00.000Z',
+      },
+    });
+
+    d1RoundTrips = 0;
+    d1BatchCalls = 0;
+    // Include duplicates to verify deduplication
+    const chunkedThreads = await proxiedStore.listThreadsForEntities('narrative', [
+      ...manyEntityIds,
+      manyEntityIds[0]!,
+      manyEntityIds[79]!,
+    ]);
+    expect(chunkedThreads.map((t) => t.thread_id)).toEqual(['thr_chunk_a', 'thr_chunk_b']);
+    expect(chunkedThreads[0]?.comments).toHaveLength(1);
+    expect(chunkedThreads[1]?.comments).toHaveLength(1);
+    // 1 db.batch for 2 thread chunks + 1 db.batch for comment hydration = 2 round-trips
+    expect(d1RoundTrips).toBe(2);
+    expect(d1BatchCalls).toBe(2);
+
+    // Seed 147 more narratives (150 total with ~4.6 KiB prose each) and measure 2 linked vs 10 linked
+    const extraOps = [];
+    for (let i = 0; i < 147; i += 1) {
+      const id = `nar_scale_${String(i).padStart(3, '0')}`;
+      extraOps.push({
+        action: 'create' as const,
+        entity_type: 'narrative' as const,
+        entity_id: id,
+        slug: `scale-${i}`,
+        expected_parent_revision_id: null,
+        summary: `Seed scale narrative ${i}`,
+        has_primary_source: false,
+        before_json: null,
+        after_json: {
+          id,
+          slug: `scale-${i}`,
+          title: `Scale ${i}`,
+          subject_person_id: i < 10 ? 'per_arthur' : 'per_unrelated',
+          person_ids: [],
+          event_ids: [],
+          body_md: prose,
+        },
+      });
+    }
+    for (let i = 0; i < extraOps.length; i += 25) {
+      await rawRepo.commitAtomicMutations({
+        batch_id: null,
+        author: { author_id: 'steward@example.org', author_name: 'Alex Steward', author_type: 'human' },
+        nowIso: '2026-06-02T12:00:00.000Z',
+        operations: extraOps.slice(i, i + 25),
+      });
+    }
+
+    // Seed 1 thread on person, 1 thread on each of 2 initial clean narratives + 1 living-media thread
+    const seedThread = async (
+      threadId: string,
+      entityType: 'person' | 'narrative',
+      entityId: string,
+      createdAt: string,
+      mediaId?: string
+    ) => {
+      await rawStore.createThreadWithOpeningComment({
+        thread_id: threadId,
+        entity_type: entityType,
+        entity_id: entityId,
+        revision_id: 1,
+        anchor: mediaId
+          ? { kind: 'media_region', media_id: mediaId, x: 0.1, y: 0.1, w: 0.2, h: 0.2, revision_id: 1 }
+          : { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'comment',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        notify_on_complete: false,
+        created_at: createdAt,
+        opening_comment: {
+          comment_id: `cmt_${threadId}`,
+          thread_id: threadId,
+          author_id: 'clara@example.com',
+          author_key: 'usr_0123456789abcdef01234567',
+          author_name: 'Clara Alder',
+          author_role: 'viewer',
+          body_md: `Comment on ${threadId}`,
+          is_resolution: false,
+          created_at: createdAt,
+        },
+      });
+    };
+
+    await seedThread('thr_scale_person', 'person', 'per_arthur', '2026-06-11T09:00:00.000Z');
+    await seedThread('thr_scale_0', 'narrative', 'nar_scale_000', '2026-06-11T09:01:00.000Z');
+    await seedThread('thr_scale_1', 'narrative', 'nar_scale_001', '2026-06-11T09:02:00.000Z');
+    await seedThread(
+      'thr_scale_living_media',
+      'narrative',
+      'nar_scale_001',
+      '2026-06-11T09:03:00.000Z',
+      'med_living_photo'
+    );
+    await seedThread('thr_scale_redacted', 'narrative', 'nar_edge_redacted', '2026-06-11T09:04:00.000Z');
+
+    const service = new DiscussionService({
+      repository: createD1ArchiveRepository(proxiedDb, { privacyConfig: siteConfig.privacy, clock }),
+      discussionStore: proxiedStore,
+      emailSender: {
+        configured: false,
+        async sendMagicLink() {},
+        async sendEmail() {
+          return { messageId: 'noop' };
+        },
+      },
+      clock,
+      siteConfig,
+      sessionSecret: 'd1-narrative-batch-secret-0123456',
+      mode: 'public',
+    });
+
+    // Measure with 2 linked narratives having threads (out of 150 total narratives)
+    d1RoundTrips = 0;
+    narrativeQueryBytes = 0;
+    const resBeforeMoreThreads = await service.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_arthur',
+      principal: { kind: 'anonymous' },
+    });
+    const roundTripsWith2 = d1RoundTrips;
+    const narrativeBytesWith2 = narrativeQueryBytes;
+
+    expect(resBeforeMoreThreads.threads.map((t) => t.thread_id)).toEqual([
+      'thr_scale_person',
+      'thr_scale_0',
+      'thr_scale_1',
+    ]);
+    expect(resBeforeMoreThreads.entity_revisions?.['narrative.nar_scale_000']).toBeTypeOf('number');
+    expect(resBeforeMoreThreads.entity_revisions?.['narrative.nar_scale_001']).toBeTypeOf('number');
+    expect(resBeforeMoreThreads.entity_revisions?.['narrative.nar_edge_redacted']).toBeUndefined();
+
+    // Now add threads to 8 more linked narratives (10 linked narratives with threads)
+    for (let i = 2; i < 10; i += 1) {
+      await seedThread(
+        `thr_scale_more_${i}`,
+        'narrative',
+        `nar_scale_${String(i).padStart(3, '0')}`,
+        `2026-06-11T10:${String(i).padStart(2, '0')}:00.000Z`
+      );
+    }
+
+    d1RoundTrips = 0;
+    narrativeQueryBytes = 0;
+    const resWith10 = await service.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_arthur',
+      principal: { kind: 'anonymous' },
+    });
+    const roundTripsWith10 = d1RoundTrips;
+    const narrativeBytesWith10 = narrativeQueryBytes;
+
+    expect(resWith10.threads).toHaveLength(11);
+    // Constant D1 round-trips as linked narrative threads scale from 2 to 10
+    expect(roundTripsWith10).toBe(roundTripsWith2);
+    expect(roundTripsWith10).toBeLessThanOrEqual(9);
+    // Narrative query reads only lightweight metadata (< 10 KiB), never full 150-narrative body_md (> 600 KiB)
+    expect(narrativeBytesWith2).toBeLessThan(10 * 1024);
+    expect(narrativeBytesWith10).toBeLessThan(10 * 1024);
   });
 });

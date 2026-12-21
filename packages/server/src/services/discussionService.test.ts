@@ -4015,4 +4015,359 @@ describe('DiscussionService and researchCompletionEmail', () => {
       ).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
     }
   });
+
+  it('uses listLinkedNarrativesForPerson and listThreadsForEntities with trimmed IDs, privacy filtering, stripLivingPortraits, entity_revisions, deterministic ordering, and fallbacks', async () => {
+    const { ports } = await seedFixtureArchive();
+
+    // Seed additional narratives covering whitespace-trimmed IDs, non-string JSON values,
+    // living_redacted, living person_ids, living event_ids, and living-media threads.
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-05T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_living_kin',
+          expected_parent_revision_id: null,
+          summary: 'Seed living relative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'per_living_kin',
+            slug: 'maya-alder',
+            full_name: 'Maya Alder',
+            given_name: 'Maya',
+            surname: 'Alder',
+            is_living: true,
+            birth_edtf: '1992-05-01',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_living_reunion',
+          expected_parent_revision_id: null,
+          summary: 'Seed event with living participant',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'evt_living_reunion',
+            type: 'other',
+            title: 'Family Reunion',
+            date_edtf: '2020-07-04',
+            participants: [{ person_id: 'per_living_kin', role: 'attendee' }],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_living_portrait',
+          expected_parent_revision_id: null,
+          summary: 'Seed living portrait media',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'med_living_portrait',
+            kind: 'portrait',
+            title: 'Maya Portrait',
+            file: '/media/maya.jpg',
+            person_id: 'per_living_kin',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_clean_subject',
+          expected_parent_revision_id: null,
+          summary: 'Seed clean deceased narrative by subject_person_id',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_clean_subject',
+            slug: 'clean-subject-story',
+            title: 'Clean Subject Story',
+            subject_person_id: 'per_deceased',
+            person_ids: [],
+            event_ids: [],
+            body_md: 'Long prose body that should not be loaded by listLinkedNarrativesForPerson.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_clean_array',
+          expected_parent_revision_id: null,
+          summary: 'Seed clean deceased narrative by person_ids',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar_clean_array',
+            slug: 'clean-array-story',
+            title: 'Clean Array Story',
+            subject_person_id: 12345,
+            person_ids: [999, 'per_deceased'],
+            event_ids: [],
+            body_md: 'Another narrative body.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_trimmed_subject',
+          expected_parent_revision_id: null,
+          summary: 'Seed narrative with whitespace-padded subject_person_id',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_trimmed_subject',
+            slug: 'trimmed-subject-story',
+            title: 'Trimmed Subject Story',
+            subject_person_id: '  per_deceased \t\n',
+            person_ids: [],
+            event_ids: [],
+            body_md: 'Trimmed subject body.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_trimmed_array',
+          expected_parent_revision_id: null,
+          summary: 'Seed narrative with whitespace-padded person_ids entry',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar_trimmed_array',
+            slug: 'trimmed-array-story',
+            title: 'Trimmed Array Story',
+            subject_person_id: 12345,
+            person_ids: [999, ' \tper_deceased  '],
+            event_ids: [],
+            body_md: 'Trimmed array body.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_redacted',
+          expected_parent_revision_id: null,
+          summary: 'Seed living_redacted narrative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar_redacted',
+            slug: 'redacted-story',
+            title: 'Redacted Story',
+            subject_person_id: 'per_deceased',
+            person_ids: [],
+            event_ids: [],
+            living_redacted: true,
+            body_md: 'Redacted story.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_living_event',
+          expected_parent_revision_id: null,
+          summary: 'Seed narrative linked to living event',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar_living_event',
+            slug: 'living-event-story',
+            title: 'Living Event Story',
+            subject_person_id: 'per_deceased',
+            person_ids: [],
+            event_ids: ['evt_living_reunion'],
+            body_md: 'Story referencing a living event.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_unrelated',
+          expected_parent_revision_id: null,
+          summary: 'Seed unrelated narrative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar_unrelated',
+            slug: 'unrelated-story',
+            title: 'Unrelated Story',
+            subject_person_id: 'per_someone_else',
+            person_ids: ['per_other'],
+            event_ids: [],
+            body_md: 'Unrelated body.',
+          },
+        },
+      ],
+    });
+
+    const discussionStore = new InMemoryDiscussionStore();
+    const viewerActorKey = await deriveUserActorKey(VIEWER_PRINCIPAL.email);
+    const mkThread = async (
+      threadId: string,
+      entityType: 'person' | 'narrative',
+      entityId: string,
+      createdAt: string,
+      anchor:
+        | { kind: 'whole_entity'; revision_id: number }
+        | {
+            kind: 'media_region';
+            media_id: string;
+            x: number;
+            y: number;
+            w: number;
+            h: number;
+            revision_id: number;
+          } = {
+        kind: 'whole_entity',
+        revision_id: 1,
+      }
+    ) => {
+      await discussionStore.createThreadWithOpeningComment({
+        thread_id: threadId,
+        entity_type: entityType,
+        entity_id: entityId,
+        revision_id: 1,
+        anchor,
+        thread_kind: 'comment',
+        author_id: VIEWER_PRINCIPAL.email,
+        author_key: viewerActorKey,
+        author_name: VIEWER_PRINCIPAL.display_name,
+        notify_on_complete: false,
+        created_at: createdAt,
+        opening_comment: {
+          comment_id: `cmt_${threadId}`,
+          thread_id: threadId,
+          author_id: VIEWER_PRINCIPAL.email,
+          author_key: viewerActorKey,
+          author_name: VIEWER_PRINCIPAL.display_name,
+          author_role: 'viewer',
+          body_md: `Opening comment for ${threadId}`,
+          is_resolution: false,
+          created_at: createdAt,
+        },
+      });
+    };
+
+    // Deterministic tie-breaking on identical timestamps + ordering across person & narratives
+    await mkThread('thr_b_person', 'person', 'per_deceased', '2026-06-10T10:00:00.000Z');
+    await mkThread('thr_a_clean_subject', 'narrative', 'nar_clean_subject', '2026-06-10T10:00:00.000Z');
+    await mkThread('thr_c_clean_array', 'narrative', 'nar_clean_array', '2026-06-10T11:00:00.000Z');
+    await mkThread('thr_d_living_media', 'narrative', 'nar_clean_array', '2026-06-10T12:00:00.000Z', {
+      kind: 'media_region',
+      media_id: 'med_living_portrait',
+      x: 0.1,
+      y: 0.1,
+      w: 0.2,
+      h: 0.2,
+      revision_id: 1,
+    });
+    await mkThread('thr_e_redacted', 'narrative', 'nar_redacted', '2026-06-10T13:00:00.000Z');
+    await mkThread('thr_f_living_event', 'narrative', 'nar_living_event', '2026-06-10T14:00:00.000Z');
+    await mkThread('thr_g_trimmed_subject', 'narrative', 'nar_trimmed_subject', '2026-06-10T14:30:00.000Z');
+    await mkThread('thr_h_trimmed_array', 'narrative', 'nar_trimmed_array', '2026-06-10T14:45:00.000Z');
+    await mkThread('thr_i_unrelated', 'narrative', 'nar_unrelated', '2026-06-10T15:00:00.000Z');
+
+    const listLinkedSpy = vi.spyOn(ports.repository, 'listLinkedNarrativesForPerson');
+    const loadByTypesSpy = vi.spyOn(ports.repository, 'loadActiveEntitiesByTypes');
+    const listBatchThreadsSpy = vi.spyOn(discussionStore, 'listThreadsForEntities');
+
+    // 1. Public anonymous mode filters living_redacted, living_event, and living media threads
+    const publicService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+
+    const publicRes = await publicService.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: { kind: 'anonymous' },
+    });
+
+    expect(listLinkedSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).not.toHaveBeenCalled();
+    expect(listBatchThreadsSpy).toHaveBeenCalledTimes(1);
+    expect(publicRes.threads.map((t) => t.thread_id)).toEqual([
+      'thr_a_clean_subject',
+      'thr_b_person',
+      'thr_c_clean_array',
+    ]);
+    expect(publicRes.entity_revisions?.['narrative.nar_clean_subject']).toBeTypeOf('number');
+    expect(publicRes.entity_revisions?.['narrative.nar_clean_array']).toBeTypeOf('number');
+    expect(publicRes.entity_revisions?.['narrative.nar_redacted']).toBeUndefined();
+    expect(publicRes.entity_revisions?.['narrative.nar_living_event']).toBeUndefined();
+    expect(publicRes.current_revision_id).toBeGreaterThanOrEqual(
+      Math.max(
+        publicRes.entity_revisions?.['narrative.nar_clean_subject'] ?? 0,
+        publicRes.entity_revisions?.['narrative.nar_clean_array'] ?? 0
+      )
+    );
+
+    // 2. Private authenticated mode with stripLivingPortraits still hides living-media narrative threads
+    //    while returning trimmed-ID, living_redacted, and living_event narrative threads.
+    const privateService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'private',
+    });
+
+    const privateRes = await privateService.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+    });
+    expect(privateRes.threads.map((t) => t.thread_id)).toEqual([
+      'thr_a_clean_subject',
+      'thr_b_person',
+      'thr_c_clean_array',
+      'thr_e_redacted',
+      'thr_f_living_event',
+      'thr_g_trimmed_subject',
+      'thr_h_trimmed_array',
+    ]);
+
+    // 3. Fallback path when optional listLinkedNarrativesForPerson and listThreadsForEntities are omitted
+    const fallbackRepo = Object.assign(Object.create(ports.repository), {
+      listLinkedNarrativesForPerson: undefined,
+    });
+    const fallbackDiscussionStore = Object.assign(Object.create(discussionStore), {
+      listThreadsForEntities: undefined,
+    });
+    const fallbackService = new DiscussionService({
+      repository: fallbackRepo,
+      discussionStore: fallbackDiscussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+
+    const fallbackRes = await fallbackService.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: { kind: 'anonymous' },
+    });
+    expect(fallbackRes.threads.map((t) => t.thread_id)).toEqual(publicRes.threads.map((t) => t.thread_id));
+    expect(fallbackRes.entity_revisions).toEqual(publicRes.entity_revisions);
+    expect(fallbackRes.current_revision_id).toBe(publicRes.current_revision_id);
+  });
 });

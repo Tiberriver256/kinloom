@@ -215,6 +215,48 @@ export class D1DiscussionStore implements DiscussionStore {
     return this.hydrateThreads(threads);
   }
 
+  async listThreadsForEntities(
+    entityType: DiscussionEntityType,
+    entityIds: readonly string[]
+  ): Promise<readonly StoredDiscussionThreadWithComments[]> {
+    const uniqueIds = [...new Set(entityIds)];
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+
+    const chunkSize = 75;
+    const statements: D1PreparedStatement[] = [];
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const chunk = uniqueIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(', ');
+      statements.push(
+        prepareD1Statement(
+          this.db,
+          `SELECT ${THREAD_SELECT_COLUMNS}
+             FROM discussion_threads
+             WHERE entity_type = ? AND entity_id IN (${placeholders}) AND deleted_at IS NULL
+             ORDER BY created_at ASC`
+        ).bind(entityType, ...chunk)
+      );
+    }
+
+    const batchResults = await withTransientD1Retry(() => this.db.batch<unknown>(statements));
+    const threads: StoredDiscussionThread[] = [];
+    for (const res of batchResults) {
+      for (const raw of res.results) {
+        threads.push(mapThreadRow(raw));
+      }
+    }
+
+    if (statements.length > 1 && threads.length > 1) {
+      threads.sort(
+        (a, b) => a.created_at.localeCompare(b.created_at) || a.thread_id.localeCompare(b.thread_id)
+      );
+    }
+
+    return this.hydrateThreads(threads);
+  }
+
   private prepareSelectThreadStatements(threadId: string): [D1PreparedStatement, D1PreparedStatement] {
     const threadStmt = prepareD1Statement(
       this.db,
