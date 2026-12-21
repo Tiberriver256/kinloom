@@ -15,15 +15,15 @@
     "verify": "kinloom verify-live"
   },
   "dependencies": {
-    "@kinloom/core": "^0.172.1",
-    "@kinloom/tokens": "^0.172.1",
-    "@kinloom/ui": "^0.172.1",
-    "@kinloom/worker": "^0.172.1",
+    "@kinloom/core": "^0.172.2",
+    "@kinloom/tokens": "^0.172.2",
+    "@kinloom/ui": "^0.172.2",
+    "@kinloom/worker": "^0.172.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@kinloom/cli": "^0.172.1",
+    "@kinloom/cli": "^0.172.2",
     "@vitejs/plugin-react": "^6.3.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
