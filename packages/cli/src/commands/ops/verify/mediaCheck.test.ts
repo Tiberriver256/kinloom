@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fastLocaleCompare, type MediaItem } from '@kinloom/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { verifyMediaFilesOnDisk } from './mediaCheck.js';
+import { hashFileSha256Async } from '../shared/mediaFiles.js';
+import { verifyMediaFilesOnDisk, verifyMediaFilesOnDiskAsync } from './mediaCheck.js';
 import { collectVerifyDiagnostics, formatVerifyTextReport } from './report.js';
 import type { VerifyCommandResult } from './types.js';
 
@@ -488,5 +489,122 @@ describe('verifyMediaFilesOnDisk raster magic-byte extension check', () => {
     expect(rendered).toContain('5. Media disk: FAIL');
     expect(rendered).toContain('formatMismatches=4');
     expect(rendered).toContain('contains JPEG bytes; rename to');
+  });
+});
+
+describe('verifyMediaFilesOnDiskAsync parity and hashFileSha256Async deduplication', () => {
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  const jpegHeader = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+
+  it('deduplicates concurrent reads of the same path in hashFileSha256Async', async () => {
+    const repoDir = await makeTempDir('kinloom-hash-async-cache-');
+    const filePath = path.join(repoDir, 'sample.bin');
+    const payload = Buffer.from('alder-family-archive-concurrent-hash');
+    await writeFile(filePath, payload);
+
+    const readSpy = vi.spyOn(fs.promises, 'readFile');
+    const cache = new Map<string, Promise<string>>();
+
+    const [h1, h2, h3] = await Promise.all([
+      hashFileSha256Async(filePath, cache),
+      hashFileSha256Async(filePath, cache),
+      hashFileSha256Async(path.join(repoDir, '.', 'sample.bin'), cache),
+    ]);
+
+    const expected = sha256Hex(payload);
+    expect(h1).toBe(expected);
+    expect(h2).toBe(expected);
+    expect(h3).toBe(expected);
+    expect(readSpy).toHaveBeenCalledTimes(1);
+
+    const missingPath = path.join(repoDir, 'does-not-exist.bin');
+    await expect(hashFileSha256Async(missingPath, cache)).rejects.toThrow();
+    expect(cache.has(path.resolve(missingPath))).toBe(false);
+  });
+
+  it('returns empty clean result for empty media list and handles non-regular files and forbidden public/media paths', async () => {
+    const repoDir = await makeTempDir('kinloom-media-async-misc-');
+    const mediaDir = path.join(repoDir, 'media');
+    await mkdir(path.join(mediaDir, 'subdir'), { recursive: true });
+    await mkdir(path.join(repoDir, 'public', 'media'), { recursive: true });
+
+    expect(await verifyMediaFilesOnDiskAsync(repoDir, [])).toEqual(verifyMediaFilesOnDisk(repoDir, []));
+
+    const items: MediaItem[] = [
+      makeMediaItem('med_dir', '/media/subdir'),
+      makeMediaItem('med_missing', '/media/missing.jpg'),
+    ];
+    expect(await verifyMediaFilesOnDiskAsync(repoDir, items)).toEqual(verifyMediaFilesOnDisk(repoDir, items));
+  });
+
+  it('matches verifyMediaFilesOnDisk across missing, unreadable, empty, duplicate hashes, and format mismatches', async () => {
+    const repoDir = await makeTempDir('kinloom-media-async-parity-');
+    const mediaDir = path.join(repoDir, 'archive-media', 'media');
+    await mkdir(mediaDir, { recursive: true });
+
+    const dupBytes = Buffer.concat([jpegHeader, Buffer.from('identical-portrait-payload')]);
+    const uniqueBytes = Buffer.concat([pngHeader, Buffer.from('unique-document-scan')]);
+    const mismatchBytes = Buffer.concat([jpegHeader, Buffer.from('jpeg-saved-with-png-ext')]);
+    const unreadablePath = path.join(mediaDir, 'unreadable.txt');
+    const unreadablePngPath = path.join(mediaDir, 'unreadable.png');
+
+    await writeFile(path.join(mediaDir, 'z-dup.jpg'), dupBytes);
+    await writeFile(path.join(mediaDir, 'a-dup.jpg'), dupBytes);
+    await writeFile(path.join(mediaDir, 'unique.png'), uniqueBytes);
+    await writeFile(path.join(mediaDir, 'mismatch.png'), mismatchBytes);
+    await writeFile(path.join(mediaDir, 'empty.jpg'), Buffer.alloc(0));
+    await writeFile(unreadablePath, Buffer.from('secret-bytes'));
+    await writeFile(unreadablePngPath, pngHeader);
+
+    const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+    const unreadableResolved = new Set([path.resolve(unreadablePath), path.resolve(unreadablePngPath)]);
+    if (runningAsRoot) {
+      const realAccessSync = fs.accessSync.bind(fs);
+      vi.spyOn(fs, 'accessSync').mockImplementation((target, mode) => {
+        if (unreadableResolved.has(path.resolve(String(target)))) {
+          throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        }
+        return realAccessSync(target, mode);
+      });
+      const realAccessAsync = fs.promises.access.bind(fs.promises);
+      vi.spyOn(fs.promises, 'access').mockImplementation(async (target, mode) => {
+        if (unreadableResolved.has(path.resolve(String(target)))) {
+          throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        }
+        return realAccessAsync(target, mode);
+      });
+    } else {
+      await chmod(unreadablePath, 0o000);
+      await chmod(unreadablePngPath, 0o000);
+    }
+
+    const items: MediaItem[] = [
+      makeMediaItem('med_ext', 'https://archive.example.com/photo.jpg'),
+      makeMediaItem('med_bad_prefix', 'media/no-slash.jpg'),
+      makeMediaItem('med_traversal', '/media/../escape.jpg'),
+      makeMediaItem('med_missing', '/media/does-not-exist.jpg'),
+      makeMediaItem('med_empty', '/media/empty.jpg'),
+      makeMediaItem('med_unreadable', '/media/unreadable.txt'),
+      makeMediaItem('med_unreadable_png', '/media/unreadable.png'),
+      makeMediaItem('med_z', '/media/z-dup.jpg'),
+      makeMediaItem('med_a', '/media/a-dup.jpg'),
+      makeMediaItem('med_unique', '/media/unique.png'),
+      makeMediaItem('med_mismatch', '/media/mismatch.png'),
+    ];
+
+    try {
+      const syncResult = verifyMediaFilesOnDisk(repoDir, items);
+      const readAsyncSpy = vi.spyOn(fs.promises, 'readFile');
+      const asyncResult = await verifyMediaFilesOnDiskAsync(repoDir, items);
+
+      expect(asyncResult).toEqual(syncResult);
+      // Only the two size-colliding duplicate files should be hashed via fs.promises.readFile.
+      expect(readAsyncSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      if (!runningAsRoot) {
+        await chmod(unreadablePath, 0o644);
+        await chmod(unreadablePngPath, 0o644);
+      }
+    }
   });
 });

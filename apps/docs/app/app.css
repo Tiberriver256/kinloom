@@ -919,3 +919,141 @@ body {
 .kl-home-btn-secondary:hover {
   border-color: var(--color-fd-primary);
 }
+
+/* ==========================================================================
+ * Print Stylesheet (Home Page & Guide Articles)
+ * ========================================================================== */
+@media print {
+  :root,
+  .dark {
+    color-scheme: light;
+    --surface-paper: #ffffff;
+    --ink-primary: #111111;
+    --color-fd-background: #ffffff;
+    --color-fd-foreground: #111111;
+    --color-fd-muted: #f5f5f5;
+    --color-fd-muted-foreground: #444444;
+    --color-fd-popover: #ffffff;
+    --color-fd-popover-foreground: #111111;
+    --color-fd-card: #ffffff;
+    --color-fd-card-foreground: #111111;
+    --color-fd-border: rgba(0, 0, 0, 0.22);
+    --color-fd-primary: #111111;
+    --color-fd-primary-foreground: #ffffff;
+    --color-fd-secondary: #f2f2f2;
+    --color-fd-secondary-foreground: #111111;
+    --color-fd-accent: #f2f2f2;
+    --color-fd-accent-foreground: #111111;
+  }
+
+  html,
+  body,
+  .dark,
+  .dark body {
+    background: #ffffff;
+    background-color: #ffffff;
+    color: #111111;
+  }
+
+  /* Hide interactive navigation chrome, layout wrappers, and disclosure affordances */
+  #nd-docs-layout > :not(main[data-layout-main]),
+  #nd-sidebar,
+  #nd-subnav,
+  #nd-toc,
+  #nd-toc-placeholder,
+  [data-toc-popover],
+  .kl-home-search-trigger,
+  .kl-toc-toggle-all,
+  .kl-toc-part-chevron,
+  .kl-toc-row-chevron {
+    display: none;
+  }
+
+  /* Expand layout containers to full printable width without shadows or clipping */
+  #nd-docs-layout {
+    display: block;
+    min-height: 0;
+    overflow: visible;
+    --fd-sidebar-width: 0px;
+    --fd-sidebar-col: 0px;
+    --fd-toc-width: 0px;
+    --fd-header-height: 0px;
+    --fd-toc-popover-height: 0px;
+  }
+
+  main[data-layout-main] {
+    display: block;
+  }
+
+  #nd-page,
+  .kl-home-page,
+  .kl-guide-body {
+    width: 100%;
+    max-width: none;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    box-shadow: none;
+  }
+
+  /* Expand closed home table-of-contents sections in print */
+  .kl-toc-part,
+  .dark .kl-toc-part {
+    background-color: #ffffff;
+    border-color: rgba(0, 0, 0, 0.22);
+    box-shadow: none;
+  }
+
+  .kl-toc-part::details-content,
+  .kl-toc-part:not([open])::details-content {
+    content-visibility: visible;
+    block-size: auto;
+    overflow: visible;
+    contain: none;
+  }
+
+  .kl-toc-admin-pill,
+  .dark .kl-toc-admin-pill {
+    background-color: #f5f5f5;
+    border-color: rgba(0, 0, 0, 0.3);
+    color: #111111;
+  }
+
+  /* Prevent split figures and callouts across printed pages */
+  .kl-guide-figure,
+  .dark .kl-guide-figure {
+    background-color: #ffffff;
+    border-color: rgba(0, 0, 0, 0.22);
+    box-shadow: none;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .kl-guide-screenshot,
+  .dark .kl-guide-screenshot {
+    filter: none;
+    border-color: rgba(0, 0, 0, 0.22);
+    max-height: 85vh;
+    width: auto;
+    max-width: 100%;
+    margin-inline: auto;
+    object-fit: contain;
+  }
+
+  .kl-guide-callout,
+  .dark .kl-guide-callout {
+    background-color: #ffffff;
+    border-color: rgba(0, 0, 0, 0.22);
+    box-shadow: none;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Keep section headings attached to their following content */
+  .kl-toc-part-summary,
+  .kl-guide-body h2,
+  .kl-guide-body h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+}

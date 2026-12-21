@@ -1,4 +1,5 @@
 import type { ArchiveBundle, KinloomSiteConfig, Person, Place } from '@kinloom/core';
+import * as kinloomCore from '@kinloom/core';
 import { parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act } from 'react';
@@ -7,6 +8,9 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinshipPage } from './KinshipPage.js';
+import * as kinshipResultSectionModule from './kinship/KinshipResultSection.js';
+import * as kinshipSelectorCardModule from './kinship/KinshipSelectorCard.js';
+import * as kinshipPageHelpers from './kinship/kinshipPageHelpers.js';
 
 (globalThis as Record<string, unknown>)['IS_REACT_ACT_ENVIRONMENT'] = true;
 
@@ -521,5 +525,288 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
       </MemoryRouter>
     );
     expect(container.textContent).toContain('At least two people are needed to compare kinship.');
+  });
+
+  function buildFilterableKinshipFixture(): {
+    readonly siteConfig: KinloomSiteConfig;
+    readonly bundle: ArchiveBundle;
+  } {
+    const corePeople: Person[] = [
+      makePerson({
+        id: 'per_thomas',
+        slug: 'thomas-lincoln',
+        full_name: 'Thomas Lincoln',
+        birth_year: 1778,
+        death_year: 1851,
+      }),
+      makePerson({
+        id: 'per_abraham',
+        slug: 'abraham-lincoln',
+        full_name: 'Abraham Lincoln',
+        alt_names: ['Honest Abe'],
+        birth_year: 1809,
+        death_year: 1865,
+      }),
+      makePerson({
+        id: 'per_sarah',
+        slug: 'sarah-lincoln',
+        full_name: 'Sarah Lincoln',
+        birth_year: 1807,
+        death_year: 1828,
+      }),
+      makePerson({
+        id: 'per_robert',
+        slug: 'robert-lincoln',
+        full_name: 'Robert Todd Lincoln',
+        birth_year: 1843,
+        death_year: 1926,
+      }),
+      makePerson({
+        id: 'per_unconnected',
+        slug: 'john-outsider',
+        full_name: 'John Outsider',
+        birth_year: 1830,
+        death_year: 1901,
+      }),
+    ];
+
+    const extraPeople: Person[] = Array.from({ length: 10 }, (_, idx) =>
+      makePerson({
+        id: `per_extra_${idx}`,
+        slug: `cousin-${idx + 1}`,
+        full_name: `Cousin ${idx + 1} Hanks`,
+        birth_year: 1790 + idx,
+        death_year: 1860 + idx,
+      })
+    );
+
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Lincoln Archive',
+        familyName: 'Lincoln',
+        gedcomSourceName: 'LINCOLN',
+      },
+      featuredKinshipPairs: [
+        {
+          label: 'Thomas <-> Abraham',
+          fromId: 'thomas-lincoln',
+          toId: 'abraham-lincoln',
+        },
+        {
+          label: 'Sarah <-> Robert',
+          fromId: 'sarah-lincoln',
+          toId: 'robert-lincoln',
+        },
+      ],
+    });
+
+    const bundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: corePeople.length + extraPeople.length,
+          living_redacted: 0,
+          events: 0,
+          residence_spans: 0,
+          places: 0,
+          sources: 0,
+        },
+      },
+      people: [...corePeople, ...extraPeople],
+      places: [],
+      events: [],
+      residence_spans: [],
+      place_ancestors: {},
+      sources: [],
+      kinship: [
+        { from: 'per_thomas', to: 'per_abraham', relation: 'parent' },
+        { from: 'per_abraham', to: 'per_thomas', relation: 'child' },
+        { from: 'per_thomas', to: 'per_sarah', relation: 'parent' },
+        { from: 'per_sarah', to: 'per_thomas', relation: 'child' },
+        { from: 'per_abraham', to: 'per_robert', relation: 'parent' },
+        { from: 'per_robert', to: 'per_abraham', relation: 'child' },
+      ],
+      narratives: [],
+      media: [],
+    };
+
+    return { siteConfig, bundle };
+  }
+
+  it('does not rerun findKinshipPath when personFilter changes', () => {
+    const { siteConfig, bundle } = buildFilterableKinshipFixture();
+    const findKinshipPathSpy = vi.spyOn(kinloomCore, 'findKinshipPath');
+
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/kinship']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const initialCalls = findKinshipPathSpy.mock.calls.length;
+    expect(initialCalls).toBe(1);
+
+    const banner = container.querySelector('section[class*="kinship-banner"]');
+    const filterToggleBtn = banner?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    act(() => {
+      filterToggleBtn?.click();
+    });
+
+    const searchInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Filter relatives by name or year"]'
+    );
+    expect(searchInput).not.toBeNull();
+
+    if (searchInput) {
+      setInputValue(searchInput, 'O');
+      setInputValue(searchInput, 'Ou');
+      setInputValue(searchInput, 'Out');
+      setInputValue(searchInput, 'Outsider');
+      setInputValue(searchInput, 'Honest Abe');
+      setInputValue(searchInput, '');
+    }
+
+    expect(findKinshipPathSpy).toHaveBeenCalledTimes(initialCalls);
+
+    // Changing the selected person still invokes findKinshipPath
+    const selects = container.querySelectorAll<HTMLSelectElement>('select');
+    if (selects[1]) {
+      setSelectValue(selects[1], 'per_robert');
+    }
+    expect(findKinshipPathSpy).toHaveBeenCalledTimes(initialCalls + 1);
+  });
+
+  it('keeps selectablePeople, result, presentation, topology, and sparkline references identical across filter keystrokes while updating fromOptions and toOptions', () => {
+    const { siteConfig, bundle } = buildFilterableKinshipFixture();
+
+    const capturedSelectablePeople: Array<readonly Person[]> = [];
+    const origComputeSelectable = kinshipPageHelpers.computeSelectableKinshipPeople;
+    vi.spyOn(kinshipPageHelpers, 'computeSelectableKinshipPeople').mockImplementation((people) => {
+      const sorted = origComputeSelectable(people);
+      capturedSelectablePeople.push(sorted);
+      return sorted;
+    });
+
+    const capturedResultProps: kinshipResultSectionModule.KinshipResultSectionProps[] = [];
+    const OrigResultSection = kinshipResultSectionModule.KinshipResultSection;
+    vi.spyOn(kinshipResultSectionModule, 'KinshipResultSection').mockImplementation((props) => {
+      capturedResultProps.push(props);
+      return OrigResultSection(props);
+    });
+
+    const capturedSelectorProps: kinshipSelectorCardModule.KinshipSelectorCardProps[] = [];
+    const OrigSelectorCard = kinshipSelectorCardModule.KinshipSelectorCard;
+    vi.spyOn(kinshipSelectorCardModule, 'KinshipSelectorCard').mockImplementation((props) => {
+      capturedSelectorProps.push(props);
+      return OrigSelectorCard(props);
+    });
+
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/kinship']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    expect(capturedSelectablePeople).toHaveLength(1);
+    expect(capturedResultProps.length).toBeGreaterThanOrEqual(1);
+    const initialResultProps = capturedResultProps[0];
+    const initialSelectorProps = capturedSelectorProps[0];
+    expect(initialResultProps?.result).not.toBeNull();
+    expect(initialResultProps?.presentation).not.toBeNull();
+    expect(initialResultProps?.topology).not.toBeNull();
+    expect(initialResultProps?.sparkline).not.toBeNull();
+
+    const banner = container.querySelector('section[class*="kinship-banner"]');
+    const filterToggleBtn = banner?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    act(() => {
+      filterToggleBtn?.click();
+    });
+
+    const searchInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Filter relatives by name or year"]'
+    );
+    expect(searchInput).not.toBeNull();
+
+    if (searchInput) {
+      setInputValue(searchInput, 'Outsider');
+      setInputValue(searchInput, 'Hanks');
+    }
+
+    // Sorting helper did not rerun across filter keystrokes, preserving selectablePeople identity
+    expect(capturedSelectablePeople).toHaveLength(1);
+
+    // Path/presentation derived objects keep identical object references on every render
+    const latestResultProps = capturedResultProps.at(-1);
+    expect(latestResultProps?.result).toBe(initialResultProps?.result);
+    expect(latestResultProps?.presentation).toBe(initialResultProps?.presentation);
+    expect(latestResultProps?.topology).toBe(initialResultProps?.topology);
+    expect(latestResultProps?.sparkline).toBe(initialResultProps?.sparkline);
+
+    // Filter options update on keystrokes and keep selected personA/personB when excluded by filter
+    const outsiderSelectorProps = capturedSelectorProps.find((p) => p.normalizedFilter === 'outsider');
+    expect(outsiderSelectorProps).toBeDefined();
+    expect(outsiderSelectorProps?.fromOptions).not.toBe(initialSelectorProps?.fromOptions);
+    expect(outsiderSelectorProps?.toOptions).not.toBe(initialSelectorProps?.toOptions);
+    expect(outsiderSelectorProps?.fromOptions.map((p) => p.id)).toEqual(['per_thomas', 'per_unconnected']);
+    expect(outsiderSelectorProps?.toOptions.map((p) => p.id)).toEqual(['per_abraham', 'per_unconnected']);
+
+    const hanksSelectorProps = capturedSelectorProps.find((p) => p.normalizedFilter === 'hanks');
+    expect(hanksSelectorProps).toBeDefined();
+    expect(hanksSelectorProps?.fromOptions).not.toBe(outsiderSelectorProps?.fromOptions);
+    expect(hanksSelectorProps?.toOptions).not.toBe(outsiderSelectorProps?.toOptions);
+    expect(hanksSelectorProps?.fromOptions[0]?.id).toBe('per_thomas');
+    expect(hanksSelectorProps?.toOptions[0]?.id).toBe('per_abraham');
+    expect(hanksSelectorProps?.filteredCount).toBe(10);
+  });
+
+  it('composes staged helpers in computeKinshipPageView and preserves empty-state defaults when loading or bundle is null', () => {
+    const { siteConfig, bundle } = buildFilterableKinshipFixture();
+    const peopleById = new Map(bundle.people.map((p) => [p.id, p]));
+    const peopleBySlug = new Map(bundle.people.map((p) => [p.slug, p]));
+    const placesById = new Map<string, Place>();
+
+    const emptyView = kinshipPageHelpers.computeKinshipPageView({
+      bundle: null,
+      loading: true,
+      siteConfig,
+      searchParams: new URLSearchParams(),
+      personFilter: '',
+      peopleById: new Map(),
+      peopleBySlug: new Map(),
+      placesById,
+    });
+    expect(emptyView.selectablePeople).toEqual([]);
+    expect(emptyView.visiblePresetsKey).toBe('');
+    expect(emptyView.result).toBeNull();
+    expect(emptyView.presentation).toBeNull();
+    expect(emptyView.topology).toBeNull();
+    expect(emptyView.sparkline).toBeNull();
+    expect(emptyView.treePathUrl).toBeNull();
+
+    const fullView = kinshipPageHelpers.computeKinshipPageView({
+      bundle,
+      loading: false,
+      siteConfig,
+      searchParams: new URLSearchParams('from=thomas-lincoln&to=abraham-lincoln'),
+      personFilter: 'Outsider',
+      peopleById,
+      peopleBySlug,
+      placesById,
+    });
+    expect(fullView.selectablePeople).toHaveLength(bundle.people.length);
+    expect(fullView.effectiveFromId).toBe('per_thomas');
+    expect(fullView.effectiveToId).toBe('per_abraham');
+    expect(fullView.fromOptions.map((p) => p.id)).toEqual(['per_thomas', 'per_unconnected']);
+    expect(fullView.toOptions.map((p) => p.id)).toEqual(['per_abraham', 'per_unconnected']);
+    expect(fullView.result?.connected).toBe(true);
+    expect(fullView.presentation).not.toBeNull();
+    expect(fullView.topology).not.toBeNull();
+    expect(fullView.sparkline).not.toBeNull();
+    expect(fullView.treePathUrl).toContain('/tree?mode=full');
   });
 });

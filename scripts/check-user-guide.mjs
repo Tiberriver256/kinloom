@@ -136,8 +136,6 @@ export const IMPERATIVE_PROCEDURE_VERBS = new Set([
   'zoom',
 ]);
 
-export const TRACKED_ADMIN_GLOSS_PAGES = new Set(['apps/docs/content/docs/admin/order-printed-books.mdx']);
-
 export const TRACKED_TECHNICAL_TERMS = [
   {
     term: 'GEDCOM',
@@ -215,6 +213,97 @@ export const TRACKED_TECHNICAL_TERMS = [
     pattern: /\bUTC\b/,
     glossPattern: /\b(?:Coordinated\s+Universal\s+Time|universal\s+time)\b/i,
     hint: "for example, 'Coordinated Universal Time'",
+  },
+  {
+    term: 'DPI',
+    pattern: /\bDPI\b/,
+    glossPattern: /\b(?:dots\s+per\s+inch|print\s+resolution|scan\s+resolution)\b/i,
+    hint: "for example, 'dots per inch'",
+  },
+  {
+    term: 'IANA',
+    pattern: /\bIANA\b/,
+    glossPattern:
+      /\b(?:(?:standard\s+)?region\s+time\s*zone|time[- ]?zone\s+(?:name|format|code)|region\/city\s+time\s*zone)\b/i,
+    hint: "for example, 'region timezone name'",
+  },
+  {
+    term: 'HMAC',
+    pattern: /\bHMAC\b/,
+    glossPattern:
+      /\b(?:tamper[- ]proof\s+(?:signing\s+)?(?:key|signature|code)|link[- ]signing\s+(?:key|secret)|signed\s+link\s+(?:key|secret)|cryptographic\s+(?:signature|key))\b/i,
+    hint: "for example, 'tamper-proof signing key'",
+  },
+  {
+    term: 'webhook',
+    pattern: /\bwebhooks?\b/i,
+    glossPattern:
+      /\b(?:automated\s+(?:delivery\s+)?(?:notice|notification|callback|alert)|event\s+(?:notice|notification|callback)|status\s+(?:callback|notification))\b/i,
+    hint: "for example, 'automated delivery notification'",
+  },
+  {
+    term: 'API key',
+    pattern: /\bAPI\s+keys?\b/i,
+    glossPattern:
+      /\b(?:service\s+(?:access\s+)?(?:credential|password|key)|access\s+credential|private\s+service\s+key)\b/i,
+    hint: "for example, 'service access credential'",
+  },
+  {
+    term: 'Observability',
+    pattern: /\bObservability\b/i,
+    glossPattern:
+      /\b(?:(?:server|hosting|system)\s+health\s+and\s+logs?|health\s+monitoring|system\s+monitoring|diagnostics\s+and\s+logs?)\b/i,
+    hint: "for example, 'server health and logs'",
+  },
+  {
+    term: 'MCP',
+    pattern: /\bMCP\b/,
+    glossPattern:
+      /\b(?:AI\s+(?:assistant\s+)?(?:connection|bridge|protocol|connector)|assistant\s+connection\s+(?:protocol|bridge))\b/i,
+    hint: "for example, 'AI assistant connection protocol'",
+  },
+  {
+    term: 'WebMCP',
+    pattern: /\bWebMCP\b/i,
+    glossPattern:
+      /\b(?:in-browser\s+AI\s+(?:tools?|bridge|protocol)|browser\s+AI\s+(?:tools?|bridge|connection))\b/i,
+    hint: "for example, 'in-browser AI tools'",
+  },
+  {
+    term: 'TIFF',
+    pattern: /\bTIFF\b/,
+    glossPattern: /\b(?:uncompressed\s+(?:archival\s+)?(?:image|scan)s?|archival\s+scan\s+format)\b/i,
+    hint: "for example, 'uncompressed archival image'",
+  },
+  {
+    term: 'GPS',
+    pattern: /\bGPS\b/,
+    glossPattern: /\b(?:location\s+(?:coordinates?|tags?|data|metadata)|map\s+coordinates?)\b/i,
+    hint: "for example, 'location coordinates'",
+  },
+  {
+    term: 'WebP',
+    pattern: /\bWebP\b/i,
+    glossPattern: /\b(?:modern\s+web\s+images?|web\s+image\s+format|compressed\s+web\s+images?)\b/i,
+    hint: "for example, 'modern web image'",
+  },
+  {
+    term: 'WebM',
+    pattern: /\bWebM\b/i,
+    glossPattern: /\b(?:web\s+video(?:\s+format)?|browser\s+video(?:\s+format)?)\b/i,
+    hint: "for example, 'web video'",
+  },
+  {
+    term: 'OGG',
+    pattern: /\bOGG\b/,
+    glossPattern: /\b(?:open[- ]source\s+audio|open\s+audio(?:\s+format)?)\b/i,
+    hint: "for example, 'open audio'",
+  },
+  {
+    term: 'WAV',
+    pattern: /\bWAV\b/,
+    glossPattern: /\b(?:uncompressed\s+audio(?:\s+format)?|lossless\s+audio)\b/i,
+    hint: "for example, 'uncompressed audio'",
   },
 ];
 
@@ -685,6 +774,16 @@ export function lintUserGuidePage({
         while ((match = ruleDef.pattern.exec(description)) !== null) {
           add('error', ruleDef.rule, 1, `Frontmatter description: ${ruleDef.formatMessage(match)}`);
         }
+      }
+    }
+    for (const termDef of TRACKED_TECHNICAL_TERMS) {
+      if (termDef.pattern.test(description) && !termDef.glossPattern.test(description)) {
+        add(
+          'error',
+          'user-guide/unglossed-term',
+          1,
+          `Frontmatter description: Technical term '${termDef.term}' must be glossed in plain language or replaced with plain words (${termDef.hint}).`
+        );
       }
     }
   }
@@ -1246,46 +1345,42 @@ export function lintUserGuidePage({
     }
   }
 
-  // 8. First-use plain-language gloss check for tracked technical terms
-  const shouldCheckGlosses =
-    (typeof part === 'number' && part <= 4) || TRACKED_ADMIN_GLOSS_PAGES.has(relFile);
-  if (shouldCheckGlosses) {
-    const seenTerms = new Set();
-    walkAst(ast, (node) => {
-      if (node.type !== 'paragraph' && !(node.type === 'heading' && node.depth >= 2)) {
-        return;
-      }
-      const text = extractProseText(node).trim();
-      if (!text) {
-        return;
-      }
-      const baseLine = bodyLineOffset + (node.position?.start?.line ?? 1);
-      const rawLines = text.split(/\r?\n/);
-      const isTableBlock = rawLines.some((l) => l.trim().startsWith('|'));
-      const segments = isTableBlock
-        ? rawLines.map((l, i) => ({ text: l.trim(), line: baseLine + i })).filter((s) => s.text.length > 0)
-        : splitSentences(text).map((s) => ({ text: s, line: baseLine }));
+  // 8. First-use plain-language gloss check for tracked technical terms (Parts 1 through 5)
+  const seenTerms = new Set();
+  walkAst(ast, (node) => {
+    if (node.type !== 'paragraph' && !(node.type === 'heading' && node.depth >= 2)) {
+      return;
+    }
+    const text = extractProseText(node).trim();
+    if (!text) {
+      return;
+    }
+    const baseLine = bodyLineOffset + (node.position?.start?.line ?? 1);
+    const rawLines = text.split(/\r?\n/);
+    const isTableBlock = rawLines.some((l) => l.trim().startsWith('|'));
+    const segments = isTableBlock
+      ? rawLines.map((l, i) => ({ text: l.trim(), line: baseLine + i })).filter((s) => s.text.length > 0)
+      : splitSentences(text).map((s) => ({ text: s, line: baseLine }));
 
-      for (const segment of segments) {
-        for (const termDef of TRACKED_TECHNICAL_TERMS) {
-          if (seenTerms.has(termDef.term)) {
-            continue;
-          }
-          if (termDef.pattern.test(segment.text)) {
-            seenTerms.add(termDef.term);
-            if (!termDef.glossPattern.test(segment.text)) {
-              add(
-                'error',
-                'user-guide/unglossed-term',
-                segment.line,
-                `Technical term '${termDef.term}' must be glossed in plain language on first use (${termDef.hint}).`
-              );
-            }
+    for (const segment of segments) {
+      for (const termDef of TRACKED_TECHNICAL_TERMS) {
+        if (seenTerms.has(termDef.term)) {
+          continue;
+        }
+        if (termDef.pattern.test(segment.text)) {
+          seenTerms.add(termDef.term);
+          if (!termDef.glossPattern.test(segment.text)) {
+            add(
+              'error',
+              'user-guide/unglossed-term',
+              segment.line,
+              `Technical term '${termDef.term}' must be glossed in plain language on first use (${termDef.hint}).`
+            );
           }
         }
       }
-    });
-  }
+    }
+  });
 
   return issues;
 }
