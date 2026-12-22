@@ -609,7 +609,7 @@ export const PLUGIN_REGISTRY_REFERENCE_DOC = 'docs/developers/plugin-api-referen
 export const PLUGIN_REGISTRY_SOURCES = [
   {
     name: 'RESERVED_SERVER_ROUTE_PREFIXES',
-    sourceFile: 'packages/server/src/http/router.ts',
+    sourceFile: 'packages/server/src/http/pluginRouting.ts',
   },
   {
     name: 'FORBIDDEN_PLUGIN_CORE_TABLES',
