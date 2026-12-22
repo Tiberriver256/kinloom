@@ -10,7 +10,11 @@ import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import evidenceStyles from '../EvidencePage.module.css';
-import { formatMediaDateEdtf, isZoomableImageMedia } from '../person/usePersonMediaLightbox.js';
+import {
+  formatMediaDateEdtf,
+  isDocumentScanMediaKind,
+  isZoomableImageMedia,
+} from '../person/usePersonMediaLightbox.js';
 import type { MediaKindFilter } from './evidenceViewModel.js';
 
 const PRESERVED_CAPTION_ABBREV =
@@ -76,10 +80,17 @@ export const EvidenceMediaEmptyState: React.FC<EvidenceMediaEmptyStateProps> = (
 };
 
 function getEvidenceThumbClass(kind: MediaItem['kind']): string {
-  if (kind === 'record_scan' || kind === 'document_scan') {
+  if (isDocumentScanMediaKind(kind)) {
     return cx(mediaGalleryStyles, 'person-media-thumb person-media-thumb-scan');
   }
   return cx(mediaGalleryStyles, 'person-media-thumb');
+}
+
+function getEvidenceThumbWrapClass(media: MediaItem): string {
+  if (isZoomableImageMedia(media) && isDocumentScanMediaKind(media.kind)) {
+    return cx(mediaGalleryStyles, 'person-media-thumb-wrap person-media-thumb-wrap-scan');
+  }
+  return cx(mediaGalleryStyles, 'person-media-thumb-wrap');
 }
 
 export interface EvidenceMediaGridProps {
@@ -134,7 +145,12 @@ export const EvidenceMediaGrid: React.FC<EvidenceMediaGridProps> = ({
                           alt=""
                           loading="lazy"
                           frameClassName={cx(mediaGalleryStyles, 'folio-table-thumb-frame')}
-                          className={cx(mediaGalleryStyles, 'folio-table-thumb')}
+                          className={cx(
+                            mediaGalleryStyles,
+                            isDocumentScanMediaKind(m.kind)
+                              ? 'folio-table-thumb folio-table-thumb-scan'
+                              : 'folio-table-thumb'
+                          )}
                           fallbackCompact
                         />
                         <span>{formatTombstoneCaption(m.caption)}</span>
@@ -176,7 +192,12 @@ export const EvidenceMediaGrid: React.FC<EvidenceMediaGridProps> = ({
                 onOpenMediaItem(m);
               }}
             >
-              <div className={cx(mediaGalleryStyles, 'person-media-thumb-wrap')}>
+              <div
+                className={getEvidenceThumbWrapClass(m)}
+                data-media-framing={
+                  isZoomableImageMedia(m) && isDocumentScanMediaKind(m.kind) ? 'natural-document' : 'photo'
+                }
+              >
                 <MediaPlayer
                   media={m}
                   baseUrl={baseUrl}

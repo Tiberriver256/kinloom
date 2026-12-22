@@ -303,6 +303,14 @@ button.person-media-show-all-btn:focus-visible {
   overflow: hidden;
 }
 
+.person-media-thumb-wrap-scan {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 112px;
+  background: var(--surface-linen);
+}
+
 /* Harmonious 4:3 archival color-true prints with face-safe top framing */
 .person-media-thumb {
   display: block;
@@ -315,7 +323,10 @@ button.person-media-show-all-btn:focus-visible {
 }
 
 .person-media-thumb-scan {
-  aspect-ratio: 4 / 3;
+  aspect-ratio: auto;
+  width: 100%;
+  height: auto;
+  max-height: 280px;
   object-fit: contain;
   object-position: center center;
   background: var(--surface-linen);
@@ -486,6 +497,13 @@ button.person-media-show-all-btn:focus-visible {
   block-size: 100%;
   object-fit: cover;
   object-position: center 18%;
+}
+
+.folio-table-thumb-scan {
+  object-fit: contain;
+  object-position: center center;
+  padding: 2px;
+  box-sizing: border-box;
 }
 
 .folio-table-mono {
@@ -703,6 +721,14 @@ button.person-media-show-all-btn:focus-visible {
   .person-media-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px 12px;
+  }
+
+  .person-media-thumb-wrap-scan {
+    min-height: 96px;
+  }
+
+  .person-media-thumb-scan {
+    max-height: 220px;
   }
 
   .portrait-spine-item {

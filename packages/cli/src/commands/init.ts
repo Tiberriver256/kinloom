@@ -258,6 +258,23 @@ function renderArchiveAgentsMd(title: string): string {
 
 Keep living-person records private and run archive verification before publishing changes to \`data/*.yaml\`.
 
+## CLI-First Archive Policy
+
+Use \`./node_modules/.bin/kinloom\` (\`@kinloom/cli\`) instead of raw \`curl\` or ad-hoc HTTP scripts whenever a Kinloom command covers the target archive or task. Run \`./node_modules/.bin/kinloom records --help\` to list every federal, state, international, and OCR connector, or \`./node_modules/.bin/kinloom records <source> --help\` for source-specific flags and rate limits.
+
+## Built-In Archive Research CLIs
+
+- \`./node_modules/.bin/kinloom records archive-org\` (alias \`ia\`): Search Internet Archive collections, grep cached OCR, and download pages.
+- \`./node_modules/.bin/kinloom records books\`: Search Internet Archive digitized books, run search-inside OCR queries, and read leaf OCR text.
+- \`./node_modules/.bin/kinloom records nara\`: Search, inspect, and download National Archives Catalog, 1950 Census, and AAD/NUMIDENT records.
+- \`./node_modules/.bin/kinloom records military\`: Search U.S. military service, casualty, pension, and VA gravesite records.
+- \`./node_modules/.bin/kinloom records familysearch\` (alias \`fs\`): Search and inspect FamilySearch historical records and tree profiles.
+- \`./node_modules/.bin/kinloom records chronam\`: Search Library of Congress Chronicling America newspapers, Sanborn maps, and prints.
+- \`./node_modules/.bin/kinloom records yearbooks\` (alias \`yb\`): Search open-access U.S. and Canadian school yearbooks with GPS conflation checks.
+- \`./node_modules/.bin/kinloom records obituaries\`: Search historical newspaper and obituary indexes.
+- \`./node_modules/.bin/kinloom records wikimedia\`: Search and download public-domain Wikimedia Commons media and metadata.
+- \`./node_modules/.bin/kinloom records pdf-grep\` (plus \`ocr\` and \`prep-scan\`): Search PDF text, run OCR, and inspect or crop high-resolution scans.
+
 ## Fast Local CLI Cheatsheet
 
 - \`./node_modules/.bin/kinloom context <id> --audit\`: Inspect one deceased profile with YAML locations, siblings, chronology math, media paths, privacy scan, and style audit.

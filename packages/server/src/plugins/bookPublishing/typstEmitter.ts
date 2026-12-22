@@ -1054,8 +1054,8 @@ function emitTypstPreamble(
     let dim = measure(image(path, height: 100pt))
     if dim.height > 0pt { dim.width / dim.height } else { 1.0 }
   }
-  let vis-w-frac = calc.max(0.2, 1.0 - cl - cr)
-  let vis-h-frac = calc.max(0.2, 1.0 - ct - cb)
+  let vis-w-frac = calc.max(0.04, 1.0 - cl - cr)
+  let vis-h-frac = calc.max(0.04, 1.0 - ct - cb)
   let eff-ar = raw-ar * (vis-w-frac / vis-h-frac)
   let resolved-w = if type(max-w) == ratio {
     avail.width * max-w

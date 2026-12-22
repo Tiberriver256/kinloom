@@ -18,7 +18,11 @@ import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import type { PersonLightboxState } from './personViewModel.js';
-import { formatMediaDateEdtf, isZoomableImageMedia } from './usePersonMediaLightbox.js';
+import {
+  formatMediaDateEdtf,
+  isDocumentScanMediaKind,
+  isZoomableImageMedia,
+} from './usePersonMediaLightbox.js';
 
 export interface PersonMediaSectionProps {
   readonly personMedia: readonly MediaItem[];
@@ -31,10 +35,17 @@ export interface PersonMediaSectionProps {
 }
 
 function getThumbClassName(kind: MediaItem['kind']): string {
-  if (kind === 'record_scan' || kind === 'document_scan') {
+  if (isDocumentScanMediaKind(kind)) {
     return cx(mediaGalleryStyles, 'person-media-thumb person-media-thumb-scan');
   }
   return cx(mediaGalleryStyles, 'person-media-thumb');
+}
+
+function getThumbWrapClassName(media: MediaItem): string {
+  if (isZoomableImageMedia(media) && isDocumentScanMediaKind(media.kind)) {
+    return cx(mediaGalleryStyles, 'person-media-thumb-wrap person-media-thumb-wrap-scan');
+  }
+  return cx(mediaGalleryStyles, 'person-media-thumb-wrap');
 }
 
 function extractSortableYear(raw?: string | null): number {
@@ -237,7 +248,14 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
               onOpenGalleryIndex(originalIndex);
             }}
           >
-            <div className={cx(mediaGalleryStyles, 'person-media-thumb-wrap')}>
+            <div
+              className={getThumbWrapClassName(item)}
+              data-media-framing={
+                isZoomableImageMedia(item) && isDocumentScanMediaKind(item.kind)
+                  ? 'natural-document'
+                  : 'photo'
+              }
+            >
               <MediaPlayer
                 media={item}
                 baseUrl={baseUrl}
@@ -387,6 +405,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
     <ArchivalLightbox
       items={items}
       activeIndex={activeIndex}
+      initialCallout={lightbox.kind === 'closed' ? undefined : lightbox.initialCallout}
       onClose={closeLightbox}
       onChangeIndex={handleChangeIndex}
       dialogAriaLabel={KINLOOM_VOCABULARY.person.mediaLightboxAria}

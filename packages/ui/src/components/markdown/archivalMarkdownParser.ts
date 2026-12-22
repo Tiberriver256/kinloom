@@ -1,11 +1,12 @@
-import type { Person, Place, Pronunciation } from '@kinloom/core';
-import { resolvePlacePronunciation } from '@kinloom/core';
+import type { ParsedInlineMediaStrip, Person, Place, Pronunciation } from '@kinloom/core';
+import { parseInlineMediaStripLine, resolvePlacePronunciation } from '@kinloom/core';
 
 export type MarkdownBlock =
   | { kind: 'heading'; level: 3 | 4; text: string }
   | { kind: 'paragraph'; text: string }
   | { kind: 'blockquote'; text: string }
-  | { kind: 'list'; ordered: boolean; items: string[] };
+  | { kind: 'list'; ordered: boolean; items: string[] }
+  | { kind: 'media_strip'; strip: ParsedInlineMediaStrip };
 
 export type AutoEntityTarget =
   { kind: 'person'; key: string; person: Person } | { kind: 'place'; key: string; place: Place };
@@ -161,6 +162,13 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       continue;
     }
 
+    const mediaStrip = parseInlineMediaStripLine(trimmed);
+    if (mediaStrip) {
+      blocks.push({ kind: 'media_strip', strip: mediaStrip });
+      i += 1;
+      continue;
+    }
+
     const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
     if (headingMatch && headingMatch[1] && headingMatch[2]) {
       const level = headingMatch[1].length <= 2 ? 3 : 4;
@@ -214,6 +222,7 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       const line = (lines[i] ?? '').trim();
       if (
         !line ||
+        parseInlineMediaStripLine(line) !== null ||
         /^(#{1,6})\s+/.test(line) ||
         line.startsWith('>') ||
         /^[-*]\s+/.test(line) ||
@@ -356,6 +365,9 @@ export function extractArchivalMarkdownPlainText(
   const blocks = parseMarkdownBlocks(markdown);
   const blockTexts: string[] = [];
   for (const block of blocks) {
+    if (block.kind === 'media_strip') {
+      continue;
+    }
     if (block.kind === 'list') {
       for (const item of block.items) {
         blockTexts.push(extractInlinePlainText(item, options?.peopleById, options?.placesById));

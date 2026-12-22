@@ -12,6 +12,7 @@ import type {
 import type React from 'react';
 import { Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
+import type { OpenMediaOptions } from '../../components/ArchivalMarkdown.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { lazyImport } from '../../components/lazyImport.js';
@@ -256,7 +257,7 @@ export const PersonReadingSections: React.FC<{
   readonly onToggleNarrativeBody: (narrativeId: string) => void;
   readonly onToggleNarrativeSources: (narrativeId: string) => void;
   readonly onInspectSource: (sourceId: string) => void;
-  readonly onOpenMedia: (media: MediaItem) => void;
+  readonly onOpenMedia: (media: MediaItem, options?: OpenMediaOptions) => void;
   readonly onOpenGalleryIndex: (index: number) => void;
   readonly onUploadMedia: () => void;
   readonly resolveMediaUrl: (media: MediaItem) => string | null;

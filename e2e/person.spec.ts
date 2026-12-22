@@ -246,3 +246,60 @@ test('person profile Wall Print link opens ArchivalWallPrintModal pre-focused on
     expect(svgContent).toContain('data:font/woff2;base64,');
   }
 });
+
+test('natural-aspect document thumbnails and inline cropped document strips open lightbox on the referenced callout', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/person/abraham-lincoln-1809');
+  await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
+
+  // Natural-aspect document framing on scan cards vs photo framing on portrait cards
+  const mediaSection = page.locator('section[aria-label="Photos and documents"]');
+  await expect(mediaSection.locator('[data-media-framing="natural-document"]').first()).toBeVisible();
+  await expect(mediaSection.locator('[data-media-framing="photo"]').first()).toBeVisible();
+
+  const scanAspectCheck = await mediaSection.evaluate((sec) => {
+    const scanImg = sec.querySelector<HTMLImageElement>('[data-media-framing="natural-document"] img');
+    if (!scanImg) return null;
+    const style = window.getComputedStyle(scanImg);
+    return {
+      objectFit: style.objectFit,
+      aspectRatio: style.aspectRatio,
+    };
+  });
+  expect(scanAspectCheck).toEqual({
+    objectFit: 'contain',
+    aspectRatio: 'auto',
+  });
+
+  // Expand Lincoln biography and verify both inline cropped document strips render between paragraphs
+  const readFullBio = page.getByRole('button', { name: 'Read full biography' });
+  if (await readFullBio.isVisible()) {
+    await readFullBio.click();
+  }
+
+  const strips = page.locator('#person-biography [data-testid="inline-media-strip"]');
+  await expect(strips).toHaveCount(2);
+  await expect(strips.nth(0)).toHaveAttribute('data-media-id', 'med_scan_nara_patent_6469_petition');
+  await expect(strips.nth(0)).toContainText('Read the handwriting');
+  await expect(strips.nth(1)).toHaveAttribute('data-media-id', 'med_scan_census_1850');
+  await expect(strips.nth(1)).toContainText('Lines 32–35 of the 1850 Springfield federal census');
+
+  // Clicking the 1850 census strip opens ArchivalLightbox pre-zoomed to the Lincoln household callout
+  await strips.nth(1).locator('button').click();
+  const lightbox = page.getByLabel('Photo and document lightbox');
+  await expect(lightbox).toBeVisible();
+  await expect(lightbox.locator('[data-testid="lightbox-callout-highlight"]')).toBeVisible();
+  await expect(lightbox.getByRole('button', { name: /Zoom to Lincoln household/i })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+
+  // First Escape resets callout zoom to 100%, second Escape closes the lightbox
+  await page.keyboard.press('Escape');
+  await expect(lightbox).toBeVisible();
+  await expect(lightbox.locator('[data-testid="lightbox-callout-highlight"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(lightbox).toHaveCount(0);
+});

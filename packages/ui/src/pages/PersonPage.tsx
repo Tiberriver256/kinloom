@@ -4,6 +4,7 @@ import type React from 'react';
 import { Suspense, useCallback, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { triggerPersonGedcomDownload } from '../browser/download.js';
+import type { OpenMediaOptions } from '../components/ArchivalMarkdown.js';
 import { resolveAssetUrl } from '../components/Atoms.js';
 import discussionStyles from '../components/discussions/Discussions.module.css';
 import {
@@ -42,7 +43,6 @@ import {
   resolvePortraitLightboxState,
 } from './person/personViewModel.js';
 import {
-  resolveCitationMediaLightboxState,
   resolveMediaRegionLightboxState,
   usePersonArchiveData,
   usePersonRadarData,
@@ -185,10 +185,10 @@ export const PersonPage: React.FC = () => {
   );
 
   const handleOpenCitationMedia = useCallback(
-    (media: MediaItem) => {
-      ui.setLightbox(resolveCitationMediaLightboxState(data.personMedia, media));
+    (media: MediaItem, options?: OpenMediaOptions) => {
+      ui.openCitationMedia(data.personMedia, media, options);
     },
-    [data.personMedia, ui.setLightbox]
+    [data.personMedia, ui.openCitationMedia]
   );
 
   const handleOpenMediaRegion = useCallback(

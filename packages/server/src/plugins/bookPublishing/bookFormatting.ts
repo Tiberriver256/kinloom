@@ -1,4 +1,11 @@
-import { escapeXml, type Person, type SourceRecord } from '@kinloom/core';
+import {
+  escapeXml,
+  type ParsedInlineMediaStrip,
+  type Person,
+  parseInlineMediaStripLine,
+  type SourceRecord,
+  stripInlineMediaStripDirectives,
+} from '@kinloom/core';
 import type { BookBindingStyle, BookPaperStock } from './types.js';
 
 const MONTHS_FULL = [
@@ -686,7 +693,7 @@ export function stripMarkdownLinksAndImages(input: string): string {
 
 export function stripMarkdownToPlain(md: string): string {
   return typographize(
-    stripMarkdownLinksAndImages(md)
+    stripMarkdownLinksAndImages(stripInlineMediaStripDirectives(md))
       .replaceAll(/\[\^[^\]]+\]/g, '')
       .replaceAll(/\[src_[A-Za-z0-9_|-]+\]/g, '')
       .replaceAll(/^#{1,6}\s+/gm, '')
@@ -712,6 +719,7 @@ export interface RenderedNarrativeBlock {
   readonly html: string;
   readonly plainText: string;
   readonly proofRefs: readonly InlineProofToken[];
+  readonly inlineMediaStrips?: readonly ParsedInlineMediaStrip[] | undefined;
 }
 
 /**
@@ -855,7 +863,9 @@ export function renderMarkdownBlocksWithProofs(
   if (!cleaned) {
     return [];
   }
-  cleaned = cleaned.replace(/(?:^|\n)[ \t]*(#{1,6}[ \t]+[^\n]+)(?=\n|$)/g, '\n\n$1\n\n');
+  cleaned = cleaned
+    .replace(/(?:^|\n)[ \t]*(#{1,6}[ \t]+[^\n]+)(?=\n|$)/g, '\n\n$1\n\n')
+    .replace(/(?:^|\n)[ \t]*(\[\[media:[^\n\]]*\]\])(?=\n|$)/g, '\n\n$1\n\n');
 
   const rawBlocks = cleaned
     .split(/\n{2,}/)
@@ -863,10 +873,34 @@ export function renderMarkdownBlocksWithProofs(
     .filter(Boolean);
 
   const blocks: RenderedNarrativeBlock[] = [];
+  const pendingLeadingStrips: ParsedInlineMediaStrip[] = [];
+  const appendBlock = (next: RenderedNarrativeBlock): void => {
+    if (pendingLeadingStrips.length > 0) {
+      const attached = pendingLeadingStrips.splice(0, pendingLeadingStrips.length);
+      blocks.push({ ...next, inlineMediaStrips: attached });
+      return;
+    }
+    blocks.push(next);
+  };
   let appliedDropCap = false;
 
   let isFirstBlock = true;
   for (const block of rawBlocks) {
+    if (/^\[\[media:[^\]]*\]\]$/.test(block)) {
+      const parsedStrip = parseInlineMediaStripLine(block);
+      if (parsedStrip) {
+        const last = blocks[blocks.length - 1];
+        if (last) {
+          blocks[blocks.length - 1] = {
+            ...last,
+            inlineMediaStrips: [...(last.inlineMediaStrips ?? []), parsedStrip],
+          };
+        } else {
+          pendingLeadingStrips.push(parsedStrip);
+        }
+      }
+      continue;
+    }
     const h1Match = /^#\s+(.+)$/.exec(block);
     if (h1Match && isFirstBlock && options?.stripLeadingH1) {
       isFirstBlock = false;
@@ -878,7 +912,7 @@ export function renderMarkdownBlocksWithProofs(
       const normalizedHead = typographize(headingMatch[1].trim()).replace(/\b(?:ca|CA|Ca)\.\s*/g, 'c.\u00A0');
       // Protect lowercase scholarly "c." from CSS text-transform: uppercase on .bio-subhead
       const headHtml = escapeHtml(normalizedHead).replace(/\bc\.\s*/g, '<span class="no-caps">c.</span> ');
-      blocks.push({
+      appendBlock({
         kind: 'heading',
         html: `<h4 class="bio-subhead">${headHtml}</h4>`,
         plainText: normalizedHead,
@@ -913,7 +947,7 @@ export function renderMarkdownBlocksWithProofs(
           .replace(/(^|[^\p{L}\p{N}])_([^_]+)_(?=$|[^\p{L}\p{N}])/gu, '$1$2')
           .replaceAll(/[*`~]/g, '')
           .trim();
-        blocks.push({
+        appendBlock({
           kind: 'blockquote',
           html: `<blockquote class="bio-blockquote">${quoteFormatted}</blockquote>`,
           plainText: quotePlain,
@@ -951,7 +985,7 @@ export function renderMarkdownBlocksWithProofs(
       .replace(/(^|[^\p{L}\p{N}])_([^_]+)_(?=$|[^\p{L}\p{N}])/gu, '$1$2')
       .replaceAll(/[*`~]/g, '')
       .trim();
-    blocks.push({
+    appendBlock({
       kind: 'paragraph',
       html: `<p class="${cls}">${formatted}</p>`,
       plainText,

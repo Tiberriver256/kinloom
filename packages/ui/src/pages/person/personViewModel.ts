@@ -7,13 +7,22 @@ import type {
   ResidenceSpan,
 } from '@kinloom/core';
 import { getMediaPersonIds } from '@kinloom/core';
+import type { LightboxInitialCallout } from '../../components/ArchivalLightbox.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 
 export type PersonLightboxState =
   | { readonly kind: 'closed' }
-  | { readonly kind: 'gallery'; readonly index: number }
-  | { readonly kind: 'single'; readonly media: MediaItem };
+  | {
+      readonly kind: 'gallery';
+      readonly index: number;
+      readonly initialCallout?: LightboxInitialCallout | undefined;
+    }
+  | {
+      readonly kind: 'single';
+      readonly media: MediaItem;
+      readonly initialCallout?: LightboxInitialCallout | undefined;
+    };
 
 export interface ImmediateFamilyEntry {
   readonly id: string;

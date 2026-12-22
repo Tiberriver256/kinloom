@@ -1,5 +1,6 @@
 import type { ArchiveBundle, MediaItem, Narrative, Person, Place, SourceRecord } from '@kinloom/core';
 import type React from 'react';
+import type { OpenMediaOptions } from '../../components/ArchivalMarkdown.js';
 import { FolioMarginaliaToggle, useMarginaliaPreference } from '../../components/FolioMarginalia.js';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../../context/ArchiveUiContext.js';
@@ -26,7 +27,7 @@ export interface PersonNarrativesSectionProps {
   readonly sourcesById: ReadonlyMap<string, SourceRecord>;
   readonly baseUrl?: string;
   readonly onInspectSource: (sourceId: string) => void;
-  readonly onOpenMedia: (media: MediaItem) => void;
+  readonly onOpenMedia: (media: MediaItem, options?: OpenMediaOptions) => void;
   readonly resolveMediaUrl: (media: MediaItem) => string | null;
 }
 

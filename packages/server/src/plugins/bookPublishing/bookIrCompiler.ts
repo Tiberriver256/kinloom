@@ -34,8 +34,10 @@ import {
   computeBookContentHash,
   formatDeceasedLifespan,
   type KinloomSiteConfig,
+  type MediaCalloutBbox,
   type MediaItem,
   type Person,
+  resolveInlineMediaStrip,
   resolveSeoCanonicalOrigin,
   type SourceRecord,
 } from '@kinloom/core';
@@ -275,6 +277,17 @@ const EXPLICIT_MEDIA_CROP_INSETS: Readonly<Record<string, BookIrCropInsets>> = {
   'scan-nara-patent-6469-drawing.jpg': { top: 0.082, right: 0.042, bottom: 0.108, left: 0.046 },
   'scan-nara-treasury-1868.jpg': { top: 0.055, right: 0.035, bottom: 0.048, left: 0.022 },
 };
+
+function bboxToBookCropInsets(bbox: MediaCalloutBbox): BookIrCropInsets {
+  const [x, y, width, height] = bbox;
+  const round4 = (n: number): number => Math.round(Math.max(0, Math.min(1, n)) * 10_000) / 10_000;
+  return {
+    top: round4(y),
+    right: round4(1 - (x + width)),
+    bottom: round4(1 - (y + height)),
+    left: round4(x),
+  };
+}
 
 function resolveMediaCropInsets(
   file: string | undefined | null,
@@ -1664,17 +1677,71 @@ export async function compileBookIr(params: {
         rawRenderedBlocks.push(...narBlocks);
       }
 
-      // Select & classify inline primary-source proof photos/scans/headstones linked to this biography!
+      // Resolve explicit `[[media:...]]` inline document strips anchored between paragraphs.
+      // `mediaById` is already Tier 1/Tier 2 privacy-filtered; resolveInlineMediaStrip also fails closed.
+      interface ExplicitBookInlineStrip {
+        readonly raw: SelectedInlineProofExhibit;
+        readonly placement: 'opener-main' | 'continuation';
+        readonly captionOverride?: string | undefined;
+        readonly cropInsetsOverride?: BookIrCropInsets | undefined;
+      }
+      const explicitStrips: ExplicitBookInlineStrip[] = [];
+      const explicitStripMediaIds = new Set<string>();
       const openingBlockCount = Math.min(rawRenderedBlocks.length, 3);
+
+      for (let bIdx = 0; bIdx < rawRenderedBlocks.length; bIdx += 1) {
+        const blk = rawRenderedBlocks[bIdx];
+        if (!blk?.inlineMediaStrips?.length) continue;
+        for (const strip of blk.inlineMediaStrips) {
+          const resolved = resolveInlineMediaStrip(strip, { mediaById });
+          if (!resolved || !isIrRenderableImageFile(resolved.media.file)) continue;
+          if (explicitStripMediaIds.has(resolved.media.id)) continue;
+          explicitStripMediaIds.add(resolved.media.id);
+          const dims = opts.imageDimensionsByFile?.[resolved.media.file];
+          const rawRatio =
+            dims && dims.widthPx > 0 && dims.heightPx > 0 ? dims.widthPx / dims.heightPx : 0.78;
+          const effRatio = resolved.bbox ? rawRatio * (resolved.bbox[2] / resolved.bbox[3]) : rawRatio;
+          const clampedRatio = Math.max(0.45, Math.min(6.0, effRatio));
+          const layout: SelectedInlineProofExhibit['layout'] =
+            clampedRatio >= 2.2
+              ? 'panoramic-strip'
+              : clampedRatio >= 1.1
+                ? 'landscape-card'
+                : 'portrait-card';
+          const blockFootnotes = blk.proofRefs
+            .filter((r) => r.mediaId === resolved.media.id || r.sourceId === resolved.media.source_id)
+            .map((r) => r.footnoteNum)
+            .filter((n): n is number => typeof n === 'number');
+          const stripPlacement: 'opener-main' | 'continuation' =
+            bIdx < openingBlockCount ? 'opener-main' : 'continuation';
+          explicitStrips.push({
+            raw: {
+              figNum: 0,
+              placement: stripPlacement === 'opener-main' ? 'opener-main' : 'continuation-inline',
+              media: resolved.media,
+              afterBlockIndex: bIdx,
+              layout,
+              aspectRatio: clampedRatio,
+              footnoteNums: [...new Set(blockFootnotes)].toSorted((a, b) => a - b),
+            },
+            placement: stripPlacement,
+            captionOverride: resolved.caption,
+            ...(resolved.bbox ? { cropInsetsOverride: bboxToBookCropInsets(resolved.bbox) } : {}),
+          });
+        }
+      }
+
+      // Select & classify inline primary-source proof photos/scans/headstones linked to this biography!
+      const autoExcludeMediaIds = new Set<string>([...usedSharedInlineMediaIds, ...explicitStripMediaIds]);
       const proofSelection = selectInlineBiographyProofMedia({
         personId: person.id,
         isDedicatedNarrative: hasDedicatedNarratives,
         personBirthYear: pBirthYear,
         personDeathYear: pDeathYear,
-        excludeSharedMediaIds: usedSharedInlineMediaIds,
+        excludeSharedMediaIds: autoExcludeMediaIds,
         blocks: rawRenderedBlocks,
         openingBlockCount,
-        personMedia: primaryPersonMedia,
+        personMedia: primaryPersonMedia.filter((m) => !explicitStripMediaIds.has(m.id)),
         mediaById,
         mediaBySourceId,
         cameoMediaId: cameoMedia?.id,
@@ -1687,7 +1754,11 @@ export async function compileBookIr(params: {
       const buildIrExhibit = (
         ex: SelectedInlineProofExhibit,
         figNum: number,
-        placement: BookIrInlineExhibit['placement']
+        placement: BookIrInlineExhibit['placement'],
+        overrides?: {
+          readonly captionOverride?: string | undefined;
+          readonly cropInsetsOverride?: BookIrCropInsets | undefined;
+        }
       ): BookIrInlineExhibit => {
         const maxCapChars = placement === 'rail' ? 205 : placement === 'opener-main' ? 265 : 320;
         const maxProvChars = placement === 'rail' ? 132 : placement === 'opener-main' ? 145 : 185;
@@ -1704,7 +1775,11 @@ export async function compileBookIr(params: {
           .replace(/,\s*$/, '')
           .trim();
         const provenanceLine = trimTextToClauseBoundary(rawMeta, maxProvChars, false);
-        const dedupedRawCap = (ex.media.caption || ex.media.kind.replaceAll('_', ' '))
+        const dedupedRawCap = (
+          overrides?.captionOverride?.trim() ||
+          ex.media.caption ||
+          ex.media.kind.replaceAll('_', ' ')
+        )
           .replace(
             provenanceLine && /NAID\s+\d+/i.test(provenanceLine) ? /\s*\(NARA\s+NAID\s+\d+[^)]*\)/gi : /$^/,
             ''
@@ -1717,12 +1792,9 @@ export async function compileBookIr(params: {
           );
         const baseCap = formatInlineProofCaption(dedupedRawCap, maxCapChars + 32);
         const cleanCap = trimTextToClauseBoundary(baseCap, maxCapChars + 40, true);
-        const exCrop = resolveMediaCropInsets(
-          ex.media.file,
-          ex.media.kind,
-          ex.media.caption,
-          ex.media.provenance
-        );
+        const exCrop =
+          overrides?.cropInsetsOverride ??
+          resolveMediaCropInsets(ex.media.file, ex.media.kind, ex.media.caption, ex.media.provenance);
         return {
           figNum,
           mediaId: ex.media.id,
@@ -1740,23 +1812,35 @@ export async function compileBookIr(params: {
 
       const inlineExhibits: BookIrInlineExhibit[] = [];
       const workingBlocksHtml = rawRenderedBlocks.map((b) => b.html);
-      if (!cameoMedia && proofSelection.openerRailExhibit) {
+      if (
+        !cameoMedia &&
+        proofSelection.openerRailExhibit &&
+        !explicitStripMediaIds.has(proofSelection.openerRailExhibit.media.id)
+      ) {
         inlineExhibits.push(buildIrExhibit(proofSelection.openerRailExhibit, 1, 'rail'));
       }
       const proseOrderedSelected: Array<{
         readonly raw: SelectedInlineProofExhibit;
         readonly placement: 'opener-main' | 'continuation';
+        readonly captionOverride?: string | undefined;
+        readonly cropInsetsOverride?: BookIrCropInsets | undefined;
       }> = [
-        ...(cameoMedia && proofSelection.openerRailExhibit
+        ...explicitStrips,
+        ...(cameoMedia &&
+        proofSelection.openerRailExhibit &&
+        !explicitStripMediaIds.has(proofSelection.openerRailExhibit.media.id)
           ? [{ raw: proofSelection.openerRailExhibit, placement: 'opener-main' as const }]
           : []),
-        ...(proofSelection.openerMainExhibit
+        ...(proofSelection.openerMainExhibit &&
+        !explicitStripMediaIds.has(proofSelection.openerMainExhibit.media.id)
           ? [{ raw: proofSelection.openerMainExhibit, placement: 'opener-main' as const }]
           : []),
-        ...proofSelection.continuationExhibits.map((raw) => ({
-          raw,
-          placement: 'continuation' as const,
-        })),
+        ...proofSelection.continuationExhibits
+          .filter((raw) => !explicitStripMediaIds.has(raw.media.id))
+          .map((raw) => ({
+            raw,
+            placement: 'continuation' as const,
+          })),
       ].toSorted((a, b) => {
         const tierDiff = (a.placement === 'opener-main' ? 0 : 1) - (b.placement === 'opener-main' ? 0 : 1);
         return tierDiff !== 0 ? tierDiff : (a.raw.afterBlockIndex ?? 0) - (b.raw.afterBlockIndex ?? 0);
@@ -1764,7 +1848,12 @@ export async function compileBookIr(params: {
 
       let nextFigNum = inlineExhibits.length + 1;
       for (const item of proseOrderedSelected) {
-        inlineExhibits.push(buildIrExhibit(item.raw, nextFigNum++, item.placement));
+        inlineExhibits.push(
+          buildIrExhibit(item.raw, nextFigNum++, item.placement, {
+            captionOverride: item.captionOverride,
+            cropInsetsOverride: item.cropInsetsOverride,
+          })
+        );
       }
 
       // Inject `(see Fig. N)` callouts into the citing block HTML before parsing inline runs

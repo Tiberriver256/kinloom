@@ -15,8 +15,10 @@ import {
   getEventsForPerson,
   partitionPersonNarratives,
 } from '@kinloom/core';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { recordRecentlyViewed } from '../../browser/recentlyViewed.js';
+import type { LightboxInitialCallout } from '../../components/ArchivalLightbox.js';
+import type { OpenMediaOptions } from '../../components/ArchivalMarkdown.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
 import type { EntityEditDrawerSection } from '../../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../../components/wiki/WikiActionBar.js';
@@ -132,9 +134,19 @@ export function usePersonUiState(slug: string | undefined) {
     setWikiTab(nextTab);
   }, []);
 
+  const calloutNonceRef = useRef(0);
+  const openCitationMedia = useCallback(
+    (personMedia: readonly MediaItem[], media: MediaItem, options?: OpenMediaOptions) => {
+      calloutNonceRef.current += 1;
+      setLightbox(resolveCitationMediaLightboxState(personMedia, media, options, calloutNonceRef.current));
+    },
+    []
+  );
+
   return {
     lightbox,
     setLightbox,
+    openCitationMedia,
     showAllMedia,
     setShowAllMedia,
     showAllNarratives,
@@ -270,10 +282,23 @@ export function usePersonRadarData(options: {
 
 export function resolveCitationMediaLightboxState(
   personMedia: readonly MediaItem[],
-  media: MediaItem
+  media: MediaItem,
+  options?: OpenMediaOptions,
+  calloutNonce?: number
 ): PersonLightboxState {
+  const initialCallout: LightboxInitialCallout | undefined =
+    options && (options.calloutIndex !== undefined || options.calloutId || options.bbox)
+      ? {
+          key: `${media.id}:${options.calloutId ?? options.calloutIndex ?? options.bbox?.join(',') ?? ''}:${calloutNonce ?? 0}`,
+          calloutIndex: options.calloutIndex,
+          calloutId: options.calloutId,
+          bbox: options.bbox,
+        }
+      : undefined;
   const idx = personMedia.findIndex((item) => item.id === media.id);
-  return idx !== -1 ? { kind: 'gallery', index: idx } : { kind: 'single', media };
+  return idx !== -1
+    ? { kind: 'gallery', index: idx, ...(initialCallout ? { initialCallout } : {}) }
+    : { kind: 'single', media, ...(initialCallout ? { initialCallout } : {}) };
 }
 
 export function resolveMediaRegionLightboxState(

@@ -6,6 +6,7 @@ import type {
   ExtractedNarrativeCitations,
   FactConflict,
   MediaItem,
+  ParsedInlineMediaStrip,
   SourceRecord,
 } from '@kinloom/core';
 import {
@@ -19,7 +20,8 @@ export type MarginaliaMarkdownBlock =
   | { readonly kind: 'heading'; readonly level: 3 | 4; readonly text: string }
   | { readonly kind: 'paragraph'; readonly text: string }
   | { readonly kind: 'blockquote'; readonly text: string }
-  | { readonly kind: 'list'; readonly ordered: boolean; readonly items: readonly string[] };
+  | { readonly kind: 'list'; readonly ordered: boolean; readonly items: readonly string[] }
+  | { readonly kind: 'media_strip'; readonly strip: ParsedInlineMediaStrip };
 
 export interface FolioMarginaliaCitation {
   readonly kind: 'citation';
@@ -56,6 +58,9 @@ export interface PartitionedMarkdownMarginalia {
 }
 
 function getMarkdownBlockText(block: MarginaliaMarkdownBlock): string {
+  if (block.kind === 'media_strip') {
+    return '';
+  }
   if (block.kind === 'list') {
     return block.items.join('\n');
   }

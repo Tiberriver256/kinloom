@@ -1,4 +1,4 @@
-import type { MediaCallout } from '@kinloom/core';
+import { isValidMediaCalloutBbox, type MediaCallout, type MediaCalloutBbox } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useId, useRef, useState } from 'react';
 import { useOptionalArchiveUi } from '../context/ArchiveUiContext.js';
@@ -39,11 +39,19 @@ import {
 
 export type { ArchivalLightboxItem };
 
+export interface LightboxInitialCallout {
+  readonly key: string;
+  readonly calloutIndex?: number | undefined;
+  readonly calloutId?: string | undefined;
+  readonly bbox?: MediaCalloutBbox | undefined;
+}
+
 export interface ArchivalLightboxProps {
   readonly items: readonly ArchivalLightboxItem[];
   readonly activeIndex: number | null;
   readonly onClose: () => void;
   readonly onChangeIndex: (nextIndex: number) => void;
+  readonly initialCallout?: LightboxInitialCallout | undefined;
   readonly dialogAriaLabel?: string;
   readonly thumbnailsAriaLabel?: string;
   readonly renderHeaderExtra?: ((activeItem: ArchivalLightboxItem) => React.ReactNode) | undefined;
@@ -81,6 +89,7 @@ const ZERO_PAN: LightboxPanOffset = { x: 0, y: 0 };
 
 interface LightboxTransformState {
   readonly itemId: string | null;
+  readonly appliedInitialKey: string | null;
   readonly zoom: number;
   readonly pan: LightboxPanOffset;
   readonly rotation: LightboxRotationDeg;
@@ -88,10 +97,12 @@ interface LightboxTransformState {
   readonly rulerOn: boolean;
   readonly rulerPct: number;
   readonly activeCalloutIndex: number | null;
+  readonly customCallout: MediaCallout | null;
 }
 
 const INITIAL_TRANSFORM: LightboxTransformState = {
   itemId: null,
+  appliedInitialKey: null,
   zoom: LIGHTBOX_MIN_ZOOM,
   pan: ZERO_PAN,
   rotation: 0,
@@ -99,19 +110,73 @@ const INITIAL_TRANSFORM: LightboxTransformState = {
   rulerOn: false,
   rulerPct: 48,
   activeCalloutIndex: null,
+  customCallout: null,
 };
 
-function useLightboxTransform(activeItemId: string | null, stageRef: React.RefObject<HTMLDivElement | null>) {
+function buildInitialTransformForItem(
+  activeItem: ArchivalLightboxItem | null,
+  initialCallout: LightboxInitialCallout | undefined
+): LightboxTransformState {
+  const itemId = activeItem?.id ?? null;
+  const appliedInitialKey = initialCallout?.key ?? null;
+  const base: LightboxTransformState = {
+    ...INITIAL_TRANSFORM,
+    itemId,
+    appliedInitialKey,
+  };
+  if (!activeItem || !initialCallout || activeItem.zoomable === false) {
+    return base;
+  }
+
+  const callouts = activeItem.callouts ?? [];
+  let matchedIndex: number | null = null;
+  let matchedCallout: MediaCallout | null = null;
+
+  if (
+    initialCallout.calloutIndex !== undefined &&
+    initialCallout.calloutIndex >= 0 &&
+    initialCallout.calloutIndex < callouts.length
+  ) {
+    matchedIndex = initialCallout.calloutIndex;
+    matchedCallout = callouts[matchedIndex] ?? null;
+  } else if (initialCallout.calloutId) {
+    const idx = callouts.findIndex((c) => c.id?.trim() === initialCallout.calloutId);
+    if (idx !== -1) {
+      matchedIndex = idx;
+      matchedCallout = callouts[idx] ?? null;
+    }
+  }
+
+  const targetBbox =
+    matchedCallout?.bbox ??
+    (initialCallout.bbox && isValidMediaCalloutBbox(initialCallout.bbox) ? initialCallout.bbox : null);
+  if (!targetBbox) {
+    return base;
+  }
+
+  const viewport = resolveCalloutViewportTransform(targetBbox, 640, 480);
+  return {
+    ...base,
+    zoom: viewport.zoom,
+    pan: viewport.pan,
+    activeCalloutIndex: matchedIndex,
+    customCallout: matchedIndex === null ? { label: 'Selected excerpt', bbox: targetBbox } : null,
+  };
+}
+
+function useLightboxTransform(
+  activeItem: ArchivalLightboxItem | null,
+  initialCallout: LightboxInitialCallout | undefined,
+  stageRef: React.RefObject<HTMLDivElement | null>
+) {
+  const activeItemId = activeItem?.id ?? null;
+  const targetInitialKey = initialCallout?.key ?? null;
   const [transform, setTransform] = useState<LightboxTransformState>(INITIAL_TRANSFORM);
 
-  const isCurrent = transform.itemId === activeItemId;
-  const zoom = isCurrent ? transform.zoom : LIGHTBOX_MIN_ZOOM;
-  const pan = isCurrent ? transform.pan : ZERO_PAN;
-  const rotation: LightboxRotationDeg = isCurrent ? transform.rotation : 0;
-  const opticalFilter: LightboxOpticalFilter = isCurrent ? transform.opticalFilter : 'original';
-  const rulerOn = isCurrent ? transform.rulerOn : false;
-  const rulerPct = isCurrent ? transform.rulerPct : 48;
-  const activeCalloutIndex = isCurrent ? transform.activeCalloutIndex : null;
+  const isCurrent = transform.itemId === activeItemId && transform.appliedInitialKey === targetInitialKey;
+  const effective = isCurrent ? transform : buildInitialTransformForItem(activeItem, initialCallout);
+  const { zoom, pan, rotation, opticalFilter, rulerOn, rulerPct, activeCalloutIndex, customCallout } =
+    effective;
 
   const measureStage = useCallback((): { width: number; height: number } => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -134,6 +199,14 @@ function useLightboxTransform(activeItemId: string | null, stageRef: React.RefOb
     return bounds ? { width: bounds.width, height: bounds.height } : null;
   }, [stageRef]);
 
+  const resolveBase = useCallback(
+    (prev: LightboxTransformState): LightboxTransformState =>
+      prev.itemId === activeItemId && prev.appliedInitialKey === targetInitialKey
+        ? prev
+        : buildInitialTransformForItem(activeItem, initialCallout),
+    [activeItem, activeItemId, initialCallout, targetInitialKey]
+  );
+
   const applyZoom = useCallback(
     (nextZoom: number) => {
       const clampedZoom = Math.max(
@@ -142,90 +215,87 @@ function useLightboxTransform(activeItemId: string | null, stageRef: React.RefOb
       );
       const { width, height } = measureStage();
       setTransform((prev) => {
-        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+        const base = resolveBase(prev);
         return {
           ...base,
-          itemId: activeItemId,
           zoom: clampedZoom,
           pan: clampLightboxPan2D(base.pan, clampedZoom, width, height, base.rotation),
           activeCalloutIndex: clampedZoom <= LIGHTBOX_MIN_ZOOM ? null : base.activeCalloutIndex,
+          customCallout: clampedZoom <= LIGHTBOX_MIN_ZOOM ? null : base.customCallout,
         };
       });
     },
-    [activeItemId, measureStage]
+    [measureStage, resolveBase]
   );
 
   const applyPan = useCallback(
     (updater: (currentPan: LightboxPanOffset) => LightboxPanOffset) => {
       const { width, height } = measureStage();
       setTransform((prev) => {
-        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+        const base = resolveBase(prev);
         return {
           ...base,
-          itemId: activeItemId,
           pan: clampLightboxPan2D(updater(base.pan), base.zoom, width, height, base.rotation),
         };
       });
     },
-    [activeItemId, measureStage]
+    [measureStage, resolveBase]
   );
 
   const applyRotate = useCallback(() => {
     const { width, height } = measureStage();
     setTransform((prev) => {
-      const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+      const base = resolveBase(prev);
       const nextRot = rotateLightboxAngle(base.rotation, 'cw');
       return {
         ...base,
-        itemId: activeItemId,
         rotation: nextRot,
         pan: clampLightboxPan2D(base.pan, base.zoom, width, height, nextRot),
       };
     });
-  }, [activeItemId, measureStage]);
+  }, [measureStage, resolveBase]);
 
   const applyOpticalFilter = useCallback(
     (nextFilter: LightboxOpticalFilter) => {
       setTransform((prev) => {
-        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
-        return { ...base, itemId: activeItemId, opticalFilter: nextFilter };
+        const base = resolveBase(prev);
+        return { ...base, opticalFilter: nextFilter };
       });
     },
-    [activeItemId]
+    [resolveBase]
   );
 
   const applyToggleRuler = useCallback(() => {
     setTransform((prev) => {
-      const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
-      return { ...base, itemId: activeItemId, rulerOn: !base.rulerOn };
+      const base = resolveBase(prev);
+      return { ...base, rulerOn: !base.rulerOn };
     });
-  }, [activeItemId]);
+  }, [resolveBase]);
 
   const applyRulerPct = useCallback(
     (nextPct: number) => {
       setTransform((prev) => {
-        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
-        return { ...base, itemId: activeItemId, rulerPct: nextPct };
+        const base = resolveBase(prev);
+        return { ...base, rulerPct: nextPct };
       });
     },
-    [activeItemId]
+    [resolveBase]
   );
 
   const applyQuadrant = useCallback(
     (q: LightboxQuadrantSpec) => {
       const { width, height } = measureStage();
       setTransform((prev) => {
-        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+        const base = resolveBase(prev);
         const targetZoom = base.zoom > LIGHTBOX_MIN_ZOOM ? base.zoom : LIGHTBOX_SMART_ZOOM;
         return {
           ...base,
-          itemId: activeItemId,
           zoom: targetZoom,
           pan: resolveQuadrantPanOffset(q, targetZoom, width, height),
         };
       });
     },
-    [activeItemId, measureStage]
+    [measureStage, resolveBase]
   );
 
   const applyCallout = useCallback(
@@ -240,23 +310,23 @@ function useLightboxTransform(activeItemId: string | null, stageRef: React.RefOb
         painted?.height
       );
       setTransform((prev) => {
-        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+        const base = resolveBase(prev);
         return {
           ...base,
-          itemId: activeItemId,
           zoom: viewport.zoom,
           pan: viewport.pan,
           rotation: 0,
           activeCalloutIndex: index,
+          customCallout: null,
         };
       });
     },
-    [activeItemId, measurePaintedImage, measureStage]
+    [measurePaintedImage, measureStage, resolveBase]
   );
 
   const resetAll = useCallback(() => {
-    setTransform({ ...INITIAL_TRANSFORM, itemId: activeItemId });
-  }, [activeItemId]);
+    setTransform({ ...INITIAL_TRANSFORM, itemId: activeItemId, appliedInitialKey: targetInitialKey });
+  }, [activeItemId, targetInitialKey]);
 
   return {
     zoom,
@@ -266,6 +336,7 @@ function useLightboxTransform(activeItemId: string | null, stageRef: React.RefOb
     rulerOn,
     rulerPct,
     activeCalloutIndex,
+    customCallout,
     applyZoom,
     applyPan,
     applyRotate,
@@ -433,6 +504,7 @@ function isDefaultTransform(t: {
   rotation: LightboxRotationDeg;
   opticalFilter: LightboxOpticalFilter;
   activeCalloutIndex: number | null;
+  customCallout: MediaCallout | null;
 }): boolean {
   return (
     t.zoom === LIGHTBOX_MIN_ZOOM &&
@@ -440,7 +512,8 @@ function isDefaultTransform(t: {
     t.pan.y === 0 &&
     t.rotation === 0 &&
     t.opticalFilter === 'original' &&
-    t.activeCalloutIndex === null
+    t.activeCalloutIndex === null &&
+    t.customCallout === null
   );
 }
 
@@ -509,6 +582,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   activeIndex,
   onClose,
   onChangeIndex,
+  initialCallout,
   dialogAriaLabel,
   thumbnailsAriaLabel = 'Archival photo thumbnails',
   renderHeaderExtra,
@@ -532,7 +606,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   const isOpen = activeItem !== null;
   const isZoomable = activeItem ? activeItem.zoomable !== false : false;
 
-  const transform = useLightboxTransform(activeItem?.id ?? null, stageRef);
+  const transform = useLightboxTransform(activeItem, initialCallout, stageRef);
 
   useLightboxScrollLock(isOpen);
   useLightboxModalSync(dialogRef, closeButtonRef, isOpen);
@@ -636,7 +710,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   const activeCallout =
     transform.activeCalloutIndex !== null && activeItem.callouts
       ? (activeItem.callouts[transform.activeCalloutIndex] ?? null)
-      : null;
+      : transform.customCallout;
 
   const overlayProps = resolveLightboxOverlayProps(
     activeItem,
@@ -657,7 +731,12 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
         quietMode ? 'archival-lightbox-dialog archival-lightbox-quiet' : 'archival-lightbox-dialog'
       )}
       onCancel={(event) => {
-        if (isZoomable && (transform.zoom > LIGHTBOX_MIN_ZOOM || transform.activeCalloutIndex !== null)) {
+        if (
+          isZoomable &&
+          (transform.zoom > LIGHTBOX_MIN_ZOOM ||
+            transform.activeCalloutIndex !== null ||
+            transform.customCallout !== null)
+        ) {
           event.preventDefault();
           applyZoomWithStatus(LIGHTBOX_MIN_ZOOM);
         }

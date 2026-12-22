@@ -13,6 +13,7 @@
  */
 
 import { fastLocaleCompare } from '../fastCompare.js';
+import { stripInlineMediaStripDirectives } from '../inlineMediaStrip.js';
 import {
   collectLivingNames,
   compileLivingNamePattern,
@@ -222,7 +223,7 @@ export function resolvePodcastEpisodeKind(narrative: Narrative): PodcastEpisodeK
 }
 
 export function stripMarkdownToPlainText(md: string): string {
-  return md
+  return stripInlineMediaStripDirectives(md)
     .replaceAll(/```[\s\S]*?```/g, ' ')
     .replaceAll(/`([^`]+)`/g, '$1')
     .replaceAll(/!\[([^\]]*)\]\([^)]*\)/g, '$1')

@@ -6,6 +6,7 @@ import {
   ArchivalMarkdown,
   extractArchivalMarkdownPlainText,
   formatNarrativeDateSpan,
+  type OpenMediaOptions,
 } from '../../components/ArchivalMarkdown.js';
 import atomStyles from '../../components/Atoms.module.css';
 import { AnnotatedTextRegion } from '../../components/discussions/AnnotatedTextRegion.js';
@@ -194,7 +195,7 @@ export interface PersonNarrativeEntryProps {
   readonly onToggleNarrativeSources: (narrativeId: string) => void;
   readonly onInspectSource: (sourceId: string) => void;
   readonly onReadSource: (sourceId: string) => void;
-  readonly onOpenMedia: (media: MediaItem) => void;
+  readonly onOpenMedia: (media: MediaItem, options?: OpenMediaOptions) => void;
   readonly resolveMediaUrl: (media: MediaItem) => string | null;
 }
 

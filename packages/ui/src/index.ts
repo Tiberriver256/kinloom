@@ -98,9 +98,10 @@ export {
 export type {
   ArchivalLightboxItem,
   ArchivalLightboxProps,
+  LightboxInitialCallout,
 } from './components/ArchivalLightbox.js';
 export { ArchivalLightbox } from './components/ArchivalLightbox.js';
-export type { ArchivalMarkdownProps } from './components/ArchivalMarkdown.js';
+export type { ArchivalMarkdownProps, OpenMediaOptions } from './components/ArchivalMarkdown.js';
 export {
   ArchivalMarkdown,
   formatNarrativeDateSpan,

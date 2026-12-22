@@ -360,11 +360,25 @@ describe('kinloom CLI commands', () => {
 
     const agentsMd = await readFile(path.join(targetDir, 'AGENTS.md'), 'utf8');
     expect(agentsMd).toContain('# Agent Instructions for Alder Family Archive');
+    expect(agentsMd).toContain('## CLI-First Archive Policy');
+    expect(agentsMd).toContain('instead of raw `curl`');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records --help');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records archive-org` (alias `ia`)');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records books');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records nara');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records military');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records familysearch` (alias `fs`)');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records chronam');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records yearbooks` (alias `yb`)');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records obituaries');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records wikimedia');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom records pdf-grep');
     expect(agentsMd).toContain('## Fast Local CLI Cheatsheet');
     expect(agentsMd).toContain('./node_modules/.bin/kinloom context <id> --audit');
     expect(agentsMd).toContain('./node_modules/.bin/kinloom query --grep "<pattern>" -i');
     expect(agentsMd).toContain('./node_modules/.bin/kinloom style-audit --profile biography');
     expect(agentsMd).toContain('./node_modules/.bin/kinloom prep-scan info <scan>');
+    expect(agentsMd).not.toMatch(/\b(simply|easily|just|quick|quickly|primary source|secondary source)\b/i);
 
     const biomeConfig = JSON.parse(await readFile(path.join(targetDir, 'biome.json'), 'utf8')) as {
       $schema: string;

@@ -47,6 +47,7 @@ export * from './gedcom/citations.js';
 export * from './gedcom/export.js';
 export * from './gedcom/parse.js';
 export * from './gedcom/slice.js';
+export * from './inlineMediaStrip.js';
 // Zero-Dependency State Machine Guards & Entity Lifecycle Table
 export * from './machines/index.js';
 export * from './mcpToolNames.js';

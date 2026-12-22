@@ -22,6 +22,7 @@ import {
   type MarkdownBlock,
   parseMarkdownBlocks,
 } from './markdown/archivalMarkdownParser.js';
+import { InlineMediaStripFigure, type OpenMediaOptions } from './markdown/InlineMediaStripFigure.js';
 import { useCitationPopover } from './markdown/useCitationPopover.js';
 import { hasPronunciationContent } from './PronunciationBadge.js';
 
@@ -30,6 +31,7 @@ export {
   formatNarrativeDateSpan,
   parseMarkdownBlocks,
 } from './markdown/archivalMarkdownParser.js';
+export type { OpenMediaOptions };
 
 export interface ArchivalMarkdownProps {
   markdown: string;
@@ -49,8 +51,16 @@ export interface ArchivalMarkdownProps {
   baseUrl?: string | undefined;
   onInspectSource?: ((sourceId: string) => void) | undefined;
   onReadSource?: ((sourceId: string) => void) | undefined;
-  onOpenMedia?: ((media: MediaItem) => void) | undefined;
+  onOpenMedia?: ((media: MediaItem, options?: OpenMediaOptions) => void) | undefined;
   resolveMediaUrl?: ((media: MediaItem) => string | null) | undefined;
+}
+
+interface MediaStripRenderContext {
+  readonly mediaItems?: readonly MediaItem[] | undefined;
+  readonly peopleById?: ReadonlyMap<string, Person> | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly resolveMediaUrl?: ((media: MediaItem) => string | null) | undefined;
+  readonly onOpenMedia?: ((media: MediaItem, options?: OpenMediaOptions) => void) | undefined;
 }
 
 const EMPTY_READABLE_IDS: ReadonlySet<string> = new Set();
@@ -61,9 +71,21 @@ function renderMarkdownBlock(
   blockKey: string,
   citationCtx: InlineCitationRenderContext | undefined,
   entityCtx: InlineEntityRenderContext | undefined,
-  highlightCtx: InlineHighlightRenderContext | undefined
+  highlightCtx: InlineHighlightRenderContext | undefined,
+  mediaStripCtx: MediaStripRenderContext
 ): React.ReactNode {
   switch (block.kind) {
+    case 'media_strip':
+      return (
+        <InlineMediaStripFigure
+          strip={block.strip}
+          mediaItems={mediaStripCtx.mediaItems}
+          peopleById={mediaStripCtx.peopleById}
+          baseUrl={mediaStripCtx.baseUrl}
+          resolveMediaUrl={mediaStripCtx.resolveMediaUrl}
+          onOpenMedia={mediaStripCtx.onOpenMedia}
+        />
+      );
     case 'heading':
       return block.level === 3 ? (
         <h4 className={cx(markdownStyles, 'archival-md-heading')} data-discussion-block="true">
@@ -169,7 +191,11 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
     const seen = new Map<string, number>();
     return blocks.map((block) => {
       const raw =
-        block.kind === 'list' ? `${block.ordered ? 'ol' : 'ul'}:${block.items.join('\n')}` : block.text;
+        block.kind === 'list'
+          ? `${block.ordered ? 'ol' : 'ul'}:${block.items.join('\n')}`
+          : block.kind === 'media_strip'
+            ? block.strip.raw
+            : block.text;
       const base = `${block.kind}:${raw.slice(0, 64)}:${raw.length}`;
       const count = seen.get(base) ?? 0;
       seen.set(base, count + 1);
@@ -328,13 +354,33 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
         }
       : undefined;
 
+  const mediaStripCtx: MediaStripRenderContext = {
+    mediaItems,
+    peopleById,
+    baseUrl,
+    resolveMediaUrl,
+    onOpenMedia,
+  };
+
+  let seenProseBlocks = 0;
+
   return (
     <div className={cx(markdownStyles, className ? `archival-markdown ${className}` : 'archival-markdown')}>
       {keyedBlocks.map(({ block, key: blockKey }, idx) => {
-        if (highlightCtx && idx > 0) {
-          highlightCtx.cursor.offset += 1;
+        if (block.kind !== 'media_strip') {
+          if (highlightCtx && seenProseBlocks > 0) {
+            highlightCtx.cursor.offset += 1;
+          }
+          seenProseBlocks += 1;
         }
-        const content = renderMarkdownBlock(block, blockKey, citationCtx, entityCtx, highlightCtx);
+        const content = renderMarkdownBlock(
+          block,
+          blockKey,
+          citationCtx,
+          entityCtx,
+          highlightCtx,
+          mediaStripCtx
+        );
         if (!partitionedMarginalia) {
           return <div key={blockKey}>{content}</div>;
         }

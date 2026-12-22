@@ -1,5 +1,6 @@
 import { validateNarrativeCitations } from './citations.js';
 import { fastLocaleCompare } from './fastCompare.js';
+import { validateNarrativeInlineMediaStrips } from './inlineMediaStrip.js';
 import type {
   KinshipEdge,
   MediaItem,
@@ -97,7 +98,10 @@ export interface ValidateArchiveInput {
   events?: readonly Pick<RawEvent, 'id' | 'place_id' | 'participants' | 'sources'>[];
   sources?: readonly Pick<SourceRecord, 'id'>[];
   kinship?: readonly Pick<KinshipEdge, 'from' | 'to' | 'relation'>[];
-  media?: readonly Pick<MediaItem, 'id' | 'person_id' | 'person_ids' | 'event_id' | 'source_id'>[];
+  media?: readonly Pick<
+    MediaItem,
+    'id' | 'person_id' | 'person_ids' | 'event_id' | 'source_id' | 'callouts'
+  >[];
   narratives?: readonly (Pick<
     Narrative,
     'id' | 'kind' | 'subject_person_id' | 'person_ids' | 'place_ids' | 'event_ids' | 'source_ids'
@@ -224,6 +228,11 @@ export function validateArchive(input: ValidateArchiveInput): ArchiveValidationR
   if (sourceIds && input.narratives && input.narratives.length > 0) {
     const mediaIds = input.media ? new Set(input.media.map((m) => m.id)) : null;
     errors.push(...validateNarrativeCitations(input.narratives, sourceIds, mediaIds));
+  }
+  if (input.media && input.narratives && input.narratives.length > 0) {
+    const mediaIds = new Set(input.media.map((m) => m.id));
+    const mediaById = new Map(input.media.map((m) => [m.id, m]));
+    errors.push(...validateNarrativeInlineMediaStrips(input.narratives, mediaIds, mediaById));
   }
 
   return {
