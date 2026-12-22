@@ -1,8 +1,20 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import readline from 'node:readline/promises';
-import { expandHomePath } from '../../runtime/cache.js';
+import {
+  CdpEndpointError,
+  type CdpTargetSpec,
+  DEFAULT_CDP_CONNECT_TIMEOUT_MS,
+  formatStoredCdpTarget,
+  getDefaultDevToolsActivePortPaths,
+  loadOptionalPlaywrightHeaded,
+  type PlaywrightBrowserLike,
+  type PlaywrightContextLike,
+  type PlaywrightHeadedModule,
+  type PlaywrightPageLike,
+  parseCdpTargetSpec,
+  type ResolveCdpEndpointOptions,
+  resolveLocalhostCdpEndpoint,
+  validateLocalhostCdpUrl,
+  waitForTerminalEnter,
+} from '../../runtime/cdp.js';
 import { looksLikeHtmlErrorPage } from '../../runtime/http.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
 import {
@@ -86,215 +98,50 @@ const GEDCOMX_JSON_ACCEPT = 'application/x-gedcomx-v1+json';
 const GEDCOMX_ATOM_ACCEPT = 'application/x-gedcomx-atom+json';
 const SERVICE_JSON_ACCEPT = 'application/json';
 
-export const DEFAULT_CDP_CONNECT_TIMEOUT_MS = 60_000;
+export {
+  type CdpTargetSpec,
+  DEFAULT_CDP_CONNECT_TIMEOUT_MS,
+  formatStoredCdpTarget,
+  getDefaultDevToolsActivePortPaths,
+  type PlaywrightBrowserLike,
+  type PlaywrightContextLike,
+  type PlaywrightHeadedModule,
+  type PlaywrightPageLike,
+  type ResolveCdpEndpointOptions,
+};
 
-export type CdpTargetSpec = { readonly kind: 'auto' } | { readonly kind: 'explicit'; readonly url: string };
-
-export interface ResolveCdpEndpointOptions {
-  readonly env?: NodeJS.ProcessEnv | undefined;
-  readonly platform?: NodeJS.Platform | undefined;
-  readonly candidatePaths?: readonly string[] | undefined;
-  readonly readFileSync?: ((filePath: string) => string) | undefined;
-}
-
-export interface PlaywrightPageLike {
-  goto(
-    url: string,
-    options?: { waitUntil?: 'domcontentloaded' | 'load'; timeout?: number }
-  ): Promise<unknown>;
-  url(): string;
-  content(): Promise<string>;
-  evaluate<R, A>(fn: (arg: A) => Promise<R> | R, arg: A): Promise<R>;
-  close(): Promise<void>;
-}
-
-export interface PlaywrightContextLike {
-  pages(): PlaywrightPageLike[];
-  newPage(): Promise<PlaywrightPageLike>;
-  close(): Promise<void>;
-}
-
-export interface PlaywrightBrowserLike {
-  contexts(): PlaywrightContextLike[];
-  newContext(): Promise<PlaywrightContextLike>;
-  close(): Promise<void>;
-  on?(event: 'disconnected', listener: () => void): void;
-}
-
-export interface PlaywrightHeadedModule {
-  readonly chromium: {
-    launchPersistentContext(
-      userDataDir: string,
-      options: {
-        readonly headless: false;
-        readonly args?: string[];
-        readonly timeout?: number;
-      }
-    ): Promise<PlaywrightContextLike>;
-    connectOverCDP(
-      endpointURL: string,
-      options?: { readonly timeout?: number }
-    ): Promise<PlaywrightBrowserLike>;
-  };
+function rethrowAsFamilySearchCdpError(err: unknown): never {
+  if (err instanceof CdpEndpointError) {
+    throw new FamilySearchError(err.code, err.message, {
+      exitCode: err.exitCode,
+      requiresInteractiveHuman: false,
+    });
+  }
+  throw err;
 }
 
 export function validateCdpUrl(rawUrl: string): string {
-  let parsed: URL;
   try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    throw new FamilySearchError('UNSUPPORTED_HOST', `Malformed --cdp-url '${rawUrl}'.`, { exitCode: 2 });
+    return validateLocalhostCdpUrl(rawUrl);
+  } catch (err: unknown) {
+    rethrowAsFamilySearchCdpError(err);
   }
-  const allowedSchemes = new Set(['http:', 'https:', 'ws:', 'wss:']);
-  if (!allowedSchemes.has(parsed.protocol)) {
-    throw new FamilySearchError(
-      'UNSUPPORTED_HOST',
-      `Unsupported --cdp-url scheme '${parsed.protocol}'; expected http(s) or ws(s) on localhost.`,
-      { exitCode: 2 }
-    );
-  }
-  const host = parsed.hostname.toLowerCase();
-  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '[::1]' && host !== '::1') {
-    throw new FamilySearchError(
-      'UNSUPPORTED_HOST',
-      `Refused remote --cdp-url host '${host}'; CDP attachment is restricted to localhost / 127.0.0.1.`,
-      { exitCode: 2 }
-    );
-  }
-  return parsed.toString();
 }
 
 export function parseCdpTarget(rawUrl: string): CdpTargetSpec {
-  const trimmed = rawUrl.trim();
-  if (trimmed.toLowerCase() === 'auto') {
-    return { kind: 'auto' };
+  try {
+    return parseCdpTargetSpec(rawUrl);
+  } catch (err: unknown) {
+    rethrowAsFamilySearchCdpError(err);
   }
-  return { kind: 'explicit', url: validateCdpUrl(trimmed) };
-}
-
-export function formatStoredCdpTarget(spec: CdpTargetSpec): string {
-  switch (spec.kind) {
-    case 'auto':
-      return 'auto';
-    case 'explicit':
-      return spec.url;
-  }
-}
-
-export function getDefaultDevToolsActivePortPaths(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform
-): string[] {
-  const home = path.resolve(env['HOME']?.trim() || os.homedir());
-  const candidates: string[] = [];
-
-  if (platform === 'darwin') {
-    candidates.push(
-      path.join(home, 'Library', 'Application Support', 'Google', 'Chrome', 'DevToolsActivePort'),
-      path.join(home, 'Library', 'Application Support', 'Chromium', 'DevToolsActivePort')
-    );
-  } else {
-    const xdg = env['XDG_CONFIG_HOME']?.trim();
-    if (xdg) {
-      const xdgDir = path.resolve(expandHomePath(xdg, env));
-      candidates.push(
-        path.join(xdgDir, 'google-chrome', 'DevToolsActivePort'),
-        path.join(xdgDir, 'chromium', 'DevToolsActivePort'),
-        path.join(xdgDir, 'BraveSoftware', 'Brave-Browser', 'DevToolsActivePort')
-      );
-    }
-    const defaultConfigDir = path.join(home, '.config');
-    candidates.push(
-      path.join(defaultConfigDir, 'google-chrome', 'DevToolsActivePort'),
-      path.join(defaultConfigDir, 'chromium', 'DevToolsActivePort'),
-      path.join(defaultConfigDir, 'BraveSoftware', 'Brave-Browser', 'DevToolsActivePort')
-    );
-  }
-
-  return [...new Set(candidates)];
-}
-
-type DevToolsPortParseResult =
-  { readonly ok: true; readonly url: string } | { readonly ok: false; readonly error: FamilySearchError };
-
-function parseDevToolsActivePortContent(content: string, sourcePath: string): DevToolsPortParseResult {
-  const lines = content.split(/\r?\n/);
-  const portRaw = (lines[0] ?? '').trim();
-  const wsPath = (lines[1] ?? '').trim();
-
-  if (!/^\d+$/.test(portRaw)) {
-    return {
-      ok: false,
-      error: new FamilySearchError(
-        'BROWSER_UNAVAILABLE',
-        `Malformed DevToolsActivePort file at '${sourcePath}': line 1 must be a numeric port (1..65535). Enable chrome://inspect/#remote-debugging in Chrome or pass an explicit --cdp-url.`,
-        { exitCode: 1, requiresInteractiveHuman: false }
-      ),
-    };
-  }
-  const port = Number.parseInt(portRaw, 10);
-  if (port < 1 || port > 65535) {
-    return {
-      ok: false,
-      error: new FamilySearchError(
-        'BROWSER_UNAVAILABLE',
-        `Malformed DevToolsActivePort file at '${sourcePath}': port ${port} is out of range (1..65535). Enable chrome://inspect/#remote-debugging in Chrome or pass an explicit --cdp-url.`,
-        { exitCode: 1, requiresInteractiveHuman: false }
-      ),
-    };
-  }
-  if (
-    !wsPath.startsWith('/devtools/browser/') ||
-    wsPath.length <= '/devtools/browser/'.length ||
-    /\s/.test(wsPath)
-  ) {
-    return {
-      ok: false,
-      error: new FamilySearchError(
-        'BROWSER_UNAVAILABLE',
-        `Malformed DevToolsActivePort file at '${sourcePath}': line 2 must start with '/devtools/browser/'. Enable chrome://inspect/#remote-debugging in Chrome or pass an explicit --cdp-url.`,
-        { exitCode: 1, requiresInteractiveHuman: false }
-      ),
-    };
-  }
-
-  return { ok: true, url: validateCdpUrl(`ws://127.0.0.1:${port}${wsPath}`) };
 }
 
 export function resolveCdpEndpoint(rawUrl: string, options: ResolveCdpEndpointOptions = {}): string {
-  const spec = parseCdpTarget(rawUrl);
-  if (spec.kind === 'explicit') {
-    return spec.url;
+  try {
+    return resolveLocalhostCdpEndpoint(rawUrl, options);
+  } catch (err: unknown) {
+    rethrowAsFamilySearchCdpError(err);
   }
-
-  const candidates =
-    options.candidatePaths ?? getDefaultDevToolsActivePortPaths(options.env ?? {}, options.platform);
-  const readFile = options.readFileSync ?? ((filePath: string) => fs.readFileSync(filePath, 'utf8'));
-  let lastMalformedError: FamilySearchError | undefined;
-
-  for (const candidatePath of candidates) {
-    let rawContent: string;
-    try {
-      rawContent = readFile(candidatePath);
-    } catch {
-      continue;
-    }
-    const parsed = parseDevToolsActivePortContent(rawContent, candidatePath);
-    if (parsed.ok) {
-      return parsed.url;
-    }
-    lastMalformedError = parsed.error;
-  }
-
-  if (lastMalformedError) {
-    throw lastMalformedError;
-  }
-
-  throw new FamilySearchError(
-    'BROWSER_UNAVAILABLE',
-    'No Chrome DevToolsActivePort file found for --cdp-url auto. Enable remote debugging at chrome://inspect/#remote-debugging in Chrome or pass an explicit localhost --cdp-url (for example, http://127.0.0.1:9222).',
-    { exitCode: 1, requiresInteractiveHuman: false }
-  );
 }
 
 export function isReusableFamilySearchPageUrl(rawUrl: string, webOrigin: string): boolean {
@@ -460,19 +307,9 @@ export async function defaultHeadedBrowserFactory(options: {
 }): Promise<HeadedBrowserHandle> {
   let playwrightMod: PlaywrightHeadedModule;
   try {
-    const loader =
-      options.loadPlaywright ??
-      (async () => {
-        const moduleName = 'playwright-core';
-        return (await import(moduleName)) as PlaywrightHeadedModule;
-      });
-    playwrightMod = await loader();
-  } catch {
-    throw new FamilySearchError(
-      'BROWSER_UNAVAILABLE',
-      'Browser mode requires the optional `playwright-core` package (`npm install -g playwright-core` or install alongside `@kinloom/cli`).',
-      { exitCode: 1, requiresInteractiveHuman: false }
-    );
+    playwrightMod = await loadOptionalPlaywrightHeaded(options.loadPlaywright);
+  } catch (err: unknown) {
+    rethrowAsFamilySearchCdpError(err);
   }
 
   if (options.cdpUrl) {
@@ -549,14 +386,7 @@ export async function defaultHeadedBrowserFactory(options: {
   });
 }
 
-async function defaultWaitForEnter(prompt: string): Promise<void> {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    await rl.question(prompt);
-  } finally {
-    rl.close();
-  }
-}
+const defaultWaitForEnter = waitForTerminalEnter;
 
 export function assertBrowserNotChallengedOrSignedOut(
   url: string,

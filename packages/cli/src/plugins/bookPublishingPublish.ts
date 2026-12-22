@@ -510,6 +510,9 @@ export const BOOK_ARTIFACT_MULTIPART_THRESHOLD_BYTES = 25 * 1024 * 1024;
 export const BOOK_ARTIFACT_MULTIPART_CHUNK_BYTES = 20 * 1024 * 1024;
 export const BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_MEDIA_FETCH_CONCURRENCY = 8;
+export const BOOK_UPLOAD_DEFAULT_MAX_ATTEMPTS = 4;
+export const BOOK_UPLOAD_DEFAULT_RETRY_BASE_DELAY_MS = 500;
+export const BOOK_UPLOAD_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504]);
 
 const DOWNLOADABLE_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.svg']);
 const RASTER_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif']);
@@ -523,6 +526,9 @@ export interface RunBookPublishOptions {
   readonly multipartChunkBytes?: number | undefined;
   readonly mediaFetchConcurrency?: number | undefined;
   readonly sharpLoader?: (() => Promise<SharpModuleFn | null>) | undefined;
+  readonly uploadMaxAttempts?: number | undefined;
+  readonly uploadRetryBaseDelayMs?: number | undefined;
+  readonly sleepFn?: ((ms: number) => Promise<void>) | undefined;
 }
 
 interface BuildCheckResponse {
@@ -895,6 +901,62 @@ async function stageRemoteArchiveMedia(params: {
   };
 }
 
+interface UploadRetryPolicy {
+  readonly maxAttempts: number;
+  readonly baseDelayMs: number;
+  readonly sleepFn: (ms: number) => Promise<void>;
+  readonly onRetry: (message: string) => void;
+}
+
+function defaultUploadSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function fetchUploadWithRetry(params: {
+  readonly url: string;
+  readonly init: RequestInit;
+  readonly fetchImpl: typeof fetch;
+  readonly retry: UploadRetryPolicy;
+  readonly label: string;
+}): Promise<Response> {
+  const maxAttempts = Math.max(1, Math.floor(params.retry.maxAttempts));
+  const baseDelayMs = Math.max(0, Math.floor(params.retry.baseDelayMs));
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const response = await params.fetchImpl(params.url, params.init);
+      if (BOOK_UPLOAD_RETRYABLE_STATUSES.has(response.status) && attempt < maxAttempts) {
+        const detail = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 160);
+        const delayMs = baseDelayMs * 2 ** (attempt - 1);
+        params.retry.onRetry(
+          `[book-publish] Transient HTTP ${response.status} during ${params.label} (attempt ${attempt}/${maxAttempts}); retrying in ${delayMs}ms${detail ? ` (${detail})` : ''}`
+        );
+        await params.retry.sleepFn(delayMs);
+        continue;
+      }
+      return response;
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      if (attempt < maxAttempts) {
+        const delayMs = baseDelayMs * 2 ** (attempt - 1);
+        params.retry.onRetry(
+          `[book-publish] Transient network error during ${params.label} (attempt ${attempt}/${maxAttempts}): ${detail}; retrying in ${delayMs}ms`
+        );
+        await params.retry.sleepFn(delayMs);
+        continue;
+      }
+      throw new CliValidationError(
+        `Artifact upload failed with network error during ${params.label}: ${detail}`
+      );
+    }
+  }
+  throw new CliValidationError(
+    `Artifact upload failed after ${maxAttempts} attempt(s) during ${params.label}.`
+  );
+}
+
 async function uploadArtifactMultipart(params: {
   readonly siteUrl: string;
   readonly token: string;
@@ -902,20 +964,27 @@ async function uploadArtifactMultipart(params: {
   readonly artifact: CompiledArtifactDescriptor;
   readonly chunkBytes: number;
   readonly fetchImpl: typeof fetch;
+  readonly retry: UploadRetryPolicy;
 }): Promise<void> {
-  const { siteUrl, token, contentHash, artifact, chunkBytes, fetchImpl } = params;
-  const startRes = await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE}`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
+  const { siteUrl, token, contentHash, artifact, chunkBytes, fetchImpl, retry } = params;
+  const startRes = await fetchUploadWithRetry({
+    url: `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE}`,
+    init: {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        contentHash,
+        filename: artifact.filename,
+        contentType: artifact.contentType,
+        sha256: `sha256:${artifact.sha256Hex}`,
+      }),
     },
-    body: JSON.stringify({
-      contentHash,
-      filename: artifact.filename,
-      contentType: artifact.contentType,
-      sha256: `sha256:${artifact.sha256Hex}`,
-    }),
+    fetchImpl,
+    retry,
+    label: `multipart start for '${artifact.filename}'`,
   });
   if (!startRes.ok) {
     throw new CliValidationError(
@@ -944,14 +1013,20 @@ async function uploadArtifactMultipart(params: {
       }
       const chunk = buf.subarray(0, bytesRead);
       const partUrl = `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=${encodeURIComponent(artifact.filename)}&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`;
-      const partRes = await fetchImpl(partUrl, {
-        method: 'PUT',
-        headers: {
-          authorization: `Bearer ${token}`,
-          'content-type': 'application/octet-stream',
-          'content-length': String(chunk.byteLength),
+      const partRes = await fetchUploadWithRetry({
+        url: partUrl,
+        init: {
+          method: 'PUT',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/octet-stream',
+            'content-length': String(chunk.byteLength),
+          },
+          body: chunk,
         },
-        body: chunk,
+        fetchImpl,
+        retry,
+        label: `multipart part ${partNumber} of '${artifact.filename}'`,
       });
       if (!partRes.ok) {
         throw new CliValidationError(
@@ -970,18 +1045,24 @@ async function uploadArtifactMultipart(params: {
       partNumber += 1;
     }
 
-    const completeRes = await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE}`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
+    const completeRes = await fetchUploadWithRetry({
+      url: `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE}`,
+      init: {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash,
+          filename: artifact.filename,
+          uploadId,
+          parts: uploadedParts,
+        }),
       },
-      body: JSON.stringify({
-        contentHash,
-        filename: artifact.filename,
-        uploadId,
-        parts: uploadedParts,
-      }),
+      fetchImpl,
+      retry,
+      label: `multipart complete for '${artifact.filename}'`,
     });
     if (!completeRes.ok) {
       throw new CliValidationError(
@@ -1901,6 +1982,12 @@ export async function runBookPublishSubcommand(
   if (siteUrl) {
     const multipartThreshold = options.multipartThresholdBytes ?? BOOK_ARTIFACT_MULTIPART_THRESHOLD_BYTES;
     const multipartChunk = options.multipartChunkBytes ?? BOOK_ARTIFACT_MULTIPART_CHUNK_BYTES;
+    const uploadRetry: UploadRetryPolicy = {
+      maxAttempts: options.uploadMaxAttempts ?? BOOK_UPLOAD_DEFAULT_MAX_ATTEMPTS,
+      baseDelayMs: options.uploadRetryBaseDelayMs ?? BOOK_UPLOAD_DEFAULT_RETRY_BASE_DELAY_MS,
+      sleepFn: options.sleepFn ?? defaultUploadSleep,
+      onRetry: (message) => ctx.io.stderr(message),
+    };
     const totalArtifactBytes = compiledArtifacts.reduce((sum, a) => sum + a.byteLength, 0);
     let useLegacyInlineFallback = false;
 
@@ -1913,21 +2000,28 @@ export async function runBookPublishSubcommand(
           artifact,
           chunkBytes: multipartChunk,
           fetchImpl,
+          retry: uploadRetry,
         });
         continue;
       }
 
       const fileBytes = await readFile(artifact.filePath);
       const uploadUrl = `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=${encodeURIComponent(artifact.filename)}`;
-      const uploadRes = await fetchImpl(uploadUrl, {
-        method: 'PUT',
-        headers: {
-          authorization: `Bearer ${token}`,
-          'content-type': artifact.contentType,
-          'content-length': String(fileBytes.byteLength),
-          'x-kinloom-sha256': artifact.sha256Hex,
+      const uploadRes = await fetchUploadWithRetry({
+        url: uploadUrl,
+        init: {
+          method: 'PUT',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': artifact.contentType,
+            'content-length': String(fileBytes.byteLength),
+            'x-kinloom-sha256': artifact.sha256Hex,
+          },
+          body: fileBytes,
         },
-        body: fileBytes,
+        fetchImpl,
+        retry: uploadRetry,
+        label: `upload of '${artifact.filename}'`,
       });
 
       if (uploadRes.status === 404 || uploadRes.status === 405) {

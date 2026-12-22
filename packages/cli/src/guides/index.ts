@@ -21,6 +21,7 @@ import { FAMILYSEARCH_GUIDE } from './records/familysearch.js';
 import { FI_ARCHIVES_GUIDE } from './records/fi-archives.js';
 import { FINDAGRAVE_GUIDE } from './records/findagrave.js';
 import { GNIS_GUIDE } from './records/gnis.js';
+import { GRPL_GUIDE } from './records/grpl.js';
 import { HATHI_GUIDE } from './records/hathi.js';
 import { HI_ARCHIVES_GUIDE } from './records/hi-archives.js';
 import { IN_ARCHIVES_GUIDE } from './records/in-archives.js';
@@ -106,11 +107,12 @@ export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
   NPS_NRHP_GUIDE,
   FAMILYSEARCH_GUIDE,
 
-  // State archives (21)
+  // State archives (22)
   CA_ARCHIVES_GUIDE,
   CALVIN_BANNER_GUIDE,
   DE_ARCHIVES_GUIDE,
   DIGITAL_COMMONWEALTH_GUIDE,
+  GRPL_GUIDE,
   HI_ARCHIVES_GUIDE,
   IN_ARCHIVES_GUIDE,
   KY_ARCHIVES_GUIDE,

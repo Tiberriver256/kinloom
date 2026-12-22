@@ -62,7 +62,7 @@ afterEach(async () => {
 });
 
 describe('record command registry and discovery', () => {
-  it('registers all 47 native TypeScript commands plus 2 embedded guide-only commands with zero legacy scripts', () => {
+  it('registers all 48 native TypeScript commands plus 2 embedded guide-only commands with zero legacy scripts', () => {
     const nativeCommands = RECORD_COMMAND_SPECS.filter((spec) => spec.kind === 'native')
       .map((spec) => spec.command)
       .sort();
@@ -84,6 +84,7 @@ describe('record command registry and discovery', () => {
       'fi-archives',
       'findagrave',
       'gnis',
+      'grpl',
       'hathi',
       'hi-archives',
       'in-archives',
@@ -121,8 +122,8 @@ describe('record command registry and discovery', () => {
       'yearbooks',
     ]);
     expect(guideOnlyCommands).toEqual(['blm-glo', 'cyndis-list']);
-    expect(RECORD_COMMAND_SPECS).toHaveLength(49);
-    expect(EMBEDDED_GUIDES).toHaveLength(56);
+    expect(RECORD_COMMAND_SPECS).toHaveLength(50);
+    expect(EMBEDDED_GUIDES).toHaveLength(57);
 
     for (const spec of RECORD_COMMAND_SPECS) {
       const guide = resolveEmbeddedGuide(spec.command);
@@ -137,6 +138,8 @@ describe('record command registry and discovery', () => {
     expect(isRecordCommand('familysearch')).toBe(true);
     expect(resolveRecordCommand('fs')?.command).toBe('familysearch');
     expect(resolveRecordCommand('familysearch')?.interactiveAuth).toBe(true);
+    expect(isRecordCommand('grpl')).toBe(true);
+    expect(resolveRecordCommand('grpl')?.interactiveAuth).toBe(true);
     expect(isRecordCommand('ia')).toBe(true);
     expect(isRecordCommand('archive-org')).toBe(true);
     expect(isRecordCommand('yb')).toBe(true);
@@ -173,7 +176,7 @@ describe('embedded guides and help rendering', () => {
     expect(iaHelp).toContain('Aliases: kinloom ia');
   });
 
-  it('formats a grouped help catalog containing all 49 record commands', () => {
+  it('formats a grouped help catalog containing all 50 record commands', () => {
     const catalog = formatRecordCommandsHelp();
     expect(catalog).toContain('Federal & general record archives:');
     expect(catalog).toContain('State archives:');
@@ -264,7 +267,7 @@ describe('help vs subcommand routing, native dispatch, and telemetry', () => {
     }
   });
 
-  it('dispatches all 47 native TypeScript commands (plus ia, yb, and fs aliases) with zero uv/python3 spawns', async () => {
+  it('dispatches all 48 native TypeScript commands (plus ia, yb, and fs aliases) with zero uv/python3 spawns', async () => {
     const tmp = await makeTempDir('kinloom-native-dispatch-');
     const telemetryFile = path.join(tmp, 'calls.jsonl');
 
@@ -292,6 +295,7 @@ describe('help vs subcommand routing, native dispatch, and telemetry', () => {
       { cmd: 'calvin-banner', expectToken: 'match-pdfs' },
       { cmd: 'de-archives', expectToken: 'search' },
       { cmd: 'digital-commonwealth', expectToken: 'search' },
+      { cmd: 'grpl', expectToken: 'auth' },
       { cmd: 'hi-archives', expectToken: 'evols' },
       { cmd: 'in-archives', expectToken: 'search' },
       { cmd: 'ky-archives', expectToken: 'cdm' },
@@ -910,8 +914,8 @@ describe('native TypeScript OCR, alias routing, and ubiquitous-language parity',
       { label: 'deprecated anchor years', regex: /\banchor years\b/i },
     ];
 
-    // Verify all 56 compiled embedded guides stay scrubbed and clean.
-    expect(EMBEDDED_GUIDES).toHaveLength(56);
+    // Verify all 57 compiled embedded guides stay scrubbed and clean.
+    expect(EMBEDDED_GUIDES).toHaveLength(57);
     for (const guide of EMBEDDED_GUIDES) {
       for (const { label, regex } of forbiddenPatterns) {
         if (

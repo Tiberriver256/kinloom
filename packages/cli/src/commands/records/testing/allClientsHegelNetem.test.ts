@@ -36,6 +36,7 @@ const DUMMY_SECRET_ENV_KEYS = [
   'KINLOOM_TOKEN',
   'KINLOOM_FAMILYSEARCH_ACCESS_TOKEN',
   'KINLOOM_FAMILYSEARCH_CLIENT_ID',
+  'KINLOOM_GRPL_COOKIE',
 ] as const;
 
 function sanitizeFlagSafeQuery(query: string): string {
@@ -149,7 +150,7 @@ const CLIENT_PROBES: Readonly<Record<string, ClientProbeProfile>> = {
     baseEnv: { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'kl_probe_fs_token_0001' },
   },
 
-  // State archives (21)
+  // State archives (22)
   'ca-archives': {
     buildArgs: (q) => ['mjc', sanitizeFlagSafeQuery(q), '--limit', '5', '--json'],
     probeArgs: ['mjc', 'Alden Mercer', '--limit', '5', '--json'],
@@ -168,6 +169,11 @@ const CLIENT_PROBES: Readonly<Record<string, ClientProbeProfile>> = {
       return ['search', '--query', q, '--from', from, '--to', to, '--limit', '5', '--json'];
     },
     probeArgs: ['search', '--query', 'Boston', '--limit', '5', '--json'],
+  },
+  grpl: {
+    buildArgs: (q) => ['search', sanitizeFlagSafeQuery(q), '--limit', '5', '--refresh', '--json'],
+    probeArgs: ['search', 'Grand Rapids City Hall', '--limit', '5', '--refresh', '--json'],
+    baseEnv: { KINLOOM_GRPL_COOKIE: 'kl_probe_grpl_cookie_0001' },
   },
   'hi-archives': {
     buildArgs: (q) => ['evols', '--query', q, '--limit', '5', '--json'],
@@ -346,6 +352,8 @@ function makeIsolatedEnv(
     XDG_CACHE_HOME: path.join(homeDir, '.cache'),
     APPDATA: path.join(homeDir, 'AppData', 'Roaming'),
     KINLOOM_FAMILYSEARCH_CONFIG_DIR: path.join(homeDir, '.config', 'kinloom', 'familysearch'),
+    KINLOOM_GRPL_CONFIG_DIR: path.join(homeDir, '.config', 'kinloom', 'grpl'),
+    KINLOOM_GRPL_CACHE_DIR: path.join(homeDir, '.cache', 'kinloom-grpl'),
     ...extraEnv,
   };
 }

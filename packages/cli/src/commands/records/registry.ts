@@ -170,7 +170,7 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     summary: 'Read-only FamilySearch Tree, sources, memories, records, and catalog lookup',
   },
 
-  // State archives (21)
+  // State archives (22)
   {
     kind: 'native',
     command: 'ca-archives',
@@ -203,6 +203,16 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     loadHandler: () =>
       import('./clients/digital-commonwealth.js').then((mod) => mod.runDigitalCommonwealthCommand),
     summary: 'Search Digital Commonwealth (Massachusetts) historical collections and items',
+  },
+  {
+    kind: 'native',
+    command: 'grpl',
+    aliases: [],
+    category: 'state-archives',
+    interactiveAuth: true,
+    loadHandler: () => import('./clients/grpl.js').then((mod) => mod.runGrplCommand),
+    summary:
+      'Search, inspect, and download Grand Rapids Public Library Digital Collections (digital.grpl.org)',
   },
   {
     kind: 'native',

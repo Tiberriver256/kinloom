@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
 import { expandHomePath } from '../../runtime/cache.js';
+import { ensurePrivateDir, isInteractiveTerminal, writePrivateJsonFile } from '../../runtime/cdp.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import {
   type FamilySearchEnv,
@@ -49,23 +50,7 @@ export function resolveBrowserProfileDir(env: NodeJS.ProcessEnv): string {
   return path.join(resolveConfigDir(env), 'chromium-profile');
 }
 
-export function isInteractiveTerminal(
-  env: NodeJS.ProcessEnv,
-  override?: (env: NodeJS.ProcessEnv) => boolean
-): boolean {
-  if (override) {
-    return override(env);
-  }
-  const ci = (env['CI'] ?? '').trim().toLowerCase();
-  if (ci === 'true' || ci === '1') {
-    return false;
-  }
-  const nonInteractive = (env['KINLOOM_NON_INTERACTIVE'] ?? '').trim().toLowerCase();
-  if (nonInteractive === 'true' || nonInteractive === '1') {
-    return false;
-  }
-  return Boolean(process.stdin.isTTY && process.stdout.isTTY);
-}
+export { ensurePrivateDir, isInteractiveTerminal };
 
 export function assertInteractiveHuman(
   env: NodeJS.ProcessEnv,
@@ -190,43 +175,8 @@ export function loadSession(env: NodeJS.ProcessEnv): StoredFamilySearchSession |
   return null;
 }
 
-export function ensurePrivateDir(dirPath: string): void {
-  fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
-  try {
-    fs.chmodSync(dirPath, 0o700);
-  } catch {
-    // Platforms without POSIX chmod semantics ignore permission updates.
-  }
-}
-
 export function saveSession(env: NodeJS.ProcessEnv, session: StoredFamilySearchSession): string {
-  const dir = resolveConfigDir(env);
-  ensurePrivateDir(dir);
-  const sessionPath = path.join(dir, 'session.json');
-  const tmpPath = path.join(dir, `.session.${process.pid}.${process.hrtime.bigint()}.tmp`);
-  const payload = `${JSON.stringify(session, null, 2)}\n`;
-  try {
-    fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    try {
-      fs.chmodSync(tmpPath, 0o600);
-    } catch {
-      // Ignore chmod failure on non-POSIX filesystems.
-    }
-    fs.renameSync(tmpPath, sessionPath);
-    try {
-      fs.chmodSync(sessionPath, 0o600);
-    } catch {
-      // Ignore chmod failure on non-POSIX filesystems.
-    }
-  } catch (err) {
-    try {
-      fs.rmSync(tmpPath, { force: true });
-    } catch {
-      // Best-effort temp cleanup.
-    }
-    throw err;
-  }
-  return sessionPath;
+  return writePrivateJsonFile(resolveSessionPath(env), session);
 }
 
 export function clearSession(

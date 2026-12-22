@@ -1872,7 +1872,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
             path.join(workDir, 'mp-abort'),
           ],
           { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: multipartFailFetch },
-          { multipartThresholdBytes: 256, multipartChunkBytes: 256 }
+          { multipartThresholdBytes: 256, multipartChunkBytes: 256, sleepFn: async () => {} }
         )
       ).rejects.toThrow(/Artifact upload failed with HTTP 502 on multipart part 2/);
       expect(aborted).toBe(true);
@@ -1938,7 +1938,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
             path.join(workDir, 'retry-start-fail'),
           ],
           { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: retryFetch },
-          { multipartThresholdBytes: 128, multipartChunkBytes: 128 }
+          { multipartThresholdBytes: 128, multipartChunkBytes: 128, sleepFn: async () => {} }
         )
       ).rejects.toThrow(/starting multipart upload/);
       expect(mediaAttempts).toBe(2);
@@ -1983,7 +1983,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
             path.join(workDir, 'mp-complete-fail'),
           ],
           { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: badCompleteFetch },
-          { multipartThresholdBytes: 128, multipartChunkBytes: 1_000_000 }
+          { multipartThresholdBytes: 128, multipartChunkBytes: 1_000_000, sleepFn: async () => {} }
         )
       ).rejects.toThrow(/completing multipart upload/);
 
@@ -2553,6 +2553,303 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       expect(fs.existsSync(path.join(remoteOutDir, 'epub-media', 'media', 'sidney-1925-notice.jpg'))).toBe(
         true
       );
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('retries transient HTTP 5xx and network errors on multipart and single-PUT uploads without retrying 4xx/507', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-upload-retry-'));
+    try {
+      const makeCheckAndBundle = (hash: string) => ({
+        checkJson: JSON.stringify({
+          needsRebuild: true,
+          reason: 'no_published_release',
+          currentContentHash: hash,
+          publishedContentHash: null,
+          engineVersion: '2.0.0',
+          edition: 'public',
+        }),
+        bundleJson: JSON.stringify({
+          edition: 'public',
+          bundle: {
+            schemaVersion: 1,
+            generatedAt: '2026-12-21T00:00:00Z',
+            people: [
+              {
+                id: 'p_alex',
+                slug: 'alex-mercer',
+                full_name: 'Alex Mercer',
+                given_name: 'Alex',
+                surname: 'Mercer',
+                alt_names: [],
+                sex: 'M',
+                birth_edtf: '1860',
+                death_edtf: '1930',
+                is_living: false,
+                lineage_group: 'main',
+                portrait_url: null,
+                primary_place_id: null,
+              },
+            ],
+            events: [],
+            places: [],
+            sources: [],
+            media: [],
+            narratives: [],
+            kinship: [],
+            residence_spans: [],
+          },
+          siteConfig: parseKinloomConfig({
+            site: {
+              title: 'Mercer Archive',
+              familyName: 'Mercer',
+              gedcomSourceName: 'MERCER_ARCHIVE',
+            },
+          }),
+        }),
+      });
+
+      // Case 1: Multipart start fails 502 once, part 2 fails 500 (R2 10001) then network error then 200, complete fails 504 once -> succeeds!
+      const { checkJson, bundleJson } = makeCheckAndBundle('sha256:retry-mp-ok');
+      let startCalls = 0;
+      let part2Calls = 0;
+      let completeCalls = 0;
+      let abortCalls = 0;
+      const sleepDelays: number[] = [];
+      const stderrLines: string[] = [];
+
+      const flakyMultipartFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(checkJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(bundleJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE)) {
+          startCalls += 1;
+          if (startCalls === 1) {
+            return new Response('Bad Gateway', { status: 502 });
+          }
+          return new Response(JSON.stringify({ ok: true, uploadId: 'mpu_retry_1' }), { status: 201 });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE)) {
+          if (/[?&]partNumber=2(?:&|$)/.test(url)) {
+            part2Calls += 1;
+            if (part2Calls === 1) {
+              return new Response(
+                JSON.stringify({
+                  code: 10001,
+                  message: 'We encountered an internal error. Please try again.',
+                }),
+                { status: 500 }
+              );
+            }
+            if (part2Calls === 2) {
+              throw new Error('ECONNRESET');
+            }
+          }
+          const partMatch = /partNumber=(\d+)/.exec(url);
+          const partNum = Number(partMatch?.[1] ?? '1');
+          return new Response(JSON.stringify({ ok: true, partNumber: partNum, etag: `etag-${partNum}` }), {
+            status: 200,
+          });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE)) {
+          completeCalls += 1;
+          if (completeCalls === 1) {
+            return new Response('Gateway Timeout', { status: 504 });
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE)) {
+          abortCalls += 1;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      const mpOkCode = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://mercer.example.org',
+          '--token',
+          'ci-tok',
+          '--formats',
+          'epub',
+          '--out',
+          path.join(workDir, 'mp-retry-ok'),
+          '--json',
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: () => {}, stderr: (line) => stderrLines.push(line) },
+          fetchImpl: flakyMultipartFetch,
+        },
+        {
+          multipartThresholdBytes: 4096,
+          multipartChunkBytes: 4096,
+          uploadMaxAttempts: 4,
+          uploadRetryBaseDelayMs: 100,
+          sleepFn: async (ms) => {
+            sleepDelays.push(ms);
+          },
+        }
+      );
+
+      expect(mpOkCode).toBe(EXIT_OK);
+      expect(startCalls).toBe(2);
+      expect(part2Calls).toBe(3);
+      expect(completeCalls).toBe(2);
+      expect(abortCalls).toBe(0);
+      expect(sleepDelays).toEqual([100, 100, 200, 100]);
+      expect(
+        stderrLines.some((line) => line.includes('Transient HTTP 500') && line.includes('multipart part 2'))
+      ).toBe(true);
+      expect(
+        stderrLines.some((line) => line.includes('Transient network error') && line.includes('ECONNRESET'))
+      ).toBe(true);
+
+      // Case 2: Single-artifact PUT recovers from transient HTTP 503 on attempt 2
+      let putCalls = 0;
+      const singlePutRetryFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(checkJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(bundleJson, { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+          putCalls += 1;
+          if (putCalls === 1) {
+            return new Response('Service Unavailable', { status: 503 });
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      const putOkCode = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://mercer.example.org',
+          '--token',
+          'ci-tok',
+          '--formats',
+          'epub',
+          '--out',
+          path.join(workDir, 'put-retry-ok'),
+          '--json',
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: () => {}, stderr: () => {} },
+          fetchImpl: singlePutRetryFetch,
+        },
+        {
+          multipartThresholdBytes: 50 * 1024 * 1024,
+          uploadMaxAttempts: 3,
+          uploadRetryBaseDelayMs: 50,
+          sleepFn: async () => {},
+        }
+      );
+      expect(putOkCode).toBe(EXIT_OK);
+      expect(putCalls).toBe(2);
+
+      // Case 3: Non-retryable 413 fails immediately without retrying
+      let nonRetryCalls = 0;
+      const fail413Fetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(checkJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(bundleJson, { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+          nonRetryCalls += 1;
+          return new Response('Payload Too Large', { status: 413 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://mercer.example.org',
+            '--token',
+            'ci-tok',
+            '--formats',
+            'epub',
+            '--out',
+            path.join(workDir, 'put-413'),
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: fail413Fetch },
+          { multipartThresholdBytes: 50 * 1024 * 1024, uploadMaxAttempts: 4, sleepFn: async () => {} }
+        )
+      ).rejects.toThrow(/Artifact upload failed with HTTP 413/);
+      expect(nonRetryCalls).toBe(1);
+
+      // Case 4: Exhausted network error on multipart part 2 throws clear CliValidationError and aborts cleanly
+      let netAbortCalls = 0;
+      let netPart2Calls = 0;
+      const netExhaustFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(checkJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(bundleJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true, uploadId: 'mpu_net_fail' }), { status: 201 });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE)) {
+          if (/[?&]partNumber=2(?:&|$)/.test(url)) {
+            netPart2Calls += 1;
+            throw new Error('socket hang up');
+          }
+          return new Response(JSON.stringify({ ok: true, partNumber: 1, etag: 'etag-1' }), { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE)) {
+          netAbortCalls += 1;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://mercer.example.org',
+            '--token',
+            'ci-tok',
+            '--formats',
+            'epub',
+            '--out',
+            path.join(workDir, 'mp-net-fail'),
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: netExhaustFetch },
+          {
+            multipartThresholdBytes: 4096,
+            multipartChunkBytes: 4096,
+            uploadMaxAttempts: 3,
+            sleepFn: async () => {},
+          }
+        )
+      ).rejects.toThrow(/Artifact upload failed with network error during multipart part 2.*socket hang up/);
+      expect(netPart2Calls).toBe(3);
+      expect(netAbortCalls).toBe(1);
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }
