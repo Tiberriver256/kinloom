@@ -28,13 +28,22 @@ import {
   TREE_PERSON_URL_PID_RE,
 } from './identifiers.js';
 import {
-  buildAncestryWebUrl,
+  buildMemoryItem,
+  buildScrubbedSourceItem,
+  deduplicateSourceItems,
+  finalizeAncestryResult,
+  finalizeMemoriesResult,
+  finalizePersonResult,
+  finalizeSourcesResult,
+  normalizePlaceText,
+  selectMoreSpecificPlace,
+  upsertSpouseSummary,
+} from './normalizerResultHelpers.js';
+import {
   buildGedcomXSearchQuery,
-  buildMemoriesWebUrl,
   buildPersonWebUrl,
   buildRecordsSearchHint,
   buildSearchWebUrl,
-  buildSourcesWebUrl,
   collectSearchWarnings,
   extractSourceMemoryId,
 } from './searchQuery.js';
@@ -139,53 +148,7 @@ const NAME_PART_ORDER: Readonly<Record<string, number>> = {
   suffix: 3,
 };
 
-const GENERIC_COUNTRY_PLACES = new Set([
-  'united states',
-  'united states of america',
-  'usa',
-  'u.s.a.',
-  'u.s.',
-  'us',
-  'canada',
-  'mexico',
-  'united kingdom',
-  'great britain',
-  'england',
-  'scotland',
-  'wales',
-  'ireland',
-  'northern ireland',
-  'germany',
-  'france',
-  'italy',
-  'spain',
-  'portugal',
-  'netherlands',
-  'the netherlands',
-  'holland',
-  'belgium',
-  'switzerland',
-  'austria',
-  'poland',
-  'sweden',
-  'norway',
-  'denmark',
-  'finland',
-  'russia',
-  'ukraine',
-  'czechia',
-  'czech republic',
-  'hungary',
-  'greece',
-  'australia',
-  'new zealand',
-  'china',
-  'japan',
-  'india',
-  'brazil',
-  'argentina',
-  'south africa',
-]);
+export { deduplicateSourceItems, normalizePlaceText, selectMoreSpecificPlace };
 
 export function normalizeMemoryType(
   rawResourceType: string | null,
@@ -546,41 +509,6 @@ function promoteExtDataDatesOnFacts(
   return next;
 }
 
-export function normalizePlaceText(raw: string | null): string | null {
-  if (!raw) {
-    return null;
-  }
-  const segments = raw
-    .split(',')
-    .map((part) => collapseWhitespace(part))
-    .filter((part) => part.length > 0);
-  return segments.length > 0 ? segments.join(', ') : null;
-}
-
-export function selectMoreSpecificPlace(
-  displayPlace: string | null,
-  factPlace: string | null
-): string | null {
-  const cleanDisplay = normalizePlaceText(displayPlace);
-  const cleanFact = normalizePlaceText(factPlace);
-  if (!cleanDisplay) {
-    return cleanFact;
-  }
-  if (!cleanFact) {
-    return cleanDisplay;
-  }
-  const displaySegments = cleanDisplay.split(', ');
-  const factSegments = cleanFact.split(', ');
-  if (
-    displaySegments.length === 1 &&
-    GENERIC_COUNTRY_PLACES.has(cleanDisplay.toLowerCase()) &&
-    factSegments.length > 1
-  ) {
-    return cleanFact;
-  }
-  return cleanDisplay;
-}
-
 export function selectMostSpecificFactPlace(facts: readonly FsFactSummary[]): string | null {
   let best: string | null = null;
   let bestSegments = 0;
@@ -851,25 +779,17 @@ export function normalizePersonResponse(
     if (!relPid || relPid === targetPid) {
       return;
     }
-    const existing = spousesMap.get(relPid);
-    if (existing) {
-      spousesMap.set(relPid, {
-        ...existing,
-        marriage_date: existing.marriage_date ?? marriage.date,
-        marriage_place: selectMoreSpecificPlace(existing.marriage_place, marriage.place),
-      });
-      return;
-    }
     const meta = relativeMetaByPid.get(relPid);
-    spousesMap.set(relPid, {
-      pid: relPid,
-      name: meta?.name ?? null,
-      relationship: 'spouse',
-      living: meta?.living ?? null,
-      lifespan: meta?.lifespan ?? null,
-      marriage_date: marriage.date,
-      marriage_place: marriage.place,
-    });
+    upsertSpouseSummary(
+      spousesMap,
+      {
+        pid: relPid,
+        name: meta?.name ?? null,
+        living: meta?.living ?? null,
+        lifespan: meta?.lifespan ?? null,
+      },
+      marriage
+    );
   };
 
   for (const rel of root ? readRecordArray(root['childAndParentsRelationships']) : []) {
@@ -899,24 +819,23 @@ export function normalizePersonResponse(
     }
   }
 
-  return {
-    ok: true,
-    id: targetPid,
-    pid: targetPid,
-    name: extractPersonName(target),
-    gender: extractPersonGender(target),
-    living,
-    living_warning: living ? FAMILYSEARCH_LIVING_WARNING : null,
-    lifespan: display ? readNonEmptyString(display['lifespan']) : null,
-    birth,
-    death,
-    facts,
-    parents: [...parentsMap.values()],
-    spouses: [...spousesMap.values()],
-    children: [...childrenMap.values()],
-    url: buildPersonWebUrl(env, targetPid),
-    transport,
-  };
+  return finalizePersonResult(
+    {
+      pid: targetPid,
+      name: extractPersonName(target),
+      gender: extractPersonGender(target),
+      living,
+      lifespan: display ? readNonEmptyString(display['lifespan']) : null,
+      birth,
+      death,
+      facts,
+      parents: [...parentsMap.values()],
+      spouses: [...spousesMap.values()],
+      children: [...childrenMap.values()],
+      transport,
+    },
+    env
+  );
 }
 
 const SOURCE_PLACEHOLDER_TITLE_RE = /^(?:<\s*unknown\s*>|unknown|\(untitled source\))[\s,.;:-]*$/i;
@@ -1006,98 +925,6 @@ export function resolveSourceTitle(
     extractFallbackTitleFromLocator(ark, url, memoryId) ??
     '(untitled source)'
   );
-}
-
-function normalizeSourceUrlForDedupe(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    const cleanPath = parsed.pathname.replace(/\/+$/, '') || '/';
-    const sortedParams = [...parsed.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b));
-    const query = new URLSearchParams(sortedParams).toString();
-    return `${parsed.origin.toLowerCase()}${cleanPath}${query ? `?${query}` : ''}`;
-  } catch {
-    return rawUrl.trim().toLowerCase();
-  }
-}
-
-function mergeDuplicateSourceItem(existing: FsSourceItem, incoming: FsSourceItem): FsSourceItem {
-  const seenNotes = new Set(existing.notes.map((n) => collapseWhitespace(n).toLowerCase()));
-  const mergedNotes = [...existing.notes];
-  for (const note of incoming.notes) {
-    const key = collapseWhitespace(note).toLowerCase();
-    if (key && !seenNotes.has(key)) {
-      seenNotes.add(key);
-      mergedNotes.push(note);
-    }
-  }
-  return {
-    id: existing.id,
-    title: existing.title,
-    citation: existing.citation ?? incoming.citation,
-    url: existing.url ?? incoming.url,
-    ark: existing.ark ?? incoming.ark,
-    memory_id: existing.memory_id ?? incoming.memory_id,
-    notes: mergedNotes,
-    modified: existing.modified ?? incoming.modified,
-  };
-}
-
-export function deduplicateSourceItems(items: readonly FsSourceItem[]): FsSourceItem[] {
-  const deduped: FsSourceItem[] = [];
-  const indexByLocatorTitle = new Map<string, number[]>();
-  const seenUnlocated = new Set<string>();
-
-  for (const item of items) {
-    const normTitle = collapseWhitespace(item.title).toLowerCase();
-    const normCitation = item.citation ? collapseWhitespace(item.citation).toLowerCase() : '';
-    const locator = item.ark
-      ? `ark:${item.ark.toLowerCase()}`
-      : item.memory_id
-        ? `mem:${item.memory_id.toLowerCase()}`
-        : item.url
-          ? `url:${normalizeSourceUrlForDedupe(item.url)}`
-          : null;
-
-    if (locator === null) {
-      const notesKey = item.notes.map((n) => collapseWhitespace(n).toLowerCase()).join('\0');
-      const key = `${normTitle}\0${normCitation}\0${notesKey}`;
-      if (seenUnlocated.has(key)) {
-        continue;
-      }
-      seenUnlocated.add(key);
-      deduped.push(item);
-      continue;
-    }
-
-    const bucketKey = `${locator}\0${normTitle}`;
-    const candidateIndices = indexByLocatorTitle.get(bucketKey);
-    let merged = false;
-    if (candidateIndices) {
-      for (const idx of candidateIndices) {
-        const existing = deduped[idx];
-        if (!existing) {
-          continue;
-        }
-        const existingCitation = existing.citation ? collapseWhitespace(existing.citation).toLowerCase() : '';
-        if (existingCitation === normCitation || !existingCitation || !normCitation) {
-          deduped[idx] = mergeDuplicateSourceItem(existing, item);
-          merged = true;
-          break;
-        }
-      }
-    }
-    if (!merged) {
-      const nextIdx = deduped.length;
-      deduped.push(item);
-      if (candidateIndices) {
-        candidateIndices.push(nextIdx);
-      } else {
-        indexByLocatorTitle.set(bucketKey, [nextIdx]);
-      }
-    }
-  }
-
-  return deduped;
 }
 
 const SOURCE_METADATA_API_PATH_RE = /\/platform\/sources\/descriptions\/[^/?#]+(?:\/|$)/i;
@@ -1279,29 +1106,21 @@ export function normalizeSourcesResponse(
         ? new Date(modifiedRaw).toISOString()
         : readNonEmptyString(modifiedRaw);
 
-    rawItems.push({
-      id,
-      title: scrubSsnText(title),
-      citation: scrubNullableSsnText(citation),
-      url: resolvedUrl,
-      ark,
-      memory_id: memoryId,
-      notes: notes.map((note) => scrubSsnText(note)),
-      modified,
-    });
+    rawItems.push(
+      buildScrubbedSourceItem({
+        id,
+        title,
+        citation,
+        url: resolvedUrl,
+        ark,
+        memory_id: memoryId,
+        notes,
+        modified,
+      })
+    );
   }
 
-  const items = deduplicateSourceItems(rawItems);
-  const sources = items.slice(0, limit);
-  return {
-    ok: true,
-    pid,
-    total: items.length,
-    truncated: sources.length < items.length,
-    sources,
-    url: buildSourcesWebUrl(env, pid),
-    transport,
-  };
+  return finalizeSourcesResult(rawItems, pid, limit, env, transport);
 }
 
 export function parseStrictAscendancyNumber(raw: unknown): number | null {
@@ -1359,19 +1178,7 @@ export function normalizeAncestryResponse(
     });
   }
 
-  ancestors.sort((a, b) => a.ascendancy_number - b.ascendancy_number);
-  const containsLiving = ancestors.some((a) => a.living);
-
-  return {
-    ok: true,
-    pid,
-    generations,
-    contains_living: containsLiving,
-    living_warning: containsLiving ? FAMILYSEARCH_LIVING_WARNING : null,
-    ancestors,
-    url: buildAncestryWebUrl(env, pid),
-    transport,
-  };
+  return finalizeAncestryResult(ancestors, pid, generations, env, transport);
 }
 
 function isNonBinaryMemoryPath(rawUrl: string): boolean {
@@ -1471,36 +1278,22 @@ export function normalizeMemoriesResponse(
       readLinkHref(links, 'memory') ??
       `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/memories/memory/${encodeURIComponent(id)}`;
 
-    allItems.push({
-      id,
-      title: readLocalizedText(desc['titles']) ?? '(untitled memory)',
-      media_type: mediaType,
-      content_type: contentType,
-      url: pageUrl,
-      artifact_url: artifactUrl,
-      thumbnail_url: thumbnailUrl,
-      width: meta.width,
-      height: meta.height,
-      size: meta.size,
-      filename: meta.filename,
-      description: readLocalizedText(desc['descriptions']),
-    });
+    allItems.push(
+      buildMemoryItem({
+        id,
+        title: readLocalizedText(desc['titles']),
+        media_type: mediaType,
+        content_type: contentType,
+        url: pageUrl,
+        artifact_url: artifactUrl,
+        thumbnail_url: thumbnailUrl,
+        meta,
+        description: readLocalizedText(desc['descriptions']),
+      })
+    );
   }
 
-  const filtered =
-    filterType === 'all' ? allItems : allItems.filter((item) => item.media_type === filterType);
-  const memories = filtered.slice(0, limit);
-
-  return {
-    ok: true,
-    pid,
-    filter_type: filterType,
-    total: filtered.length,
-    truncated: memories.length < filtered.length,
-    memories,
-    url: buildMemoriesWebUrl(env, pid),
-    transport,
-  };
+  return finalizeMemoriesResult(allItems, pid, filterType, limit, env, transport);
 }
 
 export function extractArtifactUrlFromMemoryPayload(payload: unknown): string | null {

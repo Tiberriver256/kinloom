@@ -1,6 +1,5 @@
 import {
   collectSourceLocatorCandidates,
-  deduplicateSourceItems,
   extractArtifactMetadataFields,
   extractFacts,
   extractNameFromForm,
@@ -10,14 +9,12 @@ import {
   normalizeMemoriesResponse,
   normalizeMemoryType,
   normalizePersonResponse,
-  normalizePlaceText,
   normalizeSourcesResponse,
   parseStrictAscendancyNumber,
   readBinaryCandidateUrl,
   resolveSourceTitle,
   selectMemoryArtifactUrl,
   selectMemoryThumbnailUrl,
-  selectMoreSpecificPlace,
   selectMostSpecificFactPlace,
 } from './gedcomxNormalizers.js';
 import {
@@ -26,19 +23,22 @@ import {
   readNonEmptyString,
   readRecord,
   readRecordArray,
-  scrubNullableSsnText,
-  scrubSsnText,
   shortFactType,
 } from './identifiers.js';
 import {
-  buildAncestryWebUrl,
-  buildMemoriesWebUrl,
-  buildPersonWebUrl,
-  buildSourcesWebUrl,
-} from './searchQuery.js';
+  buildMemoryItem,
+  buildScrubbedSourceItem,
+  finalizeAncestryResult,
+  finalizeMemoriesResult,
+  finalizePersonResult,
+  finalizeSourcesResult,
+  normalizePlaceText,
+  selectMoreSpecificPlace,
+  upsertSpouseSummary,
+} from './normalizerResultHelpers.js';
+import { buildPersonWebUrl } from './searchQuery.js';
 import {
   FAMILYSEARCH_ENDPOINTS,
-  FAMILYSEARCH_LIVING_WARNING,
   type FamilySearchAuthMode,
   type FamilySearchEnv,
   FamilySearchError,
@@ -257,21 +257,7 @@ function addServiceSpouse(
   if (!meta) {
     return;
   }
-  const existing = map.get(meta.pid);
-  if (existing) {
-    map.set(meta.pid, {
-      ...existing,
-      marriage_date: existing.marriage_date ?? marriage.date,
-      marriage_place: selectMoreSpecificPlace(existing.marriage_place, marriage.place),
-    });
-    return;
-  }
-  map.set(meta.pid, {
-    ...meta,
-    relationship: 'spouse',
-    marriage_date: marriage.date,
-    marriage_place: marriage.place,
-  });
+  upsertSpouseSummary(map, meta, marriage);
 }
 
 function addServiceRelatedPerson(
@@ -428,24 +414,23 @@ export function normalizeServicePersonResponse(
     addServiceRelatedPerson(childrenMap, child, targetPid, 'child');
   }
 
-  return {
-    ok: true,
-    id: targetPid,
-    pid: targetPid,
-    name: extractServicePersonName(personNode),
-    gender: normalizeGenderLabel(personNode['gender'] ?? details['gender']),
-    living,
-    living_warning: living ? FAMILYSEARCH_LIVING_WARNING : null,
-    lifespan,
-    birth,
-    death,
-    facts,
-    parents: [...parentsMap.values()],
-    spouses: [...spousesMap.values()],
-    children: [...childrenMap.values()],
-    url: buildPersonWebUrl(env, targetPid),
-    transport,
-  };
+  return finalizePersonResult(
+    {
+      pid: targetPid,
+      name: extractServicePersonName(personNode),
+      gender: normalizeGenderLabel(personNode['gender'] ?? details['gender']),
+      living,
+      lifespan,
+      birth,
+      death,
+      facts,
+      parents: [...parentsMap.values()],
+      spouses: [...spousesMap.values()],
+      children: [...childrenMap.values()],
+      transport,
+    },
+    env
+  );
 }
 
 export function normalizeServiceSourcesResponse(
@@ -539,29 +524,21 @@ export function normalizeServiceSourcesResponse(
     const ark = locator.ark;
     const memoryId = locator.memoryId;
     const title = resolveSourceTitle(rawTitle, citation, ark, resolvedUrl, memoryId);
-    normalizedItems.push({
-      id,
-      title: scrubSsnText(title),
-      citation: scrubNullableSsnText(citation),
-      url: resolvedUrl,
-      ark,
-      memory_id: memoryId,
-      notes: notes.map((note) => scrubSsnText(note)),
-      modified,
-    });
+    normalizedItems.push(
+      buildScrubbedSourceItem({
+        id,
+        title,
+        citation,
+        url: resolvedUrl,
+        ark,
+        memory_id: memoryId,
+        notes,
+        modified,
+      })
+    );
   }
 
-  const items = deduplicateSourceItems(normalizedItems);
-  const sources = items.slice(0, limit);
-  return {
-    ok: true,
-    pid,
-    total: items.length,
-    truncated: sources.length < items.length,
-    sources,
-    url: buildSourcesWebUrl(env, pid),
-    transport,
-  };
+  return finalizeSourcesResult(normalizedItems, pid, limit, env, transport);
 }
 
 export function normalizeServiceAncestryResponse(
@@ -645,19 +622,7 @@ export function normalizeServiceAncestryResponse(
     });
   }
 
-  ancestors.sort((a, b) => a.ascendancy_number - b.ascendancy_number);
-  const containsLiving = ancestors.some((a) => a.living);
-
-  return {
-    ok: true,
-    pid,
-    generations,
-    contains_living: containsLiving,
-    living_warning: containsLiving ? FAMILYSEARCH_LIVING_WARNING : null,
-    ancestors,
-    url: buildAncestryWebUrl(env, pid),
-    transport,
-  };
+  return finalizeAncestryResult(ancestors, pid, generations, env, transport);
 }
 
 export function normalizeServiceMemoriesResponse(
@@ -719,34 +684,20 @@ export function normalizeServiceMemoriesResponse(
       (memoryLink ? readNonEmptyString(memoryLink['href']) : null) ??
       `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/memories/memory/${encodeURIComponent(id)}`;
 
-    allItems.push({
-      id,
-      title: readLocalizedText(item['title'] ?? item['titles']) ?? '(untitled memory)',
-      media_type: mediaType,
-      content_type: contentType,
-      url: pageUrl,
-      artifact_url: artifactUrl,
-      thumbnail_url: thumbnailUrl,
-      width: meta.width,
-      height: meta.height,
-      size: meta.size,
-      filename: meta.filename,
-      description: readLocalizedText(item['description'] ?? item['descriptions']),
-    });
+    allItems.push(
+      buildMemoryItem({
+        id,
+        title: readLocalizedText(item['title'] ?? item['titles']),
+        media_type: mediaType,
+        content_type: contentType,
+        url: pageUrl,
+        artifact_url: artifactUrl,
+        thumbnail_url: thumbnailUrl,
+        meta,
+        description: readLocalizedText(item['description'] ?? item['descriptions']),
+      })
+    );
   }
 
-  const filtered =
-    filterType === 'all' ? allItems : allItems.filter((item) => item.media_type === filterType);
-  const memories = filtered.slice(0, limit);
-
-  return {
-    ok: true,
-    pid,
-    filter_type: filterType,
-    total: filtered.length,
-    truncated: memories.length < filtered.length,
-    memories,
-    url: buildMemoriesWebUrl(env, pid),
-    transport,
-  };
+  return finalizeMemoriesResult(allItems, pid, filterType, limit, env, transport);
 }
