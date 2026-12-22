@@ -32,8 +32,10 @@ Check verified Kinloom software updates, undo updates with rollback checkpoints,
 2. Select **Check for Updates** to look for verified releases and run safety checks (read-only; changes nothing).
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
 4. Keep **Save a backup checkpoint before updating** checked (local rollback only), confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, leave **Patch updates only (recommended)** for bug and security fixes. Or pick **Minor & patch updates** (adds new features) or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**. That label refers to a local rollback snapshot of core structured archive records only (not photos, stories, recipes, or comments, and not an off-site backup).
-6. Under **Safety Checkpoints & Rollback**, select **Restore v…** then **Confirm Restore v…** beside a checkpoint to undo an update. By default, this leaves recent photos, stories, recipes, and comments intact. Leave **Also restore family archive data to snapshot r…** unchecked unless data was corrupted (overwrites newer edits).
+5. Under **Automatic Update Policy**, leave **Patch updates only (recommended)** for bug and security fixes, or pick **Minor & patch updates** (adds new features) or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
+6. Under **Safety Checkpoints & Rollback**, select **Restore v…** then **Confirm Restore v…** beside a checkpoint to undo an update. Leave **Also restore family archive data to snapshot r…** unchecked unless data was corrupted (overwrites newer edits).
+
+**Always create a data backup checkpoint before updating** refers to a local rollback snapshot of core structured archive records only (not photos, stories, recipes, or comments, and not an off-site backup). By default, restoring a checkpoint leaves recent photos, stories, recipes, and comments intact.
 
 ## Copy-ready note for your hosting helper
 

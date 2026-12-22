@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  computeFleschKincaidGradeLevel,
+  countSyllables,
   lintUserGuidePage,
   readImageDimensions,
   runUserGuideCheck,
@@ -590,5 +592,241 @@ ${longCallout}
       knownRoutes,
     });
     expect(mediaGlossedIssues.filter((i) => i.rule === 'user-guide/unglossed-term')).toEqual([]);
+  });
+
+  it('enforces per-step word limits (user-guide/step-word-max > 45 error, user-guide/step-word-target 36-45 warning)', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    // 36 words -> advisory warning only (exact lower boundary)
+    const warnStep =
+      'Open the top bar and pick **Tree** to view your shared lines. Pick **List**, **Chart**, or **Loom** to match the size of the branch on your screen, then choose a relative card to inspect their facts.';
+    // 47 words -> blocking error
+    const failStep =
+      'Open the top bar and pick **Tree** to view your shared lines. Pick **List**, **Chart**, or **Loom** to match the size of the branch on your screen. Then choose a relative card, check their birth date, review their notes, and pick **Clear focus** to reset the view.';
+
+    const page = VALID_PAGE.replace('In the top bar, select **Tree**.', warnStep).replace(
+      'Choose **List**, **Chart**, or **Loom**.',
+      failStep
+    );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: page,
+      rootDir: dir,
+      knownRoutes,
+    });
+
+    const stepErrors = issues.filter((i) => i.severity === 'error' && i.rule === 'user-guide/step-word-max');
+    const stepWarnings = issues.filter(
+      (i) => i.severity === 'warning' && i.rule === 'user-guide/step-word-target'
+    );
+
+    expect(stepErrors).toHaveLength(1);
+    expect(stepErrors[0]?.message).toContain('Step 2 has 47 words (max 45');
+    expect(stepErrors[0]?.line).toBe(20);
+
+    expect(stepWarnings).toHaveLength(1);
+    expect(stepWarnings[0]?.message).toContain('Step 1 has 36 words (target <= 35; max 45)');
+    expect(stepWarnings[0]?.line).toBe(19);
+
+    // Passing fixture (VALID_PAGE has <= 10 words per step)
+    const cleanIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: VALID_PAGE,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(
+      cleanIssues.filter(
+        (i) => i.rule === 'user-guide/step-word-max' || i.rule === 'user-guide/step-word-target'
+      )
+    ).toEqual([]);
+  });
+
+  it('computes deterministic syllables and Flesch-Kincaid Grade Level scores', () => {
+    expect(countSyllables('cat')).toBe(1);
+    expect(countSyllables('tree')).toBe(1);
+    expect(countSyllables('family')).toBe(3);
+    expect(countSyllables('archive')).toBe(2);
+    expect(countSyllables('administration')).toBe(5);
+    expect(countSyllables('unsubscribe')).toBe(3);
+
+    const simple = computeFleschKincaidGradeLevel(['Open the tree. Pick a name. Read the note.']);
+    expect(simple.totalSentences).toBe(3);
+    expect(simple.totalWords).toBe(9);
+    expect(simple.gradeLevel).toBeLessThan(3);
+
+    const dense = computeFleschKincaidGradeLevel([
+      'Administrators configure organizational authentication documentation and automated cryptographic notification verification parameters.',
+    ]);
+    expect(dense.totalSentences).toBe(1);
+    expect(dense.gradeLevel).toBeGreaterThan(15);
+
+    const empty = computeFleschKincaidGradeLevel(['']);
+    expect(empty.gradeLevel).toBe(0);
+  });
+
+  it('emits advisory page-level FKGL warnings (never errors), excludes bolded UI labels and tables, and enforces the minimum word floor', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    // Passing fixture (VALID_PAGE)
+    const passIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: VALID_PAGE,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(
+      passIssues.filter(
+        (i) => i.rule === 'user-guide/page-fkgl-max' || i.rule === 'user-guide/page-fkgl-target'
+      )
+    ).toEqual([]);
+
+    // Advisory target warning fixture (FKGL between 10.0 and 10.99, >= 50 non-bold words)
+    const warningPage = VALID_PAGE.replace(
+      'View how generations connect across your archive using a list, chart, or loom layout.',
+      'Explore multigenerational connections across your historical archive using list, chart, or loom layouts.'
+    )
+      .replace(
+        'In the top bar, select **Tree**.',
+        'Open the navigation toolbar and select **Tree** to view the layout.'
+      )
+      .replace(
+        'Choose **List**, **Chart**, or **Loom**.',
+        'Evaluate **List**, **Chart**, or **Loom** layouts depending on generational breadth and branching.'
+      )
+      .replace(
+        'Switch between **Direct Line** and **Full Tree**.',
+        'Switch between **Direct Line** and **Full Tree** configurations whenever reviewing distant relatives.'
+      )
+      .replace(
+        'Select any relative card to open the **Focus Drawer**.',
+        'Select any biographical summary card to inspect the **Focus Drawer** panel.'
+      )
+      .replace(
+        'Select **Clear focus** to reset the view.',
+        'Select **Clear focus** to restore the default orientation across your family archive.'
+      );
+
+    const warnIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: warningPage,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(warnIssues.filter((i) => i.severity === 'error')).toEqual([]);
+    expect(warnIssues.filter((i) => i.rule === 'user-guide/page-fkgl-max')).toEqual([]);
+    const targetWarnings = warnIssues.filter(
+      (i) => i.severity === 'warning' && i.rule === 'user-guide/page-fkgl-target'
+    );
+    expect(targetWarnings).toHaveLength(1);
+    expect(targetWarnings[0]?.message).toContain('advisory; target < 10.0');
+
+    // High-FKGL fixture (FKGL >= 11.0) -> advisory warning only, NOT a blocking error
+    const highFkglPage = warningPage
+      .replace(
+        'Drag inside the **Overview** minimap to move across wide branches.',
+        'Reposition the navigational viewport continuously across multidimensional genealogical configurations.'
+      )
+      .replace(
+        'Collapsed sibling groups show an **Other children** badge.',
+        'Consolidated collateral descendant clusters automatically indicate supplementary biographical relationships.'
+      );
+
+    const highFkglIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: highFkglPage,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(highFkglIssues.filter((i) => i.severity === 'error')).toEqual([]);
+    const maxWarnings = highFkglIssues.filter(
+      (i) => i.severity === 'warning' && i.rule === 'user-guide/page-fkgl-max'
+    );
+    expect(maxWarnings).toHaveLength(1);
+    expect(maxWarnings[0]?.message).toContain('advisory; target < 10.0, high >= 11.0');
+
+    // Bolded UI labels with multi-syllable words do not trigger FKGL warnings
+    const withLongUiLabels = VALID_PAGE.replace(
+      'In the top bar, select **Tree**.',
+      'Open **Archival Hardcover Book Publishing Administration** and select **Live Prepress Spread Configuration**.'
+    ).replace(
+      'Choose **List**, **Chart**, or **Loom**.',
+      'Check **Automatic Cryptographic Notification Verification Parameters** and **Organizational Authentication Settings**.'
+    );
+    const uiLabelIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: withLongUiLabels,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(
+      uiLabelIssues.filter(
+        (i) => i.rule === 'user-guide/page-fkgl-max' || i.rule === 'user-guide/page-fkgl-target'
+      )
+    ).toEqual([]);
+
+    // Short page below the 50-word floor does not trigger FKGL warnings even with dense words
+    const shortDensePage = `---
+title: Explore the Family Tree
+description: Switch tree layouts and inspect lineage details.
+part: 2
+audience: Everyone
+optionalFeature: false
+route: /tree
+screenshot: family-tree.png
+---
+
+# Explore the Family Tree
+
+Inspect multidimensional genealogical configurations.
+
+![Family Tree chart view showing toolbar toggles and lineage branches](/images/family-tree.png)
+
+## Switch views
+
+1. Open **Tree** authentication parameters.
+2. Evaluate organizational documentation.
+3. Verify cryptographic synchronization.
+4. Confirm configurational standardization.
+
+## Related tasks
+
+- [Welcome to your family archive](/getting-started/welcome)
+- [Add family members and change roles](/admin/members-and-roles)
+`;
+    const shortIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: shortDensePage,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(
+      shortIssues.filter(
+        (i) => i.rule === 'user-guide/page-fkgl-max' || i.rule === 'user-guide/page-fkgl-target'
+      )
+    ).toEqual([]);
+
+    // Tables with dense technical terms do not trigger page-fkgl-max
+    const withDenseTable = VALID_PAGE.replace(
+      '## Switch views and trace a line',
+      `## Compare layout parameters
+
+| Parameter | Description |
+| --- | --- |
+| **Multidimensionality** | Organizational computational configurational parameterization documentation verification. |
+| **Synchronization** | Automated cryptographic notification authentication initialization specifications. |
+
+## Switch views and trace a line`
+    );
+    const tableIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: withDenseTable,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(tableIssues.filter((i) => i.rule === 'user-guide/page-fkgl-max')).toEqual([]);
   });
 });

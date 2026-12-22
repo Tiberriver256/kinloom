@@ -22,8 +22,17 @@ Configure the weekly family summary email schedule, delivery provider, sender de
 2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email**. Set **Schedule timezone (IANA)** (region timezone name, such as `America/New_York`), **Delivery day**, and **Delivery hour (0-23)**.
 3. Set **Delivery provider** (`resend` or `cloudflare_email`), then enter your **Sender display name**, **Sender email address**, and optional **Reply-to email address**.
 4. Set **AI research batch policy** to `require_review` (default, holds unreviewed AI research batches until an editor marks them reviewed) or `include_all`.
-5. Select **Set** or **Replace** to store a write-only secret, or **Clear** to remove an optional one. Supported fields include **Resend API key (write-only fallback)** (service access credential) for sending email. For delivery status, set **Resend Svix webhook secret (write-only fallback)** (automated delivery notification secret). You can also configure **Unsubscribe HMAC secret** (tamper-proof signing key) and **Previous unsubscribe HMAC secret (rotation)**.
+5. Select **Set** or **Replace** to store a write-only secret from the table below, or select **Clear** to remove an optional one.
 6. Select **Save Weekly Family Updates Email Settings** to apply your changes, or **Reset Changes** to discard unsaved edits.
+
+## Write-only secret fields
+
+| Field | Purpose |
+| --- | --- |
+| **Resend API key (write-only fallback)** | Service access credential for sending email through Resend. |
+| **Resend Svix webhook secret (write-only fallback)** | Automated delivery notification secret for tracking email delivery status. |
+| **Unsubscribe HMAC secret** | Tamper-proof signing key for unsubscribe links in weekly emails. |
+| **Previous unsubscribe HMAC secret (rotation)** | Prior signing key kept temporarily during rotation so recent unsubscribe links keep working. |
 
 <Callout type="tip">
 Leave already-configured write-only secret fields untouched when updating schedule or sender settings. Stored secrets stay hidden after saving and remain active unless you replace or clear them.

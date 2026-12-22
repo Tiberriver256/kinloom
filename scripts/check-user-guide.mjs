@@ -467,8 +467,13 @@ function extractProseText(node) {
   return '';
 }
 
-function extractSentenceProseText(node) {
+export const MIN_FKGL_WORDS = 50;
+
+function extractSentenceProseText(node, { excludeStrong = false } = {}) {
   if (!node || typeof node !== 'object') {
+    return '';
+  }
+  if (excludeStrong && node.type === 'strong') {
     return '';
   }
   if (node.type === 'inlineCode') {
@@ -487,7 +492,17 @@ function extractSentenceProseText(node) {
     return node.value;
   }
   if (Array.isArray(node.children)) {
-    return node.children.map(extractSentenceProseText).join('');
+    const separator =
+      node.type === 'listItem' ||
+      node.type === 'list' ||
+      node.type === 'blockquote' ||
+      node.type === 'mdxJsxFlowElement'
+        ? ' '
+        : '';
+    return node.children
+      .map((child) => extractSentenceProseText(child, { excludeStrong }))
+      .filter(Boolean)
+      .join(separator);
   }
   return '';
 }
@@ -531,15 +546,85 @@ function collectDisabledBodyLines(bodyLines) {
   return disabled;
 }
 
-function countWords(text) {
+function extractWords(text) {
   const cleaned = text
     .replace(/`[^`]*`/g, 'Code')
     .replace(/https?:\/\/\S+/g, 'link')
     .trim();
   if (!cleaned) {
-    return 0;
+    return [];
   }
-  return cleaned.split(/\s+/).filter((token) => /[A-Za-z0-9]/.test(token)).length;
+  return cleaned.split(/\s+/).filter((token) => /[A-Za-z0-9]/.test(token));
+}
+
+function countWords(text) {
+  return extractWords(text).length;
+}
+
+/**
+ * Deterministic zero-dependency English syllable heuristic for readability scoring.
+ */
+export function countSyllables(rawWord) {
+  const word = String(rawWord ?? '')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+  if (!word) {
+    return 1;
+  }
+  if (word.length <= 3) {
+    return 1;
+  }
+  const trimmed = word.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').replace(/^y/, '');
+  const vowelGroups = trimmed.match(/[aeiouy]{1,2}/g);
+  return Math.max(1, vowelGroups ? vowelGroups.length : 1);
+}
+
+/**
+ * Computes Flesch-Kincaid Grade Level over non-table prose blocks using the same
+ * sentence splitting and word tokenization as the guide prose linter.
+ */
+export function computeFleschKincaidGradeLevel(proseBlocks) {
+  let totalWords = 0;
+  let totalSentences = 0;
+  let totalSyllables = 0;
+
+  for (const block of proseBlocks) {
+    for (const sentence of splitSentences(block)) {
+      const words = extractWords(sentence);
+      if (words.length === 0) {
+        continue;
+      }
+      totalSentences += 1;
+      totalWords += words.length;
+      for (const word of words) {
+        totalSyllables += countSyllables(word);
+      }
+    }
+  }
+
+  if (totalSentences === 0 || totalWords === 0) {
+    return {
+      totalWords: 0,
+      totalSentences: 0,
+      totalSyllables: 0,
+      wordsPerSentence: 0,
+      syllablesPerWord: 0,
+      gradeLevel: 0,
+    };
+  }
+
+  const wordsPerSentence = totalWords / totalSentences;
+  const syllablesPerWord = totalSyllables / totalWords;
+  const gradeLevel = 0.39 * wordsPerSentence + 11.8 * syllablesPerWord - 15.59;
+
+  return {
+    totalWords,
+    totalSentences,
+    totalSyllables,
+    wordsPerSentence,
+    syllablesPerWord,
+    gradeLevel,
+  };
 }
 
 function splitSentences(text) {
@@ -950,7 +1035,31 @@ export function lintUserGuidePage({
     }
   });
 
-  // 3b. Sentence length checks across all non-table MDX prose surfaces (advisory warnings to preserve natural plain-English copy)
+  // 3b. Sentence length checks and page-level FKGL readability across non-table MDX prose surfaces
+  const relatedTasksRanges = [];
+  for (let i = 0; i < topLevel.length; i += 1) {
+    const node = topLevel[i];
+    if (
+      node.type === 'heading' &&
+      node.depth === 2 &&
+      extractNodeText(node).trim().toLowerCase() === 'related tasks'
+    ) {
+      const startLine = node.position?.start?.line ?? 1;
+      let endLine = Infinity;
+      for (let j = i + 1; j < topLevel.length; j += 1) {
+        if (topLevel[j].type === 'heading' && topLevel[j].depth <= 2) {
+          endLine = (topLevel[j].position?.start?.line ?? Infinity) - 1;
+          break;
+        }
+      }
+      relatedTasksRanges.push({ startLine, endLine });
+    }
+  }
+  const isInsideRelatedTasks = (lineInBody) =>
+    relatedTasksRanges.some((range) => lineInBody >= range.startLine && lineInBody <= range.endLine);
+
+  const pageProseBlocks = [];
+
   const checkProseSentences = (proseText, line, surfaceLabel) => {
     for (const sentence of splitSentences(proseText)) {
       const words = countWords(sentence);
@@ -988,6 +1097,12 @@ export function lintUserGuidePage({
       const proseText = extractSentenceProseText(node).trim();
       if (proseText) {
         checkProseSentences(proseText, nodeLine, 'Callout');
+        if (!isInsideRelatedTasks(startLineInBody)) {
+          const fkglText = extractSentenceProseText(node, { excludeStrong: true }).trim();
+          if (fkglText) {
+            pageProseBlocks.push(fkglText);
+          }
+        }
       }
       return;
     }
@@ -1026,8 +1141,36 @@ export function lintUserGuidePage({
     const proseText = extractSentenceProseText(node).trim();
     if (proseText) {
       checkProseSentences(proseText, nodeLine, surfaceLabel);
+      if (!isInsideRelatedTasks(startLineInBody)) {
+        const fkglText = extractSentenceProseText(node, { excludeStrong: true }).trim();
+        if (fkglText) {
+          pageProseBlocks.push(fkglText);
+        }
+      }
     }
   });
+
+  const readability = computeFleschKincaidGradeLevel(pageProseBlocks);
+  if (readability.totalSentences > 0 && readability.totalWords >= MIN_FKGL_WORDS) {
+    const fkglDisplay = readability.gradeLevel.toFixed(2);
+    const wpsDisplay = readability.wordsPerSentence.toFixed(1);
+    const spwDisplay = readability.syllablesPerWord.toFixed(2);
+    if (readability.gradeLevel >= 11.0) {
+      add(
+        'warning',
+        'user-guide/page-fkgl-max',
+        bodyLineOffset + 1,
+        `Page readability is FKGL ${fkglDisplay} (advisory; target < 10.0, high >= 11.0; ${wpsDisplay} words/sentence, ${spwDisplay} syllables/word). Consider shortening long sentences where clarity allows without dropping domain terms or safety caveats.`
+      );
+    } else if (readability.gradeLevel >= 10.0) {
+      add(
+        'warning',
+        'user-guide/page-fkgl-target',
+        bodyLineOffset + 1,
+        `Page readability is FKGL ${fkglDisplay} (advisory; target < 10.0; ${wpsDisplay} words/sentence, ${spwDisplay} syllables/word).`
+      );
+    }
+  }
 
   if (fm.optionalFeature === true && optionalFeatureCount !== 1) {
     add(
@@ -1190,19 +1333,18 @@ export function lintUserGuidePage({
       continue;
     }
 
-    // Look for an ordered list within this H2 section before the next H2
-    let sectionOrderedList = null;
+    // Look for ordered lists within this H2 section before the next H2
+    const sectionOrderedLists = [];
     for (let j = i + 1; j < topLevel.length; j += 1) {
       if (topLevel[j].type === 'heading' && topLevel[j].depth <= 2) {
         break;
       }
       if (topLevel[j].type === 'list' && topLevel[j].ordered === true) {
-        sectionOrderedList = topLevel[j];
-        break;
+        sectionOrderedLists.push(topLevel[j]);
       }
     }
 
-    if (sectionOrderedList) {
+    if (sectionOrderedLists.length > 0) {
       foundProcedure = true;
       if (!BANNED_PROCEDURE_HEADINGS.has(headingLower)) {
         const firstWordMatch = /^([A-Za-z]+)/.exec(headingText);
@@ -1216,22 +1358,51 @@ export function lintUserGuidePage({
           );
         }
       }
-      const steps = sectionOrderedList.children ?? [];
-      const listLine = bodyLineOffset + (sectionOrderedList.position?.start?.line ?? 1);
-      if (steps.length > 8) {
-        add(
-          'error',
-          'user-guide/step-count-max',
-          listLine,
-          `Procedure '${headingText}' has ${steps.length} steps (hard max 8; split into a second task page).`
-        );
-      } else if (steps.length < 4 || steps.length > 7) {
-        add(
-          'warning',
-          'user-guide/step-count-range',
-          listLine,
-          `Procedure '${headingText}' has ${steps.length} steps (target 5–7; warn at <4 or >7).`
-        );
+      for (const sectionOrderedList of sectionOrderedLists) {
+        const steps = sectionOrderedList.children ?? [];
+        const listLine = bodyLineOffset + (sectionOrderedList.position?.start?.line ?? 1);
+        if (steps.length > 8) {
+          add(
+            'error',
+            'user-guide/step-count-max',
+            listLine,
+            `Procedure '${headingText}' has ${steps.length} steps (hard max 8; split into a second task page).`
+          );
+        } else if (steps.length < 4 || steps.length > 7) {
+          add(
+            'warning',
+            'user-guide/step-count-range',
+            listLine,
+            `Procedure '${headingText}' has ${steps.length} steps (target 5–7; warn at <4 or >7).`
+          );
+        }
+
+        for (let stepIdx = 0; stepIdx < steps.length; stepIdx += 1) {
+          const step = steps[stepIdx];
+          const stepStartLineInBody =
+            step.position?.start?.line ?? sectionOrderedList.position?.start?.line ?? 1;
+          if (disabledBodyLines.has(stepStartLineInBody)) {
+            continue;
+          }
+          const stepLine = bodyLineOffset + stepStartLineInBody;
+          const stepText = extractSentenceProseText(step).trim();
+          const stepWords = countWords(stepText);
+          if (stepWords > 45) {
+            add(
+              'error',
+              'user-guide/step-word-max',
+              stepLine,
+              `Procedure '${headingText}' Step ${stepIdx + 1} has ${stepWords} words (max 45; target <= 35). Split extra actions or move reference details outside the step.`
+            );
+          } else if (stepWords >= 36) {
+            add(
+              'warning',
+              'user-guide/step-word-target',
+              stepLine,
+              `Procedure '${headingText}' Step ${stepIdx + 1} has ${stepWords} words (target <= 35; max 45).`
+            );
+          }
+        }
       }
     }
   }
