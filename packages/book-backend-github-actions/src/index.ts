@@ -13,7 +13,19 @@ import {
   type BookBackendTriggerRequest,
   type BookBackendTriggerResult,
   type BookPublishingBackend,
+  buildBookBackendSetupReport,
+  buildBookBackendTriggerFailure,
+  buildBookBackendTriggerHttpFailure,
+  buildErrorBookBackendHealthReport,
+  buildLiveBookBackendHealthReport,
+  buildLiveBookBackendScheduleState,
+  buildUnconfiguredBookBackendHealthReport,
+  deriveLiveBookBackendHealthStatus,
   evaluateBookBackendChangeCheck,
+  evaluateBookBackendTriggerSkip,
+  hasBookPluginVersionDrift,
+  hasLiveBookContentHashDrift,
+  LIVE_BOOK_BACKEND_CAPABILITIES,
 } from '@kinloom/core';
 import {
   DEFAULT_BOOK_PUBLISH_CRON,
@@ -268,12 +280,7 @@ export function createGitHubActionsBookBackend(
     kind: 'github-actions',
     displayName: 'GitHub Actions Scheduled Publisher',
     version,
-    capabilities: {
-      supportsLiveHealth: true,
-      supportsSchedule: true,
-      supportsManualTrigger: true,
-      supportsDeploymentSync: true,
-    },
+    capabilities: LIVE_BOOK_BACKEND_CAPABILITIES,
 
     async checkForChanges(ctx: BookBackendContext): Promise<BookBackendChangeCheckResult> {
       return evaluateBookBackendChangeCheck(ctx, false);
@@ -284,28 +291,19 @@ export function createGitHubActionsBookBackend(
       request?: BookBackendTriggerRequest
     ): Promise<BookBackendTriggerResult> {
       if (!owner || !repo || !githubToken) {
-        return {
-          accepted: false,
-          status: 'failed',
-          runId: null,
-          runUrl: null,
-          message:
-            'GitHub Actions backend is not configured (missing owner, repo, or GitHub token in Site Admin).',
-          triggeredAt: ctx.nowIso,
-        };
+        return buildBookBackendTriggerFailure(
+          ctx,
+          'GitHub Actions backend is not configured (missing owner, repo, or GitHub token in Site Admin).'
+        );
       }
       const force = Boolean(request?.force);
-      const changeCheck = evaluateBookBackendChangeCheck(ctx, force);
-      if (!changeCheck.needsRebuild) {
-        return {
-          accepted: false,
-          status: 'skipped_unchanged',
-          runId: null,
-          runUrl: null,
-          message:
-            'Books are already up to date with the current archive content hash. Pass force=true to rebuild anyway.',
-          triggeredAt: ctx.nowIso,
-        };
+      const skipped = evaluateBookBackendTriggerSkip(ctx, {
+        force,
+        message:
+          'Books are already up to date with the current archive content hash. Pass force=true to rebuild anyway.',
+      });
+      if (skipped) {
+        return skipped;
       }
 
       const fetchFn = resolveFetch(ctx);
@@ -325,14 +323,7 @@ export function createGitHubActionsBookBackend(
         }),
       });
       if (!response.ok) {
-        return {
-          accepted: false,
-          status: 'failed',
-          runId: null,
-          runUrl: null,
-          message: `GitHub Actions workflow_dispatch failed with HTTP ${response.status}.`,
-          triggeredAt: ctx.nowIso,
-        };
+        return buildBookBackendTriggerHttpFailure(ctx, 'GitHub Actions workflow_dispatch', response.status);
       }
 
       return {
@@ -347,43 +338,33 @@ export function createGitHubActionsBookBackend(
 
     async getSchedule(ctx: BookBackendContext): Promise<BookBackendScheduleState> {
       if (!owner || !repo || !githubToken) {
-        return {
-          supported: true,
+        return buildLiveBookBackendScheduleState({
           enabled: false,
           cron: defaultCron,
-          timezone: 'UTC',
           description: 'GitHub Actions backend is not configured yet.',
           lastRunAt: ctx.lastBuildAt,
-          nextRunAt: null,
           source: workflowPath,
-        };
+        });
       }
       const file = await fetchWorkflowFile(ctx);
       if (!file) {
-        return {
-          supported: true,
+        return buildLiveBookBackendScheduleState({
           enabled: false,
           cron: defaultCron,
-          timezone: 'UTC',
           description: `Workflow file ${workflowPath} has not been installed yet. Run Sync Deployment to create it.`,
           lastRunAt: ctx.lastBuildAt,
-          nextRunAt: null,
           source: workflowPath,
-        };
+        });
       }
       const parsed = parseBookPublishWorkflowYaml(file.content);
-      return {
-        supported: true,
+      return buildLiveBookBackendScheduleState({
         enabled: parsed.scheduleEnabled,
         cron: parsed.cron ?? defaultCron,
-        timezone: 'UTC',
-        description: parsed.scheduleEnabled
-          ? `Scheduled via GitHub Actions (${parsed.cron ?? defaultCron} UTC).`
-          : 'GitHub Actions schedule is paused (manual admin dispatch still works).',
+        providerLabel: 'GitHub Actions',
+        pausedDescription: 'GitHub Actions schedule is paused (manual admin dispatch still works).',
         lastRunAt: ctx.lastBuildAt,
-        nextRunAt: null,
         source: workflowPath,
-      };
+      });
     },
 
     async updateSchedule(
@@ -409,47 +390,31 @@ export function createGitHubActionsBookBackend(
           : 'chore(books): pause GitHub Actions book publish schedule',
       });
 
-      return {
-        supported: true,
+      return buildLiveBookBackendScheduleState({
         enabled: validated.enabled,
         cron: validated.cron,
         timezone: validated.timezone,
-        description: validated.enabled
-          ? `Scheduled via GitHub Actions (${validated.cron} ${validated.timezone}).`
-          : 'GitHub Actions schedule is paused (manual admin dispatch still works).',
+        providerLabel: 'GitHub Actions',
+        pausedDescription: 'GitHub Actions schedule is paused (manual admin dispatch still works).',
         lastRunAt: ctx.lastBuildAt,
-        nextRunAt: null,
         source: workflowPath,
-      };
+      });
     },
 
     async getHealth(ctx: BookBackendContext): Promise<BookBackendHealthReport> {
-      const contentHashDrift =
-        ctx.publishedContentHash === null || ctx.publishedContentHash !== ctx.currentContentHash;
+      const contentHashDrift = hasLiveBookContentHashDrift(ctx);
       if (!owner || !repo || !githubToken) {
-        return {
+        return buildUnconfiguredBookBackendHealthReport(ctx, {
           backendId: GITHUB_ACTIONS_BOOK_BACKEND_ID,
           backendKind: 'github-actions',
-          status: 'unconfigured',
-          monitored: true,
           summary: 'GitHub Actions backend is missing repository or token configuration.',
-          checkedAt: ctx.nowIso,
-          lastBuildAt: ctx.lastBuildAt,
-          lastBuildStatus: ctx.lastBuildStatus,
-          lastBuildUrl: null,
-          contentHashDrift,
-          pluginVersionDrift: false,
-          deployedPluginVersion: null,
-          expectedPluginVersion: ctx.pluginVersion,
-          checks: [
-            {
-              id: 'github-config',
-              label: 'GitHub Repository & Token',
-              status: 'fail',
-              detail: 'Configure GitHub owner, repository, and access token in Site Admin.',
-            },
-          ],
-        };
+          check: {
+            id: 'github-config',
+            label: 'GitHub Repository & Token',
+            status: 'fail',
+            detail: 'Configure GitHub owner, repository, and access token in Site Admin.',
+          },
+        });
       }
 
       try {
@@ -459,7 +424,7 @@ export function createGitHubActionsBookBackend(
         ]);
         const parsed = workflowFile ? parseBookPublishWorkflowYaml(workflowFile.content) : null;
         const deployedVersion = parsed?.pluginVersion ?? null;
-        const pluginVersionDrift = deployedVersion !== ctx.pluginVersion;
+        const pluginVersionDrift = hasBookPluginVersionDrift(deployedVersion, ctx.pluginVersion);
         const latestStatus = latestRun ? mapGitHubRunToBuildStatus(latestRun) : ctx.lastBuildStatus;
         const checks: BookBackendSetupCheck[] = [
           {
@@ -488,59 +453,39 @@ export function createGitHubActionsBookBackend(
           },
         ];
 
-        const status =
-          !workflowFile || latestStatus === 'failed'
-            ? 'unhealthy'
-            : pluginVersionDrift || contentHashDrift
-              ? 'degraded'
-              : 'healthy';
+        const status = deriveLiveBookBackendHealthStatus({
+          unhealthy: !workflowFile || latestStatus === 'failed',
+          contentHashDrift,
+          pluginVersionDrift,
+        });
 
-        return {
+        return buildLiveBookBackendHealthReport(ctx, {
           backendId: GITHUB_ACTIONS_BOOK_BACKEND_ID,
           backendKind: 'github-actions',
           status,
-          monitored: true,
           summary:
             status === 'healthy'
               ? 'GitHub Actions book publishing backend is healthy and up to date.'
               : status === 'degraded'
                 ? 'GitHub Actions backend is reachable, with pending content rebuild or workflow version sync.'
                 : 'GitHub Actions backend requires attention (missing workflow or failed last run).',
-          checkedAt: ctx.nowIso,
-          lastBuildAt: latestRun?.updatedAt ?? ctx.lastBuildAt,
+          lastBuildAt: latestRun?.updatedAt,
           lastBuildStatus: latestStatus,
-          lastBuildUrl: latestRun?.htmlUrl ?? null,
+          lastBuildUrl: latestRun?.htmlUrl,
           contentHashDrift,
           pluginVersionDrift,
           deployedPluginVersion: deployedVersion,
-          expectedPluginVersion: ctx.pluginVersion,
           checks,
-        };
+        });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return {
+        return buildErrorBookBackendHealthReport(ctx, {
           backendId: GITHUB_ACTIONS_BOOK_BACKEND_ID,
           backendKind: 'github-actions',
-          status: 'unhealthy',
-          monitored: true,
-          summary: `GitHub Actions health probe failed: ${message}`,
-          checkedAt: ctx.nowIso,
-          lastBuildAt: ctx.lastBuildAt,
-          lastBuildStatus: ctx.lastBuildStatus,
-          lastBuildUrl: null,
-          contentHashDrift,
-          pluginVersionDrift: false,
-          deployedPluginVersion: null,
-          expectedPluginVersion: ctx.pluginVersion,
-          checks: [
-            {
-              id: 'github-api',
-              label: 'GitHub API Reachability',
-              status: 'fail',
-              detail: message,
-            },
-          ],
-        };
+          error,
+          summaryPrefix: 'GitHub Actions health probe failed',
+          checkId: 'github-api',
+          checkLabel: 'GitHub API Reachability',
+        });
       }
     },
 
@@ -631,17 +576,13 @@ export function createGitHubActionsBookBackend(
         }
       }
 
-      const ready = checks.every((check) => check.status !== 'fail');
-      return {
+      return buildBookBackendSetupReport(ctx, {
         backendId: GITHUB_ACTIONS_BOOK_BACKEND_ID,
         backendKind: 'github-actions',
-        ready,
-        summary: ready
-          ? 'GitHub Actions book publishing backend is fully configured and ready.'
-          : 'GitHub Actions book publishing setup has items requiring attention.',
-        checkedAt: ctx.nowIso,
         checks,
-      };
+        readySummary: 'GitHub Actions book publishing backend is fully configured and ready.',
+        notReadySummary: 'GitHub Actions book publishing setup has items requiring attention.',
+      });
     },
 
     async syncDeployment(
