@@ -156,21 +156,18 @@ function buildSyntheticLargeBundle(personCount: number, livingCount: number): Ar
 describe('Lightweight status readiness and linear compiler regressions', () => {
   it('verifies admin and member status route handlers contain zero compileArchivalBook calls', () => {
     const dir = path.dirname(fileURLToPath(import.meta.url));
-    const source = fs.readFileSync(path.join(dir, 'httpRoutes.ts'), 'utf8');
+    const adminSource = fs.readFileSync(path.join(dir, 'adminRoutes.ts'), 'utf8');
 
-    const adminStart = source.indexOf('pathPrefix: BOOK_PUBLISHING_STATUS_ROUTE');
-    const adminEnd = source.indexOf('pathPrefix: BOOK_PUBLISHING_COMPILE_ROUTE', adminStart);
+    const adminStart = adminSource.indexOf('pathPrefix: BOOK_PUBLISHING_STATUS_ROUTE');
+    const adminEnd = adminSource.indexOf('pathPrefix: BOOK_PUBLISHING_COMPILE_ROUTE', adminStart);
     expect(adminStart).toBeGreaterThan(-1);
     expect(adminEnd).toBeGreaterThan(adminStart);
-    const adminStatusBlock = source.slice(adminStart, adminEnd);
+    const adminStatusBlock = adminSource.slice(adminStart, adminEnd);
     expect(adminStatusBlock).not.toContain('compileArchivalBook(');
 
-    const memberStart = source.indexOf('pathPrefix: BOOK_PUBLISHING_MEMBER_STATUS_ROUTE');
-    const memberEnd = source.indexOf('pathPrefix: BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE', memberStart);
-    expect(memberStart).toBeGreaterThan(-1);
-    expect(memberEnd).toBeGreaterThan(memberStart);
-    const memberStatusBlock = source.slice(memberStart, memberEnd);
-    expect(memberStatusBlock).not.toContain('compileArchivalBook(');
+    const memberStatusSource = fs.readFileSync(path.join(dir, 'memberStatusRoute.ts'), 'utf8');
+    expect(memberStatusSource).toContain('pathPrefix: BOOK_PUBLISHING_MEMBER_STATUS_ROUTE');
+    expect(memberStatusSource).not.toContain('compileArchivalBook(');
   });
 
   it('computes admin and member status readiness on a 1,200-person archive in <250ms with readiness: null on admin and resolveEffectiveLiving enforced', async () => {
