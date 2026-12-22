@@ -4,6 +4,7 @@ import {
   parseSingleCulinaryQuantity,
   type RecipeIngredientParts,
   scaleRecipeServingsLabel,
+  splitCulinaryRange,
   type UiRecipeCardSide,
   type UiRecipeIngredient,
 } from '../../lib/recipesModel.js';
@@ -85,9 +86,9 @@ export function parseCulinaryAmountForAgreement(quantity: string): number | null
   if (!trimmed) {
     return null;
   }
-  const rangeMatch = /^(.+?)\s*[-–]\s*(.+)$/.exec(trimmed);
-  if (rangeMatch) {
-    const right = parseSingleCulinaryQuantity(rangeMatch[2] ?? '');
+  const range = splitCulinaryRange(trimmed);
+  if (range) {
+    const right = parseSingleCulinaryQuantity(range.right);
     if (right !== null) {
       return right;
     }

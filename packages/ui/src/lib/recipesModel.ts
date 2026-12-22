@@ -419,17 +419,51 @@ function formatScaledNumber(value: number): string {
   return Number(value.toFixed(2)).toString();
 }
 
+export interface CulinaryRangeParts {
+  readonly left: string;
+  readonly separator: '-' | '–';
+  readonly right: string;
+}
+
+/**
+ * Splits a trimmed culinary quantity range (e.g. `"4-5"` or `"1 – 1½"`) at its
+ * first hyphen or en-dash separator in linear time without regex backtracking.
+ */
+export function splitCulinaryRange(trimmed: string): CulinaryRangeParts | null {
+  const hyphenIndex = trimmed.indexOf('-', 1);
+  const enDashIndex = trimmed.indexOf('–', 1);
+  let separatorIndex = -1;
+  if (hyphenIndex !== -1 && enDashIndex !== -1) {
+    separatorIndex = Math.min(hyphenIndex, enDashIndex);
+  } else {
+    separatorIndex = hyphenIndex !== -1 ? hyphenIndex : enDashIndex;
+  }
+  if (separatorIndex <= 0 || separatorIndex >= trimmed.length - 1) {
+    return null;
+  }
+  const left = trimmed.slice(0, separatorIndex).trim();
+  const right = trimmed.slice(separatorIndex + 1).trim();
+  if (!left || !right) {
+    return null;
+  }
+  return {
+    left,
+    separator: trimmed[separatorIndex] === '–' ? '–' : '-',
+    right,
+  };
+}
+
 export function scaleRecipeQuantity(quantity: string, factor: number): string {
   const trimmed = quantity.trim();
   if (!trimmed || !Number.isFinite(factor) || factor <= 0 || factor === 1) {
     return trimmed;
   }
-  const rangeMatch = /^(.+?)\s*([-–])\s*(.+)$/.exec(trimmed);
-  if (rangeMatch) {
-    const left = parseSingleCulinaryQuantity(rangeMatch[1] ?? '');
-    const right = parseSingleCulinaryQuantity(rangeMatch[3] ?? '');
+  const range = splitCulinaryRange(trimmed);
+  if (range) {
+    const left = parseSingleCulinaryQuantity(range.left);
+    const right = parseSingleCulinaryQuantity(range.right);
     if (left !== null && right !== null) {
-      return `${formatScaledNumber(left * factor)}${rangeMatch[2]}${formatScaledNumber(right * factor)}`;
+      return `${formatScaledNumber(left * factor)}${range.separator}${formatScaledNumber(right * factor)}`;
     }
   }
   const single = parseSingleCulinaryQuantity(trimmed);
@@ -453,8 +487,7 @@ export interface RecipeServingsFormatOptions {
   readonly inflectUnit?: ((unit: string, quantity: string) => string) | undefined;
 }
 
-const LEADING_SERVINGS_QUANTITY_RE =
-  /^(\d+\s+\d+\/\d+|\d+[⅛¼⅓⅜½⅝⅔¾⅞]|\d+(?:\.\d+)?|\d+\/\d+|[⅛¼⅓⅜½⅝⅔¾⅞])\s+(.*)$/;
+const LEADING_SERVINGS_QUANTITY_RE = /^(\d+(?:\s+\d+\/\d+|[⅛¼⅓⅜½⅝⅔¾⅞]|\.\d+|\/\d+)?|[⅛¼⅓⅜½⅝⅔¾⅞])\s+/;
 
 export function scaleRecipeServingsLabel(
   servings: string,
@@ -472,7 +505,7 @@ export function scaleRecipeServingsLabel(
   const leadMatch = LEADING_SERVINGS_QUANTITY_RE.exec(trimmed);
   if (leadMatch) {
     const rawQty = leadMatch[1] ?? '';
-    const rawNoun = (leadMatch[2] ?? '').trim();
+    const rawNoun = trimmed.slice(leadMatch[0].length).trim();
     const scaledQty = shouldScale ? scaleRecipeQuantity(rawQty, factor) : rawQty;
     const noun = options.inflectUnit ? options.inflectUnit(rawNoun, scaledQty) : rawNoun;
     return `${scaledQty}\u00A0${noun}`;
