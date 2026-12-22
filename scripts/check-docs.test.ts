@@ -560,7 +560,7 @@ describe('scripts/check-docs.mjs', () => {
 
   it('extracts plugin registries from source files and passes parity when plugin-api-reference.md matches', () => {
     const repoDir = createTempRepo({
-      'packages/server/src/http/router.ts': [
+      'packages/server/src/http/pluginRouting.ts': [
         'export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [',
         "  '/api/health',",
         "  '/api/bootstrap',",
@@ -607,7 +607,7 @@ describe('scripts/check-docs.mjs', () => {
 
   it('flags missing entries, obsolete entries, and stale counts in plugin-api-reference.md', () => {
     const repoDir = createTempRepo({
-      'packages/server/src/http/router.ts': [
+      'packages/server/src/http/pluginRouting.ts': [
         'export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [',
         "  '/api/health',",
         "  '/api/bootstrap',",
@@ -641,14 +641,14 @@ describe('scripts/check-docs.mjs', () => {
         file: 'docs/developers/plugin-api-reference.md',
         line: 3,
         message:
-          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' is missing '/api/bootstrap' from 'RESERVED_SERVER_ROUTE_PREFIXES' (packages/server/src/http/router.ts).",
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' is missing '/api/bootstrap' from 'RESERVED_SERVER_ROUTE_PREFIXES' (packages/server/src/http/pluginRouting.ts).",
       },
       {
         rule: 'obsolete-plugin-registry-entry',
         file: 'docs/developers/plugin-api-reference.md',
         line: 3,
         message:
-          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' lists obsolete entry '/api/legacy' not present in 'RESERVED_SERVER_ROUTE_PREFIXES' (packages/server/src/http/router.ts).",
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' lists obsolete entry '/api/legacy' not present in 'RESERVED_SERVER_ROUTE_PREFIXES' (packages/server/src/http/pluginRouting.ts).",
       },
       {
         rule: 'stale-plugin-registry-count',
