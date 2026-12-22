@@ -96,7 +96,7 @@ Confirm that `wrangler d1 migrations list` reports zero unapplied migrations and
 
 ## Configure static GitHub Pages auto-update Pull Requests
 
-Static sites hosted on GitHub Pages without a backend receive updates through a pinned-SHA GitHub Actions workflow scaffolded by `kinloom init` (or added to an existing repository via `runStaticUpdateCommand` in `packages/cli/src/commands/update.ts`).
+Static sites hosted on GitHub Pages without a backend receive updates through a pinned-SHA GitHub Actions workflow. Scaffold it with `kinloom init`, or add it to an existing repository with `kinloom setup --mode static`.
 
 - **Workflow file:** `.github/workflows/kinloom-auto-update.yml`
 - **Schedule:** Runs weekly on Mondays at `08:00 UTC` and on manual `workflow_dispatch`.

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildStaticAutoUpdatePrBody,
   classifySemverBump,
   compareSemver,
   DEFAULT_SITE_UPDATE_POLICY,
@@ -284,48 +283,6 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
       status: statusPayload,
     });
     expect(parsedMutation.run.status).toBe('succeeded');
-  });
-
-  it('builds hobbyist-friendly static GitHub Pages auto-PR descriptions for patch, minor, and major releases', () => {
-    const minorBody = buildStaticAutoUpdatePrBody({
-      currentVersion: '0.91.0',
-      targetVersion: '0.92.0',
-      bumpKind: 'minor',
-      highlights: ['Improved mobile navigation', 'Faster search'],
-      releaseUrl: validRelease.release_url,
-      provenanceUrl: validRelease.provenance_url,
-      validationPassed: true,
-      schemaCompatible: true,
-    });
-    expect(minorBody).toContain('v0.91.0');
-    expect(minorBody).toContain('v0.92.0');
-    expect(minorBody).toContain('Revert');
-    expect(minorBody).toContain('SLSA provenance bundle');
-
-    const majorFailedBody = buildStaticAutoUpdatePrBody({
-      currentVersion: '0.92.0',
-      targetVersion: '1.0.0',
-      bumpKind: 'major',
-      highlights: [],
-      validationPassed: false,
-      schemaCompatible: false,
-      breakingNotes: 'Update custom theme tokens.',
-    });
-    expect(majorFailedBody).toContain('Major upgrade');
-    expect(majorFailedBody).toContain('Schema review required');
-    expect(majorFailedBody).toContain('Checks require attention');
-    expect(majorFailedBody).toContain('Update custom theme tokens.');
-    expect(majorFailedBody).toContain('General stability, security, and archival UI improvements.');
-
-    const patchBody = buildStaticAutoUpdatePrBody({
-      currentVersion: '0.91.0',
-      targetVersion: '0.91.1',
-      bumpKind: 'patch',
-      highlights: ['Security fix'],
-      validationPassed: true,
-      schemaCompatible: true,
-    });
-    expect(patchBody).toContain('Patch update');
   });
 
   it('enforces http(s) URL protocols in SiteUpdateReleaseInfoSchema while rejecting unsafe schemes', () => {
