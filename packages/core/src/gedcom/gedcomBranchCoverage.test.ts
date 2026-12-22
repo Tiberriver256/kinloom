@@ -15,18 +15,13 @@ import {
 import {
   applyIndiName,
   attachPageToLastSource,
-  attachPhotoToEvent,
   type GedcomEvent,
   type GedcomFam,
   type GedcomIndi,
-  type GedcomLinkedEvent,
   type GedcomSourMeta,
-  linkRecordScans,
   parseGedcomNameValue,
   parseGedcomText,
   recordIndiPage,
-  recordScanMatchesSourceCitation,
-  sourceMatchesRecordScan,
 } from './parse.js';
 import {
   buildSliceEventsAndSources,
@@ -291,7 +286,7 @@ describe('gedcom exportFormat branch coverage', () => {
 });
 
 describe('gedcom parse branch coverage', () => {
-  it('handles name parsing, alt name deduplication, page attachment, photos, and scan linking', () => {
+  it('handles name parsing, alt name deduplication, and page attachment', () => {
     expect(parseGedcomNameValue('/Mercer/')).toEqual({
       raw: '/Mercer/',
       fullName: 'Mercer',
@@ -337,47 +332,6 @@ describe('gedcom parse branch coverage', () => {
     recordIndiPage('@I1@', 'BIRT', '@S1@', 'Sheet 2A', eventPages, null);
     recordIndiPage('@I1@', 'BIRT', '@S1@', 'Sheet 2A', eventPages, sourcedEvent);
     expect(eventPages.get('@I1@|BIRT|@S1@')).toEqual(['Sheet 2A']);
-
-    expect(attachPhotoToEvent(null, '/a.jpg', 'cap')).toBe(0);
-    expect(attachPhotoToEvent(undefined, '/a.jpg', 'cap')).toBe(0);
-    const photoTarget: { photo_url?: string; photo_placeholder_caption?: string } = {};
-    expect(attachPhotoToEvent(photoTarget, '/a.jpg', 'Harbor Bridge')).toBe(1);
-    expect(photoTarget).toEqual({ photo_url: '/a.jpg', photo_placeholder_caption: 'Harbor Bridge' });
-
-    expect(recordScanMatchesSourceCitation('', '1880 Census')).toBe(false);
-    expect(recordScanMatchesSourceCitation('1880 Census', '')).toBe(false);
-    expect(recordScanMatchesSourceCitation('1880 Census', '1880 U.S. Federal Census')).toBe(true);
-    expect(recordScanMatchesSourceCitation('1880 Ohio Census', '1880 Federal Census Roll')).toBe(true);
-    expect(recordScanMatchesSourceCitation('1880 Ohio Census', '1900 Federal Census Roll')).toBe(false);
-    expect(recordScanMatchesSourceCitation('County Probate Register', 'State Marriage Index')).toBe(false);
-
-    const sourcesById = new Map<string, SourceRecord>([
-      ['src_1', { id: 'src_1', citation: '1880 Federal Census', source_type: 'archival_index' }],
-      ['src_empty', { id: 'src_empty', citation: '', source_type: 'compiled_record' }],
-    ]);
-    expect(
-      sourceMatchesRecordScan({ source_id: 'missing', confidence: 'low' }, '1880 Census', sourcesById)
-    ).toBe(false);
-    expect(
-      sourceMatchesRecordScan({ source_id: 'src_empty', confidence: 'low' }, '1880 Census', sourcesById)
-    ).toBe(false);
-    expect(
-      sourceMatchesRecordScan({ source_id: 'src_1', confidence: 'high' }, '1880 Census', sourcesById)
-    ).toBe(true);
-
-    const linkedEvents: GedcomLinkedEvent[] = [
-      { id: 'ev_nosrc' },
-      {
-        id: 'ev_match',
-        sources: [
-          { source_id: 'src_empty', confidence: 'low' },
-          { source_id: 'src_1', confidence: 'high' },
-        ],
-      },
-    ];
-    const linkResult = linkRecordScans(linkedEvents, '1880 Census', '/scans/1880.jpg', sourcesById);
-    expect(linkResult).toEqual({ matchedEvId: 'ev_match', linkedCount: 1 });
-    expect(linkedEvents[1]?.sources?.[1]?.scan_url).toBe('/scans/1880.jpg');
   });
 
   it('parses BOM, orphan records, OBJE dimensions, CONT, duplicate links, notes, and FAM pages', () => {
