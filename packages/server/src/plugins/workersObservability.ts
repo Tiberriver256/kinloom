@@ -479,7 +479,6 @@ export function createWorkersObservabilityPlugin(
   const settingsCacheTtlMs = Math.max(0, options.settingsCacheTtlMs ?? DEFAULT_SETTINGS_CACHE_TTL_MS);
   let lastHydratedAtMs: number | null = null;
   let lastHydratedStore: PluginSettingsStore | null = null;
-  let inflightHydration: Promise<void> | null = null;
 
   function readCacheClockMs(): number {
     if (options.clock) {
@@ -518,30 +517,17 @@ export function createWorkersObservabilityPlugin(
     ) {
       return;
     }
-    if (!force && inflightHydration && lastHydratedStore === store) {
-      await inflightHydration;
-      return;
-    }
-    let run: Promise<void> | null = null;
-    run = (async (): Promise<void> => {
-      try {
-        const stored = await store.getSettings(WORKERS_OBSERVABILITY_PLUGIN_ID);
-        if (stored) {
-          applyPersistedValues(stored.values);
-        }
-        lastHydratedStore = store;
-        lastHydratedAtMs = readCacheClockMs();
-      } catch {
-        // Keep last known isolate values when settings store is unavailable.
-      } finally {
-        if (inflightHydration === run) {
-          inflightHydration = null;
-        }
+    // Hydrate independently in the current request context; never share Promises across Worker requests (Error 1101).
+    try {
+      const stored = await store.getSettings(WORKERS_OBSERVABILITY_PLUGIN_ID);
+      if (stored) {
+        applyPersistedValues(stored.values);
       }
-    })();
-    lastHydratedStore = store;
-    inflightHydration = run;
-    await run;
+      lastHydratedStore = store;
+      lastHydratedAtMs = readCacheClockMs();
+    } catch {
+      // Keep last known isolate values when settings store is unavailable.
+    }
   }
 
   const settingsSchema = buildWorkersObservabilitySettingsSchema({

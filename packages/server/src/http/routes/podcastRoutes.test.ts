@@ -748,7 +748,7 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
     expect(cutoffAudioRes.status).toBe(404);
   });
 
-  it('coalesces concurrent cold podcast feed loads, isolates per-user tokens, reuses cache for audio, recovers on error, and falls back to loadActiveSnapshot', async () => {
+  it('isolates concurrent cold podcast feed loads per request, isolates per-user tokens, reuses cache for audio, recovers on error, and falls back to loadActiveSnapshot', async () => {
     const { server, ports, makeUserCookie } = await setupArchive('private');
     const user1Cookie = await makeUserCookie('relative@example.org', 'editor');
     const user2Cookie = await makeUserCookie('steward@example.org', 'admin');
@@ -762,25 +762,35 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
     expect(tok1.token).not.toBe(tok2.token);
 
     const origLoadByTypes = ports.repository.loadActiveEntitiesByTypes!.bind(ports.repository);
-    let releaseGate!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      releaseGate = resolve;
+    let loadCalls = 0;
+    let notifyFirstEntered!: () => void;
+    const firstEntered = new Promise<void>((resolve) => {
+      notifyFirstEntered = resolve;
+    });
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
     });
     const loadByTypesSpy = vi
       .spyOn(ports.repository, 'loadActiveEntitiesByTypes')
       .mockImplementation(async (types) => {
-        await gate;
+        loadCalls += 1;
+        if (loadCalls === 1) {
+          notifyFirstEntered();
+          await firstGate;
+        }
         return origLoadByTypes(types);
       });
     const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
 
-    // Concurrent cold requests with different tokens and kinds coalesce into one targeted load
+    // Concurrent cold requests with different tokens and kinds execute independently without sharing Promises
     const p1 = server.fetch(new Request(tok1.feed_url));
-    const p2 = server.fetch(new Request(`${tok2.feed_url}&kinds=biography`));
-    releaseGate();
-    const [res1, res2] = await Promise.all([p1, p2]);
-    expect(res1.status).toBe(200);
+    await firstEntered;
+    const res2 = await server.fetch(new Request(`${tok2.feed_url}&kinds=biography`));
     expect(res2.status).toBe(200);
+    releaseFirst();
+    const res1 = await p1;
+    expect(res1.status).toBe(200);
 
     const [xml1, xml2] = await Promise.all([res1.text(), res2.text()]);
     expect(xml1).toContain(encodeURIComponent(tok1.token));
@@ -793,7 +803,7 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
     expect(xml2).toContain('Sidney Jones Biography');
     expect(xml2).not.toContain('Homestead Crossing');
 
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
     expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'narrative']);
     expect(loadSnapshotSpy).not.toHaveBeenCalled();
 
@@ -811,7 +821,7 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
       )
     );
     expect(audioRes.status).toBe(206);
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
     expect(loadSnapshotSpy).not.toHaveBeenCalled();
 
     // Transient error clears in-flight promise so subsequent request succeeds

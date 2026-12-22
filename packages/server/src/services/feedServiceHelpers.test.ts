@@ -18,7 +18,6 @@ import {
   createFeedRevisionCache,
   createFeedTokenErrors,
   createFeedTokenLifecycle,
-  DEFAULT_MAX_IN_FLIGHT_FEED_LOADS,
   loadActiveFeedEntities,
   parseCommaSeparatedEnumFilter,
   resolveFeedReferenceYear,
@@ -355,14 +354,14 @@ describe('createFeedRevisionCache', () => {
     expect(snapSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('caches by (headRevisionId, referenceYear) and coalesces concurrent in-flight loads', async () => {
-    let resolveLoad:
-      | ((value: { head_revision_id: RevisionId; entities: readonly StoredEntityRow[] }) => void)
-      | undefined;
+  it('caches by (headRevisionId, referenceYear) and isolates concurrent cold loads without sharing Promises', async () => {
+    const resolvers: Array<
+      (value: { head_revision_id: RevisionId; entities: readonly StoredEntityRow[] }) => void
+    > = [];
     const loadByTypesSpy = vi.fn(
       () =>
         new Promise<{ head_revision_id: RevisionId; entities: readonly StoredEntityRow[] }>((resolve) => {
-          resolveLoad = resolve;
+          resolvers.push(resolve);
         })
     );
     const loadExtraSpy = vi.fn(async (origin: string) => `extra:${origin}`);
@@ -376,30 +375,32 @@ describe('createFeedRevisionCache', () => {
 
     const p1 = cache.load(1 as RevisionId, 2026, ORIGIN);
     const p2 = cache.load(1 as RevisionId, 2026, ORIGIN);
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
-    expect(loadExtraSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
+    expect(loadExtraSpy).toHaveBeenCalledTimes(2);
 
-    resolveLoad?.({ head_revision_id: 1 as RevisionId, entities: [] });
-    const [r1, r2] = await Promise.all([p1, p2]);
+    // Resolving Request 2 before Request 1 completes Request 2 independently without awaiting Request 1.
+    resolvers[1]?.({ head_revision_id: 1 as RevisionId, entities: [] });
+    const r2 = await p2;
+    expect(r2).toEqual({ headRevisionId: 1, referenceYear: 2026, data: `2026:extra:${ORIGIN}` });
+
+    resolvers[0]?.({ head_revision_id: 1 as RevisionId, entities: [] });
+    const r1 = await p1;
     expect(r1).toEqual({ headRevisionId: 1, referenceYear: 2026, data: `2026:extra:${ORIGIN}` });
-    expect(r2).toBe(r1);
 
-    // Subsequent call with same (headRevisionId, referenceYear) hits cache
+    // Subsequent call with same (headRevisionId, referenceYear) hits synchronous value cache.
     const r3 = await cache.load(1 as RevisionId, 2026, ORIGIN);
     expect(r3).toBe(r1);
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
-
-    // Different referenceYear triggers a fresh load
-    const p4 = cache.load(1 as RevisionId, 2020, ORIGIN);
     expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
-    resolveLoad?.({ head_revision_id: 1 as RevisionId, entities: [] });
+
+    // Different referenceYear triggers a fresh load.
+    const p4 = cache.load(1 as RevisionId, 2020, ORIGIN);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(3);
+    resolvers[2]?.({ head_revision_id: 1 as RevisionId, entities: [] });
     const r4 = await p4;
     expect(r4).toEqual({ headRevisionId: 1, referenceYear: 2020, data: `2020:extra:${ORIGIN}` });
   });
 
-  it('caps in-flight tracking at 8 entries and cleans up settled promises on resolve and reject', async () => {
-    expect(DEFAULT_MAX_IN_FLIGHT_FEED_LOADS).toBe(8);
-
+  it('isolates a rejecting cold load from concurrent and subsequent loads', async () => {
     const resolvers: Array<
       (value: { head_revision_id: RevisionId; entities: readonly StoredEntityRow[] }) => void
     > = [];
@@ -420,34 +421,22 @@ describe('createFeedRevisionCache', () => {
       buildData: ({ referenceYear }) => referenceYear,
     });
 
-    // Fill 8 distinct in-flight keys
-    const inFlight: Promise<unknown>[] = [];
-    for (let i = 1; i <= 8; i += 1) {
-      inFlight.push(cache.load(i as RevisionId, 2026));
-    }
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(8);
+    const p1 = cache.load(1 as RevisionId, 2026);
+    const p2 = cache.load(1 as RevisionId, 2026);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
 
-    // 9th distinct key is NOT stored in the in-flight map (cap = 8), so a duplicate call for key 9 starts a new load
-    const p9a = cache.load(9 as RevisionId, 2026);
-    const p9b = cache.load(9 as RevisionId, 2026);
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(10);
-
-    // Reject first load and verify cleanup allows a retry to run cleanly
+    // Reject Request 1 (simulating a cross-request error); Request 2 still resolves cleanly.
     rejectors[0]?.(new Error('transient storage error'));
-    await expect(inFlight[0]).rejects.toThrow('transient storage error');
+    await expect(p1).rejects.toThrow('transient storage error');
 
-    // Resolve remaining loads
-    for (let i = 1; i < resolvers.length; i += 1) {
-      resolvers[i]?.({ head_revision_id: (i + 1) as RevisionId, entities: [] });
-    }
-    await Promise.all([...inFlight.slice(1), p9a, p9b]);
+    resolvers[1]?.({ head_revision_id: 1 as RevisionId, entities: [] });
+    const r2 = await p2;
+    expect(r2.headRevisionId).toBe(1);
 
-    // After cleanup, key 1 can be loaded again without returning the rejected promise
-    const retryPromise = cache.load(1 as RevisionId, 2026);
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(11);
-    resolvers[resolvers.length - 1]?.({ head_revision_id: 1 as RevisionId, entities: [] });
-    const retryResult = await retryPromise;
-    expect(retryResult.headRevisionId).toBe(1);
+    // Subsequent warm call reuses the cached value without reloading.
+    const r3 = await cache.load(1 as RevisionId, 2026);
+    expect(r3).toBe(r2);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
   });
 
   it('prevents a stale slower load from overwriting a newer cached revision', async () => {

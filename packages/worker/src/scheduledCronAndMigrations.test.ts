@@ -463,7 +463,7 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
       expect(await listPluginTables(db, 'plugin_cron_demo_')).toEqual(['plugin_cron_demo_items']);
     });
 
-    it('createLazyD1PluginMigrator coalesces concurrent calls, memoizes per D1Database, and retries after failure', async () => {
+    it('createLazyD1PluginMigrator isolates concurrent cold calls per request, memoizes per D1Database, and retries after failure', async () => {
       const db = (await mf.getD1Database('DB_MIGRATOR_UNIT')) as unknown as D1Database;
       const clock = new FixedClock('2026-12-06T14:00:00Z');
       const migrator = createLazyD1PluginMigrator();
@@ -485,7 +485,7 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
       // Before core bootstrap (no plugin_migrations table), migrator fails and does NOT poison WeakSet
       await expect(migrator(db, plugins, clock)).rejects.toThrow();
 
-      // Bootstrap core schema, then invoke two concurrent calls -> both coalesce cleanly onto one run
+      // Bootstrap core schema, then invoke two concurrent cold calls -> both execute independently and converge cleanly
       await ensureD1SchemaBootstrapped(db);
       const [first, second] = await Promise.all([migrator(db, plugins, clock), migrator(db, plugins, clock)]);
       expect(first).toBe(true);

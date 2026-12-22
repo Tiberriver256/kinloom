@@ -462,21 +462,28 @@ describe('mode-aware /robots.txt and X-Robots-Tag crawler policy', () => {
     expect(notModRes.headers.get('etag')).toBe(etag);
   });
 
-  it('coalesces concurrent cold /sitemap.xml builds, recovers from transient errors, and falls back when loadActiveEntitiesByTypes is omitted', async () => {
+  it('isolates concurrent cold /sitemap.xml builds per request, caches warm responses, recovers from transient errors, and falls back when loadActiveEntitiesByTypes is omitted', async () => {
     const siteConfig = makeSiteConfig();
     const ports = createInMemoryServerPorts(siteConfig);
     const originalLoadByTypes = ports.repository.loadActiveEntitiesByTypes!.bind(ports.repository);
 
-    let releaseGate!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      releaseGate = resolve;
-    });
     let callCount = 0;
+    let notifyFirstEntered!: () => void;
+    const firstEntered = new Promise<void>((resolve) => {
+      notifyFirstEntered = resolve;
+    });
+    let rejectFirst!: (err: Error) => void;
+    const firstBlocked = new Promise<never>((_resolve, reject) => {
+      rejectFirst = reject;
+    });
     const loadByTypesSpy = vi
       .spyOn(ports.repository, 'loadActiveEntitiesByTypes')
       .mockImplementation(async (types) => {
         callCount += 1;
-        await gate;
+        if (callCount === 1) {
+          notifyFirstEntered();
+          return firstBlocked;
+        }
         return originalLoadByTypes(types);
       });
     const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
@@ -488,20 +495,26 @@ describe('mode-aware /robots.txt and X-Robots-Tag crawler policy', () => {
       mode: 'public',
     });
 
+    // Request 1 enters loadActiveEntitiesByTypes and stalls; Request 2 MUST NOT await Request 1's Promise.
     const p1 = server.fetch(new Request(`${origin}/sitemap.xml`));
-    const p2 = server.fetch(new Request(`${origin}/sitemap.xml`));
-    const p3 = server.fetch(new Request(`${origin}/sitemap.xml`));
-    releaseGate();
-    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
-    expect(r1.status).toBe(200);
+    await firstEntered;
+    const r2 = await server.fetch(new Request(`${origin}/sitemap.xml`));
     expect(r2.status).toBe(200);
-    expect(r3.status).toBe(200);
-    const [xml1, xml2, xml3] = await Promise.all([r1.text(), r2.text(), r3.text()]);
-    expect(xml1).toBe(xml2);
-    expect(xml2).toBe(xml3);
-    expect(callCount).toBe(1);
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    const xml2 = await r2.text();
+    expect(callCount).toBe(2);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
     expect(loadSnapshotSpy).not.toHaveBeenCalled();
+
+    // Rejecting stalled Request 1 isolates the failure to Request 1 only.
+    rejectFirst(new Error('Simulated terminated request I/O'));
+    const r1 = await p1;
+    expect(r1.status).toBe(500);
+
+    // Subsequent warm request hits synchronous cachedSitemap with zero entity loads.
+    const warmRes = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(warmRes.status).toBe(200);
+    expect(await warmRes.text()).toBe(xml2);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
 
     // Transient failure does not poison cache or in-flight map
     const failingPorts = createInMemoryServerPorts(siteConfig);

@@ -815,27 +815,37 @@ describe('built-in /api/calendar routes', () => {
     expect(legacyRotateRes.status).toBe(200);
   });
 
-  it('loads only person and event rows, coalesces concurrent cold calendar loads, caches across categories, recovers on error, and falls back to loadActiveSnapshot', async () => {
+  it('loads only person and event rows, isolates concurrent cold calendar loads per request, caches across categories, recovers on error, and falls back to loadActiveSnapshot', async () => {
     const { ports, server } = await setupArchive('public');
     const origLoadByTypes = ports.repository.loadActiveEntitiesByTypes!.bind(ports.repository);
-    let releaseGate!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      releaseGate = resolve;
+    let loadCalls = 0;
+    let notifyFirstEntered!: () => void;
+    const firstEntered = new Promise<void>((resolve) => {
+      notifyFirstEntered = resolve;
+    });
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
     });
     const loadByTypesSpy = vi
       .spyOn(ports.repository, 'loadActiveEntitiesByTypes')
       .mockImplementation(async (types) => {
-        await gate;
+        loadCalls += 1;
+        if (loadCalls === 1) {
+          notifyFirstEntered();
+          await firstGate;
+        }
         return origLoadByTypes(types);
       });
     const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
 
     const p1 = server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
-    const p2 = server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics?categories=birthday`));
-    releaseGate();
-    const [res1, res2] = await Promise.all([p1, p2]);
-    expect(res1.status).toBe(200);
+    await firstEntered;
+    const res2 = await server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics?categories=birthday`));
     expect(res2.status).toBe(200);
+    releaseFirst();
+    const res1 = await p1;
+    expect(res1.status).toBe(200);
 
     const [ics1, ics2] = await Promise.all([res1.text(), res2.text()]);
     expect(ics1).toContain('Sidney Jones');
@@ -846,7 +856,7 @@ describe('built-in /api/calendar routes', () => {
     expect(ics2).not.toContain('Marriage of Sidney Jones and Clara Jones');
     expect(ics2).not.toContain('Alex Garcia');
 
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
     expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'event']);
     expect(loadSnapshotSpy).not.toHaveBeenCalled();
 
@@ -858,7 +868,7 @@ describe('built-in /api/calendar routes', () => {
     const warmIcs = await warmRes.text();
     expect(warmIcs).toContain('Marriage of Sidney Jones and Clara Jones');
     expect(warmIcs).not.toContain("Sidney Jones' Birthday");
-    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
     expect(loadSnapshotSpy).not.toHaveBeenCalled();
 
     // Transient error clears in-flight promise so subsequent request succeeds

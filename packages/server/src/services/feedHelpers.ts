@@ -1,7 +1,7 @@
 /**
  * Shared helpers for tokenized server feeds (calendar ICS and podcast RSS):
  * pure query/origin/reference-year utilities, token issuance/rotation/revocation lifecycle,
- * and single-flight revision caching.
+ * and synchronous revision value caching.
  *
  * @remarks
  * Privacy state (raw vs. pre-filtered contract):
@@ -23,8 +23,6 @@ import type {
 } from '@kinloom/core';
 import { KinloomHttpError } from '../errors.js';
 import type { FeedTokenCodec } from './feedToken.js';
-
-export const DEFAULT_MAX_IN_FLIGHT_FEED_LOADS = 8;
 
 export function parseCommaSeparatedEnumFilter<T extends string>(
   raw: string | null,
@@ -210,7 +208,6 @@ export interface LoadedActiveFeedEntities {
 export interface FeedRevisionCacheConfig<TData, TContext = undefined, TExtra = undefined> {
   readonly repository: EntityReadStore;
   readonly entityTypes: readonly NonKinshipEntityType[];
-  readonly maxInFlightLoads?: number | undefined;
   readonly loadExtra?: ((context: TContext) => Promise<TExtra>) | undefined;
   readonly buildData: (params: {
     readonly entities: readonly StoredEntityRow[];
@@ -239,9 +236,7 @@ export function loadActiveFeedEntities(
 export function createFeedRevisionCache<TData, TContext = undefined, TExtra = undefined>(
   config: FeedRevisionCacheConfig<TData, TContext, TExtra>
 ): FeedRevisionCache<TData, TContext> {
-  const maxInFlightLoads = config.maxInFlightLoads ?? DEFAULT_MAX_IN_FLIGHT_FEED_LOADS;
   let cachedEntry: CachedFeedRevisionData<TData> | null = null;
-  const inFlightLoads = new Map<string, Promise<CachedFeedRevisionData<TData>>>();
 
   return {
     async load(
@@ -256,50 +251,33 @@ export function createFeedRevisionCache<TData, TContext = undefined, TExtra = un
       ) {
         return cachedEntry;
       }
-      const cacheKey = `${headRevisionId}:${referenceYear}`;
-      const existing = inFlightLoads.get(cacheKey);
-      if (existing) {
-        return existing;
-      }
+      // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
       const context = args[0] as TContext;
-      const loadPromise = (async (): Promise<CachedFeedRevisionData<TData>> => {
-        const entitiesPromise = loadActiveFeedEntities(config.repository, config.entityTypes);
-        let loaded: LoadedActiveFeedEntities;
-        let extra: TExtra;
-        if (config.loadExtra) {
-          let extraPromise: Promise<TExtra>;
-          try {
-            extraPromise = config.loadExtra(context);
-          } catch (err) {
-            entitiesPromise.catch(() => undefined);
-            throw err;
-          }
-          [loaded, extra] = await Promise.all([entitiesPromise, extraPromise]);
-        } else {
-          loaded = await entitiesPromise;
-          extra = undefined as TExtra;
+      const entitiesPromise = loadActiveFeedEntities(config.repository, config.entityTypes);
+      let loaded: LoadedActiveFeedEntities;
+      let extra: TExtra;
+      if (config.loadExtra) {
+        let extraPromise: Promise<TExtra>;
+        try {
+          extraPromise = config.loadExtra(context);
+        } catch (err) {
+          entitiesPromise.catch(() => undefined);
+          throw err;
         }
-        const entry: CachedFeedRevisionData<TData> = {
-          headRevisionId: loaded.head_revision_id,
-          referenceYear,
-          data: await config.buildData({ entities: loaded.entities, referenceYear, extra }),
-        };
-        if (cachedEntry === null || entry.headRevisionId >= cachedEntry.headRevisionId) {
-          cachedEntry = entry;
-        }
-        return entry;
-      })();
-
-      if (inFlightLoads.size < maxInFlightLoads) {
-        inFlightLoads.set(cacheKey, loadPromise);
-        const cleanup = (): void => {
-          if (inFlightLoads.get(cacheKey) === loadPromise) {
-            inFlightLoads.delete(cacheKey);
-          }
-        };
-        loadPromise.then(cleanup, cleanup);
+        [loaded, extra] = await Promise.all([entitiesPromise, extraPromise]);
+      } else {
+        loaded = await entitiesPromise;
+        extra = undefined as TExtra;
       }
-      return loadPromise;
+      const entry: CachedFeedRevisionData<TData> = {
+        headRevisionId: loaded.head_revision_id,
+        referenceYear,
+        data: await config.buildData({ entities: loaded.entities, referenceYear, extra }),
+      };
+      if (cachedEntry === null || entry.headRevisionId >= cachedEntry.headRevisionId) {
+        cachedEntry = entry;
+      }
+      return entry;
     },
   };
 }

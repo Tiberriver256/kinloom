@@ -13,7 +13,7 @@ export interface ResvgOgImageRasterizerOptions {
   readonly fontBuffers?: readonly Uint8Array[] | undefined;
 }
 
-let wasmInitPromise: Promise<void> | null = null;
+let wasmInitialized = false;
 
 interface NodeProcessWithBuiltin {
   readonly versions?: { readonly node?: string };
@@ -45,21 +45,27 @@ async function loadDefaultResvgWasmInput(): Promise<InitInput> {
 async function ensureResvgWasmInitialized(
   wasmModule?: InitInput | (() => Promise<InitInput>)
 ): Promise<void> {
-  if (!wasmInitPromise) {
-    wasmInitPromise = (async () => {
-      const input =
-        typeof wasmModule === 'function'
-          ? await wasmModule()
-          : wasmModule !== undefined
-            ? wasmModule
-            : await loadDefaultResvgWasmInput();
-      await initWasm(input);
-    })().catch((error: unknown) => {
-      wasmInitPromise = null;
-      throw error;
-    });
+  if (wasmInitialized) {
+    return;
   }
-  await wasmInitPromise;
+  const input =
+    typeof wasmModule === 'function'
+      ? await wasmModule()
+      : wasmModule !== undefined
+        ? wasmModule
+        : await loadDefaultResvgWasmInput();
+  if (wasmInitialized) {
+    return;
+  }
+  try {
+    await initWasm(input);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.includes('Already initialized')) {
+      throw error;
+    }
+  }
+  wasmInitialized = true;
 }
 
 /**

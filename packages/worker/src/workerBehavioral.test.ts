@@ -438,7 +438,7 @@ describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and stat
     ).not.toThrow();
   });
 
-  it('deduplicates concurrent cold-isolate site_runtime_config writes into a single D1 upsert', async () => {
+  it('isolates concurrent cold-isolate site_runtime_config writes per request and short-circuits warm requests', async () => {
     const mf = createMiniflareWorker({
       d1Databases: { DB: 'kinloom-behav-runtime-dedup-db' },
       r2Buckets: { MEDIA_BUCKET: 'kinloom-behav-runtime-dedup-bucket' },
@@ -455,10 +455,31 @@ describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and stat
       await applySqlScript(realDb, runtimeConfigSql);
 
       let runtimeConfigWriteCount = 0;
+      let rejectFirstWrite!: (err: Error) => void;
+      const firstWriteBlocked = new Promise<never>((_resolve, reject) => {
+        rejectFirstWrite = reject;
+      });
       const countedDb: D1Database = {
         prepare(sql: string) {
           if (sql.includes('INSERT INTO site_runtime_config')) {
             runtimeConfigWriteCount += 1;
+            if (runtimeConfigWriteCount === 1) {
+              const realStmt = realDb.prepare(sql);
+              return {
+                bind(...values: unknown[]) {
+                  realStmt.bind(...values);
+                  return {
+                    bind: (...next: unknown[]) => realStmt.bind(...next),
+                    first: () => firstWriteBlocked,
+                    all: () => firstWriteBlocked,
+                    run: () => firstWriteBlocked,
+                  };
+                },
+                first: () => firstWriteBlocked,
+                all: () => firstWriteBlocked,
+                run: () => firstWriteBlocked,
+              };
+            }
           }
           return realDb.prepare(sql);
         },
@@ -476,13 +497,32 @@ describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and stat
         ARCHIVE_MODE: 'public',
       };
 
-      const responses = await Promise.all(
-        Array.from({ length: 8 }, () => worker.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/api/health`), env))
+      // Start Request 1 whose site_runtime_config write stalls (simulating a cross-request Promise hazard).
+      const req1Promise = worker.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/api/health`), env);
+
+      // Concurrent cold requests must execute independently and succeed WITHOUT awaiting Request 1's Promise.
+      const concurrentResponses = await Promise.all(
+        Array.from({ length: 7 }, () => worker.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/api/health`), env))
       );
-      for (const res of responses) {
+      for (const res of concurrentResponses) {
         expect(res.status).toBe(200);
       }
-      expect(runtimeConfigWriteCount).toBe(1);
+      expect(runtimeConfigWriteCount).toBeGreaterThanOrEqual(2);
+
+      // Even if Request 1's D1 write later rejects (e.g. terminated request), Request 1 still fails open cleanly.
+      rejectFirstWrite(new Error('Simulated terminated request I/O'));
+      const req1Res = await req1Promise;
+      expect(req1Res.status).toBe(200);
+
+      // Once warm, subsequent requests hit the synchronous WeakMap cache with zero additional writes.
+      const writesAfterColdStart = runtimeConfigWriteCount;
+      const warmResponses = await Promise.all(
+        Array.from({ length: 4 }, () => worker.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/api/health`), env))
+      );
+      for (const res of warmResponses) {
+        expect(res.status).toBe(200);
+      }
+      expect(runtimeConfigWriteCount).toBe(writesAfterColdStart);
     } finally {
       await mf.dispose();
     }

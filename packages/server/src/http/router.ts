@@ -595,7 +595,6 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   const sitemapPlugins = plugins.filter((plugin) => typeof plugin.listPublicSitemapRoutes === 'function');
   const SITEMAP_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'place', 'event', 'narrative'];
   const SAFE_STORY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
-  const MAX_IN_FLIGHT_SITEMAPS = 16;
 
   async function loadStoriesManifestForSitemap(
     origin: string
@@ -802,7 +801,6 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     readonly etag: string;
   }
   let cachedSitemap: CachedSitemapEntry | null = null;
-  const inFlightSitemaps = new Map<string, Promise<CachedSitemapEntry>>();
 
   async function handleRequest(
     request: Request,
@@ -939,74 +937,58 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
         xml = cachedSitemap.xml;
         responseEtag = cachedSitemap.etag;
       } else {
-        let buildPromise = inFlightSitemaps.get(cacheKey);
-        if (!buildPromise) {
-          buildPromise = (async (): Promise<CachedSitemapEntry> => {
-            const loaded =
-              typeof config.ports.repository.loadActiveEntitiesByTypes === 'function'
-                ? await config.ports.repository.loadActiveEntitiesByTypes(SITEMAP_ENTITY_TYPES)
-                : await config.ports.repository.loadActiveSnapshot();
-            const effectiveHeadRevisionId = loaded.head_revision_id;
-            const effectiveKey =
-              effectiveHeadRevisionId === headRevisionId
-                ? cacheKey
-                : `${effectiveHeadRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}${pluginWatermarkSuffix}${storiesWatermarkSuffix}`;
-            const effectiveEtag =
-              effectiveKey === cacheKey
-                ? etag
-                : `"sitemap-r${effectiveHeadRevisionId}-${(await sha256Hex(effectiveKey)).slice(0, 12)}"`;
-            const collections = extractCollectionsFromEntityRows(loaded.entities, SITEMAP_ENTITY_TYPES);
-            const storyRoutes = storiesManifestInfo
-              ? await resolvePublicStorySitemapRoutes({
-                  manifest: storiesManifestInfo.manifest,
-                  origin: url.origin,
-                  people: collections.people,
-                  narratives: collections.narratives,
-                  refYear,
-                })
-              : [];
-            const publicRoutes = [
-              ...DEFAULT_PUBLIC_SITEMAP_ROUTES,
-              ...(sitemapIncludesBooks ? ['/books'] : []),
-              ...pluginRoutes,
-              ...storyRoutes,
-            ];
-            const builtXml = buildSitemapXml({
-              siteConfig: config.siteConfig,
-              canonicalOrigin,
-              publicRoutes,
-              includeBooksRoute: sitemapIncludesBooks,
+        // Build independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
+        const loaded =
+          typeof config.ports.repository.loadActiveEntitiesByTypes === 'function'
+            ? await config.ports.repository.loadActiveEntitiesByTypes(SITEMAP_ENTITY_TYPES)
+            : await config.ports.repository.loadActiveSnapshot();
+        const effectiveHeadRevisionId = loaded.head_revision_id;
+        const effectiveKey =
+          effectiveHeadRevisionId === headRevisionId
+            ? cacheKey
+            : `${effectiveHeadRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}${pluginWatermarkSuffix}${storiesWatermarkSuffix}`;
+        const effectiveEtag =
+          effectiveKey === cacheKey
+            ? etag
+            : `"sitemap-r${effectiveHeadRevisionId}-${(await sha256Hex(effectiveKey)).slice(0, 12)}"`;
+        const collections = extractCollectionsFromEntityRows(loaded.entities, SITEMAP_ENTITY_TYPES);
+        const storyRoutes = storiesManifestInfo
+          ? await resolvePublicStorySitemapRoutes({
+              manifest: storiesManifestInfo.manifest,
+              origin: url.origin,
               people: collections.people,
-              places: collections.places,
-              events: collections.events,
               narratives: collections.narratives,
-              referenceYear: refYear,
-            });
-            const entry: CachedSitemapEntry = {
-              key: effectiveKey,
-              headRevisionId: effectiveHeadRevisionId,
-              xml: builtXml,
-              etag: effectiveEtag,
-            };
-            if (cachedSitemap === null || effectiveHeadRevisionId >= cachedSitemap.headRevisionId) {
-              cachedSitemap = entry;
-            }
-            return entry;
-          })();
-          if (inFlightSitemaps.size < MAX_IN_FLIGHT_SITEMAPS) {
-            const trackedPromise = buildPromise;
-            inFlightSitemaps.set(cacheKey, trackedPromise);
-            const cleanup = (): void => {
-              if (inFlightSitemaps.get(cacheKey) === trackedPromise) {
-                inFlightSitemaps.delete(cacheKey);
-              }
-            };
-            trackedPromise.then(cleanup, cleanup);
-          }
+              refYear,
+            })
+          : [];
+        const publicRoutes = [
+          ...DEFAULT_PUBLIC_SITEMAP_ROUTES,
+          ...(sitemapIncludesBooks ? ['/books'] : []),
+          ...pluginRoutes,
+          ...storyRoutes,
+        ];
+        const builtXml = buildSitemapXml({
+          siteConfig: config.siteConfig,
+          canonicalOrigin,
+          publicRoutes,
+          includeBooksRoute: sitemapIncludesBooks,
+          people: collections.people,
+          places: collections.places,
+          events: collections.events,
+          narratives: collections.narratives,
+          referenceYear: refYear,
+        });
+        const entry: CachedSitemapEntry = {
+          key: effectiveKey,
+          headRevisionId: effectiveHeadRevisionId,
+          xml: builtXml,
+          etag: effectiveEtag,
+        };
+        if (cachedSitemap === null || effectiveHeadRevisionId >= cachedSitemap.headRevisionId) {
+          cachedSitemap = entry;
         }
-        const built = await buildPromise;
-        xml = built.xml;
-        responseEtag = built.etag;
+        xml = entry.xml;
+        responseEtag = entry.etag;
       }
 
       return new Response(headOnly ? null : xml, {

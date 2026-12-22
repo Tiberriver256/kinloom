@@ -747,4 +747,67 @@ describe('Workers Observability plugin and lifecycle seam', () => {
     expect(isolateBRecords).toHaveLength(1);
     getSettingsSpy.mockRestore();
   });
+
+  it('isolates concurrent cold-start settings hydration per request without sharing Promises across requests', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-06-15T12:00:00.000Z' });
+    const clock = ports.clock;
+    await ports.pluginSettingsStore.savePluginSettings({
+      pluginId: WORKERS_OBSERVABILITY_PLUGIN_ID,
+      values: {
+        emit_server_timing: false,
+        include_request_id_header: true,
+        log_level_threshold: 'info',
+      },
+      secretMutations: [],
+      updatedBy: 'archivist@example.test',
+      updatedAt: clock.nowIso(),
+    });
+
+    const origGetSettings = ports.pluginSettingsStore.getSettings.bind(ports.pluginSettingsStore);
+    let callCount = 0;
+    let rejectFirst!: (err: Error) => void;
+    const firstBlocked = new Promise<never>((_resolve, reject) => {
+      rejectFirst = reject;
+    });
+    const getSettingsSpy = vi
+      .spyOn(ports.pluginSettingsStore, 'getSettings')
+      .mockImplementation(async (pluginId) => {
+        callCount += 1;
+        if (callCount === 1) {
+          return firstBlocked;
+        }
+        return origGetSettings(pluginId);
+      });
+
+    const plugin = createWorkersObservabilityPlugin({
+      clock,
+      settingsCacheTtlMs: 10_000,
+      sink: () => undefined,
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SECRET,
+    });
+
+    // Request 1 stalls in getSettings; Request 2 MUST NOT await Request 1's Promise and MUST succeed independently.
+    const req1 = server.fetch(new Request(`${ORIGIN}/api/auth/me`));
+    const req2Res = await server.fetch(new Request(`${ORIGIN}/api/auth/me`));
+    expect(req2Res.status).toBe(200);
+    expect(req2Res.headers.get('server-timing')).toBeNull();
+    expect(req2Res.headers.get('x-request-id')).toMatch(/.+/);
+    expect(callCount).toBe(2);
+
+    // Rejecting Request 1's settings read still completes Request 1 cleanly using isolate values.
+    rejectFirst(new Error('Simulated terminated request I/O'));
+    const req1Res = await req1;
+    expect(req1Res.status).toBe(200);
+
+    // Subsequent warm request within TTL hits synchronous cache with zero extra store calls.
+    const req3Res = await server.fetch(new Request(`${ORIGIN}/api/auth/me`));
+    expect(req3Res.status).toBe(200);
+    expect(callCount).toBe(2);
+    getSettingsSpy.mockRestore();
+  });
 });

@@ -3,6 +3,7 @@ import type { D1Database, D1PreparedStatement } from '../types.js';
 import {
   createD1PluginMigrationExecutor,
   createD1RecipesRepository,
+  createLazyD1PluginMigrator,
   D1PluginDatabaseFactory,
   type D1PluginDatabasePort,
   runD1PluginMigrations,
@@ -203,5 +204,129 @@ describe('D1PluginDatabasePort and migrations behavioral branch coverage', () =>
     expect(migRes.applied).toHaveLength(1);
     expect(createD1RecipesRepository(db)).toBeDefined();
     expect(vi.fn()).toBeDefined();
+  });
+
+  it('handles concurrent plugin migration races idempotently and isolates concurrent cold migrator calls without sharing Promises', async () => {
+    const appliedRows: Array<Record<string, unknown>> = [];
+    let batchMode: 'unique_match' | 'already_exists_match' | 'unique_mismatch' | 'fatal' = 'unique_match';
+    const raceDb = makeMockD1({
+      all: () => ({ results: appliedRows }),
+      batch: () => {
+        if (batchMode === 'unique_match') {
+          throw new Error(
+            'D1_ERROR: UNIQUE constraint failed: plugin_migrations.plugin_id, plugin_migrations.version'
+          );
+        }
+        if (batchMode === 'already_exists_match') {
+          throw new Error('D1_ERROR: table plugin_demo_items already exists');
+        }
+        if (batchMode === 'unique_mismatch') {
+          throw new Error(
+            'D1_ERROR: UNIQUE constraint failed: plugin_migrations.plugin_id, plugin_migrations.version'
+          );
+        }
+        throw new Error('D1_ERROR: syntax error near CREATE');
+      },
+    });
+    const executor = createD1PluginMigrationExecutor(raceDb);
+    const baseParams = {
+      pluginId: 'demo',
+      namespace: 'demo',
+      migration: {
+        id: '0001_init',
+        version: 1,
+        description: 'Init demo table',
+        sql: 'CREATE TABLE IF NOT EXISTS plugin_demo_items (id TEXT)',
+      },
+      statements: ['CREATE TABLE IF NOT EXISTS plugin_demo_items (id TEXT)'],
+      checksumSha256: 'a'.repeat(64),
+      appliedAt: '2026-12-21T00:00:00Z',
+    };
+
+    // Matching ledger row written by concurrent winner resolves UNIQUE and already-exists races cleanly.
+    appliedRows.push({
+      plugin_id: 'demo',
+      namespace: 'demo',
+      version: 1,
+      migration_id: '0001_init',
+      checksum_sha256: 'a'.repeat(64),
+      applied_at: '2026-12-21T00:00:00Z',
+    });
+    batchMode = 'unique_match';
+    await expect(executor.applyMigration(baseParams)).resolves.toBeUndefined();
+
+    batchMode = 'already_exists_match';
+    await expect(executor.applyMigration(baseParams)).resolves.toBeUndefined();
+
+    // Non-matching checksum on UNIQUE conflict still fails closed.
+    appliedRows[0] = {
+      ...appliedRows[0],
+      checksum_sha256: 'b'.repeat(64),
+    };
+    batchMode = 'unique_mismatch';
+    await expect(executor.applyMigration(baseParams)).rejects.toThrow(/UNIQUE constraint failed/);
+
+    // Non-race SQL error propagates directly.
+    batchMode = 'fatal';
+    await expect(executor.applyMigration(baseParams)).rejects.toThrow(/syntax error/);
+
+    // Concurrent cold createLazyD1PluginMigrator calls do not share Promises: a hung/failing Request 1 never blocks Request 2.
+    let listCallCount = 0;
+    let rejectReq1!: (err: Error) => void;
+    const req1Blocked = new Promise<never>((_resolve, reject) => {
+      rejectReq1 = reject;
+    });
+    const isolatedDb = {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          first: async () => null,
+          all: async () => ({ results: [] }),
+          run: async () => ({ meta: { changes: 0 } }),
+        }),
+        first: async () => null,
+        all: async () => {
+          if (sql.includes('plugin_migrations')) {
+            listCallCount += 1;
+            if (listCallCount === 1) {
+              return req1Blocked;
+            }
+          }
+          return { results: [] };
+        },
+        run: async () => ({ meta: { changes: 0 } }),
+      }),
+      batch: async (stmts: readonly D1PreparedStatement[]) => stmts.map(() => ({ meta: { changes: 1 } })),
+    } as unknown as D1Database;
+
+    const migrator = createLazyD1PluginMigrator();
+    const clock = {
+      now: () => new Date('2026-12-21T00:00:00Z'),
+      nowIso: () => '2026-12-21T00:00:00Z',
+      currentYear: () => 2026,
+    };
+    const plugins = [
+      {
+        id: 'demo',
+        databaseNamespace: 'demo',
+        migrations: [baseParams.migration],
+      },
+    ];
+
+    const req1 = migrator(isolatedDb, plugins, clock);
+    const req2Result = await migrator(isolatedDb, plugins, clock);
+    expect(req2Result).toBe(true);
+    expect(listCallCount).toBe(2);
+
+    rejectReq1(new Error('Simulated cross-request cancellation'));
+    await expect(req1).rejects.toThrow(/Simulated cross-request cancellation/);
+
+    // Warm third call hits synchronous WeakSet with zero SQL.
+    expect(await migrator(isolatedDb, plugins, clock)).toBe(false);
+    expect(listCallCount).toBe(2);
+
+    // Empty plugin list marks WeakSet and returns false.
+    const emptyDb = makeMockD1({});
+    expect(await migrator(emptyDb, [], clock)).toBe(false);
+    expect(await migrator(emptyDb, [], clock)).toBe(false);
   });
 });

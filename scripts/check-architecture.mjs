@@ -856,6 +856,33 @@ export function runArchitectureCheck(rootDir = ROOT_DIR) {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Invariant 9: 0 cross-request shared Promise caches in packages/worker/src/**
+  // and packages/server/src/** (Cloudflare Workers Error 1101 prevention)
+  // ---------------------------------------------------------------------------
+  const CROSS_REQUEST_PROMISE_PATTERNS = [
+    /\bnew\s+(?:Weak)?(?:Map|Set)\s*<[^;\n]*\bPromise\s*</g,
+    /\blet\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:\s*[^=\n;]*\bPromise\s*<[^=\n;]*\|\s*(?:null|undefined)\s*=\s*(?:null|undefined)\b/g,
+  ];
+  for (const file of packageFiles) {
+    if (!file.startsWith('packages/worker/src/') && !file.startsWith('packages/server/src/')) {
+      continue;
+    }
+    const masked = maskSource(sourceCache.get(file), { blankStrings: true });
+    for (const re of CROSS_REQUEST_PROMISE_PATTERNS) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(masked)) !== null) {
+        addViolation(
+          'no-cross-request-promise-cache',
+          file,
+          lineNumberAt(masked, m.index),
+          'Do not cache or share Promises across Cloudflare Worker requests (triggers Error 1101); use synchronous state/value caches and independent per-request execution instead.'
+        );
+      }
+    }
+  }
+
   return { violations, checkedFileCount: allCheckedFiles.length };
 }
 
@@ -873,6 +900,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     `Architecture check PASSED (0 violations across ${checkedFileCount} non-test TS/TSX files: ` +
       `0 runtime cycles, 0 type cycles, 0 dynamic-import cycles, 0 reverse-layer/plugin-boundary/adapter/cross-page-CSS/atom-drawer-CSS imports, ` +
-      `0 raw UI /api/ fetch or sendBeacon calls, 0 pure-UI leaks, 0 escape hatches, 0 eager record-client imports, 0 ambient Date in privacy, 0 untracked UI React.lazy calls).`
+      `0 raw UI /api/ fetch or sendBeacon calls, 0 pure-UI leaks, 0 escape hatches, 0 eager record-client imports, 0 ambient Date in privacy, 0 untracked UI React.lazy calls, 0 cross-request Promise caches).`
   );
 }

@@ -114,4 +114,32 @@ describe('check-architecture plugin boundary guardrails', () => {
       { rule: 'no-plugin-package-internal-import', file: 'packages/plugin-sample/src/leaky.ts', line: 4 },
     ]);
   });
+
+  it('flags cross-request Promise caches in worker and server source while allowing synchronous state caches', () => {
+    const repo = createTempRepo({
+      'packages/worker/src/badPromiseMap.ts': [
+        'export const inFlight = new WeakMap<object, Promise<void>>();',
+        'let pendingInit: Promise<void> | null = null;',
+        'export const readPending = () => pendingInit;',
+      ].join('\n'),
+      'packages/server/src/badServerCache.ts': [
+        'export const inFlight = new Map<string, Promise<string>>();',
+        'let inflightLoad: Promise<string> | undefined = undefined;',
+        'export const readLoad = () => inflightLoad;',
+      ].join('\n'),
+      'packages/worker/src/safeSyncCache.ts': [
+        'export const completed = new WeakSet<object>();',
+        'export const persistedOrigin = new WeakMap<object, string | null>();',
+        'export let initialized = false;',
+      ].join('\n'),
+    });
+
+    const result = runArchitectureCheck(repo);
+    expect(result.violations.map((v) => ({ rule: v.rule, file: v.file, line: v.line }))).toEqual([
+      { rule: 'no-cross-request-promise-cache', file: 'packages/server/src/badServerCache.ts', line: 1 },
+      { rule: 'no-cross-request-promise-cache', file: 'packages/server/src/badServerCache.ts', line: 2 },
+      { rule: 'no-cross-request-promise-cache', file: 'packages/worker/src/badPromiseMap.ts', line: 1 },
+      { rule: 'no-cross-request-promise-cache', file: 'packages/worker/src/badPromiseMap.ts', line: 2 },
+    ]);
+  });
 });

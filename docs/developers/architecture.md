@@ -180,6 +180,7 @@ Living-person privacy is enforced across three layers so private details never d
 | Zero type or lint escape hatches | `no-as-unknown-as`, `no-explicit-any`, `no-ts-ignore`, `no-ts-expect-error`, `no-ts-nocheck`, `no-eslint-disable` | Forbids unsafe casts, explicit `any`, and compiler or linter suppression comments in source files. |
 | Lazy CLI record registry | `lazy-record-registry` | Requires `packages/cli/src/commands/records/registry.ts` to lazy-load `.js` record clients via dynamic `import()`. |
 | Deterministic privacy clock | `no-ambient-date-in-privacy` | Forbids ambient `new Date()` calls inside `packages/core/src/privacy.ts` and `packages/core/src/privacy/**`. |
+| Request-isolated Worker and server Promises | `no-cross-request-promise-cache` | Forbids storing or sharing I/O Promises across requests (`WeakMap`/`Map`/`Set` of Promises or nullable `Promise` caches) inside `packages/worker/src/**` and `packages/server/src/**`. |
 
 ## Local development, quality gates, and coverage norms
 

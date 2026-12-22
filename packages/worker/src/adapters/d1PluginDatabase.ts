@@ -20,7 +20,7 @@ import {
   SqlRecipesRepository,
 } from '@kinloom/server';
 import type { D1Database } from '../types.js';
-import { withTransientD1Retry } from './d1/sqlHelpers.js';
+import { extractErrorMessages, isSqliteConstraintError, withTransientD1Retry } from './d1/sqlHelpers.js';
 
 /**
  * Namespace-scoped Cloudflare D1 implementation of PluginDatabasePort.
@@ -135,25 +135,47 @@ export function createD1PluginMigrationExecutor(db: D1Database): PluginMigration
       return result.results.map((row) => AppliedPluginMigrationRecordSchema.parse(row));
     },
     async applyMigration(params): Promise<void> {
-      await withTransientD1Retry(() => {
-        const statements = [
-          ...params.statements.map((stmt) => db.prepare(stmt)),
-          db
-            .prepare(
-              `INSERT INTO plugin_migrations (plugin_id, namespace, version, migration_id, checksum_sha256, applied_at)
-               VALUES (?, ?, ?, ?, ?, ?)`
-            )
-            .bind(
-              params.pluginId,
-              params.namespace,
-              params.migration.version,
-              params.migration.id,
-              params.checksumSha256,
-              params.appliedAt
-            ),
-        ];
-        return db.batch(statements);
-      });
+      try {
+        await withTransientD1Retry(() => {
+          const statements = [
+            ...params.statements.map((stmt) => db.prepare(stmt)),
+            db
+              .prepare(
+                `INSERT INTO plugin_migrations (plugin_id, namespace, version, migration_id, checksum_sha256, applied_at)
+                 VALUES (?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                params.pluginId,
+                params.namespace,
+                params.migration.version,
+                params.migration.id,
+                params.checksumSha256,
+                params.appliedAt
+              ),
+          ];
+          return db.batch(statements);
+        });
+      } catch (error) {
+        const isConcurrentMigrationRace =
+          isSqliteConstraintError(error) ||
+          extractErrorMessages(error).some((message) => message.toLowerCase().includes('already exists'));
+        if (!isConcurrentMigrationRace) {
+          throw error;
+        }
+        const applied = await this.listAppliedMigrations();
+        const recorded = applied.find(
+          (row) => row.plugin_id === params.pluginId && row.version === params.migration.version
+        );
+        if (
+          recorded &&
+          recorded.checksum_sha256 === params.checksumSha256 &&
+          recorded.migration_id === params.migration.id &&
+          recorded.namespace === params.namespace
+        ) {
+          return;
+        }
+        throw error;
+      }
     },
   };
 }
@@ -170,8 +192,9 @@ export async function runD1PluginMigrations(
 }
 
 /**
- * Creates a lazy, per-isolate idempotent plugin migration runner memoized by `WeakSet<D1Database>`
- * with in-flight promise coalescing so concurrent cold-start requests never race on `plugin_migrations`.
+ * Creates a lazy, per-isolate idempotent plugin migration runner memoized by `WeakSet<D1Database>`.
+ * Cold-start requests execute independently inside their own request I/O context (never sharing
+ * Promises across Cloudflare Worker requests, which triggers Error 1101).
  */
 export function createLazyD1PluginMigrator(): (
   db: D1Database,
@@ -179,7 +202,6 @@ export function createLazyD1PluginMigrator(): (
   clock: Clock
 ) => Promise<boolean> {
   const migratedDbs = new WeakSet<D1Database>();
-  const inFlightByDb = new WeakMap<D1Database, Promise<boolean>>();
 
   return async function ensureD1PluginMigrations(db, plugins, clock): Promise<boolean> {
     if (migratedDbs.has(db)) {
@@ -193,20 +215,9 @@ export function createLazyD1PluginMigrator(): (
       migratedDbs.add(db);
       return false;
     }
-    const existing = inFlightByDb.get(db);
-    if (existing) {
-      return existing;
-    }
-    const runPromise = runD1PluginMigrations(db, pluginsWithMigrations, clock)
-      .then(() => {
-        migratedDbs.add(db);
-        return true;
-      })
-      .finally(() => {
-        inFlightByDb.delete(db);
-      });
-    inFlightByDb.set(db, runPromise);
-    return runPromise;
+    await runD1PluginMigrations(db, pluginsWithMigrations, clock);
+    migratedDbs.add(db);
+    return true;
   };
 }
 
