@@ -9,24 +9,28 @@ import {
   RecordRuntimeError,
 } from '../runtime/types.js';
 import {
-  renderFamilySearchRootHelp,
-  runAncestrySubcommand,
   runBridgeSubcommand,
-  runCatalogSubcommand,
   runDisconnectSubcommand,
-  runDossierSubcommand,
-  runDownloadSubcommand,
-  runFilmSubcommand,
   runLoginSubcommand,
   runLogoutSubcommand,
-  runMemoriesSubcommand,
-  runPersonSubcommand,
+  runStatusSubcommand,
+} from './familysearch/authCommands.js';
+import { renderFamilySearchRootHelp } from './familysearch/commandArgs.js';
+import { runDownloadSubcommand } from './familysearch/downloadCommand.js';
+import {
+  runCatalogSubcommand,
+  runFilmSubcommand,
   runRecordSubcommand,
   runSearchSubcommand,
-  runSourcesSubcommand,
-  runStatusSubcommand,
-} from './familysearch/commands.js';
+} from './familysearch/recordCommands.js';
 import { collectSecretsFromEnv, redactFamilySearchSecrets } from './familysearch/session.js';
+import {
+  runAncestrySubcommand,
+  runDossierSubcommand,
+  runMemoriesSubcommand,
+  runPersonSubcommand,
+  runSourcesSubcommand,
+} from './familysearch/treeCommands.js';
 import {
   FamilySearchError,
   type FamilySearchOverrides,
