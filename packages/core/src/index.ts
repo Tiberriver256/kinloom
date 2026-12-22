@@ -1,6 +1,7 @@
 // Schemas & Domain Types
 
 // Book Publishing Backend Contracts, Book IR, Ledger v2 & Content Hash
+export * from './bookPublishing/backendBuilders.js';
 export * from './bookPublishing/bookLedger.js';
 export * from './bookPublishing/contentHash.js';
 export * from './bookPublishing/contracts.js';

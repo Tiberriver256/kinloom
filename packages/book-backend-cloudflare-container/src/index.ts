@@ -14,9 +14,21 @@ import {
   type BookBackendTriggerRequest,
   type BookBackendTriggerResult,
   type BookPublishingBackend,
+  buildBookBackendSetupReport,
+  buildBookBackendTriggerFailure,
+  buildBookBackendTriggerHttpFailure,
+  buildErrorBookBackendHealthReport,
+  buildLiveBookBackendHealthReport,
+  buildLiveBookBackendScheduleState,
+  buildUnconfiguredBookBackendHealthReport,
+  deriveLiveBookBackendHealthStatus,
   evaluateBookBackendChangeCheck,
+  evaluateBookBackendTriggerSkip,
+  hasBookPluginVersionDrift,
+  hasLiveBookContentHashDrift,
   isPrivateOrReservedIpv4Octets,
   isPrivateOrReservedIpv6,
+  LIVE_BOOK_BACKEND_CAPABILITIES,
   parseIpv4Octets,
 } from '@kinloom/core';
 
@@ -207,12 +219,7 @@ export function createCloudflareContainerBookBackend(
     kind: 'cloudflare-container',
     displayName: 'Cloudflare Containers Typst Publisher',
     version,
-    capabilities: {
-      supportsLiveHealth: true,
-      supportsSchedule: true,
-      supportsManualTrigger: true,
-      supportsDeploymentSync: true,
-    },
+    capabilities: LIVE_BOOK_BACKEND_CAPABILITIES,
 
     async checkForChanges(ctx: BookBackendContext): Promise<BookBackendChangeCheckResult> {
       return evaluateBookBackendChangeCheck(ctx, false);
@@ -223,26 +230,12 @@ export function createCloudflareContainerBookBackend(
       request?: BookBackendTriggerRequest
     ): Promise<BookBackendTriggerResult> {
       if (!isConfigured()) {
-        return {
-          accepted: false,
-          status: 'failed',
-          runId: null,
-          runUrl: null,
-          message: 'Cloudflare Container backend is not configured.',
-          triggeredAt: ctx.nowIso,
-        };
+        return buildBookBackendTriggerFailure(ctx, 'Cloudflare Container backend is not configured.');
       }
       const force = Boolean(request?.force);
-      const changeCheck = evaluateBookBackendChangeCheck(ctx, force);
-      if (!changeCheck.needsRebuild) {
-        return {
-          accepted: false,
-          status: 'skipped_unchanged',
-          runId: null,
-          runUrl: null,
-          message: 'Books are already up to date with the current archive content hash.',
-          triggeredAt: ctx.nowIso,
-        };
+      const skipped = evaluateBookBackendTriggerSkip(ctx, { force });
+      if (skipped) {
+        return skipped;
       }
 
       const response = await containerRequest(ctx, '/internal/book/build', {
@@ -257,14 +250,7 @@ export function createCloudflareContainerBookBackend(
         }),
       });
       if (!response.ok) {
-        return {
-          accepted: false,
-          status: 'failed',
-          runId: null,
-          runUrl: null,
-          message: `Cloudflare Container build trigger failed with HTTP ${response.status}.`,
-          triggeredAt: ctx.nowIso,
-        };
+        return buildBookBackendTriggerHttpFailure(ctx, 'Cloudflare Container build trigger', response.status);
       }
       const body = (await response.json()) as {
         runId?: string;
@@ -283,37 +269,28 @@ export function createCloudflareContainerBookBackend(
 
     async getSchedule(ctx: BookBackendContext): Promise<BookBackendScheduleState> {
       if (!isConfigured()) {
-        return {
-          supported: true,
+        return buildLiveBookBackendScheduleState({
           enabled: false,
           cron: defaultCron,
-          timezone: 'UTC',
           description: 'Cloudflare Container backend is not configured yet.',
           lastRunAt: ctx.lastBuildAt,
-          nextRunAt: null,
           source: 'cloudflare-container',
-        };
+        });
       }
       const response = await containerRequest(ctx, '/internal/book/schedule', { method: 'GET' });
       if (!response.ok) {
         throw new Error(`Cloudflare Container schedule endpoint returned HTTP ${response.status}.`);
       }
       const payload = (await response.json()) as ContainerSchedulePayload;
-      const enabled = Boolean(payload.enabled);
-      const cron = payload.cron ?? defaultCron;
-      const timezone = payload.timezone ?? 'UTC';
-      return {
-        supported: true,
-        enabled,
-        cron,
-        timezone,
-        description: enabled
-          ? `Scheduled via Cloudflare Container (${cron} ${timezone}).`
-          : 'Cloudflare Container schedule is paused.',
+      return buildLiveBookBackendScheduleState({
+        enabled: Boolean(payload.enabled),
+        cron: payload.cron ?? defaultCron,
+        timezone: payload.timezone,
+        providerLabel: 'Cloudflare Container',
         lastRunAt: payload.lastRunAt ?? ctx.lastBuildAt,
-        nextRunAt: payload.nextRunAt ?? null,
+        nextRunAt: payload.nextRunAt,
         source: 'cloudflare-container',
-      };
+      });
     },
 
     async updateSchedule(
@@ -329,48 +306,31 @@ export function createCloudflareContainerBookBackend(
         throw new Error(`Cloudflare Container schedule update returned HTTP ${response.status}.`);
       }
       const payload = (await response.json()) as ContainerSchedulePayload;
-      return {
-        supported: true,
+      return buildLiveBookBackendScheduleState({
         enabled: payload.enabled ?? validated.enabled,
         cron: payload.cron ?? validated.cron,
         timezone: payload.timezone ?? validated.timezone,
-        description:
-          (payload.enabled ?? validated.enabled)
-            ? `Scheduled via Cloudflare Container (${payload.cron ?? validated.cron} ${payload.timezone ?? validated.timezone}).`
-            : 'Cloudflare Container schedule is paused.',
+        providerLabel: 'Cloudflare Container',
         lastRunAt: payload.lastRunAt ?? ctx.lastBuildAt,
-        nextRunAt: payload.nextRunAt ?? null,
+        nextRunAt: payload.nextRunAt,
         source: 'cloudflare-container',
-      };
+      });
     },
 
     async getHealth(ctx: BookBackendContext): Promise<BookBackendHealthReport> {
-      const contentHashDrift =
-        ctx.publishedContentHash === null || ctx.publishedContentHash !== ctx.currentContentHash;
+      const contentHashDrift = hasLiveBookContentHashDrift(ctx);
       if (!isConfigured()) {
-        return {
+        return buildUnconfiguredBookBackendHealthReport(ctx, {
           backendId: CLOUDFLARE_CONTAINER_BOOK_BACKEND_ID,
           backendKind: 'cloudflare-container',
-          status: 'unconfigured',
-          monitored: true,
           summary: 'Cloudflare Container backend is missing binding or endpoint URL.',
-          checkedAt: ctx.nowIso,
-          lastBuildAt: ctx.lastBuildAt,
-          lastBuildStatus: ctx.lastBuildStatus,
-          lastBuildUrl: null,
-          contentHashDrift,
-          pluginVersionDrift: false,
-          deployedPluginVersion: null,
-          expectedPluginVersion: ctx.pluginVersion,
-          checks: [
-            {
-              id: 'container-binding',
-              label: 'Cloudflare Container Endpoint',
-              status: 'fail',
-              detail: 'Bind env.BOOK_CONTAINER or configure containerUrl in Site Admin.',
-            },
-          ],
-        };
+          check: {
+            id: 'container-binding',
+            label: 'Cloudflare Container Endpoint',
+            status: 'fail',
+            detail: 'Bind env.BOOK_CONTAINER or configure containerUrl in Site Admin.',
+          },
+        });
       }
 
       try {
@@ -380,7 +340,7 @@ export function createCloudflareContainerBookBackend(
         }
         const payload = (await response.json()) as ContainerHealthPayload;
         const deployedVersion = payload.pluginVersion ?? null;
-        const pluginVersionDrift = deployedVersion !== ctx.pluginVersion;
+        const pluginVersionDrift = hasBookPluginVersionDrift(deployedVersion, ctx.pluginVersion);
         const lastBuildStatus = parseBuildStatus(payload.lastBuildStatus, ctx.lastBuildStatus);
         const typstReady = Boolean(payload.typstVersion);
 
@@ -409,59 +369,38 @@ export function createCloudflareContainerBookBackend(
           },
         ];
 
-        const status =
-          !payload.ok || !typstReady || lastBuildStatus === 'failed'
-            ? 'unhealthy'
-            : pluginVersionDrift || contentHashDrift
-              ? 'degraded'
-              : 'healthy';
+        const status = deriveLiveBookBackendHealthStatus({
+          unhealthy: !payload.ok || !typstReady || lastBuildStatus === 'failed',
+          contentHashDrift,
+          pluginVersionDrift,
+        });
 
-        return {
+        return buildLiveBookBackendHealthReport(ctx, {
           backendId: CLOUDFLARE_CONTAINER_BOOK_BACKEND_ID,
           backendKind: 'cloudflare-container',
           status,
-          monitored: true,
           summary:
             status === 'healthy'
               ? 'Cloudflare Container Typst publisher is healthy and up to date.'
               : status === 'degraded'
                 ? 'Cloudflare Container is healthy with pending content rebuild or version sync.'
                 : 'Cloudflare Container reported an unhealthy state.',
-          checkedAt: ctx.nowIso,
-          lastBuildAt: payload.lastBuildAt ?? ctx.lastBuildAt,
+          lastBuildAt: payload.lastBuildAt,
           lastBuildStatus,
-          lastBuildUrl: null,
           contentHashDrift,
           pluginVersionDrift,
           deployedPluginVersion: deployedVersion,
-          expectedPluginVersion: ctx.pluginVersion,
           checks,
-        };
+        });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return {
+        return buildErrorBookBackendHealthReport(ctx, {
           backendId: CLOUDFLARE_CONTAINER_BOOK_BACKEND_ID,
           backendKind: 'cloudflare-container',
-          status: 'unhealthy',
-          monitored: true,
-          summary: `Cloudflare Container health check failed: ${message}`,
-          checkedAt: ctx.nowIso,
-          lastBuildAt: ctx.lastBuildAt,
-          lastBuildStatus: ctx.lastBuildStatus,
-          lastBuildUrl: null,
-          contentHashDrift,
-          pluginVersionDrift: false,
-          deployedPluginVersion: null,
-          expectedPluginVersion: ctx.pluginVersion,
-          checks: [
-            {
-              id: 'container-health',
-              label: 'Container Runtime Reachable',
-              status: 'fail',
-              detail: message,
-            },
-          ],
-        };
+          error,
+          summaryPrefix: 'Cloudflare Container health check failed',
+          checkId: 'container-health',
+          checkLabel: 'Container Runtime Reachable',
+        });
       }
     },
 
@@ -501,17 +440,13 @@ export function createCloudflareContainerBookBackend(
         }
       }
 
-      const ready = checks.every((check) => check.status !== 'fail');
-      return {
+      return buildBookBackendSetupReport(ctx, {
         backendId: CLOUDFLARE_CONTAINER_BOOK_BACKEND_ID,
         backendKind: 'cloudflare-container',
-        ready,
-        summary: ready
-          ? 'Cloudflare Container book publishing backend is configured and ready.'
-          : 'Cloudflare Container book publishing setup needs attention.',
-        checkedAt: ctx.nowIso,
         checks,
-      };
+        readySummary: 'Cloudflare Container book publishing backend is configured and ready.',
+        notReadySummary: 'Cloudflare Container book publishing setup needs attention.',
+      });
     },
 
     async syncDeployment(
