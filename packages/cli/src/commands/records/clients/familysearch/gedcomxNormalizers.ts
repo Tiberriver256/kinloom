@@ -28,12 +28,9 @@ import {
   TREE_PERSON_URL_PID_RE,
 } from './identifiers.js';
 import {
-  buildMemoryItem,
-  buildScrubbedSourceItem,
   deduplicateSourceItems,
   finalizeAncestryResult,
   finalizeMemoriesResult,
-  finalizePersonResult,
   finalizeSourcesResult,
   normalizePlaceText,
   selectMoreSpecificPlace,
@@ -819,23 +816,24 @@ export function normalizePersonResponse(
     }
   }
 
-  return finalizePersonResult(
-    {
-      pid: targetPid,
-      name: extractPersonName(target),
-      gender: extractPersonGender(target),
-      living,
-      lifespan: display ? readNonEmptyString(display['lifespan']) : null,
-      birth,
-      death,
-      facts,
-      parents: [...parentsMap.values()],
-      spouses: [...spousesMap.values()],
-      children: [...childrenMap.values()],
-      transport,
-    },
-    env
-  );
+  return {
+    ok: true,
+    id: targetPid,
+    pid: targetPid,
+    name: extractPersonName(target),
+    gender: extractPersonGender(target),
+    living,
+    living_warning: living ? FAMILYSEARCH_LIVING_WARNING : null,
+    lifespan: display ? readNonEmptyString(display['lifespan']) : null,
+    birth,
+    death,
+    facts,
+    parents: [...parentsMap.values()],
+    spouses: [...spousesMap.values()],
+    children: [...childrenMap.values()],
+    url: buildPersonWebUrl(env, targetPid),
+    transport,
+  };
 }
 
 const SOURCE_PLACEHOLDER_TITLE_RE = /^(?:<\s*unknown\s*>|unknown|\(untitled source\))[\s,.;:-]*$/i;
@@ -1106,18 +1104,16 @@ export function normalizeSourcesResponse(
         ? new Date(modifiedRaw).toISOString()
         : readNonEmptyString(modifiedRaw);
 
-    rawItems.push(
-      buildScrubbedSourceItem({
-        id,
-        title,
-        citation,
-        url: resolvedUrl,
-        ark,
-        memory_id: memoryId,
-        notes,
-        modified,
-      })
-    );
+    rawItems.push({
+      id,
+      title: scrubSsnText(title),
+      citation: scrubNullableSsnText(citation),
+      url: resolvedUrl,
+      ark,
+      memory_id: memoryId,
+      notes: notes.map((note) => scrubSsnText(note)),
+      modified,
+    });
   }
 
   return finalizeSourcesResult(rawItems, pid, limit, env, transport);
@@ -1278,19 +1274,20 @@ export function normalizeMemoriesResponse(
       readLinkHref(links, 'memory') ??
       `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/memories/memory/${encodeURIComponent(id)}`;
 
-    allItems.push(
-      buildMemoryItem({
-        id,
-        title: readLocalizedText(desc['titles']),
-        media_type: mediaType,
-        content_type: contentType,
-        url: pageUrl,
-        artifact_url: artifactUrl,
-        thumbnail_url: thumbnailUrl,
-        meta,
-        description: readLocalizedText(desc['descriptions']),
-      })
-    );
+    allItems.push({
+      id,
+      title: readLocalizedText(desc['titles']) ?? '(untitled memory)',
+      media_type: mediaType,
+      content_type: contentType,
+      url: pageUrl,
+      artifact_url: artifactUrl,
+      thumbnail_url: thumbnailUrl,
+      width: meta.width,
+      height: meta.height,
+      size: meta.size,
+      filename: meta.filename,
+      description: readLocalizedText(desc['descriptions']),
+    });
   }
 
   return finalizeMemoriesResult(allItems, pid, filterType, limit, env, transport);

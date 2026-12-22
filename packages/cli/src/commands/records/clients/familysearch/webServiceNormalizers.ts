@@ -23,14 +23,13 @@ import {
   readNonEmptyString,
   readRecord,
   readRecordArray,
+  scrubNullableSsnText,
+  scrubSsnText,
   shortFactType,
 } from './identifiers.js';
 import {
-  buildMemoryItem,
-  buildScrubbedSourceItem,
   finalizeAncestryResult,
   finalizeMemoriesResult,
-  finalizePersonResult,
   finalizeSourcesResult,
   normalizePlaceText,
   selectMoreSpecificPlace,
@@ -39,6 +38,7 @@ import {
 import { buildPersonWebUrl } from './searchQuery.js';
 import {
   FAMILYSEARCH_ENDPOINTS,
+  FAMILYSEARCH_LIVING_WARNING,
   type FamilySearchAuthMode,
   type FamilySearchEnv,
   FamilySearchError,
@@ -414,23 +414,24 @@ export function normalizeServicePersonResponse(
     addServiceRelatedPerson(childrenMap, child, targetPid, 'child');
   }
 
-  return finalizePersonResult(
-    {
-      pid: targetPid,
-      name: extractServicePersonName(personNode),
-      gender: normalizeGenderLabel(personNode['gender'] ?? details['gender']),
-      living,
-      lifespan,
-      birth,
-      death,
-      facts,
-      parents: [...parentsMap.values()],
-      spouses: [...spousesMap.values()],
-      children: [...childrenMap.values()],
-      transport,
-    },
-    env
-  );
+  return {
+    ok: true,
+    id: targetPid,
+    pid: targetPid,
+    name: extractServicePersonName(personNode),
+    gender: normalizeGenderLabel(personNode['gender'] ?? details['gender']),
+    living,
+    living_warning: living ? FAMILYSEARCH_LIVING_WARNING : null,
+    lifespan,
+    birth,
+    death,
+    facts,
+    parents: [...parentsMap.values()],
+    spouses: [...spousesMap.values()],
+    children: [...childrenMap.values()],
+    url: buildPersonWebUrl(env, targetPid),
+    transport,
+  };
 }
 
 export function normalizeServiceSourcesResponse(
@@ -524,18 +525,16 @@ export function normalizeServiceSourcesResponse(
     const ark = locator.ark;
     const memoryId = locator.memoryId;
     const title = resolveSourceTitle(rawTitle, citation, ark, resolvedUrl, memoryId);
-    normalizedItems.push(
-      buildScrubbedSourceItem({
-        id,
-        title,
-        citation,
-        url: resolvedUrl,
-        ark,
-        memory_id: memoryId,
-        notes,
-        modified,
-      })
-    );
+    normalizedItems.push({
+      id,
+      title: scrubSsnText(title),
+      citation: scrubNullableSsnText(citation),
+      url: resolvedUrl,
+      ark,
+      memory_id: memoryId,
+      notes: notes.map((note) => scrubSsnText(note)),
+      modified,
+    });
   }
 
   return finalizeSourcesResult(normalizedItems, pid, limit, env, transport);
@@ -684,19 +683,20 @@ export function normalizeServiceMemoriesResponse(
       (memoryLink ? readNonEmptyString(memoryLink['href']) : null) ??
       `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/memories/memory/${encodeURIComponent(id)}`;
 
-    allItems.push(
-      buildMemoryItem({
-        id,
-        title: readLocalizedText(item['title'] ?? item['titles']),
-        media_type: mediaType,
-        content_type: contentType,
-        url: pageUrl,
-        artifact_url: artifactUrl,
-        thumbnail_url: thumbnailUrl,
-        meta,
-        description: readLocalizedText(item['description'] ?? item['descriptions']),
-      })
-    );
+    allItems.push({
+      id,
+      title: readLocalizedText(item['title'] ?? item['titles']) ?? '(untitled memory)',
+      media_type: mediaType,
+      content_type: contentType,
+      url: pageUrl,
+      artifact_url: artifactUrl,
+      thumbnail_url: thumbnailUrl,
+      width: meta.width,
+      height: meta.height,
+      size: meta.size,
+      filename: meta.filename,
+      description: readLocalizedText(item['description'] ?? item['descriptions']),
+    });
   }
 
   return finalizeMemoriesResult(allItems, pid, filterType, limit, env, transport);

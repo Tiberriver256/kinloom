@@ -1,11 +1,5 @@
 import { collapseWhitespace } from '../../runtime/parse.js';
-import { scrubNullableSsnText, scrubSsnText } from './identifiers.js';
-import {
-  buildAncestryWebUrl,
-  buildMemoriesWebUrl,
-  buildPersonWebUrl,
-  buildSourcesWebUrl,
-} from './searchQuery.js';
+import { buildAncestryWebUrl, buildMemoriesWebUrl, buildSourcesWebUrl } from './searchQuery.js';
 import {
   FAMILYSEARCH_LIVING_WARNING,
   type FamilySearchAuthMode,
@@ -15,7 +9,6 @@ import {
   type FsAncestryResult,
   type FsMemoriesResult,
   type FsMemoryItem,
-  type FsPersonResult,
   type FsRelatedPerson,
   type FsSourceItem,
   type FsSourcesResult,
@@ -222,39 +215,6 @@ export function upsertSpouseSummary(
   });
 }
 
-export function finalizePersonResult(
-  fields: Omit<FsPersonResult, 'ok' | 'id' | 'living_warning' | 'url' | 'requested_pid' | 'redirected_from'>,
-  env: FamilySearchEnv
-): FsPersonResult {
-  return {
-    ok: true,
-    id: fields.pid,
-    pid: fields.pid,
-    name: fields.name,
-    gender: fields.gender,
-    living: fields.living,
-    living_warning: fields.living ? FAMILYSEARCH_LIVING_WARNING : null,
-    lifespan: fields.lifespan,
-    birth: fields.birth,
-    death: fields.death,
-    facts: fields.facts,
-    parents: fields.parents,
-    spouses: fields.spouses,
-    children: fields.children,
-    url: buildPersonWebUrl(env, fields.pid),
-    transport: fields.transport,
-  };
-}
-
-export function buildScrubbedSourceItem(item: FsSourceItem): FsSourceItem {
-  return {
-    ...item,
-    title: scrubSsnText(item.title),
-    citation: scrubNullableSsnText(item.citation),
-    notes: item.notes.map((note) => scrubSsnText(note)),
-  };
-}
-
 export function finalizeSourcesResult(
   rawItems: readonly FsSourceItem[],
   pid: string,
@@ -293,28 +253,6 @@ export function finalizeAncestryResult(
     ancestors: sorted,
     url: buildAncestryWebUrl(env, pid),
     transport,
-  };
-}
-
-export function buildMemoryItem(
-  input: Omit<FsMemoryItem, 'title' | 'width' | 'height' | 'size' | 'filename'> & {
-    readonly title: string | null;
-    readonly meta: Pick<FsMemoryItem, 'width' | 'height' | 'size' | 'filename'>;
-  }
-): FsMemoryItem {
-  return {
-    id: input.id,
-    title: input.title ?? '(untitled memory)',
-    media_type: input.media_type,
-    content_type: input.content_type,
-    url: input.url,
-    artifact_url: input.artifact_url,
-    thumbnail_url: input.thumbnail_url,
-    width: input.meta.width,
-    height: input.meta.height,
-    size: input.meta.size,
-    filename: input.meta.filename,
-    description: input.description,
   };
 }
 
