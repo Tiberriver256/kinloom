@@ -34,7 +34,9 @@ import {
   parseUiUpdateRecipeCommentResponse,
   recipeDetailToEditorDraft,
   removeDraftTag,
+  scaleRecipeQuantity,
   scaleRecipeServingsLabel,
+  splitCulinaryRange,
   type UiRecipeComment,
   type UiRecipeDetail,
   validateRecipeCommentBody,
@@ -235,6 +237,14 @@ describe('recipesModel pure helpers and parsers', () => {
     expect(parseSingleCulinaryQuantity('1 1/2')).toBe(1.5);
     expect(parseSingleCulinaryQuantity('2¼')).toBe(2.25);
     expect(parseSingleCulinaryQuantity('3/0')).toBeNull();
+    expect(splitCulinaryRange('1-2')).toEqual({ left: '1', separator: '-', right: '2' });
+    expect(splitCulinaryRange('1 – 1½')).toEqual({ left: '1', separator: '–', right: '1½' });
+    expect(splitCulinaryRange('1-2–3')).toEqual({ left: '1', separator: '-', right: '2–3' });
+    expect(splitCulinaryRange('-2')).toBeNull();
+    expect(splitCulinaryRange('2-')).toBeNull();
+    expect(splitCulinaryRange('1 -   ')).toBeNull();
+    expect(scaleRecipeQuantity('1-2', 2)).toBe('2-4');
+    expect(scaleRecipeQuantity('1 – 1½', 2)).toBe('2–3');
     expect(scaleRecipeServingsLabel('1 1/2 loaves', 2)).toBe('3\u00A0loaves');
     expect(scaleRecipeServingsLabel('2 loaves', 0.5)).toBe('1\u00A0loaves');
     expect(
@@ -242,6 +252,14 @@ describe('recipesModel pure helpers and parsers', () => {
         inflectUnit: (unit, qty) => (qty === '1' && unit === 'loaves' ? 'loaf' : unit),
       })
     ).toBe('1\u00A0loaf');
+
+    // Adversarial whitespace-padded inputs must complete in linear time without regex backtracking.
+    const longSpaces = ' '.repeat(20_000);
+    const t0 = performance.now();
+    expect(scaleRecipeQuantity(`a${longSpaces}\nb`, 2)).toBe(`a${longSpaces}\nb`);
+    expect(scaleRecipeQuantity(`a-${longSpaces}\nb`, 2)).toBe(`a-${longSpaces}\nb`);
+    expect(scaleRecipeServingsLabel(`\u00bc ${longSpaces}a\nb`, 2)).toBe('½\u00A0a\nb');
+    expect(performance.now() - t0).toBeLessThan(100);
 
     expect(buildRecipesListQueryString({})).toBe('');
     expect(
