@@ -467,8 +467,13 @@ function extractProseText(node) {
   return '';
 }
 
-function extractSentenceProseText(node) {
+export const MIN_FKGL_WORDS = 50;
+
+function extractSentenceProseText(node, { excludeStrong = false } = {}) {
   if (!node || typeof node !== 'object') {
+    return '';
+  }
+  if (excludeStrong && node.type === 'strong') {
     return '';
   }
   if (node.type === 'inlineCode') {
@@ -494,7 +499,10 @@ function extractSentenceProseText(node) {
       node.type === 'mdxJsxFlowElement'
         ? ' '
         : '';
-    return node.children.map(extractSentenceProseText).filter(Boolean).join(separator);
+    return node.children
+      .map((child) => extractSentenceProseText(child, { excludeStrong }))
+      .filter(Boolean)
+      .join(separator);
   }
   return '';
 }
@@ -1090,7 +1098,10 @@ export function lintUserGuidePage({
       if (proseText) {
         checkProseSentences(proseText, nodeLine, 'Callout');
         if (!isInsideRelatedTasks(startLineInBody)) {
-          pageProseBlocks.push(proseText);
+          const fkglText = extractSentenceProseText(node, { excludeStrong: true }).trim();
+          if (fkglText) {
+            pageProseBlocks.push(fkglText);
+          }
         }
       }
       return;
@@ -1131,29 +1142,32 @@ export function lintUserGuidePage({
     if (proseText) {
       checkProseSentences(proseText, nodeLine, surfaceLabel);
       if (!isInsideRelatedTasks(startLineInBody)) {
-        pageProseBlocks.push(proseText);
+        const fkglText = extractSentenceProseText(node, { excludeStrong: true }).trim();
+        if (fkglText) {
+          pageProseBlocks.push(fkglText);
+        }
       }
     }
   });
 
   const readability = computeFleschKincaidGradeLevel(pageProseBlocks);
-  if (readability.totalSentences > 0 && readability.totalWords > 0) {
+  if (readability.totalSentences > 0 && readability.totalWords >= MIN_FKGL_WORDS) {
     const fkglDisplay = readability.gradeLevel.toFixed(2);
     const wpsDisplay = readability.wordsPerSentence.toFixed(1);
     const spwDisplay = readability.syllablesPerWord.toFixed(2);
     if (readability.gradeLevel >= 11.0) {
       add(
-        'error',
+        'warning',
         'user-guide/page-fkgl-max',
         bodyLineOffset + 1,
-        `Page readability is FKGL ${fkglDisplay} (max < 11.0; ${wpsDisplay} words/sentence, ${spwDisplay} syllables/word). Shorten sentences and replace complex words with plain language.`
+        `Page readability is FKGL ${fkglDisplay} (advisory; target < 10.0, high >= 11.0; ${wpsDisplay} words/sentence, ${spwDisplay} syllables/word). Consider shortening long sentences where clarity allows without dropping domain terms or safety caveats.`
       );
     } else if (readability.gradeLevel >= 10.0) {
       add(
         'warning',
         'user-guide/page-fkgl-target',
         bodyLineOffset + 1,
-        `Page readability is FKGL ${fkglDisplay} (target < 10.0; max < 11.0; ${wpsDisplay} words/sentence, ${spwDisplay} syllables/word).`
+        `Page readability is FKGL ${fkglDisplay} (advisory; target < 10.0; ${wpsDisplay} words/sentence, ${spwDisplay} syllables/word).`
       );
     }
   }

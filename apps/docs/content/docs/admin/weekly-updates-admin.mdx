@@ -10,7 +10,7 @@ screenshot: admin-weekly-updates.png
 
 # Configure Weekly Family Updates emails
 
-Set the weekly mail schedule, mail service, sender info, AI batch rule, and secret keys from the **Weekly Family Updates Email** card.
+Configure the weekly family summary email schedule, delivery provider, sender details, AI research batch policy, and write-only service keys from the **Weekly Family Updates Email** settings card.
 
 <OptionalFeature label="Optional archive feature. Appears under Plugins & Publishing when installed; ask your site host to enable it if missing." />
 
@@ -18,28 +18,28 @@ Set the weekly mail schedule, mail service, sender info, AI batch rule, and secr
 
 ## Configure schedule, sender, and secret settings
 
-1. Open **Site Administration** from **Account menu** (initials at top right), select **Plugins & Publishing**, and find **Weekly Family Updates Email**.
-2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email**. Set **Schedule timezone (IANA)** (region timezone name like `America/New_York`), **Delivery day**, and **Delivery hour (0-23)**.
-3. Set **Delivery provider** (`resend` or `cloudflare_email`). Then enter **Sender display name**, **Sender email address**, and **Reply-to email address**.
-4. Set **AI research batch policy** to `require_review` (holds new AI batches until an editor checks them) or `include_all`.
-5. Select **Set** or **Replace** to save a write-only key from the table below, or select **Clear** to remove an optional key.
-6. Select **Save Weekly Family Updates Email Settings** to save, or **Reset Changes** to undo unsaved edits.
+1. Open **Site Administration** from **Account menu** (your initials at top right), select **Plugins & Publishing**, and locate **Weekly Family Updates Email**.
+2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email**. Set **Schedule timezone (IANA)** (region timezone name, such as `America/New_York`), **Delivery day**, and **Delivery hour (0-23)**.
+3. Set **Delivery provider** (`resend` or `cloudflare_email`), then enter your **Sender display name**, **Sender email address**, and optional **Reply-to email address**.
+4. Set **AI research batch policy** to `require_review` (default, holds unreviewed AI research batches until an editor marks them reviewed) or `include_all`.
+5. Select **Set** or **Replace** to store a write-only secret from the table below, or select **Clear** to remove an optional one.
+6. Select **Save Weekly Family Updates Email Settings** to apply your changes, or **Reset Changes** to discard unsaved edits.
 
 ## Write-only secret fields
 
-| Field | What it does |
+| Field | Purpose |
 | --- | --- |
-| **Resend API key (write-only fallback)** | Service access credential for sending mail through Resend. |
-| **Resend Svix webhook secret (write-only fallback)** | Automated delivery notification key for tracking mail status. |
-| **Unsubscribe HMAC secret** | Tamper-proof signing key for opt-out links in each weekly email. |
-| **Previous unsubscribe HMAC secret (rotation)** | Old signing key kept briefly during key changes so recent opt-out links still work. |
+| **Resend API key (write-only fallback)** | Service access credential for sending email through Resend. |
+| **Resend Svix webhook secret (write-only fallback)** | Automated delivery notification secret for tracking email delivery status. |
+| **Unsubscribe HMAC secret** | Tamper-proof signing key for unsubscribe links in weekly emails. |
+| **Previous unsubscribe HMAC secret (rotation)** | Prior signing key kept temporarily during rotation so recent unsubscribe links keep working. |
 
 <Callout type="tip">
-Leave saved key fields blank when you change schedule or sender fields. Saved keys stay hidden and stay active until you replace or clear them.
+Leave already-configured write-only secret fields untouched when updating schedule or sender settings. Stored secrets stay hidden after saving and remain active unless you replace or clear them.
 </Callout>
 
 <Callout type="note">
-Keep **Previous unsubscribe HMAC secret (rotation)** filled in for a short time when you swap **Unsubscribe HMAC secret**. That keeps opt-out links in recent weekly emails working.
+Keep **Previous unsubscribe HMAC secret (rotation)** populated temporarily when rotating **Unsubscribe HMAC secret** so unsubscribe links in recently sent weekly emails keep working.
 </Callout>
 
 ## Related tasks

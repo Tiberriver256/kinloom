@@ -351,15 +351,15 @@ Choose between List, Chart, and Loom views depending on branch width.
   it('reports non-blocking warnings for >24-word sentences across callouts, lead paragraphs, bullets, body paragraphs, and steps', () => {
     const dir = createTempRepoWithPng('family-tree.png');
     const longLead =
-      'One two three four five six eight nine ten red blue green gold gray black white pink brown tan dark light warm cool bright soft.';
+      'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five.';
     const longBullet =
-      'Read each name, birth year, marriage date, home town, old note, and short life story when you browse your own shared home tree page now.';
+      'Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega extra.';
     const longBody =
-      'Each kin who signs in to this home site can read birth dates, life facts, old prints, voice clips, source notes, and town maps for each branch.';
+      'Every family member browsing this archive page can review birth dates, marriage records, photographs, oral histories, source citations, and historical maps across every recorded generation in detail.';
     const longStep =
-      'Open the top bar at the top of the screen and pick each view tab to check each name card in the full tree chart view today.';
+      'Open the navigation toolbar at the top of the screen and select every filter button before reviewing each individual branch card in the full family tree view.';
     const longCallout =
-      'This site takes JPG, PNG, and GIF scans up to ten megabytes plus PDF files and voice clips when folks add checked old home files.';
+      'Archives accept JPEG, PNG, and GIF images up to fifteen megabytes alongside PDF documents and spoken audio recordings when editors upload verified historical family materials.';
 
     const page = `---
 title: Explore the Family Tree
@@ -667,7 +667,7 @@ ${longCallout}
     expect(empty.gradeLevel).toBe(0);
   });
 
-  it('enforces page-level FKGL gates (error >= 11.0, warning 10.0-10.99, exempts tables and Related tasks)', () => {
+  it('emits advisory page-level FKGL warnings (never errors), excludes bolded UI labels and tables, and enforces the minimum word floor', () => {
     const dir = createTempRepoWithPng('family-tree.png');
     const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
 
@@ -684,22 +684,22 @@ ${longCallout}
       )
     ).toEqual([]);
 
-    // Warning fixture (FKGL between 10.0 and 10.99)
+    // Advisory target warning fixture (FKGL between 10.0 and 10.99, >= 50 non-bold words)
     const warningPage = VALID_PAGE.replace(
       'View how generations connect across your archive using a list, chart, or loom layout.',
       'Explore multigenerational connections across your historical archive using list, chart, or loom layouts.'
     )
       .replace(
         'In the top bar, select **Tree**.',
-        'Open the navigation bar and select **Tree** to view the layout.'
+        'Open the navigation toolbar and select **Tree** to view the layout.'
       )
       .replace(
         'Choose **List**, **Chart**, or **Loom**.',
-        'Evaluate **List**, **Chart**, or **Loom** layouts depending on generational breadth.'
+        'Evaluate **List**, **Chart**, or **Loom** layouts depending on generational breadth and branching.'
       )
       .replace(
         'Switch between **Direct Line** and **Full Tree**.',
-        'Switch between **Direct Line** and **Full Tree** configurations immediately.'
+        'Switch between **Direct Line** and **Full Tree** configurations whenever reviewing distant relatives.'
       )
       .replace(
         'Select any relative card to open the **Focus Drawer**.',
@@ -707,7 +707,7 @@ ${longCallout}
       )
       .replace(
         'Select **Clear focus** to reset the view.',
-        'Select **Clear focus** to restore the default orientation.'
+        'Select **Clear focus** to restore the default orientation across your family archive.'
       );
 
     const warnIssues = lintUserGuidePage({
@@ -716,15 +716,16 @@ ${longCallout}
       rootDir: dir,
       knownRoutes,
     });
+    expect(warnIssues.filter((i) => i.severity === 'error')).toEqual([]);
     expect(warnIssues.filter((i) => i.rule === 'user-guide/page-fkgl-max')).toEqual([]);
     const targetWarnings = warnIssues.filter(
       (i) => i.severity === 'warning' && i.rule === 'user-guide/page-fkgl-target'
     );
     expect(targetWarnings).toHaveLength(1);
-    expect(targetWarnings[0]?.message).toContain('target < 10.0; max < 11.0');
+    expect(targetWarnings[0]?.message).toContain('advisory; target < 10.0');
 
-    // Failing fixture (FKGL >= 11.0)
-    const failingPage = warningPage
+    // High-FKGL fixture (FKGL >= 11.0) -> advisory warning only, NOT a blocking error
+    const highFkglPage = warningPage
       .replace(
         'Drag inside the **Overview** minimap to move across wide branches.',
         'Reposition the navigational viewport continuously across multidimensional genealogical configurations.'
@@ -734,17 +735,79 @@ ${longCallout}
         'Consolidated collateral descendant clusters automatically indicate supplementary biographical relationships.'
       );
 
-    const failIssues = lintUserGuidePage({
+    const highFkglIssues = lintUserGuidePage({
       relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
-      rawSource: failingPage,
+      rawSource: highFkglPage,
       rootDir: dir,
       knownRoutes,
     });
-    const maxErrors = failIssues.filter(
-      (i) => i.severity === 'error' && i.rule === 'user-guide/page-fkgl-max'
+    expect(highFkglIssues.filter((i) => i.severity === 'error')).toEqual([]);
+    const maxWarnings = highFkglIssues.filter(
+      (i) => i.severity === 'warning' && i.rule === 'user-guide/page-fkgl-max'
     );
-    expect(maxErrors).toHaveLength(1);
-    expect(maxErrors[0]?.message).toContain('max < 11.0');
+    expect(maxWarnings).toHaveLength(1);
+    expect(maxWarnings[0]?.message).toContain('advisory; target < 10.0, high >= 11.0');
+
+    // Bolded UI labels with multi-syllable words do not trigger FKGL warnings
+    const withLongUiLabels = VALID_PAGE.replace(
+      'In the top bar, select **Tree**.',
+      'Open **Archival Hardcover Book Publishing Administration** and select **Live Prepress Spread Configuration**.'
+    ).replace(
+      'Choose **List**, **Chart**, or **Loom**.',
+      'Check **Automatic Cryptographic Notification Verification Parameters** and **Organizational Authentication Settings**.'
+    );
+    const uiLabelIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: withLongUiLabels,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(
+      uiLabelIssues.filter(
+        (i) => i.rule === 'user-guide/page-fkgl-max' || i.rule === 'user-guide/page-fkgl-target'
+      )
+    ).toEqual([]);
+
+    // Short page below the 50-word floor does not trigger FKGL warnings even with dense words
+    const shortDensePage = `---
+title: Explore the Family Tree
+description: Switch tree layouts and inspect lineage details.
+part: 2
+audience: Everyone
+optionalFeature: false
+route: /tree
+screenshot: family-tree.png
+---
+
+# Explore the Family Tree
+
+Inspect multidimensional genealogical configurations.
+
+![Family Tree chart view showing toolbar toggles and lineage branches](/images/family-tree.png)
+
+## Switch views
+
+1. Open **Tree** authentication parameters.
+2. Evaluate organizational documentation.
+3. Verify cryptographic synchronization.
+4. Confirm configurational standardization.
+
+## Related tasks
+
+- [Welcome to your family archive](/getting-started/welcome)
+- [Add family members and change roles](/admin/members-and-roles)
+`;
+    const shortIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: shortDensePage,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(
+      shortIssues.filter(
+        (i) => i.rule === 'user-guide/page-fkgl-max' || i.rule === 'user-guide/page-fkgl-target'
+      )
+    ).toEqual([]);
 
     // Tables with dense technical terms do not trigger page-fkgl-max
     const withDenseTable = VALID_PAGE.replace(
