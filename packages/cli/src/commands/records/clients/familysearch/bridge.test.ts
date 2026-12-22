@@ -39,8 +39,8 @@ import {
   verifyBridgeAuthToken,
   writeBridgeMetadata,
 } from './bridge.js';
-import { defaultHeadedBrowserFactory, type PlaywrightHeadedModule } from './browserTransport.js';
-import { renderFamilySearchRootHelp } from './commands.js';
+import { renderFamilySearchRootHelp } from './commandArgs.js';
+import { defaultHeadedBrowserFactory, type PlaywrightHeadedModule } from './playwrightLifecycle.js';
 import { loadSession, redactFamilySearchSecrets, saveSession } from './session.js';
 import {
   type BridgeDaemonSpawner,
