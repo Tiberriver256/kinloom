@@ -1,6 +1,6 @@
 {
   "name": "@kinloom/ui",
-  "version": "0.176.0",
+  "version": "0.177.0",
   "type": "module",
   "sideEffects": [
     "**/*.css"
@@ -69,8 +69,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@kinloom/core": "^0.176.0",
-    "@kinloom/tokens": "^0.176.0",
+    "@kinloom/core": "^0.177.0",
+    "@kinloom/tokens": "^0.177.0",
     "@openhistoricalmap/maplibre-gl-dates": "^2.0.0",
     "@xstate/react": "^6.1.0",
     "maplibre-gl": "^6.22.0",
