@@ -1,6 +1,5 @@
 import {
   collectSourceLocatorCandidates,
-  deduplicateSourceItems,
   extractArtifactMetadataFields,
   extractFacts,
   extractNameFromForm,
@@ -10,14 +9,12 @@ import {
   normalizeMemoriesResponse,
   normalizeMemoryType,
   normalizePersonResponse,
-  normalizePlaceText,
   normalizeSourcesResponse,
   parseStrictAscendancyNumber,
   readBinaryCandidateUrl,
   resolveSourceTitle,
   selectMemoryArtifactUrl,
   selectMemoryThumbnailUrl,
-  selectMoreSpecificPlace,
   selectMostSpecificFactPlace,
 } from './gedcomxNormalizers.js';
 import {
@@ -31,11 +28,14 @@ import {
   shortFactType,
 } from './identifiers.js';
 import {
-  buildAncestryWebUrl,
-  buildMemoriesWebUrl,
-  buildPersonWebUrl,
-  buildSourcesWebUrl,
-} from './searchQuery.js';
+  finalizeAncestryResult,
+  finalizeMemoriesResult,
+  finalizeSourcesResult,
+  normalizePlaceText,
+  selectMoreSpecificPlace,
+  upsertSpouseSummary,
+} from './normalizerResultHelpers.js';
+import { buildPersonWebUrl } from './searchQuery.js';
 import {
   FAMILYSEARCH_ENDPOINTS,
   FAMILYSEARCH_LIVING_WARNING,
@@ -257,21 +257,7 @@ function addServiceSpouse(
   if (!meta) {
     return;
   }
-  const existing = map.get(meta.pid);
-  if (existing) {
-    map.set(meta.pid, {
-      ...existing,
-      marriage_date: existing.marriage_date ?? marriage.date,
-      marriage_place: selectMoreSpecificPlace(existing.marriage_place, marriage.place),
-    });
-    return;
-  }
-  map.set(meta.pid, {
-    ...meta,
-    relationship: 'spouse',
-    marriage_date: marriage.date,
-    marriage_place: marriage.place,
-  });
+  upsertSpouseSummary(map, meta, marriage);
 }
 
 function addServiceRelatedPerson(
@@ -551,17 +537,7 @@ export function normalizeServiceSourcesResponse(
     });
   }
 
-  const items = deduplicateSourceItems(normalizedItems);
-  const sources = items.slice(0, limit);
-  return {
-    ok: true,
-    pid,
-    total: items.length,
-    truncated: sources.length < items.length,
-    sources,
-    url: buildSourcesWebUrl(env, pid),
-    transport,
-  };
+  return finalizeSourcesResult(normalizedItems, pid, limit, env, transport);
 }
 
 export function normalizeServiceAncestryResponse(
@@ -645,19 +621,7 @@ export function normalizeServiceAncestryResponse(
     });
   }
 
-  ancestors.sort((a, b) => a.ascendancy_number - b.ascendancy_number);
-  const containsLiving = ancestors.some((a) => a.living);
-
-  return {
-    ok: true,
-    pid,
-    generations,
-    contains_living: containsLiving,
-    living_warning: containsLiving ? FAMILYSEARCH_LIVING_WARNING : null,
-    ancestors,
-    url: buildAncestryWebUrl(env, pid),
-    transport,
-  };
+  return finalizeAncestryResult(ancestors, pid, generations, env, transport);
 }
 
 export function normalizeServiceMemoriesResponse(
@@ -735,18 +699,5 @@ export function normalizeServiceMemoriesResponse(
     });
   }
 
-  const filtered =
-    filterType === 'all' ? allItems : allItems.filter((item) => item.media_type === filterType);
-  const memories = filtered.slice(0, limit);
-
-  return {
-    ok: true,
-    pid,
-    filter_type: filterType,
-    total: filtered.length,
-    truncated: memories.length < filtered.length,
-    memories,
-    url: buildMemoriesWebUrl(env, pid),
-    transport,
-  };
+  return finalizeMemoriesResult(allItems, pid, filterType, limit, env, transport);
 }
