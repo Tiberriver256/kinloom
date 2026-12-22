@@ -10,7 +10,6 @@ import {
   type CommitMutationsResult,
   collectLivingEventMediaUrls,
   computeEntityDiff,
-  defaultIncludeInDigest,
   type EntityLookupKey,
   type EntityPayload,
   type EntityReadStore,
@@ -20,7 +19,6 @@ import {
   entitySlugLookupCompositeKey,
   fastLocaleCompare,
   getMediaPersonIds,
-  inferLegacyChangeKind,
   isChangeKind,
   type KinshipEdge,
   type LinkedNarrativeMetadataRow,
@@ -39,7 +37,6 @@ import {
   type RevisionLogStore,
   type RevisionQuery,
   type RevisionRecord,
-  resolveEffectiveLiving,
   type SlugLookupEntityType,
   type StewardReviewStamp,
   type StewardReviewTargetKind,
@@ -51,6 +48,16 @@ import {
   validateMediaForPrivacy,
 } from '@kinloom/core';
 import { KinloomHttpError } from '../../errors.js';
+import {
+  assertValidDigestChangeKind,
+  buildRevisionPageEnvelope,
+  buildStandaloneRevisionDigestOverrideMeta,
+  buildStewardReviewStamp,
+  isProjectedPersonLiving,
+  mergeRevisionBatchDigestMetadata,
+  prepareSlugBatchLookup,
+  standaloneRevisionOverrideBatchId,
+} from '../entityStoreHelpers.js';
 import { SystemClock } from '../systemClock.js';
 
 function entityCompositeKey(entityType: EntityType, entityId: string): string {
@@ -216,18 +223,13 @@ export class InMemoryEntityAndMutationStore
   async getEntitiesBySlugsBatch(
     keys: readonly EntitySlugLookupKey[]
   ): Promise<Map<string, StoredEntityRow | null>> {
-    const result = new Map<string, StoredEntityRow | null>();
-    if (keys.length === 0) {
+    const { result, uniqueKeys } = prepareSlugBatchLookup(keys);
+    if (uniqueKeys.length === 0) {
       return result;
     }
 
     const unresolvedByType = new Map<SlugLookupEntityType, Set<string>>();
-    for (const key of keys) {
-      const composite = entitySlugLookupCompositeKey(key.entityType, key.slugOrId);
-      if (result.has(composite)) {
-        continue;
-      }
-      result.set(composite, null);
+    for (const key of uniqueKeys) {
       let unresolved = unresolvedByType.get(key.entityType);
       if (!unresolved) {
         unresolved = new Set<string>();
@@ -305,18 +307,7 @@ export class InMemoryEntityAndMutationStore
       if (!row || row.deleted_at !== null) {
         continue;
       }
-      const data = row.data;
-      if (
-        resolveEffectiveLiving(
-          {
-            is_living: Boolean(data['is_living']),
-            birth_edtf: typeof data['birth_edtf'] === 'string' ? data['birth_edtf'] : '',
-            death_edtf: typeof data['death_edtf'] === 'string' ? data['death_edtf'] : '',
-          },
-          this.privacyConfig,
-          referenceYear
-        )
-      ) {
+      if (isProjectedPersonLiving(row.data, this.privacyConfig, referenceYear)) {
         living.add(row.entity_id);
       }
     }
@@ -813,13 +804,7 @@ export class InMemoryEntityAndMutationStore
       }
     }
 
-    const hasMore = filtered.length > limit;
-    const items = hasMore ? filtered.slice(0, limit) : filtered;
-    const lastItem = items[items.length - 1];
-    return {
-      items,
-      next_cursor: hasMore && lastItem ? asRevisionId(lastItem.revision_id) : null,
-    };
+    return buildRevisionPageEnvelope(filtered, limit);
   }
 
   async getRevisionById(revisionId: RevisionId): Promise<RevisionRecord | null> {
@@ -856,46 +841,30 @@ export class InMemoryEntityAndMutationStore
     actorId: string,
     updatedAt: string
   ): Promise<RevisionBatchMeta | null> {
-    if (patch.change_kind !== undefined && !isChangeKind(patch.change_kind)) {
-      throw new KinloomHttpError(
-        400,
-        'VALIDATION_ERROR',
-        'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
-      );
-    }
+    assertValidDigestChangeKind(patch.change_kind);
 
     const existing = this.revisionBatches.get(batchId);
     if (!existing) {
       return null;
     }
 
-    const nextChangeKind = patch.change_kind ?? existing.change_kind;
-    const nextTitle = patch.title ?? existing.title;
-    const nextIncludeInDigest =
-      patch.include_in_digest !== undefined ? patch.include_in_digest : existing.include_in_digest;
+    const merged = mergeRevisionBatchDigestMetadata(existing, patch, actorId, updatedAt);
 
     if (existing.batch_group_id !== null) {
       for (const [id, row] of this.revisionBatches.entries()) {
         if (row.batch_group_id === existing.batch_group_id) {
           this.revisionBatches.set(id, {
             ...row,
-            change_kind: nextChangeKind,
-            title: nextTitle,
-            include_in_digest: nextIncludeInDigest,
-            updated_at: updatedAt,
-            updated_by: actorId,
+            change_kind: merged.change_kind,
+            title: merged.title,
+            include_in_digest: merged.include_in_digest,
+            updated_at: merged.updated_at,
+            updated_by: merged.updated_by,
           });
         }
       }
     } else {
-      this.revisionBatches.set(batchId, {
-        ...existing,
-        change_kind: nextChangeKind,
-        title: nextTitle,
-        include_in_digest: nextIncludeInDigest,
-        updated_at: updatedAt,
-        updated_by: actorId,
-      });
+      this.revisionBatches.set(batchId, merged);
     }
 
     const updated = this.revisionBatches.get(batchId);
@@ -908,53 +877,25 @@ export class InMemoryEntityAndMutationStore
     actorId: string,
     updatedAt: string
   ): Promise<RevisionBatchMeta | null> {
-    if (patch.change_kind !== undefined && !isChangeKind(patch.change_kind)) {
-      throw new KinloomHttpError(
-        400,
-        'VALIDATION_ERROR',
-        'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
-      );
-    }
+    assertValidDigestChangeKind(patch.change_kind);
 
     const rev = this.revisions.find((r) => r.revision_id === revisionId);
     if (!rev) {
       return null;
     }
 
-    const overrideBatchId = `rev_${revisionId}`;
+    const overrideBatchId = standaloneRevisionOverrideBatchId(revisionId);
     const existingOverride = this.revisionBatches.get(overrideBatchId);
-    const resolvedChangeKind =
-      patch.change_kind ??
-      existingOverride?.change_kind ??
-      rev.change_kind ??
-      inferLegacyChangeKind(rev.entity_type, rev.action) ??
-      'chore';
-    const resolvedTitle = patch.title ?? existingOverride?.title ?? rev.summary.slice(0, 120);
-    const resolvedIncludeInDigest =
-      patch.include_in_digest ??
-      existingOverride?.include_in_digest ??
-      rev.include_in_digest ??
-      defaultIncludeInDigest(resolvedChangeKind);
-    const createdAt = existingOverride?.created_at ?? rev.created_at;
+    const meta = buildStandaloneRevisionDigestOverrideMeta({
+      revisionId,
+      revision: rev,
+      existingOverride,
+      patch,
+      actorId,
+      updatedAt,
+    });
 
-    const meta: RevisionBatchMeta = {
-      batch_id: overrideBatchId,
-      batch_group_id: null,
-      change_kind: resolvedChangeKind,
-      title: resolvedTitle,
-      notes: null,
-      include_in_digest: resolvedIncludeInDigest,
-      revision_count: 1,
-      author_id: rev.author_id,
-      author_name: rev.author_name,
-      author_type: rev.author_type,
-      reverted_at: existingOverride?.reverted_at ?? null,
-      updated_at: updatedAt,
-      updated_by: actorId,
-      created_at: createdAt,
-    };
-
-    this.revisionBatches.set(overrideBatchId, meta);
+    this.revisionBatches.set(meta.batch_id, meta);
     return structuredClone(meta);
   }
 
@@ -976,15 +917,8 @@ export class InMemoryEntityAndMutationStore
     note: string | null;
     reviewed_at: string;
   }): Promise<StewardReviewStamp> {
-    const stamp: StewardReviewStamp = {
-      target_kind: input.target_kind,
-      target_id: input.target_id,
-      reviewer_id: input.reviewer_id,
-      reviewer_name: input.reviewer_name,
-      note: input.note,
-      reviewed_at: input.reviewed_at,
-    };
-    this.stewardReviews.set(`${input.target_kind}:${input.target_id}`, structuredClone(stamp));
+    const stamp = buildStewardReviewStamp(input);
+    this.stewardReviews.set(`${stamp.target_kind}:${stamp.target_id}`, structuredClone(stamp));
     return structuredClone(stamp);
   }
 

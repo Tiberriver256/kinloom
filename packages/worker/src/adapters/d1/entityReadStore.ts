@@ -7,7 +7,6 @@ import {
   type BatchId,
   type Clock,
   collectLivingEventMediaUrls,
-  defaultIncludeInDigest,
   type EntityLookupKey,
   type EntityReadStore,
   type EntitySlugLookupKey,
@@ -16,8 +15,6 @@ import {
   entitySlugLookupCompositeKey,
   fastLocaleCompare,
   getMediaPersonIds,
-  inferLegacyChangeKind,
-  isChangeKind,
   type LinkedNarrativeMetadataRow,
   type MediaItem,
   normalizeMediaReferencePath,
@@ -30,7 +27,6 @@ import {
   type RevisionLogStore,
   type RevisionQuery,
   type RevisionRecord,
-  resolveEffectiveLiving,
   type SlugLookupEntityType,
   type StewardReviewStamp,
   type StewardReviewTargetKind,
@@ -39,7 +35,17 @@ import {
   safeParseEntityPayload,
   validateMediaForPrivacy,
 } from '@kinloom/core';
-import { KinloomHttpError, SystemClock } from '@kinloom/server';
+import {
+  assertValidDigestChangeKind,
+  buildRevisionPageEnvelope,
+  buildStandaloneRevisionDigestOverrideMeta,
+  buildStewardReviewStamp,
+  isProjectedPersonLiving,
+  mergeRevisionBatchDigestMetadata,
+  prepareSlugBatchLookup,
+  SystemClock,
+  standaloneRevisionOverrideBatchId,
+} from '@kinloom/server';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import {
   evaluateMediaUrlReferenceRows,
@@ -384,21 +390,24 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         cached.livingIds.delete(row.entity_id);
         continue;
       }
-      const isLiving = resolveEffectiveLiving(
-        {
-          is_living: Boolean(row.is_living),
-          birth_edtf: row.birth_edtf == null ? '' : String(row.birth_edtf),
-          death_edtf: row.death_edtf == null ? '' : String(row.death_edtf),
-        },
-        this.privacyConfig,
-        referenceYear
-      );
+      const isLiving = isProjectedPersonLiving(row, this.privacyConfig, referenceYear);
       if (isLiving) {
         cached.livingIds.add(row.entity_id);
       } else {
         cached.livingIds.delete(row.entity_id);
       }
     }
+  }
+
+  private collectLivingPersonIdsFromRows(rawRows: readonly unknown[], referenceYear: number): Set<string> {
+    const living = new Set<string>();
+    for (let i = 0; i < rawRows.length; i += 1) {
+      const row = parseDbLivingPersonProjectionRow(rawRows[i]);
+      if (isProjectedPersonLiving(row, this.privacyConfig, referenceYear)) {
+        living.add(row.entity_id);
+      }
+    }
+    return living;
   }
 
   notifyCommittedMutations(operations: readonly AtomicMutationOp[], headRevisionId: RevisionId): void {
@@ -420,15 +429,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         cached.livingIds.delete(op.entity_id);
         continue;
       }
-      const isLiving = resolveEffectiveLiving(
-        {
-          is_living: Boolean(op.after_json['is_living']),
-          birth_edtf: op.after_json['birth_edtf'] == null ? '' : String(op.after_json['birth_edtf']),
-          death_edtf: op.after_json['death_edtf'] == null ? '' : String(op.after_json['death_edtf']),
-        },
-        this.privacyConfig,
-        referenceYear
-      );
+      const isLiving = isProjectedPersonLiving(op.after_json, this.privacyConfig, referenceYear);
       if (isLiving) {
         cached.livingIds.add(op.entity_id);
       } else {
@@ -500,20 +501,15 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
   async getEntitiesBySlugsBatch(
     keys: readonly EntitySlugLookupKey[]
   ): Promise<Map<string, StoredEntityRow | null>> {
-    const result = new Map<string, StoredEntityRow | null>();
-    if (keys.length === 0) {
+    const { result, uniqueKeys } = prepareSlugBatchLookup(keys);
+    if (uniqueKeys.length === 0) {
       return result;
     }
 
-    const pairs: Array<[SlugLookupEntityType, string]> = [];
-    for (const key of keys) {
-      const composite = entitySlugLookupCompositeKey(key.entityType, key.slugOrId);
-      if (result.has(composite)) {
-        continue;
-      }
-      result.set(composite, null);
-      pairs.push([key.entityType, key.slugOrId]);
-    }
+    const pairs: Array<[SlugLookupEntityType, string]> = uniqueKeys.map((key) => [
+      key.entityType,
+      key.slugOrId,
+    ]);
 
     const statements: D1PreparedStatement[] = [];
     const statementKinds: Array<'slug' | 'id'> = [];
@@ -664,24 +660,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       cached.headRevisionId = headRevNum;
       livingPersonIds = new Set(cached.livingIds);
     } else if (!hasWarmLivingCache) {
-      const living = new Set<string>();
-      const peopleRows = batchResults[1]?.results ?? [];
-      for (let i = 0; i < peopleRows.length; i += 1) {
-        const row = parseDbLivingPersonProjectionRow(peopleRows[i]);
-        if (
-          resolveEffectiveLiving(
-            {
-              is_living: Boolean(row.is_living),
-              birth_edtf: row.birth_edtf == null ? '' : String(row.birth_edtf),
-              death_edtf: row.death_edtf == null ? '' : String(row.death_edtf),
-            },
-            this.privacyConfig,
-            referenceYear
-          )
-        ) {
-          living.add(row.entity_id);
-        }
-      }
+      const living = this.collectLivingPersonIdsFromRows(batchResults[1]?.results ?? [], referenceYear);
       if (headRevNum > 0) {
         livingPeopleCaches.set(this.db, {
           headRevisionId: headRevNum,
@@ -733,23 +712,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       prepareD1Statement(this.db, HEAD_REV_SQL),
     ]);
 
-    const living = new Set<string>();
-    for (const rawRow of peopleRes?.results ?? []) {
-      const row = parseDbLivingPersonProjectionRow(rawRow);
-      if (
-        resolveEffectiveLiving(
-          {
-            is_living: Boolean(row.is_living),
-            birth_edtf: row.birth_edtf == null ? '' : String(row.birth_edtf),
-            death_edtf: row.death_edtf == null ? '' : String(row.death_edtf),
-          },
-          this.privacyConfig,
-          referenceYear
-        )
-      ) {
-        living.add(row.entity_id);
-      }
-    }
+    const living = this.collectLivingPersonIdsFromRows(peopleRes?.results ?? [], referenceYear);
 
     const headRaw = headRes?.results[0];
     const headRev = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw).head_revision_id : 0;
@@ -833,24 +796,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       cached.headRevisionId = headRevNum;
       livingPersonIds = new Set(cached.livingIds);
     } else if (!hasWarmLivingCache) {
-      const living = new Set<string>();
-      const peopleRows = batchResults[1]?.results ?? [];
-      for (let i = 0; i < peopleRows.length; i += 1) {
-        const row = parseDbLivingPersonProjectionRow(peopleRows[i]);
-        if (
-          resolveEffectiveLiving(
-            {
-              is_living: Boolean(row.is_living),
-              birth_edtf: row.birth_edtf == null ? '' : String(row.birth_edtf),
-              death_edtf: row.death_edtf == null ? '' : String(row.death_edtf),
-            },
-            this.privacyConfig,
-            referenceYear
-          )
-        ) {
-          living.add(row.entity_id);
-        }
-      }
+      const living = this.collectLivingPersonIdsFromRows(batchResults[1]?.results ?? [], referenceYear);
       if (headRevNum > 0) {
         livingPeopleCaches.set(this.db, {
           headRevisionId: headRevNum,
@@ -1459,15 +1405,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       { requiresChangesetColumn: Boolean(query.change_kind) }
     );
 
-    const hasMore = rawRows.length > limit;
-    const sliced = hasMore ? rawRows.slice(0, limit) : rawRows;
-    const items = sliced.map((rawRow) => mapRevisionRow(parseDbRevisionRow(rawRow)));
-    const lastItem = items[items.length - 1];
-
-    return {
-      items,
-      next_cursor: hasMore && lastItem ? asRevisionId(lastItem.revision_id) : null,
-    };
+    return buildRevisionPageEnvelope(rawRows, limit, (rawRow) => mapRevisionRow(parseDbRevisionRow(rawRow)));
   }
 
   async getRevisionById(revisionId: RevisionId): Promise<RevisionRecord | null> {
@@ -1525,13 +1463,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     actorId: string,
     updatedAt: string
   ): Promise<RevisionBatchMeta | null> {
-    if (patch.change_kind !== undefined && !isChangeKind(patch.change_kind)) {
-      throw new KinloomHttpError(
-        400,
-        'VALIDATION_ERROR',
-        'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
-      );
-    }
+    assertValidDigestChangeKind(patch.change_kind);
 
     if (getD1SchemaCapability(this.db, 'changesetSchema') === false) {
       return null;
@@ -1559,11 +1491,8 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     }
 
     const existing = mapRevisionBatchRow(parseDbRevisionBatchRow(existingRaw));
-    const nextChangeKind = patch.change_kind ?? existing.change_kind;
-    const nextTitle = patch.title ?? existing.title;
-    const nextIncludeInDigest =
-      patch.include_in_digest !== undefined ? patch.include_in_digest : existing.include_in_digest;
-    const nextIncludeInDigestInt = nextIncludeInDigest ? 1 : 0;
+    const merged = mergeRevisionBatchDigestMetadata(existing, patch, actorId, updatedAt);
+    const nextIncludeInDigestInt = merged.include_in_digest ? 1 : 0;
 
     if (existing.batch_group_id !== null) {
       await prepareD1Statement(
@@ -1572,7 +1501,14 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
             SET change_kind = ?, title = ?, include_in_digest = ?, updated_at = ?, updated_by = ?
           WHERE batch_group_id = ?`
       )
-        .bind(nextChangeKind, nextTitle, nextIncludeInDigestInt, updatedAt, actorId, existing.batch_group_id)
+        .bind(
+          merged.change_kind,
+          merged.title,
+          nextIncludeInDigestInt,
+          merged.updated_at,
+          merged.updated_by,
+          existing.batch_group_id
+        )
         .run();
     } else {
       await prepareD1Statement(
@@ -1581,18 +1517,18 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
             SET change_kind = ?, title = ?, include_in_digest = ?, updated_at = ?, updated_by = ?
           WHERE batch_id = ?`
       )
-        .bind(nextChangeKind, nextTitle, nextIncludeInDigestInt, updatedAt, actorId, batchId)
+        .bind(
+          merged.change_kind,
+          merged.title,
+          nextIncludeInDigestInt,
+          merged.updated_at,
+          merged.updated_by,
+          batchId
+        )
         .run();
     }
 
-    return {
-      ...existing,
-      change_kind: nextChangeKind,
-      title: nextTitle,
-      include_in_digest: nextIncludeInDigest,
-      updated_at: updatedAt,
-      updated_by: actorId,
-    };
+    return merged;
   }
 
   async upsertStandaloneRevisionDigestOverride(
@@ -1601,13 +1537,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     actorId: string,
     updatedAt: string
   ): Promise<RevisionBatchMeta | null> {
-    if (patch.change_kind !== undefined && !isChangeKind(patch.change_kind)) {
-      throw new KinloomHttpError(
-        400,
-        'VALIDATION_ERROR',
-        'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
-      );
-    }
+    assertValidDigestChangeKind(patch.change_kind);
 
     if (getD1SchemaCapability(this.db, 'changesetSchema') === false) {
       return null;
@@ -1618,7 +1548,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       return null;
     }
 
-    const overrideBatchId = `rev_${revisionId}`;
+    const overrideBatchId = standaloneRevisionOverrideBatchId(revisionId);
     let existingOverride: RevisionBatchMeta | null = null;
     try {
       const raw = await prepareD1Statement(
@@ -1637,19 +1567,14 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       throw error;
     }
 
-    const resolvedChangeKind =
-      patch.change_kind ??
-      existingOverride?.change_kind ??
-      rev.change_kind ??
-      inferLegacyChangeKind(rev.entity_type, rev.action) ??
-      'chore';
-    const resolvedTitle = patch.title ?? existingOverride?.title ?? rev.summary.slice(0, 120);
-    const resolvedIncludeInDigest =
-      patch.include_in_digest ??
-      existingOverride?.include_in_digest ??
-      rev.include_in_digest ??
-      defaultIncludeInDigest(resolvedChangeKind);
-    const createdAt = existingOverride?.created_at ?? rev.created_at;
+    const meta = buildStandaloneRevisionDigestOverrideMeta({
+      revisionId,
+      revision: rev,
+      existingOverride,
+      patch,
+      actorId,
+      updatedAt,
+    });
 
     try {
       await prepareD1Statement(
@@ -1667,16 +1592,16 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
            updated_by = excluded.updated_by`
       )
         .bind(
-          overrideBatchId,
-          resolvedChangeKind,
-          resolvedTitle,
-          resolvedIncludeInDigest ? 1 : 0,
-          rev.author_id,
-          rev.author_name,
-          rev.author_type,
-          updatedAt,
-          actorId,
-          createdAt
+          meta.batch_id,
+          meta.change_kind,
+          meta.title,
+          meta.include_in_digest ? 1 : 0,
+          meta.author_id,
+          meta.author_name,
+          meta.author_type,
+          meta.updated_at,
+          meta.updated_by,
+          meta.created_at
         )
         .run();
     } catch (error) {
@@ -1687,22 +1612,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       throw error;
     }
 
-    return {
-      batch_id: overrideBatchId,
-      batch_group_id: null,
-      change_kind: resolvedChangeKind,
-      title: resolvedTitle,
-      notes: null,
-      include_in_digest: resolvedIncludeInDigest,
-      revision_count: 1,
-      author_id: rev.author_id,
-      author_name: rev.author_name,
-      author_type: rev.author_type,
-      reverted_at: existingOverride?.reverted_at ?? null,
-      updated_at: updatedAt,
-      updated_by: actorId,
-      created_at: createdAt,
-    };
+    return meta;
   }
 
   async markBatchReverted(batchId: BatchId, revertedAt: string): Promise<void> {
@@ -1756,14 +1666,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       )
       .run();
 
-    return {
-      target_kind: input.target_kind,
-      target_id: input.target_id,
-      reviewer_id: input.reviewer_id,
-      reviewer_name: input.reviewer_name,
-      note: input.note,
-      reviewed_at: input.reviewed_at,
-    };
+    return buildStewardReviewStamp(input);
   }
 
   async deleteStewardReview(targetKind: StewardReviewTargetKind, targetId: string): Promise<boolean> {
