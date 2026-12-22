@@ -122,11 +122,8 @@ export {
   validateBatchSubmission,
 } from './commands/submitBatch.js';
 export {
-  runStaticUpdateCommand,
   STATIC_AUTO_UPDATE_WORKFLOW_FILENAME,
   STATIC_AUTO_UPDATE_WORKFLOW_YAML,
-  type StaticUpdateCheckOptions,
-  type StaticUpdateCheckResult,
 } from './commands/update.js';
 export {
   detectMimeType,
