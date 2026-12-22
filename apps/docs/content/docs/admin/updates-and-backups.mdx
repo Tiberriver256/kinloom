@@ -10,12 +10,12 @@ screenshot: admin-updates-and-backups.png
 
 # Update Kinloom software and plan backups
 
-Check verified Kinloom software updates, undo updates with rollback checkpoints, and plan off-site backups with your hosting helper (the person who installed the site). By default, restoring a pre-update checkpoint rolls back software versions only.
+Check new Kinloom releases, undo an update with a checkpoint, and plan off-site backups with your hosting helper (who set up the site). By default, a rollback undoes software changes only.
 
-**Full-site automatic backups cannot be turned on from this screen, because your hosting helper configures them outside Kinloom. Skip creating a backup Access Token unless your hosting helper asks for one.**
+**Full off-site backups cannot be turned on here, because your hosting helper sets them up outside Kinloom. Skip making a backup Access Token unless your hosting helper asks for one.**
 
-- **Here:** Check updates, set update rules, and restore software rollback checkpoints.
-- **Hosting helper:** Configure automatic full off-site backups, install missing optional features, and delete mistyped member emails.
+- **Here:** Check updates, set update rules, and restore software checkpoints.
+- **Hosting helper:** Set up off-site backups, install missing add-ons, and remove mistyped member emails.
 
 ## Backups at a glance
 
@@ -28,22 +28,22 @@ Check verified Kinloom software updates, undo updates with rollback checkpoints,
 
 ## Check for updates, set rules, and restore a checkpoint
 
-1. Open **Site Administration** from **Account menu** (your initials at top right) and select **Updates & Backups**.
-2. Select **Check for Updates** to look for verified releases and run safety checks (read-only; changes nothing).
-3. When **Update Available** appears, read the summary, highlights, and safety check results.
-4. Keep **Save a backup checkpoint before updating** checked (local rollback only), confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, leave **Patch updates only (recommended)** for bug and security fixes. Or pick **Minor & patch updates** (adds new features) or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**. That label refers to a local rollback snapshot of core structured archive records only (not photos, stories, recipes, or comments, and not an off-site backup).
-6. Under **Safety Checkpoints & Rollback**, select **Restore v…** then **Confirm Restore v…** beside a checkpoint to undo an update. By default, this leaves recent photos, stories, recipes, and comments intact. Leave **Also restore family archive data to snapshot r…** unchecked unless data was corrupted (overwrites newer edits).
+1. Open **Site Administration** from **Account menu** (initials at top right) and select **Updates & Backups**.
+2. Select **Check for Updates** to look for new releases and run safety checks (read-only; changes nothing).
+3. When **Update Available** shows up, read the notes and safety check results.
+4. Keep **Save a backup checkpoint before updating** checked (local rollback only), confirm any major note, and select **Update to** the listed build.
+5. Under **Automatic Update Policy**, pick **Patch updates only (recommended)**, **Minor & patch updates**, or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
+6. Under **Safety Checkpoints & Rollback**, select **Restore v…** then **Confirm Restore v…** to undo an update. Leave **Also restore family archive data to snapshot r…** unchecked unless data broke, so newer edits stay safe.
 
 ## Copy-ready note for your hosting helper
 
-Send this to your hosting helper (who installed the site):
+Send this to your hosting helper (who set up the site):
 
-- **Full off-site backups:** Are automatic off-site Cloudflare D1 and R2 backups running for the full database (living records, recipes, comments) and all photos (including recipe card photos), where are they stored, and when did the last copy finish? A **Read-only archive backup** token excludes living records, recipes, and comments (share a token only on a phone call or encrypted app like **WhatsApp** or **Signal**, never plain email).
-- **Missing features & typos:** Can you install or enable missing features (such as **Family Recipe Sharing**), or fix mistyped member names or emails?
+- **Full off-site backups:** Are off-site Cloudflare D1 and R2 backups running for the full database (living records, recipes, comments) and all photos, where do they live, and when did the last copy finish? A **Read-only archive backup** token skips living records, recipes, and comments (share tokens by phone call, **WhatsApp**, or **Signal**, not plain email).
+- **Missing add-ons & typos:** Can you turn on missing tools (like **Family Recipe Sharing**) or fix mistyped member names or emails?
 
 <Callout type="tip">
-Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** (reverts software if the site fails to load) checked. Neither copies archive data off-site.
+Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** checked. Neither copies site data off-site.
 </Callout>
 
 ## Related tasks

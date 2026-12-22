@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  computeFleschKincaidGradeLevel,
+  countSyllables,
   lintUserGuidePage,
   readImageDimensions,
   runUserGuideCheck,
@@ -349,15 +351,15 @@ Choose between List, Chart, and Loom views depending on branch width.
   it('reports non-blocking warnings for >24-word sentences across callouts, lead paragraphs, bullets, body paragraphs, and steps', () => {
     const dir = createTempRepoWithPng('family-tree.png');
     const longLead =
-      'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five.';
+      'One two three four five six eight nine ten red blue green gold gray black white pink brown tan dark light warm cool bright soft.';
     const longBullet =
-      'Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega extra.';
+      'Read each name, birth year, marriage date, home town, old note, and short life story when you browse your own shared home tree page now.';
     const longBody =
-      'Every family member browsing this archive page can review birth dates, marriage records, photographs, oral histories, source citations, and historical maps across every recorded generation in detail.';
+      'Each kin who signs in to this home site can read birth dates, life facts, old prints, voice clips, source notes, and town maps for each branch.';
     const longStep =
-      'Open the navigation toolbar at the top of the screen and select every filter button before reviewing each individual branch card in the full family tree view.';
+      'Open the top bar at the top of the screen and pick each view tab to check each name card in the full tree chart view today.';
     const longCallout =
-      'Archives accept JPEG, PNG, and GIF images up to fifteen megabytes alongside PDF documents and spoken audio recordings when editors upload verified historical family materials.';
+      'This site takes JPG, PNG, and GIF scans up to ten megabytes plus PDF files and voice clips when folks add checked old home files.';
 
     const page = `---
 title: Explore the Family Tree
@@ -590,5 +592,178 @@ ${longCallout}
       knownRoutes,
     });
     expect(mediaGlossedIssues.filter((i) => i.rule === 'user-guide/unglossed-term')).toEqual([]);
+  });
+
+  it('enforces per-step word limits (user-guide/step-word-max > 45 error, user-guide/step-word-target 36-45 warning)', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    // 36 words -> advisory warning only (exact lower boundary)
+    const warnStep =
+      'Open the top bar and pick **Tree** to view your shared lines. Pick **List**, **Chart**, or **Loom** to match the size of the branch on your screen, then choose a relative card to inspect their facts.';
+    // 47 words -> blocking error
+    const failStep =
+      'Open the top bar and pick **Tree** to view your shared lines. Pick **List**, **Chart**, or **Loom** to match the size of the branch on your screen. Then choose a relative card, check their birth date, review their notes, and pick **Clear focus** to reset the view.';
+
+    const page = VALID_PAGE.replace('In the top bar, select **Tree**.', warnStep).replace(
+      'Choose **List**, **Chart**, or **Loom**.',
+      failStep
+    );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: page,
+      rootDir: dir,
+      knownRoutes,
+    });
+
+    const stepErrors = issues.filter((i) => i.severity === 'error' && i.rule === 'user-guide/step-word-max');
+    const stepWarnings = issues.filter(
+      (i) => i.severity === 'warning' && i.rule === 'user-guide/step-word-target'
+    );
+
+    expect(stepErrors).toHaveLength(1);
+    expect(stepErrors[0]?.message).toContain('Step 2 has 47 words (max 45');
+    expect(stepErrors[0]?.line).toBe(20);
+
+    expect(stepWarnings).toHaveLength(1);
+    expect(stepWarnings[0]?.message).toContain('Step 1 has 36 words (target <= 35; max 45)');
+    expect(stepWarnings[0]?.line).toBe(19);
+
+    // Passing fixture (VALID_PAGE has <= 10 words per step)
+    const cleanIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: VALID_PAGE,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(
+      cleanIssues.filter(
+        (i) => i.rule === 'user-guide/step-word-max' || i.rule === 'user-guide/step-word-target'
+      )
+    ).toEqual([]);
+  });
+
+  it('computes deterministic syllables and Flesch-Kincaid Grade Level scores', () => {
+    expect(countSyllables('cat')).toBe(1);
+    expect(countSyllables('tree')).toBe(1);
+    expect(countSyllables('family')).toBe(3);
+    expect(countSyllables('archive')).toBe(2);
+    expect(countSyllables('administration')).toBe(5);
+    expect(countSyllables('unsubscribe')).toBe(3);
+
+    const simple = computeFleschKincaidGradeLevel(['Open the tree. Pick a name. Read the note.']);
+    expect(simple.totalSentences).toBe(3);
+    expect(simple.totalWords).toBe(9);
+    expect(simple.gradeLevel).toBeLessThan(3);
+
+    const dense = computeFleschKincaidGradeLevel([
+      'Administrators configure organizational authentication documentation and automated cryptographic notification verification parameters.',
+    ]);
+    expect(dense.totalSentences).toBe(1);
+    expect(dense.gradeLevel).toBeGreaterThan(15);
+
+    const empty = computeFleschKincaidGradeLevel(['']);
+    expect(empty.gradeLevel).toBe(0);
+  });
+
+  it('enforces page-level FKGL gates (error >= 11.0, warning 10.0-10.99, exempts tables and Related tasks)', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    // Passing fixture (VALID_PAGE)
+    const passIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: VALID_PAGE,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(
+      passIssues.filter(
+        (i) => i.rule === 'user-guide/page-fkgl-max' || i.rule === 'user-guide/page-fkgl-target'
+      )
+    ).toEqual([]);
+
+    // Warning fixture (FKGL between 10.0 and 10.99)
+    const warningPage = VALID_PAGE.replace(
+      'View how generations connect across your archive using a list, chart, or loom layout.',
+      'Explore multigenerational connections across your historical archive using list, chart, or loom layouts.'
+    )
+      .replace(
+        'In the top bar, select **Tree**.',
+        'Open the navigation bar and select **Tree** to view the layout.'
+      )
+      .replace(
+        'Choose **List**, **Chart**, or **Loom**.',
+        'Evaluate **List**, **Chart**, or **Loom** layouts depending on generational breadth.'
+      )
+      .replace(
+        'Switch between **Direct Line** and **Full Tree**.',
+        'Switch between **Direct Line** and **Full Tree** configurations immediately.'
+      )
+      .replace(
+        'Select any relative card to open the **Focus Drawer**.',
+        'Select any biographical summary card to inspect the **Focus Drawer** panel.'
+      )
+      .replace(
+        'Select **Clear focus** to reset the view.',
+        'Select **Clear focus** to restore the default orientation.'
+      );
+
+    const warnIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: warningPage,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(warnIssues.filter((i) => i.rule === 'user-guide/page-fkgl-max')).toEqual([]);
+    const targetWarnings = warnIssues.filter(
+      (i) => i.severity === 'warning' && i.rule === 'user-guide/page-fkgl-target'
+    );
+    expect(targetWarnings).toHaveLength(1);
+    expect(targetWarnings[0]?.message).toContain('target < 10.0; max < 11.0');
+
+    // Failing fixture (FKGL >= 11.0)
+    const failingPage = warningPage
+      .replace(
+        'Drag inside the **Overview** minimap to move across wide branches.',
+        'Reposition the navigational viewport continuously across multidimensional genealogical configurations.'
+      )
+      .replace(
+        'Collapsed sibling groups show an **Other children** badge.',
+        'Consolidated collateral descendant clusters automatically indicate supplementary biographical relationships.'
+      );
+
+    const failIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: failingPage,
+      rootDir: dir,
+      knownRoutes,
+    });
+    const maxErrors = failIssues.filter(
+      (i) => i.severity === 'error' && i.rule === 'user-guide/page-fkgl-max'
+    );
+    expect(maxErrors).toHaveLength(1);
+    expect(maxErrors[0]?.message).toContain('max < 11.0');
+
+    // Tables with dense technical terms do not trigger page-fkgl-max
+    const withDenseTable = VALID_PAGE.replace(
+      '## Switch views and trace a line',
+      `## Compare layout parameters
+
+| Parameter | Description |
+| --- | --- |
+| **Multidimensionality** | Organizational computational configurational parameterization documentation verification. |
+| **Synchronization** | Automated cryptographic notification authentication initialization specifications. |
+
+## Switch views and trace a line`
+    );
+    const tableIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: withDenseTable,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(tableIssues.filter((i) => i.rule === 'user-guide/page-fkgl-max')).toEqual([]);
   });
 });
