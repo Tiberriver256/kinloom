@@ -3,6 +3,7 @@ import type { PrivacyConfig } from '../schemas/config.js';
 import type {
   ArchiveEvent,
   BuildMode,
+  MediaCalloutBbox,
   MediaItem,
   Narrative,
   Person,
@@ -452,6 +453,14 @@ export function filterMediaForPrivacy(
       ? {
           ...item,
           ...(item.person_ids !== undefined ? { person_ids: [...item.person_ids] } : {}),
+          ...(item.callouts !== undefined
+            ? {
+                callouts: item.callouts.map((c) => ({
+                  ...c,
+                  bbox: [...c.bbox] as MediaCalloutBbox,
+                })),
+              }
+            : {}),
           ...(item.extensions !== undefined ? { extensions: structuredClone(item.extensions) } : {}),
         }
       : item;

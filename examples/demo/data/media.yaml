@@ -222,6 +222,30 @@
   caption: Signed patent petition and specification filed by Abraham Lincoln for U.S. Patent No. 6,469 (NARA NAID 2524934, RG 241, direct NARA catalog scan)
   date_edtf: "1849-03-10"
   provenance: National Archives and Records Administration, NAID 2524934 (RG 241, Selected Patent Files), https://catalog.archives.gov/id/2524934 (Public Domain — U.S. Federal)
+  transcription: |
+    No. 6469.
+    A. Lincoln
+    See original wrapper within.
+    Of Springfield, County of Sangamon, State of Illinois.
+    Mode of buoying vessels.
+    Received March 10, 1849: Petition, Affidavit, Specification, Drawing, Model, Certificate of Deposit.
+    Cash $30, March 10, 1849.
+    Examined by Renwick, April 13, 1849.
+    Issued by H. H. Sylvester, May 10, 1849.
+    Patented May 22, 1849. Recorded Vol. 38, page 664.
+  callouts:
+    - id: patent-6469-header
+      label: Zoom to patent number and name
+      note: U.S. Patent Office jacket docketed No. 6469 for A. Lincoln.
+      bbox: [0.05, 0.03, 0.9, 0.16]
+    - id: patent-6469-residence
+      label: Zoom to residence and invention title
+      note: Lists Springfield, Sangamon County, Illinois, and the invention title “Mode of buoying vessels.”
+      bbox: [0.04, 0.18, 0.9, 0.21]
+    - id: patent-6469-dates
+      label: Zoom to filing and patent dates
+      note: Records the $30 fee on March 10, 1849, examiner approval on April 13, and patent grant on May 22, 1849 (Vol. 38, page 664).
+      bbox: [0.04, 0.67, 0.92, 0.23]
 
 - id: med_scan_census_1850
   kind: record_scan
@@ -236,6 +260,27 @@
   caption: 1850 U.S. Federal Census Schedule I, City of Springfield, Sangamon County, Illinois, p. 129A, family 375 (NARA M432, Roll 127)
   date_edtf: "1850-08-29"
   provenance: National Archives Microfilm Publication M432, Roll 127 (Public Domain — U.S. Federal)
+  transcription: |
+    Schedule I. Free Inhabitants in Springfield, in the County of Sangamon, State of Illinois, enumerated by S. B. Moody, Assistant Marshal, on the 7th day of November 1850.
+
+    Dwelling 696, Family 728 (Lines 32 to 35):
+    Line 32: Abram Lincoln, age 40, Male, Attorney at Law, born in Kentucky.
+    Line 33: Mary Lincoln, age 28, Female, born in Kentucky.
+    Line 34: Robert Lincoln, age 7, Male, born in Illinois.
+    Line 35: Catharine Gordon, age 18, Female, born in Ireland.
+  callouts:
+    - id: census-1850-header
+      label: Zoom to census page header
+      note: Assistant Marshal S. B. Moody recorded this Springfield, Sangamon County sheet on November 7, 1850.
+      bbox: [0.05, 0.015, 0.91, 0.08]
+    - id: census-1850-lincoln-row
+      label: Zoom to Lincoln household
+      note: Lines 32 to 35 list Abram Lincoln (40, Attorney at Law, Kentucky), Mary (28, Kentucky), Robert (7, Illinois), and Catharine Gordon (18, Ireland).
+      bbox: [0.06, 0.745, 0.89, 0.09]
+    - id: census-1850-occupation
+      label: Zoom to occupation entry
+      note: Column 7 enters Lincoln’s occupation as “Atty at Law” next to his age (40) and Kentucky birthplace.
+      bbox: [0.33, 0.745, 0.48, 0.04]
 
 - id: med_scan_census_1860
   kind: record_scan
@@ -264,6 +309,22 @@
   caption: Manuscript page 1 of the Emancipation Proclamation signed by President Abraham Lincoln on January 1, 1863 (NARA NAID 299998, RG 11)
   date_edtf: "1863-01-01"
   provenance: National Archives and Records Administration, NAID 299998 (RG 11, Presidential Proclamations), https://catalog.archives.gov/id/299998 (Public Domain — U.S. Federal)
+  transcription: |
+    By the President of the United States of America:
+    A Proclamation.
+
+    Whereas, on the twenty-second day of September, in the year of our Lord one thousand eight hundred and sixty-two, a proclamation was issued by the President of the United States, containing, among other things, the following, to wit:
+
+    “That on the first day of January, in the year of our Lord one thousand eight hundred and sixty-three, all persons held as slaves within any State or designated part of a State, the people whereof shall then be in rebellion against the United States, shall be then, thenceforward, and forever free; and the Executive Government of the United States, including the military and naval authority thereof, will recognize and maintain the freedom of such persons, and will do no act or acts to repress such persons, or any of them, in any efforts they may make for their actual freedom.”
+  callouts:
+    - id: emancipation-heading
+      label: Zoom to proclamation heading
+      note: Formal manuscript title penned at the top of page 1.
+      bbox: [0.1, 0.04, 0.88, 0.15]
+    - id: emancipation-forever-free
+      label: Zoom to forever free clause
+      note: Quotes the September 22, 1862 preliminary proclamation declaring enslaved people in rebelling states “then, thenceforward, and forever free.”
+      bbox: [0.11, 0.42, 0.87, 0.48]
 
 - id: med_scan_chronam_evening_star_1865
   kind: record_scan

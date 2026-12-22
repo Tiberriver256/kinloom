@@ -189,6 +189,9 @@ const MEDIA_KEY_ORDER = [
   'duration_seconds',
   'poster_url',
   'transcript_url',
+  'transcription',
+  'translation',
+  'callouts',
   'extensions',
 ] as const;
 

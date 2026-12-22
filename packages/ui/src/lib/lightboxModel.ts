@@ -1,3 +1,4 @@
+import type { MediaCalloutBbox } from '@kinloom/core';
 import { buildAccessibleName } from './accessibleName.js';
 
 export const LIGHTBOX_MIN_ZOOM = 1;
@@ -155,6 +156,100 @@ export function resolveQuadrantPanOffset(
   const maxX = Math.round(((safeZoom - 1) * Math.max(120, stageWidthPx)) / 2.6);
   const maxY = Math.round(((safeZoom - 1) * Math.max(120, stageHeightPx)) / 2.6);
   return { x: Math.round(quadrant.nx * maxX), y: Math.round(quadrant.ny * maxY) };
+}
+
+export interface OverlayBoundsPx {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Computes the painted bitmap rect of an `object-fit: contain` `<img>` inside its
+ * positioned wrapper using untransformed layout metrics (`offsetLeft`/`offsetTop`/`clientWidth`/`clientHeight`)
+ * so overlays never drift under letterboxing, mobile resizes, or CSS zoom/pan transforms.
+ */
+export function measureContainedImageBounds(
+  wrapper: HTMLElement,
+  img: HTMLImageElement
+): OverlayBoundsPx | null {
+  const boxW = img.clientWidth;
+  const boxH = img.clientHeight;
+  if (boxW <= 0 || boxH <= 0) {
+    return null;
+  }
+
+  let relLeft = 0;
+  let relTop = 0;
+  let node: HTMLElement | null = img;
+  while (node && node !== wrapper) {
+    relLeft += node.offsetLeft;
+    relTop += node.offsetTop;
+    node = node.offsetParent as HTMLElement | null;
+  }
+
+  const natW = img.naturalWidth;
+  const natH = img.naturalHeight;
+  if (natW > 0 && natH > 0) {
+    const natRatio = natW / natH;
+    const boxRatio = boxW / boxH;
+    if (natRatio > boxRatio) {
+      const paintedH = boxW / natRatio;
+      return {
+        left: relLeft,
+        top: relTop + (boxH - paintedH) / 2,
+        width: boxW,
+        height: paintedH,
+      };
+    }
+    const paintedW = boxH * natRatio;
+    return {
+      left: relLeft + (boxW - paintedW) / 2,
+      top: relTop,
+      width: paintedW,
+      height: boxH,
+    };
+  }
+
+  return { left: relLeft, top: relTop, width: boxW, height: boxH };
+}
+
+export interface LightboxCalloutViewport {
+  readonly zoom: number;
+  readonly pan: LightboxPanOffset;
+}
+
+/**
+ * Resolves a calm zoom scale and clamped pan offset that frames a normalized `[x, y, width, height]`
+ * document callout comfortably inside the lightbox stage.
+ */
+export function resolveCalloutViewportTransform(
+  bbox: MediaCalloutBbox,
+  stageWidthPx: number,
+  stageHeightPx: number,
+  imageWidthPx?: number,
+  imageHeightPx?: number
+): LightboxCalloutViewport {
+  const [x, y, width, height] = bbox;
+  const safeStageW = Math.max(120, stageWidthPx);
+  const safeStageH = Math.max(120, stageHeightPx);
+  const imgW = imageWidthPx && imageWidthPx > 0 ? imageWidthPx : safeStageW;
+  const imgH = imageHeightPx && imageHeightPx > 0 ? imageHeightPx : safeStageH;
+
+  const boxW = Math.max(1, width * imgW);
+  const boxH = Math.max(1, height * imgH);
+  const fitZoom = Math.min((safeStageW * 0.72) / boxW, (safeStageH * 0.72) / boxH);
+  const zoom = clampLightboxZoom(Math.max(1.6, Math.min(LIGHTBOX_MAX_ZOOM, fitZoom)));
+
+  const centerX = x + width / 2;
+  const centerY = y + height / 2;
+  const rawPan: LightboxPanOffset = {
+    x: (0.5 - centerX) * imgW * zoom,
+    y: (0.5 - centerY) * imgH * zoom,
+  };
+  const pan = clampLightboxPan2D(rawPan, zoom, Math.max(safeStageW, imgW), Math.max(safeStageH, imgH), 0);
+  return { zoom, pan };
 }
 
 export function stepLightboxIndex(

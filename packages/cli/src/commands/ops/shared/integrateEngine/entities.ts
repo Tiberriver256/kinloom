@@ -202,6 +202,9 @@ export function mergeMediaPatch(
         'duration_seconds',
         'poster_url',
         'transcript_url',
+        'transcription',
+        'translation',
+        'callouts',
       ] as const;
       for (const key of optionalKeys) {
         if (incoming[key] === undefined && prev[key] !== undefined) {

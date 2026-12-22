@@ -244,6 +244,9 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
           dateLabel: m.date_edtf ? formatMediaDateEdtf(m.date_edtf) : undefined,
           provenance: m.provenance || undefined,
           downloadUrl: src,
+          transcription: m.transcription || undefined,
+          translation: m.translation || undefined,
+          callouts: m.callouts,
           zoomable,
           renderStage: zoomable
             ? undefined

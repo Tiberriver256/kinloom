@@ -98,6 +98,28 @@ export function getMediaPersonIds(item: {
   return [...ids];
 }
 
+export type MediaCalloutBbox = [number, number, number, number];
+
+export function isValidMediaCalloutBbox(value: unknown): value is MediaCalloutBbox {
+  if (!Array.isArray(value) || value.length !== 4) {
+    return false;
+  }
+  const [x, y, width, height] = value;
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height)
+  ) {
+    return false;
+  }
+  return x >= 0 && x < 1 && y >= 0 && y < 1 && width > 0 && height > 0 && x + width <= 1 && y + height <= 1;
+}
+
 export const ENTITY_ID_PREFIX: Readonly<Record<Exclude<PureEntityType, 'kinship_edge'>, string>> = {
   person: 'per',
   event: 'evt',

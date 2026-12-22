@@ -293,6 +293,9 @@ function buildPersonLightboxItem(
     dateLabel,
     provenance: provenance || undefined,
     downloadUrl: src,
+    transcription: media.transcription || undefined,
+    translation: media.translation || undefined,
+    callouts: media.callouts,
     zoomable,
     renderStage: zoomable ? undefined : () => <MediaPlayer media={media} baseUrl={baseUrl} variant="full" />,
   };

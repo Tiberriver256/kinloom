@@ -3,6 +3,7 @@ import type {
   EventParticipant,
   EventSourceRef,
   KinshipEdge,
+  MediaCalloutBbox,
   MediaItem,
   Narrative,
   Place,
@@ -202,6 +203,12 @@ export function cloneMedia(m: MediaItem): MediaItem {
   const out: MediaItem = { ...m };
   if (m.person_ids !== undefined) {
     out.person_ids = m.person_ids.slice();
+  }
+  if (m.callouts !== undefined) {
+    out.callouts = m.callouts.map((c) => ({
+      ...c,
+      bbox: [...c.bbox] as MediaCalloutBbox,
+    }));
   }
   if (m.extensions !== undefined) {
     out.extensions = structuredClone(m.extensions);

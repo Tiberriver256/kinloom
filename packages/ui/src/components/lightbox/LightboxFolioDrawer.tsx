@@ -1,3 +1,4 @@
+import type { MediaCallout } from '@kinloom/core';
 import type React from 'react';
 import { useState } from 'react';
 import { cx } from '../../lib/cx.js';
@@ -9,7 +10,8 @@ import {
   type LightboxRotationDeg,
 } from '../../lib/lightboxModel.js';
 import styles from '../ArchivalLightbox.module.css';
-import type { ArchivalLightboxItem } from './LightboxParts.js';
+import { type ArchivalLightboxItem, hasHandwritingReading } from './LightboxParts.js';
+import { LightboxReadingSection } from './LightboxReadingSection.js';
 
 export interface LightboxFolioDrawerProps {
   readonly item: ArchivalLightboxItem;
@@ -20,12 +22,14 @@ export interface LightboxFolioDrawerProps {
   readonly rotation: LightboxRotationDeg;
   readonly opticalFilter: LightboxOpticalFilter;
   readonly rulerOn: boolean;
+  readonly activeCalloutIndex?: number | null | undefined;
   readonly singleKeyShortcutsEnabled?: boolean;
   readonly onToggleOpen: () => void;
   readonly onRotate: () => void;
   readonly onSetFilter: (filter: LightboxOpticalFilter) => void;
   readonly onToggleRuler: () => void;
   readonly onSelectQuadrant: (q: LightboxQuadrantSpec) => void;
+  readonly onSelectCallout?: ((index: number, callout: MediaCallout) => void) | undefined;
   readonly onResetView: () => void;
   readonly extraContent?: React.ReactNode | undefined;
 }
@@ -173,17 +177,20 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
   rotation,
   opticalFilter,
   rulerOn,
+  activeCalloutIndex = null,
   singleKeyShortcutsEnabled = true,
   onToggleOpen,
   onRotate,
   onSetFilter,
   onToggleRuler,
   onSelectQuadrant,
+  onSelectCallout,
   onResetView,
   extraContent,
 }) => {
   const [copiedCite, setCopiedCite] = useState(false);
   const citationText = item.citation || item.provenance || item.meta || headerTitle;
+  const hasReading = hasHandwritingReading(item);
 
   const handleCopyCitation = (): void => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -195,14 +202,14 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
     }, 1800);
   };
 
+  const drawerClasses = isOpen
+    ? hasReading
+      ? 'archival-lightbox-drawer archival-lightbox-drawer-open archival-lightbox-drawer-reading'
+      : 'archival-lightbox-drawer archival-lightbox-drawer-open'
+    : 'archival-lightbox-drawer';
+
   return (
-    <aside
-      className={cx(
-        styles,
-        isOpen ? 'archival-lightbox-drawer archival-lightbox-drawer-open' : 'archival-lightbox-drawer'
-      )}
-      aria-label="Archival folio details"
-    >
+    <aside className={cx(styles, drawerClasses)} aria-label="Archival folio details">
       <button
         type="button"
         className={cx(styles, 'archival-lightbox-mobile-handle')}
@@ -213,7 +220,13 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
         <span className={cx(styles, 'archival-lightbox-handle-row')}>
           <span className={cx(styles, 'archival-lightbox-handle-title')}>{headerTitle}</span>
           <span className={cx(styles, 'archival-lightbox-handle-cta')}>
-            {isOpen ? 'Hide details' : 'Details'}
+            {hasReading
+              ? isOpen
+                ? 'Hide reading'
+                : 'Read the Handwriting'
+              : isOpen
+                ? 'Hide details'
+                : 'Details'}
           </span>
         </span>
       </button>
@@ -224,6 +237,21 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
             <div className={cx(styles, 'archival-lightbox-drawer-kicker')}>{item.kindLabel}</div>
           )}
           <h3 className={cx(styles, 'archival-lightbox-drawer-title')}>{headerTitle}</h3>
+
+          {hasReading && (
+            <LightboxReadingSection
+              itemId={item.id}
+              transcription={item.transcription}
+              translation={item.translation}
+              callouts={item.callouts}
+              activeCalloutIndex={activeCalloutIndex}
+              isZoomable={isZoomable}
+              onSelectCallout={(index, callout) => {
+                onSelectCallout?.(index, callout);
+              }}
+              onResetZoom={onResetView}
+            />
+          )}
 
           <DrawerMetadataList item={item} />
 

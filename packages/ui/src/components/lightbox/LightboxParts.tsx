@@ -1,5 +1,6 @@
+import type { MediaCallout } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import {
@@ -12,6 +13,8 @@ import {
   type LightboxPanOffset,
   type LightboxQuadrantSpec,
   type LightboxRotationDeg,
+  measureContainedImageBounds,
+  type OverlayBoundsPx,
   stepLightboxZoom,
 } from '../../lib/lightboxModel.js';
 import styles from '../ArchivalLightbox.module.css';
@@ -30,9 +33,23 @@ export interface ArchivalLightboxItem {
   readonly provenance?: string | undefined;
   readonly citation?: string | undefined;
   readonly downloadUrl?: string | undefined;
+  readonly transcription?: string | undefined;
+  readonly translation?: string | undefined;
+  readonly callouts?: readonly MediaCallout[] | undefined;
   readonly zoomable?: boolean | undefined;
   readonly renderStage?: (() => React.ReactNode) | undefined;
   readonly footerAction?: React.ReactNode | undefined;
+}
+
+export function hasHandwritingReading(item: ArchivalLightboxItem | null | undefined): boolean {
+  if (!item) {
+    return false;
+  }
+  return Boolean(
+    item.transcription?.trim() ||
+      item.translation?.trim() ||
+      (item.callouts !== undefined && item.callouts.length > 0)
+  );
 }
 
 const PRESERVED_CAPTION_ABBREV =
@@ -335,6 +352,7 @@ export const LightboxHeader: React.FC<{
             <button
               type="button"
               className={cx(styles, 'archival-lightbox-btn archival-lightbox-btn-reset')}
+              data-zoomed={isDefaultView ? undefined : 'true'}
               aria-disabled={isDefaultView}
               onClick={() => {
                 if (!isDefaultView) {
@@ -551,6 +569,166 @@ const LightboxRuler: React.FC<{
   );
 };
 
+const LightboxCalloutOverlay: React.FC<{
+  readonly callout: MediaCallout;
+  readonly mediaId: string;
+}> = ({ callout, mediaId }) => {
+  const layerRef = useRef<HTMLDivElement | null>(null);
+  const [imageBounds, setImageBounds] = useState<OverlayBoundsPx | null>(null);
+
+  useEffect(() => {
+    const layer = layerRef.current;
+    const wrapper = layer?.parentElement ?? null;
+    if (!wrapper) {
+      return undefined;
+    }
+
+    const syncBounds = (): void => {
+      const img = wrapper.querySelector<HTMLImageElement>('img');
+      if (!img) {
+        setImageBounds(null);
+        return;
+      }
+      const next = measureContainedImageBounds(wrapper, img);
+      setImageBounds((prev) => {
+        if (
+          prev &&
+          next &&
+          Math.abs(prev.left - next.left) < 0.5 &&
+          Math.abs(prev.top - next.top) < 0.5 &&
+          Math.abs(prev.width - next.width) < 0.5 &&
+          Math.abs(prev.height - next.height) < 0.5
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    syncBounds();
+    const img = wrapper.querySelector<HTMLImageElement>('img');
+    img?.addEventListener('load', syncBounds);
+    window.addEventListener('resize', syncBounds);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncBounds);
+      observer.observe(wrapper);
+      if (img) {
+        observer.observe(img);
+      }
+    }
+
+    return () => {
+      img?.removeEventListener('load', syncBounds);
+      window.removeEventListener('resize', syncBounds);
+      observer?.disconnect();
+    };
+  }, [mediaId]);
+
+  const [x, y, width, height] = callout.bbox;
+  const layerStyle: React.CSSProperties | undefined = imageBounds
+    ? {
+        left: `${imageBounds.left}px`,
+        top: `${imageBounds.top}px`,
+        width: `${imageBounds.width}px`,
+        height: `${imageBounds.height}px`,
+      }
+    : undefined;
+
+  return (
+    <div
+      ref={layerRef}
+      className={cx(styles, 'archival-lightbox-callout-layer')}
+      style={layerStyle}
+      aria-hidden="true"
+    >
+      <div
+        className={cx(styles, 'archival-lightbox-callout-frame')}
+        data-testid="lightbox-callout-highlight"
+        style={{
+          left: `${x * 100}%`,
+          top: `${y * 100}%`,
+          width: `${width * 100}%`,
+          height: `${height * 100}%`,
+        }}
+      />
+    </div>
+  );
+};
+
+const LightboxStageMedia: React.FC<{
+  readonly activeItem: ArchivalLightboxItem;
+  readonly headerTitle: string;
+  readonly imageAlt: string;
+  readonly zoom: number;
+  readonly pan: LightboxPanOffset;
+  readonly rotation: LightboxRotationDeg;
+  readonly filterCss: string | undefined;
+  readonly isPanning: boolean;
+  readonly activeCallout?: MediaCallout | null | undefined;
+  readonly stageOverlay?: React.ReactNode | undefined;
+}> = ({
+  activeItem,
+  headerTitle,
+  imageAlt,
+  zoom,
+  pan,
+  rotation,
+  filterCss,
+  isPanning,
+  activeCallout,
+  stageOverlay,
+}) => {
+  if (activeItem.renderStage) {
+    return <div className={cx(styles, 'archival-lightbox-custom-stage')}>{activeItem.renderStage()}</div>;
+  }
+  const transformCss = `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`;
+  const imgClass = cx(
+    styles,
+    isPanning ? 'archival-lightbox-image archival-lightbox-image-panning' : 'archival-lightbox-image'
+  );
+  if (stageOverlay || activeCallout) {
+    const wrapClass = cx(
+      styles,
+      isPanning
+        ? 'archival-lightbox-image-wrap archival-lightbox-image-panning'
+        : 'archival-lightbox-image-wrap'
+    );
+    return (
+      <div className={wrapClass} data-lightbox-media-frame="true" style={{ transform: transformCss }}>
+        <ArchivalImage
+          src={activeItem.url}
+          alt={imageAlt}
+          loading="eager"
+          allowOverflow
+          hideLoadingGlyph
+          draggable={false}
+          fallbackCaption={headerTitle}
+          frameClassName={cx(styles, 'archival-lightbox-image-frame')}
+          className={imgClass}
+          style={{ filter: filterCss }}
+        />
+        {activeCallout && <LightboxCalloutOverlay callout={activeCallout} mediaId={activeItem.id} />}
+        {stageOverlay}
+      </div>
+    );
+  }
+  return (
+    <ArchivalImage
+      src={activeItem.url}
+      alt={imageAlt}
+      loading="eager"
+      allowOverflow
+      hideLoadingGlyph
+      draggable={false}
+      fallbackCaption={headerTitle}
+      className={imgClass}
+      style={{ transform: transformCss, filter: filterCss }}
+    />
+  );
+};
+
 export const LightboxStage: React.FC<{
   readonly stageRef: React.RefObject<HTMLDivElement | null>;
   readonly activeItem: ArchivalLightboxItem;
@@ -565,6 +743,7 @@ export const LightboxStage: React.FC<{
   readonly rulerOn: boolean;
   readonly rulerPct: number;
   readonly isPanning: boolean;
+  readonly activeCallout?: MediaCallout | null | undefined;
   readonly onWheelZoom: (direction: 'in' | 'out') => void;
   readonly onPointerDown?: ((event: React.PointerEvent<HTMLDivElement>) => void) | undefined;
   readonly onPointerMove?: ((event: React.PointerEvent<HTMLDivElement>) => void) | undefined;
@@ -587,6 +766,7 @@ export const LightboxStage: React.FC<{
   rulerOn,
   rulerPct,
   isPanning,
+  activeCallout,
   onWheelZoom,
   onPointerDown,
   onPointerMove,
@@ -647,56 +827,18 @@ export const LightboxStage: React.FC<{
         </button>
       )}
 
-      {activeItem.renderStage ? (
-        <div className={cx(styles, 'archival-lightbox-custom-stage')}>{activeItem.renderStage()}</div>
-      ) : stageOverlay ? (
-        <div
-          className={cx(styles, 'archival-lightbox-image-wrap')}
-          data-lightbox-media-frame="true"
-          style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`,
-          }}
-        >
-          <ArchivalImage
-            src={activeItem.url}
-            alt={imageAlt}
-            loading="eager"
-            allowOverflow
-            hideLoadingGlyph
-            draggable={false}
-            fallbackCaption={headerTitle}
-            frameClassName={cx(styles, 'archival-lightbox-image-frame')}
-            className={cx(
-              styles,
-              isPanning
-                ? 'archival-lightbox-image archival-lightbox-image-panning'
-                : 'archival-lightbox-image'
-            )}
-            style={{
-              filter: filterCss,
-            }}
-          />
-          {stageOverlay}
-        </div>
-      ) : (
-        <ArchivalImage
-          src={activeItem.url}
-          alt={imageAlt}
-          loading="eager"
-          allowOverflow
-          hideLoadingGlyph
-          draggable={false}
-          fallbackCaption={headerTitle}
-          className={cx(
-            styles,
-            isPanning ? 'archival-lightbox-image archival-lightbox-image-panning' : 'archival-lightbox-image'
-          )}
-          style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`,
-            filter: filterCss,
-          }}
-        />
-      )}
+      <LightboxStageMedia
+        activeItem={activeItem}
+        headerTitle={headerTitle}
+        imageAlt={imageAlt}
+        zoom={zoom}
+        pan={pan}
+        rotation={rotation}
+        filterCss={filterCss}
+        isPanning={isPanning}
+        activeCallout={activeCallout}
+        stageOverlay={stageOverlay}
+      />
 
       {isZoomable && rulerOn && (
         <LightboxRuler stageRef={stageRef} rulerPct={rulerPct} onRulerDragPct={onRulerDragPct} />

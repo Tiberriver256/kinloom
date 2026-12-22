@@ -1,3 +1,4 @@
+import type { MediaCallout } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useId, useRef, useState } from 'react';
 import { useOptionalArchiveUi } from '../context/ArchiveUiContext.js';
@@ -11,6 +12,8 @@ import {
   type LightboxPanOffset,
   type LightboxQuadrantSpec,
   type LightboxRotationDeg,
+  measureContainedImageBounds,
+  resolveCalloutViewportTransform,
   resolveLightboxSwipeDirection,
   resolveQuadrantPanOffset,
   rotateLightboxAngle,
@@ -22,6 +25,7 @@ import { LightboxFolioDrawer } from './lightbox/LightboxFolioDrawer.js';
 import {
   type ArchivalLightboxItem,
   dispatchLightboxKeyDown,
+  hasHandwritingReading,
   LightboxFooter,
   LightboxHeader,
   LightboxStage,
@@ -83,6 +87,7 @@ interface LightboxTransformState {
   readonly opticalFilter: LightboxOpticalFilter;
   readonly rulerOn: boolean;
   readonly rulerPct: number;
+  readonly activeCalloutIndex: number | null;
 }
 
 const INITIAL_TRANSFORM: LightboxTransformState = {
@@ -93,6 +98,7 @@ const INITIAL_TRANSFORM: LightboxTransformState = {
   opticalFilter: 'original',
   rulerOn: false,
   rulerPct: 48,
+  activeCalloutIndex: null,
 };
 
 function useLightboxTransform(activeItemId: string | null, stageRef: React.RefObject<HTMLDivElement | null>) {
@@ -105,12 +111,27 @@ function useLightboxTransform(activeItemId: string | null, stageRef: React.RefOb
   const opticalFilter: LightboxOpticalFilter = isCurrent ? transform.opticalFilter : 'original';
   const rulerOn = isCurrent ? transform.rulerOn : false;
   const rulerPct = isCurrent ? transform.rulerPct : 48;
+  const activeCalloutIndex = isCurrent ? transform.activeCalloutIndex : null;
 
   const measureStage = useCallback((): { width: number; height: number } => {
     const rect = stageRef.current?.getBoundingClientRect();
     return rect && rect.width > 0 && rect.height > 0
       ? { width: rect.width, height: rect.height }
       : { width: 640, height: 480 };
+  }, [stageRef]);
+
+  const measurePaintedImage = useCallback((): { width: number; height: number } | null => {
+    const stage = stageRef.current;
+    if (!stage) {
+      return null;
+    }
+    const img = stage.querySelector<HTMLImageElement>('img');
+    if (!img) {
+      return null;
+    }
+    const wrapper = img.closest<HTMLElement>('[data-lightbox-media-frame="true"]') ?? stage;
+    const bounds = measureContainedImageBounds(wrapper, img);
+    return bounds ? { width: bounds.width, height: bounds.height } : null;
   }, [stageRef]);
 
   const applyZoom = useCallback(
@@ -127,6 +148,7 @@ function useLightboxTransform(activeItemId: string | null, stageRef: React.RefOb
           itemId: activeItemId,
           zoom: clampedZoom,
           pan: clampLightboxPan2D(base.pan, clampedZoom, width, height, base.rotation),
+          activeCalloutIndex: clampedZoom <= LIGHTBOX_MIN_ZOOM ? null : base.activeCalloutIndex,
         };
       });
     },
@@ -206,6 +228,32 @@ function useLightboxTransform(activeItemId: string | null, stageRef: React.RefOb
     [activeItemId, measureStage]
   );
 
+  const applyCallout = useCallback(
+    (index: number, callout: MediaCallout) => {
+      const { width, height } = measureStage();
+      const painted = measurePaintedImage();
+      const viewport = resolveCalloutViewportTransform(
+        callout.bbox,
+        width,
+        height,
+        painted?.width,
+        painted?.height
+      );
+      setTransform((prev) => {
+        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+        return {
+          ...base,
+          itemId: activeItemId,
+          zoom: viewport.zoom,
+          pan: viewport.pan,
+          rotation: 0,
+          activeCalloutIndex: index,
+        };
+      });
+    },
+    [activeItemId, measurePaintedImage, measureStage]
+  );
+
   const resetAll = useCallback(() => {
     setTransform({ ...INITIAL_TRANSFORM, itemId: activeItemId });
   }, [activeItemId]);
@@ -217,6 +265,7 @@ function useLightboxTransform(activeItemId: string | null, stageRef: React.RefOb
     opticalFilter,
     rulerOn,
     rulerPct,
+    activeCalloutIndex,
     applyZoom,
     applyPan,
     applyRotate,
@@ -224,6 +273,7 @@ function useLightboxTransform(activeItemId: string | null, stageRef: React.RefOb
     applyToggleRuler,
     applyRulerPct,
     applyQuadrant,
+    applyCallout,
     resetAll,
   };
 }
@@ -382,13 +432,15 @@ function isDefaultTransform(t: {
   pan: LightboxPanOffset;
   rotation: LightboxRotationDeg;
   opticalFilter: LightboxOpticalFilter;
+  activeCalloutIndex: number | null;
 }): boolean {
   return (
     t.zoom === LIGHTBOX_MIN_ZOOM &&
     t.pan.x === 0 &&
     t.pan.y === 0 &&
     t.rotation === 0 &&
-    t.opticalFilter === 'original'
+    t.opticalFilter === 'original' &&
+    t.activeCalloutIndex === null
   );
 }
 
@@ -409,6 +461,9 @@ function resolveLightboxOverlayProps(
 }
 
 function resolveDefaultDrawerOpen(activeItem: ArchivalLightboxItem | null): boolean {
+  if (hasHandwritingReading(activeItem)) {
+    return true;
+  }
   const isWideViewport = typeof window === 'undefined' || window.innerWidth >= 900;
   return Boolean(activeItem && activeItem.kind === 'record_scan' && isWideViewport);
 }
@@ -574,6 +629,14 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
     transform.applyQuadrant(q);
     setLiveStatus(`Loupe centered on ${q.ariaLabel}`);
   };
+  const selectCalloutWithStatus = (index: number, callout: MediaCallout): void => {
+    transform.applyCallout(index, callout);
+    setLiveStatus(`Zoomed to ${callout.label}`);
+  };
+  const activeCallout =
+    transform.activeCalloutIndex !== null && activeItem.callouts
+      ? (activeItem.callouts[transform.activeCalloutIndex] ?? null)
+      : null;
 
   const overlayProps = resolveLightboxOverlayProps(
     activeItem,
@@ -594,7 +657,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
         quietMode ? 'archival-lightbox-dialog archival-lightbox-quiet' : 'archival-lightbox-dialog'
       )}
       onCancel={(event) => {
-        if (isZoomable && transform.zoom > LIGHTBOX_MIN_ZOOM) {
+        if (isZoomable && (transform.zoom > LIGHTBOX_MIN_ZOOM || transform.activeCalloutIndex !== null)) {
           event.preventDefault();
           applyZoomWithStatus(LIGHTBOX_MIN_ZOOM);
         }
@@ -669,6 +732,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           rulerOn={transform.rulerOn}
           rulerPct={transform.rulerPct}
           isPanning={gestures.isPanning}
+          activeCallout={activeCallout}
           onWheelZoom={(direction) => {
             applyZoomWithStatus(stepLightboxZoom(transform.zoom, direction));
           }}
@@ -690,6 +754,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           rotation={transform.rotation}
           opticalFilter={transform.opticalFilter}
           rulerOn={transform.rulerOn}
+          activeCalloutIndex={transform.activeCalloutIndex}
           singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
           onToggleOpen={toggleDrawer}
           onRotate={rotateWithStatus}
@@ -699,6 +764,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           }}
           onToggleRuler={toggleRulerWithStatus}
           onSelectQuadrant={selectQuadrantWithStatus}
+          onSelectCallout={selectCalloutWithStatus}
           onResetView={resetWithStatus}
           extraContent={overlayProps.drawerExtra}
         />

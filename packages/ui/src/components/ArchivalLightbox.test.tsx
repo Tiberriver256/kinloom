@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clampLightboxZoom,
+  measureContainedImageBounds,
+  resolveCalloutViewportTransform,
   resolveLightboxSwipeDirection,
   stepLightboxIndex,
   validateImageUploadCandidates,
@@ -12,6 +14,7 @@ import { ArchivalLightbox, type ArchivalLightboxItem } from './ArchivalLightbox.
 import {
   dispatchLightboxKeyDown,
   formatTombstoneCaption,
+  hasHandwritingReading,
   sanitizeArchivalAltText,
 } from './lightbox/LightboxParts.js';
 
@@ -1038,5 +1041,259 @@ describe('ArchivalLightbox behavioral interactions', () => {
     const mediaStageMove = new Event('touchmove', { bubbles: true, cancelable: true });
     mediaStage.dispatchEvent(mediaStageMove);
     expect(mediaStageMove.defaultPrevented).toBe(false);
+  });
+
+  it('computes callout viewport transforms and contained image bounds accurately across orientations', () => {
+    const centered = resolveCalloutViewportTransform([0.25, 0.25, 0.5, 0.25], 800, 600, 600, 500);
+    expect(centered.zoom).toBeGreaterThanOrEqual(1.6);
+    expect(centered.zoom).toBeLessThanOrEqual(4);
+    expect(centered.pan).toEqual({ x: 0, y: expect.any(Number) });
+    expect(centered.pan.y).toBeGreaterThan(0);
+
+    const fallbackDims = resolveCalloutViewportTransform([0.1, 0.8, 0.3, 0.1], 640, 480);
+    expect(fallbackDims.zoom).toBeGreaterThanOrEqual(1.6);
+    expect(fallbackDims.pan.x).toBeGreaterThan(0);
+    expect(fallbackDims.pan.y).toBeLessThan(0);
+
+    const wrapper = document.createElement('div');
+    const img = document.createElement('img');
+    wrapper.appendChild(img);
+    expect(measureContainedImageBounds(wrapper, img)).toBeNull();
+
+    Object.defineProperties(img, {
+      clientWidth: { value: 400, configurable: true },
+      clientHeight: { value: 400, configurable: true },
+      naturalWidth: { value: 800, configurable: true },
+      naturalHeight: { value: 400, configurable: true },
+    });
+    expect(measureContainedImageBounds(wrapper, img)).toEqual({ left: 0, top: 100, width: 400, height: 200 });
+
+    Object.defineProperties(img, {
+      naturalWidth: { value: 400, configurable: true },
+      naturalHeight: { value: 800, configurable: true },
+    });
+    expect(measureContainedImageBounds(wrapper, img)).toEqual({ left: 100, top: 0, width: 200, height: 400 });
+
+    Object.defineProperties(img, {
+      naturalWidth: { value: 0, configurable: true },
+      naturalHeight: { value: 0, configurable: true },
+    });
+    expect(measureContainedImageBounds(wrapper, img)).toEqual({ left: 0, top: 0, width: 400, height: 400 });
+
+    expect(hasHandwritingReading(null)).toBe(false);
+    expect(hasHandwritingReading(ITEMS[0])).toBe(false);
+    expect(hasHandwritingReading({ ...ITEMS[0]!, transcription: '   ' })).toBe(false);
+    expect(hasHandwritingReading({ ...ITEMS[0]!, transcription: 'Line one' })).toBe(true);
+    expect(hasHandwritingReading({ ...ITEMS[0]!, translation: 'English line' })).toBe(true);
+    expect(
+      hasHandwritingReading({
+        ...ITEMS[0]!,
+        callouts: [{ label: 'Zoom to signature', bbox: [0.1, 0.1, 0.3, 0.1] }],
+      })
+    ).toBe(true);
+  });
+
+  it('renders Read the Handwriting with English/Original toggle, callout zoom/highlight, Reset zoom, Escape reset, and clean degradation for plain items', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const readingItems: readonly ArchivalLightboxItem[] = [
+      {
+        id: 'scan-bilingual',
+        url: '/media/letter-1884.jpg',
+        alt: '1884 Dutch letter',
+        caption: '1884 Dutch letter from Hendrik Alder',
+        kind: 'document_scan',
+        kindLabel: 'Document Scan',
+        transcription: 'Lieve familie, wij zijn goed aangekomen.',
+        translation: 'Dear family, we arrived safely.',
+        callouts: [
+          {
+            id: 'c-sig',
+            label: 'Zoom to signature',
+            note: 'Signed by Hendrik Alder in dark ink.',
+            bbox: [0.5, 0.7, 0.35, 0.15],
+          },
+          {
+            id: 'c-date',
+            label: 'Zoom to date line',
+            bbox: [0.1, 0.05, 0.4, 0.1],
+          },
+        ],
+      },
+      {
+        id: 'scan-plain',
+        url: '/media/portrait-1890.jpg',
+        alt: 'Plain studio portrait',
+        caption: 'Plain studio portrait',
+        kind: 'portrait',
+        kindLabel: 'Portrait',
+      },
+      {
+        id: 'scan-transcription-only',
+        url: '/media/census-1850.jpg',
+        alt: '1850 census page',
+        caption: '1850 census page',
+        kind: 'record_scan',
+        kindLabel: 'Record Scan',
+        transcription: 'Line 32: Abram Lincoln, age 40, Attorney at Law.',
+      },
+      {
+        id: 'scan-translation-only',
+        url: '/media/parish-1840.jpg',
+        alt: '1840 parish record',
+        caption: '1840 parish record',
+        kind: 'record_scan',
+        kindLabel: 'Record Scan',
+        translation: 'Baptized on May 14, 1840.',
+      },
+    ];
+
+    const onClose = vi.fn();
+    const onChangeIndex = vi.fn();
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={readingItems}
+          activeIndex={0}
+          onClose={onClose}
+          onChangeIndex={onChangeIndex}
+        />
+      );
+    });
+
+    // Opens Read the Handwriting automatically and defaults to English when both translation and transcription exist
+    const readingPanel = container.querySelector('[data-testid="lightbox-reading-panel"]');
+    expect(readingPanel).not.toBeNull();
+    expect(readingPanel?.textContent).toContain('Read the Handwriting');
+    expect(readingPanel?.textContent).toContain('Dear family, we arrived safely.');
+    expect(readingPanel?.textContent).not.toContain('Lieve familie');
+
+    const englishBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'English'
+    );
+    const originalBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'Original'
+    );
+    expect(englishBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(originalBtn?.getAttribute('aria-pressed')).toBe('false');
+
+    // Toggle to Original and back to English
+    act(() => {
+      originalBtn?.click();
+    });
+    expect(originalBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(readingPanel?.textContent).toContain('Lieve familie, wij zijn goed aangekomen.');
+
+    act(() => {
+      englishBtn?.click();
+    });
+    expect(englishBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(readingPanel?.textContent).toContain('Dear family, we arrived safely.');
+
+    // Click first callout -> zooms image, renders highlight frame at bbox percentages, displays plain-English note, announces status
+    expect(container.querySelector('[data-testid="lightbox-callout-highlight"]')).toBeNull();
+    const sigCalloutBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Zoom to signature')
+    );
+    act(() => {
+      sigCalloutBtn?.click();
+    });
+
+    expect(sigCalloutBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(container.textContent).not.toContain('100%');
+    const highlightFrame = container.querySelector<HTMLElement>('[data-testid="lightbox-callout-highlight"]');
+    expect(highlightFrame).not.toBeNull();
+    expect(highlightFrame?.style.left).toBe('50%');
+    expect(highlightFrame?.style.top).toBe('70%');
+    expect(highlightFrame?.style.width).toBe('35%');
+    expect(highlightFrame?.style.height).toBe('15%');
+    expect(container.querySelector('[data-testid="lightbox-callout-note"]')?.textContent).toBe(
+      'Signed by Hendrik Alder in dark ink.'
+    );
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain(
+      'Zoomed to Zoom to signature'
+    );
+
+    // Clicking callout without note hides note box
+    const dateCalloutBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Zoom to date line')
+    );
+    act(() => {
+      dateCalloutBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="lightbox-callout-note"]')).toBeNull();
+
+    // Clicking Full page (Reset zoom) returns cleanly to 100% and removes highlight
+    const resetZoomBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Full page (Reset zoom)')
+    );
+    expect(resetZoomBtn).not.toBeUndefined();
+    act(() => {
+      resetZoomBtn?.click();
+    });
+    expect(container.textContent).toContain('100%');
+    expect(container.querySelector('[data-testid="lightbox-callout-highlight"]')).toBeNull();
+
+    // Zoom into callout again, then press Escape -> resets zoom first without closing
+    act(() => {
+      sigCalloutBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="lightbox-callout-highlight"]')).not.toBeNull();
+    const dialog = container.querySelector('dialog') as HTMLDialogElement;
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('100%');
+    expect(container.querySelector('[data-testid="lightbox-callout-highlight"]')).toBeNull();
+
+    // Plain item without transcription/translation/callouts renders zero reading chrome
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={readingItems}
+          activeIndex={1}
+          onClose={onClose}
+          onChangeIndex={onChangeIndex}
+        />
+      );
+    });
+    expect(container.querySelector('[data-testid="lightbox-reading-panel"]')).toBeNull();
+    expect(container.querySelector('[data-testid="lightbox-callout-highlight"]')).toBeNull();
+
+    // Transcription-only item renders reading directly with no English/Original toggle
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={readingItems}
+          activeIndex={2}
+          onClose={onClose}
+          onChangeIndex={onChangeIndex}
+        />
+      );
+    });
+    expect(container.querySelector('[data-testid="lightbox-reading-panel"]')?.textContent).toContain(
+      'Line 32: Abram Lincoln, age 40, Attorney at Law.'
+    );
+    expect(container.querySelector('[aria-label="Choose reading language"]')).toBeNull();
+
+    // Translation-only item renders reading directly with no English/Original toggle
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={readingItems}
+          activeIndex={3}
+          onClose={onClose}
+          onChangeIndex={onChangeIndex}
+        />
+      );
+    });
+    expect(container.querySelector('[data-testid="lightbox-reading-panel"]')?.textContent).toContain(
+      'Baptized on May 14, 1840.'
+    );
+    expect(container.querySelector('[aria-label="Choose reading language"]')).toBeNull();
   });
 });

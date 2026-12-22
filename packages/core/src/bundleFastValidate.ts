@@ -1,5 +1,6 @@
 import { markTrustedArchiveBundle } from './fastCompare.js';
 import type { ArchiveBundle, MediaChecklistItem, ReadingsBundle } from './schemas/entities.js';
+import { isValidMediaCalloutBbox } from './schemas/pureHelpers.js';
 
 const BUILD_MODES = new Set(['public', 'private']);
 const EVENT_SCOPES = new Set(['personal', 'family', 'local', 'state', 'national', 'global']);
@@ -46,6 +47,25 @@ function isStringArray(v: unknown, nonEmptyItems = false): v is string[] {
   }
   for (let i = 0; i < v.length; i += 1) {
     if (typeof v[i] !== 'string' || (nonEmptyItems && v[i].length === 0)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidMediaCallouts(v: unknown): boolean {
+  if (!Array.isArray(v)) {
+    return false;
+  }
+  for (let i = 0; i < v.length; i += 1) {
+    const c = v[i];
+    if (
+      !isPlainObj(c) ||
+      (c['id'] !== undefined && !isNonEmptyStr(c['id'])) ||
+      !isNonEmptyStr(c['label']) ||
+      (c['note'] !== undefined && typeof c['note'] !== 'string') ||
+      !isValidMediaCalloutBbox(c['bbox'])
+    ) {
       return false;
     }
   }
@@ -434,6 +454,9 @@ export function tryValidateArchiveBundle(raw: unknown): ArchiveBundle | null {
         (m['transcript_url'] !== undefined &&
           m['transcript_url'] !== null &&
           !isNonEmptyStr(m['transcript_url'])) ||
+        !isOptNullStr(m['transcription']) ||
+        !isOptNullStr(m['translation']) ||
+        (m['callouts'] !== undefined && !isValidMediaCallouts(m['callouts'])) ||
         (m['has_primary_source'] !== undefined && typeof m['has_primary_source'] !== 'boolean') ||
         m['extensions'] !== undefined
       ) {

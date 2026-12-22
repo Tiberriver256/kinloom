@@ -565,6 +565,20 @@ function compileArchiveInternal(
       if (item.provenance) {
         item.provenance = scrubLivingNames(item.provenance, publicUnlinkedTextPattern);
       }
+      if (item.transcription) {
+        item.transcription = scrubLivingNames(item.transcription, publicUnlinkedTextPattern);
+      }
+      if (item.translation) {
+        item.translation = scrubLivingNames(item.translation, publicUnlinkedTextPattern);
+      }
+      if (item.callouts) {
+        for (const callout of item.callouts) {
+          callout.label = scrubLivingNames(callout.label, publicUnlinkedTextPattern);
+          if (callout.note) {
+            callout.note = scrubLivingNames(callout.note, publicUnlinkedTextPattern);
+          }
+        }
+      }
     }
   }
 

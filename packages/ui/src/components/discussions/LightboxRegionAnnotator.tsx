@@ -3,6 +3,7 @@ import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import { formatDiscussionAuthorRoleLabel, formatDiscussionStatusLabel } from '../../lib/discussionModel.js';
+import { measureContainedImageBounds, type OverlayBoundsPx } from '../../lib/lightboxModel.js';
 import { CopyThreadLinkButton } from './CopyThreadLinkButton.js';
 import { DiscussionComposerForm } from './DiscussionComposerForm.js';
 import {
@@ -30,60 +31,6 @@ interface PointerDragOrigin {
   readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
-}
-
-interface OverlayBoundsPx {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-/**
- * Computes the painted bitmap rect of an `object-fit: contain` `<img>` inside its
- * positioned wrapper using untransformed layout metrics (`offsetLeft`/`offsetTop`/`clientWidth`/`clientHeight`)
- * so overlays never drift under letterboxing, mobile resizes, or CSS zoom/pan transforms.
- */
-function measureContainedImageBounds(wrapper: HTMLElement, img: HTMLImageElement): OverlayBoundsPx | null {
-  const boxW = img.clientWidth;
-  const boxH = img.clientHeight;
-  if (boxW <= 0 || boxH <= 0) {
-    return null;
-  }
-
-  let relLeft = 0;
-  let relTop = 0;
-  let node: HTMLElement | null = img;
-  while (node && node !== wrapper) {
-    relLeft += node.offsetLeft;
-    relTop += node.offsetTop;
-    node = node.offsetParent as HTMLElement | null;
-  }
-
-  const natW = img.naturalWidth;
-  const natH = img.naturalHeight;
-  if (natW > 0 && natH > 0) {
-    const natRatio = natW / natH;
-    const boxRatio = boxW / boxH;
-    if (natRatio > boxRatio) {
-      const paintedH = boxW / natRatio;
-      return {
-        left: relLeft,
-        top: relTop + (boxH - paintedH) / 2,
-        width: boxW,
-        height: paintedH,
-      };
-    }
-    const paintedW = boxH * natRatio;
-    return {
-      left: relLeft + (boxW - paintedW) / 2,
-      top: relTop,
-      width: paintedW,
-      height: boxH,
-    };
-  }
-
-  return { left: relLeft, top: relTop, width: boxW, height: boxH };
 }
 
 function getMediaRegionThreads(

@@ -860,8 +860,13 @@ export function tryFastParseMediaItem(raw: unknown, ownsInput = false): MediaIte
   const durationSeconds = raw['duration_seconds'];
   const posterUrl = raw['poster_url'];
   const transcriptUrl = raw['transcript_url'];
+  const transcription = raw['transcription'];
+  const translation = raw['translation'];
   const hasPrimarySource = raw['has_primary_source'];
   const extensions = raw['extensions'];
+  if (raw['callouts'] !== undefined) {
+    return null;
+  }
   if (
     (sourceId !== undefined && sourceId !== null && typeof sourceId !== 'string') ||
     (page !== undefined && page !== null && (typeof page !== 'number' || !Number.isInteger(page))) ||
@@ -885,6 +890,8 @@ export function tryFastParseMediaItem(raw: unknown, ownsInput = false): MediaIte
     (transcriptUrl !== undefined &&
       transcriptUrl !== null &&
       (typeof transcriptUrl !== 'string' || transcriptUrl.length === 0)) ||
+    (transcription !== undefined && transcription !== null && typeof transcription !== 'string') ||
+    (translation !== undefined && translation !== null && typeof translation !== 'string') ||
     (hasPrimarySource !== undefined && typeof hasPrimarySource !== 'boolean') ||
     (extensions !== undefined && !isObj(extensions))
   ) {
@@ -920,6 +927,8 @@ export function tryFastParseMediaItem(raw: unknown, ownsInput = false): MediaIte
     if (durationSeconds !== undefined) expectedKeys += 1;
     if (posterUrl !== undefined) expectedKeys += 1;
     if (transcriptUrl !== undefined) expectedKeys += 1;
+    if (transcription !== undefined) expectedKeys += 1;
+    if (translation !== undefined) expectedKeys += 1;
     if (hasPrimarySource !== undefined) expectedKeys += 1;
     if (extensions !== undefined) expectedKeys += 1;
     if (hasExactOwnedKeys<MediaItem>(raw, expectedKeys)) {
@@ -971,6 +980,12 @@ export function tryFastParseMediaItem(raw: unknown, ownsInput = false): MediaIte
   }
   if (transcriptUrl !== undefined) {
     out.transcript_url = transcriptUrl;
+  }
+  if (transcription !== undefined) {
+    out.transcription = transcription;
+  }
+  if (translation !== undefined) {
+    out.translation = translation;
   }
   if (hasPrimarySource !== undefined) {
     out.has_primary_source = hasPrimarySource;

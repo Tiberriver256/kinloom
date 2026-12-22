@@ -4,21 +4,28 @@ import {
   type AssetHandler,
   asRevisionId,
   asSha256Hex,
+  compileArchive,
+  isValidMediaCalloutBbox,
   type KinloomServerPlugin,
   type KinloomServerPluginContext,
   type KinloomServerPluginRoute,
   type KinloomServerPorts,
   KinloomSiteConfigSchema,
   type MediaByteRange,
+  MediaCalloutBboxSchema,
+  MediaCalloutSchema,
   MediaItemSchema,
   MediaRangeNotSatisfiableError,
   type MediaStore,
   NarrativeSchema,
   PlaceSchema,
+  parseMediaYaml,
   RawEventSchema,
   RawPersonSchema,
   resolveMediaByteRange,
   type StoredMediaObject,
+  serializeMediaYaml,
+  tryValidateArchiveBundle,
 } from './index.js';
 
 const ZERO_SHA = asSha256Hex('0'.repeat(64));
@@ -341,5 +348,148 @@ describe('Extension & plugin seam schemas and contracts', () => {
     const portsShapeCheck = (ports: KinloomServerPorts): number => ports.plugins?.length ?? 0;
     expect(typeof portsShapeCheck).toBe('function');
     expect((await assetHandler.fetch(new Request('https://example.test/'))).status).toBe(200);
+  });
+
+  it('validates optional transcription, translation, and normalized callouts on MediaItem and scrubs living names on public compile', () => {
+    const legacy = MediaItemSchema.parse({
+      id: 'med_legacy_01',
+      kind: 'record_scan',
+      file: '/media/census-1880.jpg',
+      caption: '1880 census page without reading metadata',
+    });
+    expect(legacy.transcription).toBeUndefined();
+    expect(legacy.translation).toBeUndefined();
+    expect(legacy.callouts).toBeUndefined();
+
+    const annotated = MediaItemSchema.parse({
+      id: 'med_annotated_01',
+      kind: 'document_scan',
+      file: '/media/letter-1884.jpg',
+      caption: '1884 Dutch letter from Hendrik Alder',
+      transcription: 'Lieve familie, wij zijn goed aangekomen in Iowa.',
+      translation: 'Dear family, we arrived safely in Iowa.',
+      callouts: [
+        {
+          id: 'sig-1',
+          label: 'Zoom to signature',
+          note: 'Signed by Hendrik Alder at the bottom right.',
+          bbox: [0.55, 0.75, 0.35, 0.15],
+        },
+        {
+          label: 'Zoom to date line',
+          bbox: [0, 0, 1, 0.12],
+        },
+      ],
+    });
+    expect(annotated.transcription).toBe('Lieve familie, wij zijn goed aangekomen in Iowa.');
+    expect(annotated.translation).toBe('Dear family, we arrived safely in Iowa.');
+    expect(annotated.callouts).toHaveLength(2);
+    expect(annotated.callouts?.[0]?.bbox).toEqual([0.55, 0.75, 0.35, 0.15]);
+
+    const yamlRoundTrip = parseMediaYaml(serializeMediaYaml([annotated, legacy]));
+    expect(yamlRoundTrip).toEqual([annotated, legacy]);
+
+    // Exhaustive invalid bbox and callout rejections
+    const invalidBboxes: unknown[] = [
+      'not-an-array',
+      [0.1, 0.2, 0.3],
+      [0.1, 0.2, 0.3, 0.4, 0.5],
+      ['0.1', 0.2, 0.3, 0.4],
+      [Number.NaN, 0.1, 0.2, 0.2],
+      [0.1, Number.POSITIVE_INFINITY, 0.2, 0.2],
+      [-0.01, 0.1, 0.2, 0.2],
+      [1, 0.1, 0.1, 0.2],
+      [0.1, -0.01, 0.2, 0.2],
+      [0.1, 1, 0.2, 0.1],
+      [0.1, 0.1, 0, 0.2],
+      [0.1, 0.1, -0.2, 0.2],
+      [0.1, 0.1, 0.2, 0],
+      [0.1, 0.1, 0.2, -0.1],
+      [0.6, 0.1, 0.5, 0.2],
+      [0.1, 0.7, 0.2, 0.4],
+    ];
+    for (const badBbox of invalidBboxes) {
+      expect(isValidMediaCalloutBbox(badBbox)).toBe(false);
+      expect(MediaCalloutBboxSchema.safeParse(badBbox).success).toBe(false);
+    }
+    expect(MediaCalloutSchema.safeParse({ label: '', bbox: [0.1, 0.1, 0.2, 0.2] }).success).toBe(false);
+    expect(MediaCalloutSchema.safeParse({ id: '', label: 'Row', bbox: [0.1, 0.1, 0.2, 0.2] }).success).toBe(
+      false
+    );
+
+    // Public compilation scrubs living names from transcription, translation, and callouts without mutating input
+    const inputMedia = [
+      MediaItemSchema.parse({
+        id: 'med_public_scan',
+        kind: 'record_scan',
+        person_id: 'p_deceased',
+        file: '/media/deed-1900.jpg',
+        caption: '1900 land deed',
+        transcription: 'Deed held by Sidney Jones and Jordan Mercer.',
+        translation: 'English copy mentioning Jordan Mercer.',
+        callouts: [
+          {
+            id: 'c1',
+            label: 'Zoom to Jordan Mercer margin note',
+            note: 'Margin note mentions Jordan Mercer.',
+            bbox: [0.1, 0.2, 0.5, 0.2],
+          },
+        ],
+      }),
+    ];
+    const compiled = compileArchive({
+      mode: 'public',
+      siteConfig: KinloomSiteConfigSchema.parse({
+        site: {
+          title: 'Alder Synthetic Archive',
+          familyName: 'Alder',
+          gedcomSourceName: 'ALDER_ARCHIVE',
+        },
+      }),
+      people: [
+        RawPersonSchema.parse({
+          id: 'p_deceased',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          birth_edtf: '1850',
+          death_edtf: '1910',
+          is_living: false,
+        }),
+        RawPersonSchema.parse({
+          id: 'p_living',
+          slug: 'jordan-mercer',
+          full_name: 'Jordan Mercer',
+          given_name: 'Jordan',
+          surname: 'Mercer',
+          birth_edtf: '1990',
+          is_living: true,
+        }),
+      ],
+      events: [],
+      places: [],
+      kinship: [],
+      sources: [],
+      media: inputMedia,
+    });
+    const outMedia = compiled.bundle.media?.[0];
+    expect(outMedia?.transcription).toBe('Deed held by Sidney Jones and Living.');
+    expect(outMedia?.translation).toBe('English copy mentioning Living.');
+    expect(outMedia?.callouts?.[0]?.label).toBe('Zoom to Living margin note');
+    expect(outMedia?.callouts?.[0]?.note).toBe('Margin note mentions Living.');
+    expect(inputMedia[0]?.transcription).toContain('Jordan Mercer');
+    expect(tryValidateArchiveBundle(compiled.bundle)).not.toBeNull();
+
+    // Fast bundle validator rejects malformed callouts so Zod can surface exact errors
+    const badBundle = structuredClone(compiled.bundle);
+    (badBundle.media![0] as unknown as Record<string, unknown>)['callouts'] = [
+      { label: 'Out of bounds', bbox: [0.8, 0.8, 0.5, 0.5] },
+    ];
+    expect(tryValidateArchiveBundle(badBundle)).toBeNull();
+
+    const nonArrayCalloutsBundle = structuredClone(compiled.bundle);
+    (nonArrayCalloutsBundle.media![0] as unknown as Record<string, unknown>)['callouts'] = 'bad';
+    expect(tryValidateArchiveBundle(nonArrayCalloutsBundle)).toBeNull();
   });
 });

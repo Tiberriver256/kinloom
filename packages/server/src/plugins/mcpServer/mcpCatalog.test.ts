@@ -1913,4 +1913,82 @@ describe('mcpCatalog tools, resources, prompts, and privacy redaction', () => {
       expect(Boolean(warmBorderline.isError)).toBe(expectBorderlineLiving);
     }
   });
+
+  it('scrubs living names from media transcription, translation, and callouts in the MCP deceased-only bundle', async () => {
+    const { ctx } = createCatalogFixture();
+    const livingPerson = createSyntheticLivingPerson({
+      id: 'per_jordan_living',
+      slug: 'jordan-mercer',
+      full_name: 'Jordan Mercer',
+      given_name: 'Jordan',
+      surname: 'Mercer',
+    });
+    const rawBundle = structuredClone(ctx.bundle);
+    rawBundle.people.push({
+      ...livingPerson,
+      birth_year: 1990,
+      death_year: null,
+      event_count: 0,
+      primary_place_id: null,
+    });
+    rawBundle.media = [
+      {
+        id: 'med_mcp_reading',
+        kind: 'document_scan',
+        person_id: 'per_sidney',
+        file: '/media/letter.jpg',
+        caption: 'Letter from Sidney Jones',
+        provenance: 'Family archive',
+        transcription: 'Letter mentioning Jordan Mercer.',
+        translation: 'Translated letter mentioning Jordan Mercer.',
+        callouts: [
+          {
+            id: 'c1',
+            label: 'Zoom to Jordan Mercer mention',
+            note: 'Margin note mentions Jordan Mercer.',
+            bbox: [0.1, 0.2, 0.4, 0.15],
+          },
+          {
+            label: 'Zoom to date',
+            bbox: [0.05, 0.05, 0.2, 0.08],
+          },
+        ],
+      },
+    ];
+    let seenMedia: readonly MediaItem[] | undefined;
+    const probePlugin: KinloomServerPlugin = {
+      id: 'reading-probe',
+      name: 'Reading Probe',
+      mcpTools: [
+        {
+          name: 'inspect_media',
+          description: 'Inspect sanitized media items',
+          requiredScope: 'archive:read',
+          privacy: 'deceased_only',
+          readOnly: true,
+          inputSchema: z.object({}),
+          execute: async (_input, toolCtx) => {
+            seenMedia = toolCtx.bundle.media;
+            return { count: seenMedia?.length ?? 0 };
+          },
+        },
+      ],
+    };
+    const res = await executeMcpTool(
+      'reading_probe_inspect_media',
+      {},
+      {
+        ...ctx,
+        bundle: rawBundle,
+        siblingPlugins: [probePlugin],
+      }
+    );
+    expect(res.found).toBe(true);
+    expect(res.isError).toBeUndefined();
+    expect(seenMedia?.[0]?.transcription).toBe('Letter mentioning Living.');
+    expect(seenMedia?.[0]?.translation).toBe('Translated letter mentioning Living.');
+    expect(seenMedia?.[0]?.callouts?.[0]?.label).toBe('Zoom to Living mention');
+    expect(seenMedia?.[0]?.callouts?.[0]?.note).toBe('Margin note mentions Living.');
+    expect(seenMedia?.[0]?.callouts?.[1]?.label).toBe('Zoom to date');
+  });
 });

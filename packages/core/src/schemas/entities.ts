@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PronunciationSchema } from './pronunciation.js';
+import { isValidMediaCalloutBbox } from './pureHelpers.js';
 
 export {
   findIpaGlyphsInPhonetic,
@@ -21,7 +22,7 @@ export {
   stripIpaDelimiters,
   tokenizePersonName,
 } from './pronunciation.js';
-export { getMediaPersonIds } from './pureHelpers.js';
+export { getMediaPersonIds, isValidMediaCalloutBbox, type MediaCalloutBbox } from './pureHelpers.js';
 
 const CoercedEdtfStringSchema = z
   .union([z.string(), z.number(), z.null(), z.undefined()])
@@ -319,6 +320,20 @@ export const SourceRecordSchema = z.object({
   has_primary_source: z.boolean().optional(),
 });
 
+export const MediaCalloutBboxSchema = z
+  .tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()])
+  .refine(
+    isValidMediaCalloutBbox,
+    'Callout bbox [x, y, width, height] must stay within normalized [0, 1] bounds with positive width and height'
+  );
+
+export const MediaCalloutSchema = z.object({
+  id: z.string().min(1).optional(),
+  label: z.string().min(1),
+  note: z.string().optional(),
+  bbox: MediaCalloutBboxSchema,
+});
+
 export const MediaItemSchema = z.object({
   id: z.string().min(1),
   kind: ArchivalMediaKindSchema,
@@ -338,6 +353,9 @@ export const MediaItemSchema = z.object({
   duration_seconds: z.number().nonnegative().nullable().optional(),
   poster_url: ArchiveMediaRefSchema.pipe(z.string().min(1)).nullable().optional(),
   transcript_url: z.string().min(1).nullable().optional(),
+  transcription: z.string().nullable().optional(),
+  translation: z.string().nullable().optional(),
+  callouts: z.array(MediaCalloutSchema).optional(),
   has_primary_source: z.boolean().optional(),
   extensions: z.record(z.string(), z.unknown()).optional(),
 });
@@ -456,6 +474,7 @@ export type NarrativeEnrichment = z.infer<typeof NarrativeEnrichmentSchema>;
 export type ResidenceSpan = z.infer<typeof ResidenceSpanSchema>;
 export type KinshipEdge = z.infer<typeof KinshipEdgeSchema>;
 export type SourceRecord = z.infer<typeof SourceRecordSchema>;
+export type MediaCallout = z.infer<typeof MediaCalloutSchema>;
 export type MediaItem = z.infer<typeof MediaItemSchema>;
 export type Narrative = z.infer<typeof NarrativeSchema>;
 export type ReadingPage = z.infer<typeof ReadingPageSchema>;

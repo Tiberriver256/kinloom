@@ -444,6 +444,16 @@ describe('verify residence-span deduplication and living-name prefilter behavior
           file: 'media/note.jpg',
           caption: 'Courtesy of Devon Alder',
           provenance: 'Donated by Devon Alder',
+          transcription: 'Handwritten note signed by Devon Alder.',
+          translation: 'Translated copy mentioning Devon Alder.',
+          callouts: [
+            {
+              id: 'sig',
+              label: 'Zoom to Devon Alder note',
+              note: 'Margin remark from Devon Alder.',
+              bbox: [0.1, 0.2, 0.4, 0.15],
+            },
+          ],
         },
       ],
       narratives: [],
@@ -471,6 +481,9 @@ describe('verify residence-span deduplication and living-name prefilter behavior
     expect(locations).toContain('narrative:nar_z_leak:body_md');
     expect(locations).toContain('media:med_z_leak:caption');
     expect(locations).toContain('media:med_z_leak:provenance');
+    expect(locations).toContain('media:med_z_leak:transcription');
+    expect(locations).toContain('media:med_z_leak:translation');
+    expect(locations).toContain('media:med_z_leak:callout:sig');
     expect(locations).toContain('source:src_z_leak:citation');
     expect(locations).toContain('event:evt_leak_in_historical:title');
     expect(locations).toContain('event:evt_leak_in_historical:summary');

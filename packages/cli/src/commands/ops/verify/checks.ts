@@ -691,7 +691,16 @@ export function scanPublicLivingNames(input: {
   for (const item of sortByIdIfNeeded(publicMedia)) {
     const capHit = Boolean(item.caption && mayMatchLivingNameMatcher(matcher, item.caption));
     const provHit = Boolean(item.provenance && mayMatchLivingNameMatcher(matcher, item.provenance));
-    if (!capHit && !provHit) {
+    const transHit = Boolean(item.transcription && mayMatchLivingNameMatcher(matcher, item.transcription));
+    const translHit = Boolean(item.translation && mayMatchLivingNameMatcher(matcher, item.translation));
+    const calloutHits = item.callouts
+      ? item.callouts.filter(
+          (c) =>
+            mayMatchLivingNameMatcher(matcher, c.label) ||
+            Boolean(c.note && mayMatchLivingNameMatcher(matcher, c.note))
+        )
+      : [];
+    if (!capHit && !provHit && !transHit && !translHit && calloutHits.length === 0) {
       continue;
     }
     const mediaMaxYear =
@@ -702,6 +711,28 @@ export function scanPublicLivingNames(input: {
     }
     if (provHit && item.provenance) {
       targets.push({ location: `media:${item.id}:provenance`, text: item.provenance, maxYear: mediaMaxYear });
+    }
+    if (transHit && item.transcription) {
+      targets.push({
+        location: `media:${item.id}:transcription`,
+        text: item.transcription,
+        maxYear: mediaMaxYear,
+      });
+    }
+    if (translHit && item.translation) {
+      targets.push({
+        location: `media:${item.id}:translation`,
+        text: item.translation,
+        maxYear: mediaMaxYear,
+      });
+    }
+    for (const c of calloutHits) {
+      const text = c.note ? `${c.label} ${c.note}` : c.label;
+      targets.push({
+        location: `media:${item.id}:callout:${c.id ?? c.label}`,
+        text,
+        maxYear: mediaMaxYear,
+      });
     }
   }
 

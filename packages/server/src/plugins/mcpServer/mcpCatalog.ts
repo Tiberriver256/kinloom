@@ -335,6 +335,24 @@ function redactBundleForMcpSibling(
       ...(livingNamePattern && m.provenance
         ? { provenance: scrubLivingNames(m.provenance, livingNamePattern) }
         : {}),
+      ...(livingNamePattern && m.transcription
+        ? { transcription: scrubLivingNames(m.transcription, livingNamePattern) }
+        : {}),
+      ...(livingNamePattern && m.translation
+        ? { translation: scrubLivingNames(m.translation, livingNamePattern) }
+        : {}),
+      ...(m.callouts
+        ? {
+            callouts: m.callouts.map((c) => ({
+              ...c,
+              label: livingNamePattern ? scrubLivingNames(c.label, livingNamePattern) : c.label,
+              ...(c.note !== undefined
+                ? { note: livingNamePattern ? scrubLivingNames(c.note, livingNamePattern) : c.note }
+                : {}),
+              bbox: [...c.bbox] as [number, number, number, number],
+            })),
+          }
+        : {}),
     }));
 
   const pronunciations = bundle.pronunciations
