@@ -29,6 +29,21 @@ export type {
 export { extractCollectionsFromSnapshot } from '@kinloom/core';
 export { deriveActorKey, deriveUserActorKey } from './actorKey.js';
 export {
+  assertValidDigestChangeKind,
+  type BuildStandaloneRevisionDigestOverrideParams,
+  buildRevisionPageEnvelope,
+  buildStandaloneRevisionDigestOverrideMeta,
+  buildStewardReviewStamp,
+  isProjectedPersonLiving,
+  type LivingPersonProjectionInput,
+  mergeRevisionBatchDigestMetadata,
+  type PreparedSlugBatchLookup,
+  prepareSlugBatchLookup,
+  type RevisionPageEnvelope,
+  type StewardReviewStampInput,
+  standaloneRevisionOverrideBatchId,
+} from './adapters/entityStoreHelpers.js';
+export {
   GoogleOAuthProvider,
   type GoogleOAuthProviderConfig,
 } from './adapters/googleOAuthProvider.js';
