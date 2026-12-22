@@ -1,4 +1,3 @@
-import type { EventSourceRef, SourceRecord } from '../schemas/entities.js';
 import { redactSensitiveCitationDetail } from './citations.js';
 
 export interface GedcomSourMeta {
@@ -165,86 +164,6 @@ export function recordIndiPage(
   if (curEvent) {
     attachPageToLastSource(curEvent, curSourRef, cleanPage);
   }
-}
-
-export interface PhotoAttachableEvent {
-  photo_url?: string | undefined;
-  photo_placeholder_caption?: string | undefined;
-}
-
-export function attachPhotoToEvent(
-  ev: PhotoAttachableEvent | null | undefined,
-  publicUrl: string,
-  caption: string
-): number {
-  if (!ev) {
-    return 0;
-  }
-  ev.photo_url = publicUrl;
-  ev.photo_placeholder_caption = caption;
-  return 1;
-}
-
-const normalizeCitationTokens = (s: string): string =>
-  s
-    .toLowerCase()
-    .replaceAll(/\bu\.?\s*s\.?\s*a?\.?\b/g, ' ')
-    .replaceAll(/[^a-z0-9]+/g, ' ')
-    .replaceAll(/\s+/g, ' ')
-    .trim();
-
-export function recordScanMatchesSourceCitation(scanTitle: string, sourceCitation: string): boolean {
-  const a = normalizeCitationTokens(scanTitle);
-  const b = normalizeCitationTokens(sourceCitation);
-  if (!a || !b) {
-    return false;
-  }
-  if (a === b || b.includes(a) || a.includes(b)) {
-    return true;
-  }
-  const ca = /\b(18\d0|19\d0)\b.*census/.exec(a);
-  const cb = /\b(18\d0|19\d0)\b.*census/.exec(b);
-  if (ca && cb && ca[1] === cb[1]) {
-    return true;
-  }
-  return false;
-}
-
-export function sourceMatchesRecordScan(
-  sr: EventSourceRef,
-  recTitle: string,
-  allSourcesById: ReadonlyMap<string, SourceRecord>
-): boolean {
-  const sObj = allSourcesById.get(sr.source_id);
-  return sObj !== undefined && recordScanMatchesSourceCitation(recTitle, sObj.citation || '');
-}
-
-export interface GedcomLinkedEvent {
-  id: string;
-  sources?: EventSourceRef[] | undefined;
-}
-
-export function linkRecordScans(
-  personEvts: readonly GedcomLinkedEvent[],
-  recTitle: string,
-  publicUrl: string,
-  allSourcesById: ReadonlyMap<string, SourceRecord>
-): { matchedEvId: string | undefined; linkedCount: number } {
-  const matchedEvId = personEvts.find((ev) =>
-    (ev.sources ?? []).some((sr) => sourceMatchesRecordScan(sr, recTitle, allSourcesById))
-  )?.id;
-  let linkedCount = 0;
-  for (const ev of personEvts) {
-    for (const sr of ev.sources ?? []) {
-      if (!sourceMatchesRecordScan(sr, recTitle, allSourcesById)) {
-        continue;
-      }
-      sr.scan_url = publicUrl;
-      sr.scan_title = recTitle;
-      linkedCount += 1;
-    }
-  }
-  return { matchedEvId, linkedCount };
 }
 
 const INDI_EVENT_TAGS = new Set([

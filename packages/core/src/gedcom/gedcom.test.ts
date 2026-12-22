@@ -16,7 +16,7 @@ import {
   formatEdtfToGedcomDate,
   formatGedcomName,
 } from './export.js';
-import { parseGedcomText, recordScanMatchesSourceCitation } from './parse.js';
+import { parseGedcomText } from './parse.js';
 import { sliceGedcom } from './slice.js';
 
 const SYNTHETIC_GEDCOM = `0 HEAD
@@ -138,9 +138,6 @@ describe('GEDCOM citations, parse, export, and sliceGedcom', () => {
       cleanEventSummaryProse('John was born on 27 oct 1850 according to the Ancestry GEDCOM (@I1@).')
     ).toBe('John was born on 27 Oct 1850.');
     expect(cleanAlternateNote('GEDCOM alternate date: 1851 (GEDCOM @I1@)')).toBe('Alternate date: 1851');
-    expect(
-      recordScanMatchesSourceCitation('1880 US Federal Census', '1880 United States Federal Census')
-    ).toBe(true);
   });
 
   it('slices a combined GEDCOM with maiden names primary, complete siblings, and no upstream spouse-parent subtrees by default', () => {
