@@ -26,7 +26,6 @@ import {
   ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS,
   createSelfHostedCloudflareWorker,
   resolveEnabledBuiltinPluginIds,
-  resolveMountedSelfHostedPluginsForScheduled,
 } from './selfHostedEntry.js';
 import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
@@ -275,11 +274,6 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
       // Zero plugin DB factory calls and zero plugin tables created during scheduled()
       expect(forPluginSpy).not.toHaveBeenCalled();
       expect(await listPluginTables(db, 'plugin_cron_demo_')).toEqual([]);
-
-      // Helper resolves mounted built-in plugins without constructing heavy worker deps
-      const resolved = await resolveMountedSelfHostedPluginsForScheduled(env);
-      expect(resolved.enabledPluginIds.length).toBeGreaterThan(0);
-      expect(resolved.hasScheduledHooks).toBe(true);
     });
   });
 

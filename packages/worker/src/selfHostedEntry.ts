@@ -5,13 +5,12 @@ import {
   type PluginSettingScalarValue,
   parseKinloomConfig,
 } from '@kinloom/core';
-import { hasScheduledPlugins, type OgImageRasterizer, SystemClock } from '@kinloom/server';
+import type { OgImageRasterizer } from '@kinloom/server';
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
   BUILTIN_SERVER_PLUGIN_IDS,
   createBookPublishingServerPlugin,
   createCloudflareWorker,
-  createLazyD1PluginMigrator,
   createMcpServerPlugin,
   createOpenFinancePlugin,
   createPageVisitStatsPlugin,
@@ -383,46 +382,6 @@ async function resolveRuntimeConfiguration(env: KinloomWorkerEnv): Promise<{
     enabledPluginIds: resolveEnabledBuiltinPluginIds({ siteConfig: fallbackConfig }),
     skipPersistence: true,
   };
-}
-
-/**
- * Resolves mounted built-in server plugins for `scheduled()` without constructing heavy
- * worker dependencies (`repository`, `bundleCache`, `emailSender`, `pluginDatabaseFactory`)
- * when no mounted plugin defines an `onScheduled` hook.
- */
-export async function resolveMountedSelfHostedPluginsForScheduled(
-  env: KinloomWorkerEnv,
-  overrides?: Pick<SelfHostedWorkerOverrides, 'bookBackendFactory'>
-): Promise<{
-  readonly enabledPluginIds: readonly string[];
-  readonly plugins: readonly KinloomServerPlugin[];
-  readonly hasScheduledHooks: boolean;
-}> {
-  const resolved = await resolveRuntimeConfiguration(env);
-  const plugins = instantiateBuiltinServerPlugins(
-    resolved.enabledPluginIds,
-    resolved.effectiveEnv,
-    overrides?.bookBackendFactory
-  );
-  return {
-    enabledPluginIds: resolved.enabledPluginIds,
-    plugins,
-    hasScheduledHooks: hasScheduledPlugins(plugins),
-  };
-}
-
-const ensureSelfHostedPluginMigrations = createLazyD1PluginMigrator();
-
-/**
- * Lazily and idempotently applies mounted plugin D1 migrations once per isolate `D1Database`
- * instance so self-updated archives create plugin tables automatically on first plugin access/activation.
- */
-export async function ensureSelfHostedD1PluginMigrations(
-  env: KinloomWorkerEnv,
-  plugins: readonly KinloomServerPlugin[],
-  clock: Clock = new SystemClock()
-): Promise<boolean> {
-  return ensureSelfHostedPluginMigrations(env.DB, plugins, clock);
 }
 
 async function hashSecretForFingerprint(value: string | undefined): Promise<string | null> {
