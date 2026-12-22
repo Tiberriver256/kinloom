@@ -36,6 +36,7 @@ export * from './domain/personThumbs.js';
 export * from './domain/publicDisplay.js';
 export * from './domain/radarEngine.js';
 export * from './domain/radarGeometry.js';
+export * from './domain/recipeSorting.js';
 export * from './domain/sourceExport.js';
 export * from './domain/timeSnapshot.js';
 export * from './domain/timeYear.js';
