@@ -1,3 +1,4 @@
+import { compareRecipeCatalogEntries } from '@kinloom/core';
 import { z } from 'zod';
 
 export const UI_RECIPE_COURSES = [
@@ -367,7 +368,7 @@ const DISPLAY_FRACTIONS: readonly { readonly value: number; readonly glyph: stri
   { value: 0.875, glyph: '⅞' },
 ];
 
-function parseSingleCulinaryQuantity(token: string): number | null {
+export function parseSingleCulinaryQuantity(token: string): number | null {
   const trimmed = token.trim();
   if (!trimmed) {
     return null;
@@ -448,17 +449,33 @@ export function scaleRecipeIngredient(ingredient: UiRecipeIngredient, factor: nu
   };
 }
 
-export function scaleRecipeServingsLabel(servings: string, factor: number): string {
+export interface RecipeServingsFormatOptions {
+  readonly inflectUnit?: ((unit: string, quantity: string) => string) | undefined;
+}
+
+const LEADING_SERVINGS_QUANTITY_RE =
+  /^(\d+\s+\d+\/\d+|\d+[⅛¼⅓⅜½⅝⅔¾⅞]|\d+(?:\.\d+)?|\d+\/\d+|[⅛¼⅓⅜½⅝⅔¾⅞])\s+(.*)$/;
+
+export function scaleRecipeServingsLabel(
+  servings: string,
+  factor: number,
+  options: RecipeServingsFormatOptions = {}
+): string {
   const trimmed = servings.trim();
-  if (!trimmed || factor === 1 || !Number.isFinite(factor) || factor <= 0) {
+  if (!trimmed) {
+    return '';
+  }
+  const shouldScale = Number.isFinite(factor) && factor > 0 && factor !== 1;
+  if (!shouldScale && !options.inflectUnit) {
     return formatWithNonBreakingUnits(trimmed) ?? trimmed;
   }
-  const leadMatch = /^(\d+(?:\.\d+)?|\d+\/\d+|[⅛¼⅓⅜½⅝⅔¾⅞])\s+(.*)$/.exec(trimmed);
+  const leadMatch = LEADING_SERVINGS_QUANTITY_RE.exec(trimmed);
   if (leadMatch) {
-    const parsed = parseSingleCulinaryQuantity(leadMatch[1] ?? '');
-    if (parsed !== null) {
-      return `${formatScaledNumber(parsed * factor)}\u00A0${leadMatch[2]}`;
-    }
+    const rawQty = leadMatch[1] ?? '';
+    const rawNoun = (leadMatch[2] ?? '').trim();
+    const scaledQty = shouldScale ? scaleRecipeQuantity(rawQty, factor) : rawQty;
+    const noun = options.inflectUnit ? options.inflectUnit(rawNoun, scaledQty) : rawNoun;
+    return `${scaledQty}\u00A0${noun}`;
   }
   return formatWithNonBreakingUnits(trimmed) ?? trimmed;
 }
@@ -489,11 +506,36 @@ export function groupRecipeIngredients(
   return groups;
 }
 
-export function formatRecipeIngredientLine(ingredient: UiRecipeIngredient): string {
-  const measureParts = [ingredient.quantity.trim(), ingredient.unit.trim()].filter(Boolean);
-  const lead = measureParts.length > 0 ? `${measureParts.join(' ')} ` : '';
+export interface RecipeIngredientParts {
+  readonly measure: string;
+  readonly rest: string;
+}
+
+export interface RecipeIngredientFormatOptions {
+  readonly inflectUnit?: ((unit: string, quantity: string) => string) | undefined;
+}
+
+export function assembleRecipeIngredientParts(
+  ingredient: UiRecipeIngredient,
+  options: RecipeIngredientFormatOptions = {}
+): RecipeIngredientParts {
+  const qty = ingredient.quantity.trim();
+  const rawUnit = ingredient.unit.trim();
+  const unit = options.inflectUnit ? options.inflectUnit(rawUnit, qty) : rawUnit;
+  const measure = [qty, unit].filter(Boolean).join(' ');
   const tail = ingredient.note.trim() ? `, ${ingredient.note.trim()}` : '';
-  return `${lead}${ingredient.item.trim()}${tail}`;
+  return {
+    measure,
+    rest: `${ingredient.item.trim()}${tail}`,
+  };
+}
+
+export function formatRecipeIngredientLine(
+  ingredient: UiRecipeIngredient,
+  options: RecipeIngredientFormatOptions = {}
+): string {
+  const { measure, rest } = assembleRecipeIngredientParts(ingredient, options);
+  return measure ? `${measure} ${rest}` : rest;
 }
 
 export interface RecipesListQueryParams {
@@ -588,29 +630,7 @@ export function filterStaticRecipes(
   });
 
   const sort = params.sort ?? 'newest';
-  const sorted = filtered.toSorted((a, b) => {
-    if (sort === 'stars' || sort === 'most_starred') {
-      if (b.star_count !== a.star_count) {
-        return b.star_count - a.star_count;
-      }
-      const updatedCmp = b.updated_at.localeCompare(a.updated_at);
-      if (updatedCmp !== 0) {
-        return updatedCmp;
-      }
-      const createdCmp = b.created_at.localeCompare(a.created_at);
-      return createdCmp !== 0 ? createdCmp : a.id.localeCompare(b.id);
-    }
-    if (sort === 'alpha') {
-      const titleCmp = a.title.toLowerCase().localeCompare(b.title.toLowerCase());
-      if (titleCmp !== 0) {
-        return titleCmp;
-      }
-      const createdCmp = b.created_at.localeCompare(a.created_at);
-      return createdCmp !== 0 ? createdCmp : a.id.localeCompare(b.id);
-    }
-    const createdCmp = b.created_at.localeCompare(a.created_at);
-    return createdCmp !== 0 ? createdCmp : a.id.localeCompare(b.id);
-  });
+  const sorted = filtered.toSorted((a, b) => compareRecipeCatalogEntries(a, b, sort));
 
   const limit = Math.max(1, Math.min(100, Math.trunc(params.limit ?? 40)));
   const offset = Math.max(0, Math.trunc(params.offset ?? 0));

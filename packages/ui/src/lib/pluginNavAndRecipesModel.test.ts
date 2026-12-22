@@ -7,6 +7,7 @@ import {
 } from './pluginNav.js';
 import {
   addDraftTag,
+  assembleRecipeIngredientParts,
   buildRecipesListQueryString,
   countActiveRecipeComments,
   createEmptyRecipeDraft,
@@ -22,6 +23,7 @@ import {
   isRecipeDraftDirty,
   moveDraftListItem,
   normalizeDraftTagInput,
+  parseSingleCulinaryQuantity,
   parseUiCreateRecipeCommentResponse,
   parseUiRecipeCommentsListResponse,
   parseUiRecipeDetailResponse,
@@ -32,6 +34,7 @@ import {
   parseUiUpdateRecipeCommentResponse,
   recipeDetailToEditorDraft,
   removeDraftTag,
+  scaleRecipeServingsLabel,
   type UiRecipeComment,
   type UiRecipeDetail,
   validateRecipeCommentBody,
@@ -224,6 +227,21 @@ describe('recipesModel pure helpers and parsers', () => {
 
     expect(formatRecipeIngredientLine(must(SAMPLE_RECIPES[0]?.ingredients[0]))).toBe('2 cups flour, sifted');
     expect(formatRecipeIngredientLine(must(SAMPLE_RECIPES[0]?.ingredients[2]))).toBe('pinch of salt');
+    expect(
+      assembleRecipeIngredientParts(must(SAMPLE_RECIPES[0]?.ingredients[0]), {
+        inflectUnit: (unit, qty) => (qty === '2' ? unit.toUpperCase() : unit),
+      })
+    ).toEqual({ measure: '2 CUPS', rest: 'flour, sifted' });
+    expect(parseSingleCulinaryQuantity('1 1/2')).toBe(1.5);
+    expect(parseSingleCulinaryQuantity('2¼')).toBe(2.25);
+    expect(parseSingleCulinaryQuantity('3/0')).toBeNull();
+    expect(scaleRecipeServingsLabel('1 1/2 loaves', 2)).toBe('3\u00A0loaves');
+    expect(scaleRecipeServingsLabel('2 loaves', 0.5)).toBe('1\u00A0loaves');
+    expect(
+      scaleRecipeServingsLabel('2 loaves', 0.5, {
+        inflectUnit: (unit, qty) => (qty === '1' && unit === 'loaves' ? 'loaf' : unit),
+      })
+    ).toBe('1\u00A0loaf');
 
     expect(buildRecipesListQueryString({})).toBe('');
     expect(

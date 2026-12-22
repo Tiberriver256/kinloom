@@ -1,3 +1,4 @@
+import { compareRecipeCatalogEntries } from '@kinloom/core';
 import { KinloomHttpError } from '../../errors.js';
 import {
   type AddRecipeCommentOutcome,
@@ -246,29 +247,7 @@ export class InMemoryRecipesRepository implements RecipesRepository {
     });
 
     const sort = query.sort ?? 'newest';
-    filtered.sort((a, b) => {
-      if (sort === 'stars' || sort === 'most_starred') {
-        if (b.star_count !== a.star_count) {
-          return b.star_count - a.star_count;
-        }
-        const updatedCmp = b.updated_at.localeCompare(a.updated_at);
-        if (updatedCmp !== 0) {
-          return updatedCmp;
-        }
-        const createdCmp = b.created_at.localeCompare(a.created_at);
-        return createdCmp !== 0 ? createdCmp : a.id.localeCompare(b.id);
-      }
-      if (sort === 'alpha') {
-        const titleCmp = a.title.toLowerCase().localeCompare(b.title.toLowerCase());
-        if (titleCmp !== 0) {
-          return titleCmp;
-        }
-        const createdCmp = b.created_at.localeCompare(a.created_at);
-        return createdCmp !== 0 ? createdCmp : a.id.localeCompare(b.id);
-      }
-      const createdCmp = b.created_at.localeCompare(a.created_at);
-      return createdCmp !== 0 ? createdCmp : a.id.localeCompare(b.id);
-    });
+    filtered.sort((a, b) => compareRecipeCatalogEntries(a, b, sort));
 
     const { limit, offset } = clampRecipeListPagination(query.limit, query.offset);
     const page = filtered.slice(offset, offset + limit);
