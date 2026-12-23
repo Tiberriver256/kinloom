@@ -1,7 +1,15 @@
-import type { AssetHandler, Clock, EntityReadStore, KinloomSiteConfig, MediaStore } from '@kinloom/core';
+import {
+  type AssetHandler,
+  type Clock,
+  type EntityReadStore,
+  type KinloomSiteConfig,
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
+  type MediaStore,
+} from '@kinloom/core';
 import type { ServerPrivacyDisclosure } from '../documentContributions.js';
 import type { HttpRouteHandler } from '../httpPrimitives.js';
 import type { OgEntityStore } from '../ogContentResolvers.js';
+import { resolveSafeMediaForOg } from '../ogMediaResolver.js';
 import { OG_PREVIEW_QUERY_PARAM } from '../ogPreviewKey.js';
 import type {
   KinloomServerPlugin,
@@ -18,6 +26,7 @@ import { resolveDynamicOgCardSvg } from './og/ogEntityCards.js';
 import {
   buildOgCacheKey,
   type DynamicOgRequestOptions,
+  type ParsedDynamicOgPath,
   PRIVATE_OG_CACHE_CONTROL,
   type PrefetchedOgEntities,
   PUBLIC_OG_CACHE_CONTROL,
@@ -48,6 +57,7 @@ export {
  *   - GET /og/place/:id.png, /og/places.png (gated on private archives)
  *   - GET /og/story/:slug.png, /og/stories.png (redacts living-person stories to site card; gated on private archives)
  *   - GET /og/recipe/:slug.png, /og/recipes.png (redacts living attribution, embeds local cover vignette; gated on private archives)
+ *   - GET /og/media/:id.png (redacts living-linked media to site card, embeds thumbnail vignette and optional callout subtitle; gated on private archives)
  *   - GET /og/time.png, /og/evidence.png, /og/tree.png, /og/map.png, /og/kinship.png (with allowlisted query params; gated on private archives)
  *
  * Legacy `/og/*.svg` requests redirect (301) to `.png` only when `mode === 'public'` and return `404`
@@ -103,9 +113,41 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
   const canUseSharedCache = !isPrivateModeNonSite && Boolean(ogImageCache);
 
   let cacheKey: string | null = null;
+  let cacheParsed: ParsedDynamicOgPath = parsed;
+  if (parsed.kind === 'media' && prefetched.media === undefined) {
+    const resolvedMedia = await resolveSafeMediaForOg({
+      itemId: parsed.id,
+      calloutParam: effectiveSearchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+      entityStore: repository,
+      siteConfig,
+      clock: options.clock,
+      plugins: options.plugins,
+      ports: options.ports,
+      mode,
+    });
+    if (resolvedMedia.status === 'ok') {
+      prefetched = {
+        ...prefetched,
+        media: resolvedMedia.media,
+        mediaVignetteCandidates: resolvedMedia.vignetteCandidates,
+      };
+      cacheParsed = { kind: 'media', id: resolvedMedia.media.id, ext: parsed.ext };
+      if (resolvedMedia.calloutKey) {
+        const boundedParams = new URLSearchParams();
+        boundedParams.set(LIGHTBOX_CALLOUT_QUERY_PARAM, resolvedMedia.calloutKey);
+        effectiveSearchParams = boundedParams;
+      } else {
+        effectiveSearchParams = undefined;
+      }
+    } else {
+      prefetched = { ...prefetched, media: null, mediaVignetteCandidates: [] };
+      cacheParsed = { kind: 'site', ext: parsed.ext };
+      effectiveSearchParams = undefined;
+    }
+  }
   if (canUseSharedCache && ogImageCache) {
     const headRev = repository.getHeadRevisionId ? await repository.getHeadRevisionId() : 0;
-    cacheKey = buildOgCacheKey({ parsed, headRev, siteConfig, effectiveSearchParams });
+    cacheKey = buildOgCacheKey({ parsed: cacheParsed, headRev, siteConfig, effectiveSearchParams });
     const cached = await tryReadOgImageCache(ogImageCache, cacheKey, waitUntil);
     if (cached) {
       return buildPngResponse({
@@ -271,9 +313,9 @@ export interface DynamicOgRouteHandlerDeps extends Omit<PrivacyAndOgRouteHandler
 
 /**
  * Post-authentication handler for dynamic `/og/*` entity and explorer-view routes
- * (`/og/person/:id.png`, `/og/place/:id.png`, `/og/tree.png`, `/og/map.png`, `/og/kinship.png`,
- * and legacy `/og/*.svg`). Enforces the private-mode viewer gate or signed `?og=` preview key
- * after `resolveCallerPrincipal`.
+ * (`/og/person/:id.png`, `/og/place/:id.png`, `/og/media/:id.png`, `/og/tree.png`, `/og/map.png`,
+ * `/og/kinship.png`, and legacy `/og/*.svg`). Enforces the private-mode viewer gate or signed
+ * `?og=` preview key after `resolveCallerPrincipal`.
  */
 export function createDynamicOgRouteHandler(deps: DynamicOgRouteHandlerDeps): HttpRouteHandler {
   const {

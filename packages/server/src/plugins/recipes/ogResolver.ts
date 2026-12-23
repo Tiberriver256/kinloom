@@ -22,7 +22,7 @@ export async function resolveRecipesOgContent(
   runtime: RecipesRuntimeContext,
   ctx: PluginOgResolveContext
 ): Promise<ResolvedPluginOgContent | null> {
-  if (ctx.kind !== 'recipe') {
+  if (ctx.kind !== 'recipe' && ctx.kind !== 'media') {
     return null;
   }
   const slugOrId = ctx.slug.trim();
@@ -34,13 +34,27 @@ export async function resolveRecipesOgContent(
     ctx.siteConfig.privacy.referenceYear ?? ctx.clock?.currentYear() ?? new Date().getUTCFullYear();
   let rawRecipe: RecipeRecord | null;
   let livingIds: ReadonlySet<string>;
+  let requestedPhoto: Awaited<ReturnType<typeof repo.getPhotoById>> = null;
   try {
-    [rawRecipe, livingIds] = await Promise.all([
-      repo.getRecipeBySlugOrId(slugOrId),
-      ctx.livingPersonIds !== undefined
-        ? Promise.resolve(ctx.livingPersonIds)
-        : ctx.ports.repository.getLivingPersonIds(),
-    ]);
+    if (ctx.kind === 'media') {
+      [requestedPhoto, livingIds] = await Promise.all([
+        repo.getPhotoById(slugOrId),
+        ctx.livingPersonIds !== undefined
+          ? Promise.resolve(ctx.livingPersonIds)
+          : ctx.ports.repository.getLivingPersonIds(),
+      ]);
+      if (!requestedPhoto) {
+        return null;
+      }
+      rawRecipe = await repo.getRecipeBySlugOrId(requestedPhoto.recipe_id);
+    } else {
+      [rawRecipe, livingIds] = await Promise.all([
+        repo.getRecipeBySlugOrId(slugOrId),
+        ctx.livingPersonIds !== undefined
+          ? Promise.resolve(ctx.livingPersonIds)
+          : ctx.ports.repository.getLivingPersonIds(),
+      ]);
+    }
   } catch (err) {
     if (isMissingRecipesTableError(err)) {
       return null;
@@ -58,17 +72,18 @@ export async function resolveRecipesOgContent(
   let attributedPersonName: string | null = null;
   let attributedPerson: RawPerson | null = null;
 
-  const [entity, livingPattern, photo] = await Promise.all([
+  const [entity, livingPattern, coverPhoto] = await Promise.all([
     recipe.attributed_person_id !== null
       ? ctx.ports.repository.getEntity('person', recipe.attributed_person_id)
       : Promise.resolve(null),
     ctx.livingNamePattern !== undefined
       ? Promise.resolve(ctx.livingNamePattern)
       : compileLivingNamePatternFromStore(ctx.ports.repository, ctx.siteConfig, refYear, livingIds),
-    !attributedPersonRedacted && recipe.cover_photo_id
+    ctx.kind === 'recipe' && !attributedPersonRedacted && recipe.cover_photo_id
       ? repo.getPhotoById(recipe.cover_photo_id).catch(() => null)
       : Promise.resolve(null),
   ]);
+  const photo = ctx.kind === 'media' ? requestedPhoto : coverPhoto;
 
   if (entity && entity.deleted_at === null) {
     const person = parseEntityPayload('person', storedRecordToEntityPayload(entity));
@@ -87,6 +102,27 @@ export async function resolveRecipesOgContent(
   }
   const scrubbedSummary = recipe.summary ? scrubLivingNames(recipe.summary, livingPattern).trim() : null;
   const titleContainedLivingName = scrubbedTitle !== recipe.title.trim();
+
+  if (ctx.kind === 'media' && requestedPhoto) {
+    const rawCaption = requestedPhoto.caption.trim();
+    const scrubbedCaption = rawCaption ? scrubLivingNames(rawCaption, livingPattern).trim() : '';
+    const captionContainedLivingName = Boolean(rawCaption) && scrubbedCaption !== rawCaption;
+    const finalMediaRedacted =
+      attributedPersonRedacted || titleContainedLivingName || captionContainedLivingName;
+    const mediaTitle = scrubbedCaption || scrubbedTitle;
+    return {
+      title: mediaTitle,
+      summary: scrubbedTitle !== mediaTitle ? scrubbedTitle : scrubbedSummary,
+      attributedPersonId: finalMediaRedacted ? null : attributedPersonId,
+      attributedPersonName: finalMediaRedacted ? null : attributedPersonName,
+      attributedPerson: finalMediaRedacted ? null : attributedPerson,
+      attributedPersonRedacted: finalMediaRedacted,
+      sourceEra: recipe.source_era,
+      course: recipe.course,
+      coverMediaKey: finalMediaRedacted ? null : requestedPhoto.r2_key,
+    };
+  }
+
   const finalRedacted = attributedPersonRedacted || titleContainedLivingName;
   const coverMediaKey = !finalRedacted ? (photo?.r2_key ?? null) : null;
 

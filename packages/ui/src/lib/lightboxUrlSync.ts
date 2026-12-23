@@ -1,0 +1,85 @@
+import type { MediaCallout } from '@kinloom/core';
+import {
+  findMediaCalloutByKey,
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
+  LIGHTBOX_ITEM_QUERY_PARAM,
+  resolveMediaCalloutKey,
+  sanitizeLightboxQueryParam,
+} from '@kinloom/core';
+import type { LightboxInitialCallout } from '../components/ArchivalLightbox.js';
+
+export function buildInitialCalloutFromUrl(
+  itemId: string,
+  callouts: readonly MediaCallout[] | undefined,
+  rawCalloutParam: string | null | undefined
+): LightboxInitialCallout | undefined {
+  const sanitizedCallout = sanitizeLightboxQueryParam(rawCalloutParam);
+  if (!sanitizedCallout || !callouts || callouts.length === 0) {
+    return undefined;
+  }
+  const resolved = findMediaCalloutByKey(callouts, sanitizedCallout);
+  if (!resolved) {
+    return undefined;
+  }
+  return {
+    key: `${itemId}:url:${sanitizedCallout}`,
+    calloutIndex: resolved.index,
+    ...(resolved.callout.id ? { calloutId: resolved.callout.id } : {}),
+  };
+}
+
+export function resolveCalloutKeyFromInitialCallout(
+  callouts: readonly MediaCallout[] | undefined,
+  initialCallout: LightboxInitialCallout | undefined
+): string | null {
+  if (!initialCallout) {
+    return null;
+  }
+  if (initialCallout.calloutId) {
+    return sanitizeLightboxQueryParam(initialCallout.calloutId) ?? null;
+  }
+  if (initialCallout.calloutIndex !== undefined) {
+    const callout = callouts?.[initialCallout.calloutIndex];
+    if (callout) {
+      return resolveMediaCalloutKey(callout, initialCallout.calloutIndex);
+    }
+    if (initialCallout.calloutIndex >= 0) {
+      return String(initialCallout.calloutIndex);
+    }
+  }
+  return null;
+}
+
+export function applyLightboxParamsToSearchParams(
+  current: URLSearchParams,
+  itemId: string | null | undefined,
+  calloutKey: string | null | undefined
+): URLSearchParams {
+  const next = new URLSearchParams(current);
+  const safeItem = sanitizeLightboxQueryParam(itemId);
+  if (!safeItem) {
+    next.delete(LIGHTBOX_ITEM_QUERY_PARAM);
+    next.delete(LIGHTBOX_CALLOUT_QUERY_PARAM);
+    return next;
+  }
+  next.set(LIGHTBOX_ITEM_QUERY_PARAM, safeItem);
+  const safeCallout = sanitizeLightboxQueryParam(calloutKey);
+  if (safeCallout) {
+    next.set(LIGHTBOX_CALLOUT_QUERY_PARAM, safeCallout);
+  } else {
+    next.delete(LIGHTBOX_CALLOUT_QUERY_PARAM);
+  }
+  return next;
+}
+
+export function hasSameLightboxParams(
+  current: URLSearchParams,
+  itemId: string | null | undefined,
+  calloutKey: string | null | undefined
+): boolean {
+  const safeItem = sanitizeLightboxQueryParam(itemId) ?? null;
+  const safeCallout = safeItem ? (sanitizeLightboxQueryParam(calloutKey) ?? null) : null;
+  const currentItem = current.get(LIGHTBOX_ITEM_QUERY_PARAM);
+  const currentCallout = current.get(LIGHTBOX_CALLOUT_QUERY_PARAM);
+  return currentItem === safeItem && currentCallout === safeCallout;
+}

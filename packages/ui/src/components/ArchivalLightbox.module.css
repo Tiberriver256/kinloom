@@ -544,8 +544,15 @@
   gap: 6px;
 }
 
+.archival-lightbox-callout-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
 .archival-lightbox-callout-btn {
-  inline-size: 100%;
+  flex: 1 1 auto;
+  min-inline-size: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -562,6 +569,36 @@
   text-align: start;
   cursor: pointer;
   touch-action: manipulation;
+}
+
+.archival-lightbox-callout-copy-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--control-height-touch);
+  min-block-size: var(--control-height-touch);
+  padding: 6px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.archival-lightbox-callout-copy-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.archival-lightbox-callout-copy-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .archival-lightbox-callout-btn-active {

@@ -9,7 +9,7 @@ import {
 import type React from 'react';
 import { useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { scheduleObjectUrlRevocation } from '../browser/download.js';
+import { triggerTextDownload } from '../browser/download.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
@@ -114,15 +114,7 @@ function triggerIcsDownload(params: {
     siteOrigin: params.siteOrigin,
     dtstampDate: new Date(),
   });
-  const blob = new Blob([icsText], { type: 'text/calendar;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = params.filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  scheduleObjectUrlRevocation(url);
+  triggerTextDownload(params.filename, icsText, 'text/calendar;charset=utf-8');
 }
 
 function computePrivacyNoticeText(supportsCalendarFeeds: boolean, effectivePrivate: boolean): string {

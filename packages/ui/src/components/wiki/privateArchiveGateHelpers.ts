@@ -178,6 +178,7 @@ const DESTINATION_KIND_LABELS: Readonly<Record<InvitePreviewDestinationKind, str
   place: 'Family Place',
   recipe: 'Family Recipe',
   book: 'Family Book',
+  media: 'Archival Artifact',
 };
 
 export interface GateDestinationPreviewDisplay {

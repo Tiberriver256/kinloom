@@ -162,6 +162,65 @@ const BookChapterOutline: React.FC<{
   );
 };
 
+const PrebuiltPdfEditionActions: React.FC<{
+  readonly vol: VolumeArtifactGroup;
+  readonly formatId: 'portrait-pdf' | 'landscape-pdf';
+  readonly sharePageTitle: string;
+  readonly shareTargetPath: string;
+  readonly hasPdfReader: boolean;
+  readonly onOpenInterior: () => void;
+  readonly onOpenCover: () => void;
+}> = ({ vol, formatId, sharePageTitle, shareTargetPath, hasPdfReader, onOpenInterior, onOpenCover }) => (
+  <div className={cx(styles, 'bp-actions-row')}>
+    {vol.interior && hasPdfReader && (
+      <button
+        type="button"
+        className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+        data-testid={`member-prebuilt-read-${vol.interior.artifactId}`}
+        onClick={onOpenInterior}
+      >
+        Read in browser
+      </button>
+    )}
+    {vol.interior && (
+      <a
+        href={vol.interior.downloadUrl}
+        download={vol.interior.filename}
+        className={cx(wikiChromeStyles, hasPdfReader ? 'wiki-btn-secondary' : 'wiki-btn-primary')}
+        data-testid={`member-prebuilt-download-${vol.interior.artifactId}`}
+      >
+        Download Interior ({formatBookByteSize(vol.interior.byteLength)})
+      </a>
+    )}
+    {vol.cover && hasPdfReader && (
+      <button
+        type="button"
+        className={cx(styles, 'bp-subtle-btn')}
+        data-testid={`member-prebuilt-read-${vol.cover.artifactId}`}
+        onClick={onOpenCover}
+      >
+        Preview Cover
+      </button>
+    )}
+    {vol.cover && (
+      <a
+        href={vol.cover.downloadUrl}
+        download={vol.cover.filename}
+        className={cx(styles, 'bp-subtle-link')}
+        data-testid={`member-prebuilt-download-${vol.cover.artifactId}`}
+      >
+        Download Cover ({formatBookByteSize(vol.cover.byteLength)})
+      </a>
+    )}
+    <SharePageButton
+      pageTitle={sharePageTitle}
+      isLiving={false}
+      targetPathOverride={shareTargetPath}
+      testId={`member-prebuilt-share-${formatId}-v${vol.volumeNumber}`}
+    />
+  </div>
+);
+
 const PrebuiltPdfEditionCard: React.FC<{
   readonly vol: VolumeArtifactGroup;
   readonly formatId: 'portrait-pdf' | 'landscape-pdf';
@@ -251,54 +310,15 @@ const PrebuiltPdfEditionCard: React.FC<{
 
         <BookChapterOutline chapters={chapters} />
 
-        <div className={cx(styles, 'bp-actions-row')}>
-          {vol.interior && onReadPdf && (
-            <button
-              type="button"
-              className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-              data-testid={`member-prebuilt-read-${vol.interior.artifactId}`}
-              onClick={openInteriorReader}
-            >
-              Read in browser
-            </button>
-          )}
-          {vol.interior && (
-            <a
-              href={vol.interior.downloadUrl}
-              download={vol.interior.filename}
-              className={cx(wikiChromeStyles, onReadPdf ? 'wiki-btn-secondary' : 'wiki-btn-primary')}
-              data-testid={`member-prebuilt-download-${vol.interior.artifactId}`}
-            >
-              Download Interior ({formatBookByteSize(vol.interior.byteLength)})
-            </a>
-          )}
-          {vol.cover && onReadPdf && (
-            <button
-              type="button"
-              className={cx(styles, 'bp-subtle-btn')}
-              data-testid={`member-prebuilt-read-${vol.cover.artifactId}`}
-              onClick={openCoverReader}
-            >
-              Preview Cover
-            </button>
-          )}
-          {vol.cover && (
-            <a
-              href={vol.cover.downloadUrl}
-              download={vol.cover.filename}
-              className={cx(styles, 'bp-subtle-link')}
-              data-testid={`member-prebuilt-download-${vol.cover.artifactId}`}
-            >
-              Download Cover ({formatBookByteSize(vol.cover.byteLength)})
-            </a>
-          )}
-          <SharePageButton
-            pageTitle={sharePageTitle}
-            isLiving={false}
-            targetPathOverride={shareTargetPath}
-            testId={`member-prebuilt-share-${formatId}-v${vol.volumeNumber}`}
-          />
-        </div>
+        <PrebuiltPdfEditionActions
+          vol={vol}
+          formatId={formatId}
+          sharePageTitle={sharePageTitle}
+          shareTargetPath={shareTargetPath}
+          hasPdfReader={Boolean(onReadPdf)}
+          onOpenInterior={openInteriorReader}
+          onOpenCover={openCoverReader}
+        />
       </div>
     </article>
   );
@@ -459,6 +479,34 @@ const PrebuiltMultiVolumeEpubSection: React.FC<{
   );
 };
 
+function resolveHighlightedEdition(
+  manifest: PrebuiltBookEditionsSectionProps['prebuilt']['manifest'],
+  effectiveSearch: string
+): { readonly format?: UiBookDownloadFormat; readonly volume?: number } {
+  const requestedTarget = parseRequestedEditionTarget(effectiveSearch);
+  if (!manifest || manifest.artifacts.length === 0 || (!requestedTarget.format && !requestedTarget.volume)) {
+    return {};
+  }
+  const candidateFormats: readonly UiBookDownloadFormat[] = requestedTarget.format
+    ? [requestedTarget.format]
+    : UI_BOOK_DOWNLOAD_FORMATS.map((f) => f.id);
+  for (const fmtId of candidateFormats) {
+    const groups = groupFormatArtifacts(manifest.artifacts, fmtId);
+    if (groups.length === 0) {
+      continue;
+    }
+    if (requestedTarget.volume !== undefined) {
+      const matchedVol = groups.find((g) => g.volumeNumber === requestedTarget.volume);
+      if (matchedVol) {
+        return { format: fmtId, volume: matchedVol.volumeNumber };
+      }
+    } else if (groups[0]) {
+      return { format: fmtId, volume: groups[0].volumeNumber };
+    }
+  }
+  return {};
+}
+
 const PrebuiltBookEditionsSectionInner: React.FC<
   PrebuiltBookEditionsSectionProps & { readonly effectiveSearch: string }
 > = ({ prebuilt, archiveTitle, onReadPdf, effectiveSearch }) => {
@@ -466,33 +514,10 @@ const PrebuiltBookEditionsSectionInner: React.FC<
   const highlightedCardRef = useRef<HTMLElement | null>(null);
   const highlightedListItemRef = useRef<HTMLLIElement | null>(null);
 
-  const requestedTarget = parseRequestedEditionTarget(effectiveSearch);
-  let highlightedFormat: UiBookDownloadFormat | undefined;
-  let highlightedVolume: number | undefined;
-
-  if (manifest && manifest.artifacts.length > 0 && (requestedTarget.format || requestedTarget.volume)) {
-    const candidateFormats: readonly UiBookDownloadFormat[] = requestedTarget.format
-      ? [requestedTarget.format]
-      : UI_BOOK_DOWNLOAD_FORMATS.map((f) => f.id);
-    for (const fmtId of candidateFormats) {
-      const groups = groupFormatArtifacts(manifest.artifacts, fmtId);
-      if (groups.length === 0) {
-        continue;
-      }
-      if (requestedTarget.volume !== undefined) {
-        const matchedVol = groups.find((g) => g.volumeNumber === requestedTarget.volume);
-        if (matchedVol) {
-          highlightedFormat = fmtId;
-          highlightedVolume = matchedVol.volumeNumber;
-          break;
-        }
-      } else if (groups[0]) {
-        highlightedFormat = fmtId;
-        highlightedVolume = groups[0].volumeNumber;
-        break;
-      }
-    }
-  }
+  const { format: highlightedFormat, volume: highlightedVolume } = resolveHighlightedEdition(
+    manifest,
+    effectiveSearch
+  );
 
   useEffect(() => {
     if (!highlightedFormat || highlightedVolume === undefined) {

@@ -272,6 +272,7 @@ export const LightboxHeader: React.FC<{
   readonly isDefaultView: boolean;
   readonly drawerOpen: boolean;
   readonly quietMode: boolean;
+  readonly shareControl?: React.ReactNode | undefined;
   readonly headerExtra?: React.ReactNode | undefined;
   readonly closeButtonRef: React.RefObject<HTMLButtonElement | null>;
   readonly onZoomOut: () => void;
@@ -291,6 +292,7 @@ export const LightboxHeader: React.FC<{
   isDefaultView,
   drawerOpen,
   quietMode,
+  shareControl,
   headerExtra,
   closeButtonRef,
   onZoomOut,
@@ -396,6 +398,7 @@ export const LightboxHeader: React.FC<{
         >
           {quietMode ? 'Chrome' : 'Quiet'}
         </button>
+        {shareControl}
         {headerExtra}
         <button
           ref={closeButtonRef}

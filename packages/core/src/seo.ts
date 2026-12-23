@@ -49,6 +49,7 @@ export type SeoRouteDescriptor =
       readonly format?: 'portrait-pdf' | 'landscape-pdf' | 'epub' | undefined;
       readonly volume?: number | undefined;
     }
+  | { readonly kind: 'media'; readonly id?: string | undefined; readonly callout?: string | undefined }
   | { readonly kind: 'podcast' };
 
 export interface BuildSitemapXmlOptions {

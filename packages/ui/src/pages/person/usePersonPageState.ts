@@ -13,15 +13,25 @@ import {
   computeCoPresenceForEvent,
   computePersonCompleteness,
   getEventsForPerson,
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
+  LIGHTBOX_ITEM_QUERY_PARAM,
   partitionPersonNarratives,
+  sanitizeLightboxQueryParam,
 } from '@kinloom/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { recordRecentlyViewed } from '../../browser/recentlyViewed.js';
 import type { LightboxInitialCallout } from '../../components/ArchivalLightbox.js';
 import type { OpenMediaOptions } from '../../components/ArchivalMarkdown.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
 import type { EntityEditDrawerSection } from '../../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../../components/wiki/WikiActionBar.js';
+import {
+  applyLightboxParamsToSearchParams,
+  buildInitialCalloutFromUrl,
+  hasSameLightboxParams,
+  resolveCalloutKeyFromInitialCallout,
+} from '../../lib/lightboxUrlSync.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import {
   buildImmediateFamily,
@@ -42,6 +52,7 @@ const EMPTY_IMMEDIATE_FAMILY: ImmediateFamilySummary = {
 };
 
 const EMPTY_CO_PRESENCE: readonly CoPresenceItem[] = [];
+const EMPTY_PERSON_MEDIA: readonly MediaItem[] = [];
 
 function formatRecentlyViewedPersonMeta(person: Person): string {
   if (person.is_living) {
@@ -77,8 +88,51 @@ export function useRecordPersonRecentlyViewed(person: Person | undefined): void 
   }, [person]);
 }
 
-export function usePersonUiState(slug: string | undefined) {
-  const [lightbox, setLightbox] = useState<PersonLightboxState>({ kind: 'closed' });
+function resolveActivePersonLightboxMedia(
+  lightbox: PersonLightboxState,
+  personMedia: readonly MediaItem[]
+): MediaItem | null {
+  if (lightbox.kind === 'single') {
+    return lightbox.media;
+  }
+  if (lightbox.kind === 'gallery') {
+    return personMedia[lightbox.index] ?? null;
+  }
+  return null;
+}
+
+function resolveUrlHydratedPersonLightbox(
+  personMedia: readonly MediaItem[],
+  bundleMedia: readonly MediaItem[] | undefined,
+  itemId: string,
+  rawCallout: string | undefined
+): PersonLightboxState | null {
+  const galleryIndex = personMedia.findIndex((item) => item.id === itemId);
+  if (galleryIndex !== -1) {
+    const media = personMedia[galleryIndex];
+    if (!media) {
+      return null;
+    }
+    const initialCallout = buildInitialCalloutFromUrl(media.id, media.callouts, rawCallout);
+    return { kind: 'gallery', index: galleryIndex, ...(initialCallout ? { initialCallout } : {}) };
+  }
+  const fallbackMedia = bundleMedia?.find((item) => item.id === itemId);
+  if (fallbackMedia) {
+    const initialCallout = buildInitialCalloutFromUrl(fallbackMedia.id, fallbackMedia.callouts, rawCallout);
+    return { kind: 'single', media: fallbackMedia, ...(initialCallout ? { initialCallout } : {}) };
+  }
+  return null;
+}
+
+export function usePersonUiState(
+  slug: string | undefined,
+  mediaOptions?: {
+    readonly personMedia?: readonly MediaItem[] | undefined;
+    readonly bundleMedia?: readonly MediaItem[] | undefined;
+  }
+) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [lightbox, setLightboxState] = useState<PersonLightboxState>({ kind: 'closed' });
   const [showAllMedia, setShowAllMedia] = useState(false);
   const [showAllNarratives, setShowAllNarratives] = useState(false);
   const [showAllFamilyStories, setShowAllFamilyStories] = useState(false);
@@ -93,11 +147,16 @@ export function usePersonUiState(slug: string | undefined) {
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [wallPrintOpen, setWallPrintOpen] = useState(false);
   const [relativeModal, setRelativeModal] = useState<RelativeCreateContext | null>(null);
+  const [lastHydratedUrlKey, setLastHydratedUrlKey] = useState<string | null>(null);
+
+  const personMedia = mediaOptions?.personMedia ?? EMPTY_PERSON_MEDIA;
+  const bundleMedia = mediaOptions?.bundleMedia;
 
   const [prevSlug, setPrevSlug] = useState(slug);
   if (slug !== prevSlug) {
     setPrevSlug(slug);
-    setLightbox({ kind: 'closed' });
+    setLightboxState({ kind: 'closed' });
+    setLastHydratedUrlKey(null);
     setShowAllMedia(false);
     setShowAllNarratives(false);
     setShowAllFamilyStories(false);
@@ -108,6 +167,65 @@ export function usePersonUiState(slug: string | undefined) {
     setWallPrintOpen(false);
     setRelativeModal(null);
   }
+
+  const urlItemId = sanitizeLightboxQueryParam(searchParams.get(LIGHTBOX_ITEM_QUERY_PARAM));
+  const urlCallout = sanitizeLightboxQueryParam(searchParams.get(LIGHTBOX_CALLOUT_QUERY_PARAM));
+  const currentUrlKey = urlItemId ? `${slug ?? ''}|${urlItemId}|${urlCallout ?? ''}` : null;
+
+  if (
+    currentUrlKey &&
+    currentUrlKey !== lastHydratedUrlKey &&
+    (personMedia.length > 0 || (bundleMedia?.length ?? 0) > 0)
+  ) {
+    const hydrated = resolveUrlHydratedPersonLightbox(personMedia, bundleMedia, urlItemId ?? '', urlCallout);
+    setLastHydratedUrlKey(currentUrlKey);
+    if (hydrated) {
+      setLightboxState(hydrated);
+    }
+  } else if (!currentUrlKey && lastHydratedUrlKey !== null) {
+    setLastHydratedUrlKey(null);
+  }
+
+  const syncLightboxUrl = useCallback(
+    (itemId: string | null, calloutKey: string | null) => {
+      if (itemId) {
+        setLastHydratedUrlKey(`${slug ?? ''}|${itemId}|${calloutKey ?? ''}`);
+      }
+      if (hasSameLightboxParams(searchParams, itemId, calloutKey)) {
+        return;
+      }
+      setSearchParams(applyLightboxParamsToSearchParams(searchParams, itemId, calloutKey), { replace: true });
+    },
+    [searchParams, setSearchParams, slug]
+  );
+
+  const setLightbox = useCallback(
+    (nextOrUpdater: React.SetStateAction<PersonLightboxState>) => {
+      const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(lightbox) : nextOrUpdater;
+      if (next === lightbox) {
+        return;
+      }
+      setLightboxState(next);
+      const media = resolveActivePersonLightboxMedia(next, personMedia);
+      const calloutKey =
+        next.kind === 'closed'
+          ? null
+          : resolveCalloutKeyFromInitialCallout(media?.callouts, next.initialCallout);
+      syncLightboxUrl(media?.id ?? null, calloutKey);
+    },
+    [lightbox, personMedia, syncLightboxUrl]
+  );
+
+  const changeLightboxCallout = useCallback(
+    (calloutKey: string | null) => {
+      const media = resolveActivePersonLightboxMedia(lightbox, personMedia);
+      if (!media) {
+        return;
+      }
+      syncLightboxUrl(media.id, calloutKey);
+    },
+    [lightbox, personMedia, syncLightboxUrl]
+  );
 
   const toggleNarrativeBody = useCallback((narrativeId: string) => {
     setExpandedNarrativeIds((prev) => toggleStringSetItem(prev, narrativeId));
@@ -136,16 +254,28 @@ export function usePersonUiState(slug: string | undefined) {
 
   const calloutNonceRef = useRef(0);
   const openCitationMedia = useCallback(
-    (personMedia: readonly MediaItem[], media: MediaItem, options?: OpenMediaOptions) => {
+    (targetPersonMedia: readonly MediaItem[], media: MediaItem, options?: OpenMediaOptions) => {
       calloutNonceRef.current += 1;
-      setLightbox(resolveCitationMediaLightboxState(personMedia, media, options, calloutNonceRef.current));
+      const next = resolveCitationMediaLightboxState(
+        targetPersonMedia,
+        media,
+        options,
+        calloutNonceRef.current
+      );
+      setLightboxState(next);
+      const calloutKey =
+        next.kind === 'closed'
+          ? null
+          : resolveCalloutKeyFromInitialCallout(media.callouts, next.initialCallout);
+      syncLightboxUrl(media.id, calloutKey);
     },
-    []
+    [syncLightboxUrl]
   );
 
   return {
     lightbox,
     setLightbox,
+    changeLightboxCallout,
     openCitationMedia,
     showAllMedia,
     setShowAllMedia,

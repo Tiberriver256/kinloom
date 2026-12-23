@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import { ArchivalLightbox } from '../../components/ArchivalLightbox.js';
@@ -10,6 +10,7 @@ import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
+import { useIndexedLightboxUrlSync } from '../../hooks/useIndexedLightboxUrlSync.js';
 import { cx } from '../../lib/cx.js';
 import type { UiRecipeDetailResponse } from '../../lib/recipes/apiSchemas.js';
 import { RecipeCommentsSection } from './RecipeCommentsSection.js';
@@ -181,14 +182,22 @@ const RecipeDetailArticle: React.FC<{
 export const RecipeDetailPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const { siteConfig } = useArchiveData();
-  const [activePhotoIndex, setActivePhotoIndex] = useState<number | null>(null);
-
-  const handleResetLightbox = useCallback(() => {
-    setActivePhotoIndex(null);
+  const resetLightboxRef = useRef<() => void>(() => {});
+  const handleResetLightbox = useCallback((): void => {
+    resetLightboxRef.current();
   }, []);
 
   const state = useRecipeDetail(slug, handleResetLightbox);
   const photosMgr = useRecipePhotosManager(state.client, state.detail, state.setDetail, handleResetLightbox);
+  const lightbox = useIndexedLightboxUrlSync(slug, state.lightboxItems);
+  useEffect(() => {
+    resetLightboxRef.current = lightbox.resetLightbox;
+  }, [lightbox.resetLightbox]);
+
+  const activePhotoIndex = lightbox.activeIndex;
+  const initialCallout = lightbox.initialCallout;
+  const handleOpenOrChangeLightboxIndex = lightbox.setActiveIndexAndSync;
+  const handleChangeLightboxCallout = lightbox.changeCallout;
 
   const recipePageTitle = state.detail?.recipe.title ?? (state.notFound ? 'Recipe Not Found' : undefined);
   useDocumentTitle(recipePageTitle, {
@@ -242,7 +251,7 @@ export const RecipeDetailPage: React.FC = () => {
               detail={state.detail}
               state={state}
               photosMgr={photosMgr}
-              onOpenLightbox={setActivePhotoIndex}
+              onOpenLightbox={handleOpenOrChangeLightboxIndex}
             />
             <RecipeCommentsSection
               recipeSlug={state.detail.recipe.slug}
@@ -256,8 +265,10 @@ export const RecipeDetailPage: React.FC = () => {
         <ArchivalLightbox
           items={state.lightboxItems}
           activeIndex={activePhotoIndex}
-          onClose={() => setActivePhotoIndex(null)}
-          onChangeIndex={setActivePhotoIndex}
+          initialCallout={initialCallout}
+          onClose={() => handleOpenOrChangeLightboxIndex(null)}
+          onChangeIndex={handleOpenOrChangeLightboxIndex}
+          onChangeCallout={handleChangeLightboxCallout}
         />
 
         <RecipeDeleteConfirmModal

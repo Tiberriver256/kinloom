@@ -1,5 +1,5 @@
 import type { ArchiveBundle, Place } from '@kinloom/core';
-import { scheduleObjectUrlRevocation } from '../../browser/download.js';
+import { triggerTextDownload } from '../../browser/download.js';
 import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
 import { trackedImport } from '../../lib/trackedImport.js';
@@ -101,15 +101,7 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
         count: peopleToExport.length,
       });
 
-      const blob = new Blob([gedcomText], { type: 'text/vnd.familysearch.gedcom;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      scheduleObjectUrlRevocation(url);
+      triggerTextDownload(filename, gedcomText, 'text/vnd.familysearch.gedcom;charset=utf-8');
 
       if (orderedNarratives.length > 0 && onStatus) {
         onStatus(formatGedcomExportStatus(peopleToExport.length, orderedNarratives.length));

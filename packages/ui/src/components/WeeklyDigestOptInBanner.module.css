@@ -5,7 +5,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 14px 18px;
-  border-radius: var(--radius-card, var(--radius-md, 8px));
+  border-radius: var(--radius-card);
   border: var(--border-width-thin, 1px) solid var(--border-decorative);
   background: var(--surface-linen);
 }
@@ -44,7 +44,7 @@
   gap: 8px;
   min-height: 44px;
   padding: 10px 16px;
-  border-radius: var(--radius-control, 6px);
+  border-radius: var(--radius-control);
   border: var(--border-width-thin, 1px) solid var(--border-control, var(--border-decorative));
   background: var(--surface-card, var(--surface-subtle));
   color: var(--text-primary);

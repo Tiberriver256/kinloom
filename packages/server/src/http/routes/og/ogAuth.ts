@@ -114,6 +114,8 @@ export async function authorizePrivateDynamicOgRequest(params: {
       place: resolved.place,
       story: resolved.story,
       recipe: resolved.pluginRecipe,
+      media: resolved.media,
+      mediaVignetteCandidates: resolved.mediaVignetteCandidates,
       book: resolved.pluginBook,
     },
   };
