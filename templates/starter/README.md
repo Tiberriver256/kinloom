@@ -8,7 +8,7 @@ Launch your own private family history wiki in under two minutes.
 2. Clone your new repo and open it in **Claude Code, Cursor, Codex, Windsurf, or Gemini CLI**.
 3. Say: **"Set this up for me."**
 
-Your AI agent will read `AGENTS.md`, ask 3 quick questions, provision Cloudflare D1/R2 or GitHub Pages via `npx kinloom setup`, and hand back your live archive URL.
+Your AI agent will read `AGENTS.md`, ask 3 questions, provision Cloudflare D1/R2 or GitHub Pages via `npx kinloom setup`, and hand back your live archive URL.
 
 ## Option 2: Run directly in your terminal
 

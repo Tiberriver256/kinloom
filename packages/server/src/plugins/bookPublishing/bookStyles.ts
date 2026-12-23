@@ -1,5 +1,5 @@
 import { renderKinloomMarkPaths } from '@kinloom/core';
-import { escapeHtml, typographize } from './bookFormatting.js';
+import { escapeHtml, typographize } from './bookTypography.js';
 import type { BookInteriorGeometry, CoverDimensionsResult } from './types.js';
 
 export const ARCHIVAL_SERIF_STACK = "'Caladea', 'DejaVu Serif', Georgia, serif";

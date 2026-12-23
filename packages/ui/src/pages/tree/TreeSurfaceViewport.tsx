@@ -1,6 +1,6 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
-import { Suspense } from 'react';
+import { Suspense, useCallback } from 'react';
 import { EmptyStateNotice } from '../../components/Atoms.js';
 import { lazyImport } from '../../components/lazyImport.js';
 import { TreeOrthogonalCanvas } from '../../components/tree/TreeOrthogonalCanvas.js';
@@ -143,6 +143,23 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
   onAddPerson,
   onShowFullTree,
 }) => {
+  const { centerDiagramOnPoint, animateToTransform, animationTargetRef, transformRef } = viewport;
+
+  const handleMinimapNavigateToPoint = useCallback(
+    (gx: number, gy: number) => {
+      centerDiagramOnPoint(gx, gy, false);
+    },
+    [centerDiagramOnPoint]
+  );
+
+  const handleMinimapPanBy = useCallback(
+    (dx: number, dy: number) => {
+      const base = animationTargetRef.current ?? transformRef.current;
+      animateToTransform({ zoom: base.zoom, pan: { x: base.pan.x + dx, y: base.pan.y + dy } }, 120);
+    },
+    [animateToTransform, animationTargetRef, transformRef]
+  );
+
   if (model.totalVisibleCount === 0) {
     return (
       <TreeEmptyState
@@ -220,16 +237,8 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
           anchorPersonId={model.anchorPersonId}
           getViewportSnapshot={viewport.getViewportSnapshot}
           subscribeTransform={viewport.subscribeTransform}
-          onNavigateToPoint={(gx, gy) => {
-            viewport.centerDiagramOnPoint(gx, gy, false);
-          }}
-          onPanBy={(dx, dy) => {
-            const base = viewport.animationTargetRef.current ?? viewport.transformRef.current;
-            viewport.animateToTransform(
-              { zoom: base.zoom, pan: { x: base.pan.x + dx, y: base.pan.y + dy } },
-              120
-            );
-          }}
+          onNavigateToPoint={handleMinimapNavigateToPoint}
+          onPanBy={handleMinimapPanBy}
           onFit={viewport.animateFitToViewport}
         />
       )}

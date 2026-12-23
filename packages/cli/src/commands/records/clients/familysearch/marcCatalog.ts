@@ -1,5 +1,4 @@
 import { collapseWhitespace } from '../../runtime/parse.js';
-import { parseCatalogIdentifier } from './gedcomxNormalizers.js';
 import {
   assertAllowedFamilySearchUrl,
   normalizeDgsNumber,
@@ -1677,4 +1676,35 @@ export function normalizeCatalogResponse(
     web_url: buildCatalogWebUrl(env, params),
     transport,
   };
+}
+
+function parseCatalogIdentifier(
+  rawIdentifier: string | null,
+  fallbackId: string,
+  webOrigin: string
+): { readonly id: string; readonly url: string } {
+  if (!rawIdentifier) {
+    return { id: fallbackId, url: `${webOrigin}/search/catalog/${encodeURIComponent(fallbackId)}` };
+  }
+  const itemMatch = /\/catalog\/item\/(?:[a-z][a-z0-9_-]*:)?([A-Za-z0-9._-]+)\/?$/i.exec(rawIdentifier);
+  if (itemMatch?.[1]) {
+    const id = itemMatch[1];
+    return { id, url: `${webOrigin}/search/catalog/${encodeURIComponent(id)}` };
+  }
+  const bareSchemeMatch = /^(?:koha|olib):([A-Za-z0-9._-]+)$/i.exec(rawIdentifier);
+  if (bareSchemeMatch?.[1]) {
+    const id = bareSchemeMatch[1];
+    return { id, url: `${webOrigin}/search/catalog/${encodeURIComponent(id)}` };
+  }
+  if (!/^https?:\/\//i.test(rawIdentifier)) {
+    const genericNumericScheme = /^[a-z][a-z0-9_-]*:(\d+)$/i.exec(rawIdentifier);
+    if (genericNumericScheme?.[1]) {
+      const id = genericNumericScheme[1];
+      return { id, url: `${webOrigin}/search/catalog/${encodeURIComponent(id)}` };
+    }
+  }
+  if (/^https?:\/\//i.test(rawIdentifier)) {
+    return { id: rawIdentifier, url: rawIdentifier };
+  }
+  return { id: rawIdentifier, url: `${webOrigin}/search/catalog/${encodeURIComponent(rawIdentifier)}` };
 }

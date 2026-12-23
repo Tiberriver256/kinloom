@@ -1,42 +1,52 @@
 import type { KinloomSiteConfig, MediaItem, Person, Place, SourceRecord } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
-  bindNonBreakingJoins,
-  buildPersonIndexName,
+  cleanArchivalCaptionText,
   cleanArchivalProvenance,
   cleanPersonDisplayName,
   cleanPlateTitle,
   compressPageRanges,
-  createBookCitationRegistry,
-  formatArchivalDate,
-  formatBindingProse,
-  formatConfidenceBadge,
-  formatCoordinates,
-  formatEvidenceExplainedSource,
-  formatInlineProofCaption,
-  formatLongProseDate,
-  formatPaperStockProse,
   formatUniquePlateMeta,
+  sanitizeNarrativeProseJargon,
+} from './bookArchivalText.js';
+import {
+  createBookCitationRegistry,
+  formatEvidenceExplainedSource,
   isDraftPlaceholderSource,
-  isRenderableImageUri,
+} from './bookCitations.js';
+import {
+  formatInlineProofCaption,
   normalizeSingleNewlineMarkdownParagraphs,
-  pluralize,
   renderMarkdownBlocksWithProofs,
-  sanitizePortraitRailText,
   splitOversizedOpeningMarkdownParagraph,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
-  toRomanLower,
-  toRomanUpper,
   trimTextToClauseBoundary,
-  typographize,
-} from './bookFormatting.js';
+} from './bookMarkdownProofs.js';
+import {
+  buildPersonIndexName,
+  formatConfidenceBadge,
+  isRenderableImageUri,
+  sanitizePortraitRailText,
+} from './bookPersonFormatting.js';
 import {
   renderAhnentafelPedigreeChartSvg,
   renderBookMigrationAtlasSvg,
   renderBookTimelineSvg,
 } from './bookPlates.js';
 import { buildBookInteriorCss, renderBookCoverHtml } from './bookStyles.js';
+import {
+  bindNonBreakingJoins,
+  formatArchivalDate,
+  formatBindingProse,
+  formatCoordinates,
+  formatLongProseDate,
+  formatPaperStockProse,
+  pluralize,
+  toRomanLower,
+  toRomanUpper,
+  typographize,
+} from './bookTypography.js';
 import { compileArchivalBook } from './compiler.js';
 import { computeCoverDimensionsOffline, computeInteriorGeometry } from './geometry.js';
 import {
@@ -529,6 +539,42 @@ describe('bookFormatting archival typography and citation utilities', () => {
     expect(cleanArchivalProvenance('Library of Congress (Public Domain — PD-US) via Wikimedia Commons')).toBe(
       'Library of Congress'
     );
+    expect(
+      sanitizeNarrativeProseJargon(
+        'Born in Kentucky (FamilySearch ark:/61903/1:1:ABCD-123, PIDs L123-456 and L789-012; fileId: 42).'
+      )
+    ).toBe('Born in Kentucky.');
+    expect(
+      formatEvidenceExplainedSource(
+        {
+          id: 'src_newspapers',
+          citation: 'Springfield Register, 12 May 1865, via Newspapers.com',
+          source_type: 'derivative',
+        },
+        true
+      ).html
+    ).toContain('<em>Newspapers.com</em>');
+
+    // Linear-time ReDoS regression checks on adversarial whitespace and repeated jargon inputs
+    const startMs = performance.now();
+    const spaces = ' '.repeat(20_000);
+    expect(cleanPersonDisplayName(`${spaces}Sidney Jones`)).toBe('Sidney Jones');
+    expect(cleanArchivalProvenance(`${spaces}Archive`)).toBe('Archive');
+    expect(cleanArchivalCaptionText(`${spaces}Caption`)).toBe('Caption');
+    expect(cleanPlateTitle(`${spaces}Plate`)).toBe('Plate');
+    expect(cleanPlateTitle(`(lccn ${spaces}!`)).toBe('(lccn !');
+    expect(cleanPlateTitle('(lccn !'.repeat(5_000))).toContain('(lccn !');
+    expect(cleanPlateTitle('(habs !'.repeat(5_000))).toContain('(habs !');
+    expect(cleanPlateTitle('(chronicling america, lccn !'.repeat(5_000))).toContain(
+      '(chronicling america, lccn !'
+    );
+    expect(cleanArchivalCaptionText('(lccn !'.repeat(5_000))).toContain('(lccn !');
+    expect(cleanArchivalProvenance('(public domain '.repeat(5_000))).toContain('(public domain');
+    expect(cleanArchivalProvenance('(http://'.repeat(5_000))).toBe('(');
+    expect(sanitizeNarrativeProseJargon(`(ark:/${'!ark:/'.repeat(1_000)}!`)).toBe('(');
+    expect(sanitizeNarrativeProseJargon(`(pid -,${'-and'.repeat(1_000)}!`)).toContain('(pid');
+    expect(sanitizeNarrativeProseJargon(`(ark:/!${spaces}!`)).toBe('(!');
+    expect(performance.now() - startMs).toBeLessThan(1_000);
     expect(
       formatUniquePlateMeta(
         'Photographed by Alexander Gardner, 1865',

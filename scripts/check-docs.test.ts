@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkAdminRunbookParity,
+  checkCliInventoryParity,
   checkCompanionGuideDrift,
   checkDocInventoryParity,
   checkDocsHubCoverage,
@@ -12,6 +13,9 @@ import {
   checkSyntheticEmailDomains,
   collectArchitectureRuleIds,
   collectCheckGates,
+  collectCliBookSubcommands,
+  collectCliEmbeddedGuides,
+  collectCliRecordCommands,
   collectCoreD1Migrations,
   collectCorePackageExports,
   collectPluginRegistries,
@@ -906,5 +910,176 @@ describe('scripts/check-docs.mjs', () => {
       '--strict-extension-css',
     ]);
     expect(checkAdminRunbookParity(repoRoot)).toEqual([]);
+  });
+
+  it('collects CLI command, guide, and book subcommand inventories (ignoring comments) and passes parity when docs match', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/records/registry.ts': [
+        'export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [',
+        "  // { kind: 'native', command: 'commented-out' },",
+        "  /* { kind: 'guide-only', command: 'block-commented' }, */",
+        "  { kind: 'native', command: 'nara', aliases: [] },",
+        "  { kind: 'native', command: 'grpl', aliases: [] },",
+        '];',
+      ].join('\n'),
+      'packages/cli/src/guides/index.ts': [
+        'export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [',
+        '  // COMMENTED_GUIDE,',
+        '  /* ANOTHER_COMMENTED_GUIDE, */',
+        '  NARA_GUIDE,',
+        '  GRPL_GUIDE,',
+        '  OCR_GUIDE,',
+        '];',
+      ].join('\n'),
+      'packages/cli/src/plugins/bookPublishing.ts': [
+        'function createBookCommand() {',
+        '  return {',
+        '    async run(args) {',
+        '      const [subcommand] = args;',
+        '      switch (subcommand) {',
+        "        // case 'commented':",
+        "        case 'build':",
+        '          return 0;',
+        "        case 'quote':",
+        '          return 0;',
+        "        case 'publish':",
+        '          return 0;',
+        '        default:',
+        '          return 1;',
+        '      }',
+        '    },',
+        '  };',
+        '}',
+      ].join('\n'),
+      'README.md':
+        '| `packages/cli` | `@kinloom/cli` | CLI with 2 archival/OCR/audio commands, and 3 embedded guides (`kinloom guide`). |',
+      'docs/README.md': '# Docs\n- [Book Publishing](book-publishing.md)\n',
+      'docs/book-publishing.md': [
+        '# Book publishing',
+        'Once registered, the `kinloom book` command provides three subcommands: `build`, `quote`, and `publish`.',
+      ].join('\n'),
+    });
+
+    expect(collectCliRecordCommands(repoDir)).toEqual(['nara', 'grpl']);
+    expect(collectCliEmbeddedGuides(repoDir)).toEqual(['NARA_GUIDE', 'GRPL_GUIDE', 'OCR_GUIDE']);
+    expect(collectCliBookSubcommands(repoDir)).toEqual(['build', 'quote', 'publish']);
+    expect(checkCliInventoryParity(repoDir)).toEqual([]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags stale README CLI counts and stale or mismatched kinloom book subcommands in docs/book-publishing.md', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/records/registry.ts': [
+        'export const RECORD_COMMAND_SPECS = [',
+        "  { kind: 'native', command: 'nara' },",
+        "  { kind: 'native', command: 'grpl' },",
+        '];',
+      ].join('\n'),
+      'packages/cli/src/guides/index.ts': [
+        'export const EMBEDDED_GUIDES = [',
+        '  NARA_GUIDE,',
+        '  GRPL_GUIDE,',
+        '  OCR_GUIDE,',
+        '];',
+      ].join('\n'),
+      'packages/cli/src/plugins/bookPublishing.ts': [
+        'function createBookCommand() {',
+        '  switch (subcommand) {',
+        "    case 'build':",
+        '      return 0;',
+        "    case 'quote':",
+        '      return 0;',
+        "    case 'submit':",
+        '      return 0;',
+        "    case 'status':",
+        '      return 0;',
+        "    case 'publish':",
+        '      return 0;',
+        '    default:',
+        '      return 1;',
+        '  }',
+        '}',
+      ].join('\n'),
+      'README.md': [
+        '# Kinloom',
+        'CLI covers 1 archival/OCR/audio commands, and 2 embedded guides (`kinloom guide`).',
+      ].join('\n'),
+      'docs/README.md': '# Docs\n- [Book Publishing](book-publishing.md)\n',
+      'docs/book-publishing.md': [
+        '# Book publishing',
+        'Once registered, the `kinloom book` command provides four subcommands: `build`, `quote`, `submit`, `status`, and `legacy`.',
+      ].join('\n'),
+    });
+
+    const violations = checkCliInventoryParity(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'stale-cli-command-count',
+        file: 'README.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'stale-cli-guide-count',
+        file: 'README.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'stale-book-subcommand-count',
+        file: 'docs/book-publishing.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'missing-book-subcommand',
+        file: 'docs/book-publishing.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'obsolete-book-subcommand',
+        file: 'docs/book-publishing.md',
+        line: 2,
+      }),
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(5);
+  });
+
+  it('parses numeral counts in docs/book-publishing.md and skips CLI parity checks when CLI sources are absent', () => {
+    const minimalRepo = createTempRepo({
+      'README.md': '# Minimal repo without CLI sources\n',
+    });
+    expect(checkCliInventoryParity(minimalRepo)).toEqual([]);
+
+    const numeralRepo = createTempRepo({
+      'packages/cli/src/plugins/bookPublishing.ts': [
+        'function createBookCommand() {',
+        '  switch (subcommand) {',
+        "    case 'build':",
+        "    case 'publish':",
+        '      return 0;',
+        '  }',
+        '}',
+      ].join('\n'),
+      'docs/book-publishing.md': 'The `kinloom book` command provides 2 subcommands: `build` and `publish`.',
+    });
+    expect(checkCliInventoryParity(numeralRepo)).toEqual([]);
+  });
+
+  it('extracts live CLI inventories from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const recordCommands = collectCliRecordCommands(repoRoot);
+    const embeddedGuides = collectCliEmbeddedGuides(repoRoot);
+    const bookSubcommands = collectCliBookSubcommands(repoRoot);
+
+    expect(recordCommands).toHaveLength(50);
+    expect(recordCommands).toContain('grpl');
+    expect(embeddedGuides).toHaveLength(57);
+    expect(embeddedGuides).toContain('GRPL_GUIDE');
+    expect(bookSubcommands).toEqual(['build', 'quote', 'submit', 'status', 'publish']);
+    expect(checkCliInventoryParity(repoRoot)).toEqual([]);
   });
 });

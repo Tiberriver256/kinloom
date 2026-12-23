@@ -16,7 +16,9 @@ import {
   cachedArtifactIdsForHash,
   cacheManifestKey,
   computeBookContentHash,
+  computeLegacyBookContentHashV1,
   inferDownloadFormatFromTrimPreset,
+  isV2ContentHashManifest,
   loadCachedRenderManifest,
   memberFormatCacheKey,
   normalizeBookRenderSpec,
@@ -72,7 +74,18 @@ export function createAdminBookPublishingRoutes(
           spec: effectiveSpec,
           rendererKind,
         });
-        const contentChanged = !latestCached || latestCached.contentHash !== currentContentHash;
+        let contentChanged = true;
+        if (latestCached) {
+          const expectedHash = isV2ContentHashManifest(latestCached)
+            ? currentContentHash
+            : await computeLegacyBookContentHashV1({
+                bundle,
+                siteConfig: ctx.siteConfig,
+                spec: effectiveSpec,
+                rendererKind,
+              });
+          contentChanged = latestCached.contentHash !== expectedHash;
+        }
 
         const latestCachedMatchesDefaultPublicSpec =
           latestCached !== null &&
@@ -362,6 +375,7 @@ export function createAdminBookPublishingRoutes(
         const memberPdfManifest: CachedBookRenderManifest = {
           version: 1,
           contentHash,
+          contentHashVersion: 2,
           compiledAt: nowIso,
           renderer: activePdfRenderer.adapterKind,
           format: adminFormat,

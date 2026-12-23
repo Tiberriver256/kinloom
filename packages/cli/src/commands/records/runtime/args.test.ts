@@ -2,16 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { CliValidationError } from '../../../errors.js';
 import {
   type CommandParseSpec,
+  endYearOptionSpec,
   formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringListOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   mergeSearchQuery,
   normalizeCommaSplitArgs,
+  offlineOptionSpec,
+  pageOptionSpec,
   parseCommandArgs,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSearchQuery,
   resolveSubcommandAlias,
+  startYearOptionSpec,
   validateYearNumberOption,
   validateYearStringOption,
 } from './args.js';
@@ -160,5 +168,140 @@ describe('records runtime args parser', () => {
       new CliValidationError("Invalid --start-year value '19x5' (expected 4-digit YYYY).")
     );
     expect(() => validateYearNumberOption('NaN', '--start-year')).toThrow(CliValidationError);
+  });
+
+  it('builds reusable option specs with sensible defaults and explicit overrides', () => {
+    expect(queryOptionSpec()).toEqual({
+      key: 'queryOpt',
+      kind: 'string',
+      flags: ['--query', '-q'],
+      metavar: 'QUERY',
+      help: 'Search terms.',
+    });
+    expect(
+      queryOptionSpec({ flags: ['--query', '--filter', '-q'], metavar: 'TEXT', help: 'Filter.' })
+    ).toEqual({
+      key: 'queryOpt',
+      kind: 'string',
+      flags: ['--query', '--filter', '-q'],
+      metavar: 'TEXT',
+      help: 'Filter.',
+    });
+
+    expect(startYearOptionSpec()).toMatchObject({
+      key: 'startYear',
+      kind: 'string',
+      flags: ['--start-year', '--from'],
+      metavar: 'YYYY',
+    });
+    expect(
+      startYearOptionSpec({ key: 'from', kind: 'integer', flags: ['--from'], min: 1000, max: 2100 })
+    ).toMatchObject({
+      key: 'from',
+      kind: 'integer',
+      flags: ['--from'],
+      min: 1000,
+      max: 2100,
+    });
+
+    expect(endYearOptionSpec()).toMatchObject({
+      key: 'endYear',
+      kind: 'string',
+      flags: ['--end-year', '--to'],
+      metavar: 'YYYY',
+    });
+    expect(endYearOptionSpec({ key: 'to', flags: ['--to'], help: 'Custom end.' })).toMatchObject({
+      key: 'to',
+      flags: ['--to'],
+      help: 'Custom end.',
+    });
+
+    expect(limitOptionSpec()).toEqual({
+      key: 'limit',
+      kind: 'integer',
+      flags: ['--limit', '-n'],
+      min: 1,
+      max: 100,
+      default: 10,
+      metavar: 'N',
+      help: 'Maximum results to return (1..100, default: 10).',
+    });
+    expect(limitOptionSpec({ max: 50, default: 20 })).toMatchObject({
+      min: 1,
+      max: 50,
+      default: 20,
+      help: 'Maximum results to return (1..50, default: 20).',
+    });
+
+    expect(pageOptionSpec()).toEqual({
+      key: 'page',
+      kind: 'integer',
+      flags: ['--page'],
+      min: 1,
+      default: 1,
+      metavar: 'N',
+      help: '1-based page number (default: 1).',
+    });
+    expect(pageOptionSpec({ min: 0, max: 500, default: 0 })).toMatchObject({
+      min: 0,
+      max: 500,
+      default: 0,
+      help: '0-based page number (default: 0).',
+    });
+
+    expect(jsonOptionSpec()).toEqual({
+      key: 'asJson',
+      kind: 'boolean',
+      flags: ['--json'],
+      help: 'Emit structured JSON output.',
+    });
+    expect(offlineOptionSpec()).toEqual({
+      key: 'offline',
+      kind: 'boolean',
+      flags: ['--offline'],
+      help: 'Emit offline results without making HTTP requests.',
+    });
+    expect(offlineOptionSpec({ help: 'Use offline fixtures.' }).help).toBe('Use offline fixtures.');
+  });
+
+  it('parses args or emits formatted usage with exit code 0 when help is requested', () => {
+    const spec: CommandParseSpec = {
+      options: [queryOptionSpec(), limitOptionSpec({ max: 50 }), jsonOptionSpec()],
+      allowPositionals: true,
+    };
+    const stdout: string[] = [];
+    const ctx = {
+      io: {
+        stdout: (line: string) => stdout.push(line),
+        stderr: () => {},
+      },
+    };
+
+    const helpResult = parseCommandArgsOrHelp(
+      ['--help'],
+      spec,
+      { usage: 'kinloom demo search [QUERY]', summary: 'Search demo archive.' },
+      ctx
+    );
+    expect(helpResult.ok).toBe(false);
+    if (!helpResult.ok) {
+      expect(helpResult.outcome.exitCode).toBe(0);
+      expect(helpResult.outcome.bytesOut).toBeGreaterThan(0);
+    }
+    expect(stdout.join('\n')).toContain('Usage: kinloom demo search [QUERY]');
+    expect(stdout.join('\n')).toContain('--limit, -n <N>');
+
+    const okResult = parseCommandArgsOrHelp(
+      ['Concord', '--limit', '5', '--json'],
+      spec,
+      { usage: 'kinloom demo search [QUERY]', summary: 'Search demo archive.' },
+      ctx
+    );
+    expect(okResult.ok).toBe(true);
+    if (okResult.ok) {
+      expect(okResult.parsed.positionals).toEqual(['Concord']);
+      expect(getNumberOption(okResult.parsed, 'limit')).toBe(5);
+      expect(getBooleanOption(okResult.parsed, 'asJson')).toBe(true);
+    }
   });
 });

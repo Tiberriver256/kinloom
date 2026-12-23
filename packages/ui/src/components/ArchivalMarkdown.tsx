@@ -56,6 +56,7 @@ export interface ArchivalMarkdownProps {
 }
 
 interface MediaStripRenderContext {
+  readonly mediaById?: ReadonlyMap<string, MediaItem> | undefined;
   readonly mediaItems?: readonly MediaItem[] | undefined;
   readonly peopleById?: ReadonlyMap<string, Person> | undefined;
   readonly baseUrl?: string | undefined;
@@ -65,6 +66,21 @@ interface MediaStripRenderContext {
 
 const EMPTY_READABLE_IDS: ReadonlySet<string> = new Set();
 const EMPTY_SOURCE_IDS: readonly string[] = [];
+
+function buildMediaByIdMap(
+  mediaItems: readonly MediaItem[] | undefined
+): ReadonlyMap<string, MediaItem> | undefined {
+  if (!mediaItems || mediaItems.length === 0) {
+    return undefined;
+  }
+  const map = new Map<string, MediaItem>();
+  for (const item of mediaItems) {
+    if (!map.has(item.id)) {
+      map.set(item.id, item);
+    }
+  }
+  return map;
+}
 
 function renderMarkdownBlock(
   block: MarkdownBlock,
@@ -79,6 +95,7 @@ function renderMarkdownBlock(
       return (
         <InlineMediaStripFigure
           strip={block.strip}
+          mediaById={mediaStripCtx.mediaById}
           mediaItems={mediaStripCtx.mediaItems}
           peopleById={mediaStripCtx.peopleById}
           baseUrl={mediaStripCtx.baseUrl}
@@ -185,8 +202,14 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
   const effectivePronunciations = pronunciationsProp ?? archiveData?.pronunciations;
   const effectiveReadableSourceIds =
     readableSourceIdsProp ?? archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
+  const effectiveMediaItems = mediaItems ?? archiveData?.bundle?.media;
   const [hoveredSourceId, setHoveredSourceId] = useState<string | null>(null);
   const blocks = useMemo(() => parseMarkdownBlocks(markdown), [markdown]);
+  const hasMediaStrips = useMemo(() => blocks.some((block) => block.kind === 'media_strip'), [blocks]);
+  const mediaById = useMemo(
+    () => (hasMediaStrips ? buildMediaByIdMap(effectiveMediaItems) : undefined),
+    [hasMediaStrips, effectiveMediaItems]
+  );
   const keyedBlocks = useMemo(() => {
     const seen = new Map<string, number>();
     return blocks.map((block) => {
@@ -355,6 +378,7 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
       : undefined;
 
   const mediaStripCtx: MediaStripRenderContext = {
+    mediaById,
     mediaItems,
     peopleById,
     baseUrl,

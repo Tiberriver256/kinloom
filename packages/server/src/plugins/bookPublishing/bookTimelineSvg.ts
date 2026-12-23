@@ -1,6 +1,7 @@
 import { escapeXml, type KinloomSiteConfig, type Person } from '@kinloom/core';
+import { cleanPersonDisplayName, restoreNordicPlaceDiacritics } from './bookArchivalText.js';
 import { buildBranchLegend, extractEdtfYear } from './bookDataModel.js';
-import { cleanPersonDisplayName, restoreNordicPlaceDiacritics, typographize } from './bookFormatting.js';
+import { typographize } from './bookTypography.js';
 import type { BookTrimPresetId } from './types.js';
 
 const SERIF_FONT = "'Caladea', serif";

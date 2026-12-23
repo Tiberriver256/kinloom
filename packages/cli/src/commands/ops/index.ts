@@ -183,9 +183,11 @@ export {
   runMediaDedupeCommand,
 } from './media-dedupe.js';
 export {
+  DEFAULT_MEDIA_OPTIMIZE_MAX_CONCURRENCY,
   DEFAULT_MEDIA_OPTIMIZE_MAX_DIM,
   DEFAULT_MEDIA_OPTIMIZE_QUALITY,
   formatMediaOptimizeTextReport,
+  MAX_MEDIA_OPTIMIZE_CONCURRENCY,
   type MediaOptimizeCommandOptions,
   type MediaOptimizeCommandResult,
   type MediaOptimizeItemBase,
