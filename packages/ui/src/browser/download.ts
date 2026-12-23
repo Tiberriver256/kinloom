@@ -1,6 +1,36 @@
 import type { ArchiveBundle, KinloomSiteConfig, Person, Place, SourceRecord } from '@kinloom/core';
 import { buildFilteredGedcom7, buildGedcomExportFilename } from '@kinloom/core';
 
+export const PENDING_OBJECT_URL_REVOCATIONS_KEY = Symbol.for('kinloom.pendingObjectUrlRevocations');
+
+type GlobalWithPendingObjectUrlRevocations = typeof globalThis & {
+  [PENDING_OBJECT_URL_REVOCATIONS_KEY]?: Set<number>;
+};
+
+function getPendingObjectUrlRevocations(): Set<number> {
+  const host = globalThis as GlobalWithPendingObjectUrlRevocations;
+  let pending = host[PENDING_OBJECT_URL_REVOCATIONS_KEY];
+  if (!pending) {
+    pending = new Set<number>();
+    host[PENDING_OBJECT_URL_REVOCATIONS_KEY] = pending;
+  }
+  return pending;
+}
+
+/**
+ * Schedule deferred revocation of a temporary Blob object URL and track the
+ * timer handle so jsdom test teardown can cancel pending revocations before
+ * subsequent tests spy on URL.revokeObjectURL in shared-worker runs.
+ */
+export function scheduleObjectUrlRevocation(url: string, delayMs = 1000): void {
+  const pending = getPendingObjectUrlRevocations();
+  const timerId = window.setTimeout(() => {
+    pending.delete(timerId);
+    URL.revokeObjectURL(url);
+  }, delayMs);
+  pending.add(timerId);
+}
+
 export function triggerTextDownload(
   filename: string,
   content: string,
@@ -14,9 +44,7 @@ export function triggerTextDownload(
   document.body.append(link);
   link.click();
   link.remove();
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1000);
+  scheduleObjectUrlRevocation(url);
 }
 
 export function triggerPersonGedcomDownload(params: {
