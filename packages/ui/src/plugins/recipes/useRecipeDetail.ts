@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ArchivalLightboxItem } from '../../components/ArchivalLightbox.js';
-import {
-  computeOptimisticStarState,
-  type RecipeScaleFactor,
-  UI_RECIPE_CARD_SIDE_LABELS,
-  type UiRecipeDetailResponse,
-} from '../../lib/recipesModel.js';
+import { computeOptimisticStarState } from '../../lib/recipes/apiParsers.js';
+import type { UiRecipeDetailResponse } from '../../lib/recipes/apiSchemas.js';
+import type { RecipeScaleFactor } from '../../lib/recipes/culinaryMath.js';
+import { UI_RECIPE_CARD_SIDE_LABELS } from '../../lib/recipes/schemas.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
 import { formatRecipePhotoAlt } from './culinaryFormat.js';
 import { useRecipesPlugin } from './RecipesContext.js';

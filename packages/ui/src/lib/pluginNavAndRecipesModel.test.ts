@@ -6,42 +6,47 @@ import {
   selectVisiblePluginNavRoutes,
 } from './pluginNav.js';
 import {
-  addDraftTag,
-  assembleRecipeIngredientParts,
-  buildRecipesListQueryString,
-  countActiveRecipeComments,
-  createEmptyRecipeDraft,
-  extractRecipeApiFieldErrors,
-  filterStaticRecipes,
-  formatDeletedCommentTombstone,
-  formatRecipeCourseLabel,
-  formatRecipeDuration,
-  formatRecipeIngredientLine,
-  formatTotalRecipeDuration,
-  groupRecipeCommentThreads,
-  groupRecipeIngredients,
-  isRecipeDraftDirty,
-  moveDraftListItem,
-  normalizeDraftTagInput,
-  parseSingleCulinaryQuantity,
-  parseUiCreateRecipeCommentResponse,
-  parseUiRecipeCommentsListResponse,
   parseUiRecipeDetailResponse,
   parseUiRecipeListResponse,
   parseUiRecipeMutationResponse,
   parseUiRecipesByPersonResponse,
   parseUiRecipeVersionConflict,
+} from './recipes/apiParsers.js';
+import { buildRecipesListQueryString, filterStaticRecipes } from './recipes/catalogFilter.js';
+import {
+  countActiveRecipeComments,
+  formatDeletedCommentTombstone,
+  groupRecipeCommentThreads,
+  parseUiCreateRecipeCommentResponse,
+  parseUiRecipeCommentsListResponse,
   parseUiUpdateRecipeCommentResponse,
-  recipeDetailToEditorDraft,
-  removeDraftTag,
+  type UiRecipeComment,
+  validateRecipeCommentBody,
+} from './recipes/comments.js';
+import {
+  assembleRecipeIngredientParts,
+  formatRecipeCourseLabel,
+  formatRecipeDuration,
+  formatRecipeIngredientLine,
+  formatTotalRecipeDuration,
+  groupRecipeIngredients,
+  parseSingleCulinaryQuantity,
   scaleRecipeQuantity,
   scaleRecipeServingsLabel,
   splitCulinaryRange,
-  type UiRecipeComment,
-  type UiRecipeDetail,
-  validateRecipeCommentBody,
+} from './recipes/culinaryMath.js';
+import {
+  addDraftTag,
+  createEmptyRecipeDraft,
+  extractRecipeApiFieldErrors,
+  isRecipeDraftDirty,
+  moveDraftListItem,
+  normalizeDraftTagInput,
+  recipeDetailToEditorDraft,
+  removeDraftTag,
   validateRecipeDraft,
-} from './recipesModel.js';
+} from './recipes/editorDraft.js';
+import type { UiRecipeDetail } from './recipes/schemas.js';
 
 function must<T>(val: T | undefined, label = 'value'): T {
   if (val === undefined) throw new Error(`Expected ${label}`);

@@ -1,15 +1,14 @@
 import { isArchiveApiError } from '@kinloom/core';
 import type React from 'react';
 import type { ArchivalLightboxItem } from '../../components/ArchivalLightbox.js';
+import { parseUiRecipeVersionConflict } from '../../lib/recipes/apiParsers.js';
+import type { UiRecipeVersionConflictDetails } from '../../lib/recipes/apiSchemas.js';
 import {
   extractRecipeApiFieldErrors,
-  parseUiRecipeVersionConflict,
   type RecipeEditorDraft,
   type RecipeFieldErrors,
-  UI_RECIPE_CARD_SIDE_LABELS,
-  type UiRecipePhoto,
-  type UiRecipeVersionConflictDetails,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/editorDraft.js';
+import { UI_RECIPE_CARD_SIDE_LABELS, type UiRecipePhoto } from '../../lib/recipes/schemas.js';
 import { formatRecipePhotoAlt } from './culinaryFormat.js';
 
 export interface EditorFieldRefs {

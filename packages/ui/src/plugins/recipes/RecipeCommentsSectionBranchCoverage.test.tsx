@@ -11,7 +11,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RecipesClient } from '../../adapters/recipesClient.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
-import type { UiRecipeComment } from '../../lib/recipesModel.js';
+import type { UiRecipeComment } from '../../lib/recipes/comments.js';
 import { KinloomPluginProvider } from '../PluginContext.js';
 import { RecipeCommentsSection } from './RecipeCommentsSection.js';
 import { RecipesPluginProvider } from './RecipesContext.js';

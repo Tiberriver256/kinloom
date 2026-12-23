@@ -5,9 +5,8 @@ import {
   type RecipeIngredientParts,
   scaleRecipeServingsLabel,
   splitCulinaryRange,
-  type UiRecipeCardSide,
-  type UiRecipeIngredient,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/culinaryMath.js';
+import type { UiRecipeCardSide, UiRecipeIngredient } from '../../lib/recipes/schemas.js';
 
 const CULINARY_SINGULAR_PLURAL_PAIRS: readonly (readonly [string, string])[] = [
   ['cup', 'cups'],

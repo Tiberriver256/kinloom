@@ -5,17 +5,19 @@ import { ArchivalTabPanel, ArchivalTabs, ArchivalTagPill } from '../../component
 import { Select } from '../../components/Select.js';
 import { focusTargetElement } from '../../hooks/keyboardNav.js';
 import { cx } from '../../lib/cx.js';
+import { formatRecipeCourseLabel } from '../../lib/recipes/culinaryMath.js';
 import {
   addDraftTag,
-  formatRecipeCourseLabel,
   type RecipeEditorDraft,
   type RecipeFieldErrors,
   removeDraftTag,
+} from '../../lib/recipes/editorDraft.js';
+import {
   UI_RECIPE_COURSES,
   type UiRecipeCourse,
   UiRecipeCourseSchema,
   type UiRecipeDetail,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/schemas.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
 import recipeStyles from './Recipes.module.css';
 

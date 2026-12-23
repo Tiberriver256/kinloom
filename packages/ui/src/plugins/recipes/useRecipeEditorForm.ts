@@ -1,5 +1,10 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  UiCreateRecipePayload,
+  UiRecipeVersionConflictDetails,
+  UiUpdateRecipePayload,
+} from '../../lib/recipes/apiSchemas.js';
 import {
   createEmptyIngredientDraft,
   createEmptyRecipeDraft,
@@ -8,12 +13,9 @@ import {
   type RecipeEditorDraft,
   type RecipeFieldErrors,
   recipeDetailToEditorDraft,
-  type UiCreateRecipePayload,
-  type UiRecipeDetail,
-  type UiRecipeVersionConflictDetails,
-  type UiUpdateRecipePayload,
   validateRecipeDraft,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/editorDraft.js';
+import type { UiRecipeDetail } from '../../lib/recipes/schemas.js';
 import {
   classifyRecipeSubmitError,
   type EditorFieldRefs,

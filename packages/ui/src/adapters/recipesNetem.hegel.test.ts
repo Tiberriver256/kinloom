@@ -1,40 +1,47 @@
 import * as hegel from '@hegeldev/hegel';
 import * as gs from '@hegeldev/hegel/generators';
 import { describe, expect, it } from 'vitest';
+import { computeOptimisticStarState } from '../lib/recipes/apiParsers.js';
+import type { UiCreateRecipePayload, UiUpdateRecipePayload } from '../lib/recipes/apiSchemas.js';
 import {
-  addDraftTag,
   buildRecipesListQueryString,
-  computeOptimisticStarState,
-  countActiveRecipeComments,
   filterStaticRecipes,
+  normalizeCatalogSortMode,
+  type RecipesListQueryParams,
+} from '../lib/recipes/catalogFilter.js';
+import {
+  countActiveRecipeComments,
+  groupRecipeCommentThreads,
+  type UiRecipeComment,
+} from '../lib/recipes/comments.js';
+import {
   formatRecipeDuration,
   formatRecipeIngredientLine,
   formatTotalRecipeDuration,
   formatWithNonBreakingUnits,
-  groupRecipeCommentThreads,
   groupRecipeIngredients,
-  moveDraftListItem,
-  normalizeCatalogSortMode,
-  normalizeDraftTagInput,
   RECIPE_SCALE_FACTORS,
-  type RecipesListQueryParams,
-  removeDraftTag,
   scaleRecipeIngredient,
   scaleRecipeQuantity,
   scaleRecipeServingsLabel,
+} from '../lib/recipes/culinaryMath.js';
+import {
+  addDraftTag,
+  moveDraftListItem,
+  normalizeDraftTagInput,
+  removeDraftTag,
+} from '../lib/recipes/editorDraft.js';
+import {
   UI_RECIPE_CARD_SIDES,
   UI_RECIPE_COURSES,
   UI_RECIPE_SORT_MODES,
-  type UiCreateRecipePayload,
   type UiRecipeCardSide,
-  type UiRecipeComment,
   type UiRecipeCourse,
   type UiRecipeDetail,
   type UiRecipeIngredient,
   type UiRecipePhoto,
   type UiRecipeSortMode,
-  type UiUpdateRecipePayload,
-} from '../lib/recipesModel.js';
+} from '../lib/recipes/schemas.js';
 import {
   createHegelNetemFetch,
   HEGEL_NETEM_SETTINGS,

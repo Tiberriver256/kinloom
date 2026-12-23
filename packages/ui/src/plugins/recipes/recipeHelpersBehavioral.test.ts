@@ -1,13 +1,9 @@
 import type React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import type {
-  RecipeEditorDraft,
-  UiRecipeComment,
-  UiRecipeDetail,
-  UiRecipeListResponse,
-  UiRecipePhoto,
-  UiRecipeSummary,
-} from '../../lib/recipesModel.js';
+import type { UiRecipeListResponse } from '../../lib/recipes/apiSchemas.js';
+import type { UiRecipeComment } from '../../lib/recipes/comments.js';
+import type { RecipeEditorDraft } from '../../lib/recipes/editorDraft.js';
+import type { UiRecipeDetail, UiRecipePhoto, UiRecipeSummary } from '../../lib/recipes/schemas.js';
 import {
   formatCulinaryIngredientLine,
   formatCulinaryIngredientParts,
