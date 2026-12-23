@@ -9,6 +9,7 @@ import {
 import type React from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { scheduleObjectUrlRevocation } from '../browser/download.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
@@ -112,9 +113,7 @@ function triggerIcsDownload(params: {
   document.body.append(link);
   link.click();
   link.remove();
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1000);
+  scheduleObjectUrlRevocation(url);
 }
 
 function computePrivacyNoticeText(supportsCalendarFeeds: boolean, effectivePrivate: boolean): string {
