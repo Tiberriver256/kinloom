@@ -69,13 +69,18 @@ npx kinloom sync --dry-run --sync-missing-media
 npx kinloom sync \
     --sync-missing-media \
     --verify-live \
-    --summary "Sync archival updates"
+    -m "chore: Sync archival updates"
 ```
 
 3. Use targeted sync flags when working with large archives or specific media files:
 
 | Flag | Default | Description |
 | --- | --- | --- |
+| `-m, --message "<kind>: <title>"` | Required for live sync | Prefixed changeset summary using one of the 5 valid change kinds (`addition`, `story`, `research`, `fix`, or `chore`). Required for non-dry-run syncs unless `--kind` and `--title` are passed. |
+| `--kind <kind>` | None | Explicit changeset kind (`addition`, `story`, `research`, `fix`, or `chore`), paired with `--title`. |
+| `--title <text>` | None | Changeset title (5-120 characters), paired with `--kind`. |
+| `--notes <text>` | None | Optional supplemental changeset notes. |
+| `--no-digest` | Off | Excludes synced batches from the weekly family digest. |
 | `--types person,event,source` | All types | Restricts the sync to selected entity types in dependency order. |
 | `--upload-media PATH` | None | Uploads specific local files (such as `media/scan-01.jpg`) to R2 in parallel. |
 | `--chunk-size 25` | `25` | Sets maximum patches per `POST /api/batches` request. |
@@ -97,7 +102,7 @@ Run local verification before every sync and run bundle reconciliation periodica
 
 ### Full-archive verification (`kinloom verify`)
 
-Run `kinloom verify` to check all nine archive invariants locally:
+Run `kinloom verify` to check all 15 archive invariants locally:
 
 ```bash
 npx kinloom verify
@@ -105,17 +110,23 @@ npx kinloom verify
 
 `kinloom verify` checks:
 
-1. Narrative inline citation integrity (zero dangling source or media IDs).
+1. Narrative inline citation integrity (zero dangling `src_id` or `med_id` references).
 2. Valid place coordinates (`-90..90`, `-180..180`, finite, no `(0, 0)` placeholders).
 3. Zero Social Security number patterns across `data/*.yaml`.
-4. Dual-mode (`private` and `public`) compilation with zero review flags, zero living leaks, and zero duplicate residence spans.
+4. Dual-mode (`private` and `public`) compilation with zero review flags, zero living leaks, and zero duplicate `residence_spans`.
 5. Every file in `data/media.yaml` exists under `archive-media/` or `media/` with no duplicate normalized paths.
-6. Public living-name scan across redacted narratives, events, media captions, and source citations.
-7. Tree hygiene diagnostics (excess parents, chronology anomalies, duplicate vital events, placeholder events).
-8. Pronunciation audit (fails on living leaks; warns on coverage gaps).
-9. Any registered site CLI plugin `verifyChecks`.
+6. Public living-name scan across redacted narratives, events without living participants, media captions, and source citations.
+7. Tree hygiene diagnostics (excess parents, parent-child chronology anomalies, child marriage, duplicate vital events, placeholder events; warns unless `--strict-hygiene` or `--strict` is set).
+8. Pronunciation audit (fails on living leaks; warns on coverage or provenance gaps unless `--strict-pronunciation` or `--strict` is set).
+9. External media and audio URL CSP check (flags non-local `audio_url`, `token_audio_urls`, `portrait_url`, or media asset URLs pointing to external hosts while ignoring `sources.yaml` citation URLs; warns unless `--strict-external-media` or `--strict` is set).
+10. Tracked binary media check (flags `.mp3`, `.wav`, or `.mp4` files tracked in Git; warns unless `--strict-tracked-media` or `--strict` is set).
+11. Brandkit manifest and asset check (warns when `public/site.webmanifest`, `public/favicon-light.svg`, or `public/sw.js` drifts from `kinloom.config.yaml`; fails with `--strict-brandkit` or `--strict`).
+12. Extension stylesheet theme-token check (flags hardcoded non-token colors in `extensions/**/*.css` outside `var(...)` fallbacks and `/* kinloom-allow-color */` lines; warns unless `--strict-extension-css` or `--strict` is set).
+13. Duplicate entity ID rejection across `data/people.yaml`, `data/places.yaml`, `data/sources.yaml`, `data/events.yaml`, `data/media.yaml`, and `data/narratives.yaml`.
+14. Unknown top-level YAML key rejection across all six `data/*.yaml` entity collections against `@kinloom/core` schemas.
+15. Any registered site CLI plugin `verifyChecks`.
 
-If you want CI or pre-sync checks to fail with exit code `1` on hygiene or pronunciation warnings, pass `--strict` (or `--strict-hygiene` / `--strict-pronunciation`).
+To fail CI or pre-sync checks with exit code `1` on warnings, pass `--strict` (which enables all six individual strict flags plus plugin `strictFailures`), or pass individual strict flags: `--strict-hygiene`, `--strict-pronunciation`, `--strict-external-media`, `--strict-tracked-media`, `--strict-brandkit`, and `--strict-extension-css`.
 
 ### Staged research package audit (`kinloom audit`)
 
@@ -308,7 +319,7 @@ npx kinloom seed \
     --token "$KINLOOM_TOKEN"
 ```
 
-5. Restore R2 media objects. If restoring from local `archive-media/` or `media/`, run `npx kinloom sync --sync-missing-media --verify-live`. If restoring from an R2 backup mirror, copy `media/` and `sources/` back into `kinloom-archive-media-restored` with `rclone sync`.
+5. Restore R2 media objects. If restoring from local `archive-media/` or `media/`, run `npx kinloom sync --sync-missing-media --verify-live -m "chore: Restore archive media"`. If restoring from an R2 backup mirror, copy `media/` and `sources/` back into `kinloom-archive-media-restored` with `rclone sync`.
 
 6. Deploy and verify end-to-end health:
 

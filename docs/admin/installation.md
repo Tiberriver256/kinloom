@@ -195,7 +195,7 @@ Test migrations locally first, then apply them to your remote D1 database right 
 
 > **Warning:** Passing `--remote` modifies your live production D1 database permanently. Always run `--local` and `--remote --dry-run` before applying remote migrations.
 
-1. Test core migrations (`0001_initial.sql` through `0010_site_update_runtime.sql`) against your local Wrangler SQLite state:
+1. Test all 21 core migrations (`0001_initial.sql` through `0021_revisions_change_kind_index.sql`) against your local Wrangler SQLite state:
 
 ```bash
 npx kinloom migrate --local
@@ -211,7 +211,7 @@ The output is similar to the following:
 
 ```text
 Target: remote (alder-archive-db)
-Pending core migrations: 10 (0001_initial.sql .. 0010_site_update_runtime.sql)
+Pending core migrations: 21 (0001_initial.sql .. 0021_revisions_change_kind_index.sql)
 Dry run complete. No changes were written.
 ```
 
@@ -285,7 +285,7 @@ npx kinloom seed \
     --token "$KINLOOM_TOKEN"
 ```
 
-If you have local scans under `archive-media/` or `media/`, upload them into R2 with `npx kinloom sync --sync-missing-media --verify-live`.
+If you have local scans under `archive-media/` or `media/`, upload them into R2 with `npx kinloom sync --sync-missing-media --verify-live -m "addition: Upload initial archive media"`.
 
 ### Attach a custom domain and deduplicate React
 
