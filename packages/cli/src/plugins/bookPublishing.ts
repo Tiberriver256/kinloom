@@ -617,7 +617,7 @@ function createBookCommand(pluginOptions: BookPublishingCliPluginOptions): Kinlo
 
 /**
  * Optional, off-by-default Kinloom CLI plugin for archival hardcover book PDF generation
- * and print-on-demand quoting/submission (`kinloom book build|quote|submit|status`).
+ * and print-on-demand quoting/submission (`kinloom book build|quote|submit|status|publish`).
  */
 export function createBookPublishingCliPlugin(
   options: BookPublishingCliPluginOptions = {}
