@@ -33,15 +33,30 @@ export function softWrapLongArchivalTokens(text: string, maxSegmentLen = 18): st
   });
 }
 
+function trimLeadingChars(value: string, chars: string): string {
+  let start = 0;
+  while (start < value.length && chars.includes(value[start] ?? '')) {
+    start += 1;
+  }
+  return value.slice(start);
+}
+
+function trimTrailingChars(value: string, chars: string): string {
+  let end = value.length;
+  while (end > 0 && chars.includes(value[end - 1] ?? '')) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 /**
  * Strips duplicated birth-year disambiguation tags like `Abraham Lincoln (1688)`
  * when rendering alongside a lifespan `(1688–1745)`.
  */
 export function cleanPersonDisplayName(fullName: string): string {
-  const base = fullName
-    .replace(/\s*\(\d{4}\)\s*$/, '')
-    .replace(/\bThomas Tad Lincoln\b/g, 'Thomas “Tad” Lincoln')
-    .trim();
+  const trimmed = fullName.trim();
+  const withoutBirthYear = /\(\d{4}\)$/.test(trimmed) ? trimmed.slice(0, -6).trimEnd() : trimmed;
+  const base = withoutBirthYear.replace(/\bThomas Tad Lincoln\b/g, 'Thomas “Tad” Lincoln').trim();
   return typographize(base);
 }
 
@@ -53,36 +68,36 @@ export function cleanPersonDisplayName(fullName: string): string {
 export function stripRawArchivalJargon(raw: string): string {
   if (!raw) return '';
   let cur = raw
-    .replace(/\bFamilySearch\s+ark:\/[^\s,;)\]]+/gi, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\bFamilySearch ark:\/[^\s,;)\]]+/gi, '')
     .replace(/\bark:\/[^\s,;)\]]+/gi, '')
-    .replace(/\baineistoId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
-    .replace(/\bfileId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
-    .replace(/\bbyte-identical(?:\s+match)?[^.;)\]]*/gi, '')
-    .replace(/\b(?:FamilySearch\s+)?PIDs?(?:\s*[:=]\s*|\s+)[A-Z0-9-]+(?:\s*(?:,|and)\s*[A-Z0-9-]+)*/g, '')
+    .replace(/\baineistoId(?: ?[:=] ?| )\d+\b/gi, '')
+    .replace(/\bfileId(?: ?[:=] ?| )\d+\b/gi, '')
+    .replace(/\bbyte-identical(?: match)?[^.;)\]]*/gi, '')
+    .replace(/\b(?:FamilySearch )?PIDs?(?: ?[:=] ?| )[A-Z0-9-]+(?: ?(?:,|and) ?[A-Z0-9-]+)*/g, '')
     .replace(/\bPIDs?\b/g, '')
     .replace(/\bstaged as an unproven[^.]*\.?/gi, '');
 
   for (let pass = 0; pass < 6; pass += 1) {
-    const next = cur
-      .replace(/[,;·/|:]\s*(?:image|file|pid|pids|ark)\s*(?=[)\],;·/|:]|$)/gi, '')
-      .replace(/([([])\s*(?:image|file|pid|pids|ark)\s*(?=[)\],;·/|:]|$)/gi, '$1')
-      .replace(/([([])\s*[,;:·/|–—-]+\s*/g, '$1')
-      .replace(/\s*[,;:·/|–—-]+\s*([)\]])/g, '$1')
-      .replace(/\s+\/\s*(?=[([])/g, ' ')
-      .replace(/\s*\/\s*([,.;:)\]])/g, '$1')
-      .replace(/\s*\/\s*·\s*/g, ' · ')
-      .replace(/\s*·\s*\/\s*/g, ' · ')
-      .replace(/\s*\(\s*\)/g, '')
-      .replace(/\s*\[\s*\]/g, '')
-      .replace(/(?:,\s*){2,}/g, ', ')
-      .replace(/(?:;\s*){2,}/g, '; ')
-      .replace(/(?:·\s*){2,}/g, ' · ')
-      .replace(/(?<!:)\s*\/(?:\s*\/)+\s*/g, ' / ')
-      .replace(/\s+([,.;:])/g, '$1')
-      .replace(/\s{2,}/g, ' ')
-      .replace(/^[\s,;·:/|–—-]+/, '')
-      .replace(/[\s,;·:/|–—-]+$/, '')
-      .trim();
+    const cleaned = cur
+      .replace(/\s+/g, ' ')
+      .replace(/[,;·/|:] ?(?:image|file|pid|pids|ark) ?(?=[)\],;·/|:]|$)/gi, '')
+      .replace(/([([]) ?(?:image|file|pid|pids|ark) ?(?=[)\],;·/|:]|$)/gi, '$1')
+      .replace(/([([]) ?[,;:·/|–—-]+ ?/g, '$1')
+      .replace(/ ?[,;:·/|–—-]+ ?([)\]])/g, '$1')
+      .replace(/ \/ ?(?=[([])/g, ' ')
+      .replace(/ ?\/ ?([,.;:)\]])/g, '$1')
+      .replace(/ ?\/ ?· ?/g, ' · ')
+      .replace(/ ?· ?\/ ?/g, ' · ')
+      .replace(/ ?\( ?\)/g, '')
+      .replace(/ ?\[ ?\]/g, '')
+      .replace(/(?:, ?){2,}/g, ', ')
+      .replace(/(?:; ?){2,}/g, '; ')
+      .replace(/(?:· ?){2,}/g, ' · ')
+      .replace(/(?<!:) ?\/(?: ?\/)+ ?/g, ' / ')
+      .replace(/ ([,.;:])/g, '$1')
+      .replace(/\s+/g, ' ');
+    const next = trimTrailingChars(trimLeadingChars(cleaned, ' ,;·:/|–—-'), ' ,;·:/|–—-').trim();
     if (next === cur) break;
     cur = next;
   }
@@ -91,6 +106,95 @@ export function stripRawArchivalJargon(raw: string): string {
 
 const PROSE_JARGON_QUICK_RE =
   /\bark:\/|\baineistoId\b|\bfileId\b|\bbyte-identical\b|\bPIDs?\b|\bstaged as an unproven\b/i;
+
+const JARGON_FAMILYSEARCH_RE = /FamilySearch /iy;
+const JARGON_ARK_RE = /ark:\/[^\s,;)\]]+/iy;
+const JARGON_ID_RE = /(?:aineistoId|fileId)(?:[:=] ?| (?:[:=] ?)?)\d+/iy;
+const JARGON_PID_HEAD_RE = /PIDs?(?:[:=] ?| (?:[:=] ?)?)[A-Z0-9-]+/iy;
+const JARGON_PID_CONT_RE = /(?: ?[,;] ?| and )[A-Z0-9-]+/iy;
+const JARGON_NEXT_ITEM_RE =
+  / ?[,;] ?(?:FamilySearch |ark:\/|(?:aineistoId|fileId)(?:[:= ]|$)|PIDs?(?:[:= ]|$))/iy;
+const JARGON_SEP_RE = / ?[,;/·] ?/y;
+
+function isPureArchivalJargonParen(inner: string): boolean {
+  const s = inner.replace(/\s+/g, ' ').trim();
+  if (!s) return false;
+  let i = 0;
+  let items = 0;
+  while (i < s.length) {
+    const start = i;
+    JARGON_FAMILYSEARCH_RE.lastIndex = i;
+    if (JARGON_FAMILYSEARCH_RE.test(s)) {
+      i = JARGON_FAMILYSEARCH_RE.lastIndex;
+    }
+
+    JARGON_ARK_RE.lastIndex = i;
+    JARGON_ID_RE.lastIndex = i;
+    JARGON_PID_HEAD_RE.lastIndex = i;
+    if (JARGON_ARK_RE.test(s)) {
+      i = JARGON_ARK_RE.lastIndex;
+    } else if (JARGON_ID_RE.test(s)) {
+      i = JARGON_ID_RE.lastIndex;
+    } else if (JARGON_PID_HEAD_RE.test(s)) {
+      i = JARGON_PID_HEAD_RE.lastIndex;
+      while (i < s.length) {
+        JARGON_NEXT_ITEM_RE.lastIndex = i;
+        if (JARGON_NEXT_ITEM_RE.test(s)) {
+          break;
+        }
+        JARGON_PID_CONT_RE.lastIndex = i;
+        if (!JARGON_PID_CONT_RE.test(s)) {
+          break;
+        }
+        i = JARGON_PID_CONT_RE.lastIndex;
+      }
+    } else {
+      return false;
+    }
+
+    items += 1;
+    JARGON_SEP_RE.lastIndex = i;
+    if (JARGON_SEP_RE.test(s)) {
+      i = JARGON_SEP_RE.lastIndex;
+    }
+    if (i <= start) {
+      return false;
+    }
+  }
+  return items > 0;
+}
+
+function stripParentheticalArchivalJargon(text: string): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const openIdx = text.indexOf('(', i);
+    if (openIdx === -1) {
+      out += text.slice(i);
+      break;
+    }
+    const closeIdx = text.indexOf(')', openIdx + 1);
+    if (closeIdx === -1) {
+      out += text.slice(i);
+      break;
+    }
+    const nextOpen = text.indexOf('(', openIdx + 1);
+    if (nextOpen !== -1 && nextOpen < closeIdx) {
+      out += text.slice(i, nextOpen);
+      i = nextOpen;
+      continue;
+    }
+    const inner = text.slice(openIdx + 1, closeIdx);
+    if (isPureArchivalJargonParen(inner)) {
+      out += text.slice(i, openIdx).trimEnd();
+      i = closeIdx + 1;
+    } else {
+      out += text.slice(i, closeIdx + 1);
+      i = closeIdx + 1;
+    }
+  }
+  return out;
+}
 
 /**
  * Sanitizes raw archival machine tokens (`ark:/...`, `PIDs? ...`, `fileId`, `aineistoId`)
@@ -101,37 +205,34 @@ export function sanitizeNarrativeProseJargon(raw: string): string {
   if (!raw || !PROSE_JARGON_QUICK_RE.test(raw)) return raw;
   const hadLeadingSpace = /^\s/.test(raw);
   const hadTrailingSpace = /\s$/.test(raw);
-  let cur = raw
-    .replace(
-      /\s*\(\s*(?:(?:FamilySearch\s+)?(?:ark:\/[^\s,;)\]]+|PIDs?(?:\s*[:=]\s*|\s+)[A-Z0-9-]+(?:\s*(?:,|and|;)\s*[A-Z0-9-]+)*|aineistoId(?:\s*[:=]\s*|\s+)\d+|fileId(?:\s*[:=]\s*|\s+)\d+)(?:\s*[,;/·]\s*)?)+\s*\)/gi,
-      ''
-    )
-    .replace(/\bFamilySearch\s+ark:\/[^\s,;)\]]+/gi, '')
+  let cur = stripParentheticalArchivalJargon(raw.replace(/\s+/g, ' '))
+    .replace(/\bFamilySearch ark:\/[^\s,;)\]]+/gi, '')
     .replace(/\bark:\/[^\s,;)\]]+/gi, '')
-    .replace(/\baineistoId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
-    .replace(/\bfileId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
-    .replace(/\bbyte-identical(?:\s+match)?[^.;)\]]*/gi, '')
-    .replace(/\b(?:FamilySearch\s+)?PIDs?(?:\s*[:=]\s*|\s+)[A-Z0-9-]+(?:\s*(?:,|and)\s*[A-Z0-9-]+)*/g, '')
+    .replace(/\baineistoId(?: ?[:=] ?| )\d+\b/gi, '')
+    .replace(/\bfileId(?: ?[:=] ?| )\d+\b/gi, '')
+    .replace(/\bbyte-identical(?: match)?[^.;)\]]*/gi, '')
+    .replace(/\b(?:FamilySearch )?PIDs?(?: ?[:=] ?| )[A-Z0-9-]+(?: ?(?:,|and) ?[A-Z0-9-]+)*/g, '')
     .replace(/\bPIDs?\b/g, '')
     .replace(/\bstaged as an unproven[^.]*\.?/gi, '');
 
   for (let pass = 0; pass < 6; pass += 1) {
     const next = cur
-      .replace(/[,;·/|:]\s*(?:image|file|pid|pids|ark)\s*(?=[)\],;·/|:]|$)/gi, '')
-      .replace(/([([])\s*[,;:·/|–—-]+\s*/g, '$1')
-      .replace(/\s*[,;:·/|–—-]+\s*([)\]])/g, '$1')
-      .replace(/\s+\/\s*(?=[([])/g, ' ')
-      .replace(/\s*\/\s*([,.;:)\]])/g, '$1')
-      .replace(/\s*\/\s*·\s*/g, ' · ')
-      .replace(/\s*·\s*\/\s*/g, ' · ')
-      .replace(/\s*\(\s*\)/g, '')
-      .replace(/\s*\[\s*\]/g, '')
-      .replace(/(?:,\s*){2,}/g, ', ')
-      .replace(/(?:;\s*){2,}/g, '; ')
-      .replace(/(?<!:)\s*\/(?:\s*\/)+\s*/g, ' / ')
-      .replace(/\s*\/\s*(?=[,.;:)\]]|$)/g, '')
-      .replace(/\s+([,.;:!?])/g, '$1')
-      .replace(/\s{2,}/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/[,;·/|:] ?(?:image|file|pid|pids|ark) ?(?=[)\],;·/|:]|$)/gi, '')
+      .replace(/([([]) ?[,;:·/|–—-]+ ?/g, '$1')
+      .replace(/ ?[,;:·/|–—-]+ ?([)\]])/g, '$1')
+      .replace(/ \/ ?(?=[([])/g, ' ')
+      .replace(/ ?\/ ?([,.;:)\]])/g, '$1')
+      .replace(/ ?\/ ?· ?/g, ' · ')
+      .replace(/ ?· ?\/ ?/g, ' · ')
+      .replace(/ ?\( ?\)/g, '')
+      .replace(/ ?\[ ?\]/g, '')
+      .replace(/(?:, ?){2,}/g, ', ')
+      .replace(/(?:; ?){2,}/g, '; ')
+      .replace(/(?<!:) ?\/(?: ?\/)+ ?/g, ' / ')
+      .replace(/ ?\/ ?(?=[,.;:)\]]|$)/g, '')
+      .replace(/ ([,.;:!?])/g, '$1')
+      .replace(/\s+/g, ' ')
       .trim();
     if (next === cur) break;
     cur = next;
@@ -146,49 +247,44 @@ export function sanitizeNarrativeProseJargon(raw: string): string {
  */
 export function cleanArchivalProvenance(raw?: string | null): string {
   if (!raw?.trim()) return '';
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+  const preCleaned = normalized
+    .replace(/[.;,|]? ?\bSource: ?https?:\/\/\S+/gi, '')
+    .replace(/ ?\| ?https?:\/\/\S+/gi, '')
+    .replace(/ ?\( ?https?:\/\/[^)\s]+ ?\)/gi, '')
+    .replace(/[,;]? ?https?:\/\/[^\s;)]+;?/gi, '')
+    .replace(/ ?\|\?\S+/g, '')
+    .replace(/ ?\((?:src|med|per|evt|pla)_[a-z0-9_]+\)/gi, '')
+    .replace(/\.? ?Companion to (?:med|src)_[a-z0-9_]+\.?/gi, '')
+    .replace(/ ?\([0-9a-f]{32,64}\)/gi, '')
+    .replace(/ ?\(Public Domain[^)]*\)/gi, '')
+    .replace(/ ?(?:via|\/) Wikimedia Commons/gi, '')
+    .replace(
+      /^(?:(?:early |late )?(?:(?:ca?\.|circa) ?)?(?:\d{4}s?|nineteenth-century) )?(?:u\.s\. |illinois |studio )?(?:daguerreotype|ambrotype\/photograph|ambrotype|photograph|studio portrait|portrait)(?:, ?| via )/i,
+      ''
+    )
+    .replace(/;? ?all subjects confirmed deceased/gi, '')
+    .replace(/; approved public[- ]obituary portrait[^;|.]*/gi, '')
+    .replace(/ ?\( ?(?:image )?[^\s,)]*\.(?:jpe?g|png|webp|tiff?|pdf) ?\)/gi, '')
+    .replace(/,? ?\bimage [^\s,)]+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
+    .replace(/(?:, ?|(?<=^|[\s,(/]))[^\s,(/)]+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
+    .replace(/(?<!\*)\*+([^*]+)\*+/g, '$1')
+    .replace(/ ?-> ?/g, ' — ')
+    .replace(/ ?\( ?© ?\/ ?\.?$/g, '');
   const stripped = stripRawArchivalJargon(
-    raw
-      .replace(/[.;,|]?\s*\bSource:\s*https?:\/\/\S+/gi, '')
-      .replace(/\s*\|\s*https?:\/\/\S+/gi, '')
-      .replace(/\s*\(\s*https?:\/\/[^)\s]+\s*\)/gi, '')
-      .replace(/[,;]?\s*https?:\/\/[^\s;)]+;?/gi, '')
-      .replace(/\s*\|\?\S+/g, '')
-      .replace(/\s*\((?:src|med|per|evt|pla)_[a-z0-9_]+\)/gi, '')
-      .replace(/\.?\s*Companion to\s+(?:med|src)_[a-z0-9_]+\.?/gi, '')
-      .replace(/\s*\([0-9a-f]{32,64}\)/gi, '')
-      .replace(/\s*\(Public Domain[^)]*\)/gi, '')
-      .replace(/\s*(?:via|\/)\s*Wikimedia Commons/gi, '')
-      .replace(
-        /^(?:(?:early\s+|late\s+)?(?:(?:ca?\.|circa)\s*)?(?:\d{4}s?|nineteenth-century)\s+)?(?:u\.s\.\s+|illinois\s+|studio\s+)?(?:daguerreotype|ambrotype\/photograph|ambrotype|photograph|studio portrait|portrait)(?:,\s*|\s+via\s+)/i,
-        ''
-      )
-      .replace(/;?\s*all subjects confirmed deceased/gi, '')
-      .replace(/;\s*approved public[- ]obituary portrait[^;|.]*/gi, '')
-      .replace(/\s*\(\s*(?:image\s+)?[^\s,)]*\.(?:jpe?g|png|webp|tiff?|pdf)\s*\)/gi, '')
-      .replace(/,?\s*\bimage\s+[^\s,)]+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
-      .replace(/,?\s*[^\s,(/)]+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
-      .replace(/\*+([^*]+)\*+/g, '$1')
-      .replace(/\s*->\s*/g, ' — ')
-      .replace(/\s*\(\s*©\s*\/\s*\.?\s*$/g, '')
-      .replace(/\s*[/·|,;]+\s*$/g, '')
-      .replace(/\.+$/g, '')
-      .trim()
+    trimTrailingChars(trimTrailingChars(preCleaned, ' /·|,;'), '.').trim()
   );
   return softWrapLongArchivalTokens(typographize(stripped));
 }
 
 export function cleanArchivalCaptionText(caption: string): string {
-  const cleaned = typographize(
-    stripRawArchivalJargon(
-      caption
-        .replace(/;?\s*all subjects confirmed deceased/gi, '')
-        .replace(/,?\s*captioned\s+[‘'""][^’'""]+[’'""]/gi, '')
-        .replace(/\s*\(LCCN\s+[^)]+\)/gi, '')
-        .replace(/\([‘']([^’']+)[’']\)/g, '(“$1”)')
-        .replace(/\.+$/g, '')
-        .trim()
-    )
-  );
+  const normalized = caption.replace(/\s+/g, ' ').trim();
+  const preCleaned = normalized
+    .replace(/;? ?all subjects confirmed deceased/gi, '')
+    .replace(/,? ?captioned [‘'""][^’'""]+[’'""]/gi, '')
+    .replace(/ ?\(LCCN [^\s)][^)]*\)/gi, '')
+    .replace(/\([‘']([^’']+)[’']\)/g, '(“$1”)');
+  const cleaned = typographize(stripRawArchivalJargon(trimTrailingChars(preCleaned, '.').trim()));
   return softWrapLongArchivalTokens(cleaned);
 }
 
@@ -209,14 +305,15 @@ export function restoreNordicPlaceDiacritics(text: string): string {
 }
 
 export function cleanPlateTitle(caption: string): string {
+  const normalized = caption.replace(/\s+/g, ' ').trim();
   return typographize(
     stripRawArchivalJargon(
-      caption
-        .replace(/\s*\(LCCN\s+[^)]+\)/gi, '')
-        .replace(/\s*\(HABS\s+[^)]+\)/gi, '')
-        .replace(/,\s*Historic American Buildings Survey\s*$/gi, '')
-        .replace(/,\s*direct NARA catalog scan\b/gi, '')
-        .replace(/\(Chronicling America,\s*LCCN\s+[^)]+\)/gi, '(Chronicling America)')
+      normalized
+        .replace(/ ?\(LCCN [^\s)][^)]*\)/gi, '')
+        .replace(/ ?\(HABS [^\s)][^)]*\)/gi, '')
+        .replace(/, ?Historic American Buildings Survey$/gi, '')
+        .replace(/, ?direct NARA catalog scan\b/gi, '')
+        .replace(/\(Chronicling America, ?LCCN [^\s)][^)]*\)/gi, '(Chronicling America)')
         .trim()
     )
   ).replace(/”,/g, ',”');

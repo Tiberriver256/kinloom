@@ -19,10 +19,13 @@ const TITLE_ITALIC_PATTERNS: readonly RegExp[] = [
   /Register of Deeds/g,
   /The Rariden Story/g,
   /Bullitt County Marriages\s+1797[–-]1872/g,
-  /Internet Archive/g,
-  /Find a Grave/g,
-  /FamilySearch/g,
-  /Newspapers\.com/g,
+];
+
+const TITLE_ITALIC_LITERALS: readonly string[] = [
+  'Internet Archive',
+  'Find a Grave',
+  'FamilySearch',
+  'Newspapers.com',
 ];
 
 const BOOK_IMPRINT_TITLE_RE =
@@ -220,6 +223,9 @@ export function formatEvidenceExplainedSource(
   let html = escapeHtml(text);
   for (const pat of TITLE_ITALIC_PATTERNS) {
     html = html.replace(pat, (m) => `<em>${m}</em>`);
+  }
+  for (const title of TITLE_ITALIC_LITERALS) {
+    html = html.replaceAll(title, `<em>${title}</em>`);
   }
   // General CMOS book-title rule: italicize capitalized titles immediately preceding a parenthetical imprint "(City: Publisher, Year)"
   html = html.replace(BOOK_IMPRINT_TITLE_RE, (_m, pre: string, title: string, imprint: string) =>
