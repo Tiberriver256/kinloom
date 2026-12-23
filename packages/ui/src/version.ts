@@ -1,1 +1,1 @@
-export const KINLOOM_UI_VERSION = '0.179.2';
+export const KINLOOM_UI_VERSION = '0.180.0';
