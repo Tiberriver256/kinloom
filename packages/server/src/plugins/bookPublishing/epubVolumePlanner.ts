@@ -96,13 +96,30 @@ interface MeasuredMediaEntry {
   readonly bytes: number;
 }
 
+interface IndexedGalleryPlate {
+  readonly media: MeasuredMediaEntry | null;
+}
+
+interface IndexedGazetteerEntry {
+  readonly media: MeasuredMediaEntry | null;
+  readonly textBytes: number;
+}
+
+interface BucketAccumulator {
+  estimate(): VolumeEstimate;
+  addRecords(records: readonly OrderedPersonRecord[]): void;
+  estimateWithAdded(records: readonly OrderedPersonRecord[]): VolumeEstimate;
+}
+
 interface OrderedPersonRecord {
   readonly person: BookIrPersonDossier;
   readonly chapterId: string;
   readonly chapterIndex: number;
   readonly sourcePdfVolumeNumber: number;
-  readonly mediaFiles: readonly string[];
-  readonly placeIds: ReadonlySet<string>;
+  readonly measuredMedia: readonly MeasuredMediaEntry[];
+  readonly linkedPlateIndices: readonly number[];
+  readonly linkedGazetteerIndices: readonly number[];
+  readonly hasLinkedFrontispiece: boolean;
   readonly textBytes: number;
 }
 
@@ -352,11 +369,78 @@ export function planEpubVolumes(
   const fixedOverheadBytes = estimateFixedSvgOverheadBytes(ir);
   const warnings: string[] = [];
 
+  const measureOptionalMedia = (file: string | undefined): MeasuredMediaEntry | null => {
+    if (!file) return null;
+    const measured = measureMedia(file);
+    return measured.bytes > 0 ? measured : null;
+  };
+
+  const frontispieceMedia = measureOptionalMedia(ir.frontispiece?.file);
+  const frontispieceLinkedPersonId = ir.frontispiece?.linkedPersonId;
+
   const allRecords: OrderedPersonRecord[] = [];
   const recordsByPdfVolume = new Map<number, OrderedPersonRecord[]>();
   const allGalleryPlates: readonly BookIrExhibitionPlateCard[] = ir.volumes.flatMap(
     (v) => v.galleryPlates ?? []
   );
+
+  // Pre-index gallery plates by mentionedPersonIds and separate unattributed plates once
+  const indexedPlates: IndexedGalleryPlate[] = [];
+  const plateIndicesByPersonId = new Map<string, number[]>();
+  const unattributedPlateIndices: number[] = [];
+  for (let plateIdx = 0; plateIdx < allGalleryPlates.length; plateIdx += 1) {
+    const card = allGalleryPlates[plateIdx];
+    if (!card) continue;
+    indexedPlates.push({ media: measureOptionalMedia(card.file) });
+    const mentioned = card.mentionedPersonIds ?? [];
+    if (mentioned.length === 0) {
+      unattributedPlateIndices.push(plateIdx);
+    } else {
+      const seenInPlate = new Set<string>();
+      for (const pid of mentioned) {
+        if (seenInPlate.has(pid)) continue;
+        seenInPlate.add(pid);
+        let list = plateIndicesByPersonId.get(pid);
+        if (!list) {
+          list = [];
+          plateIndicesByPersonId.set(pid, list);
+        }
+        list.push(plateIdx);
+      }
+    }
+  }
+
+  // Pre-index gazetteer entries by place ID and linkedPersonIds once
+  const indexedGazetteer: IndexedGazetteerEntry[] = [];
+  const gazetteerIndicesByPlaceId = new Map<string, number[]>();
+  const gazetteerIndicesByPersonId = new Map<string, number[]>();
+  for (let gazIdx = 0; gazIdx < ir.gazetteer.length; gazIdx += 1) {
+    const gaz = ir.gazetteer[gazIdx];
+    if (!gaz) continue;
+    indexedGazetteer.push({
+      media: measureOptionalMedia(gaz.thumbnailFile),
+      textBytes: 220 + (gaz.summary?.length ?? 0) * TEXT_DEFLATE_FACTOR,
+    });
+    let byPlace = gazetteerIndicesByPlaceId.get(gaz.id);
+    if (!byPlace) {
+      byPlace = [];
+      gazetteerIndicesByPlaceId.set(gaz.id, byPlace);
+    }
+    byPlace.push(gazIdx);
+    const seenLinkedPeople = new Set<string>();
+    for (const pid of gaz.linkedPersonIds ?? []) {
+      if (seenLinkedPeople.has(pid)) continue;
+      seenLinkedPeople.add(pid);
+      let byPerson = gazetteerIndicesByPersonId.get(pid);
+      if (!byPerson) {
+        byPerson = [];
+        gazetteerIndicesByPersonId.set(pid, byPerson);
+      }
+      byPerson.push(gazIdx);
+    }
+  }
+
+  const emptyNumberList: readonly number[] = [];
 
   let globalChapterIdx = 0;
   for (const vol of ir.volumes) {
@@ -364,13 +448,38 @@ export function planEpubVolumes(
     for (const ch of vol.chapters) {
       globalChapterIdx += 1;
       for (const person of ch.people) {
+        const measuredMedia: MeasuredMediaEntry[] = [];
+        const seenMediaKeys = new Set<string>();
+        for (const mf of collectPersonMediaFiles(person)) {
+          const entry = measureOptionalMedia(mf);
+          if (entry && !seenMediaKeys.has(entry.dedupeKey)) {
+            seenMediaKeys.add(entry.dedupeKey);
+            measuredMedia.push(entry);
+          }
+        }
+
+        const placeIds = collectPersonPlaceIds(person);
+        const gazIndicesSet = new Set<number>();
+        for (const pid of placeIds) {
+          const matches = gazetteerIndicesByPlaceId.get(pid);
+          if (matches) {
+            for (const idx of matches) gazIndicesSet.add(idx);
+          }
+        }
+        const personGazMatches = gazetteerIndicesByPersonId.get(person.id);
+        if (personGazMatches) {
+          for (const idx of personGazMatches) gazIndicesSet.add(idx);
+        }
+
         const rec: OrderedPersonRecord = {
           person,
           chapterId: ch.id,
           chapterIndex: globalChapterIdx,
           sourcePdfVolumeNumber: vol.volumeNumber,
-          mediaFiles: collectPersonMediaFiles(person),
-          placeIds: collectPersonPlaceIds(person),
+          measuredMedia,
+          linkedPlateIndices: plateIndicesByPersonId.get(person.id) ?? emptyNumberList,
+          linkedGazetteerIndices: gazIndicesSet.size > 0 ? [...gazIndicesSet] : emptyNumberList,
+          hasLinkedFrontispiece: frontispieceMedia !== null && frontispieceLinkedPersonId === person.id,
           textBytes: estimatePersonTextBytes(person),
         };
         allRecords.push(rec);
@@ -382,69 +491,142 @@ export function planEpubVolumes(
 
   const spousePairs = buildSpousePairSet(allRecords);
 
+  const createBucketAccumulator = (isFirstVolume: boolean): BucketAccumulator => {
+    const mediaKeys = new Set<string>();
+    const includedPlates = new Set<number>();
+    const includedGazetteer = new Set<number>();
+    let mediaBytes = 0;
+    let textBytes = fixedOverheadBytes;
+
+    const addMediaEntry = (entry: MeasuredMediaEntry | null): void => {
+      if (!entry || mediaKeys.has(entry.dedupeKey)) return;
+      mediaKeys.add(entry.dedupeKey);
+      mediaBytes += entry.bytes;
+    };
+
+    if (isFirstVolume) {
+      if (frontispieceMedia && !frontispieceLinkedPersonId) {
+        addMediaEntry(frontispieceMedia);
+      }
+      for (const plateIdx of unattributedPlateIndices) {
+        if (!includedPlates.has(plateIdx)) {
+          includedPlates.add(plateIdx);
+          const plate = indexedPlates[plateIdx];
+          if (plate) {
+            addMediaEntry(plate.media);
+            textBytes += 260;
+          }
+        }
+      }
+    }
+
+    const estimate = (): VolumeEstimate => {
+      const roundedText = Math.round(textBytes);
+      return {
+        totalBytes: mediaBytes + roundedText,
+        mediaBytes,
+        textBytes: roundedText,
+        uniqueMediaCount: mediaKeys.size,
+      };
+    };
+
+    const addRecords = (records: readonly OrderedPersonRecord[]): void => {
+      for (const rec of records) {
+        textBytes += rec.textBytes;
+        for (const m of rec.measuredMedia) {
+          addMediaEntry(m);
+        }
+        if (rec.hasLinkedFrontispiece) {
+          addMediaEntry(frontispieceMedia);
+        }
+        for (const plateIdx of rec.linkedPlateIndices) {
+          if (includedPlates.has(plateIdx)) continue;
+          includedPlates.add(plateIdx);
+          const plate = indexedPlates[plateIdx];
+          if (plate) {
+            addMediaEntry(plate.media);
+            textBytes += 260;
+          }
+        }
+        for (const gazIdx of rec.linkedGazetteerIndices) {
+          if (includedGazetteer.has(gazIdx)) continue;
+          includedGazetteer.add(gazIdx);
+          const gaz = indexedGazetteer[gazIdx];
+          if (gaz) {
+            addMediaEntry(gaz.media);
+            textBytes += gaz.textBytes;
+          }
+        }
+      }
+    };
+
+    const estimateWithAdded = (records: readonly OrderedPersonRecord[]): VolumeEstimate => {
+      let nextMediaBytes = mediaBytes;
+      let nextTextBytes = textBytes;
+      let addedMediaCount = 0;
+      let addedMediaKeys: Set<string> | undefined;
+      let addedPlates: Set<number> | undefined;
+      let addedGazetteer: Set<number> | undefined;
+
+      const previewMediaEntry = (entry: MeasuredMediaEntry | null): void => {
+        if (!entry || mediaKeys.has(entry.dedupeKey) || addedMediaKeys?.has(entry.dedupeKey)) {
+          return;
+        }
+        if (!addedMediaKeys) addedMediaKeys = new Set<string>();
+        addedMediaKeys.add(entry.dedupeKey);
+        addedMediaCount += 1;
+        nextMediaBytes += entry.bytes;
+      };
+
+      for (const rec of records) {
+        nextTextBytes += rec.textBytes;
+        for (const m of rec.measuredMedia) {
+          previewMediaEntry(m);
+        }
+        if (rec.hasLinkedFrontispiece) {
+          previewMediaEntry(frontispieceMedia);
+        }
+        for (const plateIdx of rec.linkedPlateIndices) {
+          if (includedPlates.has(plateIdx) || addedPlates?.has(plateIdx)) continue;
+          if (!addedPlates) addedPlates = new Set<number>();
+          addedPlates.add(plateIdx);
+          const plate = indexedPlates[plateIdx];
+          if (plate) {
+            previewMediaEntry(plate.media);
+            nextTextBytes += 260;
+          }
+        }
+        for (const gazIdx of rec.linkedGazetteerIndices) {
+          if (includedGazetteer.has(gazIdx) || addedGazetteer?.has(gazIdx)) continue;
+          if (!addedGazetteer) addedGazetteer = new Set<number>();
+          addedGazetteer.add(gazIdx);
+          const gaz = indexedGazetteer[gazIdx];
+          if (gaz) {
+            previewMediaEntry(gaz.media);
+            nextTextBytes += gaz.textBytes;
+          }
+        }
+      }
+
+      const roundedText = Math.round(nextTextBytes);
+      return {
+        totalBytes: nextMediaBytes + roundedText,
+        mediaBytes: nextMediaBytes,
+        textBytes: roundedText,
+        uniqueMediaCount: mediaKeys.size + addedMediaCount,
+      };
+    };
+
+    return { estimate, addRecords, estimateWithAdded };
+  };
+
   const estimateBucket = (
     records: readonly OrderedPersonRecord[],
     isFirstVolume: boolean
   ): VolumeEstimate => {
-    const personIds = new Set(records.map((r) => r.person.id));
-    const placeIds = new Set<string>();
-    const mediaByDedupeKey = new Map<string, number>();
-    let textBytes = fixedOverheadBytes;
-
-    const addMediaFile = (file: string | undefined): void => {
-      if (!file) return;
-      const m = measureMedia(file);
-      if (m.bytes <= 0) return;
-      if (!mediaByDedupeKey.has(m.dedupeKey)) {
-        mediaByDedupeKey.set(m.dedupeKey, m.bytes);
-      }
-    };
-
-    for (const rec of records) {
-      textBytes += rec.textBytes;
-      for (const mf of rec.mediaFiles) addMediaFile(mf);
-      for (const pid of rec.placeIds) placeIds.add(pid);
-    }
-
-    // Frontispiece attaches to the volume containing its linked person (or Volume 1 if unlinked)
-    if (ir.frontispiece?.file) {
-      const linked = ir.frontispiece.linkedPersonId;
-      if ((linked && personIds.has(linked)) || (!linked && isFirstVolume)) {
-        addMediaFile(ir.frontispiece.file);
-      }
-    }
-
-    // Gallery plates attach to the volume mentioning their subject(s) (or Volume 1 if unattributed)
-    for (const card of allGalleryPlates) {
-      const mentioned = card.mentionedPersonIds ?? [];
-      const inVol = mentioned.length > 0 ? mentioned.some((pid) => personIds.has(pid)) : isFirstVolume;
-      if (inVol) {
-        addMediaFile(card.file);
-        textBytes += 260;
-      }
-    }
-
-    // Gazetteer thumbnails attach strictly to places referenced by this volume
-    for (const gaz of ir.gazetteer) {
-      const linkedToVol =
-        placeIds.has(gaz.id) || (gaz.linkedPersonIds ?? []).some((pid) => personIds.has(pid));
-      if (linkedToVol) {
-        addMediaFile(gaz.thumbnailFile);
-        textBytes += 220 + (gaz.summary?.length ?? 0) * TEXT_DEFLATE_FACTOR;
-      }
-    }
-
-    let mediaBytes = 0;
-    for (const bytes of mediaByDedupeKey.values()) {
-      mediaBytes += bytes;
-    }
-    const roundedText = Math.round(textBytes);
-    return {
-      totalBytes: mediaBytes + roundedText,
-      mediaBytes,
-      textBytes: roundedText,
-      uniqueMediaCount: mediaByDedupeKey.size,
-    };
+    const acc = createBucketAccumulator(isFirstVolume);
+    acc.addRecords(records);
+    return acc.estimate();
   };
 
   const buildPlanResult = (
@@ -568,22 +750,27 @@ export function planEpubVolumes(
 
       const packed: OrderedPersonRecord[][] = [];
       let current: OrderedPersonRecord[] = [];
+      let currentAcc = createBucketAccumulator(containsFirstVolume);
       for (const chRecs of byChapter) {
         if (current.length === 0) {
           current = [...chRecs];
+          currentAcc = createBucketAccumulator(containsFirstVolume && packed.length === 0);
+          currentAcc.addRecords(chRecs);
           continue;
         }
-        const combined = [...current, ...chRecs];
-        const combinedEst = estimateBucket(combined, containsFirstVolume && packed.length === 0);
-        const currentEst = estimateBucket(current, containsFirstVolume && packed.length === 0);
+        const combinedEst = currentAcc.estimateWithAdded(chRecs);
+        const currentEst = currentAcc.estimate();
         if (
           combinedEst.totalBytes <= maxBytes &&
           (combinedEst.totalBytes <= balancedTarget || currentEst.totalBytes < balancedTarget * 0.55)
         ) {
-          current = combined;
+          for (const rec of chRecs) current.push(rec);
+          currentAcc.addRecords(chRecs);
         } else {
           packed.push(current);
           current = [...chRecs];
+          currentAcc = createBucketAccumulator(false);
+          currentAcc.addRecords(chRecs);
         }
       }
       if (current.length > 0) packed.push(current);
@@ -647,18 +834,17 @@ export function planEpubVolumes(
 
     const unitBuckets: AtomicUnit[][] = [];
     let activeUnits: AtomicUnit[] = [];
-    let activeRecords: OrderedPersonRecord[] = [];
+    let activeAcc = createBucketAccumulator(containsFirstVolume);
 
     for (const unit of units) {
       if (activeUnits.length === 0) {
         activeUnits = [unit];
-        activeRecords = [...unit.records];
+        activeAcc = createBucketAccumulator(containsFirstVolume && unitBuckets.length === 0);
+        activeAcc.addRecords(unit.records);
         continue;
       }
-      const isFirst = containsFirstVolume && unitBuckets.length === 0;
-      const candidateRecords = [...activeRecords, ...unit.records];
-      const candidateEst = estimateBucket(candidateRecords, isFirst);
-      const currentEst = estimateBucket(activeRecords, isFirst);
+      const candidateEst = activeAcc.estimateWithAdded(unit.records);
+      const currentEst = activeAcc.estimate();
 
       if (candidateEst.totalBytes <= maxBytes) {
         const crossesChapter = activeUnits.at(-1)?.chapterIds.at(-1) !== unit.chapterIds[0];
@@ -667,13 +853,14 @@ export function planEpubVolumes(
           : Math.min(maxBytes, Math.round(balancedTarget * 1.05));
         if (candidateEst.totalBytes <= softCap || currentEst.totalBytes < balancedTarget * 0.5) {
           activeUnits.push(unit);
-          activeRecords = candidateRecords;
+          activeAcc.addRecords(unit.records);
           continue;
         }
       }
       unitBuckets.push(activeUnits);
       activeUnits = [unit];
-      activeRecords = [...unit.records];
+      activeAcc = createBucketAccumulator(false);
+      activeAcc.addRecords(unit.records);
     }
     if (activeUnits.length > 0) {
       unitBuckets.push(activeUnits);
