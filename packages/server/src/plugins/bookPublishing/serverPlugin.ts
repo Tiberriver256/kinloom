@@ -4,12 +4,17 @@ import {
   type KinloomServerPluginStatusContext,
   type KinloomServerPluginVersionUpdatedEvent,
 } from '@kinloom/core';
-import type { KinloomServerPlugin, KinloomServerPorts } from '../../http/pluginLifecycle.js';
+import type {
+  KinloomServerPlugin,
+  KinloomServerPorts,
+  PluginOgResolveContext,
+} from '../../http/pluginLifecycle.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { loadArchiveBundleForBook } from './archiveReadiness.js';
 import { createBookBackendControlPlaneRoutes, resolveCachedBookContentHash } from './backendControlPlane.js';
 import { createBookPublishingHttpRoutes } from './httpRoutes.js';
 import { BOOK_PUBLISHING_DATABASE_NAMESPACE, BOOK_PUBLISHING_PLUGIN_MIGRATIONS } from './jobsStore.js';
+import { resolveBookPublishingOgContent } from './ogResolver.js';
 import {
   applySettingsValuesToConfig,
   buildBookPublishingSettingsSchema,
@@ -101,6 +106,8 @@ export function createBookPublishingServerPlugin(
     onSettingsUpdated: (event) => {
       runtime.runtimeConfig = applySettingsValuesToConfig(event.values, runtime.initialConfig);
     },
+
+    resolveOgContent: (ctx: PluginOgResolveContext) => resolveBookPublishingOgContent(runtime, ctx),
 
     onPluginVersionUpdated: async (event: KinloomServerPluginVersionUpdatedEvent) => {
       const serverPorts = event.ports as KinloomServerPorts;

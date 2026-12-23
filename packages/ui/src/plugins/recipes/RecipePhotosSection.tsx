@@ -10,7 +10,7 @@ import {
   UI_RECIPE_CARD_SIDES,
   type UiRecipeCardSide,
   type UiRecipePhoto,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/schemas.js';
 import { formatRecipePhotoAlt } from './culinaryFormat.js';
 import recipeStyles from './Recipes.module.css';
 import type { PhotoCardActionState, PhotoFeedbackBanner } from './useRecipePhotosManager.js';

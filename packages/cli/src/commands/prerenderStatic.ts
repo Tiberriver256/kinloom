@@ -3,6 +3,9 @@ import path from 'node:path';
 import {
   ArchiveBundleSchema,
   applyPrivacyFilter,
+  type BookPublishedManifest,
+  BookPublishedManifestSchema,
+  buildBookOgAndJsonLdFromManifest,
   buildRouteJsonLd,
   buildSitemapXml,
   collectLivingEventMediaUrls,
@@ -18,6 +21,7 @@ import {
   isLivingOnlyNarrative,
   isOgPersonRedacted,
   isPersonLivingPublic,
+  isSafeSameOriginRelativePath,
   joinPwaBasePath,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
@@ -38,6 +42,7 @@ import {
   renderOgCardSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  type SeoBookJsonLdInput,
   type SeoRecipeIngredientInput,
   type SeoRecipeJsonLdInput,
   type SeoRecipeStepInput,
@@ -853,6 +858,23 @@ async function discoverStaticRecipes(
   return Array.from(recipesBySlug.values()).sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
+async function loadStaticPublicBookManifest(distDir: string): Promise<BookPublishedManifest | null> {
+  const manifestPath = assertPathWithinDir(distDir, path.join(distDir, 'books', 'manifest.json'));
+  if (!(await fileExists(manifestPath))) {
+    return null;
+  }
+  try {
+    const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
+    const parsed = BookPublishedManifestSchema.safeParse(raw);
+    if (!parsed.success || parsed.data.edition === 'private' || parsed.data.artifacts.length === 0) {
+      return null;
+    }
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
 interface HtmlWriteJob {
   readonly kind: 'html';
   readonly targetPath: string;
@@ -863,6 +885,7 @@ interface HtmlWriteJob {
   readonly place?: Place | null | undefined;
   readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
   readonly story?: SeoStoryJsonLdInput | null | undefined;
+  readonly book?: SeoBookJsonLdInput | null | undefined;
 }
 
 interface OgRenderJob {
@@ -987,6 +1010,7 @@ export async function runPrerenderStaticCommand(
       readonly place?: Place | null | undefined;
       readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
       readonly story?: SeoStoryJsonLdInput | null | undefined;
+      readonly book?: SeoBookJsonLdInput | null | undefined;
     }
   ): void => {
     const safeTarget = assertPathWithinDir(distDir, targetPath);
@@ -1000,6 +1024,7 @@ export async function runPrerenderStaticCommand(
       ...(entity?.place !== undefined ? { place: entity.place } : {}),
       ...(entity?.recipe !== undefined ? { recipe: entity.recipe } : {}),
       ...(entity?.story !== undefined ? { story: entity.story } : {}),
+      ...(entity?.book !== undefined ? { book: entity.book } : {}),
     });
   };
 
@@ -1035,10 +1060,12 @@ export async function runPrerenderStaticCommand(
   }));
 
   // 2. Top-level secondary/view routes: /tree, /map, /kinship, /places, /time, /evidence, /stories, and conditional /books, /recipes
+  const hasBooksManifestFile = await fileExists(path.join(distDir, 'books', 'manifest.json'));
   const shouldPrerenderBooks =
     Boolean(siteConfig.book) ||
     Boolean(siteConfig.plugins?.includes(BOOK_PUBLISHING_PLUGIN_ID)) ||
-    (await fileExists(path.join(distDir, 'books', 'manifest.json')));
+    hasBooksManifestFile;
+  const staticBookManifest = shouldPrerenderBooks ? await loadStaticPublicBookManifest(distDir) : null;
 
   const discoveredRecipes = await discoverStaticRecipes(distDir, cwd);
   const shouldPrerenderRecipes =
@@ -1095,14 +1122,6 @@ export async function runPrerenderStaticCommand(
     },
   ];
 
-  if (shouldPrerenderBooks) {
-    viewRoutes.push({
-      kind: 'books',
-      title: 'Family Book',
-      subtitle: 'Read or download archival family book editions',
-    });
-  }
-
   if (shouldPrerenderRecipes) {
     viewRoutes.push({
       kind: 'recipes',
@@ -1132,6 +1151,76 @@ export async function runPrerenderStaticCommand(
       }),
       fallbackSvg: null,
     }));
+  }
+
+  if (shouldPrerenderBooks) {
+    const booksRoute: SeoRouteDescriptor = { kind: 'books' };
+    const booksCanonicalUrl = buildStaticCanonicalUrl(canonicalOrigin, baseUrl, 'books');
+    const derivedBook = staticBookManifest
+      ? buildBookOgAndJsonLdFromManifest({
+          manifest: staticBookManifest,
+          siteTitle: spec.title,
+          canonicalBooksUrl: booksCanonicalUrl,
+        })
+      : null;
+    const booksMeta = resolveRouteOgMetadata({
+      siteConfig: effectiveSiteConfig,
+      route: booksRoute,
+      book: derivedBook?.bookMetadata ?? null,
+      referenceYear,
+    });
+    enqueueRouteHtml(path.join(distDir, 'books', 'index.html'), 'books', booksRoute, booksMeta, {
+      book: derivedBook?.bookJsonLd ?? null,
+    });
+    secondaryRoutesWritten += 1;
+
+    const bookMeta = derivedBook?.bookMetadata ?? null;
+    const bookSubtitle =
+      bookMeta?.formats && bookMeta.formats.length > 0
+        ? bookMeta.formats.map((entry) => entry.label).join(' · ')
+        : 'Read or download archival family book editions';
+    let bookMetadataLine = spec.metadataLine;
+    if (bookMeta) {
+      const countParts: string[] = [];
+      if (bookMeta.totalVolumes > 0) {
+        countParts.push(`${bookMeta.totalVolumes} ${bookMeta.totalVolumes === 1 ? 'volume' : 'volumes'}`);
+      }
+      if (bookMeta.totalPeople > 0) {
+        countParts.push(`${bookMeta.totalPeople} ${bookMeta.totalPeople === 1 ? 'ancestor' : 'ancestors'}`);
+      }
+      if (bookMeta.pageCount && bookMeta.pageCount > 0) {
+        countParts.push(`${bookMeta.pageCount} pages`);
+      }
+      if (countParts.length > 0) {
+        bookMetadataLine = countParts.join(' · ');
+      }
+    }
+    const safeCoverCandidate =
+      derivedBook?.coverPreviewUrl && isSafeSameOriginRelativePath(derivedBook.coverPreviewUrl)
+        ? derivedBook.coverPreviewUrl
+        : null;
+    const baseBookCardOptions = {
+      kicker: spec.title,
+      title: 'Family Book',
+      subtitle: bookSubtitle,
+      metadataLine: bookMetadataLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+      vignetteAlign: 'center' as const,
+    };
+    enqueueOgJob(path.join(distDir, 'og', 'books.png'), async () => {
+      const vignetteDataUri = safeCoverCandidate
+        ? await loadLocalVignetteDataUri(safeCoverCandidate, mediaSearchDirs, 'attention', vignetteCache)
+        : null;
+      return {
+        svg: renderOgCardSvg({
+          ...baseBookCardOptions,
+          ...(vignetteDataUri ? { vignetteDataUri } : {}),
+        }),
+        fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseBookCardOptions) : null,
+      };
+    });
   }
 
   const publicPlaces = filterPublicIndexablePlaces({
@@ -1861,6 +1950,7 @@ export async function runPrerenderStaticCommand(
         place: job.place,
         recipe: job.recipe,
         story: job.story,
+        book: job.book,
         referenceYear,
         imageUrl: absoluteImageUrl,
       });

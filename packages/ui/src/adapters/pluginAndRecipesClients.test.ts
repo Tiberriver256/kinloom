@@ -7,14 +7,10 @@ import {
   stepLightboxZoom,
   validateImageUploadCandidates,
 } from '../lib/lightboxModel.js';
-import {
-  computeOptimisticStarState,
-  filterStaticRecipes,
-  normalizeCatalogSortMode,
-  type UiRecipeComment,
-  type UiRecipeDetail,
-  type UiRecipePhoto,
-} from '../lib/recipesModel.js';
+import { computeOptimisticStarState } from '../lib/recipes/apiParsers.js';
+import { filterStaticRecipes, normalizeCatalogSortMode } from '../lib/recipes/catalogFilter.js';
+import type { UiRecipeComment } from '../lib/recipes/comments.js';
+import type { UiRecipeDetail, UiRecipePhoto } from '../lib/recipes/schemas.js';
 import { createHttpBookPublishingClient } from './bookPublishingClient.js';
 import { ApiClientError } from './httpWiki/httpClient.js';
 import { createHttpOpenFinanceClient } from './openFinanceClient.js';

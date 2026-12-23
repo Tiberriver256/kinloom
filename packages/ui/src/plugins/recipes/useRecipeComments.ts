@@ -5,7 +5,7 @@ import {
   groupRecipeCommentThreads,
   type UiRecipeComment,
   validateRecipeCommentBody,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/comments.js';
 import { useRecipesPlugin } from './RecipesContext.js';
 import {
   type CommentFeedbackBanner,

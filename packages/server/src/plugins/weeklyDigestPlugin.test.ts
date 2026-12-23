@@ -1,5 +1,12 @@
 import { createHmac } from 'node:crypto';
-import { type EmailSender, parseKinloomConfig } from '@kinloom/core';
+import {
+  type ArchiveBundle,
+  asRevisionId,
+  type BundleCache,
+  compileArchive,
+  type EmailSender,
+  parseKinloomConfig,
+} from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createInMemoryServerPorts,
@@ -10,6 +17,14 @@ import {
 import { createSyntheticHistoricalPerson } from '../testing/adapterContractSuite.js';
 import { InMemoryWeeklyDigestStore } from './weeklyDigest/store.js';
 import { createWeeklyDigestPlugin, WEEKLY_DIGEST_PLUGIN_ID } from './weeklyDigestPlugin.js';
+
+vi.mock('@kinloom/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@kinloom/core')>();
+  return {
+    ...actual,
+    compileArchive: vi.fn(actual.compileArchive),
+  };
+});
 
 const ORIGIN = 'https://archive.example.org';
 const SESSION_SECRET = 'test-session-secret-for-weekly-digest-plugin-at-least-32-chars';
@@ -28,11 +43,13 @@ async function setupHarness(
     enabled?: boolean;
     siteOrigin?: string;
     withChanges?: boolean;
+    mode?: 'private' | 'public';
+    siteTitle?: string;
   } = {}
 ) {
   const siteConfig = parseKinloomConfig({
     site: {
-      title: 'The Jones Family Archive',
+      title: opts.siteTitle ?? 'The Jones Family Archive',
       familyName: 'Jones Family',
       gedcomSourceName: 'JONES_DIGEST_TEST',
     },
@@ -114,7 +131,7 @@ async function setupHarness(
 
   const server = createKinloomServer({
     siteConfig,
-    mode: 'private',
+    mode: opts.mode ?? 'private',
     sessionSecret: SESSION_SECRET,
     ports: {
       repository,
@@ -1674,21 +1691,24 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     expect(sendNowLoadSnapshotSpy).not.toHaveBeenCalled();
     expect(sendNowIncludedBatchesSpy).not.toHaveBeenCalled();
 
-    // 3. Active week calls listRevisions before loadActiveSnapshot and filters listIncludedBatchIds by window batchIds
+    // 3. Active week calls listRevisions before loadActiveEntitiesByTypes (skipping loadActiveSnapshot) and filters listIncludedBatchIds by window batchIds
     const hActive = await setupHarness({ withChanges: true });
     const callOrder: string[] = [];
     const origListRevisions = hActive.repository.listRevisions.bind(hActive.repository);
-    const origLoadActiveSnapshot = hActive.repository.loadActiveSnapshot.bind(hActive.repository);
+    const origLoadByTypes = hActive.repository.loadActiveEntitiesByTypes!.bind(hActive.repository);
     const origListIncludedBatchIds = hActive.store.listIncludedBatchIds.bind(hActive.store);
 
     vi.spyOn(hActive.repository, 'listRevisions').mockImplementation(async (params) => {
       callOrder.push('listRevisions');
       return origListRevisions(params);
     });
-    vi.spyOn(hActive.repository, 'loadActiveSnapshot').mockImplementation(async () => {
-      callOrder.push('loadActiveSnapshot');
-      return origLoadActiveSnapshot();
-    });
+    const activeLoadSnapshotSpy = vi.spyOn(hActive.repository, 'loadActiveSnapshot');
+    const activeLoadByTypesSpy = vi
+      .spyOn(hActive.repository, 'loadActiveEntitiesByTypes')
+      .mockImplementation(async (types) => {
+        callOrder.push('loadActiveEntitiesByTypes');
+        return origLoadByTypes(types);
+      });
     const activeIncludedSpy = vi
       .spyOn(hActive.store, 'listIncludedBatchIds')
       .mockImplementation(async (batchIds) => {
@@ -1700,10 +1720,19 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
       new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hActive.adminHeaders })
     );
     expect(activePreviewRes.status).toBe(200);
-    expect(callOrder).toEqual(['listRevisions', 'loadActiveSnapshot', 'listIncludedBatchIds']);
+    expect(callOrder).toEqual(['listRevisions', 'loadActiveEntitiesByTypes', 'listIncludedBatchIds']);
+    expect(activeLoadSnapshotSpy).not.toHaveBeenCalled();
+    expect(activeLoadByTypesSpy).toHaveBeenCalledWith([
+      'person',
+      'event',
+      'place',
+      'source',
+      'media',
+      'narrative',
+    ]);
     expect(activeIncludedSpy).toHaveBeenCalledWith(['batch_digest_01']);
 
-    // 4. Quiet-week preview and send-test preserve upcomingMilestones output parity
+    // 4. Quiet-week preview and send-test use targeted ['person', 'event'] reads with 0 compileArchive calls and preserve upcomingMilestones parity
     const hMilestone = await setupHarness({ withChanges: false, provider: 'cloudflare_email' });
     const deceasedWithMilestone = createSyntheticHistoricalPerson({
       id: 'per_milestone_ancestor',
@@ -1749,7 +1778,10 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
       items: [],
       next_cursor: null,
     });
+    const milestoneSnapshotSpy = vi.spyOn(hMilestone.repository, 'loadActiveSnapshot');
+    const milestoneLoadByTypesSpy = vi.spyOn(hMilestone.repository, 'loadActiveEntitiesByTypes');
     const milestoneIncludedSpy = vi.spyOn(hMilestone.store, 'listIncludedBatchIds');
+    vi.mocked(compileArchive).mockClear();
 
     const quietPreviewRes = await hMilestone.server.fetch(
       new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hMilestone.adminHeaders })
@@ -1762,7 +1794,11 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     expect(quietPreview.digest.isEmpty).toBe(true);
     expect(quietPreview.digest.upcomingMilestones?.length).toBeGreaterThanOrEqual(1);
     expect(quietPreview.html).toContain('Martha Jones');
-    expect(milestoneIncludedSpy).toHaveBeenCalledWith([]);
+    expect(milestoneSnapshotSpy).not.toHaveBeenCalled();
+    expect(milestoneLoadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(milestoneLoadByTypesSpy).toHaveBeenCalledWith(['person', 'event']);
+    expect(milestoneIncludedSpy).not.toHaveBeenCalled();
+    expect(compileArchive).toHaveBeenCalledTimes(0);
 
     const quietTestSendRes = await hMilestone.server.fetch(
       new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, {
@@ -1772,5 +1808,565 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     );
     expect(quietTestSendRes.status).toBe(200);
     expect(hMilestone.sentEmails.length).toBe(1);
+    // Repeated quiet-week send-test at the same head revision hits the quiet-week cache with 0 additional entity reads
+    expect(milestoneLoadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(milestoneSnapshotSpy).not.toHaveBeenCalled();
+    expect(compileArchive).toHaveBeenCalledTimes(0);
+  });
+
+  it('caches active-week digest context by (headRevisionId, referenceYear) across preview, send-test, and send-now and invalidates on revision or year change', async () => {
+    const h = await setupHarness({ withChanges: true, provider: 'cloudflare_email' });
+    await h.store.upsertSubscriber({
+      email: 'member@archive.example.org',
+      subscribed: true,
+      consent_source: 'self_opt_in',
+      display_name: 'Alice Member',
+      nowIso: h.clock.nowIso(),
+    });
+
+    const getHeadSpy = vi.spyOn(h.repository, 'getHeadRevisionId');
+    const loadSnapshotSpy = vi.spyOn(h.repository, 'loadActiveSnapshot');
+    const loadByTypesSpy = vi.spyOn(h.repository, 'loadActiveEntitiesByTypes');
+    vi.mocked(compileArchive).mockClear();
+
+    // 1. Cold active-week preview populates the revision cache via targeted non-kinship read
+    const preview1 = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: h.adminHeaders })
+    );
+    expect(preview1.status).toBe(200);
+    expect(getHeadSpy).toHaveBeenCalledTimes(1);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'event', 'place', 'source', 'media', 'narrative']);
+    expect(compileArchive).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(compileArchive).mock.calls[0]?.[0]).toMatchObject({
+      mode: 'public',
+      kinship: [],
+    });
+
+    // 2. Repeated preview, send-test, and send-now at the same head revision perform 0 entity reads and 0 compileArchive calls
+    const preview2 = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: h.adminHeaders })
+    );
+    expect(preview2.status).toBe(200);
+
+    const sendTest = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, {
+        method: 'POST',
+        headers: h.adminHeaders,
+      })
+    );
+    expect(sendTest.status).toBe(200);
+
+    const sendNow = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { ...h.adminHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(sendNow.status).toBe(200);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(compileArchive).toHaveBeenCalledTimes(1);
+    expect(getHeadSpy).toHaveBeenCalledTimes(4);
+
+    // 3. Committing a new revision advances headRevisionId and invalidates the cache automatically
+    const secondAncestor = createSyntheticHistoricalPerson({
+      id: 'per_elena_garcia',
+      slug: 'elena-garcia',
+      full_name: 'Elena Garcia',
+      given_name: 'Elena',
+      surname: 'Garcia',
+    });
+    const batch2Res = await h.server.fetch(
+      new Request(`${ORIGIN}/api/batches`, {
+        method: 'POST',
+        headers: {
+          ...h.adminHeaders,
+          'content-type': 'application/json',
+          'X-Kinloom-Changeset-Version': '1',
+        },
+        body: JSON.stringify({
+          batch_id: 'batch_digest_02',
+          author_type: 'human',
+          change_kind: 'addition',
+          title: 'Added Elena Garcia from 1910 census',
+          summary: 'addition: Added Elena Garcia from 1910 census',
+          include_in_digest: true,
+          has_primary_source: true,
+          patches: [
+            {
+              action: 'create',
+              entity_type: 'person',
+              entity_id: secondAncestor.id,
+              data: secondAncestor,
+            },
+          ],
+        }),
+      })
+    );
+    expect(batch2Res.status).toBe(201);
+    vi.mocked(compileArchive).mockClear();
+
+    const preview3 = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: h.adminHeaders })
+    );
+    expect(preview3.status).toBe(200);
+    const preview3Body = (await preview3.json()) as { html: string };
+    expect(preview3Body.html).toContain('Elena Garcia');
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
+    expect(compileArchive).toHaveBeenCalledTimes(1);
+
+    // 4. Advancing referenceYear at the same headRevisionId invalidates and refreshes the cache
+    h.clock.setIso('2027-01-03T14:00:00.000Z');
+    const adminToken2027 = await signSessionToken({
+      secret: SESSION_SECRET,
+      clock: h.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'admin@archive.example.org',
+        display_name: 'Archive Admin',
+        role: 'admin',
+      },
+    });
+    const adminHeaders2027 = {
+      cookie: `${getSessionCookieName(true)}=${adminToken2027}`,
+      origin: ORIGIN,
+    };
+    const origListRevisions = h.repository.listRevisions.bind(h.repository);
+    const allRevs = await origListRevisions({ limit: 50 });
+    vi.spyOn(h.repository, 'listRevisions').mockResolvedValue(allRevs);
+    vi.mocked(compileArchive).mockClear();
+
+    const preview4 = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: adminHeaders2027 })
+    );
+    expect(preview4.status).toBe(200);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(3);
+    expect(compileArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses warm public-mode ports.bundleCache hits and ignores private-mode, stale, or corrupt bundleCache entries', async () => {
+    // 1. Public archive with warm parsedBundle + ReadableStream body -> 0 compileArchive calls & stream cancelled
+    const hPublic = await setupHarness({ withChanges: true, mode: 'public' });
+    const headRev = await hPublic.repository.getHeadRevisionId();
+    const snapshot = await hPublic.repository.loadActiveSnapshot();
+    const publicCompiled = compileArchive({
+      mode: 'public',
+      referenceYear: hPublic.clock.currentYear(),
+      siteConfig: hPublic.siteConfig,
+      people: snapshot.entities.filter((e) => e.entity_type === 'person').map((e) => e.data as never),
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      kinship: [],
+    }).bundle;
+
+    let streamCancelled = false;
+    const fakeStream = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+    vi.spyOn(hPublic.bundleCache, 'getCached').mockResolvedValue({
+      status: 'hit',
+      object: {
+        etag: `"r${headRev}"`,
+        revision_id: headRev,
+        body: fakeStream,
+        byteLength: 100,
+        generated_at: hPublic.clock.nowIso(),
+        parsedBundle: publicCompiled,
+      },
+    });
+    vi.mocked(compileArchive).mockClear();
+
+    const pubRes1 = await hPublic.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hPublic.adminHeaders })
+    );
+    expect(pubRes1.status).toBe(200);
+    expect(compileArchive).toHaveBeenCalledTimes(0);
+    expect(streamCancelled).toBe(true);
+
+    // 2. Public archive with JSON string body (no parsedBundle) via warm memo -> 0 compileArchive calls
+    const hPublicString = await setupHarness({ withChanges: true, mode: 'public' });
+    const headRevStr = await hPublicString.repository.getHeadRevisionId();
+    const memoBundleCache: BundleCache = hPublicString.bundleCache;
+    memoBundleCache.hasWarmMemo = () => true;
+    memoBundleCache.getCachedFromMemo = () => ({
+      status: 'hit',
+      object: {
+        etag: `"r${headRevStr}"`,
+        revision_id: headRevStr,
+        body: JSON.stringify(publicCompiled),
+        byteLength: 100,
+        generated_at: hPublicString.clock.nowIso(),
+      },
+    });
+    vi.mocked(compileArchive).mockClear();
+
+    const pubRes2 = await hPublicString.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hPublicString.adminHeaders })
+    );
+    expect(pubRes2.status).toBe(200);
+    expect(compileArchive).toHaveBeenCalledTimes(0);
+
+    // 3. Public archive with ReadableStream body (no parsedBundle) -> 0 compileArchive calls
+    const hPublicStream = await setupHarness({ withChanges: true, mode: 'public' });
+    const headRevStream = await hPublicStream.repository.getHeadRevisionId();
+    const encoded = new TextEncoder().encode(JSON.stringify(publicCompiled));
+    vi.spyOn(hPublicStream.bundleCache, 'getCached').mockResolvedValue({
+      status: 'hit',
+      object: {
+        etag: `"r${headRevStream}"`,
+        revision_id: headRevStream,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoded);
+            controller.close();
+          },
+        }),
+        byteLength: encoded.byteLength,
+        generated_at: hPublicStream.clock.nowIso(),
+      },
+    });
+    vi.mocked(compileArchive).mockClear();
+
+    const pubRes3 = await hPublicStream.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hPublicStream.adminHeaders })
+    );
+    expect(pubRes3.status).toBe(200);
+    expect(compileArchive).toHaveBeenCalledTimes(0);
+
+    // 4. Private archive with warm private-mode bundleCache hit -> MUST ignore and compile in 'public' mode once
+    const hPrivate = await setupHarness({ withChanges: true, mode: 'private' });
+    const privHeadRev = await hPrivate.repository.getHeadRevisionId();
+    const privateCompiled: ArchiveBundle = {
+      ...publicCompiled,
+      meta: { ...publicCompiled.meta, build_mode: 'private' },
+    };
+    vi.spyOn(hPrivate.bundleCache, 'getCached').mockResolvedValue({
+      status: 'hit',
+      object: {
+        etag: `"r${privHeadRev}"`,
+        revision_id: privHeadRev,
+        body: JSON.stringify(privateCompiled),
+        byteLength: 100,
+        generated_at: hPrivate.clock.nowIso(),
+        parsedBundle: privateCompiled,
+      },
+    });
+    const privSnapshotSpy = vi.spyOn(hPrivate.repository, 'loadActiveSnapshot');
+    vi.mocked(compileArchive).mockClear();
+
+    const privRes = await hPrivate.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hPrivate.adminHeaders })
+    );
+    expect(privRes.status).toBe(200);
+    expect(privSnapshotSpy).not.toHaveBeenCalled();
+    expect(compileArchive).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(compileArchive).mock.calls[0]?.[0]).toMatchObject({
+      mode: 'public',
+      kinship: [],
+    });
+
+    // 5. Stale revision_id in bundleCache cancels stream and falls back to compileArchive
+    const hStale = await setupHarness({ withChanges: true, mode: 'public' });
+    let staleCancelled = false;
+    vi.spyOn(hStale.bundleCache, 'getCached').mockResolvedValue({
+      status: 'hit',
+      object: {
+        etag: '"r0"',
+        revision_id: asRevisionId(0),
+        body: new ReadableStream<Uint8Array>({
+          start() {},
+          cancel() {
+            staleCancelled = true;
+          },
+        }),
+        byteLength: 10,
+        generated_at: hStale.clock.nowIso(),
+        parsedBundle: publicCompiled,
+      },
+    });
+    vi.mocked(compileArchive).mockClear();
+
+    const staleRes = await hStale.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hStale.adminHeaders })
+    );
+    expect(staleRes.status).toBe(200);
+    expect(staleCancelled).toBe(true);
+    expect(compileArchive).toHaveBeenCalledTimes(1);
+
+    // 6. Corrupt JSON body in bundleCache fails closed and falls back to compileArchive
+    const hCorrupt = await setupHarness({ withChanges: true, mode: 'public' });
+    const corruptHeadRev = await hCorrupt.repository.getHeadRevisionId();
+    vi.spyOn(hCorrupt.bundleCache, 'getCached').mockResolvedValue({
+      status: 'hit',
+      object: {
+        etag: `"r${corruptHeadRev}"`,
+        revision_id: corruptHeadRev,
+        body: '{invalid-json',
+        byteLength: 13,
+        generated_at: hCorrupt.clock.nowIso(),
+      },
+    });
+    vi.mocked(compileArchive).mockClear();
+
+    const corruptRes = await hCorrupt.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hCorrupt.adminHeaders })
+    );
+    expect(corruptRes.status).toBe(200);
+    expect(compileArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to loadActiveSnapshot when loadActiveEntitiesByTypes is omitted and enforces livingGuard subject fallback on quiet-week preview', async () => {
+    const h = await setupHarness({
+      withChanges: false,
+      siteTitle: 'Alex Garcia Family Archive',
+    });
+    // Seed a living person whose name appears in site.title
+    const livingBatchRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/batches`, {
+        method: 'POST',
+        headers: {
+          ...h.adminHeaders,
+          'content-type': 'application/json',
+          'X-Kinloom-Changeset-Version': '1',
+        },
+        body: JSON.stringify({
+          batch_id: 'batch_living_person',
+          author_type: 'human',
+          change_kind: 'addition',
+          title: 'Seeded living family member',
+          summary: 'addition: Seeded living family member',
+          include_in_digest: true,
+          has_primary_source: true,
+          patches: [
+            {
+              action: 'create',
+              entity_type: 'person',
+              entity_id: 'per_living_alex',
+              data: {
+                id: 'per_living_alex',
+                slug: 'alex-garcia',
+                full_name: 'Alex Garcia',
+                given_name: 'Alex',
+                surname: 'Garcia',
+                is_living: true,
+                birth_edtf: '1992-05-14',
+                confidence: 'confirmed',
+              },
+            },
+          ],
+        }),
+      })
+    );
+    expect(livingBatchRes.status).toBe(201);
+
+    // Simulate a repository that omits loadActiveEntitiesByTypes
+    Object.defineProperty(h.repository, 'loadActiveEntitiesByTypes', {
+      value: undefined,
+      configurable: true,
+    });
+    const fallbackSnapshotSpy = vi.spyOn(h.repository, 'loadActiveSnapshot');
+    vi.spyOn(h.repository, 'listRevisions').mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(compileArchive).mockClear();
+
+    const quietRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: h.adminHeaders })
+    );
+    expect(quietRes.status).toBe(200);
+    const quietBody = (await quietRes.json()) as {
+      digest: { subject: string; subjectFallbackUsed: boolean };
+    };
+    expect(quietBody.digest.subjectFallbackUsed).toBe(true);
+    expect(quietBody.digest.subject).not.toContain('Alex Garcia');
+    expect(quietBody.digest.subject).toContain('Weekly Archive Updates');
+    expect(fallbackSnapshotSpy).toHaveBeenCalledTimes(1);
+    expect(compileArchive).toHaveBeenCalledTimes(0);
+
+    // Active-week request on a warm active cache is also reused by a subsequent quiet-week preview (0 extra reads)
+    const hWarmReuse = await setupHarness({ withChanges: true });
+    const warmLoadByTypesSpy = vi.spyOn(hWarmReuse.repository, 'loadActiveEntitiesByTypes');
+    vi.mocked(compileArchive).mockClear();
+
+    const activeRes = await hWarmReuse.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hWarmReuse.adminHeaders })
+    );
+    expect(activeRes.status).toBe(200);
+    expect(warmLoadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(compileArchive).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(hWarmReuse.repository, 'listRevisions').mockResolvedValue({ items: [], next_cursor: null });
+    const quietAfterActive = await hWarmReuse.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: hWarmReuse.adminHeaders })
+    );
+    expect(quietAfterActive.status).toBe(200);
+    expect(warmLoadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(compileArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders styled archival HTML for browser GET/POST unsubscribe and form-POST resubscribe while preserving RFC 8058 JSON and CSRF enforcement', async () => {
+    const h = await setupHarness({ provider: 'resend' });
+
+    // 1. GET /subscription exposes enabled=true
+    const subGet = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`, { headers: h.memberHeaders })
+    );
+    expect(subGet.status).toBe(200);
+    expect(await subGet.json()).toMatchObject({ enabled: true, subscribed: false });
+
+    // Opt member in and send digest so a signed unsubscribe token is minted
+    await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`, {
+        method: 'POST',
+        headers: { ...h.memberHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ subscribed: true }),
+      })
+    );
+    const sendRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { ...h.adminHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ force: false }),
+      })
+    );
+    expect(sendRes.status).toBe(200);
+
+    const sentPayload = JSON.stringify(h.resendRequests[0]?.body ?? '');
+    const tokenMatch = /unsubscribe\?token=([^"&\\\s>]+)/.exec(sentPayload);
+    expect(tokenMatch?.[1]).toBeTruthy();
+    const unsubToken = decodeURIComponent(tokenMatch![1]!);
+
+    // 2. Browser GET /unsubscribe renders styled archival parchment HTML with head, viewport, archive link, and UNSUB_SECURITY_HEADERS
+    const getHtmlRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(unsubToken)}`, {
+        headers: { accept: 'text/html,application/xhtml+xml' },
+      })
+    );
+    expect(getHtmlRes.status).toBe(200);
+    expect(getHtmlRes.headers.get('content-type')).toContain('text/html');
+    expect(getHtmlRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(getHtmlRes.headers.get('content-security-policy')).toContain("style-src 'unsafe-inline'");
+    const getHtml = await getHtmlRes.text();
+    expect(getHtml).toContain('<head>');
+    expect(getHtml).toContain('name="viewport"');
+    expect(getHtml).toContain(`href="${ORIGIN}/"`);
+    expect(getHtml).toContain('Confirm Unsubscribe');
+    expect(getHtml).not.toContain('<script');
+
+    // 3. Browser POST /unsubscribe with Accept: text/html renders styled confirmation + inline form POST to /resubscribe
+    const postHtmlRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(unsubToken)}`, {
+        method: 'POST',
+        headers: {
+          accept: 'text/html,application/xhtml+xml',
+          'cf-connecting-ip': '203.0.113.50',
+        },
+      })
+    );
+    expect(postHtmlRes.status).toBe(200);
+    expect(postHtmlRes.headers.get('content-type')).toContain('text/html');
+    expect(postHtmlRes.headers.get('referrer-policy')).toBe('no-referrer');
+    const postHtml = await postHtmlRes.text();
+    expect(postHtml).toContain('You are unsubscribed');
+    expect(postHtml).toContain(`href="${ORIGIN}/"`);
+    expect(postHtml).toContain('action="/api/plugins/weekly-digest/resubscribe"');
+    expect(postHtml).toContain('Resubscribe to Weekly Updates');
+    expect(postHtml).not.toContain('<script');
+
+    const hiddenTokenMatch = /name="token" value="([^"]+)"/.exec(postHtml);
+    expect(hiddenTokenMatch?.[1]).toBeTruthy();
+    const resubToken = hiddenTokenMatch![1]!;
+
+    // 4. Cross-origin POST /resubscribe is rejected with 403 CSRF
+    const crossOriginResub = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: {
+          accept: 'text/html',
+          origin: 'https://evil.example',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ token: resubToken }).toString(),
+      })
+    );
+    expect(crossOriginResub.status).toBe(403);
+
+    // 5. Same-origin browser form POST from Referrer-Policy: no-referrer page (Origin: null + Sec-Fetch-Site: same-origin + cookie) succeeds and renders styled HTML
+    const formResubRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: {
+          accept: 'text/html,application/xhtml+xml',
+          origin: 'null',
+          'sec-fetch-site': 'same-origin',
+          cookie: h.memberHeaders.cookie,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ token: resubToken }).toString(),
+      })
+    );
+    expect(formResubRes.status).toBe(200);
+    expect(formResubRes.headers.get('content-type')).toContain('text/html');
+    expect(formResubRes.headers.get('referrer-policy')).toBe('no-referrer');
+    const formResubHtml = await formResubRes.text();
+    expect(formResubHtml).toContain('You are resubscribed');
+    expect(formResubHtml).toContain(`href="${ORIGIN}/"`);
+    expect(formResubHtml).not.toContain('<script');
+
+    // 6. Replaying the same resubscribe token in HTML mode returns 409 styled HTML
+    const replayHtmlRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: {
+          accept: 'text/html',
+          origin: ORIGIN,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ token: resubToken }).toString(),
+      })
+    );
+    expect(replayHtmlRes.status).toBe(409);
+    expect(replayHtmlRes.headers.get('content-type')).toContain('text/html');
+    expect(await replayHtmlRes.text()).toContain('This link was already used');
+
+    // 7. RFC 8058 List-Unsubscribe=One-Click with empty Accept or Accept: application/json continues returning JSON
+    const oneClickRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(unsubToken)}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'cf-connecting-ip': '203.0.113.51',
+        },
+        body: 'List-Unsubscribe=One-Click',
+      })
+    );
+    expect(oneClickRes.status).toBe(200);
+    expect(oneClickRes.headers.get('content-type')).toContain('application/json');
+    expect(await oneClickRes.json()).toMatchObject({ unsubscribed: true });
+
+    // 8. Disabled server plugin returns enabled=false on /subscription and 404 styled HTML on browser unsubscribe
+    const hDisabled = await setupHarness({ enabled: false });
+    const subDisabled = await hDisabled.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`, { headers: hDisabled.memberHeaders })
+    );
+    expect(subDisabled.status).toBe(200);
+    expect(await subDisabled.json()).toMatchObject({ enabled: false });
+
+    const unsubDisabledHtml = await hDisabled.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=any`, {
+        headers: { accept: 'text/html' },
+      })
+    );
+    expect(unsubDisabledHtml.status).toBe(404);
+    expect(unsubDisabledHtml.headers.get('content-type')).toContain('text/html');
+    expect(await unsubDisabledHtml.text()).toContain('Weekly updates unavailable');
   });
 });

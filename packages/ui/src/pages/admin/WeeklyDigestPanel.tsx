@@ -1,35 +1,22 @@
 import { useId, useState } from 'react';
 import { ArchivalTabPanel, ArchivalTabs } from '../../components/ArchivalPrimitives.js';
-import {
-  formatDigestCronStatus,
-  formatDigestDeliveryProvider,
-  type WeeklyDigestCronStatus,
-  type WeeklyDigestDeliveryProvider,
-} from './adminCopy.js';
+import { cx, joinClasses } from '../../lib/cx.js';
+import type {
+  WeeklyDigestDiagnosticsData,
+  WeeklyDigestPreviewData,
+  WeeklyDigestRunSummary,
+} from '../../lib/weeklyDigestModel.js';
+import { formatDigestCronStatus, formatDigestDeliveryProvider } from './adminCopy.js';
+import styles from './WeeklyDigestPanel.module.css';
 
-export interface WeeklyDigestPreviewData {
-  readonly subject: string;
-  readonly html: string;
-  readonly text: string;
-  readonly html_bytes: number;
-  readonly trimmed_count: number;
-  readonly excluded_privacy_count?: number;
-  readonly held_unreviewed_count?: number;
-  readonly duplicate_warning_count?: number;
-}
-
-export interface WeeklyDigestDiagnosticsData {
-  readonly enabled: boolean;
-  readonly delivery_provider: WeeklyDigestDeliveryProvider;
-  readonly subscriber_count: number;
-  readonly cron_status: WeeklyDigestCronStatus;
-  readonly warnings: readonly string[];
-}
+export type { WeeklyDigestDiagnosticsData, WeeklyDigestPreviewData };
 
 export interface WeeklyDigestPanelProps {
   readonly preview: WeeklyDigestPreviewData | null;
   readonly diagnostics: WeeklyDigestDiagnosticsData | null;
+  readonly runs?: readonly WeeklyDigestRunSummary[] | undefined;
   readonly loading?: boolean;
+  readonly error?: string | null | undefined;
   readonly onSendTest?: () => Promise<void> | void;
   readonly onSendNow?: (opts: { force: boolean; confirmForce: boolean }) => Promise<void> | void;
   readonly onRefresh?: () => Promise<void> | void;
@@ -42,6 +29,43 @@ const PREVIEW_TABS: readonly { readonly id: PreviewMode; readonly label: string 
   { id: 'dark', label: 'Dark' },
   { id: 'text', label: 'Plain Text' },
 ];
+
+function formatRunDate(iso: string): { readonly date: string; readonly time: string } {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return { date: iso, time: '' };
+  }
+  return {
+    date: parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+    time: parsed.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+  };
+}
+
+function formatRunTrigger(kind: WeeklyDigestRunSummary['trigger_kind']): string {
+  if (kind === 'manual_force') {
+    return 'Manual force';
+  }
+  if (kind === 'manual') {
+    return 'Manual';
+  }
+  return 'Scheduled';
+}
+
+function formatRunStatus(run: WeeklyDigestRunSummary): string {
+  if (run.status === 'skipped_empty') {
+    return 'Skipped · No new updates';
+  }
+  if (run.status === 'failed') {
+    return `Failed · ${run.failed_count} failed`;
+  }
+  if (run.status === 'partial' || run.status === 'partial_complete') {
+    return `Partial · ${run.sent_count}/${run.recipient_count} delivered`;
+  }
+  if (run.status === 'running') {
+    return `Sending · ${run.sent_count}/${run.recipient_count}`;
+  }
+  return `Sent · ${run.sent_count} delivered`;
+}
 
 function WeeklyDigestHeader({
   diagnostics,
@@ -58,52 +82,39 @@ function WeeklyDigestHeader({
 }) {
   const subscriberLabel = diagnostics?.subscriber_count === 1 ? 'subscriber' : 'subscribers';
   return (
-    <header
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: '12px',
-      }}
-    >
-      <div>
-        <h2 style={{ margin: 0, fontFamily: 'var(--font-serif)' }}>Weekly Family Updates Email</h2>
+    <header className={cx(styles, 'digest-header')}>
+      <div className={cx(styles, 'digest-header-copy')}>
+        <h2 className={cx(styles, 'digest-title')}>Weekly Family Updates Email</h2>
         {diagnostics && (
-          <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+          <p className={cx(styles, 'digest-meta')}>
             {diagnostics.enabled ? 'Enabled' : 'Disabled'} &middot; {diagnostics.subscriber_count}{' '}
             {subscriberLabel} &middot; Delivery: {formatDigestDeliveryProvider(diagnostics.delivery_provider)}{' '}
             &middot; Schedule: {formatDigestCronStatus(diagnostics.cron_status)}
           </p>
         )}
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+      <div className={cx(styles, 'digest-actions')}>
         {onRefresh && (
           <button
             type="button"
+            className={cx(styles, 'digest-btn')}
             onClick={() => void onRefresh()}
             disabled={disabled}
-            style={{ minHeight: 'var(--control-height-touch, 44px)', padding: '0 14px' }}
           >
             Refresh Preview
           </button>
         )}
         {onSendTest && (
-          <button
-            type="button"
-            onClick={onSendTest}
-            disabled={disabled}
-            style={{ minHeight: 'var(--control-height-touch, 44px)', padding: '0 14px' }}
-          >
+          <button type="button" className={cx(styles, 'digest-btn')} onClick={onSendTest} disabled={disabled}>
             Send Test Email
           </button>
         )}
         {onSendNow && (
           <button
             type="button"
+            className={joinClasses(cx(styles, 'digest-btn'), cx(styles, 'digest-btn-primary'))}
             onClick={onSendNow}
             disabled={disabled}
-            style={{ minHeight: 'var(--control-height-touch, 44px)', padding: '0 16px' }}
           >
             Send This Week&apos;s Email
           </button>
@@ -124,22 +135,14 @@ function WeeklyDigestPreviewPane({
 }) {
   const previewTabsId = useId();
   return (
-    <div style={{ display: 'grid', gap: '12px' }}>
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '8px',
-        }}
-      >
-        <div>
-          <strong>Subject:</strong> {preview.subject}{' '}
-          <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+    <div className={cx(styles, 'digest-preview-col')}>
+      <div className={cx(styles, 'digest-preview-bar')}>
+        <p className={cx(styles, 'digest-subject')}>
+          <strong className={cx(styles, 'digest-subject-label')}>Subject:</strong> {preview.subject}{' '}
+          <span className={cx(styles, 'digest-subject-label')}>
             ({Math.ceil(preview.html_bytes / 1024)} KB HTML)
           </span>
-        </div>
+        </p>
         <ArchivalTabs
           idPrefix={previewTabsId}
           ariaLabel="Email preview theme"
@@ -158,14 +161,7 @@ function WeeklyDigestPreviewPane({
           title="Weekly email light preview"
           sandbox=""
           srcDoc={preview.html}
-          style={{
-            width: '100%',
-            minHeight: '420px',
-            border: '1px solid var(--border-decorative, #eae1ce)',
-            borderRadius: 'var(--radius-md, 4px)',
-            background: '#f5efe2',
-            colorScheme: 'light',
-          }}
+          className={cx(styles, 'digest-iframe')}
         />
       </ArchivalTabPanel>
       <ArchivalTabPanel idPrefix={previewTabsId} tabId="dark" activeTabId={mode}>
@@ -173,28 +169,11 @@ function WeeklyDigestPreviewPane({
           title="Weekly email dark preview"
           sandbox=""
           srcDoc={preview.html}
-          style={{
-            width: '100%',
-            minHeight: '420px',
-            border: '1px solid var(--border-decorative, #eae1ce)',
-            borderRadius: 'var(--radius-md, 4px)',
-            background: '#171614',
-            colorScheme: 'dark',
-          }}
+          className={joinClasses(cx(styles, 'digest-iframe'), cx(styles, 'digest-iframe-dark'))}
         />
       </ArchivalTabPanel>
       <ArchivalTabPanel idPrefix={previewTabsId} tabId="text" activeTabId={mode}>
-        <pre
-          role="region"
-          aria-label="Plain text email preview"
-          style={{
-            whiteSpace: 'pre-wrap',
-            padding: '16px',
-            borderRadius: 'var(--radius-md, 4px)',
-            background: 'var(--surface-linen, #eae1ce)',
-            margin: 0,
-          }}
-        >
+        <pre role="region" aria-label="Plain text email preview" className={cx(styles, 'digest-plain-pre')}>
           {preview.text}
         </pre>
       </ArchivalTabPanel>
@@ -202,15 +181,117 @@ function WeeklyDigestPreviewPane({
   );
 }
 
+function WeeklyDigestSidebar({
+  runs,
+  disabled,
+  onConfirmForceSend,
+}: {
+  readonly runs: readonly WeeklyDigestRunSummary[];
+  readonly disabled: boolean;
+  readonly onConfirmForceSend?: (() => void) | undefined;
+}) {
+  const [forceConfirmOpen, setForceConfirmOpen] = useState(false);
+
+  return (
+    <aside className={cx(styles, 'digest-sidebar')}>
+      <div className={cx(styles, 'digest-side-card')} data-testid="weekly-digest-recent-runs">
+        <h3 className={cx(styles, 'digest-side-heading')}>Recent Delivery Runs</h3>
+        {runs.length === 0 ? (
+          <p className={cx(styles, 'digest-empty-note')}>No delivery runs recorded yet.</p>
+        ) : (
+          <ul className={cx(styles, 'digest-runs-list')}>
+            {runs.slice(0, 6).map((run) => {
+              const formatted = formatRunDate(run.started_at);
+              return (
+                <li key={run.run_id} className={cx(styles, 'digest-run-row')}>
+                  <div>
+                    <p className={cx(styles, 'digest-run-date')}>{formatted.date}</p>
+                    <p className={cx(styles, 'digest-run-sub')}>
+                      {formatted.time ? `${formatted.time} · ` : ''}
+                      {formatRunTrigger(run.trigger_kind)}
+                    </p>
+                  </div>
+                  <span className={cx(styles, 'digest-run-status')}>{formatRunStatus(run)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className={cx(styles, 'digest-side-card')}>
+        <h3 className={cx(styles, 'digest-side-heading')}>Member Discovery</h3>
+        <p className={cx(styles, 'digest-discovery-copy')}>
+          Opt-in banner shown to signed-in family members:
+        </p>
+        <div className={cx(styles, 'digest-discovery-preview')}>
+          <p className={cx(styles, 'digest-discovery-text')}>
+            Get a calm weekly email when new family stories or photos are added.
+          </p>
+          <span className={cx(styles, 'digest-discovery-pill')} aria-hidden="true">
+            Subscribe to Weekly Updates
+          </span>
+        </div>
+      </div>
+
+      {onConfirmForceSend && (
+        <div className={cx(styles, 'digest-side-card')}>
+          <h3 className={cx(styles, 'digest-side-heading')}>Manual Override</h3>
+          {!forceConfirmOpen ? (
+            <button
+              type="button"
+              className={cx(styles, 'digest-btn')}
+              disabled={disabled}
+              onClick={() => setForceConfirmOpen(true)}
+            >
+              Force Re-send This Week
+            </button>
+          ) : (
+            <div className={cx(styles, 'digest-force-box')} role="group" aria-label="Confirm force send">
+              <p className={cx(styles, 'digest-empty-note')}>
+                Send an extra weekly summary even if one was already sent this week. Subscribers will receive
+                a new email immediately.
+              </p>
+              <div className={cx(styles, 'digest-force-actions')}>
+                <button
+                  type="button"
+                  className={joinClasses(cx(styles, 'digest-btn'), cx(styles, 'digest-btn-primary'))}
+                  disabled={disabled}
+                  onClick={() => {
+                    setForceConfirmOpen(false);
+                    onConfirmForceSend();
+                  }}
+                >
+                  Confirm Force Send
+                </button>
+                <button
+                  type="button"
+                  className={cx(styles, 'digest-btn')}
+                  disabled={disabled}
+                  onClick={() => setForceConfirmOpen(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </aside>
+  );
+}
+
 /**
  * Admin Editorial Desk panel for `kinloom-weekly-digest`.
- * Pure presentational component with injectable actions (zero direct `/api/` fetch calls)
- * and Light / Dark / Plain-Text preview tabs plus delivery diagnostics.
+ * Pure presentational component with injectable actions (zero direct `/api/` fetch calls),
+ * Light / Dark / Plain-Text preview tabs, Recent Delivery Runs, and force-send confirmation.
  */
 export function WeeklyDigestPanel({
   preview,
   diagnostics,
+  runs = [],
   loading = false,
+  error = null,
   onSendTest,
   onSendNow,
   onRefresh,
@@ -218,20 +299,30 @@ export function WeeklyDigestPanel({
   const [mode, setMode] = useState<PreviewMode>('light');
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   async function runAction(action: () => Promise<void> | void, message: string) {
     setBusy(true);
     setStatusMessage(null);
+    setActionError(null);
     try {
       await action();
       setStatusMessage(message);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Action failed.');
     } finally {
       setBusy(false);
     }
   }
 
+  const combinedError = actionError ?? error;
+
   return (
-    <section aria-label="Weekly Family Updates Email" style={{ display: 'grid', gap: '16px' }}>
+    <section
+      aria-label="Weekly Family Updates Email"
+      className={cx(styles, 'digest-card')}
+      data-testid="weekly-digest-panel"
+    >
       <WeeklyDigestHeader
         diagnostics={diagnostics}
         disabled={loading || busy}
@@ -251,15 +342,21 @@ export function WeeklyDigestPanel({
       />
 
       {statusMessage && (
-        <div role="status" aria-live="polite" style={{ padding: '10px 12px' }}>
+        <div role="status" aria-live="polite" className={cx(styles, 'digest-status')}>
           {statusMessage}
         </div>
       )}
 
+      {combinedError && (
+        <div role="alert" className={cx(styles, 'digest-alert')}>
+          {combinedError}
+        </div>
+      )}
+
       {diagnostics && diagnostics.warnings.length > 0 && (
-        <div role="alert" aria-label="Delivery diagnostics warnings">
+        <div role="alert" aria-label="Delivery diagnostics warnings" className={cx(styles, 'digest-alert')}>
           <strong>Configuration checks needed:</strong>
-          <ul>
+          <ul className={cx(styles, 'digest-alert-list')}>
             {diagnostics.warnings.map((w) => (
               <li key={w}>{w}</li>
             ))}
@@ -267,13 +364,29 @@ export function WeeklyDigestPanel({
         </div>
       )}
 
-      {preview ? (
-        <WeeklyDigestPreviewPane preview={preview} mode={mode} onSelectMode={setMode} />
-      ) : (
-        <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-          {loading ? 'Loading weekly email preview…' : 'No preview available yet.'}
-        </p>
-      )}
+      <div className={cx(styles, 'digest-workspace')}>
+        {preview ? (
+          <WeeklyDigestPreviewPane preview={preview} mode={mode} onSelectMode={setMode} />
+        ) : (
+          <p className={cx(styles, 'digest-empty-note')}>
+            {loading ? 'Loading weekly email preview…' : 'No preview available yet.'}
+          </p>
+        )}
+
+        <WeeklyDigestSidebar
+          runs={runs}
+          disabled={loading || busy}
+          onConfirmForceSend={
+            onSendNow
+              ? () =>
+                  void runAction(
+                    () => onSendNow({ force: true, confirmForce: true }),
+                    'Forced weekly family update queued for delivery.'
+                  )
+              : undefined
+          }
+        />
+      </div>
     </section>
   );
 }

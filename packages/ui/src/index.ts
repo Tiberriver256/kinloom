@@ -72,6 +72,20 @@ export type {
   StoriesClient,
 } from './adapters/storiesClient.js';
 export { createHttpStoriesClient, createStaticStoriesClient } from './adapters/storiesClient.js';
+export type {
+  HttpWeeklyDigestClientOptions,
+  WeeklyDigestClient,
+  WeeklyDigestRequestOptions,
+  WeeklyDigestRunStatus,
+  WeeklyDigestRunSummary,
+  WeeklyDigestRunTriggerKind,
+  WeeklyDigestSendNowInput,
+  WeeklyDigestSendNowResult,
+  WeeklyDigestSendTestResult,
+  WeeklyDigestSubscriptionState,
+  WeeklyDigestSuppressionReason,
+} from './adapters/weeklyDigestClient.js';
+export { createHttpWeeklyDigestClient } from './adapters/weeklyDigestClient.js';
 export * from './browser/clientTelemetry.js';
 export * from './browser/ohmStyle.js';
 export * from './browser/registerServiceWorker.js';
@@ -210,6 +224,8 @@ export type { TutorialMediaStageProps } from './components/tutorials/TutorialMed
 export { TutorialMediaStage } from './components/tutorials/TutorialMediaStage.js';
 export type { TutorialModalProps } from './components/tutorials/TutorialModal.js';
 export { TutorialModal } from './components/tutorials/TutorialModal.js';
+export type { WeeklyDigestOptInBannerProps } from './components/WeeklyDigestOptInBanner.js';
+export { WeeklyDigestOptInBanner } from './components/WeeklyDigestOptInBanner.js';
 export { AuthStatusBanner } from './components/wiki/AuthStatusBanner.js';
 export type {
   AuthErrorCode,
@@ -349,7 +365,13 @@ export * from './lib/onboardingModel.js';
 export * from './lib/openFinanceModel.js';
 export * from './lib/pluginNav.js';
 export * from './lib/pluginSettingsForm.js';
-export * from './lib/recipesModel.js';
+export * from './lib/recipes/apiParsers.js';
+export * from './lib/recipes/apiSchemas.js';
+export * from './lib/recipes/catalogFilter.js';
+export * from './lib/recipes/comments.js';
+export * from './lib/recipes/culinaryMath.js';
+export * from './lib/recipes/editorDraft.js';
+export * from './lib/recipes/schemas.js';
 export * from './lib/scrollMemory.js';
 export * from './lib/searchNavigation.js';
 export * from './lib/sourceReaderNav.js';
@@ -372,6 +394,12 @@ export type { PluginSettingsSectionProps } from './pages/admin/PluginSettingsSec
 export { PluginSettingsSection } from './pages/admin/PluginSettingsSection.js';
 export type { SystemDiagnosticsSectionProps } from './pages/admin/SystemDiagnosticsSection.js';
 export { SystemDiagnosticsSection } from './pages/admin/SystemDiagnosticsSection.js';
+export type {
+  WeeklyDigestDiagnosticsData,
+  WeeklyDigestPanelProps,
+  WeeklyDigestPreviewData,
+} from './pages/admin/WeeklyDigestPanel.js';
+export { WeeklyDigestPanel } from './pages/admin/WeeklyDigestPanel.js';
 export { EvidencePage } from './pages/EvidencePage.js';
 // Pages
 export { IndexPage } from './pages/IndexPage.js';
@@ -475,4 +503,9 @@ export {
   WEBMCP_UI_PLUGIN_ID,
   type WebMcpUiPluginOptions,
 } from './plugins/webMcpPlugin.js';
+export {
+  createWeeklyDigestPlugin,
+  WEEKLY_DIGEST_UI_PLUGIN_ID,
+  type WeeklyDigestUiPluginOptions,
+} from './plugins/weeklyDigestPlugin.js';
 export { KINLOOM_UI_VERSION } from './version.js';

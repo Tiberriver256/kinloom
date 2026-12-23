@@ -3,21 +3,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  checkAdminRunbookParity,
   checkCliInventoryParity,
   checkCompanionGuideDrift,
   checkDocInventoryParity,
   checkDocsHubCoverage,
   checkMarkdownLinks,
   checkPluginRegistryParity,
+  checkServerPluginHookParity,
   checkSyntheticEmailDomains,
   collectArchitectureRuleIds,
   collectCheckGates,
   collectCliBookSubcommands,
   collectCliEmbeddedGuides,
   collectCliRecordCommands,
+  collectCoreD1Migrations,
   collectCorePackageExports,
   collectPluginRegistries,
   collectPluginSdkExports,
+  collectServerPluginContractMembers,
+  collectVerifyHelpSpec,
   collectVitestProjects,
   collectWorkspaceInventory,
   extractHeadingSlugs,
@@ -863,5 +868,363 @@ describe('scripts/check-docs.mjs', () => {
     expect(embeddedGuides).toContain('GRPL_GUIDE');
     expect(bookSubcommands).toEqual(['build', 'quote', 'submit', 'status', 'publish']);
     expect(checkCliInventoryParity(repoRoot)).toEqual([]);
+  });
+
+  it('passes admin runbook parity when sync commands, verify checks, and D1 migrations match', () => {
+    const repoDir = createTempRepo({
+      'packages/worker/migrations/0001_initial.sql': 'CREATE TABLE entities (id TEXT);',
+      'packages/worker/migrations/0002_pronunciations.sql': 'CREATE TABLE pronunciations (id TEXT);',
+      'packages/worker/migrations/0003_latest_index.sql': 'CREATE INDEX idx_latest ON entities(id);',
+      'packages/cli/src/commands/ops/help.ts': [
+        'export const VERIFY_HELP = `Usage: kinloom verify [options]',
+        '',
+        'Run full-archive invariants:',
+        '  1. Citation integrity',
+        '  2. Place coordinates',
+        '  3. Tree hygiene',
+        '',
+        'Options:',
+        '  --strict-hygiene          Fail on hygiene warnings',
+        '  --strict-pronunciation    Fail on pronunciation warnings',
+        '  --strict                  Enable all strict checks',
+        '`;',
+      ].join('\n'),
+      'docs/admin/operations.md': [
+        '# Operations',
+        '',
+        '```bash',
+        'npx kinloom sync --dry-run --sync-missing-media',
+        'npx kinloom sync \\',
+        '    --sync-missing-media \\',
+        '    --verify-live \\',
+        '    -m "chore: Sync archival updates"',
+        'npx kinloom sync --kind research --title "Added 1880 census records"',
+        '```',
+        '',
+        'Bare prose reference `npx kinloom sync` exits with code 3 on conflict.',
+        'Inline dry-run `npx kinloom sync --dry-run` is allowed.',
+        '',
+        '### Full-archive verification (`kinloom verify`)',
+        '',
+        'Run `kinloom verify` to check all 3 archive invariants locally:',
+        '',
+        '1. Citation integrity.',
+        '2. Place coordinates.',
+        '3. Tree hygiene.',
+        '',
+        'Pass `--strict`, `--strict-hygiene`, or `--strict-pronunciation`.',
+      ].join('\n'),
+      'docs/admin/installation.md': [
+        '# Installation',
+        '',
+        '1. Test all 3 core migrations (`0001_initial.sql` through `0003_latest_index.sql`):',
+        '',
+        '```text',
+        'Pending core migrations: 3 (0001_initial.sql .. 0003_latest_index.sql)',
+        '```',
+        '',
+        'Upload scans with `npx kinloom sync --sync-missing-media -m "addition: Upload initial scans"`.',
+      ].join('\n'),
+      'docs/admin/automatic-updates.md': [
+        '# Automatic updates',
+        'Uses D1 migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql`.',
+      ].join('\n'),
+    });
+
+    expect(collectCoreD1Migrations(repoDir)).toEqual([
+      '0001_initial.sql',
+      '0002_pronunciations.sql',
+      '0003_latest_index.sql',
+    ]);
+    expect(collectVerifyHelpSpec(repoDir)).toEqual({
+      invariantCount: 3,
+      strictFlags: ['--strict-hygiene', '--strict-pronunciation'],
+    });
+    expect(checkAdminRunbookParity(repoDir)).toEqual([]);
+  });
+
+  it('flags invalid live kinloom sync flags, missing verify invariants/strict flags, and stale D1 migrations', () => {
+    const repoDir = createTempRepo({
+      'packages/worker/migrations/0001_initial.sql': 'CREATE TABLE entities (id TEXT);',
+      'packages/worker/migrations/0002_pronunciations.sql': 'CREATE TABLE pronunciations (id TEXT);',
+      'packages/worker/migrations/0003_latest_index.sql': 'CREATE INDEX idx_latest ON entities(id);',
+      'packages/cli/src/commands/ops/help.ts': [
+        'export const VERIFY_HELP = `Usage: kinloom verify [options]',
+        '',
+        'Run full-archive invariants:',
+        '  1. Citation integrity',
+        '  2. Place coordinates',
+        '  3. Tree hygiene',
+        '',
+        'Options:',
+        '  --strict-hygiene          Fail on hygiene warnings',
+        '  --strict-pronunciation    Fail on pronunciation warnings',
+        '  --strict-brandkit         Fail on brandkit drift',
+        '  --strict                  Enable all strict checks',
+        '`;',
+      ].join('\n'),
+      'docs/admin/operations.md': [
+        '# Operations',
+        '',
+        '```bash',
+        'npx kinloom sync --dry-run --sync-missing-media',
+        'npx kinloom sync \\',
+        '    --sync-missing-media \\',
+        '    --summary "Sync archival updates"',
+        'npx kinloom sync -m "Unprefixed sync summary"',
+        'npx kinloom sync --kind invalidkind --title "Bad kind example"',
+        '```',
+        '',
+        '### Full-archive verification (`kinloom verify`)',
+        '',
+        'Run `kinloom verify` to check all two archive invariants locally:',
+        '',
+        '1. Citation integrity.',
+        '2. Place coordinates.',
+        '',
+        'Pass `--strict` or `--strict-hygiene`.',
+      ].join('\n'),
+      'docs/admin/installation.md': [
+        '# Installation',
+        '',
+        '1. Test all 2 core migrations (`0001_initial.sql` through `0002_pronunciations.sql`):',
+        '',
+        '```text',
+        'Pending core migrations: 2 (0001_initial.sql .. 0002_pronunciations.sql)',
+        '```',
+        '',
+        'Upload scans with `npx kinloom sync --sync-missing-media --verify-live`.',
+      ].join('\n'),
+    });
+
+    const violations = checkAdminRunbookParity(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'admin-sync-invalid-changeset',
+        file: 'docs/admin/installation.md',
+        line: 9,
+      }),
+      expect.objectContaining({
+        rule: 'admin-sync-invalid-changeset',
+        file: 'docs/admin/operations.md',
+        line: 5,
+      }),
+      expect.objectContaining({
+        rule: 'admin-sync-invalid-changeset',
+        file: 'docs/admin/operations.md',
+        line: 8,
+      }),
+      expect.objectContaining({
+        rule: 'admin-sync-invalid-changeset',
+        file: 'docs/admin/operations.md',
+        line: 9,
+      }),
+      expect.objectContaining({
+        rule: 'admin-verify-invariant-count',
+        file: 'docs/admin/operations.md',
+        line: 14,
+      }),
+      expect.objectContaining({
+        rule: 'admin-verify-invariant-count',
+        file: 'docs/admin/operations.md',
+        line: 12,
+      }),
+      expect.objectContaining({
+        rule: 'admin-verify-missing-strict-flag',
+        file: 'docs/admin/operations.md',
+        line: 12,
+        message: expect.stringContaining('--strict-pronunciation'),
+      }),
+      expect.objectContaining({
+        rule: 'admin-verify-missing-strict-flag',
+        file: 'docs/admin/operations.md',
+        line: 12,
+        message: expect.stringContaining('--strict-brandkit'),
+      }),
+      expect.objectContaining({
+        rule: 'admin-d1-migration-count',
+        file: 'docs/admin/installation.md',
+        line: 3,
+      }),
+      expect.objectContaining({
+        rule: 'admin-d1-migration-latest',
+        file: 'docs/admin/installation.md',
+        line: 3,
+      }),
+      expect.objectContaining({
+        rule: 'admin-d1-migration-count',
+        file: 'docs/admin/installation.md',
+        line: 6,
+      }),
+      expect.objectContaining({
+        rule: 'admin-d1-migration-latest',
+        file: 'docs/admin/installation.md',
+        line: 6,
+      }),
+    ]);
+  });
+
+  it('passes admin runbook parity on the live repository', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const migrations = collectCoreD1Migrations(repoRoot);
+    expect(migrations.length).toBeGreaterThanOrEqual(21);
+    expect(migrations[0]).toBe('0001_initial.sql');
+    expect(migrations[migrations.length - 1]).toBe('0021_revisions_change_kind_index.sql');
+
+    const verifySpec = collectVerifyHelpSpec(repoRoot);
+    expect(verifySpec).not.toBeNull();
+    expect(verifySpec?.invariantCount).toBe(15);
+    expect(verifySpec?.strictFlags).toEqual([
+      '--strict-hygiene',
+      '--strict-pronunciation',
+      '--strict-external-media',
+      '--strict-tracked-media',
+      '--strict-brandkit',
+      '--strict-extension-css',
+    ]);
+    expect(checkAdminRunbookParity(repoRoot)).toEqual([]);
+  });
+
+  it('extracts server plugin contract members and passes parity when plugin-api-reference.md documents all members', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/contracts.ts': [
+        'export interface KinloomServerPluginRoute {',
+        '  method: string;',
+        '  pathPrefix: string;',
+        '  minRole: PluginRouteMinRole;',
+        '  readonly csrfExempt?: boolean;',
+        '  handle(ctx: KinloomServerPluginContext): Promise<Response>;',
+        '}',
+        '',
+        'export interface KinloomServerPlugin {',
+        '  readonly id: string;',
+        '  readonly routes?: readonly KinloomServerPluginRoute[];',
+        '  onRevisionCommitted?(event: {',
+        '    revisions: readonly RevisionRecord[];',
+        '    headRevisionId: RevisionId;',
+        '  }): Promise<void>;',
+        '  onScheduled?(ctx: KinloomServerPluginScheduledContext): Promise<void>;',
+        '  onUserDeleted?(event: KinloomServerPluginUserDeletedEvent): Promise<void>;',
+        '  onPluginVersionUpdated?(event: KinloomServerPluginVersionUpdatedEvent): Promise<void>;',
+        '}',
+      ].join('\n'),
+      'packages/server/src/http/pluginLifecycle.ts': [
+        'export interface KinloomServerPlugin extends CoreKinloomServerPlugin {',
+        '  /** Optional OG preview hook. */',
+        '  resolveOgContent?(ctx: PluginOgResolveContext): ResolvedPluginOgContent | null;',
+        '  listPublicSitemapRoutes?(ctx: PluginSitemapRoutesContext): PluginSitemapRoutesResult | null;',
+        '}',
+      ].join('\n'),
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Route options: `method`, `pathPrefix`, `minRole`, `csrfExempt`, `handle`.',
+        'Plugin members: `id`, `routes`, `onRevisionCommitted`, `onScheduled`, `onUserDeleted`, `onPluginVersionUpdated`, `resolveOgContent`, `listPublicSitemapRoutes`.',
+      ].join('\n'),
+    });
+
+    expect(collectServerPluginContractMembers(repoDir)).toEqual([
+      {
+        interfaceName: 'KinloomServerPlugin',
+        sourceFile: 'packages/core/src/contracts.ts',
+        members: [
+          'id',
+          'routes',
+          'onRevisionCommitted',
+          'onScheduled',
+          'onUserDeleted',
+          'onPluginVersionUpdated',
+        ],
+      },
+      {
+        interfaceName: 'KinloomServerPlugin',
+        sourceFile: 'packages/server/src/http/pluginLifecycle.ts',
+        members: ['resolveOgContent', 'listPublicSitemapRoutes'],
+      },
+      {
+        interfaceName: 'KinloomServerPluginRoute',
+        sourceFile: 'packages/core/src/contracts.ts',
+        members: ['method', 'pathPrefix', 'minRole', 'csrfExempt', 'handle'],
+      },
+    ]);
+    expect(checkServerPluginHookParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags undocumented server plugin hooks and route options in plugin-api-reference.md', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/contracts.ts': [
+        'export interface KinloomServerPluginRoute {',
+        '  method: string;',
+        '  readonly csrfExempt?: boolean;',
+        '}',
+        'export interface KinloomServerPlugin {',
+        '  readonly id: string;',
+        '  onScheduled?(ctx: KinloomServerPluginScheduledContext): Promise<void>;',
+        '}',
+      ].join('\n'),
+      'packages/server/src/http/pluginLifecycle.ts': [
+        'export interface KinloomServerPlugin extends CoreKinloomServerPlugin {',
+        '  resolveOgContent?(ctx: PluginOgResolveContext): ResolvedPluginOgContent | null;',
+        '}',
+      ].join('\n'),
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Documents `id` and `method` only.',
+      ].join('\n'),
+    });
+
+    const violations = checkServerPluginHookParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-server-plugin-hook-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' does not document 'KinloomServerPlugin.onScheduled' (defined in packages/core/src/contracts.ts).",
+      },
+      {
+        rule: 'missing-server-plugin-hook-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' does not document 'KinloomServerPlugin.resolveOgContent' (defined in packages/server/src/http/pluginLifecycle.ts).",
+      },
+      {
+        rule: 'missing-server-plugin-hook-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' does not document 'KinloomServerPluginRoute.csrfExempt' (defined in packages/core/src/contracts.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(3);
+  });
+
+  it('extracts live server plugin contract members from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const contracts = collectServerPluginContractMembers(repoRoot);
+    const corePlugin = contracts.find(
+      (c) => c.interfaceName === 'KinloomServerPlugin' && c.sourceFile === 'packages/core/src/contracts.ts'
+    );
+    const serverPlugin = contracts.find(
+      (c) =>
+        c.interfaceName === 'KinloomServerPlugin' &&
+        c.sourceFile === 'packages/server/src/http/pluginLifecycle.ts'
+    );
+    const routeContract = contracts.find((c) => c.interfaceName === 'KinloomServerPluginRoute');
+
+    expect(corePlugin?.members).toEqual(
+      expect.arrayContaining(['onScheduled', 'onUserDeleted', 'onPluginVersionUpdated'])
+    );
+    expect(serverPlugin?.members).toEqual(
+      expect.arrayContaining(['resolveOgContent', 'listPublicSitemapRoutes'])
+    );
+    expect(routeContract?.members).toContain('csrfExempt');
+    expect(checkServerPluginHookParity(repoRoot)).toEqual([]);
   });
 });

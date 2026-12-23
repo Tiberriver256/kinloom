@@ -9,8 +9,8 @@ import {
   formatRecipeCourseLabel,
   formatTotalRecipeDuration,
   formatWithNonBreakingUnits,
-  type UiRecipeSummary,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/culinaryMath.js';
+import type { UiRecipeSummary } from '../../lib/recipes/schemas.js';
 import { useKinloomPlugins } from '../PluginContext.js';
 import recipeStyles from './Recipes.module.css';
 import { useRecipesPlugin } from './RecipesContext.js';

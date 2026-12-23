@@ -1,5 +1,5 @@
 import type React from 'react';
-import type { UiRecipeComment } from '../../lib/recipesModel.js';
+import type { UiRecipeComment } from '../../lib/recipes/comments.js';
 
 export type CommentInteractionState =
   | { readonly kind: 'idle' }

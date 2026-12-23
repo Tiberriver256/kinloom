@@ -2549,4 +2549,126 @@ describe('kinloom prerender-static command', () => {
     );
     expect(await exists(path.join(distDir, 'og', 'evidence-src_living_name_in_title.png'))).toBe(false);
   });
+
+  it('prerenders /books/index.html with schema.org/Book JSON-LD and /og/books.png with cover vignette and counts from public dist/books/manifest.json', async () => {
+    const dir = await makeTempDir('kinloom-prerender-books-');
+    const dataDir = path.join(dir, 'data');
+    const distDir = path.join(dir, 'dist');
+    const booksDir = path.join(distDir, 'books');
+    await mkdir(dataDir, { recursive: true });
+    await mkdir(booksDir, { recursive: true });
+
+    const configPath = path.join(dir, 'kinloom.config.yaml');
+    await writeFile(configPath, SAMPLE_CONFIG_YAML, 'utf8');
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    await writeFile(path.join(dataDir, 'people.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'places.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'events.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'sources.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'kinship.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'media.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'narratives.yaml'), '[]\n', 'utf8');
+
+    const coverPng = await sharp({
+      create: { width: 320, height: 420, channels: 3, background: { r: 47, g: 82, b: 69 } },
+    })
+      .png()
+      .toBuffer();
+    await writeFile(path.join(booksDir, 'cover-v1.png'), coverPng);
+
+    const publicManifest = {
+      contentHash: 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      engineVersion: 'typst-0.15.1',
+      irSchemaVersion: '1.0.0',
+      edition: 'public',
+      publishedAt: '2026-12-10T12:00:00Z',
+      publishedBy: 'github-actions',
+      backendKind: 'static',
+      totalPeople: 38,
+      totalVolumes: 2,
+      artifacts: [
+        {
+          artifactId: 'portrait-v1-interior',
+          format: 'portrait-pdf',
+          kind: 'interior',
+          volumeNumber: 1,
+          totalVolumes: 2,
+          volumeTitle: 'Volume I',
+          filename: 'book-v1.pdf',
+          contentType: 'application/pdf',
+          byteLength: 5_000_000,
+          pageCount: 140,
+          coverPreviewUrl: '/books/cover-v1.png',
+          sha256: 'sha256:aaaa',
+          r2Key: 'books/book-v1.pdf',
+        },
+        {
+          artifactId: 'epub-v1',
+          format: 'epub',
+          kind: 'epub',
+          volumeNumber: 1,
+          totalVolumes: 1,
+          volumeTitle: 'Complete E-Book',
+          filename: 'book.epub',
+          contentType: 'application/epub+zip',
+          byteLength: 2_000_000,
+          sha256: 'sha256:bbbb',
+          r2Key: 'books/book.epub',
+        },
+      ],
+    };
+    await writeFile(path.join(booksDir, 'manifest.json'), JSON.stringify(publicManifest), 'utf8');
+
+    const capturedBookSvgs: string[] = [];
+    await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      referenceYear: 2026,
+      rasterizeSvg: async (svg) => {
+        if (svg.includes('Family Book')) {
+          capturedBookSvgs.push(svg);
+        }
+        return Buffer.alloc(2048, 1);
+      },
+    });
+
+    const booksHtml = await readFile(path.join(booksDir, 'index.html'), 'utf8');
+    expect(booksHtml).toContain('<meta property="og:type" content="book" />');
+    expect(booksHtml).toContain('2 volumes, 38 ancestors, 140 pages');
+    expect(booksHtml).toContain('"@type":"Book"');
+    expect(booksHtml).toContain('"workExample"');
+    expect(capturedBookSvgs).toHaveLength(1);
+    expect(capturedBookSvgs[0]).toContain('data:image/jpeg;base64,');
+    expect(capturedBookSvgs[0]).toContain('2 VOLUMES · 38 ANCESTORS · 140 PAGES');
+
+    // Private manifest must not leak counts or cover art in static prerender
+    await writeFile(
+      path.join(booksDir, 'manifest.json'),
+      JSON.stringify({ ...publicManifest, edition: 'private', totalPeople: 999 }),
+      'utf8'
+    );
+    capturedBookSvgs.length = 0;
+    await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      referenceYear: 2026,
+      rasterizeSvg: async (svg) => {
+        if (svg.includes('Family Book')) {
+          capturedBookSvgs.push(svg);
+        }
+        return Buffer.alloc(2048, 1);
+      },
+    });
+    const privateBooksHtml = await readFile(path.join(booksDir, 'index.html'), 'utf8');
+    expect(privateBooksHtml).toContain('<meta property="og:type" content="book" />');
+    expect(privateBooksHtml).toContain('"@type":"Book"');
+    expect(privateBooksHtml).not.toContain('999');
+    expect(capturedBookSvgs).toHaveLength(1);
+    expect(capturedBookSvgs[0]).not.toContain('data:image/');
+    expect(capturedBookSvgs[0]).not.toContain('999');
+  });
 });

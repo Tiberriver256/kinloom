@@ -3,12 +3,8 @@ import { useMemo, useState } from 'react';
 import { ArchivalLightbox } from '../../components/ArchivalLightbox.js';
 import { ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { cx } from '../../lib/cx.js';
-import type {
-  UiCreateRecipePayload,
-  UiRecipeDetail,
-  UiRecipePhoto,
-  UiUpdateRecipePayload,
-} from '../../lib/recipesModel.js';
+import type { UiCreateRecipePayload, UiUpdateRecipePayload } from '../../lib/recipes/apiSchemas.js';
+import type { UiRecipeDetail, UiRecipePhoto } from '../../lib/recipes/schemas.js';
 import { RecipeIngredientsFieldset, RecipeStepsFieldset } from './RecipeEditorListsFieldsets.js';
 import {
   RecipeDetailsFieldset,

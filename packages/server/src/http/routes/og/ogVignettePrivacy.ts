@@ -3,6 +3,7 @@ import {
   collectLivingEventMediaUrls,
   getMediaPersonIds,
   isOgPersonRedacted,
+  isSafeSameOriginRelativePath,
   type KinloomSiteConfig,
   type MediaItem,
   type MediaStore,
@@ -310,4 +311,37 @@ export async function resolveReadingScanVignetteDataUri(params: {
     }
   }
   return null;
+}
+
+export async function resolveBookCoverVignetteDataUri(params: {
+  coverPreviewUrl: string | null | undefined;
+  mediaStore?: MediaStore | undefined;
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+}): Promise<string | undefined> {
+  const { coverPreviewUrl, mediaStore, assetHandler, origin } = params;
+  const trimmed = coverPreviewUrl?.trim();
+  if (!trimmed || !isSafeSameOriginRelativePath(trimmed)) {
+    return undefined;
+  }
+  if (mediaStore) {
+    const candidateKeys = normalizeVignetteCandidateKeys(trimmed);
+    if (candidateKeys) {
+      const fromMediaStore = await resolveFirstValidVignetteFromCandidates(
+        [candidateKeys],
+        mediaStore,
+        MAX_OG_VIGNETTE_BYTES
+      );
+      if (fromMediaStore) {
+        return fromMediaStore;
+      }
+    }
+  }
+  if (assetHandler) {
+    const fromAsset = await resolveAssetVignetteDataUri(trimmed, assetHandler, origin, MAX_OG_VIGNETTE_BYTES);
+    if (fromAsset) {
+      return fromAsset;
+    }
+  }
+  return undefined;
 }

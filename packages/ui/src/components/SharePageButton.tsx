@@ -19,6 +19,8 @@ export interface SharePageButtonProps {
   readonly className?: string | undefined;
   readonly label?: string | undefined;
   readonly targetPath?: string | undefined;
+  readonly targetPathOverride?: string | undefined;
+  readonly testId?: string | undefined;
 }
 
 const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
@@ -26,14 +28,16 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
   isLiving = false,
   className,
   label = 'Share',
-  targetPath: targetPathOverride,
+  targetPath: targetPathProp,
+  targetPathOverride,
+  testId,
 }) => {
   const { siteConfig, baseUrl, bundle } = useArchiveData();
   const location = useLocation();
   const [modalOpen, setModalOpen] = useState(false);
 
   const isPrivate = bundle?.meta.build_mode === 'private';
-  const targetPath = targetPathOverride ?? `${location.pathname}${location.search}`;
+  const targetPath = targetPathOverride ?? targetPathProp ?? `${location.pathname}${location.search}`;
   const ariaLabel = !isLiving && pageTitle ? `Share ${pageTitle}` : 'Share this page';
 
   const handleClick = () => {
@@ -66,7 +70,7 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
         type="button"
         className={buttonClassName}
         aria-label={ariaLabel}
-        data-testid="share-page-btn"
+        data-testid={testId ?? 'share-page-btn'}
         onClick={handleClick}
       >
         <svg

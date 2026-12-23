@@ -159,7 +159,7 @@ export function buildCoreOnboardingSteps(ctx: KinloomOnboardingContext): readonl
       id: 'core:viewer:open-tutorials',
       title: 'Explore the Archive Guide',
       description:
-        'Open the Archive Guide anytime from the Guide menu in the top bar for step-by-step orientation.',
+        'Open the Archive Guide anytime from the Guide or Archive menu in the top bar for step-by-step orientation.',
       roles: ['viewer'],
       order: 40,
       action: { kind: 'tutorial', chapterId: 'core-navigation-search', label: 'Open Archive Guide' },

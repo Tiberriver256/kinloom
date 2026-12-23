@@ -3,6 +3,8 @@ import {
   collectLivingNames,
   compileLivingNamePattern,
   DEFAULT_PUBLIC_SITEMAP_ROUTES,
+  type EntityLookupKey,
+  entityLookupCompositeKey,
   extractCollectionsFromEntityRows,
   fastLocaleCompare,
   isLivingOnlyNarrative,
@@ -15,6 +17,7 @@ import {
   resolveSeoCanonicalOrigin,
   type SpecialtyStory,
   SpecialtyStorySchema,
+  type StoredEntityRecord,
   type StoryManifest,
   StoryManifestSchema,
   scrubLivingNames,
@@ -170,32 +173,32 @@ export function createPublicSeoRouteHandler(
       }
     }
 
-    const hasSoftDeletedRecord = async (
-      entityType: 'person' | 'narrative',
-      id: string,
-      slug?: string
-    ): Promise<boolean> => {
-      const byId = await ports.repository.getEntity(entityType, id);
-      if (byId?.deleted_at) {
-        return true;
+    interface SitemapStoryCandidate {
+      readonly safeSlug: string;
+      readonly narrativeLookupKey: string | null;
+      readonly personLookupKey: string | null;
+    }
+
+    const candidates: SitemapStoryCandidate[] = [];
+    const lookupKeys: EntityLookupKey[] = [];
+    const seenLookupKeys = new Set<string>();
+    const confirmedSlugs = new Set<string>();
+
+    const addLookupKey = (entityType: 'narrative' | 'person', entityId: string): string => {
+      const composite = entityLookupCompositeKey(entityType, entityId);
+      if (!seenLookupKeys.has(composite)) {
+        seenLookupKeys.add(composite);
+        lookupKeys.push({ entityType, entityId });
       }
-      if (slug && ports.repository.getEntityBySlug) {
-        const bySlug = await ports.repository.getEntityBySlug(entityType, slug);
-        if (bySlug?.deleted_at) {
-          return true;
-        }
-      }
-      return false;
+      return composite;
     };
 
-    const publicSlugs: string[] = [];
-    const seenSlugs = new Set<string>();
     for (const story of loadedStories) {
       if (!story) {
         continue;
       }
       const safeSlug = story.slug.trim();
-      if (!safeSlug || seenSlugs.has(safeSlug) || !SAFE_STORY_SLUG_PATTERN.test(safeSlug)) {
+      if (!safeSlug || confirmedSlugs.has(safeSlug) || !SAFE_STORY_SLUG_PATTERN.test(safeSlug)) {
         continue;
       }
 
@@ -209,8 +212,6 @@ export function createPublicSeoRouteHandler(
         ) {
           continue;
         }
-      } else if (await hasSoftDeletedRecord('narrative', story.id, safeSlug)) {
-        continue;
       }
 
       if (livingPersonIds.has(story.personId)) {
@@ -218,11 +219,7 @@ export function createPublicSeoRouteHandler(
       }
       const storyPerson =
         activePeopleById.get(story.personId) ?? activePeopleBySlug.get(story.personId) ?? null;
-      if (storyPerson) {
-        if (!isPersonPubliclyIndexable(storyPerson, siteConfig.privacy, params.refYear)) {
-          continue;
-        }
-      } else if (await hasSoftDeletedRecord('person', story.personId, story.personId)) {
+      if (storyPerson && !isPersonPubliclyIndexable(storyPerson, siteConfig.privacy, params.refYear)) {
         continue;
       }
 
@@ -249,8 +246,48 @@ export function createPublicSeoRouteHandler(
         continue;
       }
 
-      seenSlugs.add(safeSlug);
-      publicSlugs.push(safeSlug);
+      const narrativeLookupKey = matchingNarrative ? null : addLookupKey('narrative', story.id);
+      const personLookupKey = storyPerson ? null : addLookupKey('person', story.personId);
+      if (narrativeLookupKey === null && personLookupKey === null) {
+        confirmedSlugs.add(safeSlug);
+      }
+      candidates.push({ safeSlug, narrativeLookupKey, personLookupKey });
+    }
+
+    if (candidates.length === 0) {
+      return [];
+    }
+
+    let prefetchedRecords: Map<string, StoredEntityRecord | null> | null = null;
+    if (lookupKeys.length > 0) {
+      if (ports.repository.getEntitiesBatch) {
+        prefetchedRecords = await ports.repository.getEntitiesBatch(lookupKeys);
+      } else {
+        const rows = await Promise.all(
+          lookupKeys.map((key) => ports.repository.getEntity(key.entityType, key.entityId))
+        );
+        prefetchedRecords = new Map<string, StoredEntityRecord | null>();
+        for (const [index, key] of lookupKeys.entries()) {
+          prefetchedRecords.set(entityLookupCompositeKey(key.entityType, key.entityId), rows[index] ?? null);
+        }
+      }
+    }
+
+    const publicSlugs: string[] = [];
+    const seenSlugs = new Set<string>();
+    for (const candidate of candidates) {
+      if (seenSlugs.has(candidate.safeSlug)) {
+        continue;
+      }
+      if (
+        (candidate.narrativeLookupKey !== null &&
+          prefetchedRecords?.get(candidate.narrativeLookupKey)?.deleted_at) ||
+        (candidate.personLookupKey !== null && prefetchedRecords?.get(candidate.personLookupKey)?.deleted_at)
+      ) {
+        continue;
+      }
+      seenSlugs.add(candidate.safeSlug);
+      publicSlugs.push(candidate.safeSlug);
     }
 
     if (publicSlugs.length === 0) {

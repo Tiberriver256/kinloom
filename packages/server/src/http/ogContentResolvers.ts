@@ -1,11 +1,13 @@
 import {
   type AssetHandler,
+  type BookOgFormat,
   type Clock,
   type EntityReadStore,
   extractReadingExcerpt,
   formatEvidenceTabLabel,
   isLivingOnlyNarrative,
   isOgPersonRedacted,
+  isSafeSameOriginRelativePath,
   type KinloomSiteConfig,
   type OgReadingDocumentMetadataInput,
   type OgStoryMetadataInput,
@@ -22,6 +24,8 @@ import {
   type SpecialtyStory,
   SpecialtyStorySchema,
   safeParseEntityPayload,
+  sanitizeOgBookFormat,
+  sanitizeOgBookVolume,
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
@@ -51,6 +55,8 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
       | 'loadActiveSnapshot'
     >
   >;
+
+export { sanitizeOgBookFormat, sanitizeOgBookVolume };
 
 export function sanitizeOgQueryValue(raw: string | null | undefined): string | undefined {
   if (!raw) {
@@ -534,16 +540,19 @@ export async function resolveSafeStoryForOg(params: {
  * gracefully to generic route metadata.
  */
 export async function resolvePluginOgContentForRoute(params: {
-  readonly kind: 'recipe' | string;
+  readonly kind: 'recipe' | 'books' | string;
   readonly slug: string;
+  readonly format?: BookOgFormat | undefined;
+  readonly volume?: number | undefined;
+  readonly canonicalUrl?: string | undefined;
   readonly plugins?: readonly KinloomServerPlugin[] | undefined;
   readonly ports?: KinloomServerPorts | undefined;
   readonly siteConfig: KinloomSiteConfig;
   readonly mode: 'private' | 'public';
   readonly clock?: Clock | undefined;
 }): Promise<ResolvedPluginOgContent | null> {
-  const { kind, slug, plugins, ports, siteConfig, mode, clock } = params;
-  if (!plugins || plugins.length === 0 || !ports || !slug.trim()) {
+  const { kind, slug, format, volume, canonicalUrl, plugins, ports, siteConfig, mode, clock } = params;
+  if (!plugins || plugins.length === 0 || !ports || (kind !== 'books' && !slug.trim())) {
     return null;
   }
 
@@ -581,6 +590,9 @@ export async function resolvePluginOgContentForRoute(params: {
       const resolved = await plugin.resolveOgContent?.({
         kind,
         slug,
+        ...(format ? { format } : {}),
+        ...(volume !== undefined ? { volume } : {}),
+        ...(canonicalUrl ? { canonicalUrl } : {}),
         ports,
         siteConfig,
         mode,
@@ -712,6 +724,13 @@ export async function resolvePluginOgContentForRoute(params: {
         };
       }
 
+      const safeCoverPreviewUrl =
+        !attributedPersonRedacted &&
+        resolved.coverPreviewUrl &&
+        isSafeSameOriginRelativePath(resolved.coverPreviewUrl)
+          ? resolved.coverPreviewUrl.trim()
+          : null;
+
       return {
         ...resolved,
         title: safeTitle,
@@ -721,6 +740,7 @@ export async function resolvePluginOgContentForRoute(params: {
         attributedPerson: attributedPersonRedacted ? null : attributedPerson,
         attributedPersonRedacted,
         coverMediaKey: attributedPersonRedacted ? null : (resolved.coverMediaKey ?? null),
+        ...(resolved.coverPreviewUrl !== undefined ? { coverPreviewUrl: safeCoverPreviewUrl } : {}),
         ...(safeRecipeJsonLd !== undefined ? { recipeJsonLd: safeRecipeJsonLd } : {}),
       };
     } catch {

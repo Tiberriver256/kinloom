@@ -7,7 +7,7 @@ import {
   formatDeletedCommentTombstone,
   RECIPE_COMMENT_MAX_LENGTH,
   type UiRecipeComment,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/comments.js';
 import recipeStyles from './Recipes.module.css';
 import { type CommentInteractionState, isCommentSubmitShortcut } from './recipeCommentsHelpers.js';
 

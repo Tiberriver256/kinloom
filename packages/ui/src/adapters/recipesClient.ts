@@ -1,9 +1,4 @@
 import {
-  buildRecipesListQueryString,
-  countActiveRecipeComments,
-  filterStaticRecipes,
-  parseUiCreateRecipeCommentResponse,
-  parseUiRecipeCommentsListResponse,
   parseUiRecipeDetailResponse,
   parseUiRecipeListResponse,
   parseUiRecipeMutationResponse,
@@ -11,27 +6,36 @@ import {
   parseUiRecipePhotosReorderResponse,
   parseUiRecipeStarResponse,
   parseUiRecipesByPersonResponse,
-  parseUiUpdateRecipeCommentResponse,
+} from '../lib/recipes/apiParsers.js';
+import type {
+  UiCreateRecipePayload,
+  UiRecipeDetailResponse,
+  UiRecipeListResponse,
+  UiRecipeMutationResponse,
+  UiRecipePhotoMutationResponse,
+  UiRecipePhotosReorderResponse,
+  UiRecipeStarResponse,
+  UiRecipesByPersonResponse,
+  UiUpdateRecipePayload,
+} from '../lib/recipes/apiSchemas.js';
+import {
+  buildRecipesListQueryString,
+  filterStaticRecipes,
   type RecipesListQueryParams,
+} from '../lib/recipes/catalogFilter.js';
+import {
+  countActiveRecipeComments,
+  parseUiCreateRecipeCommentResponse,
+  parseUiRecipeCommentsListResponse,
+  parseUiUpdateRecipeCommentResponse,
   type UiCreateRecipeCommentPayload,
   type UiCreateRecipeCommentResponse,
-  type UiCreateRecipePayload,
-  type UiRecipeCardSide,
   type UiRecipeComment,
   type UiRecipeCommentsListResponse,
-  type UiRecipeDetail,
-  type UiRecipeDetailResponse,
-  type UiRecipeListResponse,
-  type UiRecipeMutationResponse,
-  type UiRecipePhoto,
-  type UiRecipePhotoMutationResponse,
-  type UiRecipePhotosReorderResponse,
-  type UiRecipeStarResponse,
-  type UiRecipesByPersonResponse,
   type UiUpdateRecipeCommentPayload,
   type UiUpdateRecipeCommentResponse,
-  type UiUpdateRecipePayload,
-} from '../lib/recipesModel.js';
+} from '../lib/recipes/comments.js';
+import type { UiRecipeCardSide, UiRecipeDetail, UiRecipePhoto } from '../lib/recipes/schemas.js';
 import { ApiClientError } from './httpWiki/httpClient.js';
 import { createHttpPluginApiClient, type PluginApiClient } from './pluginApiClient.js';
 
