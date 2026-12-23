@@ -2756,6 +2756,209 @@ export function checkServerPluginHookParity(
   return violations;
 }
 
+const USER_ROLE_SCHEMA_SOURCE = 'packages/core/src/schemas/revisions.ts';
+const SECURITY_HEADERS_SOURCE = 'packages/server/src/http/securityHeaders.ts';
+const USER_ROLE_PARITY_DOCS = ['docs/admin/access-and-privacy.md', 'SECURITY.md'];
+const OG_SVG_ROUTE_PARITY_DOCS = ['SECURITY.md', 'docs/observability.md', 'docs/admin/access-and-privacy.md'];
+const OG_SVG_ROUTE_RE = /\/og\/[^\s`'"),;]+\.svg\b/i;
+const LEGACY_OG_SVG_REDIRECT_RE = /\blegacy\b/i;
+const REDIRECT_QUALIFIER_RE = /\b(?:301|redirect(?:s|ed|ing)?)\b/i;
+
+export function collectUserRoles(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, USER_ROLE_SCHEMA_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  return extractExportedStringList(source, 'UserRoleSchema');
+}
+
+function extractExportedStringConstant(source, constName) {
+  const re = new RegExp(`export\\s+const\\s+${constName}\\s*=\\s*(?:"([^"]+)"|'([^']+)')`);
+  const match = re.exec(source);
+  if (!match) {
+    return null;
+  }
+  return match[1] ?? match[2] ?? null;
+}
+
+export function collectSecurityHeaderPolicies(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, SECURITY_HEADERS_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return null;
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const objectSrcMatch = /\[\s*['"]object-src['"]\s*,\s*(?:"([^"]+)"|'([^']+)')\s*\]/.exec(source);
+  const objectSrc = objectSrcMatch ? (objectSrcMatch[1] ?? objectSrcMatch[2] ?? null) : null;
+  const mediaCsp = extractExportedStringConstant(source, 'MEDIA_CONTENT_SECURITY_POLICY');
+  const pdfMediaCsp = extractExportedStringConstant(source, 'PDF_MEDIA_CONTENT_SECURITY_POLICY');
+  const pdfFrameOptions = /['"]SAMEORIGIN['"]/.test(source) ? 'SAMEORIGIN' : null;
+  return {
+    objectSrc,
+    mediaCsp,
+    pdfMediaCsp,
+    pdfFrameOptions,
+  };
+}
+
+export function checkSecurityAndAccessDocsParity(rootDir = DEFAULT_ROOT) {
+  const violations = [];
+  const roles = collectUserRoles(rootDir);
+  const policies = collectSecurityHeaderPolicies(rootDir);
+  const contentCache = new Map();
+
+  function readDoc(relFile) {
+    if (!contentCache.has(relFile)) {
+      const absFile = path.join(rootDir, relFile);
+      contentCache.set(relFile, fs.existsSync(absFile) ? fs.readFileSync(absFile, 'utf8') : null);
+    }
+    return contentCache.get(relFile);
+  }
+
+  if (roles.length > 0) {
+    for (const relFile of USER_ROLE_PARITY_DOCS) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-security-doc',
+          file: relFile,
+          line: 1,
+          message: `Required access/security doc '${relFile}' is missing for UserRoleSchema parity verification.`,
+        });
+        continue;
+      }
+      for (const role of roles) {
+        if (!mentionsToken(content, role)) {
+          violations.push({
+            rule: 'missing-user-role-doc',
+            file: relFile,
+            line: 1,
+            message: `Doc '${relFile}' does not document UserRoleSchema role '${role}' (defined in ${USER_ROLE_SCHEMA_SOURCE}).`,
+          });
+        }
+      }
+    }
+  }
+
+  if (policies !== null) {
+    const securityContent = readDoc('SECURITY.md');
+    if (securityContent === null) {
+      violations.push({
+        rule: 'missing-security-doc',
+        file: 'SECURITY.md',
+        line: 1,
+        message: "Required security doc 'SECURITY.md' is missing for security header parity verification.",
+      });
+    } else {
+      if (policies.objectSrc) {
+        const expectedObjectSrc = `object-src ${policies.objectSrc}`;
+        if (!securityContent.includes(expectedObjectSrc)) {
+          violations.push({
+            rule: 'stale-security-header-doc',
+            file: 'SECURITY.md',
+            line: 1,
+            message: `SECURITY.md must document '${expectedObjectSrc}' to match ${SECURITY_HEADERS_SOURCE}.`,
+          });
+        }
+
+        const lines = securityContent.split(/\r?\n/);
+        let activeFence = null;
+        for (let idx = 0; idx < lines.length; idx += 1) {
+          const line = lines[idx];
+          if (activeFence) {
+            if (isFenceClose(line, activeFence)) {
+              activeFence = null;
+            }
+            continue;
+          }
+          const open = parseFenceOpen(line);
+          if (open) {
+            activeFence = open;
+            continue;
+          }
+          const objectSrcDirectiveRe = /\bobject-src\s+('[^']+'|[A-Za-z0-9:*./-]+)/g;
+          let match;
+          while ((match = objectSrcDirectiveRe.exec(line)) !== null) {
+            const documentedValue = match[1];
+            if (documentedValue !== policies.objectSrc) {
+              violations.push({
+                rule: 'stale-security-header-doc',
+                file: 'SECURITY.md',
+                line: idx + 1,
+                message: `SECURITY.md states 'object-src ${documentedValue}', but ${SECURITY_HEADERS_SOURCE} sets '${expectedObjectSrc}'.`,
+              });
+            }
+          }
+        }
+      }
+
+      if (policies.mediaCsp && !securityContent.includes(policies.mediaCsp)) {
+        violations.push({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 1,
+          message: `SECURITY.md must document media CSP '${policies.mediaCsp}' from ${SECURITY_HEADERS_SOURCE}.`,
+        });
+      }
+
+      if (policies.pdfMediaCsp && !securityContent.includes(policies.pdfMediaCsp)) {
+        violations.push({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 1,
+          message: `SECURITY.md must document PDF media CSP exception '${policies.pdfMediaCsp}' from ${SECURITY_HEADERS_SOURCE}.`,
+        });
+      }
+
+      if (policies.pdfFrameOptions && !mentionsToken(securityContent, policies.pdfFrameOptions)) {
+        violations.push({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 1,
+          message: `SECURITY.md must document PDF framing header '${policies.pdfFrameOptions}' from ${SECURITY_HEADERS_SOURCE}.`,
+        });
+      }
+    }
+  }
+
+  for (const relFile of OG_SVG_ROUTE_PARITY_DOCS) {
+    const content = readDoc(relFile);
+    if (content === null) {
+      continue;
+    }
+    const lines = content.split(/\r?\n/);
+    let activeFence = null;
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+      if (OG_SVG_ROUTE_RE.test(line)) {
+        const isQualifiedLegacyRedirect =
+          LEGACY_OG_SVG_REDIRECT_RE.test(line) && REDIRECT_QUALIFIER_RE.test(line);
+        if (!isQualifiedLegacyRedirect) {
+          violations.push({
+            rule: 'stale-og-svg-route',
+            file: relFile,
+            line: idx + 1,
+            message: `Doc '${relFile}' lists a stale '/og/*.svg' route without qualifying it as a legacy 301 redirect. Use '/og/person/:id.png' as the canonical route.`,
+          });
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
@@ -2767,6 +2970,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const cliInventoryViolations = checkCliInventoryParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
+  const securityAndAccessViolations = checkSecurityAndAccessDocsParity(rootDir);
   const adminRunbookViolations = checkAdminRunbookParity(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
@@ -2781,6 +2985,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...cliInventoryViolations,
     ...hubCoverageViolations,
     ...companionGuideViolations,
+    ...securityAndAccessViolations,
     ...adminRunbookViolations,
     ...snippetResult.violations,
   ];

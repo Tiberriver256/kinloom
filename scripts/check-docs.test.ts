@@ -10,9 +10,11 @@ import {
   checkDocsHubCoverage,
   checkMarkdownLinks,
   checkPluginRegistryParity,
+  checkSecurityAndAccessDocsParity,
   checkServerPluginHookParity,
   checkSyntheticEmailDomains,
   collectArchitectureRuleIds,
+  collectCheckedDocFiles,
   collectCheckGates,
   collectCliBookSubcommands,
   collectCliEmbeddedGuides,
@@ -21,7 +23,9 @@ import {
   collectCorePackageExports,
   collectPluginRegistries,
   collectPluginSdkExports,
+  collectSecurityHeaderPolicies,
   collectServerPluginContractMembers,
+  collectUserRoles,
   collectVerifyHelpSpec,
   collectVitestProjects,
   collectWorkspaceInventory,
@@ -1226,5 +1230,141 @@ describe('scripts/check-docs.mjs', () => {
     );
     expect(routeContract?.members).toContain('csrfExempt');
     expect(checkServerPluginHookParity(repoRoot)).toEqual([]);
+  });
+
+  it('includes SECURITY.md in collectCheckedDocFiles and checks its relative links', () => {
+    const repoDir = createTempRepo({
+      'README.md': '# Home\n',
+      'SECURITY.md': ['# Security', 'Broken link: [Missing](docs/missing.md)'].join('\n'),
+    });
+
+    expect(collectCheckedDocFiles(repoDir)).toContain('SECURITY.md');
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        rule: 'broken-relative-link',
+        file: 'SECURITY.md',
+        line: 2,
+      })
+    );
+  });
+
+  it('passes security and access doc parity when roles, CSP headers, and canonical OG PNG routes match (allowing explicit legacy .svg redirects)', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/revisions.ts':
+        "export const UserRoleSchema = z.enum(['admin', 'editor', 'viewer']);\n",
+      'packages/server/src/http/securityHeaders.ts': [
+        'const BASE_CSP_DIRECTIVES = [',
+        "  ['object-src', \"'self'\"],",
+        '] as const;',
+        'export const MEDIA_CONTENT_SECURITY_POLICY = "default-src \'none\'; sandbox";',
+        "export const PDF_MEDIA_CONTENT_SECURITY_POLICY = \"default-src 'none'; frame-ancestors 'self'\";",
+        "headers.set('x-frame-options', allowSameOriginPdfFrame ? 'SAMEORIGIN' : 'DENY');",
+      ].join('\n'),
+      'docs/admin/access-and-privacy.md': ['# Access control', 'Roles: `viewer`, `editor`, `admin`.'].join(
+        '\n'
+      ),
+      'SECURITY.md': [
+        '# Security policy',
+        'Open Graph cards (`/og/person/:id.png`; legacy `/og/*.svg` paths issue a `301` redirect on public archives).',
+        'Roles: enrolled `viewer`, `editor`, and `admin` accounts.',
+        "CSP: `object-src 'self'`, media `default-src 'none'; sandbox`, PDF `default-src 'none'; frame-ancestors 'self'` with `X-Frame-Options: SAMEORIGIN`.",
+      ].join('\n'),
+      'docs/README.md': '# Docs\n- [Observability](observability.md)\n',
+      'docs/observability.md': ['# Observability', 'Templates include `/og/person/:id.png`.'].join('\n'),
+    });
+
+    expect(collectUserRoles(repoDir)).toEqual(['admin', 'editor', 'viewer']);
+    expect(collectSecurityHeaderPolicies(repoDir)).toEqual({
+      objectSrc: "'self'",
+      mediaCsp: "default-src 'none'; sandbox",
+      pdfMediaCsp: "default-src 'none'; frame-ancestors 'self'",
+      pdfFrameOptions: 'SAMEORIGIN',
+    });
+    expect(checkSecurityAndAccessDocsParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags omitted viewer role, stale object-src none or missing PDF CSP, and unqualified /og/person/:id.svg claims', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/revisions.ts':
+        "export const UserRoleSchema = z.enum(['admin', 'editor', 'viewer']);\n",
+      'packages/server/src/http/securityHeaders.ts': [
+        'const BASE_CSP_DIRECTIVES = [',
+        "  ['object-src', \"'self'\"],",
+        '] as const;',
+        'export const MEDIA_CONTENT_SECURITY_POLICY = "default-src \'none\'; sandbox";',
+        "export const PDF_MEDIA_CONTENT_SECURITY_POLICY = \"default-src 'none'; frame-ancestors 'self'\";",
+        "headers.set('x-frame-options', allowSameOriginPdfFrame ? 'SAMEORIGIN' : 'DENY');",
+      ].join('\n'),
+      'docs/admin/access-and-privacy.md': [
+        '# Access control',
+        'Roles: `invite_viewer`, `editor`, and `admin`.',
+      ].join('\n'),
+      'SECURITY.md': [
+        '# Security policy',
+        'Open Graph cards (`/og/person/:id.svg`) enforce privacy.',
+        'Roles: invited viewers, `editor`, and `admin`.',
+        "CSP: `object-src 'none'` and media `default-src 'none'; sandbox` with `X-Frame-Options: DENY`.",
+      ].join('\n'),
+      'docs/observability.md': [
+        '# Observability',
+        'Normalized route templates include `/og/person/:id.svg`.',
+      ].join('\n'),
+    });
+
+    const violations = checkSecurityAndAccessDocsParity(repoDir);
+    expect(violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: 'missing-user-role-doc',
+          file: 'docs/admin/access-and-privacy.md',
+        }),
+        expect.objectContaining({
+          rule: 'missing-user-role-doc',
+          file: 'SECURITY.md',
+        }),
+        expect.objectContaining({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 1,
+        }),
+        expect.objectContaining({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 4,
+        }),
+        expect.objectContaining({
+          rule: 'stale-og-svg-route',
+          file: 'SECURITY.md',
+          line: 2,
+        }),
+        expect.objectContaining({
+          rule: 'stale-og-svg-route',
+          file: 'docs/observability.md',
+          line: 2,
+        }),
+      ])
+    );
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations.length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('passes live security and access doc parity on the repository', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    expect(collectCheckedDocFiles(repoRoot)).toContain('SECURITY.md');
+    expect(collectUserRoles(repoRoot)).toEqual(['admin', 'editor', 'viewer']);
+    expect(collectSecurityHeaderPolicies(repoRoot)).toEqual({
+      objectSrc: "'self'",
+      mediaCsp: "default-src 'none'; sandbox",
+      pdfMediaCsp: "default-src 'none'; frame-ancestors 'self'",
+      pdfFrameOptions: 'SAMEORIGIN',
+    });
+    expect(checkSecurityAndAccessDocsParity(repoRoot)).toEqual([]);
   });
 });
