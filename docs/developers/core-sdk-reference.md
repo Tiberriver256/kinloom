@@ -400,6 +400,22 @@ The calendar module (`packages/core/src/calendar/`) extracts recurring annual hi
 | `escapeIcsText` | `(value: string) => string` | Escapes RFC 5545 text characters (`\`, `;`, `,`, and newlines). |
 | `foldIcsLine` | `(line: string) => string` | Folds a single ICS content line at 75 UTF-8 octets on code-point boundaries. |
 
+## Podcast episode extraction, chapters, transcripts, and RSS serialization
+
+The podcast modules (`packages/core/src/podcast/extractEpisodes.ts`, `packages/core/src/podcast/chaptersAndTranscripts.ts`, and `packages/core/src/podcast/serializeRss.ts`) extract deceased-only podcast episodes, build Podcasting 2.0 JSON Chapters v1.2.0 and synced WebVTT or plain-text transcripts, and serialize RSS 2.0 + iTunes + Podcast Index XML. See [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md) for the server HTTP contract and R2 enclosure hydration behavior.
+
+> **Warning:** `extractPodcastEpisodes()` and `extractPodcastChaptersAndTranscripts()` accept raw `people`, `narratives`, and `stories` collections so `resolveEffectiveLiving()` and `compileLivingNamePattern()` see all living relatives' names before redaction. Both functions fail closed in `'public'` and `'private'` modes (excluding living-linked episodes and scrubbing living names from titles, descriptions, chapter titles, WebVTT cues, and plain-text transcripts), but spoken audio files are not automatically redubbed.
+
+| Function or constant | Signature summary | Description |
+| --- | --- | --- |
+| `PODCAST_EPISODE_KINDS` | `readonly ['biography', 'family_story', 'memoir', 'documentary']` | Supported podcast episode categories (`research_note` narratives are excluded). |
+| `extractPodcastEpisodes` | `(input: ExtractPodcastEpisodesInput) => PodcastEpisode[]` | Extracts deceased-only narrated episodes with living-name scrubbing and media key normalization. |
+| `extractPodcastChaptersAndTranscripts` | `(input: ExtractPodcastEpisodesInput) => PodcastChaptersAndTranscriptsResult` | Builds token-independent documentary chapters (`PodcastChapterRecord[]`) and WebVTT or plain-text transcripts. |
+| `serializePodcastChaptersJson` | `(chapters, { siteOrigin, token? }) => PodcastChaptersDocument` | Emits Podcasting 2.0 JSON Chapters v1.2.0 (`PODCAST_CHAPTERS_SPEC_VERSION = '1.2.0'`) with per-request tokenized `img` URLs. |
+| `buildDocumentaryWebVtt` | `(story: DocumentaryStory, livingPattern: RegExp \| null) => string \| null` | Formats timestamped documentary beats into scrubbed `WEBVTT` (`text/vtt`) cues. |
+| `buildNarrativePlainTextTranscript` | `(narrative: Narrative, livingPattern: RegExp \| null) => string \| null` | Strips Markdown from `narrative.body_md` and scrubs living names for `text/plain` transcripts. |
+| `serializePodcastFeedXml` | `(episodes, options: SerializePodcastFeedOptions) => string` | Serializes RSS 2.0 + iTunes + Podcast Index XML with `<podcast:locked>yes</podcast:locked>`, `<itunes:block>yes</itunes:block>`, `<itunes:image>`, `<podcast:chapters>`, and `<podcast:transcript>`. |
+
 ## SSRF IPv4 and IPv6 reserved-range classification
 
 The SSRF IP policy module (`packages/core/src/ssrfIpPolicy.ts`) provides runtime-agnostic IPv4 and IPv6 literal parsing and reserved CIDR classification with zero Node-only dependencies, shared across `@kinloom/book-backend-cloudflare-container`, `@kinloom/server`, and `@kinloom/cli`.
@@ -494,6 +510,7 @@ The SEO module (`packages/core/src/seo.ts`, re-exported from `@kinloom/core`) pr
 | `buildRecipeJsonLd` | Function | Builds a Schema.org `Recipe` JSON-LD object with ISO-8601 durations, `HowToStep` instructions, and fail-closed `author` redaction. |
 | `buildArticleJsonLd` | Function | Builds a Schema.org `Article` JSON-LD object for an illustrated story with living-name scrubbing and fail-closed `author`/`about` redaction, returning `null` when redacted. |
 | `buildBookJsonLd` | Function | Builds a Schema.org `Book` JSON-LD object for `/books` using pre-filtered public manifest metadata, suppressing manifest-derived fields when `edition === 'private'`. |
+| `buildPodcastSeriesJsonLd` | Function | Builds a Schema.org `PodcastSeries` JSON-LD object for a public `/podcast` route with eligible deceased-only episodes (rejecting tokenized `?token=` RSS feeds), returning `null` when empty. |
 | `buildRouteJsonLd` | Function | Dispatches by `SeoRouteDescriptor` (`person`, `place`, `recipe`, `story`, or directory routes) and falls back to `WebSite` JSON-LD whenever an entity is missing or redacted. |
 
 ### Generating canonical links, sitemaps, and XSS-safe JSON-LD
@@ -595,6 +612,7 @@ console.log(indexableCount, sitemapXml.includes('/person/sidney-jones'), canonic
 - [Kinloom plugin authoring guide](plugin-authoring.md) for building a full-stack plugin across server, worker, UI, and CLI surfaces.
 - [Testing and publishing Kinloom plugins](testing-and-publishing-plugins.md) for Vitest fixture patterns and npm package publishing requirements.
 - [Access Control and Privacy](../admin/access-and-privacy.md) for instance-level authentication and living-person redaction policies.
+- [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md) for `/api/podcast/*` routes, RSS/Podcasting 2.0 tags, and podcast privacy checks.
 - [Kinloom ubiquitous language](../ubiquitous-language.md) for canonical genealogy, GPS source, and archive terminology.
 
 ## Troubleshooting
