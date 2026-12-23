@@ -7,7 +7,8 @@ import {
   type Person,
   type Place,
 } from '@kinloom/core';
-import { restoreNordicPlaceDiacritics, typographize } from './bookFormatting.js';
+import { restoreNordicPlaceDiacritics } from './bookArchivalText.js';
+import { typographize } from './bookTypography.js';
 import type { RedactedBookArchive } from './privacyGate.js';
 import type { BookTrimPresetId } from './types.js';
 

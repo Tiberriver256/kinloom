@@ -1,42 +1,50 @@
 import type { KinloomSiteConfig, MediaItem, Person, Place, SourceRecord } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
-  bindNonBreakingJoins,
-  buildPersonIndexName,
   cleanArchivalProvenance,
   cleanPersonDisplayName,
   cleanPlateTitle,
   compressPageRanges,
-  createBookCitationRegistry,
-  formatArchivalDate,
-  formatBindingProse,
-  formatConfidenceBadge,
-  formatCoordinates,
-  formatEvidenceExplainedSource,
-  formatInlineProofCaption,
-  formatLongProseDate,
-  formatPaperStockProse,
   formatUniquePlateMeta,
+} from './bookArchivalText.js';
+import {
+  createBookCitationRegistry,
+  formatEvidenceExplainedSource,
   isDraftPlaceholderSource,
-  isRenderableImageUri,
+} from './bookCitations.js';
+import {
+  formatInlineProofCaption,
   normalizeSingleNewlineMarkdownParagraphs,
-  pluralize,
   renderMarkdownBlocksWithProofs,
-  sanitizePortraitRailText,
   splitOversizedOpeningMarkdownParagraph,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
-  toRomanLower,
-  toRomanUpper,
   trimTextToClauseBoundary,
-  typographize,
-} from './bookFormatting.js';
+} from './bookMarkdownProofs.js';
+import {
+  buildPersonIndexName,
+  formatConfidenceBadge,
+  isRenderableImageUri,
+  sanitizePortraitRailText,
+} from './bookPersonFormatting.js';
 import {
   renderAhnentafelPedigreeChartSvg,
   renderBookMigrationAtlasSvg,
   renderBookTimelineSvg,
 } from './bookPlates.js';
 import { buildBookInteriorCss, renderBookCoverHtml } from './bookStyles.js';
+import {
+  bindNonBreakingJoins,
+  formatArchivalDate,
+  formatBindingProse,
+  formatCoordinates,
+  formatLongProseDate,
+  formatPaperStockProse,
+  pluralize,
+  toRomanLower,
+  toRomanUpper,
+  typographize,
+} from './bookTypography.js';
 import { compileArchivalBook } from './compiler.js';
 import { computeCoverDimensionsOffline, computeInteriorGeometry } from './geometry.js';
 import {
