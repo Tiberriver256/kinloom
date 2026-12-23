@@ -1,10 +1,4 @@
-import {
-  type KinloomSiteConfig,
-  type KinloomTutorialChapterInput,
-  type Narrative,
-  type Person,
-  resolveEffectiveLiving,
-} from '@kinloom/core';
+import type { KinloomTutorialChapterInput, Person } from '@kinloom/core';
 import type React from 'react';
 import { initialsOf, resolveAssetUrl } from '../components/Atoms.js';
 import {
@@ -22,9 +16,15 @@ import {
   type NarrativeAudioPluginOptions,
   NarrativeAudioProvider,
   type NarrativeAudioTrackMeta,
+  NarrativeAudioUrlHydrator,
   resolveNarrativeAudioLabels,
 } from './narrativeAudio/audioContext.js';
 import { NarrativeAudioDock, NarrativeAudioMarginBar } from './narrativeAudio/NarrativeAudioPlayers.js';
+import {
+  isNarrativePersonLiving,
+  readNarrativeAudioMeta,
+  resolveNarrativeAudioKind,
+} from './narrativeAudio/narrativeAudioShare.js';
 import type {
   KinloomOnboardingContext,
   KinloomOnboardingStep,
@@ -45,111 +45,11 @@ export type {
 export {
   buildNarrativeAudioDownload,
   extractAudioExtension,
+  readNarrativeAudioMeta,
+  resolveNarrativeAudioKind,
   resolveNarrativeAudioLabels,
   sanitizeAudioFilenameStem,
 };
-
-function asPositiveFiniteNumber(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-    return value;
-  }
-  return undefined;
-}
-
-function asNonEmptyString(value: unknown): string | undefined {
-  if (typeof value === 'string' && value.trim().length > 0) {
-    return value.trim();
-  }
-  return undefined;
-}
-
-/**
- * Resolves the display narrative kind for audio narration controls from explicit `narrative.kind`,
- * falling back to `subject_person_id` / single-person biography heuristics when `kind` is omitted.
- */
-export function resolveNarrativeAudioKind(
-  narrative: Narrative,
-  person: Person | undefined
-): NarrativeAudioKind {
-  if (
-    narrative.kind === 'biography' ||
-    narrative.kind === 'family_story' ||
-    narrative.kind === 'research_note' ||
-    narrative.kind === 'memoir'
-  ) {
-    return narrative.kind;
-  }
-  if (person && narrative.subject_person_id === person.id) {
-    return 'biography';
-  }
-  if (
-    person &&
-    narrative.subject_person_id === undefined &&
-    narrative.person_ids.length === 1 &&
-    narrative.person_ids[0] === person.id
-  ) {
-    return 'biography';
-  }
-  return 'family_story';
-}
-
-/**
- * Extracts validated `narrative_audio` metadata from `narrative.extensions`.
- * Returns `null` if the narrative has no attached narration audio.
- */
-export function readNarrativeAudioMeta(narrative: Narrative | undefined): NarrativeAudioTrackMeta | null {
-  if (!narrative?.extensions) {
-    return null;
-  }
-  const extensions = narrative.extensions as {
-    readonly narrative_audio?: unknown;
-    readonly audio?: unknown;
-  };
-  const raw = extensions.narrative_audio ?? extensions.audio;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return null;
-  }
-  const record = raw as {
-    readonly file?: unknown;
-    readonly duration_seconds?: unknown;
-    readonly editor_notes_start_seconds?: unknown;
-    readonly label?: unknown;
-    readonly story_voice?: unknown;
-    readonly notes_voice?: unknown;
-  };
-  const file = asNonEmptyString(record.file);
-  if (!file) {
-    return null;
-  }
-  const durationSeconds = asPositiveFiniteNumber(record.duration_seconds);
-  const notesStart = asPositiveFiniteNumber(record.editor_notes_start_seconds);
-  const label = asNonEmptyString(record.label);
-  return {
-    file,
-    duration_seconds: durationSeconds,
-    editor_notes_start_seconds:
-      notesStart !== undefined && (durationSeconds === undefined || notesStart < durationSeconds)
-        ? notesStart
-        : undefined,
-    story_voice: asNonEmptyString(record.story_voice),
-    notes_voice: asNonEmptyString(record.notes_voice),
-    ...(label !== undefined ? { label } : {}),
-  };
-}
-
-function isLivingPerson(
-  person: Person | undefined,
-  privacy?: Partial<KinloomSiteConfig['privacy']> | undefined
-): boolean {
-  if (!person) {
-    return false;
-  }
-  if (person.is_living || person.full_name.trim().toLowerCase() === 'living') {
-    return true;
-  }
-  const referenceYear = privacy?.referenceYear ?? new Date().getUTCFullYear();
-  return resolveEffectiveLiving(person, privacy, referenceYear);
-}
 
 const NARRATIVE_AUDIO_DOCS = {
   id: 'docs-narrative-audio-ui',
@@ -186,7 +86,7 @@ function findFirstNarratedPublicPerson(ctx: Pick<KinloomOnboardingContext, 'bund
   const candidates: Person[] = [];
   for (const personId of narratedPersonIds) {
     const person = peopleById.get(personId);
-    if (person && !isLivingPerson(person)) {
+    if (person && !isNarrativePersonLiving(person)) {
       candidates.push(person);
     }
   }
@@ -204,7 +104,7 @@ export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions 
 
   const renderNarrativeHeader = (ctx: KinloomUiPluginSlotContext): React.ReactNode => {
     const privacy = ctx.siteConfig?.privacy;
-    if (!ctx.narrative || isLivingPerson(ctx.person, privacy)) {
+    if (!ctx.narrative || isNarrativePersonLiving(ctx.person, privacy)) {
       return null;
     }
     const meta = readNarrativeAudioMeta(ctx.narrative);
@@ -212,7 +112,7 @@ export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions 
       return null;
     }
     const rawPortrait = ctx.person ? (ctx.person.thumb_url ?? ctx.person.portrait_url ?? null) : null;
-    const isVerifiedDeceasedPerson = Boolean(ctx.person && !isLivingPerson(ctx.person, privacy));
+    const isVerifiedDeceasedPerson = Boolean(ctx.person && !isNarrativePersonLiving(ctx.person, privacy));
     const track: ActiveNarrativeAudioTrack = {
       narrativeId: ctx.narrative.id,
       narrativeSlug: ctx.narrative.slug,
@@ -252,7 +152,15 @@ export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions 
     provider: NarrativeAudioProvider,
     slots: {
       narrativeHeader: renderNarrativeHeader,
-      appShell: () => <NarrativeAudioDock onboardingStepId={listenStepId} />,
+      appShell: () => (
+        <>
+          <NarrativeAudioUrlHydrator
+            defaultStoryVoice={defaultStoryVoice}
+            defaultNotesVoice={defaultNotesVoice}
+          />
+          <NarrativeAudioDock onboardingStepId={listenStepId} />
+        </>
+      ),
     },
     getOnboardingSteps(ctx: KinloomOnboardingContext): readonly KinloomOnboardingStep[] {
       const targetPerson = findFirstNarratedPublicPerson(ctx);

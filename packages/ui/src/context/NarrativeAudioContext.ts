@@ -1,0 +1,62 @@
+import { createContext, useContext } from 'react';
+
+export type NarrativeAudioKind = 'biography' | 'family_story' | 'research_note' | 'memoir';
+
+export interface NarrativeAudioLabels {
+  readonly marginLabel: string;
+  readonly dockLabel: string;
+  readonly returnLabel: string;
+}
+
+export interface NarrativeAudioTrackMeta {
+  readonly file: string;
+  readonly duration_seconds?: number | undefined;
+  readonly editor_notes_start_seconds?: number | undefined;
+  readonly story_voice?: string | undefined;
+  readonly notes_voice?: string | undefined;
+  readonly label?: string | undefined;
+}
+
+export interface ActiveNarrativeAudioTrack {
+  readonly narrativeId: string;
+  readonly narrativeSlug?: string | null;
+  readonly narrativeTitle: string;
+  readonly narrativeKind: NarrativeAudioKind;
+  readonly customLabel?: string | null;
+  readonly personName: string | null;
+  readonly personSlug: string | null;
+  readonly personInitials: string;
+  readonly src: string;
+  readonly duration: number | null;
+  readonly editorNotesStart: number | null;
+  readonly storyVoice: string;
+  readonly notesVoice: string;
+  readonly artworkUrl?: string | null | undefined;
+  readonly isLivingSubject?: boolean | undefined;
+}
+
+export interface NarrativeAudioContextValue {
+  readonly activeTrack: ActiveNarrativeAudioTrack | null;
+  readonly isPlaying: boolean;
+  readonly playbackError: string | null;
+  readonly currentTime: number;
+  readonly duration: number;
+  readonly playbackRate: number;
+  readonly toggleTrack: (track: ActiveNarrativeAudioTrack) => void;
+  readonly togglePlayPause: () => void;
+  readonly seek: (seconds: number) => void;
+  readonly seekTrack: (track: ActiveNarrativeAudioTrack, seconds: number, autoPlay?: boolean) => void;
+  readonly skip: (deltaSeconds: number) => void;
+  readonly cycleSpeed: () => void;
+  readonly dismiss: () => void;
+}
+
+/**
+ * Shared React context seam between core UI routes (e.g. `/podcast`) and the narrative audio plugin.
+ * Living-person privacy filtering is enforced by callers before constructing `ActiveNarrativeAudioTrack`.
+ */
+export const NarrativeAudioContext = createContext<NarrativeAudioContextValue | null>(null);
+
+export function useNarrativeAudio(): NarrativeAudioContextValue | null {
+  return useContext(NarrativeAudioContext);
+}

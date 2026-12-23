@@ -492,6 +492,15 @@ export async function resolveDynamicOgCardSvg(params: {
         mode,
         clock,
       });
+    case 'podcast':
+      return {
+        svg: renderStaticSectionCardSvg(
+          siteConfig,
+          'Family Podcast',
+          'Narrated biographies and family stories'
+        ),
+        renderSvgWithoutVignette: null,
+      };
     case 'recipe':
       return renderRecipeOgCardSvg({
         slug: parsed.slug,
