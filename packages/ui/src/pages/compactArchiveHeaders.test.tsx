@@ -555,14 +555,19 @@ describe('Compact archive headers and top bar disclosures', () => {
       });
       expect(container.querySelector('.evidence-legend-panel')).toBeNull();
 
-      // Resizing to desktop restores all five banner metrics and inline panel semantics
+      // Resizing to desktop keeps the single citation metrics line with inline legend toggle and inline panel semantics
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
       act(() => {
         window.dispatchEvent(new Event('resize'));
       });
       const desktopMetrics = banner?.querySelector('.evidence-banner-metrics');
-      expect(desktopMetrics?.textContent).toContain('cataloged source');
-      expect(desktopMetrics?.textContent).toContain('needing citation');
+      expect(desktopMetrics).not.toBeNull();
+      expect(desktopMetrics?.textContent).toContain('page/roll citation');
+      expect(desktopMetrics?.textContent).toContain('linked record scan');
+      expect(desktopMetrics?.textContent).not.toContain('cataloged source');
+      expect(desktopMetrics?.textContent).not.toContain('photo');
+      expect(desktopMetrics?.textContent).not.toContain('needing citation');
+      expect(desktopMetrics?.querySelector('button.evidence-legend-toggle')).not.toBeNull();
       expect(banner?.querySelector('.evidence-banner-mobile-bar')).toBeNull();
       expect(
         banner?.querySelector('.evidence-banner-side .evidence-source-reader-btn')?.textContent?.trim()
