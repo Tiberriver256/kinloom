@@ -6,7 +6,7 @@ import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../componen
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { cx } from '../../lib/cx.js';
-import type { UiRecipeDetailResponse } from '../../lib/recipesModel.js';
+import type { UiRecipeDetailResponse } from '../../lib/recipes/apiSchemas.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
 import { RecipeEditorForm } from './RecipeEditorForm.js';
 import recipeStyles from './Recipes.module.css';

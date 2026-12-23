@@ -141,7 +141,7 @@ function extractPluginRoutePrefixes(): string[] {
     },
     {
       pluginFile: 'recipesPlugin.tsx',
-      modelFile: 'recipesModel.ts',
+      modelFile: 'recipes/catalogFilter.ts',
       constantName: 'DEFAULT_RECIPES_ROUTE_BASE',
     },
     {

@@ -3,11 +3,8 @@ import { ArchivalModal } from '../../components/ArchivalPrimitives.js';
 import { ArchivalImage } from '../../components/Atoms.js';
 import { cx } from '../../lib/cx.js';
 import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
-import {
-  UI_RECIPE_CARD_SIDE_LABELS,
-  type UiRecipePhoto,
-  type UiRecipeVersionConflictDetails,
-} from '../../lib/recipesModel.js';
+import type { UiRecipeVersionConflictDetails } from '../../lib/recipes/apiSchemas.js';
+import { UI_RECIPE_CARD_SIDE_LABELS, type UiRecipePhoto } from '../../lib/recipes/schemas.js';
 import { formatRecipePhotoAlt } from './culinaryFormat.js';
 import recipeStyles from './Recipes.module.css';
 

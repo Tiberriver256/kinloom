@@ -20,7 +20,8 @@ import {
 } from '../components/ArchivalPrimitives.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinloomApp } from '../KinloomApp.js';
-import type { UiRecipeComment, UiRecipeDetail, UiRecipePhoto } from '../lib/recipesModel.js';
+import type { UiRecipeComment } from '../lib/recipes/comments.js';
+import type { UiRecipeDetail, UiRecipePhoto } from '../lib/recipes/schemas.js';
 import { KinloomPluginProvider, useKinloomPluginContext, useKinloomPlugins } from './PluginContext.js';
 import { IndexRecipesWidget, PersonRecipesSlot } from './recipes/RecipeSlots.js';
 import { useRecipesPlugin } from './recipes/RecipesContext.js';

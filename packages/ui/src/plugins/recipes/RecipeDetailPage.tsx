@@ -11,7 +11,7 @@ import { SharePageButton } from '../../components/SharePageButton.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx } from '../../lib/cx.js';
-import type { UiRecipeDetailResponse } from '../../lib/recipesModel.js';
+import type { UiRecipeDetailResponse } from '../../lib/recipes/apiSchemas.js';
 import { RecipeCommentsSection } from './RecipeCommentsSection.js';
 import {
   RecipeDeleteConfirmModal,
