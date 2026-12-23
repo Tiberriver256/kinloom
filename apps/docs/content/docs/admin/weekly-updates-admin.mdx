@@ -1,6 +1,6 @@
 ---
 title: Configure Weekly Family Updates emails
-description: Configure Weekly Family Updates Email schedule, delivery provider, sender details, AI research policy, and write-only secret keys.
+description: Configure Weekly Family Updates Email schedule, provider, sender details, preview emails, and send digests from Site Administration.
 part: 5
 audience: Administrators
 optionalFeature: true
@@ -10,7 +10,7 @@ screenshot: admin-weekly-updates.png
 
 # Configure Weekly Family Updates emails
 
-Configure the weekly family summary email schedule, delivery provider, sender details, AI research batch policy, and write-only service keys from the **Weekly Family Updates Email** settings card.
+Configure the weekly family summary email schedule, delivery provider, sender details, AI research batch policy, and write-only service keys from the **Weekly Family Updates Email** settings card and editorial desk.
 
 <OptionalFeature label="Optional archive feature. Appears under Plugins & Publishing when installed; ask your site host to enable it if missing." />
 
@@ -24,6 +24,18 @@ Configure the weekly family summary email schedule, delivery provider, sender de
 4. Set **AI research batch policy** to `require_review` (default, holds unreviewed AI research batches until an editor marks them reviewed) or `include_all`.
 5. Select **Set** or **Replace** to store a write-only secret from the table below, or select **Clear** to remove an optional one.
 6. Select **Save Weekly Family Updates Email Settings** to apply your changes, or **Reset Changes** to discard unsaved edits.
+
+## Preview, inspect runs, and send weekly updates
+
+Below plugin settings under **Plugins & Publishing**, the **Weekly Family Updates Email** editorial desk lets site administrators review and send summaries:
+
+1. Switch between the **Light**, **Dark**, and **Plain Text** preview tabs to inspect the rendered message and subject line.
+2. Review **Recent Delivery Runs** in the side column to check scheduled and manual delivery history and recipient counts.
+3. Select **Refresh Preview** after publishing new archive edits to reload the latest draft and diagnostics.
+4. Select **Send Test Email** to deliver a test copy to your own administrator email address.
+5. Select **Send This Week's Email** to send the weekly summary to opted-in members, or open **Force Re-send This Week** and select **Confirm Force Send** if you need to send again in the same week.
+
+Members manage their own enrollment from the home page banner or **Account menu**. Administrators cannot enroll other members' email addresses on their behalf.
 
 ## Write-only secret fields
 

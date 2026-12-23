@@ -149,6 +149,8 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
           onToggle={props.onToggleResearchEmailNotifications}
         />
 
+        {isSignedInMember && <PluginSlot name="topBarAccountPreferences" as="fragment" />}
+
         <AppearanceRadioGroup
           preference={props.preference}
           systemTheme={props.systemTheme}
