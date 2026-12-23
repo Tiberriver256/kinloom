@@ -170,7 +170,7 @@ Verify these operational invariants before publishing `dist/`:
 1. Confirm `skippedLivingPeople` matches your expected living count and zero living-person slugs or IDs appear in `dist/person/`, `dist/og/person/`, `dist/stories/`, `dist/og/story/`, or `dist/sitemap.xml`.
 2. Confirm every generated HTML file contains absolute `<link rel="canonical">`, `og:url`, and `og:image` values matching your configured `canonicalOrigin` and `baseUrl` without duplicate slashes.
 3. Confirm every generated HTML file contains an XSS-safe `<script type="application/ld+json">` tag (`WebSite`, `Person`, `Place`, `Article`, or `Recipe`) with zero living-person names or attributions.
-4. Confirm `dist/sitemap.xml` and `dist/robots.txt` exist when `canonicalOrigin` is set (`sitemapWritten: true`, `robotsWritten: true`), `dist/robots.txt` points `Sitemap:` to your canonical `sitemap.xml` URL, and `storyRoutesWritten` plus `recipeRoutesWritten` match your public story and recipe counts.
+4. Confirm `dist/sitemap.xml` and `dist/robots.txt` exist when `canonicalOrigin` is set (`sitemapWritten: true`, `robotsWritten: true`), `dist/robots.txt` points `Sitemap:` to your canonical `sitemap.xml` URL, `calendarFeedWritten` and `podcastFeedWritten` reflect whether `dist/calendar.ics` and `dist/podcast.xml` were emitted, and `storyRoutesWritten` plus `recipeRoutesWritten` match your public story and recipe counts.
 5. Confirm every PNG under `dist/og/` is `1200x630` and under `300 KB` (cards with oversized photos fall back to vignette-free SVG automatically and report the count in `vignetteFallbacks`).
 
 `--json` prints the structured `PrerenderStaticCommandResult` object for CI assertions:
