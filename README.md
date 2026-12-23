@@ -123,7 +123,7 @@ Kinloom is an eleven-workspace TypeScript monorepo (nine published packages plus
 | `packages/server` | `@kinloom/server` | Zero-Cloudflare Web-Standard Fetch HTTP router, authentication, invitations, RBAC, CSRF protection, revision ledger, byte-range media streaming, `KinloomServerPlugin` contracts, and `InMemory` test adapters. |
 | `packages/worker` | `@kinloom/worker` | Thin Cloudflare Workers adapter binding `@kinloom/server` to Cloudflare D1 SQLite and Cloudflare R2 object storage, including D1 SQL migrations. |
 | `packages/ui` | `@kinloom/ui` | Capability-driven React 19 archival explorer, Family Tree, Migration Map, Kinship Finder, Evidence & Sources browser, inline wiki editors, Admin hub, and `KinloomUiPlugin` slots. |
-| `packages/cli` | `@kinloom/cli` | Pure-TypeScript operator and research CLI covering archive lifecycle (`init`, `seed`, `sync`, `export-yaml`, `doctor`, `setup`, `welcome-guide`), 49 archival/OCR/audio commands, and 56 embedded guides (`kinloom guide`). |
+| `packages/cli` | `@kinloom/cli` | Pure-TypeScript operator and research CLI covering archive lifecycle (`init`, `seed`, `sync`, `export-yaml`, `doctor`, `setup`, `welcome-guide`), 50 archival/OCR/audio commands, and 57 embedded guides (`kinloom guide`). |
 | `examples/demo` | `@kinloom/demo` | Private static SPA showcasing the public-domain Lincoln and Todd historical archive with Vite. |
 | `apps/docs` | `@kinloom/docs` | End-user documentation guide and printable Family and Administrator PDF manuals built with React Router and Fumadocs. |
 
