@@ -12,6 +12,13 @@ import type {
 import { parseKinloomConfig } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
+  cleanArchivalCaptionText,
+  cleanArchivalProvenance,
+  compressPageRanges,
+  formatUniquePlateMeta,
+  restoreNordicPlaceDiacritics,
+} from './bookArchivalText.js';
+import {
   type GazetteerPlaceInput,
   type PhotoPlatePackInput,
   packPhotoPlateChunks,
@@ -31,20 +38,11 @@ import {
   simulateContinuationVerticalPt,
 } from './bookDataModel.js';
 import {
-  cleanArchivalCaptionText,
-  cleanArchivalProvenance,
-  compressPageRanges,
-  formatArchivalDate,
-  formatBindingProse,
   formatInlineProofCaption,
-  formatLongProseDate,
-  formatPaperStockProse,
-  formatUniquePlateMeta,
   renderMarkdownBlocksWithProofs,
-  restoreNordicPlaceDiacritics,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
-} from './bookFormatting.js';
+} from './bookMarkdownProofs.js';
 import {
   computeCompactPedigreeContour,
   packPedigreeChartsIntoPlates,
@@ -53,6 +51,12 @@ import {
 } from './bookPedigreeLayout.js';
 import { renderBookMigrationAtlasSvg } from './bookPlates.js';
 import { renderBookTimelineSvg, resolveOverviewMilestoneCount } from './bookTimelineSvg.js';
+import {
+  formatArchivalDate,
+  formatBindingProse,
+  formatLongProseDate,
+  formatPaperStockProse,
+} from './bookTypography.js';
 import { compileArchivalBook } from './compiler.js';
 import { computeInteriorGeometry } from './geometry.js';
 import { inspectPdfPrepress, stampPdfPrepressBoxes } from './pdfEngine.js';

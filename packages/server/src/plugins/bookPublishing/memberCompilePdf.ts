@@ -424,6 +424,7 @@ export async function runMemberPdfCompile(params: MemberCompilePdfParams): Promi
   const memberFmtManifest: CachedBookRenderManifest = {
     version: 1,
     contentHash,
+    contentHashVersion: 2,
     compiledAt: nowIso,
     renderer: activePdfRenderer.adapterKind,
     format: effectiveFormat,

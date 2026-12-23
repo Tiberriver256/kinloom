@@ -1,7 +1,7 @@
 import { type ArchiveBundle, parseKinloomConfig } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
-import { renderMarkdownBlocksWithProofs, stripMarkdownToPlain } from './bookFormatting.js';
 import { compileBookIr } from './bookIrCompiler.js';
+import { renderMarkdownBlocksWithProofs, stripMarkdownToPlain } from './bookMarkdownProofs.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
 import { emitTypstVolumeFromIr } from './typstEmitter.js';
 

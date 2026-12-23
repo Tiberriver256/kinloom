@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../../cli.js';
 import { CliValidationError, EXIT_OK, EXIT_USAGE } from '../../errors.js';
 import {
@@ -285,5 +285,215 @@ describe('kinloom media optimize', () => {
     const noSub = createCaptureIo();
     expect(await runCli(['media'], { io: noSub.io })).toBe(EXIT_USAGE);
     expect(noSub.stderr.join('\n')).toContain('Missing media subcommand');
+
+    // Concurrency bounds and CLI validation
+    await expect(runMediaOptimizeCommand({ inputs: [fileA], outDir, concurrency: 0 })).rejects.toThrow(
+      CliValidationError
+    );
+    await expect(runMediaOptimizeCommand({ inputs: [fileA], outDir, concurrency: 17 })).rejects.toThrow(
+      /--concurrency/
+    );
+    await expect(runMediaOptimizeCommand({ inputs: [fileA], outDir, concurrency: 1.5 })).rejects.toThrow(
+      /--concurrency/
+    );
+
+    for (const badVal of ['0', '17', 'abc', '2.5']) {
+      const cap = createCaptureIo();
+      expect(
+        await runCli(['media', 'optimize', fileA, '--out-dir', outDir, '--concurrency', badVal], {
+          io: cap.io,
+        })
+      ).toBe(EXIT_USAGE);
+      expect(cap.stderr.join('\n')).toContain('--concurrency');
+    }
+  });
+
+  it('short-circuits input_sha256 duplicates before calling sharp and returns nullable transcode fields', async () => {
+    const tmp = await makeTempDir('kinloom-media-short-circuit-');
+    const srcDir = path.join(tmp, 'src');
+    const dedupDir = path.join(tmp, 'dedup');
+    const outDir = path.join(tmp, 'out');
+    await mkdir(srcDir, { recursive: true });
+    await mkdir(dedupDir, { recursive: true });
+
+    // Non-image payload that would fail sharp decode if sharp were invoked
+    const rawNonImagePayload = Buffer.from('not-a-valid-image-payload-for-sharp-short-circuit');
+    const dupNonImagePath = path.join(srcDir, 'corrupt-dup.png');
+    const archivedNonImagePath = path.join(dedupDir, 'archived-corrupt.png');
+    await writeFile(dupNonImagePath, rawNonImagePayload);
+    await writeFile(archivedNonImagePath, rawNonImagePayload);
+
+    const uniquePng = await sharp({
+      create: { width: 120, height: 80, channels: 3, background: { r: 40, g: 120, b: 180 } },
+    })
+      .png()
+      .toBuffer();
+    const uniquePath = path.join(srcDir, 'unique.png');
+    await writeFile(uniquePath, uniquePng);
+
+    // Spy on sharp via isolated module reload to verify zero sharp calls for input_sha256 duplicates
+    const sharpSpy = vi.fn((...args: Parameters<typeof sharp>) => sharp(...args));
+    vi.resetModules();
+    vi.doMock('sharp', () => ({ default: sharpSpy }));
+    try {
+      const { runMediaOptimizeCommand: runIsolated } = await import('./media-optimize.js');
+      const result = await runIsolated({
+        inputs: [dupNonImagePath, uniquePath],
+        outDir,
+        dedupDir,
+      });
+
+      expect(result.optimizedCount).toBe(1);
+      expect(result.skippedDuplicateCount).toBe(1);
+      // Only the 1 unique image should invoke sharp (metadata + transcode = 2 calls; 0 for the duplicate)
+      expect(sharpSpy).toHaveBeenCalledTimes(2);
+
+      const dupItem = result.items[0];
+      expect(dupItem).toMatchObject({
+        inputPath: dupNonImagePath,
+        status: 'skipped_duplicate',
+        outputPath: null,
+        duplicateOf: archivedNonImagePath,
+        duplicateMatchKind: 'input_sha256',
+        bytesBefore: rawNonImagePayload.byteLength,
+        bytesAfter: null,
+        widthBefore: null,
+        heightBefore: null,
+        widthAfter: null,
+        heightAfter: null,
+        sha256Before: createHash('sha256').update(rawNonImagePayload).digest('hex'),
+        sha256After: null,
+        exifStripped: false,
+      });
+
+      const uniqueItem = result.items[1];
+      expect(uniqueItem?.status).toBe('optimized');
+      if (uniqueItem?.status === 'optimized') {
+        expect(uniqueItem.bytesAfter).toBeGreaterThan(0);
+        expect(uniqueItem.widthAfter).toBe(120);
+        expect(uniqueItem.heightAfter).toBe(80);
+        expect(uniqueItem.sha256After).toMatch(/^[0-9a-f]{64}$/);
+        expect(uniqueItem.exifStripped).toBe(true);
+      }
+
+      expect(result.totalBytesBefore).toBe(rawNonImagePayload.byteLength + uniquePng.byteLength);
+      expect(result.totalBytesAfter).toBe(uniqueItem?.status === 'optimized' ? uniqueItem.bytesAfter : -1);
+    } finally {
+      vi.doUnmock('sharp');
+      vi.resetModules();
+    }
+  });
+
+  it('bounds active workers to --concurrency and preserves deterministic input order when later items finish first', async () => {
+    const tmp = await makeTempDir('kinloom-media-concurrency-');
+    const srcDir = path.join(tmp, 'src');
+    const outDir = path.join(tmp, 'out');
+    await mkdir(srcDir, { recursive: true });
+
+    const inputs: string[] = [];
+    const delaysByPath = new Map<string, number>();
+    const delays = [90, 60, 15, 5, 0];
+    for (let i = 0; i < delays.length; i += 1) {
+      const buf = await sharp({
+        create: {
+          width: 100 + i * 10,
+          height: 80,
+          channels: 3,
+          background: { r: 20 + i * 30, g: 80, b: 140 },
+        },
+      })
+        .png()
+        .toBuffer();
+      const filePath = path.join(srcDir, `scan-${String(i).padStart(2, '0')}.png`);
+      await writeFile(filePath, buf);
+      inputs.push(filePath);
+      delaysByPath.set(filePath, delays[i] ?? 0);
+    }
+
+    const originalReadFile = fs.promises.readFile.bind(fs.promises);
+    let activeWorkers = 0;
+    let maxActiveWorkers = 0;
+    const completionOrder: string[] = [];
+
+    const readSpy = vi.spyOn(fs.promises, 'readFile').mockImplementation((async (
+      targetPath: Parameters<typeof fs.promises.readFile>[0],
+      options?: Parameters<typeof fs.promises.readFile>[1]
+    ) => {
+      const invokeOriginal = () =>
+        options === undefined ? originalReadFile(targetPath) : originalReadFile(targetPath, options);
+      const key = typeof targetPath === 'string' ? path.resolve(targetPath) : '';
+      const delayMs = delaysByPath.get(key);
+      if (delayMs === undefined) {
+        return invokeOriginal();
+      }
+      activeWorkers += 1;
+      if (activeWorkers > maxActiveWorkers) {
+        maxActiveWorkers = activeWorkers;
+      }
+      try {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        const data = await invokeOriginal();
+        completionOrder.push(path.basename(key));
+        return data;
+      } finally {
+        activeWorkers -= 1;
+      }
+    }) as typeof fs.promises.readFile);
+
+    try {
+      const cap = createCaptureIo();
+      const exitCode = await runCli(
+        ['media', 'optimize', ...inputs, '--out-dir', outDir, '--concurrency', '2', '--json'],
+        { cwd: tmp, io: cap.io }
+      );
+      expect(exitCode, cap.stderr.join('\n')).toBe(EXIT_OK);
+
+      expect(maxActiveWorkers).toBe(2);
+      // With worker 0 sleeping 90ms and worker 1 sleeping 60ms -> 15ms -> 5ms -> 0ms,
+      // scan-01 finishes before scan-00, proving out-of-order completion.
+      expect(completionOrder[0]).not.toBe('scan-00.png');
+
+      const parsed = JSON.parse(cap.stdout.join('\n')) as Omit<MediaOptimizeCommandResult, 'rendered'>;
+      expect(parsed.optimizedCount).toBe(inputs.length);
+      expect(parsed.items.map((item) => item.inputPath)).toEqual(inputs);
+
+      // Also verify text report preserves exact input order
+      const textResult = await runMediaOptimizeCommand({ inputs, outDir, concurrency: 2 });
+      const okLines = textResult.rendered.trim().split('\n').slice(1);
+      expect(okLines).toHaveLength(inputs.length);
+      for (let i = 0; i < inputs.length; i += 1) {
+        expect(okLines[i]).toContain(`OK scan-${String(i).padStart(2, '0')}.png ->`);
+      }
+    } finally {
+      readSpy.mockRestore();
+    }
+  });
+
+  it('cleans up temporary files when atomic write fails', async () => {
+    const tmp = await makeTempDir('kinloom-media-cleanup-');
+    const srcDir = path.join(tmp, 'src');
+    const outDir = path.join(tmp, 'out');
+    await mkdir(srcDir, { recursive: true });
+
+    const imgPath = path.join(srcDir, 'photo.png');
+    const buf = await sharp({
+      create: { width: 80, height: 60, channels: 3, background: { r: 90, g: 90, b: 90 } },
+    })
+      .png()
+      .toBuffer();
+    await writeFile(imgPath, buf);
+
+    const renameSpy = vi
+      .spyOn(fs.promises, 'rename')
+      .mockRejectedValueOnce(new Error('simulated rename failure'));
+    try {
+      await expect(runMediaOptimizeCommand({ inputs: [imgPath], outDir })).rejects.toThrow(
+        'simulated rename failure'
+      );
+      const leftover = await readdir(outDir);
+      expect(leftover).toEqual([]);
+    } finally {
+      renameSpy.mockRestore();
+    }
   });
 });

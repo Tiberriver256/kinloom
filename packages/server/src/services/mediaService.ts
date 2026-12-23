@@ -200,6 +200,124 @@ export async function isMediaBlobLinkedToLiving(
   return false;
 }
 
+/**
+ * Batch-checks which canonical `/media/...` or `/sources/...` URLs in `mediaUrls` are linked to
+ * any effective living person (via person portraits/thumbnails, media entities, or events).
+ * Operates against raw repository state and uses `repository.findMediaUrlsLinkedToLiving` when
+ * available, falling back to `isMediaUrlLinkedToLivingPerson` / `isMediaUrlLinkedToLiving` or
+ * a single fail-closed snapshot scan for minimal `EntityReadStore` implementations.
+ */
+export async function findMediaBlobsLinkedToLiving(
+  repository: EntityReadStore,
+  mediaUrls: readonly string[]
+): Promise<ReadonlySet<string>> {
+  const canonicalUrls: string[] = [];
+  const seen = new Set<string>();
+  for (const rawUrl of mediaUrls) {
+    const canonical = normalizeMediaReferencePath(rawUrl);
+    if (canonical && !seen.has(canonical)) {
+      seen.add(canonical);
+      canonicalUrls.push(canonical);
+    }
+  }
+  if (canonicalUrls.length === 0) {
+    return new Set<string>();
+  }
+
+  if (repository.findMediaUrlsLinkedToLiving) {
+    return repository.findMediaUrlsLinkedToLiving(canonicalUrls);
+  }
+
+  if (repository.isMediaUrlLinkedToLivingPerson) {
+    const livingPersonIds = await repository.getLivingPersonIds();
+    if (livingPersonIds.size === 0) {
+      return new Set<string>();
+    }
+    const linked = new Set<string>();
+    for (const url of canonicalUrls) {
+      if (await repository.isMediaUrlLinkedToLivingPerson(url, livingPersonIds)) {
+        linked.add(url);
+      }
+    }
+    return linked;
+  }
+
+  if (repository.isMediaUrlLinkedToLiving) {
+    const linked = new Set<string>();
+    for (const url of canonicalUrls) {
+      if (await repository.isMediaUrlLinkedToLiving(url)) {
+        linked.add(url);
+      }
+    }
+    return linked;
+  }
+
+  const livingPersonIds = await repository.getLivingPersonIds();
+  if (livingPersonIds.size === 0) {
+    return new Set<string>();
+  }
+
+  // Fallback for minimal EntityReadStore implementations without indexed media-URL lookup.
+  const snapshot = await repository.loadActiveSnapshot();
+  const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
+  for (const row of snapshot.entities) {
+    if (row.entity_type === 'event') {
+      const parsedEv = safeParseEntityPayload('event', row.data);
+      if (parsedEv.success) {
+        eventsById.set(parsedEv.data.id, {
+          id: parsedEv.data.id,
+          participants: parsedEv.data.participants,
+        });
+      }
+    }
+  }
+
+  const candidateSet = new Set(canonicalUrls);
+  const linked = new Set<string>();
+  for (const row of snapshot.entities) {
+    if (row.entity_type === 'person' && livingPersonIds.has(row.entity_id)) {
+      for (const raw of [row.data['portrait_url'], row.data['thumb_url']]) {
+        const normalized = normalizeMediaReferencePath(raw);
+        if (normalized && candidateSet.has(normalized)) {
+          linked.add(normalized);
+        }
+      }
+    } else if (row.entity_type === 'media') {
+      const matchedUrls: string[] = [];
+      for (const raw of [
+        row.data['file'],
+        row.data['thumb_file'],
+        row.data['poster_url'],
+        row.data['transcript_url'],
+      ]) {
+        const normalized = normalizeMediaReferencePath(raw);
+        if (normalized && candidateSet.has(normalized) && !linked.has(normalized)) {
+          matchedUrls.push(normalized);
+        }
+      }
+      if (matchedUrls.length === 0) {
+        continue;
+      }
+      const parsedMedia = safeParseEntityPayload('media', row.data);
+      if (
+        !parsedMedia.success ||
+        !validateMediaForPrivacy(parsedMedia.data, livingPersonIds, eventsById).ok
+      ) {
+        for (const url of matchedUrls) {
+          linked.add(url);
+        }
+      }
+    } else if (row.entity_type === 'event') {
+      for (const url of collectLivingEventMediaUrls(row.data, livingPersonIds)) {
+        if (candidateSet.has(url)) {
+          linked.add(url);
+        }
+      }
+    }
+  }
+  return linked;
+}
+
 export interface MediaServiceDeps {
   repository: EntityReadStore;
   mediaStore: MediaStore;
@@ -541,6 +659,7 @@ export class MediaService {
     readonly key: string;
     readonly prefix: 'media' | 'sources';
     readonly spanRecorder?: MediaSpanRecorder | undefined;
+    readonly skipLivingPrivacyCheck?: boolean | undefined;
   }): Promise<string> {
     const trimmedKey = params.key.trim();
     if (!isSafeRelativeMediaKey(trimmedKey)) {
@@ -548,7 +667,10 @@ export class MediaService {
     }
 
     const storeKey = `${params.prefix}/${trimmedKey}`;
-    if (this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits) {
+    if (
+      !params.skipLivingPrivacyCheck &&
+      (this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits)
+    ) {
       const isLivingLinked = await recordMediaSpan(params.spanRecorder, 'd1', () =>
         isMediaBlobLinkedToLiving(this.repository, `/${params.prefix}/${trimmedKey}`)
       );
@@ -655,11 +777,18 @@ export class MediaService {
     rangeHeader?: string | null;
     ifNoneMatch?: string | null;
     spanRecorder?: MediaSpanRecorder | undefined;
+    /**
+     * Skips the per-key D1 living-person check when the caller has already verified the key via
+     * a batched `findMediaBlobsLinkedToLiving` lookup for the current request/revision. Still
+     * validates `isSafeRelativeMediaKey` before probing object storage.
+     */
+    skipLivingPrivacyCheck?: boolean | undefined;
   }): Promise<MediaHeadResult> {
     const storeKey = await this.assertMediaReadable({
       key: params.key,
       prefix: params.prefix ?? 'media',
       spanRecorder: params.spanRecorder,
+      skipLivingPrivacyCheck: params.skipLivingPrivacyCheck,
     });
 
     const head = await recordMediaSpan(params.spanRecorder, 'r2', () => this.mediaStore.head(storeKey));

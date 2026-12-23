@@ -3,12 +3,9 @@ import { buildChronologicalSortYears, extractEdtfYear, sortPeopleOldestToYounges
 
 export { buildChronologicalSortYears, sortPeopleOldestToYoungest };
 
-import {
-  cleanPersonDisplayName,
-  isRenderableImageUri,
-  toRomanUpper,
-  typographize,
-} from './bookFormatting.js';
+import { cleanPersonDisplayName } from './bookArchivalText.js';
+import { isRenderableImageUri } from './bookPersonFormatting.js';
+import { toRomanUpper, typographize } from './bookTypography.js';
 import { BOOK_TRIM_PRESETS, computeTrimLiveTextArea } from './geometry.js';
 import type { BookCompileOptions, BookTrimPresetId, VolumeScopedArchiveBundle } from './types.js';
 

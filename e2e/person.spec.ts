@@ -8,12 +8,16 @@ test('person profile displays vital facts, compositional pronunciation, residenc
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
   await expect(page.getByText('Feb 12, 1809 – Apr 15, 1865')).toBeVisible();
 
-  // Compositional full-name pronunciation renders cleanly without single-word prefix clutter
-  const fullPron = page.locator('.person-pronunciation-row .pronunciation-badge');
+  // Compositional full-name pronunciation opens via inline speaker button without single-word prefix clutter
+  const fullSpeaker = page.getByRole('button', { name: 'Pronunciation for Abraham Lincoln' });
+  await expect(fullSpeaker).toBeVisible();
+  await fullSpeaker.click();
+  const fullPron = page.getByRole('region', { name: 'Pronunciation for Abraham Lincoln' });
   await expect(fullPron).toBeVisible();
   await expect(fullPron).toHaveAttribute('data-coverage', 'full');
   await expect(fullPron).toContainText('AY-bruh-ham LING-kun');
-  await expect(fullPron.locator('.pronunciation-prefix')).toHaveCount(0);
+  await expect(fullPron).not.toContainText('Surname:');
+  await page.keyboard.press('Escape');
 
   await page.locator('.person-family-disclosure-toggle').click();
   await expect(page.getByLabel('Immediate family connections')).toBeVisible();
@@ -52,9 +56,11 @@ test('person profile displays vital facts, compositional pronunciation, residenc
   // Navigate to spouse Mary Ann Todd and confirm compositional 3-part pronunciation + shared headstone
   await page.goto('/person/mary-ann-todd');
   await expect(page.getByRole('heading', { name: 'Mary Ann Todd', exact: true })).toBeVisible();
-  const maryPron = page.locator('.person-pronunciation-row .pronunciation-badge');
+  await page.getByRole('button', { name: 'Pronunciation for Mary Ann Todd' }).click();
+  const maryPron = page.getByRole('region', { name: 'Pronunciation for Mary Ann Todd' });
   await expect(maryPron).toHaveAttribute('data-coverage', 'full');
   await expect(maryPron).toContainText('MAIR-ee AN TAHD');
+  await page.keyboard.press('Escape');
   await expect(page.locator('section[aria-label="Photos and documents"]')).toContainText(
     /Oak Ridge Cemetery monument/
   );
@@ -62,10 +68,11 @@ test('person profile displays vital facts, compositional pronunciation, residenc
   // Navigate to Thomas Lincoln (surname-only lexicon match) and confirm canonical "Surname:" scope label
   await page.goto('/person/thomas-lincoln');
   await expect(page.getByRole('heading', { name: 'Thomas Lincoln', exact: true })).toBeVisible();
-  const thomasPron = page.locator('.person-pronunciation-row .pronunciation-badge');
+  await page.getByRole('button', { name: 'Pronunciation for Thomas Lincoln' }).click();
+  const thomasPron = page.getByRole('region', { name: 'Pronunciation for Thomas Lincoln' });
   await expect(thomasPron).toHaveAttribute('data-coverage', 'surname');
-  await expect(thomasPron.locator('.pronunciation-prefix')).toHaveText('Surname:');
-  await expect(thomasPron).toContainText('LING-kun');
+  await expect(thomasPron).toContainText('Surname: LING-kun');
+  await page.keyboard.press('Escape');
 });
 
 test('index page exports filtered GEDCOM 7 with configured source name', async ({ page }) => {

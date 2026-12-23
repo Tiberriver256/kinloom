@@ -32,20 +32,19 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { buildSyntheticArchetypeFixture } from '../../testing/syntheticArchetypeFixture.js';
 import { runTypstBoundedSync } from '../../testing/typstTestRunner.js';
-import { splitArchivalPlateCaption } from './bookBackMatter.js';
-import { parseImageBytesDimensions } from './bookDataModel.js';
 import {
   cleanArchivalCaptionText,
   cleanArchivalProvenance,
-  formatArchivalDate,
-  formatDisplayRegisterNumber,
-  formatEvidenceExplainedSource,
-  formatInlineProofCaption,
-  renderMarkdownBlocksWithProofs,
   sanitizeNarrativeProseJargon,
   stripRawArchivalJargon,
-} from './bookFormatting.js';
+} from './bookArchivalText.js';
+import { splitArchivalPlateCaption } from './bookBackMatter.js';
+import { formatEvidenceExplainedSource } from './bookCitations.js';
+import { parseImageBytesDimensions } from './bookDataModel.js';
 import { compileBookIr } from './bookIrCompiler.js';
+import { formatInlineProofCaption, renderMarkdownBlocksWithProofs } from './bookMarkdownProofs.js';
+import { formatDisplayRegisterNumber } from './bookPersonFormatting.js';
+import { formatArchivalDate } from './bookTypography.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
 import { computeTrimLiveTextArea, normalizeBookPageCount } from './geometry.js';
 import {

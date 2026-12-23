@@ -17,6 +17,7 @@ Options (optimize):
   --max-dim <px>         Maximum longest edge in pixels without enlargement (default: 2000)
   --quality <1-100>      JPEG encoding quality (default: 88)
   --dedup-dir <dir>      Optional archive media directory to check for existing SHA-256 duplicates before writing
+  --concurrency <1-16>   Parallel worker count (default: min(4, available CPU cores))
 
 Shared options:
   --json                 Emit structured JSON output

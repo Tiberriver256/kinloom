@@ -49,7 +49,6 @@ import type { DiscussionsClient } from '../../lib/discussionModel.js';
 import { ArchivalMarkdown } from '../ArchivalMarkdown.js';
 import {
   AnnotatedTextRegion,
-  DiscussionCalloutBar,
   DiscussionMarginRail,
   DiscussionModeProvider,
   LightboxRegionAnnotator,
@@ -208,6 +207,21 @@ const AnnotatedFieldConsumerSpy: React.FC<{ readonly onRender: () => void }> = (
   return null;
 };
 
+const DiscussionModeTestHarness: React.FC = () => {
+  const ctx = useOptionalDiscussionMode();
+  if (!ctx || !ctx.isAvailable) {
+    return null;
+  }
+  return (
+    <div>
+      <span>{`${ctx.counts.commentCount} family comments`}</span>
+      <button type="button" aria-pressed={ctx.isDiscussionMode} onClick={ctx.toggleDiscussionMode}>
+        {ctx.isDiscussionMode ? 'Exit Discussion Mode' : 'Turn on Discussion Mode'}
+      </button>
+    </div>
+  );
+};
+
 describe('Discussion Mode performance regressions', () => {
   it('skips reanchorTextQuote in Reading Mode, caches normalized text once per field, and isolates hover re-renders', async () => {
     const exactThread = makeThread('thr_exact', {
@@ -286,7 +300,7 @@ describe('Discussion Mode performance regressions', () => {
                         discussionConsumerRenders += 1;
                       }}
                     />
-                    <DiscussionCalloutBar />
+                    <DiscussionModeTestHarness />
                     <AnnotatedTextRegion field="narrative.nar_bio" text={BIO_PLAIN} sectionLabel="Biography">
                       <AnnotatedFieldConsumerSpy
                         onRender={() => {
@@ -312,7 +326,7 @@ describe('Discussion Mode performance regressions', () => {
       await new Promise((r) => setTimeout(r, 40));
     });
 
-    // 1. In default Reading Mode, zero reanchorTextQuote calls run while DiscussionCalloutBar shows accurate counts
+    // 1. In default Reading Mode, zero reanchorTextQuote calls run while the harness shows accurate counts
     expect(coreSpies.reanchorTextQuote).toHaveBeenCalledTimes(0);
     expect(coreSpies.createNormalizedTextIndex).toHaveBeenCalledTimes(0);
     expect(container.textContent).toContain('5 family comments');
@@ -442,7 +456,7 @@ describe('Discussion Mode performance regressions', () => {
                   fallbackRevisionId={7}
                   onOpenMediaRegion={onOpenMediaRegion}
                 >
-                  <DiscussionCalloutBar />
+                  <DiscussionModeTestHarness />
                   <AnnotatedTextRegion field="narrative.nar_bio" text={bioText} sectionLabel="Biography" />
                   <DiscussionMarginRail />
                 </DiscussionModeProvider>
