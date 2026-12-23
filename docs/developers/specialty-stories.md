@@ -147,6 +147,15 @@ List published stories filtered by deceased person ID:
 kinloom stories list --person PERSON_ID
 ```
 
+### SEO, Open Graph cards, and invite preview parity
+
+Published Specialty Stories receive the same fail-closed living-person privacy guarantees across search indexing, structured data, social preview cards, and private invite previews:
+
+- **Live `/sitemap.xml` story indexing:** In `public` mode, `createPublicSeoRouteHandler` (`packages/server/src/http/routes/seoRoutes.ts`) loads `/stories/stories-manifest.json` and each `<slug>.story.json` asset, validates every slug against `/^[a-z0-9]+(?:-[a-z0-9]+)*$/i`, and includes `/stories` plus public `/stories/<slug>` routes in `/sitemap.xml` (cached by revision and manifest hash). Stories linked to a living person, referencing a soft-deleted person or narrative, or containing a living person's name in the title or slug are excluded fail-closed; in `private` mode, `/sitemap.xml` returns `404`.
+- **Schema.org `Article` JSON-LD:** Both live Worker responses and `kinloom prerender-static` emit XSS-safe `Article` JSON-LD via `buildArticleJsonLd()` (`packages/core/src/seo.ts`), setting `headline`, `url`, optional `description`, `image`, `datePublished`, deceased `author`, and deceased `about` (`subjectPerson`). Living-person names are scrubbed defensively, living authors or subjects are omitted, and redacted stories return `null` and fall back to generic `WebSite` JSON-LD.
+- **Story Open Graph cover vignettes:** `kinloom prerender-static` writes `dist/og/story/<slug>.png` (`1200x630`, under 300 KB) by selecting the first non-living-linked raster beat media asset as an `attention`-cropped cover vignette. When no beat cover asset is available, it falls back to the deceased subject's portrait (`north` crop), and if the rasterized PNG exceeds the byte budget it falls back to a vignette-free SVG card.
+- **Private invite preview fallback:** When an unauthenticated visitor opens `/invite/:token?next=/stories/<slug>` (or `/story/<slug>`) and no matching active `narrative` record exists in storage, `resolveInvitePreviewDestination` (`packages/server/src/http/invitePreviewDestination.ts`) falls back to `resolveSafeStoryForOg`, loading `/stories/<slug>.story.json` with full soft-delete and living-person redaction checks before returning `{ kind: 'story', title }` (or `null` when redacted or missing).
+
 ## Integrate the Specialty Stories UI plugin
 
 Register `createStoriesUiPlugin()` in the `plugins` array passed to `<KinloomApp />`:

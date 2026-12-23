@@ -339,7 +339,7 @@ The `dynamic-og` Worker bundle totals ~1.28 MiB gzipped (within the 3 MiB Cloudf
 <!-- kinloom-section id=static-prerender-config kind=configuration keywords=prerender-static,base-url,canonical-origin,github-pages,subpath,open-graph -->
 ## Configure static pre-rendering and GitHub Pages subpaths
 
-Static GitHub Pages archives use `kinloom prerender-static` after `vite build` to rewrite route `<head>` tags (`<title>`, `<meta name="description">`, Open Graph, and Twitter tags) and rasterize `1200x630` PNG preview cards under `dist/og/`.
+Static GitHub Pages archives use `kinloom prerender-static` after `vite build` to rewrite route `<head>` tags (`<title>`, `<meta name="description">`, `<link rel="canonical">`, Open Graph, Twitter, and XSS-safe Schema.org `<script type="application/ld+json">` tags built via `buildRouteJsonLd`) and rasterize `1200x630` PNG preview cards under `dist/og/`. `buildRouteJsonLd` emits `Person` JSON-LD for confirmed-deceased people, `Place` JSON-LD for public places, `Article` JSON-LD for public stories, `Recipe` JSON-LD for public heirloom recipes, and `WebSite` JSON-LD for directory routes or any redacted record.
 
 | Flag or variable | Default | Description |
 | --- | --- | --- |
@@ -347,11 +347,11 @@ Static GitHub Pages archives use `kinloom prerender-static` after `vite build` t
 | `--data <dir>` | Auto-detect `dist/data/archive.json` or `./data` | YAML data directory compiled in `public` mode via `compileArchive` and `applyPrivacyFilter`. |
 | `--config <path>` | Auto-detect `./kinloom.config.yaml` or `<data>/kinloom.config.yaml` | Archive configuration file supplying site title, brand colors, privacy cutoff, and optional `site.canonicalUrl`. |
 | `--base-url <path>` / `VITE_BASE_PATH` | `site.canonicalUrl` path or `/` | Deployment base path normalized with leading and trailing slashes (for example, `/` or `/kinloom/`) without duplicate slashes. |
-| `--canonical-origin <url>` / `VITE_CANONICAL_ORIGIN` | `site.canonicalUrl` origin | Public `http://` or `https://` origin used to emit absolute `og:url` and `og:image` tags. |
+| `--canonical-origin <url>` / `VITE_CANONICAL_ORIGIN` | `site.canonicalUrl` origin | Public `http://` or `https://` origin used to emit absolute `<link rel="canonical">`, `og:url`, `og:image`, JSON-LD `url`, `dist/sitemap.xml`, and `dist/robots.txt`. |
 | `--reference-year <year>` | `privacy.referenceYear` or current UTC year | Reference year used to evaluate living-person cutoff rules. |
-| `--json` | Off | Prints structured JSON counts for CI verification scripts. |
+| `--json` | Off | Prints structured JSON counts and `sitemapWritten`/`robotsWritten` flags for CI verification scripts. |
 
-When `site.canonicalUrl` is set in `kinloom.config.yaml` (for example, `https://archive.example.com/kinloom`), `kinloom prerender-static` derives both the default origin and base path automatically unless overridden by `--canonical-origin`, `--base-url`, `VITE_CANONICAL_ORIGIN`, or `VITE_BASE_PATH`.
+When `site.canonicalUrl` is set in `kinloom.config.yaml` (for example, `https://archive.example.com/kinloom`), `kinloom prerender-static` derives both the default origin and base path automatically unless overridden by `--canonical-origin`, `--base-url`, `VITE_CANONICAL_ORIGIN`, or `VITE_BASE_PATH`. Emitting `dist/sitemap.xml` and `dist/robots.txt` requires a valid `http://` or `https://` `canonicalOrigin` (via `--canonical-origin`, `VITE_CANONICAL_ORIGIN`, or `site.canonicalUrl`); if omitted, `kinloom prerender-static` skips both files and reports `sitemapWritten: false` and `robotsWritten: false` in `--json` output.
 
 <!-- kinloom-section id=optional-plugins-and-settings kind=configuration keywords=plugins,observability,plugin-settings,open-finance,book-publishing,recipes,audio,pronunciation,mcp,webmcp,ai-assistants -->
 ## Enable optional built-in plugins and runtime settings

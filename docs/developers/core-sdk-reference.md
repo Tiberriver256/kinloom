@@ -470,6 +470,125 @@ if (anchor) {
 }
 ```
 
+## SEO, sitemaps, and Schema.org JSON-LD
+
+The SEO module (`packages/core/src/seo.ts`, re-exported from `@kinloom/core`) provides canonical URL helpers, deterministic XML sitemap generation, fail-closed living-person indexability guards, and XSS-safe Schema.org JSON-LD builders shared across `@kinloom/server`, `@kinloom/worker`, and `@kinloom/cli`.
+
+> **Warning:** All SEO builders enforce fail-closed living-person privacy rules. Living people (`is_living: true`), people within `livingCutoffYears` without a death date, and undated people without death evidence are excluded from sitemaps and `Person` JSON-LD (falling back to generic `WebSite` JSON-LD), omitted from `Recipe` `author` and `Article` `author`/`about` fields, and excluded from public place indexing when a place is referenced exclusively by living-person events or narratives.
+
+| Export | Kind | Description |
+| --- | --- | --- |
+| `DEFAULT_PUBLIC_SITEMAP_ROUTES` | Constant (`readonly string[]`) | Default public index routes included in sitemaps: `/`, `/places`, `/tree`, `/map`, `/kinship`, `/time`, and `/evidence`. |
+| `normalizeSeoBaseUrl` | Function | Validates an absolute `http://` or `https://` base URL, stripping trailing slashes while preserving any configured subpath prefix. |
+| `resolveSeoCanonicalOrigin` | Function | Resolves the canonical base URL from an optional `site.canonicalUrl` with an optional fallback request origin. |
+| `buildCanonicalRouteUrl` | Function | Joins a validated `http(s)://` canonical base URL with a route path, rejecting path traversal (`..`, `%2e%2e`, backslashes, and null bytes). |
+| `isPersonPubliclyIndexable` | Function | Fail-closed check delegating to `isPersonLivingPublic()` (`referenceYear ?? 0`); returns `true` only for confirmed-deceased people. |
+| `filterPublicIndexablePlaces` | Function | Excludes places referenced exclusively by living-person events or narratives or whose names contain a living person's name. |
+| `buildSitemapXml` | Function | Builds a deterministic UTF-8 XML `urlset` for public routes, deceased `/person/:slug` entries, and indexable `/place/:slug` entries. |
+| `serializeJsonLd` | Function | Serializes JSON-LD while escaping `<`, `>`, `&`, `U+2028`, and `U+2029` so user text containing `</script>` or `<!--` cannot break out of `<script>`. |
+| `renderJsonLdScriptTag` | Function | Wraps `serializeJsonLd()` output in `<script type="application/ld+json">...</script>`. |
+| `renderCanonicalLinkTag` | Function | Validates an `http(s)://` canonical URL and renders an XML-escaped `<link rel="canonical" href="..." />` tag. |
+| `buildWebSiteJsonLd` | Function | Builds a Schema.org `WebSite` JSON-LD object for archive home, directory, or redacted fallback routes. |
+| `buildPersonJsonLd` | Function | Builds a Schema.org `Person` JSON-LD object for a confirmed-deceased person, or returns `null` when the person is living or undated without a death record. |
+| `buildPlaceJsonLd` | Function | Builds a Schema.org `Place` JSON-LD object with optional `GeoCoordinates` when finite `lat`/`lng` coordinates exist. |
+| `buildRecipeJsonLd` | Function | Builds a Schema.org `Recipe` JSON-LD object with ISO-8601 durations, `HowToStep` instructions, and fail-closed `author` redaction. |
+| `buildArticleJsonLd` | Function | Builds a Schema.org `Article` JSON-LD object for an illustrated story with living-name scrubbing and fail-closed `author`/`about` redaction, returning `null` when redacted. |
+| `buildBookJsonLd` | Function | Builds a Schema.org `Book` JSON-LD object for `/books` using pre-filtered public manifest metadata, suppressing manifest-derived fields when `edition === 'private'`. |
+| `buildRouteJsonLd` | Function | Dispatches by `SeoRouteDescriptor` (`person`, `place`, `recipe`, `story`, or directory routes) and falls back to `WebSite` JSON-LD whenever an entity is missing or redacted. |
+
+### Generating canonical links, sitemaps, and XSS-safe JSON-LD
+
+Resolve a canonical origin, check living-person indexability, emit a filtered sitemap, and render XSS-safe JSON-LD tags from `@kinloom/core`:
+
+```ts kinloom-check
+import {
+  buildCanonicalRouteUrl,
+  buildRouteJsonLd,
+  buildSitemapXml,
+  DEFAULT_PUBLIC_SITEMAP_ROUTES,
+  filterPublicIndexablePlaces,
+  isPersonPubliclyIndexable,
+  parseKinloomConfig,
+  RawPersonSchema,
+  renderCanonicalLinkTag,
+  renderJsonLdScriptTag,
+  resolveSeoCanonicalOrigin,
+} from '@kinloom/core';
+
+const siteConfig = parseKinloomConfig({
+  site: {
+    title: 'Alder Family Archive',
+    familyName: 'Alder',
+    gedcomSourceName: 'ALDER_ARCHIVE',
+    canonicalUrl: 'https://archive.example.com/kinloom/',
+  },
+  privacy: { referenceYear: 2026 },
+});
+
+const origin = resolveSeoCanonicalOrigin(
+  siteConfig.site.canonicalUrl,
+  'https://fallback.example.com'
+);
+if (!origin) {
+  throw new Error('Expected a valid canonical origin.');
+}
+
+const people = [
+  RawPersonSchema.parse({
+    id: 'p_sidney',
+    slug: 'sidney-jones',
+    full_name: 'Sidney Jones',
+    given_name: 'Sidney',
+    surname: 'Jones',
+    is_living: false,
+    birth_edtf: '1884~',
+    death_edtf: '1952-03-15',
+  }),
+  RawPersonSchema.parse({
+    id: 'p_alex',
+    slug: 'alex-garcia',
+    full_name: 'Alex Garcia',
+    given_name: 'Alex',
+    surname: 'Garcia',
+    is_living: true,
+    birth_edtf: '1992-07-04',
+  }),
+];
+
+const indexableCount = people.filter((person) =>
+  isPersonPubliclyIndexable(person, siteConfig.privacy, 2026)
+).length;
+const safePlaces = filterPublicIndexablePlaces({
+  places: [],
+  people,
+  privacyConfig: siteConfig.privacy,
+  referenceYear: 2026,
+});
+
+const sitemapXml = buildSitemapXml({
+  siteConfig,
+  canonicalOrigin: origin,
+  publicRoutes: [...DEFAULT_PUBLIC_SITEMAP_ROUTES, '/stories'],
+  people,
+  places: safePlaces,
+  referenceYear: 2026,
+});
+
+const personUrl = buildCanonicalRouteUrl(origin, '/person/sidney-jones');
+const canonicalTag = renderCanonicalLinkTag(personUrl);
+const jsonLdTag = renderJsonLdScriptTag(
+  buildRouteJsonLd({
+    siteConfig,
+    route: { kind: 'person', id: 'p_sidney' },
+    canonicalUrl: personUrl,
+    person: people[0],
+    referenceYear: 2026,
+  })
+);
+
+console.log(indexableCount, sitemapXml.includes('/person/sidney-jones'), canonicalTag, jsonLdTag);
+```
+
 ## Related topics
 
 - [Kinloom architecture](architecture.md) for workspace boundaries across `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, and `@kinloom/cli`.
