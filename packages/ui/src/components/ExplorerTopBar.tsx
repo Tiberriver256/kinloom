@@ -1,4 +1,3 @@
-import type { Person, Place } from '@kinloom/core';
 import type React from 'react';
 import { cx } from '../lib/cx.js';
 import topBarStyles from './ExplorerTopBar.module.css';
@@ -9,10 +8,6 @@ import { TopBarCenterActions } from './topBar/TopBarCenterActions.js';
 import { TopBarGuideMenu } from './topBar/TopBarGuideMenu.js';
 import { TopBarOverlaysAndModals } from './topBar/TopBarOverlaysAndModals.js';
 import { TopBarPrimaryNav } from './topBar/TopBarPrimaryNav.js';
-import {
-  resolveSharePageContext as resolveSharePageContextFromOptions,
-  type SharePageContext,
-} from './topBar/topBarRouteContext.js';
 import { useExplorerTopBarState } from './topBar/useExplorerTopBarState.js';
 
 export { ShellSkipLinkContext, SkipToContentLink } from './topBar/SkipToContentLink.js';
@@ -22,28 +17,9 @@ export interface ExplorerTopBarProps {
   readonly canvasChromeCollapsible?: boolean;
 }
 
-export function resolveSharePageContext(
-  shareModalMode: 'archive' | 'page' | null,
-  pathname: string,
-  search: string,
-  peopleBySlug: ReadonlyMap<string, Person>,
-  placesBySlug: ReadonlyMap<string, Place>,
-  peopleById?: ReadonlyMap<string, Person>
-): SharePageContext {
-  return resolveSharePageContextFromOptions({
-    shareModalMode,
-    pathname,
-    search,
-    peopleBySlug,
-    placesBySlug,
-    peopleById,
-  });
-}
-
 export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeCollapsible = false }) => {
   const state = useExplorerTopBarState(canvasChromeCollapsible);
-  const { menus, ui, discussions, onboarding, theme, chrome, sessionState, actions, sharePageContext } =
-    state;
+  const { menus, ui, discussions, onboarding, theme, chrome, sessionState, actions } = state;
 
   const accountMenuNode = menus.accountOpen ? (
     <TopBarAccountMenu
@@ -205,9 +181,8 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         signInOpen={menus.signInOpen}
         inviteLabel={state.session?.inviteLabel}
         shareModalMode={menus.shareModalMode}
-        shareTargetPath={sharePageContext.targetPath}
-        sharePageTitle={sharePageContext.pageTitle}
-        shareIsLiving={sharePageContext.isLiving}
+        sharePathname={state.pathname}
+        shareSearch={state.search}
         calendarModalOpen={menus.calendarModalOpen}
         podcastModalOpen={menus.podcastModalOpen}
         onRevealNav={() => chrome.setTopbarHidden(false)}

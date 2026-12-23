@@ -6,6 +6,7 @@ import {
   isOgPersonRedacted,
   type KinloomSiteConfig,
   type OgBookMetadataInput,
+  type OgKinshipMetadataInput,
   type OgRecipeMetadataInput,
   type OgStoryMetadataInput,
   type Place,
@@ -26,6 +27,7 @@ import {
   sanitizeOgQueryValue,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
+import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
 import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent } from './pluginLifecycle.js';
 
 export const OG_PREVIEW_QUERY_PARAM = 'og' as const;
@@ -84,6 +86,7 @@ export type ResolvedOgPreviewTarget =
       readonly focusPerson?: RawPerson;
       readonly fromPerson?: RawPerson;
       readonly toPerson?: RawPerson;
+      readonly kinship?: OgKinshipMetadataInput;
       readonly story?: OgStoryMetadataInput;
       readonly recipe?: OgRecipeMetadataInput;
       readonly pluginRecipe?: ResolvedPluginOgContent;
@@ -419,6 +422,17 @@ export async function resolveOgPreviewTargetForPath(params: {
       return { status: 'living' };
     }
     const bothResolved = Boolean(fromPerson && toPerson);
+    const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+    const kinship =
+      bothResolved && fromPerson && toPerson
+        ? await resolveKinshipOgSummary({
+            fromPerson,
+            toPerson,
+            entityStore,
+            siteConfig,
+            refYear,
+          })
+        : null;
     return {
       status: 'eligible',
       target: {
@@ -427,6 +441,7 @@ export async function resolveOgPreviewTargetForPath(params: {
       },
       ...(bothResolved && fromPerson ? { fromPerson } : {}),
       ...(bothResolved && toPerson ? { toPerson } : {}),
+      ...(kinship ? { kinship } : {}),
     };
   }
 

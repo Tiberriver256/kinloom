@@ -15,25 +15,13 @@ import {
   isSearchTriggerTarget,
   preloadGlobalSearchModalOnce,
   resolveOverflowNavSection,
-  resolveSharePageContext,
 } from './topBarRouteContext.js';
 import { useCompactDesktopViewport } from './useTopBarBehavior.js';
 import { createTopBarActions, useTopBarChromeEffects, useTopBarMenuState } from './useTopBarController.js';
 
 export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
-  const {
-    siteConfig,
-    bundle,
-    peopleById,
-    peopleBySlug,
-    placesBySlug,
-    featuredDocumentId,
-    capabilities,
-    session,
-    dataSource,
-    signOut,
-    signingOut,
-  } = useArchiveData();
+  const { siteConfig, bundle, featuredDocumentId, capabilities, session, dataSource, signOut, signingOut } =
+    useArchiveData();
   const hasShellSkipLink = useContext(ShellSkipLinkContext);
   const ui = useArchiveUi();
   const discussions = useDiscussionsClient();
@@ -120,15 +108,6 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
     [canViewResearchQueue, discussions, menus, sessionState.isSignedInMember]
   );
 
-  const sharePageContext = resolveSharePageContext({
-    shareModalMode: menus.shareModalMode,
-    pathname: location.pathname,
-    search: location.search,
-    peopleBySlug,
-    placesBySlug,
-    peopleById,
-  });
-
   return {
     siteTitle: siteConfig.site.title,
     capabilities,
@@ -141,6 +120,7 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
     onboarding,
     theme,
     pathname: location.pathname,
+    search: location.search,
     disclosureMenuId,
     guideMenuId,
     moreMenuId,
@@ -155,6 +135,5 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
     actions,
     canViewResearchQueue,
     handleToggleAccountWithPrefs,
-    sharePageContext,
   };
 }

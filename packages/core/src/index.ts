@@ -31,6 +31,7 @@ export * from './domain/completeness.js';
 export * from './domain/epistemicTiers.js';
 export * from './domain/geoMap.js';
 export * from './domain/kinshipFinder.js';
+export * from './domain/kinshipPresentation.js';
 export * from './domain/mapJourney.js';
 export * from './domain/narratives.js';
 export * from './domain/openFinance.js';

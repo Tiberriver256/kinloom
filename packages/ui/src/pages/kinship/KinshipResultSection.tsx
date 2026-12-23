@@ -1,11 +1,14 @@
 import type { KinshipPathResult, Person } from '@kinloom/core';
+import { formatKinshipHeadline } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { PersonPortrait } from '../../components/Atoms.js';
+import { SharePageButton } from '../../components/SharePageButton.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { focusTargetElement, scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
+import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type {
   KinshipSummaryPresentation,
@@ -263,6 +266,18 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
   baseUrl,
 }) => {
   const isDistinctPair = effectiveFromId !== effectiveToId;
+  const isLivingPair = Boolean(
+    personA.is_living ||
+      personB.is_living ||
+      isRedactedLivingPlaceholder(personA) ||
+      isRedactedLivingPlaceholder(personB)
+  );
+  const sharePageTitle =
+    !isLivingPair && isDistinctPair
+      ? result.connected
+        ? formatKinshipHeadline(presentation)
+        : `${personA.full_name} & ${personB.full_name} — ${KINLOOM_VOCABULARY.kinship.heading}`
+      : KINLOOM_VOCABULARY.kinship.heading;
   const { message: resultAnnouncement, announce: announceResult } = useStatusAnnouncement();
   const prevPairRef = useRef<{ readonly fromId: string; readonly toId: string }>({
     fromId: effectiveFromId,
@@ -295,12 +310,27 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
       className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(kinshipStyles, 'kinship-result-section'))}
     >
       <StatusAnnouncer message={resultAnnouncement} />
-      <h2 className={cx(kinshipStyles, 'kinship-result-heading')}>
-        {presentation.headingPrefix}
-        <span className={cx(kinshipStyles, 'kinship-result-highlight')}>{presentation.highlight}</span>
-        {presentation.headingSuffix}
-      </h2>
-      <p className={cx(kinshipStyles, 'kinship-result-subtitle')}>{presentation.subtitle}</p>
+      <div className={cx(kinshipStyles, 'kinship-result-header')}>
+        <div className={cx(kinshipStyles, 'kinship-result-header-copy')}>
+          <h2 className={cx(kinshipStyles, 'kinship-result-heading')}>
+            {presentation.headingPrefix}
+            <span className={cx(kinshipStyles, 'kinship-result-highlight')}>{presentation.highlight}</span>
+            {presentation.headingSuffix}
+          </h2>
+          <p className={cx(kinshipStyles, 'kinship-result-subtitle')}>{presentation.subtitle}</p>
+        </div>
+        {isDistinctPair && (
+          <SharePageButton
+            label="Share Discovery"
+            pageTitle={sharePageTitle}
+            isLiving={isLivingPair}
+            className={joinClasses(
+              cx(controlStyles, 'pill-btn print-hide'),
+              cx(kinshipStyles, 'kinship-share-btn')
+            )}
+          />
+        )}
+      </div>
 
       {isDistinctPair && (
         <KinshipStatsRow
