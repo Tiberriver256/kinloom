@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  checkAdminConfigParity,
   checkAdminRunbookParity,
   checkCliInventoryParity,
   checkCompanionGuideDrift,
@@ -25,9 +26,11 @@ import {
   collectPluginSdkExports,
   collectSecurityHeaderPolicies,
   collectServerPluginContractMembers,
+  collectSiteConfigSchemaInventory,
   collectUserRoles,
   collectVerifyHelpSpec,
   collectVitestProjects,
+  collectWorkerEnvProperties,
   collectWorkspaceInventory,
   extractHeadingSlugs,
   extractTypecheckSnippets,
@@ -1366,5 +1369,185 @@ describe('scripts/check-docs.mjs', () => {
       pdfFrameOptions: 'SAMEORIGIN',
     });
     expect(checkSecurityAndAccessDocsParity(repoRoot)).toEqual([]);
+  });
+
+  it('passes admin configuration parity when schema keys, boolean defaults, and worker env vars match', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/config.ts': [
+        "import { z } from 'zod';",
+        'export const SiteBrandConfigSchema = z.object({',
+        '  showFooterCredit: z.boolean().default(false),',
+        '  dynamicOg: z.boolean().default(true),',
+        '});',
+        'export const BookConfigSchema = z.object({',
+        '  strategy: z.string().optional(),',
+        '});',
+        'export const KinloomSiteConfigSchema = z.object({',
+        '  schemaVersion: z.literal(1).default(1),',
+        '  brand: SiteBrandConfigSchema.optional(),',
+        '  focalPersonId: z.string().min(1).optional(),',
+        '  branches: z.array(z.string()).default([]),',
+        '  book: BookConfigSchema.optional(),',
+        '});',
+      ].join('\n'),
+      'packages/worker/src/types.ts': [
+        'export interface KinloomWorkerEnv {',
+        '  DB: D1Database;',
+        '  RESEND_API_KEY?: string;',
+        '  BOOK_GITHUB_OWNER?: string;',
+        '}',
+      ].join('\n'),
+      'docs/admin/configuration.md': [
+        '# Configure a Kinloom archive',
+        '',
+        '## `kinloom.config.yaml` reference',
+        '',
+        '| Key | Type | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `schemaVersion` | `1` | Default `1` | Schema version. |',
+        '| `brand.showFooterCredit` | `boolean` | Default `false` | Controls footer credit. |',
+        '| `brand.dynamicOg` | `boolean` | Default `true` | Enables dynamic OG cards. |',
+        '| `focalPersonId` | `string` | Optional | Default focal person ID. |',
+        '| `branches[]` | `string[]` | Default `[]` | Lineage branches. |',
+        '| `book.strategy` | `string` | Optional | Book sequencing strategy. |',
+        '',
+        '## Cloudflare Worker bindings and environment variables',
+        '',
+        '| Variable | Kind | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `DB` | D1 Database | Yes | Primary archive database. |',
+        '| `RESEND_API_KEY` | Secret | Optional | Resend API key. |',
+        '| `BOOK_GITHUB_OWNER` | Var | Optional | GitHub owner for book builds. |',
+      ].join('\n'),
+    });
+
+    expect(collectSiteConfigSchemaInventory(repoDir)).toEqual([
+      { key: 'schemaVersion', booleanDefault: undefined },
+      { key: 'brand.showFooterCredit', booleanDefault: false },
+      { key: 'brand.dynamicOg', booleanDefault: true },
+      { key: 'focalPersonId', booleanDefault: undefined },
+      { key: 'branches', booleanDefault: undefined },
+      { key: 'book.strategy', booleanDefault: undefined },
+    ]);
+    expect(collectWorkerEnvProperties(repoDir)).toEqual(['DB', 'RESEND_API_KEY', 'BOOK_GITHUB_OWNER']);
+    expect(checkAdminConfigParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags missing schema keys, missing worker env vars, and inverted boolean defaults in admin config docs', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/config.ts': [
+        "import { z } from 'zod';",
+        'export const SiteBrandConfigSchema = z.object({',
+        '  showFooterCredit: z.boolean().default(false),',
+        '  dynamicOg: z.boolean().default(true),',
+        '});',
+        'export const BookConfigSchema = z.object({',
+        '  strategy: z.string().optional(),',
+        '});',
+        'export const KinloomSiteConfigSchema = z.object({',
+        '  brand: SiteBrandConfigSchema.optional(),',
+        '  focalPersonId: z.string().min(1).optional(),',
+        '  book: BookConfigSchema.optional(),',
+        '});',
+      ].join('\n'),
+      'packages/worker/src/types.ts': [
+        'export interface KinloomWorkerEnv {',
+        '  DB: D1Database;',
+        '  RESEND_API_KEY?: string;',
+        '  BOOK_CI_PUBLISH_TOKEN?: string;',
+        '}',
+      ].join('\n'),
+      'docs/admin/configuration.md': [
+        '# Configure a Kinloom archive',
+        '',
+        '## `kinloom.config.yaml` reference',
+        '',
+        '| Key | Type | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `brand.showFooterCredit` | `boolean` | Default `true` | Inverted false default. |',
+        '| `brand.dynamicOg` | `boolean` | Default `false` | Inverted true default. |',
+        '',
+        '## Cloudflare Worker bindings and environment variables',
+        '',
+        '| Variable | Kind | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `DB` | D1 Database | Yes | Primary archive database. |',
+      ].join('\n'),
+    });
+
+    const violations = checkAdminConfigParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'mismatched-config-default-doc',
+        file: 'docs/admin/configuration.md',
+        line: 7,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' documents 'brand.showFooterCredit' with 'Default `true`', but 'packages/core/src/schemas/config.ts' defaults it to 'false'.",
+      },
+      {
+        rule: 'mismatched-config-default-doc',
+        file: 'docs/admin/configuration.md',
+        line: 8,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' documents 'brand.dynamicOg' with 'Default `false`', but 'packages/core/src/schemas/config.ts' defaults it to 'true'.",
+      },
+      {
+        rule: 'missing-site-config-key-doc',
+        file: 'docs/admin/configuration.md',
+        line: 3,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' does not document KinloomSiteConfigSchema key 'focalPersonId' (packages/core/src/schemas/config.ts).",
+      },
+      {
+        rule: 'missing-site-config-key-doc',
+        file: 'docs/admin/configuration.md',
+        line: 3,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' does not document KinloomSiteConfigSchema key 'book.strategy' (packages/core/src/schemas/config.ts).",
+      },
+      {
+        rule: 'missing-worker-env-doc',
+        file: 'docs/admin/configuration.md',
+        line: 10,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' does not document KinloomWorkerEnv property 'RESEND_API_KEY' (packages/worker/src/types.ts).",
+      },
+      {
+        rule: 'missing-worker-env-doc',
+        file: 'docs/admin/configuration.md',
+        line: 10,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' does not document KinloomWorkerEnv property 'BOOK_CI_PUBLISH_TOKEN' (packages/worker/src/types.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(6);
+  });
+
+  it('verifies live admin configuration reference parity against KinloomSiteConfigSchema and KinloomWorkerEnv', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const schemaEntries = collectSiteConfigSchemaInventory(repoRoot);
+    const workerEnvProps = collectWorkerEnvProperties(repoRoot);
+    expect(schemaEntries.find((entry) => entry.key === 'brand.showFooterCredit')).toEqual({
+      key: 'brand.showFooterCredit',
+      booleanDefault: false,
+    });
+    expect(schemaEntries.map((entry) => entry.key)).toEqual(
+      expect.arrayContaining(['focalPersonId', 'book.strategy', 'book.volumes'])
+    );
+    expect(workerEnvProps).toEqual(
+      expect.arrayContaining([
+        'RESEND_API_KEY',
+        'RESEND_WEBHOOK_SECRET',
+        'BOOK_CI_PUBLISH_TOKEN',
+        'BOOK_GITHUB_WORKFLOW_FILE',
+      ])
+    );
+    expect(checkAdminConfigParity(repoRoot)).toEqual([]);
   });
 });

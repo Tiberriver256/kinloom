@@ -632,6 +632,9 @@ export const PLUGIN_REGISTRY_SOURCES = [
     sourceFile: 'packages/ui/src/plugins/validatePlugins.ts',
   },
 ];
+export const ADMIN_CONFIG_REFERENCE_DOC = 'docs/admin/configuration.md';
+const SITE_CONFIG_SCHEMA_SOURCE = 'packages/core/src/schemas/config.ts';
+const WORKER_ENV_TYPES_SOURCE = 'packages/worker/src/types.ts';
 
 export const SERVER_PLUGIN_CONTRACT_SOURCES = [
   {
@@ -2959,6 +2962,345 @@ export function checkSecurityAndAccessDocsParity(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+function stripLeadingComments(text) {
+  let i = 0;
+  while (i < text.length) {
+    while (i < text.length && /\s/.test(text[i])) {
+      i += 1;
+    }
+    if (text[i] === '/' && text[i + 1] === '/') {
+      const nl = text.indexOf('\n', i + 2);
+      i = nl === -1 ? text.length : nl + 1;
+      continue;
+    }
+    if (text[i] === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end === -1 ? text.length : end + 2;
+      continue;
+    }
+    break;
+  }
+  return text.slice(i).trim();
+}
+
+function splitTopLevelObjectEntries(block) {
+  const entries = [];
+  let start = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let activeQuote = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < block.length; i += 1) {
+    const ch = block[i];
+    const next = block[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (activeQuote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === activeQuote) {
+        activeQuote = null;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      activeQuote = ch;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    } else if (ch === '[') {
+      bracketDepth += 1;
+    } else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+    } else if (ch === '{') {
+      braceDepth += 1;
+    } else if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+    } else if (ch === ',' && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      const piece = stripLeadingComments(block.slice(start, i));
+      if (piece.length > 0) {
+        entries.push(piece);
+      }
+      start = i + 1;
+    }
+  }
+
+  const tail = stripLeadingComments(block.slice(start));
+  if (tail.length > 0) {
+    entries.push(tail);
+  }
+  return entries;
+}
+
+function parseZodObjectEntries(source, schemaName) {
+  const declRe = new RegExp(`\\bexport\\s+const\\s+${schemaName}\\s*=\\s*z\\.object\\s*\\(\\s*\\{`);
+  const match = declRe.exec(source);
+  if (!match) {
+    return [];
+  }
+  const openBrace = match.index + match[0].length - 1;
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+  const block = source.slice(openBrace + 1, closeBrace);
+  const rawEntries = splitTopLevelObjectEntries(block);
+  const parsed = [];
+
+  for (const raw of rawEntries) {
+    const propMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*([\s\S]+)$/.exec(raw);
+    if (!propMatch) {
+      continue;
+    }
+    const name = propMatch[1];
+    const expr = propMatch[2].trim();
+    const boolDefaultMatch = /\bz\.boolean\s*\(\s*\)\s*\.default\s*\(\s*(true|false)\s*\)/.exec(expr);
+    const booleanDefault = boolDefaultMatch ? boolDefaultMatch[1] === 'true' : undefined;
+    const refSchemaMatch = /^([A-Za-z_$][A-Za-z0-9_$]*Schema)\b/.exec(expr);
+    const referencedSchema = refSchemaMatch ? refSchemaMatch[1] : null;
+    parsed.push({ name, expr, booleanDefault, referencedSchema });
+  }
+
+  return parsed;
+}
+
+export function collectSiteConfigSchemaInventory(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, SITE_CONFIG_SCHEMA_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const topEntries = parseZodObjectEntries(source, 'KinloomSiteConfigSchema');
+  const inventory = [];
+
+  for (const entry of topEntries) {
+    if (entry.referencedSchema) {
+      const nestedEntries = parseZodObjectEntries(source, entry.referencedSchema);
+      if (nestedEntries.length > 0) {
+        for (const nested of nestedEntries) {
+          inventory.push({
+            key: `${entry.name}.${nested.name}`,
+            booleanDefault: nested.booleanDefault,
+          });
+        }
+        continue;
+      }
+    }
+    inventory.push({
+      key: entry.name,
+      booleanDefault: entry.booleanDefault,
+    });
+  }
+
+  return inventory;
+}
+
+export function collectWorkerEnvProperties(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, WORKER_ENV_TYPES_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const match = /\bexport\s+interface\s+KinloomWorkerEnv\s*\{/.exec(source);
+  if (!match) {
+    return [];
+  }
+  const openBrace = match.index + match[0].length - 1;
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+  const block = source.slice(openBrace + 1, closeBrace);
+  const props = [];
+  const seen = new Set();
+
+  for (const rawLine of block.split(/\r?\n/)) {
+    const cleaned = stripLeadingComments(rawLine);
+    const propMatch = /^(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:/.exec(cleaned);
+    if (propMatch) {
+      const name = propMatch[1];
+      if (!seen.has(name)) {
+        seen.add(name);
+        props.push(name);
+      }
+    }
+  }
+
+  return props;
+}
+
+function splitMarkdownTableCells(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) {
+    return null;
+  }
+  const inner = trimmed.slice(1, -1);
+  const cells = [];
+  let current = '';
+  for (let i = 0; i < inner.length; i += 1) {
+    if (inner[i] === '\\' && inner[i + 1] === '|') {
+      current += '|';
+      i += 1;
+      continue;
+    }
+    if (inner[i] === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += inner[i];
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function isMarkdownTableSeparator(cells) {
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+
+function extractAdminConfigTableEntries(content) {
+  const lines = content.split(/\r?\n/);
+  const entries = new Map();
+  let fence = null;
+  let configSectionLine = 1;
+  let workerSectionLine = 1;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    if (fence) {
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fence = open;
+      continue;
+    }
+
+    if (/^##\s+`kinloom\.config\.yaml`\s+reference\b/i.test(line)) {
+      configSectionLine = idx + 1;
+      continue;
+    }
+    if (/^##\s+Cloudflare Worker bindings and environment variables\b/i.test(line)) {
+      workerSectionLine = idx + 1;
+      continue;
+    }
+
+    const cells = splitMarkdownTableCells(line);
+    if (!cells || cells.length < 3 || isMarkdownTableSeparator(cells)) {
+      continue;
+    }
+    const keyTokens = extractInlineBacktickTokens(cells[0]);
+    if (keyTokens.length === 0) {
+      continue;
+    }
+    const rawKey = keyTokens[0];
+    const normalizedKey = rawKey.endsWith('[]') ? rawKey.slice(0, -2) : rawKey;
+    if (!entries.has(normalizedKey)) {
+      entries.set(normalizedKey, {
+        line: idx + 1,
+        rawKey,
+        cells,
+      });
+    }
+  }
+
+  return { entries, configSectionLine, workerSectionLine };
+}
+
+export function checkAdminConfigParity(rootDir = DEFAULT_ROOT) {
+  const siteConfigEntries = collectSiteConfigSchemaInventory(rootDir);
+  const workerEnvProps = collectWorkerEnvProperties(rootDir);
+  if (siteConfigEntries.length === 0 && workerEnvProps.length === 0) {
+    return [];
+  }
+
+  const docAbsPath = path.join(rootDir, ADMIN_CONFIG_REFERENCE_DOC);
+  if (!fs.existsSync(docAbsPath)) {
+    return [
+      {
+        rule: 'missing-admin-config-doc',
+        file: ADMIN_CONFIG_REFERENCE_DOC,
+        line: 1,
+        message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' is missing.`,
+      },
+    ];
+  }
+
+  const content = fs.readFileSync(docAbsPath, 'utf8');
+  const { entries, configSectionLine, workerSectionLine } = extractAdminConfigTableEntries(content);
+  const violations = [];
+
+  for (const item of siteConfigEntries) {
+    const documented = entries.get(item.key);
+    if (!documented) {
+      violations.push({
+        rule: 'missing-site-config-key-doc',
+        file: ADMIN_CONFIG_REFERENCE_DOC,
+        line: configSectionLine,
+        message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' does not document KinloomSiteConfigSchema key '${item.key}' (${SITE_CONFIG_SCHEMA_SOURCE}).`,
+      });
+      continue;
+    }
+
+    if (item.booleanDefault !== undefined) {
+      const defaultCell = documented.cells[2] ?? '';
+      const defaultMatch = /\bdefault\s+`?(true|false)`?\b/i.exec(defaultCell);
+      const documentedBool = defaultMatch ? defaultMatch[1].toLowerCase() === 'true' : null;
+      if (documentedBool !== item.booleanDefault) {
+        violations.push({
+          rule: 'mismatched-config-default-doc',
+          file: ADMIN_CONFIG_REFERENCE_DOC,
+          line: documented.line,
+          message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' documents '${item.key}' with '${defaultCell}', but '${SITE_CONFIG_SCHEMA_SOURCE}' defaults it to '${item.booleanDefault}'.`,
+        });
+      }
+    }
+  }
+
+  for (const envName of workerEnvProps) {
+    if (!entries.has(envName)) {
+      violations.push({
+        rule: 'missing-worker-env-doc',
+        file: ADMIN_CONFIG_REFERENCE_DOC,
+        line: workerSectionLine,
+        message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' does not document KinloomWorkerEnv property '${envName}' (${WORKER_ENV_TYPES_SOURCE}).`,
+      });
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
@@ -2972,6 +3314,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
   const securityAndAccessViolations = checkSecurityAndAccessDocsParity(rootDir);
   const adminRunbookViolations = checkAdminRunbookParity(rootDir);
+  const adminConfigViolations = checkAdminConfigParity(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
     : { snippetCount: 0, violations: [] };
@@ -2987,6 +3330,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...companionGuideViolations,
     ...securityAndAccessViolations,
     ...adminRunbookViolations,
+    ...adminConfigViolations,
     ...snippetResult.violations,
   ];
   return {
