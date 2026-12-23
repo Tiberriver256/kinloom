@@ -29,8 +29,10 @@ import { runCli } from '../cli.js';
 import { EXIT_OK, EXIT_USAGE } from '../errors.js';
 import { createBookPublishingCliPlugin } from './bookPublishing.js';
 import {
+  type ImagePixelDimensions,
   PRINT_DPI_MAX_EDGE_PX,
   runBookPublishSubcommand,
+  stageLocalArchiveMedia,
   stageOptimizedEpubMediaBytes,
   stageOptimizedPrintMediaBytes,
 } from './bookPublishingPublish.js';
@@ -2850,6 +2852,579 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       ).rejects.toThrow(/Artifact upload failed with network error during multipart part 2.*socket hang up/);
       expect(netPart2Calls).toBe(3);
       expect(netAbortCalls).toBe(1);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('stages local archive media with bounded concurrency, deduplicates safeRel with first-reference precedence, and matches sequential output deterministically', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-local-conc-'));
+    try {
+      const repoDir = path.join(workDir, 'repo');
+      const dataDir = path.join(repoDir, 'data');
+      const mediaDir = path.join(repoDir, 'media');
+      await mkdir(dataDir, { recursive: true });
+      await mkdir(mediaDir, { recursive: true });
+
+      const imageSpecs = [
+        { name: 'photo-01.jpg', width: 1600, height: 1000 },
+        { name: 'photo-02.jpg', width: 640, height: 480 },
+        { name: 'photo-03.jpg', width: 480, height: 640 },
+        { name: 'photo-04.jpg', width: 700, height: 500 },
+        { name: 'photo-05.jpg', width: 520, height: 390 },
+        { name: 'photo-06.jpg', width: 600, height: 420 },
+      ] as const;
+
+      for (let i = 0; i < imageSpecs.length; i += 1) {
+        const spec = imageSpecs[i];
+        if (!spec) continue;
+        const buf = await sharp({
+          create: {
+            width: spec.width,
+            height: spec.height,
+            channels: 3,
+            background: { r: 60 + i * 25, g: 80 + i * 15, b: 100 + i * 10 },
+          },
+        })
+          .jpeg({ quality: 85 })
+          .toBuffer();
+        await writeFile(path.join(mediaDir, spec.name), buf);
+      }
+
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: Jones Family Archive',
+          '  familyName: Jones',
+          '  description: Synthetic local concurrency test archive',
+          '  gedcomSourceName: JONES_ARCHIVE',
+          'branches:',
+          '  - id: main',
+          '    label: Main Line',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'people.yaml'),
+        [
+          '- id: p_sidney',
+          '  slug: sidney-jones',
+          '  full_name: Sidney Jones',
+          '  given_name: Sidney',
+          '  surname: Jones',
+          '  sex: M',
+          '  birth_edtf: "1852"',
+          '  death_edtf: "1925"',
+          '  is_living: false',
+          '  lineage_group: main',
+          '  portrait_url: /media/photo-01.jpg?v=1',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'media.yaml'),
+        [
+          '- id: m_1',
+          '  kind: family_photo',
+          '  person_id: p_sidney',
+          '  file: /media/photo-01.jpg?v=1',
+          '  caption: First reference to photo 1',
+          '- id: m_1_dup',
+          '  kind: family_photo',
+          '  person_id: p_sidney',
+          '  file: /media/photo-01.jpg?v=2',
+          '  caption: Duplicate reference to photo 1 with different query string',
+          ...imageSpecs
+            .slice(1)
+            .flatMap((spec, idx) => [
+              `- id: m_${idx + 2}`,
+              '  kind: family_photo',
+              '  person_id: p_sidney',
+              `  file: /media/${spec.name}`,
+              `  caption: Archival scan ${idx + 2}`,
+            ]),
+        ].join('\n'),
+        'utf8'
+      );
+
+      // Direct stageLocalArchiveMedia concurrency + deterministic order check with reverse completion timing
+      let activeCalls = 0;
+      let maxActiveCalls = 0;
+      let loadSequence = 0;
+      const delayedSharpLoader = async () => {
+        const mySeq = loadSequence;
+        loadSequence += 1;
+        activeCalls += 1;
+        maxActiveCalls = Math.max(maxActiveCalls, activeCalls);
+        try {
+          // Earlier items wait slightly longer so concurrent workers finish out of order.
+          const delayMs = Math.max(5, (14 - mySeq) * 6);
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          return sharp;
+        } finally {
+          activeCalls -= 1;
+        }
+      };
+
+      const directOutDir = path.join(workDir, 'direct-concurrent');
+      const directEpubDir = path.join(directOutDir, 'epub-media');
+      const printIndex = new Map<string, string>();
+      const epubIndex = new Map<
+        string,
+        {
+          readonly filePath: string;
+          readonly mediaType: string;
+          readonly bytes: number;
+          readonly sha256: string;
+        }
+      >();
+      const dimsCache = new Map<string, ImagePixelDimensions | null>();
+
+      const bundleForDirect = {
+        schemaVersion: 1,
+        generatedAt: '2026-12-23T00:00:00Z',
+        people: [],
+        events: [],
+        places: [],
+        sources: [],
+        media: [
+          { id: 'm_1', kind: 'photo', file: '/media/photo-01.jpg?v=1', caption: 'Photo 1 v1' },
+          { id: 'm_1_dup', kind: 'photo', file: '/media/photo-01.jpg?v=2', caption: 'Photo 1 v2' },
+          ...imageSpecs.slice(1).map((spec, idx) => ({
+            id: `m_${idx + 2}`,
+            kind: 'photo',
+            file: `/media/${spec.name}`,
+            caption: `Photo ${idx + 2}`,
+          })),
+        ],
+        narratives: [],
+        kinship: [],
+        residence_spans: [],
+      } as unknown as Parameters<typeof stageLocalArchiveMedia>[0]['bundle'];
+
+      const stageSummary = await stageLocalArchiveMedia({
+        bundle: bundleForDirect,
+        searchDirs: [repoDir],
+        outDir: directOutDir,
+        printMediaIndex: printIndex,
+        concurrency: 3,
+        sharpLoader: delayedSharpLoader,
+        epubMediaDir: directEpubDir,
+        epubMediaIndex: epubIndex,
+        epubImageOptions: { sharpLoader: delayedSharpLoader },
+        stagedImageDimensions: dimsCache,
+      });
+
+      expect(stageSummary).toEqual({ total: 6, staged: 6, downscaled: 1, skipped: 0 });
+      expect(maxActiveCalls).toBeGreaterThan(1);
+      expect(maxActiveCalls).toBeLessThanOrEqual(3);
+      // 6 unique images * 2 Sharp pipelines (print + EPUB) = 12 calls (duplicate ?v=2 was NOT staged twice).
+      expect(loadSequence).toBe(12);
+
+      // Deterministic insertion order matching collectDownloadableImageRefs(bundle) with first-ref precedence
+      expect([...printIndex.keys()]).toEqual([
+        '/media/photo-01.jpg?v=1',
+        '/media/photo-01.jpg',
+        '/media/photo-02.jpg',
+        '/media/photo-03.jpg',
+        '/media/photo-04.jpg',
+        '/media/photo-05.jpg',
+        '/media/photo-06.jpg',
+      ]);
+      expect([...epubIndex.keys()]).toEqual([
+        '/media/photo-01.jpg?v=1',
+        '/media/photo-02.jpg',
+        '/media/photo-03.jpg',
+        '/media/photo-04.jpg',
+        '/media/photo-05.jpg',
+        '/media/photo-06.jpg',
+      ]);
+      expect([...dimsCache.keys()]).toEqual([
+        '/media/photo-01.jpg',
+        '/media/photo-02.jpg',
+        '/media/photo-03.jpg',
+        '/media/photo-04.jpg',
+        '/media/photo-05.jpg',
+        '/media/photo-06.jpg',
+      ]);
+      expect(dimsCache.get('/media/photo-01.jpg')).toEqual({ widthPx: 1400, heightPx: 875 });
+      expect(dimsCache.get('/media/photo-02.jpg')).toEqual({ widthPx: 640, heightPx: 480 });
+      expect(dimsCache.get('/media/photo-03.jpg')).toEqual({ widthPx: 480, heightPx: 640 });
+
+      // Full runBookPublishSubcommand parity: concurrency=1 vs concurrency=3 produce byte-identical outputs
+      const seqOutDir = path.join(workDir, 'out-seq');
+      const concOutDir = path.join(workDir, 'out-conc');
+      const stubTypstCompile = async ({ outputPath }: { readonly outputPath: string }) => {
+        await writeFile(outputPath, Buffer.from('%PDF-1.4\n/Type /Page\n%%EOF\n'));
+      };
+
+      const seqCode = await runBookPublishSubcommand(
+        ['--repo', repoDir, '--out', seqOutDir, '--formats', 'portrait-pdf,epub', '--json'],
+        { cwd: repoDir, io: { stdout: () => {}, stderr: () => {} } },
+        {
+          nowIso: () => '2026-12-23T00:00:00Z',
+          mediaFetchConcurrency: 1,
+          typstCompile: stubTypstCompile,
+        }
+      );
+      const concCode = await runBookPublishSubcommand(
+        ['--repo', repoDir, '--out', concOutDir, '--formats', 'portrait-pdf,epub', '--json'],
+        { cwd: repoDir, io: { stdout: () => {}, stderr: () => {} } },
+        {
+          nowIso: () => '2026-12-23T00:00:00Z',
+          mediaFetchConcurrency: 3,
+          typstCompile: stubTypstCompile,
+        }
+      );
+
+      expect(seqCode).toBe(EXIT_OK);
+      expect(concCode).toBe(EXIT_OK);
+      for (const spec of imageSpecs) {
+        const seqPrint = fs.readFileSync(path.join(seqOutDir, 'media', spec.name));
+        const concPrint = fs.readFileSync(path.join(concOutDir, 'media', spec.name));
+        expect(concPrint.equals(seqPrint)).toBe(true);
+
+        const seqEpub = fs.readFileSync(path.join(seqOutDir, 'epub-media', 'media', spec.name));
+        const concEpub = fs.readFileSync(path.join(concOutDir, 'epub-media', 'media', spec.name));
+        expect(concEpub.equals(seqEpub)).toBe(true);
+      }
+      expect(fs.readFileSync(path.join(concOutDir, 'book-portrait-v1.typ'), 'utf8')).toBe(
+        fs.readFileSync(path.join(seqOutDir, 'book-portrait-v1.typ'), 'utf8')
+      );
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('captures image dimensions in memory with zero readFileSync calls for staged local and remote images while preserving unstaged disk fallback and skip-write guard', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-dims-cache-'));
+    try {
+      const portraitJpeg = new Uint8Array(
+        await sharp({
+          create: { width: 420, height: 300, channels: 3, background: { r: 120, g: 100, b: 85 } },
+        })
+          .jpeg({ quality: 85 })
+          .toBuffer()
+      );
+      const preexistingPng = new Uint8Array(
+        await sharp({
+          create: { width: 320, height: 200, channels: 4, background: { r: 40, g: 70, b: 110, alpha: 1 } },
+        })
+          .png()
+          .toBuffer()
+      );
+      const largeJpeg = new Uint8Array(
+        await sharp({
+          create: { width: 1800, height: 1200, channels: 3, background: { r: 90, g: 80, b: 70 } },
+        })
+          .jpeg({ quality: 85 })
+          .toBuffer()
+      );
+      const crestSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"></svg>');
+
+      // 1. Local mode: staged images (including duplicate query ref + SVG) perform 0 readFileSync calls;
+      //    pre-existing unstaged image in outDir falls back to readFileSync.
+      const repoDir = path.join(workDir, 'local-repo');
+      const dataDir = path.join(repoDir, 'data');
+      const mediaDir = path.join(repoDir, 'media');
+      const localOutDir = path.join(workDir, 'local-out');
+      await mkdir(dataDir, { recursive: true });
+      await mkdir(mediaDir, { recursive: true });
+      await mkdir(path.join(localOutDir, 'media'), { recursive: true });
+
+      await writeFile(path.join(mediaDir, 'portrait.jpg'), portraitJpeg);
+      await writeFile(path.join(mediaDir, 'crest.svg'), crestSvg);
+      // Pre-existing file only in outDir (not in repoDir)
+      await writeFile(path.join(localOutDir, 'media', 'preexisting.png'), preexistingPng);
+
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: Garcia Family Archive',
+          '  familyName: Garcia',
+          '  description: Synthetic dimension cache test archive',
+          '  gedcomSourceName: GARCIA_ARCHIVE',
+          'branches:',
+          '  - id: main',
+          '    label: Main Line',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'people.yaml'),
+        [
+          '- id: p_alex',
+          '  slug: alex-garcia',
+          '  full_name: Alex Garcia',
+          '  given_name: Alex',
+          '  surname: Garcia',
+          '  sex: M',
+          '  birth_edtf: "1855"',
+          '  death_edtf: "1922"',
+          '  is_living: false',
+          '  lineage_group: main',
+          '  portrait_url: /media/portrait.jpg?v=1',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'media.yaml'),
+        [
+          '- id: m_portrait_1',
+          '  kind: portrait',
+          '  person_id: p_alex',
+          '  file: /media/portrait.jpg?v=1',
+          '  caption: Alex Garcia portrait',
+          '- id: m_portrait_2',
+          '  kind: family_photo',
+          '  person_id: p_alex',
+          '  file: /media/portrait.jpg?v=2',
+          '  caption: Alex Garcia duplicate query ref',
+          '- id: m_crest',
+          '  kind: document_scan',
+          '  person_id: p_alex',
+          '  file: /media/crest.svg',
+          '  caption: Family crest',
+          '- id: m_preexisting',
+          '  kind: family_photo',
+          '  person_id: p_alex',
+          '  file: /media/preexisting.png',
+          '  caption: Pre-existing unstaged image in output dir',
+        ].join('\n'),
+        'utf8'
+      );
+
+      const readFileSyncSpy = vi.spyOn(fs, 'readFileSync');
+      try {
+        const localCode = await runBookPublishSubcommand(
+          ['--repo', repoDir, '--out', localOutDir, '--formats', 'portrait-pdf', '--json'],
+          { cwd: repoDir, io: { stdout: () => {}, stderr: () => {} } },
+          {
+            typstCompile: async ({ outputPath }) => {
+              await writeFile(outputPath, Buffer.from('%PDF-1.4\n/Type /Page\n%%EOF\n'));
+            },
+          }
+        );
+        expect(localCode).toBe(EXIT_OK);
+
+        const localMediaReads = readFileSyncSpy.mock.calls
+          .map((call) => String(call[0]))
+          .filter((p) => p.startsWith(path.join(localOutDir, 'media')));
+        expect(localMediaReads).toEqual([path.join(localOutDir, 'media', 'preexisting.png')]);
+
+        // 2. Remote mode: staged images perform 0 readFileSync calls; unstaged pre-existing image falls back.
+        readFileSyncSpy.mockClear();
+        const remoteOutDir = path.join(workDir, 'remote-out');
+        await mkdir(path.join(remoteOutDir, 'media'), { recursive: true });
+        await writeFile(path.join(remoteOutDir, 'media', 'preexisting.png'), preexistingPng);
+
+        const remoteFetch = vi.fn(async (input: string | URL | Request) => {
+          const url = String(input);
+          if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+            return new Response(
+              JSON.stringify({
+                needsRebuild: true,
+                reason: 'no_published_release',
+                currentContentHash: 'sha256:remotedims123',
+                engineVersion: '2.0.0',
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } }
+            );
+          }
+          if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+            return new Response(
+              JSON.stringify({
+                edition: 'public',
+                bundle: {
+                  schemaVersion: 1,
+                  generatedAt: '2026-12-23T00:00:00Z',
+                  people: [
+                    {
+                      id: 'p_alex',
+                      slug: 'alex-garcia',
+                      full_name: 'Alex Garcia',
+                      given_name: 'Alex',
+                      surname: 'Garcia',
+                      alt_names: [],
+                      sex: 'M',
+                      birth_edtf: '1855',
+                      death_edtf: '1922',
+                      is_living: false,
+                      lineage_group: 'main',
+                      portrait_url: '/media/portrait.jpg?v=1',
+                      primary_place_id: null,
+                    },
+                  ],
+                  events: [],
+                  places: [],
+                  sources: [],
+                  media: [
+                    {
+                      id: 'm_portrait_1',
+                      kind: 'portrait',
+                      person_id: 'p_alex',
+                      file: '/media/portrait.jpg?v=1',
+                      caption: 'Alex Garcia portrait',
+                    },
+                    {
+                      id: 'm_portrait_2',
+                      kind: 'photo',
+                      person_id: 'p_alex',
+                      file: '/media/portrait.jpg?v=2',
+                      caption: 'Alex Garcia duplicate query ref',
+                    },
+                    {
+                      id: 'm_crest',
+                      kind: 'document',
+                      person_id: 'p_alex',
+                      file: '/media/crest.svg',
+                      caption: 'Family crest',
+                    },
+                    {
+                      id: 'm_preexisting',
+                      kind: 'photo',
+                      person_id: 'p_alex',
+                      file: '/media/preexisting.png',
+                      caption: 'Pre-existing unstaged image in output dir',
+                    },
+                  ],
+                  narratives: [],
+                  kinship: [],
+                  residence_spans: [],
+                },
+                siteConfig: parseKinloomConfig({
+                  site: {
+                    title: 'Garcia Family Archive',
+                    familyName: 'Garcia',
+                    gedcomSourceName: 'GARCIA_ARCHIVE',
+                  },
+                }),
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } }
+            );
+          }
+          if (url.includes('/media/portrait.jpg')) {
+            return new Response(portraitJpeg, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+          }
+          if (url.includes('/media/crest.svg')) {
+            return new Response(crestSvg, { status: 200, headers: { 'content-type': 'image/svg+xml' } });
+          }
+          if (url.includes('/media/preexisting.png')) {
+            return new Response('Not Found', {
+              status: 404,
+              headers: { 'x-kinloom-ci-media': '1' },
+            });
+          }
+          if (
+            url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE) ||
+            url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)
+          ) {
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          }
+          throw new Error(`Unexpected fetch: ${url}`);
+        }) as unknown as typeof fetch;
+
+        const remoteCode = await runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://garcia.example.org',
+            '--token',
+            'ci-tok',
+            '--out',
+            remoteOutDir,
+            '--formats',
+            'portrait-pdf',
+            '--json',
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: remoteFetch },
+          {
+            typstCompile: async ({ outputPath }) => {
+              await writeFile(outputPath, Buffer.from('%PDF-1.4\n/Type /Page\n%%EOF\n'));
+            },
+          }
+        );
+        expect(remoteCode).toBe(EXIT_OK);
+
+        const remoteMediaReads = readFileSyncSpy.mock.calls
+          .map((call) => String(call[0]))
+          .filter((p) => p.startsWith(path.join(remoteOutDir, 'media')));
+        expect(remoteMediaReads).toEqual([path.join(remoteOutDir, 'media', 'preexisting.png')]);
+
+        // 3. Skip-write guard when srcAbs === destAbs: source file is never overwritten in place,
+        //    and dimensions are still cached in memory with 0 readFileSync calls.
+        readFileSyncSpy.mockClear();
+        const inPlaceRepoDir = path.join(workDir, 'in-place-repo');
+        await mkdir(path.join(inPlaceRepoDir, 'data'), { recursive: true });
+        await mkdir(path.join(inPlaceRepoDir, 'media'), { recursive: true });
+        const inPlaceLargePath = path.join(inPlaceRepoDir, 'media', 'large.jpg');
+        await writeFile(inPlaceLargePath, largeJpeg);
+        await writeFile(
+          path.join(inPlaceRepoDir, 'kinloom.config.yaml'),
+          [
+            'site:',
+            '  title: Garcia Family Archive',
+            '  familyName: Garcia',
+            '  description: Synthetic in-place guard test',
+            '  gedcomSourceName: GARCIA_ARCHIVE',
+            'branches:',
+            '  - id: main',
+            '    label: Main Line',
+          ].join('\n'),
+          'utf8'
+        );
+        await writeFile(
+          path.join(inPlaceRepoDir, 'data', 'people.yaml'),
+          [
+            '- id: p_alex',
+            '  slug: alex-garcia',
+            '  full_name: Alex Garcia',
+            '  given_name: Alex',
+            '  surname: Garcia',
+            '  sex: M',
+            '  birth_edtf: "1855"',
+            '  death_edtf: "1922"',
+            '  is_living: false',
+            '  lineage_group: main',
+            '  portrait_url: /media/large.jpg',
+          ].join('\n'),
+          'utf8'
+        );
+        await writeFile(
+          path.join(inPlaceRepoDir, 'data', 'media.yaml'),
+          [
+            '- id: m_large',
+            '  kind: portrait',
+            '  person_id: p_alex',
+            '  file: /media/large.jpg',
+            '  caption: Large source image',
+          ].join('\n'),
+          'utf8'
+        );
+
+        const inPlaceCode = await runBookPublishSubcommand(
+          ['--repo', inPlaceRepoDir, '--out', inPlaceRepoDir, '--formats', 'portrait-pdf', '--json'],
+          { cwd: inPlaceRepoDir, io: { stdout: () => {}, stderr: () => {} } },
+          {
+            typstCompile: async ({ outputPath }) => {
+              await writeFile(outputPath, Buffer.from('%PDF-1.4\n/Type /Page\n%%EOF\n'));
+            },
+          }
+        );
+        expect(inPlaceCode).toBe(EXIT_OK);
+
+        const inPlaceReads = readFileSyncSpy.mock.calls
+          .map((call) => String(call[0]))
+          .filter((p) => p === inPlaceLargePath);
+        expect(inPlaceReads).toEqual([]);
+
+        readFileSyncSpy.mockRestore();
+        const bytesOnDisk = fs.readFileSync(inPlaceLargePath);
+        expect(bytesOnDisk.equals(Buffer.from(largeJpeg))).toBe(true);
+      } finally {
+        readFileSyncSpy.mockRestore();
+      }
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }
