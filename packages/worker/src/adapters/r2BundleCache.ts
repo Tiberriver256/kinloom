@@ -715,7 +715,7 @@ function parseRevisionMetadata(raw: string | undefined): RevisionId | null {
   return asRevisionId(num);
 }
 
-// v3: deriveResidenceSpans emits standalone multi-year interval residence spans and accurate closing end_year values.
+// v3: appendResidenceSpansForPerson emits standalone multi-year interval residence spans and accurate closing end_year values.
 const BUNDLE_COMPILER_EPOCH = 'v3';
 
 /**
