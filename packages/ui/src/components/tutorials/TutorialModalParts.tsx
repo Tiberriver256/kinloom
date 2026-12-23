@@ -337,7 +337,7 @@ export const TutorialModalHeader: React.FC<TutorialModalHeaderProps> = ({
       </div>
       <p id={descId} className={cx(styles, 'tutorial-desc')}>
         Calm, step-by-step orientation for reading family records, tracing places, and tending the archive.
-        Reopen anytime from Guide.
+        Reopen anytime from the Guide or Archive menu.
       </p>
     </header>
 
