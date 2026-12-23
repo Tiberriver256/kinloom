@@ -12,6 +12,8 @@ import {
   type SourceRecord,
 } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
+import { formatUniquePlateMeta } from './bookArchivalText.js';
+import { formatEvidenceExplainedSource } from './bookCitations.js';
 import {
   buildAhnentafelPedigreeCharts,
   classifyProofPrintLayout,
@@ -21,15 +23,10 @@ import {
   parseImageDataUriDimensions,
   selectInlineBiographyProofMedia,
 } from './bookDataModel.js';
-import {
-  formatArchivalDate,
-  formatCompactNoteRefs,
-  formatEvidenceExplainedSource,
-  formatInlineProofCaption,
-  formatUniquePlateMeta,
-  renderMarkdownBlocksWithProofs,
-} from './bookFormatting.js';
+import { formatInlineProofCaption, renderMarkdownBlocksWithProofs } from './bookMarkdownProofs.js';
+import { formatCompactNoteRefs } from './bookPersonFormatting.js';
 import { renderAhnentafelPedigreePlateSvg, renderBookMigrationAtlasSvg } from './bookPlates.js';
+import { formatArchivalDate } from './bookTypography.js';
 import { compileArchivalBook } from './compiler.js';
 import { computeInsideGutterIn, computeOfflineSpineWidthIn } from './geometry.js';
 import {
@@ -3291,7 +3288,10 @@ line ${i + 1}`,
   });
 
   it('compresses index page ranges with principal bolding and strips internal entity tokens from biography markdown', async () => {
-    const { compressPageRanges, renderMarkdownBlocksWithProofs } = await import('./bookFormatting.js');
+    const [{ compressPageRanges }, { renderMarkdownBlocksWithProofs }] = await Promise.all([
+      import('./bookArchivalText.js'),
+      import('./bookMarkdownProofs.js'),
+    ]);
     expect(compressPageRanges([])).toBe('');
     expect(compressPageRanges([12, 10, 11, 15, 16, 17, 20])).toBe('10–12, 15–17, 20');
     expect(compressPageRanges([4, 5, 8], new Set([4]), true)).toBe(

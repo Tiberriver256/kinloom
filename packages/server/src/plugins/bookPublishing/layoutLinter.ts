@@ -1,5 +1,6 @@
 import type { BookIrPersonDossier, BookIrVolume } from '@kinloom/core';
-import { formatDisplayRegisterNumber, sanitizeNarrativeProseJargon } from './bookFormatting.js';
+import { sanitizeNarrativeProseJargon } from './bookArchivalText.js';
+import { formatDisplayRegisterNumber } from './bookPersonFormatting.js';
 import type { BookTrimPresetId } from './types.js';
 import { resolveTrimLayout, type TrimLayoutConfig } from './typstEmitter.js';
 
