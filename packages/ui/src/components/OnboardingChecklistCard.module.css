@@ -521,6 +521,16 @@
     padding: 0 10px;
   }
 
+  .onboarding-drawer-dialog {
+    width: 100vw;
+    max-width: 100vw;
+    border-left: none;
+  }
+
+  .onboarding-drawer-close-btn :global(.kl-kbd) {
+    display: none;
+  }
+
   .onboarding-drawer-header {
     padding: 16px 16px 14px;
   }
@@ -561,6 +571,12 @@
 
   .onboarding-action-link {
     width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .onboarding-drawer-close-btn :global(.kl-kbd) {
+    display: none;
   }
 }
 
