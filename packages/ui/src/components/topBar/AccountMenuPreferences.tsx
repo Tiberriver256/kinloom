@@ -3,8 +3,8 @@ import { Suspense } from 'react';
 import type { useThemePreference } from '../../hooks/useThemePreference.js';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
-import { lazyImport } from '../lazyImport.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
+import { lazyImport } from '../lazyImport.js';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
 
 const LazyTopBarResearchEmailSwitch = lazyImport(async () => {
