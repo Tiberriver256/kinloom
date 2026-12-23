@@ -24,7 +24,9 @@ import {
   collectCorePackageExports,
   collectPluginRegistries,
   collectPluginSdkExports,
+  collectPrerenderStaticJsonKeys,
   collectSecurityHeaderPolicies,
+  collectSeoRuntimeExports,
   collectServerPluginContractMembers,
   collectSiteConfigSchemaInventory,
   collectUserRoles,
@@ -1549,5 +1551,115 @@ describe('scripts/check-docs.mjs', () => {
       ])
     );
     expect(checkAdminConfigParity(repoRoot)).toEqual([]);
+  });
+
+  it('collects SEO runtime exports and prerender-static --json fields and passes when documented', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/seo.ts': [
+        'export const DEFAULT_PUBLIC_SITEMAP_ROUTES = ["/"];',
+        'export type SeoRouteDescriptor = { kind: "site" };',
+        'export interface BuildSitemapXmlOptions { canonicalOrigin: string; }',
+        '/* export function ignoredInComment() {} */',
+        'export function buildSitemapXml() { return ""; }',
+        'export async function resolveSeoCanonicalOrigin() { return null; }',
+      ].join('\n'),
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        'export interface PrerenderStaticCommandResult {',
+        '  readonly htmlFilesWritten: number;',
+        '  readonly storyRoutesWritten: number;',
+        '  readonly recipeRoutesWritten: number;',
+        '  readonly sitemapWritten: boolean;',
+        '  readonly robotsWritten: boolean;',
+        '}',
+      ].join('\n'),
+      'docs/developers/core-sdk-reference.md':
+        'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`, `resolveSeoCanonicalOrigin`.',
+      'docs/admin/operations.md':
+        'JSON fields: `htmlFilesWritten`, `storyRoutesWritten`, `recipeRoutesWritten`, `sitemapWritten`, `robotsWritten`.',
+    });
+
+    expect(collectSeoRuntimeExports(repoDir)).toEqual([
+      'DEFAULT_PUBLIC_SITEMAP_ROUTES',
+      'buildSitemapXml',
+      'resolveSeoCanonicalOrigin',
+    ]);
+    expect(collectPrerenderStaticJsonKeys(repoDir)).toEqual([
+      'htmlFilesWritten',
+      'recipeRoutesWritten',
+      'robotsWritten',
+      'sitemapWritten',
+      'storyRoutesWritten',
+    ]);
+    expect(checkDocInventoryParity(repoDir)).toEqual([]);
+  });
+
+  it('flags missing SEO runtime exports and omitted prerender-static --json counters', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/seo.ts': [
+        'export const DEFAULT_PUBLIC_SITEMAP_ROUTES = ["/"];',
+        'export function buildSitemapXml() { return ""; }',
+        'export function buildArticleJsonLd() { return null; }',
+      ].join('\n'),
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        'export interface PrerenderStaticCommandResult {',
+        '  readonly storyRoutesWritten: number;',
+        '  readonly recipeRoutesWritten: number;',
+        '  readonly sitemapWritten: boolean;',
+        '  readonly robotsWritten: boolean;',
+        '}',
+      ].join('\n'),
+      'docs/developers/core-sdk-reference.md': 'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`.',
+      'docs/admin/operations.md': 'JSON fields: `storyRoutesWritten`, `sitemapWritten`.',
+    });
+
+    const violations = checkDocInventoryParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-seo-export-doc',
+        file: 'docs/developers/core-sdk-reference.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/core-sdk-reference.md' does not document @kinloom/core SEO export 'buildArticleJsonLd' (packages/core/src/seo.ts).",
+      },
+      {
+        rule: 'missing-prerender-json-key-doc',
+        file: 'docs/admin/operations.md',
+        line: 1,
+        message:
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+      },
+      {
+        rule: 'missing-prerender-json-key-doc',
+        file: 'docs/admin/operations.md',
+        line: 1,
+        message:
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'missing-seo-export-doc' }),
+        expect.objectContaining({ rule: 'missing-prerender-json-key-doc' }),
+      ])
+    );
+  });
+
+  it('extracts live SEO exports and prerender --json fields from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const seoExports = collectSeoRuntimeExports(repoRoot);
+    const prerenderKeys = collectPrerenderStaticJsonKeys(repoRoot);
+    expect(seoExports.length).toBeGreaterThanOrEqual(16);
+    expect(seoExports).toContain('DEFAULT_PUBLIC_SITEMAP_ROUTES');
+    expect(seoExports).toContain('buildRouteJsonLd');
+    expect(seoExports).toContain('buildArticleJsonLd');
+    expect(prerenderKeys.length).toBeGreaterThanOrEqual(15);
+    expect(prerenderKeys).toContain('storyRoutesWritten');
+    expect(prerenderKeys).toContain('recipeRoutesWritten');
+    expect(prerenderKeys).toContain('sitemapWritten');
+    expect(prerenderKeys).toContain('robotsWritten');
+    expect(checkDocInventoryParity(repoRoot)).toEqual([]);
   });
 });

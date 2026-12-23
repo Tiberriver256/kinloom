@@ -606,6 +606,10 @@ export const VITEST_PROJECT_INVENTORY_DOCS = ['docs/developers/architecture.md']
 
 export const CORE_EXPORTS_INVENTORY_DOCS = ['docs/developers/core-sdk-reference.md'];
 
+export const SEO_EXPORTS_INVENTORY_DOCS = ['docs/developers/core-sdk-reference.md'];
+
+export const PRERENDER_JSON_INVENTORY_DOCS = ['docs/admin/operations.md'];
+
 export const PLUGIN_SDK_INVENTORY_DOCS = ['docs/developers/plugin-api-reference.md'];
 
 export const ARCHITECTURE_RULES_INVENTORY_DOCS = ['docs/developers/architecture.md'];
@@ -944,6 +948,126 @@ export function collectArchitectureRuleIds(rootDir = DEFAULT_ROOT) {
   return [...rules].toSorted();
 }
 
+export function collectSeoRuntimeExports(rootDir = DEFAULT_ROOT) {
+  const seoSourcePath = path.join(rootDir, 'packages/core/src/seo.ts');
+  if (!fs.existsSync(seoSourcePath)) {
+    return [];
+  }
+  const source = fs.readFileSync(seoSourcePath, 'utf8');
+  const exportsSet = new Set();
+  const exportLineRe =
+    /^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/;
+  let inBlockComment = false;
+
+  for (const rawLine of source.split(/\r?\n/)) {
+    let line = rawLine;
+    if (inBlockComment) {
+      const endIdx = line.indexOf('*/');
+      if (endIdx === -1) {
+        continue;
+      }
+      inBlockComment = false;
+      line = line.slice(endIdx + 2);
+    }
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('/*')) {
+      const endIdx = trimmed.indexOf('*/', 2);
+      if (endIdx === -1) {
+        inBlockComment = true;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('//')) {
+      continue;
+    }
+    const match = exportLineRe.exec(trimmed);
+    if (match) {
+      exportsSet.add(match[1]);
+    }
+  }
+
+  return [...exportsSet].toSorted();
+}
+
+export function collectPrerenderStaticJsonKeys(rootDir = DEFAULT_ROOT) {
+  const prerenderSourcePath = path.join(rootDir, 'packages/cli/src/commands/prerenderStatic.ts');
+  if (!fs.existsSync(prerenderSourcePath)) {
+    return [];
+  }
+  const source = fs.readFileSync(prerenderSourcePath, 'utf8');
+  const needle = 'export interface PrerenderStaticCommandResult';
+  let searchFrom = 0;
+  let declIdx = -1;
+  while (searchFrom < source.length) {
+    const idx = source.indexOf(needle, searchFrom);
+    if (idx === -1) {
+      break;
+    }
+    const afterChar = source[idx + needle.length];
+    if (!isIdentChar(afterChar)) {
+      declIdx = idx;
+      break;
+    }
+    searchFrom = idx + needle.length;
+  }
+  if (declIdx === -1) {
+    return [];
+  }
+
+  const openBrace = source.indexOf('{', declIdx + needle.length);
+  if (openBrace === -1) {
+    return [];
+  }
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+
+  const block = source.slice(openBrace + 1, closeBrace);
+  const keys = new Set();
+  const propLineRe = /^(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:/;
+  let inBlockComment = false;
+  let nestedDepth = 0;
+
+  for (const rawLine of block.split(/\r?\n/)) {
+    let line = rawLine;
+    if (inBlockComment) {
+      const endIdx = line.indexOf('*/');
+      if (endIdx === -1) {
+        continue;
+      }
+      inBlockComment = false;
+      line = line.slice(endIdx + 2);
+    }
+    const trimmed = line.trim();
+    if (trimmed.startsWith('/*')) {
+      const endIdx = trimmed.indexOf('*/', 2);
+      if (endIdx === -1) {
+        inBlockComment = true;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('//') || trimmed.length === 0) {
+      continue;
+    }
+    if (nestedDepth === 0) {
+      const match = propLineRe.exec(trimmed);
+      if (match) {
+        keys.add(match[1]);
+      }
+    }
+    for (const ch of trimmed) {
+      if (ch === '{') {
+        nestedDepth += 1;
+      } else if (ch === '}' && nestedDepth > 0) {
+        nestedDepth -= 1;
+      }
+    }
+  }
+
+  return [...keys].toSorted();
+}
+
 export function checkDocInventoryParity(
   rootDir = DEFAULT_ROOT,
   {
@@ -951,6 +1075,8 @@ export function checkDocInventoryParity(
     checkGateDocs = CHECK_GATE_INVENTORY_DOCS,
     vitestProjectDocs = VITEST_PROJECT_INVENTORY_DOCS,
     coreExportDocs = CORE_EXPORTS_INVENTORY_DOCS,
+    seoExportDocs = SEO_EXPORTS_INVENTORY_DOCS,
+    prerenderJsonDocs = PRERENDER_JSON_INVENTORY_DOCS,
     pluginSdkDocs = PLUGIN_SDK_INVENTORY_DOCS,
     architectureRuleDocs = ARCHITECTURE_RULES_INVENTORY_DOCS,
   } = {}
@@ -960,6 +1086,8 @@ export function checkDocInventoryParity(
   const checkGates = collectCheckGates(rootDir);
   const vitestProjects = collectVitestProjects(rootDir);
   const coreExports = collectCorePackageExports(rootDir);
+  const seoExports = collectSeoRuntimeExports(rootDir);
+  const prerenderJsonKeys = collectPrerenderStaticJsonKeys(rootDir);
   const pluginSdkExports = collectPluginSdkExports(rootDir);
   const architectureRuleIds = collectArchitectureRuleIds(rootDir);
   const contentCache = new Map();
@@ -1066,6 +1194,56 @@ export function checkDocInventoryParity(
             file: relFile,
             line: 1,
             message: `Core doc '${relFile}' does not document @kinloom/core export '${entry.specifier}' ('${entry.subpath}').`,
+          });
+        }
+      }
+    }
+  }
+
+  if (seoExports.length > 0) {
+    for (const relFile of seoExportDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for @kinloom/core SEO export verification.`,
+        });
+        continue;
+      }
+      for (const exportName of seoExports) {
+        if (!mentionsToken(content, exportName)) {
+          violations.push({
+            rule: 'missing-seo-export-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document @kinloom/core SEO export '${exportName}' (packages/core/src/seo.ts).`,
+          });
+        }
+      }
+    }
+  }
+
+  if (prerenderJsonKeys.length > 0) {
+    for (const relFile of prerenderJsonDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for kinloom prerender-static --json field verification.`,
+        });
+        continue;
+      }
+      for (const fieldName of prerenderJsonKeys) {
+        if (!mentionsToken(content, fieldName)) {
+          violations.push({
+            rule: 'missing-prerender-json-key-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' (packages/cli/src/commands/prerenderStatic.ts).`,
           });
         }
       }
