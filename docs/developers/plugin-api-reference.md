@@ -8,8 +8,8 @@ Kinloom plugins stay off by default and extend up to four workspace surfaces: `@
 
 | Plugin SDK subpath | Package | Primary exports |
 | --- | --- | --- |
-| `@kinloom/core/plugin-sdk` | `@kinloom/core` | `KinloomServerPlugin`, `KinloomServerPluginContext`, `PluginSettingsSchema`, `PluginSqlMigration`, `applyPrivacyFilter`, `scrubLivingNames`, MCP/WebMCP contribution types, and SSRF IP policy helpers. |
-| `@kinloom/server/plugin-sdk` | `@kinloom/server` | `KinloomServerPlugin`, `KinloomHttpError`, `jsonResponse`, `readJsonBody`, `validatePluginMigrations`, `assertValidPluginNamespace`, `ServerDocumentContributions`, `ServerSecurityEvent`, crypto/CSP helpers, and `PageVisitStatsStore`. |
+| `@kinloom/core/plugin-sdk` | `@kinloom/core` | `KinloomServerPlugin`, `KinloomServerPluginContext`, `KinloomServerPluginScheduledContext`, `KinloomServerPluginUserDeletedEvent`, `KinloomServerPluginVersionUpdatedEvent`, `PluginSettingsSchema`, `PluginSqlMigration`, `applyPrivacyFilter`, `scrubLivingNames`, MCP/WebMCP contribution types, and SSRF IP policy helpers. |
+| `@kinloom/server/plugin-sdk` | `@kinloom/server` | `KinloomServerPlugin`, `KinloomHttpError`, `jsonResponse`, `readJsonBody`, `PluginOgResolveContext`, `ResolvedPluginOgContent`, `PluginSitemapRoutesContext`, `PluginSitemapRoutesResult`, `validatePluginMigrations`, `assertValidPluginNamespace`, `ServerDocumentContributions`, `ServerSecurityEvent`, crypto/CSP helpers, and `PageVisitStatsStore`. |
 | `@kinloom/ui/plugin-sdk` | `@kinloom/ui` | `KinloomUiPlugin`, `KinloomUiPluginSlotContext`, `useKinloomPluginContext`, `useKinloomPlugins`, `ArchivalLayout` and `ArchivalPrimitives` wrappers, a11y hooks, and all six `PluginSdkPrimitives` components. |
 
 The compiled TypeScript block below shows the complete factory and hook surface across `@kinloom/core/plugin-sdk`, `@kinloom/server/plugin-sdk`, `@kinloom/ui/plugin-sdk`, and `@kinloom/cli`:
@@ -21,8 +21,11 @@ import type {
   KinloomServerPluginContext,
   KinloomServerPluginReadonlySettingsContext,
   KinloomServerPluginRoute,
+  KinloomServerPluginScheduledContext,
   KinloomServerPluginSettingsUpdatedEvent,
   KinloomServerPluginStatusContext,
+  KinloomServerPluginUserDeletedEvent,
+  KinloomServerPluginVersionUpdatedEvent,
   PluginRouteMinRole,
   PluginSettingsSchema,
   PluginSqlMigration,
@@ -31,6 +34,10 @@ import type {
 import type { ServerPluginObservabilityFlags } from '@kinloom/server';
 import type {
   KinloomServerPlugin,
+  PluginOgResolveContext,
+  PluginSitemapRoutesContext,
+  PluginSitemapRoutesResult,
+  ResolvedPluginOgContent,
   ServerDocumentContributions,
   ServerRequestErrorEvent,
   ServerRequestResponseEvent,
@@ -90,6 +97,16 @@ export function createCitationServerPlugin(
             });
           },
         },
+        {
+          method: 'POST',
+          pathPrefix: '/api/plugins/citation-notes/webhook',
+          minRole: 'public',
+          csrfExempt: true,
+          async handle(_ctx: KinloomServerPluginContext): Promise<Response> {
+            // Verify HMAC signature or signed token before mutating state.
+            return Response.json({ ok: true });
+          },
+        },
       ]
     : [];
 
@@ -143,6 +160,45 @@ export function createCitationServerPlugin(
       headRevisionId: RevisionId;
     }): Promise<void> {
       // Observe committed wiki revisions.
+    },
+    async onScheduled(_ctx: KinloomServerPluginScheduledContext): Promise<void> {
+      // Execute periodic background work on cron ticks.
+    },
+    async onUserDeleted(_event: KinloomServerPluginUserDeletedEvent): Promise<void> {
+      // Remove plugin-owned records for the normalized lowercase event.email.
+    },
+    async onPluginVersionUpdated(
+      _event: KinloomServerPluginVersionUpdatedEvent
+    ): Promise<void> {
+      // Synchronize plugin state after a site version update succeeds.
+    },
+    async resolveOgContent(
+      ctx: PluginOgResolveContext
+    ): Promise<ResolvedPluginOgContent | null> {
+      if (ctx.mode !== 'public' || ctx.kind !== 'recipe') {
+        return null;
+      }
+      return {
+        title: `Heirloom note: ${ctx.slug}`,
+        summary: 'Privacy-filtered preview summary.',
+        attributedPersonRedacted: false,
+        recipeJsonLd: {
+          title: `Heirloom note: ${ctx.slug}`,
+          description: 'Privacy-filtered structured recipe metadata.',
+          authorRedacted: false,
+        },
+      };
+    },
+    async listPublicSitemapRoutes(
+      ctx: PluginSitemapRoutesContext
+    ): Promise<PluginSitemapRoutesResult | null> {
+      if (ctx.mode !== 'public') {
+        return null;
+      }
+      return {
+        routes: ['/citation-notes'],
+        watermark: 'v1',
+      };
     },
     onRequestStart(_event: ServerRequestStartEvent): void {},
     onSecurityEvent(_event: ServerSecurityEvent): void {},
@@ -237,7 +293,9 @@ flowchart TD
 - **Next hook:** `finalizeServerResponse` (`documentContributions`), `onSecurityEvent`, and `onResponse` (or `onError` on throw).
 - **When:** Runs on incoming HTTP requests that do not match a core route when method and normalized `pathPrefix` match a compiled `KinloomServerPluginRoute`.
 - **Why:** Expose custom plugin JSON or HTML endpoints under `/api/plugins/<plugin-slug>` with built-in CSRF origin checks (`enforceCsrfOrigin`), RBAC (`requireMinRole`), and scoped `pluginDb` injection.
-- **Options / Types:** `KinloomServerPluginRoute` (`method: string`, `pathPrefix: string`, `minRole: PluginRouteMinRole`, `handle(ctx: KinloomServerPluginContext): Promise<Response>`). **Added in:** `@kinloom/core` `0.40.0` (`derivePluginSigningKey` added in `0.95.0`).
+- **Options / Types:** `KinloomServerPluginRoute` (`method: string`, `pathPrefix: string`, `minRole: PluginRouteMinRole`, `csrfExempt?: boolean`, `handle(ctx: KinloomServerPluginContext): Promise<Response>`). **Added in:** `@kinloom/core` `0.40.0` (`derivePluginSigningKey` added in `0.95.0`).
+
+> **Warning:** CSRF exemption boundary (`csrfExempt`). Setting `csrfExempt: true` skips browser `Origin` CSRF enforcement (`enforceCsrfOrigin`) for non-browser callers such as RFC 8058 unsubscribe endpoints or cryptographically verified webhooks. `validateAndCompilePluginRoutes` throws a `RangeError` at startup if `csrfExempt: true` is declared on any route whose `minRole` is not `'public'`. Every `csrfExempt: true` handler must verify an HMAC signature or signed token before mutating state.
 
 > **Warning:** Living-person privacy filter state. Data read from `ctx.ports.repository` or `ctx.pluginDb` inside `route.handle` is **raw and unredacted**. Never return unredacted living-person names, birth dates, notes, or identifiers on `'public'` or `'archive_read'` routes; filter against `await ctx.ports.repository.getLivingPersonIds()` or serve only pre-redacted bundle data.
 
@@ -331,13 +389,49 @@ All four request-lifecycle hooks below are fault-isolated: thrown errors are for
 
 > **Warning:** Living-person privacy filter state. `event.revisions` contains **raw, unredacted entity payloads** as committed by an editor or agent. Never publish or forward `event.revisions` directly to public webhooks, feeds, or unauthenticated caches without passing through `@kinloom/core`'s living-person privacy filter.
 
-### `getStatus` and `getObservabilityFlags`
+### `getStatus`, `observabilityFlags`, `getObservabilityFlags`, `documentation`, and `changelog`
 
-- **Previous hook:** `GET /api/admin/system` or `GET /api/admin/plugin-settings` admin request.
-- **Next hook:** Snapshot serialization in `SystemDiagnosticsService` or `PluginSettingsService`.
-- **When:** Invoked on demand during admin diagnostics and settings snapshot assembly.
-- **Why:** Report live plugin health (`'active' | 'disabled' | 'degraded'` with optional `detail`) and active observability capabilities (`serverTiming`, `securityTelemetry`, `webAnalytics`).
-- **Options / Types:** `getStatus(ctx?: KinloomServerPluginStatusContext): PluginStatusProbeResult | Promise<PluginStatusProbeResult>` and `getObservabilityFlags(ctx?: KinloomServerPluginStatusContext): ServerPluginObservabilityFlags | Promise<ServerPluginObservabilityFlags>`. **Added in:** `@kinloom/core` / `@kinloom/server` `0.45.0`.
+- **Previous hook:** `GET /api/admin/system`, `GET /api/admin/plugin-settings`, `GET /api/admin/docs`, or `GET /api/admin/changelogs` admin request.
+- **Next hook:** Snapshot serialization in `SystemDiagnosticsService`, `PluginSettingsService`, `AdminDocsService`, or `ChangelogService`.
+- **When:** Invoked on demand during admin diagnostics, settings snapshot assembly, and Admin Docs or Changelogs rendering.
+- **Why:** Report live plugin health (`'active' | 'disabled' | 'degraded'` with optional `detail`), static (`observabilityFlags`) or dynamic (`getObservabilityFlags`) observability capabilities (`serverTiming`, `securityTelemetry`, `webAnalytics`), and structured admin `documentation` and `changelog` metadata.
+- **Options / Types:** `getStatus(ctx?: KinloomServerPluginStatusContext): PluginStatusProbeResult | Promise<PluginStatusProbeResult>`, `observabilityFlags?: ServerPluginObservabilityFlags`, `getObservabilityFlags(ctx?: KinloomServerPluginStatusContext): ServerPluginObservabilityFlags | Promise<ServerPluginObservabilityFlags>`, `documentation?: PluginDocumentation`, and `changelog?: readonly ChangelogEntry[]`. **Added in:** `@kinloom/core` / `@kinloom/server` `0.45.0`.
+
+### `resolveOgContent`
+
+- **Previous hook:** Open Graph card, HTML `<head>` metadata, or Schema.org JSON-LD lookup inside `resolvePluginOgContentForRoute`.
+- **Next hook:** Defense-in-depth living-person redaction in `resolvePluginOgContentForRoute`, followed by OG HTML/SVG rendering or JSON-LD serialization.
+- **When:** Runs sequentially across plugins defining `resolveOgContent` for plugin-owned routes (such as `/recipes/:slug`); the first non-null result wins. Thrown errors are caught and isolated so OG resolution degrades to generic route metadata.
+- **Why:** Provide custom Open Graph titles, summaries, deceased attribution, local cover vignettes (`coverMediaKey`), and optional Schema.org `Recipe` JSON-LD (`recipeJsonLd`) for plugin-owned pages.
+- **Options / Types:** `resolveOgContent(ctx: PluginOgResolveContext): ResolvedPluginOgContent | null | Promise<ResolvedPluginOgContent | null>` exported from `@kinloom/server/plugin-sdk`. `PluginOgResolveContext` supplies `kind`, `slug`, `ports`, `siteConfig`, `mode`, optional `clock`, scoped `pluginDb`, and pre-fetched `livingPersonIds` and `livingNamePattern` caches. `ResolvedPluginOgContent` supports `title`, `summary`, `attributedPersonId`, `attributedPersonName`, `attributedPerson`, `attributedPersonRedacted`, `sourceEra`, `course`, `coverMediaKey` (relative `mediaStore` key only, never an external URL), and `recipeJsonLd?: SeoRecipeJsonLdInput | null`.
+
+> **Warning:** Living-person privacy filter state. `ctx.ports.repository` and `ctx.pluginDb` contain **raw, unredacted** records. Implementations must redact living people using `ctx.livingPersonIds` and `ctx.livingNamePattern` before returning any title, summary, attribution, `coverMediaKey`, or `recipeJsonLd` fields. `resolvePluginOgContentForRoute` also applies defense-in-depth checks: it verifies `attributedPersonId` against `livingPersonIds` and `isOgPersonRedacted`, scrubs living names from `title`, `summary`, and `recipeJsonLd` ingredients/steps/tags, and clears `attributedPersonId`, `attributedPersonName`, `attributedPerson`, and `coverMediaKey` whenever `attributedPersonRedacted` is true.
+
+### `listPublicSitemapRoutes`
+
+- **Previous hook:** Pre-authentication `GET /sitemap.xml` handler (`createPublicSeoRouteHandler` in `packages/server/src/http/routes/seoRoutes.ts`).
+- **Next hook:** Sitemap XML serialization and ETag caching (`Cache-Control: public, max-age=300, must-revalidate`).
+- **When:** Runs only in `'public'` archive mode (`private` mode returns HTTP `404` before invoking plugins). All plugins defining `listPublicSitemapRoutes` execute concurrently via `Promise.all` with per-plugin error isolation (`onPluginError`).
+- **Why:** Expose public, indexable plugin route paths (such as `/recipes` and `/recipes/:slug`) and a deterministic `watermark` string that invalidates the sitemap ETag whenever public plugin routes change.
+- **Options / Types:** `listPublicSitemapRoutes(ctx: PluginSitemapRoutesContext): PluginSitemapRoutesResult | null | Promise<PluginSitemapRoutesResult | null>` exported from `@kinloom/server/plugin-sdk`. `PluginSitemapRoutesContext` provides `ports`, `siteConfig`, `mode`, optional `clock`, and scoped `pluginDb`. `PluginSitemapRoutesResult` returns `{ routes: readonly string[], watermark: string }`; the host keeps only relative paths starting with `/` that do not start with `//` or contain `..`.
+
+> **Warning:** Living-person privacy and unmigrated tables. Never emit routes tied to living people or containing living-person names in titles or slugs; cross-check `ctx.ports.repository.getLivingPersonIds()` and a case-insensitive living-name matcher. When plugin SQL tables have not been migrated yet, catch missing-table errors and return `null` so `/sitemap.xml` degrades gracefully without failing or spamming `onPluginError`.
+
+### `onScheduled`, `onUserDeleted`, and `onPluginVersionUpdated`
+
+- **Previous hook:** Cloudflare Workers `scheduled` cron trigger (`runPluginScheduledHooks`), admin user deletion (`runPluginUserDeletedHooks`), or `SiteUpdateService` post-update callback (`onUpdateSucceeded` in `packages/server/src/http/router.ts`).
+- **Next hook:** Next registered plugin in declaration order; each hook runs with per-plugin `try`/`catch` error isolation so failures in one plugin never abort other plugins, cron runs, user deletion, or site updates.
+- **When:**
+  - `onScheduled` runs sequentially on scheduled cron ticks via `runPluginScheduledHooks` (errors forwarded to `onPluginError`).
+  - `onUserDeleted` runs sequentially after a user account is deleted via `runPluginUserDeletedHooks` (errors forwarded to `onPluginError`).
+  - `onPluginVersionUpdated` runs sequentially as a best-effort sync after `SiteUpdateService` completes a version update.
+- **Why:** Execute periodic background jobs (such as digest dispatch), erase plugin-owned user records (such as subscriber rows) on account deletion, and reconcile plugin state after archive upgrades.
+- **Options / Types:** Exported from `@kinloom/core/plugin-sdk`:
+  - `onScheduled(ctx: KinloomServerPluginScheduledContext): Promise<void>` (`cron`, `scheduledTime`, `siteConfig`, `ports`, `mode`, optional `siteOrigin`, scoped `pluginDb`, `derivePluginSigningKey`, `waitUntil`).
+  - `onUserDeleted(event: KinloomServerPluginUserDeletedEvent): Promise<void>` (`email`, `deletedAt`, scoped `pluginDb`). `runPluginUserDeletedHooks` normalizes `event.email` with `.trim().toLowerCase()` before calling each plugin.
+  - `onPluginVersionUpdated(event: KinloomServerPluginVersionUpdatedEvent): Promise<void>` (`previousVersion`, `targetVersion`, `siteConfig`, `ports`, `mode`, optional `pluginDb`, optional `siteOrigin`).
+
+> **Warning:** Living-person privacy filter state. `onScheduled` and `onPluginVersionUpdated` receive raw `ports.repository` and `pluginDb` access. Apply `@kinloom/core` living-person privacy filters before sending outbound emails, webhooks, or public artifacts from scheduled tasks. `onUserDeleted` receives the deleted user's normalized email address; delete matching plugin rows without logging the email address.
 
 ### `documentContributions`
 

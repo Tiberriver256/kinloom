@@ -633,6 +633,22 @@ export const PLUGIN_REGISTRY_SOURCES = [
   },
 ];
 
+export const SERVER_PLUGIN_CONTRACT_SOURCES = [
+  {
+    interfaceName: 'KinloomServerPlugin',
+    sourceFile: 'packages/core/src/contracts.ts',
+  },
+  {
+    interfaceName: 'KinloomServerPlugin',
+    sourceFile: 'packages/server/src/http/pluginLifecycle.ts',
+  },
+  {
+    interfaceName: 'KinloomServerPluginRoute',
+    sourceFile: 'packages/core/src/contracts.ts',
+  },
+];
+
+
 export const CLI_RECORD_REGISTRY_SOURCE = 'packages/cli/src/commands/records/registry.ts';
 export const CLI_EMBEDDED_GUIDES_SOURCE = 'packages/cli/src/guides/index.ts';
 export const CLI_BOOK_PUBLISHING_SOURCE = 'packages/cli/src/plugins/bookPublishing.ts';
@@ -2501,6 +2517,303 @@ export function checkAdminRunbookParity(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+function findMatchingDelimiter(source, openIdx, openChar, closeChar) {
+  let depth = 0;
+  let activeQuote = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = openIdx; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (activeQuote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === activeQuote) {
+        activeQuote = null;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      activeQuote = ch;
+      continue;
+    }
+    if (ch === openChar) {
+      depth += 1;
+    } else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function skipWhitespaceAndComments(source, startIdx) {
+  let i = startIdx;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      const nl = source.indexOf('\n', i + 2);
+      i = nl === -1 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end === -1 ? source.length : end + 2;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function advancePastInterfaceMember(body, startIdx) {
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let activeQuote = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = startIdx; i < body.length; i += 1) {
+    const ch = body[i];
+    const next = body[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (activeQuote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === activeQuote) {
+        activeQuote = null;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      activeQuote = ch;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+    } else if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+    } else if (ch === '(') {
+      parenDepth += 1;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    } else if (ch === '[') {
+      bracketDepth += 1;
+    } else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+    } else if (ch === ';' && braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+      return i + 1;
+    }
+  }
+  return body.length;
+}
+
+export function extractExportedInterfaceMembers(source, interfaceName) {
+  const needle = `export interface ${interfaceName}`;
+  let searchFrom = 0;
+  let openBrace = -1;
+
+  while (searchFrom < source.length) {
+    const idx = source.indexOf(needle, searchFrom);
+    if (idx === -1) {
+      break;
+    }
+    const lineStart = source.lastIndexOf('\n', idx - 1) + 1;
+    const prefix = source.slice(lineStart, idx);
+    const afterChar = source[idx + needle.length];
+    if (prefix.trim().length === 0 && !isIdentChar(afterChar)) {
+      const braceIdx = source.indexOf('{', idx + needle.length);
+      if (braceIdx !== -1) {
+        openBrace = braceIdx;
+      }
+      break;
+    }
+    searchFrom = idx + needle.length;
+  }
+
+  if (openBrace === -1) {
+    return [];
+  }
+
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+
+  const body = source.slice(openBrace + 1, closeBrace);
+  const members = [];
+  const seen = new Set();
+  let i = 0;
+
+  while (i < body.length) {
+    i = skipWhitespaceAndComments(body, i);
+    if (i >= body.length) {
+      break;
+    }
+    if (body[i] === ';') {
+      i += 1;
+      continue;
+    }
+
+    let cursor = i;
+    if (body.startsWith('readonly', cursor) && !isIdentChar(body[cursor + 8])) {
+      const afterReadonly = skipWhitespaceAndComments(body, cursor + 8);
+      if (afterReadonly < body.length && /[A-Za-z_$]/.test(body[afterReadonly])) {
+        cursor = afterReadonly;
+      }
+    }
+
+    const nameStart = cursor;
+    while (cursor < body.length && isIdentChar(body[cursor])) {
+      cursor += 1;
+    }
+    const memberName = body.slice(nameStart, cursor);
+    cursor = skipWhitespaceAndComments(body, cursor);
+    if (body[cursor] === '?') {
+      cursor = skipWhitespaceAndComments(body, cursor + 1);
+    }
+
+    const delimiter = body[cursor];
+    if (memberName.length > 0 && (delimiter === ':' || delimiter === '(' || delimiter === '<')) {
+      if (!seen.has(memberName)) {
+        seen.add(memberName);
+        members.push(memberName);
+      }
+      i = advancePastInterfaceMember(body, cursor);
+    } else {
+      i = advancePastInterfaceMember(body, i + 1);
+    }
+  }
+
+  return members;
+}
+
+function mentionsIdentifier(content, identifier) {
+  if (!identifier) {
+    return false;
+  }
+  let idx = content.indexOf(identifier);
+  while (idx !== -1) {
+    const before = idx > 0 ? content[idx - 1] : '';
+    const after = idx + identifier.length < content.length ? content[idx + identifier.length] : '';
+    if (!isIdentChar(before) && !isIdentChar(after)) {
+      return true;
+    }
+    idx = content.indexOf(identifier, idx + 1);
+  }
+  return false;
+}
+
+export function collectServerPluginContractMembers(rootDir = DEFAULT_ROOT) {
+  return SERVER_PLUGIN_CONTRACT_SOURCES.map((entry) => {
+    const absPath = path.join(rootDir, entry.sourceFile);
+    if (!fs.existsSync(absPath)) {
+      return { ...entry, members: [] };
+    }
+    const source = fs.readFileSync(absPath, 'utf8');
+    return {
+      ...entry,
+      members: extractExportedInterfaceMembers(source, entry.interfaceName),
+    };
+  });
+}
+
+export function checkServerPluginHookParity(
+  rootDir = DEFAULT_ROOT,
+  { referenceDoc = PLUGIN_REGISTRY_REFERENCE_DOC } = {}
+) {
+  const contracts = collectServerPluginContractMembers(rootDir);
+  const activeContracts = contracts.filter((contract) => contract.members.length > 0);
+  if (activeContracts.length === 0) {
+    return [];
+  }
+
+  const absDocPath = path.join(rootDir, referenceDoc);
+  if (!fs.existsSync(absDocPath)) {
+    return [
+      {
+        rule: 'missing-server-plugin-hook-doc',
+        file: referenceDoc,
+        line: 1,
+        message: `Canonical plugin reference doc '${referenceDoc}' is missing for server plugin hook parity verification.`,
+      },
+    ];
+  }
+
+  const docContent = fs.readFileSync(absDocPath, 'utf8');
+  const violations = [];
+
+  for (const contract of activeContracts) {
+    for (const member of contract.members) {
+      if (!mentionsIdentifier(docContent, member)) {
+        violations.push({
+          rule: 'missing-server-plugin-hook-member',
+          file: referenceDoc,
+          line: 1,
+          message: `Canonical plugin reference '${referenceDoc}' does not document '${contract.interfaceName}.${member}' (defined in ${contract.sourceFile}).`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
@@ -2508,6 +2821,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const emailViolations = checkSyntheticEmailDomains(rootDir, docsOnlyFiles);
   const inventoryViolations = checkDocInventoryParity(rootDir);
   const pluginRegistryViolations = checkPluginRegistryParity(rootDir);
+  const serverPluginHookViolations = checkServerPluginHookParity(rootDir);
   const cliInventoryViolations = checkCliInventoryParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
@@ -2521,6 +2835,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...emailViolations,
     ...inventoryViolations,
     ...pluginRegistryViolations,
+    ...serverPluginHookViolations,
     ...cliInventoryViolations,
     ...hubCoverageViolations,
     ...companionGuideViolations,

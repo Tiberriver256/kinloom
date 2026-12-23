@@ -645,7 +645,7 @@ Follow these four rules in every GEDCOM import or export plugin:
 
 `createKinloomServer` runs `validateAndCompilePluginRoutes(plugins)` at startup and throws a `RangeError` if any plugin ID is empty or duplicated, if two routes overlap on method and prefix, or if a route collides with `RESERVED_SERVER_ROUTE_PREFIXES` (`packages/server/src/http/router.ts`). See [Reserved server route prefixes](plugin-api-reference.md#reserved-server-route-prefixes) for the full canonical list of reserved prefixes.
 
-Mount all plugin HTTP endpoints under `/api/plugins/PLUGIN_SLUG`. Before calling `route.handle(ctx)`, Kinloom enforces same-origin CSRF checks (`enforceCsrfOrigin`, rejecting mismatched cookie-authenticated writes with `403 CSRF_ORIGIN_MISMATCH`) and `PluginRouteMinRole`:
+Mount all plugin HTTP endpoints under `/api/plugins/PLUGIN_SLUG`. Before calling `route.handle(ctx)`, Kinloom enforces same-origin CSRF checks (`enforceCsrfOrigin`, rejecting mismatched cookie-authenticated writes with `403 CSRF_ORIGIN_MISMATCH`) and `PluginRouteMinRole`. For non-browser public callers such as RFC 8058 unsubscribe endpoints or cryptographically verified webhooks, a route may set `csrfExempt: true` to skip `enforceCsrfOrigin`, but `validateAndCompilePluginRoutes` throws a `RangeError` at startup if `csrfExempt: true` is paired with any `minRole` other than `'public'`. Every `csrfExempt: true` route must verify an HMAC signature or signed token before changing state.
 
 | Role value | Access level | Description |
 | --- | --- | --- |
@@ -663,6 +663,11 @@ Server plugins execute sequentially in the order declared in the host `plugins` 
 | --- | --- | --- |
 | `getStatus()` | No person records | Returns `{ status: 'active' \| 'disabled' \| 'degraded', detail?: string }` for `/api/admin/system`. |
 | `onRevisionCommitted` | Raw committed revisions | Runs after `WikiWriteService` commits revisions; receives `{ revisions, headRevisionId }`. |
+| `onScheduled` | Raw repository and `pluginDb` | Runs on cron ticks via `runPluginScheduledHooks` with per-plugin error isolation; apply living-person filters before outbound delivery. |
+| `onUserDeleted` | Normalized lowercase email | Runs after user deletion via `runPluginUserDeletedHooks` with per-plugin error isolation; remove plugin-owned subscriber or preference rows. |
+| `onPluginVersionUpdated` | Raw repository and `pluginDb` | Runs as a best-effort sync after `SiteUpdateService` completes a version update; receives `{ previousVersion, targetVersion, siteConfig, ports, mode }`. |
+| `resolveOgContent` | Raw input; must redact | Resolves Open Graph metadata and optional `recipeJsonLd` for plugin routes; `resolvePluginOgContentForRoute` applies defense-in-depth living-person redaction and isolates errors. |
+| `listPublicSitemapRoutes` | Raw input; public mode only | Returns public indexable route paths and a cache `watermark` for `/sitemap.xml` with error isolation; exclude living-person routes and return `null` when plugin tables are unmigrated. |
 | `onRequestStart`, `onResponse`, `onError` | Bounded route templates | Observes `normalizeServerRouteTemplate` paths, `Server-Timing` spans, cache status, and HTTP status codes. |
 | `onSecurityEvent` | Structured telemetry | Subscribes to `SERVER_SECURITY_EVENT_TYPES` security events. |
 | `documentContributions` | Public HTML shell | Adds scoped `csp` (`scriptSrc`, `connectSrc`), idempotent `bodyEndHtml` snippets on 2xx HTML pages outside `/api`, `/media`, `/sources`, `/og`, and `/data`, and `privacyDisclosures` rendered on `/privacy`. |

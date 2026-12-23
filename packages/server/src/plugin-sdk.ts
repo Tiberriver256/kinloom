@@ -40,6 +40,8 @@ export {
   type MediaUploadRejectedReason,
   type OAuthFailureReason,
   type PluginOgResolveContext,
+  type PluginSitemapRoutesContext,
+  type PluginSitemapRoutesResult,
   type ResolvedPluginOgContent,
   SERVER_SECURITY_EVENT_TYPES,
   type ServerDocumentContributions,
