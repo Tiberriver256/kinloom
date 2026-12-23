@@ -88,10 +88,10 @@ For every eligible `documentary` story with one or more beats, `buildDocumentary
 
 ### Fail-closed living-person exclusion, text scrubbing, and artwork filtering
 
-- **Deceased-only episodes:** `resolveEligiblePodcastSources` classifies people with `resolveEffectiveLiving` and excludes every narrative whose `subject_person_id` or `person_ids` links to a living relative, and every documentary whose `personId`, `slug`, `id`, or `personName` matches a living relative—in both `public` and `private` modes.
+- **Deceased-only episodes:** `resolveEligiblePodcastSources` classifies people with `resolveEffectiveLiving` and excludes every narrative whose `subject_person_id` or `person_ids` links to a living relative, and every documentary whose `personId`, `slug`, `id`, or `personName` matches a living relative, in both `public` and `private` modes.
 - **Automatic text scrubbing:** `scrubLivingNames` redacts living relatives' full and alternate names across episode titles, descriptions, documentary author fields, chapter titles, WebVTT cues, and plain-text transcripts.
 - **Artwork privacy fence:** `PodcastService` checks every candidate episode and chapter `artworkMediaKey` / `imgMediaKey` with `isMediaBlobLinkedToLiving` before building `eligibleArtworkKeys`. Any image linked to a living person (such as a group photo referenced by a documentary beat) is stripped from `<itunes:image>`, removed from chapter `img` fields, and rejected with HTTP `404` on `/api/podcast/image/*`. `/api/podcast/image/*` also restricts responses to `image/jpeg`, `image/png`, `image/webp`, and `image/gif`.
-- **Spoken audio boundary:** Living-name scrubbing applies only to generated text fields, chapters, and transcripts—**spoken audio files are not automatically redubbed or scrubbed**. If a deceased person's recording speaks a living relative's name that was typed into the story, an editor or administrator must edit the text and re-record the audio.
+- **Spoken audio boundary:** Living-name scrubbing applies only to generated text fields, chapters, and transcripts; **spoken audio files are not automatically redubbed or scrubbed**. If a deceased person's recording speaks a living relative's name that was typed into the story, an editor or administrator must edit the text and re-record the audio.
 
 ## `@kinloom/core` podcast exports
 

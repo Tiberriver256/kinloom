@@ -404,7 +404,7 @@ The calendar module (`packages/core/src/calendar/`) extracts recurring annual hi
 
 The podcast modules (`packages/core/src/podcast/extractEpisodes.ts`, `packages/core/src/podcast/chaptersAndTranscripts.ts`, and `packages/core/src/podcast/serializeRss.ts`) extract deceased-only podcast episodes, build Podcasting 2.0 JSON Chapters v1.2.0 and synced WebVTT or plain-text transcripts, and serialize RSS 2.0 + iTunes + Podcast Index XML. See [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md) for the server HTTP contract and R2 enclosure hydration behavior.
 
-> **Warning:** `extractPodcastEpisodes()` and `extractPodcastChaptersAndTranscripts()` accept raw `people`, `narratives`, and `stories` collections so `resolveEffectiveLiving()` and `compileLivingNamePattern()` see all living relatives' names before redaction. Both functions fail closed in `'public'` and `'private'` modes—excluding living-linked episodes and scrubbing living names from titles, descriptions, chapter titles, WebVTT cues, and plain-text transcripts—but spoken audio files are not automatically redubbed.
+> **Warning:** `extractPodcastEpisodes()` and `extractPodcastChaptersAndTranscripts()` accept raw `people`, `narratives`, and `stories` collections so `resolveEffectiveLiving()` and `compileLivingNamePattern()` see all living relatives' names before redaction. Both functions fail closed in `'public'` and `'private'` modes (excluding living-linked episodes and scrubbing living names from titles, descriptions, chapter titles, WebVTT cues, and plain-text transcripts), but spoken audio files are not automatically redubbed.
 
 | Function or constant | Signature summary | Description |
 | --- | --- | --- |
@@ -510,6 +510,7 @@ The SEO module (`packages/core/src/seo.ts`, re-exported from `@kinloom/core`) pr
 | `buildRecipeJsonLd` | Function | Builds a Schema.org `Recipe` JSON-LD object with ISO-8601 durations, `HowToStep` instructions, and fail-closed `author` redaction. |
 | `buildArticleJsonLd` | Function | Builds a Schema.org `Article` JSON-LD object for an illustrated story with living-name scrubbing and fail-closed `author`/`about` redaction, returning `null` when redacted. |
 | `buildBookJsonLd` | Function | Builds a Schema.org `Book` JSON-LD object for `/books` using pre-filtered public manifest metadata, suppressing manifest-derived fields when `edition === 'private'`. |
+| `buildPodcastSeriesJsonLd` | Function | Builds a Schema.org `PodcastSeries` JSON-LD object for a public `/podcast` route with eligible deceased-only episodes (rejecting tokenized `?token=` RSS feeds), returning `null` when empty. |
 | `buildRouteJsonLd` | Function | Dispatches by `SeoRouteDescriptor` (`person`, `place`, `recipe`, `story`, or directory routes) and falls back to `WebSite` JSON-LD whenever an entity is missing or redacted. |
 
 ### Generating canonical links, sitemaps, and XSS-safe JSON-LD
