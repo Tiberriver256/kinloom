@@ -1,22 +1,25 @@
 import { CliValidationError } from '../../../errors.js';
 import {
   type CommandParseSpec,
+  endYearOptionSpec,
   formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
+  mergeSearchQuery,
   type OptionSpec,
-  parseCommandArgs,
+  offlineOptionSpec,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSearchQuery,
   resolveSubcommandAlias,
+  startYearOptionSpec,
   validateYearNumberOption,
 } from '../runtime/args.js';
-import {
-  DEFAULT_USER_AGENT,
-  httpRequest,
-  looksLikeHtmlErrorPage,
-  type UrlSecurityPolicy,
-} from '../runtime/http.js';
+import { fetchRecordJson, fetchRecordText, type UrlSecurityPolicy } from '../runtime/http.js';
 import { extractSectionGuideLinks, resolveSafeUrlAgainst } from '../runtime/parse.js';
 import { handleRecordCommandError, isPlainRecord } from '../runtime/primitives.js';
 import {
@@ -107,7 +110,7 @@ const CATEGORY_CHOICES: readonly NhhsCatalogCategory[] = [
 const COUNTY_CHOICES: readonly NhCountyFocus[] = ['Rockingham', 'Strafford'];
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'category',
     kind: 'string',
@@ -117,50 +120,19 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'CAT',
     help: 'Collection category: all, archives, biographies, books, objects, photographs (default: all).',
   },
-  {
-    key: 'startYear',
-    kind: 'string',
-    flags: ['--start-year', '--from'],
-    metavar: 'YYYY',
-    help: 'Start year filter (4 digits).',
-  },
-  {
-    key: 'endYear',
-    kind: 'string',
-    flags: ['--end-year', '--to'],
-    metavar: 'YYYY',
-    help: 'End year filter (4 digits).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum catalog records to return (1..100, default: 10).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  startYearOptionSpec(),
+  endYearOptionSpec(),
+  limitOptionSpec({ help: 'Maximum catalog records to return (1..100, default: 10).' }),
+  pageOptionSpec(),
+  jsonOptionSpec(),
 ];
 
 const GUIDES_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
+  queryOptionSpec({
     flags: ['--query', '--filter', '-q'],
     metavar: 'TEXT',
     help: 'Optional keyword filter for New Hampshire Historical Society research guides.',
-  },
+  }),
   {
     key: 'county',
     kind: 'string',
@@ -169,23 +141,15 @@ const GUIDES_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COUNTY',
     help: 'Highlight deed and archive guidance for "Rockingham" or "Strafford".',
   },
-  {
-    key: 'offline',
-    kind: 'boolean',
-    flags: ['--offline'],
+  offlineOptionSpec({
     help: 'Emit curated NHHS and NH State Archives offline guides without making HTTP requests.',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
+  }),
+  limitOptionSpec({
     max: 50,
     default: 20,
-    metavar: 'N',
     help: 'Maximum research guide links to return (1..50, default: 20).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  }),
+  jsonOptionSpec(),
 ];
 
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
@@ -412,21 +376,20 @@ async function runNhSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom nh-archives search [QUERY...] [--query Q] [--category all|archives|biographies|books|objects|photographs] [--start-year YYYY] [--end-year YYYY] [--limit N] [--page N] [--json]',
-          summary: 'Search New Hampshire Historical Society Collections Catalog.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage:
+        'kinloom nh-archives search [QUERY...] [--query Q] [--category all|archives|biographies|books|objects|photographs] [--start-year YYYY] [--end-year YYYY] [--limit N] [--page N] [--json]',
+      summary: 'Search New Hampshire Historical Society Collections Catalog.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(
     parsed.positionals,
@@ -450,42 +413,17 @@ async function runNhSearch(
   });
   const webUrl = buildNhhsCatalogWebUrl({ query, category, startYear, endYear, page });
 
-  const resp = await httpRequest(NHHS_CATALOG_API_URL, {
+  const { data: jsonPayload } = await fetchRecordJson(NHHS_CATALOG_API_URL, ctx, {
+    label: 'NHHS Collections Catalog',
+    urlPolicy: NHHS_POLICY,
     method: 'POST',
-    userAgent: DEFAULT_USER_AGENT,
     headers: {
       'Content-Type': 'application/json',
-      Accept: 'application/json',
       Referer: NHHS_CATALOG_URL,
     },
     body: JSON.stringify(requestBody),
-    urlPolicy: NHHS_POLICY,
-    maxAttempts: 3,
-    rejectAntiBotChallenge: true,
-    throwOnHttpError: false,
-    fetchImpl: ctx.fetchImpl,
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
+    htmlErrorDetail: 'received HTML',
   });
-
-  if (resp.status < 200 || resp.status >= 300) {
-    throw new RecordRuntimeError(
-      `New Hampshire Historical Society catalog returned HTTP ${resp.status} for ${NHHS_CATALOG_API_URL}`
-    );
-  }
-  if (looksLikeHtmlErrorPage(resp.bytes)) {
-    throw new RecordRuntimeError(
-      `Expected JSON from NHHS Collections Catalog (${NHHS_CATALOG_API_URL}), but received HTML (HTTP ${resp.status}).`
-    );
-  }
-
-  let jsonPayload: unknown;
-  try {
-    jsonPayload = JSON.parse(resp.bytes.toString('utf8')) as unknown;
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    throw new RecordRuntimeError(`Invalid JSON from NHHS Collections Catalog: ${message}`);
-  }
 
   const { total, page: currentPage, results } = parseNhhsCatalogJson(jsonPayload, limit);
 
@@ -521,29 +459,23 @@ async function runNhGuides(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GUIDES_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom nh-archives guides [FILTER...] [--filter TEXT] [--county Rockingham|Strafford] [--offline] [--limit N] [--json]',
-          summary:
-            'Fetch NHHS research links and emit structured offline guides for NH State Archives pre-1900 vital cards and Rockingham/Strafford deeds.',
-          options: GUIDES_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    GUIDES_SPEC,
+    {
+      usage:
+        'kinloom nh-archives guides [FILTER...] [--filter TEXT] [--county Rockingham|Strafford] [--offline] [--limit N] [--json]',
+      summary:
+        'Fetch NHHS research links and emit structured offline guides for NH State Archives pre-1900 vital cards and Rockingham/Strafford deeds.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
-  const parts = parsed.positionals.map((p) => p.trim()).filter(Boolean);
-  const queryOpt = getStringOption(parsed, 'queryOpt')?.trim();
-  if (queryOpt) {
-    parts.unshift(queryOpt);
-  }
-  const filter = parts.join(' ').trim() || undefined;
+  const filter = mergeSearchQuery(parsed.positionals, getStringOption(parsed, 'queryOpt')) || undefined;
   const county = getStringOption(parsed, 'county');
   const offline = getBooleanOption(parsed, 'offline');
   const limit = getNumberOption(parsed, 'limit') ?? 20;
@@ -559,23 +491,11 @@ async function runNhGuides(
       { section: 'Genealogy', title: 'NHHS Genealogy Resources', url: `${NHHS_BASE}/research/genealogy` },
     ];
   } else {
-    const resp = await httpRequest(NHHS_RESEARCH_URL, {
-      userAgent: DEFAULT_USER_AGENT,
-      headers: { Accept: 'text/html,application/xhtml+xml' },
+    const { text } = await fetchRecordText(NHHS_RESEARCH_URL, ctx, {
+      label: 'New Hampshire Historical Society Research page',
       urlPolicy: NHHS_POLICY,
-      maxAttempts: 3,
-      rejectAntiBotChallenge: true,
-      throwOnHttpError: false,
-      fetchImpl: ctx.fetchImpl,
-      sleepFn: ctx.sleepFn,
-      nowMs: ctx.nowMs,
     });
-    if (resp.status < 200 || resp.status >= 300) {
-      throw new RecordRuntimeError(
-        `New Hampshire Historical Society Research page returned HTTP ${resp.status} for ${NHHS_RESEARCH_URL}`
-      );
-    }
-    guides = parseNhhsResearchHtml(resp.bytes.toString('utf8'), { filter, limit });
+    guides = parseNhhsResearchHtml(text, { filter, limit });
   }
 
   if (asJson) {

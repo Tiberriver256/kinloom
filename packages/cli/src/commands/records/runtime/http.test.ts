@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AntiBotChallengeError,
   assertSafeUrl,
   CookieJar,
   CURL_META_MARKER,
+  DEFAULT_USER_AGENT,
+  fetchRecordJson,
+  fetchRecordText,
   fetchWithCurl,
   HttpStatusError,
   httpGetBytes,
@@ -13,6 +17,7 @@ import {
   parseRetryAfterMs,
   SsrfBlockedError,
 } from './http.js';
+import { createRecordContext } from './types.js';
 
 const instantSleep = async (): Promise<void> => {};
 
@@ -267,5 +272,118 @@ describe('records runtime http client', () => {
     expect(parseRetryAfterMs(null, 0)).toBeUndefined();
     expect(parseRetryAfterMs('   ', 0)).toBeUndefined();
     expect(parseRetryAfterMs('not-a-date', 0)).toBeUndefined();
+  });
+
+  it('fetches labeled text and JSON responses with consistent defaults, cookie jars, and HTML/JSON guards', async () => {
+    const policy = {
+      allowedSchemes: ['https:'] as const,
+      allowedHosts: ['archive.example.org'],
+      blockPrivateIps: true,
+    };
+    const seenHeaders: Array<{ accept: string | null; userAgent: string | null; cookie: string | null }> = [];
+    const jar = new CookieJar();
+
+    const ctx = createRecordContext({
+      sleepFn: instantSleep,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const hdrs = new Headers(init?.headers);
+        seenHeaders.push({
+          accept: hdrs.get('accept'),
+          userAgent: hdrs.get('user-agent'),
+          cookie: hdrs.get('cookie'),
+        });
+        if (url.endsWith('/page')) {
+          return new Response('<html>ok</html>', {
+            status: 200,
+            headers: { 'set-cookie': 'sid=xyz; Path=/' },
+          });
+        }
+        if (url.endsWith('/search')) {
+          return new Response(JSON.stringify({ hits: [1, 2] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/html-on-json')) {
+          return new Response('<!DOCTYPE html><html><body>Maintenance</body></html>', { status: 200 });
+        }
+        if (url.endsWith('/bad-json')) {
+          return new Response('{broken', { status: 200 });
+        }
+        if (url.endsWith('/challenge')) {
+          return new Response('<html><title>Just a moment...</title></html>', {
+            status: 403,
+            headers: { 'cf-mitigated': 'challenge' },
+          });
+        }
+        return new Response('missing', { status: 404 });
+      },
+    });
+
+    const textRes = await fetchRecordText('https://archive.example.org/page', ctx, {
+      label: 'Example Archive',
+      urlPolicy: policy,
+      cookieJar: jar,
+    });
+    expect(textRes.text).toBe('<html>ok</html>');
+    expect(jar.get('sid')).toBe('xyz');
+
+    const jsonRes = await fetchRecordJson('https://archive.example.org/search', ctx, {
+      label: 'Example API',
+      urlPolicy: policy,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: 'test' }),
+      cookieJar: jar,
+    });
+    expect(jsonRes.data).toEqual({ hits: [1, 2] });
+    expect(seenHeaders[0]).toEqual({
+      accept: 'text/html,application/xhtml+xml',
+      userAgent: DEFAULT_USER_AGENT,
+      cookie: null,
+    });
+    expect(seenHeaders[1]).toEqual({
+      accept: 'application/json',
+      userAgent: DEFAULT_USER_AGENT,
+      cookie: 'sid=xyz',
+    });
+
+    await expect(
+      fetchRecordText('https://archive.example.org/missing', ctx, {
+        label: 'Example Archive',
+        urlPolicy: policy,
+      })
+    ).rejects.toThrow('Example Archive returned HTTP 404 for https://archive.example.org/missing');
+
+    await expect(
+      fetchRecordJson('https://archive.example.org/html-on-json', ctx, {
+        label: 'Example API',
+        urlPolicy: policy,
+      })
+    ).rejects.toThrow(/Expected JSON from Example API .* received an HTML page \(HTTP 200\)/);
+
+    await expect(
+      fetchRecordJson('https://archive.example.org/html-on-json', ctx, {
+        label: 'Example API',
+        urlPolicy: policy,
+        expectedFormat: 'HAL+JSON',
+        htmlErrorDetail: 'received HTML',
+      })
+    ).rejects.toThrow(/Expected HAL\+JSON from Example API .* received HTML \(HTTP 200\)/);
+
+    await expect(
+      fetchRecordJson('https://archive.example.org/bad-json', ctx, {
+        label: 'Example API',
+        urlPolicy: policy,
+      })
+    ).rejects.toThrow(/Invalid JSON from Example API/);
+
+    await expect(
+      fetchRecordText('https://archive.example.org/challenge', ctx, {
+        label: 'Example Archive',
+        urlPolicy: policy,
+      })
+    ).rejects.toThrow(AntiBotChallengeError);
   });
 });
