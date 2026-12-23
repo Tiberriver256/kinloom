@@ -2211,4 +2211,162 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     expect(warmLoadByTypesSpy).toHaveBeenCalledTimes(1);
     expect(compileArchive).toHaveBeenCalledTimes(1);
   });
+
+  it('renders styled archival HTML for browser GET/POST unsubscribe and form-POST resubscribe while preserving RFC 8058 JSON and CSRF enforcement', async () => {
+    const h = await setupHarness({ provider: 'resend' });
+
+    // 1. GET /subscription exposes enabled=true
+    const subGet = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`, { headers: h.memberHeaders })
+    );
+    expect(subGet.status).toBe(200);
+    expect(await subGet.json()).toMatchObject({ enabled: true, subscribed: false });
+
+    // Opt member in and send digest so a signed unsubscribe token is minted
+    await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`, {
+        method: 'POST',
+        headers: { ...h.memberHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ subscribed: true }),
+      })
+    );
+    const sendRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { ...h.adminHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ force: false }),
+      })
+    );
+    expect(sendRes.status).toBe(200);
+
+    const sentPayload = JSON.stringify(h.resendRequests[0]?.body ?? '');
+    const tokenMatch = /unsubscribe\?token=([^"&\\\s>]+)/.exec(sentPayload);
+    expect(tokenMatch?.[1]).toBeTruthy();
+    const unsubToken = decodeURIComponent(tokenMatch![1]!);
+
+    // 2. Browser GET /unsubscribe renders styled archival parchment HTML with head, viewport, archive link, and UNSUB_SECURITY_HEADERS
+    const getHtmlRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(unsubToken)}`, {
+        headers: { accept: 'text/html,application/xhtml+xml' },
+      })
+    );
+    expect(getHtmlRes.status).toBe(200);
+    expect(getHtmlRes.headers.get('content-type')).toContain('text/html');
+    expect(getHtmlRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(getHtmlRes.headers.get('content-security-policy')).toContain("style-src 'unsafe-inline'");
+    const getHtml = await getHtmlRes.text();
+    expect(getHtml).toContain('<head>');
+    expect(getHtml).toContain('name="viewport"');
+    expect(getHtml).toContain(`href="${ORIGIN}/"`);
+    expect(getHtml).toContain('Confirm Unsubscribe');
+    expect(getHtml).not.toContain('<script');
+
+    // 3. Browser POST /unsubscribe with Accept: text/html renders styled confirmation + inline form POST to /resubscribe
+    const postHtmlRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(unsubToken)}`, {
+        method: 'POST',
+        headers: {
+          accept: 'text/html,application/xhtml+xml',
+          'cf-connecting-ip': '203.0.113.50',
+        },
+      })
+    );
+    expect(postHtmlRes.status).toBe(200);
+    expect(postHtmlRes.headers.get('content-type')).toContain('text/html');
+    expect(postHtmlRes.headers.get('referrer-policy')).toBe('no-referrer');
+    const postHtml = await postHtmlRes.text();
+    expect(postHtml).toContain('You are unsubscribed');
+    expect(postHtml).toContain(`href="${ORIGIN}/"`);
+    expect(postHtml).toContain('action="/api/plugins/weekly-digest/resubscribe"');
+    expect(postHtml).toContain('Resubscribe to Weekly Updates');
+    expect(postHtml).not.toContain('<script');
+
+    const hiddenTokenMatch = /name="token" value="([^"]+)"/.exec(postHtml);
+    expect(hiddenTokenMatch?.[1]).toBeTruthy();
+    const resubToken = hiddenTokenMatch![1]!;
+
+    // 4. Cross-origin POST /resubscribe is rejected with 403 CSRF
+    const crossOriginResub = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: {
+          accept: 'text/html',
+          origin: 'https://evil.example',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ token: resubToken }).toString(),
+      })
+    );
+    expect(crossOriginResub.status).toBe(403);
+
+    // 5. Same-origin browser form POST from Referrer-Policy: no-referrer page (Origin: null + Sec-Fetch-Site: same-origin + cookie) succeeds and renders styled HTML
+    const formResubRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: {
+          accept: 'text/html,application/xhtml+xml',
+          origin: 'null',
+          'sec-fetch-site': 'same-origin',
+          cookie: h.memberHeaders.cookie,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ token: resubToken }).toString(),
+      })
+    );
+    expect(formResubRes.status).toBe(200);
+    expect(formResubRes.headers.get('content-type')).toContain('text/html');
+    expect(formResubRes.headers.get('referrer-policy')).toBe('no-referrer');
+    const formResubHtml = await formResubRes.text();
+    expect(formResubHtml).toContain('You are resubscribed');
+    expect(formResubHtml).toContain(`href="${ORIGIN}/"`);
+    expect(formResubHtml).not.toContain('<script');
+
+    // 6. Replaying the same resubscribe token in HTML mode returns 409 styled HTML
+    const replayHtmlRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: {
+          accept: 'text/html',
+          origin: ORIGIN,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ token: resubToken }).toString(),
+      })
+    );
+    expect(replayHtmlRes.status).toBe(409);
+    expect(replayHtmlRes.headers.get('content-type')).toContain('text/html');
+    expect(await replayHtmlRes.text()).toContain('This link was already used');
+
+    // 7. RFC 8058 List-Unsubscribe=One-Click with empty Accept or Accept: application/json continues returning JSON
+    const oneClickRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(unsubToken)}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'cf-connecting-ip': '203.0.113.51',
+        },
+        body: 'List-Unsubscribe=One-Click',
+      })
+    );
+    expect(oneClickRes.status).toBe(200);
+    expect(oneClickRes.headers.get('content-type')).toContain('application/json');
+    expect(await oneClickRes.json()).toMatchObject({ unsubscribed: true });
+
+    // 8. Disabled server plugin returns enabled=false on /subscription and 404 styled HTML on browser unsubscribe
+    const hDisabled = await setupHarness({ enabled: false });
+    const subDisabled = await hDisabled.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`, { headers: hDisabled.memberHeaders })
+    );
+    expect(subDisabled.status).toBe(200);
+    expect(await subDisabled.json()).toMatchObject({ enabled: false });
+
+    const unsubDisabledHtml = await hDisabled.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=any`, {
+        headers: { accept: 'text/html' },
+      })
+    );
+    expect(unsubDisabledHtml.status).toBe(404);
+    expect(unsubDisabledHtml.headers.get('content-type')).toContain('text/html');
+    expect(await unsubDisabledHtml.text()).toContain('Weekly updates unavailable');
+  });
 });

@@ -166,6 +166,11 @@ async function loadUiPlugins(
       import('@kinloom/ui/plugins/bookPublishingPlugin').then((mod) => mod.createBookPublishingPlugin())
     );
   }
+  if (hasServerPlugin('kinloom-weekly-digest')) {
+    pendingLoads.push(
+      import('@kinloom/ui/plugins/weeklyDigestPlugin').then((mod) => mod.createWeeklyDigestPlugin())
+    );
+  }
 
   if (pendingLoads.length > 0) {
     plugins.push(...(await Promise.all(pendingLoads)));
