@@ -16,6 +16,7 @@ import {
   type OgBookMetadataInput,
   type OgKinshipMetadataInput,
   type OgMediaMetadataInput,
+  type OgReadingDocumentMetadataInput,
   type OgRecipeMetadataInput,
   type OgRouteDescriptor,
   type OgStoryMetadataInput,
@@ -37,6 +38,7 @@ import {
   lookupOgPlaceEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafeReadingDocumentForOg,
   resolveSafeStoryForOg,
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
@@ -44,6 +46,8 @@ import {
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
+  sanitizeOgReadingPage,
+  sanitizeOgReadingSourceId,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
 import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
@@ -416,11 +420,15 @@ export function parseOgHtmlRoute(
     const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
     const item = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
     const callout = item ? sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM)) : undefined;
+    const read = sanitizeOgReadingSourceId(searchParams?.get('read'));
+    const page = read ? sanitizeOgReadingPage(searchParams?.get('page')) : undefined;
     return {
       kind: 'evidence',
       ...(tab ? { tab } : {}),
       ...(item ? { item } : {}),
       ...(callout ? { callout } : {}),
+      ...(read ? { read } : {}),
+      ...(page !== undefined ? { page } : {}),
     };
   }
   if (clean === '/places') {
@@ -487,6 +495,7 @@ function buildCanonicalQueryString(
     readonly itemResolved?: boolean;
     readonly calloutResolved?: boolean;
     readonly evidenceTab?: string | undefined;
+    readonly readingResolved?: boolean;
   }
 ): string {
   const params = new URLSearchParams();
@@ -515,7 +524,14 @@ function buildCanonicalQueryString(
     if (route.year) params.set('year', route.year);
     if (route.era) params.set('era', route.era);
   } else if (route.kind === 'evidence') {
-    if (route.tab) params.set('tab', route.tab);
+    if (!redacted && route.read && resolvedFlags?.readingResolved !== false) {
+      params.set('read', route.read);
+      if (route.page !== undefined) {
+        params.set('page', String(route.page));
+      }
+    } else if (route.tab) {
+      params.set('tab', route.tab);
+    }
     if (!redacted && route.item && resolvedFlags?.itemResolved !== false) {
       params.set(LIGHTBOX_ITEM_QUERY_PARAM, route.item);
       if (route.callout && resolvedFlags?.calloutResolved !== false) {
@@ -766,6 +782,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             media: resolved.media ?? null,
+            readingDocument: resolved.readingDocument ?? null,
             book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
@@ -780,6 +797,7 @@ export async function resolveRouteHeadTagsBlock(params: {
                 nextUrl.pathname === '/evidence'
                   ? sanitizeOgEvidenceTab(nextUrl.searchParams.get('tab'))
                   : undefined,
+              readingResolved: Boolean(resolved.readingDocument),
             });
             const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, nextUrl.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
@@ -851,6 +869,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             media: resolved.media ?? null,
+            readingDocument: resolved.readingDocument ?? null,
             book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
@@ -862,6 +881,7 @@ export async function resolveRouteHeadTagsBlock(params: {
               kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
               evidenceTab:
                 cleanPath === '/evidence' ? sanitizeOgEvidenceTab(url.searchParams.get('tab')) : undefined,
+              readingResolved: Boolean(resolved.readingDocument),
             });
             const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
@@ -931,6 +951,8 @@ export async function resolveRouteHeadTagsBlock(params: {
   let media: OgMediaMetadataInput | null = null;
   let mediaRedacted = false;
   let resolvedCalloutKey: string | undefined;
+  let readingDocument: OgReadingDocumentMetadataInput | null = null;
+  let readingRedacted = false;
   let book: OgBookMetadataInput | null = null;
   let bookJsonLd: SeoBookJsonLdInput | null = null;
   let effectiveRoute: OgRouteDescriptor = route;
@@ -966,6 +988,21 @@ export async function resolveRouteHeadTagsBlock(params: {
       route.person ? lookupOgPersonEntity(entityStore, route.person) : Promise.resolve(null),
       route.place ? lookupOgPlaceEntity(entityStore, route.place) : Promise.resolve(null),
     ]);
+  } else if (route.kind === 'evidence' && route.read) {
+    const resolvedReading = await resolveSafeReadingDocumentForOg({
+      sourceId: route.read,
+      page: route.page,
+      assetHandler,
+      origin: url.origin,
+      entityStore,
+      siteConfig,
+      referenceYear: refYear,
+    });
+    if (resolvedReading.status === 'redacted') {
+      readingRedacted = true;
+    } else if (resolvedReading.status === 'ok') {
+      readingDocument = resolvedReading.document;
+    }
   } else if (route.kind === 'story' && route.slug) {
     const resolvedStory = await resolveSafeStoryForOg({
       slug: route.slug,
@@ -1133,17 +1170,19 @@ export async function resolveRouteHeadTagsBlock(params: {
     recipe,
     media,
     mediaRedacted,
+    readingDocument,
     book,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
   });
 
-  const canonicalQuery = buildCanonicalQueryString(normalizedRoute, metadata.redacted, {
+  const canonicalQuery = buildCanonicalQueryString(effectiveRoute, metadata.redacted || readingRedacted, {
     focusResolved: Boolean(focusPerson),
     mapPersonResolved: Boolean(person),
     mapPlaceResolved: Boolean(place),
     kinshipResolved: Boolean(fromPerson && toPerson),
     itemResolved: Boolean(media) && !mediaRedacted,
     calloutResolved: Boolean(resolvedCalloutKey) && !mediaRedacted,
+    readingResolved: Boolean(readingDocument),
   });
   const canonicalUrl = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
   const absoluteImageUrl = toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath);

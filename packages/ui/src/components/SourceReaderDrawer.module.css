@@ -154,6 +154,8 @@
 .source-collection-tabs :global(.pill-btn):focus-visible,
 .source-pager-group :global(.pill-btn):focus-visible,
 .source-view-mode-group :global(.pill-btn):focus-visible,
+.source-copy-link-btn:focus-visible,
+.source-reader-share-btn:focus-visible,
 .source-match-page-btn:focus-visible,
 .transcript-apparatus-summary:focus-visible,
 .source-download-bar :global(.pill-btn):focus-visible,
@@ -356,6 +358,34 @@
   touch-action: manipulation;
 }
 
+.source-reader-share-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.source-copy-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.source-copy-link-copied {
+  color: var(--radar-copresence);
+  border-color: var(--radar-copresence);
+  background: var(--surface-linen);
+}
+
+.source-reader-share-btn {
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
 .transcript-sheet {
   background: var(--surface-canvas);
   border: var(--border-width-thin) solid var(--border-decorative);
@@ -541,6 +571,8 @@
   .source-reader-close-btn,
   .source-pager-group :global(.pill-btn),
   .source-view-mode-group :global(.pill-btn),
+  .source-copy-link-btn,
+  .source-reader-share-btn,
   .source-match-page-btn,
   .scan-viewer-sheet :global(.source-read-inline) {
     min-height: var(--control-height-touch);
@@ -594,6 +626,8 @@
   .source-reader-close-btn,
   .source-pager-group :global(.pill-btn),
   .source-view-mode-group :global(.pill-btn),
+  .source-copy-link-btn,
+  .source-reader-share-btn,
   .source-match-page-btn,
   .scan-viewer-sheet :global(.source-read-inline) {
     min-height: var(--control-height-touch);

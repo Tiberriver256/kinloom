@@ -18,6 +18,7 @@ import {
   extractCalendarMilestones,
   extractPodcastChaptersAndTranscripts,
   extractPodcastEpisodes,
+  extractReadingExcerpt,
   filterPublicIndexablePlaces,
   formatDeceasedLifespan,
   getMediaPersonIds,
@@ -32,6 +33,7 @@ import {
   type MediaItem,
   type Narrative,
   normalizePwaBaseUrl,
+  type OgReadingDocumentMetadataInput,
   type Person,
   type Place,
   type PodcastChapterRecord,
@@ -41,6 +43,8 @@ import {
   parseKinloomConfigYaml,
   type RawEvent,
   type RawPerson,
+  type ReadingsBundle,
+  ReadingsBundleSchema,
   type ResolvedBrandSpec,
   type RouteOgMetadata,
   renderOgCardSvg,
@@ -91,6 +95,7 @@ export interface PrerenderStaticCommandResult {
   readonly secondaryRoutesWritten: number;
   readonly storyRoutesWritten: number;
   readonly recipeRoutesWritten: number;
+  readonly readingRoutesWritten: number;
   readonly personRoutesWritten: number;
   readonly placeRoutesWritten: number;
   readonly skippedLivingPeople: number;
@@ -131,6 +136,28 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
+async function loadStaticReadingsBundle(distDir: string, cwd: string): Promise<ReadingsBundle | null> {
+  const candidates = [
+    path.join(distDir, 'data', 'readings.json'),
+    path.join(cwd, 'public', 'data', 'readings.json'),
+  ];
+  for (const candidate of candidates) {
+    if (!(await fileExists(candidate))) {
+      continue;
+    }
+    try {
+      const raw: unknown = JSON.parse(await readFile(candidate, 'utf8'));
+      const parsed = ReadingsBundleSchema.safeParse(raw);
+      if (parsed.success) {
+        return parsed.data;
+      }
+    } catch {
+      // Ignore unreadable or malformed readings.json and try next candidate.
+    }
+  }
+  return null;
+}
+
 /**
  * Normalizes a static archive base path (`/` or `/kinloom/`) with leading and trailing slashes
  * and zero duplicate slashes.
@@ -145,7 +172,7 @@ export function normalizeStaticBaseUrl(raw?: string): string {
  */
 export function assertSafeStaticRouteSegment(
   segment: string,
-  kind: 'person' | 'place' | 'story' | 'recipe' | 'episode'
+  kind: 'person' | 'place' | 'story' | 'recipe' | 'episode' | 'reading'
 ): string {
   const trimmed = segment.trim();
   if (
@@ -1054,6 +1081,7 @@ export async function runPrerenderStaticCommand(
   let secondaryRoutesWritten = 0;
   let storyRoutesWritten = 0;
   let recipeRoutesWritten = 0;
+  let readingRoutesWritten = 0;
   let personRoutesWritten = 0;
   let placeRoutesWritten = 0;
   let skippedLivingPeople = 0;
@@ -1913,6 +1941,150 @@ export async function runPrerenderStaticCommand(
         }
       : null;
 
+  // 5c. Public reading documents from data/readings.json (bounded: 1 canonical route + card per document)
+  const readingsBundle = await loadStaticReadingsBundle(distDir, cwd);
+  if (readingsBundle) {
+    const readingDocs = Object.values(readingsBundle.documents).toSorted((a, b) =>
+      a.source_id.localeCompare(b.source_id)
+    );
+    for (const doc of readingDocs) {
+      const primaryPage = doc.pages[0];
+      if (!primaryPage) {
+        continue;
+      }
+      const safeSegment = assertSafeStaticRouteSegment(doc.source_id, 'reading');
+
+      const mappedEventIds = new Set<string>();
+      for (const [eventId, sourcePages] of Object.entries(readingsBundle.event_page_map)) {
+        if (sourcePages && Object.prototype.hasOwnProperty.call(sourcePages, doc.source_id)) {
+          mappedEventIds.add(eventId);
+        }
+      }
+
+      const linkedToLiving = events.some((ev) => {
+        const citesSource =
+          mappedEventIds.has(ev.id) || ev.sources.some((citation) => citation.source_id === doc.source_id);
+        return (
+          citesSource && ev.participants.some((participant) => livingPersonIds.has(participant.person_id))
+        );
+      });
+      if (linkedToLiving) {
+        continue;
+      }
+
+      if (livingSlugNeedles.length > 0) {
+        const normalizedSegment = ` ${safeSegment
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim()} `;
+        if (livingSlugNeedles.some((needle) => normalizedSegment.includes(needle))) {
+          continue;
+        }
+      }
+
+      const safeTitle = doc.title.trim();
+      const safePageLabel = primaryPage.label.trim();
+      let safeAuthor: string | null = doc.author.trim() || null;
+      let safeProvenance: string | null = doc.provenance.trim() || null;
+      let safeText = primaryPage.text;
+      if (safeAuthor && safeAuthor.toLowerCase() === 'living') {
+        safeAuthor = null;
+      }
+      if (livingNamePattern) {
+        if (
+          scrubLivingNames(safeTitle, livingNamePattern) !== safeTitle ||
+          scrubLivingNames(safePageLabel, livingNamePattern) !== safePageLabel
+        ) {
+          continue;
+        }
+        if (safeAuthor && scrubLivingNames(safeAuthor, livingNamePattern) !== safeAuthor) {
+          safeAuthor = null;
+        }
+        if (safeProvenance && scrubLivingNames(safeProvenance, livingNamePattern) !== safeProvenance) {
+          safeProvenance = null;
+        }
+        safeText = scrubLivingNames(safeText, livingNamePattern);
+      }
+
+      const safeExcerpt = extractReadingExcerpt(safeText, 180) || null;
+      const readingDocument: OgReadingDocumentMetadataInput = {
+        sourceId: doc.source_id,
+        title: safeTitle,
+        author: safeAuthor,
+        provenance: safeProvenance,
+        page: primaryPage.page,
+        pageLabel: safePageLabel,
+        totalPages: doc.pages.length,
+        excerpt: safeExcerpt,
+        imageUrl: primaryPage.image_url?.trim() || null,
+      };
+      const readingRoute: SeoRouteDescriptor = {
+        kind: 'evidence',
+        read: doc.source_id,
+        page: primaryPage.page,
+      };
+      const rawReadingMeta = resolveRouteOgMetadata({
+        siteConfig: effectiveSiteConfig,
+        route: readingRoute,
+        readingDocument,
+        referenceYear,
+      });
+      if (rawReadingMeta.redacted) {
+        continue;
+      }
+
+      const readingMeta: RouteOgMetadata = {
+        ...rawReadingMeta,
+        imagePath: `/og/evidence-${encodeURIComponent(safeSegment)}.png`,
+      };
+      enqueueRouteHtml(
+        path.join(distDir, 'evidence', safeSegment, 'index.html'),
+        `evidence/${safeSegment}`,
+        readingRoute,
+        readingMeta
+      );
+      readingRoutesWritten += 1;
+
+      const scanCandidate = primaryPage.image_url?.trim() || null;
+      const scanBlocked =
+        scanCandidate !== null &&
+        (() => {
+          const variants = normalizeStaticMediaKeyVariants(scanCandidate);
+          return variants.length === 0 || variants.some((variant) => livingLinkedMediaKeys.has(variant));
+        })();
+      const safeScanCandidate = scanBlocked ? null : scanCandidate;
+
+      const pageCountBadge = `${doc.pages.length} ${doc.pages.length === 1 ? 'page' : 'pages'}`;
+      const metadataLine =
+        [safePageLabel || null, safeAuthor, pageCountBadge].filter(Boolean).join(' · ') || spec.metadataLine;
+      const baseCardOptions = {
+        kicker: spec.title,
+        title: safeTitle || 'Original Source',
+        subtitle: safeExcerpt || safeProvenance || 'Archival manuscript and verified transcript',
+        metadataLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+        vignetteAlign: 'center' as const,
+      };
+      enqueueOgJob(path.join(distDir, 'og', `evidence-${safeSegment}.png`), async () => {
+        const vignetteDataUri = safeScanCandidate
+          ? await loadLocalVignetteDataUri(safeScanCandidate, mediaSearchDirs, 'attention', vignetteCache, {
+              maxBytes: MAX_STORY_VIGNETTE_BYTES,
+              allowedRasterOnly: true,
+            })
+          : null;
+        return {
+          svg: renderOgCardSvg({
+            ...baseCardOptions,
+            ...(vignetteDataUri ? { vignetteDataUri } : {}),
+          }),
+          fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+        };
+      });
+    }
+  }
+
   // 6. Write all HTML shells and rasterize all 1200x630 OG PNG cards within a single bounded worker pool
   const htmlJobs = Array.from(htmlJobsByPath.values());
   const ogJobs = Array.from(ogJobsByPath.values());
@@ -2106,6 +2278,7 @@ export async function runPrerenderStaticCommand(
     secondaryRoutesWritten,
     storyRoutesWritten,
     recipeRoutesWritten,
+    readingRoutesWritten,
     personRoutesWritten,
     placeRoutesWritten,
     skippedLivingPeople,

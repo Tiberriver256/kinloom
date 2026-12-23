@@ -589,10 +589,16 @@ export async function resolveDynamicOgCardSvg(params: {
         renderSvgWithoutVignette: null,
       };
     case 'evidence':
-      return {
-        svg: renderEvidenceOgCardSvg(siteConfig, effectiveSearchParams),
-        renderSvgWithoutVignette: null,
-      };
+      return renderEvidenceOgCardSvg({
+        siteConfig,
+        repository,
+        mediaStore,
+        assetHandler,
+        origin,
+        effectiveSearchParams,
+        prefetchedReading: prefetched.readingDocument,
+        refYear,
+      });
     case 'places':
       return {
         svg: renderStaticSectionCardSvg(siteConfig, 'Places', 'Geographic gazetteer and historical places'),

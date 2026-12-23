@@ -7,6 +7,7 @@ import {
   LIGHTBOX_CALLOUT_QUERY_PARAM,
   type MediaStore,
   type OgMediaMetadataInput,
+  type OgReadingDocumentMetadataInput,
   type OgStoryMetadataInput,
   type Place,
   type RawPerson,
@@ -24,6 +25,8 @@ import {
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
+  sanitizeOgReadingPage,
+  sanitizeOgReadingSourceId,
   sanitizeOgYearValue,
 } from '../../ogContentResolvers.js';
 import type {
@@ -67,6 +70,7 @@ export type PrefetchedOgEntities = {
   readonly recipe?: ResolvedPluginOgContent | null | undefined;
   readonly media?: OgMediaMetadataInput | null | undefined;
   readonly mediaVignetteCandidates?: readonly string[] | undefined;
+  readonly readingDocument?: OgReadingDocumentMetadataInput | null | undefined;
   readonly book?: ResolvedPluginOgContent | null | undefined;
 };
 
@@ -258,7 +262,11 @@ export function computeNormalizedOgQueryHash(
     if (era) entries.push(['era', era]);
     if (year) entries.push(['year', year]);
   } else if (kind === 'evidence') {
-    const tab = sanitizeOgEvidenceTab(searchParams.get('tab'));
+    const read = sanitizeOgReadingSourceId(searchParams.get('read'));
+    const page = read ? sanitizeOgReadingPage(searchParams.get('page')) : undefined;
+    const tab = read ? undefined : sanitizeOgEvidenceTab(searchParams.get('tab'));
+    if (page !== undefined) entries.push(['page', String(page)]);
+    if (read) entries.push(['read', read]);
     if (tab) entries.push(['tab', tab]);
   } else if (kind === 'media') {
     const callout = sanitizeOgQueryValue(searchParams.get(LIGHTBOX_CALLOUT_QUERY_PARAM));

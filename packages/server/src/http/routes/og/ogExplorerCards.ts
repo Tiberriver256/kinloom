@@ -1,4 +1,5 @@
 import {
+  type AssetHandler,
   extractPersonMonogramInitials,
   formatDeceasedLifespan,
   formatEvidenceTabLabel,
@@ -6,6 +7,7 @@ import {
   type KinloomSiteConfig,
   type MediaStore,
   type OgKinshipPortraitSlot,
+  type OgReadingDocumentMetadataInput,
   renderOgCardSvg,
   resolveAllowedOgBranch,
   resolveAllowedOgEra,
@@ -15,13 +17,19 @@ import {
   lookupOgPersonEntity,
   lookupOgPlaceEntity,
   type OgEntityStore,
+  resolveSafeReadingDocumentForOg,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
+  sanitizeOgReadingPage,
+  sanitizeOgReadingSourceId,
   sanitizeOgYearValue,
 } from '../../ogContentResolvers.js';
 import { resolveKinshipOgSummary } from '../../ogKinshipResolver.js';
 import type { ResolvedOgCardSvg } from './ogPathAndCache.js';
-import { resolvePersonPortraitVignetteDataUri } from './ogVignettePrivacy.js';
+import {
+  resolvePersonPortraitVignetteDataUri,
+  resolveReadingScanVignetteDataUri,
+} from './ogVignettePrivacy.js';
 
 export function renderSiteCardSvg(siteConfig: KinloomSiteConfig): string {
   const spec = resolveBrandSpec(siteConfig);
@@ -344,22 +352,100 @@ export function renderTimeOgCardSvg(
   });
 }
 
-export function renderEvidenceOgCardSvg(
-  siteConfig: KinloomSiteConfig,
-  effectiveSearchParams?: URLSearchParams
-): string {
+export async function renderEvidenceOgCardSvg(params: {
+  siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+  effectiveSearchParams?: URLSearchParams | undefined;
+  prefetchedReading?: OgReadingDocumentMetadataInput | null | undefined;
+  refYear?: number | undefined;
+}): Promise<ResolvedOgCardSvg> {
+  const {
+    siteConfig,
+    repository,
+    mediaStore,
+    assetHandler,
+    origin,
+    effectiveSearchParams,
+    prefetchedReading,
+    refYear,
+  } = params;
   const spec = resolveBrandSpec(siteConfig);
+  const readId = sanitizeOgReadingSourceId(effectiveSearchParams?.get('read'));
+  const readPage = readId ? sanitizeOgReadingPage(effectiveSearchParams?.get('page')) : undefined;
+
+  let readingDoc: OgReadingDocumentMetadataInput | null =
+    prefetchedReading !== undefined ? prefetchedReading : null;
+
+  if (prefetchedReading === undefined && readId) {
+    const resolved = await resolveSafeReadingDocumentForOg({
+      sourceId: readId,
+      page: readPage,
+      assetHandler,
+      origin,
+      entityStore: repository,
+      siteConfig,
+      referenceYear: refYear,
+    });
+    readingDoc = resolved.status === 'ok' ? resolved.document : null;
+  }
+
+  if (readingDoc) {
+    const docTitle = readingDoc.title.trim() || 'Original Source';
+    const subtitle =
+      readingDoc.excerpt?.trim() ||
+      readingDoc.provenance?.trim() ||
+      'Archival manuscript and verified transcript';
+    const pageCountBadge =
+      readingDoc.totalPages && readingDoc.totalPages > 0
+        ? `${readingDoc.totalPages} ${readingDoc.totalPages === 1 ? 'page' : 'pages'}`
+        : null;
+    const metadataLine =
+      [readingDoc.pageLabel?.trim() || null, readingDoc.author?.trim() || null, pageCountBadge]
+        .filter(Boolean)
+        .join(' · ') || spec.metadataLine;
+    const vignetteDataUri = await resolveReadingScanVignetteDataUri({
+      imageUrl: readingDoc.imageUrl,
+      repository,
+      mediaStore,
+      assetHandler,
+      origin,
+    });
+    const baseCardOptions = {
+      kicker: spec.title,
+      title: docTitle,
+      subtitle,
+      metadataLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+      vignetteAlign: 'center' as const,
+    };
+    return {
+      svg: renderOgCardSvg({
+        ...baseCardOptions,
+        ...(vignetteDataUri ? { vignetteDataUri } : {}),
+      }),
+      renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+    };
+  }
+
   const tabParam = sanitizeOgEvidenceTab(effectiveSearchParams?.get('tab'));
   const tabLabel = formatEvidenceTabLabel(tabParam);
-  return renderOgCardSvg({
-    kicker: spec.title,
-    title: tabLabel ? `Evidence Registry · ${tabLabel}` : 'Evidence Registry',
-    subtitle: tabLabel
-      ? `${tabLabel} in the archival evidence registry`
-      : 'Original sources, preserved discrepancies, and archival scans',
-    metadataLine: spec.metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-  });
+  return {
+    svg: renderOgCardSvg({
+      kicker: spec.title,
+      title: tabLabel ? `Evidence Registry · ${tabLabel}` : 'Evidence Registry',
+      subtitle: tabLabel
+        ? `${tabLabel} in the archival evidence registry`
+        : 'Original sources, preserved discrepancies, and archival scans',
+      metadataLine: spec.metadataLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    }),
+    renderSvgWithoutVignette: null,
+  };
 }

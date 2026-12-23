@@ -139,10 +139,16 @@ export const SourceReaderDrawer: React.FC = () => {
               searchTerm={state.searchTerm}
               mobileSearchOpen={state.mobileSearchOpen}
               matchingPageIndices={state.matchingPageIndices}
+              copyLinkFeedback={state.copyLinkFeedback}
+              shareTargetPath={state.shareTargetPath}
+              sharePageTitle={state.sharePageTitle}
               onChangePageIdx={state.setPageIdx}
               onChangeViewMode={state.setViewMode}
               onChangeSearchTerm={state.setSearchTerm}
               onChangeMobileSearchOpen={state.setMobileSearchOpen}
+              onCopyPageLink={() => {
+                void state.handleCopyPageLink();
+              }}
             />
 
             <SourceReaderStage
