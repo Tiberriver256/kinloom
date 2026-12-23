@@ -1,5 +1,6 @@
 import type React from 'react';
 import { Suspense, useCallback, useId, useState } from 'react';
+import { useInRouterContext, useLocation } from 'react-router-dom';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
@@ -24,12 +25,12 @@ const LazyBookPdfReaderModal = lazyImport(() => import('./BookPdfReaderModal.js'
  * automatically organizing oversized PDF archives into balanced print volumes with
  * live stage-by-stage progress streaming.
  */
-export const BookDownloadPage: React.FC = () => {
+const BookDownloadPageInner: React.FC<{ readonly locationSearch: string }> = ({ locationSearch }) => {
   const archiveData = useOptionalArchiveData();
   const idPrefix = useId();
   const formatGroupId = `${idPrefix}-format`;
   const branchSelectId = `${idPrefix}-branch`;
-  const ctrl = useBookDownloadController();
+  const ctrl = useBookDownloadController(locationSearch);
   const archiveTitle = archiveData?.siteConfig.site.title ?? 'Family Archive';
   const [pdfReaderSelection, setPdfReaderSelection] = useState<BookPdfReaderSelection | null>(null);
   const handleOpenPdfReader = useCallback((selection: BookPdfReaderSelection) => {
@@ -63,6 +64,7 @@ export const BookDownloadPage: React.FC = () => {
           prebuilt={ctrl.prebuilt}
           archiveTitle={archiveTitle}
           onReadPdf={handleOpenPdfReader}
+          locationSearch={locationSearch}
         />
       );
     }
@@ -143,4 +145,18 @@ export const BookDownloadPage: React.FC = () => {
       {archiveData && <KinloomFooter />}
     </div>
   );
+};
+
+const RouterAwareBookDownloadPage: React.FC = () => {
+  const location = useLocation();
+  return <BookDownloadPageInner locationSearch={location.search} />;
+};
+
+export const BookDownloadPage: React.FC = () => {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterAwareBookDownloadPage />;
+  }
+  const fallbackSearch = typeof window !== 'undefined' ? window.location.search : '';
+  return <BookDownloadPageInner locationSearch={fallbackSearch} />;
 };

@@ -4,10 +4,12 @@ import {
   type Clock,
   collectLivingEventMediaUrls,
   type EntityReadStore,
+  formatBookOgFormatLabel,
   formatDeceasedLifespan,
   formatEvidenceTabLabel,
   getMediaPersonIds,
   isOgPersonRedacted,
+  isSafeSameOriginRelativePath,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
   type MediaItem,
@@ -45,6 +47,8 @@ import {
   type OgEntityStore,
   resolvePluginOgContentForRoute,
   resolveSafeStoryForOg,
+  sanitizeOgBookFormat,
+  sanitizeOgBookVolume,
   sanitizeOgBranchValue,
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
@@ -99,6 +103,7 @@ type PrefetchedOgEntities = {
   readonly place?: Place | null | undefined;
   readonly story?: OgStoryMetadataInput | null | undefined;
   readonly recipe?: ResolvedPluginOgContent | null | undefined;
+  readonly book?: ResolvedPluginOgContent | null | undefined;
 };
 
 type DynamicOgAuthorizationResult =
@@ -238,6 +243,11 @@ function computeNormalizedOgQueryHash(
   } else if (kind === 'evidence') {
     const tab = sanitizeOgEvidenceTab(searchParams.get('tab'));
     if (tab) entries.push(['tab', tab]);
+  } else if (kind === 'books') {
+    const format = sanitizeOgBookFormat(searchParams.get('format'));
+    const volume = sanitizeOgBookVolume(searchParams.get('volume'));
+    if (format) entries.push(['format', format]);
+    if (volume !== undefined) entries.push(['volume', String(volume)]);
   }
 
   if (entries.length === 0) {
@@ -653,6 +663,7 @@ async function authorizePrivateDynamicOgRequest(params: {
       place: resolved.place,
       story: resolved.story,
       recipe: resolved.pluginRecipe,
+      book: resolved.pluginBook,
     },
   };
 }
@@ -1281,6 +1292,165 @@ async function renderPersonOgCardSvg(params: {
   };
 }
 
+async function resolveBookCoverVignetteDataUri(params: {
+  coverPreviewUrl: string | null | undefined;
+  mediaStore?: MediaStore | undefined;
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+}): Promise<string | undefined> {
+  const { coverPreviewUrl, mediaStore, assetHandler, origin } = params;
+  const trimmed = coverPreviewUrl?.trim();
+  if (!trimmed || !isSafeSameOriginRelativePath(trimmed)) {
+    return undefined;
+  }
+  if (mediaStore) {
+    const candidateKeys = normalizeVignetteCandidateKeys(trimmed);
+    if (candidateKeys) {
+      const fromMediaStore = await resolveFirstValidVignetteFromCandidates(
+        [candidateKeys],
+        mediaStore,
+        MAX_OG_VIGNETTE_BYTES
+      );
+      if (fromMediaStore) {
+        return fromMediaStore;
+      }
+    }
+  }
+  if (assetHandler) {
+    const fromAsset = await resolveAssetVignetteDataUri(trimmed, assetHandler, origin, MAX_OG_VIGNETTE_BYTES);
+    if (fromAsset) {
+      return fromAsset;
+    }
+  }
+  return undefined;
+}
+
+async function renderBooksOgCardSvg(params: {
+  prefetchedBook?: ResolvedPluginOgContent | null | undefined;
+  effectiveSearchParams?: URLSearchParams | undefined;
+  siteConfig: KinloomSiteConfig;
+  mediaStore?: MediaStore | undefined;
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+  plugins?: readonly KinloomServerPlugin[] | undefined;
+  ports?: KinloomServerPorts | undefined;
+  mode: 'private' | 'public';
+  clock?: Clock | undefined;
+}): Promise<ResolvedOgCardSvg> {
+  const {
+    prefetchedBook,
+    effectiveSearchParams,
+    siteConfig,
+    mediaStore,
+    assetHandler,
+    origin,
+    plugins,
+    ports,
+    mode,
+    clock,
+  } = params;
+
+  const spec = resolveBrandSpec(siteConfig);
+  const format = sanitizeOgBookFormat(effectiveSearchParams?.get('format'));
+  const rawVolume = sanitizeOgBookVolume(effectiveSearchParams?.get('volume'));
+
+  const resolvedBook =
+    prefetchedBook !== undefined
+      ? prefetchedBook
+      : mode === 'public'
+        ? await resolvePluginOgContentForRoute({
+            kind: 'books',
+            slug: 'books',
+            format,
+            volume: rawVolume,
+            canonicalUrl: `${origin}/books`,
+            plugins,
+            ports,
+            siteConfig,
+            mode,
+            clock,
+          })
+        : null;
+
+  const bookMeta =
+    resolvedBook?.bookMetadata && resolvedBook.bookMetadata.edition !== 'private'
+      ? resolvedBook.bookMetadata
+      : null;
+
+  const maxBound = bookMeta
+    ? (bookMeta.selectedFormatTotalVolumes ??
+      (format === 'epub' ? (bookMeta.epubTotalVolumes ?? bookMeta.totalVolumes) : bookMeta.totalVolumes))
+    : undefined;
+  const volume = sanitizeOgBookVolume(rawVolume, maxBound);
+  const formatLabel = formatBookOgFormatLabel(format);
+
+  let title = 'Family Book';
+  let subtitle = 'Read or download archival family book editions';
+  if (formatLabel && volume !== undefined) {
+    title = `Family Book · Volume ${volume}`;
+    subtitle = `${formatLabel} edition`;
+  } else if (formatLabel) {
+    title = `Family Book · ${formatLabel}`;
+    subtitle = `Read or download the ${formatLabel} edition`;
+  } else if (volume !== undefined) {
+    title = `Family Book · Volume ${volume}`;
+    subtitle = `Read or download Volume ${volume} of ${spec.title}`;
+  }
+
+  let metadataLine = spec.metadataLine;
+  let vignetteDataUri: string | undefined;
+
+  if (bookMeta) {
+    const countParts: string[] = [];
+    const displayVolumes =
+      format === 'epub'
+        ? (bookMeta.epubTotalVolumes ?? bookMeta.selectedFormatTotalVolumes ?? bookMeta.totalVolumes)
+        : (bookMeta.selectedFormatTotalVolumes ?? bookMeta.totalVolumes);
+    if (displayVolumes > 0) {
+      countParts.push(`${displayVolumes} ${displayVolumes === 1 ? 'volume' : 'volumes'}`);
+    }
+    if (bookMeta.totalPeople > 0) {
+      countParts.push(`${bookMeta.totalPeople} ${bookMeta.totalPeople === 1 ? 'ancestor' : 'ancestors'}`);
+    }
+    const pages = bookMeta.selectedVolumePageCount ?? bookMeta.pageCount;
+    if (pages && pages > 0) {
+      countParts.push(`${pages} pages`);
+    }
+    if (countParts.length > 0) {
+      metadataLine = countParts.join(' · ');
+    }
+    if (!formatLabel && bookMeta.formats && bookMeta.formats.length > 0) {
+      subtitle = bookMeta.formats.map((entry) => entry.label).join(' · ');
+    }
+    const coverCandidate = resolvedBook?.coverPreviewUrl ?? bookMeta.coverPreviewUrl;
+    vignetteDataUri = await resolveBookCoverVignetteDataUri({
+      coverPreviewUrl: coverCandidate,
+      mediaStore,
+      assetHandler,
+      origin,
+    });
+  }
+
+  const baseCardOptions = {
+    kicker: spec.title,
+    title,
+    subtitle,
+    metadataLine,
+    footerCredit: spec.footerCredit,
+    surface: spec.surface,
+    accent: spec.accent,
+    vignetteAlign: 'center' as const,
+  };
+
+  return {
+    svg: renderOgCardSvg({
+      ...baseCardOptions,
+      ...(vignetteDataUri ? { vignetteDataUri } : {}),
+    }),
+    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+  };
+}
+
 async function resolveDynamicOgCardSvg(params: {
   parsed: ParsedDynamicOgPath;
   options: DynamicOgRequestOptions;
@@ -1362,18 +1532,18 @@ async function resolveDynamicOgCardSvg(params: {
     case 'recipes':
       return { svg: renderGenericRecipesCardSvg(siteConfig), renderSvgWithoutVignette: null };
     case 'books':
-      return {
-        svg: renderOgCardSvg({
-          kicker: spec.title,
-          title: 'Family Book',
-          subtitle: 'Read or download archival family book editions',
-          metadataLine: spec.metadataLine,
-          footerCredit: spec.footerCredit,
-          surface: spec.surface,
-          accent: spec.accent,
-        }),
-        renderSvgWithoutVignette: null,
-      };
+      return renderBooksOgCardSvg({
+        prefetchedBook: prefetched.book,
+        effectiveSearchParams,
+        siteConfig,
+        mediaStore,
+        assetHandler,
+        origin,
+        plugins,
+        ports,
+        mode,
+        clock,
+      });
     case 'recipe':
       return renderRecipeOgCardSvg({
         slug: parsed.slug,
