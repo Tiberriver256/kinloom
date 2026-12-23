@@ -438,10 +438,13 @@ export async function resolveDynamicOgCardSvg(params: {
         renderSvgWithoutVignette: null,
       };
     case 'kinship':
-      return {
-        svg: await renderKinshipOgCardSvg({ siteConfig, repository, effectiveSearchParams, refYear }),
-        renderSvgWithoutVignette: null,
-      };
+      return renderKinshipOgCardSvg({
+        siteConfig,
+        repository,
+        mediaStore,
+        effectiveSearchParams,
+        refYear,
+      });
     case 'time':
       return {
         svg: renderTimeOgCardSvg(siteConfig, effectiveSearchParams),

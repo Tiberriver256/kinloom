@@ -1,8 +1,11 @@
 import {
+  extractPersonMonogramInitials,
   formatDeceasedLifespan,
   formatEvidenceTabLabel,
   isOgPersonRedacted,
   type KinloomSiteConfig,
+  type MediaStore,
+  type OgKinshipPortraitSlot,
   renderOgCardSvg,
   resolveAllowedOgBranch,
   resolveAllowedOgEra,
@@ -16,6 +19,9 @@ import {
   sanitizeOgQueryValue,
   sanitizeOgYearValue,
 } from '../../ogContentResolvers.js';
+import { resolveKinshipOgSummary } from '../../ogKinshipResolver.js';
+import type { ResolvedOgCardSvg } from './ogPathAndCache.js';
+import { resolvePersonPortraitVignetteDataUri } from './ogVignettePrivacy.js';
 
 export function renderSiteCardSvg(siteConfig: KinloomSiteConfig): string {
   const spec = resolveBrandSpec(siteConfig);
@@ -196,10 +202,11 @@ export async function renderMapOgCardSvg(params: {
 export async function renderKinshipOgCardSvg(params: {
   siteConfig: KinloomSiteConfig;
   repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
   effectiveSearchParams?: URLSearchParams | undefined;
   refYear?: number | undefined;
-}): Promise<string> {
-  const { siteConfig, repository, effectiveSearchParams, refYear } = params;
+}): Promise<ResolvedOgCardSvg> {
+  const { siteConfig, repository, mediaStore, effectiveSearchParams, refYear } = params;
   const spec = resolveBrandSpec(siteConfig);
   const defaultMetaLine = spec.metadataLine;
   const fromParam = sanitizeOgQueryValue(effectiveSearchParams?.get('from'));
@@ -215,25 +222,98 @@ export async function renderKinshipOgCardSvg(params: {
   if (!anyRedacted && fromPerson && toPerson) {
     const fromName = fromPerson.full_name.trim() || 'Historical Person';
     const toName = toPerson.full_name.trim() || 'Historical Person';
-    return renderOgCardSvg({
+    const [kinship, fromPortraitUri, toPortraitUri] = await Promise.all([
+      resolveKinshipOgSummary({
+        fromPerson,
+        toPerson,
+        entityStore: repository,
+        siteConfig,
+        refYear,
+      }),
+      resolvePersonPortraitVignetteDataUri(fromPerson, repository, mediaStore),
+      resolvePersonPortraitVignetteDataUri(toPerson, repository, mediaStore),
+    ]);
+
+    const title = kinship?.connected && kinship.headline ? kinship.headline : `${fromName} & ${toName}`;
+
+    let subtitle = 'Shared ancestry and family relationship path';
+    if (kinship?.connected) {
+      const stepsLabel = `${kinship.stepCount} step${kinship.stepCount === 1 ? '' : 's'}`;
+      const ancestorName = kinship.commonAncestorName?.trim();
+      if (ancestorName) {
+        subtitle =
+          kinship.connectorKind === 'mrca'
+            ? `Common ancestor: ${ancestorName} · ${stepsLabel}`
+            : `Connected via ${ancestorName} · ${stepsLabel}`;
+      } else {
+        subtitle = `${stepsLabel} · Traced through documented family links`;
+      }
+    } else if (kinship && !kinship.connected) {
+      subtitle = 'No documented kinship path in this archive';
+    }
+
+    let metadataLine = defaultMetaLine;
+    if (kinship?.overlapYears) {
+      const { start, end, durationYears } = kinship.overlapYears;
+      metadataLine = `${durationYears} yr${durationYears === 1 ? '' : 's'} overlap · ${start}–${end}`;
+    } else if (kinship) {
+      metadataLine = kinship.lifespanSpan
+        ? `No lifespan overlap · ${kinship.lifespanSpan}`
+        : 'No lifespan overlap';
+    }
+
+    const monogramSlots: readonly [OgKinshipPortraitSlot, OgKinshipPortraitSlot] = [
+      { initials: extractPersonMonogramInitials(fromName) },
+      { initials: extractPersonMonogramInitials(toName) },
+    ];
+    const portraitSlots: readonly [OgKinshipPortraitSlot, OgKinshipPortraitSlot] = [
+      {
+        initials: monogramSlots[0].initials,
+        ...(fromPortraitUri ? { portraitDataUri: fromPortraitUri } : {}),
+      },
+      {
+        initials: monogramSlots[1].initials,
+        ...(toPortraitUri ? { portraitDataUri: toPortraitUri } : {}),
+      },
+    ];
+
+    const baseCardOptions = {
       kicker: `${spec.title} · Kinship Finder`,
-      title: `${fromName} & ${toName}`,
-      subtitle: 'Shared ancestry and family relationship path',
+      title,
+      subtitle,
+      metadataLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    };
+
+    const hasAnyPortrait = Boolean(fromPortraitUri || toPortraitUri);
+    return {
+      svg: renderOgCardSvg({
+        ...baseCardOptions,
+        kinshipPortraits: portraitSlots,
+      }),
+      renderSvgWithoutVignette: hasAnyPortrait
+        ? () =>
+            renderOgCardSvg({
+              ...baseCardOptions,
+              kinshipPortraits: monogramSlots,
+            })
+        : null,
+    };
+  }
+  return {
+    svg: renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Kinship Finder',
+      subtitle: 'Explore family relationships and shared ancestry',
       metadataLine: defaultMetaLine,
       footerCredit: spec.footerCredit,
       surface: spec.surface,
       accent: spec.accent,
-    });
-  }
-  return renderOgCardSvg({
-    kicker: spec.title,
-    title: 'Kinship Finder',
-    subtitle: 'Explore family relationships and shared ancestry',
-    metadataLine: defaultMetaLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-  });
+    }),
+    renderSvgWithoutVignette: null,
+  };
 }
 
 export function renderTimeOgCardSvg(

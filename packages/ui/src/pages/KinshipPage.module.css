@@ -333,6 +333,49 @@ a.kinship-shared-place-chip:focus-visible,
   outline-offset: 2px;
 }
 
+.kinship-result-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.kinship-result-header-copy {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+button.kinship-share-btn {
+  flex-shrink: 0;
+  align-self: flex-start;
+  min-height: var(--control-height-sm);
+  padding: 5px 12px;
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out,
+    transform 100ms ease-out;
+}
+
+button.kinship-share-btn:hover {
+  background: var(--surface-subtle);
+  border-color: var(--accent-primary);
+}
+
+button.kinship-share-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
 .kinship-result-highlight {
   color: var(--radar-copresence);
 }
@@ -1080,10 +1123,16 @@ a.kinship-shared-place-chip {
     font-size: var(--text-xs);
     text-align: left;
   }
+
+  button.kinship-share-btn {
+    min-height: var(--control-height-touch);
+    padding: 6px 14px;
+  }
 }
 
 @media print {
   button.kinship-filter-toggle-btn,
+  button.kinship-share-btn,
   .kinship-selector-card,
   .kinship-examples-bar {
     display: none;

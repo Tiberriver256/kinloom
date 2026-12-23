@@ -12,6 +12,7 @@ import {
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
   type OgBookMetadataInput,
+  type OgKinshipMetadataInput,
   type OgRecipeMetadataInput,
   type OgRouteDescriptor,
   type OgStoryMetadataInput,
@@ -42,6 +43,7 @@ import {
   sanitizeOgQueryValue,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
+import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
 import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
@@ -712,6 +714,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             focusPerson: resolved.focusPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
+            kinship: resolved.kinship ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             book: resolved.book ?? null,
@@ -791,6 +794,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             focusPerson: resolved.focusPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
+            kinship: resolved.kinship ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             book: resolved.book ?? null,
@@ -863,6 +867,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   let focusPerson: RawPerson | null = null;
   let fromPerson: RawPerson | null = null;
   let toPerson: RawPerson | null = null;
+  let kinship: OgKinshipMetadataInput | null = null;
   let story: OgStoryMetadataInput | null = null;
   let storyJsonLd: SeoStoryJsonLdInput | null = null;
   let recipe: OgRecipeMetadataInput | null = null;
@@ -883,6 +888,20 @@ export async function resolveRouteHeadTagsBlock(params: {
       route.from ? lookupOgPersonEntity(entityStore, route.from) : Promise.resolve(null),
       route.to ? lookupOgPersonEntity(entityStore, route.to) : Promise.resolve(null),
     ]);
+    if (
+      fromPerson &&
+      toPerson &&
+      !isOgPersonRedacted(fromPerson, siteConfig.privacy, refYear) &&
+      !isOgPersonRedacted(toPerson, siteConfig.privacy, refYear)
+    ) {
+      kinship = await resolveKinshipOgSummary({
+        fromPerson,
+        toPerson,
+        entityStore,
+        siteConfig,
+        refYear,
+      });
+    }
   } else if (route.kind === 'map') {
     [person, place] = await Promise.all([
       route.person ? lookupOgPersonEntity(entityStore, route.person) : Promise.resolve(null),
@@ -1011,6 +1030,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     focusPerson,
     fromPerson,
     toPerson,
+    kinship,
     story,
     recipe,
     book,

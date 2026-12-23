@@ -36,7 +36,14 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
 
   const isPrivate = bundle?.meta.build_mode === 'private';
   const targetPath = targetPathOverride ?? `${location.pathname}${location.search}`;
-  const ariaLabel = !isLiving && pageTitle ? `Share ${pageTitle}` : 'Share this page';
+  const ariaLabel =
+    label === 'Share'
+      ? !isLiving && pageTitle
+        ? `Share ${pageTitle}`
+        : 'Share this page'
+      : !isLiving && pageTitle
+        ? `${label}: ${pageTitle}`
+        : label;
 
   const handleClick = () => {
     if (!isPrivate && canUseNativeShare() && isCoarsePointerMobile()) {

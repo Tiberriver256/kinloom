@@ -10,6 +10,7 @@ import {
   KINLOOM_OG_DIMENSIONS,
   KINLOOM_PODCAST_ARTWORK_SIZE,
   normalizeHex,
+  type OgKinshipPortraitSlot,
   type RenderFaviconSvgOptions,
   relativeLuminance,
   renderDarkFaviconSvg,
@@ -43,6 +44,7 @@ export {
   KINLOOM_ICON_SIZES,
   KINLOOM_OG_DIMENSIONS,
   KINLOOM_PODCAST_ARTWORK_SIZE,
+  type OgKinshipPortraitSlot,
   type RenderFaviconSvgOptions,
   relativeLuminance,
   renderDarkFaviconSvg,
@@ -258,6 +260,32 @@ export interface OgRecipeMetadataInput {
   readonly attributedPersonRedacted?: boolean | undefined;
   readonly sourceEra?: string | null | undefined;
   readonly course?: string | null | undefined;
+}
+
+export interface OgKinshipMetadataInput {
+  /** Computed grammatical relationship headline (e.g. "Abraham Lincoln (1744) is the Grandparent of Abraham Lincoln"). */
+  readonly headline?: string | null | undefined;
+  /** True when a documented kinship path connects the two deceased people. */
+  readonly connected: boolean;
+  /** Number of genealogical steps along the shortest path. */
+  readonly stepCount: number;
+  /** Raw relationship label from `findKinshipPath` (e.g. "Grandparent of"). */
+  readonly relationshipLabel?: string | null | undefined;
+  /** Pre-filtered deceased common ancestor or connecting relative name (must be null/undefined if living). */
+  readonly commonAncestorName?: string | null | undefined;
+  /** Whether `commonAncestorName` is a V-topology MRCA apex (`mrca`) or a linear intermediate (`via`). */
+  readonly connectorKind?: 'mrca' | 'via' | null | undefined;
+  /** Lifespan overlap years when both endpoints have birth years and overlapped. */
+  readonly overlapYears?:
+    | {
+        readonly start: number;
+        readonly end: number;
+        readonly durationYears: number;
+      }
+    | null
+    | undefined;
+  /** Combined deceased lifespan span (e.g. "1744–1865") when available. */
+  readonly lifespanSpan?: string | null | undefined;
 }
 
 export interface OgBookFormatAvailability {
@@ -693,6 +721,7 @@ export function resolveRouteOgMetadata(options: {
   focusPerson?: RawPerson | null;
   fromPerson?: RawPerson | null;
   toPerson?: RawPerson | null;
+  kinship?: OgKinshipMetadataInput | null;
   story?: OgStoryMetadataInput | null;
   recipe?: OgRecipeMetadataInput | null;
   book?: OgBookMetadataInput | null;
@@ -893,9 +922,47 @@ export function resolveRouteOgMetadata(options: {
             ['to', toParam || toPerson.slug || toPerson.id],
           ])
         : spec.ogImagePath;
+      const kinship = options.kinship ?? null;
+      const headline = kinship?.connected ? kinship.headline?.trim() || null : null;
+      if (kinship && headline) {
+        const descParts: string[] = [];
+        const ancestorName = kinship.commonAncestorName?.trim();
+        if (ancestorName) {
+          descParts.push(
+            kinship.connectorKind === 'mrca'
+              ? `Common ancestor: ${ancestorName}`
+              : `Connected via ${ancestorName}`
+          );
+        }
+        if (kinship.stepCount > 0) {
+          descParts.push(`${kinship.stepCount} step${kinship.stepCount === 1 ? '' : 's'}`);
+        }
+        if (kinship.overlapYears) {
+          const { start, end, durationYears } = kinship.overlapYears;
+          descParts.push(
+            `${durationYears} yr${durationYears === 1 ? '' : 's'} lifespan overlap (${start}–${end})`
+          );
+        } else {
+          descParts.push('No lifespan overlap');
+        }
+        return {
+          title: `${headline} | ${spec.title}`,
+          description: `${descParts.join(' · ')} in ${spec.title}.`,
+          imagePath,
+          imageAlt: `${headline} — ${spec.title}`,
+          ogType: 'website',
+          redacted: false,
+        };
+      }
+      const fallbackDescription =
+        kinship && !kinship.connected
+          ? kinship.overlapYears
+            ? `No documented kinship path between ${fromName} and ${toName} · ${kinship.overlapYears.durationYears} yr${kinship.overlapYears.durationYears === 1 ? '' : 's'} lifespan overlap (${kinship.overlapYears.start}–${kinship.overlapYears.end}) in ${spec.title}.`
+            : `No documented kinship path between ${fromName} and ${toName} in ${spec.title}.`
+          : `Explore the family relationship between ${fromName} and ${toName} in ${spec.title}.`;
       return {
         title: `${fromName} & ${toName} — Kinship | ${spec.title}`,
-        description: `Explore the family relationship between ${fromName} and ${toName} in ${spec.title}.`,
+        description: fallbackDescription,
         imagePath,
         imageAlt: `${fromName} and ${toName} — Kinship — ${spec.title}`,
         ogType: 'website',
