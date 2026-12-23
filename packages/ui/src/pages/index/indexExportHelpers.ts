@@ -1,4 +1,5 @@
 import type { ArchiveBundle, Place } from '@kinloom/core';
+import { scheduleObjectUrlRevocation } from '../../browser/download.js';
 import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
 import { trackedImport } from '../../lib/trackedImport.js';
@@ -108,9 +109,7 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
       document.body.append(link);
       link.click();
       link.remove();
-      window.setTimeout(() => {
-        URL.revokeObjectURL(url);
-      }, 1000);
+      scheduleObjectUrlRevocation(url);
 
       if (orderedNarratives.length > 0 && onStatus) {
         onStatus(formatGedcomExportStatus(peopleToExport.length, orderedNarratives.length));
