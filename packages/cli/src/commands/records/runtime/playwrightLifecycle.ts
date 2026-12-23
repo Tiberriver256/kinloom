@@ -28,10 +28,7 @@ export interface PlaywrightFetchResponse {
 }
 
 export type PlaywrightResponseHeaderProperty =
-  | 'cfMitigated'
-  | 'retryAfter'
-  | 'location'
-  | 'xEntityForwardedId';
+  'cfMitigated' | 'retryAfter' | 'location' | 'xEntityForwardedId';
 
 export interface PlaywrightResponseHeaderMapping {
   readonly header: string;

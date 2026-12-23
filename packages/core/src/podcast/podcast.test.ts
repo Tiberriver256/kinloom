@@ -976,4 +976,73 @@ describe('podcast episode extraction and RSS serialization', () => {
       '00:00:10.000 --> 00:00:10.000\nClamped cue.'
     );
   });
+
+  it('supports custom static URL builders in serializePodcastFeedXml and serializePodcastChaptersJson', () => {
+    const xml = serializePodcastFeedXml(
+      [
+        {
+          guid: 'kinloom:podcast:doc-1:audio/doc-1.mp3',
+          narrativeId: 'doc-1',
+          narrativeSlug: 'springfield-years',
+          kind: 'documentary',
+          title: 'Springfield Years',
+          description: 'Narrated documentary.',
+          author: 'Sidney Jones',
+          canonicalPath: '/stories/springfield-years',
+          mediaKey: 'audio/doc-1.mp3',
+          mimeType: 'audio/mpeg',
+          sizeBytes: 42000,
+          durationSeconds: 125,
+          pubDateIso: '2026-01-15T12:00:00.000Z',
+          artworkMediaKey: 'photos/doc-cover.jpg',
+          hasChapters: true,
+          transcriptFormat: 'vtt',
+        },
+      ],
+      {
+        title: 'Alder Family Podcast',
+        description: 'Narrated biographies and stories.',
+        siteOrigin: 'https://archive.example.org/alder',
+        selfFeedUrl: 'https://archive.example.org/alder/podcast.xml',
+        artworkUrl: 'https://archive.example.org/alder/podcast/artwork.png',
+        buildDate: new Date('2026-06-01T00:00:00.000Z'),
+        urlBuilders: {
+          buildEnclosureUrl: ({ siteOrigin, mediaKey }) => `${siteOrigin}/media/${mediaKey}`,
+          buildEpisodeArtworkUrl: ({ siteOrigin, mediaKey }) => `${siteOrigin}/media/${mediaKey}`,
+          buildChaptersUrl: ({ siteOrigin, episodeId }) =>
+            `${siteOrigin}/podcast/chapters/${encodeURIComponent(episodeId)}.json`,
+          buildTranscriptUrl: ({ siteOrigin, episodeId, format }) =>
+            `${siteOrigin}/podcast/transcripts/${encodeURIComponent(episodeId)}.${format === 'vtt' ? 'vtt' : 'txt'}`,
+        },
+      }
+    );
+
+    expect(xml).toContain('<podcast:locked>yes</podcast:locked>');
+    expect(xml).toContain('<itunes:block>yes</itunes:block>');
+    expect(xml).toContain(
+      '<atom:link href="https://archive.example.org/alder/podcast.xml" rel="self" type="application/rss+xml" />'
+    );
+    expect(xml).toContain(
+      '<enclosure url="https://archive.example.org/alder/media/audio/doc-1.mp3" length="42000" type="audio/mpeg" />'
+    );
+    expect(xml).toContain(
+      '<itunes:image href="https://archive.example.org/alder/media/photos/doc-cover.jpg" />'
+    );
+    expect(xml).toContain(
+      '<podcast:chapters url="https://archive.example.org/alder/podcast/chapters/doc-1.json" type="application/json+chapters" />'
+    );
+    expect(xml).toContain(
+      '<podcast:transcript url="https://archive.example.org/alder/podcast/transcripts/doc-1.vtt" type="text/vtt" />'
+    );
+    expect(xml).not.toContain('/api/podcast/');
+
+    const chaptersDoc = serializePodcastChaptersJson(
+      [{ startTime: 0, title: 'Opening', imgMediaKey: 'photos/beat-1.jpg' }],
+      {
+        siteOrigin: 'https://archive.example.org/alder',
+        buildEpisodeArtworkUrl: ({ siteOrigin, mediaKey }) => `${siteOrigin}/media/${mediaKey}`,
+      }
+    );
+    expect(chaptersDoc.chapters[0]?.img).toBe('https://archive.example.org/alder/media/photos/beat-1.jpg');
+  });
 });

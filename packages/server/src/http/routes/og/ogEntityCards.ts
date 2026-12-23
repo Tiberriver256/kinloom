@@ -438,10 +438,13 @@ export async function resolveDynamicOgCardSvg(params: {
         renderSvgWithoutVignette: null,
       };
     case 'kinship':
-      return {
-        svg: await renderKinshipOgCardSvg({ siteConfig, repository, effectiveSearchParams, refYear }),
-        renderSvgWithoutVignette: null,
-      };
+      return renderKinshipOgCardSvg({
+        siteConfig,
+        repository,
+        mediaStore,
+        effectiveSearchParams,
+        refYear,
+      });
     case 'time':
       return {
         svg: renderTimeOgCardSvg(siteConfig, effectiveSearchParams),
@@ -498,6 +501,15 @@ export async function resolveDynamicOgCardSvg(params: {
         mode,
         clock,
       });
+    case 'podcast':
+      return {
+        svg: renderStaticSectionCardSvg(
+          siteConfig,
+          'Family Podcast',
+          'Narrated biographies and family stories'
+        ),
+        renderSvgWithoutVignette: null,
+      };
     case 'recipe':
       return renderRecipeOgCardSvg({
         slug: parsed.slug,

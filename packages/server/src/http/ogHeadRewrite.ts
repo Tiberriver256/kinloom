@@ -6,15 +6,19 @@ import {
   type CallerPrincipal,
   type Clock,
   escapeXml,
+  extractCollectionsFromEntityRows,
+  extractPodcastEpisodes,
   isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
   type OgBookMetadataInput,
+  type OgKinshipMetadataInput,
   type OgReadingDocumentMetadataInput,
   type OgRecipeMetadataInput,
   type OgRouteDescriptor,
   type OgStoryMetadataInput,
   type Place,
+  type PodcastEpisode,
   type RawPerson,
   type RouteOgMetadata,
   renderJsonLdScriptTag,
@@ -43,6 +47,7 @@ import {
   sanitizeOgReadingSourceId,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
+import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
 import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
@@ -195,6 +200,18 @@ function isCanonicalLinkTag(tagLower: string): boolean {
   return rel.trim().split(/\s+/).includes('canonical');
 }
 
+function isRssAlternateLinkTag(tagLower: string): boolean {
+  const attrs = parseTagAttributesLower(tagLower, 5);
+  const rel = attrs.get('rel');
+  const typeAttr = attrs.get('type');
+  if (!rel || !typeAttr) {
+    return false;
+  }
+  const relTokens = rel.trim().split(/\s+/);
+  const mime = typeAttr.split(';', 1)[0]?.trim() ?? '';
+  return relTokens.includes('alternate') && mime === 'application/rss+xml';
+}
+
 function isJsonLdScriptTag(tagLower: string): boolean {
   const attrs = parseTagAttributesLower(tagLower, 7);
   const typeAttr = attrs.get('type');
@@ -251,7 +268,8 @@ function stripExistingOgAndTitleTags(innerHead: string): string {
         search = lt + 5;
         continue;
       }
-      if (isCanonicalLinkTag(lower.slice(lt, tagGt + 1))) {
+      const tagSlice = lower.slice(lt, tagGt + 1);
+      if (isCanonicalLinkTag(tagSlice) || isRssAlternateLinkTag(tagSlice)) {
         removeEnd = tagGt + 1;
       } else {
         search = tagGt + 1;
@@ -423,6 +441,9 @@ export function parseOgHtmlRoute(
       ...(volume !== undefined ? { volume } : {}),
     };
   }
+  if (clean === '/podcast') {
+    return { kind: 'podcast' };
+  }
 
   const segments = clean.split('/').filter(Boolean);
   if (segments.length === 2 && segments[0] === 'person' && segments[1]) {
@@ -494,25 +515,38 @@ function buildCanonicalQueryString(
   return qs ? `?${qs}` : '';
 }
 
+export interface RssFeedDiscoveryLink {
+  readonly href: string;
+  readonly title: string;
+}
+
 export function renderRouteOgHeadTags(params: {
   readonly metadata: RouteOgMetadata;
   readonly siteName: string;
   readonly canonicalUrl: string;
   readonly absoluteImageUrl: string;
   readonly jsonLd?: Record<string, unknown> | null | undefined;
+  readonly rssFeed?: RssFeedDiscoveryLink | null | undefined;
 }): string {
-  const { metadata, siteName, canonicalUrl, absoluteImageUrl, jsonLd } = params;
+  const { metadata, siteName, canonicalUrl, absoluteImageUrl, jsonLd, rssFeed } = params;
   const title = escapeXml(metadata.title);
   const description = escapeXml(metadata.description);
   const escapedSiteName = escapeXml(siteName);
   const escapedUrl = escapeXml(canonicalUrl);
   const escapedImage = escapeXml(absoluteImageUrl);
   const escapedAlt = escapeXml(metadata.imageAlt);
+  const rssHref = !metadata.redacted ? rssFeed?.href.trim() : '';
+  const rssTitle = rssFeed?.title.trim() || `${siteName} Podcast`;
 
   const lines = [
     `    <title>${title}</title>`,
     `    <meta name="description" content="${description}" />`,
     `    <link rel="canonical" href="${escapedUrl}" />`,
+    ...(rssHref
+      ? [
+          `    <link rel="alternate" type="application/rss+xml" title="${escapeXml(rssTitle)}" href="${escapeXml(rssHref)}" />`,
+        ]
+      : []),
     `    <meta property="og:site_name" content="${escapedSiteName}" />`,
     `    <meta property="og:title" content="${title}" />`,
     `    <meta property="og:description" content="${description}" />`,
@@ -582,6 +616,31 @@ function buildAuthorizedOgImageUrl(canonicalOrigin: string, imagePath: string, o
     return appendOgPreviewKeyToUrl(absoluteUrl, ogKey);
   }
   return absoluteUrl;
+}
+
+async function loadPublicPodcastEpisodesForSeo(params: {
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear: number;
+}): Promise<readonly PodcastEpisode[]> {
+  const { entityStore, siteConfig, referenceYear } = params;
+  const entityTypes = ['person', 'narrative'] as const;
+  const entities =
+    typeof entityStore.loadActiveEntitiesByTypes === 'function'
+      ? (await entityStore.loadActiveEntitiesByTypes(entityTypes)).entities
+      : typeof entityStore.loadActiveSnapshot === 'function'
+        ? (await entityStore.loadActiveSnapshot()).entities
+        : null;
+  if (!entities) {
+    return [];
+  }
+  const collections = extractCollectionsFromEntityRows(entities, entityTypes);
+  return extractPodcastEpisodes({
+    people: collections.people,
+    narratives: collections.narratives,
+    privacy: siteConfig.privacy,
+    referenceYear,
+  });
 }
 
 function resolveCanonicalOrigin(canonicalUrl: string | null, fallbackOrigin: string): string {
@@ -671,6 +730,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             focusPerson: resolved.focusPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
+            kinship: resolved.kinship ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             readingDocument: resolved.readingDocument ?? null,
@@ -752,6 +812,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             focusPerson: resolved.focusPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
+            kinship: resolved.kinship ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             readingDocument: resolved.readingDocument ?? null,
@@ -791,6 +852,14 @@ export async function resolveRouteHeadTagsBlock(params: {
     });
   }
 
+  const publicRssFeed: RssFeedDiscoveryLink | null =
+    mode === 'public'
+      ? {
+          href: toAbsoluteOriginUrl(canonicalOrigin, '/api/podcast/feed.xml'),
+          title: `${siteConfig.site.title.trim() || spec.siteName} Podcast`,
+        }
+      : null;
+
   if (!route) {
     const genericMeta = resolveRouteOgMetadata({
       siteConfig,
@@ -803,6 +872,7 @@ export async function resolveRouteHeadTagsBlock(params: {
       siteName: spec.siteName,
       canonicalUrl: unmappedCanonicalUrl,
       absoluteImageUrl: unmappedImageUrl,
+      rssFeed: publicRssFeed,
       jsonLd: buildRouteJsonLd({
         siteConfig,
         route: { kind: 'site' },
@@ -817,6 +887,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   let focusPerson: RawPerson | null = null;
   let fromPerson: RawPerson | null = null;
   let toPerson: RawPerson | null = null;
+  let kinship: OgKinshipMetadataInput | null = null;
   let story: OgStoryMetadataInput | null = null;
   let storyJsonLd: SeoStoryJsonLdInput | null = null;
   let recipe: OgRecipeMetadataInput | null = null;
@@ -826,6 +897,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   let book: OgBookMetadataInput | null = null;
   let bookJsonLd: SeoBookJsonLdInput | null = null;
   let effectiveRoute: OgRouteDescriptor = route;
+  let podcastEpisodes: readonly PodcastEpisode[] | null = null;
 
   if (route.kind === 'person' && route.id) {
     person = await lookupOgPersonEntity(entityStore, route.id);
@@ -838,6 +910,20 @@ export async function resolveRouteHeadTagsBlock(params: {
       route.from ? lookupOgPersonEntity(entityStore, route.from) : Promise.resolve(null),
       route.to ? lookupOgPersonEntity(entityStore, route.to) : Promise.resolve(null),
     ]);
+    if (
+      fromPerson &&
+      toPerson &&
+      !isOgPersonRedacted(fromPerson, siteConfig.privacy, refYear) &&
+      !isOgPersonRedacted(toPerson, siteConfig.privacy, refYear)
+    ) {
+      kinship = await resolveKinshipOgSummary({
+        fromPerson,
+        toPerson,
+        entityStore,
+        siteConfig,
+        refYear,
+      });
+    }
   } else if (route.kind === 'map') {
     [person, place] = await Promise.all([
       route.person ? lookupOgPersonEntity(entityStore, route.person) : Promise.resolve(null),
@@ -965,6 +1051,12 @@ export async function resolveRouteHeadTagsBlock(params: {
         ...(boundedVolume !== undefined ? { volume: boundedVolume } : {}),
       };
     }
+  } else if (route.kind === 'podcast' && mode === 'public') {
+    podcastEpisodes = await loadPublicPodcastEpisodesForSeo({
+      entityStore,
+      siteConfig,
+      referenceYear: refYear ?? new Date().getUTCFullYear(),
+    });
   }
 
   const metadata = resolveRouteOgMetadata({
@@ -975,6 +1067,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     focusPerson,
     fromPerson,
     toPerson,
+    kinship,
     story,
     recipe,
     readingDocument,
@@ -1000,6 +1093,10 @@ export async function resolveRouteHeadTagsBlock(params: {
     recipe: recipeJsonLd,
     story: storyJsonLd,
     book: bookJsonLd,
+    ...(podcastEpisodes ? { podcastEpisodes } : {}),
+    ...(route.kind === 'podcast' && mode === 'public'
+      ? { podcastWebFeedUrl: buildCanonicalRouteUrl(canonicalOrigin, '/api/podcast/feed.xml') }
+      : {}),
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
     imageUrl: absoluteImageUrl,
   });
@@ -1009,6 +1106,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     siteName: spec.siteName,
     canonicalUrl,
     absoluteImageUrl,
+    rssFeed: metadata.redacted ? null : publicRssFeed,
     jsonLd,
   });
 }

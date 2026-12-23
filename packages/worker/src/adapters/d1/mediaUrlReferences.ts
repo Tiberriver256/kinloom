@@ -12,12 +12,7 @@ import { setD1SchemaCapability } from './schemaCapabilities.js';
 import { chunkJsonArray, extractErrorMessages, prepareD1Statement } from './sqlHelpers.js';
 
 export type MediaUrlReferenceSourceKind =
-  | 'person_portrait'
-  | 'media_person'
-  | 'media_event'
-  | 'media_malformed'
-  | 'event_person'
-  | 'event_malformed';
+  'person_portrait' | 'media_person' | 'media_event' | 'media_malformed' | 'event_person' | 'event_malformed';
 
 export interface MediaUrlReferenceRow {
   readonly media_url: string;

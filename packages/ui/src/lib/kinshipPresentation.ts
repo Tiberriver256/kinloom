@@ -1,39 +1,15 @@
-import type { KinshipPathResult, KinshipStep, Person } from '@kinloom/core';
+import type { KinshipPathResult, Person } from '@kinloom/core';
 
-export interface KinshipSummaryPresentation {
-  readonly kind: 'same_person' | 'unconnected' | 'connected_of' | 'connected_phrase';
-  readonly headingPrefix: string;
-  readonly highlight: string;
-  readonly headingSuffix: string;
-  readonly subtitle: string;
-  readonly hopsValue: string;
-  readonly sharedPlacesEmptyText: string;
-}
-
-export type KinshipNodeRole = 'endpoint' | 'ascending' | 'apex' | 'descending' | 'linear';
-
-export interface KinshipTopologyNode {
-  readonly personId: string;
-  readonly index: number;
-  readonly edgeFromPrev: KinshipStep['relation'] | null;
-  readonly role: KinshipNodeRole;
-}
-
-export type KinshipTopology =
-  | {
-      readonly topology: 'v';
-      readonly ascending: readonly KinshipTopologyNode[];
-      readonly apex: KinshipTopologyNode;
-      readonly descending: readonly KinshipTopologyNode[];
-      readonly orderedNodes: readonly KinshipTopologyNode[];
-    }
-  | {
-      readonly topology: 'linear';
-      readonly ascending: readonly [];
-      readonly apex: null;
-      readonly descending: readonly [];
-      readonly orderedNodes: readonly KinshipTopologyNode[];
-    };
+export {
+  extractPersonMonogramInitials,
+  formatKinshipHeadline,
+  formatKinshipPresentation,
+  type KinshipNodeRole,
+  type KinshipSummaryPresentation,
+  type KinshipTopology,
+  type KinshipTopologyNode,
+  partitionKinshipTopology,
+} from '@kinloom/core';
 
 export interface LifespanBarGeometry {
   readonly startYear: number;
@@ -54,152 +30,6 @@ export interface LifespanOverlapSparkline {
     readonly leftPct: number;
     readonly widthPct: number;
   } | null;
-}
-
-/**
- * Formats grammatical, ubiquitous-language summary copy for Kinship Finder results.
- */
-export function formatKinshipPresentation(params: {
-  readonly fromId: string;
-  readonly toId: string;
-  readonly personAName: string;
-  readonly personBName: string;
-  readonly result: KinshipPathResult;
-}): KinshipSummaryPresentation {
-  const { fromId, toId, personAName, personBName, result } = params;
-
-  if (fromId === toId) {
-    return {
-      kind: 'same_person',
-      headingPrefix: 'Same person selected: ',
-      highlight: personAName,
-      headingSuffix: '',
-      subtitle: 'Choose two different people to trace a documented kinship path.',
-      hopsValue: '0 steps',
-      sharedPlacesEmptyText: 'No places recorded yet',
-    };
-  }
-
-  if (!result.connected) {
-    return {
-      kind: 'unconnected',
-      headingPrefix: 'No documented kinship path between ',
-      highlight: `${personAName} and ${personBName}`,
-      headingSuffix: '',
-      subtitle: 'No documented family link connects these two records in this archive.',
-      hopsValue: 'No documented link',
-      sharedPlacesEmptyText: 'No shared places recorded',
-    };
-  }
-
-  const label = result.relationshipLabel.trim();
-  const hopsValue = `${result.steps.length} step${result.steps.length === 1 ? '' : 's'}`;
-
-  if (/\bof$/i.test(label)) {
-    return {
-      kind: 'connected_of',
-      headingPrefix: `${personAName} is the `,
-      highlight: label,
-      headingSuffix: ` ${personBName}`,
-      subtitle: 'Traced through documented family links',
-      hopsValue,
-      sharedPlacesEmptyText: 'No shared places recorded',
-    };
-  }
-
-  return {
-    kind: 'connected_phrase',
-    headingPrefix: `${personAName} and ${personBName}: `,
-    highlight: label,
-    headingSuffix: '',
-    subtitle: 'Traced through documented family links',
-    hopsValue,
-    sharedPlacesEmptyText: 'No shared places recorded',
-  };
-}
-
-/**
- * Partitions a connected kinship path into an ascend -> MRCA apex -> descend V-topology
- * when it climbs via `child` edges and descends via `parent` edges, or a `linear` chain otherwise.
- */
-export function partitionKinshipTopology(
-  personIds: readonly string[],
-  steps: readonly KinshipStep[]
-): KinshipTopology {
-  if (personIds.length < 3 || steps.length !== personIds.length - 1) {
-    const orderedNodes: KinshipTopologyNode[] = personIds.map((personId, index) => ({
-      personId,
-      index,
-      edgeFromPrev: index > 0 ? (steps[index - 1]?.relation ?? null) : null,
-      role: index === 0 || index === personIds.length - 1 ? 'endpoint' : 'linear',
-    }));
-    return { topology: 'linear', ascending: [], apex: null, descending: [], orderedNodes };
-  }
-
-  let apexIndex = -1;
-  let seenParent = false;
-  let validV = true;
-
-  for (let i = 0; i < steps.length; i += 1) {
-    const rel = steps[i]?.relation;
-    if (rel === 'child') {
-      if (seenParent) {
-        validV = false;
-        break;
-      }
-    } else if (rel === 'parent') {
-      if (!seenParent) {
-        if (i === 0) {
-          validV = false;
-          break;
-        }
-        seenParent = true;
-        apexIndex = i;
-      }
-    } else {
-      validV = false;
-      break;
-    }
-  }
-
-  if (!validV || apexIndex <= 0 || apexIndex >= personIds.length - 1) {
-    const orderedNodes: KinshipTopologyNode[] = personIds.map((personId, index) => ({
-      personId,
-      index,
-      edgeFromPrev: index > 0 ? (steps[index - 1]?.relation ?? null) : null,
-      role: index === 0 || index === personIds.length - 1 ? 'endpoint' : 'linear',
-    }));
-    return { topology: 'linear', ascending: [], apex: null, descending: [], orderedNodes };
-  }
-
-  const orderedNodes: KinshipTopologyNode[] = personIds.map((personId, index) => {
-    let role: KinshipNodeRole = 'descending';
-    if (index === apexIndex) {
-      role = 'apex';
-    } else if (index === 0 || index === personIds.length - 1) {
-      role = 'endpoint';
-    } else if (index < apexIndex) {
-      role = 'ascending';
-    }
-    return {
-      personId,
-      index,
-      edgeFromPrev: index > 0 ? (steps[index - 1]?.relation ?? null) : null,
-      role,
-    };
-  });
-
-  const apexNode = orderedNodes[apexIndex] ?? orderedNodes[0];
-  if (!apexNode) {
-    throw new Error('Expected kinship path node');
-  }
-  return {
-    topology: 'v',
-    ascending: orderedNodes.slice(0, apexIndex),
-    apex: apexNode,
-    descending: orderedNodes.slice(apexIndex + 1),
-    orderedNodes,
-  };
 }
 
 /**

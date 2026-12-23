@@ -86,6 +86,10 @@ const PlacesIndexPage = lazyImport(async () => {
   const module = await import('./pages/PlacesIndexPage.js');
   return { default: module.PlacesIndexPage };
 });
+const PodcastPage = lazyImport(async () => {
+  const module = await import('./pages/PodcastPage.js');
+  return { default: module.PodcastPage };
+});
 const PrivacyPage = lazyImport(async () => {
   const module = await import('./pages/PrivacyPage.js');
   return { default: module.PrivacyPage };
@@ -212,6 +216,7 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
   { path: '/research', pageTitle: KINLOOM_VOCABULARY.nav.researchQueue },
   { path: '/admin', pageTitle: KINLOOM_VOCABULARY.nav.siteSettings },
   { path: '/ai-assistants', pageTitle: 'Use with an AI Assistant' },
+  { path: '/podcast', pageTitle: 'Family Podcast' },
   { path: '/privacy', pageTitle: 'Privacy Policy' },
 ];
 
@@ -459,6 +464,7 @@ const ArchiveRoutes: React.FC = () => {
       <Route path="/research" element={<ResearchQueuePage />} />
       <Route path="/admin" element={<AdminPage />} />
       <Route path="/ai-assistants" element={<AiAssistantsPage />} />
+      <Route path="/podcast" element={<PodcastPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
       {pluginRoutes.map((route) => {
         const PluginComponent = route.component;

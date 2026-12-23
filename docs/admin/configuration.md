@@ -85,6 +85,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `site.canonicalUrl` | `string` (`http://` or `https://` URL) | Optional | Public origin or base URL used to emit absolute Open Graph and Twitter card image URLs (for example, `"https://archive.example.com"`). |
 | `site.footerCredit` | `string` | Default `"Built with Kinloom"` | Attribution text rendered in the page footer when `brand.showFooterCredit` is `true`. |
 | `defaultBranchId` | `string` | Optional | Branch ID selected by default in tree and directory views. |
+| `focalPersonId` | `string` | Optional | Default focal person ID used as the starting anchor for book lineage sequencing and wall-chart previews. |
 | `featuredDocumentId` | `string` | Optional | Source or media ID highlighted on the archive home page. |
 | `tutorials` | `SiteTutorialsConfig` | Optional | Optional interactive tutorial and onboarding guide configuration. |
 | `plugins` | `string[]` | Optional | Explicit list of CLI plugin module paths or package specifiers to load alongside `extensions/*/cli.mjs`. |
@@ -108,7 +109,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `brand.ogImageAlt` | `string` | Optional | Accessible alt text for the default Open Graph image. |
 | `brand.markSvg` | `string` | Optional | Path to a custom SVG mark embedded by `kinloom brandkit`. |
 | `brand.vignetteImage` | `string` | Optional | Path to an archival vignette image for split-layout Open Graph cards. |
-| `brand.showFooterCredit` | `boolean` | Default `true` | Controls whether `site.footerCredit` renders in the footer. |
+| `brand.showFooterCredit` | `boolean` | Default `false` | Controls whether `site.footerCredit` renders in the footer. |
 | `brand.dynamicOg` | `boolean` | Default `false` | Enables on-demand `1200x630` PNG Open Graph cards at `/og/site.png`, `/og/person/:id.png` (confirmed-deceased people with embedded portraits), `/og/place/:id.png`, `/og/tree.png`, `/og/map.png`, `/og/kinship.png`, and `/og/books.png`, plus HTML `<head>` meta rewriting. On Cloudflare Workers, pass `ogImageRasterizer: createResvgOgImageRasterizer()` from `@kinloom/worker/og-resvg` (otherwise dynamic routes fall back to `/og-default.png`). On `private` archives, `/og/site.png` remains public while unauthenticated requests to entity or view cards return HTTP `403` with `cache-control: private, no-store` and HTML `<head>` emits generic site metadata. |
 
 ### Lineage, map, and timeline keys
@@ -140,6 +141,18 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `wiki.allowWatchlists` | `boolean` | Default `false` | Enables watchlist support when implemented by the archive UI. |
 | `wiki.maxUploadBytes` | `integer` (`> 0`) | Default `15728640` (15 MiB) | Maximum upload size in bytes for standard image uploads. |
 
+### `book` keys
+
+| Key | Type | Required or default | Description |
+| --- | --- | --- | --- |
+| `book.strategy` | `'legacy-sections' \| 'progenitor' \| 'hourglass'` | Optional | Lineage sequencing strategy used when compiling book chapters. |
+| `book.numbering` | `'sequential' \| 'ngsq-modified-register'` | Optional | Genealogical numbering system for compiled book entries. |
+| `book.ledgerPath` | `string` | Optional | Relative path to the persistent book numbering ledger file. |
+| `book.anchor` | `BookAnchorConfig` | Optional | Explicit anchor couple override (`primaryPersonId`, `partnerPersonId`) for progenitor or hourglass sequencing. |
+| `book.modernQuickFinderPersonId` | `string` | Optional | Person ID used as the starting point for the modern descendant-to-ancestor lookup table. |
+| `book.alliedLines` | `BookAlliedLinesConfig` | Optional | Allied lineage track configuration (`mode`: `'auto' \| 'explicit'`, default `'auto'`; `tracks[]` with `id`, `prefix`, `label`, `subtitle`, `rootPersonId`, `branchId`, `lineageGroups[]`). |
+| `book.volumes` | `BookVolumesConfig` | Optional | Multi-volume page budget thresholds (`targetPagesPortrait`, `maxPagesPortrait`, `targetPagesLandscape`, `maxPagesLandscape`, `minContinuationPages`). |
+
 <!-- kinloom-section id=worker-bindings-and-env kind=configuration keywords=wrangler,bindings,env,secrets,d1,r2,assets,browser,archive_mode -->
 ## Cloudflare Worker bindings and environment variables
 
@@ -165,7 +178,9 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `ARCHIVE_MODE` | Var | Default `'private'` (`'private'` or `'public'`) | Controls whether anonymous visitors read the redacted archive (`public`) or must authenticate (`private`). |
 | `GOOGLE_CLIENT_ID` | Secret or var | Optional | Google OAuth 2.0 Web Client ID paired with `GOOGLE_CLIENT_SECRET`. |
 | `GOOGLE_CLIENT_SECRET` | Secret | Optional | Google OAuth 2.0 Web Client Secret. |
-| `EMAIL_FROM` | Var | Optional (`DEFAULT_EMAIL_FROM` fallback) | Verified sender email address used by `CloudflareEmailSender` (for example, `noreply@example.com`). |
+| `EMAIL_FROM` | Var | Optional (`DEFAULT_EMAIL_FROM` fallback) | Verified sender email address used by `ResendEmailSender` and `CloudflareEmailSender` (for example, `noreply@example.com`). |
+| `RESEND_API_KEY` | Secret | Optional | Resend API key enabling built-in `ResendEmailSender` for magic links and the Weekly Family Updates Email plugin (takes precedence over `SEND_EMAIL`). |
+| `RESEND_WEBHOOK_SECRET` | Secret | Optional | Resend webhook signing secret used by the Weekly Family Updates Email plugin for bounce and complaint suppression. |
 | `SITE_ORIGIN` | Var | Optional | Canonical HTTPS origin (for example, `https://archive.example.com`) used as fallback origin metadata. |
 
 ### Optional pronunciation, diagnostics, and auto-update variables
@@ -186,6 +201,17 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `CLOUDFLARE_ACCOUNT_ID` | Secret or var | Optional | Cloudflare account ID used by automated Worker self-updates. |
 | `CLOUDFLARE_WORKER_SCRIPT_NAME` | Secret or var | Optional | Cloudflare Worker script name targeted by automated self-updates. |
 | `CLOUDFLARE_WORKERS_API_TOKEN` | Secret | Optional | Scoped Cloudflare Account API token used by automated Worker self-updates. Grant **Developer Platform → Workers → `Editor`** (or **Individual Workers → `Editor`** scoped to your archive Worker; replaces legacy `Workers Scripts: Edit`) with no IP restriction because Workers run from Cloudflare's edge. See [Automatic updates](./automatic-updates.md#configure-a-cloudflare-workers-api-token-for-self-updates). |
+
+### Optional book publishing variables
+
+| Variable | Kind | Required or default | Description |
+| --- | --- | --- | --- |
+| `BOOK_CI_PUBLISH_TOKEN` | Secret | Optional | Shared bearer token authorizing CI workflows to publish compiled book artifacts to the Worker (overridden by Admin Plugin Secret `book_ci_publish_token`). |
+| `BOOK_GITHUB_TOKEN` | Secret | Optional | GitHub token used to dispatch book publishing workflows (overridden by Admin Plugin Secret `github_token`). |
+| `BOOK_GITHUB_OWNER` | Var | Optional | GitHub repository owner fallback for `bookBackendFactory` (overridden by Admin Plugin Setting `github_owner`). |
+| `BOOK_GITHUB_REPO` | Var | Optional | GitHub repository name fallback for `bookBackendFactory` (overridden by Admin Plugin Setting `github_repo`). |
+| `BOOK_GITHUB_BRANCH` | Var | Default `'main'` | Git branch fallback dispatched for book builds (overridden by Admin Plugin Setting `github_branch`). |
+| `BOOK_GITHUB_WORKFLOW_FILE` | Var | Optional | GitHub Actions workflow path or filename fallback for book builds (bare filenames normalize to `.github/workflows/<filename>`). |
 
 <!-- kinloom-section id=google-oauth-setup kind=configuration keywords=oauth,google,pkce,callback,auth -->
 ## Configure Google OAuth 2.0 (PKCE)
@@ -313,7 +339,7 @@ The `dynamic-og` Worker bundle totals ~1.28 MiB gzipped (within the 3 MiB Cloudf
 <!-- kinloom-section id=static-prerender-config kind=configuration keywords=prerender-static,base-url,canonical-origin,github-pages,subpath,open-graph -->
 ## Configure static pre-rendering and GitHub Pages subpaths
 
-Static GitHub Pages archives use `kinloom prerender-static` after `vite build` to rewrite route `<head>` tags (`<title>`, `<meta name="description">`, Open Graph, and Twitter tags) and rasterize `1200x630` PNG preview cards under `dist/og/`.
+Static GitHub Pages archives use `kinloom prerender-static` after `vite build` to rewrite route `<head>` tags (`<title>`, `<meta name="description">`, `<link rel="canonical">`, Open Graph, Twitter, and XSS-safe Schema.org `<script type="application/ld+json">` tags built via `buildRouteJsonLd`) and rasterize `1200x630` PNG preview cards under `dist/og/`. `buildRouteJsonLd` emits `Person` JSON-LD for confirmed-deceased people, `Place` JSON-LD for public places, `Article` JSON-LD for public stories, `Recipe` JSON-LD for public heirloom recipes, and `WebSite` JSON-LD for directory routes or any redacted record.
 
 | Flag or variable | Default | Description |
 | --- | --- | --- |
@@ -321,11 +347,11 @@ Static GitHub Pages archives use `kinloom prerender-static` after `vite build` t
 | `--data <dir>` | Auto-detect `dist/data/archive.json` or `./data` | YAML data directory compiled in `public` mode via `compileArchive` and `applyPrivacyFilter`. |
 | `--config <path>` | Auto-detect `./kinloom.config.yaml` or `<data>/kinloom.config.yaml` | Archive configuration file supplying site title, brand colors, privacy cutoff, and optional `site.canonicalUrl`. |
 | `--base-url <path>` / `VITE_BASE_PATH` | `site.canonicalUrl` path or `/` | Deployment base path normalized with leading and trailing slashes (for example, `/` or `/kinloom/`) without duplicate slashes. |
-| `--canonical-origin <url>` / `VITE_CANONICAL_ORIGIN` | `site.canonicalUrl` origin | Public `http://` or `https://` origin used to emit absolute `og:url` and `og:image` tags. |
+| `--canonical-origin <url>` / `VITE_CANONICAL_ORIGIN` | `site.canonicalUrl` origin | Public `http://` or `https://` origin used to emit absolute `<link rel="canonical">`, `og:url`, `og:image`, JSON-LD `url`, `dist/sitemap.xml`, and `dist/robots.txt`. |
 | `--reference-year <year>` | `privacy.referenceYear` or current UTC year | Reference year used to evaluate living-person cutoff rules. |
-| `--json` | Off | Prints structured JSON counts for CI verification scripts. |
+| `--json` | Off | Prints structured JSON counts and `sitemapWritten`/`robotsWritten` flags for CI verification scripts. |
 
-When `site.canonicalUrl` is set in `kinloom.config.yaml` (for example, `https://archive.example.com/kinloom`), `kinloom prerender-static` derives both the default origin and base path automatically unless overridden by `--canonical-origin`, `--base-url`, `VITE_CANONICAL_ORIGIN`, or `VITE_BASE_PATH`.
+When `site.canonicalUrl` is set in `kinloom.config.yaml` (for example, `https://archive.example.com/kinloom`), `kinloom prerender-static` derives both the default origin and base path automatically unless overridden by `--canonical-origin`, `--base-url`, `VITE_CANONICAL_ORIGIN`, or `VITE_BASE_PATH`. Emitting `dist/sitemap.xml` and `dist/robots.txt` requires a valid `http://` or `https://` `canonicalOrigin` (via `--canonical-origin`, `VITE_CANONICAL_ORIGIN`, or `site.canonicalUrl`); if omitted, `kinloom prerender-static` skips both files and reports `sitemapWritten: false` and `robotsWritten: false` in `--json` output.
 
 <!-- kinloom-section id=optional-plugins-and-settings kind=configuration keywords=plugins,observability,plugin-settings,open-finance,book-publishing,recipes,audio,pronunciation,mcp,webmcp,ai-assistants -->
 ## Enable optional built-in plugins and runtime settings
@@ -359,6 +385,6 @@ npx wrangler tail
 
 - **"503 AUTH_PROVIDER_UNCONFIGURED"**: Either `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` is missing. Set both with `npx wrangler secret put` and redeploy with `npx wrangler deploy`.
 - **"400 INVALID_OAUTH_STATE"**: Sign-in started on one hostname (such as `*.workers.dev`) and returned on a custom domain, or more than 10 minutes elapsed. Confirm your Google Cloud Console redirect URI matches `https://archive.example.com/api/auth/google/callback` and retry sign-in.
-- **"502 EMAIL_RECIPIENT_NOT_ALLOWED"** (`"E_RECIPIENT_PLAN_RESTRICTED"`): Your account is on the Cloudflare Workers Free plan, which restricts `SEND_EMAIL` to verified account addresses. Upgrade to Workers Paid or configure a custom HTTP `EmailSender` adapter.
-- **"503 EMAIL_SENDER_UNCONFIGURED"**: Neither a `SEND_EMAIL` binding in `wrangler.jsonc` nor a custom `emailSender` in `src/worker.ts` is configured. Add one and redeploy.
+- **"502 EMAIL_RECIPIENT_NOT_ALLOWED"** (`"E_RECIPIENT_PLAN_RESTRICTED"`): Your account is on the Cloudflare Workers Free plan, which restricts `SEND_EMAIL` to verified account addresses, or Resend rejected the recipient because your sending domain is unverified. Configure `RESEND_API_KEY` with a verified `EMAIL_FROM` domain (works on Cloudflare Workers Free), upgrade to Workers Paid for `SEND_EMAIL`, or configure a custom HTTP `EmailSender` adapter.
+- **"503 EMAIL_SENDER_UNCONFIGURED"**: None of `RESEND_API_KEY` (with `EMAIL_FROM`), a `SEND_EMAIL` binding in `wrangler.jsonc`, or a custom `emailSender` in `src/worker.ts` is configured. Add one and redeploy.
 - **"Cannot read properties of undefined (reading 'prepare')"**: The D1 `binding` in `wrangler.jsonc` was renamed from `"DB"`. Restore `"binding": "DB"` while keeping your custom `database_name`, then redeploy.

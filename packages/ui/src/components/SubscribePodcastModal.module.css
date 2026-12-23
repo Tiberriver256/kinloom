@@ -272,6 +272,13 @@
   cursor: not-allowed;
 }
 
+.podcast-share-page-row {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
 .podcast-status {
   display: block;
   margin: 12px 0 0;

@@ -1131,4 +1131,66 @@ describe('Schema.org Article JSON-LD builders', () => {
     expect(defensivePrivateLd['datePublished']).toBeUndefined();
     expect(defensivePrivateLd['numberOfPages']).toBeUndefined();
   });
+
+  it('emits PodcastSeries JSON-LD for public /podcast routes with eligible episodes and strips tokenized webFeed URLs', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const jsonLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'podcast' },
+      canonicalUrl: 'https://archive.example.com/podcast',
+      imageUrl: 'https://archive.example.com/og/podcast.png',
+      podcastWebFeedUrl: 'https://archive.example.com/api/podcast/feed.xml',
+      podcastEpisodes: [
+        {
+          title: 'Life of Clara Alder',
+          description: 'Narrated biography of Clara Alder.',
+          canonicalPath: '/person/clara-alder',
+          durationSeconds: 135,
+          pubDateIso: '2026-03-15T12:00:00Z',
+          author: 'Clara Alder',
+        },
+      ],
+    });
+
+    expect(jsonLd['@type']).toBe('PodcastSeries');
+    expect(jsonLd['name']).toBe('Alder Family Archive Podcast');
+    expect(jsonLd['url']).toBe('https://archive.example.com/podcast');
+    expect(jsonLd['image']).toBe('https://archive.example.com/og/podcast.png');
+    expect(jsonLd['webFeed']).toBe('https://archive.example.com/api/podcast/feed.xml');
+    const episodes = jsonLd['episode'] as Array<Record<string, unknown>>;
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]).toMatchObject({
+      '@type': 'PodcastEpisode',
+      name: 'Life of Clara Alder',
+      url: 'https://archive.example.com/person/clara-alder',
+      timeRequired: 'PT2M15S',
+      datePublished: '2026-03-15T12:00:00Z',
+    });
+
+    // Rejects tokenized webFeed URLs so personal tokens never leak into JSON-LD
+    const tokenizedLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'podcast' },
+      canonicalUrl: 'https://archive.example.com/podcast',
+      podcastWebFeedUrl: 'https://archive.example.com/api/podcast/feed.xml?token=secret-tok',
+      podcastEpisodes: [
+        {
+          title: 'Life of Clara Alder',
+          canonicalPath: '/person/clara-alder',
+        },
+      ],
+    });
+    expect(tokenizedLd['@type']).toBe('PodcastSeries');
+    expect(tokenizedLd['webFeed']).toBeUndefined();
+    expect(JSON.stringify(tokenizedLd)).not.toContain('secret-tok');
+
+    // Empty episodes list falls back to WebSite JSON-LD
+    const emptyFallback = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'podcast' },
+      canonicalUrl: 'https://archive.example.com/podcast',
+      podcastEpisodes: [],
+    });
+    expect(emptyFallback['@type']).toBe('WebSite');
+  });
 });

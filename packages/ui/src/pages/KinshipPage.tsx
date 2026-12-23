@@ -210,6 +210,36 @@ export const KinshipPage: React.FC = () => {
     [peopleById, setSearchParams]
   );
 
+  useEffect(() => {
+    if (loading || !bundle || selectablePeople.length < 2 || !effectiveFromId || !effectiveToId) {
+      return;
+    }
+    if (fromParam && toParam) {
+      return;
+    }
+    const fromSlug = peopleById.get(effectiveFromId)?.slug || effectiveFromId;
+    const toSlug = peopleById.get(effectiveToId)?.slug || effectiveToId;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('from', fromSlug);
+        next.set('to', toSlug);
+        return next;
+      },
+      { replace: true }
+    );
+  }, [
+    loading,
+    bundle,
+    selectablePeople.length,
+    effectiveFromId,
+    effectiveToId,
+    fromParam,
+    toParam,
+    peopleById,
+    setSearchParams,
+  ]);
+
   if (loading || !bundle) {
     return <KinshipLoadingSkeleton />;
   }

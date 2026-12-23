@@ -4,7 +4,7 @@ Use this Diátaxis-mapped index to find end-user family researcher guides, self-
 
 ## Family researchers and archive readers
 
-Start with the 55-page [Kinloom End-User Guide](https://tiberriver256.github.io/kinloom/) for step-by-step web instructions, printable [Family Guide PDF](https://tiberriver256.github.io/kinloom/kinloom-family-guide.pdf) and [Administrator Guide PDF](https://tiberriver256.github.io/kinloom/kinloom-admin-guide.pdf) manuals, or browse the canonical Markdown source in [`apps/docs/content/docs/`](../apps/docs/content/docs/). Use the six `docs/guide/` files below as deep-dive archival methodology and CLI/YAML companions to the User Guide.
+Start with the 55-page [Kinloom End-User Guide](https://tiberriver256.github.io/kinloom/) for step-by-step web instructions, printable [Family Guide PDF](https://tiberriver256.github.io/kinloom/kinloom-family-guide.pdf) and [Administrator Guide PDF](https://tiberriver256.github.io/kinloom/kinloom-admin-guide.pdf) manuals, or browse the canonical Markdown source in [`apps/docs/content/docs/`](../apps/docs/content/docs/). Use the seven `docs/guide/` files below as deep-dive archival methodology and CLI/YAML companions to the User Guide.
 
 | Guide | Diátaxis quadrant | Topics covered |
 | --- | --- | --- |
@@ -15,6 +15,7 @@ Start with the 55-page [Kinloom End-User Guide](https://tiberriver256.github.io/
 | [Recording and preserving oral histories](guide/recording-oral-histories.md) | Companion how-to guide | Deep-dive interview and YAML companion: interview preparation with older adults, spoken consent, living-person privacy checks, and `data/media.yaml` transcript links. |
 | [Citing family sources](guide/citing-family-sources.md) | Companion how-to guide | Deep-dive GPS methodology and YAML companion: Do/Don't source citation examples across **Original**, **Derivative**, and **Authored** Sources and `data/sources.yaml` / `data/events.yaml` schemas. |
 | [Resolving conflicting family memories](guide/resolving-conflicting-memories.md) | Companion explanation and how-to | Deep-dive discrepancy and YAML companion: preserving conflicting dates, places, spellings, and stories in `data/events.yaml` (`alternate_dates`, `alternate_places`, `fact_conflicts`) without erasing relatives' accounts. |
+| [Embed inline document strips in narratives](guide/inline-document-strips.md) | Companion how-to and reference | Deep-dive narrative media companion: all six `[[media:...]]` forms, `#callout` and `@x,y,w,h` crops, caption fallback order, validation errors, fail-closed living-person checks, and Family Book / podcast behavior. |
 
 ## Self-hosting and instance administration
 
@@ -58,6 +59,7 @@ Start with the 55-page [Kinloom End-User Guide](https://tiberriver256.github.io/
 | [Open Finance and donations plugin](open-finance.md) | Reference and how-to | Opt-in transparent operating cost ledger and allowlisted zero-custody external donation links. |
 | [Archival hardcover book publishing plugin](book-publishing.md) | Reference and how-to | Opt-in landscape hardcover PDF compilation, living-person privacy gating, and Lulu Print API or mock fulfillment. |
 | [Weekly Family Updates Email (`kinloom-weekly-digest`)](weekly-digest.md) | Reference and how-to | Opt-in weekly family email digest compiling archival changesets, 14-day upcoming milestones, Resend delivery, RFC 8058 one-click unsubscribe, and fail-closed living-person redaction. |
+| [Built-in podcast feeds and Podcasting 2.0 reference](podcast-feeds.md) | Reference and how-to | All eight `/api/podcast/*` HTTP endpoints, encrypted token rotation, RSS 2.0 and Podcasting 2.0 chapters/transcripts/artwork XML, R2 enclosure hydration, and fail-closed living-person privacy guarantees. |
 | [First-Time User Onboarding, Empty States, and Plugin Seam](onboarding-ux.md) | Reference and explanation | Role-tailored onboarding checklists (`viewer`, `editor`, `admin`), contextual empty states, `KinloomUiPlugin` onboarding steps, and fail-closed enriched invite previews. |
 | [Colab GPU TTS backend](colab-gpu-tts.md) | How-to guide | Running an OpenAI-compatible Colab GPU text-to-speech server for CLI narrative audio workflows. |
 | [UI review screenshots](ui-screenshots.md) | Reference and how-to | Capturing full-page, component, and plugin screenshots across viewports and light/dark themes with `kinloom screenshots`. |

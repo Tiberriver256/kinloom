@@ -1039,4 +1039,125 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       container.remove();
     }
   });
+
+  it('shares timestamped episode links from MarginBarControls and DockPlaybackControls and hydrates ?audio= and ?t= on route load', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const plugin = createNarrativeAudioPlugin();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      // 1. Hydrate ?audio=thomas-mercer-biography&t=135 on route load: cues track at 135s without auto-playing
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+            plugins={[plugin]}
+            initialEntries={['/person/thomas-mercer?audio=thomas-mercer-biography&t=135']}
+          />
+        );
+      });
+
+      await waitForCondition(() => container.querySelector('[data-testid="narrative-audio-dock"]') !== null);
+      const dockEl = container.querySelector<HTMLElement>('[data-testid="narrative-audio-dock"]');
+      expect(dockEl?.textContent).toContain('2:15');
+      const dockPlayBtn = dockEl?.querySelector<HTMLButtonElement>('.narrative-audio-dock-play');
+      expect(dockPlayBtn?.getAttribute('aria-pressed')).toBe('false');
+
+      // 2. Clicking share in MarginBarControls copies URL with ?audio=thomas-mercer-biography&t=135
+      const marginShareBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="narrative-audio-share-btn"]'
+      );
+      expect(marginShareBtn).not.toBeNull();
+      await act(async () => {
+        marginShareBtn?.click();
+      });
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const marginUrl = String(writeText.mock.calls[0]?.[0] ?? '');
+      expect(marginUrl).toContain('audio=thomas-mercer-biography');
+      expect(marginUrl).toContain('t=135');
+      expect(marginUrl).not.toContain('token=');
+
+      // 3. Clicking share in DockPlaybackControls copies URL with ?audio=thomas-mercer-biography&t=135
+      const dockShareBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="narrative-audio-dock-share-btn"]'
+      );
+      expect(dockShareBtn).not.toBeNull();
+      await act(async () => {
+        dockShareBtn?.click();
+      });
+      expect(writeText).toHaveBeenCalledTimes(2);
+      const dockUrl = String(writeText.mock.calls[1]?.[0] ?? '');
+      expect(dockUrl).toContain('audio=thomas-mercer-biography');
+      expect(dockUrl).toContain('t=135');
+      expect(dockUrl).not.toContain('token=');
+
+      // 4. NotAllowedError from audio.play() resets playing state cleanly without showing playback error
+      const audioEl = container.querySelector<HTMLAudioElement>('audio');
+      expect(audioEl).not.toBeNull();
+      const notAllowed = new Error('Autoplay blocked');
+      notAllowed.name = 'NotAllowedError';
+      if (audioEl) {
+        audioEl.play = vi.fn().mockRejectedValue(notAllowed);
+      }
+      await act(async () => {
+        dockPlayBtn?.click();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(container.querySelector('[data-testid="narrative-audio-dock-error"]')).toBeNull();
+      expect(dockPlayBtn?.getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: originalClipboard,
+      });
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('ignores invalid ?audio= parameters silently without opening the dock or showing errors', async () => {
+    const plugin = createNarrativeAudioPlugin();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+            plugins={[plugin]}
+            initialEntries={['/person/thomas-mercer?audio=nonexistent-slug&t=notanumber']}
+          />
+        );
+      });
+
+      await waitForCondition(
+        () => container.querySelector('[data-testid="narrative-audio-margin-bar"]') !== null
+      );
+      expect(container.querySelector('[data-testid="narrative-audio-dock"]')).toBeNull();
+      expect(container.querySelector('[data-testid="narrative-audio-error"]')).toBeNull();
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
 });

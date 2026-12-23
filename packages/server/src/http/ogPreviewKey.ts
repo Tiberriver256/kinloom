@@ -6,6 +6,7 @@ import {
   isOgPersonRedacted,
   type KinloomSiteConfig,
   type OgBookMetadataInput,
+  type OgKinshipMetadataInput,
   type OgReadingDocumentMetadataInput,
   type OgRecipeMetadataInput,
   type OgStoryMetadataInput,
@@ -30,6 +31,7 @@ import {
   sanitizeOgReadingSourceId,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
+import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
 import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent } from './pluginLifecycle.js';
 
 export const OG_PREVIEW_QUERY_PARAM = 'og' as const;
@@ -67,6 +69,7 @@ export type OgPreviewTarget =
       readonly format?: BookOgFormat | undefined;
       readonly volume?: number | undefined;
     }
+  | { readonly kind: 'podcast' }
   | {
       readonly kind: 'time';
       readonly year?: string | undefined;
@@ -89,6 +92,7 @@ export type ResolvedOgPreviewTarget =
       readonly focusPerson?: RawPerson;
       readonly fromPerson?: RawPerson;
       readonly toPerson?: RawPerson;
+      readonly kinship?: OgKinshipMetadataInput;
       readonly story?: OgStoryMetadataInput;
       readonly recipe?: OgRecipeMetadataInput;
       readonly pluginRecipe?: ResolvedPluginOgContent;
@@ -179,6 +183,7 @@ export function serializeOgPreviewTarget(target: OgPreviewTarget): string {
     case 'stories':
     case 'recipes':
     case 'books':
+    case 'podcast':
     case 'time':
     case 'evidence':
     case 'places':
@@ -428,6 +433,17 @@ export async function resolveOgPreviewTargetForPath(params: {
       return { status: 'living' };
     }
     const bothResolved = Boolean(fromPerson && toPerson);
+    const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+    const kinship =
+      bothResolved && fromPerson && toPerson
+        ? await resolveKinshipOgSummary({
+            fromPerson,
+            toPerson,
+            entityStore,
+            siteConfig,
+            refYear,
+          })
+        : null;
     return {
       status: 'eligible',
       target: {
@@ -436,6 +452,7 @@ export async function resolveOgPreviewTargetForPath(params: {
       },
       ...(bothResolved && fromPerson ? { fromPerson } : {}),
       ...(bothResolved && toPerson ? { toPerson } : {}),
+      ...(kinship ? { kinship } : {}),
     };
   }
 
@@ -555,6 +572,9 @@ export async function resolveOgPreviewTargetForPath(params: {
       ...(book ? { book } : {}),
       ...(pluginBook ? { pluginBook } : {}),
     };
+  }
+  if (clean === '/podcast') {
+    return { status: 'eligible', target: { kind: 'podcast' } };
   }
   if (clean === '/places') {
     return { status: 'eligible', target: { kind: 'places' } };

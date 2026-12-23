@@ -212,6 +212,11 @@ export interface PodcastTokenResponse {
   readonly archive_mode: 'public' | 'private';
 }
 
+export interface StaticFeedConfig {
+  readonly calendarUrl: string | null;
+  readonly podcastUrl: string | null;
+}
+
 export interface ArchiveDataSource {
   readonly admin?: AdminDataSource;
   loadArchive(options?: { ifNoneMatch?: string }): Promise<{
@@ -225,6 +230,7 @@ export interface ArchiveDataSource {
   rotateCalendarToken?(): Promise<CalendarTokenResponse>;
   getPodcastToken?(): Promise<PodcastTokenResponse>;
   rotatePodcastToken?(): Promise<PodcastTokenResponse>;
+  getStaticFeeds?(options?: { readonly canonicalUrl?: string | null | undefined }): StaticFeedConfig;
   getSession?(): Promise<{
     session: ArchiveSessionState;
     capabilities: ArchiveCapabilities;

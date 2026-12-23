@@ -119,6 +119,7 @@ export {
   type PodcastTokenResponse,
   type PronunciationLexicon,
   type PublicAgentTokenRecord,
+  type StaticFeedConfig,
   type UpsertPronunciationTermResult,
 } from './contractsUi.js';
 export type { AgentTokenScope, ApiErrorEnvelope, UserRole } from './schemas/revisions.js';

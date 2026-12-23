@@ -9,10 +9,11 @@ import {
 import type React from 'react';
 import { useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { scheduleObjectUrlRevocation } from '../browser/download.js';
+import { triggerTextDownload } from '../browser/download.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
+import { resolveCalendarFeedSupport } from '../lib/feedSupport.js';
 import {
   FeedCategorySection,
   FeedLinkSection,
@@ -103,23 +104,17 @@ function buildCalendarExportFilename(siteTitle: string): string {
 function triggerIcsDownload(params: {
   readonly milestones: readonly CalendarMilestone[];
   readonly calendarName: string;
+  readonly calendarDescription?: string | undefined;
   readonly siteOrigin: string;
   readonly filename: string;
 }): void {
   const icsText = serializeMilestonesToIcs(params.milestones, {
     calendarName: params.calendarName,
+    calendarDescription: params.calendarDescription,
     siteOrigin: params.siteOrigin,
     dtstampDate: new Date(),
   });
-  const blob = new Blob([icsText], { type: 'text/calendar;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = params.filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  scheduleObjectUrlRevocation(url);
+  triggerTextDownload(params.filename, icsText, 'text/calendar;charset=utf-8');
 }
 
 function computePrivacyNoticeText(supportsCalendarFeeds: boolean, effectivePrivate: boolean): string {
@@ -314,6 +309,7 @@ const CALENDAR_TOKEN_MESSAGES: FeedTokenMessages = {
 
 const SubscribeCalendarBody: React.FC<{
   readonly supportsCalendarFeeds: boolean;
+  readonly isStaticCalendarFeed: boolean;
   readonly requiresSignInForPrivate: boolean;
   readonly onRequestSignIn?: (() => void) | undefined;
   readonly errorMessage: string | null;
@@ -335,6 +331,7 @@ const SubscribeCalendarBody: React.FC<{
   readonly onRotate: () => void;
 }> = ({
   supportsCalendarFeeds,
+  isStaticCalendarFeed,
   requiresSignInForPrivate,
   onRequestSignIn,
   errorMessage,
@@ -397,7 +394,7 @@ const SubscribeCalendarBody: React.FC<{
       <FeedCategorySection
         styles={styles}
         classPrefix="calendar"
-        label="Milestone Categories"
+        label={isStaticCalendarFeed ? 'Download Categories (.ics file)' : 'Milestone Categories'}
         options={CATEGORY_OPTIONS}
         selected={selectedCategories}
         onToggle={onToggleCategory}
@@ -438,6 +435,8 @@ const SubscribeCalendarBody: React.FC<{
 
 interface CalendarModalAccessState {
   readonly supportsCalendarFeeds: boolean;
+  readonly isStaticCalendarFeed: boolean;
+  readonly staticCalendarUrl: string | null;
   readonly isPrivateArchive: boolean;
   readonly requiresSignInForPrivate: boolean;
   readonly canFetchPersonalToken: boolean;
@@ -446,17 +445,20 @@ interface CalendarModalAccessState {
 
 function deriveCalendarModalAccessState(params: {
   readonly bundle: ReturnType<typeof useArchiveData>['bundle'];
+  readonly siteConfig: ReturnType<typeof useArchiveData>['siteConfig'];
   readonly session: ReturnType<typeof useArchiveData>['session'];
   readonly dataSource: ReturnType<typeof useArchiveData>['dataSource'];
 }): CalendarModalAccessState {
-  const supportsCalendarFeeds = Boolean(params.dataSource.getCalendarToken);
+  const calendarSupport = resolveCalendarFeedSupport(params.dataSource, params.siteConfig.site.canonicalUrl);
   const isSignedInUser = Boolean(params.session?.authenticated && params.session.principal_kind === 'user');
   const isPrivateArchive = params.bundle?.meta.build_mode === 'private';
   const requiresSignInForPrivate = isPrivateArchive && !isSignedInUser;
   const canFetchPersonalToken = Boolean(isSignedInUser && params.dataSource.getCalendarToken);
   const canRotate = Boolean(canFetchPersonalToken && params.dataSource.rotateCalendarToken);
   return {
-    supportsCalendarFeeds,
+    supportsCalendarFeeds: calendarSupport.supportsCalendarFeeds,
+    isStaticCalendarFeed: calendarSupport.isStaticCalendarFeed,
+    staticCalendarUrl: calendarSupport.staticCalendarUrl,
     isPrivateArchive,
     requiresSignInForPrivate,
     canFetchPersonalToken,
@@ -481,7 +483,7 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
   const inputId = useId();
   const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
 
-  const access = deriveCalendarModalAccessState({ bundle, session, dataSource });
+  const access = deriveCalendarModalAccessState({ bundle, siteConfig, session, dataSource });
 
   const [selectedCategories, setSelectedCategories] = useState<readonly CalendarMilestoneCategory[]>(
     CALENDAR_MILESTONE_CATEGORIES
@@ -506,17 +508,21 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
 
   const fallbackOrigin = resolveCalendarOrigin();
   const calendarName = `${siteConfig.site.title} Milestones`;
-  const baseFeedUrl = tokenInfo?.feed_url ?? `${fallbackOrigin}/api/calendar/milestones.ics`;
+  const calendarDescription =
+    siteConfig.site.description?.trim() ||
+    `Recurring historical birthdays, anniversaries, and memorials from ${siteConfig.site.title}.`;
+  const baseFeedUrl =
+    tokenInfo?.feed_url ?? access.staticCalendarUrl ?? `${fallbackOrigin}/api/calendar/milestones.ics`;
   const effectivePrivate = tokenInfo ? tokenInfo.archive_mode === 'private' : access.isPrivateArchive;
 
   const urls = useMemo(
     () =>
       buildCalendarFeedUrls({
         baseFeedUrl,
-        categories: selectedCategories,
+        categories: access.isStaticCalendarFeed ? CALENDAR_MILESTONE_CATEGORIES : selectedCategories,
         calendarName,
       }),
-    [baseFeedUrl, selectedCategories, calendarName]
+    [baseFeedUrl, access.isStaticCalendarFeed, selectedCategories, calendarName]
   );
 
   const { copied, handleCopyLink } = useCopyFeedLink(
@@ -549,6 +555,7 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
     triggerIcsDownload({
       milestones: extractedMilestones,
       calendarName,
+      calendarDescription,
       siteOrigin: fallbackOrigin,
       filename,
     });
@@ -601,6 +608,7 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
 
         <SubscribeCalendarBody
           supportsCalendarFeeds={access.supportsCalendarFeeds}
+          isStaticCalendarFeed={access.isStaticCalendarFeed}
           requiresSignInForPrivate={access.requiresSignInForPrivate}
           onRequestSignIn={onRequestSignIn}
           errorMessage={errorMessage}

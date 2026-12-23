@@ -155,8 +155,7 @@ export function getDefaultDevToolsActivePortPaths(
 }
 
 type DevToolsPortParseResult =
-  | { readonly ok: true; readonly url: string }
-  | { readonly ok: false; readonly error: CdpEndpointError };
+  { readonly ok: true; readonly url: string } | { readonly ok: false; readonly error: CdpEndpointError };
 
 export function parseDevToolsActivePortContent(content: string, sourcePath: string): DevToolsPortParseResult {
   const lines = content.split(/\r?\n/);

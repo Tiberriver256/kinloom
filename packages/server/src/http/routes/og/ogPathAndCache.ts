@@ -49,6 +49,7 @@ export type ParsedDynamicOgPath =
   | { readonly kind: 'stories'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'recipes'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'books'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'podcast'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'person'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'place'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'story'; readonly slug: string; readonly ext: 'png' | 'svg' }
@@ -121,6 +122,8 @@ const STATIC_OG_PATH_MAP: Readonly<Record<string, ParsedDynamicOgPath>> = {
   '/og/recipes.svg': { kind: 'recipes', ext: 'svg' },
   '/og/books.png': { kind: 'books', ext: 'png' },
   '/og/books.svg': { kind: 'books', ext: 'svg' },
+  '/og/podcast.png': { kind: 'podcast', ext: 'png' },
+  '/og/podcast.svg': { kind: 'podcast', ext: 'svg' },
 };
 
 export function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null {
@@ -174,6 +177,8 @@ export function toCanonicalPngPath(parsed: ParsedDynamicOgPath): string {
       return '/og/recipes.png';
     case 'books':
       return '/og/books.png';
+    case 'podcast':
+      return '/og/podcast.png';
     case 'person':
       return `/og/person/${encodeURIComponent(parsed.id)}.png`;
     case 'place':
@@ -204,6 +209,7 @@ export function toOgTargetPathname(parsed: Exclude<ParsedDynamicOgPath, { readon
     case 'stories':
     case 'recipes':
     case 'books':
+    case 'podcast':
       return `/${parsed.kind}`;
   }
 }

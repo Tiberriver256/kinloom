@@ -848,4 +848,37 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     expect(fullPathPresentation.sparkline).not.toBeNull();
     expect(fullPathPresentation.treePathUrl).toContain('/tree?mode=full');
   });
+
+  it('syncs the default featured pair into ?from=...&to=... using replace: true and renders an in-context Share Discovery button with relationship-aware title', () => {
+    const { siteConfig, bundle } = buildFilterableKinshipFixture();
+
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/kinship']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <LocationHarness />
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    // Default featured pair is immediately synced into URL query parameters
+    expect(container.querySelector('[data-testid="kinship-location"]')?.textContent).toBe(
+      '/kinship?from=thomas-lincoln&to=abraham-lincoln'
+    );
+
+    // Share Discovery button is rendered inside KinshipResultSection with WCAG Label-in-Name parity
+    const shareBtn = container.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]');
+    expect(shareBtn).not.toBeNull();
+    expect(shareBtn?.textContent).toContain('Share Discovery');
+    expect(shareBtn?.getAttribute('aria-label')).toContain('Share Discovery:');
+    expect(shareBtn?.getAttribute('aria-label')).toContain('Parent of Abraham Lincoln');
+
+    // Clicking Share Discovery opens ShareInviteModal with the synced ?from=...&to=... link
+    act(() => {
+      shareBtn?.click();
+    });
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('Parent of Abraham Lincoln');
+  });
 });

@@ -2546,6 +2546,176 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(nonPdfWithPdfCspRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
   });
 
+  it('rewrites /podcast HTML head with /og/podcast.png and PodcastSeries JSON-LD on public archives, excludes living narratives, and redacts private /podcast', async () => {
+    expect(parseOgHtmlRoute('/podcast')).toEqual({ kind: 'podcast' });
+    expect(parseOgHtmlRoute('/podcast/')).toEqual({ kind: 'podcast' });
+
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'per_deceased_pod',
+          slug: 'arthur-alder',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_deceased_pod',
+            slug: 'arthur-alder',
+            given_name: 'Arthur',
+            surname: 'Alder',
+            full_name: 'Arthur Alder',
+            birth_edtf: '1880',
+            death_edtf: '1950',
+            is_living: false,
+          }),
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'per_living_pod',
+          slug: 'sidney-jones',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_living_pod',
+            slug: 'sidney-jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            full_name: 'Sidney Jones',
+            birth_edtf: '1992',
+            is_living: true,
+          }),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_deceased_pod',
+          slug: 'arthur-biography',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_deceased_pod',
+            slug: 'arthur-biography',
+            title: 'Arthur Alder Biography',
+            kind: 'biography',
+            subject_person_id: 'per_deceased_pod',
+            person_ids: ['per_deceased_pod'],
+            place_ids: [],
+            body_md: 'A narrated biography of Arthur Alder.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/arthur.mp3',
+                duration_seconds: 135,
+              },
+            },
+          }),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_living_pod',
+          slug: 'sidney-story',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living narrative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_living_pod',
+            slug: 'sidney-story',
+            title: 'Sidney Jones Private Story',
+            kind: 'biography',
+            subject_person_id: 'per_living_pod',
+            person_ids: ['per_living_pod'],
+            place_ids: [],
+            body_md: 'Private living story.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/sidney.mp3',
+                duration_seconds: 90,
+              },
+            },
+          }),
+        },
+      ],
+    });
+
+    const capturedSvgs: string[] = [];
+    const rasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg) {
+        capturedSvgs.push(svg);
+        return TINY_PNG_BYTES;
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const publicHtmlRes = await publicServer.fetch(new Request(`${origin}/podcast`));
+    expect(publicHtmlRes.status).toBe(200);
+    const publicHtml = await publicHtmlRes.text();
+    expect(publicHtml).toContain('<title>Family Podcast | Alder Family Archive</title>');
+    expect(publicHtml).toContain(`content="${origin}/og/podcast.png"`);
+    expect(publicHtml).toContain('"@type":"PodcastSeries"');
+    expect(publicHtml).toContain('Arthur Alder Biography');
+    expect(publicHtml).not.toContain('Sidney Jones');
+    expect(publicHtml).not.toContain('?token=');
+
+    const podcastPngRes = await publicServer.fetch(new Request(`${origin}/og/podcast.png`));
+    expect(podcastPngRes.status).toBe(200);
+    expect(podcastPngRes.headers.get('content-type')).toBe('image/png');
+    expect(capturedSvgs.some((svg) => svg.includes('Family Podcast'))).toBe(true);
+
+    const podcastSvgRes = await publicServer.fetch(new Request(`${origin}/og/podcast.svg`));
+    expect(podcastSvgRes.status).toBe(301);
+    expect(podcastSvgRes.headers.get('location')).toBe('/og/podcast.png');
+
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    const privateHtmlRes = await privateServer.fetch(new Request(`${origin}/podcast`));
+    expect(privateHtmlRes.status).toBe(200);
+    const privateHtml = await privateHtmlRes.text();
+    expect(privateHtml).toContain('<title>Alder Family Archive</title>');
+    expect(privateHtml).toContain(`content="${origin}/og/site.png"`);
+    expect(privateHtml).not.toContain('/og/podcast.png');
+    expect(privateHtml).not.toContain('Arthur Alder Biography');
+    expect(privateHtml).not.toContain('PodcastSeries');
+    expect(privateHtml).not.toContain('?token=');
+
+    const privatePngRes = await privateServer.fetch(new Request(`${origin}/og/podcast.png`));
+    expect(privatePngRes.status).toBe(403);
+  });
+
   it('resolves linked portrait media, fails over across thumb/portrait/media/WebP candidates, keeps >300 KiB portrait PNGs, omits default Kinloom credit, and enforces living-person privacy fail-closed', async () => {
     const siteConfig = makeDynamicOgSiteConfig(true);
     const ports = createInMemoryServerPorts(siteConfig);
@@ -5212,5 +5382,441 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(getEntitiesBatchSpy).toHaveBeenCalledTimes(0);
     expect(getEntitySpy).toHaveBeenCalledTimes(0);
     expect(getEntityBySlugSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it('emits a single deduplicated RSS autodiscovery link on public HTML routes and omits it on private or redacted routes', async () => {
+    const { compileHtmlHeadOgRewriter, renderRouteOgHeadTags, resolveRouteHeadTagsBlock } = await import(
+      './ogHeadRewrite.js'
+    );
+    const config = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Creek Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        canonicalUrl: 'https://archive.example.org',
+      },
+      brand: { dynamicOg: true },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    const ports = createInMemoryServerPorts(config);
+    await seedArchive(ports);
+
+    // 1. Public live person route emits /api/podcast/feed.xml RSS autodiscovery tag
+    const publicTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://archive.example.org/person/${deceased.id}`),
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+      siteConfig: config,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(publicTags).toContain(
+      '<link rel="alternate" type="application/rss+xml" title="Alder Creek Family Archive Podcast" href="https://archive.example.org/api/podcast/feed.xml" />'
+    );
+
+    // 2. Rewriting a template that already contains an RSS alternate link deduplicates it to exactly 1 tag
+    const templateWithExistingRss = `<!doctype html><html><head>
+      <title>Old</title>
+      <link rel="alternate" type="application/rss+xml" title="Stale" href="https://stale.example.org/rss.xml" />
+    </head><body></body></html>`;
+    const rewritten = compileHtmlHeadOgRewriter(templateWithExistingRss)(publicTags!);
+    const rssMatches = rewritten.match(/type="application\/rss\+xml"/g) ?? [];
+    expect(rssMatches).toHaveLength(1);
+    expect(rewritten).not.toContain('stale.example.org');
+
+    // 3. Redacted living person route on public archive omits RSS autodiscovery tag
+    const livingTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://archive.example.org/person/${living.id}`),
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+      siteConfig: config,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(livingTags).not.toContain('application/rss+xml');
+
+    // 4. Private archive omits RSS autodiscovery tag for both anonymous and authenticated users
+    const privateAnonTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://archive.example.org/person/${deceased.id}`),
+      mode: 'private',
+      principal: { kind: 'anonymous' },
+      siteConfig: config,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(privateAnonTags).not.toContain('application/rss+xml');
+
+    const privateUserTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://archive.example.org/person/${deceased.id}`),
+      mode: 'private',
+      principal: {
+        kind: 'user',
+        email: 'steward@example.org',
+        display_name: 'Archive Steward',
+        role: 'admin',
+      },
+      siteConfig: config,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(privateUserTags).not.toContain('application/rss+xml');
+
+    // 5. renderRouteOgHeadTags fails closed when metadata.redacted is true even if rssFeed is passed
+    const redactedDirect = renderRouteOgHeadTags({
+      metadata: {
+        title: 'Private',
+        description: 'Redacted',
+        ogType: 'website',
+        imagePath: '/og/site.png',
+        imageAlt: 'Site',
+        redacted: true,
+      },
+      siteName: 'Alder Creek Family Archive',
+      canonicalUrl: 'https://archive.example.org/',
+      absoluteImageUrl: 'https://archive.example.org/og/site.png',
+      rssFeed: {
+        href: 'https://archive.example.org/podcast.xml',
+        title: 'Alder Creek Family Archive Podcast',
+      },
+    });
+    expect(redactedDirect).not.toContain('application/rss+xml');
+  });
+
+  it('computes living-safe kinship OG metadata and dual-portrait /og/kinship.png cards across deceased, living-intermediate, and living-endpoint paths', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder Family',
+        gedcomSourceName: 'ALDER_KINSHIP_TEST',
+      },
+      privacy: { referenceYear: 2026, livingCutoffYears: 101 },
+      brand: { dynamicOg: true },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    const grandParent: RawPerson = {
+      id: 'per_gp',
+      slug: 'samuel-alder',
+      full_name: 'Samuel Alder',
+      given_name: 'Samuel',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1820',
+      death_edtf: '1890',
+      portrait_url: '/media/samuel-portrait.png',
+    };
+    const deceasedParent: RawPerson = {
+      id: 'per_mid_dead',
+      slug: 'thomas-alder',
+      full_name: 'Thomas Alder',
+      given_name: 'Thomas',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1850',
+      death_edtf: '1918',
+      portrait_url: null,
+    };
+    const grandChild: RawPerson = {
+      id: 'per_gc',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1880',
+      death_edtf: '1950',
+      portrait_url: '/media/clara-portrait.png',
+    };
+    const livingIntermediate: RawPerson = {
+      id: 'per_mid_living',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'U',
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '1988',
+      death_edtf: '',
+      portrait_url: null,
+    };
+    const deceasedSiblingA: RawPerson = {
+      id: 'per_sib_a',
+      slug: 'alice-alder',
+      full_name: 'Alice Alder',
+      given_name: 'Alice',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1895',
+      death_edtf: '1965',
+      portrait_url: null,
+    };
+    const deceasedSiblingB: RawPerson = {
+      id: 'per_sib_b',
+      slug: 'henry-alder',
+      full_name: 'Henry Alder',
+      given_name: 'Henry',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1898',
+      death_edtf: '1970',
+      portrait_url: null,
+    };
+
+    const validPng = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+      0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00,
+      0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+      0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ]);
+    const pngSha = await sha256Hex(validPng);
+    await ports.mediaStore.put({
+      key: 'media/samuel-portrait.png',
+      body: new Uint8Array(validPng).buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+    await ports.mediaStore.put({
+      key: 'media/clara-portrait.png',
+      body: new Uint8Array(validPng).buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+    await ports.mediaStore.put({
+      key: 'media/living-group-portrait.png',
+      body: new Uint8Array(validPng).buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward', author_name: 'Steward', author_type: 'human' },
+      nowIso: '2026-01-01T00:00:00Z',
+      operations: [
+        ...[
+          grandParent,
+          deceasedParent,
+          grandChild,
+          livingIntermediate,
+          deceasedSiblingA,
+          deceasedSiblingB,
+        ].map((person) => ({
+          entity_type: 'person' as const,
+          entity_id: person.id,
+          slug: person.slug,
+          action: 'create' as const,
+          expected_parent_revision_id: null,
+          summary: `Seed ${person.full_name}`,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(person),
+        })),
+        {
+          entity_type: 'media',
+          entity_id: 'med_living_group',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living-linked group portrait',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'med_living_group',
+            kind: 'portrait',
+            file: 'media/living-group-portrait.png',
+            title: 'Group photo with living relative',
+            person_ids: [deceasedSiblingA.id, livingIntermediate.id],
+          }),
+        },
+        // Linear deceased chain: Samuel -> Thomas -> Clara
+        {
+          entity_type: 'kinship_edge',
+          entity_id: 'kin_gp_mid',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Samuel -> Thomas parent edge',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({ from: grandParent.id, to: deceasedParent.id, relation: 'parent' }),
+        },
+        {
+          entity_type: 'kinship_edge',
+          entity_id: 'kin_mid_gc',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Thomas -> Clara parent edge',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({ from: deceasedParent.id, to: grandChild.id, relation: 'parent' }),
+        },
+        // V-topology through a living MRCA: Alice -(child)-> Sidney (living) -(parent)-> Henry
+        {
+          entity_type: 'kinship_edge',
+          entity_id: 'kin_siba_living',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Alice -> Sidney child edge',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            from: deceasedSiblingA.id,
+            to: livingIntermediate.id,
+            relation: 'child',
+          }),
+        },
+        {
+          entity_type: 'kinship_edge',
+          entity_id: 'kin_living_sibb',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Sidney -> Henry parent edge',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            from: livingIntermediate.id,
+            to: deceasedSiblingB.id,
+            relation: 'parent',
+          }),
+        },
+      ],
+    });
+
+    const origin = 'https://archive.example.com';
+    const capturedSvgs: string[] = [];
+    const capturingRasterizer: OgImageRasterizer = {
+      rasterizeSvgToPng: async (svg: string) => {
+        capturedSvgs.push(svg);
+        return validPng;
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      mode: 'public',
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: capturingRasterizer,
+      },
+      sessionSecret: 'test-session-secret-kinship-og-0123456789',
+    });
+
+    // 1. Public HTML OG tags for connected deceased pair include relationship headline, via ancestor, steps, and overlap
+    const connectedHtml = await (
+      await publicServer.fetch(
+        new Request(`${origin}/kinship?from=${grandParent.slug}&to=${grandChild.slug}`)
+      )
+    ).text();
+    expect(connectedHtml).toContain(
+      '<title>Samuel Alder is the Grandparent of Clara Alder | Alder Family Archive</title>'
+    );
+    expect(connectedHtml).toContain('Connected via Thomas Alder');
+    expect(connectedHtml).toContain('2 steps');
+    expect(connectedHtml).toContain('10 yrs lifespan overlap (1880–1890)');
+
+    // 2. /og/kinship.png renders dual-portrait archival card for connected deceased pair
+    capturedSvgs.length = 0;
+    const dualPngRes = await publicServer.fetch(
+      new Request(`${origin}/og/kinship.png?from=${grandParent.slug}&to=${grandChild.slug}`)
+    );
+    expect(dualPngRes.status).toBe(200);
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).toContain('Samuel Alder is the');
+    expect(capturedSvgs[0]).toContain('Grandparent of Clara Alder');
+    expect(capturedSvgs[0]).toContain('Connected via Thomas Alder · 2 steps');
+    expect(capturedSvgs[0]).toContain('10 YRS OVERLAP · 1880–1890');
+    expect(capturedSvgs[0]).toContain('id="kl-kinship-clip-0"');
+    expect(capturedSvgs[0]).toContain('id="kl-kinship-clip-1"');
+
+    // 3. Living MRCA/intermediate node: keeps relationship label, omits living relative name, blocks living-linked portrait
+    const livingMrcaHtml = await (
+      await publicServer.fetch(
+        new Request(`${origin}/kinship?from=${deceasedSiblingA.slug}&to=${deceasedSiblingB.slug}`)
+      )
+    ).text();
+    expect(livingMrcaHtml).toContain(
+      '<title>Alice Alder is the Sibling of Henry Alder | Alder Family Archive</title>'
+    );
+    expect(livingMrcaHtml).not.toContain('Sidney');
+    expect(livingMrcaHtml).not.toContain('Common ancestor');
+
+    capturedSvgs.length = 0;
+    const livingMrcaPngRes = await publicServer.fetch(
+      new Request(`${origin}/og/kinship.png?from=${deceasedSiblingA.slug}&to=${deceasedSiblingB.slug}`)
+    );
+    expect(livingMrcaPngRes.status).toBe(200);
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).toContain('Sibling of Henry Alder');
+    expect(capturedSvgs[0]).not.toContain('Sidney');
+    expect(capturedSvgs[0]).not.toContain('<image ');
+    expect(capturedSvgs[0]).toContain('>AA<');
+    expect(capturedSvgs[0]).toContain('>HA<');
+
+    // 4. Living endpoint: entire preview redacted to generic Kinship Finder metadata and card
+    const livingEndpointHtml = await (
+      await publicServer.fetch(
+        new Request(`${origin}/kinship?from=${grandParent.slug}&to=${livingIntermediate.slug}`)
+      )
+    ).text();
+    expect(livingEndpointHtml).toContain('<title>Kinship Finder | Alder Family Archive</title>');
+    expect(livingEndpointHtml).not.toContain('Sidney');
+    expect(livingEndpointHtml).not.toContain('Samuel');
+
+    capturedSvgs.length = 0;
+    const livingEndpointPngRes = await publicServer.fetch(
+      new Request(`${origin}/og/kinship.png?from=${grandParent.slug}&to=${livingIntermediate.slug}`)
+    );
+    expect(livingEndpointPngRes.status).toBe(200);
+    expect(capturedSvgs[0]).toContain('Kinship Finder');
+    expect(capturedSvgs[0]).not.toContain('Sidney');
+    expect(capturedSvgs[0]).not.toContain('<image ');
+
+    // 5. Private archive signed ?og= preview also emits computed relationship headline
+    const secret = 'test-session-secret-kinship-og-0123456789';
+    const privateServer = createKinloomServer({
+      mode: 'private',
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: capturingRasterizer,
+      },
+      sessionSecret: secret,
+    });
+    const signedKey = await signOgPreviewKey(
+      { kind: 'kinship', from: grandParent.id, to: grandChild.id },
+      secret
+    );
+    const signedHtml = await (
+      await privateServer.fetch(
+        new Request(`${origin}/kinship?from=${grandParent.slug}&to=${grandChild.slug}&og=${signedKey}`)
+      )
+    ).text();
+    expect(signedHtml).toContain(
+      '<title>Samuel Alder is the Grandparent of Clara Alder | Alder Family Archive</title>'
+    );
+    expect(signedHtml).toContain('Connected via Thomas Alder');
   });
 });

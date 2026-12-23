@@ -276,6 +276,19 @@ Every compilation (HTML preview, local PDF, server download, and print-on-demand
 3. **Expiring capability tokens for print-on-demand delivery:** Generated interior and cover PDFs serve only through HMAC-SHA256 signed, single-artifact, time-limited tokens (`/api/plugins/book-publishing/artifacts/:token`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`). Tokens revoke automatically once the publisher webhook reports `PRODUCTION_READY`, `IN_PRODUCTION`, `SHIPPED`, `REJECTED`, or `CANCELED`.
 4. **Admin RBAC and CSRF:** All compile, quote, status, and print-job endpoints require an authenticated `admin` session with matching same-origin CSRF headers. Anonymous callers receive `401`, and non-admin roles or CSRF mismatches receive `403`. Inbound Lulu webhooks verify `Lulu-HMAC-SHA256` against raw request bytes before JSON parsing (`401` on invalid signature).
 
+## Compile inline document strips into book exhibits
+
+When a biography in `data/narratives.yaml` contains standalone `[[media:...]]` directives, `bookIrCompiler.ts` compiles each privacy-safe image strip into an explicit `BookIrInlineExhibit` anchored after its narrative block:
+
+- **Privacy gating:** `resolveInlineMediaStrip()` runs against the Tier 1/Tier 2 privacy-filtered `mediaById` map and fails closed on non-images or media linked to any living person.
+- **Exhibit layout selection:** The compiler computes each strip's effective aspect ratio from the source image dimensions (falling back to `0.78`) scaled by any crop box `w / h`, clamped to `[0.45, 6.0]`, and assigns one of three layouts:
+  - `panoramic-strip` when the clamped aspect ratio is `>= 2.2`
+  - `landscape-card` when the clamped aspect ratio is `>= 1.1` and `< 2.2`
+  - `portrait-card` when the clamped aspect ratio is `< 1.1`
+- **Placement and overrides:** Strips anchored within the first three narrative blocks place in `opener-main`; later strips place in `continuation`. The compiler passes the resolved caption through `captionOverride` and converts any callout or `@x,y,w,h` crop box into `cropInsetsOverride` via `bboxToBookCropInsets()`.
+- **Proof-exhibit deduplication:** Each compiled strip's media ID is added to `explicitStripMediaIds` so duplicate directives for the same media item are skipped and `selectInlineBiographyProofMedia()` excludes those media IDs from automatic biography proof exhibits.
+- **Narrow strip crops in Typst:** In `packages/server/src/plugins/bookPublishing/typstEmitter.ts`, `kin-tight-art` clamps both visible width and height fractions to `calc.max(0.04, ...)` so narrow census rows or handwritten signature strips down to `0.04` visible fraction render cleanly without clipping distortion.
+
 ## Family Book showcase, inline reader, and sharing
 
 When prebuilt or member-accessible book editions are enabled, visitors can go to `/books` to browse and read ready editions directly in the browser:

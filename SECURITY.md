@@ -39,18 +39,18 @@ Kinloom separates public historical family archives from living-person records a
 
 - `resolveEffectiveLiving` in `packages/core/src/privacy/policy.ts` classifies each person as living or deceased from explicit `living` flags, recorded death dates, and the default 101-year living cutoff (`DEFAULT_LIVING_CUTOFF_YEARS`).
 - Public archive compilation (`applyPrivacyFilter`, `redactSinglePerson`, `redactSingleEvent`, `redactSingleNarrative`, and `filterMediaForPrivacy` in `packages/core/src/privacy/redaction.ts`) redacts living people, omits living-linked residence spans and portraits, and scrubs living-person names (`scrubLivingNames`) from narratives.
-- Runtime API reads, Open Graph cards (`/og/person/:id.svg`), and server telemetry (`redactObservabilityText` in `packages/server/src/plugins/workersObservability.ts`) enforce the same redaction boundary so living-person identifiers, emails, tokens, and cookies do not leak into public responses or logs.
+- Runtime API reads, Open Graph cards (`/og/person/:id.png`; legacy `/og/*.svg` paths issue a `301` redirect to `.png` only on public archives and return `404` on private archives), and server telemetry (`redactObservabilityText` in `packages/server/src/plugins/workersObservability.ts`) enforce the same redaction boundary so living-person identifiers, emails, tokens, and cookies do not leak into public responses or logs.
 
 ### Authentication, RBAC, and CSRF protection
 
 - `resolveCallerPrincipal` in `packages/server/src/http/authMiddleware.ts` authenticates callers through SHA-256 hashed agent bearer tokens, HMAC-signed session cookies, or live invite records checked on every request so revoked or expired invites lose access immediately.
-- Route handlers enforce role-based access control across anonymous readers, invited viewers, authenticated editors, and administrators.
+- Route handlers enforce role-based access control across anonymous readers, invited viewers (`invite_viewer`), enrolled `viewer` accounts, authenticated `editor` accounts, and `admin` administrators.
 - State-changing requests (`POST`, `PUT`, `PATCH`, and `DELETE`) authenticated with cookies require matching request origins and emit typed `csrf.rejected` security events on failure.
 
 ### HTTP security headers and Content Security Policy
 
-- `applySecurityHeaders` and `buildContentSecurityPolicy` in `packages/server/src/http/securityHeaders.ts` attach `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security` on HTTPS origins.
-- User-uploaded media responses use a strict sandbox policy (`default-src 'none'; sandbox`) to block active content execution.
+- `applySecurityHeaders` and `buildContentSecurityPolicy` in `packages/server/src/http/securityHeaders.ts` attach `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `object-src 'self'` for same-origin archival PDF embedding, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (or `SAMEORIGIN` for `application/pdf` media), `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security` on HTTPS origins.
+- Non-PDF user-uploaded media responses use a strict sandbox policy (`default-src 'none'; sandbox`) with `X-Frame-Options: DENY` to block active content execution. `application/pdf` media responses use `default-src 'none'; frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` so built-in browser PDF viewers render inline on the same origin.
 
 ## Operator responsibilities
 

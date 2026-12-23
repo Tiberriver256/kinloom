@@ -776,7 +776,7 @@ export const PHASE4_SCREENSHOT_SPECS = [
     mode: 'editor-plugins',
     route: '/person/abraham-lincoln-1809',
     waitForSelector: '[data-testid="narrative-audio-podcast-btn"]',
-    alt: 'Subscribe to Family Podcast modal showing Episode Categories checkboxes, Personal Subscription Link, Open in Podcast App, and Create New Link controls',
+    alt: 'Subscribe to Family Podcast modal showing Episode Categories checkboxes, Personal Subscription Link, Show QR Code, Open in Podcast App, and Create New Link controls',
     prepare: async (page) => {
       await page.locator('[data-testid="narrative-audio-podcast-btn"]').first().click();
       await page.waitForSelector('[data-testid="subscribe-podcast-modal"]', {
@@ -784,6 +784,10 @@ export const PHASE4_SCREENSHOT_SPECS = [
         timeout: 10_000,
       });
       await page.waitForSelector('button:has-text("Create New Link")', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.waitForSelector('[data-testid="qr-code-toggle"]', {
         state: 'visible',
         timeout: 10_000,
       });

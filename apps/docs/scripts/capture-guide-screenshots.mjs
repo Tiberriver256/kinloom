@@ -1344,19 +1344,29 @@ export const SCREENSHOT_MANIFEST = [
     prepare: async (page) => {
       const scanBtn = page
         .locator('#person-media button')
-        .filter({ hasText: /1860 U\.S\. Federal Census/i })
+        .filter({ hasText: /1850 U\.S\. Federal Census/i })
         .first();
       await scanBtn.scrollIntoViewIfNeeded();
       await scanBtn.click();
       await page.waitForSelector('dialog[open]', { state: 'visible', timeout: 10_000 });
+      await page.waitForSelector('[data-testid="lightbox-reading-panel"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
       await waitForImagesLoaded(page);
-      const rulerBtn = page.getByRole('button', { name: /Reading Ruler/i });
-      if (await rulerBtn.isVisible()) {
-        await rulerBtn.click();
-      }
-      const zoomInBtn = page.getByRole('button', { name: 'Zoom in', exact: true });
-      if (await zoomInBtn.isVisible()) {
-        await zoomInBtn.click();
+      const householdCallout = page.getByRole('button', { name: /Zoom to Lincoln household/i });
+      if (await householdCallout.isVisible()) {
+        await householdCallout.click();
+        await page.waitForSelector('[data-testid="lightbox-callout-note"]', {
+          state: 'visible',
+          timeout: 10_000,
+        });
+        await page.evaluate(() => {
+          const panel = document.querySelector('[data-testid="lightbox-reading-panel"]');
+          if (panel instanceof HTMLElement) {
+            panel.scrollIntoView({ block: 'start', behavior: 'instant' });
+          }
+        });
       }
       await page.waitForTimeout(300);
     },
@@ -1509,6 +1519,10 @@ export const SCREENSHOT_MANIFEST = [
         state: 'visible',
         timeout: 10_000,
       });
+      await page.waitForSelector('[data-testid="qr-code-toggle"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
       await page.waitForTimeout(250);
     },
   },
@@ -1529,6 +1543,10 @@ export const SCREENSHOT_MANIFEST = [
       await page.waitForSelector('text=Private archive feed:', { state: 'visible', timeout: 10_000 });
       await page.waitForSelector('text=Personal Subscription Link', { state: 'visible', timeout: 10_000 });
       await page.waitForSelector('button:has-text("Create New Link")', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.waitForSelector('[data-testid="qr-code-toggle"]', {
         state: 'visible',
         timeout: 10_000,
       });

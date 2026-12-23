@@ -5,9 +5,9 @@ import topBarStyles from '../ExplorerTopBar.module.css';
 import { lazyImport } from '../lazyImport.js';
 import { CanvasRevealIcon } from './TopBarIcons.js';
 
-const LazyShareInviteModal = lazyImport(async () => {
-  const module = await import('../ShareInviteModal.js');
-  return { default: module.ShareInviteModal };
+const LazyTopBarShareModal = lazyImport(async () => {
+  const module = await import('../share/TopBarShareModal.js');
+  return { default: module.TopBarShareModal };
 });
 const LazySubscribeCalendarModal = lazyImport(async () => {
   const module = await import('../SubscribeCalendarModal.js');
@@ -32,11 +32,10 @@ export interface TopBarOverlaysAndModalsProps {
   readonly signInOpen: boolean;
   readonly inviteLabel: string | null | undefined;
   readonly shareModalMode: 'archive' | 'page' | null;
-  readonly shareTargetPath: string;
+  readonly sharePathname: string;
+  readonly shareSearch: string;
   readonly calendarModalOpen: boolean;
   readonly podcastModalOpen: boolean;
-  readonly sharePageTitle?: string | undefined;
-  readonly shareIsLiving?: boolean | undefined;
   readonly onRevealNav: () => void;
   readonly onDismissScrim: () => void;
   readonly onCloseSignIn: () => void;
@@ -57,11 +56,10 @@ export const TopBarOverlaysAndModals: React.FC<TopBarOverlaysAndModalsProps> = (
   signInOpen,
   inviteLabel,
   shareModalMode,
-  shareTargetPath,
+  sharePathname,
+  shareSearch,
   calendarModalOpen,
   podcastModalOpen,
-  sharePageTitle,
-  shareIsLiving,
   onRevealNav,
   onDismissScrim,
   onCloseSignIn,
@@ -102,12 +100,10 @@ export const TopBarOverlaysAndModals: React.FC<TopBarOverlaysAndModalsProps> = (
         <LazySignInModal open={signInOpen} inviteLabel={inviteLabel ?? undefined} onClose={onCloseSignIn} />
       )}
       {shareModalMode !== null && (
-        <LazyShareInviteModal
-          open={true}
+        <LazyTopBarShareModal
           mode={shareModalMode}
-          targetPath={shareTargetPath}
-          pageTitle={sharePageTitle}
-          isLiving={shareIsLiving}
+          pathname={sharePathname}
+          search={shareSearch}
           onClose={onCloseShare}
         />
       )}

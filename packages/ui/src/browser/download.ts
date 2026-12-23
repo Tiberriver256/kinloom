@@ -44,7 +44,7 @@ export function triggerTextDownload(
   document.body.append(link);
   link.click();
   link.remove();
-  scheduleObjectUrlRevocation(url);
+  URL.revokeObjectURL(url);
 }
 
 export function triggerPersonGedcomDownload(params: {
