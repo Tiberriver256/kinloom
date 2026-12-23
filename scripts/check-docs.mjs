@@ -6,7 +6,8 @@
  * 3. Verifies workspace, `npm run check` gate, Vitest project, `@kinloom/core` export, Plugin SDK subpath, architecture rule, and plugin registry parity across core docs.
  * 4. Verifies that every active top-level docs/*.md guide is linked from docs/README.md (excluding docs/plans/).
  * 5. Checks docs/guide/*.md companion guides for stale UI labels and inverted blank-date privacy claims.
- * 6. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
+ * 6. Checks docs/admin/*.md runbooks for valid live `kinloom sync` changeset flags, `kinloom verify` invariant/strict-flag parity, and core D1 migration count/filename parity.
+ * 7. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
  *    from docs/developers/*.md and verifies them with `tsc --noEmit` against workspace builds.
  */
 import { spawnSync } from 'node:child_process';
@@ -1996,6 +1997,510 @@ export function checkCompanionGuideDrift(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+const VALID_SYNC_CHANGE_KINDS = new Set(['addition', 'story', 'research', 'fix', 'chore']);
+const SYNC_TITLE_MIN_LENGTH = 5;
+const SYNC_TITLE_MAX_LENGTH = 120;
+const SHELL_FENCE_LANGS = new Set(['', 'bash', 'sh', 'shell', 'zsh']);
+const NUMBER_WORDS = new Map([
+  ['one', 1],
+  ['two', 2],
+  ['three', 3],
+  ['four', 4],
+  ['five', 5],
+  ['six', 6],
+  ['seven', 7],
+  ['eight', 8],
+  ['nine', 9],
+  ['ten', 10],
+  ['eleven', 11],
+  ['twelve', 12],
+  ['thirteen', 13],
+  ['fourteen', 14],
+  ['fifteen', 15],
+  ['sixteen', 16],
+  ['seventeen', 17],
+  ['eighteen', 18],
+  ['nineteen', 19],
+  ['twenty', 20],
+]);
+
+export function collectCoreD1Migrations(rootDir = DEFAULT_ROOT) {
+  const migrationsDir = path.join(rootDir, 'packages', 'worker', 'migrations');
+  if (!fs.existsSync(migrationsDir)) {
+    return [];
+  }
+  return fs
+    .readdirSync(migrationsDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^\d+_.+\.sql$/.test(entry.name))
+    .map((entry) => entry.name)
+    .toSorted();
+}
+
+export function collectVerifyHelpSpec(rootDir = DEFAULT_ROOT) {
+  const helpPath = path.join(rootDir, 'packages', 'cli', 'src', 'commands', 'ops', 'help.ts');
+  if (!fs.existsSync(helpPath)) {
+    return null;
+  }
+  const content = fs.readFileSync(helpPath, 'utf8');
+  const match = /export\s+const\s+VERIFY_HELP\s*=\s*`([\s\S]*?)`;/.exec(content);
+  if (!match) {
+    return null;
+  }
+  const body = match[1];
+  const optionsIdx = body.indexOf('\nOptions:');
+  const invariantsSection = optionsIdx === -1 ? body : body.slice(0, optionsIdx);
+  const optionsSection = optionsIdx === -1 ? body : body.slice(optionsIdx);
+
+  const invariantNumbers = [];
+  for (const m of invariantsSection.matchAll(/^\s*(\d+)\.\s+/gm)) {
+    invariantNumbers.push(Number(m[1]));
+  }
+
+  const strictFlags = [];
+  const seenFlags = new Set();
+  for (const m of optionsSection.matchAll(/^\s*(--strict-[a-z0-9-]+)\b/gm)) {
+    if (!seenFlags.has(m[1])) {
+      seenFlags.add(m[1]);
+      strictFlags.push(m[1]);
+    }
+  }
+
+  return {
+    invariantCount: invariantNumbers.length,
+    strictFlags,
+  };
+}
+
+function tokenizeShellCommand(commandText) {
+  const tokens = [];
+  let current = '';
+  let quote = null;
+  let hasToken = false;
+
+  for (let i = 0; i < commandText.length; i += 1) {
+    const ch = commandText[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\' && i + 1 < commandText.length) {
+        current += commandText[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+        continue;
+      }
+      current += ch;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+
+    if (ch === ';' || ch === '|' || ch === '#' || (ch === '&' && commandText[i + 1] === '&')) {
+      break;
+    }
+
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = '';
+        hasToken = false;
+      }
+      continue;
+    }
+
+    current += ch;
+    hasToken = true;
+  }
+
+  if (hasToken) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+function extractInlineCodeSpans(line) {
+  const spans = [];
+  let i = 0;
+  const n = line.length;
+  while (i < n) {
+    if (line[i] !== '`') {
+      i += 1;
+      continue;
+    }
+    let tickCount = 0;
+    while (i + tickCount < n && line[i + tickCount] === '`') {
+      tickCount += 1;
+    }
+    const ticks = '`'.repeat(tickCount);
+    const closeIdx = line.indexOf(ticks, i + tickCount);
+    if (closeIdx === -1) {
+      break;
+    }
+    spans.push(line.slice(i + tickCount, closeIdx));
+    i = closeIdx + tickCount;
+  }
+  return spans;
+}
+
+function extractAdminSyncCommands(content) {
+  const lines = content.split(/\r?\n/);
+  const commands = [];
+  let activeFence = null;
+  let fenceLang = '';
+  let logicalCmd = '';
+  let logicalStartLine = 0;
+
+  const flushLogical = () => {
+    const trimmed = logicalCmd.trim();
+    if (trimmed.length > 0 && !trimmed.startsWith('#')) {
+      const syncMatch = /\bkinloom\s+sync\b/.exec(trimmed);
+      if (syncMatch) {
+        commands.push({
+          line: logicalStartLine,
+          command: trimmed.slice(syncMatch.index),
+        });
+      }
+    }
+    logicalCmd = '';
+    logicalStartLine = 0;
+  };
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    const lineNum = idx + 1;
+
+    if (activeFence) {
+      if (isFenceClose(line, activeFence)) {
+        flushLogical();
+        activeFence = null;
+        fenceLang = '';
+        continue;
+      }
+      if (!SHELL_FENCE_LANGS.has(fenceLang)) {
+        continue;
+      }
+      if (logicalStartLine === 0) {
+        if (line.trim().length === 0) {
+          continue;
+        }
+        logicalStartLine = lineNum;
+      }
+      const continues = /\\\s*$/.test(line);
+      const part = continues ? line.replace(/\\\s*$/, ' ') : line;
+      logicalCmd += part;
+      if (!continues) {
+        flushLogical();
+      }
+      continue;
+    }
+
+    const open = parseFenceOpen(line);
+    if (open) {
+      activeFence = open;
+      fenceLang = (open.info.split(/\s+/)[0] ?? '').toLowerCase();
+      continue;
+    }
+
+    for (const span of extractInlineCodeSpans(line)) {
+      const syncMatch = /\bkinloom\s+sync\s+\S/.exec(span);
+      if (syncMatch) {
+        commands.push({
+          line: lineNum,
+          command: span.slice(syncMatch.index),
+        });
+      }
+    }
+  }
+
+  flushLogical();
+  return commands;
+}
+
+function validateSyncChangesetCommand(command) {
+  const tokens = tokenizeShellCommand(command);
+  // tokens[0] === 'kinloom', tokens[1] === 'sync'
+  const args = tokens.slice(2);
+
+  if (args.includes('--dry-run') || args.includes('-h') || args.includes('--help')) {
+    return null;
+  }
+
+  let message;
+  let kind;
+  let title;
+  let summary;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--summary') {
+      summary = args[i + 1] ?? '';
+      i += 1;
+    } else if (arg.startsWith('--summary=')) {
+      summary = arg.slice('--summary='.length);
+    } else if (arg === '-m' || arg === '--message') {
+      message = args[i + 1] ?? '';
+      i += 1;
+    } else if (arg.startsWith('--message=')) {
+      message = arg.slice('--message='.length);
+    } else if (arg === '--kind') {
+      kind = args[i + 1] ?? '';
+      i += 1;
+    } else if (arg.startsWith('--kind=')) {
+      kind = arg.slice('--kind='.length);
+    } else if (arg === '--title') {
+      title = args[i + 1] ?? '';
+      i += 1;
+    } else if (arg.startsWith('--title=')) {
+      title = arg.slice('--title='.length);
+    }
+  }
+
+  const validKindsList = [...VALID_SYNC_CHANGE_KINDS].join(', ');
+
+  if (summary !== undefined) {
+    return `Live 'kinloom sync' uses deprecated '--summary'. Replace it with '-m "<kind>: <title>"' or '--kind <kind> --title "<title>"' (valid kinds: ${validKindsList}).`;
+  }
+
+  if (message !== undefined) {
+    const firstLine = message.split(/\r?\n/)[0]?.trim() ?? '';
+    const prefixMatch = /^([A-Za-z0-9_-]+):\s*(.+)$/.exec(firstLine);
+    if (!prefixMatch) {
+      return `Live 'kinloom sync' -m/--message "${firstLine}" is missing a '<kind>: <title>' prefix (valid kinds: ${validKindsList}).`;
+    }
+    const parsedKind = prefixMatch[1].toLowerCase();
+    const parsedTitle = prefixMatch[2].trim();
+    if (!VALID_SYNC_CHANGE_KINDS.has(parsedKind)) {
+      return `Live 'kinloom sync' -m/--message uses unknown change kind '${prefixMatch[1]}' (valid kinds: ${validKindsList}).`;
+    }
+    if (parsedTitle.length < SYNC_TITLE_MIN_LENGTH || parsedTitle.length > SYNC_TITLE_MAX_LENGTH) {
+      return `Live 'kinloom sync' -m/--message title must be ${SYNC_TITLE_MIN_LENGTH}-${SYNC_TITLE_MAX_LENGTH} characters (got ${parsedTitle.length}).`;
+    }
+    return null;
+  }
+
+  if (kind !== undefined || title !== undefined) {
+    if (!kind || !title) {
+      return "Live 'kinloom sync' must pass both '--kind' and '--title' together (or use '-m \"<kind>: <title>\"').";
+    }
+    const normalizedKind = kind.trim().toLowerCase();
+    if (!VALID_SYNC_CHANGE_KINDS.has(normalizedKind)) {
+      return `Live 'kinloom sync' uses unknown '--kind' value '${kind}' (valid kinds: ${validKindsList}).`;
+    }
+    const trimmedTitle = title.trim();
+    if (trimmedTitle.length < SYNC_TITLE_MIN_LENGTH || trimmedTitle.length > SYNC_TITLE_MAX_LENGTH) {
+      return `Live 'kinloom sync' '--title' must be ${SYNC_TITLE_MIN_LENGTH}-${SYNC_TITLE_MAX_LENGTH} characters (got ${trimmedTitle.length}).`;
+    }
+    return null;
+  }
+
+  return `Live 'kinloom sync' is missing required changeset flags. Pass '-m "<kind>: <title>"' or '--kind <kind> --title "<title>"' (valid kinds: ${validKindsList}), or '--dry-run' for read-only previews.`;
+}
+
+function parseAdminCountToken(raw) {
+  const lower = raw.toLowerCase();
+  if (NUMBER_WORDS.has(lower)) {
+    return NUMBER_WORDS.get(lower);
+  }
+  const num = Number(raw);
+  return Number.isInteger(num) ? num : null;
+}
+
+export function checkAdminRunbookParity(rootDir = DEFAULT_ROOT) {
+  const adminDir = path.join(rootDir, 'docs', 'admin');
+  if (!fs.existsSync(adminDir)) {
+    return [];
+  }
+
+  const adminFiles = fs
+    .readdirSync(adminDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => normalizePosix(path.join('docs', 'admin', entry.name)))
+    .toSorted();
+
+  const violations = [];
+
+  // 1. Validate live `kinloom sync` examples across all docs/admin/*.md
+  for (const relFile of adminFiles) {
+    const content = fs.readFileSync(path.join(rootDir, relFile), 'utf8');
+    for (const cmd of extractAdminSyncCommands(content)) {
+      const errorMessage = validateSyncChangesetCommand(cmd.command);
+      if (errorMessage) {
+        violations.push({
+          rule: 'admin-sync-invalid-changeset',
+          file: relFile,
+          line: cmd.line,
+          message: errorMessage,
+        });
+      }
+    }
+  }
+
+  // 2. Verify `kinloom verify` invariant count and individual strict flags in docs/admin/operations.md
+  const opsRelPath = 'docs/admin/operations.md';
+  const opsAbsPath = path.join(rootDir, opsRelPath);
+  const verifySpec = collectVerifyHelpSpec(rootDir);
+  if (verifySpec && verifySpec.invariantCount > 0 && fs.existsSync(opsAbsPath)) {
+    const opsLines = fs.readFileSync(opsAbsPath, 'utf8').split(/\r?\n/);
+    let sectionStart = -1;
+    let sectionEnd = opsLines.length;
+    let activeFence = null;
+
+    for (let i = 0; i < opsLines.length; i += 1) {
+      const line = opsLines[i];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+      if (sectionStart === -1) {
+        if (/^###\s+.*kinloom verify\b/i.test(line)) {
+          sectionStart = i;
+        }
+      } else if (/^#{2,3}\s+/.test(line)) {
+        sectionEnd = i;
+        break;
+      }
+    }
+
+    if (sectionStart !== -1) {
+      let numberedCount = 0;
+      let sectionFence = null;
+      const sectionTextLines = [];
+
+      for (let i = sectionStart; i < sectionEnd; i += 1) {
+        const line = opsLines[i];
+        sectionTextLines.push(line);
+        if (sectionFence) {
+          if (isFenceClose(line, sectionFence)) {
+            sectionFence = null;
+          }
+          continue;
+        }
+        const open = parseFenceOpen(line);
+        if (open) {
+          sectionFence = open;
+          continue;
+        }
+
+        if (/^\s*\d+\.\s+/.test(line)) {
+          numberedCount += 1;
+        }
+
+        const proseCountRe =
+          /\b(?:all\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+(?:archive\s+)?invariants?\b/gi;
+        for (const m of line.matchAll(proseCountRe)) {
+          const stated = parseAdminCountToken(m[1]);
+          if (stated !== null && stated !== verifySpec.invariantCount) {
+            violations.push({
+              rule: 'admin-verify-invariant-count',
+              file: opsRelPath,
+              line: i + 1,
+              message: `Stated 'kinloom verify' invariant count is ${stated}, but packages/cli/src/commands/ops/help.ts defines ${verifySpec.invariantCount} invariants.`,
+            });
+          }
+        }
+      }
+
+      if (numberedCount !== verifySpec.invariantCount) {
+        violations.push({
+          rule: 'admin-verify-invariant-count',
+          file: opsRelPath,
+          line: sectionStart + 1,
+          message: `Admin runbook lists ${numberedCount} 'kinloom verify' invariants, but packages/cli/src/commands/ops/help.ts defines ${verifySpec.invariantCount}.`,
+        });
+      }
+
+      const sectionText = sectionTextLines.join('\n');
+      for (const flag of verifySpec.strictFlags) {
+        if (!sectionText.includes(flag)) {
+          violations.push({
+            rule: 'admin-verify-missing-strict-flag',
+            file: opsRelPath,
+            line: sectionStart + 1,
+            message: `Admin runbook 'kinloom verify' section is missing strict flag '${flag}' defined in packages/cli/src/commands/ops/help.ts.`,
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Verify core D1 migration count and latest filename in docs/admin/installation.md
+  const installRelPath = 'docs/admin/installation.md';
+  const installAbsPath = path.join(rootDir, installRelPath);
+  const coreMigrations = collectCoreD1Migrations(rootDir);
+  if (coreMigrations.length > 0 && fs.existsSync(installAbsPath)) {
+    const expectedCount = coreMigrations.length;
+    const latestMigration = coreMigrations[coreMigrations.length - 1];
+    const installContent = fs.readFileSync(installAbsPath, 'utf8');
+    const installLines = installContent.split(/\r?\n/);
+    let reportedLatestMismatch = false;
+    let firstMigrationLine = -1;
+
+    for (let i = 0; i < installLines.length; i += 1) {
+      const line = installLines[i];
+      const lineNum = i + 1;
+
+      if (firstMigrationLine === -1 && /0001_initial\.sql|Pending core migrations:/i.test(line)) {
+        firstMigrationLine = lineNum;
+      }
+
+      const pendingMatch = /Pending core migrations:\s*(\d+)/i.exec(line);
+      if (pendingMatch && Number(pendingMatch[1]) !== expectedCount) {
+        violations.push({
+          rule: 'admin-d1-migration-count',
+          file: installRelPath,
+          line: lineNum,
+          message: `Stated pending core D1 migration count is ${pendingMatch[1]}, but packages/worker/migrations/ contains ${expectedCount} SQL migrations.`,
+        });
+      }
+
+      const proseCountMatch = /\b(\d+)\s+core\s+(?:D1\s+)?migrations\b/i.exec(line);
+      if (proseCountMatch && Number(proseCountMatch[1]) !== expectedCount) {
+        violations.push({
+          rule: 'admin-d1-migration-count',
+          file: installRelPath,
+          line: lineNum,
+          message: `Stated core D1 migration count is ${proseCountMatch[1]}, but packages/worker/migrations/ contains ${expectedCount} SQL migrations.`,
+        });
+      }
+
+      const rangeMatch = /0001_initial\.sql`?\s*(?:through|\.\.|to|-)\s*`?(\d+_[A-Za-z0-9_]+\.sql)\b/i.exec(
+        line
+      );
+      if (rangeMatch && rangeMatch[1] !== latestMigration) {
+        reportedLatestMismatch = true;
+        violations.push({
+          rule: 'admin-d1-migration-latest',
+          file: installRelPath,
+          line: lineNum,
+          message: `Core D1 migration range ends at '${rangeMatch[1]}', but latest migration in packages/worker/migrations/ is '${latestMigration}'.`,
+        });
+      }
+    }
+
+    if (firstMigrationLine !== -1 && !reportedLatestMismatch && !installContent.includes(latestMigration)) {
+      violations.push({
+        rule: 'admin-d1-migration-latest',
+        file: installRelPath,
+        line: firstMigrationLine,
+        message: `Admin installation runbook does not reference latest core D1 migration '${latestMigration}' from packages/worker/migrations/.`,
+      });
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
@@ -2006,6 +2511,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const cliInventoryViolations = checkCliInventoryParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
+  const adminRunbookViolations = checkAdminRunbookParity(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
     : { snippetCount: 0, violations: [] };
@@ -2018,6 +2524,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...cliInventoryViolations,
     ...hubCoverageViolations,
     ...companionGuideViolations,
+    ...adminRunbookViolations,
     ...snippetResult.violations,
   ];
   return {
