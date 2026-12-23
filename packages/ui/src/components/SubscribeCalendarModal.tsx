@@ -7,13 +7,19 @@ import {
   serializeMilestonesToIcs,
 } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { scheduleObjectUrlRevocation } from '../browser/download.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
-import { FeedCategorySection, FeedLinkSection } from './FeedSubscriptionParts.js';
+import {
+  FeedCategorySection,
+  FeedLinkSection,
+  type FeedTokenMessages,
+  useCopyFeedLink,
+  useFeedToken,
+} from './FeedSubscriptionParts.js';
 import styles from './SubscribeCalendarModal.module.css';
 
 export interface SubscribeCalendarModalProps {
@@ -300,86 +306,11 @@ const CalendarStaticExportBody: React.FC<{
     </div>
   </div>
 );
-interface CalendarFeedTokenState {
-  tokenInfo: CalendarTokenResponse | null;
-  loadingToken: boolean;
-  rotating: boolean;
-  errorMessage: string | null;
-  statusMessage: string;
-  setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
-  handleRotateToken: () => Promise<void>;
-}
-
-function useCalendarFeedToken(
-  open: boolean,
-  canFetchPersonalToken: boolean,
-  dataSource: ReturnType<typeof useArchiveData>['dataSource']
-): CalendarFeedTokenState {
-  const [tokenInfo, setTokenInfo] = useState<CalendarTokenResponse | null>(null);
-  const [loadingToken, setLoadingToken] = useState<boolean>(false);
-  const [rotating, setRotating] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string>('');
-
-  useEffect(() => {
-    const fetchToken = dataSource.getCalendarToken;
-    if (!open || !canFetchPersonalToken || !fetchToken) {
-      return;
-    }
-    let cancelled = false;
-    setLoadingToken(true);
-    setErrorMessage(null);
-    fetchToken
-      .call(dataSource)
-      .then((res) => {
-        if (!cancelled) {
-          setTokenInfo(res);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setErrorMessage(
-            err instanceof Error ? err.message : 'Unable to load your personal calendar subscription link.'
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingToken(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, canFetchPersonalToken, dataSource]);
-
-  const handleRotateToken = async (): Promise<void> => {
-    if (!dataSource.rotateCalendarToken || rotating) {
-      return;
-    }
-    setRotating(true);
-    setErrorMessage(null);
-    try {
-      const next = await dataSource.rotateCalendarToken();
-      setTokenInfo(next);
-      setStatusMessage('New calendar link created. Your previous calendar link no longer works.');
-    } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to create a new calendar link.');
-    } finally {
-      setRotating(false);
-    }
-  };
-
-  return {
-    tokenInfo,
-    loadingToken,
-    rotating,
-    errorMessage,
-    statusMessage,
-    setStatusMessage,
-    handleRotateToken,
-  };
-}
+const CALENDAR_TOKEN_MESSAGES: FeedTokenMessages = {
+  loadError: 'Unable to load your personal calendar subscription link.',
+  rotateSuccess: 'New calendar link created. Your previous calendar link no longer works.',
+  rotateError: 'Unable to create a new calendar link.',
+};
 
 const SubscribeCalendarBody: React.FC<{
   readonly supportsCalendarFeeds: boolean;
@@ -540,42 +471,6 @@ function resolveCalendarOrigin(): string {
   return 'https://archive.example.org';
 }
 
-function useCopyFeedLink(
-  httpsUrl: string,
-  setStatusMessage: React.Dispatch<React.SetStateAction<string>>
-): { readonly copied: boolean; readonly handleCopyLink: () => Promise<void> } {
-  const [copied, setCopied] = useState<boolean>(false);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleCopyLink = async (): Promise<void> => {
-    try {
-      await navigator.clipboard?.writeText(httpsUrl);
-      setCopied(true);
-      setStatusMessage('Calendar subscription link copied to clipboard.');
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopied(false);
-      }, 1800);
-    } catch {
-      setStatusMessage('Select the link field to copy your subscription URL.');
-    }
-  };
-
-  return { copied, handleCopyLink };
-}
-
 const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
   open,
   onClose,
@@ -600,7 +495,14 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
     statusMessage,
     setStatusMessage,
     handleRotateToken,
-  } = useCalendarFeedToken(open, access.canFetchPersonalToken, dataSource);
+  } = useFeedToken<CalendarTokenResponse>({
+    open,
+    canFetchPersonalToken: access.canFetchPersonalToken,
+    dataSource,
+    getToken: dataSource.getCalendarToken,
+    rotateToken: dataSource.rotateCalendarToken,
+    messages: CALENDAR_TOKEN_MESSAGES,
+  });
 
   const fallbackOrigin = resolveCalendarOrigin();
   const calendarName = `${siteConfig.site.title} Milestones`;
@@ -617,7 +519,11 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
     [baseFeedUrl, selectedCategories, calendarName]
   );
 
-  const { copied, handleCopyLink } = useCopyFeedLink(urls.httpsUrl, setStatusMessage);
+  const { copied, handleCopyLink } = useCopyFeedLink(
+    urls.httpsUrl,
+    'Calendar subscription link copied to clipboard.',
+    setStatusMessage
+  );
 
   const extractedMilestones = useMemo(() => {
     if (!bundle || access.requiresSignInForPrivate) {

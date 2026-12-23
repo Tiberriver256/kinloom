@@ -1,7 +1,7 @@
 import type { ArchiveBundle, KinloomSiteConfig, MediaItem } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import type { SelectedInlineProofExhibit } from '../bookDataModel.js';
-import { isRenderableImageUri } from '../bookFormatting.js';
+import { isRenderableImageUri } from '../bookPersonFormatting.js';
 import { createHtmlBookCompileContext } from './context.js';
 import { emitHtmlFrontMatter, selectFrontispieceMedia } from './frontMatter.js';
 import { prepareProofExhibitText, renderInlineProofExhibitHtml } from './proofExhibits.js';

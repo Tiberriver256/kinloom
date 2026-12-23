@@ -21,9 +21,9 @@ import {
   type SourceRecord,
 } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
-import { typographize } from './bookFormatting.js';
 import { formatBranchLegendLabel } from './bookPlates.js';
 import { buildBookInteriorCss } from './bookStyles.js';
+import { typographize } from './bookTypography.js';
 import { compileArchivalBook } from './compiler.js';
 import { computeInteriorGeometry, inchesToPoints, roundToThousandth } from './geometry.js';
 import {

@@ -5,12 +5,17 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
+  mergeSearchQuery,
   type OptionSpec,
-  parseCommandArgs,
+  offlineOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSearchQuery,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
-import { CookieJar, DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
+import { CookieJar, fetchRecordText, type UrlSecurityPolicy } from '../runtime/http.js';
 import {
   collapseWhitespace,
   extractFormHiddenInputs,
@@ -25,7 +30,6 @@ import {
   type RecordCommandContext,
   type RecordCommandOutcome,
   type RecordHandler,
-  RecordRuntimeError,
 } from '../runtime/types.js';
 
 export const DE_SYDNEYPLUS_BASE = 'https://7080.sydneyplus.com';
@@ -90,7 +94,7 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 const COUNTY_CHOICES: readonly DeCounty[] = ['New Castle', 'Kent', 'Sussex'];
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'county',
     kind: 'string',
@@ -99,27 +103,16 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COUNTY',
     help: 'Delaware county filter: "New Castle", "Kent", or "Sussex".',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum records to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 50, help: 'Maximum records to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const GUIDES_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
+  queryOptionSpec({
     flags: ['--query', '--filter', '-q'],
     metavar: 'TEXT',
     help: 'Optional keyword filter for guides and collections.',
-  },
+  }),
   {
     key: 'county',
     kind: 'string',
@@ -128,23 +121,11 @@ const GUIDES_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COUNTY',
     help: 'Highlight colonial fallback guidance for "New Castle", "Kent", or "Sussex".',
   },
-  {
-    key: 'offline',
-    kind: 'boolean',
-    flags: ['--offline'],
+  offlineOptionSpec({
     help: 'Return curated Delaware archive URLs and colonial fallback guidance without HTTP requests.',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 20,
-    metavar: 'N',
-    help: 'Maximum guide links to return (1..50, default: 20).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  }),
+  limitOptionSpec({ max: 50, default: 20, help: 'Maximum guide links to return (1..50, default: 20).' }),
+  jsonOptionSpec(),
 ];
 
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
@@ -344,21 +325,20 @@ async function runDeSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom de-archives search [QUERY...] [--query Q] [--county "New Castle"|Kent|Sussex] [--limit N] [--json]',
-          summary: 'Search Delaware Public Archives SydneyPlus Portal.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage:
+        'kinloom de-archives search [QUERY...] [--query Q] [--county "New Castle"|Kent|Sussex] [--limit N] [--json]',
+      summary: 'Search Delaware Public Archives SydneyPlus Portal.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const county = getStringOption(parsed, 'county');
   const query = buildEffectiveQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'), county);
@@ -367,26 +347,12 @@ async function runDeSearch(
   const fallback = buildDeColonialFallback(county);
 
   const cookieJar = new CookieJar();
-  const initResp = await httpRequest(DE_SYDNEYPLUS_PORTAL_URL, {
-    userAgent: DEFAULT_USER_AGENT,
-    headers: { Accept: 'text/html,application/xhtml+xml' },
+  const { text: initHtml } = await fetchRecordText(DE_SYDNEYPLUS_PORTAL_URL, ctx, {
+    label: 'Delaware Public Archives Portal',
     urlPolicy: DE_SYDNEYPLUS_POLICY,
     cookieJar,
-    maxAttempts: 3,
-    rejectAntiBotChallenge: true,
-    throwOnHttpError: false,
-    fetchImpl: ctx.fetchImpl,
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
   });
 
-  if (initResp.status < 200 || initResp.status >= 300) {
-    throw new RecordRuntimeError(
-      `Delaware Public Archives Portal returned HTTP ${initResp.status} for ${DE_SYDNEYPLUS_PORTAL_URL}`
-    );
-  }
-
-  const initHtml = initResp.bytes.toString('utf8');
   const form = extractDeSydneyPlusForm(initHtml);
   let resultHtml = initHtml;
 
@@ -399,29 +365,18 @@ async function runDeSearch(
     bodyParams.set('__EVENTARGUMENT', '');
     bodyParams.set(form.searchInputName, query);
 
-    const postResp = await httpRequest(form.actionUrl, {
+    const { text: postHtml } = await fetchRecordText(form.actionUrl, ctx, {
+      label: 'Delaware Public Archives Portal search',
+      urlPolicy: DE_SYDNEYPLUS_POLICY,
       method: 'POST',
-      userAgent: DEFAULT_USER_AGENT,
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'text/html,application/xhtml+xml',
         Referer: DE_SYDNEYPLUS_PORTAL_URL,
       },
       body: bodyParams.toString(),
-      urlPolicy: DE_SYDNEYPLUS_POLICY,
       cookieJar,
-      maxAttempts: 3,
-      rejectAntiBotChallenge: true,
-      throwOnHttpError: false,
-      fetchImpl: ctx.fetchImpl,
-      sleepFn: ctx.sleepFn,
-      nowMs: ctx.nowMs,
     });
-
-    if (postResp.status < 200 || postResp.status >= 300) {
-      throw new RecordRuntimeError(`Delaware Public Archives Portal search returned HTTP ${postResp.status}`);
-    }
-    resultHtml = postResp.bytes.toString('utf8');
+    resultHtml = postHtml;
   }
 
   const { total, results } = parseDeSydneyPlusHtml(resultHtml, limit);
@@ -457,29 +412,23 @@ async function runDeGuides(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GUIDES_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom de-archives guides [FILTER...] [--filter TEXT] [--county "New Castle"|Kent|Sussex] [--offline] [--limit N] [--json]',
-          summary:
-            'Fetch Delaware Digital Archives collection guides and emit offline/FamilySearch fallback guidance for colonial deeds and probate.',
-          options: GUIDES_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    GUIDES_SPEC,
+    {
+      usage:
+        'kinloom de-archives guides [FILTER...] [--filter TEXT] [--county "New Castle"|Kent|Sussex] [--offline] [--limit N] [--json]',
+      summary:
+        'Fetch Delaware Digital Archives collection guides and emit offline/FamilySearch fallback guidance for colonial deeds and probate.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
-  const parts = parsed.positionals.map((p) => p.trim()).filter(Boolean);
-  const queryOpt = getStringOption(parsed, 'queryOpt')?.trim();
-  if (queryOpt) {
-    parts.unshift(queryOpt);
-  }
-  const filter = parts.join(' ').trim() || undefined;
+  const filter = mergeSearchQuery(parsed.positionals, getStringOption(parsed, 'queryOpt')) || undefined;
   const county = getStringOption(parsed, 'county');
   const offline = getBooleanOption(parsed, 'offline');
   const limit = getNumberOption(parsed, 'limit') ?? 20;
@@ -488,23 +437,11 @@ async function runDeGuides(
 
   let guides: readonly DeDigitalGuide[] = [];
   if (!offline) {
-    const resp = await httpRequest(DE_DIGITAL_ARCHIVES_URL, {
-      userAgent: DEFAULT_USER_AGENT,
-      headers: { Accept: 'text/html,application/xhtml+xml' },
+    const { text } = await fetchRecordText(DE_DIGITAL_ARCHIVES_URL, ctx, {
+      label: 'Delaware Digital Archives',
       urlPolicy: DE_ARCHIVES_POLICY,
-      maxAttempts: 3,
-      rejectAntiBotChallenge: true,
-      throwOnHttpError: false,
-      fetchImpl: ctx.fetchImpl,
-      sleepFn: ctx.sleepFn,
-      nowMs: ctx.nowMs,
     });
-    if (resp.status < 200 || resp.status >= 300) {
-      throw new RecordRuntimeError(
-        `Delaware Digital Archives returned HTTP ${resp.status} for ${DE_DIGITAL_ARCHIVES_URL}`
-      );
-    }
-    guides = parseDeDigitalGuidesHtml(resp.bytes.toString('utf8'), { filter, limit });
+    guides = parseDeDigitalGuidesHtml(text, { filter, limit });
   } else {
     guides = [
       {

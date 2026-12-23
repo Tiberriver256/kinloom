@@ -1,5 +1,11 @@
 import { formatDeceasedLifespan, type MediaItem, type Person } from '@kinloom/core';
 import {
+  cleanArchivalCaptionText,
+  cleanPersonDisplayName,
+  formatUniquePlateMeta,
+  restoreNordicPlaceDiacritics,
+} from '../bookArchivalText.js';
+import {
   comparePeopleChronologically,
   deduplicateChronologicalEvents,
   lookupImageDimensions,
@@ -8,27 +14,27 @@ import {
   selectPersonNarratives,
 } from '../bookDataModel.js';
 import {
-  cleanArchivalCaptionText,
-  cleanPersonDisplayName,
-  escapeHtml,
-  formatArchivalDate,
-  formatCompactNoteRefs,
-  formatConfidenceBadge,
-  formatUniquePlateMeta,
-  normalizeEventTitleProse,
   normalizeSingleNewlineMarkdownParagraphs,
-  pluralize,
   type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
-  restoreNordicPlaceDiacritics,
-  sanitizePortraitRailText,
   splitOversizedOpeningMarkdownParagraph,
   stripMarkdownToPlain,
+  trimTextToClauseBoundary,
+} from '../bookMarkdownProofs.js';
+import {
+  formatCompactNoteRefs,
+  formatConfidenceBadge,
+  normalizeEventTitleProse,
+  sanitizePortraitRailText,
+} from '../bookPersonFormatting.js';
+import {
+  escapeHtml,
+  formatArchivalDate,
+  pluralize,
   toRomanLower,
   toRomanUpper,
-  trimTextToClauseBoundary,
   typographize,
-} from '../bookFormatting.js';
+} from '../bookTypography.js';
 import { countWrappedTextLines, type HtmlBookCompileContext } from './context.js';
 import { buildStubDossierEnrichment, emitDossierContinuationIndexAndPlates } from './dossierContinuation.js';
 import {

@@ -1,11 +1,8 @@
+import { formatUniquePlateMeta } from '../bookArchivalText.js';
 import type { SelectedInlineProofExhibit } from '../bookDataModel.js';
-import {
-  escapeHtml,
-  formatCompactNoteRefs,
-  formatInlineProofCaption,
-  formatUniquePlateMeta,
-  trimTextToClauseBoundary,
-} from '../bookFormatting.js';
+import { formatInlineProofCaption, trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
+import { formatCompactNoteRefs } from '../bookPersonFormatting.js';
+import { escapeHtml } from '../bookTypography.js';
 import { countWrappedTextLines, type HtmlBookTrimGeometry } from './context.js';
 
 export type ProofExhibitVariant = 'rail' | 'opener' | 'continuation';

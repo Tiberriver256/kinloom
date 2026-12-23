@@ -11,8 +11,8 @@ import {
   type MediaItem,
   resolveSeoCanonicalOrigin,
 } from '@kinloom/core';
+import { cleanArchivalCaptionText, formatUniquePlateMeta } from '../bookArchivalText.js';
 import { parseImageDataUriDimensions } from '../bookDataModel.js';
-import { cleanArchivalCaptionText, formatUniquePlateMeta } from '../bookFormatting.js';
 import { QR_MAX_UTF8_BYTES } from '../qrCodeSvg.js';
 import type { BookEdition, BookTrimPresetId } from '../types.js';
 

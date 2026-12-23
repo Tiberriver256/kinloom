@@ -12,7 +12,9 @@ import type {
   MediaItem,
   Person,
 } from '@kinloom/core';
+import { cleanPersonDisplayName, cleanPlateTitle, formatUniquePlateMeta } from '../bookArchivalText.js';
 import { splitArchivalPlateCaption } from '../bookBackMatter.js';
+import { isDraftPlaceholderSource } from '../bookCitations.js';
 import {
   collectNormalizedAltNamesAndPlaces,
   collectPersonSiblings,
@@ -20,21 +22,10 @@ import {
   filterExhibitionPhotoPlates,
   resolveMediaPersonIds,
 } from '../bookDataModel.js';
-import {
-  buildPersonIndexName,
-  cleanPersonDisplayName,
-  cleanPlateTitle,
-  formatArchivalDate,
-  formatInlineProofCaption,
-  formatUniquePlateMeta,
-  formatVitalCoverageNote,
-  isDraftPlaceholderSource,
-  pluralize,
-  toRomanLower,
-  trimTextToClauseBoundary,
-  typographize,
-} from '../bookFormatting.js';
 import { buildDossierLineageContext } from '../bookLineageContext.js';
+import { formatInlineProofCaption, trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
+import { buildPersonIndexName, formatVitalCoverageNote } from '../bookPersonFormatting.js';
+import { formatArchivalDate, pluralize, toRomanLower, typographize } from '../bookTypography.js';
 import type { BookIrCompileContext } from './context.js';
 import { isIrRenderableImageFile, resolveMediaCropInsets } from './irHelpers.js';
 

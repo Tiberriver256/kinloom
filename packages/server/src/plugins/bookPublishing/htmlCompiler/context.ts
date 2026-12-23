@@ -7,6 +7,12 @@ import {
   resolveBrandSpec,
   type SourceRecord,
 } from '@kinloom/core';
+import { cleanPersonDisplayName } from '../bookArchivalText.js';
+import {
+  createBookCitationRegistry,
+  formatEvidenceExplainedSource,
+  isDraftPlaceholderSource,
+} from '../bookCitations.js';
 import {
   buildAhnentafelPedigreeCharts,
   buildSafeAncestralKinshipMaps,
@@ -16,20 +22,11 @@ import {
   indexScopedBookEntities,
   prepareBookArchive,
 } from '../bookDataModel.js';
-import {
-  cleanPersonDisplayName,
-  createBookCitationRegistry,
-  formatEvidenceExplainedSource,
-  formatLongProseDate,
-  isDraftPlaceholderSource,
-  isRenderableImageUri,
-  pluralize,
-  toRomanLower,
-  typographize,
-} from '../bookFormatting.js';
 import { createMentionMatcher } from '../bookMentionMatcher.js';
 import { packPedigreeChartsIntoPlates } from '../bookPedigreeLayout.js';
+import { isRenderableImageUri } from '../bookPersonFormatting.js';
 import { renderBookMigrationAtlasSvg, renderBookTimelineSvg } from '../bookPlates.js';
+import { formatLongProseDate, pluralize, toRomanLower, typographize } from '../bookTypography.js';
 import { BOOK_TRIM_PRESETS, computeInteriorGeometry, evaluateImageDpi } from '../geometry.js';
 import type {
   BookBindingStyle,

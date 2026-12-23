@@ -9,13 +9,21 @@ import {
   serializeVolumePlan,
 } from './archiveReadiness.js';
 import {
+  type ArtifactHeadExistsCache,
   BOOK_RENDER_CACHE_LATEST_KEY,
+  type BookContentHashBundle,
+  type BookContentHashSiteConfig,
+  type CachedBookRenderManifest,
+  computeArchiveBundleDigest,
   computeBookContentHash,
+  computeLegacyBookContentHashV1,
   EPUB_IR_RENDERER_KIND,
   inferDownloadFormatFromTrimPreset,
+  isV2ContentHashManifest,
   loadCachedRenderManifest,
   memberFormatCacheKey,
   memberVolumeCacheKey,
+  serializeArchiveBundleForHash,
   signExistingArtifactToken,
 } from './artifactCache.js';
 import { probeArchiveMediaBytes } from './mediaHydration.js';
@@ -30,7 +38,59 @@ import {
 } from './types.js';
 import { type BookVolumePlan, filterBundleForBookVolume, planArchivalBookVolumes } from './volumePlanner.js';
 
-export function createMemberStatusRoute(runtime: BookPublishingRuntimeContext): KinloomServerPluginRoute {
+export interface MemberStatusRouteDeps {
+  readonly computeArchiveBundleDigest?: typeof computeArchiveBundleDigest | undefined;
+  readonly serializeArchiveBundleForHash?: typeof serializeArchiveBundleForHash | undefined;
+  readonly filterBundleForBookVolume?: typeof filterBundleForBookVolume | undefined;
+}
+
+interface LazyBundleHasher {
+  computeExpectedHashForManifest(params: {
+    readonly manifest: CachedBookRenderManifest;
+    readonly rendererKind: string;
+  }): Promise<string>;
+}
+
+export function createMemberStatusRoute(
+  runtime: BookPublishingRuntimeContext,
+  deps?: MemberStatusRouteDeps
+): KinloomServerPluginRoute {
+  const computeDigest = deps?.computeArchiveBundleDigest ?? computeArchiveBundleDigest;
+  const serializeBundle = deps?.serializeArchiveBundleForHash ?? serializeArchiveBundleForHash;
+  const filterVolume = deps?.filterBundleForBookVolume ?? filterBundleForBookVolume;
+
+  const createLazyBundleHasher = (
+    targetBundle: BookContentHashBundle,
+    siteConfig: BookContentHashSiteConfig
+  ): LazyBundleHasher => {
+    let v2Digest: string | null = null;
+    let v1SerializedJson: string | null = null;
+    return {
+      async computeExpectedHashForManifest(params): Promise<string> {
+        if (isV2ContentHashManifest(params.manifest)) {
+          if (v2Digest === null) {
+            v2Digest = await computeDigest(targetBundle);
+          }
+          return computeBookContentHash({
+            archiveDigest: v2Digest,
+            siteConfig,
+            spec: params.manifest.spec,
+            rendererKind: params.rendererKind,
+          });
+        }
+        if (v1SerializedJson === null) {
+          v1SerializedJson = serializeBundle(targetBundle);
+        }
+        return computeLegacyBookContentHashV1({
+          serializedArchiveJson: v1SerializedJson,
+          siteConfig,
+          spec: params.manifest.spec,
+          rendererKind: params.rendererKind,
+        });
+      },
+    };
+  };
+
   return {
     method: 'GET',
     pathPrefix: BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
@@ -163,7 +223,14 @@ export function createMemberStatusRoute(runtime: BookPublishingRuntimeContext): 
       };
 
       const nowMs = Date.parse(nowIso) || Date.now();
-      const latestCached = await loadCachedRenderManifest(serverPorts, BOOK_RENDER_CACHE_LATEST_KEY);
+      const headExistsCache: ArtifactHeadExistsCache = new Map();
+      const fullArchiveHasher = createLazyBundleHasher(bundle, ctx.siteConfig);
+
+      const latestCached = await loadCachedRenderManifest(
+        serverPorts,
+        BOOK_RENDER_CACHE_LATEST_KEY,
+        headExistsCache
+      );
       const isSafePublicCache =
         latestCached !== null &&
         latestCached.spec.edition === 'public' &&
@@ -176,12 +243,11 @@ export function createMemberStatusRoute(runtime: BookPublishingRuntimeContext): 
       const contentChanged =
         !safeCached ||
         safeCached.contentHash !==
-          (await computeBookContentHash({
-            bundle,
-            siteConfig: ctx.siteConfig,
-            spec: safeCached.spec,
+          (await fullArchiveHasher.computeExpectedHashForManifest({
+            manifest: safeCached,
             rendererKind,
           }));
+      const safeCachedSpecJson = safeCached ? JSON.stringify(safeCached.spec) : null;
 
       let cachedRenderPayload: Record<string, unknown> | null = null;
       if (safeCached && pdfAvailable) {
@@ -223,12 +289,16 @@ export function createMemberStatusRoute(runtime: BookPublishingRuntimeContext): 
         cachedRendersByFormat[inferredFmt] = cachedRenderPayload;
       }
       const formatChecks: readonly BookDownloadFormat[] = ['portrait-pdf', 'landscape-pdf', 'epub'];
-      await Promise.all(
+      const loadedFormatManifests = await Promise.all(
         formatChecks.map(async (fmt) => {
           if (fmt !== 'epub' && !pdfAvailable) {
-            return;
+            return { fmt, fmtCached: null };
           }
-          const fmtCached = await loadCachedRenderManifest(serverPorts, memberFormatCacheKey(fmt));
+          const fmtCached = await loadCachedRenderManifest(
+            serverPorts,
+            memberFormatCacheKey(fmt),
+            headExistsCache
+          );
           if (
             !fmtCached ||
             fmtCached.spec.edition !== 'public' ||
@@ -237,77 +307,109 @@ export function createMemberStatusRoute(runtime: BookPublishingRuntimeContext): 
             fmtCached.spec.branchId ||
             fmtCached.spec.volumeNumber !== undefined
           ) {
-            return;
+            return { fmt, fmtCached: null };
           }
-          const fmtHash = await computeBookContentHash({
-            bundle,
-            siteConfig: ctx.siteConfig,
-            spec: fmtCached.spec,
-            rendererKind: fmt === 'epub' ? EPUB_IR_RENDERER_KIND : rendererKind,
-          });
-          const upToDate = fmtCached.contentHash === fmtHash;
-          if (fmt === 'epub' && fmtCached.epubArtifactId) {
-            const epubTok = await signExistingArtifactToken(runtime, {
-              ctx,
-              artifactId: fmtCached.epubArtifactId,
-              fileName: 'kinloom-family-book.epub',
-              nowMs,
-            });
-            cachedRendersByFormat['epub'] = {
-              content_hash: fmtCached.contentHash,
-              compiled_at: fmtCached.compiledAt,
-              renderer: fmtCached.renderer,
-              format: 'epub',
-              up_to_date: upToDate,
-              spec: fmtCached.spec,
-              report: fmtCached.report,
-              artifacts: {
-                interior_pdf_url: '',
-                cover_pdf_url: '',
-                interior_bytes: 0,
-                cover_bytes: 0,
-                epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubTok.token}`,
-                epub_bytes: fmtCached.epubBytes ?? 0,
-                expires_at: epubTok.expiresAtIso,
-              },
-            };
-          } else if (fmt !== 'epub' && fmtCached.interiorArtifactId && fmtCached.coverArtifactId) {
-            const [intTok, covTok] = await Promise.all([
-              signExistingArtifactToken(runtime, {
-                ctx,
-                artifactId: fmtCached.interiorArtifactId,
-                fileName: `kinloom-book-${fmt}-interior.pdf`,
-                nowMs,
-              }),
-              signExistingArtifactToken(runtime, {
-                ctx,
-                artifactId: fmtCached.coverArtifactId,
-                fileName: `kinloom-book-${fmt}-cover.pdf`,
-                nowMs,
-              }),
-            ]);
-            cachedRendersByFormat[fmt] = {
-              content_hash: fmtCached.contentHash,
-              compiled_at: fmtCached.compiledAt,
-              renderer: fmtCached.renderer,
-              format: fmt,
-              up_to_date: upToDate,
-              spec: fmtCached.spec,
-              report: fmtCached.report,
-              artifacts: {
-                interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${intTok.token}`,
-                cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${covTok.token}`,
-                interior_bytes: fmtCached.interiorBytes,
-                cover_bytes: fmtCached.coverBytes,
-                expires_at: intTok.expiresAtIso,
-              },
-            };
-          }
+          return { fmt, fmtCached };
         })
       );
+      for (const { fmt, fmtCached } of loadedFormatManifests) {
+        if (!fmtCached) {
+          continue;
+        }
+        let upToDate: boolean;
+        if (
+          safeCached &&
+          fmt !== 'epub' &&
+          fmtCached.contentHash === safeCached.contentHash &&
+          isV2ContentHashManifest(fmtCached) === isV2ContentHashManifest(safeCached) &&
+          JSON.stringify(fmtCached.spec) === safeCachedSpecJson
+        ) {
+          upToDate = !contentChanged;
+        } else {
+          const fmtHash = await fullArchiveHasher.computeExpectedHashForManifest({
+            manifest: fmtCached,
+            rendererKind: fmt === 'epub' ? EPUB_IR_RENDERER_KIND : rendererKind,
+          });
+          upToDate = fmtCached.contentHash === fmtHash;
+        }
+        if (fmt === 'epub' && fmtCached.epubArtifactId) {
+          const epubTok = await signExistingArtifactToken(runtime, {
+            ctx,
+            artifactId: fmtCached.epubArtifactId,
+            fileName: 'kinloom-family-book.epub',
+            nowMs,
+          });
+          cachedRendersByFormat['epub'] = {
+            content_hash: fmtCached.contentHash,
+            compiled_at: fmtCached.compiledAt,
+            renderer: fmtCached.renderer,
+            format: 'epub',
+            up_to_date: upToDate,
+            spec: fmtCached.spec,
+            report: fmtCached.report,
+            artifacts: {
+              interior_pdf_url: '',
+              cover_pdf_url: '',
+              interior_bytes: 0,
+              cover_bytes: 0,
+              epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubTok.token}`,
+              epub_bytes: fmtCached.epubBytes ?? 0,
+              expires_at: epubTok.expiresAtIso,
+            },
+          };
+        } else if (fmt !== 'epub' && fmtCached.interiorArtifactId && fmtCached.coverArtifactId) {
+          const [intTok, covTok] = await Promise.all([
+            signExistingArtifactToken(runtime, {
+              ctx,
+              artifactId: fmtCached.interiorArtifactId,
+              fileName: `kinloom-book-${fmt}-interior.pdf`,
+              nowMs,
+            }),
+            signExistingArtifactToken(runtime, {
+              ctx,
+              artifactId: fmtCached.coverArtifactId,
+              fileName: `kinloom-book-${fmt}-cover.pdf`,
+              nowMs,
+            }),
+          ]);
+          cachedRendersByFormat[fmt] = {
+            content_hash: fmtCached.contentHash,
+            compiled_at: fmtCached.compiledAt,
+            renderer: fmtCached.renderer,
+            format: fmt,
+            up_to_date: upToDate,
+            spec: fmtCached.spec,
+            report: fmtCached.report,
+            artifacts: {
+              interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${intTok.token}`,
+              cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${covTok.token}`,
+              interior_bytes: fmtCached.interiorBytes,
+              cover_bytes: fmtCached.coverBytes,
+              expires_at: intTok.expiresAtIso,
+            },
+          };
+        }
+      }
 
       const cachedRendersByVolume: Record<string, Record<string, unknown>> = {};
-      const volumeCacheTasks: Promise<void>[] = [];
+      const volumeHasherByPersonIdsKey = new Map<string, LazyBundleHasher>();
+      const getVolumeHasher = (personIds: readonly string[]): LazyBundleHasher => {
+        const key = [...new Set(personIds)].sort().join('\0');
+        let hasher = volumeHasherByPersonIdsKey.get(key);
+        if (!hasher) {
+          const volBundle = filterVolume(bundle, personIds);
+          hasher = createLazyBundleHasher(volBundle, ctx.siteConfig);
+          volumeHasherByPersonIdsKey.set(key, hasher);
+        }
+        return hasher;
+      };
+      interface LoadedVolumeCandidate {
+        readonly fmt: BookDownloadFormat;
+        readonly planTotalVolumes: number;
+        readonly vol: BookVolumePlan['volumes'][number];
+        readonly volCached: CachedBookRenderManifest;
+      }
+      const volumeLoadTasks: Promise<LoadedVolumeCandidate | null>[] = [];
       if (pdfAvailable) {
         const formatPlanPairs: readonly [BookDownloadFormat, BookVolumePlan][] = [
           ['portrait-pdf', portraitPlans.complete],
@@ -316,11 +418,12 @@ export function createMemberStatusRoute(runtime: BookPublishingRuntimeContext): 
         for (const [fmt, plan] of formatPlanPairs) {
           if (!plan.isMultiVolume) continue;
           for (const vol of plan.volumes) {
-            volumeCacheTasks.push(
+            volumeLoadTasks.push(
               (async () => {
                 const volCached = await loadCachedRenderManifest(
                   serverPorts,
-                  memberVolumeCacheKey(fmt, '', vol.volumeNumber)
+                  memberVolumeCacheKey(fmt, '', vol.volumeNumber),
+                  headExistsCache
                 );
                 if (
                   !volCached ||
@@ -330,48 +433,9 @@ export function createMemberStatusRoute(runtime: BookPublishingRuntimeContext): 
                   !volCached.interiorArtifactId ||
                   !volCached.coverArtifactId
                 ) {
-                  return;
+                  return null;
                 }
-                const volBundle = filterBundleForBookVolume(bundle, vol.personIds);
-                const volHash = await computeBookContentHash({
-                  bundle: volBundle,
-                  siteConfig: ctx.siteConfig,
-                  spec: volCached.spec,
-                  rendererKind,
-                });
-                const [intTok, covTok] = await Promise.all([
-                  signExistingArtifactToken(runtime, {
-                    ctx,
-                    artifactId: volCached.interiorArtifactId,
-                    fileName: `kinloom-book-${fmt}-vol-${vol.volumeNumber}-interior.pdf`,
-                    nowMs,
-                  }),
-                  signExistingArtifactToken(runtime, {
-                    ctx,
-                    artifactId: volCached.coverArtifactId,
-                    fileName: `kinloom-book-${fmt}-vol-${vol.volumeNumber}-cover.pdf`,
-                    nowMs,
-                  }),
-                ]);
-                cachedRendersByVolume[`${fmt}::::vol-${vol.volumeNumber}`] = {
-                  content_hash: volCached.contentHash,
-                  compiled_at: volCached.compiledAt,
-                  renderer: volCached.renderer,
-                  format: fmt,
-                  volume_number: vol.volumeNumber,
-                  total_volumes: plan.totalVolumes,
-                  volume_title: vol.title,
-                  up_to_date: volCached.contentHash === volHash,
-                  spec: volCached.spec,
-                  report: volCached.report,
-                  artifacts: {
-                    interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${intTok.token}`,
-                    cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${covTok.token}`,
-                    interior_bytes: volCached.interiorBytes,
-                    cover_bytes: volCached.coverBytes,
-                    expires_at: intTok.expiresAtIso,
-                  },
-                };
+                return { fmt, planTotalVolumes: plan.totalVolumes, vol, volCached };
               })()
             );
           }
@@ -379,11 +443,12 @@ export function createMemberStatusRoute(runtime: BookPublishingRuntimeContext): 
       }
       if (portraitPlans.complete.isMultiVolume) {
         for (const vol of portraitPlans.complete.volumes) {
-          volumeCacheTasks.push(
+          volumeLoadTasks.push(
             (async () => {
               const volCached = await loadCachedRenderManifest(
                 serverPorts,
-                memberVolumeCacheKey('epub', '', vol.volumeNumber)
+                memberVolumeCacheKey('epub', '', vol.volumeNumber),
+                headExistsCache
               );
               if (
                 !volCached ||
@@ -393,48 +458,95 @@ export function createMemberStatusRoute(runtime: BookPublishingRuntimeContext): 
                 volCached.spec.allowLivingPortraits ||
                 !volCached.epubArtifactId
               ) {
-                return;
+                return null;
               }
-              const volBundle = filterBundleForBookVolume(bundle, vol.personIds);
-              const volHash = await computeBookContentHash({
-                bundle: volBundle,
-                siteConfig: ctx.siteConfig,
-                spec: volCached.spec,
-                rendererKind: EPUB_IR_RENDERER_KIND,
-              });
-              const epubTok = await signExistingArtifactToken(runtime, {
-                ctx,
-                artifactId: volCached.epubArtifactId,
-                fileName: `kinloom-family-book-vol-${vol.volumeNumber}.epub`,
-                nowMs,
-              });
-              cachedRendersByVolume[`epub::::vol-${vol.volumeNumber}`] = {
-                content_hash: volCached.contentHash,
-                compiled_at: volCached.compiledAt,
-                renderer: volCached.renderer,
-                format: 'epub',
-                volume_number: vol.volumeNumber,
-                total_volumes: portraitPlans.complete.totalVolumes,
-                volume_title: vol.title,
-                up_to_date: volCached.contentHash === volHash,
-                spec: volCached.spec,
-                report: volCached.report,
-                artifacts: {
-                  interior_pdf_url: '',
-                  cover_pdf_url: '',
-                  interior_bytes: 0,
-                  cover_bytes: 0,
-                  epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubTok.token}`,
-                  epub_bytes: volCached.epubBytes ?? 0,
-                  expires_at: epubTok.expiresAtIso,
-                },
+              return {
+                fmt: 'epub' as const,
+                planTotalVolumes: portraitPlans.complete.totalVolumes,
+                vol,
+                volCached,
               };
             })()
           );
         }
       }
-      if (volumeCacheTasks.length > 0) {
-        await Promise.all(volumeCacheTasks);
+      if (volumeLoadTasks.length > 0) {
+        const loadedVolumes = await Promise.all(volumeLoadTasks);
+        for (const candidate of loadedVolumes) {
+          if (!candidate) continue;
+          const { fmt, planTotalVolumes, vol, volCached } = candidate;
+          if (fmt === 'epub' && volCached.epubArtifactId) {
+            const volHash = await getVolumeHasher(vol.personIds).computeExpectedHashForManifest({
+              manifest: volCached,
+              rendererKind: EPUB_IR_RENDERER_KIND,
+            });
+            const epubTok = await signExistingArtifactToken(runtime, {
+              ctx,
+              artifactId: volCached.epubArtifactId,
+              fileName: `kinloom-family-book-vol-${vol.volumeNumber}.epub`,
+              nowMs,
+            });
+            cachedRendersByVolume[`epub::::vol-${vol.volumeNumber}`] = {
+              content_hash: volCached.contentHash,
+              compiled_at: volCached.compiledAt,
+              renderer: volCached.renderer,
+              format: 'epub',
+              volume_number: vol.volumeNumber,
+              total_volumes: planTotalVolumes,
+              volume_title: vol.title,
+              up_to_date: volCached.contentHash === volHash,
+              spec: volCached.spec,
+              report: volCached.report,
+              artifacts: {
+                interior_pdf_url: '',
+                cover_pdf_url: '',
+                interior_bytes: 0,
+                cover_bytes: 0,
+                epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubTok.token}`,
+                epub_bytes: volCached.epubBytes ?? 0,
+                expires_at: epubTok.expiresAtIso,
+              },
+            };
+          } else {
+            const volHash = await getVolumeHasher(vol.personIds).computeExpectedHashForManifest({
+              manifest: volCached,
+              rendererKind,
+            });
+            const [intTok, covTok] = await Promise.all([
+              signExistingArtifactToken(runtime, {
+                ctx,
+                artifactId: volCached.interiorArtifactId,
+                fileName: `kinloom-book-${fmt}-vol-${vol.volumeNumber}-interior.pdf`,
+                nowMs,
+              }),
+              signExistingArtifactToken(runtime, {
+                ctx,
+                artifactId: volCached.coverArtifactId,
+                fileName: `kinloom-book-${fmt}-vol-${vol.volumeNumber}-cover.pdf`,
+                nowMs,
+              }),
+            ]);
+            cachedRendersByVolume[`${fmt}::::vol-${vol.volumeNumber}`] = {
+              content_hash: volCached.contentHash,
+              compiled_at: volCached.compiledAt,
+              renderer: volCached.renderer,
+              format: fmt,
+              volume_number: vol.volumeNumber,
+              total_volumes: planTotalVolumes,
+              volume_title: vol.title,
+              up_to_date: volCached.contentHash === volHash,
+              spec: volCached.spec,
+              report: volCached.report,
+              artifacts: {
+                interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${intTok.token}`,
+                cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${covTok.token}`,
+                interior_bytes: volCached.interiorBytes,
+                cover_bytes: volCached.coverBytes,
+                expires_at: intTok.expiresAtIso,
+              },
+            };
+          }
+        }
       }
 
       const safeCachedMatchesDefaultSpec =

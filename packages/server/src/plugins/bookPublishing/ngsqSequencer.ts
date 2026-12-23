@@ -27,9 +27,10 @@ import {
   type Person,
   resolveCanonicalPersonId,
 } from '@kinloom/core';
+import { cleanPersonDisplayName } from './bookArchivalText.js';
 import { comparePeopleChronologically, extractEdtfYear } from './bookDataModel.js';
-import { cleanPersonDisplayName, typographize } from './bookFormatting.js';
 import { resolveFocalAnchorCouple } from './bookLineageContext.js';
+import { typographize } from './bookTypography.js';
 import type { BookEdition } from './types.js';
 
 export type NgsqStrategy = 'progenitor' | 'hourglass';

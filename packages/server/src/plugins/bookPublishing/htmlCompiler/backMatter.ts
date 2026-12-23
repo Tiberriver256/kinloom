@@ -1,26 +1,24 @@
 import { type Place, renderKinloomMarkPaths } from '@kinloom/core';
 import { KINLOOM_SERVER_VERSION } from '../../../version.js';
+import { cleanPlateTitle, compressPageRanges, restoreNordicPlaceDiacritics } from '../bookArchivalText.js';
 import {
   packPhotoPlateChunks,
   paginateGazetteerByRowHeight,
   paginateIndexSectionsBalanced,
   paginateScholarlyEndnotes,
 } from '../bookBackMatter.js';
+import { trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
+import { buildBookInteriorCss, renderBookCoverHtml } from '../bookStyles.js';
 import {
-  cleanPlateTitle,
-  compressPageRanges,
   escapeHtml,
   formatArchivalDate,
   formatBindingProse,
   formatCoordinates,
   formatPaperStockProse,
   pluralize,
-  restoreNordicPlaceDiacritics,
   toRomanUpper,
-  trimTextToClauseBoundary,
   typographize,
-} from '../bookFormatting.js';
-import { buildBookInteriorCss, renderBookCoverHtml } from '../bookStyles.js';
+} from '../bookTypography.js';
 import {
   BOOK_TRIM_PRESETS,
   computeCoverDimensionsOffline,

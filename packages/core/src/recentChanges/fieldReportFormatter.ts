@@ -361,6 +361,8 @@ interface CandidateEventRecord {
   readonly category: string;
   readonly year: number;
   readonly primaryPersonId: string;
+  milestoneStems?: Set<string>;
+  titleTokens?: Set<string>;
 }
 
 function extractYearFromEdtf(raw: unknown): number | null {
@@ -398,6 +400,20 @@ function tokenizeTitle(title: string): Set<string> {
   return new Set(tokens);
 }
 
+function getCandidateMilestoneStems(candidate: CandidateEventRecord): ReadonlySet<string> {
+  if (candidate.milestoneStems === undefined) {
+    candidate.milestoneStems = extractMilestoneStems(candidate.title);
+  }
+  return candidate.milestoneStems;
+}
+
+function getCandidateTitleTokens(candidate: CandidateEventRecord): ReadonlySet<string> {
+  if (candidate.titleTokens === undefined) {
+    candidate.titleTokens = tokenizeTitle(candidate.title);
+  }
+  return candidate.titleTokens;
+}
+
 function jaccardSimilarity(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   if (a.size === 0 || b.size === 0) {
     return 0;
@@ -416,14 +432,67 @@ function areLikelyDuplicateEvents(a: CandidateEventRecord, b: CandidateEventReco
   if (a.category.length > 0 && a.category === b.category) {
     return true;
   }
-  const stemsA = extractMilestoneStems(a.title);
-  const stemsB = extractMilestoneStems(b.title);
+  const stemsA = getCandidateMilestoneStems(a);
+  const stemsB = getCandidateMilestoneStems(b);
   for (const stem of stemsA) {
     if (stemsB.has(stem)) {
       return true;
     }
   }
-  return jaccardSimilarity(tokenizeTitle(a.title), tokenizeTitle(b.title)) >= 0.6;
+  return jaccardSimilarity(getCandidateTitleTokens(a), getCandidateTitleTokens(b)) >= 0.6;
+}
+
+function toCandidateFromBundleEvent(ev: ArchiveBundle['events'][number]): CandidateEventRecord | null {
+  if (ev.scope !== 'personal' && ev.scope !== 'family') {
+    return null;
+  }
+  const year = ev.year ?? extractYearFromEdtf(ev.edtf_date);
+  const primaryPersonId = ev.participants[0]?.person_id;
+  if (year === null || !primaryPersonId) {
+    return null;
+  }
+  return {
+    id: ev.id,
+    title: ev.title || ev.id,
+    category: (ev.category || '').trim().toLowerCase(),
+    year,
+    primaryPersonId,
+  };
+}
+
+function toCandidateFromRevision(rev: RevisionRecord): CandidateEventRecord | null {
+  if (!rev.after_json) {
+    return null;
+  }
+  const scope = rev.after_json['scope'];
+  if (scope !== undefined && scope !== 'personal' && scope !== 'family') {
+    return null;
+  }
+  const year = extractYearFromEdtf(rev.after_json['edtf_date'] ?? rev.after_json['year']);
+  const participants = Array.isArray(rev.after_json['participants']) ? rev.after_json['participants'] : [];
+  const firstParticipant = participants[0];
+  const primaryPersonId =
+    typeof firstParticipant === 'object' &&
+    firstParticipant !== null &&
+    typeof (firstParticipant as Record<string, unknown>)['person_id'] === 'string'
+      ? String((firstParticipant as Record<string, unknown>)['person_id'])
+      : null;
+  if (year === null || !primaryPersonId) {
+    return null;
+  }
+  const title =
+    typeof rev.after_json['title'] === 'string' && rev.after_json['title'].trim().length > 0
+      ? rev.after_json['title'].trim()
+      : rev.entity_id;
+  const category =
+    typeof rev.after_json['category'] === 'string' ? rev.after_json['category'].trim().toLowerCase() : '';
+  return {
+    id: rev.entity_id,
+    title,
+    category,
+    year,
+    primaryPersonId,
+  };
 }
 
 /**
@@ -433,29 +502,30 @@ export function detectDuplicateEventWarnings(
   groups: readonly FeedGroupLike[],
   bundle: ArchiveBundle | null
 ): Map<string, readonly DuplicateEventWarning[]> {
-  const candidatesById = new Map<string, CandidateEventRecord>();
-  const peopleById = new Map<string, { fullName: string; slug: string }>();
+  const touchedEventIds = new Set<string>();
+  for (const group of groups) {
+    for (const rev of group.revisions) {
+      if (rev.entity_type === 'event' && (rev.action === 'create' || rev.action === 'update')) {
+        touchedEventIds.add(rev.entity_id);
+      }
+    }
+  }
+
+  if (touchedEventIds.size === 0) {
+    return new Map();
+  }
+
+  const activeCandidatesById = new Map<string, CandidateEventRecord>();
 
   if (bundle) {
-    for (const p of bundle.people) {
-      peopleById.set(p.id, { fullName: p.full_name, slug: p.slug });
-    }
     for (const ev of bundle.events) {
-      if (ev.scope !== 'personal' && ev.scope !== 'family') {
+      if (!touchedEventIds.has(ev.id)) {
         continue;
       }
-      const year = ev.year ?? extractYearFromEdtf(ev.edtf_date);
-      const primaryPersonId = ev.participants[0]?.person_id;
-      if (year === null || !primaryPersonId) {
-        continue;
+      const candidate = toCandidateFromBundleEvent(ev);
+      if (candidate) {
+        activeCandidatesById.set(ev.id, candidate);
       }
-      candidatesById.set(ev.id, {
-        id: ev.id,
-        title: ev.title || ev.id,
-        category: (ev.category || '').trim().toLowerCase(),
-        year,
-        primaryPersonId,
-      });
     }
   }
 
@@ -464,45 +534,67 @@ export function detectDuplicateEventWarnings(
       if (rev.entity_type !== 'event' || (rev.action !== 'create' && rev.action !== 'update')) {
         continue;
       }
-      if (candidatesById.has(rev.entity_id) || !rev.after_json) {
+      if (activeCandidatesById.has(rev.entity_id)) {
         continue;
       }
-      const scope = rev.after_json['scope'];
-      if (scope !== undefined && scope !== 'personal' && scope !== 'family') {
+      const candidate = toCandidateFromRevision(rev);
+      if (candidate) {
+        activeCandidatesById.set(rev.entity_id, candidate);
+      }
+    }
+  }
+
+  if (activeCandidatesById.size === 0) {
+    return new Map();
+  }
+
+  const activeBucketKeys = new Set<string>();
+  const activePersonIds = new Set<string>();
+  for (const candidate of activeCandidatesById.values()) {
+    activeBucketKeys.add(`${candidate.primaryPersonId}:${candidate.year}`);
+    activePersonIds.add(candidate.primaryPersonId);
+  }
+
+  const peopleById = new Map<string, { fullName: string; slug: string }>();
+
+  if (bundle) {
+    for (const ev of bundle.events) {
+      if (touchedEventIds.has(ev.id)) {
         continue;
       }
-      const year = extractYearFromEdtf(rev.after_json['edtf_date'] ?? rev.after_json['year']);
-      const participants = Array.isArray(rev.after_json['participants'])
-        ? rev.after_json['participants']
-        : [];
-      const firstParticipant = participants[0];
-      const primaryPersonId =
-        typeof firstParticipant === 'object' &&
-        firstParticipant !== null &&
-        typeof (firstParticipant as Record<string, unknown>)['person_id'] === 'string'
-          ? String((firstParticipant as Record<string, unknown>)['person_id'])
-          : null;
-      if (year === null || !primaryPersonId) {
+      if (ev.scope !== 'personal' && ev.scope !== 'family') {
         continue;
       }
-      const title =
-        typeof rev.after_json['title'] === 'string' && rev.after_json['title'].trim().length > 0
-          ? rev.after_json['title'].trim()
-          : rev.entity_id;
-      const category =
-        typeof rev.after_json['category'] === 'string' ? rev.after_json['category'].trim().toLowerCase() : '';
-      candidatesById.set(rev.entity_id, {
-        id: rev.entity_id,
-        title,
-        category,
+      const primaryPersonId = ev.participants[0]?.person_id;
+      if (!primaryPersonId || !activePersonIds.has(primaryPersonId)) {
+        continue;
+      }
+      const year = ev.year ?? extractYearFromEdtf(ev.edtf_date);
+      if (year === null) {
+        continue;
+      }
+      if (!activeBucketKeys.has(`${primaryPersonId}:${year}`)) {
+        continue;
+      }
+      activeCandidatesById.set(ev.id, {
+        id: ev.id,
+        title: ev.title || ev.id,
+        category: (ev.category || '').trim().toLowerCase(),
         year,
         primaryPersonId,
       });
     }
+
+    for (const p of bundle.people) {
+      if (!activePersonIds.has(p.id)) {
+        continue;
+      }
+      peopleById.set(p.id, { fullName: p.full_name, slug: p.slug });
+    }
   }
 
   const buckets = new Map<string, CandidateEventRecord[]>();
-  for (const candidate of candidatesById.values()) {
+  for (const candidate of activeCandidatesById.values()) {
     const bucketKey = `${candidate.primaryPersonId}:${candidate.year}`;
     const existing = buckets.get(bucketKey);
     if (existing) {
@@ -519,10 +611,20 @@ export function detectDuplicateEventWarnings(
     }
     const sorted = bucket.toSorted((a, b) => a.id.localeCompare(b.id));
     for (let i = 0; i < sorted.length; i += 1) {
+      const first = sorted[i];
+      if (!first) {
+        continue;
+      }
+      const firstTouched = touchedEventIds.has(first.id);
       for (let j = i + 1; j < sorted.length; j += 1) {
-        const first = sorted[i];
         const second = sorted[j];
-        if (!first || !second || !areLikelyDuplicateEvents(first, second)) {
+        if (!second) {
+          continue;
+        }
+        if (!firstTouched && !touchedEventIds.has(second.id)) {
+          continue;
+        }
+        if (!areLikelyDuplicateEvents(first, second)) {
           continue;
         }
         const person = peopleById.get(first.primaryPersonId);
@@ -538,6 +640,9 @@ export function detectDuplicateEventWarnings(
           secondTitle: second.title,
         };
         for (const eventId of [first.id, second.id]) {
+          if (!touchedEventIds.has(eventId)) {
+            continue;
+          }
           const list = warningsByEventId.get(eventId);
           if (list) {
             list.push(warning);

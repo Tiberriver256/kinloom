@@ -21,6 +21,12 @@ import {
   type SourceRecord,
 } from '@kinloom/core';
 import {
+  cleanArchivalCaptionText,
+  cleanArchivalProvenance,
+  cleanPersonDisplayName,
+} from '../bookArchivalText.js';
+import { createBookCitationRegistry, formatEvidenceExplainedSource } from '../bookCitations.js';
+import {
   buildSafeAncestralKinshipMaps,
   buildScopedKinshipIndex,
   computeGenerationalModel,
@@ -31,18 +37,9 @@ import {
   prepareBookArchive,
   resolveMediaPersonIds,
 } from '../bookDataModel.js';
-import {
-  cleanArchivalCaptionText,
-  cleanArchivalProvenance,
-  cleanPersonDisplayName,
-  createBookCitationRegistry,
-  formatArchivalDate,
-  formatEvidenceExplainedSource,
-  formatLongProseDate,
-  typographize,
-} from '../bookFormatting.js';
 import { type FocalAnchorCouple, resolveFocalAnchorCouple } from '../bookLineageContext.js';
 import { createMentionMatcher, type MentionMatcher } from '../bookMentionMatcher.js';
+import { formatArchivalDate, formatLongProseDate, typographize } from '../bookTypography.js';
 import { type NgsqSequencingResult, sequenceNgsqBook } from '../ngsqSequencer.js';
 import type { BookEdition } from '../types.js';
 import { resolveBookDigitalArchive, selectFrontispieceFromMediaPool } from './irHelpers.js';

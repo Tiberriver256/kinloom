@@ -1,22 +1,20 @@
+import { extractFacts, extractVital, selectMostSpecificFactPlace } from './gedcomx/facts.js';
 import {
-  collectSourceLocatorCandidates,
   extractArtifactMetadataFields,
-  extractFacts,
-  extractNameFromForm,
-  extractPersonName,
-  extractResourceId,
-  extractVital,
   normalizeMemoriesResponse,
   normalizeMemoryType,
-  normalizePersonResponse,
-  normalizeSourcesResponse,
-  parseStrictAscendancyNumber,
   readBinaryCandidateUrl,
-  resolveSourceTitle,
   selectMemoryArtifactUrl,
   selectMemoryThumbnailUrl,
-  selectMostSpecificFactPlace,
-} from './gedcomxNormalizers.js';
+} from './gedcomx/memories.js';
+import { normalizePersonResponse } from './gedcomx/personAndUser.js';
+import { extractNameFromForm, extractPersonName, extractResourceId } from './gedcomx/primitives.js';
+import {
+  collectSourceLocatorCandidates,
+  normalizeSourcesResponse,
+  parseStrictAscendancyNumber,
+  resolveSourceTitle,
+} from './gedcomx/sourcesAndAncestry.js';
 import {
   cleanCitationText,
   readLocalizedText,
@@ -635,7 +633,7 @@ export function normalizeServiceMemoriesResponse(
   const root = readRecord(payload);
   const data = root ? readRecord(root['data']) : null;
   if (root && readRecordArray(root['sourceDescriptions']).length > 0) {
-    return normalizeMemoriesResponse(root, pid, filterType, limit, env, transport);
+    return normalizeMemoriesResponse({ payload: root, pid, filterType, limit, env, transport });
   }
 
   const rawItems = Array.isArray(payload)

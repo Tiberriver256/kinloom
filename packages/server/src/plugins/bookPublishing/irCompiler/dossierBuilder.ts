@@ -4,20 +4,15 @@ import {
   formatDeceasedLifespan,
   type Person,
 } from '@kinloom/core';
+import { cleanPersonDisplayName } from '../bookArchivalText.js';
 import {
   comparePeopleChronologically,
   extractEdtfYear,
   groupScopedPeopleIntoChapters,
   selectPersonNarratives,
 } from '../bookDataModel.js';
-import {
-  buildPersonIndexName,
-  cleanPersonDisplayName,
-  formatArchivalDate,
-  toRomanLower,
-  toRomanUpper,
-  typographize,
-} from '../bookFormatting.js';
+import { buildPersonIndexName } from '../bookPersonFormatting.js';
+import { formatArchivalDate, toRomanLower, toRomanUpper, typographize } from '../bookTypography.js';
 import { formatRegisterRangeLabel, type NgsqSequencedEntry } from '../ngsqSequencer.js';
 import type { BookIrCompileContext } from './context.js';
 import {

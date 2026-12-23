@@ -7,6 +7,7 @@ import type {
   KinshipRelation,
   Person,
   Place,
+  ResidenceSpan,
 } from '../schemas/entities.js';
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
@@ -17,25 +18,139 @@ const TIER_PRIORITY: Record<ConfidenceTier, number> = {
   Possible: 1,
 };
 
+interface SpatialMatchResult {
+  readonly matched: boolean;
+  readonly distanceMiles: number | null;
+}
+
 interface IndexedPersonalEvent {
   readonly event: ArchiveEvent;
   readonly ancestorSet: ReadonlySet<string>;
+  readonly usesCanonicalPlaceAncestors: boolean;
+}
+
+interface IndexedIntervalEntry<T> {
+  readonly item: T;
+  readonly timeMin: number;
+  readonly timeMax: number;
+  readonly order: number;
+}
+
+interface IntervalTreeNode<T> {
+  readonly entry: IndexedIntervalEntry<T>;
+  readonly timeMin: number;
+  readonly timeMax: number;
+  readonly subtreeMax: number;
+  readonly left: IntervalTreeNode<T> | null;
+  readonly right: IntervalTreeNode<T> | null;
 }
 
 interface CompiledRadarIndex {
   readonly eventsRef: ArchiveBundle['events'];
   readonly eventsLength: number;
   readonly spansRef: ArchiveBundle['residence_spans'];
+  readonly spansLength: number;
   readonly kinshipRef: ArchiveBundle['kinship'];
   readonly kinshipLength: number;
   readonly ancestorsRef: ArchiveBundle['place_ancestors'];
   readonly directByFrom: ReadonlyMap<string, ReadonlyMap<string, KinshipRelation>>;
   readonly parentsByChild: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly personalAndFamilyEvents: readonly IndexedPersonalEvent[];
+  readonly eventIntervalRoot: IntervalTreeNode<IndexedPersonalEvent> | null;
+  readonly spanIntervalRoot: IntervalTreeNode<ResidenceSpan> | null;
   readonly ancestorSetByPlaceId: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 const radarIndexCache = new WeakMap<ArchiveBundle, CompiledRadarIndex>();
+
+function buildTemporalIntervalIndex<T>(
+  rawEntries: readonly IndexedIntervalEntry<T>[]
+): IntervalTreeNode<T> | null {
+  if (rawEntries.length === 0) {
+    return null;
+  }
+
+  const entries = [...rawEntries].sort((a, b) => a.timeMin - b.timeMin || a.order - b.order);
+
+  const buildNode = (lo: number, hi: number): IntervalTreeNode<T> | null => {
+    if (lo > hi) {
+      return null;
+    }
+    const mid = (lo + hi) >> 1;
+    const entry = entries[mid];
+    if (!entry) {
+      return null;
+    }
+    const left = buildNode(lo, mid - 1);
+    const right = buildNode(mid + 1, hi);
+    const subtreeMax = Math.max(
+      entry.timeMax,
+      left ? left.subtreeMax : Number.NEGATIVE_INFINITY,
+      right ? right.subtreeMax : Number.NEGATIVE_INFINITY
+    );
+    return {
+      entry,
+      timeMin: entry.timeMin,
+      timeMax: entry.timeMax,
+      subtreeMax,
+      left,
+      right,
+    };
+  };
+
+  return buildNode(0, entries.length - 1);
+}
+
+function queryTemporalIntervalIndex<T>(
+  root: IntervalTreeNode<T> | null,
+  queryMin: number,
+  queryMax: number
+): IndexedIntervalEntry<T>[] {
+  const results: IndexedIntervalEntry<T>[] = [];
+  if (!root) {
+    return results;
+  }
+
+  const stack: IntervalTreeNode<T>[] = [root];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (node.subtreeMax < queryMin) {
+      continue;
+    }
+    if (node.right && node.timeMin <= queryMax && node.right.subtreeMax >= queryMin) {
+      stack.push(node.right);
+    }
+    if (node.timeMin <= queryMax && node.timeMax >= queryMin) {
+      results.push(node.entry);
+    }
+    if (node.left && node.left.subtreeMax >= queryMin) {
+      stack.push(node.left);
+    }
+  }
+
+  if (results.length > 1) {
+    results.sort((a, b) => a.order - b.order);
+  }
+  return results;
+}
+
+function resolveEventAncestorSet(
+  anc: readonly string[] | undefined,
+  canonicalSet: ReadonlySet<string> | undefined
+): { ancestorSet: ReadonlySet<string>; usesCanonicalPlaceAncestors: boolean } {
+  if (!anc || anc.length === 0) {
+    return {
+      ancestorSet: EMPTY_STRING_SET,
+      usesCanonicalPlaceAncestors: !canonicalSet || canonicalSet.size === 0,
+    };
+  }
+  if (canonicalSet && canonicalSet.size === anc.length) {
+    const deduped = new Set(anc);
+    if (deduped.size === canonicalSet.size && anc.every((id) => canonicalSet.has(id))) {
+      return { ancestorSet: canonicalSet, usesCanonicalPlaceAncestors: true };
+    }
+    return { ancestorSet: deduped, usesCanonicalPlaceAncestors: false };
+  }
+  return { ancestorSet: new Set(anc), usesCanonicalPlaceAncestors: false };
+}
 
 function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
   const directByFrom = new Map<string, Map<string, KinshipRelation>>();
@@ -60,18 +175,6 @@ function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
     }
   }
 
-  const personalAndFamilyEvents: IndexedPersonalEvent[] = [];
-
-  for (const ev of bundle.events) {
-    if (ev.scope === 'personal' || ev.scope === 'family') {
-      const anc = ev.place_ancestors;
-      personalAndFamilyEvents.push({
-        event: ev,
-        ancestorSet: anc && anc.length > 0 ? new Set(anc) : EMPTY_STRING_SET,
-      });
-    }
-  }
-
   const ancestorSetByPlaceId = new Map<string, ReadonlySet<string>>();
   if (bundle.place_ancestors) {
     for (const [placeId, ancestors] of Object.entries(bundle.place_ancestors)) {
@@ -79,16 +182,58 @@ function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
     }
   }
 
+  const indexedEvents: IndexedIntervalEntry<IndexedPersonalEvent>[] = [];
+  for (let i = 0; i < bundle.events.length; i += 1) {
+    const ev = bundle.events[i];
+    if (!ev || (ev.scope !== 'personal' && ev.scope !== 'family')) {
+      continue;
+    }
+    if (ev.time_min === null || ev.time_max === null) {
+      continue;
+    }
+    const canonicalSet = ev.place_id ? ancestorSetByPlaceId.get(ev.place_id) : undefined;
+    const { ancestorSet, usesCanonicalPlaceAncestors } = resolveEventAncestorSet(
+      ev.place_ancestors,
+      canonicalSet
+    );
+    indexedEvents.push({
+      item: {
+        event: ev,
+        ancestorSet,
+        usesCanonicalPlaceAncestors,
+      },
+      timeMin: ev.time_min,
+      timeMax: ev.time_max,
+      order: i,
+    });
+  }
+
+  const indexedSpans: IndexedIntervalEntry<ResidenceSpan>[] = [];
+  for (let i = 0; i < bundle.residence_spans.length; i += 1) {
+    const span = bundle.residence_spans[i];
+    if (!span || typeof span.time_min !== 'number' || typeof span.time_max !== 'number') {
+      continue;
+    }
+    indexedSpans.push({
+      item: span,
+      timeMin: span.time_min,
+      timeMax: span.time_max,
+      order: i,
+    });
+  }
+
   return {
     eventsRef: bundle.events,
     eventsLength: bundle.events.length,
     spansRef: bundle.residence_spans,
+    spansLength: bundle.residence_spans.length,
     kinshipRef: bundle.kinship,
     kinshipLength: bundle.kinship.length,
     ancestorsRef: bundle.place_ancestors,
     directByFrom,
     parentsByChild,
-    personalAndFamilyEvents,
+    eventIntervalRoot: buildTemporalIntervalIndex(indexedEvents),
+    spanIntervalRoot: buildTemporalIntervalIndex(indexedSpans),
     ancestorSetByPlaceId,
   };
 }
@@ -100,6 +245,7 @@ function getOrBuildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
     cached.eventsRef === bundle.events &&
     cached.eventsLength === bundle.events.length &&
     cached.spansRef === bundle.residence_spans &&
+    cached.spansLength === bundle.residence_spans.length &&
     cached.kinshipRef === bundle.kinship &&
     cached.kinshipLength === bundle.kinship.length &&
     cached.ancestorsRef === bundle.place_ancestors
@@ -150,7 +296,7 @@ function placesMatchSpatial(
   ancA: readonly string[],
   ancBSet: ReadonlySet<string>,
   placesById: ReadonlyMap<string, Place>
-): { matched: boolean; distanceMiles: number | null } {
+): SpatialMatchResult {
   if (!pA || !pB) {
     return { matched: false, distanceMiles: null };
   }
@@ -181,9 +327,10 @@ function placesMatchSpatial(
 }
 
 function computeCoPresenceWithIndex(
-  bundle: ArchiveBundle,
   index: CompiledRadarIndex,
   activeEvent: ArchiveEvent,
+  activeTimeMin: number,
+  activeTimeMax: number,
   focusedPersonId: string,
   peopleById: ReadonlyMap<string, Person>,
   placesById: ReadonlyMap<string, Place>
@@ -246,58 +393,88 @@ function computeCoPresenceWithIndex(
     registerCandidate(pt.person_id, 'Confirmed', 0, true, activeEvent.place_id, activeEvent.id);
   }
 
-  for (const indexed of index.personalAndFamilyEvents) {
-    const ev = indexed.event;
-    if (ev.id === activeEvent.id) {
-      continue;
-    }
-    if (!intervalsOverlap(activeEvent.time_min, activeEvent.time_max, ev.time_min, ev.time_max, 180)) {
-      continue;
-    }
-    const evPlace = ev.place_id ? placesById.get(ev.place_id) : undefined;
-    const spatial = placesMatchSpatial(
-      activePlace,
-      evPlace,
-      activeAncestors,
-      indexed.ancestorSet,
-      placesById
+  if (activePlace) {
+    const spatialCacheByPlaceId = new Map<string, SpatialMatchResult>();
+    const matchPlaceSpatial = (
+      candidatePlaceId: string,
+      candidateAncSet: ReadonlySet<string>,
+      usePlaceCache: boolean
+    ): SpatialMatchResult => {
+      if (usePlaceCache) {
+        const cached = spatialCacheByPlaceId.get(candidatePlaceId);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const computed = placesMatchSpatial(
+          activePlace,
+          placesById.get(candidatePlaceId),
+          activeAncestors,
+          candidateAncSet,
+          placesById
+        );
+        spatialCacheByPlaceId.set(candidatePlaceId, computed);
+        return computed;
+      }
+      return placesMatchSpatial(
+        activePlace,
+        placesById.get(candidatePlaceId),
+        activeAncestors,
+        candidateAncSet,
+        placesById
+      );
+    };
+
+    const overlappingEvents = queryTemporalIntervalIndex(
+      index.eventIntervalRoot,
+      activeTimeMin - 180,
+      activeTimeMax + 180
     );
-    if (!spatial.matched) {
-      continue;
+    for (const entry of overlappingEvents) {
+      const indexed = entry.item;
+      const ev = indexed.event;
+      if (ev.id === activeEvent.id || !ev.place_id) {
+        continue;
+      }
+      if (!intervalsOverlap(activeTimeMin, activeTimeMax, ev.time_min, ev.time_max, 180)) {
+        continue;
+      }
+      const spatial = matchPlaceSpatial(
+        ev.place_id,
+        indexed.ancestorSet,
+        indexed.usesCanonicalPlaceAncestors
+      );
+      if (!spatial.matched) {
+        continue;
+      }
+
+      const exactTime = intervalsOverlap(activeTimeMin, activeTimeMax, ev.time_min, ev.time_max, 0);
+      const tier: ConfidenceTier = exactTime ? 'Confirmed' : 'Inferred';
+      for (const pt of ev.participants) {
+        const sameHouse = spatial.distanceMiles === 0 && (pt.role === 'household' || pt.role === 'spouse');
+        registerCandidate(pt.person_id, tier, spatial.distanceMiles, sameHouse, ev.place_id, ev.id);
+      }
     }
 
-    const exactTime = intervalsOverlap(
-      activeEvent.time_min,
-      activeEvent.time_max,
-      ev.time_min,
-      ev.time_max,
-      0
-    );
-    const tier: ConfidenceTier = exactTime ? 'Confirmed' : 'Inferred';
-    for (const pt of ev.participants) {
-      const sameHouse = spatial.distanceMiles === 0 && (pt.role === 'household' || pt.role === 'spouse');
-      registerCandidate(pt.person_id, tier, spatial.distanceMiles, sameHouse, ev.place_id, ev.id);
+    const overlappingSpans = queryTemporalIntervalIndex(index.spanIntervalRoot, activeTimeMin, activeTimeMax);
+    for (const entry of overlappingSpans) {
+      const span = entry.item;
+      if (!intervalsOverlap(activeTimeMin, activeTimeMax, span.time_min, span.time_max, 0)) {
+        continue;
+      }
+      const spAncSet = index.ancestorSetByPlaceId.get(span.place_id) ?? EMPTY_STRING_SET;
+      const spatial = matchPlaceSpatial(span.place_id, spAncSet, true);
+      if (!spatial.matched) {
+        continue;
+      }
+      registerCandidate(
+        span.person_id,
+        span.confidence_tier,
+        spatial.distanceMiles,
+        spatial.distanceMiles === 0,
+        span.place_id,
+        span.from_event_id
+      );
     }
-  }
-
-  for (const span of bundle.residence_spans) {
-    if (!intervalsOverlap(activeEvent.time_min, activeEvent.time_max, span.time_min, span.time_max, 0)) {
-      continue;
-    }
-    const spPlace = placesById.get(span.place_id);
-    const spAncSet = index.ancestorSetByPlaceId.get(span.place_id) ?? EMPTY_STRING_SET;
-    const spatial = placesMatchSpatial(activePlace, spPlace, activeAncestors, spAncSet, placesById);
-    if (!spatial.matched) {
-      continue;
-    }
-    registerCandidate(
-      span.person_id,
-      span.confidence_tier,
-      spatial.distanceMiles,
-      spatial.distanceMiles === 0,
-      span.place_id,
-      span.from_event_id
-    );
   }
 
   return [...bestByPerson.values()].toSorted((a, b) => {
@@ -335,7 +512,15 @@ export function computeCoPresenceForEvent(
     return [];
   }
   const index = getOrBuildRadarIndex(bundle);
-  return computeCoPresenceWithIndex(bundle, index, activeEvent, focusedPersonId, peopleById, placesById);
+  return computeCoPresenceWithIndex(
+    index,
+    activeEvent,
+    activeEvent.time_min,
+    activeEvent.time_max,
+    focusedPersonId,
+    peopleById,
+    placesById
+  );
 }
 
 export function getEventsForPerson(bundle: ArchiveBundle, personId: string): ArchiveEvent[] {

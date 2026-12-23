@@ -12,7 +12,8 @@ import {
   formatVolumeRoman,
   renderKinloomMarkPaths,
 } from '@kinloom/core';
-import { formatDisplayRegisterNumber, pluralize } from './bookFormatting.js';
+import { formatDisplayRegisterNumber } from './bookPersonFormatting.js';
+import { pluralize } from './bookTypography.js';
 import { resolvePedigreeSvgTokens, resolveVolumeDisplayTitle } from './typstEmitter.js';
 
 export interface EpubResolvedMediaAsset {

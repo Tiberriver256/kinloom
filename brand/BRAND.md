@@ -3,7 +3,7 @@
 ## Positioning and voice
 
 - **Brand name:** `Kinloom` in prose and headings, `kinloom` in code, package names, and CLI commands.
-- **Primary tagline:** Weave primary sources, places, and family memory into one living archive.
+- **Primary tagline:** Weave original sources, places, and family memory into one living archive.
 - **Short tagline:** Your family's Wikipedia, grounded in primary records.
 - **Family-first rule:** Every deployed family archive leads with the family's own name in the top bar (for example `Alder Family Archive`). Kinloom appears as a quiet footer credit (`Built with Kinloom`).
 

@@ -4,8 +4,9 @@ import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
-import { type ActiveOverflowNavSectionInfo, TopBarAccountTrigger } from './TopBarAccountMenu.js';
+import { TopBarAccountTrigger } from './TopBarAccountTrigger.js';
 import { SearchIcon, ShareIcon, ThemeToggleIcon } from './TopBarIcons.js';
+import type { ActiveOverflowNavSection } from './topBarRouteContext.js';
 
 export interface TopBarCenterActionsProps {
   readonly activeYear: number | null;
@@ -18,7 +19,7 @@ export interface TopBarCenterActionsProps {
   readonly memberLabel: string;
   readonly accountOpen: boolean;
   readonly disclosureMenuId: string;
-  readonly activeOverflowSection: ActiveOverflowNavSectionInfo | null;
+  readonly activeOverflowSection: ActiveOverflowNavSection | null;
   readonly isMobileViewport: boolean;
   readonly accountMenuRef: React.RefObject<HTMLDivElement | null>;
   readonly accountTriggerRef: React.RefObject<HTMLButtonElement | null>;

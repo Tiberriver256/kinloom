@@ -5,7 +5,7 @@ import type {
   AhnentafelSlot,
   BranchLegendEntry,
 } from './bookDataModel.js';
-import { typographize } from './bookFormatting.js';
+import { typographize } from './bookTypography.js';
 import { computeInsideGutterIn, POINTS_PER_INCH } from './geometry.js';
 import type { BookTrimPresetId } from './types.js';
 

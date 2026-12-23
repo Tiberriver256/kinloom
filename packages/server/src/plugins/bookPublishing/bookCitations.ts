@@ -1,0 +1,324 @@
+import type { SourceRecord } from '@kinloom/core';
+import { escapeHtml, typographize } from './bookTypography.js';
+
+// Hoisted CMOS / Evidence Explained italicized book, serial, and database title patterns
+const TITLE_ITALIC_PATTERNS: readonly RegExp[] = [
+  /History of (?:the Town of Hingham(?:, Massachusetts)?|Fayette County, Kentucky)/g,
+  /The General Armory of England, Scotland, Ireland, and Wales/g,
+  /The Paternity of Abraham Lincoln/g,
+  /Nancy Hanks: The Story of Abraham Lincoln’s Mother/g,
+  /(?<=Caroline Hanks Hitchcock,\s+)Nancy Hanks(?=\s*\(\d{4}\))/g,
+  /Evening Star(?!\s+Newspaper\s+Co\.)/g,
+  /Chronicling America/g,
+  /New York Times/g,
+  /Illinois State Journal/g,
+  /Sangamo Journal/g,
+  /Chicago Tribune/g,
+  /Lincoln Lore/g,
+  /Vital Records of (?:Hingham|Scituate, Massachusetts, to the Year 1850)/g,
+  /Register of Deeds/g,
+  /The Rariden Story/g,
+  /Bullitt County Marriages\s+1797[–-]1872/g,
+];
+
+const TITLE_ITALIC_LITERALS: readonly string[] = [
+  'Internet Archive',
+  'Find a Grave',
+  'FamilySearch',
+  'Newspapers.com',
+];
+
+const BOOK_IMPRINT_TITLE_RE =
+  /(,\s+)([A-Z][^,;()<>]{5,89}?)(\s+\((?!negative\s+search)[^()]*?:[^()]*?\d{4}[^()]*?\))/g;
+
+function cleanOrphanedCitationSlashes(value: string): string {
+  return value
+    .replace(/\s*\(\s*©\s*\/\s*\.?\s*$/g, '')
+    .replace(/\s+\/\s*(?=[,.;:)\]]|$)/g, '')
+    .replace(/\s+([,.;:])/g, '$1')
+    .trim();
+}
+
+/**
+ * Formats an archival SourceRecord into CMOS / Evidence Explained bibliographic prose
+ * (removing raw middot dumps, nested double parentheses, and duplicate repository names).
+ */
+export function formatEvidenceExplainedSource(
+  src: SourceRecord,
+  asHtml = false
+): { readonly text: string; readonly html: string } {
+  let rawCitation = cleanOrphanedCitationSlashes(
+    typographize(src.citation.trim()).replace(/\.+$/, '').replace(/”,/g, ',”')
+  );
+  // Convert remaining ASCII numeric page/line/year ranges to proper en-dashes while preserving URLs/DOIs/ARKs
+  rawCitation = rawCitation.replace(/(?<![/:A-Za-z0-9._-])(\d+)-(\d+)(?![/:A-Za-z0-9._-])/g, '$1–$2');
+  // Expand postal abbreviation in imprint (e.g., Shepherdsville, KY: -> Shepherdsville, Kentucky:)
+  rawCitation = rawCitation.replace(/,\s*KY:/g, ', Kentucky:');
+  // Correct NARA Record Group 64 -> Record Group 29 on U.S. Federal Census citations
+  if (/federal\s+census|united\s+states\s+census|\b1[789]\d0\s+u\.?s\.?\s+census/i.test(rawCitation)) {
+    rawCitation = rawCitation.replace(/Record Group\s+64\b/gi, 'Record Group 29');
+  }
+  // Collapse accidental duplicate repository echoes inside raw citation strings (e.g. Library of Virginia)
+  rawCitation = rawCitation.replace(/(Library of Virginia)([^.]*?)[,;]\s*Library of Virginia/gi, '$1$2');
+  const parts: string[] = [rawCitation];
+
+  const lowerCit = rawCitation.toLowerCase();
+  const rawExtras: string[] = [];
+  if (src.author?.trim()) {
+    const authTrim = src.author.trim();
+    if (!lowerCit.includes(authTrim.toLowerCase())) {
+      rawExtras.push(typographize(authTrim));
+    }
+  }
+  if (src.publisher?.trim()) {
+    const pubTrim = src.publisher.trim();
+    const pubLow = pubTrim.toLowerCase();
+    // Retain municipal/society publishers when their name only appeared inside a book title ("History of the Town of Hingham...")
+    const onlyInBookTitle =
+      lowerCit.includes(`history of the ${pubLow}`) &&
+      lowerCit.indexOf(pubLow) === lowerCit.indexOf(`history of the ${pubLow}`) + 'history of the '.length;
+    if (!lowerCit.includes(pubLow) || onlyInBookTitle) {
+      rawExtras.push(typographize(pubTrim));
+    }
+  }
+  if (src.repository?.trim()) {
+    const repoTrim = src.repository.trim();
+    if (!lowerCit.includes(repoTrim.toLowerCase())) {
+      rawExtras.push(typographize(repoTrim));
+    }
+  }
+
+  // Deduplicate repeated institutional prefixes across base citation and author/publisher/repository clauses
+  // while preserving NARA Series NAIDs, microfilm M/T roll locators, and repository cities/divisions.
+  const basePart = parts[0] ?? '';
+  const dedupedParts: string[] = [basePart];
+  const baseLower = basePart.toLowerCase();
+  if (rawExtras.length > 0) {
+    const cleanedExtras: string[] = [];
+    for (const rawEx of rawExtras) {
+      let ex = cleanOrphanedCitationSlashes(rawEx.trim());
+      if (!ex) continue;
+
+      // Normalize "Library of Congress, Abraham Lincoln papers..." -> "Abraham Lincoln Papers..." when LoC follows in repository
+      if (
+        /^Library of Congress,\s*Abraham Lincoln papers/i.test(ex) &&
+        rawExtras.some((other) => /Library of Congress\s+Manuscript Division/i.test(other))
+      ) {
+        ex = ex
+          .replace(/^Library of Congress,\s*/i, '')
+          .replace(/Abraham Lincoln papers/i, 'Abraham Lincoln Papers');
+      }
+      // Normalize "Chronicling America, Library of Congress" + "Library of Congress Serial..." -> "Chronicling America"
+      if (
+        /^Chronicling America,\s*Library of Congress$/i.test(ex) &&
+        rawExtras.some((other) => /Library of Congress\s+Serial/i.test(other))
+      ) {
+        ex = 'Chronicling America';
+      }
+      // Strip "NEHGS," acronym echo when full "New England Historic Genealogical Society" is already present
+      if (
+        /^NEHGS,\s*/i.test(ex) &&
+        (baseLower.includes('new england historic genealogical society') ||
+          cleanedExtras.some((p) => p.toLowerCase().includes('new england historic genealogical society')))
+      ) {
+        ex = ex.replace(/^NEHGS,\s*/i, '').trim();
+      }
+
+      // Handle NARA parenthetical publisher + NARA repository pairs cleanly without losing Series NAIDs or city
+      const naraParenMatch =
+        /^National Archives(?: and Records Administration|\s*\(NARA\))?\s*\(([^)]+)\)$/i.exec(ex);
+      if (naraParenMatch?.[1] && naraParenMatch[1].trim().toUpperCase() !== 'NARA') {
+        const novelBits = naraParenMatch[1]
+          .split(/,\s*/)
+          .map((b) => b.trim())
+          .filter((b) => b.length > 0 && !baseLower.includes(b.toLowerCase()));
+        if (baseLower.includes('national archives') || baseLower.includes('nara')) {
+          ex =
+            novelBits.length > 0
+              ? baseLower.includes('national archives')
+                ? novelBits.join(', ')
+                : `National Archives and Records Administration (${novelBits.join(', ')})`
+              : baseLower.includes('national archives')
+                ? ''
+                : 'National Archives and Records Administration';
+        } else {
+          ex =
+            novelBits.length > 0
+              ? `National Archives and Records Administration (${novelBits.join(', ')})`
+              : 'National Archives and Records Administration';
+        }
+      } else if (
+        /^National Archives(?: and Records Administration)?(?:\s*\(NARA\))?(?:,\s*(.+))?$/i.test(ex)
+      ) {
+        const cityMatch =
+          /^National Archives(?: and Records Administration)?(?:\s*\(NARA\))?(?:,\s*(.+))?$/i.exec(ex);
+        const hasNaraAlready =
+          baseLower.includes('national archives') ||
+          cleanedExtras.some((p) => p.toLowerCase().includes('national archives'));
+        if (hasNaraAlready) {
+          ex = cityMatch?.[1]?.trim() ?? '';
+        }
+      }
+
+      const isOnlyInBookTitle = (needleLow: string): boolean =>
+        (baseLower.includes(`history of the ${needleLow}`) &&
+          baseLower.indexOf(needleLow) ===
+            baseLower.indexOf(`history of the ${needleLow}`) + 'history of the '.length) ||
+        (baseLower.includes(`history of ${needleLow}`) &&
+          baseLower.indexOf(needleLow) ===
+            baseLower.indexOf(`history of ${needleLow}`) + 'history of '.length);
+
+      // Strip leading institutional prefix if already present in baseLower OR an earlier cleanedExtras item
+      const commaIdx = ex.indexOf(',');
+      if (commaIdx > 4 && !isOnlyInBookTitle(ex.toLowerCase())) {
+        const instPrefix = ex.slice(0, commaIdx).trim();
+        const instLow = instPrefix.toLowerCase();
+        const prefixAlreadyPresent =
+          instLow.length >= 8 &&
+          !isOnlyInBookTitle(instLow) &&
+          (baseLower.includes(instLow) ||
+            cleanedExtras.some((prev) => prev.toLowerCase().startsWith(instLow)));
+        if (prefixAlreadyPresent) {
+          ex = ex.slice(commaIdx + 1).trim();
+        }
+      }
+
+      if (!ex) continue;
+      const exLow = ex.toLowerCase();
+      if (baseLower.includes(exLow) && !isOnlyInBookTitle(exLow)) {
+        continue;
+      }
+
+      const hasBoundaryOverlap = (shorter: string, longer: string): boolean =>
+        longer === shorter ||
+        longer.startsWith(`${shorter},`) ||
+        longer.startsWith(`${shorter};`) ||
+        longer.startsWith(`${shorter} (`) ||
+        longer.endsWith(`, ${shorter}`);
+
+      const existingIdx = cleanedExtras.findIndex((prev) => {
+        const pLow = prev.toLowerCase();
+        return hasBoundaryOverlap(pLow, exLow) || hasBoundaryOverlap(exLow, pLow);
+      });
+      if (existingIdx >= 0) {
+        const prev = cleanedExtras[existingIdx] ?? '';
+        if (ex.length > prev.length) {
+          cleanedExtras[existingIdx] = ex;
+        }
+      } else {
+        cleanedExtras.push(ex);
+      }
+    }
+    if (cleanedExtras.length > 0) {
+      dedupedParts.push(cleanedExtras.join(', '));
+    }
+  }
+  const text = `${cleanOrphanedCitationSlashes(dedupedParts.join('; ').replace(/\.+$/, ''))}.`;
+
+  if (!asHtml) {
+    return { text, html: text };
+  }
+
+  // Italicize known book/newspaper titles in HTML output for CMOS fidelity
+  let html = escapeHtml(text);
+  for (const pat of TITLE_ITALIC_PATTERNS) {
+    html = html.replace(pat, (m) => `<em>${m}</em>`);
+  }
+  for (const title of TITLE_ITALIC_LITERALS) {
+    html = html.replaceAll(title, `<em>${title}</em>`);
+  }
+  // General CMOS book-title rule: italicize capitalized titles immediately preceding a parenthetical imprint "(City: Publisher, Year)"
+  html = html.replace(BOOK_IMPRINT_TITLE_RE, (_m, pre: string, title: string, imprint: string) =>
+    title.includes('<em>') ? `${pre}${title}${imprint}` : `${pre}<em>${title.trim()}</em>${imprint}`
+  );
+
+  return { text, html };
+}
+
+/**
+ * Detects unverified demo/draft stub sources so they are never printed as authoritative
+ * museum-grade endnotes.
+ */
+export function isDraftPlaceholderSource(src: SourceRecord): boolean {
+  const combined = `${src.citation} ${src.author ?? ''} ${src.repository ?? ''}`.toLowerCase();
+  return (
+    combined.includes('compiled demo tree') ||
+    combined.includes('local research queue') ||
+    combined.includes('pending primary verification')
+  );
+}
+
+export interface BookCitationRegistry {
+  readonly canonicalSourceKey: (src: SourceRecord) => string;
+  readonly registerSource: (sourceId: string) => number | null;
+  readonly citedSourceNumbers: ReadonlyMap<string, number>;
+  readonly citedSourcesOrdered: readonly SourceRecord[];
+}
+
+export interface CreateBookCitationRegistryParams {
+  readonly sourceById: ReadonlyMap<string, SourceRecord>;
+  readonly getFormattedSource?: ((src: SourceRecord) => { readonly text: string }) | undefined;
+}
+
+/**
+ * Creates a citation deduplication and numbering registry for Evidence Explained endnotes.
+ * Filters out draft placeholder sources, normalizes NAID image and Internet Archive leaf
+ * identifiers to canonical keys, and keeps the longest formatted citation when duplicate
+ * source records collapse to the same canonical key.
+ */
+export function createBookCitationRegistry(params: CreateBookCitationRegistryParams): BookCitationRegistry {
+  const { sourceById } = params;
+  const getFormattedSource =
+    params.getFormattedSource ?? ((src: SourceRecord) => formatEvidenceExplainedSource(src, false));
+
+  const citedSourceNumbers = new Map<string, number>();
+  const citedSourceNumByCanonicalKey = new Map<string, number>();
+  const citedSourcesOrdered: SourceRecord[] = [];
+
+  const canonicalSourceKey = (src: SourceRecord): string => {
+    const formatted = getFormattedSource(src).text.toLowerCase().replace(/\s+/g, ' ').trim();
+    const naidImg = /naid\s+(\d+)[^;.]*image\s+(\d+)/i.exec(formatted);
+    if (naidImg?.[1] && naidImg[2]) {
+      return `naid:${naidImg[1]}:img:${naidImg[2]}`;
+    }
+    const iaLeaf = /\(([a-z0-9]{8,})\)/i.exec(formatted);
+    const leafNum = /leaf\s+(n?\d+)/i.exec(formatted);
+    if (iaLeaf?.[1] && leafNum?.[1]) {
+      return `ia:${iaLeaf[1]}:leaf:${leafNum[1]}`;
+    }
+    return formatted;
+  };
+
+  const registerSource = (sourceId: string): number | null => {
+    const src = sourceById.get(sourceId);
+    if (!src || isDraftPlaceholderSource(src)) {
+      return null;
+    }
+    const existing = citedSourceNumbers.get(sourceId);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const key = canonicalSourceKey(src);
+    const dupNum = citedSourceNumByCanonicalKey.get(key);
+    if (dupNum !== undefined) {
+      citedSourceNumbers.set(sourceId, dupNum);
+      const prevSrc = citedSourcesOrdered[dupNum - 1];
+      if (prevSrc && getFormattedSource(src).text.length > getFormattedSource(prevSrc).text.length) {
+        citedSourcesOrdered[dupNum - 1] = src;
+      }
+      return dupNum;
+    }
+    const next = citedSourcesOrdered.length + 1;
+    citedSourceNumbers.set(sourceId, next);
+    citedSourceNumByCanonicalKey.set(key, next);
+    citedSourcesOrdered.push(src);
+    return next;
+  };
+
+  return {
+    canonicalSourceKey,
+    registerSource,
+    citedSourceNumbers,
+    citedSourcesOrdered,
+  };
+}

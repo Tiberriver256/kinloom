@@ -7,8 +7,8 @@ import type {
   KinloomSiteConfig,
   Person,
 } from '@kinloom/core';
+import { cleanPersonDisplayName } from './bookArchivalText.js';
 import { extractEdtfYear } from './bookDataModel.js';
-import { cleanPersonDisplayName } from './bookFormatting.js';
 
 export interface FocalAnchorCouple {
   readonly primary: Person;

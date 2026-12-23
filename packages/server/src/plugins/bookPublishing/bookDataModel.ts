@@ -11,13 +11,9 @@ import {
   resolveEffectiveLiving,
   type SourceRecord,
 } from '@kinloom/core';
-import {
-  cleanPersonDisplayName,
-  formatInlineProofCaption,
-  type RenderedNarrativeBlock,
-  restoreNordicPlaceDiacritics,
-  typographize,
-} from './bookFormatting.js';
+import { cleanPersonDisplayName, restoreNordicPlaceDiacritics } from './bookArchivalText.js';
+import { formatInlineProofCaption, type RenderedNarrativeBlock } from './bookMarkdownProofs.js';
+import { typographize } from './bookTypography.js';
 import { type RedactedBookArchive, runBookPrivacyGate } from './privacyGate.js';
 import type { BookEdition } from './types.js';
 

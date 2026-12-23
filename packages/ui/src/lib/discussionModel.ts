@@ -401,27 +401,6 @@ export function summarizeDiscussionCounts(threads: readonly DiscussionThread[]):
   };
 }
 
-export function formatCalloutSummaryText(counts: DiscussionSummaryCounts): string {
-  const parts: string[] = [];
-  if (counts.commentCount > 0) {
-    parts.push(`${counts.commentCount} family ${counts.commentCount === 1 ? 'comment' : 'comments'}`);
-  }
-  if (counts.openResearchCount > 0) {
-    parts.push(
-      `${counts.openResearchCount} open research ${counts.openResearchCount === 1 ? 'request' : 'requests'}`
-    );
-  }
-  if (parts.length === 0 && counts.answeredResearchCount > 0) {
-    parts.push(
-      `${counts.answeredResearchCount} answered research ${counts.answeredResearchCount === 1 ? 'request' : 'requests'}`
-    );
-  }
-  if (parts.length === 0) {
-    return 'Have a memory or question about this record?';
-  }
-  return parts.join(' · ');
-}
-
 export function buildDiscussionEntityHref(
   item: Pick<ResearchQueueItem, 'entity_type' | 'entity_slug' | 'entity_id' | 'thread_id'>
 ): string {
