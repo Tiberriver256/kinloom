@@ -10,6 +10,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { StaticDemoDataSource } from '../adapters/staticDemoDataSource.js';
 import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import { ArchiveUiProvider } from '../context/ArchiveUiContext.js';
 import { IndexPage } from '../pages/IndexPage.js';
@@ -1189,6 +1190,100 @@ describe('SubscribeCalendarModal', () => {
         root.unmount();
       });
       container.remove();
+    }
+  });
+
+  it('enables canonical /calendar.ics subscriptions with webcal, Google, Outlook, QR, and category-filtered .ics download on StaticDemoDataSource', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const staticSiteConfig = KinloomSiteConfigSchema.parse({
+      site: {
+        id: 'demo',
+        title: 'Lincoln & Todd Family Archive',
+        familyName: 'Lincoln & Todd',
+        gedcomSourceName: 'KINLOOM_DEMO',
+        description: 'Historical milestones for the Lincoln & Todd archive.',
+        tagline: 'Test archive',
+        canonicalUrl: 'https://archive.example.org/kinloom/demo',
+      },
+    });
+    const staticDs = new StaticDemoDataSource('/kinloom/demo/');
+    const capturedBlobs: Blob[] = [];
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn((blob: Blob) => {
+        capturedBlobs.push(blob);
+        return 'blob:mock-static-cal';
+      }),
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={staticSiteConfig}
+            dataSource={staticDs}
+            initialBundle={makeSampleBundle('public')}
+          >
+            <SubscribeCalendarModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
+      expect(modal).not.toBeNull();
+      expect(modal?.querySelector('[data-testid="calendar-static-export"]')).toBeNull();
+      expect(modal?.textContent).toContain('Subscribe to Family Calendar');
+      expect(modal?.querySelector('[data-testid="qr-code-disclosure"]')).not.toBeNull();
+
+      const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
+      expect(input?.value).toBe('https://archive.example.org/kinloom/demo/calendar.ics');
+
+      const anchors = Array.from(modal?.querySelectorAll('a') ?? []);
+      expect(anchors.find((a) => a.textContent?.includes('Open in Calendar App'))?.getAttribute('href')).toBe(
+        'webcal://archive.example.org/kinloom/demo/calendar.ics'
+      );
+      expect(
+        anchors.find((a) => a.textContent?.includes('Add to Google Calendar'))?.getAttribute('href')
+      ).toContain('calendar.google.com');
+      expect(
+        anchors.find((a) => a.textContent?.includes('Add to Outlook Web'))?.getAttribute('href')
+      ).toContain('outlook.live.com');
+
+      // Toggling category filters updates local .ics download count without adding ?categories= to static feed URL
+      const checkboxes = Array.from(
+        modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []
+      );
+      expect(checkboxes).toHaveLength(3);
+      await act(async () => {
+        checkboxes[1]?.click();
+        checkboxes[2]?.click();
+      });
+      expect(input?.value).toBe('https://archive.example.org/kinloom/demo/calendar.ics');
+
+      const downloadBtn = Array.from(modal?.querySelectorAll('button') ?? []).find((b) =>
+        b.textContent?.includes('Download .ics File')
+      );
+      expect(downloadBtn?.textContent).toContain('1 milestone');
+      await act(async () => {
+        downloadBtn?.click();
+      });
+      expect(capturedBlobs).toHaveLength(1);
+      const icsText = await capturedBlobs[0]!.text();
+      expect(icsText).toContain('REFRESH-INTERVAL;VALUE=DURATION:P1D\r\n');
+      expect(icsText).toContain('X-PUBLISHED-TTL:PT24H\r\n');
+      expect(icsText).toContain('X-WR-CALDESC:Historical milestones for the Lincoln & Todd archive.\r\n');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { value: originalCreateObjectURL, configurable: true });
+      Object.defineProperty(URL, 'revokeObjectURL', { value: originalRevokeObjectURL, configurable: true });
+      await act(async () => {
+        root.unmount();
+      });
     }
   });
 });

@@ -194,6 +194,18 @@ function isCanonicalLinkTag(tagLower: string): boolean {
   return rel.trim().split(/\s+/).includes('canonical');
 }
 
+function isRssAlternateLinkTag(tagLower: string): boolean {
+  const attrs = parseTagAttributesLower(tagLower, 5);
+  const rel = attrs.get('rel');
+  const typeAttr = attrs.get('type');
+  if (!rel || !typeAttr) {
+    return false;
+  }
+  const relTokens = rel.trim().split(/\s+/);
+  const mime = typeAttr.split(';', 1)[0]?.trim() ?? '';
+  return relTokens.includes('alternate') && mime === 'application/rss+xml';
+}
+
 function isJsonLdScriptTag(tagLower: string): boolean {
   const attrs = parseTagAttributesLower(tagLower, 7);
   const typeAttr = attrs.get('type');
@@ -250,7 +262,8 @@ function stripExistingOgAndTitleTags(innerHead: string): string {
         search = lt + 5;
         continue;
       }
-      if (isCanonicalLinkTag(lower.slice(lt, tagGt + 1))) {
+      const tagSlice = lower.slice(lt, tagGt + 1);
+      if (isCanonicalLinkTag(tagSlice) || isRssAlternateLinkTag(tagSlice)) {
         removeEnd = tagGt + 1;
       } else {
         search = tagGt + 1;
@@ -484,25 +497,38 @@ function buildCanonicalQueryString(
   return qs ? `?${qs}` : '';
 }
 
+export interface RssFeedDiscoveryLink {
+  readonly href: string;
+  readonly title: string;
+}
+
 export function renderRouteOgHeadTags(params: {
   readonly metadata: RouteOgMetadata;
   readonly siteName: string;
   readonly canonicalUrl: string;
   readonly absoluteImageUrl: string;
   readonly jsonLd?: Record<string, unknown> | null | undefined;
+  readonly rssFeed?: RssFeedDiscoveryLink | null | undefined;
 }): string {
-  const { metadata, siteName, canonicalUrl, absoluteImageUrl, jsonLd } = params;
+  const { metadata, siteName, canonicalUrl, absoluteImageUrl, jsonLd, rssFeed } = params;
   const title = escapeXml(metadata.title);
   const description = escapeXml(metadata.description);
   const escapedSiteName = escapeXml(siteName);
   const escapedUrl = escapeXml(canonicalUrl);
   const escapedImage = escapeXml(absoluteImageUrl);
   const escapedAlt = escapeXml(metadata.imageAlt);
+  const rssHref = !metadata.redacted ? rssFeed?.href.trim() : '';
+  const rssTitle = rssFeed?.title.trim() || `${siteName} Podcast`;
 
   const lines = [
     `    <title>${title}</title>`,
     `    <meta name="description" content="${description}" />`,
     `    <link rel="canonical" href="${escapedUrl}" />`,
+    ...(rssHref
+      ? [
+          `    <link rel="alternate" type="application/rss+xml" title="${escapeXml(rssTitle)}" href="${escapeXml(rssHref)}" />`,
+        ]
+      : []),
     `    <meta property="og:site_name" content="${escapedSiteName}" />`,
     `    <meta property="og:title" content="${title}" />`,
     `    <meta property="og:description" content="${description}" />`,
@@ -802,6 +828,14 @@ export async function resolveRouteHeadTagsBlock(params: {
     });
   }
 
+  const publicRssFeed: RssFeedDiscoveryLink | null =
+    mode === 'public'
+      ? {
+          href: toAbsoluteOriginUrl(canonicalOrigin, '/api/podcast/feed.xml'),
+          title: `${siteConfig.site.title.trim() || spec.siteName} Podcast`,
+        }
+      : null;
+
   if (!route) {
     const genericMeta = resolveRouteOgMetadata({
       siteConfig,
@@ -814,6 +848,7 @@ export async function resolveRouteHeadTagsBlock(params: {
       siteName: spec.siteName,
       canonicalUrl: unmappedCanonicalUrl,
       absoluteImageUrl: unmappedImageUrl,
+      rssFeed: publicRssFeed,
       jsonLd: buildRouteJsonLd({
         siteConfig,
         route: { kind: 'site' },
@@ -1012,6 +1047,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     siteName: spec.siteName,
     canonicalUrl,
     absoluteImageUrl,
+    rssFeed: metadata.redacted ? null : publicRssFeed,
     jsonLd,
   });
 }

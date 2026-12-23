@@ -4,6 +4,7 @@ import { lazyImport } from '../../components/lazyImport.js';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { resolvePodcastFeedSupport } from '../../lib/feedSupport.js';
 import { formatDurationSeconds } from '../../lib/formatDuration.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import { type ActiveNarrativeAudioTrack, useNarrativeAudio } from './audioContext.js';
@@ -103,7 +104,10 @@ export const NarrativeAudioMarginBar: React.FC<{
     return null;
   }
 
-  const supportsPodcastFeeds = Boolean(archiveData?.dataSource.getPodcastToken);
+  const supportsPodcastFeeds = resolvePodcastFeedSupport(
+    archiveData?.dataSource,
+    archiveData?.siteConfig.site.canonicalUrl
+  ).supportsPodcastFeeds;
   const metrics = computeMarginTrackMetrics(audio, track);
   const modeClass = metrics.inNotes ? 'is-notes' : 'is-story';
 
@@ -259,7 +263,10 @@ export const NarrativeAudioDock: React.FC<{
   const { shareFeedback, shareStatus, shareTrackAt } = useAudioShareFeedback(archiveData?.baseUrl);
   const dockRef = useRef<HTMLElement | null>(null);
   const hasActiveTrack = Boolean(audio?.activeTrack);
-  const supportsPodcastFeeds = Boolean(archiveData?.dataSource.getPodcastToken);
+  const supportsPodcastFeeds = resolvePodcastFeedSupport(
+    archiveData?.dataSource,
+    archiveData?.siteConfig.site.canonicalUrl
+  ).supportsPodcastFeeds;
   const isCompactViewport = useSyncExternalStore(
     subscribeCompactDockViewport,
     getCompactDockViewportSnapshot,

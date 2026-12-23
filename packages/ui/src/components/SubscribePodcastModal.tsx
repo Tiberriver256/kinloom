@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
+import { resolvePodcastFeedSupport } from '../lib/feedSupport.js';
 import {
   FeedActionFooter,
   FeedCategorySection,
@@ -81,6 +82,7 @@ const PODCAST_TOKEN_MESSAGES: FeedTokenMessages = {
 
 const SubscribePodcastBody: React.FC<{
   supportsPodcastFeeds: boolean;
+  showKindFilters: boolean;
   requiresSignInForPrivate: boolean;
   onRequestSignIn?: (() => void) | undefined;
   errorMessage: string | null;
@@ -102,6 +104,7 @@ const SubscribePodcastBody: React.FC<{
   onSharePodcastPage: () => void;
 }> = ({
   supportsPodcastFeeds,
+  showKindFilters,
   requiresSignInForPrivate,
   onRequestSignIn,
   errorMessage,
@@ -159,14 +162,16 @@ const SubscribePodcastBody: React.FC<{
         </div>
       )}
 
-      <FeedCategorySection
-        styles={styles}
-        classPrefix="podcast"
-        label="Episode Categories"
-        options={EPISODE_KIND_OPTIONS}
-        selected={selectedKinds}
-        onToggle={onToggleKind}
-      />
+      {showKindFilters && (
+        <FeedCategorySection
+          styles={styles}
+          classPrefix="podcast"
+          label="Episode Categories"
+          options={EPISODE_KIND_OPTIONS}
+          selected={selectedKinds}
+          onToggle={onToggleKind}
+        />
+      )}
 
       <div className={cx(styles, 'podcast-privacy-box')}>
         <p className={cx(styles, 'podcast-privacy-text')}>{privacyNoticeText}</p>
@@ -219,12 +224,13 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
   onClose,
   onRequestSignIn,
 }) => {
-  const { bundle, session, dataSource, baseUrl, siteConfig } = useArchiveData();
+  const { bundle, siteConfig, session, dataSource, baseUrl } = useArchiveData();
   const titleId = useId();
   const inputId = useId();
   const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
 
-  const supportsPodcastFeeds = Boolean(dataSource.getPodcastToken);
+  const podcastSupport = resolvePodcastFeedSupport(dataSource, siteConfig.site.canonicalUrl);
+  const supportsPodcastFeeds = podcastSupport.supportsPodcastFeeds;
   const isSignedInUser = Boolean(session?.authenticated && session.principal_kind === 'user');
   const isPrivateArchive = bundle?.meta.build_mode === 'private';
   const requiresSignInForPrivate = isPrivateArchive && !isSignedInUser;
@@ -265,16 +271,17 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
       ? window.location.origin
       : 'https://archive.example.org';
 
-  const baseFeedUrl = tokenInfo?.feed_url ?? `${fallbackOrigin}/api/podcast/feed.xml`;
+  const baseFeedUrl =
+    tokenInfo?.feed_url ?? podcastSupport.staticPodcastUrl ?? `${fallbackOrigin}/api/podcast/feed.xml`;
   const effectivePrivate = tokenInfo ? tokenInfo.archive_mode === 'private' : isPrivateArchive;
 
   const { httpsUrl, podcastUrl } = useMemo(
     () =>
       buildPodcastFeedUrls({
         baseFeedUrl,
-        kinds: selectedKinds,
+        kinds: podcastSupport.isStaticPodcastFeed ? PODCAST_EPISODE_KINDS : selectedKinds,
       }),
-    [baseFeedUrl, selectedKinds]
+    [baseFeedUrl, podcastSupport.isStaticPodcastFeed, selectedKinds]
   );
 
   const { copied, handleCopyLink } = useCopyFeedLink(
@@ -355,6 +362,7 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
 
         <SubscribePodcastBody
           supportsPodcastFeeds={supportsPodcastFeeds}
+          showKindFilters={!podcastSupport.isStaticPodcastFeed}
           requiresSignInForPrivate={requiresSignInForPrivate}
           onRequestSignIn={onRequestSignIn}
           errorMessage={errorMessage}

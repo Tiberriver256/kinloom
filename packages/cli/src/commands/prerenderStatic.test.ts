@@ -2505,4 +2505,190 @@ describe('kinloom prerender-static command', () => {
     expect(capturedBookSvgs[0]).not.toContain('data:image/');
     expect(capturedBookSvgs[0]).not.toContain('999');
   });
+
+  it('emits canonical /calendar.ics, /podcast.xml, artwork, chapters, transcripts, and RSS discovery links with fail-closed living privacy', async () => {
+    const dir = await makeTempDir('kinloom-prerender-feeds-');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+    const distDir = path.join(dir, 'dist');
+    await mkdir(path.join(distDir, 'media', 'audio'), { recursive: true });
+    await mkdir(path.join(distDir, 'stories'), { recursive: true });
+    await writeFile(
+      path.join(distDir, 'index.html'),
+      SAMPLE_INDEX_HTML.replace(
+        '<title>Old Title</title>',
+        '<title>Old Title</title>\n    <link rel="alternate" type="application/rss+xml" title="Old RSS" href="https://stale.example.com/old.xml" />'
+      ),
+      'utf8'
+    );
+
+    // Create audio files on disk for size hydration
+    await writeFile(path.join(distDir, 'media', 'audio', 'arthur-bio.mp3'), Buffer.alloc(4096, 7));
+    await writeFile(path.join(distDir, 'media', 'audio', 'sidney-living.mp3'), Buffer.alloc(2048, 8));
+    await writeFile(path.join(distDir, 'media', 'audio', 'alder-doc.mp3'), Buffer.alloc(8192, 9));
+
+    // Seed narratives: one deceased bio (with living name in body_md to verify scrubbing) and one living-linked bio
+    await writeFile(
+      path.join(dataDir, 'narratives.yaml'),
+      serializeNarrativesYaml([
+        {
+          id: 'nar_arthur_bio',
+          slug: 'arthur-alder-bio',
+          title: 'Life of Arthur Alder',
+          kind: 'biography',
+          subject_person_id: 'p_arthur_alder_1850',
+          summary: 'Biography of Arthur Alder remembered by Sidney Jones.',
+          person_ids: ['p_arthur_alder_1850'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Arthur Alder lived in Springfield. Sidney Jones later preserved his letters.',
+          extensions: {
+            narrative_audio: {
+              file: '/media/audio/arthur-bio.mp3',
+              duration_seconds: 95,
+            },
+          },
+        },
+        {
+          id: 'nar_sidney_living',
+          slug: 'sidney-jones-bio',
+          title: 'Life of Sidney Jones',
+          kind: 'biography',
+          subject_person_id: 'p_sidney_jones_living',
+          summary: 'Living person biography.',
+          person_ids: ['p_sidney_jones_living'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Sidney Jones private narrative.',
+          extensions: {
+            narrative_audio: {
+              file: '/media/audio/sidney-living.mp3',
+              duration_seconds: 45,
+            },
+          },
+        },
+      ]),
+      'utf8'
+    );
+
+    // Seed documentary story with chapters and living-linked beat media to verify chapter artwork stripping
+    await writeFile(
+      path.join(distDir, 'stories', 'alder-homestead.story.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        format: 'documentary',
+        id: 'story_alder_doc',
+        slug: 'alder-homestead',
+        personId: 'p_arthur_alder_1850',
+        title: 'The Alder Homestead',
+        summary: 'Documentary on Arthur Alder.',
+        audio: {
+          asset: '/media/audio/alder-doc.mp3',
+          durationMs: 60_000,
+        },
+        citations: [],
+        beats: [
+          {
+            id: 'b1',
+            title: 'Arrival with Sidney Jones',
+            startMs: 0,
+            durationMs: 30_000,
+            narration: 'Arthur Alder settled here, later documented by Sidney Jones.',
+            caption: 'Opening',
+            media: { asset: '/media/arthur.jpg', alt: 'Arthur' },
+            citationIds: [],
+          },
+          {
+            id: 'b2',
+            title: 'Later Years',
+            startMs: 30_000,
+            durationMs: 30_000,
+            narration: 'Arthur remained in Springfield.',
+            caption: 'Closing',
+            media: { asset: '/media/sidney.jpg', alt: 'Living portrait' },
+            citationIds: [],
+          },
+        ],
+      }),
+      'utf8'
+    );
+
+    const result = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      referenceYear: 2026,
+      rasterizeSvg: async () => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]),
+    });
+
+    expect(result.calendarFeedWritten).toBe(true);
+    expect(result.podcastFeedWritten).toBe(true);
+
+    // Verify /calendar.ics
+    const calendarIcs = await readFile(path.join(distDir, 'calendar.ics'), 'utf8');
+    expect(calendarIcs).toContain('REFRESH-INTERVAL;VALUE=DURATION:P1D\r\n');
+    expect(calendarIcs).toContain('X-PUBLISHED-TTL:PT24H\r\n');
+    expect(calendarIcs).toContain('X-WR-CALDESC:Historical archive for the Alder family.\r\n');
+    expect(calendarIcs).toContain('Arthur Alder');
+    expect(calendarIcs).toContain('https://archive.example.com/alder/person/arthur-alder-1850');
+    expect(calendarIcs).not.toContain('Sidney Jones');
+    expect(calendarIcs).not.toContain('Alex Garcia');
+
+    // Verify /podcast.xml and static podcast assets
+    const podcastXml = await readFile(path.join(distDir, 'podcast.xml'), 'utf8');
+    expect(podcastXml).toContain('<podcast:locked>yes</podcast:locked>');
+    expect(podcastXml).toContain('<itunes:block>yes</itunes:block>');
+    expect(podcastXml).toContain(
+      '<atom:link href="https://archive.example.com/alder/podcast.xml" rel="self" type="application/rss+xml" />'
+    );
+    expect(podcastXml).toContain(
+      '<itunes:image href="https://archive.example.com/alder/podcast/artwork.png" />'
+    );
+    expect(podcastXml).toContain(
+      '<enclosure url="https://archive.example.com/alder/media/audio/arthur-bio.mp3" length="4096" type="audio/mpeg" />'
+    );
+    expect(podcastXml).toContain(
+      '<enclosure url="https://archive.example.com/alder/media/audio/alder-doc.mp3" length="8192" type="audio/mpeg" />'
+    );
+    expect(podcastXml).toContain(
+      '<podcast:chapters url="https://archive.example.com/alder/podcast/chapters/story_alder_doc.json" type="application/json+chapters" />'
+    );
+    expect(podcastXml).toContain(
+      '<podcast:transcript url="https://archive.example.com/alder/podcast/transcripts/story_alder_doc.vtt" type="text/vtt" />'
+    );
+    expect(podcastXml).toContain(
+      '<podcast:transcript url="https://archive.example.com/alder/podcast/transcripts/nar_arthur_bio.txt" type="text/plain" />'
+    );
+    expect(podcastXml).not.toContain('Sidney Jones');
+    expect(podcastXml).not.toContain('sidney-living.mp3');
+    expect(podcastXml).not.toContain('/api/podcast/');
+
+    expect(await exists(path.join(distDir, 'podcast', 'artwork.png'))).toBe(true);
+    const chaptersJson = JSON.parse(
+      await readFile(path.join(distDir, 'podcast', 'chapters', 'story_alder_doc.json'), 'utf8')
+    ) as { chapters: Array<{ title: string; img?: string }> };
+    expect(chaptersJson.chapters).toHaveLength(2);
+    expect(chaptersJson.chapters[0]?.title).not.toContain('Sidney Jones');
+    expect(chaptersJson.chapters[0]?.img).toBe('https://archive.example.com/alder/media/arthur.jpg');
+    expect(chaptersJson.chapters[1]?.img).toBeUndefined();
+
+    const vtt = await readFile(path.join(distDir, 'podcast', 'transcripts', 'story_alder_doc.vtt'), 'utf8');
+    expect(vtt).toContain('WEBVTT');
+    expect(vtt).not.toContain('Sidney Jones');
+
+    const txt = await readFile(path.join(distDir, 'podcast', 'transcripts', 'nar_arthur_bio.txt'), 'utf8');
+    expect(txt).toContain('Arthur Alder');
+    expect(txt).not.toContain('Sidney Jones');
+
+    // Verify deduplicated RSS autodiscovery link in prerendered HTML
+    const indexHtml = await readFile(path.join(distDir, 'index.html'), 'utf8');
+    const rssLinks = indexHtml.match(/type="application\/rss\+xml"/g) ?? [];
+    expect(rssLinks).toHaveLength(1);
+    expect(indexHtml).toContain(
+      '<link rel="alternate" type="application/rss+xml" title="Alder Family Archive Podcast" href="https://archive.example.com/alder/podcast.xml" />'
+    );
+    expect(indexHtml).not.toContain('stale.example.com');
+  });
 });

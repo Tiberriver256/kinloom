@@ -3,6 +3,7 @@ import { type ArchiveBundle, type ArchiveDataSource, KinloomSiteConfigSchema } f
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { StaticDemoDataSource } from '../adapters/staticDemoDataSource.js';
 import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import { buildPodcastFeedUrls, SubscribePodcastModal } from './SubscribePodcastModal.js';
 
@@ -737,5 +738,53 @@ describe('SubscribePodcastModal', () => {
       });
       container.remove();
     }
+  });
+
+  it('enables canonical /podcast.xml subscriptions on StaticDemoDataSource and hides dynamic kind filters', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const staticSiteConfig = KinloomSiteConfigSchema.parse({
+      site: {
+        id: 'demo',
+        title: 'Lincoln & Todd Family Archive',
+        familyName: 'Lincoln & Todd',
+        gedcomSourceName: 'KINLOOM_DEMO',
+        tagline: 'Test archive',
+        canonicalUrl: 'https://archive.example.org/kinloom/demo',
+      },
+    });
+    const staticDs = new StaticDemoDataSource('/kinloom/demo/');
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={staticSiteConfig}
+          dataSource={staticDs}
+          initialBundle={makeBundle('public')}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    const modal = document.querySelector('[data-testid="subscribe-podcast-modal"]');
+    expect(modal).not.toBeNull();
+    expect(modal?.querySelector('[data-testid="podcast-static-unsupported"]')).toBeNull();
+    expect(modal?.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+
+    const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
+    expect(input?.value).toBe('https://archive.example.org/kinloom/demo/podcast.xml');
+
+    const appLink = Array.from(modal?.querySelectorAll('a') ?? []).find((a) =>
+      a.textContent?.includes('Open in Podcast App')
+    );
+    expect(appLink?.getAttribute('href')).toBe('podcast://archive.example.org/kinloom/demo/podcast.xml');
+    expect(modal?.querySelector('[data-testid="qr-code-disclosure"]')).not.toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
   });
 });

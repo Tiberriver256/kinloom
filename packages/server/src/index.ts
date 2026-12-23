@@ -113,6 +113,7 @@ export {
   compileHtmlHeadOgRewriter,
   hasPrivateArchiveViewerAccess,
   parseOgHtmlRoute,
+  type RssFeedDiscoveryLink,
   renderRouteOgHeadTags,
   resolveRouteHeadTagsBlock,
   rewriteHtmlHeadWithOgTags,

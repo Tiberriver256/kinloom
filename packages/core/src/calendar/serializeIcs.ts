@@ -9,6 +9,8 @@ import type { CalendarMilestone, CalendarMilestoneCategory } from './extractMile
 export interface SerializeMilestonesToIcsOptions {
   /** Human-readable calendar name (`X-WR-CALNAME`). */
   readonly calendarName: string;
+  /** Optional human-readable calendar description (`X-WR-CALDESC`). */
+  readonly calendarDescription?: string | undefined;
   /** Canonical archive origin (e.g. `https://archive.example.org`). */
   readonly siteOrigin: string;
   /** Deterministic UTC timestamp used for `DTSTAMP` (defaults to `2026-01-01T00:00:00Z`). */
@@ -164,6 +166,7 @@ export function serializeMilestonesToIcs(
   const uidHost = extractUidHost(cleanOrigin);
   const dtstamp = formatUtcTimestamp(options.dtstampDate ?? new Date(Date.UTC(2026, 0, 1, 0, 0, 0)));
   const calName = options.calendarName.trim() || 'Family Archive Milestones';
+  const calDescription = options.calendarDescription?.trim();
   const minAnchorYear =
     options.minAnchorYear !== undefined && Number.isFinite(options.minAnchorYear)
       ? Math.trunc(options.minAnchorYear)
@@ -176,6 +179,9 @@ export function serializeMilestonesToIcs(
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     `X-WR-CALNAME:${escapeIcsText(calName)}`,
+    ...(calDescription ? [`X-WR-CALDESC:${escapeIcsText(calDescription)}`] : []),
+    'REFRESH-INTERVAL;VALUE=DURATION:P1D',
+    'X-PUBLISHED-TTL:PT24H',
   ];
 
   for (const milestone of milestones) {
