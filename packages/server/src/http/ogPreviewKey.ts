@@ -4,6 +4,7 @@ import {
   type EntityReadStore,
   isOgPersonRedacted,
   type KinloomSiteConfig,
+  type OgReadingDocumentMetadataInput,
   type OgRecipeMetadataInput,
   type OgStoryMetadataInput,
   type Place,
@@ -15,11 +16,14 @@ import { hmacSignBase64Url, hmacVerifyBase64Url } from '../crypto.js';
 import {
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafeReadingDocumentForOg,
   resolveSafeStoryForOg,
   sanitizeOgBranchValue,
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
+  sanitizeOgReadingPage,
+  sanitizeOgReadingSourceId,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
 import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent } from './pluginLifecycle.js';
@@ -63,6 +67,8 @@ export type OgPreviewTarget =
   | {
       readonly kind: 'evidence';
       readonly tab?: string | undefined;
+      readonly read?: string | undefined;
+      readonly page?: number | undefined;
     }
   | { readonly kind: 'places' };
 
@@ -78,6 +84,7 @@ export type ResolvedOgPreviewTarget =
       readonly story?: OgStoryMetadataInput;
       readonly recipe?: OgRecipeMetadataInput;
       readonly pluginRecipe?: ResolvedPluginOgContent;
+      readonly readingDocument?: OgReadingDocumentMetadataInput;
     }
   | { readonly status: 'living' }
   | { readonly status: 'ineligible' };
@@ -109,7 +116,11 @@ function extractCanonicalTargetQueryEntries(target: OgPreviewTarget): Array<read
     push('era', sanitizeOgQueryValue(target.era));
     push('year', sanitizeOgYearValue(target.year));
   } else if (target.kind === 'evidence') {
-    push('tab', sanitizeOgEvidenceTab(target.tab));
+    const read = sanitizeOgReadingSourceId(target.read);
+    const page = read ? sanitizeOgReadingPage(target.page) : undefined;
+    push('page', page !== undefined ? String(page) : undefined);
+    push('read', read);
+    push('tab', read ? undefined : sanitizeOgEvidenceTab(target.tab));
   }
 
   entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
@@ -428,6 +439,53 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
 
   if (clean === '/evidence') {
+    const rawRead = searchParams?.get('read');
+    if (rawRead !== null && rawRead !== undefined && rawRead.trim().length > 0) {
+      const readId = sanitizeOgReadingSourceId(rawRead);
+      if (!readId) {
+        return { status: 'ineligible' };
+      }
+      const rawPage = searchParams?.get('page');
+      const requestedPage =
+        rawPage !== null && rawPage !== undefined && rawPage.trim().length > 0
+          ? sanitizeOgReadingPage(rawPage)
+          : undefined;
+      if (
+        rawPage !== null &&
+        rawPage !== undefined &&
+        rawPage.trim().length > 0 &&
+        requestedPage === undefined
+      ) {
+        return { status: 'ineligible' };
+      }
+      const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+      const resolvedReading = await resolveSafeReadingDocumentForOg({
+        sourceId: readId,
+        page: requestedPage,
+        assetHandler: params.assetHandler,
+        origin: params.origin ?? 'https://kinloom.local',
+        entityStore,
+        siteConfig,
+        referenceYear: refYear,
+      });
+      if (resolvedReading.status === 'redacted') {
+        return { status: 'living' };
+      }
+      if (resolvedReading.status !== 'ok') {
+        return { status: 'ineligible' };
+      }
+      const doc = resolvedReading.document;
+      return {
+        status: 'eligible',
+        target: {
+          kind: 'evidence',
+          read: doc.sourceId,
+          ...(requestedPage !== undefined && doc.page ? { page: doc.page } : {}),
+        },
+        readingDocument: doc,
+      };
+    }
+
     const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
     return {
       status: 'eligible',

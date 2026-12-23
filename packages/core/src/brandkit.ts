@@ -160,6 +160,8 @@ export type OgRouteDescriptor =
   | {
       readonly kind: 'evidence';
       readonly tab?: string | undefined;
+      readonly read?: string | undefined;
+      readonly page?: number | undefined;
     }
   | { readonly kind: 'books' };
 
@@ -189,6 +191,37 @@ export interface OgRecipeMetadataInput {
   readonly attributedPersonRedacted?: boolean | undefined;
   readonly sourceEra?: string | null | undefined;
   readonly course?: string | null | undefined;
+}
+
+/**
+ * Pre-filtered archival reading document metadata for Open Graph tags and cards.
+ * Callers must enforce living-person privacy checks and scrub living names before passing
+ * document fields here.
+ */
+export interface OgReadingDocumentMetadataInput {
+  readonly sourceId: string;
+  readonly title: string;
+  readonly author?: string | null | undefined;
+  readonly provenance?: string | null | undefined;
+  readonly page?: number | null | undefined;
+  readonly pageLabel?: string | null | undefined;
+  readonly totalPages?: number | null | undefined;
+  readonly excerpt?: string | null | undefined;
+  readonly imageUrl?: string | null | undefined;
+}
+
+export function extractReadingExcerpt(text: string | null | undefined, maxLength = 180): string {
+  if (!text) {
+    return '';
+  }
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized || normalized.length <= maxLength) {
+    return normalized;
+  }
+  const sliced = normalized.slice(0, Math.max(1, maxLength - 1));
+  const lastSpace = sliced.lastIndexOf(' ');
+  const trimmed = lastSpace > Math.floor(maxLength * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+  return `${trimmed.replace(/[,;:\-—\s]+$/, '')}…`;
 }
 
 export interface RouteOgMetadata {
@@ -597,6 +630,7 @@ export function resolveRouteOgMetadata(options: {
   toPerson?: RawPerson | null;
   story?: OgStoryMetadataInput | null;
   recipe?: OgRecipeMetadataInput | null;
+  readingDocument?: OgReadingDocumentMetadataInput | null;
   privacyConfig?: PrivacyConfig;
   referenceYear?: number;
 }): RouteOgMetadata {
@@ -878,6 +912,43 @@ export function resolveRouteOgMetadata(options: {
   }
 
   if (routeKind === 'evidence') {
+    const readingDoc = options.readingDocument ?? null;
+    if (readingDoc) {
+      const docTitle = readingDoc.title.trim() || 'Original Source';
+      const pageLabel = readingDoc.pageLabel?.trim() || '';
+      const hasPageInTitle = pageLabel.length > 0 && docTitle.toLowerCase().includes(pageLabel.toLowerCase());
+      const titleBase = pageLabel && !hasPageInTitle ? `${docTitle} — ${pageLabel}` : docTitle;
+      const excerpt = readingDoc.excerpt?.trim() || '';
+      const provenance = readingDoc.provenance?.trim() || '';
+      const author = readingDoc.author?.trim() || '';
+      const fallbackDescParts = [author || null, provenance || null].filter(Boolean);
+      const description =
+        excerpt ||
+        (fallbackDescParts.length > 0
+          ? `${fallbackDescParts.join(' · ')} — ${spec.title}.`
+          : `Original source manuscript and transcript in ${spec.title}.`);
+      const resolvedPage =
+        readingDoc.page !== null && readingDoc.page !== undefined && readingDoc.page > 0
+          ? String(readingDoc.page)
+          : descriptor?.kind === 'evidence' && descriptor.page !== undefined && descriptor.page > 0
+            ? String(descriptor.page)
+            : undefined;
+      const imagePath = spec.dynamicOg
+        ? appendOgQueryParams('/og/evidence.png', [
+            ['read', readingDoc.sourceId.trim()],
+            ['page', resolvedPage],
+          ])
+        : spec.ogImagePath;
+      return {
+        title: `${titleBase} | ${spec.title}`,
+        description,
+        imagePath,
+        imageAlt: `${titleBase} — ${spec.title}`,
+        ogType: 'article',
+        redacted: false,
+      };
+    }
+
     const tabParam = descriptor?.kind === 'evidence' ? descriptor.tab?.trim().toLowerCase() : undefined;
     const tabLabel = formatEvidenceTabLabel(tabParam);
     const imagePath = spec.dynamicOg

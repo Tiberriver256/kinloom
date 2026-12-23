@@ -18,6 +18,7 @@ export interface SharePageButtonProps {
   readonly isLiving?: boolean | undefined;
   readonly className?: string | undefined;
   readonly label?: string | undefined;
+  readonly targetPath?: string | undefined;
 }
 
 const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
@@ -25,13 +26,14 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
   isLiving = false,
   className,
   label = 'Share',
+  targetPath: targetPathOverride,
 }) => {
   const { siteConfig, baseUrl, bundle } = useArchiveData();
   const location = useLocation();
   const [modalOpen, setModalOpen] = useState(false);
 
   const isPrivate = bundle?.meta.build_mode === 'private';
-  const targetPath = `${location.pathname}${location.search}`;
+  const targetPath = targetPathOverride ?? `${location.pathname}${location.search}`;
   const ariaLabel = !isLiving && pageTitle ? `Share ${pageTitle}` : 'Share this page';
 
   const handleClick = () => {

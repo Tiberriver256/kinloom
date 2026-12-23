@@ -2,14 +2,18 @@ import {
   type AssetHandler,
   type Clock,
   type EntityReadStore,
+  extractReadingExcerpt,
   formatEvidenceTabLabel,
   isLivingOnlyNarrative,
   isOgPersonRedacted,
   type KinloomSiteConfig,
+  type OgReadingDocumentMetadataInput,
   type OgStoryMetadataInput,
   type Place,
   parseEntityPayload,
   type RawPerson,
+  type ReadingsBundle,
+  ReadingsBundleSchema,
   resolveAllowedOgBranch,
   resolveAllowedOgEra,
   type SeoRecipeIngredientInput,
@@ -17,6 +21,7 @@ import {
   type SeoRecipeStepInput,
   type SpecialtyStory,
   SpecialtyStorySchema,
+  safeParseEntityPayload,
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
@@ -25,6 +30,8 @@ import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent }
 
 const MAX_OG_QUERY_PARAM_LENGTH = 128;
 const SAFE_STORY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+const SAFE_READING_SOURCE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const SAFE_READING_PAGE_PATTERN = /^[1-9]\d{0,3}$/;
 const SAFE_YEAR_PATTERN = /^\d{1,4}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional stripping of ASCII control chars in query sanitization
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/g;
@@ -74,6 +81,26 @@ export function sanitizeOgEvidenceTab(raw: string | null | undefined): string | 
     return undefined;
   }
   return cleaned;
+}
+
+export function sanitizeOgReadingSourceId(raw: string | null | undefined): string | undefined {
+  const cleaned = sanitizeOgQueryValue(raw);
+  if (!cleaned || !SAFE_READING_SOURCE_ID_PATTERN.test(cleaned)) {
+    return undefined;
+  }
+  return cleaned;
+}
+
+export function sanitizeOgReadingPage(raw: string | number | null | undefined): number | undefined {
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw >= 1 && raw <= 9999 ? raw : undefined;
+  }
+  const cleaned = sanitizeOgQueryValue(raw);
+  if (!cleaned || !SAFE_READING_PAGE_PATTERN.test(cleaned)) {
+    return undefined;
+  }
+  const parsed = Number.parseInt(cleaned, 10);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 9999 ? parsed : undefined;
 }
 
 export function sanitizeOgBranchValue(
@@ -170,6 +197,181 @@ export type ResolvedSafeStoryOg =
   | { readonly status: 'missing' }
   | { readonly status: 'redacted' }
   | { readonly status: 'ok'; readonly story: OgStoryMetadataInput };
+
+/**
+ * Loads the compiled `data/readings.json` bundle via `assetHandler`.
+ * Returns raw reading documents; callers must enforce living-person privacy checks before
+ * emitting any public Open Graph metadata or cards.
+ */
+export async function loadReadingsBundleForOg(params: {
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly origin: string;
+}): Promise<ReadingsBundle | null> {
+  const { assetHandler, origin } = params;
+  if (!assetHandler) {
+    return null;
+  }
+  try {
+    const readingsUrl = new URL('/data/readings.json', origin);
+    const response = await assetHandler.fetch(new Request(readingsUrl.toString(), { method: 'GET' }));
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const raw: unknown = await response.json();
+    const parsed = ReadingsBundleSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export type ResolvedSafeReadingOg =
+  | { readonly status: 'missing' }
+  | { readonly status: 'redacted' }
+  | { readonly status: 'ok'; readonly document: OgReadingDocumentMetadataInput };
+
+/**
+ * Resolves a reading document and page from `data/readings.json` for Open Graph metadata/cards
+ * with fail-closed living-person redaction across linked sources, cited events, linked people,
+ * author/provenance metadata, and transcript text (pre-filtered output).
+ */
+export async function resolveSafeReadingDocumentForOg(params: {
+  readonly sourceId: string;
+  readonly page?: number | undefined;
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly origin: string;
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear?: number | undefined;
+}): Promise<ResolvedSafeReadingOg> {
+  const { sourceId, page, assetHandler, origin, entityStore, siteConfig, referenceYear } = params;
+  const safeSourceId = sanitizeOgReadingSourceId(sourceId);
+  if (!safeSourceId) {
+    return { status: 'missing' };
+  }
+
+  const readings = await loadReadingsBundleForOg({ assetHandler, origin });
+  if (!readings) {
+    return { status: 'missing' };
+  }
+
+  const doc = readings.documents[safeSourceId];
+  if (!doc || doc.pages.length === 0) {
+    return { status: 'missing' };
+  }
+
+  const resolvedPage =
+    page !== undefined ? (doc.pages.find((entry) => entry.page === page) ?? null) : (doc.pages[0] ?? null);
+  if (!resolvedPage) {
+    return { status: 'missing' };
+  }
+
+  // Fail closed when privacy context cannot be verified from the entity store.
+  if (typeof entityStore.getLivingPersonIds !== 'function') {
+    return { status: 'redacted' };
+  }
+
+  const [livingIds, sourceRecord] = await Promise.all([
+    entityStore.getLivingPersonIds(),
+    entityStore.getEntity('source', safeSourceId),
+  ]);
+
+  if (sourceRecord?.deleted_at) {
+    return { status: 'missing' };
+  }
+
+  const effectiveRefYear = referenceYear ?? siteConfig.privacy.referenceYear ?? 0;
+
+  if (livingIds.size > 0) {
+    const loaded =
+      typeof entityStore.loadActiveEntitiesByTypes === 'function'
+        ? await entityStore.loadActiveEntitiesByTypes(['event'])
+        : typeof entityStore.loadActiveSnapshot === 'function'
+          ? await entityStore.loadActiveSnapshot()
+          : null;
+    if (!loaded) {
+      return { status: 'redacted' };
+    }
+
+    const mappedEventIds = new Set<string>();
+    for (const [eventId, sourcePages] of Object.entries(readings.event_page_map)) {
+      if (sourcePages && Object.prototype.hasOwnProperty.call(sourcePages, doc.source_id)) {
+        mappedEventIds.add(eventId);
+      }
+    }
+
+    for (const row of loaded.entities) {
+      if (row.deleted_at !== null || row.entity_type !== 'event') {
+        continue;
+      }
+      const parsedEvent = safeParseEntityPayload('event', row.data);
+      if (!parsedEvent.success) {
+        continue;
+      }
+      const ev = parsedEvent.data;
+      const citesSource =
+        mappedEventIds.has(ev.id) || ev.sources.some((citation) => citation.source_id === doc.source_id);
+      if (!citesSource) {
+        continue;
+      }
+      if (ev.participants.some((participant) => livingIds.has(participant.person_id))) {
+        return { status: 'redacted' };
+      }
+    }
+  }
+
+  const safeTitle = doc.title.trim();
+  const safePageLabel = resolvedPage.label.trim();
+  let safeAuthor: string | null = doc.author.trim() || null;
+  let safeProvenance: string | null = doc.provenance.trim() || null;
+  let safeText = resolvedPage.text;
+
+  if (safeAuthor && safeAuthor.toLowerCase() === 'living') {
+    safeAuthor = null;
+  }
+
+  if (livingIds.size > 0) {
+    const livingPattern = await compileLivingNamePatternFromStore(
+      entityStore,
+      siteConfig,
+      effectiveRefYear,
+      livingIds
+    );
+    if (livingPattern) {
+      if (
+        scrubLivingNames(safeTitle, livingPattern) !== safeTitle ||
+        scrubLivingNames(safePageLabel, livingPattern) !== safePageLabel
+      ) {
+        return { status: 'redacted' };
+      }
+      if (safeAuthor && scrubLivingNames(safeAuthor, livingPattern) !== safeAuthor) {
+        safeAuthor = null;
+      }
+      if (safeProvenance && scrubLivingNames(safeProvenance, livingPattern) !== safeProvenance) {
+        safeProvenance = null;
+      }
+      safeText = scrubLivingNames(safeText, livingPattern);
+    }
+  }
+
+  const safeExcerpt = extractReadingExcerpt(safeText, 180) || null;
+
+  return {
+    status: 'ok',
+    document: {
+      sourceId: doc.source_id,
+      title: safeTitle,
+      author: safeAuthor,
+      provenance: safeProvenance,
+      page: resolvedPage.page,
+      pageLabel: safePageLabel,
+      totalPages: doc.pages.length,
+      excerpt: safeExcerpt,
+      imageUrl: resolvedPage.image_url?.trim() || null,
+    },
+  };
+}
 
 /**
  * Resolves a story for Open Graph metadata/cards with full deleted-entity filtering

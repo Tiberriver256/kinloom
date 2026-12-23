@@ -38,6 +38,11 @@ import { useDocumentTitle } from './hooks/useDocumentTitle.js';
 import { useThemePreference } from './hooks/useThemePreference.js';
 import { cx } from './lib/cx.js';
 import type { DiscussionsClient } from './lib/discussionModel.js';
+import {
+  applySourceReaderParams,
+  areSourceReaderRequestsEqual,
+  parseSourceReaderUrlParams,
+} from './lib/sourceReaderUrl.js';
 import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialModel.js';
 import { KINLOOM_VOCABULARY } from './lib/vocabulary.js';
 import { IndexPage } from './pages/IndexPage.js';
@@ -299,6 +304,66 @@ function findAuthorizedTutorialChapter(
   return chapters.some((chapter) => chapter.id === requestedId) ? requestedId : null;
 }
 
+function useSourceReaderUrlSync(): void {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { sourceReader, openSourceReader, closeSourceReader } = useArchiveUi();
+  const lastWrittenSearchRef = useRef<string | null>(null);
+  const prevSourceReaderRef = useRef(sourceReader);
+  const locationRef = useRef(location);
+
+  useEffect(() => {
+    locationRef.current = location;
+  }, [location]);
+
+  // Hydrate or close SourceReaderDrawer when URL search changes externally (load, reload, navigation).
+  useEffect(() => {
+    if (lastWrittenSearchRef.current === location.search) {
+      lastWrittenSearchRef.current = null;
+      return;
+    }
+    const parsed = parseSourceReaderUrlParams(location.search);
+    if (parsed) {
+      if (!areSourceReaderRequestsEqual(parsed, prevSourceReaderRef.current)) {
+        openSourceReader(parsed);
+      }
+    } else if (prevSourceReaderRef.current !== null) {
+      closeSourceReader();
+    }
+  }, [location.search, openSourceReader, closeSourceReader]);
+
+  // Sync SourceReaderDrawer open/update/close transitions back to URL query parameters.
+  useEffect(() => {
+    const prev = prevSourceReaderRef.current;
+    prevSourceReaderRef.current = sourceReader;
+    if (areSourceReaderRequestsEqual(prev, sourceReader)) {
+      return;
+    }
+    const currentLocation = locationRef.current;
+    const nextSearch = applySourceReaderParams(
+      currentLocation.search,
+      sourceReader
+        ? {
+            sourceId: sourceReader.sourceId,
+            page: sourceReader.page,
+            highlightQuery: sourceReader.highlightQuery,
+          }
+        : null
+    );
+    if (nextSearch !== currentLocation.search) {
+      lastWrittenSearchRef.current = nextSearch;
+      navigate(
+        {
+          pathname: currentLocation.pathname,
+          search: nextSearch,
+          hash: currentLocation.hash,
+        },
+        { replace: true }
+      );
+    }
+  }, [sourceReader, navigate]);
+}
+
 function useTutorialQueryParamSync(): void {
   const location = useLocation();
   const navigate = useNavigate();
@@ -430,6 +495,7 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   useRouteOnboardingSignals(location.pathname);
   useTutorialAutoOpen(sessionKey, searchOpen || isGated);
   useTutorialQueryParamSync();
+  useSourceReaderUrlSync();
 
   if (gateOutcome?.kind === 'redirect') {
     return <Navigate to={gateOutcome.to} replace />;

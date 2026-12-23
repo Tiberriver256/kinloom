@@ -1,11 +1,13 @@
 import type { ReadingDocument } from '@kinloom/core';
 import type React from 'react';
-import { useId, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { readerNextPage, readerPrevPage } from '../../lib/sourceReaderNav.js';
 import controlStyles from '../../styles/Controls.module.css';
 import { Select } from '../Select.js';
+import { SharePageButton } from '../SharePageButton.js';
 import readerStyles from '../SourceReaderDrawer.module.css';
+import { StatusAnnouncer, useStatusAnnouncement } from '../StatusAnnouncer.js';
 import { TogglePillGroup, type TogglePillOption } from '../TogglePillGroup.js';
 import type { ReaderViewMode } from './SourceReaderStage.js';
 
@@ -23,10 +25,14 @@ export interface SourceReaderToolbarProps {
   readonly searchTerm: string;
   readonly mobileSearchOpen: boolean;
   readonly matchingPageIndices: readonly number[];
+  readonly copyLinkFeedback?: string | undefined;
+  readonly shareTargetPath?: string | undefined;
+  readonly sharePageTitle?: string | undefined;
   readonly onChangePageIdx: React.Dispatch<React.SetStateAction<number>>;
   readonly onChangeViewMode: (mode: ReaderViewMode) => void;
   readonly onChangeSearchTerm: (term: string) => void;
   readonly onChangeMobileSearchOpen: (open: boolean) => void;
+  readonly onCopyPageLink?: (() => void) | undefined;
 }
 
 export const SourceReaderToolbar: React.FC<SourceReaderToolbarProps> = ({
@@ -37,17 +43,32 @@ export const SourceReaderToolbar: React.FC<SourceReaderToolbarProps> = ({
   searchTerm,
   mobileSearchOpen,
   matchingPageIndices,
+  copyLinkFeedback = '',
+  shareTargetPath,
+  sharePageTitle,
   onChangePageIdx,
   onChangeViewMode,
   onChangeSearchTerm,
   onChangeMobileSearchOpen,
+  onCopyPageLink,
 }) => {
   const searchInputId = useId();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const isMobileSearchVisible = mobileSearchOpen || searchTerm.trim().length > 0;
+  const { message: linkAnnouncement, announce: announceLink } = useStatusAnnouncement();
+  const prevCopyLinkFeedbackRef = useRef<string>(copyLinkFeedback);
+
+  useEffect(() => {
+    const prev = prevCopyLinkFeedbackRef.current;
+    prevCopyLinkFeedbackRef.current = copyLinkFeedback;
+    if (copyLinkFeedback && copyLinkFeedback !== prev) {
+      announceLink(copyLinkFeedback === 'Link copied' ? 'Page link copied to clipboard' : copyLinkFeedback);
+    }
+  }, [copyLinkFeedback, announceLink]);
 
   return (
     <div className={cx(readerStyles, 'source-reader-controls')}>
+      <StatusAnnouncer message={linkAnnouncement} />
       <div className={cx(readerStyles, 'source-reader-toolbar-row')}>
         <div className={cx(readerStyles, 'source-pager-group')}>
           <button
@@ -131,6 +152,67 @@ export const SourceReaderToolbar: React.FC<SourceReaderToolbarProps> = ({
             onChange={onChangeViewMode}
           />
         )}
+
+        <div className={cx(readerStyles, 'source-reader-share-actions')}>
+          {onCopyPageLink && (
+            <button
+              type="button"
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(readerStyles, 'source-copy-link-btn'),
+                copyLinkFeedback === 'Link copied' ? cx(readerStyles, 'source-copy-link-copied') : ''
+              )}
+              data-testid="source-reader-copy-link-btn"
+              onClick={() => {
+                if (copyLinkFeedback) {
+                  announceLink(
+                    copyLinkFeedback === 'Link copied' ? 'Page link copied to clipboard' : copyLinkFeedback
+                  );
+                }
+                onCopyPageLink();
+              }}
+            >
+              {copyLinkFeedback === 'Link copied' ? (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 8.5l3.2 3.2L13 4.5" />
+                </svg>
+              ) : (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M6.5 9.5l3-3" />
+                  <path d="M8.5 4.5l1.2-1.2a2.5 2.5 0 0 1 3.5 3.5L12 8" />
+                  <path d="M7.5 11.5l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L4 8" />
+                </svg>
+              )}
+              <span>{copyLinkFeedback || 'Copy link'}</span>
+            </button>
+          )}
+          <SharePageButton
+            className={cx(readerStyles, 'source-reader-share-btn')}
+            targetPath={shareTargetPath}
+            pageTitle={sharePageTitle}
+            label="Share"
+          />
+        </div>
       </div>
 
       <input

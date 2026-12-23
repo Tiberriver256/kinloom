@@ -9,6 +9,7 @@ import {
   isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
+  type OgReadingDocumentMetadataInput,
   type OgRecipeMetadataInput,
   type OgRouteDescriptor,
   type OgStoryMetadataInput,
@@ -28,11 +29,14 @@ import {
   lookupOgPlaceEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafeReadingDocumentForOg,
   resolveSafeStoryForOg,
   sanitizeOgBranchValue,
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
+  sanitizeOgReadingPage,
+  sanitizeOgReadingSourceId,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
 import {
@@ -388,9 +392,13 @@ export function parseOgHtmlRoute(
   }
   if (clean === '/evidence') {
     const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
+    const read = sanitizeOgReadingSourceId(searchParams?.get('read'));
+    const page = read ? sanitizeOgReadingPage(searchParams?.get('page')) : undefined;
     return {
       kind: 'evidence',
       ...(tab ? { tab } : {}),
+      ...(read ? { read } : {}),
+      ...(page !== undefined ? { page } : {}),
     };
   }
   if (clean === '/places') {
@@ -431,6 +439,7 @@ function buildCanonicalQueryString(
     readonly mapPersonResolved?: boolean;
     readonly mapPlaceResolved?: boolean;
     readonly kinshipResolved?: boolean;
+    readonly readingResolved?: boolean;
   }
 ): string {
   const params = new URLSearchParams();
@@ -459,7 +468,14 @@ function buildCanonicalQueryString(
     if (route.year) params.set('year', route.year);
     if (route.era) params.set('era', route.era);
   } else if (route.kind === 'evidence') {
-    if (route.tab) params.set('tab', route.tab);
+    if (!redacted && route.read && resolvedFlags?.readingResolved !== false) {
+      params.set('read', route.read);
+      if (route.page !== undefined) {
+        params.set('page', String(route.page));
+      }
+    } else if (route.tab) {
+      params.set('tab', route.tab);
+    }
   }
   const qs = params.toString();
   return qs ? `?${qs}` : '';
@@ -644,6 +660,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             toPerson: resolved.toPerson ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
+            readingDocument: resolved.readingDocument ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
@@ -653,6 +670,7 @@ export async function resolveRouteHeadTagsBlock(params: {
               mapPersonResolved: Boolean(resolved.person),
               mapPlaceResolved: Boolean(resolved.place),
               kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
+              readingResolved: Boolean(resolved.readingDocument),
             });
             const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, nextUrl.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
@@ -722,6 +740,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             toPerson: resolved.toPerson ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
+            readingDocument: resolved.readingDocument ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
@@ -730,6 +749,7 @@ export async function resolveRouteHeadTagsBlock(params: {
               mapPersonResolved: Boolean(resolved.person),
               mapPlaceResolved: Boolean(resolved.place),
               kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
+              readingResolved: Boolean(resolved.readingDocument),
             });
             const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
@@ -786,6 +806,8 @@ export async function resolveRouteHeadTagsBlock(params: {
   let storyJsonLd: SeoStoryJsonLdInput | null = null;
   let recipe: OgRecipeMetadataInput | null = null;
   let recipeJsonLd: SeoRecipeJsonLdInput | null = null;
+  let readingDocument: OgReadingDocumentMetadataInput | null = null;
+  let readingRedacted = false;
 
   if (route.kind === 'person' && route.id) {
     person = await lookupOgPersonEntity(entityStore, route.id);
@@ -803,6 +825,21 @@ export async function resolveRouteHeadTagsBlock(params: {
       route.person ? lookupOgPersonEntity(entityStore, route.person) : Promise.resolve(null),
       route.place ? lookupOgPlaceEntity(entityStore, route.place) : Promise.resolve(null),
     ]);
+  } else if (route.kind === 'evidence' && route.read) {
+    const resolvedReading = await resolveSafeReadingDocumentForOg({
+      sourceId: route.read,
+      page: route.page,
+      assetHandler,
+      origin: url.origin,
+      entityStore,
+      siteConfig,
+      referenceYear: refYear,
+    });
+    if (resolvedReading.status === 'redacted') {
+      readingRedacted = true;
+    } else if (resolvedReading.status === 'ok') {
+      readingDocument = resolvedReading.document;
+    }
   } else if (route.kind === 'story' && route.slug) {
     const resolvedStory = await resolveSafeStoryForOg({
       slug: route.slug,
@@ -896,14 +933,16 @@ export async function resolveRouteHeadTagsBlock(params: {
     toPerson,
     story,
     recipe,
+    readingDocument,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
   });
 
-  const canonicalQuery = buildCanonicalQueryString(route, metadata.redacted, {
+  const canonicalQuery = buildCanonicalQueryString(route, metadata.redacted || readingRedacted, {
     focusResolved: Boolean(focusPerson),
     mapPersonResolved: Boolean(person),
     mapPlaceResolved: Boolean(place),
     kinshipResolved: Boolean(fromPerson && toPerson),
+    readingResolved: Boolean(readingDocument),
   });
   const canonicalUrl = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
   const absoluteImageUrl = toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath);

@@ -12,6 +12,7 @@ import {
   type KinloomSiteConfig,
   type MediaItem,
   type MediaStore,
+  type OgReadingDocumentMetadataInput,
   type OgStoryMetadataInput,
   type Place,
   type RawPerson,
@@ -44,11 +45,14 @@ import {
   lookupOgPlaceEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafeReadingDocumentForOg,
   resolveSafeStoryForOg,
   sanitizeOgBranchValue,
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
+  sanitizeOgReadingPage,
+  sanitizeOgReadingSourceId,
   sanitizeOgYearValue,
 } from '../ogContentResolvers.js';
 import { hasPrivateArchiveViewerAccess } from '../ogHeadRewrite.js';
@@ -99,6 +103,7 @@ type PrefetchedOgEntities = {
   readonly place?: Place | null | undefined;
   readonly story?: OgStoryMetadataInput | null | undefined;
   readonly recipe?: ResolvedPluginOgContent | null | undefined;
+  readonly readingDocument?: OgReadingDocumentMetadataInput | null | undefined;
 };
 
 type DynamicOgAuthorizationResult =
@@ -236,7 +241,11 @@ function computeNormalizedOgQueryHash(
     if (era) entries.push(['era', era]);
     if (year) entries.push(['year', year]);
   } else if (kind === 'evidence') {
-    const tab = sanitizeOgEvidenceTab(searchParams.get('tab'));
+    const read = sanitizeOgReadingSourceId(searchParams.get('read'));
+    const page = read ? sanitizeOgReadingPage(searchParams.get('page')) : undefined;
+    const tab = read ? undefined : sanitizeOgEvidenceTab(searchParams.get('tab'));
+    if (page !== undefined) entries.push(['page', String(page)]);
+    if (read) entries.push(['read', read]);
     if (tab) entries.push(['tab', tab]);
   }
 
@@ -653,6 +662,7 @@ async function authorizePrivateDynamicOgRequest(params: {
       place: resolved.place,
       story: resolved.story,
       recipe: resolved.pluginRecipe,
+      readingDocument: resolved.readingDocument,
     },
   };
 }
@@ -900,24 +910,163 @@ function renderTimeOgCardSvg(siteConfig: KinloomSiteConfig, effectiveSearchParam
   });
 }
 
-function renderEvidenceOgCardSvg(
-  siteConfig: KinloomSiteConfig,
-  effectiveSearchParams?: URLSearchParams
-): string {
+async function resolveReadingScanVignetteDataUri(params: {
+  imageUrl?: string | null | undefined;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+}): Promise<string | null> {
+  const { imageUrl, repository, mediaStore, assetHandler, origin } = params;
+  const candidate = imageUrl?.trim();
+  if (!candidate || (!mediaStore && !assetHandler)) {
+    return null;
+  }
+  const candidateKeys = normalizeVignetteCandidateKeys(candidate);
+  if (!candidateKeys) {
+    return null;
+  }
+  if (typeof repository.getLivingPersonIds !== 'function') {
+    return null;
+  }
+  const livingIds = await repository.getLivingPersonIds();
+  if (livingIds.size > 0) {
+    if (typeof repository.isMediaUrlLinkedToLiving === 'function') {
+      if (await repository.isMediaUrlLinkedToLiving(candidate)) {
+        return null;
+      }
+    } else if (typeof repository.isMediaUrlLinkedToLivingPerson === 'function') {
+      if (await repository.isMediaUrlLinkedToLivingPerson(candidate, livingIds)) {
+        return null;
+      }
+    } else {
+      const livingMediaKeys = await loadLivingLinkedMediaKeySet(repository, livingIds);
+      if (candidateKeys.some((key) => livingMediaKeys.has(key))) {
+        return null;
+      }
+    }
+  }
+
+  if (mediaStore) {
+    const fromMediaStore = await resolveFirstValidVignetteFromCandidates(
+      [candidateKeys],
+      mediaStore,
+      MAX_OG_VIGNETTE_BYTES
+    );
+    if (fromMediaStore) {
+      return fromMediaStore;
+    }
+  }
+  if (assetHandler) {
+    const fromAsset = await resolveAssetVignetteDataUri(
+      candidate,
+      assetHandler,
+      origin,
+      MAX_OG_VIGNETTE_BYTES
+    );
+    if (fromAsset) {
+      return fromAsset;
+    }
+  }
+  return null;
+}
+
+async function renderEvidenceOgCardSvg(params: {
+  siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+  effectiveSearchParams?: URLSearchParams | undefined;
+  prefetchedReading?: OgReadingDocumentMetadataInput | null | undefined;
+  refYear?: number | undefined;
+}): Promise<ResolvedOgCardSvg> {
+  const {
+    siteConfig,
+    repository,
+    mediaStore,
+    assetHandler,
+    origin,
+    effectiveSearchParams,
+    prefetchedReading,
+    refYear,
+  } = params;
   const spec = resolveBrandSpec(siteConfig);
+  const readId = sanitizeOgReadingSourceId(effectiveSearchParams?.get('read'));
+  const readPage = readId ? sanitizeOgReadingPage(effectiveSearchParams?.get('page')) : undefined;
+
+  let readingDoc: OgReadingDocumentMetadataInput | null =
+    prefetchedReading !== undefined ? prefetchedReading : null;
+
+  if (prefetchedReading === undefined && readId) {
+    const resolved = await resolveSafeReadingDocumentForOg({
+      sourceId: readId,
+      page: readPage,
+      assetHandler,
+      origin,
+      entityStore: repository,
+      siteConfig,
+      referenceYear: refYear,
+    });
+    readingDoc = resolved.status === 'ok' ? resolved.document : null;
+  }
+
+  if (readingDoc) {
+    const docTitle = readingDoc.title.trim() || 'Original Source';
+    const subtitle =
+      readingDoc.excerpt?.trim() ||
+      readingDoc.provenance?.trim() ||
+      'Archival manuscript and verified transcript';
+    const pageCountBadge =
+      readingDoc.totalPages && readingDoc.totalPages > 0
+        ? `${readingDoc.totalPages} ${readingDoc.totalPages === 1 ? 'page' : 'pages'}`
+        : null;
+    const metadataLine =
+      [readingDoc.pageLabel?.trim() || null, readingDoc.author?.trim() || null, pageCountBadge]
+        .filter(Boolean)
+        .join(' · ') || spec.metadataLine;
+    const vignetteDataUri = await resolveReadingScanVignetteDataUri({
+      imageUrl: readingDoc.imageUrl,
+      repository,
+      mediaStore,
+      assetHandler,
+      origin,
+    });
+    const baseCardOptions = {
+      kicker: spec.title,
+      title: docTitle,
+      subtitle,
+      metadataLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+      vignetteAlign: 'center' as const,
+    };
+    return {
+      svg: renderOgCardSvg({
+        ...baseCardOptions,
+        ...(vignetteDataUri ? { vignetteDataUri } : {}),
+      }),
+      renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+    };
+  }
+
   const tabParam = sanitizeOgEvidenceTab(effectiveSearchParams?.get('tab'));
   const tabLabel = formatEvidenceTabLabel(tabParam);
-  return renderOgCardSvg({
-    kicker: spec.title,
-    title: tabLabel ? `Evidence Registry · ${tabLabel}` : 'Evidence Registry',
-    subtitle: tabLabel
-      ? `${tabLabel} in the archival evidence registry`
-      : 'Original sources, preserved discrepancies, and archival scans',
-    metadataLine: spec.metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-  });
+  return {
+    svg: renderOgCardSvg({
+      kicker: spec.title,
+      title: tabLabel ? `Evidence Registry · ${tabLabel}` : 'Evidence Registry',
+      subtitle: tabLabel
+        ? `${tabLabel} in the archival evidence registry`
+        : 'Original sources, preserved discrepancies, and archival scans',
+      metadataLine: spec.metadataLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    }),
+    renderSvgWithoutVignette: null,
+  };
 }
 
 async function loadLivingLinkedMediaKeySet(
@@ -1318,10 +1467,16 @@ async function resolveDynamicOgCardSvg(params: {
         renderSvgWithoutVignette: null,
       };
     case 'evidence':
-      return {
-        svg: renderEvidenceOgCardSvg(siteConfig, effectiveSearchParams),
-        renderSvgWithoutVignette: null,
-      };
+      return renderEvidenceOgCardSvg({
+        siteConfig,
+        repository,
+        mediaStore,
+        assetHandler,
+        origin,
+        effectiveSearchParams,
+        prefetchedReading: prefetched.readingDocument,
+        refYear,
+      });
     case 'places':
       return {
         svg: renderOgCardSvg({
