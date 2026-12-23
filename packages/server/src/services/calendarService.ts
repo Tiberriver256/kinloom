@@ -212,8 +212,12 @@ export class CalendarService {
         : cached.data.filter((m) => categories.includes(m.category));
 
     const calendarName = `${this.siteConfig.site.title} Milestones`;
+    const calendarDescription =
+      this.siteConfig.site.description?.trim() ||
+      `Recurring historical birthdays, anniversaries, and memorials from ${this.siteConfig.site.title}.`;
     const body = serializeMilestonesToIcs(milestones, {
       calendarName,
+      calendarDescription,
       siteOrigin: params.origin,
       dtstampDate: this.clock.now(),
     });

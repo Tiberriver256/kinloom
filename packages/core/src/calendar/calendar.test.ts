@@ -563,4 +563,33 @@ describe('serializeMilestonesToIcs', () => {
     expect(folded).toContain('\r\n ');
     expect(folded.replaceAll('\r\n ', '')).toBe(longLine);
   });
+
+  it('emits REFRESH-INTERVAL, X-PUBLISHED-TTL, and folded X-WR-CALDESC within 75 UTF-8 octets', () => {
+    const encoder = new TextEncoder();
+    const longDescription =
+      'Historical birthdays, anniversaries, and memorials — spanning Hingham, Norfolk; Springfield, Illinois; and Montréal, Québec with multi-byte UTF-8 glyphs.';
+    const ics = serializeMilestonesToIcs([], {
+      calendarName: 'Alder Family Archive Milestones',
+      calendarDescription: longDescription,
+      siteOrigin: 'https://archive.example.org',
+    });
+
+    expect(ics).toContain('REFRESH-INTERVAL;VALUE=DURATION:P1D\r\n');
+    expect(ics).toContain('X-PUBLISHED-TTL:PT24H\r\n');
+    const unfolded = ics.replaceAll('\r\n ', '');
+    expect(unfolded).toContain(`X-WR-CALDESC:${escapeIcsText(longDescription)}\r\n`);
+
+    for (const rawLine of ics.split('\r\n')) {
+      expect(encoder.encode(rawLine).byteLength).toBeLessThanOrEqual(75);
+    }
+
+    const withoutDesc = serializeMilestonesToIcs([], {
+      calendarName: 'Alder Family Archive Milestones',
+      calendarDescription: '   ',
+      siteOrigin: 'https://archive.example.org',
+    });
+    expect(withoutDesc).not.toContain('X-WR-CALDESC:');
+    expect(withoutDesc).toContain('REFRESH-INTERVAL;VALUE=DURATION:P1D\r\n');
+    expect(withoutDesc).toContain('X-PUBLISHED-TTL:PT24H\r\n');
+  });
 });

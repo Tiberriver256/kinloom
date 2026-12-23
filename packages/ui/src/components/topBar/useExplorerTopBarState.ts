@@ -80,6 +80,7 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
     session,
     bundle,
     dataSource,
+    canonicalUrl: siteConfig.site.canonicalUrl,
     pathname: location.pathname,
     inviteBannerVisible: ui.inviteBannerVisible,
   });

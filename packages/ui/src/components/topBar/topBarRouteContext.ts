@@ -3,6 +3,7 @@ import type { useArchiveData } from '../../context/ArchiveDataContext.js';
 import type { useArchiveUi } from '../../context/ArchiveUiContext.js';
 import type { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
+import { resolveCalendarFeedSupport, resolvePodcastFeedSupport } from '../../lib/feedSupport.js';
 import { isPluginNavRouteActive } from '../../lib/pluginNav.js';
 import { trackedImport } from '../../lib/trackedImport.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -171,6 +172,7 @@ export function deriveTopBarSessionState(params: {
   session: ReturnType<typeof useArchiveData>['session'];
   bundle: ReturnType<typeof useArchiveData>['bundle'];
   dataSource: ReturnType<typeof useArchiveData>['dataSource'];
+  canonicalUrl?: string | null | undefined;
   pathname: string;
   inviteBannerVisible: boolean;
 }) {
@@ -179,8 +181,14 @@ export function deriveTopBarSessionState(params: {
   const isShareableSubpage = params.pathname !== '/' && !params.pathname.startsWith('/admin');
   const memberLabel = params.session?.displayName || params.session?.email || 'Member';
   const canShowTopBarShare = isSignedInMember || params.bundle?.meta.build_mode !== 'private';
-  const supportsCalendarFeeds = Boolean(params.dataSource.getCalendarToken);
-  const supportsPodcastFeeds = Boolean(params.dataSource.getPodcastToken);
+  const supportsCalendarFeeds = resolveCalendarFeedSupport(
+    params.dataSource,
+    params.canonicalUrl
+  ).supportsCalendarFeeds;
+  const supportsPodcastFeeds = resolvePodcastFeedSupport(
+    params.dataSource,
+    params.canonicalUrl
+  ).supportsPodcastFeeds;
   const canOpenCalendar = Boolean(params.bundle) || supportsCalendarFeeds;
   const showInviteSignIn = isInviteViewer && !params.inviteBannerVisible;
   return {

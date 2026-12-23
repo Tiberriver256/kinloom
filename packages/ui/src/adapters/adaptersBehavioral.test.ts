@@ -526,4 +526,33 @@ describe('StaticDemoDataSource behavioral contract', () => {
     expect(resFromHit.etag).toBe('"preload-hit"');
     expect(requestedUrls).toHaveLength(2);
   });
+
+  it('exposes canonical subpath-compatible static feed URLs via getStaticFeeds', () => {
+    const subpathDs = new StaticDemoDataSource('/kinloom/demo/');
+    expect(
+      subpathDs.getStaticFeeds({ canonicalUrl: 'https://tiberriver256.github.io/kinloom/demo' })
+    ).toEqual({
+      calendarUrl: 'https://tiberriver256.github.io/kinloom/demo/calendar.ics',
+      podcastUrl: 'https://tiberriver256.github.io/kinloom/demo/podcast.xml',
+    });
+
+    // Root canonical origin combined with non-root baseUrl preserves subpath
+    expect(subpathDs.getStaticFeeds({ canonicalUrl: 'https://archive.example.org' })).toEqual({
+      calendarUrl: 'https://archive.example.org/kinloom/demo/calendar.ics',
+      podcastUrl: 'https://archive.example.org/kinloom/demo/podcast.xml',
+    });
+
+    // Malformed canonicalUrl falls back safely
+    expect(subpathDs.getStaticFeeds({ canonicalUrl: 'not-a-valid-url' })).toEqual({
+      calendarUrl: 'https://archive.example.org/kinloom/demo/calendar.ics',
+      podcastUrl: 'https://archive.example.org/kinloom/demo/podcast.xml',
+    });
+
+    // Optional feed flags allow disabling individual static feeds
+    const calendarOnlyDs = new StaticDemoDataSource('/', fetch, { calendar: true, podcast: false });
+    expect(calendarOnlyDs.getStaticFeeds({ canonicalUrl: 'https://archive.example.org' })).toEqual({
+      calendarUrl: 'https://archive.example.org/calendar.ics',
+      podcastUrl: null,
+    });
+  });
 });

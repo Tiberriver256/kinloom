@@ -9,6 +9,7 @@ import { lazyImport } from '../components/lazyImport.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { ShellOnboardingDrawerContext, useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { cx, joinClasses } from '../lib/cx.js';
+import { resolveCalendarFeedSupport } from '../lib/feedSupport.js';
 import type { PeopleDirectoryView } from '../lib/peopleDirectoryModel.js';
 import {
   buildDirectoryUrlParams,
@@ -438,7 +439,9 @@ export const IndexPage: React.FC = () => {
               publicCount={model.publicPeople.length}
               exportStatus={exportStatus}
               onExport={handleExportFilteredGedcom}
-              supportsCalendarFeeds={Boolean(dataSource.getCalendarToken)}
+              supportsCalendarFeeds={
+                resolveCalendarFeedSupport(dataSource, siteConfig.site.canonicalUrl).supportsCalendarFeeds
+              }
               onOpenCalendar={() => {
                 setCalendarOpen(true);
               }}

@@ -112,13 +112,21 @@ export function serializePodcastChaptersJson(
   options: {
     readonly siteOrigin: string;
     readonly token?: string | null | undefined;
+    readonly buildEpisodeArtworkUrl?:
+      | ((params: {
+          readonly siteOrigin: string;
+          readonly mediaKey: string;
+          readonly token?: string | null | undefined;
+        }) => string)
+      | undefined;
   }
 ): PodcastChaptersDocument {
+  const artworkUrlBuilder = options.buildEpisodeArtworkUrl ?? buildPodcastEpisodeArtworkUrl;
   return {
     version: PODCAST_CHAPTERS_SPEC_VERSION,
     chapters: chapters.map((chapter): PodcastChapterJson => {
       const img = chapter.imgMediaKey
-        ? buildPodcastEpisodeArtworkUrl({
+        ? artworkUrlBuilder({
             siteOrigin: options.siteOrigin,
             mediaKey: chapter.imgMediaKey,
             token: options.token,

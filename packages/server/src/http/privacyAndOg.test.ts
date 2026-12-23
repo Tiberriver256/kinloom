@@ -5383,4 +5383,103 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(getEntitySpy).toHaveBeenCalledTimes(0);
     expect(getEntityBySlugSpy).toHaveBeenCalledTimes(0);
   });
+
+  it('emits a single deduplicated RSS autodiscovery link on public HTML routes and omits it on private or redacted routes', async () => {
+    const { compileHtmlHeadOgRewriter, renderRouteOgHeadTags, resolveRouteHeadTagsBlock } = await import(
+      './ogHeadRewrite.js'
+    );
+    const config = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Creek Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        canonicalUrl: 'https://archive.example.org',
+      },
+      brand: { dynamicOg: true },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    const ports = createInMemoryServerPorts(config);
+    await seedArchive(ports);
+
+    // 1. Public live person route emits /api/podcast/feed.xml RSS autodiscovery tag
+    const publicTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://archive.example.org/person/${deceased.id}`),
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+      siteConfig: config,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(publicTags).toContain(
+      '<link rel="alternate" type="application/rss+xml" title="Alder Creek Family Archive Podcast" href="https://archive.example.org/api/podcast/feed.xml" />'
+    );
+
+    // 2. Rewriting a template that already contains an RSS alternate link deduplicates it to exactly 1 tag
+    const templateWithExistingRss = `<!doctype html><html><head>
+      <title>Old</title>
+      <link rel="alternate" type="application/rss+xml" title="Stale" href="https://stale.example.org/rss.xml" />
+    </head><body></body></html>`;
+    const rewritten = compileHtmlHeadOgRewriter(templateWithExistingRss)(publicTags!);
+    const rssMatches = rewritten.match(/type="application\/rss\+xml"/g) ?? [];
+    expect(rssMatches).toHaveLength(1);
+    expect(rewritten).not.toContain('stale.example.org');
+
+    // 3. Redacted living person route on public archive omits RSS autodiscovery tag
+    const livingTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://archive.example.org/person/${living.id}`),
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+      siteConfig: config,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(livingTags).not.toContain('application/rss+xml');
+
+    // 4. Private archive omits RSS autodiscovery tag for both anonymous and authenticated users
+    const privateAnonTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://archive.example.org/person/${deceased.id}`),
+      mode: 'private',
+      principal: { kind: 'anonymous' },
+      siteConfig: config,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(privateAnonTags).not.toContain('application/rss+xml');
+
+    const privateUserTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://archive.example.org/person/${deceased.id}`),
+      mode: 'private',
+      principal: {
+        kind: 'user',
+        email: 'steward@example.org',
+        display_name: 'Archive Steward',
+        role: 'admin',
+      },
+      siteConfig: config,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(privateUserTags).not.toContain('application/rss+xml');
+
+    // 5. renderRouteOgHeadTags fails closed when metadata.redacted is true even if rssFeed is passed
+    const redactedDirect = renderRouteOgHeadTags({
+      metadata: {
+        title: 'Private',
+        description: 'Redacted',
+        ogType: 'website',
+        imagePath: '/og/site.png',
+        imageAlt: 'Site',
+        redacted: true,
+      },
+      siteName: 'Alder Creek Family Archive',
+      canonicalUrl: 'https://archive.example.org/',
+      absoluteImageUrl: 'https://archive.example.org/og/site.png',
+      rssFeed: {
+        href: 'https://archive.example.org/podcast.xml',
+        title: 'Alder Creek Family Archive Podcast',
+      },
+    });
+    expect(redactedDirect).not.toContain('application/rss+xml');
+  });
 });
