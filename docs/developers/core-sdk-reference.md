@@ -38,6 +38,9 @@ Import Zod schemas and inferred TypeScript types from `@kinloom/core` or `@kinlo
 | `RawEventSchema` | `RawEvent` | Uncompiled event record with `scope`, `event_kind`, `edtf_date`, `participants`, `sources`, and conflict arrays. |
 | `ArchiveEventSchema` | `ArchiveEvent` | Compiled event record adding `display_date`, `year`, `time_min`, `time_max`, and `place_ancestors`. |
 | `SourceRecordSchema` | `SourceRecord` | Cataloged Original, Derivative, or Authored source record from `data/sources.yaml`. |
+| `MediaItemSchema` | `MediaItem` | Media record from `data/media.yaml` linking portraits or scans to people, events, and sources, with optional `transcription`, `translation`, and `callouts`. |
+| `MediaCalloutSchema` | `MediaCallout` | Highlighted scan region with optional `id`, required `label`, optional `note`, and normalized `bbox`. |
+| `MediaCalloutBboxSchema` | `MediaCalloutBbox` | Normalized `[x, y, width, height]` bounding-box tuple within `[0, 1]` bounds (`width > 0`, `height > 0`, `x + width <= 1`, `y + height <= 1`). |
 | `ArchiveBundleSchema` | `ArchiveBundle` | Full compiled bundle containing `meta.build_mode`, `people`, `events`, `residence_spans`, `places`, `kinship`, `sources`, and `media`. |
 | `KinloomSiteConfigSchema` | `KinloomSiteConfig` | Archive configuration schema parsed by the `parseKinloomConfig()` function with privacy and map defaults. |
 
@@ -65,6 +68,32 @@ const siteConfig: KinloomSiteConfig = parseKinloomConfig({
 
 console.log(siteConfig.privacy.stripLivingPortraits);
 ```
+
+### Authoring `data/media.yaml` handwriting transcripts and callouts
+
+Add optional `transcription`, `translation`, and `callouts` fields to any `MediaItem` in `data/media.yaml` to enable the **Read the Handwriting** panel in the full-screen viewer. Each callout `bbox` uses normalized `[x, y, width, height]` coordinates within `[0, 1]` bounds (`width > 0`, `height > 0`, `x + width <= 1`, `y + height <= 1`):
+
+```yaml
+- id: med_scan_alder_letter_1884
+  kind: document_scan
+  source_id: src_alder_letter_1884
+  person_ids:
+    - p_sidney
+  file: /media/alder-letter-1884.jpg
+  caption: Handwritten letter from Sidney Jones, 1884
+  date_edtf: "1884~"
+  transcription: |
+    Alder Creek, 14. April 1884: Wir sind wohlbehalten angekommen.
+  translation: |
+    Alder Creek, April 14, 1884: We arrived safely.
+  callouts:
+    - id: letter-1884-heading
+      label: Zoom to date and greeting
+      note: Records the April 14, 1884 arrival at Alder Creek.
+      bbox: [0.06, 0.04, 0.88, 0.14]
+```
+
+> **Warning:** Reading fields are subject to the living-person privacy boundary. `kinloom verify` (`packages/cli/src/commands/ops/verify/checks.ts`) scans `transcription`, `translation`, and `callouts` (`label` and `note`) for living-person names alongside `caption` and `provenance`, and the MCP catalog (`packages/server/src/plugins/mcpServer/mcpCatalog.ts`) scrubs living-person names from `transcription`, `translation`, and `callouts` in catalog responses.
 
 ## Extended Date/Time Format (EDTF) parser and formatter
 
