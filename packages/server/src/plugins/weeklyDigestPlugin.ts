@@ -5,23 +5,35 @@
  */
 
 import {
+  type ArchiveBundle,
+  buildLivingTextGuard,
+  type CachedBundleObject,
   CHANGE_KIND_DIGEST_SECTIONS,
   type CompiledWeeklyDigest,
   compileArchive,
   compileWeeklyDigest,
   DIGEST_SECTION_KINDS,
   type DigestSection,
-  extractCollectionsFromSnapshot,
+  extractCollectionsFromEntityRows,
+  extractUpcomingMilestones,
   formatDigestDateRange,
   type KinloomServerPlugin,
   type KinloomServerPluginContext,
   type KinloomServerPluginScheduledContext,
   type KinloomServerPorts,
   type KinloomSiteConfig,
+  type LivingTextGuard,
+  type MediaItem,
+  type Narrative,
+  type NonKinshipEntityType,
   type PluginDatabasePort,
   type PluginSettingsSchema,
+  type RawEvent,
+  type RawPerson,
   type RevisionBatchMeta,
+  type RevisionId,
 } from '@kinloom/core';
+import { loadActiveFeedEntities, resolveFeedReferenceYear } from '../services/feedHelpers.js';
 import {
   computeLocalIsoWeekKey,
   type DigestDeliveryProvider,
@@ -178,10 +190,138 @@ function isValidHttpsOrigin(origin: string | undefined): origin is string {
   }
 }
 
+const DIGEST_ACTIVE_ENTITY_TYPES: readonly NonKinshipEntityType[] = [
+  'person',
+  'event',
+  'place',
+  'source',
+  'media',
+  'narrative',
+];
+
+const DIGEST_QUIET_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'event'];
+
+interface CachedDigestArchiveContext {
+  readonly headRevisionId: RevisionId;
+  readonly referenceYear: number;
+  readonly publicBundle: ArchiveBundle;
+  readonly rawPeople: readonly RawPerson[];
+  readonly rawEvents: readonly RawEvent[];
+  readonly rawNarratives: readonly Narrative[];
+  readonly rawMedia: readonly MediaItem[];
+  readonly livingGuard: LivingTextGuard;
+}
+
+interface CachedQuietWeekMilestoneContext {
+  readonly headRevisionId: RevisionId;
+  readonly referenceYear: number;
+  readonly rawPeople: readonly RawPerson[];
+  readonly rawEvents: readonly RawEvent[];
+  readonly livingGuard: LivingTextGuard;
+}
+
+function isUsablePublicArchiveBundle(value: unknown): value is ArchiveBundle {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const candidate = value as Partial<ArchiveBundle>;
+  return (
+    candidate.meta?.build_mode === 'public' &&
+    Array.isArray(candidate.people) &&
+    Array.isArray(candidate.events) &&
+    Array.isArray(candidate.places) &&
+    Array.isArray(candidate.sources)
+  );
+}
+
+/**
+ * Attempts to read a fresh `'public'`-mode {@link ArchiveBundle} from `ports.bundleCache`
+ * matching `expectedRevisionId`.
+ *
+ * @remarks
+ * Privacy state (raw vs. pre-filtered):
+ * - Fail-closed guard: strictly requires `parsed.meta.build_mode === 'public'`. On `'private'`
+ *   archives where `ports.bundleCache` stores a `'private'`-mode bundle, this helper returns
+ *   `null` so the caller compiles a `'public'`-mode bundle instead.
+ */
+async function tryLoadFreshPublicBundle(
+  bundleCache: KinloomServerPorts['bundleCache'] | undefined,
+  expectedRevisionId: RevisionId
+): Promise<{ readonly revisionId: RevisionId; readonly bundle: ArchiveBundle } | null> {
+  if (!bundleCache) {
+    return null;
+  }
+  try {
+    let cached:
+      | { status: 'not_modified'; etag: string }
+      | { status: 'hit'; object: CachedBundleObject }
+      | { status: 'miss' } = { status: 'miss' };
+
+    if (bundleCache.hasWarmMemo?.() && typeof bundleCache.getCachedFromMemo === 'function') {
+      const memoResult = bundleCache.getCachedFromMemo(null, expectedRevisionId);
+      if (memoResult.status !== 'miss') {
+        cached = memoResult;
+      } else if (typeof bundleCache.getCached === 'function') {
+        cached = await bundleCache.getCached(null);
+      }
+    } else if (typeof bundleCache.getCached === 'function') {
+      cached = await bundleCache.getCached(null);
+    }
+
+    if (cached.status !== 'hit') {
+      return null;
+    }
+
+    if (cached.object.revision_id !== expectedRevisionId) {
+      if (typeof cached.object.body !== 'string') {
+        await cached.object.body.cancel().catch(() => undefined);
+      }
+      return null;
+    }
+
+    let parsed: unknown;
+    if (cached.object.parsedBundle !== undefined) {
+      parsed = cached.object.parsedBundle;
+      if (typeof cached.object.body !== 'string') {
+        await cached.object.body.cancel().catch(() => undefined);
+      }
+    } else if (typeof cached.object.body === 'string') {
+      parsed = JSON.parse(cached.object.body);
+    } else {
+      parsed = await new Response(cached.object.body).json();
+    }
+
+    if (!isUsablePublicArchiveBundle(parsed)) {
+      return null;
+    }
+
+    return {
+      revisionId: cached.object.revision_id,
+      bundle: parsed,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Creates the built-in `kinloom-weekly-digest` server plugin.
+ *
+ * @remarks
+ * Privacy state (raw vs. pre-filtered):
+ * - Revision-cached loaders read raw, unfiltered entity rows via `loadActiveEntitiesByTypes`
+ *   (falling back to `loadActiveSnapshot`) so `buildLivingTextGuard`, `extractUpcomingMilestones`,
+ *   and `compileWeeklyDigest` have complete living-person visibility before redaction.
+ * - Digest compilation always passes a `'public'`-mode `ArchiveBundle` (reusing `ports.bundleCache`
+ *   only when `meta.build_mode === 'public'` and the revision matches) plus raw collections so
+ *   living-person records are withheld fail-closed on both `'private'` and `'public'` archives.
+ */
 export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}): KinloomServerPlugin {
   const invalidTokenLimiter = new InvalidTokenRateLimiter();
   const sendTestTimestamps = new Map<string, number[]>();
   let lastManualSendMs = 0;
+  let cachedDigestContext: CachedDigestArchiveContext | null = null;
+  let cachedQuietContext: CachedQuietWeekMilestoneContext | null = null;
 
   function resolveStore(pluginDb?: PluginDatabasePort): WeeklyDigestStore {
     if (options.storeOverride) {
@@ -316,6 +456,149 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     };
   }
 
+  async function loadQuietWeekMilestoneContext(
+    ports: KinloomServerPorts,
+    siteConfig: KinloomSiteConfig,
+    referenceYear: number
+  ): Promise<CachedQuietWeekMilestoneContext> {
+    const headRevisionId = await ports.repository.getHeadRevisionId();
+    if (
+      cachedDigestContext !== null &&
+      cachedDigestContext.headRevisionId === headRevisionId &&
+      cachedDigestContext.referenceYear === referenceYear
+    ) {
+      return {
+        headRevisionId: cachedDigestContext.headRevisionId,
+        referenceYear: cachedDigestContext.referenceYear,
+        rawPeople: cachedDigestContext.rawPeople,
+        rawEvents: cachedDigestContext.rawEvents,
+        livingGuard: cachedDigestContext.livingGuard,
+      };
+    }
+    if (
+      cachedQuietContext !== null &&
+      cachedQuietContext.headRevisionId === headRevisionId &&
+      cachedQuietContext.referenceYear === referenceYear
+    ) {
+      return cachedQuietContext;
+    }
+
+    // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
+    const loaded = await loadActiveFeedEntities(ports.repository, DIGEST_QUIET_ENTITY_TYPES);
+    const collections = extractCollectionsFromEntityRows(loaded.entities, DIGEST_QUIET_ENTITY_TYPES);
+    const livingGuard = buildLivingTextGuard({
+      rawPeople: collections.people,
+      privacy: siteConfig.privacy,
+      referenceYear,
+    });
+    const entry: CachedQuietWeekMilestoneContext = {
+      headRevisionId: loaded.head_revision_id,
+      referenceYear,
+      rawPeople: collections.people,
+      rawEvents: collections.events,
+      livingGuard,
+    };
+    if (cachedQuietContext === null || entry.headRevisionId >= cachedQuietContext.headRevisionId) {
+      cachedQuietContext = entry;
+    }
+    return entry;
+  }
+
+  async function loadActiveDigestContext(
+    ports: KinloomServerPorts,
+    siteConfig: KinloomSiteConfig,
+    referenceYear: number
+  ): Promise<CachedDigestArchiveContext> {
+    const headRevisionId = await ports.repository.getHeadRevisionId();
+    if (
+      cachedDigestContext !== null &&
+      cachedDigestContext.headRevisionId === headRevisionId &&
+      cachedDigestContext.referenceYear === referenceYear
+    ) {
+      return cachedDigestContext;
+    }
+
+    // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
+    const [loaded, cachedPublic] = await Promise.all([
+      loadActiveFeedEntities(ports.repository, DIGEST_ACTIVE_ENTITY_TYPES),
+      tryLoadFreshPublicBundle(ports.bundleCache, headRevisionId),
+    ]);
+    const collections = extractCollectionsFromEntityRows(loaded.entities, DIGEST_ACTIVE_ENTITY_TYPES);
+
+    // Fail-closed: ALWAYS use a 'public'-mode ArchiveBundle matching loaded.head_revision_id.
+    const publicBundle =
+      cachedPublic !== null && cachedPublic.revisionId === loaded.head_revision_id
+        ? cachedPublic.bundle
+        : compileArchive({
+            mode: 'public',
+            referenceYear,
+            siteConfig,
+            people: collections.people,
+            events: collections.events,
+            places: collections.places,
+            sources: collections.sources,
+            media: collections.media,
+            narratives: collections.narratives,
+            kinship: [],
+          }).bundle;
+
+    const livingGuard = buildLivingTextGuard({
+      rawPeople: collections.people,
+      privacy: siteConfig.privacy,
+      referenceYear,
+    });
+
+    const entry: CachedDigestArchiveContext = {
+      headRevisionId: loaded.head_revision_id,
+      referenceYear,
+      publicBundle,
+      rawPeople: collections.people,
+      rawEvents: collections.events,
+      rawNarratives: collections.narratives,
+      rawMedia: collections.media,
+      livingGuard,
+    };
+
+    if (cachedDigestContext === null || entry.headRevisionId >= cachedDigestContext.headRevisionId) {
+      cachedDigestContext = entry;
+    }
+    return entry;
+  }
+
+  function buildQuietWeekDigest(
+    siteConfig: KinloomSiteConfig,
+    windowStart: string,
+    windowEnd: string,
+    referenceYear: number,
+    quietContext: CachedQuietWeekMilestoneContext
+  ): CompiledWeeklyDigest {
+    const base = buildEmptyWeeklyDigest(siteConfig, windowStart, windowEnd);
+    const siteTitle = siteConfig.site.title.trim();
+    const rawSubject =
+      siteTitle.length > 0 ? `${siteTitle} Weekly Updates — ${base.dateRange}` : base.subject;
+    const subjectFallbackUsed = quietContext.livingGuard.matches(rawSubject);
+    const subject = subjectFallbackUsed ? base.subject : rawSubject;
+
+    const parsedWindowEndMs = Date.parse(windowEnd);
+    const upcomingMilestones = Number.isFinite(parsedWindowEndMs)
+      ? extractUpcomingMilestones({
+          people: quietContext.rawPeople,
+          events: quietContext.rawEvents,
+          privacy: siteConfig.privacy,
+          referenceYear,
+          fromDate: new Date(parsedWindowEndMs),
+          windowDays: 14,
+        })
+      : [];
+
+    return {
+      ...base,
+      subject,
+      subjectFallbackUsed,
+      upcomingMilestones,
+    };
+  }
+
   async function compileLiveDigest(
     ports: KinloomServerPorts,
     siteConfig: KinloomSiteConfig,
@@ -350,22 +633,30 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       };
     }
 
-    const snapshot = await ports.repository.loadActiveSnapshot();
-    const collections = extractCollectionsFromSnapshot(snapshot);
+    const referenceYear = resolveFeedReferenceYear(siteConfig, ports.clock);
+    const siteOrigin = options.siteOrigin ?? 'https://archive.example.org';
 
-    // Fail-closed: ALWAYS compile in 'public' mode even on private archives
-    const compiled = compileArchive({
-      mode: 'public',
-      referenceYear: ports.clock.currentYear(),
-      siteConfig,
-      people: collections.people,
-      events: collections.events,
-      places: collections.places,
-      sources: collections.sources,
-      media: collections.media,
-      narratives: collections.narratives,
-      kinship: collections.kinship,
-    });
+    if (listed.items.length === 0) {
+      const quietContext = await loadQuietWeekMilestoneContext(ports, siteConfig, referenceYear);
+      const digest = buildQuietWeekDigest(
+        siteConfig,
+        params.windowStart,
+        params.windowEnd,
+        referenceYear,
+        quietContext
+      );
+      const rendered = renderWeeklyDigestEmail(digest, {
+        siteTitle: siteConfig.site.title,
+        siteOrigin,
+        archiveMode: mode,
+        displayName: DISPLAY_NAME_PLACEHOLDER,
+        unsubscribeUrl: UNSUBSCRIBE_URL_PLACEHOLDER,
+        replyToEmail: settings.replyToEmail,
+      });
+      return { digest, rendered, settings };
+    }
+
+    const context = await loadActiveDigestContext(ports, siteConfig, referenceYear);
 
     const batchIds = [
       ...new Set(listed.items.map((r) => r.batch_id).filter((id): id is string => Boolean(id))),
@@ -377,13 +668,14 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     const previouslyIncludedBatchIds = await store.listIncludedBatchIds(batchIds);
 
     const digest = compileWeeklyDigest({
-      publicBundle: compiled.bundle,
-      rawPeople: collections.people,
-      rawEvents: collections.events,
-      rawNarratives: collections.narratives,
-      rawMedia: collections.media,
+      publicBundle: context.publicBundle,
+      rawPeople: context.rawPeople,
+      rawEvents: context.rawEvents,
+      rawNarratives: context.rawNarratives,
+      rawMedia: context.rawMedia,
+      livingGuard: context.livingGuard,
       siteConfig,
-      referenceYear: ports.clock.currentYear(),
+      referenceYear,
       revisions: listed.items,
       batchesById: batchesMap,
       windowStart: params.windowStart,
@@ -393,7 +685,6 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       previouslyIncludedBatchIds,
     });
 
-    const siteOrigin = options.siteOrigin ?? 'https://archive.example.org';
     const rendered = renderWeeklyDigestEmail(digest, {
       siteTitle: siteConfig.site.title,
       siteOrigin,
