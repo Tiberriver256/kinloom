@@ -571,6 +571,14 @@ describe('SqlWeeklyDigestStore on real Miniflare D1', () => {
       snapshotLoads += 1;
       return origLoadActiveSnapshot();
     };
+    let quietTargetedLoads = 0;
+    const origQuietLoadByTypes = basePorts.repository.loadActiveEntitiesByTypes?.bind(basePorts.repository);
+    if (origQuietLoadByTypes) {
+      basePorts.repository.loadActiveEntitiesByTypes = async (types) => {
+        quietTargetedLoads += 1;
+        return origQuietLoadByTypes(types);
+      };
+    }
 
     const plugin = createWeeklyDigestPlugin({
       siteOrigin: 'https://archive.example.org',
@@ -593,6 +601,7 @@ describe('SqlWeeklyDigestStore on real Miniflare D1', () => {
       q.sql.includes('plugin_weekly_digest_included_batches')
     );
     expect(snapshotLoads).toBe(0);
+    expect(quietTargetedLoads).toBe(0);
     expect(quietIncludedQueries.length).toBe(0);
     expect(quietDurationMs).toBeGreaterThanOrEqual(0);
 
@@ -666,6 +675,18 @@ describe('SqlWeeklyDigestStore on real Miniflare D1', () => {
       activeSnapshotLoads += 1;
       return origActiveLoadSnapshot();
     };
+    let activeTargetedLoads = 0;
+    let activeTargetedTypes: readonly string[] = [];
+    const origActiveLoadByTypes = activePorts.repository.loadActiveEntitiesByTypes?.bind(
+      activePorts.repository
+    );
+    if (origActiveLoadByTypes) {
+      activePorts.repository.loadActiveEntitiesByTypes = async (types) => {
+        activeTargetedLoads += 1;
+        activeTargetedTypes = types;
+        return origActiveLoadByTypes(types);
+      };
+    }
 
     queries.length = 0;
     const tActiveStart = performance.now();
@@ -680,7 +701,9 @@ describe('SqlWeeklyDigestStore on real Miniflare D1', () => {
     const activeIncludedQueries = queries.filter((q) =>
       q.sql.includes('plugin_weekly_digest_included_batches')
     );
-    expect(activeSnapshotLoads).toBe(1);
+    expect(activeSnapshotLoads).toBe(0);
+    expect(activeTargetedLoads).toBe(1);
+    expect(activeTargetedTypes).toEqual(['person', 'event', 'place', 'source', 'media', 'narrative']);
     expect(activeIncludedQueries.length).toBe(1);
     expect(activeIncludedQueries[0]?.sql).toContain('WHERE batch_id IN (?)');
     expect(activeIncludedQueries[0]?.rowCount).toBe(0);
