@@ -680,7 +680,7 @@ describe('SqlWeeklyDigestStore on real Miniflare D1', () => {
     const activeIncludedQueries = queries.filter((q) =>
       q.sql.includes('plugin_weekly_digest_included_batches')
     );
-    expect(activeSnapshotLoads).toBe(1);
+    expect(activeSnapshotLoads).toBe(0);
     expect(activeIncludedQueries.length).toBe(1);
     expect(activeIncludedQueries[0]?.sql).toContain('WHERE batch_id IN (?)');
     expect(activeIncludedQueries[0]?.rowCount).toBe(0);
