@@ -84,6 +84,27 @@ export const PodcastSubscribeIcon: React.FC = () => (
   </svg>
 );
 
+export const ShareLinkIcon: React.FC = () => (
+  <svg
+    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
+    width="14"
+    height="14"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <circle cx="12" cy="3.5" r="1.75" />
+    <circle cx="4" cy="8" r="1.75" />
+    <circle cx="12" cy="12.5" r="1.75" />
+    <path d="M5.55 7.1 10.45 4.4M5.55 8.9l4.9 2.7" />
+  </svg>
+);
+
 export interface MarginTrackMetrics {
   readonly isPlayingThis: boolean;
   readonly trackError: string | null;
@@ -254,27 +275,48 @@ export const MarginScrubBar: React.FC<MarginScrubBarProps> = ({
 
 interface MarginBarControlsProps {
   readonly trackTitle: string;
+  readonly currentSec?: number | undefined;
   readonly playbackRate: number;
   readonly notesStart: number | null;
   readonly notesStartLabel: string | null;
   readonly inNotes: boolean;
   readonly returnLabel: string;
   readonly download: NarrativeAudioDownloadDescriptor;
+  readonly shareFeedback?: 'idle' | 'copied' | 'shared' | undefined;
   readonly onCycleSpeed: () => void;
   readonly onJumpNotes: (targetSec: number) => void;
+  readonly onShare?: (() => void) | undefined;
   readonly onOpenPodcast?: (() => void) | undefined;
+}
+
+function buildShareButtonAriaLabel(
+  trackTitle: string,
+  currentSec: number | undefined,
+  feedback: 'idle' | 'copied' | 'shared' | undefined
+): string {
+  const timeLabel = formatDurationSeconds(currentSec ?? 0) ?? '0:00';
+  if (feedback === 'copied') {
+    return `Copied link at ${timeLabel} for ${trackTitle}`;
+  }
+  if (feedback === 'shared') {
+    return `Shared link at ${timeLabel} for ${trackTitle}`;
+  }
+  return `Share link at ${timeLabel} for ${trackTitle}`;
 }
 
 export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
   trackTitle,
+  currentSec,
   playbackRate,
   notesStart,
   notesStartLabel,
   inNotes,
   returnLabel,
   download,
+  shareFeedback,
   onCycleSpeed,
   onJumpNotes,
+  onShare,
   onOpenPodcast,
 }) => (
   <div className={cx(audioPluginStyles, 'narrative-audio-bar-controls')}>
@@ -333,6 +375,22 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
           {download.formatLabel}
         </span>
       </a>
+    )}
+
+    {onShare && (
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+          cx(localStyles, 'pill-control tactile-btn')
+        )}
+        data-testid="narrative-audio-share-btn"
+        aria-label={buildShareButtonAriaLabel(trackTitle, currentSec, shareFeedback)}
+        onClick={onShare}
+      >
+        <ShareLinkIcon />
+        <span>{shareFeedback === 'copied' ? 'Copied' : shareFeedback === 'shared' ? 'Shared' : 'Share'}</span>
+      </button>
     )}
 
     {onOpenPodcast && (
@@ -453,33 +511,39 @@ export const DockTrackMeta: React.FC<DockTrackMetaProps> = ({
 
 interface DockPlaybackControlsProps {
   readonly trackTitle: string;
+  readonly currentSec?: number | undefined;
   readonly isPlaying: boolean;
   readonly playbackRate: number;
   readonly notesStart: number | null;
   readonly inNotes: boolean;
   readonly returnLabel: string;
   readonly download: NarrativeAudioDownloadDescriptor;
+  readonly shareFeedback?: 'idle' | 'copied' | 'shared' | undefined;
   readonly onSkip: (deltaSec: number) => void;
   readonly onTogglePlayPause: () => void;
   readonly onCycleSpeed: () => void;
   readonly onSeek: (targetSec: number) => void;
   readonly onDismiss: () => void;
+  readonly onShare?: (() => void) | undefined;
   readonly onOpenPodcast?: (() => void) | undefined;
 }
 
 export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
   trackTitle,
+  currentSec,
   isPlaying,
   playbackRate,
   notesStart,
   inNotes,
   returnLabel,
   download,
+  shareFeedback,
   onSkip,
   onTogglePlayPause,
   onCycleSpeed,
   onSeek,
   onDismiss,
+  onShare,
   onOpenPodcast,
 }) => (
   <div className={cx(audioPluginStyles, 'narrative-audio-dock-controls')}>
@@ -560,6 +624,21 @@ export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
       >
         <DownloadIcon />
       </a>
+    )}
+    {onShare && (
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
+          cx(localStyles, 'dock-btn-control tactile-btn')
+        )}
+        data-testid="narrative-audio-dock-share-btn"
+        aria-label={buildShareButtonAriaLabel(trackTitle, currentSec, shareFeedback)}
+        title={buildShareButtonAriaLabel(trackTitle, currentSec, shareFeedback)}
+        onClick={onShare}
+      >
+        <ShareLinkIcon />
+      </button>
     )}
     {onOpenPodcast && (
       <button

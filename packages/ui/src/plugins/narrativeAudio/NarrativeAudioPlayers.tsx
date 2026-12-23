@@ -4,6 +4,7 @@ import { lazyImport } from '../../components/lazyImport.js';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { formatDurationSeconds } from '../../lib/formatDuration.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import { type ActiveNarrativeAudioTrack, useNarrativeAudio } from './audioContext.js';
 import localStyles from './NarrativeAudio.module.css';
@@ -17,6 +18,7 @@ import {
   MarginScrubBar,
   TransportPlayPauseIcon,
 } from './narrativeAudioPlayerHelpers.js';
+import { buildNarrativeAudioShareUrl, shareOrCopyLink } from './narrativeAudioShare.js';
 
 const LazySubscribePodcastModal = lazyImport(async () => {
   const module = await import('../../components/SubscribePodcastModal.js');
@@ -24,6 +26,69 @@ const LazySubscribePodcastModal = lazyImport(async () => {
 });
 
 const DEFAULT_LISTEN_STEP_ID = 'kinloom-narrative-audio:listen-biography';
+
+function useAudioShareFeedback(baseUrl: string | undefined): {
+  readonly shareFeedback: 'idle' | 'copied' | 'shared';
+  readonly shareStatus: string;
+  readonly shareTrackAt: (track: ActiveNarrativeAudioTrack, currentSec: number) => void;
+} {
+  const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied' | 'shared'>('idle');
+  const [shareStatus, setShareStatus] = useState<string>('');
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  const shareTrackAt = (track: ActiveNarrativeAudioTrack, currentSec: number): void => {
+    const origin =
+      typeof window !== 'undefined' && window.location.origin
+        ? window.location.origin
+        : 'https://archive.example.org';
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    const url = buildNarrativeAudioShareUrl({
+      track,
+      currentTimeSeconds: currentSec,
+      origin,
+      pathname,
+      baseUrl,
+    });
+    const timeLabel = formatDurationSeconds(currentSec) ?? '0:00';
+    const title = track.personName ? `${track.personName} — ${track.narrativeTitle}` : track.narrativeTitle;
+
+    void shareOrCopyLink({
+      title,
+      text: `Listen to ${title} at ${timeLabel}`,
+      url,
+    }).then((outcome) => {
+      if (outcome === 'cancelled') {
+        return;
+      }
+      if (outcome === 'shared' || outcome === 'copied') {
+        setShareFeedback(outcome);
+        setShareStatus(
+          outcome === 'shared' ? `Shared link at ${timeLabel}.` : `Link copied at ${timeLabel}.`
+        );
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current);
+        }
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          setShareFeedback('idle');
+        }, 1800);
+      } else {
+        setShareStatus('Unable to copy link automatically.');
+      }
+    });
+  };
+
+  return { shareFeedback, shareStatus, shareTrackAt };
+}
 
 export const NarrativeAudioMarginBar: React.FC<{
   readonly track: ActiveNarrativeAudioTrack;
@@ -33,6 +98,7 @@ export const NarrativeAudioMarginBar: React.FC<{
   const onboarding = useOptionalOnboarding();
   const archiveData = useContext(ArchiveDataContext);
   const [podcastModalOpen, setPodcastModalOpen] = useState(false);
+  const { shareFeedback, shareStatus, shareTrackAt } = useAudioShareFeedback(archiveData?.baseUrl);
   if (!audio) {
     return null;
   }
@@ -99,18 +165,23 @@ export const NarrativeAudioMarginBar: React.FC<{
 
       <MarginBarControls
         trackTitle={track.narrativeTitle}
+        currentSec={metrics.currentSec}
         playbackRate={audio.playbackRate}
         notesStart={metrics.notesStart}
         notesStartLabel={metrics.notesStartLabel}
         inNotes={metrics.inNotes}
         returnLabel={metrics.labels.returnLabel}
         download={metrics.download}
+        shareFeedback={shareFeedback}
         onCycleSpeed={() => {
           audio.cycleSpeed();
         }}
         onJumpNotes={(targetSec) => {
           onboarding?.completeStep(onboardingStepId);
           audio.seekTrack(track, targetSec, true);
+        }}
+        onShare={() => {
+          shareTrackAt(track, metrics.currentSec);
         }}
         onOpenPodcast={
           supportsPodcastFeeds
@@ -120,6 +191,12 @@ export const NarrativeAudioMarginBar: React.FC<{
             : undefined
         }
       />
+
+      {shareStatus && (
+        <output aria-live="polite" className={cx(localStyles, 'sr-only')}>
+          {shareStatus}
+        </output>
+      )}
 
       {podcastModalOpen && (
         <Suspense fallback={null}>
@@ -179,6 +256,7 @@ export const NarrativeAudioDock: React.FC<{
   const onboarding = useOptionalOnboarding();
   const archiveData = useContext(ArchiveDataContext);
   const [podcastModalOpen, setPodcastModalOpen] = useState(false);
+  const { shareFeedback, shareStatus, shareTrackAt } = useAudioShareFeedback(archiveData?.baseUrl);
   const dockRef = useRef<HTMLElement | null>(null);
   const hasActiveTrack = Boolean(audio?.activeTrack);
   const supportsPodcastFeeds = Boolean(archiveData?.dataSource.getPodcastToken);
@@ -283,12 +361,14 @@ export const NarrativeAudioDock: React.FC<{
 
           <DockPlaybackControls
             trackTitle={metrics.activeTrack.narrativeTitle}
+            currentSec={metrics.currentTime}
             isPlaying={metrics.isPlaying}
             playbackRate={metrics.playbackRate}
             notesStart={metrics.notesStart}
             inNotes={metrics.inNotes}
             returnLabel={metrics.labels.returnLabel}
             download={metrics.download}
+            shareFeedback={shareFeedback}
             onSkip={(delta) => {
               audio.skip(delta);
             }}
@@ -307,6 +387,9 @@ export const NarrativeAudioDock: React.FC<{
             onDismiss={() => {
               audio.dismiss();
             }}
+            onShare={() => {
+              shareTrackAt(metrics.activeTrack, metrics.currentTime);
+            }}
             onOpenPodcast={
               supportsPodcastFeeds && !isCompactViewport
                 ? () => {
@@ -315,6 +398,11 @@ export const NarrativeAudioDock: React.FC<{
                 : undefined
             }
           />
+          {shareStatus && (
+            <output aria-live="polite" className={cx(localStyles, 'sr-only')}>
+              {shareStatus}
+            </output>
+          )}
         </div>
       </aside>
       {podcastModalOpen && (

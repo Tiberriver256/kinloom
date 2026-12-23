@@ -458,6 +458,18 @@ describe('brandkit core primitives', () => {
     expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'books' } }).imagePath).toBe(
       '/og/books.png'
     );
+    const podcastOg = resolveRouteOgMetadata({ siteConfig: config, route: 'podcast' });
+    expect(podcastOg).toEqual({
+      title: 'Family Podcast | Alder Family Archive',
+      description: 'Listen to narrated biographies and family stories from Alder Family Archive.',
+      imagePath: '/og/podcast.png',
+      imageAlt: 'Family Podcast — Alder Family Archive',
+      ogType: 'website',
+      redacted: false,
+    });
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'podcast' } }).imagePath).toBe(
+      '/og/podcast.png'
+    );
     expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'site' } }).imagePath).toBe(
       '/og/site.png'
     );
@@ -467,6 +479,9 @@ describe('brandkit core primitives', () => {
       '/og-default.png'
     );
     expect(resolveRouteOgMetadata({ siteConfig: staticConfig, route: 'books' }).imagePath).toBe(
+      '/og-default.png'
+    );
+    expect(resolveRouteOgMetadata({ siteConfig: staticConfig, route: 'podcast' }).imagePath).toBe(
       '/og-default.png'
     );
     expect(resolveRouteOgMetadata({ siteConfig: staticConfig, person: livingPerson }).imagePath).toBe(

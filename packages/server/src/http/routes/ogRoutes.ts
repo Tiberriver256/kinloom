@@ -84,6 +84,7 @@ type ParsedDynamicOgPath =
   | { readonly kind: 'stories'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'recipes'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'books'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'podcast'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'person'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'place'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'story'; readonly slug: string; readonly ext: 'png' | 'svg' }
@@ -138,6 +139,8 @@ const STATIC_OG_PATH_MAP: Readonly<Record<string, ParsedDynamicOgPath>> = {
   '/og/recipes.svg': { kind: 'recipes', ext: 'svg' },
   '/og/books.png': { kind: 'books', ext: 'png' },
   '/og/books.svg': { kind: 'books', ext: 'svg' },
+  '/og/podcast.png': { kind: 'podcast', ext: 'png' },
+  '/og/podcast.svg': { kind: 'podcast', ext: 'svg' },
 };
 
 function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null {
@@ -191,6 +194,8 @@ function toCanonicalPngPath(parsed: ParsedDynamicOgPath): string {
       return '/og/recipes.png';
     case 'books':
       return '/og/books.png';
+    case 'podcast':
+      return '/og/podcast.png';
     case 'person':
       return `/og/person/${encodeURIComponent(parsed.id)}.png`;
     case 'place':
@@ -580,6 +585,7 @@ function toOgTargetPathname(parsed: Exclude<ParsedDynamicOgPath, { readonly kind
     case 'stories':
     case 'recipes':
     case 'books':
+    case 'podcast':
       return `/${parsed.kind}`;
   }
 }
@@ -1367,6 +1373,19 @@ async function resolveDynamicOgCardSvg(params: {
           kicker: spec.title,
           title: 'Family Book',
           subtitle: 'Read or download archival family book editions',
+          metadataLine: spec.metadataLine,
+          footerCredit: spec.footerCredit,
+          surface: spec.surface,
+          accent: spec.accent,
+        }),
+        renderSvgWithoutVignette: null,
+      };
+    case 'podcast':
+      return {
+        svg: renderOgCardSvg({
+          kicker: spec.title,
+          title: 'Family Podcast',
+          subtitle: spec.subtitle || 'Narrated biographies and family stories',
           metadataLine: spec.metadataLine,
           footerCredit: spec.footerCredit,
           surface: spec.surface,

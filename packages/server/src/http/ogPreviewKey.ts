@@ -55,6 +55,7 @@ export type OgPreviewTarget =
   | { readonly kind: 'recipes' }
   | { readonly kind: 'recipe'; readonly slug: string }
   | { readonly kind: 'books' }
+  | { readonly kind: 'podcast' }
   | {
       readonly kind: 'time';
       readonly year?: string | undefined;
@@ -154,6 +155,7 @@ export function serializeOgPreviewTarget(target: OgPreviewTarget): string {
     case 'stories':
     case 'recipes':
     case 'books':
+    case 'podcast':
     case 'time':
     case 'evidence':
     case 'places':
@@ -446,6 +448,9 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
   if (clean === '/books') {
     return { status: 'eligible', target: { kind: 'books' } };
+  }
+  if (clean === '/podcast') {
+    return { status: 'eligible', target: { kind: 'podcast' } };
   }
   if (clean === '/places') {
     return { status: 'eligible', target: { kind: 'places' } };

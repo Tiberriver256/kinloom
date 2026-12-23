@@ -124,7 +124,8 @@ export type OgRouteKind =
   | 'recipe'
   | 'time'
   | 'evidence'
-  | 'books';
+  | 'books'
+  | 'podcast';
 
 export type OgRouteDescriptor =
   | { readonly kind: 'site' }
@@ -161,7 +162,8 @@ export type OgRouteDescriptor =
       readonly kind: 'evidence';
       readonly tab?: string | undefined;
     }
-  | { readonly kind: 'books' };
+  | { readonly kind: 'books' }
+  | { readonly kind: 'podcast' };
 
 export interface OgStoryMetadataInput {
   readonly slug: string;
@@ -831,6 +833,17 @@ export function resolveRouteOgMetadata(options: {
       description: `Read or download archival family book editions for ${spec.title}.`,
       imagePath: spec.dynamicOg ? '/og/books.png' : spec.ogImagePath,
       imageAlt: `Family Book — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'podcast') {
+    return {
+      title: `Family Podcast | ${spec.title}`,
+      description: `Listen to narrated biographies and family stories from ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/podcast.png' : spec.ogImagePath,
+      imageAlt: `Family Podcast — ${spec.title}`,
       ogType: 'website',
       redacted: false,
     };
