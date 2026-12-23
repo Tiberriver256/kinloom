@@ -30,6 +30,7 @@ Kinloom protects living relatives across three access levels: a **signed-in fami
 | Living-only **Life Timeline** events | Year shown; location and exact date omitted | Year shown; location and exact date omitted | Hidden completely | Keeps private milestones out of public timelines |
 | Shared events with deceased ancestors | Year shown; location omitted | Year shown; location omitted | Living names replaced with `Living`; summary redacted | Preserves ancestor timelines without naming living people |
 | **Biographies**, **Family Stories**, and **Family Notes** | Full text shown; members can read and post notes | Full text shown; read-only notes and stories (no posting, podcast, or calendar feeds) | Living names replaced with `Living`; living links removed; no posting | Prevents accidental name leaks in written stories |
+| Podcast feeds (`/api/podcast/*`) | Deceased-only episodes via encrypted personal link; generated text, chapters, and transcripts scrubbed; living-linked artwork stripped | Unavailable (guest links can still play audio on the website) | Deceased-only episodes; generated text, chapters, and transcripts scrubbed; living-linked artwork stripped | Spoken recordings are not automatically redubbed; see [Built-in podcast feeds](../podcast-feeds.md) |
 | GEDCOM exports | Marked `1 RESN CONFIDENTIAL`; places and notes omitted | Marked `1 RESN CONFIDENTIAL`; places and notes omitted | Already-redacted `Living` records omitted by default | Carries privacy flags into external genealogy tools |
 
 ## Keeping undated historical ancestors visible with estimated decades
@@ -79,6 +80,7 @@ npx kinloom pronounce audit --strict
 - [Recording approximate and uncertain historical dates](entering-uncertain-dates.md)
 - [Importing and exporting family trees with GEDCOM](importing-and-exporting-gedcom.md)
 - [Manage access control and living-person privacy](../admin/access-and-privacy.md)
+- [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md)
 - [Kinloom ubiquitous language](../ubiquitous-language.md)
 
 ## Troubleshooting
