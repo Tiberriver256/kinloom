@@ -305,7 +305,7 @@ export async function runAudit(rest: readonly string[], ctx: CliDispatchContext)
 
 function parseOptionalStrictIntFlag(
   value: string | undefined,
-  flagName: '--max-dim' | '--quality'
+  flagName: '--max-dim' | '--quality' | '--concurrency'
 ): number | undefined {
   if (value === undefined) {
     return undefined;
@@ -365,12 +365,14 @@ export async function runMedia(rest: readonly string[], ctx: CliDispatchContext)
         'max-dim': { type: 'string' },
         quality: { type: 'string' },
         'dedup-dir': { type: 'string' },
+        concurrency: { type: 'string' },
         json: { type: 'boolean', default: false },
       },
     });
     const outDirRaw = requireStringFlag(values['out-dir'], '--out-dir');
     const maxDim = parseOptionalStrictIntFlag(values['max-dim'], '--max-dim');
     const quality = parseOptionalStrictIntFlag(values.quality, '--quality');
+    const concurrency = parseOptionalStrictIntFlag(values.concurrency, '--concurrency');
     const resolveFromCwd = (raw: string): string => (path.isAbsolute(raw) ? raw : path.resolve(ctx.cwd, raw));
 
     const [{ runMediaOptimizeCommand }, { measureCommand }] = await Promise.all([
@@ -392,6 +394,7 @@ export async function runMedia(rest: readonly string[], ctx: CliDispatchContext)
           maxDim,
           quality,
           dedupDir: values['dedup-dir'] ? resolveFromCwd(values['dedup-dir']) : undefined,
+          concurrency,
           json: values.json,
         })
     );

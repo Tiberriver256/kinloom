@@ -1,6 +1,10 @@
 import type React from 'react';
 import { cx } from '../../lib/cx.js';
-import { moveDraftListItem, type RecipeEditorDraft, type RecipeFieldErrors } from '../../lib/recipesModel.js';
+import {
+  moveDraftListItem,
+  type RecipeEditorDraft,
+  type RecipeFieldErrors,
+} from '../../lib/recipes/editorDraft.js';
 import recipeStyles from './Recipes.module.css';
 
 type DraftUpdater = (updater: (prev: RecipeEditorDraft) => RecipeEditorDraft) => void;

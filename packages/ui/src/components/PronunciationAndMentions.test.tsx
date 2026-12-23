@@ -693,6 +693,13 @@ describe('PersonPage and PlacePage pronunciation mounting & living-person redact
       </MemoryRouter>
     );
 
+    const deceasedSpeaker = deceasedRender.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Pronunciation for Thomas Mercer"]'
+    );
+    expect(deceasedSpeaker).not.toBeNull();
+    act(() => {
+      deceasedSpeaker!.click();
+    });
     expect(
       deceasedRender.container.querySelector('button[aria-label="Listen to pronunciation of Thomas Mercer"]')
     ).not.toBeNull();
@@ -807,11 +814,26 @@ describe('PersonPage and PlacePage pronunciation mounting & living-person redact
         </ArchiveProvider>
       </MemoryRouter>
     );
-    const fullBadge = fullRender.container.querySelector('.person-pronunciation-row .pronunciation-badge');
-    expect(fullBadge?.getAttribute('data-coverage')).toBe('full');
-    expect(fullBadge?.querySelector('.pronunciation-prefix')).toBeNull();
-    expect(fullBadge?.textContent).toContain('TOM-us MER-ser');
-    expect(fullBadge?.textContent).toContain('/ˈtɒm.əs ˈmɜːr.sər/');
+    const fullSpeaker = fullRender.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Pronunciation for Thomas Mercer"]'
+    );
+    expect(fullSpeaker).not.toBeNull();
+    act(() => {
+      fullSpeaker!.click();
+    });
+    const fullPopover = fullRender.container.querySelector(
+      '[role="region"][aria-label="Pronunciation for Thomas Mercer"]'
+    );
+    expect(fullPopover?.getAttribute('data-coverage')).toBe('full');
+    expect(fullPopover?.textContent).toContain('TOM-us MER-ser');
+    expect(fullPopover?.textContent).not.toContain('Surname:');
+    const fullDetailsBtn = [...(fullPopover?.querySelectorAll('button') ?? [])].find((b) =>
+      b.textContent?.includes('Details')
+    );
+    act(() => {
+      fullDetailsBtn?.click();
+    });
+    expect(fullPopover?.textContent).toContain('/ˈtɒm.əs ˈmɜːr.sər/');
     fullRender.unmount();
 
     // Surname-only fallback: clearly labeled with canonical "Surname:" prefix
@@ -824,12 +846,18 @@ describe('PersonPage and PlacePage pronunciation mounting & living-person redact
         </ArchiveProvider>
       </MemoryRouter>
     );
-    const surnameBadge = surnameRender.container.querySelector(
-      '.person-pronunciation-row .pronunciation-badge'
+    const surnameSpeaker = surnameRender.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Pronunciation for Barnabas Mercer"]'
     );
-    expect(surnameBadge?.getAttribute('data-coverage')).toBe('surname');
-    expect(surnameBadge?.querySelector('.pronunciation-prefix')?.textContent).toBe('Surname:');
-    expect(surnameBadge?.textContent).toContain('MER-ser');
+    expect(surnameSpeaker).not.toBeNull();
+    act(() => {
+      surnameSpeaker!.click();
+    });
+    const surnamePopover = surnameRender.container.querySelector(
+      '[role="region"][aria-label="Pronunciation for Barnabas Mercer"]'
+    );
+    expect(surnamePopover?.getAttribute('data-coverage')).toBe('surname');
+    expect(surnamePopover?.textContent).toContain('Surname: MER-ser');
     surnameRender.unmount();
   });
 });
@@ -1581,13 +1609,23 @@ describe('Live-lexicon partial-update merge regression (PersonPage + EntityEditD
       </MemoryRouter>
     );
 
-    const headingRow = container.querySelector('.person-pronunciation-row')!;
-    expect(headingRow.textContent).toContain('MER-ser-OLD');
-    expect(headingRow.textContent).toContain('/ˈmɜːr.sər.old/');
+    const speakerBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Pronunciation for Thomas Mercer"]'
+    );
+    expect(speakerBtn).not.toBeNull();
+    act(() => {
+      speakerBtn!.click();
+    });
+    const initialPopover = container.querySelector(
+      '[role="region"][aria-label="Pronunciation for Thomas Mercer"]'
+    )!;
+    expect(initialPopover.textContent).toContain('MER-ser-OLD');
 
-    // Open Edit drawer via the Edit button on the pronunciation row
-    const editBtn = headingRow.querySelector<HTMLButtonElement>('button.pronunciation-edit-link');
-    expect(editBtn).not.toBeNull();
+    // Open Edit drawer via the Edit Pronunciation button inside the popover
+    const editBtn = [...initialPopover.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Edit Pronunciation')
+    );
+    expect(editBtn).not.toBeUndefined();
     await act(async () => {
       editBtn!.click();
     });
@@ -1633,15 +1671,28 @@ describe('Live-lexicon partial-update merge regression (PersonPage + EntityEditD
       await Promise.resolve();
     });
 
-    // PersonPage heading badge MUST show NEW phonetic, NEW IPA, NEW language, NEW note, and ZERO old fields
-    const updatedHeadingRow = container.querySelector('.person-pronunciation-row')!;
-    expect(updatedHeadingRow.textContent).toContain('MUR-ser-NEW');
-    expect(updatedHeadingRow.textContent).toContain('/ˈmɜːr.sər.new/');
-    expect(updatedHeadingRow.textContent).toContain('en-US');
-    expect(updatedHeadingRow.textContent).toContain('Updated family pronunciation note');
-    expect(updatedHeadingRow.textContent).toContain('Family oral tradition');
-    expect(updatedHeadingRow.textContent).not.toContain('MER-ser-OLD');
-    expect(updatedHeadingRow.textContent).not.toContain('/ˈmɜːr.sər.old/');
+    // Reopen pronunciation popover and verify it shows NEW phonetic, NEW IPA, NEW language, NEW note, and ZERO old fields
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Pronunciation for Thomas Mercer"]')!
+        .click();
+    });
+    const updatedPopover = container.querySelector(
+      '[role="region"][aria-label="Pronunciation for Thomas Mercer"]'
+    )!;
+    const updatedDetailsBtn = [...updatedPopover.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Details')
+    );
+    act(() => {
+      updatedDetailsBtn?.click();
+    });
+    expect(updatedPopover.textContent).toContain('MUR-ser-NEW');
+    expect(updatedPopover.textContent).toContain('/ˈmɜːr.sər.new/');
+    expect(updatedPopover.textContent).toContain('en-US');
+    expect(updatedPopover.textContent).toContain('Updated family pronunciation note');
+    expect(updatedPopover.textContent).toContain('Family oral tradition');
+    expect(updatedPopover.textContent).not.toContain('MER-ser-OLD');
+    expect(updatedPopover.textContent).not.toContain('/ˈmɜːr.sər.old/');
 
     // Hover Hannah Mercer's inline mention and verify its popover ALSO shows the NEW live pronunciation
     const hannahLink = container.querySelector<HTMLAnchorElement>(

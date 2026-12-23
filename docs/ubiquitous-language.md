@@ -14,7 +14,7 @@ Keep reader copy direct, warm, and free of internal developer jargon or dark eup
 | **Person** | UI, CLI, Docs, Code | Archived relative (in generic lists), Individual (in reader copy) | An individual recorded in `data/people.yaml`. Plural: **People**. |
 | **Person Profile** | UI, Docs | Dossier, `Person dossier`, Individual dossier, Person timeline (when naming the whole page) | The detail page (`/person/:slug`) for one person, containing vital dates, family links, biography, family stories, photos and documents, and life timeline. |
 | **Place** | UI, CLI, Docs, Code | Community (as a blanket substitute for all place types) | A town, county, state, country, or homestead in `data/places.yaml`. Plural: **Places**. |
-| **Place Profile** | UI, Docs | Place dossier, Place timeline (when naming the whole page) | The detail page (`/place/:slug`) for one place, showing the survey map, historical profile, residents over time, and local history. |
+| **Place Profile** | UI, Docs | `Place dossier`, Place timeline (when naming the whole page) | The detail page (`/place/:slug`) for one place, showing the survey map, historical profile, residents over time, and local history. |
 | **Life Timeline** | UI, Docs | Biographical timeline, Story stream (in reader copy) | The chronological stream of events on a **Person Profile**. |
 | **Time** | UI, Docs | Era view | The year-by-year snapshot view (`/time`) showing where family members were in a selected year. |
 | **Alive in [Year]** | UI, Docs | Living relative (when referring to a historical year such as 1860) | A person who was living during a historical year shown on `/time`. Distinct from the **Living** privacy status. |

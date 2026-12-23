@@ -3,10 +3,16 @@ import { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArchivalImage } from '../../components/Atoms.js';
 import atomStyles from '../../components/Atoms.module.css';
+import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type { ResolvedArchiveFrontispiece } from '../../lib/peopleDirectoryModel.js';
 import layoutStyles from '../../styles/Layout.module.css';
 import indexStyles from '../IndexPage.module.css';
+
+const FRONTISPIECE_GUIDE_SHORT_LABELS = {
+  viewer: 'Reader guide',
+  editor: 'Contributor guide',
+} as const;
 
 export interface ArchiveFrontispieceProps {
   readonly frontispiece: ResolvedArchiveFrontispiece;
@@ -15,12 +21,19 @@ export interface ArchiveFrontispieceProps {
   readonly onAddPerson: () => void;
 }
 
+interface FrontispieceGuideTrigger {
+  readonly label: string;
+  readonly isOpen: boolean;
+  readonly onOpen: () => void;
+}
+
 interface FrontispieceMetaRowProps {
   readonly metadataParts: readonly string[];
   readonly hasCollapsibleAbout: boolean;
   readonly aboutOpen: boolean;
   readonly aboutId: string;
   readonly onToggleAbout: () => void;
+  readonly guideTrigger: FrontispieceGuideTrigger | null;
 }
 
 const FrontispieceMetaRow: React.FC<FrontispieceMetaRowProps> = ({
@@ -29,8 +42,9 @@ const FrontispieceMetaRow: React.FC<FrontispieceMetaRowProps> = ({
   aboutOpen,
   aboutId,
   onToggleAbout,
+  guideTrigger,
 }) => {
-  if (metadataParts.length === 0 && !hasCollapsibleAbout) {
+  if (metadataParts.length === 0 && !hasCollapsibleAbout && !guideTrigger) {
     return null;
   }
 
@@ -46,16 +60,32 @@ const FrontispieceMetaRow: React.FC<FrontispieceMetaRowProps> = ({
           ))}
         </div>
       )}
-      {hasCollapsibleAbout && (
-        <button
-          type="button"
-          className={cx(indexStyles, 'index-about-toggle')}
-          aria-expanded={aboutOpen}
-          aria-controls={aboutId}
-          onClick={onToggleAbout}
-        >
-          {aboutOpen ? 'Hide info' : 'About this archive'}
-        </button>
+      {(hasCollapsibleAbout || guideTrigger) && (
+        <div className={cx(indexStyles, 'index-banner-actions')}>
+          {hasCollapsibleAbout && (
+            <button
+              type="button"
+              className={cx(indexStyles, 'index-about-toggle')}
+              aria-expanded={aboutOpen}
+              aria-controls={aboutId}
+              onClick={onToggleAbout}
+            >
+              {aboutOpen ? 'Hide info' : 'About this archive'}
+            </button>
+          )}
+          {guideTrigger && (
+            <button
+              type="button"
+              className={cx(indexStyles, 'index-guide-trigger')}
+              data-testid="frontispiece-guide-trigger"
+              aria-expanded={guideTrigger.isOpen}
+              aria-haspopup="dialog"
+              onClick={guideTrigger.onOpen}
+            >
+              {guideTrigger.label}
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -101,12 +131,32 @@ export const ArchiveFrontispiece: React.FC<ArchiveFrontispieceProps> = ({
 }) => {
   const aboutId = useId();
   const [aboutOpen, setAboutOpen] = useState(false);
+  const onboarding = useOptionalOnboarding();
   const hasCollapsibleAbout =
     frontispiece.intro.length > 0 || frontispiece.featuredLinks.length > 0 || Boolean(frontispiece.image);
   const metadataParts = useMemo(
     () => (frontispiece.metadataLine ? frontispiece.metadataLine.split(' · ') : []),
     [frontispiece.metadataLine]
   );
+  const guideTrigger = useMemo<FrontispieceGuideTrigger | null>(() => {
+    if (
+      !onboarding ||
+      (onboarding.role !== 'viewer' && onboarding.role !== 'editor') ||
+      onboarding.state.checklist_visibility === 'dismissed'
+    ) {
+      return null;
+    }
+    const shortLabel = FRONTISPIECE_GUIDE_SHORT_LABELS[onboarding.role];
+    const { completedCount, totalCount } = onboarding.checklist;
+    const label = totalCount > 0 ? `${shortLabel} · ${completedCount}/${totalCount}` : shortLabel;
+    return {
+      label,
+      isOpen: onboarding.state.checklist_visibility === 'open',
+      onOpen: () => {
+        onboarding.setChecklistVisibility('open');
+      },
+    };
+  }, [onboarding]);
   const bannerClass = frontispiece.isEditorialFrontispiece
     ? 'index-banner index-frontispiece'
     : 'index-banner';
@@ -136,6 +186,7 @@ export const ArchiveFrontispiece: React.FC<ArchiveFrontispieceProps> = ({
           onToggleAbout={() => {
             setAboutOpen((open) => !open);
           }}
+          guideTrigger={guideTrigger}
         />
 
         <div id={aboutId} className={cx(indexStyles, `index-banner-about${aboutOpen ? ' is-open' : ''}`)}>

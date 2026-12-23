@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { detectBotChallengeHtml } from './primitives.js';
-import { type ExecFileFn, type ExecFileResult, RecordRuntimeError } from './types.js';
+import {
+  type ExecFileFn,
+  type ExecFileResult,
+  type RecordCommandContext,
+  RecordRuntimeError,
+} from './types.js';
 import {
   assertSafeUrl,
   type CookieJar,
@@ -282,6 +287,95 @@ export async function httpGetText(
     text: response.bytes.toString('utf8'),
     response,
   };
+}
+
+export interface RecordFetchOptions {
+  readonly label: string;
+  readonly urlPolicy: UrlSecurityPolicy;
+  readonly method?: 'GET' | 'POST' | 'HEAD' | undefined;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly body?: string | Uint8Array | undefined;
+  readonly cookieJar?: CookieJar | undefined;
+  readonly userAgent?: string | undefined;
+  readonly maxAttempts?: number | undefined;
+  readonly rejectAntiBotChallenge?: boolean | undefined;
+}
+
+export interface RecordJsonFetchOptions extends RecordFetchOptions {
+  readonly expectedFormat?: string | undefined;
+  readonly htmlErrorDetail?: string | undefined;
+}
+
+function withDefaultAcceptHeader(
+  headers: Readonly<Record<string, string>> | undefined,
+  defaultAccept: string
+): Readonly<Record<string, string>> {
+  if (!headers) {
+    return { Accept: defaultAccept };
+  }
+  const hasAccept = Object.keys(headers).some((k) => k.toLowerCase() === 'accept');
+  return hasAccept ? headers : { Accept: defaultAccept, ...headers };
+}
+
+async function fetchRecordResponse(
+  rawUrl: string,
+  ctx: Pick<RecordCommandContext, 'fetchImpl' | 'sleepFn' | 'nowMs'>,
+  options: RecordFetchOptions
+): Promise<HttpResponseResult> {
+  const response = await httpRequest(rawUrl, {
+    method: options.method,
+    userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
+    headers: options.headers,
+    body: options.body,
+    urlPolicy: options.urlPolicy,
+    cookieJar: options.cookieJar,
+    maxAttempts: options.maxAttempts ?? 3,
+    rejectAntiBotChallenge: options.rejectAntiBotChallenge ?? true,
+    throwOnHttpError: false,
+    fetchImpl: ctx.fetchImpl,
+    sleepFn: ctx.sleepFn,
+    nowMs: ctx.nowMs,
+  });
+  if (response.status < 200 || response.status >= 300) {
+    throw new RecordRuntimeError(`${options.label} returned HTTP ${response.status} for ${rawUrl}`);
+  }
+  return response;
+}
+
+export async function fetchRecordText(
+  rawUrl: string,
+  ctx: Pick<RecordCommandContext, 'fetchImpl' | 'sleepFn' | 'nowMs'>,
+  options: RecordFetchOptions
+): Promise<{ readonly text: string; readonly response: HttpResponseResult }> {
+  const headers = withDefaultAcceptHeader(options.headers, 'text/html,application/xhtml+xml');
+  const response = await fetchRecordResponse(rawUrl, ctx, { ...options, headers });
+  return {
+    text: response.bytes.toString('utf8'),
+    response,
+  };
+}
+
+export async function fetchRecordJson(
+  rawUrl: string,
+  ctx: Pick<RecordCommandContext, 'fetchImpl' | 'sleepFn' | 'nowMs'>,
+  options: RecordJsonFetchOptions
+): Promise<{ readonly data: unknown; readonly response: HttpResponseResult }> {
+  const headers = withDefaultAcceptHeader(options.headers, 'application/json');
+  const response = await fetchRecordResponse(rawUrl, ctx, { ...options, headers });
+  if (looksLikeHtmlErrorPage(response.bytes)) {
+    const expectedFormat = options.expectedFormat ?? 'JSON';
+    const htmlErrorDetail = options.htmlErrorDetail ?? 'received an HTML page';
+    throw new RecordRuntimeError(
+      `Expected ${expectedFormat} from ${options.label} (${response.url}), but ${htmlErrorDetail} (HTTP ${response.status}).`
+    );
+  }
+  try {
+    const data: unknown = JSON.parse(response.bytes.toString('utf8'));
+    return { data, response };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new RecordRuntimeError(`Invalid JSON from ${options.label} (${response.url}): ${message}`);
+  }
 }
 
 export interface BinaryFetchOptions extends HttpRequestOptions {

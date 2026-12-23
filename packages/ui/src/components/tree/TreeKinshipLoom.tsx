@@ -16,6 +16,7 @@ import {
   KinshipLoomZoomControls,
 } from './TreeKinshipLoomParts.js';
 import {
+  buildLoomDotSpatialIndex,
   computeVisibleLabelIds,
   findClickedLoomPerson,
   getIsCompactLoomViewport,
@@ -126,6 +127,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const activeTraceId = focusedPersonId ?? hoveredPersonId ?? selectedPersonId;
   const spotlight = useMemo(() => computeKinshipLoomSpotlight(model, activeTraceId), [model, activeTraceId]);
   const nodeById = useMemo(() => new Map(layout.nodes.map((n) => [n.person.id, n])), [layout.nodes]);
+  const dotSpatialIndex = useMemo(() => buildLoomDotSpatialIndex(layout.nodes), [layout.nodes]);
   const activeTracePerson = useMemo(
     () => (activeTraceId ? (nodeById.get(activeTraceId)?.person ?? null) : null),
     [nodeById, activeTraceId]
@@ -162,8 +164,19 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
       height: layout.height,
       focalPersonId,
       isSingleRestingFocal: spotlight === null && focalPersonId !== null && visibleLabelIds.size === 1,
+      nodeById,
+      dotSpatialIndex,
     });
-  }, [layout.nodes, visibleLabelIds, layout.width, layout.height, focalPersonId, spotlight]);
+  }, [
+    layout.nodes,
+    visibleLabelIds,
+    layout.width,
+    layout.height,
+    focalPersonId,
+    spotlight,
+    nodeById,
+    dotSpatialIndex,
+  ]);
 
   useLayoutEffect(() => {
     labelPlacementsRef.current = labelPlacements;

@@ -2,14 +2,11 @@ import type { MediaItem, Place, SourceRecord } from '@kinloom/core';
 import {
   cleanPlateTitle,
   compressPageRanges,
-  escapeHtml,
-  formatCoordinates,
-  formatEvidenceExplainedSource,
   formatUniquePlateMeta,
-  pluralize,
   restoreNordicPlaceDiacritics,
-  typographize,
-} from './bookFormatting.js';
+} from './bookArchivalText.js';
+import { formatEvidenceExplainedSource } from './bookCitations.js';
+import { escapeHtml, formatCoordinates, pluralize, typographize } from './bookTypography.js';
 import { POINTS_PER_INCH } from './geometry.js';
 import type { BookIndexEntry, BookInteriorGeometry } from './types.js';
 

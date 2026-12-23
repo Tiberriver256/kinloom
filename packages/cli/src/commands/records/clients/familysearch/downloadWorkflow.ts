@@ -12,7 +12,7 @@ import {
   resolveDasNodeDownload,
   resolveRecordImageDownload,
 } from './dasFilm.js';
-import { extractArtifactUrlFromMemoryPayload } from './gedcomxNormalizers.js';
+import { extractArtifactUrlFromMemoryPayload } from './gedcomx/memories.js';
 import { assertAllowedFamilySearchUrl, extractArkFromText } from './identifiers.js';
 import { type FamilySearchEnv, FamilySearchError } from './types.js';
 

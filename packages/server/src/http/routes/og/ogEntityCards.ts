@@ -1,0 +1,400 @@
+import {
+  type AssetHandler,
+  type Clock,
+  formatDeceasedLifespan,
+  isOgPersonRedacted,
+  type KinloomSiteConfig,
+  type MediaStore,
+  type OgStoryMetadataInput,
+  type Place,
+  type RawPerson,
+  renderOgCardSvg,
+  resolveBrandSpec,
+  resolveRouteOgMetadata,
+} from '@kinloom/core';
+import { resolveVignetteDataUri } from '../../../services/ogImageHelpers.js';
+import {
+  lookupOgPersonEntity,
+  lookupOgPlaceEntity,
+  type OgEntityStore,
+  resolvePluginOgContentForRoute,
+  resolveSafeStoryForOg,
+} from '../../ogContentResolvers.js';
+import type {
+  KinloomServerPlugin,
+  KinloomServerPorts,
+  ResolvedPluginOgContent,
+} from '../../pluginLifecycle.js';
+import {
+  renderEvidenceOgCardSvg,
+  renderGenericRecipesCardSvg,
+  renderKinshipOgCardSvg,
+  renderMapOgCardSvg,
+  renderSiteCardSvg,
+  renderStaticSectionCardSvg,
+  renderTimeOgCardSvg,
+  renderTreeOgCardSvg,
+} from './ogExplorerCards.js';
+import type {
+  DynamicOgRequestOptions,
+  ParsedDynamicOgPath,
+  PrefetchedOgEntities,
+  ResolvedOgCardSvg,
+} from './ogPathAndCache.js';
+import { resolvePersonPortraitVignetteDataUri, resolveStoryVignetteDataUri } from './ogVignettePrivacy.js';
+
+function formatPlaceTypeBadge(placeType: Place['place_type']): string {
+  switch (placeType) {
+    case 'country':
+      return 'Country';
+    case 'state':
+      return 'State';
+    case 'county':
+      return 'County';
+    case 'town':
+      return 'Town & Settlement';
+    case 'homestead':
+      return 'Homestead';
+  }
+}
+
+export async function renderStoryOgCardSvg(params: {
+  slug: string;
+  prefetchedStory?: OgStoryMetadataInput | null | undefined;
+  siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+  refYear?: number | undefined;
+}): Promise<ResolvedOgCardSvg> {
+  const { slug, prefetchedStory, siteConfig, repository, mediaStore, assetHandler, origin, refYear } = params;
+  const story =
+    prefetchedStory !== undefined
+      ? prefetchedStory
+      : await (async () => {
+          const resolvedStory = await resolveSafeStoryForOg({
+            slug,
+            assetHandler,
+            origin,
+            entityStore: repository,
+            siteConfig,
+            referenceYear: refYear,
+          });
+          return resolvedStory.status === 'ok' ? resolvedStory.story : null;
+        })();
+  if (!story) {
+    return { svg: renderSiteCardSvg(siteConfig), renderSvgWithoutVignette: null };
+  }
+  const spec = resolveBrandSpec(siteConfig);
+  const storyTitle = story.title.trim() || 'Family Story';
+  const subtitle = story.summary?.trim() || 'Illustrated family narrative';
+  const vignette = await resolveStoryVignetteDataUri({
+    story,
+    siteConfig,
+    repository,
+    mediaStore,
+    assetHandler,
+    origin,
+    refYear,
+  });
+  const baseCardOptions = {
+    kicker: `${spec.title} · Story`,
+    title: storyTitle,
+    subtitle,
+    metadataLine: spec.metadataLine,
+    footerCredit: spec.footerCredit,
+    surface: spec.surface,
+    accent: spec.accent,
+    vignetteAlign: vignette?.align ?? ('center' as const),
+  };
+  return {
+    svg: renderOgCardSvg({
+      ...baseCardOptions,
+      ...(vignette ? { vignetteDataUri: vignette.dataUri } : {}),
+    }),
+    renderSvgWithoutVignette: vignette ? () => renderOgCardSvg(baseCardOptions) : null,
+  };
+}
+
+export async function renderRecipeOgCardSvg(params: {
+  slug: string;
+  prefetchedRecipe?: ResolvedPluginOgContent | null | undefined;
+  siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  plugins?: readonly KinloomServerPlugin[] | undefined;
+  ports?: KinloomServerPorts | undefined;
+  mode: 'private' | 'public';
+  clock?: Clock | undefined;
+  refYear?: number | undefined;
+}): Promise<ResolvedOgCardSvg> {
+  const { slug, prefetchedRecipe, siteConfig, repository, mediaStore, plugins, ports, mode, clock, refYear } =
+    params;
+  const resolvedRecipe =
+    prefetchedRecipe !== undefined
+      ? prefetchedRecipe
+      : await resolvePluginOgContentForRoute({
+          kind: 'recipe',
+          slug,
+          plugins,
+          ports,
+          siteConfig,
+          mode,
+          clock,
+        });
+  if (!resolvedRecipe || resolvedRecipe.attributedPersonRedacted) {
+    return { svg: renderGenericRecipesCardSvg(siteConfig), renderSvgWithoutVignette: null };
+  }
+
+  let attributedPersonRedacted = false;
+  let safeAttribution = resolvedRecipe.attributedPersonName?.trim() || null;
+  const attributedPerson =
+    resolvedRecipe.attributedPerson ??
+    (resolvedRecipe.attributedPersonId
+      ? await lookupOgPersonEntity(repository, resolvedRecipe.attributedPersonId)
+      : null);
+  if (attributedPerson && isOgPersonRedacted(attributedPerson, siteConfig.privacy, refYear)) {
+    attributedPersonRedacted = true;
+    safeAttribution = null;
+  }
+  if (attributedPersonRedacted) {
+    return { svg: renderGenericRecipesCardSvg(siteConfig), renderSvgWithoutVignette: null };
+  }
+
+  const spec = resolveBrandSpec(siteConfig);
+  const recipeTitle = resolvedRecipe.title.trim() || 'Family Recipe';
+  const summary = resolvedRecipe.summary?.trim();
+  const subtitle = summary
+    ? summary
+    : safeAttribution
+      ? `Heirloom recipe from ${safeAttribution}`
+      : 'Heirloom family recipe';
+  const vignetteDataUri = await resolveVignetteDataUri(resolvedRecipe.coverMediaKey, mediaStore);
+  const recipeMeta =
+    [
+      summary && safeAttribution ? `From ${safeAttribution}` : null,
+      resolvedRecipe.sourceEra?.trim() || null,
+      resolvedRecipe.course?.trim() || null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || spec.metadataLine;
+  const baseCardOptions = {
+    kicker: `${spec.title} · Family Recipe`,
+    title: recipeTitle,
+    subtitle,
+    metadataLine: recipeMeta,
+    footerCredit: spec.footerCredit,
+    surface: spec.surface,
+    accent: spec.accent,
+    vignetteAlign: 'center' as const,
+  };
+  return {
+    svg: renderOgCardSvg({
+      ...baseCardOptions,
+      ...(vignetteDataUri ? { vignetteDataUri } : {}),
+    }),
+    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+  };
+}
+
+export async function renderPlaceOgCardSvg(params: {
+  id: string;
+  prefetchedPlace?: Place | null | undefined;
+  siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+}): Promise<ResolvedOgCardSvg> {
+  const { id, prefetchedPlace, siteConfig, repository, mediaStore } = params;
+  const place = prefetchedPlace !== undefined ? prefetchedPlace : await lookupOgPlaceEntity(repository, id);
+  if (!place) {
+    return { svg: renderSiteCardSvg(siteConfig), renderSvgWithoutVignette: null };
+  }
+  const spec = resolveBrandSpec(siteConfig);
+  const placeName = place.full_name.trim() || place.name.trim() || 'Historical Place';
+  const hasSummary = Boolean(place.summary?.trim());
+  const subtitle = place.summary?.trim() || `${place.place_type} in ${spec.title}`;
+  const vignetteDataUri = await resolveVignetteDataUri(place.photo_url, mediaStore);
+  const baseCardOptions = {
+    kicker: spec.title,
+    title: placeName,
+    subtitle,
+    metadataLine: hasSummary ? formatPlaceTypeBadge(place.place_type) : spec.metadataLine,
+    footerCredit: spec.footerCredit,
+    surface: spec.surface,
+    accent: spec.accent,
+    vignetteAlign: 'center' as const,
+  };
+  return {
+    svg: renderOgCardSvg({
+      ...baseCardOptions,
+      ...(vignetteDataUri ? { vignetteDataUri } : {}),
+    }),
+    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+  };
+}
+
+export async function renderPersonOgCardSvg(params: {
+  id: string;
+  prefetchedPerson?: RawPerson | null | undefined;
+  siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  refYear?: number | undefined;
+}): Promise<ResolvedOgCardSvg> {
+  const { id, prefetchedPerson, siteConfig, repository, mediaStore, refYear } = params;
+  const person =
+    prefetchedPerson !== undefined ? prefetchedPerson : await lookupOgPersonEntity(repository, id);
+  const ogMeta = resolveRouteOgMetadata({
+    siteConfig,
+    route: { kind: 'person', id },
+    person,
+    ...(refYear !== undefined ? { referenceYear: refYear } : {}),
+  });
+
+  // Living or missing people strictly render the generic site-level OG card without portraits
+  if (!person || ogMeta.redacted) {
+    return { svg: renderSiteCardSvg(siteConfig), renderSvgWithoutVignette: null };
+  }
+
+  const spec = resolveBrandSpec(siteConfig);
+  const lifespan = formatDeceasedLifespan(person);
+  const vignetteDataUri = await resolvePersonPortraitVignetteDataUri(person, repository, mediaStore);
+  const baseCardOptions = {
+    kicker: spec.title,
+    title: person.full_name.trim() || 'Historical Person',
+    subtitle: lifespan,
+    metadataLine: spec.metadataLine,
+    footerCredit: spec.footerCredit,
+    surface: spec.surface,
+    accent: spec.accent,
+    vignetteAlign: 'top' as const,
+  };
+  return {
+    svg: renderOgCardSvg({
+      ...baseCardOptions,
+      ...(vignetteDataUri ? { vignetteDataUri } : {}),
+    }),
+    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+  };
+}
+
+export async function resolveDynamicOgCardSvg(params: {
+  parsed: ParsedDynamicOgPath;
+  options: DynamicOgRequestOptions;
+  mode: 'private' | 'public';
+  origin: string;
+  effectiveSearchParams?: URLSearchParams | undefined;
+  prefetched: PrefetchedOgEntities;
+}): Promise<ResolvedOgCardSvg> {
+  const { parsed, options, mode, origin, effectiveSearchParams, prefetched } = params;
+  const { siteConfig, repository, mediaStore, assetHandler, plugins, ports, clock } = options;
+  const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+
+  switch (parsed.kind) {
+    case 'site':
+      return { svg: renderSiteCardSvg(siteConfig), renderSvgWithoutVignette: null };
+    case 'tree':
+      return {
+        svg: await renderTreeOgCardSvg({ siteConfig, repository, effectiveSearchParams, refYear }),
+        renderSvgWithoutVignette: null,
+      };
+    case 'map':
+      return {
+        svg: await renderMapOgCardSvg({ siteConfig, repository, effectiveSearchParams, refYear }),
+        renderSvgWithoutVignette: null,
+      };
+    case 'kinship':
+      return {
+        svg: await renderKinshipOgCardSvg({ siteConfig, repository, effectiveSearchParams, refYear }),
+        renderSvgWithoutVignette: null,
+      };
+    case 'time':
+      return {
+        svg: renderTimeOgCardSvg(siteConfig, effectiveSearchParams),
+        renderSvgWithoutVignette: null,
+      };
+    case 'evidence':
+      return {
+        svg: renderEvidenceOgCardSvg(siteConfig, effectiveSearchParams),
+        renderSvgWithoutVignette: null,
+      };
+    case 'places':
+      return {
+        svg: renderStaticSectionCardSvg(siteConfig, 'Places', 'Geographic gazetteer and historical places'),
+        renderSvgWithoutVignette: null,
+      };
+    case 'stories':
+      return {
+        svg: renderStaticSectionCardSvg(
+          siteConfig,
+          'Family Stories',
+          'Illustrated narratives and family stories'
+        ),
+        renderSvgWithoutVignette: null,
+      };
+    case 'story':
+      return renderStoryOgCardSvg({
+        slug: parsed.slug,
+        prefetchedStory: prefetched.story,
+        siteConfig,
+        repository,
+        mediaStore,
+        assetHandler,
+        origin,
+        refYear,
+      });
+    case 'recipes':
+      return { svg: renderGenericRecipesCardSvg(siteConfig), renderSvgWithoutVignette: null };
+    case 'books':
+      return {
+        svg: renderStaticSectionCardSvg(
+          siteConfig,
+          'Family Book',
+          'Read or download archival family book editions'
+        ),
+        renderSvgWithoutVignette: null,
+      };
+    case 'podcast': {
+      const spec = resolveBrandSpec(siteConfig);
+      return {
+        svg: renderStaticSectionCardSvg(
+          siteConfig,
+          'Family Podcast',
+          spec.subtitle || 'Narrated biographies and family stories'
+        ),
+        renderSvgWithoutVignette: null,
+      };
+    }
+    case 'recipe':
+      return renderRecipeOgCardSvg({
+        slug: parsed.slug,
+        prefetchedRecipe: prefetched.recipe,
+        siteConfig,
+        repository,
+        mediaStore,
+        plugins,
+        ports,
+        mode,
+        clock,
+        refYear,
+      });
+    case 'place':
+      return renderPlaceOgCardSvg({
+        id: parsed.id,
+        prefetchedPlace: prefetched.place,
+        siteConfig,
+        repository,
+        mediaStore,
+      });
+    case 'person':
+      return renderPersonOgCardSvg({
+        id: parsed.id,
+        prefetchedPerson: prefetched.person,
+        siteConfig,
+        repository,
+        mediaStore,
+        refYear,
+      });
+  }
+}

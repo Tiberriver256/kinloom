@@ -144,4 +144,190 @@ describe('kinshipLoomModel behavioral branch coverage', () => {
     expect(computeKinshipLoomSpotlight(model, null)).toBeNull();
     expect(computeKinshipLoomSpotlight(model, 'nonexistent')).toBeNull();
   });
+
+  it('matches brute-force linear overlap placement across crowded layouts, cell boundaries, negative coordinates, and extreme coordinates', () => {
+    interface BruteBox {
+      readonly x0: number;
+      readonly y0: number;
+      readonly x1: number;
+      readonly y1: number;
+    }
+
+    const bruteOverlap = (a: BruteBox, b: BruteBox): boolean =>
+      a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+
+    const brutePlace = (
+      nodes: readonly KinshipLoomNode[],
+      visiblePersonIds: ReadonlySet<string>,
+      width: number,
+      height: number,
+      priorityPersonId: string | null = null
+    ) => {
+      const visible = nodes
+        .filter((n) => visiblePersonIds.has(n.person.id))
+        .toSorted((a, b) => {
+          if (a.person.id === priorityPersonId) return -1;
+          if (b.person.id === priorityPersonId) return 1;
+          return a.y - b.y || a.x - b.x || a.person.full_name.localeCompare(b.person.full_name);
+        });
+      const placed: BruteBox[] = [];
+      const minCenterY = 14;
+      const maxCenterY = Math.max(minCenterY, height - 12);
+      const maxRightX = Math.max(68 + 60, width - 12);
+      const dyOffsets: number[] = [0];
+      for (let step = 1; step <= 14; step += 1) {
+        dyOffsets.push(-step * 17, step * 17);
+      }
+      const out = new Map();
+      for (const node of visible) {
+        const labelW = Math.round(Math.max(44, Math.min(200, node.person.full_name.length * 6.6 + 12)));
+        const preferLeft = node.x + 10 + labelW > maxRightX;
+        const sides: readonly ('start' | 'end')[] = preferLeft ? ['end', 'start'] : ['start', 'end'];
+        let chosen: { x: number; y: number; textAnchor: 'start' | 'end'; box: BruteBox } | null = null;
+        outer: for (const dy of dyOffsets) {
+          const candidateY = Math.round(Math.max(minCenterY, Math.min(maxCenterY, node.y + dy)) * 10) / 10;
+          for (const side of sides) {
+            const anchorX = side === 'start' ? node.x + 10 : node.x - 10;
+            const boxX = side === 'start' ? anchorX - 3 : anchorX - labelW + 3;
+            if (side === 'end' && boxX < 68) continue;
+            if (side === 'start' && boxX + labelW > maxRightX) continue;
+            const boxY = candidateY - 8;
+            const box: BruteBox = { x0: boxX, y0: boxY, x1: boxX + labelW, y1: boxY + 16 };
+            if (!placed.some((existing) => bruteOverlap(existing, box))) {
+              chosen = { x: anchorX, y: candidateY, textAnchor: side, box };
+              break outer;
+            }
+          }
+        }
+        if (!chosen) {
+          const side: 'start' | 'end' = preferLeft && node.x - 10 - labelW >= 68 ? 'end' : 'start';
+          const anchorX = side === 'start' ? node.x + 10 : node.x - 10;
+          const boxX = side === 'start' ? anchorX - 3 : anchorX - labelW + 3;
+          let fallbackY = Math.max(minCenterY, Math.min(maxCenterY, node.y));
+          for (let attempt = 0; attempt < 24; attempt += 1) {
+            const box: BruteBox = {
+              x0: boxX,
+              y0: fallbackY - 8,
+              x1: boxX + labelW,
+              y1: fallbackY + 8,
+            };
+            if (!placed.some((existing) => bruteOverlap(existing, box))) {
+              chosen = { x: anchorX, y: fallbackY, textAnchor: side, box };
+              break;
+            }
+            fallbackY = Math.min(maxCenterY, fallbackY + 17);
+          }
+          if (!chosen) {
+            const boxY = fallbackY - 8;
+            chosen = {
+              x: anchorX,
+              y: fallbackY,
+              textAnchor: side,
+              box: { x0: boxX, y0: boxY, x1: boxX + labelW, y1: boxY + 16 },
+            };
+          }
+        }
+        placed.push(chosen.box);
+        out.set(node.person.id, {
+          personId: node.person.id,
+          x: chosen.x,
+          y: chosen.y,
+          textAnchor: chosen.textAnchor,
+          width: labelW,
+          height: 16,
+          boxX: chosen.box.x0,
+          boxY: chosen.box.y0,
+          hasLeader: Math.abs(chosen.y - node.y) > 4,
+        });
+      }
+      return out;
+    };
+
+    const scenarios: Array<{
+      readonly nodes: KinshipLoomNode[];
+      readonly width: number;
+      readonly height: number;
+      readonly priorityPersonId: string | null;
+    }> = [
+      // Crowded multi-column layout spanning cell boundaries (128x32)
+      {
+        nodes: Array.from({ length: 60 }, (_, idx) => ({
+          person: makePerson(`c_${idx}`, `Relative ${String(idx).padStart(2, '0')} Branch`),
+          x: 70 + (idx % 6) * 128 + (idx % 3) * 4,
+          y: 24 + Math.floor(idx / 6) * 16 + (idx % 2) * 8,
+          effectiveYear: 1850 + idx,
+          isEstimatedYear: false,
+          branchKey: 'Main',
+          generation: idx % 4,
+          isAnchor: idx === 0,
+        })),
+        width: 820,
+        height: 260,
+        priorityPersonId: 'c_17',
+      },
+      // Negative / out-of-bounds coordinates and tight compact viewport
+      {
+        nodes: Array.from({ length: 20 }, (_, idx) => ({
+          person: makePerson(`neg_${idx}`, `Compact Relative ${idx}`),
+          x: idx < 5 ? -40 + idx * 12 : 400 + (idx % 4) * 20,
+          y: idx < 5 ? -20 + idx * 10 : 40 + idx * 5,
+          effectiveYear: 1900,
+          isEstimatedYear: false,
+          branchKey: 'Main',
+          generation: 0,
+          isAnchor: false,
+        })),
+        width: 440,
+        height: 180,
+        priorityPersonId: 'neg_2',
+      },
+      // Extreme coordinates exercising non-Smi fallback cell key encoding
+      {
+        nodes: [
+          {
+            person: makePerson('far_1', 'Distant Relative One'),
+            x: 3_000_000,
+            y: 120,
+            effectiveYear: 1880,
+            isEstimatedYear: false,
+            branchKey: 'Main',
+            generation: 0,
+            isAnchor: false,
+          },
+          {
+            person: makePerson('far_2', 'Distant Relative Two'),
+            x: 3_000_000,
+            y: 120,
+            effectiveYear: 1880,
+            isEstimatedYear: false,
+            branchKey: 'Main',
+            generation: 0,
+            isAnchor: false,
+          },
+        ],
+        width: 4_000_000,
+        height: 400,
+        priorityPersonId: null,
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const visibleIds = new Set(scenario.nodes.map((n) => n.person.id));
+      const actual = computeKinshipLoomLabelPlacements({
+        nodes: scenario.nodes,
+        visiblePersonIds: visibleIds,
+        width: scenario.width,
+        height: scenario.height,
+        priorityPersonId: scenario.priorityPersonId,
+      });
+      const expected = brutePlace(
+        scenario.nodes,
+        visibleIds,
+        scenario.width,
+        scenario.height,
+        scenario.priorityPersonId
+      );
+      expect([...actual.entries()]).toEqual([...expected.entries()]);
+    }
+  });
 });

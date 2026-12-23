@@ -20,6 +20,7 @@ import {
   extractArchivalMarkdownPlainText,
   type OpenMediaOptions,
 } from './ArchivalMarkdown.js';
+import { InlineMediaStripFigure } from './markdown/InlineMediaStripFigure.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -172,9 +173,11 @@ function mount(el: React.ReactElement): HTMLDivElement {
   return container;
 }
 
-const StripToLightboxHarness: React.FC<{ readonly markdown: string }> = ({ markdown }) => {
+const StripToLightboxHarness: React.FC<{
+  readonly markdown: string;
+  readonly media?: readonly MediaItem[] | undefined;
+}> = ({ markdown, media = [CENSUS_SCAN, PATENT_DRAWING, PORTRAIT_PHOTO] }) => {
   const [lightbox, setLightbox] = useState<PersonLightboxState>({ kind: 'closed' });
-  const media = [CENSUS_SCAN, PATENT_DRAWING, PORTRAIT_PHOTO];
 
   return (
     <div>
@@ -452,5 +455,162 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
       resetBtn?.click();
     });
     expect(bboxContainer.querySelector('[data-testid="lightbox-callout-highlight"]')).toBeNull();
+  });
+
+  it('lazy-loads cropped and uncropped strips, prefers thumb_file or resolveMediaUrl, and opens full-resolution media in lightbox', () => {
+    const thumbCensusScan: MediaItem = {
+      ...CENSUS_SCAN,
+      thumb_file: '/media/thumbs/census-1850-thumb.jpg',
+    };
+    const thumbPatentDrawing: MediaItem = {
+      ...PATENT_DRAWING,
+      thumb_file: '/media/thumbs/patent-drawing-thumb.jpg',
+    };
+
+    const markdown = [
+      '[[media:med_census_1850#lincoln-row|Cropped census strip]]',
+      '',
+      '[[media:med_patent_drawing|Uncropped patent strip]]',
+    ].join('\n');
+
+    // 1. Without resolveMediaUrl: prefers thumb_file for both cropped and uncropped strips, with loading="lazy"
+    const thumbContainer = mount(
+      <ArchivalMarkdown
+        markdown={markdown}
+        mediaItems={[thumbCensusScan, thumbPatentDrawing]}
+        peopleById={PEOPLE_BY_ID}
+        baseUrl=""
+      />
+    );
+    const thumbImgs = [...thumbContainer.querySelectorAll<HTMLImageElement>('img')];
+    expect(thumbImgs).toHaveLength(2);
+    expect(thumbImgs[0]?.getAttribute('src')).toBe('/media/thumbs/census-1850-thumb.jpg');
+    expect(thumbImgs[0]?.getAttribute('loading')).toBe('lazy');
+    expect(thumbImgs[0]?.getAttribute('decoding')).toBe('async');
+    expect(thumbImgs[1]?.getAttribute('src')).toBe('/media/thumbs/patent-drawing-thumb.jpg');
+    expect(thumbImgs[1]?.getAttribute('loading')).toBe('lazy');
+    expect(thumbImgs[1]?.getAttribute('decoding')).toBe('async');
+
+    // 2. Without thumb_file or resolveMediaUrl: falls back to media.file with loading="lazy"
+    const fallbackContainer = mount(
+      <ArchivalMarkdown
+        markdown={markdown}
+        mediaItems={[CENSUS_SCAN, PATENT_DRAWING]}
+        peopleById={PEOPLE_BY_ID}
+        baseUrl=""
+      />
+    );
+    const fallbackImgs = [...fallbackContainer.querySelectorAll<HTMLImageElement>('img')];
+    expect(fallbackImgs[0]?.getAttribute('src')).toBe('/media/census-1850.jpg');
+    expect(fallbackImgs[0]?.getAttribute('loading')).toBe('lazy');
+    expect(fallbackImgs[1]?.getAttribute('src')).toBe('/media/patent-drawing.jpg');
+    expect(fallbackImgs[1]?.getAttribute('loading')).toBe('lazy');
+
+    // 3. Custom resolveMediaUrl takes precedence over thumb_file and file for both cropped and uncropped strips
+    const customResolverContainer = mount(
+      <ArchivalMarkdown
+        markdown={markdown}
+        mediaItems={[thumbCensusScan, thumbPatentDrawing]}
+        peopleById={PEOPLE_BY_ID}
+        baseUrl=""
+        resolveMediaUrl={(item) => `/cdn/resized/${item.id}.webp`}
+      />
+    );
+    const customImgs = [...customResolverContainer.querySelectorAll<HTMLImageElement>('img')];
+    expect(customImgs[0]?.getAttribute('src')).toBe('/cdn/resized/med_census_1850.webp');
+    expect(customImgs[1]?.getAttribute('src')).toBe('/cdn/resized/med_patent_drawing.webp');
+
+    // 4. Custom resolveMediaUrl returning null falls back to media.file (not thumb_file)
+    const nullResolverContainer = mount(
+      <ArchivalMarkdown
+        markdown={'[[media:med_census_1850#lincoln-row]]'}
+        mediaItems={[thumbCensusScan]}
+        peopleById={PEOPLE_BY_ID}
+        baseUrl=""
+        resolveMediaUrl={() => null}
+      />
+    );
+    expect(nullResolverContainer.querySelector<HTMLImageElement>('img')?.getAttribute('src')).toBe(
+      '/media/census-1850.jpg'
+    );
+
+    // 5. Clicking a thumbnail-backed strip still opens PersonMediaLightbox with full-resolution media.file
+    const lightboxContainer = mount(
+      <StripToLightboxHarness
+        markdown={'[[media:med_census_1850#lincoln-row|Census household]]'}
+        media={[thumbCensusScan, thumbPatentDrawing]}
+      />
+    );
+    const stripImg = lightboxContainer.querySelector<HTMLImageElement>(
+      '[data-testid="inline-media-strip"] img'
+    );
+    expect(stripImg?.getAttribute('src')).toBe('/media/thumbs/census-1850-thumb.jpg');
+
+    const stripBtn = lightboxContainer.querySelector<HTMLButtonElement>(
+      '[data-testid="inline-media-strip"] button'
+    );
+    act(() => {
+      stripBtn?.click();
+    });
+    const lightboxImg = lightboxContainer.querySelector<HTMLImageElement>('dialog img');
+    expect(lightboxImg?.getAttribute('src')).toBe('/media/census-1850.jpg');
+  });
+
+  it('uses an indexed mediaById map in ArchivalMarkdown and memoizes strip resolution across onLoad updates', () => {
+    const mediaList: MediaItem[] = [CENSUS_SCAN, PATENT_DRAWING, PORTRAIT_PHOTO];
+    const findSpy = vi.spyOn(mediaList, 'find');
+
+    const container = mount(
+      <ArchivalMarkdown
+        markdown={'[[media:med_census_1850#lincoln-row|Census strip]]'}
+        mediaItems={mediaList}
+        peopleById={PEOPLE_BY_ID}
+        baseUrl=""
+      />
+    );
+    expect(container.querySelectorAll('[data-testid="inline-media-strip"]')).toHaveLength(1);
+    expect(findSpy).not.toHaveBeenCalled();
+
+    const img = container.querySelector<HTMLImageElement>('[data-testid="inline-media-strip"] img');
+    expect(img).not.toBeNull();
+    Object.defineProperty(img!, 'naturalWidth', { value: 1200, configurable: true });
+    Object.defineProperty(img!, 'naturalHeight', { value: 1600, configurable: true });
+    act(() => {
+      img?.dispatchEvent(new Event('load'));
+    });
+    expect(findSpy).not.toHaveBeenCalled();
+
+    // Direct InlineMediaStripFigure without mediaById memoizes resolveInlineMediaStrip across onLoad re-renders
+    const directMediaList: MediaItem[] = [CENSUS_SCAN, PATENT_DRAWING];
+    const directFindSpy = vi.spyOn(directMediaList, 'find');
+    const strip = {
+      mediaId: 'med_census_1850',
+      crop: { kind: 'callout' as const, calloutId: 'lincoln-row' },
+      caption: 'Direct strip',
+      raw: '[[media:med_census_1850#lincoln-row|Direct strip]]',
+    };
+
+    const directContainer = mount(
+      <InlineMediaStripFigure
+        strip={strip}
+        mediaItems={directMediaList}
+        peopleById={PEOPLE_BY_ID}
+        baseUrl=""
+      />
+    );
+    expect(directFindSpy).toHaveBeenCalledTimes(1);
+
+    const directImg = directContainer.querySelector<HTMLImageElement>('img');
+    expect(directImg).not.toBeNull();
+    Object.defineProperty(directImg!, 'naturalWidth', { value: 1000, configurable: true });
+    Object.defineProperty(directImg!, 'naturalHeight', { value: 2000, configurable: true });
+    act(() => {
+      directImg?.dispatchEvent(new Event('load'));
+    });
+    // Repeat load with identical aspect ratio should also avoid extra resolution scans
+    act(() => {
+      directImg?.dispatchEvent(new Event('load'));
+    });
+    expect(directFindSpy).toHaveBeenCalledTimes(1);
   });
 });

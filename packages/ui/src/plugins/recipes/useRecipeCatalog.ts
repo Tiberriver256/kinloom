@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
-import {
-  computeOptimisticStarState,
-  normalizeCatalogSortMode,
-  UI_RECIPE_COURSES,
-  type UiCatalogSortOption,
-  type UiRecipeCourse,
-  type UiRecipeListResponse,
-  type UiRecipeSummary,
-} from '../../lib/recipesModel.js';
+import { computeOptimisticStarState } from '../../lib/recipes/apiParsers.js';
+import type { UiRecipeListResponse } from '../../lib/recipes/apiSchemas.js';
+import { normalizeCatalogSortMode, type UiCatalogSortOption } from '../../lib/recipes/catalogFilter.js';
+import { UI_RECIPE_COURSES, type UiRecipeCourse, type UiRecipeSummary } from '../../lib/recipes/schemas.js';
 import { formatReaderLoadError } from '../../lib/vocabulary.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
 import { useRecipesPlugin } from './RecipesContext.js';

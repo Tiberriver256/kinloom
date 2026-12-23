@@ -1,13 +1,13 @@
 import { buildPersonThumbMap } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useOptionalOnboarding } from '../context/OnboardingContext.js';
+import { ShellOnboardingDrawerContext, useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import type { PeopleDirectoryView } from '../lib/peopleDirectoryModel.js';
 import {
@@ -39,15 +39,14 @@ const LazyCreateEntityModal = lazyNamed(
   () => import('../components/wiki/CreateEntityModal.js'),
   'CreateEntityModal'
 );
-const LazyOnboardingChecklistCard = lazyNamed(
-  () => import('../components/OnboardingChecklistCard.js'),
-  'OnboardingChecklistCard'
+const LazyOnboardingChecklistDrawer = lazyNamed(
+  () => import('../components/OnboardingChecklistDrawer.js'),
+  'OnboardingChecklistDrawer'
 );
 const LazySubscribeCalendarModal = lazyNamed(
   () => import('../components/SubscribeCalendarModal.js'),
   'SubscribeCalendarModal'
 );
-const LazySignInModal = lazyNamed(() => import('../components/wiki/SignInModal.js'), 'SignInModal');
 const LazyArchiveLoadingState = lazyNamed(
   () => import('../components/ArchiveLoadingState.js'),
   'ArchiveLoadingState'
@@ -160,21 +159,9 @@ const IndexPageModals: React.FC<{
   readonly canEdit: boolean;
   readonly createOpen: boolean;
   readonly calendarOpen: boolean;
-  readonly signInOpen: boolean;
-  readonly inviteLabel: string | undefined;
   readonly onCloseCreate: () => void;
   readonly onCloseCalendar: () => void;
-  readonly onCloseSignIn: () => void;
-}> = ({
-  canEdit,
-  createOpen,
-  calendarOpen,
-  signInOpen,
-  inviteLabel,
-  onCloseCreate,
-  onCloseCalendar,
-  onCloseSignIn,
-}) => (
+}> = ({ canEdit, createOpen, calendarOpen, onCloseCreate, onCloseCalendar }) => (
   <>
     {canEdit && createOpen && (
       <Suspense fallback={null}>
@@ -184,11 +171,6 @@ const IndexPageModals: React.FC<{
     {calendarOpen && (
       <Suspense fallback={null}>
         <LazySubscribeCalendarModal open={calendarOpen} onClose={onCloseCalendar} />
-      </Suspense>
-    )}
-    {signInOpen && (
-      <Suspense fallback={null}>
-        <LazySignInModal open={signInOpen} inviteLabel={inviteLabel} onClose={onCloseSignIn} />
       </Suspense>
     )}
   </>
@@ -216,7 +198,6 @@ export const IndexPage: React.FC = () => {
     bundle,
     placesById,
     sourcesById,
-    session,
     capabilities,
     dataSource,
     loading,
@@ -224,6 +205,7 @@ export const IndexPage: React.FC = () => {
     reloadArchive,
   } = useArchiveData();
   const onboarding = useOptionalOnboarding();
+  const hasShellDrawer = useContext(ShellOnboardingDrawerContext);
   const [searchParams, setSearchParams] = useSearchParams();
   const { urlQuery, rawView, rawBranch, onlyWithPhotos } = readDirectoryUrlParams(searchParams);
 
@@ -251,7 +233,6 @@ export const IndexPage: React.FC = () => {
   }, []);
   const [createOpen, setCreateOpen] = useState<boolean>(false);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
-  const [signInOpen, setSignInOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [expandedSectionIds, setExpandedSectionIds] = useState<ReadonlySet<string>>(() => new Set());
   const [livingExpanded, setLivingExpanded] = useState<boolean>(false);
@@ -390,18 +371,6 @@ export const IndexPage: React.FC = () => {
         />
 
         <PluginSlot name="indexHero" />
-        {onboarding &&
-          (onboarding.role === 'viewer' || onboarding.role === 'editor') &&
-          onboarding.state.checklist_visibility !== 'dismissed' && (
-            <Suspense fallback={null}>
-              <LazyOnboardingChecklistCard
-                surface="index"
-                onRequestSignIn={() => {
-                  setSignInOpen(true);
-                }}
-              />
-            </Suspense>
-          )}
 
         {loading && !bundle && <IndexArchiveLoading />}
         {error && <IndexErrorBanner error={error} onRetry={reloadArchive} />}
@@ -483,20 +452,18 @@ export const IndexPage: React.FC = () => {
         canEdit={capabilities.canEdit}
         createOpen={createOpen}
         calendarOpen={calendarOpen}
-        signInOpen={signInOpen}
-        inviteLabel={
-          session?.principal_kind === 'invite_viewer' ? (session.inviteLabel ?? undefined) : undefined
-        }
         onCloseCreate={() => {
           setCreateOpen(false);
         }}
         onCloseCalendar={() => {
           setCalendarOpen(false);
         }}
-        onCloseSignIn={() => {
-          setSignInOpen(false);
-        }}
       />
+      {!hasShellDrawer && onboarding?.state.checklist_visibility === 'open' && (
+        <Suspense fallback={null}>
+          <LazyOnboardingChecklistDrawer />
+        </Suspense>
+      )}
       <KinloomFooter />
     </div>
   );

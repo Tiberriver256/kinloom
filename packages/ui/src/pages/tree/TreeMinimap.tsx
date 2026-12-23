@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import type { ArchivalDiagramLayout, LineageSpotlight } from '../../lib/archivalTreeModel.js';
 import { MOBILE_TREE_BREAKPOINT_PX } from '../../lib/archivalTreeModel.js';
@@ -7,6 +7,69 @@ import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import treePageStyles from '../TreePage.module.css';
 import type { ViewportSnapshot } from './useTreeViewportTransform.js';
+
+export interface MinimapViewportRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export function computeMinimapViewportRect(
+  snapshot: ViewportSnapshot,
+  bounds: ArchivalDiagramLayout['bounds']
+): MinimapViewportRect {
+  const graphW = Math.max(1, bounds.maxX - bounds.minX);
+  const graphH = Math.max(1, bounds.maxY - bounds.minY);
+  const safeZoom = Math.max(0.02, snapshot.zoom);
+  const rawViewX = -snapshot.pan.x / safeZoom;
+  const rawViewY = -snapshot.pan.y / safeZoom;
+  const rawViewW = snapshot.viewportWidth / safeZoom;
+  const rawViewH = snapshot.viewportHeight / safeZoom;
+
+  const clampedX1 = Math.max(bounds.minX, Math.min(bounds.maxX, rawViewX));
+  const clampedY1 = Math.max(bounds.minY, Math.min(bounds.maxY, rawViewY));
+  const clampedX2 = Math.max(clampedX1, Math.min(bounds.maxX, rawViewX + rawViewW));
+  const clampedY2 = Math.max(clampedY1, Math.min(bounds.maxY, rawViewY + rawViewH));
+  const minRectW = Math.max(24, graphW * 0.04);
+  const minRectH = Math.max(20, graphH * 0.04);
+  const width = Math.max(minRectW, clampedX2 - clampedX1);
+  const height = Math.max(minRectH, clampedY2 - clampedY1);
+  const x = Math.min(clampedX1, Math.max(bounds.minX, bounds.maxX - width));
+  const y = Math.min(clampedY1, Math.max(bounds.minY, bounds.maxY - height));
+
+  return { x, y, width, height };
+}
+
+function applyViewportRectAttributes(rectEl: SVGRectElement, rect: MinimapViewportRect): void {
+  rectEl.setAttribute('x', String(rect.x));
+  rectEl.setAttribute('y', String(rect.y));
+  rectEl.setAttribute('width', String(rect.width));
+  rectEl.setAttribute('height', String(rect.height));
+}
+
+function useMinimapViewportSync(
+  viewportRectRef: React.RefObject<SVGRectElement | null>,
+  bounds: ArchivalDiagramLayout['bounds'],
+  expanded: boolean,
+  getViewportSnapshot: () => ViewportSnapshot,
+  subscribeTransform: (listener: (snapshot: ViewportSnapshot) => void) => () => void
+): void {
+  useEffect(() => {
+    if (!expanded) {
+      return undefined;
+    }
+    const syncViewportRect = (nextSnapshot: ViewportSnapshot): void => {
+      const rectEl = viewportRectRef.current;
+      if (!rectEl) {
+        return;
+      }
+      applyViewportRectAttributes(rectEl, computeMinimapViewportRect(nextSnapshot, bounds));
+    };
+    syncViewportRect(getViewportSnapshot());
+    return subscribeTransform(syncViewportRect);
+  }, [bounds, expanded, getViewportSnapshot, subscribeTransform, viewportRectRef]);
+}
 
 export interface TreeMinimapProps {
   readonly minimapRef?: React.RefObject<HTMLElement | null>;
@@ -21,7 +84,7 @@ export interface TreeMinimapProps {
   readonly onFit: () => void;
 }
 
-export const TreeMinimap: React.FC<TreeMinimapProps> = ({
+export const TreeMinimap = memo(function TreeMinimap({
   minimapRef,
   layout,
   spotlight,
@@ -32,26 +95,21 @@ export const TreeMinimap: React.FC<TreeMinimapProps> = ({
   onNavigateToPoint,
   onPanBy,
   onFit,
-}) => {
+}: TreeMinimapProps) {
   const [expanded, setExpanded] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : window.innerWidth >= MOBILE_TREE_BREAKPOINT_PX
   );
-  const [snapshot, setSnapshot] = useState<ViewportSnapshot>(() => getViewportSnapshot());
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const viewportRectRef = useRef<SVGRectElement | null>(null);
   const draggingPointerIdRef = useRef<number | null>(null);
   const panelId = useId();
-
-  useEffect(() => {
-    setSnapshot(getViewportSnapshot());
-    return subscribeTransform((next) => {
-      setSnapshot(next);
-    });
-  }, [getViewportSnapshot, subscribeTransform]);
 
   const { bounds } = layout;
   const graphW = Math.max(1, bounds.maxX - bounds.minX);
   const graphH = Math.max(1, bounds.maxY - bounds.minY);
   const svgHeight = Math.max(68, Math.min(132, Math.round((180 * graphH) / graphW)));
+
+  useMinimapViewportSync(viewportRectRef, bounds, expanded, getViewportSnapshot, subscribeTransform);
 
   const navigateFromClientPoint = useCallback(
     (clientX: number, clientY: number): void => {
@@ -70,24 +128,52 @@ export const TreeMinimap: React.FC<TreeMinimapProps> = ({
     [bounds.minX, bounds.minY, graphH, graphW, onNavigateToPoint]
   );
 
-  const safeZoom = Math.max(0.02, snapshot.zoom);
-  const rawViewX = -snapshot.pan.x / safeZoom;
-  const rawViewY = -snapshot.pan.y / safeZoom;
-  const rawViewW = snapshot.viewportWidth / safeZoom;
-  const rawViewH = snapshot.viewportHeight / safeZoom;
+  const staticSvgLayer = useMemo(() => {
+    const highlightedIds = spotlight?.highlightedPersonIds ?? null;
+    return (
+      <>
+        {layout.genBands.map((band) => (
+          <line
+            key={band.gen}
+            x1={layout.bounds.minX + 16}
+            y1={band.y + 26}
+            x2={layout.bounds.maxX - 16}
+            y2={band.y + 26}
+            stroke="var(--border-decorative)"
+            strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
+            opacity="0.6"
+          />
+        ))}
+        {layout.nodes.map((node) => {
+          const isSelected = selectedPersonId === node.person.id;
+          const isLit = Boolean(highlightedIds?.has(node.person.id));
+          const isAnchor = anchorPersonId === node.person.id;
+          const fill =
+            isSelected || isLit || isAnchor
+              ? 'var(--accent-primary)'
+              : node.isDirect
+                ? 'var(--surface-header)'
+                : 'var(--border-control)';
+          return (
+            <rect
+              key={node.person.id}
+              data-anchor={isAnchor ? 'true' : undefined}
+              x={node.x}
+              y={node.y}
+              width={node.width}
+              height={node.height}
+              rx={4}
+              fill={fill}
+              opacity={highlightedIds && !isLit && !isAnchor ? 0.3 : 0.9}
+            />
+          );
+        })}
+      </>
+    );
+  }, [anchorPersonId, layout, selectedPersonId, spotlight]);
 
-  const clampedX1 = Math.max(bounds.minX, Math.min(bounds.maxX, rawViewX));
-  const clampedY1 = Math.max(bounds.minY, Math.min(bounds.maxY, rawViewY));
-  const clampedX2 = Math.max(clampedX1, Math.min(bounds.maxX, rawViewX + rawViewW));
-  const clampedY2 = Math.max(clampedY1, Math.min(bounds.maxY, rawViewY + rawViewH));
-  const minRectW = Math.max(24, graphW * 0.04);
-  const minRectH = Math.max(20, graphH * 0.04);
-  const viewRectW = Math.max(minRectW, clampedX2 - clampedX1);
-  const viewRectH = Math.max(minRectH, clampedY2 - clampedY1);
-  const viewRectX = Math.min(clampedX1, Math.max(bounds.minX, bounds.maxX - viewRectW));
-  const viewRectY = Math.min(clampedY1, Math.max(bounds.minY, bounds.maxY - viewRectH));
-
-  const highlightedIds = spotlight?.highlightedPersonIds ?? null;
+  const initialViewportRect = expanded ? computeMinimapViewportRect(getViewportSnapshot(), bounds) : null;
 
   return (
     <aside
@@ -116,13 +202,14 @@ export const TreeMinimap: React.FC<TreeMinimapProps> = ({
         </button>
       </div>
 
-      {expanded && (
+      {expanded && initialViewportRect && (
         <button
           type="button"
           id={panelId}
           className={cx(treePageStyles, 'tree-minimap-surface')}
           aria-label="Interactive tree minimap. Click or drag to pan, or use arrow keys to move viewport and Home to fit."
           onKeyDown={(e) => {
+            const snapshot = getViewportSnapshot();
             const stepX = Math.max(80, Math.round(snapshot.viewportWidth * 0.16));
             const stepY = Math.max(60, Math.round(snapshot.viewportHeight * 0.16));
             if (e.key === 'ArrowLeft') {
@@ -190,49 +277,14 @@ export const TreeMinimap: React.FC<TreeMinimapProps> = ({
             preserveAspectRatio="none"
             aria-hidden="true"
           >
-            {layout.genBands.map((band) => (
-              <line
-                key={band.gen}
-                x1={bounds.minX + 16}
-                y1={band.y + 26}
-                x2={bounds.maxX - 16}
-                y2={band.y + 26}
-                stroke="var(--border-decorative)"
-                strokeWidth={1}
-                vectorEffect="non-scaling-stroke"
-                opacity="0.6"
-              />
-            ))}
-            {layout.nodes.map((node) => {
-              const isSelected = selectedPersonId === node.person.id;
-              const isLit = Boolean(highlightedIds?.has(node.person.id));
-              const isAnchor = anchorPersonId === node.person.id;
-              const fill =
-                isSelected || isLit || isAnchor
-                  ? 'var(--accent-primary)'
-                  : node.isDirect
-                    ? 'var(--surface-header)'
-                    : 'var(--border-control)';
-              return (
-                <rect
-                  key={node.person.id}
-                  data-anchor={isAnchor ? 'true' : undefined}
-                  x={node.x}
-                  y={node.y}
-                  width={node.width}
-                  height={node.height}
-                  rx={4}
-                  fill={fill}
-                  opacity={highlightedIds && !isLit && !isAnchor ? 0.3 : 0.9}
-                />
-              );
-            })}
+            {staticSvgLayer}
             <rect
+              ref={viewportRectRef}
               className={cx(treePageStyles, 'tree-minimap-viewport')}
-              x={viewRectX}
-              y={viewRectY}
-              width={viewRectW}
-              height={viewRectH}
+              x={initialViewportRect.x}
+              y={initialViewportRect.y}
+              width={initialViewportRect.width}
+              height={initialViewportRect.height}
               fill="var(--tree-minimap-viewport-fill, rgba(122, 70, 18, 0.12))"
               stroke="var(--accent-primary)"
               strokeWidth={1.5}
@@ -243,4 +295,4 @@ export const TreeMinimap: React.FC<TreeMinimapProps> = ({
       )}
     </aside>
   );
-};
+});

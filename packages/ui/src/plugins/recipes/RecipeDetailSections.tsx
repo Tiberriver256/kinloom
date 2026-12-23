@@ -2,6 +2,7 @@ import type React from 'react';
 import { Link } from 'react-router-dom';
 import { ArchivalModal } from '../../components/ArchivalPrimitives.js';
 import { cx } from '../../lib/cx.js';
+import type { UiRecipeDetailResponse } from '../../lib/recipes/apiSchemas.js';
 import {
   formatRecipeCourseLabel,
   formatRecipeDuration,
@@ -11,8 +12,7 @@ import {
   RECIPE_SCALE_FACTORS,
   type RecipeScaleFactor,
   scaleRecipeIngredient,
-  type UiRecipeDetailResponse,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/culinaryMath.js';
 import { formatCulinaryIngredientParts, formatCulinaryServingsLabel } from './culinaryFormat.js';
 import recipeStyles from './Recipes.module.css';
 

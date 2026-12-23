@@ -2,7 +2,7 @@ import type React from 'react';
 import { useId } from 'react';
 import { ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { cx } from '../../lib/cx.js';
-import type { UiRecipeComment } from '../../lib/recipesModel.js';
+import type { UiRecipeComment } from '../../lib/recipes/comments.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
 import {
   RecipeCommentCard,

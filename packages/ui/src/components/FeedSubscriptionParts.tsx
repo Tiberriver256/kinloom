@@ -1,6 +1,133 @@
+import type { ArchiveDataSource } from '@kinloom/core';
 import type React from 'react';
+import { useEffect, useState } from 'react';
+import { useTransientFlag } from '../hooks/useTransientFlag.js';
 import { cx } from '../lib/cx.js';
 import { QrCodeDisclosure } from './QrCodeDisclosure.js';
+
+export interface FeedTokenMessages {
+  readonly loadError: string;
+  readonly rotateSuccess: string;
+  readonly rotateError: string;
+}
+
+export interface UseFeedTokenOptions<T> {
+  readonly open: boolean;
+  readonly canFetchPersonalToken: boolean;
+  readonly dataSource: ArchiveDataSource;
+  readonly getToken: ((this: ArchiveDataSource) => Promise<T>) | undefined;
+  readonly rotateToken: ((this: ArchiveDataSource) => Promise<T>) | undefined;
+  readonly messages: FeedTokenMessages;
+}
+
+export interface FeedTokenState<T> {
+  readonly tokenInfo: T | null;
+  readonly loadingToken: boolean;
+  readonly rotating: boolean;
+  readonly errorMessage: string | null;
+  readonly statusMessage: string;
+  readonly setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
+  readonly handleRotateToken: () => Promise<void>;
+}
+
+export function useFeedToken<T>({
+  open,
+  canFetchPersonalToken,
+  dataSource,
+  getToken,
+  rotateToken,
+  messages,
+}: UseFeedTokenOptions<T>): FeedTokenState<T> {
+  const [tokenInfo, setTokenInfo] = useState<T | null>(null);
+  const [loadingToken, setLoadingToken] = useState<boolean>(false);
+  const [rotating, setRotating] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+  const { loadError, rotateSuccess, rotateError } = messages;
+
+  useEffect(() => {
+    if (!open || !canFetchPersonalToken || !getToken) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingToken(true);
+    setErrorMessage(null);
+    getToken
+      .call(dataSource)
+      .then((res) => {
+        if (!cancelled) {
+          setTokenInfo(res);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setErrorMessage(err instanceof Error ? err.message : loadError);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingToken(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, canFetchPersonalToken, dataSource, getToken, loadError]);
+
+  const handleRotateToken = async (): Promise<void> => {
+    if (!rotateToken || rotating) {
+      return;
+    }
+    setRotating(true);
+    setErrorMessage(null);
+    try {
+      const next = await rotateToken.call(dataSource);
+      setTokenInfo(next);
+      setStatusMessage(rotateSuccess);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : rotateError);
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  return {
+    tokenInfo,
+    loadingToken,
+    rotating,
+    errorMessage,
+    statusMessage,
+    setStatusMessage,
+    handleRotateToken,
+  };
+}
+
+const COPY_LINK_FEEDBACK_DURATION_MS = 1800;
+
+export interface UseCopyFeedLinkResult {
+  readonly copied: boolean;
+  readonly handleCopyLink: () => Promise<void>;
+}
+
+export function useCopyFeedLink(
+  httpsUrl: string,
+  copiedStatusMessage: string,
+  setStatusMessage: React.Dispatch<React.SetStateAction<string>>
+): UseCopyFeedLinkResult {
+  const { active: copied, trigger: triggerCopied } = useTransientFlag(COPY_LINK_FEEDBACK_DURATION_MS);
+
+  const handleCopyLink = async (): Promise<void> => {
+    try {
+      await navigator.clipboard?.writeText(httpsUrl);
+      triggerCopied();
+      setStatusMessage(copiedStatusMessage);
+    } catch {
+      setStatusMessage('Select the link field to copy your subscription URL.');
+    }
+  };
+
+  return { copied, handleCopyLink };
+}
 
 export interface FeedCategoryOption<T extends string> {
   readonly id: T;

@@ -43,8 +43,8 @@ kinloom screenshots \
 | `--include <list>` | `pages,components,plugins` | Comma-separated capture categories (`pages`, `components`, `plugins`). |
 | `--routes <csv>` | None | Extra page routes to capture under `pages/`. Repeatable or comma-separated. |
 | `--plugin-routes <csv>` | None | Explicit plugin routes to capture under `plugins/`. Repeatable or comma-separated. |
-| `--sample-people <N>` | `1` | Representative deceased person dossiers selected from `/api/bundle` or `/data/bundle.json`. |
-| `--sample-places <N>` | `1` | Representative place dossiers selected from `/api/bundle` or `/data/bundle.json`. |
+| `--sample-people <N>` | `1` | Representative deceased Person Profiles selected from `/api/bundle` or `/data/bundle.json`. |
+| `--sample-places <N>` | `1` | Representative Place Profiles selected from `/api/bundle` or `/data/bundle.json`. |
 | `--auth-cookie <cookie>` | None | Optional `Cookie` header for authenticated preview sessions. Never saved to disk. |
 | `--auth-header <name: value>` | None | Optional HTTP header for authenticated previews (repeatable). Never saved to disk. |
 | `--full-page` / `--no-full-page` | `--full-page` | Capture full scrollable height or viewport-only height for page screenshots. |
@@ -55,8 +55,8 @@ kinloom screenshots \
 
 ## What gets discovered automatically
 
-1. **Bundle discovery.** The command fetches `/api/bundle` first and falls back to `/data/bundle.json`. It excludes living people (`is_living: true` or redacted `Living` placeholders) and ranks deceased candidates by narrative audio, biography, pronunciation badge, portrait media, and event count so sampled person dossiers exercise rich UI states.
-2. **Core pages.** Captures `/`, `/tree`, `/map`, `/places`, `/time`, `/kinship`, `/evidence`, `/changes`, `/admin`, sampled `/person/:slug` and `/place/:slug` dossiers, plus any extra core routes present in navigation (such as `/privacy` or `/narratives`).
+1. **Bundle discovery.** The command fetches `/api/bundle` first and falls back to `/data/bundle.json`. It excludes living people (`is_living: true` or redacted `Living` placeholders) and ranks deceased candidates by narrative audio, biography, pronunciation badge, portrait media, and event count so sampled Person Profiles exercise rich UI states.
+2. **Core pages.** Captures `/`, `/tree`, `/map`, `/places`, `/time`, `/kinship`, `/evidence`, `/changes`, `/admin`, sampled `/person/:slug` and `/place/:slug` profiles, plus any extra core routes present in navigation (such as `/privacy` or `/narratives`).
 3. **Interactive components and states.** Exercises top-bar navigation, mobile menu drawer, global search modal (empty and populated results), theme toggle, pronunciation badge and variants, source reader drawer, media lightbox, family tree toolbar and focus card, map legend and stop card, sign-in modal or invite banner, narrative audio bar, and footer. Components absent on a target deployment are recorded as `skipped` with a reason instead of failing the run.
 4. **Plugin screens and slot widgets.** Inspects live navigation links to find non-core plugin routes (for example `/stories/demo-reel`) and visible plugin slot elements (`[data-plugin-id]`, `[data-slot]`, `[data-kinloom-plugin-slot]`), then captures each across configured viewports and themes.
 

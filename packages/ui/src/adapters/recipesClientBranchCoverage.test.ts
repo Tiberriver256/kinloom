@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { UiRecipeDetail } from '../lib/recipesModel.js';
+import type { UiRecipeDetail } from '../lib/recipes/schemas.js';
 import { ApiClientError } from './httpWiki/httpClient.js';
 import type { PluginApiClient } from './pluginApiClient.js';
 import { createHttpRecipesClient, createStaticRecipesClient } from './recipesClient.js';

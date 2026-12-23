@@ -41,7 +41,20 @@ import {
   resolveSeoCanonicalOrigin,
   type SourceRecord,
 } from '@kinloom/core';
+import {
+  cleanArchivalCaptionText,
+  cleanArchivalProvenance,
+  cleanPersonDisplayName,
+  cleanPlateTitle,
+  formatUniquePlateMeta,
+  restoreNordicPlaceDiacritics,
+} from './bookArchivalText.js';
 import { resolveIndexCollationKey, splitArchivalPlateCaption } from './bookBackMatter.js';
+import {
+  createBookCitationRegistry,
+  formatEvidenceExplainedSource,
+  isDraftPlaceholderSource,
+} from './bookCitations.js';
 import {
   buildAhnentafelPedigreeCharts,
   buildSafeAncestralKinshipMaps,
@@ -63,44 +76,39 @@ import {
   selectInlineBiographyProofMedia,
   selectPersonNarratives,
 } from './bookDataModel.js';
+import { buildDossierLineageContext, resolveFocalAnchorCouple } from './bookLineageContext.js';
 import {
-  buildPersonIndexName,
-  cleanArchivalCaptionText,
-  cleanArchivalProvenance,
-  cleanPersonDisplayName,
-  cleanPlateTitle,
-  createBookCitationRegistry,
-  formatArchivalDate,
-  formatConfidenceBadge,
-  formatCoordinates,
-  formatEvidenceExplainedSource,
   formatInlineProofCaption,
-  formatLongProseDate,
-  formatUniquePlateMeta,
-  formatVitalCoverageNote,
-  isDraftPlaceholderSource,
-  normalizeEventTitleProse,
   normalizeSingleNewlineMarkdownParagraphs,
-  pluralize,
   type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
-  restoreNordicPlaceDiacritics,
-  sanitizePortraitRailText,
   splitOversizedOpeningMarkdownParagraph,
-  toRomanLower,
-  toRomanUpper,
   trimTextToClauseBoundary,
-  typographize,
-} from './bookFormatting.js';
-import { buildDossierLineageContext, resolveFocalAnchorCouple } from './bookLineageContext.js';
+} from './bookMarkdownProofs.js';
 import { createMentionMatcher } from './bookMentionMatcher.js';
 import { packPedigreeChartsIntoPlates } from './bookPedigreeLayout.js';
+import {
+  buildPersonIndexName,
+  formatConfidenceBadge,
+  formatVitalCoverageNote,
+  normalizeEventTitleProse,
+  sanitizePortraitRailText,
+} from './bookPersonFormatting.js';
 import {
   renderAhnentafelPedigreePlateSvg,
   renderBookMigrationAtlasSvg,
   renderBookTimelineSvg,
 } from './bookPlates.js';
 import { resolveOverviewMilestoneCount } from './bookTimelineSvg.js';
+import {
+  formatArchivalDate,
+  formatCoordinates,
+  formatLongProseDate,
+  pluralize,
+  toRomanLower,
+  toRomanUpper,
+  typographize,
+} from './bookTypography.js';
 import {
   buildModernFamilyQuickFinder,
   finalizeBookLedgerWithVolumes,

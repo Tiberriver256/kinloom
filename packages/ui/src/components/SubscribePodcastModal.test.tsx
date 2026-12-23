@@ -632,4 +632,109 @@ describe('SubscribePodcastModal', () => {
       container.remove();
     }
   });
+
+  it('resets copied state after 1800ms, cancels pending copy timer on unmount, and preserves dataSource this-binding', async () => {
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    class BoundPodcastDataSource implements ArchiveDataSource {
+      readonly prefix = 'bound-pod';
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      }
+      async loadReadings() {
+        return null;
+      }
+      async getPodcastToken() {
+        return {
+          token: `${this.prefix}-v1`,
+          feed_url: `https://archive.example.org/api/podcast/feed.xml?token=${this.prefix}-v1`,
+          podcast_url: `podcast://archive.example.org/api/podcast/feed.xml?token=${this.prefix}-v1`,
+          archive_mode: 'private' as const,
+        };
+      }
+      async rotatePodcastToken() {
+        return {
+          token: `${this.prefix}-v2`,
+          feed_url: `https://archive.example.org/api/podcast/feed.xml?token=${this.prefix}-v2`,
+          podcast_url: `podcast://archive.example.org/api/podcast/feed.xml?token=${this.prefix}-v2`,
+          archive_mode: 'private' as const,
+        };
+      }
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={new BoundPodcastDataSource()}
+            initialBundle={makeBundle('private')}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'alex@example.com',
+              role: 'viewer',
+            }}
+          >
+            <SubscribePodcastModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      const modal = document.querySelector('[data-testid="subscribe-podcast-modal"]');
+      const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
+      expect(input?.value).toContain('token=bound-pod-v1');
+
+      const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent?.trim() === 'Create New Link'
+      );
+      await act(async () => {
+        rotateBtn?.click();
+      });
+      expect(input?.value).toContain('token=bound-pod-v2');
+
+      const copyBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent?.trim() === 'Copy Link'
+      );
+      expect(copyBtn).toBeTruthy();
+
+      await act(async () => {
+        copyBtn?.click();
+      });
+      expect(copyBtn?.textContent).toBe('Copied');
+
+      await act(async () => {
+        vi.advanceTimersByTime(1800);
+      });
+      expect(copyBtn?.textContent).toBe('Copy Link');
+
+      await act(async () => {
+        copyBtn?.click();
+      });
+      expect(copyBtn?.textContent).toBe('Copied');
+      clearTimeoutSpy.mockClear();
+
+      await act(async () => {
+        root.unmount();
+      });
+      expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+    } finally {
+      vi.useRealTimers();
+      container.remove();
+    }
+  });
 });

@@ -118,25 +118,6 @@ export function buildKinshipTreePathUrl(
   return `/tree?mode=full&focus=${encodeURIComponent(personA.slug)}&path=${encodeURIComponent(pathParam)}`;
 }
 
-export interface KinshipComputedView {
-  readonly selectablePeople: readonly Person[];
-  readonly effectiveFromId: string;
-  readonly effectiveToId: string;
-  readonly visiblePresets: readonly ResolvedKinshipPreset[];
-  readonly visiblePresetsKey: string;
-  readonly normalizedFilter: string;
-  readonly filteredPeople: readonly Person[];
-  readonly fromOptions: readonly Person[];
-  readonly toOptions: readonly Person[];
-  readonly personA: Person | undefined;
-  readonly personB: Person | undefined;
-  readonly result: KinshipPathResult | null;
-  readonly presentation: KinshipSummaryPresentation | null;
-  readonly topology: KinshipTopology | null;
-  readonly sparkline: LifespanOverlapSparkline | null;
-  readonly treePathUrl: string | null;
-}
-
 export interface KinshipPairSelection {
   readonly effectiveFromId: string;
   readonly effectiveToId: string;
@@ -293,54 +274,6 @@ export function computeKinshipFilterOptions(params: {
     filteredPeople,
     fromOptions,
     toOptions,
-  };
-}
-
-export function computeKinshipPageView(params: {
-  readonly bundle: ArchiveBundle | null;
-  readonly loading: boolean;
-  readonly siteConfig: ArchiveDataContextValue['siteConfig'];
-  readonly searchParams: URLSearchParams;
-  readonly personFilter: string;
-  readonly peopleById: ReadonlyMap<string, Person>;
-  readonly peopleBySlug: ReadonlyMap<string, Person>;
-  readonly placesById: ReadonlyMap<string, Place>;
-}): KinshipComputedView {
-  const { bundle, loading, siteConfig, searchParams, personFilter, peopleById, peopleBySlug, placesById } =
-    params;
-
-  const selectablePeople = computeSelectableKinshipPeople(bundle?.people);
-  const pairSelection = computeKinshipPairSelection({
-    featuredPairs: siteConfig.featuredKinshipPairs,
-    fromParam: searchParams.get('from'),
-    toParam: searchParams.get('to'),
-    selectablePeople,
-    peopleById,
-    peopleBySlug,
-    loading,
-    bundle,
-  });
-  const pathPresentation = computeKinshipPathPresentation({
-    bundle,
-    effectiveFromId: pairSelection.effectiveFromId,
-    effectiveToId: pairSelection.effectiveToId,
-    personA: pairSelection.personA,
-    personB: pairSelection.personB,
-    peopleById,
-    placesById,
-  });
-  const filterOptions = computeKinshipFilterOptions({
-    selectablePeople,
-    personFilter,
-    personA: pairSelection.personA,
-    personB: pairSelection.personB,
-  });
-
-  return {
-    selectablePeople,
-    ...pairSelection,
-    ...filterOptions,
-    ...pathPresentation,
   };
 }
 

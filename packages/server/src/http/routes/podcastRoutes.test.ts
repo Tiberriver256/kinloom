@@ -1987,4 +1987,215 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
     expect(audioRes.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
     expect(audioRes.headers.get('x-content-type-options')).toBe('nosniff');
   });
+
+  it('reuses cached byte sizes across archive revisions only for SHA-256 content-addressed audio keys while re-checking privacy', async () => {
+    const pubEnv = await setupArchive('public');
+    const contentAddressedKey = `${'a'.repeat(64)}.mp3`;
+    const mutableKey = 'mutable-story-audio.mp3';
+    const audioBytesA = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 1, 2, 3, 4, 5, 6, 7, 8]);
+    const audioBytesB = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 9, 10, 11, 12]);
+
+    await pubEnv.ports.mediaStore.put({
+      key: `media/${contentAddressedKey}`,
+      body: audioBytesA.buffer,
+      contentType: 'audio/mpeg',
+      sha256: await sha256Hex(audioBytesA),
+    });
+    await pubEnv.ports.mediaStore.put({
+      key: `media/${mutableKey}`,
+      body: audioBytesB.buffer,
+      contentType: 'audio/mpeg',
+      sha256: await sha256Hex(audioBytesB),
+    });
+
+    const manifest = {
+      version: 1,
+      updatedAt: '2026-06-01T12:00:00.000Z',
+      stories: [
+        {
+          id: 'doc-cas',
+          slug: 'sidney-cas',
+          personId: 'p-deceased',
+          personName: 'Sidney Jones',
+          title: 'Content Addressed Story',
+          summary: 'Uses an immutable SHA-256 audio key.',
+          format: 'documentary',
+          beatCount: 1,
+          durationMs: 12_000,
+          citationCount: 0,
+          publishedAt: '2026-05-25T12:00:00.000Z',
+        },
+        {
+          id: 'doc-mut',
+          slug: 'sidney-mut',
+          personId: 'p-deceased',
+          personName: 'Sidney Jones',
+          title: 'Mutable Key Story',
+          summary: 'Uses a non-content-addressed audio key.',
+          format: 'documentary',
+          beatCount: 1,
+          durationMs: 12_000,
+          citationCount: 0,
+          publishedAt: '2026-05-24T12:00:00.000Z',
+        },
+      ],
+    };
+    const makeStory = (id: string, slug: string, title: string, asset: string) => ({
+      schemaVersion: 1,
+      id,
+      slug,
+      personId: 'p-deceased',
+      personName: 'Sidney Jones',
+      title,
+      summary: 'Deceased documentary episode.',
+      publishedAt: '2026-05-25T12:00:00.000Z',
+      citations: [],
+      format: 'documentary',
+      aspectRatio: '16:9',
+      audio: { asset, durationMs: 12_000 },
+      beats: [
+        {
+          id: 'b-1',
+          title: 'Opening',
+          startMs: 0,
+          durationMs: 12_000,
+          narration: 'Opening narration.',
+          caption: 'Opening',
+          citationIds: [],
+        },
+      ],
+    });
+
+    const headCallsByKey = new Map<string, number>();
+    const originalHead = pubEnv.ports.mediaStore.head.bind(pubEnv.ports.mediaStore);
+    vi.spyOn(pubEnv.ports.mediaStore, 'head').mockImplementation(async (key: string) => {
+      headCallsByKey.set(key, (headCallsByKey.get(key) ?? 0) + 1);
+      return originalHead(key);
+    });
+
+    const server = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: {
+        ...pubEnv.ports,
+        assetHandler: {
+          async fetch(req: Request): Promise<Response> {
+            const p = new URL(req.url).pathname;
+            if (p === '/stories/stories-manifest.json') {
+              return new Response(JSON.stringify(manifest), { status: 200 });
+            }
+            if (p === '/stories/sidney-cas.story.json') {
+              return new Response(
+                JSON.stringify(
+                  makeStory(
+                    'doc-cas',
+                    'sidney-cas',
+                    'Content Addressed Story',
+                    `/media/${contentAddressedKey}`
+                  )
+                ),
+                { status: 200 }
+              );
+            }
+            if (p === '/stories/sidney-mut.story.json') {
+              return new Response(
+                JSON.stringify(
+                  makeStory('doc-mut', 'sidney-mut', 'Mutable Key Story', `/media/${mutableKey}`)
+                ),
+                { status: 200 }
+              );
+            }
+            return new Response('Not Found', { status: 404 });
+          },
+        },
+      },
+      sessionSecret: SESSION_SECRET,
+      mode: 'public',
+    });
+
+    // Cold hydration probes both audio blobs once.
+    const firstFeedRes = await server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    expect(firstFeedRes.status).toBe(200);
+    const firstXml = await firstFeedRes.text();
+    expect(firstXml).toContain(contentAddressedKey);
+    expect(firstXml).toContain(mutableKey);
+    expect(headCallsByKey.get(`media/${contentAddressedKey}`)).toBe(1);
+    expect(headCallsByKey.get(`media/${mutableKey}`)).toBe(1);
+
+    // Bump archive revision with an unrelated edit and replace the mutable blob with a different byte size.
+    const updatedMutableBytes = new Uint8Array([
+      0x49, 0x44, 0x33, 0x03, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    ]);
+    await pubEnv.ports.mediaStore.put({
+      key: `media/${mutableKey}`,
+      body: updatedMutableBytes.buffer,
+      contentType: 'audio/mpeg',
+      sha256: await sha256Hex(updatedMutableBytes),
+    });
+    await pubEnv.ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward Admin', author_type: 'human' },
+      nowIso: '2026-06-02T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc-unrelated-podcast',
+          slug: 'unrelated-place',
+          expected_parent_revision_id: null,
+          summary: 'Bump archive revision',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc-unrelated-podcast',
+            slug: 'unrelated-place',
+            name: 'Unrelated Place',
+            hierarchy: ['Unrelated Place'],
+          },
+        },
+      ],
+    });
+
+    headCallsByKey.clear();
+    const secondFeedRes = await server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    expect(secondFeedRes.status).toBe(200);
+    const secondXml = await secondFeedRes.text();
+    expect(secondXml).toContain(`length="${audioBytesA.byteLength}"`);
+    expect(secondXml).toContain(`length="${updatedMutableBytes.byteLength}"`);
+    // Immutable SHA-256 key reused cached byte length with zero repeat R2 head() calls.
+    expect(headCallsByKey.get(`media/${contentAddressedKey}`) ?? 0).toBe(0);
+    // Mutable key still re-probed R2 on revision change.
+    expect(headCallsByKey.get(`media/${mutableKey}`)).toBe(1);
+
+    // Privacy guard: linking the cached SHA-256 key to a living person on a later revision still excludes it.
+    await pubEnv.ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward Admin', author_type: 'human' },
+      nowIso: '2026-06-03T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med-living-cas-audio',
+          slug: null,
+          expected_parent_revision_id: null,
+          summary: 'Link content-addressed audio to living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'med-living-cas-audio',
+            kind: 'audio',
+            file: `/media/${contentAddressedKey}`,
+            caption: 'Living person audio',
+            person_ids: ['p-living'],
+          },
+        },
+      ],
+    });
+
+    const thirdFeedRes = await server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    expect(thirdFeedRes.status).toBe(200);
+    const thirdXml = await thirdFeedRes.text();
+    expect(thirdXml).not.toContain(contentAddressedKey);
+    expect(thirdXml).toContain(mutableKey);
+  });
 });

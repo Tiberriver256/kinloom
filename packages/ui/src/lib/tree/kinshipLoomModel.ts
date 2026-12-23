@@ -73,13 +73,79 @@ const LABEL_GAP_X = 10;
 const LABEL_MIN_LEFT_X = 68;
 const LABEL_VERTICAL_STEP = 17;
 const LABEL_CHAR_WIDTH = 6.6;
+const LABEL_GRID_CELL_WIDTH = 128;
+const LABEL_GRID_CELL_HEIGHT = 32;
+const SMI_CELL_MIN = -16_384;
+const SMI_CELL_MAX = 16_383;
+const SPATIAL_GRID_KEY_OFFSET = 33_554_432;
+const SPATIAL_GRID_KEY_STRIDE = 67_108_864;
+
+// Candidate vertical offsets: 0, -17, +17, -34, +34, ...
+const LABEL_DY_OFFSETS: readonly number[] = (() => {
+  const offsets: number[] = [0];
+  for (let step = 1; step <= 14; step += 1) {
+    offsets.push(-step * LABEL_VERTICAL_STEP, step * LABEL_VERTICAL_STEP);
+  }
+  return offsets;
+})();
+
+function spatialCellKey(cx: number, cy: number): number {
+  if (cx >= SMI_CELL_MIN && cx <= SMI_CELL_MAX && cy >= SMI_CELL_MIN && cy <= SMI_CELL_MAX) {
+    return ((cx - SMI_CELL_MIN) << 15) | (cy - SMI_CELL_MIN);
+  }
+  return (cx + SPATIAL_GRID_KEY_OFFSET) * SPATIAL_GRID_KEY_STRIDE + (cy + SPATIAL_GRID_KEY_OFFSET);
+}
+
+class LabelBoxSpatialGrid {
+  private readonly cells = new Map<number, LabelBox[]>();
+
+  insert(box: LabelBox): void {
+    const minCx = Math.floor(box.x0 / LABEL_GRID_CELL_WIDTH);
+    const maxCx = Math.floor(box.x1 / LABEL_GRID_CELL_WIDTH);
+    const minCy = Math.floor(box.y0 / LABEL_GRID_CELL_HEIGHT);
+    const maxCy = Math.floor(box.y1 / LABEL_GRID_CELL_HEIGHT);
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const key = spatialCellKey(cx, cy);
+        const bucket = this.cells.get(key);
+        if (bucket) {
+          bucket.push(box);
+        } else {
+          this.cells.set(key, [box]);
+        }
+      }
+    }
+  }
+
+  overlaps(x0: number, y0: number, x1: number, y1: number): boolean {
+    const minCx = Math.floor(x0 / LABEL_GRID_CELL_WIDTH);
+    const maxCx = Math.floor(x1 / LABEL_GRID_CELL_WIDTH);
+    const minCy = Math.floor(y0 / LABEL_GRID_CELL_HEIGHT);
+    const maxCy = Math.floor(y1 / LABEL_GRID_CELL_HEIGHT);
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const bucket = this.cells.get(spatialCellKey(cx, cy));
+        if (!bucket) {
+          continue;
+        }
+        for (let i = 0; i < bucket.length; i += 1) {
+          const existing = bucket[i];
+          if (existing && boxesOverlapCoords(existing, x0, y0, x1, y1)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+}
 
 function estimateLabelWidth(name: string): number {
   return Math.round(Math.max(44, Math.min(200, name.length * LABEL_CHAR_WIDTH + LABEL_PAD_X * 2)));
 }
 
-function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
-  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+function boxesOverlapCoords(a: LabelBox, x0: number, y0: number, x1: number, y1: number): boolean {
+  return a.x0 < x1 && a.x1 > x0 && a.y0 < y1 && a.y1 > y0;
 }
 
 /**
@@ -112,16 +178,10 @@ export function computeKinshipLoomLabelPlacements(params: {
       return a.y - b.y || a.x - b.x || fastLocaleCompare(a.person.full_name, b.person.full_name);
     });
 
-  const placedBoxes: LabelBox[] = [];
+  const placedGrid = new LabelBoxSpatialGrid();
   const minCenterY = 14;
   const maxCenterY = Math.max(minCenterY, height - 12);
   const maxRightX = Math.max(LABEL_MIN_LEFT_X + 60, width - 12);
-
-  // Build candidate vertical offsets: 0, -17, +17, -34, +34, ...
-  const dyOffsets: number[] = [0];
-  for (let step = 1; step <= 14; step += 1) {
-    dyOffsets.push(-step * LABEL_VERTICAL_STEP, step * LABEL_VERTICAL_STEP);
-  }
 
   for (const node of visibleNodes) {
     const labelW = estimateLabelWidth(node.person.full_name);
@@ -135,7 +195,7 @@ export function computeKinshipLoomLabelPlacements(params: {
       readonly box: LabelBox;
     } | null = null;
 
-    outer: for (const dy of dyOffsets) {
+    outer: for (const dy of LABEL_DY_OFFSETS) {
       const candidateY = Math.round(Math.max(minCenterY, Math.min(maxCenterY, node.y + dy)) * 10) / 10;
       for (const side of sides) {
         const anchorX = side === 'start' ? node.x + LABEL_GAP_X : node.x - LABEL_GAP_X;
@@ -147,14 +207,15 @@ export function computeKinshipLoomLabelPlacements(params: {
           continue;
         }
         const boxY = candidateY - LABEL_HEIGHT / 2;
-        const box: LabelBox = {
-          x0: boxX,
-          y0: boxY,
-          x1: boxX + labelW,
-          y1: boxY + LABEL_HEIGHT,
-        };
-        if (!placedBoxes.some((existing) => boxesOverlap(existing, box))) {
-          chosen = { x: anchorX, y: candidateY, textAnchor: side, box };
+        const boxX1 = boxX + labelW;
+        const boxY1 = boxY + LABEL_HEIGHT;
+        if (!placedGrid.overlaps(boxX, boxY, boxX1, boxY1)) {
+          chosen = {
+            x: anchorX,
+            y: candidateY,
+            textAnchor: side,
+            box: { x0: boxX, y0: boxY, x1: boxX1, y1: boxY1 },
+          };
           break outer;
         }
       }
@@ -166,16 +227,18 @@ export function computeKinshipLoomLabelPlacements(params: {
         preferLeft && node.x - LABEL_GAP_X - labelW >= LABEL_MIN_LEFT_X ? 'end' : 'start';
       const anchorX = side === 'start' ? node.x + LABEL_GAP_X : node.x - LABEL_GAP_X;
       const boxX = side === 'start' ? anchorX - LABEL_PAD_X / 2 : anchorX - labelW + LABEL_PAD_X / 2;
+      const boxX1 = boxX + labelW;
       let fallbackY = Math.max(minCenterY, Math.min(maxCenterY, node.y));
       for (let attempt = 0; attempt < 24; attempt += 1) {
-        const box: LabelBox = {
-          x0: boxX,
-          y0: fallbackY - LABEL_HEIGHT / 2,
-          x1: boxX + labelW,
-          y1: fallbackY + LABEL_HEIGHT / 2,
-        };
-        if (!placedBoxes.some((existing) => boxesOverlap(existing, box))) {
-          chosen = { x: anchorX, y: fallbackY, textAnchor: side, box };
+        const boxY = fallbackY - LABEL_HEIGHT / 2;
+        const boxY1 = fallbackY + LABEL_HEIGHT / 2;
+        if (!placedGrid.overlaps(boxX, boxY, boxX1, boxY1)) {
+          chosen = {
+            x: anchorX,
+            y: fallbackY,
+            textAnchor: side,
+            box: { x0: boxX, y0: boxY, x1: boxX1, y1: boxY1 },
+          };
           break;
         }
         fallbackY = Math.min(maxCenterY, fallbackY + LABEL_VERTICAL_STEP);
@@ -191,7 +254,7 @@ export function computeKinshipLoomLabelPlacements(params: {
       }
     }
 
-    placedBoxes.push(chosen.box);
+    placedGrid.insert(chosen.box);
     result.set(node.person.id, {
       personId: node.person.id,
       x: chosen.x,
