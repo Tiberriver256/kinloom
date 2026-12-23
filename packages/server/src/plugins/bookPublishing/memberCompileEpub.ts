@@ -393,6 +393,7 @@ export async function runMemberEpubCompile(
   const epubManifest: CachedBookRenderManifest = {
     version: 1,
     contentHash: epubContentHash,
+    contentHashVersion: 2,
     compiledAt: nowIso,
     renderer: EPUB_IR_RENDERER_KIND,
     format: 'epub',
