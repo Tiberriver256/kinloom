@@ -10,6 +10,7 @@ import {
   checkDocsHubCoverage,
   checkMarkdownLinks,
   checkPluginRegistryParity,
+  checkServerPluginHookParity,
   checkSyntheticEmailDomains,
   collectArchitectureRuleIds,
   collectCheckGates,
@@ -20,6 +21,7 @@ import {
   collectCorePackageExports,
   collectPluginRegistries,
   collectPluginSdkExports,
+  collectServerPluginContractMembers,
   collectVerifyHelpSpec,
   collectVitestProjects,
   collectWorkspaceInventory,
@@ -1081,5 +1083,148 @@ describe('scripts/check-docs.mjs', () => {
       '--strict-extension-css',
     ]);
     expect(checkAdminRunbookParity(repoRoot)).toEqual([]);
+  });
+
+  it('extracts server plugin contract members and passes parity when plugin-api-reference.md documents all members', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/contracts.ts': [
+        'export interface KinloomServerPluginRoute {',
+        '  method: string;',
+        '  pathPrefix: string;',
+        '  minRole: PluginRouteMinRole;',
+        '  readonly csrfExempt?: boolean;',
+        '  handle(ctx: KinloomServerPluginContext): Promise<Response>;',
+        '}',
+        '',
+        'export interface KinloomServerPlugin {',
+        '  readonly id: string;',
+        '  readonly routes?: readonly KinloomServerPluginRoute[];',
+        '  onRevisionCommitted?(event: {',
+        '    revisions: readonly RevisionRecord[];',
+        '    headRevisionId: RevisionId;',
+        '  }): Promise<void>;',
+        '  onScheduled?(ctx: KinloomServerPluginScheduledContext): Promise<void>;',
+        '  onUserDeleted?(event: KinloomServerPluginUserDeletedEvent): Promise<void>;',
+        '  onPluginVersionUpdated?(event: KinloomServerPluginVersionUpdatedEvent): Promise<void>;',
+        '}',
+      ].join('\n'),
+      'packages/server/src/http/pluginLifecycle.ts': [
+        'export interface KinloomServerPlugin extends CoreKinloomServerPlugin {',
+        '  /** Optional OG preview hook. */',
+        '  resolveOgContent?(ctx: PluginOgResolveContext): ResolvedPluginOgContent | null;',
+        '  listPublicSitemapRoutes?(ctx: PluginSitemapRoutesContext): PluginSitemapRoutesResult | null;',
+        '}',
+      ].join('\n'),
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Route options: `method`, `pathPrefix`, `minRole`, `csrfExempt`, `handle`.',
+        'Plugin members: `id`, `routes`, `onRevisionCommitted`, `onScheduled`, `onUserDeleted`, `onPluginVersionUpdated`, `resolveOgContent`, `listPublicSitemapRoutes`.',
+      ].join('\n'),
+    });
+
+    expect(collectServerPluginContractMembers(repoDir)).toEqual([
+      {
+        interfaceName: 'KinloomServerPlugin',
+        sourceFile: 'packages/core/src/contracts.ts',
+        members: [
+          'id',
+          'routes',
+          'onRevisionCommitted',
+          'onScheduled',
+          'onUserDeleted',
+          'onPluginVersionUpdated',
+        ],
+      },
+      {
+        interfaceName: 'KinloomServerPlugin',
+        sourceFile: 'packages/server/src/http/pluginLifecycle.ts',
+        members: ['resolveOgContent', 'listPublicSitemapRoutes'],
+      },
+      {
+        interfaceName: 'KinloomServerPluginRoute',
+        sourceFile: 'packages/core/src/contracts.ts',
+        members: ['method', 'pathPrefix', 'minRole', 'csrfExempt', 'handle'],
+      },
+    ]);
+    expect(checkServerPluginHookParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags undocumented server plugin hooks and route options in plugin-api-reference.md', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/contracts.ts': [
+        'export interface KinloomServerPluginRoute {',
+        '  method: string;',
+        '  readonly csrfExempt?: boolean;',
+        '}',
+        'export interface KinloomServerPlugin {',
+        '  readonly id: string;',
+        '  onScheduled?(ctx: KinloomServerPluginScheduledContext): Promise<void>;',
+        '}',
+      ].join('\n'),
+      'packages/server/src/http/pluginLifecycle.ts': [
+        'export interface KinloomServerPlugin extends CoreKinloomServerPlugin {',
+        '  resolveOgContent?(ctx: PluginOgResolveContext): ResolvedPluginOgContent | null;',
+        '}',
+      ].join('\n'),
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Documents `id` and `method` only.',
+      ].join('\n'),
+    });
+
+    const violations = checkServerPluginHookParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-server-plugin-hook-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' does not document 'KinloomServerPlugin.onScheduled' (defined in packages/core/src/contracts.ts).",
+      },
+      {
+        rule: 'missing-server-plugin-hook-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' does not document 'KinloomServerPlugin.resolveOgContent' (defined in packages/server/src/http/pluginLifecycle.ts).",
+      },
+      {
+        rule: 'missing-server-plugin-hook-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' does not document 'KinloomServerPluginRoute.csrfExempt' (defined in packages/core/src/contracts.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(3);
+  });
+
+  it('extracts live server plugin contract members from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const contracts = collectServerPluginContractMembers(repoRoot);
+    const corePlugin = contracts.find(
+      (c) => c.interfaceName === 'KinloomServerPlugin' && c.sourceFile === 'packages/core/src/contracts.ts'
+    );
+    const serverPlugin = contracts.find(
+      (c) =>
+        c.interfaceName === 'KinloomServerPlugin' &&
+        c.sourceFile === 'packages/server/src/http/pluginLifecycle.ts'
+    );
+    const routeContract = contracts.find((c) => c.interfaceName === 'KinloomServerPluginRoute');
+
+    expect(corePlugin?.members).toEqual(
+      expect.arrayContaining(['onScheduled', 'onUserDeleted', 'onPluginVersionUpdated'])
+    );
+    expect(serverPlugin?.members).toEqual(
+      expect.arrayContaining(['resolveOgContent', 'listPublicSitemapRoutes'])
+    );
+    expect(routeContract?.members).toContain('csrfExempt');
+    expect(checkServerPluginHookParity(repoRoot)).toEqual([]);
   });
 });
