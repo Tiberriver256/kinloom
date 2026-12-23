@@ -2300,7 +2300,7 @@ function validateSyncChangesetCommand(command) {
   return `Live 'kinloom sync' is missing required changeset flags. Pass '-m "<kind>: <title>"' or '--kind <kind> --title "<title>"' (valid kinds: ${validKindsList}), or '--dry-run' for read-only previews.`;
 }
 
-function parseCountToken(raw) {
+function parseAdminCountToken(raw) {
   const lower = raw.toLowerCase();
   if (NUMBER_WORDS.has(lower)) {
     return NUMBER_WORDS.get(lower);
@@ -2399,7 +2399,7 @@ export function checkAdminRunbookParity(rootDir = DEFAULT_ROOT) {
         const proseCountRe =
           /\b(?:all\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+(?:archive\s+)?invariants?\b/gi;
         for (const m of line.matchAll(proseCountRe)) {
-          const stated = parseCountToken(m[1]);
+          const stated = parseAdminCountToken(m[1]);
           if (stated !== null && stated !== verifySpec.invariantCount) {
             violations.push({
               rule: 'admin-verify-invariant-count',
