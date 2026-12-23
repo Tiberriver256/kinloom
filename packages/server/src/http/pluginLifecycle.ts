@@ -1,4 +1,5 @@
 import type {
+  BookOgFormat,
   BrowserRenderBinding,
   CallerPrincipal,
   Clock,
@@ -9,9 +10,11 @@ import type {
   KinloomServerPluginStatusContext,
   KinloomServerPluginUserDeletedEvent,
   KinloomSiteConfig,
+  OgBookMetadataInput,
   PluginDatabaseFactory,
   PluginDatabasePort,
   RawPerson,
+  SeoBookJsonLdInput,
   SeoRecipeJsonLdInput,
 } from '@kinloom/core';
 import { hmacSignBase64Url } from '../crypto.js';
@@ -114,8 +117,14 @@ export function hasSecurityEventEmitter(
 }
 
 export interface PluginOgResolveContext {
-  readonly kind: 'recipe' | string;
+  readonly kind: 'recipe' | 'books' | string;
   readonly slug: string;
+  /** Optional sanitized format query parameter for book routes (`portrait-pdf`, `landscape-pdf`, `epub`). */
+  readonly format?: BookOgFormat | undefined;
+  /** Optional sanitized positive integer volume query parameter for book routes. */
+  readonly volume?: number | undefined;
+  /** Optional canonical route URL (for example, `https://archive.example.com/books`) for JSON-LD workExample URLs. */
+  readonly canonicalUrl?: string | undefined;
   readonly ports: KinloomServerPorts;
   readonly siteConfig: KinloomSiteConfig;
   readonly mode: 'private' | 'public';
@@ -152,11 +161,17 @@ export interface ResolvedPluginOgContent {
   readonly course?: string | null | undefined;
   /** Local relative mediaStore key for an optional cover vignette (never an external URL). */
   readonly coverMediaKey?: string | null | undefined;
+  /** Validated same-origin relative cover preview path (for example, `/books/cover-v1.png`). */
+  readonly coverPreviewUrl?: string | null | undefined;
   /**
    * Optional privacy-filtered structured recipe payload for Schema.org `Recipe` JSON-LD
    * (ingredients, steps, timings, servings, category, tags, and verified deceased attribution).
    */
   readonly recipeJsonLd?: SeoRecipeJsonLdInput | null | undefined;
+  /** Optional pre-filtered published Family Book metadata for OG head tags and cards. */
+  readonly bookMetadata?: OgBookMetadataInput | null | undefined;
+  /** Optional pre-filtered published Family Book payload for Schema.org `Book` JSON-LD. */
+  readonly bookJsonLd?: SeoBookJsonLdInput | null | undefined;
 }
 
 export interface PluginSitemapRoutesContext {
