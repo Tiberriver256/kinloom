@@ -697,6 +697,115 @@ describe('GRPL session, CDP browser factory, and local mode-0600 bridge daemon',
       await server2.stop();
     }
   });
+
+  it('enforces GRPL 64 MiB frame limit, closes browserHandle on bind failure, and coordinates concurrent startups with bridge.lock', async () => {
+    const tmp = await makeTempDir('kinloom-grpl-guards-');
+    const env: NodeJS.ProcessEnv = { KINLOOM_GRPL_CONFIG_DIR: tmp };
+
+    // 1. Bind failure must close browserHandle cleanly.
+    const bindFailDir = path.join(tmp, 'bind-fail');
+    fs.mkdirSync(path.join(bindFailDir, 'bridge.sock'), { recursive: true });
+    const closeSpy = vi.fn(async () => undefined);
+    const mockHandle = { ...makeMockBrowserHandle({ hasCookie: true }), close: closeSpy };
+    await expect(
+      startGrplBridgeServer({
+        env: { KINLOOM_GRPL_CONFIG_DIR: bindFailDir },
+        cdpTarget: 'auto',
+        resolvedCdpUrl: 'ws://127.0.0.1:9222/devtools/browser/bindfail',
+        browserFactory: async () => mockHandle,
+        idleTimeoutMs: 60_000,
+      })
+    ).rejects.toThrow();
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Oversized request frame (> 64 MiB) is rejected by server.
+    const server = await startGrplBridgeServer({
+      env,
+      cdpTarget: 'auto',
+      resolvedCdpUrl: 'ws://127.0.0.1:9222/devtools/browser/framecap',
+      browserFactory: async () => makeMockBrowserHandle({ hasCookie: true }),
+      idleTimeoutMs: 60_000,
+    });
+    try {
+      const oversizeResp = await new Promise<string>((resolve, reject) => {
+        const socket = net.createConnection(server.socketPath);
+        const chunk = Buffer.alloc(1024 * 1024, 0x78);
+        let received = '';
+        let written = 0;
+        const pump = (): void => {
+          while (written < 66 && !socket.destroyed) {
+            written += 1;
+            if (!socket.write(chunk)) {
+              socket.once('drain', pump);
+              return;
+            }
+          }
+        };
+        socket.once('error', (err) => {
+          if (received.length > 0) {
+            resolve(received);
+          } else {
+            reject(err);
+          }
+        });
+        socket.once('connect', pump);
+        socket.on('data', (c) => {
+          received += c.toString('utf8');
+        });
+        socket.once('end', () => resolve(received));
+        socket.once('close', () => {
+          if (received.length > 0) {
+            resolve(received);
+          }
+        });
+      });
+      expect(oversizeResp).toContain('exceeded maximum frame size');
+    } finally {
+      await server.stop();
+    }
+
+    // 3. Concurrent ensureGrplBridgeRunning callers serialize via bridge.lock and spawn once.
+    const raceDir = path.join(tmp, 'race');
+    const raceEnv: NodeJS.ProcessEnv = { KINLOOM_GRPL_CONFIG_DIR: raceDir };
+    let spawns = 0;
+    let spawnedServer: Awaited<ReturnType<typeof startGrplBridgeServer>> | undefined;
+    try {
+      const spawnOnce = async () => {
+        spawns += 1;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        spawnedServer = await startGrplBridgeServer({
+          env: raceEnv,
+          cdpTarget: 'auto',
+          resolvedCdpUrl: 'ws://127.0.0.1:9222/devtools/browser/race',
+          browserFactory: async () => makeMockBrowserHandle({ hasCookie: true }),
+          idleTimeoutMs: 60_000,
+        });
+        return { pid: process.pid };
+      };
+      const [h1, h2] = await Promise.all([
+        ensureGrplBridgeRunning({
+          env: raceEnv,
+          cdpTarget: 'auto',
+          readyTimeoutMs: 5_000,
+          pollIntervalMs: 15,
+          spawnDaemon: spawnOnce,
+        }),
+        ensureGrplBridgeRunning({
+          env: raceEnv,
+          cdpTarget: 'auto',
+          readyTimeoutMs: 5_000,
+          pollIntervalMs: 15,
+          spawnDaemon: spawnOnce,
+        }),
+      ]);
+      expect(spawns).toBe(1);
+      expect(h1.kind).toBe('cdp');
+      expect(h2.kind).toBe('cdp');
+      expect(await h1.hasCookie('collectiveaccess')).toBe(true);
+    } finally {
+      await spawnedServer?.stop();
+    }
+  });
 });
 
 describe('kinloom grpl end-to-end CLI subcommands', () => {
