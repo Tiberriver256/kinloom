@@ -388,9 +388,9 @@ export function planEpubVolumes(
   const indexedPlates: IndexedGalleryPlate[] = [];
   const plateIndicesByPersonId = new Map<string, number[]>();
   const unattributedPlateIndices: number[] = [];
-  for (let plateIdx = 0; plateIdx < allGalleryPlates.length; plateIdx += 1) {
-    const card = allGalleryPlates[plateIdx];
+  for (const card of allGalleryPlates) {
     if (!card) continue;
+    const plateIdx = indexedPlates.length;
     indexedPlates.push({ media: measureOptionalMedia(card.file) });
     const mentioned = card.mentionedPersonIds ?? [];
     if (mentioned.length === 0) {
@@ -414,9 +414,9 @@ export function planEpubVolumes(
   const indexedGazetteer: IndexedGazetteerEntry[] = [];
   const gazetteerIndicesByPlaceId = new Map<string, number[]>();
   const gazetteerIndicesByPersonId = new Map<string, number[]>();
-  for (let gazIdx = 0; gazIdx < ir.gazetteer.length; gazIdx += 1) {
-    const gaz = ir.gazetteer[gazIdx];
+  for (const gaz of ir.gazetteer) {
     if (!gaz) continue;
+    const gazIdx = indexedGazetteer.length;
     indexedGazetteer.push({
       media: measureOptionalMedia(gaz.thumbnailFile),
       textBytes: 220 + (gaz.summary?.length ?? 0) * TEXT_DEFLATE_FACTOR,
