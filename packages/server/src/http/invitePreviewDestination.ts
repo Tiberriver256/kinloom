@@ -5,16 +5,20 @@ import {
   type InvitePreviewDestination,
   isLivingOnlyNarrative,
   type KinloomSiteConfig,
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
+  LIGHTBOX_ITEM_QUERY_PARAM,
   type Narrative,
   type Place,
   parseEntityPayload,
   type RawPerson,
   resolveEffectiveLiving,
+  sanitizeLightboxQueryParam,
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { compileLivingNamePatternFromStore, type LivingNamePatternStore } from '../services/livingPrivacy.js';
 import { resolveSafeStoryForOg } from './ogContentResolvers.js';
+import { resolveSafeMediaForOg } from './ogMediaResolver.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from './pluginLifecycle.js';
 
 export { compileLivingNamePatternFromStore, type LivingNamePatternStore };
@@ -76,6 +80,45 @@ function formatFamilyBookTitle(siteConfig: KinloomSiteConfig): string {
  * - Redacts recipes attributed to a living person or naming a living person.
  * - Fails closed to `null` for unknown routes, missing/deleted records, or plugin errors.
  */
+async function resolveInviteMediaDestination(params: {
+  readonly itemId: string;
+  readonly calloutParam: string | null;
+  readonly repository: Pick<
+    EntityReadStore,
+    'getEntity' | 'getEntityBySlug' | 'getEntitiesBatch' | 'getLivingPersonIds'
+  > &
+    Partial<Pick<EntityReadStore, 'getHeadRevisionId'>>;
+  readonly clock: Clock;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly plugins: readonly KinloomServerPlugin[];
+  readonly ports: KinloomServerPorts;
+}): Promise<
+  | { readonly status: 'ok'; readonly destination: InvitePreviewDestination }
+  | { readonly status: 'redacted' }
+  | { readonly status: 'missing' }
+> {
+  const resolved = await resolveSafeMediaForOg({
+    itemId: params.itemId,
+    calloutParam: params.calloutParam,
+    entityStore: params.repository,
+    siteConfig: params.siteConfig,
+    clock: params.clock,
+    plugins: params.plugins,
+    ports: params.ports,
+    mode: 'private',
+  });
+  if (resolved.status !== 'ok') {
+    return resolved;
+  }
+  const mediaTitle = resolved.media.caption.trim() || 'Archival Artifact';
+  const calloutLabel = resolved.media.calloutLabel?.trim();
+  const title = calloutLabel ? `${calloutLabel} — ${mediaTitle}` : mediaTitle;
+  return {
+    status: 'ok',
+    destination: { kind: 'media', title },
+  };
+}
+
 export async function resolveInvitePreviewDestination(params: {
   readonly nextPath: string;
   readonly repository: Pick<
@@ -94,12 +137,15 @@ export async function resolveInvitePreviewDestination(params: {
     return null;
   }
 
-  let pathname: string;
+  let parsedUrl: URL;
   try {
-    pathname = new URL(nextPath, 'https://kinloom.local').pathname;
+    parsedUrl = new URL(nextPath, 'https://kinloom.local');
   } catch {
     return null;
   }
+  const pathname = parsedUrl.pathname;
+  const itemParam = sanitizeLightboxQueryParam(parsedUrl.searchParams.get(LIGHTBOX_ITEM_QUERY_PARAM));
+  const calloutParam = parsedUrl.searchParams.get(LIGHTBOX_CALLOUT_QUERY_PARAM);
 
   const segments = pathname.split('/').filter(Boolean);
   if (segments.length === 0) {
@@ -108,6 +154,19 @@ export async function resolveInvitePreviewDestination(params: {
 
   const [first, second] = segments;
   const referenceYear = siteConfig.privacy.referenceYear ?? clock.currentYear();
+
+  if (segments.length === 1 && first === 'evidence' && itemParam) {
+    const mediaDest = await resolveInviteMediaDestination({
+      itemId: itemParam,
+      calloutParam,
+      repository,
+      clock,
+      siteConfig,
+      plugins,
+      ports,
+    });
+    return mediaDest.status === 'ok' ? mediaDest.destination : null;
+  }
 
   if (segments.length === 2 && first === 'person' && second) {
     const slug = safeDecodeSegment(second);
@@ -125,6 +184,23 @@ export async function resolveInvitePreviewDestination(params: {
     }
     if (livingIds.has(person.id) || resolveEffectiveLiving(person, siteConfig.privacy, referenceYear)) {
       return null;
+    }
+    if (itemParam) {
+      const mediaDest = await resolveInviteMediaDestination({
+        itemId: itemParam,
+        calloutParam,
+        repository,
+        clock,
+        siteConfig,
+        plugins,
+        ports,
+      });
+      if (mediaDest.status === 'redacted') {
+        return null;
+      }
+      if (mediaDest.status === 'ok') {
+        return mediaDest.destination;
+      }
     }
     const title = person.full_name.trim();
     return title ? { kind: 'person', title } : null;
@@ -246,6 +322,23 @@ export async function resolveInvitePreviewDestination(params: {
         const title = result.title.trim();
         if (!title || containsLivingPersonName(title, livingPattern)) {
           return null;
+        }
+        if (itemParam) {
+          const mediaDest = await resolveInviteMediaDestination({
+            itemId: itemParam,
+            calloutParam,
+            repository,
+            clock,
+            siteConfig,
+            plugins,
+            ports,
+          });
+          if (mediaDest.status === 'redacted') {
+            return null;
+          }
+          if (mediaDest.status === 'ok') {
+            return mediaDest.destination;
+          }
         }
         return { kind: 'recipe', title };
       } catch {

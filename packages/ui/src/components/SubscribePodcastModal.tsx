@@ -1,6 +1,6 @@
 import { PODCAST_EPISODE_KINDS, type PodcastEpisodeKind, type PodcastTokenResponse } from '@kinloom/core';
 import type React from 'react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';

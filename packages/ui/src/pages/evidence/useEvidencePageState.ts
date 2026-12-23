@@ -1,8 +1,19 @@
 import type { ArchiveBundle, MediaChecklistItem, MediaItem } from '@kinloom/core';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
+  LIGHTBOX_ITEM_QUERY_PARAM,
+  sanitizeLightboxQueryParam,
+} from '@kinloom/core';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import type { LightboxInitialCallout } from '../../components/ArchivalLightbox.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
+import {
+  applyLightboxParamsToSearchParams,
+  buildInitialCalloutFromUrl,
+  hasSameLightboxParams,
+} from '../../lib/lightboxUrlSync.js';
 import {
   collectConflictEvents,
   collectUnverifiedEvents,
@@ -52,7 +63,11 @@ export function useEvidencePageState(
   );
   const [mediaQuery, setMediaQuery] = useState(() => searchParams.get('media') || '');
   const [mediaLimit, setMediaLimit] = useState(36);
-  const [lightboxItem, setLightboxItem] = useState<MediaItem | null>(null);
+  const [lightboxItem, setLightboxItemState] = useState<MediaItem | null>(null);
+  const [lightboxInitialCallout, setLightboxInitialCallout] = useState<LightboxInitialCallout | undefined>(
+    undefined
+  );
+  const [lastHydratedLightboxUrlKey, setLastHydratedLightboxUrlKey] = useState<string | null>(null);
   const [mediaChecklist, setMediaChecklist] = useState<MediaChecklistItem[]>([]);
   const uncitedHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const evidenceTabsRef = useRef<HTMLDivElement | null>(null);
@@ -145,6 +160,56 @@ export function useEvidencePageState(
   );
   const navMedia = useMemo(() => filteredMedia.filter((m) => m.kind !== 'document_scan'), [filteredMedia]);
 
+  const urlItemId = sanitizeLightboxQueryParam(searchParams.get(LIGHTBOX_ITEM_QUERY_PARAM));
+  const urlCallout = sanitizeLightboxQueryParam(searchParams.get(LIGHTBOX_CALLOUT_QUERY_PARAM));
+  const currentLightboxUrlKey = urlItemId ? `${urlItemId}|${urlCallout ?? ''}` : null;
+
+  if (currentLightboxUrlKey && currentLightboxUrlKey !== lastHydratedLightboxUrlKey && allMedia.length > 0) {
+    const hydratedItem = allMedia.find((item) => item.id === urlItemId);
+    setLastHydratedLightboxUrlKey(currentLightboxUrlKey);
+    if (hydratedItem) {
+      setLightboxItemState(hydratedItem);
+      setLightboxInitialCallout(
+        buildInitialCalloutFromUrl(hydratedItem.id, hydratedItem.callouts, urlCallout)
+      );
+    }
+  } else if (!currentLightboxUrlKey && lastHydratedLightboxUrlKey !== null) {
+    setLastHydratedLightboxUrlKey(null);
+  }
+
+  const syncLightboxUrl = useCallback(
+    (itemId: string | null, calloutKey: string | null) => {
+      if (itemId) {
+        setLastHydratedLightboxUrlKey(`${itemId}|${calloutKey ?? ''}`);
+      }
+      if (hasSameLightboxParams(searchParams, itemId, calloutKey)) {
+        return;
+      }
+      setSearchParams(applyLightboxParamsToSearchParams(searchParams, itemId, calloutKey), { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const setLightboxItem = useCallback(
+    (nextOrUpdater: React.SetStateAction<MediaItem | null>) => {
+      const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(lightboxItem) : nextOrUpdater;
+      setLightboxInitialCallout(undefined);
+      setLightboxItemState(next);
+      syncLightboxUrl(next?.id ?? null, null);
+    },
+    [lightboxItem, syncLightboxUrl]
+  );
+
+  const handleChangeLightboxCallout = useCallback(
+    (calloutKey: string | null) => {
+      if (!lightboxItem) {
+        return;
+      }
+      syncLightboxUrl(lightboxItem.id, calloutKey);
+    },
+    [lightboxItem, syncLightboxUrl]
+  );
+
   return {
     tab,
     setTab,
@@ -166,7 +231,9 @@ export function useEvidencePageState(
     mediaLimit,
     setMediaLimit,
     lightboxItem,
+    lightboxInitialCallout,
     setLightboxItem,
+    handleChangeLightboxCallout,
     mediaChecklist,
     uncitedHeadingRef,
     evidenceTabsRef,

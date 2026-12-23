@@ -91,6 +91,7 @@ const INVITE_PREVIEW_DESTINATION_KINDS: ReadonlySet<InvitePreviewDestinationKind
   'place',
   'recipe',
   'book',
+  'media',
 ]);
 
 function parseInvitePreviewDestination(raw: unknown): InvitePreviewDestination | null {

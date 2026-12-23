@@ -243,9 +243,11 @@ export const EvidencePage: React.FC = () => {
 
         <EvidenceMediaLightbox
           lightboxItem={state.lightboxItem}
+          initialCallout={state.lightboxInitialCallout}
           navMedia={state.navMedia}
           baseUrl={baseUrl}
           onSetLightboxItem={state.setLightboxItem}
+          onChangeCallout={state.handleChangeLightboxCallout}
         />
       </main>
       <KinloomFooter />

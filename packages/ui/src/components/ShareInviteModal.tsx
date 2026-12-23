@@ -27,6 +27,7 @@ export interface ShareInviteModalProps {
   readonly targetPath?: string | undefined;
   readonly pageTitle?: string | undefined;
   readonly isLiving?: boolean | undefined;
+  readonly portalToBody?: boolean | undefined;
 }
 
 function deriveShareModalFlags(params: {
@@ -178,6 +179,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   targetPath,
   pageTitle,
   isLiving = false,
+  portalToBody = true,
 }) => {
   const { siteConfig, baseUrl, bundle, session, capabilities, dataSource } = useArchiveData();
   const titleId = useId();
@@ -359,7 +361,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     </div>
   );
 
-  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
+  return portalToBody && typeof document !== 'undefined'
+    ? createPortal(modalContent, document.body)
+    : modalContent;
 };
 
 export const ShareInviteModal: React.FC<ShareInviteModalProps> = (props) => {

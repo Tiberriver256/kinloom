@@ -31,6 +31,9 @@ export interface LightboxFolioDrawerProps {
   readonly onSelectQuadrant: (q: LightboxQuadrantSpec) => void;
   readonly onSelectCallout?: ((index: number, callout: MediaCallout) => void) | undefined;
   readonly onResetView: () => void;
+  readonly shareControl?: React.ReactNode | undefined;
+  readonly shareIsLiving?: boolean | undefined;
+  readonly onCalloutLinkCopied?: ((calloutLabel: string) => void) | undefined;
   readonly extraContent?: React.ReactNode | undefined;
 }
 
@@ -186,6 +189,9 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
   onSelectQuadrant,
   onSelectCallout,
   onResetView,
+  shareControl,
+  shareIsLiving = false,
+  onCalloutLinkCopied,
   extraContent,
 }) => {
   const [copiedCite, setCopiedCite] = useState(false);
@@ -246,10 +252,12 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
               callouts={item.callouts}
               activeCalloutIndex={activeCalloutIndex}
               isZoomable={isZoomable}
+              shareIsLiving={shareIsLiving}
               onSelectCallout={(index, callout) => {
                 onSelectCallout?.(index, callout);
               }}
               onResetZoom={onResetView}
+              onCalloutLinkCopied={onCalloutLinkCopied}
             />
           )}
 
@@ -271,6 +279,7 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
           )}
 
           <div className={cx(styles, 'archival-lightbox-drawer-actions')}>
+            {shareControl}
             <button
               type="button"
               className={cx(styles, 'archival-lightbox-btn')}

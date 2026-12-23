@@ -141,6 +141,21 @@ const PersonDiscussionWorkspace: React.FC<{
   );
 };
 
+function resolveNextMediaRegionLightboxState(
+  prev: ReturnType<typeof usePersonUiState>['lightbox'],
+  personMedia: readonly MediaItem[],
+  bundleMedia: readonly MediaItem[] | undefined,
+  mediaId: string
+): ReturnType<typeof usePersonUiState>['lightbox'] {
+  if (
+    (prev.kind === 'gallery' && personMedia[prev.index]?.id === mediaId) ||
+    (prev.kind === 'single' && prev.media.id === mediaId)
+  ) {
+    return prev;
+  }
+  return resolveMediaRegionLightboxState(personMedia, bundleMedia, mediaId) ?? prev;
+}
+
 export const PersonPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
@@ -168,8 +183,8 @@ export const PersonPage: React.FC = () => {
     enabled: !loading,
   });
 
-  const ui = usePersonUiState(slug);
   const data = usePersonArchiveData({ bundle, person, siteConfig, peopleById, sourcesById });
+  const ui = usePersonUiState(slug, { personMedia: data.personMedia, bundleMedia: bundle?.media });
   const { activeEvent, setActiveEventId, cardRefs } = usePersonTimelineSync(slug, person, data.personEvents);
   const { alsoHereByEventId, alsoHere } = usePersonRadarData({
     bundle,
@@ -196,19 +211,9 @@ export const PersonPage: React.FC = () => {
       if (!bundle) {
         return;
       }
-      const next = resolveMediaRegionLightboxState(data.personMedia, bundle.media, mediaId);
-      if (!next) {
-        return;
-      }
-      ui.setLightbox((prev) => {
-        if (
-          (prev.kind === 'gallery' && data.personMedia[prev.index]?.id === mediaId) ||
-          (prev.kind === 'single' && prev.media.id === mediaId)
-        ) {
-          return prev;
-        }
-        return next;
-      });
+      ui.setLightbox((prev) =>
+        resolveNextMediaRegionLightboxState(prev, data.personMedia, bundle.media, mediaId)
+      );
     },
     [bundle, data.personMedia, ui.setLightbox]
   );
@@ -419,7 +424,9 @@ export const PersonPage: React.FC = () => {
           lightbox={ui.lightbox}
           personMedia={data.personMedia}
           baseUrl={baseUrl}
+          shareIsLiving={person.is_living || isRedactedPerson}
           onSetLightbox={ui.setLightbox}
+          onChangeCallout={ui.changeLightboxCallout}
         />
         {ui.wallPrintOpen && (
           <Suspense fallback={null}>

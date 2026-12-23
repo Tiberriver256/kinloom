@@ -3,6 +3,7 @@ import type React from 'react';
 import { useId, useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import styles from '../ArchivalLightbox.module.css';
+import { CalloutCopyLinkButton } from './LightboxShareControls.js';
 
 export type HandwritingLanguageTab = 'english' | 'original';
 
@@ -13,8 +14,10 @@ export interface LightboxReadingSectionProps {
   readonly callouts?: readonly MediaCallout[] | undefined;
   readonly activeCalloutIndex: number | null;
   readonly isZoomable: boolean;
+  readonly shareIsLiving?: boolean | undefined;
   readonly onSelectCallout: (index: number, callout: MediaCallout) => void;
   readonly onResetZoom: () => void;
+  readonly onCalloutLinkCopied?: ((calloutLabel: string) => void) | undefined;
 }
 
 function resolveDisplayedReadingText(
@@ -71,12 +74,24 @@ const ReadingLanguageToggle: React.FC<{
 );
 
 const ReadingCalloutList: React.FC<{
+  readonly itemId: string;
   readonly callouts: readonly MediaCallout[];
   readonly activeCalloutIndex: number | null;
   readonly isZoomable: boolean;
+  readonly shareIsLiving?: boolean | undefined;
   readonly onSelectCallout: (index: number, callout: MediaCallout) => void;
   readonly onResetZoom: () => void;
-}> = ({ callouts, activeCalloutIndex, isZoomable, onSelectCallout, onResetZoom }) => {
+  readonly onCalloutLinkCopied?: ((calloutLabel: string) => void) | undefined;
+}> = ({
+  itemId,
+  callouts,
+  activeCalloutIndex,
+  isZoomable,
+  shareIsLiving = false,
+  onSelectCallout,
+  onResetZoom,
+  onCalloutLinkCopied,
+}) => {
   const activeCallout = activeCalloutIndex !== null ? (callouts[activeCalloutIndex] ?? null) : null;
   return (
     <div className={cx(styles, 'archival-lightbox-callouts')}>
@@ -86,7 +101,7 @@ const ReadingCalloutList: React.FC<{
           const isSelected = activeCalloutIndex === index;
           const calloutKey = callout.id ?? `${callout.label}:${callout.bbox.join(',')}`;
           return (
-            <li key={calloutKey}>
+            <li key={calloutKey} className={cx(styles, 'archival-lightbox-callout-row')}>
               <button
                 type="button"
                 className={cx(
@@ -107,6 +122,13 @@ const ReadingCalloutList: React.FC<{
                 </span>
                 <span className={cx(styles, 'archival-lightbox-callout-label')}>{callout.label}</span>
               </button>
+              <CalloutCopyLinkButton
+                itemId={itemId}
+                callout={callout}
+                index={index}
+                isLiving={shareIsLiving}
+                onCopied={onCalloutLinkCopied}
+              />
             </li>
           );
         })}
@@ -138,8 +160,10 @@ export const LightboxReadingSection: React.FC<LightboxReadingSectionProps> = ({
   callouts,
   activeCalloutIndex,
   isZoomable,
+  shareIsLiving = false,
   onSelectCallout,
   onResetZoom,
+  onCalloutLinkCopied,
 }) => {
   const headingId = useId();
   const [languageState, setLanguageState] = useState<{
@@ -185,11 +209,14 @@ export const LightboxReadingSection: React.FC<LightboxReadingSectionProps> = ({
 
       {hasCallouts && callouts && (
         <ReadingCalloutList
+          itemId={itemId}
           callouts={callouts}
           activeCalloutIndex={activeCalloutIndex}
           isZoomable={isZoomable}
+          shareIsLiving={shareIsLiving}
           onSelectCallout={onSelectCallout}
           onResetZoom={onResetZoom}
+          onCalloutLinkCopied={onCalloutLinkCopied}
         />
       )}
     </section>

@@ -5,8 +5,11 @@ import {
   type EntityReadStore,
   isOgPersonRedacted,
   type KinloomSiteConfig,
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
+  LIGHTBOX_ITEM_QUERY_PARAM,
   type OgBookMetadataInput,
   type OgKinshipMetadataInput,
+  type OgMediaMetadataInput,
   type OgRecipeMetadataInput,
   type OgStoryMetadataInput,
   type Place,
@@ -28,6 +31,7 @@ import {
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
 import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
+import { resolveSafeMediaForOg } from './ogMediaResolver.js';
 import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent } from './pluginLifecycle.js';
 
 export const OG_PREVIEW_QUERY_PARAM = 'og' as const;
@@ -75,7 +79,12 @@ export type OgPreviewTarget =
       readonly kind: 'evidence';
       readonly tab?: string | undefined;
     }
-  | { readonly kind: 'places' };
+  | { readonly kind: 'places' }
+  | {
+      readonly kind: 'media';
+      readonly id: string;
+      readonly callout?: string | undefined;
+    };
 
 export type ResolvedOgPreviewTarget =
   | {
@@ -90,6 +99,8 @@ export type ResolvedOgPreviewTarget =
       readonly story?: OgStoryMetadataInput;
       readonly recipe?: OgRecipeMetadataInput;
       readonly pluginRecipe?: ResolvedPluginOgContent;
+      readonly media?: OgMediaMetadataInput;
+      readonly mediaVignetteCandidates?: readonly string[];
       readonly book?: OgBookMetadataInput;
       readonly pluginBook?: ResolvedPluginOgContent;
     }
@@ -124,6 +135,8 @@ function extractCanonicalTargetQueryEntries(target: OgPreviewTarget): Array<read
     push('year', sanitizeOgYearValue(target.year));
   } else if (target.kind === 'evidence') {
     push('tab', sanitizeOgEvidenceTab(target.tab));
+  } else if (target.kind === 'media') {
+    push('callout', sanitizeOgQueryValue(target.callout));
   } else if (target.kind === 'books') {
     push('format', sanitizeOgBookFormat(target.format));
     const safeVolume = sanitizeOgBookVolume(target.volume);
@@ -165,6 +178,9 @@ export function serializeOgPreviewTarget(target: OgPreviewTarget): string {
       break;
     case 'recipe':
       base = `recipe:${target.slug.trim()}`;
+      break;
+    case 'media':
+      base = `media:${target.id.trim()}`;
       break;
     case 'tree':
     case 'map':
@@ -459,6 +475,34 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
 
   if (clean === '/evidence') {
+    const itemParam = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
+    if (itemParam) {
+      const resolvedMedia = await resolveSafeMediaForOg({
+        itemId: itemParam,
+        calloutParam: searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+        entityStore,
+        siteConfig,
+        clock,
+        plugins: params.plugins,
+        ports: params.ports,
+        mode: params.mode,
+      });
+      if (resolvedMedia.status === 'redacted') {
+        return { status: 'living' };
+      }
+      if (resolvedMedia.status === 'ok') {
+        return {
+          status: 'eligible',
+          target: {
+            kind: 'media',
+            id: resolvedMedia.media.id,
+            ...(resolvedMedia.calloutKey ? { callout: resolvedMedia.calloutKey } : {}),
+          },
+          media: resolvedMedia.media,
+          mediaVignetteCandidates: resolvedMedia.vignetteCandidates,
+        };
+      }
+    }
     const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
     return {
       status: 'eligible',
@@ -523,6 +567,39 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
 
   const segments = clean.slice(1).split('/');
+  if (segments.length === 2 && segments[0] === 'media' && segments[1]) {
+    const mediaId = safeDecodePathSegment(segments[1]);
+    if (!mediaId) {
+      return { status: 'ineligible' };
+    }
+    const resolvedMedia = await resolveSafeMediaForOg({
+      itemId: mediaId,
+      calloutParam: searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+      entityStore,
+      siteConfig,
+      clock,
+      plugins: params.plugins,
+      ports: params.ports,
+      mode: params.mode,
+    });
+    if (resolvedMedia.status === 'redacted') {
+      return { status: 'living' };
+    }
+    if (resolvedMedia.status !== 'ok') {
+      return { status: 'ineligible' };
+    }
+    return {
+      status: 'eligible',
+      target: {
+        kind: 'media',
+        id: resolvedMedia.media.id,
+        ...(resolvedMedia.calloutKey ? { callout: resolvedMedia.calloutKey } : {}),
+      },
+      media: resolvedMedia.media,
+      mediaVignetteCandidates: resolvedMedia.vignetteCandidates,
+    };
+  }
+
   if (segments.length === 2 && segments[0] === 'person' && segments[1]) {
     const idOrSlug = safeDecodePathSegment(segments[1]);
     if (!idOrSlug) {
@@ -534,6 +611,35 @@ export async function resolveOgPreviewTargetForPath(params: {
     }
     if (isPersonLivingForOg(person, siteConfig, clock)) {
       return { status: 'living' };
+    }
+    const itemParam = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
+    if (itemParam) {
+      const resolvedMedia = await resolveSafeMediaForOg({
+        itemId: itemParam,
+        calloutParam: searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+        entityStore,
+        siteConfig,
+        clock,
+        plugins: params.plugins,
+        ports: params.ports,
+        mode: params.mode,
+      });
+      if (resolvedMedia.status === 'redacted') {
+        return { status: 'living' };
+      }
+      if (resolvedMedia.status === 'ok') {
+        return {
+          status: 'eligible',
+          target: {
+            kind: 'media',
+            id: resolvedMedia.media.id,
+            ...(resolvedMedia.calloutKey ? { callout: resolvedMedia.calloutKey } : {}),
+          },
+          person,
+          media: resolvedMedia.media,
+          mediaVignetteCandidates: resolvedMedia.vignetteCandidates,
+        };
+      }
     }
     return {
       status: 'eligible',
@@ -611,6 +717,34 @@ export async function resolveOgPreviewTargetForPath(params: {
     }
     if (attributedPerson && isPersonLivingForOg(attributedPerson, siteConfig, clock)) {
       return { status: 'living' };
+    }
+    const itemParam = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
+    if (itemParam) {
+      const resolvedMedia = await resolveSafeMediaForOg({
+        itemId: itemParam,
+        calloutParam: searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+        entityStore,
+        siteConfig,
+        clock,
+        plugins: params.plugins,
+        ports: params.ports,
+        mode: params.mode,
+      });
+      if (resolvedMedia.status === 'redacted') {
+        return { status: 'living' };
+      }
+      if (resolvedMedia.status === 'ok') {
+        return {
+          status: 'eligible',
+          target: {
+            kind: 'media',
+            id: resolvedMedia.media.id,
+            ...(resolvedMedia.calloutKey ? { callout: resolvedMedia.calloutKey } : {}),
+          },
+          media: resolvedMedia.media,
+          mediaVignetteCandidates: resolvedMedia.vignetteCandidates,
+        };
+      }
     }
     const recipe: OgRecipeMetadataInput = {
       slug,

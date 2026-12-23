@@ -2,7 +2,11 @@ import type { MediaChecklistItem, MediaItem } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArchivalLightbox, type ArchivalLightboxItem } from '../../components/ArchivalLightbox.js';
+import {
+  ArchivalLightbox,
+  type ArchivalLightboxItem,
+  type LightboxInitialCallout,
+} from '../../components/ArchivalLightbox.js';
 import { resolveAssetUrl } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
@@ -182,16 +186,20 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
 
 export interface EvidenceMediaLightboxProps {
   readonly lightboxItem: MediaItem | null;
+  readonly initialCallout?: LightboxInitialCallout | undefined;
   readonly navMedia: readonly MediaItem[];
   readonly baseUrl?: string;
   readonly onSetLightboxItem: React.Dispatch<React.SetStateAction<MediaItem | null>>;
+  readonly onChangeCallout?: ((calloutKey: string | null) => void) | undefined;
 }
 
 export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
   lightboxItem,
+  initialCallout,
   navMedia,
   baseUrl,
   onSetLightboxItem,
+  onChangeCallout,
 }) => {
   const { baseUrl: contextBaseUrl } = useArchiveData();
   const effectiveBase = baseUrl ?? contextBaseUrl;
@@ -272,8 +280,10 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
     <ArchivalLightbox
       items={items}
       activeIndex={activeIndex}
+      initialCallout={initialCallout}
       onClose={handleClose}
       onChangeIndex={handleChangeIndex}
+      onChangeCallout={onChangeCallout}
       thumbnailsAriaLabel="Evidence gallery thumbnails"
     />
   );

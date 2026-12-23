@@ -1,13 +1,15 @@
-import type {
-  AssetHandler,
-  CallerPrincipal,
-  Clock,
-  EntityReadStore,
-  KinloomSiteConfig,
-  MediaStore,
-  OgStoryMetadataInput,
-  Place,
-  RawPerson,
+import {
+  type AssetHandler,
+  type CallerPrincipal,
+  type Clock,
+  type EntityReadStore,
+  type KinloomSiteConfig,
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
+  type MediaStore,
+  type OgMediaMetadataInput,
+  type OgStoryMetadataInput,
+  type Place,
+  type RawPerson,
 } from '@kinloom/core';
 import {
   computeOgBrandConfigHash,
@@ -50,7 +52,8 @@ export type ParsedDynamicOgPath =
   | { readonly kind: 'person'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'place'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'story'; readonly slug: string; readonly ext: 'png' | 'svg' }
-  | { readonly kind: 'recipe'; readonly slug: string; readonly ext: 'png' | 'svg' };
+  | { readonly kind: 'recipe'; readonly slug: string; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'media'; readonly id: string; readonly ext: 'png' | 'svg' };
 
 export type ResolvedOgCardSvg = {
   readonly svg: string;
@@ -62,6 +65,8 @@ export type PrefetchedOgEntities = {
   readonly place?: Place | null | undefined;
   readonly story?: OgStoryMetadataInput | null | undefined;
   readonly recipe?: ResolvedPluginOgContent | null | undefined;
+  readonly media?: OgMediaMetadataInput | null | undefined;
+  readonly mediaVignetteCandidates?: readonly string[] | undefined;
   readonly book?: ResolvedPluginOgContent | null | undefined;
 };
 
@@ -148,6 +153,11 @@ export function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null
     return { kind: 'recipe', slug: safeDecode(recipeMatch[1]), ext: recipeMatch[2] };
   }
 
+  const mediaMatch = pathname.match(/^\/og\/media\/([^/]+)\.(png|svg)$/);
+  if (mediaMatch?.[1] && (mediaMatch[2] === 'png' || mediaMatch[2] === 'svg')) {
+    return { kind: 'media', id: safeDecode(mediaMatch[1]), ext: mediaMatch[2] };
+  }
+
   return null;
 }
 
@@ -183,6 +193,8 @@ export function toCanonicalPngPath(parsed: ParsedDynamicOgPath): string {
       return `/og/story/${encodeURIComponent(parsed.slug)}.png`;
     case 'recipe':
       return `/og/recipe/${encodeURIComponent(parsed.slug)}.png`;
+    case 'media':
+      return `/og/media/${encodeURIComponent(parsed.id)}.png`;
   }
 }
 
@@ -196,6 +208,8 @@ export function toOgTargetPathname(parsed: Exclude<ParsedDynamicOgPath, { readon
       return `/stories/${encodeURIComponent(parsed.slug)}`;
     case 'recipe':
       return `/recipes/${encodeURIComponent(parsed.slug)}`;
+    case 'media':
+      return `/media/${encodeURIComponent(parsed.id)}`;
     case 'tree':
     case 'map':
     case 'kinship':
@@ -246,6 +260,9 @@ export function computeNormalizedOgQueryHash(
   } else if (kind === 'evidence') {
     const tab = sanitizeOgEvidenceTab(searchParams.get('tab'));
     if (tab) entries.push(['tab', tab]);
+  } else if (kind === 'media') {
+    const callout = sanitizeOgQueryValue(searchParams.get(LIGHTBOX_CALLOUT_QUERY_PARAM));
+    if (callout) entries.push([LIGHTBOX_CALLOUT_QUERY_PARAM, callout]);
   } else if (kind === 'books') {
     const format = sanitizeOgBookFormat(searchParams.get('format'));
     const volume = sanitizeOgBookVolume(searchParams.get('volume'));
@@ -272,7 +289,7 @@ export function buildOgCacheKey(params: {
   const { parsed, headRev, siteConfig, effectiveSearchParams } = params;
   const brandHash = computeOgBrandConfigHash(siteConfig);
   const routeSegment =
-    parsed.kind === 'person' || parsed.kind === 'place'
+    parsed.kind === 'person' || parsed.kind === 'place' || parsed.kind === 'media'
       ? `${parsed.kind}/${normalizeBoundedCacheSegment(parsed.id)}`
       : parsed.kind === 'story' || parsed.kind === 'recipe'
         ? `${parsed.kind}/${normalizeBoundedCacheSegment(parsed.slug)}`

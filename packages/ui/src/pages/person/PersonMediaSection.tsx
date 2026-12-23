@@ -286,7 +286,9 @@ export interface PersonMediaLightboxProps {
   readonly lightbox: PersonLightboxState;
   readonly personMedia: readonly MediaItem[];
   readonly baseUrl?: string;
+  readonly shareIsLiving?: boolean | undefined;
   readonly onSetLightbox: React.Dispatch<React.SetStateAction<PersonLightboxState>>;
+  readonly onChangeCallout?: ((calloutKey: string | null) => void) | undefined;
 }
 
 function buildPersonLightboxItem(
@@ -344,7 +346,9 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   lightbox,
   personMedia,
   baseUrl,
+  shareIsLiving = false,
   onSetLightbox,
+  onChangeCallout,
 }) => {
   const { baseUrl: contextBaseUrl } = useArchiveData();
   const discussion = useOptionalDiscussionMode();
@@ -408,6 +412,8 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
       initialCallout={lightbox.kind === 'closed' ? undefined : lightbox.initialCallout}
       onClose={closeLightbox}
       onChangeIndex={handleChangeIndex}
+      onChangeCallout={onChangeCallout}
+      shareIsLiving={shareIsLiving}
       dialogAriaLabel={KINLOOM_VOCABULARY.person.mediaLightboxAria}
       thumbnailsAriaLabel="Lightbox thumbnails"
       stageOverlayActive={isDrawingRegion}

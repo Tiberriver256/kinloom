@@ -5,7 +5,9 @@ import {
   formatDeceasedLifespan,
   isOgPersonRedacted,
   type KinloomSiteConfig,
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
   type MediaStore,
+  type OgMediaMetadataInput,
   type OgStoryMetadataInput,
   type Place,
   type RawPerson,
@@ -13,7 +15,12 @@ import {
   resolveBrandSpec,
   resolveRouteOgMetadata,
 } from '@kinloom/core';
-import { resolveVignetteDataUri } from '../../../services/ogImageHelpers.js';
+import {
+  MAX_OG_VIGNETTE_BYTES,
+  normalizeVignetteCandidateKeys,
+  resolveFirstValidVignetteFromCandidates,
+  resolveVignetteDataUri,
+} from '../../../services/ogImageHelpers.js';
 import {
   lookupOgPersonEntity,
   lookupOgPlaceEntity,
@@ -23,6 +30,7 @@ import {
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
 } from '../../ogContentResolvers.js';
+import { resolveSafeMediaForOg } from '../../ogMediaResolver.js';
 import type {
   KinloomServerPlugin,
   KinloomServerPorts,
@@ -286,6 +294,136 @@ export async function renderPersonOgCardSvg(params: {
   };
 }
 
+function formatMediaOgKickerLabel(kind: OgMediaMetadataInput['kind']): string {
+  switch (kind) {
+    case 'portrait':
+      return 'Archival Portrait';
+    case 'family_photo':
+      return 'Family Photograph';
+    case 'record_scan':
+      return 'Record Scan';
+    case 'headstone':
+      return 'Headstone';
+    case 'document_scan':
+      return 'Document Scan';
+    case 'milestone':
+      return 'Milestone';
+    case 'video_story':
+      return 'Video Recording';
+    case 'audio_oral_history':
+      return 'Oral History';
+    case 'recipe_photo':
+      return 'Recipe Photograph';
+  }
+}
+
+export async function renderMediaOgCardSvg(params: {
+  id: string;
+  calloutParam?: string | null | undefined;
+  prefetchedMedia?: OgMediaMetadataInput | null | undefined;
+  prefetchedVignetteCandidates?: readonly string[] | undefined;
+  siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  plugins?: readonly KinloomServerPlugin[] | undefined;
+  ports?: KinloomServerPorts | undefined;
+  mode: 'private' | 'public';
+  clock?: Clock | undefined;
+}): Promise<ResolvedOgCardSvg> {
+  const {
+    id,
+    calloutParam,
+    prefetchedMedia,
+    prefetchedVignetteCandidates,
+    siteConfig,
+    repository,
+    mediaStore,
+    plugins,
+    ports,
+    mode,
+    clock,
+  } = params;
+
+  let media: OgMediaMetadataInput | null;
+  let vignetteCandidates: readonly string[];
+
+  if (prefetchedMedia !== undefined) {
+    media = prefetchedMedia;
+    vignetteCandidates = prefetchedVignetteCandidates ?? [];
+  } else {
+    const resolved = await resolveSafeMediaForOg({
+      itemId: id,
+      calloutParam,
+      entityStore: repository,
+      siteConfig,
+      clock,
+      plugins,
+      ports,
+      mode,
+    });
+    if (resolved.status !== 'ok') {
+      return { svg: renderSiteCardSvg(siteConfig), renderSvgWithoutVignette: null };
+    }
+    media = resolved.media;
+    vignetteCandidates = resolved.vignetteCandidates;
+  }
+
+  if (!media) {
+    return { svg: renderSiteCardSvg(siteConfig), renderSvgWithoutVignette: null };
+  }
+
+  const spec = resolveBrandSpec(siteConfig);
+  const kindLabel = formatMediaOgKickerLabel(media.kind);
+  const title = media.caption.trim() || kindLabel;
+  const calloutLabel = media.calloutLabel?.trim() || null;
+  const calloutNote = media.calloutNote?.trim() || null;
+  const subtitle = calloutLabel
+    ? calloutNote
+      ? `${calloutLabel} — ${calloutNote}`
+      : `Highlight: ${calloutLabel}`
+    : media.provenance?.trim() ||
+      (media.dateEdtf?.trim() ? `${kindLabel} · ${media.dateEdtf.trim()}` : spec.subtitle);
+  const metadataLine =
+    [media.dateEdtf?.trim() || null, media.personName?.trim() || null].filter(Boolean).join(' · ') ||
+    spec.metadataLine;
+
+  let vignetteDataUri: string | undefined;
+  if (mediaStore && vignetteCandidates.length > 0) {
+    const keySets: Array<readonly string[]> = [];
+    for (const candidate of vignetteCandidates) {
+      const keys = normalizeVignetteCandidateKeys(candidate);
+      if (keys) {
+        keySets.push(keys);
+      }
+    }
+    if (keySets.length > 0) {
+      vignetteDataUri = await resolveFirstValidVignetteFromCandidates(
+        keySets,
+        mediaStore,
+        MAX_OG_VIGNETTE_BYTES
+      );
+    }
+  }
+
+  const baseCardOptions = {
+    kicker: `${spec.title} · ${kindLabel}`,
+    title,
+    subtitle,
+    metadataLine,
+    footerCredit: spec.footerCredit,
+    surface: spec.surface,
+    accent: spec.accent,
+    vignetteAlign: media.kind === 'portrait' ? ('top' as const) : ('center' as const),
+  };
+  return {
+    svg: renderOgCardSvg({
+      ...baseCardOptions,
+      ...(vignetteDataUri ? { vignetteDataUri } : {}),
+    }),
+    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+  };
+}
+
 async function renderBooksOgCardSvg(params: {
   prefetchedBook?: ResolvedPluginOgContent | null | undefined;
   effectiveSearchParams?: URLSearchParams | undefined;
@@ -533,6 +671,20 @@ export async function resolveDynamicOgCardSvg(params: {
         repository,
         mediaStore,
         refYear,
+      });
+    case 'media':
+      return renderMediaOgCardSvg({
+        id: parsed.id,
+        calloutParam: effectiveSearchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+        prefetchedMedia: prefetched.media,
+        prefetchedVignetteCandidates: prefetched.mediaVignetteCandidates,
+        siteConfig,
+        repository,
+        mediaStore,
+        plugins,
+        ports,
+        mode,
+        clock,
       });
   }
 }

@@ -25,7 +25,7 @@ import { edtfYear } from './edtf.js';
 import { isPersonLivingPublic, resolveEffectiveLiving } from './privacy.js';
 import { joinPwaBasePath, normalizePwaBaseUrl } from './pwa.js';
 import { DEFAULT_MIGRATION_ERAS, type KinloomSiteConfig, type PrivacyConfig } from './schemas/config.js';
-import type { Place, RawPerson } from './schemas/entities.js';
+import type { MediaItem, Place, RawPerson } from './schemas/entities.js';
 import {
   buildCanonicalRouteUrl,
   buildWebSiteJsonLd,
@@ -127,6 +127,7 @@ export type OgRouteKind =
   | 'time'
   | 'evidence'
   | 'books'
+  | 'media'
   | 'podcast';
 
 export const BOOK_OG_FORMATS = ['portrait-pdf', 'landscape-pdf', 'epub'] as const;
@@ -194,7 +195,12 @@ export function formatBookOgFormatLabel(format?: BookOgFormat | string | null): 
 
 export type OgRouteDescriptor =
   | { readonly kind: 'site' }
-  | { readonly kind: 'person'; readonly id?: string | undefined }
+  | {
+      readonly kind: 'person';
+      readonly id?: string | undefined;
+      readonly item?: string | undefined;
+      readonly callout?: string | undefined;
+    }
   | { readonly kind: 'place'; readonly id?: string | undefined }
   | { readonly kind: 'places' }
   | {
@@ -217,7 +223,12 @@ export type OgRouteDescriptor =
   | { readonly kind: 'stories' }
   | { readonly kind: 'story'; readonly slug?: string | undefined }
   | { readonly kind: 'recipes' }
-  | { readonly kind: 'recipe'; readonly slug?: string | undefined }
+  | {
+      readonly kind: 'recipe';
+      readonly slug?: string | undefined;
+      readonly item?: string | undefined;
+      readonly callout?: string | undefined;
+    }
   | {
       readonly kind: 'time';
       readonly year?: string | undefined;
@@ -226,13 +237,34 @@ export type OgRouteDescriptor =
   | {
       readonly kind: 'evidence';
       readonly tab?: string | undefined;
+      readonly item?: string | undefined;
+      readonly callout?: string | undefined;
     }
   | {
       readonly kind: 'books';
       readonly format?: BookOgFormat | undefined;
       readonly volume?: number | undefined;
     }
+  | {
+      readonly kind: 'media';
+      readonly id?: string | undefined;
+      readonly callout?: string | undefined;
+    }
   | { readonly kind: 'podcast' };
+
+export interface OgMediaMetadataInput {
+  readonly id: string;
+  readonly kind: MediaItem['kind'] | 'recipe_photo';
+  readonly caption: string;
+  readonly dateEdtf?: string | null | undefined;
+  readonly provenance?: string | null | undefined;
+  /** Pre-filtered deceased person display name (must be null/undefined if linked to a living person). */
+  readonly personName?: string | null | undefined;
+  /** Validated canonical callout key (`callout.id` or zero-based index). */
+  readonly calloutKey?: string | null | undefined;
+  readonly calloutLabel?: string | null | undefined;
+  readonly calloutNote?: string | null | undefined;
+}
 
 export interface OgStoryMetadataInput {
   readonly slug: string;
@@ -678,18 +710,76 @@ function appendOgQueryParams(
   return qs ? `${basePath}?${qs}` : basePath;
 }
 
+function formatOgMediaKindLabel(kind: OgMediaMetadataInput['kind']): string {
+  switch (kind) {
+    case 'portrait':
+      return 'Archival Portrait';
+    case 'family_photo':
+      return 'Family Photograph';
+    case 'record_scan':
+      return 'Archival Record Scan';
+    case 'headstone':
+      return 'Headstone Photograph';
+    case 'document_scan':
+      return 'Document Scan';
+    case 'milestone':
+      return 'Milestone Photograph';
+    case 'video_story':
+      return 'Video Recording';
+    case 'audio_oral_history':
+      return 'Oral History Recording';
+    case 'recipe_photo':
+      return 'Recipe Card Photograph';
+  }
+}
+
+function buildMediaOgMetadata(media: OgMediaMetadataInput, spec: ResolvedBrandSpec): RouteOgMetadata {
+  const mediaTitle = media.caption.trim() || formatOgMediaKindLabel(media.kind);
+  const calloutLabel = media.calloutLabel?.trim() || null;
+  const calloutNote = media.calloutNote?.trim() || null;
+  const title = calloutLabel
+    ? `${calloutLabel} — ${mediaTitle} | ${spec.title}`
+    : `${mediaTitle} | ${spec.title}`;
+  const dateSuffix = media.dateEdtf?.trim() ? ` (${media.dateEdtf.trim()})` : '';
+  const description = calloutNote
+    ? `${calloutNote} — ${mediaTitle} in ${spec.title}.`
+    : calloutLabel
+      ? `Highlighted excerpt "${calloutLabel}" in ${mediaTitle}${dateSuffix} in ${spec.title}.`
+      : `${mediaTitle}${dateSuffix} in ${spec.title}.`;
+  const imagePath = spec.dynamicOg
+    ? appendOgQueryParams(`/og/media/${encodeURIComponent(media.id)}.png`, [
+        ['callout', media.calloutKey ?? undefined],
+      ])
+    : spec.ogImagePath;
+  const imageAlt = calloutLabel
+    ? `${calloutLabel} — ${mediaTitle} — ${spec.title}`
+    : `${mediaTitle} — ${spec.title}`;
+  return {
+    title,
+    description,
+    imagePath,
+    imageAlt,
+    ogType: 'article',
+    redacted: false,
+  };
+}
+
 function normalizeOgRouteKind(
   route: OgRouteKind | OgRouteDescriptor | undefined,
   person: RawPerson | null | undefined,
   place: Place | null | undefined,
   story: OgStoryMetadataInput | null | undefined,
-  recipe: OgRecipeMetadataInput | null | undefined
+  recipe: OgRecipeMetadataInput | null | undefined,
+  media: OgMediaMetadataInput | null | undefined
 ): OgRouteKind {
   if (typeof route === 'string') {
     return route;
   }
   if (route) {
     return route.kind;
+  }
+  if (media) {
+    return 'media';
   }
   if (story) {
     return 'story';
@@ -712,6 +802,8 @@ function normalizeOgRouteKind(
  * person names, lifespans, or entity-specific image paths; falls back to generic view or
  * site metadata with `redacted: true` whenever a referenced person is living or redacted.
  * Allowlists `branch` and `era` filters against `siteConfig` to prevent card spoofing.
+ * When `media` is supplied (pre-filtered for living-person privacy) and `mediaRedacted` is
+ * not set, emits artifact-specific OG tags pointing to `/og/media/:id.png`.
  */
 export function resolveRouteOgMetadata(options: {
   siteConfig: KinloomSiteConfig;
@@ -724,6 +816,8 @@ export function resolveRouteOgMetadata(options: {
   kinship?: OgKinshipMetadataInput | null;
   story?: OgStoryMetadataInput | null;
   recipe?: OgRecipeMetadataInput | null;
+  media?: OgMediaMetadataInput | null;
+  mediaRedacted?: boolean;
   book?: OgBookMetadataInput | null;
   privacyConfig?: PrivacyConfig;
   referenceYear?: number;
@@ -747,8 +841,19 @@ export function resolveRouteOgMetadata(options: {
     options.person,
     options.place,
     options.story,
-    options.recipe
+    options.recipe,
+    options.media
   );
+
+  if (routeKind === 'media' || options.mediaRedacted || options.media) {
+    if (options.mediaRedacted || !options.media) {
+      return {
+        ...fallback,
+        redacted: Boolean(options.mediaRedacted),
+      };
+    }
+    return buildMediaOgMetadata(options.media, spec);
+  }
 
   if (routeKind === 'site') {
     return fallback;
@@ -1165,6 +1270,9 @@ export function resolveRouteOgMetadata(options: {
   }
 
   if (routeKind === 'evidence') {
+    if (options.media && !options.mediaRedacted) {
+      return buildMediaOgMetadata(options.media, spec);
+    }
     const tabParam = descriptor?.kind === 'evidence' ? descriptor.tab?.trim().toLowerCase() : undefined;
     const tabLabel = formatEvidenceTabLabel(tabParam);
     const imagePath = spec.dynamicOg
@@ -1178,7 +1286,7 @@ export function resolveRouteOgMetadata(options: {
         imagePath,
         imageAlt: `Evidence Registry — ${tabLabel} — ${spec.title}`,
         ogType: 'website',
-        redacted: false,
+        redacted: Boolean(options.mediaRedacted),
       };
     }
     return {
@@ -1187,7 +1295,7 @@ export function resolveRouteOgMetadata(options: {
       imagePath,
       imageAlt: `Evidence Registry — ${spec.title}`,
       ogType: 'website',
-      redacted: false,
+      redacted: Boolean(options.mediaRedacted),
     };
   }
 
@@ -1268,6 +1376,9 @@ export function resolveRouteOgMetadata(options: {
         redacted: true,
       };
     }
+    if (options.media && !options.mediaRedacted) {
+      return buildMediaOgMetadata(options.media, spec);
+    }
 
     const recipeTitle = recipe.title.trim() || 'Family Recipe';
     const safeAttribution = attributedPerson?.full_name.trim() || recipe.attributedPersonName?.trim() || null;
@@ -1286,7 +1397,7 @@ export function resolveRouteOgMetadata(options: {
       imagePath,
       imageAlt: `${recipeTitle} — ${spec.title}`,
       ogType: 'article',
-      redacted: false,
+      redacted: Boolean(options.mediaRedacted),
     };
   }
 
@@ -1319,6 +1430,9 @@ export function resolveRouteOgMetadata(options: {
       redacted: true,
     };
   }
+  if (options.media && !options.mediaRedacted) {
+    return buildMediaOgMetadata(options.media, spec);
+  }
 
   const displayName = options.person.full_name.trim() || 'Historical Person';
   const lifespan = formatDeceasedLifespan(options.person);
@@ -1334,6 +1448,6 @@ export function resolveRouteOgMetadata(options: {
     imagePath,
     imageAlt: `${displayName} (${lifespan}) — ${spec.title}`,
     ogType: 'profile',
-    redacted: false,
+    redacted: Boolean(options.mediaRedacted),
   };
 }

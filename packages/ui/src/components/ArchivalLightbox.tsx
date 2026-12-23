@@ -1,4 +1,9 @@
-import { isValidMediaCalloutBbox, type MediaCallout, type MediaCalloutBbox } from '@kinloom/core';
+import {
+  isValidMediaCalloutBbox,
+  type MediaCallout,
+  type MediaCalloutBbox,
+  resolveMediaCalloutKey,
+} from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useId, useRef, useState } from 'react';
 import { useOptionalArchiveUi } from '../context/ArchiveUiContext.js';
@@ -31,6 +36,7 @@ import {
   LightboxStage,
   resolveLightboxTextMeta,
 } from './lightbox/LightboxParts.js';
+import { LightboxShareButton } from './lightbox/LightboxShareControls.js';
 import {
   useLightboxDismiss,
   useLightboxModalSync,
@@ -51,7 +57,9 @@ export interface ArchivalLightboxProps {
   readonly activeIndex: number | null;
   readonly onClose: () => void;
   readonly onChangeIndex: (nextIndex: number) => void;
+  readonly onChangeCallout?: ((calloutKey: string | null) => void) | undefined;
   readonly initialCallout?: LightboxInitialCallout | undefined;
+  readonly shareIsLiving?: boolean | undefined;
   readonly dialogAriaLabel?: string;
   readonly thumbnailsAriaLabel?: string;
   readonly renderHeaderExtra?: ((activeItem: ArchivalLightboxItem) => React.ReactNode) | undefined;
@@ -577,12 +585,77 @@ function useLightboxDrawerState(
  * 90° rotation, Invert/Faded-Ink optical filters, draggable Census Reading Ruler, collapsible
  * Reverse-Side Folio drawer, Quiet/Lights-Out mode, and multi-photo keyboard & swipe navigation.
  */
+function resolveActiveLightboxCallout(
+  activeItem: ArchivalLightboxItem,
+  activeCalloutIndex: number | null,
+  customCallout: MediaCallout | null
+): { readonly activeCallout: MediaCallout | null; readonly activeCalloutKey: string | null } {
+  const indexedCallout =
+    activeCalloutIndex !== null ? (activeItem.callouts?.[activeCalloutIndex] ?? null) : null;
+  return {
+    activeCallout: indexedCallout ?? customCallout,
+    activeCalloutKey:
+      indexedCallout && activeCalloutIndex !== null
+        ? resolveMediaCalloutKey(indexedCallout, activeCalloutIndex)
+        : null,
+  };
+}
+
+function createLightboxStatusActions(
+  transform: ReturnType<typeof useLightboxTransform>,
+  setLiveStatus: React.Dispatch<React.SetStateAction<string>>,
+  onChangeCallout?: (calloutKey: string | null) => void
+) {
+  return {
+    applyZoomWithStatus: (z: number): void => {
+      transform.applyZoom(z);
+      if (z <= LIGHTBOX_MIN_ZOOM && transform.activeCalloutIndex !== null) {
+        onChangeCallout?.(null);
+      }
+      setLiveStatus(`Zoom ${Math.round(z * 100)}%`);
+    },
+    resetWithStatus: (): void => {
+      transform.resetAll();
+      if (transform.activeCalloutIndex !== null) {
+        onChangeCallout?.(null);
+      }
+      setLiveStatus('View reset');
+    },
+    rotateWithStatus: (): void => {
+      transform.applyRotate();
+      setLiveStatus('Rotated 90 degrees');
+    },
+    toggleRulerWithStatus: (): void => {
+      const nextOn = !transform.rulerOn;
+      transform.applyToggleRuler();
+      setLiveStatus(nextOn ? 'Reading ruler shown' : 'Reading ruler hidden');
+    },
+    updateRulerPctWithStatus: (nextPct: number, announce = true): void => {
+      transform.applyRulerPct(nextPct);
+      if (announce) {
+        setLiveStatus(`Reading ruler at ${nextPct}%`);
+      }
+    },
+    selectQuadrantWithStatus: (q: LightboxQuadrantSpec): void => {
+      transform.applyQuadrant(q);
+      setLiveStatus(`Loupe centered on ${q.ariaLabel}`);
+    },
+    selectCalloutWithStatus: (index: number, callout: MediaCallout): void => {
+      transform.applyCallout(index, callout);
+      onChangeCallout?.(resolveMediaCalloutKey(callout, index));
+      setLiveStatus(`Zoomed to ${callout.label}`);
+    },
+  };
+}
+
 export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   items,
   activeIndex,
   onClose,
   onChangeIndex,
+  onChangeCallout,
   initialCallout,
+  shareIsLiving = false,
   dialogAriaLabel,
   thumbnailsAriaLabel = 'Archival photo thumbnails',
   renderHeaderExtra,
@@ -676,41 +749,20 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   const resolvedDialogAriaLabel = dialogAriaLabel ?? headerTitle;
   const resolvedThumbnailsAriaLabel =
     thumbnailsAriaLabel === resolvedDialogAriaLabel ? 'Lightbox thumbnails' : thumbnailsAriaLabel;
-  const applyZoomWithStatus = (z: number): void => {
-    transform.applyZoom(z);
-    setLiveStatus(`Zoom ${Math.round(z * 100)}%`);
-  };
-  const resetWithStatus = (): void => {
-    transform.resetAll();
-    setLiveStatus('View reset');
-  };
-  const rotateWithStatus = (): void => {
-    transform.applyRotate();
-    setLiveStatus('Rotated 90 degrees');
-  };
-  const toggleRulerWithStatus = (): void => {
-    const nextOn = !transform.rulerOn;
-    transform.applyToggleRuler();
-    setLiveStatus(nextOn ? 'Reading ruler shown' : 'Reading ruler hidden');
-  };
-  const updateRulerPctWithStatus = (nextPct: number, announce = true): void => {
-    transform.applyRulerPct(nextPct);
-    if (announce) {
-      setLiveStatus(`Reading ruler at ${nextPct}%`);
-    }
-  };
-  const selectQuadrantWithStatus = (q: LightboxQuadrantSpec): void => {
-    transform.applyQuadrant(q);
-    setLiveStatus(`Loupe centered on ${q.ariaLabel}`);
-  };
-  const selectCalloutWithStatus = (index: number, callout: MediaCallout): void => {
-    transform.applyCallout(index, callout);
-    setLiveStatus(`Zoomed to ${callout.label}`);
-  };
-  const activeCallout =
-    transform.activeCalloutIndex !== null && activeItem.callouts
-      ? (activeItem.callouts[transform.activeCalloutIndex] ?? null)
-      : transform.customCallout;
+  const {
+    applyZoomWithStatus,
+    resetWithStatus,
+    rotateWithStatus,
+    toggleRulerWithStatus,
+    updateRulerPctWithStatus,
+    selectQuadrantWithStatus,
+    selectCalloutWithStatus,
+  } = createLightboxStatusActions(transform, setLiveStatus, onChangeCallout);
+  const { activeCallout, activeCalloutKey } = resolveActiveLightboxCallout(
+    activeItem,
+    transform.activeCalloutIndex,
+    transform.customCallout
+  );
 
   const overlayProps = resolveLightboxOverlayProps(
     activeItem,
@@ -777,6 +829,16 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
         isDefaultView={isDefaultTransform(transform)}
         drawerOpen={drawerOpen}
         quietMode={quietMode}
+        shareControl={
+          <LightboxShareButton
+            itemId={activeItem.id}
+            calloutKey={activeCalloutKey}
+            pageTitle={headerTitle}
+            isLiving={shareIsLiving}
+            className={cx(styles, 'archival-lightbox-btn')}
+            testId="lightbox-header-share-btn"
+          />
+        }
         headerExtra={renderHeaderExtra ? renderHeaderExtra(activeItem) : undefined}
         closeButtonRef={closeButtonRef}
         onZoomOut={() => {
@@ -845,6 +907,20 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           onSelectQuadrant={selectQuadrantWithStatus}
           onSelectCallout={selectCalloutWithStatus}
           onResetView={resetWithStatus}
+          shareControl={
+            <LightboxShareButton
+              itemId={activeItem.id}
+              calloutKey={activeCalloutKey}
+              pageTitle={headerTitle}
+              isLiving={shareIsLiving}
+              className={cx(styles, 'archival-lightbox-btn')}
+              testId="lightbox-drawer-share-btn"
+            />
+          }
+          shareIsLiving={shareIsLiving}
+          onCalloutLinkCopied={(label) => {
+            setLiveStatus(`Copied link to ${label}`);
+          }}
           extraContent={overlayProps.drawerExtra}
         />
       </div>

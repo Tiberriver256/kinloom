@@ -11,8 +11,11 @@ import {
   isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
+  LIGHTBOX_ITEM_QUERY_PARAM,
   type OgBookMetadataInput,
   type OgKinshipMetadataInput,
+  type OgMediaMetadataInput,
   type OgRecipeMetadataInput,
   type OgRouteDescriptor,
   type OgStoryMetadataInput,
@@ -44,6 +47,7 @@ import {
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
 import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
+import { resolveSafeMediaForOg } from './ogMediaResolver.js';
 import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
@@ -410,9 +414,13 @@ export function parseOgHtmlRoute(
   }
   if (clean === '/evidence') {
     const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
+    const item = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
+    const callout = item ? sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM)) : undefined;
     return {
       kind: 'evidence',
       ...(tab ? { tab } : {}),
+      ...(item ? { item } : {}),
+      ...(callout ? { callout } : {}),
     };
   }
   if (clean === '/places') {
@@ -439,7 +447,14 @@ export function parseOgHtmlRoute(
 
   const segments = clean.split('/').filter(Boolean);
   if (segments.length === 2 && segments[0] === 'person' && segments[1]) {
-    return { kind: 'person', id: safeDecodeSegment(segments[1]) };
+    const item = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
+    const callout = item ? sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM)) : undefined;
+    return {
+      kind: 'person',
+      id: safeDecodeSegment(segments[1]),
+      ...(item ? { item } : {}),
+      ...(callout ? { callout } : {}),
+    };
   }
   if (segments.length === 2 && segments[0] === 'place' && segments[1]) {
     return { kind: 'place', id: safeDecodeSegment(segments[1]) };
@@ -448,7 +463,14 @@ export function parseOgHtmlRoute(
     return { kind: 'story', slug: safeDecodeSegment(segments[1]) };
   }
   if (segments.length === 2 && segments[0] === 'recipes' && segments[1]) {
-    return { kind: 'recipe', slug: safeDecodeSegment(segments[1]) };
+    const item = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
+    const callout = item ? sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM)) : undefined;
+    return {
+      kind: 'recipe',
+      slug: safeDecodeSegment(segments[1]),
+      ...(item ? { item } : {}),
+      ...(callout ? { callout } : {}),
+    };
   }
 
   return null;
@@ -462,6 +484,9 @@ function buildCanonicalQueryString(
     readonly mapPersonResolved?: boolean;
     readonly mapPlaceResolved?: boolean;
     readonly kinshipResolved?: boolean;
+    readonly itemResolved?: boolean;
+    readonly calloutResolved?: boolean;
+    readonly evidenceTab?: string | undefined;
   }
 ): string {
   const params = new URLSearchParams();
@@ -491,6 +516,29 @@ function buildCanonicalQueryString(
     if (route.era) params.set('era', route.era);
   } else if (route.kind === 'evidence') {
     if (route.tab) params.set('tab', route.tab);
+    if (!redacted && route.item && resolvedFlags?.itemResolved !== false) {
+      params.set(LIGHTBOX_ITEM_QUERY_PARAM, route.item);
+      if (route.callout && resolvedFlags?.calloutResolved !== false) {
+        params.set(LIGHTBOX_CALLOUT_QUERY_PARAM, route.callout);
+      }
+    }
+  } else if (route.kind === 'person' || route.kind === 'recipe') {
+    if (!redacted && route.item && resolvedFlags?.itemResolved !== false) {
+      params.set(LIGHTBOX_ITEM_QUERY_PARAM, route.item);
+      if (route.callout && resolvedFlags?.calloutResolved !== false) {
+        params.set(LIGHTBOX_CALLOUT_QUERY_PARAM, route.callout);
+      }
+    }
+  } else if (route.kind === 'media') {
+    if (resolvedFlags?.evidenceTab) {
+      params.set('tab', resolvedFlags.evidenceTab);
+    }
+    if (!redacted && route.id) {
+      params.set(LIGHTBOX_ITEM_QUERY_PARAM, route.id);
+      if (route.callout) {
+        params.set(LIGHTBOX_CALLOUT_QUERY_PARAM, route.callout);
+      }
+    }
   } else if (route.kind === 'books') {
     if (route.format) params.set('format', route.format);
     if (route.volume !== undefined) params.set('volume', String(route.volume));
@@ -717,6 +765,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             kinship: resolved.kinship ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
+            media: resolved.media ?? null,
             book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
@@ -727,6 +776,10 @@ export async function resolveRouteHeadTagsBlock(params: {
               mapPersonResolved: Boolean(resolved.person),
               mapPlaceResolved: Boolean(resolved.place),
               kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
+              evidenceTab:
+                nextUrl.pathname === '/evidence'
+                  ? sanitizeOgEvidenceTab(nextUrl.searchParams.get('tab'))
+                  : undefined,
             });
             const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, nextUrl.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
@@ -797,6 +850,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             kinship: resolved.kinship ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
+            media: resolved.media ?? null,
             book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
@@ -806,6 +860,8 @@ export async function resolveRouteHeadTagsBlock(params: {
               mapPersonResolved: Boolean(resolved.person),
               mapPlaceResolved: Boolean(resolved.place),
               kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
+              evidenceTab:
+                cleanPath === '/evidence' ? sanitizeOgEvidenceTab(url.searchParams.get('tab')) : undefined,
             });
             const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
@@ -872,6 +928,9 @@ export async function resolveRouteHeadTagsBlock(params: {
   let storyJsonLd: SeoStoryJsonLdInput | null = null;
   let recipe: OgRecipeMetadataInput | null = null;
   let recipeJsonLd: SeoRecipeJsonLdInput | null = null;
+  let media: OgMediaMetadataInput | null = null;
+  let mediaRedacted = false;
+  let resolvedCalloutKey: string | undefined;
   let book: OgBookMetadataInput | null = null;
   let bookJsonLd: SeoBookJsonLdInput | null = null;
   let effectiveRoute: OgRouteDescriptor = route;
@@ -1022,9 +1081,48 @@ export async function resolveRouteHeadTagsBlock(params: {
     });
   }
 
+  if ((route.kind === 'person' || route.kind === 'evidence' || route.kind === 'recipe') && route.item) {
+    const parentRedacted =
+      (route.kind === 'person' &&
+        Boolean(person && isOgPersonRedacted(person, siteConfig.privacy, refYear))) ||
+      (route.kind === 'recipe' && Boolean(recipe?.attributedPersonRedacted));
+    if (parentRedacted) {
+      mediaRedacted = true;
+    } else {
+      const resolvedMedia = await resolveSafeMediaForOg({
+        itemId: route.item,
+        calloutParam: route.callout,
+        entityStore,
+        siteConfig,
+        clock,
+        plugins,
+        ports,
+        mode,
+      });
+      if (resolvedMedia.status === 'redacted') {
+        mediaRedacted = true;
+      } else if (resolvedMedia.status === 'ok') {
+        media = resolvedMedia.media;
+        resolvedCalloutKey = resolvedMedia.calloutKey;
+      }
+    }
+  }
+
+  const normalizedRoute: OgRouteDescriptor =
+    media &&
+    (effectiveRoute.kind === 'person' ||
+      effectiveRoute.kind === 'evidence' ||
+      effectiveRoute.kind === 'recipe')
+      ? {
+          ...effectiveRoute,
+          item: media.id,
+          ...(resolvedCalloutKey ? { callout: resolvedCalloutKey } : { callout: undefined }),
+        }
+      : effectiveRoute;
+
   const metadata = resolveRouteOgMetadata({
     siteConfig,
-    route: effectiveRoute,
+    route: normalizedRoute,
     person,
     place,
     focusPerson,
@@ -1033,15 +1131,19 @@ export async function resolveRouteHeadTagsBlock(params: {
     kinship,
     story,
     recipe,
+    media,
+    mediaRedacted,
     book,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
   });
 
-  const canonicalQuery = buildCanonicalQueryString(effectiveRoute, metadata.redacted, {
+  const canonicalQuery = buildCanonicalQueryString(normalizedRoute, metadata.redacted, {
     focusResolved: Boolean(focusPerson),
     mapPersonResolved: Boolean(person),
     mapPlaceResolved: Boolean(place),
     kinshipResolved: Boolean(fromPerson && toPerson),
+    itemResolved: Boolean(media) && !mediaRedacted,
+    calloutResolved: Boolean(resolvedCalloutKey) && !mediaRedacted,
   });
   const canonicalUrl = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
   const absoluteImageUrl = toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath);
