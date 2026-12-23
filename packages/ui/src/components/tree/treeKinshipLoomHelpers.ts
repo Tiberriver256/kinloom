@@ -28,6 +28,21 @@ const LOOM_LABEL_RIGHT_MARGIN = 12;
 const LOOM_LABEL_GAP_X = 10;
 const LOOM_LABEL_PAD_X = 6;
 const LOOM_DOT_OBSTACLE_RADIUS = 12;
+const LOOM_DOT_GRID_CELL_SIZE = 48;
+const LOOM_BOX_GRID_CELL_WIDTH = 128;
+const LOOM_BOX_GRID_CELL_HEIGHT = 32;
+const LOOM_RECT_OVERLAP_PAD_Y = 2;
+const SMI_CELL_MIN = -16_384;
+const SMI_CELL_MAX = 16_383;
+const SPATIAL_GRID_KEY_OFFSET = 33_554_432;
+const SPATIAL_GRID_KEY_STRIDE = 67_108_864;
+
+const RESTING_DY_UP_FIRST: readonly number[] = [-22, 22, -44, 44, -66, 66, 0];
+const RESTING_DY_DOWN_FIRST: readonly number[] = [22, -22, 44, -44, 66, -66, 0];
+const DEFAULT_DY_CANDIDATES: readonly number[] = [
+  0, -22, 22, -44, 44, -66, 66, -88, 88, -110, 110, -132, 132, -154, 154,
+];
+const GAP_X_CANDIDATES: readonly number[] = [LOOM_LABEL_GAP_X, LOOM_LABEL_GAP_X + 16, LOOM_LABEL_GAP_X + 36];
 
 interface RectBox {
   readonly x0: number;
@@ -43,26 +58,115 @@ interface LabelCandidate {
   readonly box: RectBox;
 }
 
-function rectsOverlap(a: RectBox, b: RectBox): boolean {
-  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 - 2 < b.y1 && a.y1 + 2 > b.y0;
+export interface LoomDotSpatialIndex {
+  readonly cellSize: number;
+  readonly cells: ReadonlyMap<number, readonly KinshipLoomNode[]>;
+}
+
+function spatialCellKey(cx: number, cy: number): number {
+  if (cx >= SMI_CELL_MIN && cx <= SMI_CELL_MAX && cy >= SMI_CELL_MIN && cy <= SMI_CELL_MAX) {
+    return ((cx - SMI_CELL_MIN) << 15) | (cy - SMI_CELL_MIN);
+  }
+  return (cx + SPATIAL_GRID_KEY_OFFSET) * SPATIAL_GRID_KEY_STRIDE + (cy + SPATIAL_GRID_KEY_OFFSET);
+}
+
+export function buildLoomDotSpatialIndex(nodes: readonly KinshipLoomNode[]): LoomDotSpatialIndex {
+  const cells = new Map<number, KinshipLoomNode[]>();
+  for (const node of nodes) {
+    const cx = Math.floor(node.x / LOOM_DOT_GRID_CELL_SIZE);
+    const cy = Math.floor(node.y / LOOM_DOT_GRID_CELL_SIZE);
+    const key = spatialCellKey(cx, cy);
+    const bucket = cells.get(key);
+    if (bucket) {
+      bucket.push(node);
+    } else {
+      cells.set(key, [node]);
+    }
+  }
+  return { cellSize: LOOM_DOT_GRID_CELL_SIZE, cells };
+}
+
+function rectsOverlapCoords(a: RectBox, x0: number, y0: number, x1: number, y1: number): boolean {
+  return a.x0 < x1 && a.x1 > x0 && a.y0 - LOOM_RECT_OVERLAP_PAD_Y < y1 && a.y1 + LOOM_RECT_OVERLAP_PAD_Y > y0;
+}
+
+class RectBoxSpatialGrid {
+  private readonly cells = new Map<number, RectBox[]>();
+
+  insert(box: RectBox): void {
+    const minCx = Math.floor(box.x0 / LOOM_BOX_GRID_CELL_WIDTH);
+    const maxCx = Math.floor(box.x1 / LOOM_BOX_GRID_CELL_WIDTH);
+    const minCy = Math.floor(box.y0 / LOOM_BOX_GRID_CELL_HEIGHT);
+    const maxCy = Math.floor(box.y1 / LOOM_BOX_GRID_CELL_HEIGHT);
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const key = spatialCellKey(cx, cy);
+        const bucket = this.cells.get(key);
+        if (bucket) {
+          bucket.push(box);
+        } else {
+          this.cells.set(key, [box]);
+        }
+      }
+    }
+  }
+
+  overlaps(x0: number, y0: number, x1: number, y1: number): boolean {
+    const minCx = Math.floor(x0 / LOOM_BOX_GRID_CELL_WIDTH);
+    const maxCx = Math.floor(x1 / LOOM_BOX_GRID_CELL_WIDTH);
+    const minCy = Math.floor((y0 - LOOM_RECT_OVERLAP_PAD_Y) / LOOM_BOX_GRID_CELL_HEIGHT);
+    const maxCy = Math.floor((y1 + LOOM_RECT_OVERLAP_PAD_Y) / LOOM_BOX_GRID_CELL_HEIGHT);
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const bucket = this.cells.get(spatialCellKey(cx, cy));
+        if (!bucket) {
+          continue;
+        }
+        for (let i = 0; i < bucket.length; i += 1) {
+          const existing = bucket[i];
+          if (existing && rectsOverlapCoords(existing, x0, y0, x1, y1)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
 }
 
 function boxCollidesWithOtherDot(
-  box: RectBox,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
   ownPersonId: string,
-  nodes: readonly KinshipLoomNode[]
+  dotIndex: LoomDotSpatialIndex
 ): boolean {
   const rSq = LOOM_DOT_OBSTACLE_RADIUS * LOOM_DOT_OBSTACLE_RADIUS;
-  for (const other of nodes) {
-    if (other.person.id === ownPersonId) {
-      continue;
-    }
-    const closestX = Math.max(box.x0, Math.min(other.x, box.x1));
-    const closestY = Math.max(box.y0, Math.min(other.y, box.y1));
-    const dx = other.x - closestX;
-    const dy = other.y - closestY;
-    if (dx * dx + dy * dy < rSq) {
-      return true;
+  const { cellSize, cells } = dotIndex;
+  const minCx = Math.floor((x0 - LOOM_DOT_OBSTACLE_RADIUS) / cellSize);
+  const maxCx = Math.floor((x1 + LOOM_DOT_OBSTACLE_RADIUS) / cellSize);
+  const minCy = Math.floor((y0 - LOOM_DOT_OBSTACLE_RADIUS) / cellSize);
+  const maxCy = Math.floor((y1 + LOOM_DOT_OBSTACLE_RADIUS) / cellSize);
+  for (let cx = minCx; cx <= maxCx; cx += 1) {
+    for (let cy = minCy; cy <= maxCy; cy += 1) {
+      const bucket = cells.get(spatialCellKey(cx, cy));
+      if (!bucket) {
+        continue;
+      }
+      for (let i = 0; i < bucket.length; i += 1) {
+        const other = bucket[i];
+        if (!other || other.person.id === ownPersonId) {
+          continue;
+        }
+        const closestX = Math.max(x0, Math.min(other.x, x1));
+        const closestY = Math.max(y0, Math.min(other.y, y1));
+        const dx = other.x - closestX;
+        const dy = other.y - closestY;
+        if (dx * dx + dy * dy < rSq) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -75,13 +179,16 @@ export function refineLoomLabelPlacements(params: {
   readonly height: number;
   readonly focalPersonId: string | null;
   readonly isSingleRestingFocal: boolean;
+  readonly nodeById?: ReadonlyMap<string, KinshipLoomNode> | undefined;
+  readonly dotSpatialIndex?: LoomDotSpatialIndex | undefined;
 }): ReadonlyMap<string, KinshipLoomLabelPlacement> {
   const { base, nodes, width, height, focalPersonId, isSingleRestingFocal } = params;
   if (base.size === 0) {
     return base;
   }
 
-  const nodeById = new Map(nodes.map((n) => [n.person.id, n]));
+  const nodeById = params.nodeById ?? new Map(nodes.map((n) => [n.person.id, n]));
+  const dotSpatialIndex = params.dotSpatialIndex ?? buildLoomDotSpatialIndex(nodes);
   const maxRightX = Math.max(LOOM_LABEL_MIN_LEFT_X + 60, width - LOOM_LABEL_RIGHT_MARGIN);
   const minY = 16;
   const maxY = Math.max(minY, height - 16);
@@ -93,7 +200,7 @@ export function refineLoomLabelPlacements(params: {
   });
 
   const next = new Map<string, KinshipLoomLabelPlacement>();
-  const placedBoxes: RectBox[] = [];
+  const placedGrid = new RectBoxSpatialGrid();
 
   for (const [pid, placement] of orderedEntries) {
     const node = nodeById.get(pid);
@@ -102,22 +209,19 @@ export function refineLoomLabelPlacements(params: {
       continue;
     }
 
-    const curBox: RectBox = {
-      x0: placement.boxX,
-      y0: placement.boxY,
-      x1: placement.boxX + placement.width,
-      y1: placement.boxY + placement.height,
-    };
+    const curX0 = placement.boxX;
+    const curY0 = placement.boxY;
+    const curX1 = placement.boxX + placement.width;
+    const curY1 = placement.boxY + placement.height;
     const clipsRight =
-      placement.textAnchor === 'start' &&
-      (placement.x + placement.width > maxRightX || curBox.x1 > maxRightX);
-    const clipsLeft = curBox.x0 < LOOM_LABEL_MIN_LEFT_X;
-    const hitsDot = boxCollidesWithOtherDot(curBox, pid, nodes);
-    const hitsPlaced = placedBoxes.some((existing) => rectsOverlap(existing, curBox));
+      placement.textAnchor === 'start' && (placement.x + placement.width > maxRightX || curX1 > maxRightX);
+    const clipsLeft = curX0 < LOOM_LABEL_MIN_LEFT_X;
+    const hitsDot = boxCollidesWithOtherDot(curX0, curY0, curX1, curY1, pid, dotSpatialIndex);
+    const hitsPlaced = placedGrid.overlaps(curX0, curY0, curX1, curY1);
     const needsRestingOffset = isSingleRestingFocal && pid === focalPersonId && !placement.hasLeader;
 
     if (!clipsRight && !clipsLeft && !hitsDot && !hitsPlaced && !needsRestingOffset) {
-      placedBoxes.push(curBox);
+      placedGrid.insert({ x0: curX0, y0: curY0, x1: curX1, y1: curY1 });
       next.set(pid, placement);
       continue;
     }
@@ -131,38 +235,39 @@ export function refineLoomLabelPlacements(params: {
 
     const dyCandidates = needsRestingOffset
       ? node.y > 54
-        ? [-22, 22, -44, 44, -66, 66, 0]
-        : [22, -22, 44, -44, 66, -66, 0]
-      : [0, -22, 22, -44, 44, -66, 66, -88, 88, -110, 110, -132, 132, -154, 154];
-    const gapXCandidates = [LOOM_LABEL_GAP_X, LOOM_LABEL_GAP_X + 16, LOOM_LABEL_GAP_X + 36];
+        ? RESTING_DY_UP_FIRST
+        : RESTING_DY_DOWN_FIRST
+      : DEFAULT_DY_CANDIDATES;
 
     let chosen: LabelCandidate | null = null;
     let fallbackNoBoxOverlap: LabelCandidate | null = null;
 
-    outer: for (const gapX of gapXCandidates) {
+    outer: for (const gapX of GAP_X_CANDIDATES) {
       for (const dy of dyCandidates) {
         const candY = Math.round(Math.max(minY, Math.min(maxY, node.y + dy)) * 10) / 10;
         for (const side of sideOrder) {
           const candX = side === 'start' ? node.x + gapX : node.x - gapX;
           const candBoxX =
             side === 'start' ? candX - LOOM_LABEL_PAD_X / 2 : candX - placement.width + LOOM_LABEL_PAD_X / 2;
-          if (candBoxX < LOOM_LABEL_MIN_LEFT_X || candBoxX + placement.width > maxRightX) {
+          const candBoxX1 = candBoxX + placement.width;
+          if (candBoxX < LOOM_LABEL_MIN_LEFT_X || candBoxX1 > maxRightX) {
             continue;
           }
           const candBoxY = candY - placement.height / 2;
+          const candBoxY1 = candBoxY + placement.height;
+          if (placedGrid.overlaps(candBoxX, candBoxY, candBoxX1, candBoxY1)) {
+            continue;
+          }
           const candBox: RectBox = {
             x0: candBoxX,
             y0: candBoxY,
-            x1: candBoxX + placement.width,
-            y1: candBoxY + placement.height,
+            x1: candBoxX1,
+            y1: candBoxY1,
           };
-          if (placedBoxes.some((existing) => rectsOverlap(existing, candBox))) {
-            continue;
-          }
           if (!fallbackNoBoxOverlap) {
             fallbackNoBoxOverlap = { x: candX, y: candY, textAnchor: side, box: candBox };
           }
-          if (!boxCollidesWithOtherDot(candBox, pid, nodes)) {
+          if (!boxCollidesWithOtherDot(candBoxX, candBoxY, candBoxX1, candBoxY1, pid, dotSpatialIndex)) {
             chosen = { x: candX, y: candY, textAnchor: side, box: candBox };
             break outer;
           }
@@ -172,7 +277,7 @@ export function refineLoomLabelPlacements(params: {
 
     const picked = chosen ?? fallbackNoBoxOverlap;
     if (picked) {
-      placedBoxes.push(picked.box);
+      placedGrid.insert(picked.box);
       next.set(pid, {
         ...placement,
         x: picked.x,
@@ -187,7 +292,7 @@ export function refineLoomLabelPlacements(params: {
       sweep: for (let y = maxY; y >= minY; y -= 22) {
         const candY = Math.round(y * 10) / 10;
         for (const side of sideOrder) {
-          for (const gapX of gapXCandidates) {
+          for (const gapX of GAP_X_CANDIDATES) {
             const rawX = side === 'start' ? node.x + gapX : node.x - gapX;
             const rawBoxX =
               side === 'start' ? rawX - LOOM_LABEL_PAD_X / 2 : rawX - placement.width + LOOM_LABEL_PAD_X / 2;
@@ -195,26 +300,32 @@ export function refineLoomLabelPlacements(params: {
               LOOM_LABEL_MIN_LEFT_X,
               Math.min(maxRightX - placement.width, rawBoxX)
             );
-            const clampedX =
-              side === 'start'
-                ? clampedBoxX + LOOM_LABEL_PAD_X / 2
-                : clampedBoxX + placement.width - LOOM_LABEL_PAD_X / 2;
+            const clampedBoxX1 = clampedBoxX + placement.width;
             const candBoxY = candY - placement.height / 2;
-            const candBox: RectBox = {
-              x0: clampedBoxX,
-              y0: candBoxY,
-              x1: clampedBoxX + placement.width,
-              y1: candBoxY + placement.height,
-            };
-            if (!placedBoxes.some((existing) => rectsOverlap(existing, candBox))) {
-              sweepPicked = { x: clampedX, y: candY, textAnchor: side, box: candBox };
+            const candBoxY1 = candBoxY + placement.height;
+            if (!placedGrid.overlaps(clampedBoxX, candBoxY, clampedBoxX1, candBoxY1)) {
+              const clampedX =
+                side === 'start'
+                  ? clampedBoxX + LOOM_LABEL_PAD_X / 2
+                  : clampedBoxX + placement.width - LOOM_LABEL_PAD_X / 2;
+              sweepPicked = {
+                x: clampedX,
+                y: candY,
+                textAnchor: side,
+                box: {
+                  x0: clampedBoxX,
+                  y0: candBoxY,
+                  x1: clampedBoxX1,
+                  y1: candBoxY1,
+                },
+              };
               break sweep;
             }
           }
         }
       }
       if (sweepPicked) {
-        placedBoxes.push(sweepPicked.box);
+        placedGrid.insert(sweepPicked.box);
         next.set(pid, {
           ...placement,
           x: sweepPicked.x,
@@ -237,7 +348,7 @@ export function refineLoomLabelPlacements(params: {
           x1: fallbackBoxX + placement.width,
           y1: placement.boxY + placement.height,
         };
-        placedBoxes.push(fallbackBox);
+        placedGrid.insert(fallbackBox);
         next.set(pid, {
           ...placement,
           x: fallbackX,
