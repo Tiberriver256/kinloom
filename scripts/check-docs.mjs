@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Documentation integrity gate for Kinloom:
- * 1. Verifies relative Markdown links and #heading-anchor targets across README.md, CONTRIBUTING.md, ROADMAP.md, AGENTS.md, and docs/**\/*.md.
+ * 1. Verifies relative Markdown links and #heading-anchor targets across README.md, CONTRIBUTING.md, ROADMAP.md, AGENTS.md, SUPPORT.md, SECURITY.md, DESIGN.md, brand/BRAND.md, benchmarks/README.md, docs/**\/*.md, and templates/starter/**\/*.md.
  * 2. Enforces synthetic email domains across docs/**\/*.md.
  * 3. Verifies workspace, `npm run check` gate, Vitest project, `@kinloom/core` export, Plugin SDK subpath, architecture rule, and plugin registry parity across core docs.
  * 4. Verifies that every active top-level docs/*.md guide is linked from docs/README.md (excluding docs/plans/).
@@ -54,12 +54,23 @@ function walkMarkdownFiles(rootDir, relDir, out = []) {
 
 export function collectCheckedDocFiles(rootDir = DEFAULT_ROOT) {
   const files = [];
-  for (const topFile of ['README.md', 'CONTRIBUTING.md', 'ROADMAP.md', 'AGENTS.md']) {
+  for (const topFile of [
+    'README.md',
+    'CONTRIBUTING.md',
+    'ROADMAP.md',
+    'AGENTS.md',
+    'SUPPORT.md',
+    'SECURITY.md',
+    'DESIGN.md',
+    'brand/BRAND.md',
+    'benchmarks/README.md',
+  ]) {
     if (fs.existsSync(path.join(rootDir, topFile))) {
       files.push(topFile);
     }
   }
   files.push(...walkMarkdownFiles(rootDir, 'docs').toSorted());
+  files.push(...walkMarkdownFiles(rootDir, 'templates/starter').toSorted());
   return files;
 }
 
