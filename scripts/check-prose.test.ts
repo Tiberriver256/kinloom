@@ -163,12 +163,61 @@ describe('scripts/check-prose.mjs', () => {
     ]);
   });
 
-  it('collects the same Markdown files as collectCheckedDocFiles including top-level docs and plans', () => {
+  it('flags singular and plural deprecated ubiquitous-language terms in Markdown prose', () => {
+    const md = [
+      '# Archive Navigation',
+      'Open the reading room or browse multiple reading rooms.',
+      'Inspect a person dossier, several person dossiers, a place dossier, and sampled place dossiers.',
+    ].join('\n');
+
+    const violations = lintMarkdownProse(md, 'docs/guide/sample.md');
+    expect(
+      violations.map((v) => ({ rule: v.rule, match: v.match.toLowerCase(), message: v.message }))
+    ).toEqual([
+      {
+        rule: 'kinloom/ubiquitous-language',
+        match: 'reading room',
+        message: "Use canonical Kinloom term 'Source Reader' instead of 'reading room'.",
+      },
+      {
+        rule: 'kinloom/ubiquitous-language',
+        match: 'reading rooms',
+        message: "Use canonical Kinloom term 'Source Reader' instead of 'reading rooms'.",
+      },
+      {
+        rule: 'kinloom/ubiquitous-language',
+        match: 'person dossier',
+        message: "Use canonical Kinloom term 'Person Profile' instead of 'person dossier'.",
+      },
+      {
+        rule: 'kinloom/ubiquitous-language',
+        match: 'person dossiers',
+        message: "Use canonical Kinloom term 'Person Profile' instead of 'person dossiers'.",
+      },
+      {
+        rule: 'kinloom/ubiquitous-language',
+        match: 'place dossier',
+        message: "Use canonical Kinloom term 'Place Profile' instead of 'place dossier'.",
+      },
+      {
+        rule: 'kinloom/ubiquitous-language',
+        match: 'place dossiers',
+        message: "Use canonical Kinloom term 'Place Profile' instead of 'place dossiers'.",
+      },
+    ]);
+  });
+
+  it('collects the same Markdown files as collectCheckedDocFiles including top-level, brand, benchmark, starter, and plan docs', () => {
     const repoDir = createTempRepo({
       'README.md': '# Kinloom\n',
       'CONTRIBUTING.md': '# Contributing\n',
       'ROADMAP.md': '# Roadmap\n',
       'AGENTS.md': '# Agents\n',
+      'SUPPORT.md': '# Support\n',
+      'SECURITY.md': '# Security\n',
+      'DESIGN.md': '# Design\n',
+      'brand/BRAND.md': '# Brand\n',
+      'benchmarks/README.md': '# Benchmarks\n',
       'docs/README.md': '# Docs\n',
       'docs/ubiquitous-language.md': '# Ubiquitous language\n',
       'docs/adr/0001-yaml.md': '# ADR 1\n',
@@ -176,13 +225,24 @@ describe('scripts/check-prose.mjs', () => {
       'docs/developers/plugins.md': '# Plugins\n',
       'docs/guide/dates.md': '# Dates\n',
       'docs/plans/2026-plan.md': '# Plan\nSimply flag me.\n',
+      'templates/starter/AGENTS.md': '# Starter Agents\n',
+      'templates/starter/CLAUDE.md': '# Starter Claude\n',
+      'templates/starter/README.md': '# Starter Readme\n',
     });
 
     const activeFiles = collectActiveDocFiles(repoDir);
     const checkedFiles = collectCheckedDocFiles(repoDir);
     expect(activeFiles).toEqual(checkedFiles);
+    expect(activeFiles).toContain('SUPPORT.md');
+    expect(activeFiles).toContain('SECURITY.md');
+    expect(activeFiles).toContain('DESIGN.md');
+    expect(activeFiles).toContain('brand/BRAND.md');
+    expect(activeFiles).toContain('benchmarks/README.md');
     expect(activeFiles).toContain('docs/ubiquitous-language.md');
     expect(activeFiles).toContain('docs/plans/2026-plan.md');
+    expect(activeFiles).toContain('templates/starter/AGENTS.md');
+    expect(activeFiles).toContain('templates/starter/CLAUDE.md');
+    expect(activeFiles).toContain('templates/starter/README.md');
 
     const result = runProseCheck({ rootDir: repoDir });
     expect(result.ok).toBe(false);
@@ -461,7 +521,7 @@ describe('scripts/check-prose.mjs', () => {
 });
 
 describe('scripts/check-docs.mjs collectCheckedDocFiles', () => {
-  it('includes ROADMAP.md and AGENTS.md when present while staying backward-compatible when absent', () => {
+  it('includes root, brand, benchmark, and starter docs when present while staying backward-compatible when absent', () => {
     const minimalRepo = createTempRepo({
       'README.md': '# Kinloom\n',
       'CONTRIBUTING.md': '# Contributing\n',
@@ -478,14 +538,30 @@ describe('scripts/check-docs.mjs collectCheckedDocFiles', () => {
       'CONTRIBUTING.md': '# Contributing\n',
       'ROADMAP.md': '# Roadmap\n',
       'AGENTS.md': '# Agents\n',
+      'SUPPORT.md': '# Support\n',
+      'SECURITY.md': '# Security\n',
+      'DESIGN.md': '# Design\n',
+      'brand/BRAND.md': '# Brand\n',
+      'benchmarks/README.md': '# Benchmarks\n',
       'docs/guide/start.md': '# Start\n',
+      'templates/starter/README.md': '# Starter Readme\n',
+      'templates/starter/AGENTS.md': '# Starter Agents\n',
+      'templates/starter/CLAUDE.md': '# Starter Claude\n',
     });
     expect(collectCheckedDocFiles(fullRepo)).toEqual([
       'README.md',
       'CONTRIBUTING.md',
       'ROADMAP.md',
       'AGENTS.md',
+      'SUPPORT.md',
+      'SECURITY.md',
+      'DESIGN.md',
+      'brand/BRAND.md',
+      'benchmarks/README.md',
       'docs/guide/start.md',
+      'templates/starter/AGENTS.md',
+      'templates/starter/CLAUDE.md',
+      'templates/starter/README.md',
     ]);
   });
 });
@@ -514,6 +590,12 @@ describe('scripts/sync-vale.mjs and .vale.ini parity', () => {
     expect(checkValeSync(repoDir)).toEqual({ ok: true, ruleCount: 8, diffs: [] });
 
     // Stale edit is detected
+    const ubiquitousPath = path.join(repoDir, '.vale/styles/Kinloom/UbiquitousLanguage.yml');
+    const ubiquitousYaml = fs.readFileSync(ubiquitousPath, 'utf8');
+    expect(ubiquitousYaml).toContain("'reading rooms?': Source Reader");
+    expect(ubiquitousYaml).toContain("'person dossiers?': Person Profile");
+    expect(ubiquitousYaml).toContain("'place dossiers?': Place Profile");
+
     const inputNeutralPath = path.join(repoDir, '.vale/styles/Kinloom/InputNeutralUI.yml');
     const originalYaml = fs.readFileSync(inputNeutralPath, 'utf8');
     expect(originalYaml).toContain('click to: select');

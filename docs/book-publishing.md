@@ -66,7 +66,7 @@ export default createBookPublishingCliPlugin();
 
 ## Run local CLI PDF export and print-on-demand commands
 
-Once registered, the `kinloom book` command provides four subcommands: `build`, `quote`, `submit`, and `status`.
+Once registered, the `kinloom book` command provides five subcommands: `build`, `quote`, `submit`, `status`, and `publish`.
 
 Build print-ready landscape `interior.pdf`, `cover.pdf`, HTML previews, and `prepress-report.json`:
 

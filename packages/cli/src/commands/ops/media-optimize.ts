@@ -1,12 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { CliValidationError } from '../../errors.js';
+import { runWithConcurrency } from '../records/runtime/primitives.js';
 import { indexDirectorySha256 } from './shared/mediaFiles.js';
 
 export const DEFAULT_MEDIA_OPTIMIZE_MAX_DIM = 2000;
 export const DEFAULT_MEDIA_OPTIMIZE_QUALITY = 88;
+export const DEFAULT_MEDIA_OPTIMIZE_MAX_CONCURRENCY = 4;
+export const MAX_MEDIA_OPTIMIZE_CONCURRENCY = 16;
 
 export interface MediaOptimizeCommandOptions {
   readonly inputs: readonly string[];
@@ -14,19 +18,16 @@ export interface MediaOptimizeCommandOptions {
   readonly maxDim?: number | undefined;
   readonly quality?: number | undefined;
   readonly dedupDir?: string | undefined;
+  readonly concurrency?: number | undefined;
   readonly json?: boolean | undefined;
 }
 
 export interface MediaOptimizeItemBase {
   readonly inputPath: string;
   readonly bytesBefore: number;
-  readonly bytesAfter: number;
   readonly widthBefore: number | null;
   readonly heightBefore: number | null;
-  readonly widthAfter: number;
-  readonly heightAfter: number;
   readonly sha256Before: string;
-  readonly sha256After: string;
   readonly exifStripped: boolean;
 }
 
@@ -34,10 +35,18 @@ export type MediaOptimizeItemResult =
   | (MediaOptimizeItemBase & {
       readonly status: 'optimized';
       readonly outputPath: string;
+      readonly bytesAfter: number;
+      readonly widthAfter: number;
+      readonly heightAfter: number;
+      readonly sha256After: string;
     })
   | (MediaOptimizeItemBase & {
       readonly status: 'skipped_duplicate';
       readonly outputPath: null;
+      readonly bytesAfter: number | null;
+      readonly widthAfter: number | null;
+      readonly heightAfter: number | null;
+      readonly sha256After: string | null;
       readonly duplicateOf: string;
       readonly duplicateMatchKind: 'input_sha256' | 'output_sha256';
     });
@@ -57,13 +66,18 @@ export interface MediaOptimizeCommandResult {
   readonly rendered: string;
 }
 
-function writeBufferAtomic(filePath: string, data: Buffer): void {
+async function writeBufferAtomic(filePath: string, data: Buffer): Promise<void> {
   const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
+  await fs.promises.mkdir(dir, { recursive: true });
   const suffix = randomBytes(6).toString('hex');
   const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp.${process.pid}.${suffix}`);
-  fs.writeFileSync(tmpPath, data);
-  fs.renameSync(tmpPath, filePath);
+  try {
+    await fs.promises.writeFile(tmpPath, data);
+    await fs.promises.rename(tmpPath, filePath);
+  } catch (err) {
+    await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
 }
 
 export function formatMediaOptimizeTextReport(result: Omit<MediaOptimizeCommandResult, 'rendered'>): string {
@@ -91,7 +105,7 @@ export async function runMediaOptimizeCommand(
   const rawInputs = options.inputs.map((item) => item.trim()).filter((item) => item.length > 0);
   if (rawInputs.length === 0) {
     throw new CliValidationError(
-      'Missing input image path(s). Usage: `kinloom media optimize <input...> --out-dir <dir> [--max-dim <px>] [--quality <1-100>] [--dedup-dir <dir>] [--json]`.'
+      'Missing input image path(s). Usage: `kinloom media optimize <input...> --out-dir <dir> [--max-dim <px>] [--quality <1-100>] [--dedup-dir <dir>] [--concurrency <1-16>] [--json]`.'
     );
   }
 
@@ -109,6 +123,15 @@ export async function runMediaOptimizeCommand(
   const quality = options.quality ?? DEFAULT_MEDIA_OPTIMIZE_QUALITY;
   if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
     throw new CliValidationError('Option `--quality` must be an integer between 1 and 100.');
+  }
+
+  const concurrency =
+    options.concurrency ??
+    Math.min(DEFAULT_MEDIA_OPTIMIZE_MAX_CONCURRENCY, Math.max(1, os.availableParallelism()));
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_MEDIA_OPTIMIZE_CONCURRENCY) {
+    throw new CliValidationError(
+      `Option \`--concurrency\` must be an integer between 1 and ${MAX_MEDIA_OPTIMIZE_CONCURRENCY}.`
+    );
   }
 
   let dedupDir: string | null = null;
@@ -142,68 +165,98 @@ export async function runMediaOptimizeCommand(
     resolvedInputs.push({ inputPath, outPath });
   }
 
-  const items: MediaOptimizeItemResult[] = [];
+  const items = await runWithConcurrency(
+    resolvedInputs,
+    concurrency,
+    async ({ inputPath, outPath }): Promise<MediaOptimizeItemResult> => {
+      const inputBuf = await fs.promises.readFile(inputPath);
+      const sha256Before = createHash('sha256').update(inputBuf).digest('hex');
+
+      const inputMatch = dedupByHash?.get(sha256Before)?.[0];
+      if (inputMatch !== undefined) {
+        return {
+          inputPath,
+          bytesBefore: inputBuf.byteLength,
+          bytesAfter: null,
+          widthBefore: null,
+          heightBefore: null,
+          widthAfter: null,
+          heightAfter: null,
+          sha256Before,
+          sha256After: null,
+          exifStripped: false,
+          status: 'skipped_duplicate',
+          outputPath: null,
+          duplicateOf: inputMatch,
+          duplicateMatchKind: 'input_sha256',
+        };
+      }
+
+      const inputMeta = await sharp(inputBuf, { limitInputPixels: false }).metadata();
+      const { data: outputBuf, info: outInfo } = await sharp(inputBuf, { limitInputPixels: false })
+        .rotate()
+        .resize({
+          width: maxDim,
+          height: maxDim,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .toColorspace('srgb')
+        .jpeg({ quality })
+        .toBuffer({ resolveWithObject: true });
+
+      const sha256After = createHash('sha256').update(outputBuf).digest('hex');
+      const outputMatch = dedupByHash?.get(sha256After)?.[0];
+
+      if (outputMatch !== undefined) {
+        return {
+          inputPath,
+          bytesBefore: inputBuf.byteLength,
+          bytesAfter: outputBuf.byteLength,
+          widthBefore: inputMeta.width ?? null,
+          heightBefore: inputMeta.height ?? null,
+          widthAfter: outInfo.width,
+          heightAfter: outInfo.height,
+          sha256Before,
+          sha256After,
+          exifStripped: true,
+          status: 'skipped_duplicate',
+          outputPath: null,
+          duplicateOf: outputMatch,
+          duplicateMatchKind: 'output_sha256',
+        };
+      }
+
+      await writeBufferAtomic(outPath, outputBuf);
+      return {
+        inputPath,
+        bytesBefore: inputBuf.byteLength,
+        bytesAfter: outputBuf.byteLength,
+        widthBefore: inputMeta.width ?? null,
+        heightBefore: inputMeta.height ?? null,
+        widthAfter: outInfo.width,
+        heightAfter: outInfo.height,
+        sha256Before,
+        sha256After,
+        exifStripped: true,
+        status: 'optimized',
+        outputPath: outPath,
+      };
+    }
+  );
+
   let optimizedCount = 0;
   let skippedDuplicateCount = 0;
   let totalBytesBefore = 0;
   let totalBytesAfter = 0;
-
-  for (const { inputPath, outPath } of resolvedInputs) {
-    const inputBuf = fs.readFileSync(inputPath);
-    const sha256Before = createHash('sha256').update(inputBuf).digest('hex');
-    const inputMeta = await sharp(inputBuf, { limitInputPixels: false }).metadata();
-    const { data: outputBuf, info: outInfo } = await sharp(inputBuf, { limitInputPixels: false })
-      .rotate()
-      .resize({
-        width: maxDim,
-        height: maxDim,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .toColorspace('srgb')
-      .jpeg({ quality })
-      .toBuffer({ resolveWithObject: true });
-
-    const sha256After = createHash('sha256').update(outputBuf).digest('hex');
-    totalBytesBefore += inputBuf.byteLength;
-
-    const base: MediaOptimizeItemBase = {
-      inputPath,
-      bytesBefore: inputBuf.byteLength,
-      bytesAfter: outputBuf.byteLength,
-      widthBefore: inputMeta.width ?? null,
-      heightBefore: inputMeta.height ?? null,
-      widthAfter: outInfo.width,
-      heightAfter: outInfo.height,
-      sha256Before,
-      sha256After,
-      exifStripped: true,
-    };
-
-    const inputMatch = dedupByHash?.get(sha256Before)?.[0];
-    const outputMatch = inputMatch === undefined ? dedupByHash?.get(sha256After)?.[0] : undefined;
-    const matchedPath = inputMatch ?? outputMatch;
-
-    if (matchedPath !== undefined) {
+  for (const item of items) {
+    totalBytesBefore += item.bytesBefore;
+    if (item.status === 'optimized') {
+      optimizedCount += 1;
+      totalBytesAfter += item.bytesAfter;
+    } else {
       skippedDuplicateCount += 1;
-      items.push({
-        ...base,
-        status: 'skipped_duplicate',
-        outputPath: null,
-        duplicateOf: matchedPath,
-        duplicateMatchKind: inputMatch !== undefined ? 'input_sha256' : 'output_sha256',
-      });
-      continue;
     }
-
-    writeBufferAtomic(outPath, outputBuf);
-    optimizedCount += 1;
-    totalBytesAfter += outputBuf.byteLength;
-    items.push({
-      ...base,
-      status: 'optimized',
-      outputPath: outPath,
-    });
   }
 
   const baseResult: Omit<MediaOptimizeCommandResult, 'rendered'> = {

@@ -525,6 +525,7 @@ export const PersonPronunciationPopover: React.FC<PersonPronunciationPopoverProp
         className={cx(personStyles, 'person-pron-popover-card')}
         role="region"
         aria-label={`Pronunciation for ${person.full_name}`}
+        data-coverage={effectivePronunciation?.coverage}
       >
         {hasContent ? (
           <PronunciationPopoverBody

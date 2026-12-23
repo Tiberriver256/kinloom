@@ -32,6 +32,7 @@ import {
   KINLOOM_PODCAST_ARTWORK_SIZE,
   type KinloomSiteConfig,
   type NonKinshipEntityType,
+  normalizeMediaReferencePath,
   normalizePodcastMediaKey,
   PODCAST_EPISODE_KINDS,
   type PodcastChapterRecord,
@@ -61,7 +62,7 @@ import {
   resolveFeedReferenceYear,
   stripTrailingSlashes,
 } from './feedHelpers.js';
-import { isMediaBlobLinkedToLiving, type MediaService } from './mediaService.js';
+import { findMediaBlobsLinkedToLiving, type MediaService } from './mediaService.js';
 import { computeOgBrandConfigHash, DEFAULT_OG_RASTERIZE_TIMEOUT_MS } from './ogImageHelpers.js';
 import { signPodcastToken, verifyPodcastToken } from './podcastToken.js';
 
@@ -132,6 +133,8 @@ const PODCAST_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'narrat
 const SAFE_STORY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
 const MAX_AUDIO_HEAD_CONCURRENCY = 8;
 const ALLOWED_PODCAST_ARTWORK_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const CONTENT_ADDRESSED_AUDIO_KEY_PATTERN = /^[0-9a-f]{64}\.[a-z0-9]+$/;
+const MAX_CONTENT_ADDRESSED_AUDIO_SIZE_CACHE_ENTRIES = 2048;
 
 async function runWithConcurrency<T>(
   items: readonly T[],
@@ -242,6 +245,7 @@ export class PodcastService {
   private readonly ogImageCache: OgImageCache | undefined;
   private readonly tokenLifecycle: FeedTokenLifecycle;
   private readonly episodeCache: FeedRevisionCache<CachedPodcastArchiveData, string>;
+  private readonly contentAddressedAudioSizeCache = new Map<string, number>();
   private artworkPngCache: Uint8Array | null = null;
 
   constructor(deps: PodcastServiceDeps) {
@@ -291,12 +295,70 @@ export class PodcastService {
         const keysToHydrate = [
           ...new Set(rawEpisodes.filter((ep) => ep.sizeBytes <= 0).map((ep) => ep.mediaKey)),
         ];
+
+        // Defense-in-depth living-person privacy fence: never emit or serve audio or artwork linked to a
+        // living person (e.g. a group photo referenced by a documentary beat) in RSS, chapters JSON,
+        // /api/podcast/audio/*, or /api/podcast/image/*.
+        const candidateArtworkKeys = new Set<string>();
+        for (const ep of rawEpisodes) {
+          if (ep.artworkMediaKey) {
+            candidateArtworkKeys.add(ep.artworkMediaKey);
+          }
+        }
+        for (const chapters of extractedExtras.chaptersByEpisodeId.values()) {
+          for (const chapter of chapters) {
+            if (chapter.imgMediaKey) {
+              candidateArtworkKeys.add(chapter.imgMediaKey);
+            }
+          }
+        }
+
+        const candidatePrivacyUrls: string[] = [];
+        for (const mediaKey of keysToHydrate) {
+          candidatePrivacyUrls.push(`/media/${mediaKey}`);
+        }
+        for (const artKey of candidateArtworkKeys) {
+          candidatePrivacyUrls.push(`/media/${artKey}`);
+        }
+        const livingLinkedUrls = await findMediaBlobsLinkedToLiving(this.repository, candidatePrivacyUrls);
+        const isKeyLivingLinked = (mediaKey: string): boolean => {
+          const canonical = normalizeMediaReferencePath(`/media/${mediaKey}`) ?? `/media/${mediaKey}`;
+          return livingLinkedUrls.has(canonical);
+        };
+
         const hydratedSizes = new Map<string, number>();
-        await runWithConcurrency(keysToHydrate, MAX_AUDIO_HEAD_CONCURRENCY, async (mediaKey) => {
+        const keysToProbe: string[] = [];
+        for (const mediaKey of keysToHydrate) {
+          if (isKeyLivingLinked(mediaKey)) {
+            continue;
+          }
+          if (CONTENT_ADDRESSED_AUDIO_KEY_PATTERN.test(mediaKey)) {
+            const cachedSize = this.contentAddressedAudioSizeCache.get(mediaKey);
+            if (cachedSize !== undefined && cachedSize > 0) {
+              hydratedSizes.set(mediaKey, cachedSize);
+              continue;
+            }
+          }
+          keysToProbe.push(mediaKey);
+        }
+
+        await runWithConcurrency(keysToProbe, MAX_AUDIO_HEAD_CONCURRENCY, async (mediaKey) => {
           try {
-            const head = await this.mediaService.headMedia({ prefix: 'media', key: mediaKey });
+            const head = await this.mediaService.headMedia({
+              prefix: 'media',
+              key: mediaKey,
+              skipLivingPrivacyCheck: true,
+            });
             if (head.status === 200 && head.sizeBytes > 0) {
               hydratedSizes.set(mediaKey, head.sizeBytes);
+              if (CONTENT_ADDRESSED_AUDIO_KEY_PATTERN.test(mediaKey)) {
+                if (
+                  this.contentAddressedAudioSizeCache.size >= MAX_CONTENT_ADDRESSED_AUDIO_SIZE_CACHE_ENTRIES
+                ) {
+                  this.contentAddressedAudioSizeCache.clear();
+                }
+                this.contentAddressedAudioSizeCache.set(mediaKey, head.sizeBytes);
+              }
             }
           } catch (err) {
             if (err instanceof KinloomHttpError && err.status === 404) {
@@ -321,30 +383,12 @@ export class PodcastService {
         const survivingIds = new Set(episodes.map((ep) => ep.narrativeId));
         const eligibleAudioKeys = new Set(episodes.map((ep) => ep.mediaKey));
 
-        // Defense-in-depth living-person privacy fence: never emit or serve artwork linked to a living person
-        // (e.g. a group photo referenced by a documentary beat) in RSS, chapters JSON, or /api/podcast/image/*.
-        const candidateArtworkKeys = new Set<string>();
-        for (const ep of episodes) {
-          if (ep.artworkMediaKey) {
-            candidateArtworkKeys.add(ep.artworkMediaKey);
-          }
-        }
-        for (const [episodeId, chapters] of extractedExtras.chaptersByEpisodeId) {
-          if (!survivingIds.has(episodeId)) {
-            continue;
-          }
-          for (const chapter of chapters) {
-            if (chapter.imgMediaKey) {
-              candidateArtworkKeys.add(chapter.imgMediaKey);
-            }
-          }
-        }
         const livingLinkedArtworkKeys = new Set<string>();
-        await runWithConcurrency([...candidateArtworkKeys], MAX_AUDIO_HEAD_CONCURRENCY, async (artKey) => {
-          if (await isMediaBlobLinkedToLiving(this.repository, `/media/${artKey}`)) {
+        for (const artKey of candidateArtworkKeys) {
+          if (isKeyLivingLinked(artKey)) {
             livingLinkedArtworkKeys.add(artKey);
           }
-        });
+        }
 
         const safeEpisodes: PodcastEpisode[] = episodes.map((ep) =>
           ep.artworkMediaKey && livingLinkedArtworkKeys.has(ep.artworkMediaKey)

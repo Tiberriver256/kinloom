@@ -170,9 +170,10 @@ export const PROSE_RULE_MANIFEST = {
     action: { name: 'replace' },
     valeMessage: "Use canonical Kinloom term '%s' instead of '%s'.",
     swaps: [
-      { pattern: 'reading room', replacement: 'Source Reader' },
+      { pattern: 'reading rooms?', replacement: 'Source Reader' },
       { pattern: 'archival media', replacement: 'Photos & Documents' },
-      { pattern: 'person dossier', replacement: 'Person Profile' },
+      { pattern: 'person dossiers?', replacement: 'Person Profile' },
+      { pattern: 'place dossiers?', replacement: 'Place Profile' },
     ],
     formatMessage: (match, swap) =>
       `Use canonical Kinloom term '${swap.replacement}' instead of '${match[0]}'.`,

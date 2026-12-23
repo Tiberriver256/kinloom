@@ -1,20 +1,23 @@
 import { CliValidationError } from '../../../errors.js';
 import {
   type CommandParseSpec,
+  endYearOptionSpec,
   formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
+  mergeSearchQuery,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
+  resolveSearchQuery,
   resolveSubcommandAlias,
+  startYearOptionSpec,
 } from '../runtime/args.js';
-import {
-  DEFAULT_USER_AGENT,
-  httpRequest,
-  looksLikeHtmlErrorPage,
-  type UrlSecurityPolicy,
-} from '../runtime/http.js';
+import { fetchRecordJson, fetchRecordText, type UrlSecurityPolicy } from '../runtime/http.js';
 import { collapseWhitespace, loadHtml, resolveSafeUrlAgainst } from '../runtime/parse.js';
 import { handleRecordCommandError, isPlainRecord } from '../runtime/primitives.js';
 import {
@@ -142,7 +145,7 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const NB_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'mediaType',
     kind: 'string',
@@ -152,7 +155,7 @@ const NB_OPTIONS: readonly OptionSpec[] = [
     metavar: 'TYPE',
     help: 'NB media type facet: all, books (bøker), newspapers (aviser), photos (bilder), periodicals (tidsskrift), maps (kart).',
   },
-  {
+  startYearOptionSpec({
     key: 'from',
     kind: 'integer',
     flags: ['--from'],
@@ -160,8 +163,8 @@ const NB_OPTIONS: readonly OptionSpec[] = [
     max: 2100,
     metavar: 'YEAR',
     help: 'Optional start year filter (1000..2100).',
-  },
-  {
+  }),
+  endYearOptionSpec({
     key: 'to',
     kind: 'integer',
     flags: ['--to'],
@@ -169,44 +172,28 @@ const NB_OPTIONS: readonly OptionSpec[] = [
     max: 2100,
     metavar: 'YEAR',
     help: 'Optional end year filter (1000..2100).',
-  },
+  }),
   {
     key: 'digitalOnly',
     kind: 'boolean',
     flags: ['--digital-only'],
     help: 'Restrict to digitally accessible NB items.',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
+  pageOptionSpec({
     min: 0,
     max: 500,
     default: 0,
-    metavar: 'N',
     help: '0-based NB catalog page number (default: 0).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum items to return per page (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  }),
+  limitOptionSpec({ max: 50, help: 'Maximum items to return per page (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const PERSONS_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
+  queryOptionSpec({
     metavar: 'NAME',
     help: 'Full name or surname (splits "First Last" when --first/--last are omitted).',
-  },
+  }),
   {
     key: 'firstName',
     kind: 'string',
@@ -253,7 +240,7 @@ const PERSONS_OPTIONS: readonly OptionSpec[] = [
     metavar: 'PLACE',
     help: 'Residence / farm / parish domicile filter (domicile).',
   },
-  {
+  startYearOptionSpec({
     key: 'from',
     kind: 'integer',
     flags: ['--from'],
@@ -261,8 +248,8 @@ const PERSONS_OPTIONS: readonly OptionSpec[] = [
     max: 2100,
     metavar: 'YEAR',
     help: 'Event year lower bound (event_year_from).',
-  },
-  {
+  }),
+  endYearOptionSpec({
     key: 'to',
     kind: 'integer',
     flags: ['--to'],
@@ -270,28 +257,13 @@ const PERSONS_OPTIONS: readonly OptionSpec[] = [
     max: 2100,
     metavar: 'YEAR',
     help: 'Event year upper bound (event_year_to).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
+  }),
+  pageOptionSpec({
     max: 500,
-    default: 1,
-    metavar: 'N',
     help: '1-based results page number (default: 1).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum person records to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  }),
+  limitOptionSpec({ max: 50, help: 'Maximum person records to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const NB_SPEC: CommandParseSpec = { options: NB_OPTIONS, allowPositionals: true };
@@ -635,11 +607,7 @@ function resolveNameParts(
 ): { readonly firstName: string | undefined; readonly lastName: string | undefined } {
   let firstName = firstNameOpt?.trim() || undefined;
   let lastName = lastNameOpt?.trim() || undefined;
-  const parts = positionals.map((p) => p.trim()).filter(Boolean);
-  if (queryOpt?.trim()) {
-    parts.unshift(queryOpt.trim());
-  }
-  const combined = parts.join(' ').trim();
+  const combined = mergeSearchQuery(positionals, queryOpt);
   if (combined && !firstName && !lastName) {
     const tokens = combined.split(/\s+/).filter(Boolean);
     if (tokens.length === 1) {
@@ -653,32 +621,27 @@ function resolveNameParts(
 }
 
 async function runNoNb(argv: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, NB_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom no-archives nb [QUERY...] [--query Q] [--media-type TYPE] [--from YEAR] [--to YEAR] [--digital-only] [--page N] [--limit N] [--json]',
-          summary:
-            'Search National Library of Norway (api.nb.no) HAL+JSON catalog across books, newspapers, photos, periodicals, and maps.',
-          options: NB_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    NB_SPEC,
+    {
+      usage:
+        'kinloom no-archives nb [QUERY...] [--query Q] [--media-type TYPE] [--from YEAR] [--to YEAR] [--digital-only] [--page N] [--limit N] [--json]',
+      summary:
+        'Search National Library of Norway (api.nb.no) HAL+JSON catalog across books, newspapers, photos, periodicals, and maps.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
-  const parts = parsed.positionals.map((p) => p.trim()).filter(Boolean);
-  const queryOpt = getStringOption(parsed, 'queryOpt')?.trim();
-  if (queryOpt) {
-    parts.unshift(queryOpt);
-  }
-  const query = parts.join(' ').trim();
-  if (!query) {
-    throw new CliValidationError('Missing search query. Example: kinloom no-archives nb "Nils Lindholm"');
-  }
+  const query = resolveSearchQuery(
+    parsed.positionals,
+    getStringOption(parsed, 'queryOpt'),
+    'kinloom no-archives nb "Nils Lindholm"'
+  );
 
   const mediaType = getStringOption(parsed, 'mediaType') as NoNbMediaTypeChoice;
   const from = getNumberOption(parsed, 'from');
@@ -699,36 +662,12 @@ async function runNoNb(argv: readonly string[], ctx: RecordCommandContext): Prom
     size: limit,
   });
 
-  const resp = await httpRequest(requestUrl, {
-    userAgent: DEFAULT_USER_AGENT,
-    headers: { Accept: 'application/hal+json, application/json' },
+  const { data: rawJson } = await fetchRecordJson(requestUrl, ctx, {
+    label: 'National Library of Norway API',
     urlPolicy: NO_NB_POLICY,
-    maxAttempts: 3,
-    rejectAntiBotChallenge: true,
-    throwOnHttpError: false,
-    fetchImpl: ctx.fetchImpl,
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
+    headers: { Accept: 'application/hal+json, application/json' },
+    expectedFormat: 'HAL+JSON',
   });
-
-  if (resp.status < 200 || resp.status >= 300) {
-    throw new RecordRuntimeError(
-      `National Library of Norway API returned HTTP ${resp.status} for ${requestUrl}`
-    );
-  }
-  if (looksLikeHtmlErrorPage(resp.bytes)) {
-    throw new RecordRuntimeError(
-      `Expected HAL+JSON from National Library of Norway (${requestUrl}), but received an HTML page.`
-    );
-  }
-
-  let rawJson: unknown;
-  try {
-    rawJson = JSON.parse(resp.bytes.toString('utf8'));
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    throw new RecordRuntimeError(`Invalid JSON from National Library of Norway API: ${message}`);
-  }
 
   const catalog = parseNbCatalogJson(rawJson, limit);
 
@@ -779,21 +718,20 @@ async function runNoPersons(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PERSONS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom no-archives persons [NAME...] [--first NAME] [--last SURNAME] [--birth-from YEAR] [--birth-to YEAR] [--birth-place PLACE] [--domicile PLACE] [--from YEAR] [--to YEAR] [--page N] [--limit N] [--json]',
-          summary: 'Search Digitalarkivet (National Archives of Norway) advanced person index.',
-          options: PERSONS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    PERSONS_SPEC,
+    {
+      usage:
+        'kinloom no-archives persons [NAME...] [--first NAME] [--last SURNAME] [--birth-from YEAR] [--birth-to YEAR] [--birth-place PLACE] [--domicile PLACE] [--from YEAR] [--to YEAR] [--page N] [--limit N] [--json]',
+      summary: 'Search Digitalarkivet (National Archives of Norway) advanced person index.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const { firstName, lastName } = resolveNameParts(
     parsed.positionals,
@@ -831,25 +769,12 @@ async function runNoPersons(
     page,
   });
 
-  const resp = await httpRequest(searchUrl, {
-    userAgent: DEFAULT_USER_AGENT,
-    headers: { Accept: 'text/html,application/xhtml+xml' },
+  const { text } = await fetchRecordText(searchUrl, ctx, {
+    label: 'Digitalarkivet person search',
     urlPolicy: NO_DIGITALARKIVET_POLICY,
-    maxAttempts: 3,
-    rejectAntiBotChallenge: true,
-    throwOnHttpError: false,
-    fetchImpl: ctx.fetchImpl,
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
   });
 
-  if (resp.status < 200 || resp.status >= 300) {
-    throw new RecordRuntimeError(
-      `Digitalarkivet person search returned HTTP ${resp.status} for ${searchUrl}`
-    );
-  }
-
-  const parsedHtml = parseDigitalarkivetPersonsHtml(resp.bytes.toString('utf8'), limit);
+  const parsedHtml = parseDigitalarkivetPersonsHtml(text, limit);
 
   if (asJson) {
     return {

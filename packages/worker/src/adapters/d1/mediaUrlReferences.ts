@@ -12,7 +12,12 @@ import { setD1SchemaCapability } from './schemaCapabilities.js';
 import { chunkJsonArray, extractErrorMessages, prepareD1Statement } from './sqlHelpers.js';
 
 export type MediaUrlReferenceSourceKind =
-  'person_portrait' | 'media_person' | 'media_event' | 'media_malformed' | 'event_person' | 'event_malformed';
+  | 'person_portrait'
+  | 'media_person'
+  | 'media_event'
+  | 'media_malformed'
+  | 'event_person'
+  | 'event_malformed';
 
 export interface MediaUrlReferenceRow {
   readonly media_url: string;
@@ -80,6 +85,26 @@ export const MEDIA_URL_REFERENCES_LOOKUP_SQL = `SELECT r.source_kind,
     AND e.entity_type = 'event'
     AND e.entity_id = r.linked_event_id
   WHERE r.media_url = ?`;
+
+/**
+ * Indexed batch lookup joining a JSON array of canonical media URLs via `json_each(?)` against
+ * `media_url_references` (`idx_media_url_references_url`) and `entities` (including soft-deleted
+ * events) so callers can evaluate many candidate URLs in a single D1 statement.
+ */
+export const MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL = `SELECT r.media_url,
+        r.source_kind,
+        r.entity_id,
+        r.linked_person_id,
+        r.linked_event_id,
+        r.is_malformed,
+        e.data_json AS event_data_json
+   FROM json_each(?) AS u
+   JOIN media_url_references AS r
+     ON r.media_url = u.value
+   LEFT JOIN entities AS e
+     ON r.linked_event_id IS NOT NULL
+    AND e.entity_type = 'event'
+    AND e.entity_id = r.linked_event_id`;
 
 export const MEDIA_URL_REFERENCES_META_SQL =
   'SELECT backfilled_revision_id, backfill_complete FROM media_url_references_meta WHERE id = 1';
@@ -407,6 +432,62 @@ function parseMediaUrlReferenceLookupRow(raw: unknown): MediaUrlReferenceLookupR
   };
 }
 
+function isMediaUrlReferenceRowLivingLinked(
+  row: MediaUrlReferenceLookupRow,
+  livingPersonIds: ReadonlySet<string>
+): boolean {
+  if (
+    row.is_malformed === 1 ||
+    row.source_kind === 'media_malformed' ||
+    row.source_kind === 'event_malformed'
+  ) {
+    return true;
+  }
+  if (
+    (row.source_kind === 'person_portrait' ||
+      row.source_kind === 'media_person' ||
+      row.source_kind === 'event_person') &&
+    row.linked_person_id !== null &&
+    livingPersonIds.has(row.linked_person_id)
+  ) {
+    return true;
+  }
+  if (row.source_kind === 'media_event' && row.linked_event_id !== null && row.event_data_json !== null) {
+    try {
+      const parsedJson: unknown = JSON.parse(row.event_data_json);
+      if (typeof parsedJson !== 'object' || parsedJson === null) {
+        return true;
+      }
+      const parsedEv = safeParseEntityPayload('event', parsedJson);
+      if (!parsedEv.success) {
+        return true;
+      }
+      const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>([
+        [
+          parsedEv.data.id,
+          {
+            id: parsedEv.data.id,
+            participants: parsedEv.data.participants,
+          },
+        ],
+      ]);
+      if (
+        !validateMediaForPrivacy(
+          { id: row.entity_id, event_id: row.linked_event_id },
+          livingPersonIds,
+          eventsById
+        ).ok
+      ) {
+        return true;
+      }
+    } catch {
+      // Fail closed when linked event JSON cannot be parsed to verify participants.
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Evaluates rows returned by `MEDIA_URL_REFERENCES_LOOKUP_SQL` against the current set of
  * effective living person IDs using `validateMediaForPrivacy` for event-linked media and
@@ -422,61 +503,43 @@ export function evaluateMediaUrlReferenceRows(
 
   for (const rawRow of rawRows) {
     const row = parseMediaUrlReferenceLookupRow(rawRow);
-    if (!row) {
-      continue;
-    }
-    if (
-      row.is_malformed === 1 ||
-      row.source_kind === 'media_malformed' ||
-      row.source_kind === 'event_malformed'
-    ) {
+    if (row && isMediaUrlReferenceRowLivingLinked(row, livingPersonIds)) {
       return true;
-    }
-    if (
-      (row.source_kind === 'person_portrait' ||
-        row.source_kind === 'media_person' ||
-        row.source_kind === 'event_person') &&
-      row.linked_person_id !== null &&
-      livingPersonIds.has(row.linked_person_id)
-    ) {
-      return true;
-    }
-    if (row.source_kind === 'media_event' && row.linked_event_id !== null && row.event_data_json !== null) {
-      try {
-        const parsedJson: unknown = JSON.parse(row.event_data_json);
-        if (typeof parsedJson !== 'object' || parsedJson === null) {
-          return true;
-        }
-        const parsedEv = safeParseEntityPayload('event', parsedJson);
-        if (!parsedEv.success) {
-          return true;
-        }
-        const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>([
-          [
-            parsedEv.data.id,
-            {
-              id: parsedEv.data.id,
-              participants: parsedEv.data.participants,
-            },
-          ],
-        ]);
-        if (
-          !validateMediaForPrivacy(
-            { id: row.entity_id, event_id: row.linked_event_id },
-            livingPersonIds,
-            eventsById
-          ).ok
-        ) {
-          return true;
-        }
-      } catch {
-        // Fail closed when linked event JSON cannot be parsed to verify participants.
-        return true;
-      }
     }
   }
 
   return false;
+}
+
+/**
+ * Evaluates rows returned by `MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL` against the current set of
+ * effective living person IDs, returning the set of normalized `media_url` values that are
+ * linked to a living person or fail closed on malformed media/event payloads.
+ */
+export function evaluateMediaUrlReferenceRowsByUrl(
+  rawRows: readonly unknown[],
+  livingPersonIds: ReadonlySet<string>
+): Set<string> {
+  const linkedUrls = new Set<string>();
+  if (livingPersonIds.size === 0) {
+    return linkedUrls;
+  }
+
+  for (const rawRow of rawRows) {
+    if (rawRow === null || typeof rawRow !== 'object') {
+      continue;
+    }
+    const mediaUrl = (rawRow as Record<string, unknown>)['media_url'];
+    if (typeof mediaUrl !== 'string' || linkedUrls.has(mediaUrl)) {
+      continue;
+    }
+    const row = parseMediaUrlReferenceLookupRow(rawRow);
+    if (row && isMediaUrlReferenceRowLivingLinked(row, livingPersonIds)) {
+      linkedUrls.add(mediaUrl);
+    }
+  }
+
+  return linkedUrls;
 }
 
 function parseJsonObject(raw: unknown): Record<string, unknown> | null {

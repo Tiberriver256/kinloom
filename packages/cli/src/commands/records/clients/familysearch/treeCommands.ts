@@ -30,7 +30,7 @@ import {
   resolvePidTargets,
   withTransportSession,
 } from './commandRuntime.js';
-import { computeDossierPrivacyWarning, computeDossierSourceMemoryIds } from './gedcomxNormalizers.js';
+import { computeDossierPrivacyWarning, computeDossierSourceMemoryIds } from './gedcomx/records.js';
 import { validatePid } from './identifiers.js';
 import { redactFamilySearchSecrets } from './session.js';
 import {

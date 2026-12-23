@@ -1,6 +1,6 @@
 import { edtfYear, haversineMiles, parseEdtfInterval } from './edtf.js';
 import { fastLocaleCompare } from './fastCompare.js';
-import type { ArchiveEvent, ConfidenceTier, Place, RawPerson, ResidenceSpan } from './schemas/entities.js';
+import type { ConfidenceTier, Place, ResidenceSpan } from './schemas/entities.js';
 
 export interface ResidenceAnchor {
   id: string;
@@ -9,11 +9,6 @@ export interface ResidenceAnchor {
   time_min: number;
   time_max: number;
   year?: number | null | undefined;
-}
-
-export interface DeriveResidenceSpansOptions {
-  includeLiving?: boolean | undefined;
-  placesCacheKey?: object | undefined;
 }
 
 const proximityCacheByObj = new WeakMap<object, Map<string, boolean>>();
@@ -334,87 +329,4 @@ export function appendResidenceSpansForPerson(
       }
     }
   }
-}
-
-/**
- * Derive residence spans for a single person from their residence anchor events.
- */
-export function deriveResidenceSpansForPerson(
-  personId: string,
-  anchors: readonly ResidenceAnchor[],
-  placesById: ReadonlyMap<string, Place>,
-  startIndex = 0
-): ResidenceSpan[] {
-  if (anchors.length === 0) {
-    return [];
-  }
-  const out: ResidenceSpan[] = [];
-  appendResidenceSpansForPerson(
-    personId,
-    anchors,
-    placesById,
-    getProximityPairCache(placesById),
-    out,
-    startIndex
-  );
-  return out;
-}
-
-/**
- * Derive residence spans via bounded same-place bridging (Confirmed overlap, 11-year Inferred, 21-year Possible).
- */
-export function deriveResidenceSpans(
-  people: readonly Pick<RawPerson, 'id' | 'is_living'>[],
-  events: readonly (Pick<
-    ArchiveEvent,
-    'id' | 'event_kind' | 'edtf_date' | 'place_id' | 'time_min' | 'time_max' | 'participants'
-  > & { year?: number | null | undefined })[],
-  placesById: ReadonlyMap<string, Place>,
-  options?: DeriveResidenceSpansOptions
-): ResidenceSpan[] {
-  const includeLiving = options?.includeLiving ?? false;
-  const pairCache = getProximityPairCache(placesById, options?.placesCacheKey);
-  const personIdxById = new Map<string, number>();
-  people.forEach((p, i) => {
-    if (!p.is_living || includeLiving) {
-      personIdxById.set(p.id, i);
-    }
-  });
-
-  const anchorsByPersonIdx = new Array<ResidenceAnchor[] | undefined>(people.length);
-
-  for (const ev of events) {
-    if (
-      ev.event_kind !== 'residence_anchor' ||
-      ev.time_min === null ||
-      ev.time_max === null ||
-      !ev.place_id
-    ) {
-      continue;
-    }
-    const anchor = ev as ResidenceAnchor;
-    for (const pt of ev.participants) {
-      const pIdx = personIdxById.get(pt.person_id);
-      if (pIdx === undefined) {
-        continue;
-      }
-      const list = anchorsByPersonIdx[pIdx];
-      if (!list) {
-        anchorsByPersonIdx[pIdx] = [anchor];
-      } else {
-        list.push(anchor);
-      }
-    }
-  }
-
-  const spans: ResidenceSpan[] = [];
-  people.forEach((person, i) => {
-    const anchors = anchorsByPersonIdx[i];
-    if (!anchors || anchors.length === 0) {
-      return;
-    }
-    appendResidenceSpansForPerson(person.id, anchors, placesById, pairCache, spans, spans.length);
-  });
-
-  return spans;
 }

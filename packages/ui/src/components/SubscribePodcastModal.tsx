@@ -1,11 +1,18 @@
 import { PODCAST_EPISODE_KINDS, type PodcastEpisodeKind, type PodcastTokenResponse } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
-import { FeedActionFooter, FeedCategorySection, FeedLinkSection } from './FeedSubscriptionParts.js';
+import {
+  FeedActionFooter,
+  FeedCategorySection,
+  FeedLinkSection,
+  type FeedTokenMessages,
+  useCopyFeedLink,
+  useFeedToken,
+} from './FeedSubscriptionParts.js';
 import styles from './SubscribePodcastModal.module.css';
 
 export interface SubscribePodcastModalProps {
@@ -65,86 +72,11 @@ function toggleKindSelection(
   return PODCAST_EPISODE_KINDS.filter((k) => k === kind || prev.includes(k));
 }
 
-interface PodcastFeedTokenState {
-  tokenInfo: PodcastTokenResponse | null;
-  loadingToken: boolean;
-  rotating: boolean;
-  errorMessage: string | null;
-  statusMessage: string;
-  setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
-  handleRotateToken: () => Promise<void>;
-}
-
-function usePodcastFeedToken(
-  open: boolean,
-  canFetchPersonalToken: boolean,
-  dataSource: ReturnType<typeof useArchiveData>['dataSource']
-): PodcastFeedTokenState {
-  const [tokenInfo, setTokenInfo] = useState<PodcastTokenResponse | null>(null);
-  const [loadingToken, setLoadingToken] = useState<boolean>(false);
-  const [rotating, setRotating] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string>('');
-
-  useEffect(() => {
-    const fetchToken = dataSource.getPodcastToken;
-    if (!open || !canFetchPersonalToken || !fetchToken) {
-      return;
-    }
-    let cancelled = false;
-    setLoadingToken(true);
-    setErrorMessage(null);
-    fetchToken
-      .call(dataSource)
-      .then((res) => {
-        if (!cancelled) {
-          setTokenInfo(res);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setErrorMessage(
-            err instanceof Error ? err.message : 'Unable to load your personal podcast subscription link.'
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingToken(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, canFetchPersonalToken, dataSource]);
-
-  const handleRotateToken = async (): Promise<void> => {
-    if (!dataSource.rotatePodcastToken || rotating) {
-      return;
-    }
-    setRotating(true);
-    setErrorMessage(null);
-    try {
-      const next = await dataSource.rotatePodcastToken();
-      setTokenInfo(next);
-      setStatusMessage('New podcast link created. Your previous podcast link no longer works.');
-    } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to create a new podcast link.');
-    } finally {
-      setRotating(false);
-    }
-  };
-
-  return {
-    tokenInfo,
-    loadingToken,
-    rotating,
-    errorMessage,
-    statusMessage,
-    setStatusMessage,
-    handleRotateToken,
-  };
-}
+const PODCAST_TOKEN_MESSAGES: FeedTokenMessages = {
+  loadError: 'Unable to load your personal podcast subscription link.',
+  rotateSuccess: 'New podcast link created. Your previous podcast link no longer works.',
+  rotateError: 'Unable to create a new podcast link.',
+};
 
 const SubscribePodcastBody: React.FC<{
   supportsPodcastFeeds: boolean;
@@ -279,8 +211,6 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
   const canFetchPersonalToken = Boolean(isSignedInUser && dataSource.getPodcastToken);
 
   const [selectedKinds, setSelectedKinds] = useState<readonly PodcastEpisodeKind[]>(PODCAST_EPISODE_KINDS);
-  const [copied, setCopied] = useState<boolean>(false);
-  const copyTimerRef = useRef<number | null>(null);
 
   const {
     tokenInfo,
@@ -290,16 +220,14 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     statusMessage,
     setStatusMessage,
     handleRotateToken,
-  } = usePodcastFeedToken(open, canFetchPersonalToken, dataSource);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
+  } = useFeedToken<PodcastTokenResponse>({
+    open,
+    canFetchPersonalToken,
+    dataSource,
+    getToken: dataSource.getPodcastToken,
+    rotateToken: dataSource.rotatePodcastToken,
+    messages: PODCAST_TOKEN_MESSAGES,
+  });
 
   const fallbackOrigin =
     typeof window !== 'undefined' && window.location.origin
@@ -318,22 +246,11 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     [baseFeedUrl, selectedKinds]
   );
 
-  const handleCopyLink = async (): Promise<void> => {
-    try {
-      await navigator.clipboard?.writeText(httpsUrl);
-      setCopied(true);
-      setStatusMessage('Podcast subscription link copied to clipboard.');
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopied(false);
-      }, 1800);
-    } catch {
-      setStatusMessage('Select the link field to copy your subscription URL.');
-    }
-  };
+  const { copied, handleCopyLink } = useCopyFeedLink(
+    httpsUrl,
+    'Podcast subscription link copied to clipboard.',
+    setStatusMessage
+  );
 
   const privacyNoticeText = computePrivacyNoticeText(effectivePrivate);
   const feedReady =

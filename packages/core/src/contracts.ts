@@ -179,6 +179,21 @@ export interface EntityReadStore {
    */
   isMediaUrlLinkedToLivingPerson?(mediaUrl: string, livingPersonIds: ReadonlySet<string>): Promise<boolean>;
   /**
+   * Batch-checks which URLs in `mediaUrls` (normalized across `/media/<key>`, `media/<key>`,
+   * bare `<key>`, and `/sources/<key>` / `sources/<key>`) are referenced by any active or
+   * soft-deleted `media` entity, active or historical `person.portrait_url` / `thumb_url`,
+   * or media-linked event participant belonging to a currently living person.
+   *
+   * Returns the set of normalized canonical URLs (`/media/...` or `/sources/...`) linked to a
+   * living person, always failing closed on malformed `media` or `event` payloads. When
+   * `livingPersonIds` is omitted, implementations resolve current effective living people
+   * (optionally in the same storage batch as the indexed media URL lookup).
+   */
+  findMediaUrlsLinkedToLiving?(
+    mediaUrls: readonly string[],
+    livingPersonIds?: ReadonlySet<string>
+  ): Promise<ReadonlySet<string>>;
+  /**
    * Lists active (non-deleted) `media` entities with `kind === 'portrait'` linked to `personId`
    * via `person_id` or `person_ids[]`. Raw store output; callers must enforce living-person privacy.
    */

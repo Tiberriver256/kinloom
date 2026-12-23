@@ -17,16 +17,15 @@ import {
   formatVolumeRoman,
   renderKinloomMarkPaths,
 } from '@kinloom/core';
+import { sanitizeNarrativeProseJargon, stripRawArchivalJargon } from './bookArchivalText.js';
+import { formatDisplayRegisterNumber } from './bookPersonFormatting.js';
 import {
   formatBindingProse,
-  formatDisplayRegisterNumber,
   formatPaperStockProse,
   pluralize,
-  sanitizeNarrativeProseJargon,
-  stripRawArchivalJargon,
   toRomanLower,
   typographize,
-} from './bookFormatting.js';
+} from './bookTypography.js';
 import {
   BOOK_TRIM_PRESETS,
   computeCoverDimensionsOffline,

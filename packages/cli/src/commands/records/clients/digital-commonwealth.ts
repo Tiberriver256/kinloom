@@ -1,22 +1,23 @@
 import { CliValidationError } from '../../../errors.js';
 import {
   type CommandParseSpec,
+  endYearOptionSpec,
   formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSearchQuery,
   resolveSubcommandAlias,
+  startYearOptionSpec,
   validateYearStringOption,
 } from '../runtime/args.js';
-import {
-  DEFAULT_USER_AGENT,
-  httpRequest,
-  looksLikeHtmlErrorPage,
-  type UrlSecurityPolicy,
-} from '../runtime/http.js';
+import { fetchRecordJson, type UrlSecurityPolicy } from '../runtime/http.js';
 import { handleRecordCommandError, hasControlChar, isPlainRecord } from '../runtime/primitives.js';
 import {
   emitJsonStdout,
@@ -80,7 +81,7 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'county',
     kind: 'string',
@@ -95,45 +96,14 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'PLACE',
     help: 'City, town, or geographic place facet filter (e.g. Boston, Salem).',
   },
-  {
-    key: 'startYear',
-    kind: 'string',
-    flags: ['--start-year', '--from'],
-    metavar: 'YYYY',
-    help: 'Start year filter (4 digits).',
-  },
-  {
-    key: 'endYear',
-    kind: 'string',
-    flags: ['--end-year', '--to'],
-    metavar: 'YYYY',
-    help: 'End year filter (4 digits).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum items to return per page (1..100, default: 10).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  startYearOptionSpec(),
+  endYearOptionSpec(),
+  limitOptionSpec({ help: 'Maximum items to return per page (1..100, default: 10).' }),
+  pageOptionSpec(),
+  jsonOptionSpec(),
 ];
 
-const ITEM_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
-];
+const ITEM_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec()];
 
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
 const ITEM_SPEC: CommandParseSpec = { options: ITEM_OPTIONS, allowPositionals: true };
@@ -394,39 +364,24 @@ export function parseDigitalCommonwealthItemJson(
   };
 }
 
-function parseJsonResponseBytes(bytes: Buffer, url: string, status: number): unknown {
-  if (looksLikeHtmlErrorPage(bytes)) {
-    throw new RecordRuntimeError(
-      `Expected JSON from Digital Commonwealth (${url}), but received an HTML page (HTTP ${status}).`
-    );
-  }
-  try {
-    return JSON.parse(bytes.toString('utf8')) as unknown;
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    throw new RecordRuntimeError(`Invalid JSON from Digital Commonwealth (${url}): ${message}`);
-  }
-}
-
 async function runDcSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom digital-commonwealth search [QUERY...] [--query Q] [--county NAME] [--place NAME] [--start-year YYYY] [--end-year YYYY] [--limit N] [--page N] [--json]',
-          summary: 'Search Massachusetts Digital Commonwealth JSON API.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage:
+        'kinloom digital-commonwealth search [QUERY...] [--query Q] [--county NAME] [--place NAME] [--start-year YYYY] [--end-year YYYY] [--limit N] [--page N] [--json]',
+      summary: 'Search Massachusetts Digital Commonwealth JSON API.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(
     parsed.positionals,
@@ -461,23 +416,10 @@ async function runDcSearch(
     formatJson: false,
   });
 
-  const resp = await httpRequest(apiUrl, {
-    userAgent: DEFAULT_USER_AGENT,
-    headers: { Accept: 'application/json' },
+  const { data: jsonData } = await fetchRecordJson(apiUrl, ctx, {
+    label: 'Digital Commonwealth',
     urlPolicy: DIGITAL_COMMONWEALTH_POLICY,
-    maxAttempts: 3,
-    rejectAntiBotChallenge: true,
-    throwOnHttpError: false,
-    fetchImpl: ctx.fetchImpl,
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
   });
-
-  if (resp.status < 200 || resp.status >= 300) {
-    throw new RecordRuntimeError(`Digital Commonwealth returned HTTP ${resp.status} for ${apiUrl}`);
-  }
-
-  const jsonData = parseJsonResponseBytes(resp.bytes, resp.url, resp.status);
   const searchResult = parseDigitalCommonwealthSearchJson(jsonData, limit);
 
   if (asJson) {
@@ -512,44 +454,28 @@ async function runDcSearch(
 }
 
 async function runDcItem(argv: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ITEM_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom digital-commonwealth item <ID_OR_URL> [--json]',
-          summary: 'Fetch full item metadata from Digital Commonwealth JSON API.',
-          options: ITEM_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    ITEM_SPEC,
+    {
+      usage: 'kinloom digital-commonwealth item <ID_OR_URL> [--json]',
+      summary: 'Fetch full item metadata from Digital Commonwealth JSON API.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const itemId = validateDigitalCommonwealthItemId(parsed.positionals[0] ?? '');
   const asJson = getBooleanOption(parsed, 'asJson');
   const apiUrl = buildDigitalCommonwealthItemUrl(itemId, true);
 
-  const resp = await httpRequest(apiUrl, {
-    userAgent: DEFAULT_USER_AGENT,
-    headers: { Accept: 'application/json' },
+  const { data: jsonData } = await fetchRecordJson(apiUrl, ctx, {
+    label: 'Digital Commonwealth item lookup',
     urlPolicy: DIGITAL_COMMONWEALTH_POLICY,
-    maxAttempts: 3,
-    rejectAntiBotChallenge: true,
-    throwOnHttpError: false,
-    fetchImpl: ctx.fetchImpl,
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
   });
-
-  if (resp.status < 200 || resp.status >= 300) {
-    throw new RecordRuntimeError(
-      `Digital Commonwealth item lookup returned HTTP ${resp.status} for ${apiUrl}`
-    );
-  }
-
-  const jsonData = parseJsonResponseBytes(resp.bytes, resp.url, resp.status);
   const item = parseDigitalCommonwealthItemJson(jsonData, itemId);
 
   if (asJson) {
