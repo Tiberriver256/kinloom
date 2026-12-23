@@ -68,51 +68,56 @@ const TINY_PNG_BYTES = Buffer.from(
 
 describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)', () => {
   it('skips rebuild cleanly when server /build-check reports up_to_date (both --json and human stdout)', async () => {
-    const stdout: string[] = [];
-    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith('/build-check')) {
-        return new Response(
-          JSON.stringify({
-            needsRebuild: false,
-            reason: 'up_to_date',
-            currentContentHash: 'sha256:abc1234567890def',
-            publishedContentHash: 'sha256:abc1234567890def',
-            engineVersion: '2.0.0',
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } }
-        );
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    }) as unknown as typeof fetch;
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-skip-'));
+    try {
+      const stdout: string[] = [];
+      const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith('/build-check')) {
+          return new Response(
+            JSON.stringify({
+              needsRebuild: false,
+              reason: 'up_to_date',
+              currentContentHash: 'sha256:abc1234567890def',
+              publishedContentHash: 'sha256:abc1234567890def',
+              engineVersion: '2.0.0',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
 
-    const typstCompile = vi.fn();
-    const plugin = createBookPublishingCliPlugin({ typstCompile });
-    const cmd = (plugin.commands ?? [])[0]!;
-    const code = await cmd.run(
-      ['publish', '--site-url', 'https://archive.example', '--token', 'secret-ci-token', '--json'],
-      {
-        cwd: tmpdir(),
-        io: { stdout: (l) => stdout.push(l), stderr: () => {} },
-        fetchImpl,
-      }
-    );
+      const typstCompile = vi.fn();
+      const plugin = createBookPublishingCliPlugin({ typstCompile });
+      const cmd = (plugin.commands ?? [])[0]!;
+      const code = await cmd.run(
+        ['publish', '--site-url', 'https://archive.example', '--token', 'secret-ci-token', '--json'],
+        {
+          cwd: workDir,
+          io: { stdout: (l) => stdout.push(l), stderr: () => {} },
+          fetchImpl,
+        }
+      );
 
-    expect(code).toBe(EXIT_OK);
-    expect(typstCompile).not.toHaveBeenCalled();
-    expect(JSON.parse(stdout.join(''))).toMatchObject({ skipped: true, reason: 'up_to_date' });
+      expect(code).toBe(EXIT_OK);
+      expect(typstCompile).not.toHaveBeenCalled();
+      expect(JSON.parse(stdout.join(''))).toMatchObject({ skipped: true, reason: 'up_to_date' });
 
-    const humanOut: string[] = [];
-    const humanCode = await cmd.run(
-      ['publish', '--site-url', 'https://archive.example', '--token', 'secret-ci-token'],
-      {
-        cwd: tmpdir(),
-        io: { stdout: (l) => humanOut.push(l), stderr: () => {} },
-        fetchImpl,
-      }
-    );
-    expect(humanCode).toBe(EXIT_OK);
-    expect(humanOut.join('\n')).toContain('Books are already up to date');
+      const humanOut: string[] = [];
+      const humanCode = await cmd.run(
+        ['publish', '--site-url', 'https://archive.example', '--token', 'secret-ci-token'],
+        {
+          cwd: workDir,
+          io: { stdout: (l) => humanOut.push(l), stderr: () => {} },
+          fetchImpl,
+        }
+      );
+      expect(humanCode).toBe(EXIT_OK);
+      expect(humanOut.join('\n')).toContain('Books are already up to date');
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
   });
 
   it('polls /build-check, stages remote raster/SVG media, compiles Portrait + Landscape PDFs and EPUB, and uploads to /artifacts/publish', async () => {
