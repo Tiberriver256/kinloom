@@ -56,12 +56,12 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await expect(card).toBeVisible();
     await expect(card).toContainText('Reader guide');
 
-    // Mobile Archive Menu contains Guide & Tutorials controls and opens real interactive TutorialModal
+    // Mobile Archive Menu contains Guide controls and opens real interactive TutorialModal
     await page.getByRole('button', { name: 'Archive menu' }).click();
-    await expect(page.getByRole('button', { name: 'Interactive Tutorials' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Archive Guide' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Getting Started Checklist' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Keyboard Shortcuts' })).toBeVisible();
-    await page.getByRole('button', { name: 'Interactive Tutorials' }).click();
+    await page.getByRole('button', { name: 'Archive Guide' }).click();
 
     const tutorialModal = page.getByTestId('tutorial-modal');
     await expect(tutorialModal).toBeVisible();
@@ -324,8 +324,12 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       expect(after.filterBarTop, `IndexFilterBar shift at ${vp.name}`).toBe(before.filterBarTop);
       expect(after.samuelTop, `Samuel Lincoln shift at ${vp.name}`).toBe(before.samuelTop);
 
-      // Verify backdrop click outside the right-aligned drawer closes it cleanly
-      await page.mouse.click(8, Math.round(vp.height / 2));
+      // Verify closing the drawer cleanly: full-width mobile drawer uses Collapse; right-aligned desktop/tablet closes on backdrop click
+      if (vp.isMobile) {
+        await drawer.getByRole('button', { name: 'Collapse' }).click();
+      } else {
+        await page.mouse.click(8, Math.round(vp.height / 2));
+      }
       await expect(drawer).toHaveCount(0);
       await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Reader guide');
 

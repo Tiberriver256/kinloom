@@ -210,7 +210,7 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(topBarCss).not.toContain('inset: 52px 0 0 0;');
   });
 
-  it('omits persistent badge on desktop Guide trigger while retaining completion count inside Interactive Tutorials menu item', () => {
+  it('omits persistent badge on desktop Guide trigger while retaining completion count inside Archive Guide menu item', () => {
     const { siteConfig, bundle } = createFixture();
     const container = mountEl(
       <MemoryRouter initialEntries={['/']}>
@@ -232,7 +232,7 @@ describe('Compact archive headers and top bar disclosures', () => {
     });
     const tutorialsItem = Array.from(
       container.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')
-    ).find((el) => el.textContent?.includes('Interactive Tutorials'));
+    ).find((el) => el.textContent?.includes('Archive Guide'));
     expect(tutorialsItem).toBeDefined();
     expect(tutorialsItem?.querySelector('.topbar-guide-badge')?.textContent?.trim()).toMatch(/^\d+\/\d+$/);
   });

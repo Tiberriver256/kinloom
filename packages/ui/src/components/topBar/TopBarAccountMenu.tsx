@@ -348,7 +348,7 @@ const KeyboardPreferencesGroup: React.FC<{
   }
 
   return (
-    <li>
+    <li className={cx(topBarStyles, 'topbar-shortcuts-item')}>
       <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
       <div
         className={cx(wikiChromeStyles, 'topbar-menu-group')}
@@ -390,10 +390,10 @@ const MobileGuideMenuSection: React.FC<{
     <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
     <div className={cx(wikiChromeStyles, 'topbar-menu-group')} role="group" aria-label="Guide and help">
       <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
-        Guide &amp; Tutorials
+        Guide
       </div>
       <button type="button" className={cx(wikiChromeStyles, 'topbar-account-item')} onClick={onOpenGuide}>
-        Interactive Tutorials
+        Archive Guide
       </button>
       <button type="button" className={cx(wikiChromeStyles, 'topbar-account-item')} onClick={onOpenChecklist}>
         Getting Started Checklist

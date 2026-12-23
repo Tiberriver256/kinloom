@@ -1,4 +1,7 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   type AdminDataSource,
   type ArchiveBundle,
@@ -577,12 +580,12 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       findButtonByText(secondMount.container, 'Close')?.click();
     });
 
-    // Open Interactive Tutorials modal via Guide menu and mark chapter complete
+    // Open Archive Guide modal via Guide menu and mark chapter complete
     await act(async () => {
       findButtonByText(secondMount.container, 'Guide')?.click();
     });
     await act(async () => {
-      findButtonByText(secondMount.container, 'Interactive Tutorials')?.click();
+      findButtonByText(secondMount.container, 'Archive Guide')?.click();
     });
     expect(await waitForLazyText(secondMount.container, 'Kinloom Archive Guide')).toBe(true);
     await act(async () => {
@@ -680,7 +683,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       findButtonByText(mounted.container, 'Guide')?.click();
     });
     await act(async () => {
-      findButtonByText(mounted.container, 'Interactive Tutorials')?.click();
+      findButtonByText(mounted.container, 'Archive Guide')?.click();
     });
     expect(launcherSpy).toHaveBeenCalledTimes(1);
 
@@ -1169,5 +1172,20 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(fetched.is_first_login).toBe(false);
     const patched = await httpDs.updateOnboardingState({ complete_step_ids: ['core:viewer:open-tree'] });
     expect(patched.state.completed_step_ids).toEqual(['core:viewer:open-tree']);
+  });
+
+  it('hides the drawer Esc keycap on narrow and coarse-pointer viewports and expands the mobile drawer to 100vw', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const checklistCss = readFileSync(resolve(here, 'OnboardingChecklistCard.module.css'), 'utf8');
+
+    expect(checklistCss).toMatch(
+      /@media \(max-width:\s*768px\)\s*\{[\s\S]*?\.onboarding-drawer-dialog\s*\{[^}]*width:\s*100vw;[^}]*max-width:\s*100vw;[^}]*border-left:\s*none;/
+    );
+    expect(checklistCss).toMatch(
+      /@media \(max-width:\s*768px\)\s*\{[\s\S]*?\.onboarding-drawer-close-btn :global\(\.kl-kbd\)\s*\{\s*display:\s*none;\s*\}/
+    );
+    expect(checklistCss).toMatch(
+      /@media \(pointer:\s*coarse\)\s*\{[\s\S]*?\.onboarding-drawer-close-btn :global\(\.kl-kbd\)\s*\{\s*display:\s*none;\s*\}/
+    );
   });
 });
