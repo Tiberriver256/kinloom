@@ -5,7 +5,6 @@ export {
   renderHighlightedTextNodes,
 } from './AnnotatedTextRegion.js';
 export { CopyThreadLinkButton, type CopyThreadLinkButtonProps } from './CopyThreadLinkButton.js';
-export { DiscussionCalloutBar } from './DiscussionCalloutBar.js';
 export { DiscussionMarginRail } from './DiscussionMarginRail.js';
 export { DiscussionMobileSheet, type DiscussionMobileSheetProps } from './DiscussionMobileSheet.js';
 export {

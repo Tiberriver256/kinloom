@@ -15,71 +15,8 @@
   border: 0;
 }
 
-/* Quiet single-line Reading Mode / Discussion Mode Callout Bar */
-.discussion-callout-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  margin: 12px 0 18px;
-  padding: 10px 14px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border-decorative);
-  border-radius: var(--radius-md);
-  color: var(--text-primary);
-  box-sizing: border-box;
-  max-width: 100%;
-}
-
-.discussion-callout-bar-active {
-  background: var(--surface-card);
-  border-color: var(--border-control);
-  box-shadow: var(--shadow-card);
-}
-
-.discussion-callout-copy {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-  flex: 1 1 220px;
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  line-height: 1.45;
-}
-
-.discussion-callout-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  background: var(--badge-memory-bg);
-  color: var(--badge-memory-fg);
-  border: 1px solid var(--border-control);
-  white-space: nowrap;
-}
-
-.discussion-callout-summary {
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
 .discussion-callout-hint {
   color: var(--text-secondary);
-}
-
-.discussion-callout-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  flex: 0 0 auto;
 }
 
 .discussion-toggle-btn {
@@ -1318,10 +1255,6 @@ button.discussion-kind-chip:focus-visible {
   .discussion-popover-btn,
   .discussion-section-comment-btn {
     min-height: var(--control-height-touch);
-  }
-
-  .discussion-callout-bar {
-    padding: 10px 12px;
   }
 }
 
