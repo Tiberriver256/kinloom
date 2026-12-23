@@ -606,6 +606,85 @@ const jsonLdTag = renderJsonLdScriptTag(
 console.log(indexableCount, sitemapXml.includes('/person/sidney-jones'), canonicalTag, jsonLdTag);
 ```
 
+## Inline document strips in narratives
+
+The inline media strip module (`packages/core/src/inlineMediaStrip.ts`) provides zero-Zod parsing, privacy-safe resolution, plain-text stripping, and archive validation for standalone `[[media:...]]` directives in narrative Markdown.
+
+> **Warning:** `resolveInlineMediaStrip()` enforces fail-closed living-person privacy checks on both raw and pre-filtered archive collections. It returns `null` when the media item is missing, is not a previewable raster image, or is linked via `person_id` or `person_ids` to any living person (`is_living: true` or redacted `'Living'` name) in `peopleById`.
+
+| Function | Signature summary | Description |
+| --- | --- | --- |
+| `parseInlineMediaStripLine` | `(line: string) => ParsedInlineMediaStrip \| null` | Parses one trimmed standalone `[[media:...]]` line across all six directive forms, returning `null` for non-matching lines or out-of-bounds `@x,y,w,h` boxes. |
+| `extractInlineMediaStrips` | `(markdown: string) => ParsedInlineMediaStrip[]` | Extracts every valid standalone `[[media:...]]` directive in reading order while skipping triple-backtick fenced code blocks. |
+| `stripInlineMediaStripDirectives` | `(markdown: string) => string` | Removes standalone `[[media:...]]` lines outside fenced code blocks so plain-text transcripts, podcast descriptions, and audio scripts never expose raw directive syntax. |
+| `resolveInlineMediaStrip` | `(strip: ParsedInlineMediaStrip, options: ResolveInlineMediaStripOptions) => ResolvedInlineMediaStrip \| null` | Resolves a parsed strip against `mediaById` or `mediaItems`, enforces fail-closed living-person privacy checks via `peopleById`, matches callout or custom `bbox` crops, and resolves caption fallback order. |
+| `validateNarrativeInlineMediaStrips` | `(narratives, knownMediaIds, mediaById?) => string[]` | Validates standalone `[[media:...]]` directives across narratives for malformed syntax, unknown `mediaId`, and unknown `#calloutId` references. |
+
+### Parsing, validating, and resolving inline document strips
+
+Parse narrative Markdown, validate references, resolve a privacy-safe strip, and strip directives for plain-text output:
+
+```ts kinloom-check
+import {
+  extractInlineMediaStrips,
+  MediaItemSchema,
+  parseInlineMediaStripLine,
+  RawPersonSchema,
+  resolveInlineMediaStrip,
+  stripInlineMediaStripDirectives,
+  validateNarrativeInlineMediaStrips,
+} from '@kinloom/core';
+
+const mediaItem = MediaItemSchema.parse({
+  id: 'med_1880_census',
+  kind: 'record_scan',
+  person_id: 'p_sidney',
+  file: '/media/scans/1880-census-sheet-4.jpg',
+  caption: '1880 U.S. Federal Census, Sheet 4',
+  callouts: [
+    {
+      id: 'row-12',
+      label: 'Line 12',
+      note: 'Sidney Jones household entry on line 12',
+      bbox: [0.05, 0.42, 0.9, 0.08],
+    },
+  ],
+});
+
+const sidney = RawPersonSchema.parse({
+  id: 'p_sidney',
+  slug: 'sidney-jones',
+  full_name: 'Sidney Jones',
+  given_name: 'Sidney',
+  surname: 'Jones',
+  is_living: false,
+  birth_edtf: '1855',
+  death_edtf: '1928',
+});
+
+const bodyMd = [
+  'The 1880 federal census records the household on Sheet 4.',
+  '',
+  '[[media:med_1880_census#row-12|Line 12 of the 1880 census]]',
+].join('\n');
+
+const single = parseInlineMediaStripLine('[[media:med_1880_census@0.05,0.42,0.9,0.08]]');
+const strips = extractInlineMediaStrips(bodyMd);
+const mediaById = new Map([[mediaItem.id, mediaItem]]);
+const peopleById = new Map([[sidney.id, sidney]]);
+const errors = validateNarrativeInlineMediaStrips(
+  [{ id: 'nar_sidney', body_md: bodyMd }],
+  new Set([mediaItem.id]),
+  mediaById
+);
+const resolved = strips[0]
+  ? resolveInlineMediaStrip(strips[0], { mediaById, peopleById })
+  : null;
+const plainText = stripInlineMediaStripDirectives(bodyMd);
+
+console.log(Boolean(single), errors.length, resolved?.caption, plainText.includes('[[media:'));
+```
+
 ## Related topics
 
 - [Kinloom architecture](architecture.md) for workspace boundaries across `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, and `@kinloom/cli`.
