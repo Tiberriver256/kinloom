@@ -1188,4 +1188,446 @@ describe('epubVolumePlanner: byte-budgeted multi-volume EPUB planning & emission
     });
     expect(nudgePlanR2L.personVolumeMap['n2']).toBe(nudgePlanR2L.personVolumeMap['n3']);
   });
+
+  it('matches reference full-bucket calculations bit-for-bit across chapter and unit packing edge cases', () => {
+    const sharedHash = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const plateSharedHash = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+
+    const makeRichPerson = (
+      idx: number,
+      opts?: {
+        readonly spouseId?: string;
+        readonly spouseName?: string;
+        readonly isInlinePartner?: boolean;
+        readonly partnerOfPersonId?: string;
+        readonly portraitFile?: string;
+        readonly exhibitFiles?: readonly string[];
+        readonly placeId?: string;
+      }
+    ): BookIrPersonDossier =>
+      makeDossier({
+        id: `rp-${idx}`,
+        name: `Alder Subject ${idx}`,
+        birthYear: 1820 + idx * 2,
+        deathYear: 1890 + idx * 2,
+        registerNumber: String(idx),
+        portraitFile: opts?.portraitFile ?? `/media/rp-${idx}.jpg`,
+        ...(opts?.exhibitFiles ? { exhibitFiles: opts.exhibitFiles } : {}),
+        ...(opts?.spouseId ? { spouseId: opts.spouseId } : {}),
+        ...(opts?.spouseName ? { spouseName: opts.spouseName } : {}),
+        ...(opts?.isInlinePartner ? { isInlinePartner: opts.isInlinePartner } : {}),
+        ...(opts?.partnerOfPersonId ? { partnerOfPersonId: opts.partnerOfPersonId } : {}),
+        placeId: opts?.placeId ?? `pl-${idx % 4}`,
+        placeName: `Town ${idx % 4}`,
+        citationIndices: [1 + (idx % 3)],
+      });
+
+    // Reference full-bucket byte calculator mirroring the original scan-all algorithm
+    const computeReferenceBucketEstimate = (
+      ir: BookIntermediateRepresentation,
+      personIdsInBucket: readonly string[],
+      isFirstVolume: boolean,
+      mediaBytesByFile: Readonly<
+        Record<string, number | { readonly bytes: number; readonly sha256?: string }>
+      >
+    ): {
+      readonly totalBytes: number;
+      readonly mediaBytes: number;
+      readonly textBytes: number;
+      readonly uniqueMediaCount: number;
+    } => {
+      const personById = new Map<string, BookIrPersonDossier>();
+      for (const vol of ir.volumes) {
+        for (const ch of vol.chapters) {
+          for (const p of ch.people) personById.set(p.id, p);
+        }
+      }
+      const personIdSet = new Set(personIdsInBucket);
+      const placeIdSet = new Set<string>();
+      const mediaByKey = new Map<string, number>();
+
+      const addFile = (file: string | undefined): void => {
+        if (!file) return;
+        const entry = mediaBytesByFile[file];
+        const bytes =
+          typeof entry === 'number'
+            ? Math.max(0, Math.round(entry))
+            : entry
+              ? Math.max(0, Math.round(entry.bytes))
+              : 180 * 1024;
+        if (bytes <= 0) return;
+        const key = typeof entry === 'object' && entry.sha256 ? `sha256:${entry.sha256}` : `file:${file}`;
+        if (!mediaByKey.has(key)) mediaByKey.set(key, bytes);
+      };
+
+      let textBytes = 190 * 1024; // FIXED_EPUB_CHROME_BYTES (no SVGs in this fixture)
+      for (const pid of personIdsInBucket) {
+        const p = personById.get(pid)!;
+        let rawChars = p.displayName.length + p.lifespan.length;
+        for (const blk of p.narrativeBlocks ?? []) rawChars += blk.plainText.length;
+        for (const para of p.biographyParagraphs) rawChars += para.length;
+        for (const ev of p.events) {
+          rawChars +=
+            (ev.titleLabel?.length ?? 0) + (ev.description?.length ?? 0) + (ev.placeName?.length ?? 0) + 64;
+        }
+        for (const ex of p.inlineExhibits ?? []) {
+          rawChars += ex.caption.length + ex.provenanceLine.length + 80;
+        }
+        textBytes += Math.round(
+          2_200 + rawChars * 0.42 + p.events.length * 140 + p.citationIndices.length * 130
+        );
+
+        if (p.portraitFile) addFile(p.portraitFile);
+        for (const ex of p.inlineExhibits ?? []) addFile(ex.file);
+        for (const plate of p.personExhibitionPlates ?? []) addFile(plate.file);
+
+        for (const pl of p.vitalPlaceIds ?? []) placeIdSet.add(pl);
+        for (const ev of p.events) {
+          for (const pl of ev.placeIds ?? []) placeIdSet.add(pl);
+        }
+        for (const blk of p.narrativeBlocks ?? []) {
+          for (const pl of blk.mentionedPlaceIds ?? []) placeIdSet.add(pl);
+        }
+      }
+
+      if (ir.frontispiece?.file) {
+        const linked = ir.frontispiece.linkedPersonId;
+        if ((linked && personIdSet.has(linked)) || (!linked && isFirstVolume)) {
+          addFile(ir.frontispiece.file);
+        }
+      }
+
+      for (const vol of ir.volumes) {
+        for (const card of vol.galleryPlates ?? []) {
+          const mentioned = card.mentionedPersonIds ?? [];
+          const inVol = mentioned.length > 0 ? mentioned.some((pid) => personIdSet.has(pid)) : isFirstVolume;
+          if (inVol) {
+            addFile(card.file);
+            textBytes += 260;
+          }
+        }
+      }
+
+      for (const gaz of ir.gazetteer) {
+        const linkedToVol =
+          placeIdSet.has(gaz.id) || (gaz.linkedPersonIds ?? []).some((pid) => personIdSet.has(pid));
+        if (linkedToVol) {
+          addFile(gaz.thumbnailFile);
+          textBytes += 220 + (gaz.summary?.length ?? 0) * 0.42;
+        }
+      }
+
+      let mediaBytes = 0;
+      for (const b of mediaByKey.values()) mediaBytes += b;
+      const roundedText = Math.round(textBytes);
+      return {
+        totalBytes: mediaBytes + roundedText,
+        mediaBytes,
+        textBytes: roundedText,
+        uniqueMediaCount: mediaByKey.size,
+      };
+    };
+
+    // Scenario A: Chapter-boundary packing (Path 3a) with shared SHA-256 media, unattributed + shared plates,
+    // linked + unlinked frontispiece, and gazetteer entries with non-empty summaries
+    const chapterPeople = [
+      // Chapter 1: two people sharing same SHA-256 portrait + zero-byte exhibit
+      makeRichPerson(1, {
+        portraitFile: '/media/shared-a.jpg',
+        exhibitFiles: ['/media/zero.jpg'],
+        placeId: 'pl-0',
+      }),
+      makeRichPerson(2, {
+        portraitFile: '/media/shared-b.jpg',
+        placeId: 'pl-0',
+      }),
+      // Chapter 2: spouse pair sharing a gallery plate and gazetteer summary
+      makeRichPerson(3, {
+        spouseId: 'rp-4',
+        spouseName: 'Alder Subject 4',
+        placeId: 'pl-1',
+      }),
+      makeRichPerson(4, {
+        spouseId: 'rp-3',
+        spouseName: 'Alder Subject 3',
+        isInlinePartner: true,
+        partnerOfPersonId: 'rp-3',
+        placeId: 'pl-1',
+      }),
+      // Chapter 3 & 4: additional chapters forcing multi-volume packing
+      makeRichPerson(5, { placeId: 'pl-2' }),
+      makeRichPerson(6, { placeId: 'pl-3' }),
+      makeRichPerson(7, { placeId: 'pl-2' }),
+      makeRichPerson(8, { placeId: 'pl-3' }),
+    ];
+
+    const baseChapterIr = makeBookIr([
+      {
+        volumeNumber: 1,
+        chapters: [
+          { id: 'ch-1', number: 1, title: 'Chapter 1', people: chapterPeople.slice(0, 2) },
+          { id: 'ch-2', number: 2, title: 'Chapter 2', people: chapterPeople.slice(2, 4) },
+          { id: 'ch-3', number: 3, title: 'Chapter 3', people: chapterPeople.slice(4, 6) },
+          { id: 'ch-4', number: 4, title: 'Chapter 4', people: chapterPeople.slice(6, 8) },
+        ],
+      },
+    ]);
+
+    const richIr: BookIntermediateRepresentation = {
+      ...baseChapterIr,
+      frontispiece: {
+        mediaId: 'front-unlinked',
+        file: '/media/frontispiece.jpg',
+        caption: 'Unlinked frontispiece',
+        metaParts: ['1880'],
+        maxWidthIn: 5,
+      },
+      volumes: baseChapterIr.volumes.map((v) => ({
+        ...v,
+        galleryPlates: [
+          {
+            plateNumber: 1,
+            mediaId: 'gp-unattr',
+            file: '/media/gp-unattr.jpg',
+            title: 'Unattributed Homestead',
+            context: 'Volume 1 only',
+            metaLine: '1875',
+            rightsLine: 'Public domain',
+          },
+          {
+            plateNumber: 2,
+            mediaId: 'gp-shared-ch2',
+            file: '/media/gp-shared.jpg',
+            title: 'Shared Couple Plate',
+            context: 'Mentioned by both spouses',
+            metaLine: '1888',
+            rightsLine: 'Public domain',
+            mentionedPersonIds: ['rp-3', 'rp-4', 'rp-3'],
+          },
+          {
+            plateNumber: 3,
+            mediaId: 'gp-dedupe-ch3',
+            file: '/media/gp-shared-copy.jpg',
+            title: 'Duplicate Hash Plate',
+            context: 'Same SHA-256 as plate 2',
+            metaLine: '1890',
+            rightsLine: 'Public domain',
+            mentionedPersonIds: ['rp-4', 'rp-5'],
+          },
+        ],
+      })),
+      gazetteer: baseChapterIr.gazetteer.map((g, idx) => ({
+        ...g,
+        summary: `Historical gazetteer summary ${idx} with odd length ${'x'.repeat(idx * 7 + 3)}.`,
+        linkedPersonIds: idx === 0 ? ['rp-1', 'rp-2', 'rp-5'] : g.linkedPersonIds,
+      })),
+    };
+
+    const mediaBytesByFile: Record<string, number | { readonly bytes: number; readonly sha256?: string }> = {
+      '/media/shared-a.jpg': { bytes: 800_000, sha256: sharedHash },
+      '/media/shared-b.jpg': { bytes: 800_000, sha256: sharedHash },
+      '/media/zero.jpg': 0,
+      '/media/rp-3.jpg': 700_000,
+      '/media/rp-4.jpg': 750_000,
+      '/media/rp-5.jpg': 900_000,
+      '/media/rp-6.jpg': 950_000,
+      '/media/rp-7.jpg': 850_000,
+      '/media/rp-8.jpg': 880_000,
+      '/media/frontispiece.jpg': 300_000,
+      '/media/gp-unattr.jpg': 200_000,
+      '/media/gp-shared.jpg': { bytes: 250_000, sha256: plateSharedHash },
+      '/media/gp-shared-copy.jpg': { bytes: 250_000, sha256: plateSharedHash },
+      '/media/place-pl-0.jpg': 90_000,
+      '/media/place-pl-1.jpg': 95_000,
+      '/media/place-pl-2.jpg': 100_000,
+      '/media/place-pl-3.jpg': 105_000,
+    };
+
+    // Path 3a: every chapter fits <= maxBytes (3 MiB), total > maxBytes
+    const chapterPlan = planEpubVolumes(richIr, {
+      mediaBytesByFile,
+      maxBytes: 3 * 1024 * 1024,
+    });
+    expect(chapterPlan.totalVolumes).toBeGreaterThanOrEqual(2);
+    let expectedTotal = 0;
+    for (const vol of chapterPlan.volumes) {
+      const ref = computeReferenceBucketEstimate(
+        richIr,
+        vol.personIds,
+        vol.volumeNumber === 1,
+        mediaBytesByFile
+      );
+      expect(vol.estimatedBytes).toBe(ref.totalBytes);
+      expect(vol.estimatedMediaBytes).toBe(ref.mediaBytes);
+      expect(vol.estimatedTextBytes).toBe(ref.textBytes);
+      expect(vol.uniqueMediaCount).toBe(ref.uniqueMediaCount);
+      expectedTotal += ref.totalBytes;
+    }
+    expect(chapterPlan.totalEstimatedBytes).toBe(expectedTotal);
+
+    // Scenario B: Single large chapter forcing Path 3b atomic-unit packing with linked frontispiece
+    const singleChapterIr: BookIntermediateRepresentation = {
+      ...richIr,
+      frontispiece: {
+        mediaId: 'front-linked',
+        file: '/media/frontispiece.jpg',
+        caption: 'Linked frontispiece',
+        metaParts: ['1895'],
+        linkedPersonId: 'rp-6',
+        maxWidthIn: 5,
+      },
+      volumes: [
+        {
+          ...richIr.volumes[0]!,
+          chapters: [{ id: 'ch-all', number: 1, title: 'All Generations', people: chapterPeople }],
+        },
+      ],
+    };
+
+    const unitPlan = planEpubVolumes(singleChapterIr, {
+      mediaBytesByFile,
+      maxBytes: 2_600_000,
+    });
+    expect(unitPlan.totalVolumes).toBeGreaterThanOrEqual(3);
+    // Spouse pair rp-3 & rp-4 must stay together
+    expect(unitPlan.personVolumeMap['rp-3']).toBe(unitPlan.personVolumeMap['rp-4']);
+    let expectedUnitTotal = 0;
+    for (const vol of unitPlan.volumes) {
+      const ref = computeReferenceBucketEstimate(
+        singleChapterIr,
+        vol.personIds,
+        vol.volumeNumber === 1,
+        mediaBytesByFile
+      );
+      expect(vol.estimatedBytes).toBe(ref.totalBytes);
+      expect(vol.estimatedMediaBytes).toBe(ref.mediaBytes);
+      expect(vol.estimatedTextBytes).toBe(ref.textBytes);
+      expect(vol.uniqueMediaCount).toBe(ref.uniqueMediaCount);
+      expectedUnitTotal += ref.totalBytes;
+    }
+    expect(unitPlan.totalEstimatedBytes).toBe(expectedUnitTotal);
+  });
+
+  it('scales linearly on large synthetic multi-volume archives without quadratic blowup', () => {
+    const buildArchive = (
+      personCount: number
+    ): {
+      readonly ir: BookIntermediateRepresentation;
+      readonly mediaBytesByFile: Record<string, number>;
+    } => {
+      const chapterSize = 50;
+      const placeCount = Math.max(20, Math.floor(personCount / 4));
+      const plateCount = Math.max(20, Math.floor(personCount / 3));
+      const mediaBytesByFile: Record<string, number> = {
+        '/media/frontispiece.jpg': 200_000,
+      };
+      const chapters: BookIrChapter[] = [];
+
+      for (let i = 0; i < personCount; i += chapterSize) {
+        const chNum = Math.floor(i / chapterSize) + 1;
+        const people: BookIrPersonDossier[] = [];
+        for (let j = i; j < Math.min(i + chapterSize, personCount); j += 1) {
+          const portrait = `/media/scale-p-${j}.jpg`;
+          mediaBytesByFile[portrait] = 600_000 + (j % 5) * 100_000;
+          const isSpouseFirst = j % 4 === 0 && j + 1 < personCount;
+          const isSpouseSecond = j % 4 === 1;
+          people.push(
+            makeDossier({
+              id: `sp-${j}`,
+              name: `Alder Scale ${j}`,
+              birthYear: 1840 + (j % 40),
+              deathYear: 1910 + (j % 40),
+              portraitFile: portrait,
+              placeId: `pl-${j % placeCount}`,
+              placeName: `Town ${j % placeCount}`,
+              ...(isSpouseFirst
+                ? { spouseId: `sp-${j + 1}`, spouseName: `Alder Scale ${j + 1}` }
+                : isSpouseSecond
+                  ? {
+                      spouseId: `sp-${j - 1}`,
+                      spouseName: `Alder Scale ${j - 1}`,
+                      isInlinePartner: true,
+                      partnerOfPersonId: `sp-${j - 1}`,
+                    }
+                  : {}),
+            })
+          );
+        }
+        chapters.push({ id: `ch-${chNum}`, number: chNum, title: `Chapter ${chNum}`, people });
+      }
+
+      const base = makeBookIr([{ volumeNumber: 1, chapters }]);
+      for (let p = 0; p < placeCount; p += 1) {
+        mediaBytesByFile[`/media/place-pl-${p}.jpg`] = 80_000;
+      }
+      const galleryPlates = Array.from({ length: plateCount }, (_, g) => {
+        const file = `/media/scale-plate-${g}.jpg`;
+        mediaBytesByFile[file] = 150_000;
+        return {
+          plateNumber: g + 1,
+          mediaId: `scale-gp-${g}`,
+          file,
+          title: `Synthetic Plate ${g + 1}`,
+          context: 'Synthetic benchmark plate',
+          metaLine: '1900',
+          rightsLine: 'Public domain',
+          mentionedPersonIds:
+            g % 25 === 0 ? [] : [`sp-${(g * 3) % personCount}`, `sp-${(g * 3 + 1) % personCount}`],
+        };
+      });
+
+      const ir: BookIntermediateRepresentation = {
+        ...base,
+        frontispiece: {
+          mediaId: 'scale-front',
+          file: '/media/frontispiece.jpg',
+          caption: 'Synthetic Frontispiece',
+          metaParts: ['1890'],
+          maxWidthIn: 5,
+        },
+        volumes: base.volumes.map((v) => ({ ...v, galleryPlates })),
+        gazetteer: base.gazetteer.map((g, idx) => ({
+          ...g,
+          summary: `Historical gazetteer entry ${idx} for synthetic scaling verification.`,
+        })),
+      };
+
+      return { ir, mediaBytesByFile };
+    };
+
+    const measureMedianMs = (
+      ir: BookIntermediateRepresentation,
+      mediaBytesByFile: Record<string, number>,
+      maxBytes: number
+    ): { readonly medianMs: number; readonly plan: ReturnType<typeof planEpubVolumes> } => {
+      // Warmup
+      let plan = planEpubVolumes(ir, { mediaBytesByFile, maxBytes });
+      const samples: number[] = [];
+      for (let r = 0; r < 5; r += 1) {
+        const start = performance.now();
+        plan = planEpubVolumes(ir, { mediaBytesByFile, maxBytes });
+        samples.push(performance.now() - start);
+      }
+      samples.sort((a, b) => a - b);
+      return { medianMs: samples[Math.floor(samples.length / 2)]!, plan };
+    };
+
+    const maxBytes = 12 * 1024 * 1024;
+    const small = buildArchive(500);
+    const large = buildArchive(2000);
+
+    const smallRun = measureMedianMs(small.ir, small.mediaBytesByFile, maxBytes);
+    const largeRun = measureMedianMs(large.ir, large.mediaBytesByFile, maxBytes);
+
+    expect(smallRun.plan.totalVolumes).toBeGreaterThanOrEqual(20);
+    expect(largeRun.plan.totalVolumes).toBeGreaterThanOrEqual(80);
+    for (const vol of largeRun.plan.volumes) {
+      expect(vol.estimatedBytes).toBeLessThanOrEqual(maxBytes);
+    }
+
+    // 4x archive size should scale near-linearly (~4x), not quadratically (~16x)
+    const ratio = largeRun.medianMs / Math.max(smallRun.medianMs, 2);
+    expect(ratio).toBeLessThan(10);
+    expect(largeRun.medianMs).toBeLessThan(500);
+  });
 });
