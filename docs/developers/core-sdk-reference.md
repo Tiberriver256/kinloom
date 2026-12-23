@@ -493,6 +493,7 @@ The SEO module (`packages/core/src/seo.ts`, re-exported from `@kinloom/core`) pr
 | `buildPlaceJsonLd` | Function | Builds a Schema.org `Place` JSON-LD object with optional `GeoCoordinates` when finite `lat`/`lng` coordinates exist. |
 | `buildRecipeJsonLd` | Function | Builds a Schema.org `Recipe` JSON-LD object with ISO-8601 durations, `HowToStep` instructions, and fail-closed `author` redaction. |
 | `buildArticleJsonLd` | Function | Builds a Schema.org `Article` JSON-LD object for an illustrated story with living-name scrubbing and fail-closed `author`/`about` redaction, returning `null` when redacted. |
+| `buildBookJsonLd` | Function | Builds a Schema.org `Book` JSON-LD object for `/books` using pre-filtered public manifest metadata, suppressing manifest-derived fields when `edition === 'private'`. |
 | `buildRouteJsonLd` | Function | Dispatches by `SeoRouteDescriptor` (`person`, `place`, `recipe`, `story`, or directory routes) and falls back to `WebSite` JSON-LD whenever an entity is missing or redacted. |
 
 ### Generating canonical links, sitemaps, and XSS-safe JSON-LD
