@@ -1,6 +1,6 @@
 # Getting support for Kinloom
 
-Use the right channel below so maintainers and community members can help you quickly.
+Use the right channel below so maintainers and community members can help you.
 
 ## Before you ask
 
