@@ -6,6 +6,8 @@ import {
   type CallerPrincipal,
   type Clock,
   escapeXml,
+  extractCollectionsFromEntityRows,
+  extractPodcastEpisodes,
   isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
@@ -14,6 +16,7 @@ import {
   type OgRouteDescriptor,
   type OgStoryMetadataInput,
   type Place,
+  type PodcastEpisode,
   type RawPerson,
   type RouteOgMetadata,
   renderJsonLdScriptTag,
@@ -415,6 +418,9 @@ export function parseOgHtmlRoute(
       ...(volume !== undefined ? { volume } : {}),
     };
   }
+  if (clean === '/podcast') {
+    return { kind: 'podcast' };
+  }
 
   const segments = clean.split('/').filter(Boolean);
   if (segments.length === 2 && segments[0] === 'person' && segments[1]) {
@@ -566,6 +572,31 @@ function buildAuthorizedOgImageUrl(canonicalOrigin: string, imagePath: string, o
     return appendOgPreviewKeyToUrl(absoluteUrl, ogKey);
   }
   return absoluteUrl;
+}
+
+async function loadPublicPodcastEpisodesForSeo(params: {
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear: number;
+}): Promise<readonly PodcastEpisode[]> {
+  const { entityStore, siteConfig, referenceYear } = params;
+  const entityTypes = ['person', 'narrative'] as const;
+  const entities =
+    typeof entityStore.loadActiveEntitiesByTypes === 'function'
+      ? (await entityStore.loadActiveEntitiesByTypes(entityTypes)).entities
+      : typeof entityStore.loadActiveSnapshot === 'function'
+        ? (await entityStore.loadActiveSnapshot()).entities
+        : null;
+  if (!entities) {
+    return [];
+  }
+  const collections = extractCollectionsFromEntityRows(entities, entityTypes);
+  return extractPodcastEpisodes({
+    people: collections.people,
+    narratives: collections.narratives,
+    privacy: siteConfig.privacy,
+    referenceYear,
+  });
 }
 
 function resolveCanonicalOrigin(canonicalUrl: string | null, fallbackOrigin: string): string {
@@ -804,6 +835,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   let book: OgBookMetadataInput | null = null;
   let bookJsonLd: SeoBookJsonLdInput | null = null;
   let effectiveRoute: OgRouteDescriptor = route;
+  let podcastEpisodes: readonly PodcastEpisode[] | null = null;
 
   if (route.kind === 'person' && route.id) {
     person = await lookupOgPersonEntity(entityStore, route.id);
@@ -928,6 +960,12 @@ export async function resolveRouteHeadTagsBlock(params: {
         ...(boundedVolume !== undefined ? { volume: boundedVolume } : {}),
       };
     }
+  } else if (route.kind === 'podcast' && mode === 'public') {
+    podcastEpisodes = await loadPublicPodcastEpisodesForSeo({
+      entityStore,
+      siteConfig,
+      referenceYear: refYear ?? new Date().getUTCFullYear(),
+    });
   }
 
   const metadata = resolveRouteOgMetadata({
@@ -961,6 +999,10 @@ export async function resolveRouteHeadTagsBlock(params: {
     recipe: recipeJsonLd,
     story: storyJsonLd,
     book: bookJsonLd,
+    ...(podcastEpisodes ? { podcastEpisodes } : {}),
+    ...(route.kind === 'podcast' && mode === 'public'
+      ? { podcastWebFeedUrl: buildCanonicalRouteUrl(canonicalOrigin, '/api/podcast/feed.xml') }
+      : {}),
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
     imageUrl: absoluteImageUrl,
   });

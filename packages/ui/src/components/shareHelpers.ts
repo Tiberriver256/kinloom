@@ -1,6 +1,7 @@
 /**
  * Cross-browser sharing, honest 3-tier clipboard copy, URL middle-truncation, and privacy-safe copy helpers.
  */
+import { joinPwaBasePath } from '@kinloom/core';
 
 export interface SharePayload {
   readonly title: string;
@@ -204,4 +205,64 @@ export function buildShareCopy(params: {
     emailSubject: safePageTitle ? `${safePageTitle} — ${archive}` : `A page from our ${archive}`,
     emailBody: `Hi,\n\n${intro}\n\n${params.url}${inviteNote}`,
   };
+}
+
+export type AudioShareOutcome = 'shared' | 'copied' | 'cancelled' | 'failed';
+
+/**
+ * Builds a clean, token-free share URL containing `?audio=<slugOrId>&t=<integerSeconds>`.
+ * Never includes `?token=` or personal feed credentials.
+ */
+export function buildNarrativeAudioShareUrl(params: {
+  readonly track: {
+    readonly narrativeSlug?: string | null;
+    readonly narrativeId: string;
+    readonly personSlug: string | null;
+  };
+  readonly currentTimeSeconds: number;
+  readonly origin: string;
+  readonly pathname: string;
+  readonly baseUrl?: string | undefined;
+  readonly canonicalPath?: string | undefined;
+}): string {
+  const cleanOrigin = params.origin.trim() || 'https://archive.example.org';
+  const targetPath = params.canonicalPath
+    ? joinPwaBasePath(params.baseUrl ?? '/', params.canonicalPath)
+    : params.track.personSlug
+      ? joinPwaBasePath(params.baseUrl ?? '/', `/person/${encodeURIComponent(params.track.personSlug)}`)
+      : params.pathname || '/';
+  const url = new URL(targetPath, cleanOrigin);
+  const audioId = params.track.narrativeSlug?.trim() || params.track.narrativeId;
+  const safeSeconds =
+    Number.isFinite(params.currentTimeSeconds) && params.currentTimeSeconds > 0
+      ? Math.floor(params.currentTimeSeconds)
+      : 0;
+  url.searchParams.set('audio', audioId);
+  url.searchParams.set('t', String(safeSeconds));
+  return url.toString();
+}
+
+/**
+ * Builds the canonical, token-free `/podcast` showcase URL.
+ * Never includes `?token=` or personal feed credentials.
+ */
+export function buildPodcastShowcaseUrl(params: {
+  readonly origin: string;
+  readonly baseUrl?: string | undefined;
+}): string {
+  const cleanOrigin = params.origin.trim() || 'https://archive.example.org';
+  const podcastPath = joinPwaBasePath(params.baseUrl ?? '/', '/podcast');
+  return new URL(podcastPath, cleanOrigin).toString();
+}
+
+/**
+ * Invokes the native Web Share API when supported and falls back to 3-tier clipboard copy.
+ */
+export async function shareOrCopyLink(payload: SharePayload): Promise<AudioShareOutcome> {
+  const nativeOutcome = await triggerNativeShare(payload);
+  if (nativeOutcome === 'shared' || nativeOutcome === 'cancelled') {
+    return nativeOutcome;
+  }
+  const copied = await copyToClipboard(payload.url);
+  return copied ? 'copied' : 'failed';
 }

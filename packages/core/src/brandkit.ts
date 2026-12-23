@@ -124,7 +124,8 @@ export type OgRouteKind =
   | 'recipe'
   | 'time'
   | 'evidence'
-  | 'books';
+  | 'books'
+  | 'podcast';
 
 export const BOOK_OG_FORMATS = ['portrait-pdf', 'landscape-pdf', 'epub'] as const;
 export type BookOgFormat = (typeof BOOK_OG_FORMATS)[number];
@@ -228,7 +229,8 @@ export type OgRouteDescriptor =
       readonly kind: 'books';
       readonly format?: BookOgFormat | undefined;
       readonly volume?: number | undefined;
-    };
+    }
+  | { readonly kind: 'podcast' };
 
 export interface OgStoryMetadataInput {
   readonly slug: string;
@@ -1039,6 +1041,17 @@ export function resolveRouteOgMetadata(options: {
       imagePath,
       imageAlt: `Family Book — ${spec.title}`,
       ogType: 'book',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'podcast') {
+    return {
+      title: `Family Podcast | ${spec.title}`,
+      description: `Listen to narrated biographies and family stories from ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/podcast.png' : spec.ogImagePath,
+      imageAlt: `Family Podcast — ${spec.title}`,
+      ogType: 'website',
       redacted: false,
     };
   }

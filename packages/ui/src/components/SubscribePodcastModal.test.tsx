@@ -558,6 +558,7 @@ describe('SubscribePodcastModal', () => {
 
   it('resets copied state after 1800ms, cancels pending copy timer on unmount, and preserves dataSource this-binding', async () => {
     vi.useFakeTimers();
+
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -657,6 +658,83 @@ describe('SubscribePodcastModal', () => {
       });
     } finally {
       vi.useRealTimers();
+      container.remove();
+    }
+  });
+
+  it('shares the token-free /podcast page URL from Share Podcast Page without exposing personal RSS tokens', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      async getPodcastToken() {
+        return {
+          token: 'secret-personal-token-xyz',
+          feed_url: 'https://archive.example.org/api/podcast/feed.xml?token=secret-personal-token-xyz',
+          podcast_url: 'podcast://archive.example.org/api/podcast/feed.xml?token=secret-personal-token-xyz',
+          archive_mode: 'private',
+          episode_count: 2,
+          rotated_at: '2026-04-01T00:00:00Z',
+        };
+      },
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={dataSource}
+            initialBundle={makeBundle('private')}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'viewer',
+              email: 'alex@example.com',
+            }}
+          >
+            <SubscribePodcastModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      const sharePageBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="podcast-share-page-btn"]'
+      );
+      expect(sharePageBtn).not.toBeNull();
+      expect(sharePageBtn?.textContent).toContain('Share Podcast Page');
+
+      await act(async () => {
+        sharePageBtn?.click();
+      });
+
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const copiedUrl = String(writeText.mock.calls[0]?.[0] ?? '');
+      expect(copiedUrl).toMatch(/\/podcast$/);
+      expect(copiedUrl).not.toContain('token=');
+      expect(copiedUrl).not.toContain('secret-personal-token-xyz');
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: originalClipboard,
+      });
+      await act(async () => {
+        root.unmount();
+      });
       container.remove();
     }
   });

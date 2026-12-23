@@ -2546,6 +2546,176 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(nonPdfWithPdfCspRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
   });
 
+  it('rewrites /podcast HTML head with /og/podcast.png and PodcastSeries JSON-LD on public archives, excludes living narratives, and redacts private /podcast', async () => {
+    expect(parseOgHtmlRoute('/podcast')).toEqual({ kind: 'podcast' });
+    expect(parseOgHtmlRoute('/podcast/')).toEqual({ kind: 'podcast' });
+
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'per_deceased_pod',
+          slug: 'arthur-alder',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_deceased_pod',
+            slug: 'arthur-alder',
+            given_name: 'Arthur',
+            surname: 'Alder',
+            full_name: 'Arthur Alder',
+            birth_edtf: '1880',
+            death_edtf: '1950',
+            is_living: false,
+          }),
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'per_living_pod',
+          slug: 'sidney-jones',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_living_pod',
+            slug: 'sidney-jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            full_name: 'Sidney Jones',
+            birth_edtf: '1992',
+            is_living: true,
+          }),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_deceased_pod',
+          slug: 'arthur-biography',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_deceased_pod',
+            slug: 'arthur-biography',
+            title: 'Arthur Alder Biography',
+            kind: 'biography',
+            subject_person_id: 'per_deceased_pod',
+            person_ids: ['per_deceased_pod'],
+            place_ids: [],
+            body_md: 'A narrated biography of Arthur Alder.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/arthur.mp3',
+                duration_seconds: 135,
+              },
+            },
+          }),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_living_pod',
+          slug: 'sidney-story',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living narrative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_living_pod',
+            slug: 'sidney-story',
+            title: 'Sidney Jones Private Story',
+            kind: 'biography',
+            subject_person_id: 'per_living_pod',
+            person_ids: ['per_living_pod'],
+            place_ids: [],
+            body_md: 'Private living story.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/sidney.mp3',
+                duration_seconds: 90,
+              },
+            },
+          }),
+        },
+      ],
+    });
+
+    const capturedSvgs: string[] = [];
+    const rasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg) {
+        capturedSvgs.push(svg);
+        return TINY_PNG_BYTES;
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const publicHtmlRes = await publicServer.fetch(new Request(`${origin}/podcast`));
+    expect(publicHtmlRes.status).toBe(200);
+    const publicHtml = await publicHtmlRes.text();
+    expect(publicHtml).toContain('<title>Family Podcast | Alder Family Archive</title>');
+    expect(publicHtml).toContain(`content="${origin}/og/podcast.png"`);
+    expect(publicHtml).toContain('"@type":"PodcastSeries"');
+    expect(publicHtml).toContain('Arthur Alder Biography');
+    expect(publicHtml).not.toContain('Sidney Jones');
+    expect(publicHtml).not.toContain('?token=');
+
+    const podcastPngRes = await publicServer.fetch(new Request(`${origin}/og/podcast.png`));
+    expect(podcastPngRes.status).toBe(200);
+    expect(podcastPngRes.headers.get('content-type')).toBe('image/png');
+    expect(capturedSvgs.some((svg) => svg.includes('Family Podcast'))).toBe(true);
+
+    const podcastSvgRes = await publicServer.fetch(new Request(`${origin}/og/podcast.svg`));
+    expect(podcastSvgRes.status).toBe(301);
+    expect(podcastSvgRes.headers.get('location')).toBe('/og/podcast.png');
+
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    const privateHtmlRes = await privateServer.fetch(new Request(`${origin}/podcast`));
+    expect(privateHtmlRes.status).toBe(200);
+    const privateHtml = await privateHtmlRes.text();
+    expect(privateHtml).toContain('<title>Alder Family Archive</title>');
+    expect(privateHtml).toContain(`content="${origin}/og/site.png"`);
+    expect(privateHtml).not.toContain('/og/podcast.png');
+    expect(privateHtml).not.toContain('Arthur Alder Biography');
+    expect(privateHtml).not.toContain('PodcastSeries');
+    expect(privateHtml).not.toContain('?token=');
+
+    const privatePngRes = await privateServer.fetch(new Request(`${origin}/og/podcast.png`));
+    expect(privatePngRes.status).toBe(403);
+  });
+
   it('resolves linked portrait media, fails over across thumb/portrait/media/WebP candidates, keeps >300 KiB portrait PNGs, omits default Kinloom credit, and enforces living-person privacy fail-closed', async () => {
     const siteConfig = makeDynamicOgSiteConfig(true);
     const ports = createInMemoryServerPorts(siteConfig);

@@ -14,6 +14,7 @@ import {
   useFeedToken,
 } from './FeedSubscriptionParts.js';
 import styles from './SubscribePodcastModal.module.css';
+import { buildPodcastShowcaseUrl, shareOrCopyLink } from './shareHelpers.js';
 
 export interface SubscribePodcastModalProps {
   readonly open: boolean;
@@ -97,6 +98,8 @@ const SubscribePodcastBody: React.FC<{
   copied: boolean;
   onCopy: () => void;
   onRotate: () => void;
+  pageShareFeedback: 'idle' | 'copied' | 'shared';
+  onSharePodcastPage: () => void;
 }> = ({
   supportsPodcastFeeds,
   requiresSignInForPrivate,
@@ -116,6 +119,8 @@ const SubscribePodcastBody: React.FC<{
   copied,
   onCopy,
   onRotate,
+  pageShareFeedback,
+  onSharePodcastPage,
 }) => {
   if (!supportsPodcastFeeds) {
     return (
@@ -190,6 +195,21 @@ const SubscribePodcastBody: React.FC<{
         loadingToken={loadingToken}
         onRotate={onRotate}
       />
+
+      <div className={cx(styles, 'podcast-share-page-row')}>
+        <button
+          type="button"
+          className={cx(styles, 'podcast-rotate-btn')}
+          data-testid="podcast-share-page-btn"
+          onClick={onSharePodcastPage}
+        >
+          {pageShareFeedback === 'copied'
+            ? 'Podcast Page Link Copied'
+            : pageShareFeedback === 'shared'
+              ? 'Podcast Page Shared'
+              : 'Share Podcast Page'}
+        </button>
+      </div>
     </>
   );
 };
@@ -199,7 +219,7 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
   onClose,
   onRequestSignIn,
 }) => {
-  const { bundle, session, dataSource } = useArchiveData();
+  const { bundle, session, dataSource, baseUrl, siteConfig } = useArchiveData();
   const titleId = useId();
   const inputId = useId();
   const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
@@ -211,6 +231,8 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
   const canFetchPersonalToken = Boolean(isSignedInUser && dataSource.getPodcastToken);
 
   const [selectedKinds, setSelectedKinds] = useState<readonly PodcastEpisodeKind[]>(PODCAST_EPISODE_KINDS);
+  const [pageShareFeedback, setPageShareFeedback] = useState<'idle' | 'copied' | 'shared'>('idle');
+  const shareTimerRef = useRef<number | null>(null);
 
   const {
     tokenInfo,
@@ -228,6 +250,15 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     rotateToken: dataSource.rotatePodcastToken,
     messages: PODCAST_TOKEN_MESSAGES,
   });
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+        shareTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const fallbackOrigin =
     typeof window !== 'undefined' && window.location.origin
@@ -251,6 +282,33 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     'Podcast subscription link copied to clipboard.',
     setStatusMessage
   );
+
+  const handleSharePodcastPage = async (): Promise<void> => {
+    const shareUrl = buildPodcastShowcaseUrl({ origin: fallbackOrigin, baseUrl });
+    const archiveTitle = siteConfig.site.title.trim() || 'Family Archive';
+    const outcome = await shareOrCopyLink({
+      title: `${archiveTitle} — Family Podcast`,
+      text: `Browse and listen to the ${archiveTitle} family podcast.`,
+      url: shareUrl,
+    });
+    if (outcome === 'copied' || outcome === 'shared') {
+      setPageShareFeedback(outcome);
+      setStatusMessage(
+        outcome === 'shared'
+          ? 'Shared the family podcast page link (without your personal subscription token).'
+          : 'Family podcast page link copied (without your personal subscription token).'
+      );
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+      }
+      shareTimerRef.current = window.setTimeout(() => {
+        shareTimerRef.current = null;
+        setPageShareFeedback('idle');
+      }, 1800);
+    } else if (outcome === 'failed') {
+      setStatusMessage('Unable to copy the podcast page link automatically.');
+    }
+  };
 
   const privacyNoticeText = computePrivacyNoticeText(effectivePrivate);
   const feedReady =
@@ -319,6 +377,10 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
           }}
           onRotate={() => {
             void handleRotateToken();
+          }}
+          pageShareFeedback={pageShareFeedback}
+          onSharePodcastPage={() => {
+            void handleSharePodcastPage();
           }}
         />
 

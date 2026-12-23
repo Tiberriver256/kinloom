@@ -63,6 +63,7 @@ export type OgPreviewTarget =
       readonly format?: BookOgFormat | undefined;
       readonly volume?: number | undefined;
     }
+  | { readonly kind: 'podcast' }
   | {
       readonly kind: 'time';
       readonly year?: string | undefined;
@@ -168,6 +169,7 @@ export function serializeOgPreviewTarget(target: OgPreviewTarget): string {
     case 'stories':
     case 'recipes':
     case 'books':
+    case 'podcast':
     case 'time':
     case 'evidence':
     case 'places':
@@ -497,6 +499,9 @@ export async function resolveOgPreviewTargetForPath(params: {
       ...(book ? { book } : {}),
       ...(pluginBook ? { pluginBook } : {}),
     };
+  }
+  if (clean === '/podcast') {
+    return { status: 'eligible', target: { kind: 'podcast' } };
   }
   if (clean === '/places') {
     return { status: 'eligible', target: { kind: 'places' } };
