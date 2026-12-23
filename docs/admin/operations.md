@@ -186,6 +186,7 @@ Verify these operational invariants before publishing `dist/`:
 | `secondaryRoutesWritten` | `number` | Top-level view shells written (`/tree`, `/map`, `/kinship`, `/places`, `/time`, `/evidence`, `/stories`, and conditional `/books`, `/recipes`). |
 | `storyRoutesWritten` | `number` | Public `/stories/<slug>/index.html` shells written with `Article` JSON-LD. |
 | `recipeRoutesWritten` | `number` | Public `/recipes/<slug>/index.html` shells written with `Recipe` JSON-LD. |
+| `readingRoutesWritten` | `number` | Public `/reading/...` document reader route shells written for source reader deep links. |
 | `personRoutesWritten` | `number` | Confirmed-deceased `/person/<slug>/index.html` shells written with `Person` JSON-LD. |
 | `placeRoutesWritten` | `number` | Non-living-only `/place/<slug>/index.html` shells written with `Place` JSON-LD. |
 | `skippedLivingPeople` | `number` | Living or undated people excluded fail-closed from HTML, OG cards, JSON-LD, and sitemaps. |

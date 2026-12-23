@@ -205,7 +205,7 @@ npm run format
 
 ### Vitest projects and V8 coverage thresholds
 
-`vitest.config.ts` splits the test suite into five projects: `node` (core, `book-backend-*`, server, cli, pure UI `.test.ts`, `scripts/**/*.test.ts`, and `tools/tutorials-video/src/**/*.test.ts`), `typst-pdf` (isolated forked Typst layout-linter and archival-parity suites), `worker-miniflare` (isolated forked Cloudflare Workers Miniflare suites in `packages/worker/src/**/*.test.ts`), `ui-jsdom` (shared-thread jsdom tests), and `ui-jsdom-isolated` (isolated jsdom suites that mock MapLibre).
+`vitest.config.ts` splits the test suite into six projects: `node` (core, `book-backend-*`, server, cli, pure UI `.test.ts`, `scripts/**/*.test.ts`, and `tools/tutorials-video/src/**/*.test.ts`), `node-isolated` (isolated Node suites that mock `@kinloom/core`, such as `weeklyDigestPlugin.test.ts`), `typst-pdf` (isolated forked Typst layout-linter and archival-parity suites), `worker-miniflare` (isolated forked Cloudflare Workers Miniflare suites in `packages/worker/src/**/*.test.ts`), `ui-jsdom` (shared-thread jsdom tests), and `ui-jsdom-isolated` (isolated jsdom suites that mock MapLibre).
 
 Global V8 coverage requires at least `90%` lines, statements, functions, and branches. Per-package thresholds in `vitest.config.ts` enforce `>= 90%` lines, statements, and functions across all five TypeScript packages, plus `>= 90%` branch coverage on `@kinloom/core` and `@kinloom/cli`.
 

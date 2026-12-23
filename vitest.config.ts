@@ -1,6 +1,8 @@
 import os from 'node:os';
 import { defineConfig } from 'vitest/config';
 
+const ISOLATED_MOCK_NODE_SUITES = ['packages/server/src/plugins/weeklyDigestPlugin.test.ts'];
+
 const ISOLATED_MOCK_UI_SUITES = [
   'packages/ui/src/components/discussions/discussionsPerformance.test.tsx',
   'packages/ui/src/pages/deepInteractionsBehavioral.test.tsx',
@@ -47,7 +49,17 @@ export default defineConfig({
             'scripts/**/*.test.ts',
             'tools/tutorials-video/src/**/*.test.ts',
           ],
-          exclude: [...JSDOM_TS_SUITES, ...TYPST_PDF_SUITES],
+          exclude: [...JSDOM_TS_SUITES, ...TYPST_PDF_SUITES, ...ISOLATED_MOCK_NODE_SUITES],
+        },
+      },
+      {
+        test: {
+          name: 'node-isolated',
+          environment: 'node',
+          pool: 'threads',
+          isolate: true,
+          setupFiles: ['scripts/vitest-node-setup.mjs'],
+          include: ISOLATED_MOCK_NODE_SUITES,
         },
       },
       {
