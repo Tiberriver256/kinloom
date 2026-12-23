@@ -16,6 +16,8 @@ import {
 } from '../../../services/ogImageHelpers.js';
 import {
   type OgEntityStore,
+  sanitizeOgBookFormat,
+  sanitizeOgBookVolume,
   sanitizeOgBranchValue,
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
@@ -59,6 +61,7 @@ export type PrefetchedOgEntities = {
   readonly place?: Place | null | undefined;
   readonly story?: OgStoryMetadataInput | null | undefined;
   readonly recipe?: ResolvedPluginOgContent | null | undefined;
+  readonly book?: ResolvedPluginOgContent | null | undefined;
 };
 
 export interface DynamicOgRequestOptions {
@@ -237,6 +240,11 @@ export function computeNormalizedOgQueryHash(
   } else if (kind === 'evidence') {
     const tab = sanitizeOgEvidenceTab(searchParams.get('tab'));
     if (tab) entries.push(['tab', tab]);
+  } else if (kind === 'books') {
+    const format = sanitizeOgBookFormat(searchParams.get('format'));
+    const volume = sanitizeOgBookVolume(searchParams.get('volume'));
+    if (format) entries.push(['format', format]);
+    if (volume !== undefined) entries.push(['volume', String(volume)]);
   }
 
   if (entries.length === 0) {

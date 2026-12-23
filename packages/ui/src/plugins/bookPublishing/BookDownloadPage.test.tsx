@@ -2165,4 +2165,209 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(vol2Link?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_epub_v2');
     expect(vol2Link?.textContent).toBe('Volume 2 of 2 (28.2 MB)');
   });
+
+  it('renders per-edition Share buttons, highlights and scrolls to ?format=&volume= cards, and routes private shares through ShareInviteModal', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_ARCHIVE' },
+    });
+    const { bundle: privateBundle } = compileArchive({
+      people: [
+        {
+          id: 'per_alder_1',
+          slug: 'arthur-alder',
+          full_name: 'Arthur Alder',
+          given_name: 'Arthur',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          birth_edtf: '1842',
+          death_edtf: '1918',
+          is_living: false,
+          lineage_group: 'ancestor',
+          branch: 'alder',
+          has_primary_source: true,
+          portrait_url: null,
+          thumb_url: null,
+        },
+      ],
+      places: [],
+      sources: [],
+      events: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+      siteConfig,
+      mode: 'private',
+      version: '0.1.0-test',
+      generatedAt: '2026-12-10T00:00:00.000Z',
+      referenceYear: 2026,
+    });
+    const prebuilt: UiBookPrebuiltResponse = parseUiBookPrebuiltResponse(
+      {
+        currentContentHash: 'sha256:a4f9c21234567890',
+        publishedContentHash: 'sha256:a4f9c21234567890',
+        isUpToDate: true,
+        lastBuildAt: '2026-12-10T00:00:00.000Z',
+        lastBuildStatus: 'succeeded',
+        manifest: {
+          contentHash: 'sha256:a4f9c21234567890',
+          engineVersion: 'typst-0.15.1',
+          irSchemaVersion: '1.0.0',
+          edition: 'public',
+          publishedAt: '2026-12-10T00:00:00.000Z',
+          publishedBy: 'github-actions',
+          backendKind: 'github-actions',
+          totalPeople: 42,
+          totalVolumes: 2,
+          epubTotalVolumes: 2,
+          artifacts: [
+            {
+              artifactId: 'portrait-v1-interior',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 2,
+              volumeTitle: 'Volume I: Early Generations',
+              filename: 'alder-portrait-v1.pdf',
+              contentType: 'application/pdf',
+              byteLength: 8_000_000,
+              pageCount: 120,
+              sha256: 'sha256:1111',
+              r2Key: 'books/portrait-v1.pdf',
+            },
+            {
+              artifactId: 'portrait-v2-interior',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 2,
+              totalVolumes: 2,
+              volumeTitle: 'Volume II: Pacific Northwest',
+              filename: 'alder-portrait-v2.pdf',
+              contentType: 'application/pdf',
+              byteLength: 7_200_000,
+              pageCount: 115,
+              sha256: 'sha256:2222',
+              r2Key: 'books/portrait-v2.pdf',
+            },
+            {
+              artifactId: 'epub-v1',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 2,
+              volumeTitle: 'E-Book Volume 1',
+              filename: 'alder-v1.epub',
+              contentType: 'application/epub+zip',
+              byteLength: 4_000_000,
+              sha256: 'sha256:3333',
+              r2Key: 'books/epub-v1.epub',
+            },
+            {
+              artifactId: 'epub-v2',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 2,
+              totalVolumes: 2,
+              volumeTitle: 'E-Book Volume 2',
+              filename: 'alder-v2.epub',
+              contentType: 'application/epub+zip',
+              byteLength: 3_800_000,
+              sha256: 'sha256:4444',
+              r2Key: 'books/epub-v2.epub',
+            },
+          ],
+        },
+      },
+      (artifactId) => `/api/plugins/book-publishing/artifacts/${artifactId}`
+    );
+
+    const getOrCreatePersonalShareInvite = vi.fn(async ({ next }: { next?: string } = {}) => ({
+      invite: {
+        token: 'inv_book_1',
+        label: 'Shared by Alex',
+        created_by: 'alex@example.com',
+        created_at: '2026-12-10T00:00:00Z',
+        expires_at: '2027-01-10T00:00:00Z',
+        revoked_at: null,
+        uses: 0,
+        last_used_at: null,
+      },
+      invite_url: 'https://archive.example.com/invite/inv_book_1',
+      share_url: `https://archive.example.com/invite/inv_book_1?next=${encodeURIComponent(next ?? '/')}`,
+      reused: false,
+    }));
+
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+
+    const container = await mount(
+      <MemoryRouter initialEntries={['/books?format=portrait-pdf&volume=2']}>
+        <ArchiveDataProvider
+          siteConfig={siteConfig}
+          dataSource={{
+            loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+            loadReadings: async () => null,
+            getOrCreatePersonalShareInvite,
+          }}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'alex@example.com',
+            displayName: 'Alex Garcia',
+            role: 'editor',
+          }}
+          capabilities={{ canReadArchive: true }}
+        >
+          <ArchiveUiProvider>
+            <BookPublishingProvider client={makeMockClient({ getPrebuiltManifest: async () => prebuilt })}>
+              <BookDownloadPage />
+            </BookPublishingProvider>
+          </ArchiveUiProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+
+    const highlightedPdfCard = container.querySelector(
+      '[data-testid="member-prebuilt-card-portrait-pdf-v2"]'
+    );
+    expect(highlightedPdfCard?.getAttribute('data-highlighted')).toBe('true');
+    expect(
+      container
+        .querySelector('[data-testid="member-prebuilt-card-portrait-pdf-v1"]')
+        ?.getAttribute('data-highlighted')
+    ).toBeNull();
+    expect(scrollSpy).toHaveBeenCalled();
+
+    // Every PDF volume card and EPUB volume row has its own Share button
+    const sharePdfV2 = container.querySelector(
+      '[data-testid="member-prebuilt-share-portrait-pdf-v2"]'
+    ) as HTMLButtonElement | null;
+    const shareEpubV2 = container.querySelector(
+      '[data-testid="member-prebuilt-share-epub-v2"]'
+    ) as HTMLButtonElement | null;
+    expect(sharePdfV2).not.toBeNull();
+    expect(shareEpubV2).not.toBeNull();
+
+    // Clicking Share on EPUB Volume 2 opens ShareInviteModal with /books?format=epub&volume=2
+    await act(async () => {
+      shareEpubV2?.click();
+    });
+    expect(getOrCreatePersonalShareInvite).toHaveBeenCalledWith(
+      expect.objectContaining({ next: '/books?format=epub&volume=2' })
+    );
+  });
+
+  it('pre-selects the matching format from ?format=epub in on-demand compile mode', async () => {
+    const getMemberStatus = vi.fn(async () => makeMockMemberStatus());
+    const container = await mount(
+      <MemoryRouter initialEntries={['/books?format=epub']}>
+        <BookPublishingProvider client={makeMockClient({ getMemberStatus })}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+
+    const epubBtn = container.querySelector('[data-testid="member-book-format-epub"]');
+    expect(epubBtn?.getAttribute('aria-checked')).toBe('true');
+  });
 });

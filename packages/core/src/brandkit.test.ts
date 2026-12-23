@@ -452,9 +452,66 @@ describe('brandkit core primitives', () => {
       description: 'Read or download archival family book editions for Alder Family Archive.',
       imagePath: '/og/books.png',
       imageAlt: 'Family Book — Alder Family Archive',
-      ogType: 'website',
+      ogType: 'book',
       redacted: false,
     });
+    const publishedBookOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'books', format: 'portrait-pdf', volume: 2 },
+      book: {
+        edition: 'public',
+        totalPeople: 42,
+        totalVolumes: 2,
+        pageCount: 280,
+        formats: [
+          { format: 'portrait-pdf', label: 'Portrait Print PDF', totalVolumes: 2, pageCount: 280 },
+          { format: 'epub', label: 'Kindle / E-Reader (EPUB)', totalVolumes: 1 },
+        ],
+        selectedVolumePageCount: 140,
+        selectedFormatTotalVolumes: 2,
+      },
+    });
+    expect(publishedBookOg).toEqual({
+      title: 'Volume 2 — Portrait Print PDF — Family Book | Alder Family Archive',
+      description:
+        'Read or download Volume 2 in Portrait Print PDF (140 pages, 42 ancestors) from the Alder Family Archive Family Book.',
+      imagePath: '/og/books.png?format=portrait-pdf&volume=2',
+      imageAlt: 'Volume 2 — Portrait Print PDF — Family Book — Alder Family Archive',
+      ogType: 'book',
+      redacted: false,
+    });
+
+    // Out-of-bounds volume is dropped when book bounds are known, and private edition metadata is suppressed
+    const outOfBoundsBookOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'books', format: 'epub', volume: 9 },
+      book: {
+        edition: 'public',
+        totalPeople: 42,
+        totalVolumes: 2,
+        epubTotalVolumes: 1,
+        formats: [{ format: 'epub', label: 'Kindle / E-Reader (EPUB)', totalVolumes: 1 }],
+      },
+    });
+    expect(outOfBoundsBookOg.imagePath).toBe('/og/books.png?format=epub');
+    expect(outOfBoundsBookOg.title).toBe('Kindle / E-Reader (EPUB) — Family Book | Alder Family Archive');
+    expect(outOfBoundsBookOg.ogType).toBe('book');
+
+    const privateBookOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'books' },
+      book: {
+        edition: 'private',
+        totalPeople: 99,
+        totalVolumes: 4,
+        pageCount: 512,
+      },
+    });
+    expect(privateBookOg.description).toBe(
+      'Read or download archival family book editions for Alder Family Archive.'
+    );
+    expect(privateBookOg.description).not.toContain('99');
+    expect(privateBookOg.ogType).toBe('book');
     expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'books' } }).imagePath).toBe(
       '/og/books.png'
     );

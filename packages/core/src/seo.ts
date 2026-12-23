@@ -44,7 +44,11 @@ export type SeoRouteDescriptor =
   | { readonly kind: 'recipe'; readonly slug?: string | undefined }
   | { readonly kind: 'time'; readonly year?: string | undefined; readonly era?: string | undefined }
   | { readonly kind: 'evidence'; readonly tab?: string | undefined }
-  | { readonly kind: 'books' };
+  | {
+      readonly kind: 'books';
+      readonly format?: 'portrait-pdf' | 'landscape-pdf' | 'epub' | undefined;
+      readonly volume?: number | undefined;
+    };
 
 export interface BuildSitemapXmlOptions {
   readonly siteConfig?: KinloomSiteConfig | null | undefined;
@@ -152,6 +156,46 @@ export interface BuildArticleJsonLdOptions {
   readonly imageUrl?: string | undefined;
 }
 
+export interface SeoBookWorkExampleInput {
+  readonly format: 'portrait-pdf' | 'landscape-pdf' | 'epub';
+  readonly name: string;
+  readonly url: string;
+  readonly bookFormat:
+    | 'https://schema.org/EBook'
+    | 'https://schema.org/Hardcover'
+    | 'https://schema.org/Paperback';
+  readonly encodingFormat?: 'application/pdf' | 'application/epub+zip' | undefined;
+  readonly numberOfPages?: number | undefined;
+}
+
+/**
+ * Pre-filtered published Family Book payload for Schema.org `Book` JSON-LD.
+ * Living-person privacy filter: callers must never supply `edition: 'private'` manifests
+ * for public HTML head output; `buildBookJsonLd` strips manifest-specific details if
+ * `edition === 'private'` as defense-in-depth.
+ */
+export interface SeoBookJsonLdInput {
+  readonly name?: string | null | undefined;
+  readonly description?: string | null | undefined;
+  readonly datePublished?: string | null | undefined;
+  readonly numberOfPages?: number | undefined;
+  readonly bookFormat?:
+    | 'https://schema.org/EBook'
+    | 'https://schema.org/Hardcover'
+    | 'https://schema.org/Paperback'
+    | undefined;
+  readonly imageUrl?: string | null | undefined;
+  readonly edition?: 'public' | 'private' | undefined;
+  readonly workExample?: readonly SeoBookWorkExampleInput[] | undefined;
+}
+
+export interface BuildBookJsonLdOptions {
+  readonly book?: SeoBookJsonLdInput | null | undefined;
+  readonly siteConfig?: KinloomSiteConfig | null | undefined;
+  readonly canonicalUrl: string;
+  readonly imageUrl?: string | undefined;
+}
+
 export interface BuildRouteJsonLdOptions {
   readonly siteConfig?: KinloomSiteConfig | null | undefined;
   readonly route: SeoRouteDescriptor;
@@ -160,6 +204,7 @@ export interface BuildRouteJsonLdOptions {
   readonly place?: Place | null | undefined;
   readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
   readonly story?: SeoStoryJsonLdInput | null | undefined;
+  readonly book?: SeoBookJsonLdInput | null | undefined;
   readonly privacyConfig?: Partial<PrivacyConfig> | undefined;
   readonly referenceYear?: number | undefined;
   readonly imageUrl?: string | undefined;
@@ -890,17 +935,81 @@ export function buildArticleJsonLd(options: BuildArticleJsonLdOptions): Record<s
 }
 
 /**
+ * Builds Schema.org `Book` JSON-LD for `/books`.
+ *
+ * @remarks
+ * Living-person privacy filter: expects pre-filtered public manifest metadata. If
+ * `book.edition === 'private'` is passed defensively, all manifest-derived fields
+ * (`datePublished`, `numberOfPages`, `workExample`, custom `name`/`description`) are
+ * suppressed so private-edition details never leak into public HTML.
+ */
+export function buildBookJsonLd(options: BuildBookJsonLdOptions): Record<string, unknown> {
+  const siteTitle =
+    options.siteConfig?.brand?.title?.trim() || options.siteConfig?.site.title?.trim() || 'Family Archive';
+  const safeBook = options.book && options.book.edition !== 'private' ? options.book : null;
+  const name = safeBook?.name?.trim() || `${siteTitle} — Family Book`;
+  const description = safeBook?.description?.trim() || `Archival family book editions for ${siteTitle}.`;
+  const imageUrl = safeBook?.imageUrl?.trim() || options.imageUrl?.trim() || '';
+  const datePublished = toSchemaIsoDateTime(safeBook?.datePublished);
+  const numberOfPages =
+    typeof safeBook?.numberOfPages === 'number' &&
+    Number.isInteger(safeBook.numberOfPages) &&
+    safeBook.numberOfPages > 0
+      ? safeBook.numberOfPages
+      : undefined;
+  const bookFormat = safeBook?.bookFormat ?? 'https://schema.org/EBook';
+
+  const workExamples = (safeBook?.workExample ?? [])
+    .filter((entry) => entry.name.trim().length > 0 && entry.url.trim().length > 0)
+    .map((entry) => ({
+      '@type': 'Book',
+      name: entry.name.trim(),
+      url: entry.url.trim(),
+      bookFormat: entry.bookFormat,
+      ...(entry.encodingFormat ? { encodingFormat: entry.encodingFormat } : {}),
+      ...(typeof entry.numberOfPages === 'number' &&
+      Number.isInteger(entry.numberOfPages) &&
+      entry.numberOfPages > 0
+        ? { numberOfPages: entry.numberOfPages }
+        : {}),
+    }));
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Book',
+    name,
+    url: options.canonicalUrl,
+    ...(description ? { description } : {}),
+    ...(imageUrl ? { image: imageUrl } : {}),
+    ...(datePublished ? { datePublished } : {}),
+    ...(numberOfPages !== undefined ? { numberOfPages } : {}),
+    bookFormat,
+    ...(workExamples.length > 0 ? { workExample: workExamples } : {}),
+  };
+}
+
+/**
  * Builds route-appropriate Schema.org JSON-LD for public HTML routes (`/`, `/tree`,
  * `/map`, `/kinship`, deceased `/person/:slug`, `/place/:slug`, `/recipes/:slug`,
- * and `/stories/:slug`).
+ * `/stories/:slug`, and `/books`).
  *
  * @remarks
  * Living-person privacy filter: living or undated people without a death record never
  * produce `Person` JSON-LD (falling back to generic `WebSite` JSON-LD), are omitted
- * from `Recipe` `author` and `Article` `author`/`about` attribution, and redacted
- * stories fall back to generic `WebSite` JSON-LD.
+ * from `Recipe` `author` and `Article` `author`/`about` attribution, redacted
+ * stories fall back to generic `WebSite` JSON-LD, and private-edition book manifests
+ * never emit manifest-specific fields.
  */
 export function buildRouteJsonLd(options: BuildRouteJsonLdOptions): Record<string, unknown> {
+  if (options.route.kind === 'books') {
+    return buildBookJsonLd({
+      book: options.book,
+      siteConfig: options.siteConfig,
+      canonicalUrl: options.canonicalUrl,
+      imageUrl: options.imageUrl,
+    });
+  }
+
   if (options.route.kind === 'person' && options.person) {
     const personJsonLd = buildPersonJsonLd({
       person: options.person,
