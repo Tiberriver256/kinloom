@@ -7,12 +7,20 @@ import {
   serializeMilestonesToIcs,
 } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { scheduleObjectUrlRevocation } from '../browser/download.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
-import { FeedCategorySection, FeedLinkSection } from './FeedSubscriptionParts.js';
+import { resolveCalendarFeedSupport } from '../lib/feedSupport.js';
+import {
+  FeedCategorySection,
+  FeedLinkSection,
+  type FeedTokenMessages,
+  useCopyFeedLink,
+  useFeedToken,
+} from './FeedSubscriptionParts.js';
 import styles from './SubscribeCalendarModal.module.css';
 
 export interface SubscribeCalendarModalProps {
@@ -96,11 +104,13 @@ function buildCalendarExportFilename(siteTitle: string): string {
 function triggerIcsDownload(params: {
   readonly milestones: readonly CalendarMilestone[];
   readonly calendarName: string;
+  readonly calendarDescription?: string | undefined;
   readonly siteOrigin: string;
   readonly filename: string;
 }): void {
   const icsText = serializeMilestonesToIcs(params.milestones, {
     calendarName: params.calendarName,
+    calendarDescription: params.calendarDescription,
     siteOrigin: params.siteOrigin,
     dtstampDate: new Date(),
   });
@@ -112,9 +122,7 @@ function triggerIcsDownload(params: {
   document.body.append(link);
   link.click();
   link.remove();
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1000);
+  scheduleObjectUrlRevocation(url);
 }
 
 function computePrivacyNoticeText(supportsCalendarFeeds: boolean, effectivePrivate: boolean): string {
@@ -301,89 +309,15 @@ const CalendarStaticExportBody: React.FC<{
     </div>
   </div>
 );
-interface CalendarFeedTokenState {
-  tokenInfo: CalendarTokenResponse | null;
-  loadingToken: boolean;
-  rotating: boolean;
-  errorMessage: string | null;
-  statusMessage: string;
-  setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
-  handleRotateToken: () => Promise<void>;
-}
-
-function useCalendarFeedToken(
-  open: boolean,
-  canFetchPersonalToken: boolean,
-  dataSource: ReturnType<typeof useArchiveData>['dataSource']
-): CalendarFeedTokenState {
-  const [tokenInfo, setTokenInfo] = useState<CalendarTokenResponse | null>(null);
-  const [loadingToken, setLoadingToken] = useState<boolean>(false);
-  const [rotating, setRotating] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string>('');
-
-  useEffect(() => {
-    const fetchToken = dataSource.getCalendarToken;
-    if (!open || !canFetchPersonalToken || !fetchToken) {
-      return;
-    }
-    let cancelled = false;
-    setLoadingToken(true);
-    setErrorMessage(null);
-    fetchToken
-      .call(dataSource)
-      .then((res) => {
-        if (!cancelled) {
-          setTokenInfo(res);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setErrorMessage(
-            err instanceof Error ? err.message : 'Unable to load your personal calendar subscription link.'
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingToken(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, canFetchPersonalToken, dataSource]);
-
-  const handleRotateToken = async (): Promise<void> => {
-    if (!dataSource.rotateCalendarToken || rotating) {
-      return;
-    }
-    setRotating(true);
-    setErrorMessage(null);
-    try {
-      const next = await dataSource.rotateCalendarToken();
-      setTokenInfo(next);
-      setStatusMessage('New calendar link created. Your previous calendar link no longer works.');
-    } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to create a new calendar link.');
-    } finally {
-      setRotating(false);
-    }
-  };
-
-  return {
-    tokenInfo,
-    loadingToken,
-    rotating,
-    errorMessage,
-    statusMessage,
-    setStatusMessage,
-    handleRotateToken,
-  };
-}
+const CALENDAR_TOKEN_MESSAGES: FeedTokenMessages = {
+  loadError: 'Unable to load your personal calendar subscription link.',
+  rotateSuccess: 'New calendar link created. Your previous calendar link no longer works.',
+  rotateError: 'Unable to create a new calendar link.',
+};
 
 const SubscribeCalendarBody: React.FC<{
   readonly supportsCalendarFeeds: boolean;
+  readonly isStaticCalendarFeed: boolean;
   readonly requiresSignInForPrivate: boolean;
   readonly onRequestSignIn?: (() => void) | undefined;
   readonly errorMessage: string | null;
@@ -405,6 +339,7 @@ const SubscribeCalendarBody: React.FC<{
   readonly onRotate: () => void;
 }> = ({
   supportsCalendarFeeds,
+  isStaticCalendarFeed,
   requiresSignInForPrivate,
   onRequestSignIn,
   errorMessage,
@@ -467,7 +402,7 @@ const SubscribeCalendarBody: React.FC<{
       <FeedCategorySection
         styles={styles}
         classPrefix="calendar"
-        label="Milestone Categories"
+        label={isStaticCalendarFeed ? 'Download Categories (.ics file)' : 'Milestone Categories'}
         options={CATEGORY_OPTIONS}
         selected={selectedCategories}
         onToggle={onToggleCategory}
@@ -508,6 +443,8 @@ const SubscribeCalendarBody: React.FC<{
 
 interface CalendarModalAccessState {
   readonly supportsCalendarFeeds: boolean;
+  readonly isStaticCalendarFeed: boolean;
+  readonly staticCalendarUrl: string | null;
   readonly isPrivateArchive: boolean;
   readonly requiresSignInForPrivate: boolean;
   readonly canFetchPersonalToken: boolean;
@@ -516,17 +453,20 @@ interface CalendarModalAccessState {
 
 function deriveCalendarModalAccessState(params: {
   readonly bundle: ReturnType<typeof useArchiveData>['bundle'];
+  readonly siteConfig: ReturnType<typeof useArchiveData>['siteConfig'];
   readonly session: ReturnType<typeof useArchiveData>['session'];
   readonly dataSource: ReturnType<typeof useArchiveData>['dataSource'];
 }): CalendarModalAccessState {
-  const supportsCalendarFeeds = Boolean(params.dataSource.getCalendarToken);
+  const calendarSupport = resolveCalendarFeedSupport(params.dataSource, params.siteConfig.site.canonicalUrl);
   const isSignedInUser = Boolean(params.session?.authenticated && params.session.principal_kind === 'user');
   const isPrivateArchive = params.bundle?.meta.build_mode === 'private';
   const requiresSignInForPrivate = isPrivateArchive && !isSignedInUser;
   const canFetchPersonalToken = Boolean(isSignedInUser && params.dataSource.getCalendarToken);
   const canRotate = Boolean(canFetchPersonalToken && params.dataSource.rotateCalendarToken);
   return {
-    supportsCalendarFeeds,
+    supportsCalendarFeeds: calendarSupport.supportsCalendarFeeds,
+    isStaticCalendarFeed: calendarSupport.isStaticCalendarFeed,
+    staticCalendarUrl: calendarSupport.staticCalendarUrl,
     isPrivateArchive,
     requiresSignInForPrivate,
     canFetchPersonalToken,
@@ -541,42 +481,6 @@ function resolveCalendarOrigin(): string {
   return 'https://archive.example.org';
 }
 
-function useCopyFeedLink(
-  httpsUrl: string,
-  setStatusMessage: React.Dispatch<React.SetStateAction<string>>
-): { readonly copied: boolean; readonly handleCopyLink: () => Promise<void> } {
-  const [copied, setCopied] = useState<boolean>(false);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleCopyLink = async (): Promise<void> => {
-    try {
-      await navigator.clipboard?.writeText(httpsUrl);
-      setCopied(true);
-      setStatusMessage('Calendar subscription link copied to clipboard.');
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopied(false);
-      }, 1800);
-    } catch {
-      setStatusMessage('Select the link field to copy your subscription URL.');
-    }
-  };
-
-  return { copied, handleCopyLink };
-}
-
 const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
   open,
   onClose,
@@ -587,7 +491,7 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
   const inputId = useId();
   const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
 
-  const access = deriveCalendarModalAccessState({ bundle, session, dataSource });
+  const access = deriveCalendarModalAccessState({ bundle, siteConfig, session, dataSource });
 
   const [selectedCategories, setSelectedCategories] = useState<readonly CalendarMilestoneCategory[]>(
     CALENDAR_MILESTONE_CATEGORIES
@@ -601,24 +505,39 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
     statusMessage,
     setStatusMessage,
     handleRotateToken,
-  } = useCalendarFeedToken(open, access.canFetchPersonalToken, dataSource);
+  } = useFeedToken<CalendarTokenResponse>({
+    open,
+    canFetchPersonalToken: access.canFetchPersonalToken,
+    dataSource,
+    getToken: dataSource.getCalendarToken,
+    rotateToken: dataSource.rotateCalendarToken,
+    messages: CALENDAR_TOKEN_MESSAGES,
+  });
 
   const fallbackOrigin = resolveCalendarOrigin();
   const calendarName = `${siteConfig.site.title} Milestones`;
-  const baseFeedUrl = tokenInfo?.feed_url ?? `${fallbackOrigin}/api/calendar/milestones.ics`;
+  const calendarDescription =
+    siteConfig.site.description?.trim() ||
+    `Recurring historical birthdays, anniversaries, and memorials from ${siteConfig.site.title}.`;
+  const baseFeedUrl =
+    tokenInfo?.feed_url ?? access.staticCalendarUrl ?? `${fallbackOrigin}/api/calendar/milestones.ics`;
   const effectivePrivate = tokenInfo ? tokenInfo.archive_mode === 'private' : access.isPrivateArchive;
 
   const urls = useMemo(
     () =>
       buildCalendarFeedUrls({
         baseFeedUrl,
-        categories: selectedCategories,
+        categories: access.isStaticCalendarFeed ? CALENDAR_MILESTONE_CATEGORIES : selectedCategories,
         calendarName,
       }),
-    [baseFeedUrl, selectedCategories, calendarName]
+    [baseFeedUrl, access.isStaticCalendarFeed, selectedCategories, calendarName]
   );
 
-  const { copied, handleCopyLink } = useCopyFeedLink(urls.httpsUrl, setStatusMessage);
+  const { copied, handleCopyLink } = useCopyFeedLink(
+    urls.httpsUrl,
+    'Calendar subscription link copied to clipboard.',
+    setStatusMessage
+  );
 
   const extractedMilestones = useMemo(() => {
     if (!bundle || access.requiresSignInForPrivate) {
@@ -644,6 +563,7 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
     triggerIcsDownload({
       milestones: extractedMilestones,
       calendarName,
+      calendarDescription,
       siteOrigin: fallbackOrigin,
       filename,
     });
@@ -696,6 +616,7 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
 
         <SubscribeCalendarBody
           supportsCalendarFeeds={access.supportsCalendarFeeds}
+          isStaticCalendarFeed={access.isStaticCalendarFeed}
           requiresSignInForPrivate={access.requiresSignInForPrivate}
           onRequestSignIn={onRequestSignIn}
           errorMessage={errorMessage}

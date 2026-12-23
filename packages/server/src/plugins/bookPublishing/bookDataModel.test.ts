@@ -44,13 +44,12 @@ import {
   sortEventsChronologically,
 } from './bookDataModel.js';
 import {
-  formatArchivalDate,
   formatInlineProofCaption,
-  formatVitalCoverageNote,
-  normalizeEventTitleProse,
   type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
-} from './bookFormatting.js';
+} from './bookMarkdownProofs.js';
+import { formatVitalCoverageNote, normalizeEventTitleProse } from './bookPersonFormatting.js';
+import { formatArchivalDate } from './bookTypography.js';
 
 function makePerson(
   id: string,

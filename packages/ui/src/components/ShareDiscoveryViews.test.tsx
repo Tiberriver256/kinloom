@@ -674,12 +674,12 @@ describe('SharePageButton static-archive visibility across all nine discovery vi
     placeView.unmount();
   });
 
-  it('renders SharePageButton on RecipeDetailPage, MapPage, TimePage, and EvidencePage, and uses top-bar share on KinshipPage', async () => {
+  it('renders SharePageButton on RecipeDetailPage, MapPage, KinshipPage, and uses top-bar share on TimePage and EvidencePage', async () => {
     const kinshipView = mountApp(['/kinship?from=elias-alder&to=clara-mercer']);
-    await waitForCondition(
-      () => kinshipView.container.querySelector('[data-testid="topbar-share-desktop-btn"]') !== null
-    );
-    expect(kinshipView.container.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    const kinshipShare = await waitForShareButton(kinshipView.container);
+    expect(kinshipShare.textContent).toContain('Share Discovery');
+    expect(kinshipShare.getAttribute('aria-label')).toContain('Share Discovery:');
+    expect(kinshipShare.getAttribute('aria-label')).toContain('Elias Alder');
     const kinshipTopBarShare = kinshipView.container.querySelector<HTMLElement>(
       '[data-testid="topbar-share-desktop-btn"]'
     );
@@ -697,7 +697,12 @@ describe('SharePageButton static-archive visibility across all nine discovery vi
     await waitForCondition(
       () => livingKinshipView.container.querySelector('section[class*="kinship-banner"]') !== null
     );
-    expect(livingKinshipView.container.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    const livingKinshipShare = livingKinshipView.container.querySelector<HTMLElement>(
+      '[data-testid="share-page-btn"]'
+    );
+    expect(livingKinshipShare).not.toBeNull();
+    expect(livingKinshipShare?.getAttribute('aria-label')).toBe('Share Discovery');
+    expect(livingKinshipShare?.getAttribute('aria-label')).not.toContain('Sidney');
     expect(livingKinshipView.container.querySelector('[data-testid="topbar-share-desktop-btn"]')).toBeNull();
     livingKinshipView.unmount();
 

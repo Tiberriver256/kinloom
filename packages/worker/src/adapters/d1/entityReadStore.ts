@@ -49,6 +49,8 @@ import {
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import {
   evaluateMediaUrlReferenceRows,
+  evaluateMediaUrlReferenceRowsByUrl,
+  MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL,
   MEDIA_URL_REFERENCES_LOOKUP_SQL,
   MEDIA_URL_REFERENCES_META_SQL,
   parseMediaUrlReferenceMetaRow,
@@ -92,6 +94,12 @@ interface CachedLivingPeopleState {
   livingIds: Set<string>;
 }
 
+interface InFlightLivingPeopleLoad {
+  readonly referenceYear: number;
+  readonly privacyKey: string;
+  readonly promise: Promise<ReadonlySet<string>>;
+}
+
 interface CachedLivingMediaUrlState {
   headRevisionId: number;
   livingIdsKey: string;
@@ -101,6 +109,7 @@ interface CachedLivingMediaUrlState {
 const MAX_INCREMENTAL_LIVING_REVISIONS = 500;
 const MEDIA_REFS_NEGATIVE_RECHECK_MS = 15_000;
 const livingPeopleCaches = new WeakMap<D1Database, CachedLivingPeopleState>();
+const livingPeopleInFlightLoads = new WeakMap<D1Database, InFlightLivingPeopleLoad>();
 const livingMediaUrlCaches = new WeakMap<D1Database, CachedLivingMediaUrlState>();
 const mediaRefsUnavailableUntilMs = new WeakMap<D1Database, number>();
 const portraitLinksUnavailableUntilMs = new WeakMap<D1Database, number>();
@@ -683,6 +692,41 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     };
   }
 
+  private getInFlightLivingPeopleLoad(referenceYear: number): Promise<ReadonlySet<string>> | null {
+    const inFlight = livingPeopleInFlightLoads.get(this.db);
+    if (inFlight && inFlight.referenceYear === referenceYear && inFlight.privacyKey === this.privacyKey) {
+      return inFlight.promise;
+    }
+    return null;
+  }
+
+  private registerInFlightLivingPeopleLoad(referenceYear: number): {
+    readonly resolve: (ids: ReadonlySet<string>) => void;
+    readonly reject: (error: unknown) => void;
+    readonly clear: () => void;
+  } {
+    let resolveFn!: (ids: ReadonlySet<string>) => void;
+    let rejectFn!: (error: unknown) => void;
+    const promise = new Promise<ReadonlySet<string>>((resolve, reject) => {
+      resolveFn = resolve;
+      rejectFn = reject;
+    });
+    // Prevent unhandled rejection if a cold load fails with zero concurrent waiters.
+    promise.catch(() => {});
+    const entry: InFlightLivingPeopleLoad = {
+      referenceYear,
+      privacyKey: this.privacyKey,
+      promise,
+    };
+    livingPeopleInFlightLoads.set(this.db, entry);
+    const clear = (): void => {
+      if (livingPeopleInFlightLoads.get(this.db) === entry) {
+        livingPeopleInFlightLoads.delete(this.db);
+      }
+    };
+    return { resolve: resolveFn, reject: rejectFn, clear };
+  }
+
   async getLivingPersonIds(): Promise<ReadonlySet<string>> {
     const referenceYear = this.clock.currentYear();
     const cached = livingPeopleCaches.get(this.db);
@@ -707,25 +751,39 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       }
     }
 
-    const [peopleRes, headRes] = await this.db.batch([
-      prepareD1Statement(this.db, LIVING_FULL_SQL),
-      prepareD1Statement(this.db, HEAD_REV_SQL),
-    ]);
-
-    const living = this.collectLivingPersonIdsFromRows(peopleRes?.results ?? [], referenceYear);
-
-    const headRaw = headRes?.results[0];
-    const headRev = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw).head_revision_id : 0;
-    if (headRev > 0) {
-      livingPeopleCaches.set(this.db, {
-        headRevisionId: headRev,
-        referenceYear,
-        privacyKey: this.privacyKey,
-        livingIds: new Set(living),
-      });
+    const existingInFlight = this.getInFlightLivingPeopleLoad(referenceYear);
+    if (existingInFlight) {
+      return new Set(await existingInFlight);
     }
 
-    return living;
+    const inFlight = this.registerInFlightLivingPeopleLoad(referenceYear);
+    try {
+      const [peopleRes, headRes] = await this.db.batch([
+        prepareD1Statement(this.db, LIVING_FULL_SQL),
+        prepareD1Statement(this.db, HEAD_REV_SQL),
+      ]);
+
+      const living = this.collectLivingPersonIdsFromRows(peopleRes?.results ?? [], referenceYear);
+
+      const headRaw = headRes?.results[0];
+      const headRev = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw).head_revision_id : 0;
+      if (headRev > 0) {
+        livingPeopleCaches.set(this.db, {
+          headRevisionId: headRev,
+          referenceYear,
+          privacyKey: this.privacyKey,
+          livingIds: new Set(living),
+        });
+      }
+
+      inFlight.resolve(living);
+      return living;
+    } catch (error) {
+      inFlight.reject(error);
+      throw error;
+    } finally {
+      inFlight.clear();
+    }
   }
 
   async isMediaUrlLinkedToLiving(mediaUrl: string): Promise<boolean> {
@@ -751,6 +809,14 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       cached.privacyKey === this.privacyKey &&
       cached.headRevisionId > 0;
 
+    if (!hasWarmLivingCache) {
+      const existingInFlight = this.getInFlightLivingPeopleLoad(referenceYear);
+      if (existingInFlight) {
+        const livingPersonIds = await existingInFlight;
+        return this.isMediaUrlLinkedToLivingPerson(canonicalUrl, livingPersonIds);
+      }
+    }
+
     const statements: D1PreparedStatement[] = [
       prepareD1Statement(this.db, HEAD_REV_SQL),
       hasWarmLivingCache
@@ -764,75 +830,329 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       statements.push(prepareD1Statement(this.db, MEDIA_URL_REFERENCES_META_SQL));
     }
 
+    const inFlight = hasWarmLivingCache ? null : this.registerInFlightLivingPeopleLoad(referenceYear);
     let batchResults: Awaited<ReturnType<D1Database['batch']>>;
     try {
       batchResults = await this.db.batch(statements);
     } catch (error) {
+      inFlight?.clear();
       if (isMissingMediaUrlReferencesSchemaError(error)) {
         // Use a short cooldown instead of permanent `false` caching so applying migration 0015 activates the index without an isolate restart.
         mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
-        const livingPersonIds = await this.getLivingPersonIds();
-        if (livingPersonIds.size === 0) {
-          return false;
+        try {
+          const livingPersonIds = await this.getLivingPersonIds();
+          inFlight?.resolve(livingPersonIds);
+          if (livingPersonIds.size === 0) {
+            return false;
+          }
+          return this.isMediaUrlLinkedToLivingPersonLegacy(canonicalUrl, livingPersonIds);
+        } catch (fallbackError) {
+          inFlight?.reject(fallbackError);
+          throw fallbackError;
         }
-        return this.isMediaUrlLinkedToLivingPersonLegacy(canonicalUrl, livingPersonIds);
       }
+      inFlight?.reject(error);
       throw error;
     }
 
-    const headRaw = batchResults[0]?.results[0];
-    const headRevNum = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw).head_revision_id : 0;
+    try {
+      const headRaw = batchResults[0]?.results[0];
+      const headRevNum = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw).head_revision_id : 0;
 
-    let livingPersonIds: ReadonlySet<string>;
-    if (
-      hasWarmLivingCache &&
-      headRevNum >= cached.headRevisionId &&
-      headRevNum - cached.headRevisionId <= MAX_INCREMENTAL_LIVING_REVISIONS
-    ) {
-      const deltaRows = batchResults[1]?.results ?? [];
-      if (deltaRows.length > 0) {
-        this.applyLivingDeltaRows(cached, deltaRows, referenceYear);
+      let livingPersonIds: ReadonlySet<string>;
+      if (
+        hasWarmLivingCache &&
+        headRevNum >= cached.headRevisionId &&
+        headRevNum - cached.headRevisionId <= MAX_INCREMENTAL_LIVING_REVISIONS
+      ) {
+        const deltaRows = batchResults[1]?.results ?? [];
+        if (deltaRows.length > 0) {
+          this.applyLivingDeltaRows(cached, deltaRows, referenceYear);
+        }
+        cached.headRevisionId = headRevNum;
+        livingPersonIds = new Set(cached.livingIds);
+      } else if (!hasWarmLivingCache) {
+        const living = this.collectLivingPersonIdsFromRows(batchResults[1]?.results ?? [], referenceYear);
+        if (headRevNum > 0) {
+          livingPeopleCaches.set(this.db, {
+            headRevisionId: headRevNum,
+            referenceYear,
+            privacyKey: this.privacyKey,
+            livingIds: new Set(living),
+          });
+        }
+        livingPersonIds = living;
+      } else {
+        livingPeopleCaches.delete(this.db);
+        livingPersonIds = await this.getLivingPersonIds();
       }
-      cached.headRevisionId = headRevNum;
-      livingPersonIds = new Set(cached.livingIds);
-    } else if (!hasWarmLivingCache) {
-      const living = this.collectLivingPersonIdsFromRows(batchResults[1]?.results ?? [], referenceYear);
-      if (headRevNum > 0) {
-        livingPeopleCaches.set(this.db, {
-          headRevisionId: headRevNum,
-          referenceYear,
-          privacyKey: this.privacyKey,
-          livingIds: new Set(living),
-        });
+
+      let useLegacyFallback = false;
+      if (checkMeta) {
+        const meta = parseMediaUrlReferenceMetaRow(batchResults[3]?.results[0] ?? null);
+        if (meta?.backfillComplete) {
+          mediaRefsUnavailableUntilMs.delete(this.db);
+          setD1SchemaCapability(this.db, 'mediaUrlReferences', true);
+          setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+        } else {
+          mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+          setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+          useLegacyFallback = true;
+        }
       }
-      livingPersonIds = living;
-    } else {
-      livingPeopleCaches.delete(this.db);
-      livingPersonIds = await this.getLivingPersonIds();
+
+      inFlight?.resolve(livingPersonIds);
+      inFlight?.clear();
+
+      if (livingPersonIds.size === 0) {
+        return false;
+      }
+      if (useLegacyFallback) {
+        return this.isMediaUrlLinkedToLivingPersonLegacy(canonicalUrl, livingPersonIds);
+      }
+
+      const refRows = batchResults[2]?.results ?? [];
+      return evaluateMediaUrlReferenceRows(refRows, livingPersonIds);
+    } catch (error) {
+      inFlight?.reject(error);
+      throw error;
+    } finally {
+      inFlight?.clear();
+    }
+  }
+
+  async findMediaUrlsLinkedToLiving(
+    mediaUrls: readonly string[],
+    providedLivingPersonIds?: ReadonlySet<string>
+  ): Promise<ReadonlySet<string>> {
+    const canonicalUrls: string[] = [];
+    const seen = new Set<string>();
+    for (const rawUrl of mediaUrls) {
+      const canonical = normalizeMediaReferencePath(rawUrl);
+      if (canonical && !seen.has(canonical)) {
+        seen.add(canonical);
+        canonicalUrls.push(canonical);
+      }
+    }
+    if (canonicalUrls.length === 0) {
+      return new Set<string>();
     }
 
+    if (providedLivingPersonIds !== undefined) {
+      return this.findMediaUrlsLinkedToLivingWithIds(canonicalUrls, providedLivingPersonIds);
+    }
+
+    const mediaRefsCap = getD1SchemaCapability(this.db, 'mediaUrlReferences');
+    if (mediaRefsCap !== true && (mediaRefsUnavailableUntilMs.get(this.db) ?? 0) > Date.now()) {
+      const livingPersonIds = await this.getLivingPersonIds();
+      if (livingPersonIds.size === 0) {
+        return new Set<string>();
+      }
+      return this.findMediaUrlsLinkedToLivingPersonLegacy(canonicalUrls, livingPersonIds);
+    }
+
+    const referenceYear = this.clock.currentYear();
+    const cached = livingPeopleCaches.get(this.db);
+    const hasWarmLivingCache =
+      cached !== undefined &&
+      cached.referenceYear === referenceYear &&
+      cached.privacyKey === this.privacyKey &&
+      cached.headRevisionId > 0;
+
+    if (!hasWarmLivingCache) {
+      const existingInFlight = this.getInFlightLivingPeopleLoad(referenceYear);
+      if (existingInFlight) {
+        const livingPersonIds = await existingInFlight;
+        return this.findMediaUrlsLinkedToLivingWithIds(canonicalUrls, livingPersonIds);
+      }
+    }
+
+    const urlChunks = chunkJsonArray(canonicalUrls);
+    const statements: D1PreparedStatement[] = [
+      prepareD1Statement(this.db, HEAD_REV_SQL),
+      hasWarmLivingCache
+        ? prepareD1Statement(this.db, LIVING_DELTA_SQL).bind(cached.headRevisionId)
+        : prepareD1Statement(this.db, LIVING_FULL_SQL),
+      ...urlChunks.map((chunkJson) =>
+        prepareD1Statement(this.db, MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL).bind(chunkJson)
+      ),
+    ];
+
+    const checkMeta = mediaRefsCap !== true;
+    const metaIndex = statements.length;
     if (checkMeta) {
-      const meta = parseMediaUrlReferenceMetaRow(batchResults[3]?.results[0] ?? null);
+      statements.push(prepareD1Statement(this.db, MEDIA_URL_REFERENCES_META_SQL));
+    }
+
+    const inFlight = hasWarmLivingCache ? null : this.registerInFlightLivingPeopleLoad(referenceYear);
+    let batchResults: Awaited<ReturnType<D1Database['batch']>>;
+    try {
+      batchResults = await this.db.batch(statements);
+    } catch (error) {
+      inFlight?.clear();
+      if (isMissingMediaUrlReferencesSchemaError(error)) {
+        mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+        try {
+          const livingPersonIds = await this.getLivingPersonIds();
+          inFlight?.resolve(livingPersonIds);
+          if (livingPersonIds.size === 0) {
+            return new Set<string>();
+          }
+          return this.findMediaUrlsLinkedToLivingPersonLegacy(canonicalUrls, livingPersonIds);
+        } catch (fallbackError) {
+          inFlight?.reject(fallbackError);
+          throw fallbackError;
+        }
+      }
+      inFlight?.reject(error);
+      throw error;
+    }
+
+    try {
+      const headRaw = batchResults[0]?.results[0];
+      const headRevNum = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw).head_revision_id : 0;
+
+      let livingPersonIds: ReadonlySet<string>;
+      if (
+        hasWarmLivingCache &&
+        headRevNum >= cached.headRevisionId &&
+        headRevNum - cached.headRevisionId <= MAX_INCREMENTAL_LIVING_REVISIONS
+      ) {
+        const deltaRows = batchResults[1]?.results ?? [];
+        if (deltaRows.length > 0) {
+          this.applyLivingDeltaRows(cached, deltaRows, referenceYear);
+        }
+        cached.headRevisionId = headRevNum;
+        livingPersonIds = new Set(cached.livingIds);
+      } else if (!hasWarmLivingCache) {
+        const living = this.collectLivingPersonIdsFromRows(batchResults[1]?.results ?? [], referenceYear);
+        if (headRevNum > 0) {
+          livingPeopleCaches.set(this.db, {
+            headRevisionId: headRevNum,
+            referenceYear,
+            privacyKey: this.privacyKey,
+            livingIds: new Set(living),
+          });
+        }
+        livingPersonIds = living;
+      } else {
+        livingPeopleCaches.delete(this.db);
+        livingPersonIds = await this.getLivingPersonIds();
+      }
+
+      let useLegacyFallback = false;
+      if (checkMeta) {
+        const meta = parseMediaUrlReferenceMetaRow(batchResults[metaIndex]?.results[0] ?? null);
+        if (meta?.backfillComplete) {
+          mediaRefsUnavailableUntilMs.delete(this.db);
+          setD1SchemaCapability(this.db, 'mediaUrlReferences', true);
+          setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+        } else {
+          mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+          setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+          useLegacyFallback = true;
+        }
+      }
+
+      inFlight?.resolve(livingPersonIds);
+      inFlight?.clear();
+
+      if (livingPersonIds.size === 0) {
+        return new Set<string>();
+      }
+      if (useLegacyFallback) {
+        return this.findMediaUrlsLinkedToLivingPersonLegacy(canonicalUrls, livingPersonIds);
+      }
+
+      const refRows: unknown[] = [];
+      for (let i = 0; i < urlChunks.length; i += 1) {
+        const rows = batchResults[2 + i]?.results;
+        if (rows) {
+          refRows.push(...rows);
+        }
+      }
+      return evaluateMediaUrlReferenceRowsByUrl(refRows, livingPersonIds);
+    } catch (error) {
+      inFlight?.reject(error);
+      throw error;
+    } finally {
+      inFlight?.clear();
+    }
+  }
+
+  private async findMediaUrlsLinkedToLivingWithIds(
+    canonicalUrls: readonly string[],
+    livingPersonIds: ReadonlySet<string>
+  ): Promise<ReadonlySet<string>> {
+    if (livingPersonIds.size === 0 || canonicalUrls.length === 0) {
+      return new Set<string>();
+    }
+
+    const mediaRefsCap = getD1SchemaCapability(this.db, 'mediaUrlReferences');
+    const urlChunks = chunkJsonArray(canonicalUrls);
+
+    if (mediaRefsCap === true) {
+      mediaRefsUnavailableUntilMs.delete(this.db);
+      if (urlChunks.length === 1) {
+        const chunkJson = urlChunks[0];
+        if (chunkJson === undefined) {
+          return new Set<string>();
+        }
+        const lookupRes = await prepareD1Statement(this.db, MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL)
+          .bind(chunkJson)
+          .all<unknown>();
+        return evaluateMediaUrlReferenceRowsByUrl(lookupRes.results, livingPersonIds);
+      }
+      const batchResults = await this.db.batch(
+        urlChunks.map((chunkJson) =>
+          prepareD1Statement(this.db, MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL).bind(chunkJson)
+        )
+      );
+      const refRows: unknown[] = [];
+      for (const res of batchResults) {
+        if (res.results) {
+          refRows.push(...res.results);
+        }
+      }
+      return evaluateMediaUrlReferenceRowsByUrl(refRows, livingPersonIds);
+    }
+
+    if ((mediaRefsUnavailableUntilMs.get(this.db) ?? 0) > Date.now()) {
+      return this.findMediaUrlsLinkedToLivingPersonLegacy(canonicalUrls, livingPersonIds);
+    }
+
+    try {
+      const statements: D1PreparedStatement[] = [
+        ...urlChunks.map((chunkJson) =>
+          prepareD1Statement(this.db, MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL).bind(chunkJson)
+        ),
+        prepareD1Statement(this.db, MEDIA_URL_REFERENCES_META_SQL),
+      ];
+      const batchResults = await this.db.batch(statements);
+      const meta = parseMediaUrlReferenceMetaRow(batchResults[urlChunks.length]?.results[0] ?? null);
       if (meta?.backfillComplete) {
         mediaRefsUnavailableUntilMs.delete(this.db);
         setD1SchemaCapability(this.db, 'mediaUrlReferences', true);
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
-      } else {
-        mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
-        setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
-        if (livingPersonIds.size === 0) {
-          return false;
+        const refRows: unknown[] = [];
+        for (let i = 0; i < urlChunks.length; i += 1) {
+          const rows = batchResults[i]?.results;
+          if (rows) {
+            refRows.push(...rows);
+          }
         }
-        return this.isMediaUrlLinkedToLivingPersonLegacy(canonicalUrl, livingPersonIds);
+        return evaluateMediaUrlReferenceRowsByUrl(refRows, livingPersonIds);
       }
+      mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+      setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+    } catch (error) {
+      if (!isMissingMediaUrlReferencesSchemaError(error)) {
+        throw error;
+      }
+      mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
     }
 
-    if (livingPersonIds.size === 0) {
-      return false;
-    }
-
-    const refRows = batchResults[2]?.results ?? [];
-    return evaluateMediaUrlReferenceRows(refRows, livingPersonIds);
+    return this.findMediaUrlsLinkedToLivingPersonLegacy(canonicalUrls, livingPersonIds);
   }
 
   async isMediaUrlLinkedToLivingPerson(
@@ -888,11 +1208,32 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     canonicalUrl: string,
     livingPersonIds: ReadonlySet<string>
   ): Promise<boolean> {
+    const livingMediaUrls = await this.loadLivingMediaUrlSetLegacy(livingPersonIds);
+    return livingMediaUrls.has(canonicalUrl);
+  }
+
+  private async findMediaUrlsLinkedToLivingPersonLegacy(
+    canonicalUrls: readonly string[],
+    livingPersonIds: ReadonlySet<string>
+  ): Promise<ReadonlySet<string>> {
+    const livingMediaUrls = await this.loadLivingMediaUrlSetLegacy(livingPersonIds);
+    const matched = new Set<string>();
+    for (const url of canonicalUrls) {
+      if (livingMediaUrls.has(url)) {
+        matched.add(url);
+      }
+    }
+    return matched;
+  }
+
+  private async loadLivingMediaUrlSetLegacy(
+    livingPersonIds: ReadonlySet<string>
+  ): Promise<ReadonlySet<string>> {
     const livingIdsKey = buildLivingIdsCacheKey(livingPersonIds);
     const headRev = await this.getHeadRevisionId();
     const cached = livingMediaUrlCaches.get(this.db);
     if (cached && headRev > 0 && cached.headRevisionId === headRev && cached.livingIdsKey === livingIdsKey) {
-      return cached.livingMediaUrls.has(canonicalUrl);
+      return cached.livingMediaUrls;
     }
 
     const livingChunks = chunkJsonArray([...livingPersonIds]);
@@ -1082,7 +1423,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       });
     }
 
-    return livingMediaUrls.has(canonicalUrl);
+    return livingMediaUrls;
   }
 
   private parsePortraitMediaRows(rawRows: readonly unknown[], personId: string): readonly MediaItem[] {

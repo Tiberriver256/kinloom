@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
  * Documentation integrity gate for Kinloom:
- * 1. Verifies relative Markdown links and #heading-anchor targets across README.md, CONTRIBUTING.md, ROADMAP.md, AGENTS.md, and docs/**\/*.md.
+ * 1. Verifies relative Markdown links and #heading-anchor targets across README.md, CONTRIBUTING.md, ROADMAP.md, AGENTS.md, SUPPORT.md, SECURITY.md, DESIGN.md, brand/BRAND.md, benchmarks/README.md, docs/**\/*.md, and templates/starter/**\/*.md.
  * 2. Enforces synthetic email domains across docs/**\/*.md.
  * 3. Verifies workspace, `npm run check` gate, Vitest project, `@kinloom/core` export, Plugin SDK subpath, architecture rule, and plugin registry parity across core docs.
  * 4. Verifies that every active top-level docs/*.md guide is linked from docs/README.md (excluding docs/plans/).
  * 5. Checks docs/guide/*.md companion guides for stale UI labels and inverted blank-date privacy claims.
- * 6. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
+ * 6. Checks docs/admin/*.md runbooks for valid live `kinloom sync` changeset flags, `kinloom verify` invariant/strict-flag parity, and core D1 migration count/filename parity.
+ * 7. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
  *    from docs/developers/*.md and verifies them with `tsc --noEmit` against workspace builds.
  */
 import { spawnSync } from 'node:child_process';
@@ -54,12 +55,23 @@ function walkMarkdownFiles(rootDir, relDir, out = []) {
 
 export function collectCheckedDocFiles(rootDir = DEFAULT_ROOT) {
   const files = [];
-  for (const topFile of ['README.md', 'CONTRIBUTING.md', 'ROADMAP.md', 'AGENTS.md']) {
+  for (const topFile of [
+    'README.md',
+    'CONTRIBUTING.md',
+    'ROADMAP.md',
+    'AGENTS.md',
+    'SUPPORT.md',
+    'SECURITY.md',
+    'DESIGN.md',
+    'brand/BRAND.md',
+    'benchmarks/README.md',
+  ]) {
     if (fs.existsSync(path.join(rootDir, topFile))) {
       files.push(topFile);
     }
   }
   files.push(...walkMarkdownFiles(rootDir, 'docs').toSorted());
+  files.push(...walkMarkdownFiles(rootDir, 'templates/starter').toSorted());
   return files;
 }
 
@@ -594,6 +606,10 @@ export const VITEST_PROJECT_INVENTORY_DOCS = ['docs/developers/architecture.md']
 
 export const CORE_EXPORTS_INVENTORY_DOCS = ['docs/developers/core-sdk-reference.md'];
 
+export const SEO_EXPORTS_INVENTORY_DOCS = ['docs/developers/core-sdk-reference.md'];
+
+export const PRERENDER_JSON_INVENTORY_DOCS = ['docs/admin/operations.md'];
+
 export const PLUGIN_SDK_INVENTORY_DOCS = ['docs/developers/plugin-api-reference.md'];
 
 export const ARCHITECTURE_RULES_INVENTORY_DOCS = ['docs/developers/architecture.md'];
@@ -620,6 +636,30 @@ export const PLUGIN_REGISTRY_SOURCES = [
     sourceFile: 'packages/ui/src/plugins/validatePlugins.ts',
   },
 ];
+export const ADMIN_CONFIG_REFERENCE_DOC = 'docs/admin/configuration.md';
+const SITE_CONFIG_SCHEMA_SOURCE = 'packages/core/src/schemas/config.ts';
+const WORKER_ENV_TYPES_SOURCE = 'packages/worker/src/types.ts';
+
+export const SERVER_PLUGIN_CONTRACT_SOURCES = [
+  {
+    interfaceName: 'KinloomServerPlugin',
+    sourceFile: 'packages/core/src/contracts.ts',
+  },
+  {
+    interfaceName: 'KinloomServerPlugin',
+    sourceFile: 'packages/server/src/http/pluginLifecycle.ts',
+  },
+  {
+    interfaceName: 'KinloomServerPluginRoute',
+    sourceFile: 'packages/core/src/contracts.ts',
+  },
+];
+
+export const CLI_RECORD_REGISTRY_SOURCE = 'packages/cli/src/commands/records/registry.ts';
+export const CLI_EMBEDDED_GUIDES_SOURCE = 'packages/cli/src/guides/index.ts';
+export const CLI_BOOK_PUBLISHING_SOURCE = 'packages/cli/src/plugins/bookPublishing.ts';
+export const CLI_README_DOC = 'README.md';
+export const CLI_BOOK_PUBLISHING_DOC = 'docs/book-publishing.md';
 
 function formatPackageExportSpecifier(packageName, subpath) {
   if (subpath === '.') {
@@ -629,13 +669,13 @@ function formatPackageExportSpecifier(packageName, subpath) {
   return `${packageName}/${normalized}`;
 }
 
-function findMatchingBracket(source, openBracket) {
+function findMatchingDelimiter(source, openIdx, openChar, closeChar) {
   let depth = 0;
   let activeQuote = null;
   let inLineComment = false;
   let inBlockComment = false;
 
-  for (let i = openBracket; i < source.length; i += 1) {
+  for (let i = openIdx; i < source.length; i += 1) {
     const ch = source[i];
     const next = source[i + 1];
     if (inLineComment) {
@@ -673,9 +713,9 @@ function findMatchingBracket(source, openBracket) {
       activeQuote = ch;
       continue;
     }
-    if (ch === '[') {
+    if (ch === openChar) {
       depth += 1;
-    } else if (ch === ']') {
+    } else if (ch === closeChar) {
       depth -= 1;
       if (depth === 0) {
         return i;
@@ -683,6 +723,10 @@ function findMatchingBracket(source, openBracket) {
     }
   }
   return -1;
+}
+
+function findMatchingBracket(source, openBracket) {
+  return findMatchingDelimiter(source, openBracket, '[', ']');
 }
 function isTokenBoundaryChar(ch) {
   if (!ch) {
@@ -904,6 +948,126 @@ export function collectArchitectureRuleIds(rootDir = DEFAULT_ROOT) {
   return [...rules].toSorted();
 }
 
+export function collectSeoRuntimeExports(rootDir = DEFAULT_ROOT) {
+  const seoSourcePath = path.join(rootDir, 'packages/core/src/seo.ts');
+  if (!fs.existsSync(seoSourcePath)) {
+    return [];
+  }
+  const source = fs.readFileSync(seoSourcePath, 'utf8');
+  const exportsSet = new Set();
+  const exportLineRe =
+    /^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/;
+  let inBlockComment = false;
+
+  for (const rawLine of source.split(/\r?\n/)) {
+    let line = rawLine;
+    if (inBlockComment) {
+      const endIdx = line.indexOf('*/');
+      if (endIdx === -1) {
+        continue;
+      }
+      inBlockComment = false;
+      line = line.slice(endIdx + 2);
+    }
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('/*')) {
+      const endIdx = trimmed.indexOf('*/', 2);
+      if (endIdx === -1) {
+        inBlockComment = true;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('//')) {
+      continue;
+    }
+    const match = exportLineRe.exec(trimmed);
+    if (match) {
+      exportsSet.add(match[1]);
+    }
+  }
+
+  return [...exportsSet].toSorted();
+}
+
+export function collectPrerenderStaticJsonKeys(rootDir = DEFAULT_ROOT) {
+  const prerenderSourcePath = path.join(rootDir, 'packages/cli/src/commands/prerenderStatic.ts');
+  if (!fs.existsSync(prerenderSourcePath)) {
+    return [];
+  }
+  const source = fs.readFileSync(prerenderSourcePath, 'utf8');
+  const needle = 'export interface PrerenderStaticCommandResult';
+  let searchFrom = 0;
+  let declIdx = -1;
+  while (searchFrom < source.length) {
+    const idx = source.indexOf(needle, searchFrom);
+    if (idx === -1) {
+      break;
+    }
+    const afterChar = source[idx + needle.length];
+    if (!isIdentChar(afterChar)) {
+      declIdx = idx;
+      break;
+    }
+    searchFrom = idx + needle.length;
+  }
+  if (declIdx === -1) {
+    return [];
+  }
+
+  const openBrace = source.indexOf('{', declIdx + needle.length);
+  if (openBrace === -1) {
+    return [];
+  }
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+
+  const block = source.slice(openBrace + 1, closeBrace);
+  const keys = new Set();
+  const propLineRe = /^(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:/;
+  let inBlockComment = false;
+  let nestedDepth = 0;
+
+  for (const rawLine of block.split(/\r?\n/)) {
+    let line = rawLine;
+    if (inBlockComment) {
+      const endIdx = line.indexOf('*/');
+      if (endIdx === -1) {
+        continue;
+      }
+      inBlockComment = false;
+      line = line.slice(endIdx + 2);
+    }
+    const trimmed = line.trim();
+    if (trimmed.startsWith('/*')) {
+      const endIdx = trimmed.indexOf('*/', 2);
+      if (endIdx === -1) {
+        inBlockComment = true;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('//') || trimmed.length === 0) {
+      continue;
+    }
+    if (nestedDepth === 0) {
+      const match = propLineRe.exec(trimmed);
+      if (match) {
+        keys.add(match[1]);
+      }
+    }
+    for (const ch of trimmed) {
+      if (ch === '{') {
+        nestedDepth += 1;
+      } else if (ch === '}' && nestedDepth > 0) {
+        nestedDepth -= 1;
+      }
+    }
+  }
+
+  return [...keys].toSorted();
+}
+
 export function checkDocInventoryParity(
   rootDir = DEFAULT_ROOT,
   {
@@ -911,6 +1075,8 @@ export function checkDocInventoryParity(
     checkGateDocs = CHECK_GATE_INVENTORY_DOCS,
     vitestProjectDocs = VITEST_PROJECT_INVENTORY_DOCS,
     coreExportDocs = CORE_EXPORTS_INVENTORY_DOCS,
+    seoExportDocs = SEO_EXPORTS_INVENTORY_DOCS,
+    prerenderJsonDocs = PRERENDER_JSON_INVENTORY_DOCS,
     pluginSdkDocs = PLUGIN_SDK_INVENTORY_DOCS,
     architectureRuleDocs = ARCHITECTURE_RULES_INVENTORY_DOCS,
   } = {}
@@ -920,6 +1086,8 @@ export function checkDocInventoryParity(
   const checkGates = collectCheckGates(rootDir);
   const vitestProjects = collectVitestProjects(rootDir);
   const coreExports = collectCorePackageExports(rootDir);
+  const seoExports = collectSeoRuntimeExports(rootDir);
+  const prerenderJsonKeys = collectPrerenderStaticJsonKeys(rootDir);
   const pluginSdkExports = collectPluginSdkExports(rootDir);
   const architectureRuleIds = collectArchitectureRuleIds(rootDir);
   const contentCache = new Map();
@@ -1026,6 +1194,56 @@ export function checkDocInventoryParity(
             file: relFile,
             line: 1,
             message: `Core doc '${relFile}' does not document @kinloom/core export '${entry.specifier}' ('${entry.subpath}').`,
+          });
+        }
+      }
+    }
+  }
+
+  if (seoExports.length > 0) {
+    for (const relFile of seoExportDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for @kinloom/core SEO export verification.`,
+        });
+        continue;
+      }
+      for (const exportName of seoExports) {
+        if (!mentionsToken(content, exportName)) {
+          violations.push({
+            rule: 'missing-seo-export-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document @kinloom/core SEO export '${exportName}' (packages/core/src/seo.ts).`,
+          });
+        }
+      }
+    }
+  }
+
+  if (prerenderJsonKeys.length > 0) {
+    for (const relFile of prerenderJsonDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for kinloom prerender-static --json field verification.`,
+        });
+        continue;
+      }
+      for (const fieldName of prerenderJsonKeys) {
+        if (!mentionsToken(content, fieldName)) {
+          violations.push({
+            rule: 'missing-prerender-json-key-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' (packages/cli/src/commands/prerenderStatic.ts).`,
           });
         }
       }
@@ -1405,6 +1623,427 @@ export function checkPluginRegistryParity(
   return violations;
 }
 
+const COUNT_WORDS = new Map([
+  ['zero', 0],
+  ['one', 1],
+  ['two', 2],
+  ['three', 3],
+  ['four', 4],
+  ['five', 5],
+  ['six', 6],
+  ['seven', 7],
+  ['eight', 8],
+  ['nine', 9],
+  ['ten', 10],
+  ['eleven', 11],
+  ['twelve', 12],
+  ['thirteen', 13],
+  ['fourteen', 14],
+  ['fifteen', 15],
+  ['sixteen', 16],
+  ['seventeen', 17],
+  ['eighteen', 18],
+  ['nineteen', 19],
+  ['twenty', 20],
+]);
+
+function parseCountToken(raw) {
+  if (!raw) {
+    return null;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (/^\d+$/.test(normalized)) {
+    return Number.parseInt(normalized, 10);
+  }
+  return COUNT_WORDS.has(normalized) ? COUNT_WORDS.get(normalized) : null;
+}
+
+function stripJsComments(source) {
+  let out = '';
+  let activeQuote = null;
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (activeQuote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === activeQuote) {
+        activeQuote = null;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      const nl = source.indexOf('\n', i + 2);
+      if (nl === -1) {
+        break;
+      }
+      out += '\n';
+      i = nl + 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      if (end === -1) {
+        break;
+      }
+      out += ' ';
+      i = end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      activeQuote = ch;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function extractExportedArrayBlock(source, exportName) {
+  const needle = `export const ${exportName}`;
+  let searchFrom = 0;
+  let exportIdx = -1;
+  while (searchFrom < source.length) {
+    const idx = source.indexOf(needle, searchFrom);
+    if (idx === -1) {
+      break;
+    }
+    const afterChar = source[idx + needle.length];
+    if (!isIdentChar(afterChar)) {
+      exportIdx = idx;
+      break;
+    }
+    searchFrom = idx + needle.length;
+  }
+  if (exportIdx === -1) {
+    return null;
+  }
+
+  const equalsIdx = source.indexOf('=', exportIdx + needle.length);
+  if (equalsIdx === -1) {
+    return null;
+  }
+
+  const openBracket = source.indexOf('[', equalsIdx + 1);
+  if (openBracket === -1) {
+    return null;
+  }
+
+  const closeBracket = findMatchingBracket(source, openBracket);
+  if (closeBracket === -1) {
+    return null;
+  }
+
+  return source.slice(openBracket + 1, closeBracket);
+}
+
+function splitTopLevelArrayElements(block) {
+  const cleaned = stripJsComments(block);
+  const elements = [];
+  let activeQuote = null;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let parenDepth = 0;
+  let start = 0;
+
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    if (activeQuote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === activeQuote) {
+        activeQuote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      activeQuote = ch;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+    } else if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+    } else if (ch === '[') {
+      bracketDepth += 1;
+    } else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+    } else if (ch === '(') {
+      parenDepth += 1;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    } else if (ch === ',' && braceDepth === 0 && bracketDepth === 0 && parenDepth === 0) {
+      const piece = cleaned.slice(start, i).trim();
+      if (piece.length > 0) {
+        elements.push(piece);
+      }
+      start = i + 1;
+    }
+  }
+
+  const trailing = cleaned.slice(start).trim();
+  if (trailing.length > 0) {
+    elements.push(trailing);
+  }
+  return elements;
+}
+
+export function collectCliRecordCommands(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, CLI_RECORD_REGISTRY_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const block = extractExportedArrayBlock(source, 'RECORD_COMMAND_SPECS');
+  if (block === null) {
+    return [];
+  }
+  const elements = splitTopLevelArrayElements(block);
+  const commands = [];
+  for (const element of elements) {
+    const match = /\bcommand\s*:\s*(['"])([^'"]+)\1/.exec(element);
+    commands.push(match ? match[2] : element);
+  }
+  return commands;
+}
+
+export function collectCliEmbeddedGuides(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, CLI_EMBEDDED_GUIDES_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const block = extractExportedArrayBlock(source, 'EMBEDDED_GUIDES');
+  if (block === null) {
+    return [];
+  }
+  return splitTopLevelArrayElements(block);
+}
+
+export function collectCliBookSubcommands(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, CLI_BOOK_PUBLISHING_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const fnIdx = source.indexOf('function createBookCommand');
+  if (fnIdx === -1) {
+    return [];
+  }
+  const switchMatch = /\bswitch\s*\(\s*subcommand\s*\)\s*\{/.exec(source.slice(fnIdx));
+  if (!switchMatch) {
+    return [];
+  }
+  const openBrace = fnIdx + switchMatch.index + switchMatch[0].length - 1;
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+  const switchBody = stripJsComments(source.slice(openBrace + 1, closeBrace));
+  const subcommands = [];
+  const seen = new Set();
+  const caseRe = /\bcase\s+(['"])([^'"]+)\1\s*:/g;
+  let match = caseRe.exec(switchBody);
+  while (match !== null) {
+    if (!seen.has(match[2])) {
+      seen.add(match[2]);
+      subcommands.push(match[2]);
+    }
+    match = caseRe.exec(switchBody);
+  }
+  return subcommands;
+}
+
+const README_ARCHIVAL_COMMANDS_RE = /\b(\d+)\s+archival\/OCR\/audio\s+commands?\b/i;
+const README_EMBEDDED_GUIDES_RE = /\b(\d+)\s+embedded\s+guides?\b/i;
+const BOOK_SUBCOMMANDS_SUMMARY_RE =
+  /`kinloom book`[^.\n]*?\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+subcommands?\s*:/i;
+
+export function checkCliInventoryParity(
+  rootDir = DEFAULT_ROOT,
+  { readmeDoc = CLI_README_DOC, bookPublishingDoc = CLI_BOOK_PUBLISHING_DOC } = {}
+) {
+  const recordCommands = collectCliRecordCommands(rootDir);
+  const embeddedGuides = collectCliEmbeddedGuides(rootDir);
+  const bookSubcommands = collectCliBookSubcommands(rootDir);
+  const violations = [];
+
+  if (recordCommands.length > 0 || embeddedGuides.length > 0) {
+    const absReadme = path.join(rootDir, readmeDoc);
+    if (!fs.existsSync(absReadme)) {
+      violations.push({
+        rule: 'missing-cli-inventory-doc',
+        file: readmeDoc,
+        line: 1,
+        message: `Core doc '${readmeDoc}' is missing for CLI inventory parity verification.`,
+      });
+    } else {
+      const lines = fs.readFileSync(absReadme, 'utf8').split(/\r?\n/);
+      let activeFence = null;
+      let foundCommandCount = false;
+      let foundGuideCount = false;
+
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const line = lines[idx];
+        if (activeFence) {
+          if (isFenceClose(line, activeFence)) {
+            activeFence = null;
+          }
+          continue;
+        }
+        const openFence = parseFenceOpen(line);
+        if (openFence) {
+          activeFence = openFence;
+          continue;
+        }
+
+        if (recordCommands.length > 0) {
+          const cmdMatch = README_ARCHIVAL_COMMANDS_RE.exec(line);
+          if (cmdMatch) {
+            foundCommandCount = true;
+            const stated = Number.parseInt(cmdMatch[1], 10);
+            if (stated !== recordCommands.length) {
+              violations.push({
+                rule: 'stale-cli-command-count',
+                file: readmeDoc,
+                line: idx + 1,
+                message: `Stated archival/OCR/audio command count in '${readmeDoc}' is ${stated}, but '${CLI_RECORD_REGISTRY_SOURCE}' defines ${recordCommands.length} entries in RECORD_COMMAND_SPECS.`,
+              });
+            }
+          }
+        }
+
+        if (embeddedGuides.length > 0) {
+          const guideMatch = README_EMBEDDED_GUIDES_RE.exec(line);
+          if (guideMatch) {
+            foundGuideCount = true;
+            const stated = Number.parseInt(guideMatch[1], 10);
+            if (stated !== embeddedGuides.length) {
+              violations.push({
+                rule: 'stale-cli-guide-count',
+                file: readmeDoc,
+                line: idx + 1,
+                message: `Stated embedded guide count in '${readmeDoc}' is ${stated}, but '${CLI_EMBEDDED_GUIDES_SOURCE}' exports ${embeddedGuides.length} entries in EMBEDDED_GUIDES.`,
+              });
+            }
+          }
+        }
+      }
+
+      if (recordCommands.length > 0 && !foundCommandCount) {
+        violations.push({
+          rule: 'missing-cli-command-count',
+          file: readmeDoc,
+          line: 1,
+          message: `Core doc '${readmeDoc}' does not state the archival/OCR/audio command count (${recordCommands.length} defined in '${CLI_RECORD_REGISTRY_SOURCE}').`,
+        });
+      }
+
+      if (embeddedGuides.length > 0 && !foundGuideCount) {
+        violations.push({
+          rule: 'missing-cli-guide-count',
+          file: readmeDoc,
+          line: 1,
+          message: `Core doc '${readmeDoc}' does not state the embedded guide count (${embeddedGuides.length} exported in '${CLI_EMBEDDED_GUIDES_SOURCE}').`,
+        });
+      }
+    }
+  }
+
+  if (bookSubcommands.length > 0) {
+    const absBookDoc = path.join(rootDir, bookPublishingDoc);
+    if (!fs.existsSync(absBookDoc)) {
+      violations.push({
+        rule: 'missing-cli-inventory-doc',
+        file: bookPublishingDoc,
+        line: 1,
+        message: `Doc '${bookPublishingDoc}' is missing for kinloom book subcommand parity verification.`,
+      });
+    } else {
+      const lines = fs.readFileSync(absBookDoc, 'utf8').split(/\r?\n/);
+      let activeFence = null;
+      let summaryMatch = null;
+
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const line = lines[idx];
+        if (activeFence) {
+          if (isFenceClose(line, activeFence)) {
+            activeFence = null;
+          }
+          continue;
+        }
+        const openFence = parseFenceOpen(line);
+        if (openFence) {
+          activeFence = openFence;
+          continue;
+        }
+
+        const match = BOOK_SUBCOMMANDS_SUMMARY_RE.exec(line);
+        if (match) {
+          summaryMatch = { idx, line, match };
+          break;
+        }
+      }
+
+      if (!summaryMatch) {
+        violations.push({
+          rule: 'missing-book-subcommand-summary',
+          file: bookPublishingDoc,
+          line: 1,
+          message: `Doc '${bookPublishingDoc}' does not include a 'kinloom book' subcommand count and list summary (${bookSubcommands.length} subcommands in '${CLI_BOOK_PUBLISHING_SOURCE}').`,
+        });
+      } else {
+        const lineNum = summaryMatch.idx + 1;
+        const statedCount = parseCountToken(summaryMatch.match[1]);
+        if (statedCount !== null && statedCount !== bookSubcommands.length) {
+          violations.push({
+            rule: 'stale-book-subcommand-count',
+            file: bookPublishingDoc,
+            line: lineNum,
+            message: `Stated 'kinloom book' subcommand count in '${bookPublishingDoc}' is ${statedCount} ('${summaryMatch.match[1]}'), but '${CLI_BOOK_PUBLISHING_SOURCE}' defines ${bookSubcommands.length} subcommands (${bookSubcommands.join(', ')}).`,
+          });
+        }
+
+        const colonOffset = summaryMatch.match.index + summaryMatch.match[0].length;
+        const afterColon = sliceUntilSentenceEnd(summaryMatch.line.slice(colonOffset));
+        const documentedSubcommands = extractInlineBacktickTokens(afterColon);
+        const documentedSet = new Set(documentedSubcommands);
+        const sourceSet = new Set(bookSubcommands);
+
+        for (const subcommand of bookSubcommands) {
+          if (!documentedSet.has(subcommand)) {
+            violations.push({
+              rule: 'missing-book-subcommand',
+              file: bookPublishingDoc,
+              line: lineNum,
+              message: `Doc '${bookPublishingDoc}' omits 'kinloom book' subcommand '${subcommand}' defined in '${CLI_BOOK_PUBLISHING_SOURCE}'.`,
+            });
+          }
+        }
+
+        for (const subcommand of documentedSubcommands) {
+          if (!sourceSet.has(subcommand)) {
+            violations.push({
+              rule: 'obsolete-book-subcommand',
+              file: bookPublishingDoc,
+              line: lineNum,
+              message: `Doc '${bookPublishingDoc}' lists obsolete 'kinloom book' subcommand '${subcommand}' not present in '${CLI_BOOK_PUBLISHING_SOURCE}'.`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
 export function checkDocsHubCoverage(rootDir = DEFAULT_ROOT) {
   const docsDir = path.join(rootDir, 'docs');
   if (!fs.existsSync(docsDir)) {
@@ -1554,6 +2193,1292 @@ export function checkCompanionGuideDrift(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+const VALID_SYNC_CHANGE_KINDS = new Set(['addition', 'story', 'research', 'fix', 'chore']);
+const SYNC_TITLE_MIN_LENGTH = 5;
+const SYNC_TITLE_MAX_LENGTH = 120;
+const SHELL_FENCE_LANGS = new Set(['', 'bash', 'sh', 'shell', 'zsh']);
+const NUMBER_WORDS = new Map([
+  ['one', 1],
+  ['two', 2],
+  ['three', 3],
+  ['four', 4],
+  ['five', 5],
+  ['six', 6],
+  ['seven', 7],
+  ['eight', 8],
+  ['nine', 9],
+  ['ten', 10],
+  ['eleven', 11],
+  ['twelve', 12],
+  ['thirteen', 13],
+  ['fourteen', 14],
+  ['fifteen', 15],
+  ['sixteen', 16],
+  ['seventeen', 17],
+  ['eighteen', 18],
+  ['nineteen', 19],
+  ['twenty', 20],
+]);
+
+export function collectCoreD1Migrations(rootDir = DEFAULT_ROOT) {
+  const migrationsDir = path.join(rootDir, 'packages', 'worker', 'migrations');
+  if (!fs.existsSync(migrationsDir)) {
+    return [];
+  }
+  return fs
+    .readdirSync(migrationsDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^\d+_.+\.sql$/.test(entry.name))
+    .map((entry) => entry.name)
+    .toSorted();
+}
+
+export function collectVerifyHelpSpec(rootDir = DEFAULT_ROOT) {
+  const helpPath = path.join(rootDir, 'packages', 'cli', 'src', 'commands', 'ops', 'help.ts');
+  if (!fs.existsSync(helpPath)) {
+    return null;
+  }
+  const content = fs.readFileSync(helpPath, 'utf8');
+  const match = /export\s+const\s+VERIFY_HELP\s*=\s*`([\s\S]*?)`;/.exec(content);
+  if (!match) {
+    return null;
+  }
+  const body = match[1];
+  const optionsIdx = body.indexOf('\nOptions:');
+  const invariantsSection = optionsIdx === -1 ? body : body.slice(0, optionsIdx);
+  const optionsSection = optionsIdx === -1 ? body : body.slice(optionsIdx);
+
+  const invariantNumbers = [];
+  for (const m of invariantsSection.matchAll(/^\s*(\d+)\.\s+/gm)) {
+    invariantNumbers.push(Number(m[1]));
+  }
+
+  const strictFlags = [];
+  const seenFlags = new Set();
+  for (const m of optionsSection.matchAll(/^\s*(--strict-[a-z0-9-]+)\b/gm)) {
+    if (!seenFlags.has(m[1])) {
+      seenFlags.add(m[1]);
+      strictFlags.push(m[1]);
+    }
+  }
+
+  return {
+    invariantCount: invariantNumbers.length,
+    strictFlags,
+  };
+}
+
+function tokenizeShellCommand(commandText) {
+  const tokens = [];
+  let current = '';
+  let quote = null;
+  let hasToken = false;
+
+  for (let i = 0; i < commandText.length; i += 1) {
+    const ch = commandText[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\' && i + 1 < commandText.length) {
+        current += commandText[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+        continue;
+      }
+      current += ch;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+
+    if (ch === ';' || ch === '|' || ch === '#' || (ch === '&' && commandText[i + 1] === '&')) {
+      break;
+    }
+
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = '';
+        hasToken = false;
+      }
+      continue;
+    }
+
+    current += ch;
+    hasToken = true;
+  }
+
+  if (hasToken) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+function extractInlineCodeSpans(line) {
+  const spans = [];
+  let i = 0;
+  const n = line.length;
+  while (i < n) {
+    if (line[i] !== '`') {
+      i += 1;
+      continue;
+    }
+    let tickCount = 0;
+    while (i + tickCount < n && line[i + tickCount] === '`') {
+      tickCount += 1;
+    }
+    const ticks = '`'.repeat(tickCount);
+    const closeIdx = line.indexOf(ticks, i + tickCount);
+    if (closeIdx === -1) {
+      break;
+    }
+    spans.push(line.slice(i + tickCount, closeIdx));
+    i = closeIdx + tickCount;
+  }
+  return spans;
+}
+
+function extractAdminSyncCommands(content) {
+  const lines = content.split(/\r?\n/);
+  const commands = [];
+  let activeFence = null;
+  let fenceLang = '';
+  let logicalCmd = '';
+  let logicalStartLine = 0;
+
+  const flushLogical = () => {
+    const trimmed = logicalCmd.trim();
+    if (trimmed.length > 0 && !trimmed.startsWith('#')) {
+      const syncMatch = /\bkinloom\s+sync\b/.exec(trimmed);
+      if (syncMatch) {
+        commands.push({
+          line: logicalStartLine,
+          command: trimmed.slice(syncMatch.index),
+        });
+      }
+    }
+    logicalCmd = '';
+    logicalStartLine = 0;
+  };
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    const lineNum = idx + 1;
+
+    if (activeFence) {
+      if (isFenceClose(line, activeFence)) {
+        flushLogical();
+        activeFence = null;
+        fenceLang = '';
+        continue;
+      }
+      if (!SHELL_FENCE_LANGS.has(fenceLang)) {
+        continue;
+      }
+      if (logicalStartLine === 0) {
+        if (line.trim().length === 0) {
+          continue;
+        }
+        logicalStartLine = lineNum;
+      }
+      const continues = /\\\s*$/.test(line);
+      const part = continues ? line.replace(/\\\s*$/, ' ') : line;
+      logicalCmd += part;
+      if (!continues) {
+        flushLogical();
+      }
+      continue;
+    }
+
+    const open = parseFenceOpen(line);
+    if (open) {
+      activeFence = open;
+      fenceLang = (open.info.split(/\s+/)[0] ?? '').toLowerCase();
+      continue;
+    }
+
+    for (const span of extractInlineCodeSpans(line)) {
+      const syncMatch = /\bkinloom\s+sync\s+\S/.exec(span);
+      if (syncMatch) {
+        commands.push({
+          line: lineNum,
+          command: span.slice(syncMatch.index),
+        });
+      }
+    }
+  }
+
+  flushLogical();
+  return commands;
+}
+
+function validateSyncChangesetCommand(command) {
+  const tokens = tokenizeShellCommand(command);
+  // tokens[0] === 'kinloom', tokens[1] === 'sync'
+  const args = tokens.slice(2);
+
+  if (args.includes('--dry-run') || args.includes('-h') || args.includes('--help')) {
+    return null;
+  }
+
+  let message;
+  let kind;
+  let title;
+  let summary;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--summary') {
+      summary = args[i + 1] ?? '';
+      i += 1;
+    } else if (arg.startsWith('--summary=')) {
+      summary = arg.slice('--summary='.length);
+    } else if (arg === '-m' || arg === '--message') {
+      message = args[i + 1] ?? '';
+      i += 1;
+    } else if (arg.startsWith('--message=')) {
+      message = arg.slice('--message='.length);
+    } else if (arg === '--kind') {
+      kind = args[i + 1] ?? '';
+      i += 1;
+    } else if (arg.startsWith('--kind=')) {
+      kind = arg.slice('--kind='.length);
+    } else if (arg === '--title') {
+      title = args[i + 1] ?? '';
+      i += 1;
+    } else if (arg.startsWith('--title=')) {
+      title = arg.slice('--title='.length);
+    }
+  }
+
+  const validKindsList = [...VALID_SYNC_CHANGE_KINDS].join(', ');
+
+  if (summary !== undefined) {
+    return `Live 'kinloom sync' uses deprecated '--summary'. Replace it with '-m "<kind>: <title>"' or '--kind <kind> --title "<title>"' (valid kinds: ${validKindsList}).`;
+  }
+
+  if (message !== undefined) {
+    const firstLine = message.split(/\r?\n/)[0]?.trim() ?? '';
+    const prefixMatch = /^([A-Za-z0-9_-]+):\s*(.+)$/.exec(firstLine);
+    if (!prefixMatch) {
+      return `Live 'kinloom sync' -m/--message "${firstLine}" is missing a '<kind>: <title>' prefix (valid kinds: ${validKindsList}).`;
+    }
+    const parsedKind = prefixMatch[1].toLowerCase();
+    const parsedTitle = prefixMatch[2].trim();
+    if (!VALID_SYNC_CHANGE_KINDS.has(parsedKind)) {
+      return `Live 'kinloom sync' -m/--message uses unknown change kind '${prefixMatch[1]}' (valid kinds: ${validKindsList}).`;
+    }
+    if (parsedTitle.length < SYNC_TITLE_MIN_LENGTH || parsedTitle.length > SYNC_TITLE_MAX_LENGTH) {
+      return `Live 'kinloom sync' -m/--message title must be ${SYNC_TITLE_MIN_LENGTH}-${SYNC_TITLE_MAX_LENGTH} characters (got ${parsedTitle.length}).`;
+    }
+    return null;
+  }
+
+  if (kind !== undefined || title !== undefined) {
+    if (!kind || !title) {
+      return "Live 'kinloom sync' must pass both '--kind' and '--title' together (or use '-m \"<kind>: <title>\"').";
+    }
+    const normalizedKind = kind.trim().toLowerCase();
+    if (!VALID_SYNC_CHANGE_KINDS.has(normalizedKind)) {
+      return `Live 'kinloom sync' uses unknown '--kind' value '${kind}' (valid kinds: ${validKindsList}).`;
+    }
+    const trimmedTitle = title.trim();
+    if (trimmedTitle.length < SYNC_TITLE_MIN_LENGTH || trimmedTitle.length > SYNC_TITLE_MAX_LENGTH) {
+      return `Live 'kinloom sync' '--title' must be ${SYNC_TITLE_MIN_LENGTH}-${SYNC_TITLE_MAX_LENGTH} characters (got ${trimmedTitle.length}).`;
+    }
+    return null;
+  }
+
+  return `Live 'kinloom sync' is missing required changeset flags. Pass '-m "<kind>: <title>"' or '--kind <kind> --title "<title>"' (valid kinds: ${validKindsList}), or '--dry-run' for read-only previews.`;
+}
+
+function parseAdminCountToken(raw) {
+  const lower = raw.toLowerCase();
+  if (NUMBER_WORDS.has(lower)) {
+    return NUMBER_WORDS.get(lower);
+  }
+  const num = Number(raw);
+  return Number.isInteger(num) ? num : null;
+}
+
+export function checkAdminRunbookParity(rootDir = DEFAULT_ROOT) {
+  const adminDir = path.join(rootDir, 'docs', 'admin');
+  if (!fs.existsSync(adminDir)) {
+    return [];
+  }
+
+  const adminFiles = fs
+    .readdirSync(adminDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => normalizePosix(path.join('docs', 'admin', entry.name)))
+    .toSorted();
+
+  const violations = [];
+
+  // 1. Validate live `kinloom sync` examples across all docs/admin/*.md
+  for (const relFile of adminFiles) {
+    const content = fs.readFileSync(path.join(rootDir, relFile), 'utf8');
+    for (const cmd of extractAdminSyncCommands(content)) {
+      const errorMessage = validateSyncChangesetCommand(cmd.command);
+      if (errorMessage) {
+        violations.push({
+          rule: 'admin-sync-invalid-changeset',
+          file: relFile,
+          line: cmd.line,
+          message: errorMessage,
+        });
+      }
+    }
+  }
+
+  // 2. Verify `kinloom verify` invariant count and individual strict flags in docs/admin/operations.md
+  const opsRelPath = 'docs/admin/operations.md';
+  const opsAbsPath = path.join(rootDir, opsRelPath);
+  const verifySpec = collectVerifyHelpSpec(rootDir);
+  if (verifySpec && verifySpec.invariantCount > 0 && fs.existsSync(opsAbsPath)) {
+    const opsLines = fs.readFileSync(opsAbsPath, 'utf8').split(/\r?\n/);
+    let sectionStart = -1;
+    let sectionEnd = opsLines.length;
+    let activeFence = null;
+
+    for (let i = 0; i < opsLines.length; i += 1) {
+      const line = opsLines[i];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+      if (sectionStart === -1) {
+        if (/^###\s+.*kinloom verify\b/i.test(line)) {
+          sectionStart = i;
+        }
+      } else if (/^#{2,3}\s+/.test(line)) {
+        sectionEnd = i;
+        break;
+      }
+    }
+
+    if (sectionStart !== -1) {
+      let numberedCount = 0;
+      let sectionFence = null;
+      const sectionTextLines = [];
+
+      for (let i = sectionStart; i < sectionEnd; i += 1) {
+        const line = opsLines[i];
+        sectionTextLines.push(line);
+        if (sectionFence) {
+          if (isFenceClose(line, sectionFence)) {
+            sectionFence = null;
+          }
+          continue;
+        }
+        const open = parseFenceOpen(line);
+        if (open) {
+          sectionFence = open;
+          continue;
+        }
+
+        if (/^\s*\d+\.\s+/.test(line)) {
+          numberedCount += 1;
+        }
+
+        const proseCountRe =
+          /\b(?:all\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+(?:archive\s+)?invariants?\b/gi;
+        for (const m of line.matchAll(proseCountRe)) {
+          const stated = parseAdminCountToken(m[1]);
+          if (stated !== null && stated !== verifySpec.invariantCount) {
+            violations.push({
+              rule: 'admin-verify-invariant-count',
+              file: opsRelPath,
+              line: i + 1,
+              message: `Stated 'kinloom verify' invariant count is ${stated}, but packages/cli/src/commands/ops/help.ts defines ${verifySpec.invariantCount} invariants.`,
+            });
+          }
+        }
+      }
+
+      if (numberedCount !== verifySpec.invariantCount) {
+        violations.push({
+          rule: 'admin-verify-invariant-count',
+          file: opsRelPath,
+          line: sectionStart + 1,
+          message: `Admin runbook lists ${numberedCount} 'kinloom verify' invariants, but packages/cli/src/commands/ops/help.ts defines ${verifySpec.invariantCount}.`,
+        });
+      }
+
+      const sectionText = sectionTextLines.join('\n');
+      for (const flag of verifySpec.strictFlags) {
+        if (!sectionText.includes(flag)) {
+          violations.push({
+            rule: 'admin-verify-missing-strict-flag',
+            file: opsRelPath,
+            line: sectionStart + 1,
+            message: `Admin runbook 'kinloom verify' section is missing strict flag '${flag}' defined in packages/cli/src/commands/ops/help.ts.`,
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Verify core D1 migration count and latest filename in docs/admin/installation.md
+  const installRelPath = 'docs/admin/installation.md';
+  const installAbsPath = path.join(rootDir, installRelPath);
+  const coreMigrations = collectCoreD1Migrations(rootDir);
+  if (coreMigrations.length > 0 && fs.existsSync(installAbsPath)) {
+    const expectedCount = coreMigrations.length;
+    const latestMigration = coreMigrations[coreMigrations.length - 1];
+    const installContent = fs.readFileSync(installAbsPath, 'utf8');
+    const installLines = installContent.split(/\r?\n/);
+    let reportedLatestMismatch = false;
+    let firstMigrationLine = -1;
+
+    for (let i = 0; i < installLines.length; i += 1) {
+      const line = installLines[i];
+      const lineNum = i + 1;
+
+      if (firstMigrationLine === -1 && /0001_initial\.sql|Pending core migrations:/i.test(line)) {
+        firstMigrationLine = lineNum;
+      }
+
+      const pendingMatch = /Pending core migrations:\s*(\d+)/i.exec(line);
+      if (pendingMatch && Number(pendingMatch[1]) !== expectedCount) {
+        violations.push({
+          rule: 'admin-d1-migration-count',
+          file: installRelPath,
+          line: lineNum,
+          message: `Stated pending core D1 migration count is ${pendingMatch[1]}, but packages/worker/migrations/ contains ${expectedCount} SQL migrations.`,
+        });
+      }
+
+      const proseCountMatch = /\b(\d+)\s+core\s+(?:D1\s+)?migrations\b/i.exec(line);
+      if (proseCountMatch && Number(proseCountMatch[1]) !== expectedCount) {
+        violations.push({
+          rule: 'admin-d1-migration-count',
+          file: installRelPath,
+          line: lineNum,
+          message: `Stated core D1 migration count is ${proseCountMatch[1]}, but packages/worker/migrations/ contains ${expectedCount} SQL migrations.`,
+        });
+      }
+
+      const rangeMatch = /0001_initial\.sql`?\s*(?:through|\.\.|to|-)\s*`?(\d+_[A-Za-z0-9_]+\.sql)\b/i.exec(
+        line
+      );
+      if (rangeMatch && rangeMatch[1] !== latestMigration) {
+        reportedLatestMismatch = true;
+        violations.push({
+          rule: 'admin-d1-migration-latest',
+          file: installRelPath,
+          line: lineNum,
+          message: `Core D1 migration range ends at '${rangeMatch[1]}', but latest migration in packages/worker/migrations/ is '${latestMigration}'.`,
+        });
+      }
+    }
+
+    if (firstMigrationLine !== -1 && !reportedLatestMismatch && !installContent.includes(latestMigration)) {
+      violations.push({
+        rule: 'admin-d1-migration-latest',
+        file: installRelPath,
+        line: firstMigrationLine,
+        message: `Admin installation runbook does not reference latest core D1 migration '${latestMigration}' from packages/worker/migrations/.`,
+      });
+    }
+  }
+
+  return violations;
+}
+
+function skipWhitespaceAndComments(source, startIdx) {
+  let i = startIdx;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      const nl = source.indexOf('\n', i + 2);
+      i = nl === -1 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end === -1 ? source.length : end + 2;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function advancePastInterfaceMember(body, startIdx) {
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let activeQuote = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = startIdx; i < body.length; i += 1) {
+    const ch = body[i];
+    const next = body[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (activeQuote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === activeQuote) {
+        activeQuote = null;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      activeQuote = ch;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+    } else if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+    } else if (ch === '(') {
+      parenDepth += 1;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    } else if (ch === '[') {
+      bracketDepth += 1;
+    } else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+    } else if (ch === ';' && braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+      return i + 1;
+    }
+  }
+  return body.length;
+}
+
+export function extractExportedInterfaceMembers(source, interfaceName) {
+  const needle = `export interface ${interfaceName}`;
+  let searchFrom = 0;
+  let openBrace = -1;
+
+  while (searchFrom < source.length) {
+    const idx = source.indexOf(needle, searchFrom);
+    if (idx === -1) {
+      break;
+    }
+    const lineStart = source.lastIndexOf('\n', idx - 1) + 1;
+    const prefix = source.slice(lineStart, idx);
+    const afterChar = source[idx + needle.length];
+    if (prefix.trim().length === 0 && !isIdentChar(afterChar)) {
+      const braceIdx = source.indexOf('{', idx + needle.length);
+      if (braceIdx !== -1) {
+        openBrace = braceIdx;
+      }
+      break;
+    }
+    searchFrom = idx + needle.length;
+  }
+
+  if (openBrace === -1) {
+    return [];
+  }
+
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+
+  const body = source.slice(openBrace + 1, closeBrace);
+  const members = [];
+  const seen = new Set();
+  let i = 0;
+
+  while (i < body.length) {
+    i = skipWhitespaceAndComments(body, i);
+    if (i >= body.length) {
+      break;
+    }
+    if (body[i] === ';') {
+      i += 1;
+      continue;
+    }
+
+    let cursor = i;
+    if (body.startsWith('readonly', cursor) && !isIdentChar(body[cursor + 8])) {
+      const afterReadonly = skipWhitespaceAndComments(body, cursor + 8);
+      if (afterReadonly < body.length && /[A-Za-z_$]/.test(body[afterReadonly])) {
+        cursor = afterReadonly;
+      }
+    }
+
+    const nameStart = cursor;
+    while (cursor < body.length && isIdentChar(body[cursor])) {
+      cursor += 1;
+    }
+    const memberName = body.slice(nameStart, cursor);
+    cursor = skipWhitespaceAndComments(body, cursor);
+    if (body[cursor] === '?') {
+      cursor = skipWhitespaceAndComments(body, cursor + 1);
+    }
+
+    const delimiter = body[cursor];
+    if (memberName.length > 0 && (delimiter === ':' || delimiter === '(' || delimiter === '<')) {
+      if (!seen.has(memberName)) {
+        seen.add(memberName);
+        members.push(memberName);
+      }
+      i = advancePastInterfaceMember(body, cursor);
+    } else {
+      i = advancePastInterfaceMember(body, i + 1);
+    }
+  }
+
+  return members;
+}
+
+function mentionsIdentifier(content, identifier) {
+  if (!identifier) {
+    return false;
+  }
+  let idx = content.indexOf(identifier);
+  while (idx !== -1) {
+    const before = idx > 0 ? content[idx - 1] : '';
+    const after = idx + identifier.length < content.length ? content[idx + identifier.length] : '';
+    if (!isIdentChar(before) && !isIdentChar(after)) {
+      return true;
+    }
+    idx = content.indexOf(identifier, idx + 1);
+  }
+  return false;
+}
+
+export function collectServerPluginContractMembers(rootDir = DEFAULT_ROOT) {
+  return SERVER_PLUGIN_CONTRACT_SOURCES.map((entry) => {
+    const absPath = path.join(rootDir, entry.sourceFile);
+    if (!fs.existsSync(absPath)) {
+      return { ...entry, members: [] };
+    }
+    const source = fs.readFileSync(absPath, 'utf8');
+    return {
+      ...entry,
+      members: extractExportedInterfaceMembers(source, entry.interfaceName),
+    };
+  });
+}
+
+export function checkServerPluginHookParity(
+  rootDir = DEFAULT_ROOT,
+  { referenceDoc = PLUGIN_REGISTRY_REFERENCE_DOC } = {}
+) {
+  const contracts = collectServerPluginContractMembers(rootDir);
+  const activeContracts = contracts.filter((contract) => contract.members.length > 0);
+  if (activeContracts.length === 0) {
+    return [];
+  }
+
+  const absDocPath = path.join(rootDir, referenceDoc);
+  if (!fs.existsSync(absDocPath)) {
+    return [
+      {
+        rule: 'missing-server-plugin-hook-doc',
+        file: referenceDoc,
+        line: 1,
+        message: `Canonical plugin reference doc '${referenceDoc}' is missing for server plugin hook parity verification.`,
+      },
+    ];
+  }
+
+  const docContent = fs.readFileSync(absDocPath, 'utf8');
+  const violations = [];
+
+  for (const contract of activeContracts) {
+    for (const member of contract.members) {
+      if (!mentionsIdentifier(docContent, member)) {
+        violations.push({
+          rule: 'missing-server-plugin-hook-member',
+          file: referenceDoc,
+          line: 1,
+          message: `Canonical plugin reference '${referenceDoc}' does not document '${contract.interfaceName}.${member}' (defined in ${contract.sourceFile}).`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+const USER_ROLE_SCHEMA_SOURCE = 'packages/core/src/schemas/revisions.ts';
+const SECURITY_HEADERS_SOURCE = 'packages/server/src/http/securityHeaders.ts';
+const USER_ROLE_PARITY_DOCS = ['docs/admin/access-and-privacy.md', 'SECURITY.md'];
+const OG_SVG_ROUTE_PARITY_DOCS = ['SECURITY.md', 'docs/observability.md', 'docs/admin/access-and-privacy.md'];
+const OG_SVG_ROUTE_RE = /\/og\/[^\s`'"),;]+\.svg\b/i;
+const LEGACY_OG_SVG_REDIRECT_RE = /\blegacy\b/i;
+const REDIRECT_QUALIFIER_RE = /\b(?:301|redirect(?:s|ed|ing)?)\b/i;
+
+export function collectUserRoles(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, USER_ROLE_SCHEMA_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  return extractExportedStringList(source, 'UserRoleSchema');
+}
+
+function extractExportedStringConstant(source, constName) {
+  const re = new RegExp(`export\\s+const\\s+${constName}\\s*=\\s*(?:"([^"]+)"|'([^']+)')`);
+  const match = re.exec(source);
+  if (!match) {
+    return null;
+  }
+  return match[1] ?? match[2] ?? null;
+}
+
+export function collectSecurityHeaderPolicies(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, SECURITY_HEADERS_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return null;
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const objectSrcMatch = /\[\s*['"]object-src['"]\s*,\s*(?:"([^"]+)"|'([^']+)')\s*\]/.exec(source);
+  const objectSrc = objectSrcMatch ? (objectSrcMatch[1] ?? objectSrcMatch[2] ?? null) : null;
+  const mediaCsp = extractExportedStringConstant(source, 'MEDIA_CONTENT_SECURITY_POLICY');
+  const pdfMediaCsp = extractExportedStringConstant(source, 'PDF_MEDIA_CONTENT_SECURITY_POLICY');
+  const pdfFrameOptions = /['"]SAMEORIGIN['"]/.test(source) ? 'SAMEORIGIN' : null;
+  return {
+    objectSrc,
+    mediaCsp,
+    pdfMediaCsp,
+    pdfFrameOptions,
+  };
+}
+
+export function checkSecurityAndAccessDocsParity(rootDir = DEFAULT_ROOT) {
+  const violations = [];
+  const roles = collectUserRoles(rootDir);
+  const policies = collectSecurityHeaderPolicies(rootDir);
+  const contentCache = new Map();
+
+  function readDoc(relFile) {
+    if (!contentCache.has(relFile)) {
+      const absFile = path.join(rootDir, relFile);
+      contentCache.set(relFile, fs.existsSync(absFile) ? fs.readFileSync(absFile, 'utf8') : null);
+    }
+    return contentCache.get(relFile);
+  }
+
+  if (roles.length > 0) {
+    for (const relFile of USER_ROLE_PARITY_DOCS) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-security-doc',
+          file: relFile,
+          line: 1,
+          message: `Required access/security doc '${relFile}' is missing for UserRoleSchema parity verification.`,
+        });
+        continue;
+      }
+      for (const role of roles) {
+        if (!mentionsToken(content, role)) {
+          violations.push({
+            rule: 'missing-user-role-doc',
+            file: relFile,
+            line: 1,
+            message: `Doc '${relFile}' does not document UserRoleSchema role '${role}' (defined in ${USER_ROLE_SCHEMA_SOURCE}).`,
+          });
+        }
+      }
+    }
+  }
+
+  if (policies !== null) {
+    const securityContent = readDoc('SECURITY.md');
+    if (securityContent === null) {
+      violations.push({
+        rule: 'missing-security-doc',
+        file: 'SECURITY.md',
+        line: 1,
+        message: "Required security doc 'SECURITY.md' is missing for security header parity verification.",
+      });
+    } else {
+      if (policies.objectSrc) {
+        const expectedObjectSrc = `object-src ${policies.objectSrc}`;
+        if (!securityContent.includes(expectedObjectSrc)) {
+          violations.push({
+            rule: 'stale-security-header-doc',
+            file: 'SECURITY.md',
+            line: 1,
+            message: `SECURITY.md must document '${expectedObjectSrc}' to match ${SECURITY_HEADERS_SOURCE}.`,
+          });
+        }
+
+        const lines = securityContent.split(/\r?\n/);
+        let activeFence = null;
+        for (let idx = 0; idx < lines.length; idx += 1) {
+          const line = lines[idx];
+          if (activeFence) {
+            if (isFenceClose(line, activeFence)) {
+              activeFence = null;
+            }
+            continue;
+          }
+          const open = parseFenceOpen(line);
+          if (open) {
+            activeFence = open;
+            continue;
+          }
+          const objectSrcDirectiveRe = /\bobject-src\s+('[^']+'|[A-Za-z0-9:*./-]+)/g;
+          let match;
+          while ((match = objectSrcDirectiveRe.exec(line)) !== null) {
+            const documentedValue = match[1];
+            if (documentedValue !== policies.objectSrc) {
+              violations.push({
+                rule: 'stale-security-header-doc',
+                file: 'SECURITY.md',
+                line: idx + 1,
+                message: `SECURITY.md states 'object-src ${documentedValue}', but ${SECURITY_HEADERS_SOURCE} sets '${expectedObjectSrc}'.`,
+              });
+            }
+          }
+        }
+      }
+
+      if (policies.mediaCsp && !securityContent.includes(policies.mediaCsp)) {
+        violations.push({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 1,
+          message: `SECURITY.md must document media CSP '${policies.mediaCsp}' from ${SECURITY_HEADERS_SOURCE}.`,
+        });
+      }
+
+      if (policies.pdfMediaCsp && !securityContent.includes(policies.pdfMediaCsp)) {
+        violations.push({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 1,
+          message: `SECURITY.md must document PDF media CSP exception '${policies.pdfMediaCsp}' from ${SECURITY_HEADERS_SOURCE}.`,
+        });
+      }
+
+      if (policies.pdfFrameOptions && !mentionsToken(securityContent, policies.pdfFrameOptions)) {
+        violations.push({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 1,
+          message: `SECURITY.md must document PDF framing header '${policies.pdfFrameOptions}' from ${SECURITY_HEADERS_SOURCE}.`,
+        });
+      }
+    }
+  }
+
+  for (const relFile of OG_SVG_ROUTE_PARITY_DOCS) {
+    const content = readDoc(relFile);
+    if (content === null) {
+      continue;
+    }
+    const lines = content.split(/\r?\n/);
+    let activeFence = null;
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+      if (OG_SVG_ROUTE_RE.test(line)) {
+        const isQualifiedLegacyRedirect =
+          LEGACY_OG_SVG_REDIRECT_RE.test(line) && REDIRECT_QUALIFIER_RE.test(line);
+        if (!isQualifiedLegacyRedirect) {
+          violations.push({
+            rule: 'stale-og-svg-route',
+            file: relFile,
+            line: idx + 1,
+            message: `Doc '${relFile}' lists a stale '/og/*.svg' route without qualifying it as a legacy 301 redirect. Use '/og/person/:id.png' as the canonical route.`,
+          });
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
+function stripLeadingComments(text) {
+  let i = 0;
+  while (i < text.length) {
+    while (i < text.length && /\s/.test(text[i])) {
+      i += 1;
+    }
+    if (text[i] === '/' && text[i + 1] === '/') {
+      const nl = text.indexOf('\n', i + 2);
+      i = nl === -1 ? text.length : nl + 1;
+      continue;
+    }
+    if (text[i] === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end === -1 ? text.length : end + 2;
+      continue;
+    }
+    break;
+  }
+  return text.slice(i).trim();
+}
+
+function splitTopLevelObjectEntries(block) {
+  const entries = [];
+  let start = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let activeQuote = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < block.length; i += 1) {
+    const ch = block[i];
+    const next = block[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (activeQuote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === activeQuote) {
+        activeQuote = null;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      activeQuote = ch;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    } else if (ch === '[') {
+      bracketDepth += 1;
+    } else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+    } else if (ch === '{') {
+      braceDepth += 1;
+    } else if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+    } else if (ch === ',' && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      const piece = stripLeadingComments(block.slice(start, i));
+      if (piece.length > 0) {
+        entries.push(piece);
+      }
+      start = i + 1;
+    }
+  }
+
+  const tail = stripLeadingComments(block.slice(start));
+  if (tail.length > 0) {
+    entries.push(tail);
+  }
+  return entries;
+}
+
+function parseZodObjectEntries(source, schemaName) {
+  const declRe = new RegExp(`\\bexport\\s+const\\s+${schemaName}\\s*=\\s*z\\.object\\s*\\(\\s*\\{`);
+  const match = declRe.exec(source);
+  if (!match) {
+    return [];
+  }
+  const openBrace = match.index + match[0].length - 1;
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+  const block = source.slice(openBrace + 1, closeBrace);
+  const rawEntries = splitTopLevelObjectEntries(block);
+  const parsed = [];
+
+  for (const raw of rawEntries) {
+    const propMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*([\s\S]+)$/.exec(raw);
+    if (!propMatch) {
+      continue;
+    }
+    const name = propMatch[1];
+    const expr = propMatch[2].trim();
+    const boolDefaultMatch = /\bz\.boolean\s*\(\s*\)\s*\.default\s*\(\s*(true|false)\s*\)/.exec(expr);
+    const booleanDefault = boolDefaultMatch ? boolDefaultMatch[1] === 'true' : undefined;
+    const refSchemaMatch = /^([A-Za-z_$][A-Za-z0-9_$]*Schema)\b/.exec(expr);
+    const referencedSchema = refSchemaMatch ? refSchemaMatch[1] : null;
+    parsed.push({ name, expr, booleanDefault, referencedSchema });
+  }
+
+  return parsed;
+}
+
+export function collectSiteConfigSchemaInventory(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, SITE_CONFIG_SCHEMA_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const topEntries = parseZodObjectEntries(source, 'KinloomSiteConfigSchema');
+  const inventory = [];
+
+  for (const entry of topEntries) {
+    if (entry.referencedSchema) {
+      const nestedEntries = parseZodObjectEntries(source, entry.referencedSchema);
+      if (nestedEntries.length > 0) {
+        for (const nested of nestedEntries) {
+          inventory.push({
+            key: `${entry.name}.${nested.name}`,
+            booleanDefault: nested.booleanDefault,
+          });
+        }
+        continue;
+      }
+    }
+    inventory.push({
+      key: entry.name,
+      booleanDefault: entry.booleanDefault,
+    });
+  }
+
+  return inventory;
+}
+
+export function collectWorkerEnvProperties(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, WORKER_ENV_TYPES_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const match = /\bexport\s+interface\s+KinloomWorkerEnv\s*\{/.exec(source);
+  if (!match) {
+    return [];
+  }
+  const openBrace = match.index + match[0].length - 1;
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+  const block = source.slice(openBrace + 1, closeBrace);
+  const props = [];
+  const seen = new Set();
+
+  for (const rawLine of block.split(/\r?\n/)) {
+    const cleaned = stripLeadingComments(rawLine);
+    const propMatch = /^(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:/.exec(cleaned);
+    if (propMatch) {
+      const name = propMatch[1];
+      if (!seen.has(name)) {
+        seen.add(name);
+        props.push(name);
+      }
+    }
+  }
+
+  return props;
+}
+
+function splitMarkdownTableCells(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) {
+    return null;
+  }
+  const inner = trimmed.slice(1, -1);
+  const cells = [];
+  let current = '';
+  for (let i = 0; i < inner.length; i += 1) {
+    if (inner[i] === '\\' && inner[i + 1] === '|') {
+      current += '|';
+      i += 1;
+      continue;
+    }
+    if (inner[i] === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += inner[i];
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function isMarkdownTableSeparator(cells) {
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+
+function extractAdminConfigTableEntries(content) {
+  const lines = content.split(/\r?\n/);
+  const entries = new Map();
+  let fence = null;
+  let configSectionLine = 1;
+  let workerSectionLine = 1;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    if (fence) {
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fence = open;
+      continue;
+    }
+
+    if (/^##\s+`kinloom\.config\.yaml`\s+reference\b/i.test(line)) {
+      configSectionLine = idx + 1;
+      continue;
+    }
+    if (/^##\s+Cloudflare Worker bindings and environment variables\b/i.test(line)) {
+      workerSectionLine = idx + 1;
+      continue;
+    }
+
+    const cells = splitMarkdownTableCells(line);
+    if (!cells || cells.length < 3 || isMarkdownTableSeparator(cells)) {
+      continue;
+    }
+    const keyTokens = extractInlineBacktickTokens(cells[0]);
+    if (keyTokens.length === 0) {
+      continue;
+    }
+    const rawKey = keyTokens[0];
+    const normalizedKey = rawKey.endsWith('[]') ? rawKey.slice(0, -2) : rawKey;
+    if (!entries.has(normalizedKey)) {
+      entries.set(normalizedKey, {
+        line: idx + 1,
+        rawKey,
+        cells,
+      });
+    }
+  }
+
+  return { entries, configSectionLine, workerSectionLine };
+}
+
+export function checkAdminConfigParity(rootDir = DEFAULT_ROOT) {
+  const siteConfigEntries = collectSiteConfigSchemaInventory(rootDir);
+  const workerEnvProps = collectWorkerEnvProperties(rootDir);
+  if (siteConfigEntries.length === 0 && workerEnvProps.length === 0) {
+    return [];
+  }
+
+  const docAbsPath = path.join(rootDir, ADMIN_CONFIG_REFERENCE_DOC);
+  if (!fs.existsSync(docAbsPath)) {
+    return [
+      {
+        rule: 'missing-admin-config-doc',
+        file: ADMIN_CONFIG_REFERENCE_DOC,
+        line: 1,
+        message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' is missing.`,
+      },
+    ];
+  }
+
+  const content = fs.readFileSync(docAbsPath, 'utf8');
+  const { entries, configSectionLine, workerSectionLine } = extractAdminConfigTableEntries(content);
+  const violations = [];
+
+  for (const item of siteConfigEntries) {
+    const documented = entries.get(item.key);
+    if (!documented) {
+      violations.push({
+        rule: 'missing-site-config-key-doc',
+        file: ADMIN_CONFIG_REFERENCE_DOC,
+        line: configSectionLine,
+        message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' does not document KinloomSiteConfigSchema key '${item.key}' (${SITE_CONFIG_SCHEMA_SOURCE}).`,
+      });
+      continue;
+    }
+
+    if (item.booleanDefault !== undefined) {
+      const defaultCell = documented.cells[2] ?? '';
+      const defaultMatch = /\bdefault\s+`?(true|false)`?\b/i.exec(defaultCell);
+      const documentedBool = defaultMatch ? defaultMatch[1].toLowerCase() === 'true' : null;
+      if (documentedBool !== item.booleanDefault) {
+        violations.push({
+          rule: 'mismatched-config-default-doc',
+          file: ADMIN_CONFIG_REFERENCE_DOC,
+          line: documented.line,
+          message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' documents '${item.key}' with '${defaultCell}', but '${SITE_CONFIG_SCHEMA_SOURCE}' defaults it to '${item.booleanDefault}'.`,
+        });
+      }
+    }
+  }
+
+  for (const envName of workerEnvProps) {
+    if (!entries.has(envName)) {
+      violations.push({
+        rule: 'missing-worker-env-doc',
+        file: ADMIN_CONFIG_REFERENCE_DOC,
+        line: workerSectionLine,
+        message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' does not document KinloomWorkerEnv property '${envName}' (${WORKER_ENV_TYPES_SOURCE}).`,
+      });
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
@@ -1561,8 +3486,13 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const emailViolations = checkSyntheticEmailDomains(rootDir, docsOnlyFiles);
   const inventoryViolations = checkDocInventoryParity(rootDir);
   const pluginRegistryViolations = checkPluginRegistryParity(rootDir);
+  const serverPluginHookViolations = checkServerPluginHookParity(rootDir);
+  const cliInventoryViolations = checkCliInventoryParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
+  const securityAndAccessViolations = checkSecurityAndAccessDocsParity(rootDir);
+  const adminRunbookViolations = checkAdminRunbookParity(rootDir);
+  const adminConfigViolations = checkAdminConfigParity(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
     : { snippetCount: 0, violations: [] };
@@ -1572,8 +3502,13 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...emailViolations,
     ...inventoryViolations,
     ...pluginRegistryViolations,
+    ...serverPluginHookViolations,
+    ...cliInventoryViolations,
     ...hubCoverageViolations,
     ...companionGuideViolations,
+    ...securityAndAccessViolations,
+    ...adminRunbookViolations,
+    ...adminConfigViolations,
     ...snippetResult.violations,
   ];
   return {

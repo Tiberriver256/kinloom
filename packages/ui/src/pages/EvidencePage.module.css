@@ -72,10 +72,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.evidence-banner-accent-line {
-  color: var(--radar-copresence);
-}
-
 .evidence-legend-panel {
   margin-bottom: 12px;
 }

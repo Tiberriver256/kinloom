@@ -16,7 +16,6 @@ import {
   PersonHeaderCompletenessAndCitation,
   PersonHeaderFamilyResidenceDisclosure,
   PersonHeaderPortrait,
-  PersonHeaderPronunciation,
   PersonHeaderSecondaryNotes,
 } from './PersonProfileHeaderParts.js';
 import { extractBirthYearForLiving, type ImmediateFamilySummary } from './personViewModel.js';
@@ -34,6 +33,7 @@ export interface PersonProfileHeaderProps {
   readonly residenceSpans: readonly ResidenceSpan[];
   readonly placesById: ReadonlyMap<string, Place>;
   readonly namesakes?: readonly Person[];
+  readonly actionControls?: React.ReactNode;
   readonly onOpenPortraitLightbox: () => void;
   readonly onEditPronunciation: () => void;
   readonly onExportGedcom?: () => void;
@@ -182,96 +182,48 @@ const PersonHeaderDatesMeta: React.FC<PersonHeaderDatesMetaProps> = ({
   );
 };
 
-interface PersonHeaderUtilityBarProps {
-  readonly person: Person;
-  readonly isRedactedPerson: boolean;
-  readonly routePlaceCount: number;
-  readonly showWallPrint: boolean;
-  readonly showExploreTrigger: boolean;
+interface PersonExploreTriggerProps {
+  readonly fullName: string;
   readonly exploreOpen: boolean;
   readonly exploreSheetId: string;
   readonly exploreTriggerRef: React.RefObject<HTMLButtonElement | null>;
   readonly onToggleExplore: () => void;
-  readonly onOpenWallPrint?: (() => void) | undefined;
 }
 
-const PersonHeaderUtilityBar: React.FC<PersonHeaderUtilityBarProps> = ({
-  person,
-  isRedactedPerson,
-  routePlaceCount,
-  showWallPrint,
-  showExploreTrigger,
+const PersonExploreTrigger: React.FC<PersonExploreTriggerProps> = ({
+  fullName,
   exploreOpen,
   exploreSheetId,
   exploreTriggerRef,
   onToggleExplore,
-  onOpenWallPrint,
 }) => (
-  <div className={cx(personStyles, 'person-header-utility-row print-hide')}>
-    <nav className={cx(personStyles, 'person-breadcrumb')} aria-label="Breadcrumb">
-      <Link to="/" className={cx(personStyles, 'person-back-crumb')}>
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-          className={cx(personStyles, 'person-back-chevron')}
-        >
-          <path d="M10 3.5L5.5 8 10 12.5" />
-        </svg>
-        <span>People</span>
-      </Link>
-      <span className={cx(personStyles, 'person-breadcrumb-trail')} aria-hidden="true">
-        /
-      </span>
-      <span className={cx(personStyles, 'person-breadcrumb-current')} aria-current="page">
-        {person.full_name}
-      </span>
-    </nav>
-
-    <PersonHeaderActions
-      person={person}
-      isRedactedPerson={isRedactedPerson}
-      routePlaceCount={routePlaceCount}
-      showWallPrint={showWallPrint}
-      onOpenWallPrint={onOpenWallPrint}
-    />
-
-    {showExploreTrigger && (
-      <button
-        ref={exploreTriggerRef}
-        type="button"
-        className={cx(personStyles, 'person-explore-trigger')}
-        aria-label={`Explore ${person.full_name}`}
-        aria-expanded={exploreOpen}
-        aria-controls={exploreSheetId}
-        onClick={onToggleExplore}
+  <button
+    ref={exploreTriggerRef}
+    type="button"
+    className={cx(personStyles, 'person-explore-trigger')}
+    aria-label={`Explore ${fullName}`}
+    aria-expanded={exploreOpen}
+    aria-controls={exploreSheetId}
+    title="Explore"
+    onClick={onToggleExplore}
+  >
+    <span className={cx(personStyles, 'person-explore-trigger-cap')}>
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
       >
-        <span className={cx(personStyles, 'person-explore-trigger-cap')}>
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="9.5" />
-            <polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2" />
-          </svg>
-          <span>Explore</span>
-        </span>
-      </button>
-    )}
-  </div>
+        <circle cx="12" cy="12" r="9.5" />
+        <polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2" />
+      </svg>
+    </span>
+  </button>
 );
 
 interface PersonSpeakerInlineButtonProps {
@@ -369,6 +321,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = (props) =
     residenceSpans,
     placesById,
     namesakes = EMPTY_NAMESAKES,
+    actionControls,
     onOpenPortraitLightbox,
     onEditPronunciation,
     onOpenWallPrint,
@@ -402,23 +355,16 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = (props) =
     setPronState({ personId: person.id, open: false });
   }, [person.id]);
 
+  const hasControls = Boolean(
+    !derived.isRedactedPerson ||
+      routePlaceCount > 1 ||
+      derived.showWallPrint ||
+      derived.showExploreTrigger ||
+      actionControls
+  );
+
   return (
     <header className={cx(personStyles, 'person-header')}>
-      <PersonHeaderUtilityBar
-        person={person}
-        isRedactedPerson={derived.isRedactedPerson}
-        routePlaceCount={routePlaceCount}
-        showWallPrint={derived.showWallPrint}
-        showExploreTrigger={derived.showExploreTrigger}
-        exploreOpen={exploreOpen}
-        exploreSheetId={exploreSheetId}
-        exploreTriggerRef={exploreTriggerRef}
-        onToggleExplore={() => {
-          setExploreState({ personId: person.id, open: !exploreOpen });
-        }}
-        onOpenWallPrint={onOpenWallPrint}
-      />
-
       <div className={cx(personStyles, 'person-header-top')}>
         <div className={cx(personStyles, 'person-header-identity has-portrait')}>
           <PersonHeaderPortrait
@@ -442,13 +388,29 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = (props) =
               />
             )}
           </div>
-          <PersonHeaderPronunciation
-            person={person}
-            effectivePronunciation={derived.effectivePronunciation}
-            canEdit={canEdit}
-            baseUrl={baseUrl}
-            onEditPronunciation={onEditPronunciation}
-          />
+          {hasControls && (
+            <div className={cx(personStyles, 'person-header-controls print-hide')}>
+              <PersonHeaderActions
+                person={person}
+                isRedactedPerson={derived.isRedactedPerson}
+                routePlaceCount={routePlaceCount}
+                showWallPrint={derived.showWallPrint}
+                onOpenWallPrint={onOpenWallPrint}
+              />
+              {derived.showExploreTrigger && (
+                <PersonExploreTrigger
+                  fullName={person.full_name}
+                  exploreOpen={exploreOpen}
+                  exploreSheetId={exploreSheetId}
+                  exploreTriggerRef={exploreTriggerRef}
+                  onToggleExplore={() => {
+                    setExploreState({ personId: person.id, open: !exploreOpen });
+                  }}
+                />
+              )}
+              {actionControls}
+            </div>
+          )}
           <PersonHeaderDatesMeta
             person={person}
             isRedactedPerson={derived.isRedactedPerson}

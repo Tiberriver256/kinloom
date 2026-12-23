@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useState } from 'react';
-import type { UiRecipeCardSide, UiRecipeDetailResponse, UiRecipePhoto } from '../../lib/recipesModel.js';
+import type { UiRecipeDetailResponse } from '../../lib/recipes/apiSchemas.js';
+import type { UiRecipeCardSide, UiRecipePhoto } from '../../lib/recipes/schemas.js';
 import type { RecipesPluginRuntimeValue } from './RecipesContext.js';
 
 export type PhotoCardActionState =

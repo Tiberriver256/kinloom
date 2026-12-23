@@ -6,6 +6,7 @@ import type {
   MediaChecklistItem,
   OnboardingSessionResponse,
   ReadingsBundle,
+  StaticFeedConfig,
 } from '@kinloom/core';
 import {
   createDefaultOnboardingSessionResponse,
@@ -39,16 +40,70 @@ function normalizeBaseUrl(raw?: string): string {
   return fallback.endsWith('/') ? fallback : `${fallback}/`;
 }
 
+function normalizeCanonicalPathPrefix(pathname: string): string {
+  const trimmed = pathname.trim();
+  if (!trimmed || trimmed === '/') {
+    return '/';
+  }
+  const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+}
+
+function resolveStaticFeedBaseUrl(baseUrl: string, canonicalUrl?: string | null): string {
+  const trimmedCanonical = canonicalUrl?.trim();
+  if (trimmedCanonical) {
+    try {
+      const parsed = new URL(trimmedCanonical);
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.length > 0) {
+        const canonicalPath = normalizeCanonicalPathPrefix(parsed.pathname);
+        const pathPrefix = canonicalPath === '/' && baseUrl !== '/' ? baseUrl : canonicalPath;
+        return `${parsed.origin}${pathPrefix}`;
+      }
+    } catch {
+      // Fall back to runtime window origin below.
+    }
+  }
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    /^https?:\/\//i.test(window.location.origin)
+  ) {
+    return `${window.location.origin}${baseUrl}`;
+  }
+  return `https://archive.example.org${baseUrl}`;
+}
+
+function readDocumentRssFeedHref(): string | null {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  const link = document.querySelector<HTMLLinkElement>(
+    'link[rel~="alternate"][type="application/rss+xml"][href]'
+  );
+  const href = link?.getAttribute('href')?.trim();
+  if (href && /^https?:\/\//i.test(href)) {
+    return href;
+  }
+  return null;
+}
+
+export interface StaticDemoFeedOptions {
+  readonly calendar?: boolean | undefined;
+  readonly podcast?: boolean | undefined;
+}
+
 /**
  * Read-only ArchiveDataSource for static deployments (examples/demo and GitHub Pages).
  */
 export class StaticDemoDataSource implements ArchiveDataSource {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly staticFeeds: StaticDemoFeedOptions | undefined;
 
-  constructor(baseUrl?: string, fetchImpl: typeof fetch = fetch) {
+  constructor(baseUrl?: string, fetchImpl: typeof fetch = fetch, staticFeeds?: StaticDemoFeedOptions) {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.fetchImpl = fetchImpl;
+    this.staticFeeds = staticFeeds;
   }
 
   async loadArchive(): Promise<{
@@ -152,8 +207,25 @@ export class StaticDemoDataSource implements ArchiveDataSource {
   async getOnboardingState(): Promise<OnboardingSessionResponse> {
     return createDefaultOnboardingSessionResponse();
   }
+
+  getStaticFeeds(options?: { readonly canonicalUrl?: string | null | undefined }): StaticFeedConfig {
+    const resolvedBase = resolveStaticFeedBaseUrl(this.baseUrl, options?.canonicalUrl);
+    const calendarUrl = this.staticFeeds?.calendar === false ? null : `${resolvedBase}calendar.ics`;
+    const podcastUrl =
+      this.staticFeeds?.podcast === false
+        ? null
+        : (readDocumentRssFeedHref() ?? `${resolvedBase}podcast.xml`);
+    return {
+      calendarUrl,
+      podcastUrl,
+    };
+  }
 }
 
-export function createStaticArchiveDataSource(baseUrl?: string, fetchImpl?: typeof fetch): ArchiveDataSource {
-  return new StaticDemoDataSource(baseUrl, fetchImpl);
+export function createStaticArchiveDataSource(
+  baseUrl?: string,
+  fetchImpl?: typeof fetch,
+  staticFeeds?: StaticDemoFeedOptions
+): ArchiveDataSource {
+  return new StaticDemoDataSource(baseUrl, fetchImpl, staticFeeds);
 }

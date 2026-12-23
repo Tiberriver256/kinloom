@@ -8,6 +8,34 @@
 
 import type { PodcastEpisode } from './extractEpisodes.js';
 
+export interface PodcastFeedUrlBuilders {
+  readonly buildEnclosureUrl?: (params: {
+    readonly siteOrigin: string;
+    readonly mediaKey: string;
+    readonly token?: string | null | undefined;
+  }) => string;
+  readonly buildEpisodeArtworkUrl?: (params: {
+    readonly siteOrigin: string;
+    readonly mediaKey: string;
+    readonly token?: string | null | undefined;
+  }) => string;
+  readonly buildChaptersUrl?: (params: {
+    readonly siteOrigin: string;
+    readonly episodeId: string;
+    readonly token?: string | null | undefined;
+  }) => string;
+  readonly buildTranscriptUrl?: (params: {
+    readonly siteOrigin: string;
+    readonly episodeId: string;
+    readonly format: 'vtt' | 'plain';
+    readonly token?: string | null | undefined;
+  }) => string;
+  readonly buildItemLink?: (params: {
+    readonly siteOrigin: string;
+    readonly canonicalPath: string;
+  }) => string;
+}
+
 export interface SerializePodcastFeedOptions {
   readonly title: string;
   readonly description: string;
@@ -24,6 +52,8 @@ export interface SerializePodcastFeedOptions {
   readonly category?: string | undefined;
   /** Optional iTunes subcategory nested inside the top-level `<itunes:category>`. */
   readonly subcategory?: string | undefined;
+  /** Optional URL builder overrides (defaults to live `/api/podcast/...` routes). */
+  readonly urlBuilders?: PodcastFeedUrlBuilders | undefined;
 }
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strip illegal XML 1.0 control characters before emitting RSS
@@ -206,18 +236,27 @@ export function serializePodcastFeedXml(
     lines.push('    </image>');
   }
 
+  const enclosureUrlBuilder = options.urlBuilders?.buildEnclosureUrl ?? buildPodcastEnclosureUrl;
+  const episodeArtworkUrlBuilder =
+    options.urlBuilders?.buildEpisodeArtworkUrl ?? buildPodcastEpisodeArtworkUrl;
+  const chaptersUrlBuilder = options.urlBuilders?.buildChaptersUrl ?? buildPodcastChaptersUrl;
+  const transcriptUrlBuilder = options.urlBuilders?.buildTranscriptUrl ?? buildPodcastTranscriptUrl;
+  const itemLinkBuilder = options.urlBuilders?.buildItemLink;
+
   for (const episode of episodes) {
-    const enclosureUrl = buildPodcastEnclosureUrl({
+    const enclosureUrl = enclosureUrlBuilder({
       siteOrigin: cleanOrigin,
       mediaKey: episode.mediaKey,
       token: options.token,
     });
-    const itemLink = `${cleanOrigin}${episode.canonicalPath}`;
+    const itemLink = itemLinkBuilder
+      ? itemLinkBuilder({ siteOrigin: cleanOrigin, canonicalPath: episode.canonicalPath })
+      : `${cleanOrigin}${episode.canonicalPath}`;
     const pubDate = resolveEpisodePubDate(episode.pubDateIso, buildDate);
     const itemArtworkUrl =
       episode.artworkUrl?.trim() ||
       (episode.artworkMediaKey
-        ? buildPodcastEpisodeArtworkUrl({
+        ? episodeArtworkUrlBuilder({
             siteOrigin: cleanOrigin,
             mediaKey: episode.artworkMediaKey,
             token: options.token,
@@ -245,24 +284,28 @@ export function serializePodcastFeedXml(
       lines.push(`      <itunes:image href="${escapeXml(itemArtworkUrl)}" />`);
     }
     if (episode.hasChapters) {
-      const chaptersUrl = buildPodcastChaptersUrl({
+      const chaptersUrl = chaptersUrlBuilder({
         siteOrigin: cleanOrigin,
         episodeId: episode.narrativeId,
         token: options.token,
       });
-      lines.push(
-        `      <podcast:chapters url="${escapeXml(chaptersUrl)}" type="application/json+chapters" />`
-      );
+      if (chaptersUrl) {
+        lines.push(
+          `      <podcast:chapters url="${escapeXml(chaptersUrl)}" type="application/json+chapters" />`
+        );
+      }
     }
     if (episode.transcriptFormat) {
-      const transcriptUrl = buildPodcastTranscriptUrl({
+      const transcriptUrl = transcriptUrlBuilder({
         siteOrigin: cleanOrigin,
         episodeId: episode.narrativeId,
         format: episode.transcriptFormat,
         token: options.token,
       });
-      const transcriptType = episode.transcriptFormat === 'vtt' ? 'text/vtt' : 'text/plain';
-      lines.push(`      <podcast:transcript url="${escapeXml(transcriptUrl)}" type="${transcriptType}" />`);
+      if (transcriptUrl) {
+        const transcriptType = episode.transcriptFormat === 'vtt' ? 'text/vtt' : 'text/plain';
+        lines.push(`      <podcast:transcript url="${escapeXml(transcriptUrl)}" type="${transcriptType}" />`);
+      }
     }
     lines.push('    </item>');
   }

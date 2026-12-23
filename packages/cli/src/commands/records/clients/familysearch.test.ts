@@ -16,7 +16,12 @@ import { DEFAULT_CDP_CONNECT_TIMEOUT_MS, getDefaultDevToolsActivePortPaths, reso
 import { suggestFamilySearchOption } from './familysearch/commandArgs.js';
 import { defaultHeadedBrowserFactory, isReusableFamilySearchPageUrl, type PlaywrightHeadedModule } from './familysearch/playwrightLifecycle.js';
 import { assembleFilmResult, assertDasFilmFramesAvailable, assertDasFilmNodeAccessible, buildDasFilmErrorHint, buildFilmFrameViewerUrl, buildFilmViewerUrl, buildRecordImageDirectDownloadUrl, classifyDasErrorPayload, extractAccessControlRestriction, extractDasFrameIdentityFromName, extractDasFrameIdentityFromNode, extractDasNodeArk, extractRecordImageNavigation, MAX_DIRECT_OFFSET_LINK_HOPS, parseDasFilmChildrenResponse, parseDasFilmNodeResponse, parseDasParentsResponse, parseFilmTarget, parseMemoryDownloadTarget, resolveAdjacentRecordImageArkByLinks, resolveDasNodeDownload, resolveDownloadFrameIdentity, resolveDownloadTargetWithImage, resolveFamilySearchFilm, resolveRecordImageDownload } from './familysearch/dasFilm.js';
-import { computeDossierPrivacyWarning, computeDossierSourceMemoryIds, computeRecordPrivacyWarning, extractArtifactUrlFromMemoryPayload, extractCollectionId, extractRecordFilmMetadata, extractRecordPrimaryEvent, extractSearchHitImageArk, normalizeAncestryResponse, normalizeCurrentUser, normalizeMemoriesResponse, normalizeMemoryType, normalizePersonResponse, normalizePlaceText, normalizeRecordResponse, normalizeSearchResponse, normalizeSourcesResponse } from './familysearch/gedcomxNormalizers.js';
+import { extractArtifactUrlFromMemoryPayload, normalizeMemoriesResponse, normalizeMemoryType } from './familysearch/gedcomx/memories.js';
+import { normalizeCurrentUser, normalizePersonResponse } from './familysearch/gedcomx/personAndUser.js';
+import { computeDossierPrivacyWarning, computeDossierSourceMemoryIds, computeRecordPrivacyWarning, extractRecordFilmMetadata, extractRecordPrimaryEvent, normalizeRecordResponse } from './familysearch/gedcomx/records.js';
+import { extractCollectionId, extractSearchHitImageArk, normalizeSearchResponse } from './familysearch/gedcomx/search.js';
+import { normalizeAncestryResponse, normalizeSourcesResponse } from './familysearch/gedcomx/sourcesAndAncestry.js';
+import { normalizePlaceText } from './familysearch/normalizerResultHelpers.js';
 import { assertAllowedFamilySearchUrl, buildRecordRequestUrl, extractForwardedPersonPid, normalizeDgsNumber, parseArkOrUrl, parseRecordTarget, scrubSsnText, stripHtmlTags, validatePid } from './familysearch/identifiers.js';
 import { extractCatalogOnlineUrls, extractMarcTitleAuthor, normalizeCatalogItemResponse, normalizeCatalogResponse, parseCatalogIdTarget, resolveFilmNoteOnlineAvailability, stripLeadingCatalogArticle, suggestPluralCatalogKeyword } from './familysearch/marcCatalog.js';
 import { buildAuthorizationUrl, buildCatalogItemRequestUrl, buildCatalogRequestUrl, createOAuthTransport, defaultOpenSystemBrowser, deriveCodeChallenge, startLoopbackCallbackServer, verifyOAuthState } from './familysearch/oauth.js';
@@ -2047,18 +2052,18 @@ describe('text output formatting, edge cases, and error branches across OAuth, b
       ).sources[0]?.modified
     ).toBe('2026-01-01');
     expect(
-      normalizeMemoriesResponse(
-        {
+      normalizeMemoriesResponse({
+        payload: {
           sourceDescriptions: [
             { id: 'm9', about: 'https://sg30p0.familysearchcdn.org/m9.pdf', mediaType: 'application/pdf' },
           ],
         },
-        'KWC1-234',
-        'all',
-        5,
-        'production',
-        'oauth'
-      ).memories[0]?.artifact_url
+        pid: 'KWC1-234',
+        filterType: 'all',
+        limit: 5,
+        env: 'production',
+        transport: 'oauth',
+      }).memories[0]?.artifact_url
     ).toBe('https://sg30p0.familysearchcdn.org/m9.pdf');
     expect(
       normalizeSearchResponse(
@@ -9586,8 +9591,8 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
     );
     expect(serviceSources.sources[0]?.memory_id).toBe('333444555');
 
-    const memoriesPayload = normalizeMemoriesResponse(
-      {
+    const memoriesPayload = normalizeMemoriesResponse({
+      payload: {
         sourceDescriptions: [
           {
             id: '999888777',
@@ -9597,12 +9602,12 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
           },
         ],
       },
-      'KWC1-234',
-      'all',
-      20,
-      'production',
-      'browser'
-    );
+      pid: 'KWC1-234',
+      filterType: 'all',
+      limit: 20,
+      env: 'production',
+      transport: 'browser',
+    });
     expect(computeDossierSourceMemoryIds(normalizedSources, memoriesPayload)).toEqual([
       '111222333',
       '222333444',
@@ -10989,34 +10994,34 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
       { id: '104', resourceType: 'http://gedcomx.org/Story', titles: [{ value: 'Story 1' }] },
     ];
     expect(
-      normalizeMemoriesResponse(
-        { sourceDescriptions: memDescs },
-        'KWC1-234',
-        'photo',
-        2,
-        'production',
-        'oauth'
-      )
+      normalizeMemoriesResponse({
+        payload: { sourceDescriptions: memDescs },
+        pid: 'KWC1-234',
+        filterType: 'photo',
+        limit: 2,
+        env: 'production',
+        transport: 'oauth',
+      })
     ).toMatchObject({ total: 3, truncated: true });
     expect(
-      normalizeMemoriesResponse(
-        { sourceDescriptions: memDescs },
-        'KWC1-234',
-        'photo',
-        3,
-        'production',
-        'oauth'
-      )
+      normalizeMemoriesResponse({
+        payload: { sourceDescriptions: memDescs },
+        pid: 'KWC1-234',
+        filterType: 'photo',
+        limit: 3,
+        env: 'production',
+        transport: 'oauth',
+      })
     ).toMatchObject({ total: 3, truncated: false });
     expect(
-      normalizeMemoriesResponse(
-        { sourceDescriptions: memDescs },
-        'KWC1-234',
-        'story',
-        2,
-        'production',
-        'oauth'
-      )
+      normalizeMemoriesResponse({
+        payload: { sourceDescriptions: memDescs },
+        pid: 'KWC1-234',
+        filterType: 'story',
+        limit: 2,
+        env: 'production',
+        transport: 'oauth',
+      })
     ).toMatchObject({ total: 1, truncated: false });
     expect(
       normalizeServiceMemoriesResponse(

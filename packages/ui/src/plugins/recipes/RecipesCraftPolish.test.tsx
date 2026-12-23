@@ -15,8 +15,8 @@ import {
   scaleRecipeIngredient,
   scaleRecipeQuantity,
   scaleRecipeServingsLabel,
-  type UiRecipeDetail,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/culinaryMath.js';
+import type { UiRecipeDetail } from '../../lib/recipes/schemas.js';
 import { createRecipesUiPlugin } from '../recipesPlugin.js';
 import { formatStoryMediaAlt } from '../stories/storyDraftHelpers.js';
 import {

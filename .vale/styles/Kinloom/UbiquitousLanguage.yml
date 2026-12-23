@@ -6,6 +6,7 @@ level: warning
 action:
   name: replace
 swap:
-  reading room: Source Reader
+  'reading rooms?': Source Reader
   archival media: Photos & Documents
-  person dossier: Person Profile
+  'person dossiers?': Person Profile
+  'place dossiers?': Place Profile

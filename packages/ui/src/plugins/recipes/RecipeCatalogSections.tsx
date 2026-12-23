@@ -9,15 +9,13 @@ import {
 import { ArchivalImage } from '../../components/Atoms.js';
 import { Select } from '../../components/Select.js';
 import { cx } from '../../lib/cx.js';
+import { normalizeCatalogSortMode, type UiCatalogSortOption } from '../../lib/recipes/catalogFilter.js';
 import {
   formatRecipeCourseLabel,
   formatTotalRecipeDuration,
   formatWithNonBreakingUnits,
-  normalizeCatalogSortMode,
-  type UiCatalogSortOption,
-  type UiRecipeCourse,
-  type UiRecipeSummary,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/culinaryMath.js';
+import type { UiRecipeCourse, UiRecipeSummary } from '../../lib/recipes/schemas.js';
 import { RecipeStarButton } from './RecipeStarButton.js';
 import recipeStyles from './Recipes.module.css';
 import { CATALOG_PAGE_SIZE, parseInitialCourse } from './recipeCatalogHelpers.js';

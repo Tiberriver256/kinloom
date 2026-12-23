@@ -1,8 +1,11 @@
-import { access, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   ArchiveBundleSchema,
   applyPrivacyFilter,
+  type BookPublishedManifest,
+  BookPublishedManifestSchema,
+  buildBookOgAndJsonLdFromManifest,
   buildRouteJsonLd,
   buildSitemapXml,
   collectLivingEventMediaUrls,
@@ -10,21 +13,30 @@ import {
   compileArchive,
   compileLivingNamePattern,
   DEFAULT_PUBLIC_SITEMAP_ROUTES,
+  type DocumentaryStory,
   edtfYear,
+  extractCalendarMilestones,
+  extractPodcastChaptersAndTranscripts,
+  extractPodcastEpisodes,
   filterPublicIndexablePlaces,
   formatDeceasedLifespan,
   getMediaPersonIds,
   isLivingOnlyNarrative,
   isOgPersonRedacted,
   isPersonLivingPublic,
+  isSafeSameOriginRelativePath,
   joinPwaBasePath,
   KINLOOM_OG_DIMENSIONS,
+  KINLOOM_PODCAST_ARTWORK_SIZE,
   type KinloomSiteConfig,
   type MediaItem,
   type Narrative,
   normalizePwaBaseUrl,
   type Person,
   type Place,
+  type PodcastChapterRecord,
+  type PodcastEpisode,
+  type PodcastTranscriptRecord,
   parseKinloomConfig,
   parseKinloomConfigYaml,
   type RawEvent,
@@ -32,8 +44,10 @@ import {
   type ResolvedBrandSpec,
   type RouteOgMetadata,
   renderOgCardSvg,
+  renderPodcastArtworkSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  type SeoBookJsonLdInput,
   type SeoRecipeIngredientInput,
   type SeoRecipeJsonLdInput,
   type SeoRecipeStepInput,
@@ -42,9 +56,12 @@ import {
   type SpecialtyStory,
   SpecialtyStorySchema,
   scrubLivingNames,
+  serializeMilestonesToIcs,
+  serializePodcastChaptersJson,
+  serializePodcastFeedXml,
   tryValidateArchiveBundle,
 } from '@kinloom/core';
-import { compileHtmlHeadOgRewriter, renderRouteOgHeadTags } from '@kinloom/server';
+import { compileHtmlHeadOgRewriter, type RssFeedDiscoveryLink, renderRouteOgHeadTags } from '@kinloom/server';
 import sharp from 'sharp';
 import { CliValidationError } from '../errors.js';
 import { loadArchiveDataDir } from './dataFiles.js';
@@ -80,6 +97,8 @@ export interface PrerenderStaticCommandResult {
   readonly vignetteFallbacks: number;
   readonly sitemapWritten: boolean;
   readonly robotsWritten: boolean;
+  readonly calendarFeedWritten: boolean;
+  readonly podcastFeedWritten: boolean;
 }
 
 const DEFAULT_CONCURRENCY = 6;
@@ -100,6 +119,7 @@ const MANAGED_PRERENDER_SUBDIRS = [
   'time',
   'evidence',
   'og',
+  'podcast',
 ] as const;
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -125,7 +145,7 @@ export function normalizeStaticBaseUrl(raw?: string): string {
  */
 export function assertSafeStaticRouteSegment(
   segment: string,
-  kind: 'person' | 'place' | 'story' | 'recipe'
+  kind: 'person' | 'place' | 'story' | 'recipe' | 'episode'
 ): string {
   const trimmed = segment.trim();
   if (
@@ -248,6 +268,39 @@ function isJpegOrPngMagicBytes(buf: Buffer): boolean {
     return true;
   }
   return false;
+}
+
+function encodeStaticMediaKeyPath(mediaKey: string): string {
+  return mediaKey
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
+async function resolveStaticAudioByteSize(
+  mediaKey: string,
+  searchDirs: readonly string[]
+): Promise<number | null> {
+  const variants = normalizeStaticMediaKeyVariants(mediaKey);
+  for (const dir of searchDirs) {
+    const resolvedRoot = path.resolve(dir);
+    for (const relPath of variants) {
+      const candidate = path.resolve(resolvedRoot, relPath);
+      const rel = path.relative(resolvedRoot, candidate);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+        continue;
+      }
+      try {
+        const info = await stat(candidate);
+        if (info.isFile() && info.size > 0) {
+          return info.size;
+        }
+      } catch {
+        // Continue searching remaining directories/variants.
+      }
+    }
+  }
+  return null;
 }
 
 function normalizeStaticMediaKeyVariants(rawPath: string | null | undefined): readonly string[] {
@@ -826,6 +879,23 @@ async function discoverStaticRecipes(
   return Array.from(recipesBySlug.values()).sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
+async function loadStaticPublicBookManifest(distDir: string): Promise<BookPublishedManifest | null> {
+  const manifestPath = assertPathWithinDir(distDir, path.join(distDir, 'books', 'manifest.json'));
+  if (!(await fileExists(manifestPath))) {
+    return null;
+  }
+  try {
+    const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
+    const parsed = BookPublishedManifestSchema.safeParse(raw);
+    if (!parsed.success || parsed.data.edition === 'private' || parsed.data.artifacts.length === 0) {
+      return null;
+    }
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
 interface HtmlWriteJob {
   readonly kind: 'html';
   readonly targetPath: string;
@@ -836,6 +906,7 @@ interface HtmlWriteJob {
   readonly place?: Place | null | undefined;
   readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
   readonly story?: SeoStoryJsonLdInput | null | undefined;
+  readonly book?: SeoBookJsonLdInput | null | undefined;
 }
 
 interface OgRenderJob {
@@ -935,6 +1006,8 @@ export async function runPrerenderStaticCommand(
     cleanSharedPrerenderHtmlDir(distDir, 'recipes', true),
     rm(assertPathWithinDir(distDir, path.join(distDir, 'sitemap.xml')), { force: true }),
     rm(assertPathWithinDir(distDir, path.join(distDir, 'robots.txt')), { force: true }),
+    rm(assertPathWithinDir(distDir, path.join(distDir, 'calendar.ics')), { force: true }),
+    rm(assertPathWithinDir(distDir, path.join(distDir, 'podcast.xml')), { force: true }),
   ]);
 
   const ensuredDirs = new Map<string, Promise<void>>();
@@ -960,6 +1033,7 @@ export async function runPrerenderStaticCommand(
       readonly place?: Place | null | undefined;
       readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
       readonly story?: SeoStoryJsonLdInput | null | undefined;
+      readonly book?: SeoBookJsonLdInput | null | undefined;
     }
   ): void => {
     const safeTarget = assertPathWithinDir(distDir, targetPath);
@@ -973,6 +1047,7 @@ export async function runPrerenderStaticCommand(
       ...(entity?.place !== undefined ? { place: entity.place } : {}),
       ...(entity?.recipe !== undefined ? { recipe: entity.recipe } : {}),
       ...(entity?.story !== undefined ? { story: entity.story } : {}),
+      ...(entity?.book !== undefined ? { book: entity.book } : {}),
     });
   };
 
@@ -1007,10 +1082,12 @@ export async function runPrerenderStaticCommand(
   }));
 
   // 2. Top-level secondary/view routes: /tree, /map, /kinship, /places, /time, /evidence, /stories, and conditional /books, /recipes
+  const hasBooksManifestFile = await fileExists(path.join(distDir, 'books', 'manifest.json'));
   const shouldPrerenderBooks =
     Boolean(siteConfig.book) ||
     Boolean(siteConfig.plugins?.includes(BOOK_PUBLISHING_PLUGIN_ID)) ||
-    (await fileExists(path.join(distDir, 'books', 'manifest.json')));
+    hasBooksManifestFile;
+  const staticBookManifest = shouldPrerenderBooks ? await loadStaticPublicBookManifest(distDir) : null;
 
   const discoveredRecipes = await discoverStaticRecipes(distDir, cwd);
   const shouldPrerenderRecipes =
@@ -1067,14 +1144,6 @@ export async function runPrerenderStaticCommand(
     },
   ];
 
-  if (shouldPrerenderBooks) {
-    viewRoutes.push({
-      kind: 'books',
-      title: 'Family Book',
-      subtitle: 'Read or download archival family book editions',
-    });
-  }
-
   if (shouldPrerenderRecipes) {
     viewRoutes.push({
       kind: 'recipes',
@@ -1104,6 +1173,76 @@ export async function runPrerenderStaticCommand(
       }),
       fallbackSvg: null,
     }));
+  }
+
+  if (shouldPrerenderBooks) {
+    const booksRoute: SeoRouteDescriptor = { kind: 'books' };
+    const booksCanonicalUrl = buildStaticCanonicalUrl(canonicalOrigin, baseUrl, 'books');
+    const derivedBook = staticBookManifest
+      ? buildBookOgAndJsonLdFromManifest({
+          manifest: staticBookManifest,
+          siteTitle: spec.title,
+          canonicalBooksUrl: booksCanonicalUrl,
+        })
+      : null;
+    const booksMeta = resolveRouteOgMetadata({
+      siteConfig: effectiveSiteConfig,
+      route: booksRoute,
+      book: derivedBook?.bookMetadata ?? null,
+      referenceYear,
+    });
+    enqueueRouteHtml(path.join(distDir, 'books', 'index.html'), 'books', booksRoute, booksMeta, {
+      book: derivedBook?.bookJsonLd ?? null,
+    });
+    secondaryRoutesWritten += 1;
+
+    const bookMeta = derivedBook?.bookMetadata ?? null;
+    const bookSubtitle =
+      bookMeta?.formats && bookMeta.formats.length > 0
+        ? bookMeta.formats.map((entry) => entry.label).join(' · ')
+        : 'Read or download archival family book editions';
+    let bookMetadataLine = spec.metadataLine;
+    if (bookMeta) {
+      const countParts: string[] = [];
+      if (bookMeta.totalVolumes > 0) {
+        countParts.push(`${bookMeta.totalVolumes} ${bookMeta.totalVolumes === 1 ? 'volume' : 'volumes'}`);
+      }
+      if (bookMeta.totalPeople > 0) {
+        countParts.push(`${bookMeta.totalPeople} ${bookMeta.totalPeople === 1 ? 'ancestor' : 'ancestors'}`);
+      }
+      if (bookMeta.pageCount && bookMeta.pageCount > 0) {
+        countParts.push(`${bookMeta.pageCount} pages`);
+      }
+      if (countParts.length > 0) {
+        bookMetadataLine = countParts.join(' · ');
+      }
+    }
+    const safeCoverCandidate =
+      derivedBook?.coverPreviewUrl && isSafeSameOriginRelativePath(derivedBook.coverPreviewUrl)
+        ? derivedBook.coverPreviewUrl
+        : null;
+    const baseBookCardOptions = {
+      kicker: spec.title,
+      title: 'Family Book',
+      subtitle: bookSubtitle,
+      metadataLine: bookMetadataLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+      vignetteAlign: 'center' as const,
+    };
+    enqueueOgJob(path.join(distDir, 'og', 'books.png'), async () => {
+      const vignetteDataUri = safeCoverCandidate
+        ? await loadLocalVignetteDataUri(safeCoverCandidate, mediaSearchDirs, 'attention', vignetteCache)
+        : null;
+      return {
+        svg: renderOgCardSvg({
+          ...baseBookCardOptions,
+          ...(vignetteDataUri ? { vignetteDataUri } : {}),
+        }),
+        fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseBookCardOptions) : null,
+      };
+    });
   }
 
   const publicPlaces = filterPublicIndexablePlaces({
@@ -1671,6 +1810,109 @@ export async function runPrerenderStaticCommand(
     }
   }
 
+  // 5c. Extract privacy-safe static calendar milestones & podcast episodes before HTML rendering
+  // so public HTML pages can include `<link rel="alternate" type="application/rss+xml">` when a
+  // canonical static podcast feed will be emitted.
+  // Privacy state (raw vs. pre-filtered contract): passes raw `privacyPeople`, `events`, `narratives`,
+  // and discovered documentary stories to `extractCalendarMilestones` / `extractPodcastEpisodes` before
+  // redaction so living relatives' names are scrubbed and living records are excluded fail-closed.
+  const staticSiteOrigin = canonicalOrigin
+    ? buildStaticCanonicalUrl(canonicalOrigin, baseUrl, '').replace(/\/+$/, '')
+    : null;
+  const calendarMilestones = canonicalOrigin
+    ? extractCalendarMilestones({
+        people: privacyPeople,
+        events,
+        privacy: siteConfig.privacy,
+        referenceYear,
+      })
+    : [];
+
+  let podcastEpisodes: readonly PodcastEpisode[] = [];
+  let podcastChaptersByEpisodeId = new Map<string, readonly PodcastChapterRecord[]>();
+  let podcastTranscriptsByEpisodeId = new Map<string, PodcastTranscriptRecord>();
+
+  if (canonicalOrigin) {
+    const documentaryStories: readonly DocumentaryStory[] = discoveredStories.filter(
+      (story): story is DocumentaryStory => story.format === 'documentary'
+    );
+    const podcastExtractInput = {
+      people: privacyPeople,
+      narratives,
+      stories: documentaryStories,
+      privacy: siteConfig.privacy,
+      referenceYear,
+    };
+    const rawEpisodes = extractPodcastEpisodes(podcastExtractInput);
+    const extractedExtras = extractPodcastChaptersAndTranscripts(podcastExtractInput);
+
+    const hydratedEpisodes: PodcastEpisode[] = [];
+    for (const ep of rawEpisodes) {
+      let sizeBytes = ep.sizeBytes;
+      if (sizeBytes <= 0) {
+        const resolvedSize = await resolveStaticAudioByteSize(ep.mediaKey, mediaSearchDirs);
+        if (resolvedSize === null || resolvedSize <= 0) {
+          continue;
+        }
+        sizeBytes = resolvedSize;
+      }
+      const hasLivingArtwork =
+        ep.artworkMediaKey !== null &&
+        ep.artworkMediaKey !== undefined &&
+        normalizeStaticMediaKeyVariants(ep.artworkMediaKey).some((variant) =>
+          livingLinkedMediaKeys.has(variant)
+        );
+      hydratedEpisodes.push({
+        ...ep,
+        sizeBytes,
+        ...(hasLivingArtwork ? { artworkMediaKey: null } : {}),
+      });
+    }
+
+    const survivingIds = new Set(hydratedEpisodes.map((ep) => ep.narrativeId));
+    const safeChaptersMap = new Map<string, readonly PodcastChapterRecord[]>();
+    for (const [episodeId, chapters] of extractedExtras.chaptersByEpisodeId) {
+      if (!survivingIds.has(episodeId)) {
+        continue;
+      }
+      const safeChapters = chapters.map((chapter): PodcastChapterRecord => {
+        if (
+          chapter.imgMediaKey &&
+          normalizeStaticMediaKeyVariants(chapter.imgMediaKey).some((variant) =>
+            livingLinkedMediaKeys.has(variant)
+          )
+        ) {
+          return { startTime: chapter.startTime, title: chapter.title };
+        }
+        return chapter;
+      });
+      safeChaptersMap.set(episodeId, safeChapters);
+    }
+
+    const safeTranscriptsMap = new Map<string, PodcastTranscriptRecord>();
+    for (const [episodeId, transcript] of extractedExtras.transcriptsByEpisodeId) {
+      if (survivingIds.has(episodeId)) {
+        safeTranscriptsMap.set(episodeId, transcript);
+      }
+    }
+
+    podcastEpisodes = hydratedEpisodes.map((ep) => ({
+      ...ep,
+      hasChapters: safeChaptersMap.has(ep.narrativeId),
+      transcriptFormat: safeTranscriptsMap.get(ep.narrativeId)?.format ?? null,
+    }));
+    podcastChaptersByEpisodeId = safeChaptersMap;
+    podcastTranscriptsByEpisodeId = safeTranscriptsMap;
+  }
+
+  const staticRssFeedLink: RssFeedDiscoveryLink | null =
+    canonicalOrigin && podcastEpisodes.length > 0
+      ? {
+          href: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, 'podcast.xml'),
+          title: `${effectiveSiteConfig.site.title.trim() || spec.siteName} Podcast`,
+        }
+      : null;
+
   // 6. Write all HTML shells and rasterize all 1200x630 OG PNG cards within a single bounded worker pool
   const htmlJobs = Array.from(htmlJobsByPath.values());
   const ogJobs = Array.from(ogJobsByPath.values());
@@ -1689,6 +1931,7 @@ export async function runPrerenderStaticCommand(
         place: job.place,
         recipe: job.recipe,
         story: job.story,
+        book: job.book,
         referenceYear,
         imageUrl: absoluteImageUrl,
       });
@@ -1697,6 +1940,7 @@ export async function runPrerenderStaticCommand(
         siteName: spec.siteName,
         canonicalUrl,
         absoluteImageUrl,
+        rssFeed: job.metadata.redacted ? null : staticRssFeedLink,
         jsonLd,
       });
       const rewritten = rewriteTemplateHead(headTags);
@@ -1713,11 +1957,13 @@ export async function runPrerenderStaticCommand(
     await writeFile(job.outputPath, png);
   });
 
-  // 7. Write sitemap.xml and robots.txt when a valid http(s) canonical origin is configured
+  // 7. Write sitemap.xml, robots.txt, and canonical static feeds (/calendar.ics, /podcast.xml)
+  // when a valid http(s) canonical origin is configured
   let sitemapWritten = false;
   let robotsWritten = false;
-  if (canonicalOrigin) {
-    const sitemapCanonicalOrigin = buildStaticCanonicalUrl(canonicalOrigin, baseUrl, '').replace(/\/+$/, '');
+  let calendarFeedWritten = false;
+  let podcastFeedWritten = false;
+  if (canonicalOrigin && staticSiteOrigin) {
     const publicRoutes = [
       ...DEFAULT_PUBLIC_SITEMAP_ROUTES,
       '/stories',
@@ -1728,7 +1974,7 @@ export async function runPrerenderStaticCommand(
     ];
     const sitemapXml = buildSitemapXml({
       siteConfig: effectiveSiteConfig,
-      canonicalOrigin: sitemapCanonicalOrigin,
+      canonicalOrigin: staticSiteOrigin,
       publicRoutes,
       includeBooksRoute: shouldPrerenderBooks,
       people: privacyPeople,
@@ -1746,6 +1992,108 @@ export async function runPrerenderStaticCommand(
     const robotsPath = assertPathWithinDir(distDir, path.join(distDir, 'robots.txt'));
     await writeFile(robotsPath, `User-agent: *\nAllow: /\nSitemap: ${sitemapUrl}\n`, 'utf8');
     robotsWritten = true;
+
+    if (calendarMilestones.length > 0) {
+      const calendarName = `${effectiveSiteConfig.site.title} Milestones`;
+      const calendarDescription =
+        effectiveSiteConfig.site.description?.trim() ||
+        `Recurring historical birthdays, anniversaries, and memorials from ${effectiveSiteConfig.site.title}.`;
+      const icsBody = serializeMilestonesToIcs(calendarMilestones, {
+        calendarName,
+        calendarDescription,
+        siteOrigin: staticSiteOrigin,
+      });
+      const calendarPath = assertPathWithinDir(distDir, path.join(distDir, 'calendar.ics'));
+      await writeFile(calendarPath, icsBody, 'utf8');
+      calendarFeedWritten = true;
+    }
+
+    if (podcastEpisodes.length > 0) {
+      const podcastArtworkDir = assertPathWithinDir(distDir, path.join(distDir, 'podcast'));
+      await ensureDir(podcastArtworkDir);
+      const artworkSvg = renderPodcastArtworkSvg({
+        title: spec.title,
+        subtitle: spec.subtitle,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+      const artworkPng = await rasterizeSvg(
+        artworkSvg,
+        KINLOOM_PODCAST_ARTWORK_SIZE,
+        KINLOOM_PODCAST_ARTWORK_SIZE
+      );
+      const artworkPath = assertPathWithinDir(podcastArtworkDir, path.join(podcastArtworkDir, 'artwork.png'));
+      await writeFile(artworkPath, artworkPng);
+
+      const buildStaticMediaUrl = ({ mediaKey }: { readonly mediaKey: string }): string =>
+        buildStaticCanonicalUrl(canonicalOrigin, baseUrl, `media/${encodeStaticMediaKeyPath(mediaKey)}`);
+
+      if (podcastChaptersByEpisodeId.size > 0) {
+        const chaptersDir = assertPathWithinDir(podcastArtworkDir, path.join(podcastArtworkDir, 'chapters'));
+        await ensureDir(chaptersDir);
+        for (const [episodeId, chapters] of podcastChaptersByEpisodeId) {
+          const safeEpisodeId = assertSafeStaticRouteSegment(episodeId, 'episode');
+          const chaptersDoc = serializePodcastChaptersJson(chapters, {
+            siteOrigin: staticSiteOrigin,
+            buildEpisodeArtworkUrl: buildStaticMediaUrl,
+          });
+          const chaptersPath = assertPathWithinDir(
+            chaptersDir,
+            path.join(chaptersDir, `${safeEpisodeId}.json`)
+          );
+          await writeFile(chaptersPath, JSON.stringify(chaptersDoc, null, 2), 'utf8');
+        }
+      }
+
+      if (podcastTranscriptsByEpisodeId.size > 0) {
+        const transcriptsDir = assertPathWithinDir(
+          podcastArtworkDir,
+          path.join(podcastArtworkDir, 'transcripts')
+        );
+        await ensureDir(transcriptsDir);
+        for (const [episodeId, transcript] of podcastTranscriptsByEpisodeId) {
+          const safeEpisodeId = assertSafeStaticRouteSegment(episodeId, 'episode');
+          const ext = transcript.format === 'vtt' ? 'vtt' : 'txt';
+          const transcriptPath = assertPathWithinDir(
+            transcriptsDir,
+            path.join(transcriptsDir, `${safeEpisodeId}.${ext}`)
+          );
+          await writeFile(transcriptPath, transcript.content, 'utf8');
+        }
+      }
+
+      const podcastTitle = `${effectiveSiteConfig.site.title} Podcast`;
+      const podcastDescription =
+        effectiveSiteConfig.site.description?.trim() ||
+        `Narrated family biographies and stories from ${effectiveSiteConfig.site.title}.`;
+      const rssXml = serializePodcastFeedXml(podcastEpisodes, {
+        title: podcastTitle,
+        description: podcastDescription,
+        siteOrigin: staticSiteOrigin,
+        selfFeedUrl: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, 'podcast.xml'),
+        artworkUrl: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, 'podcast/artwork.png'),
+        author: effectiveSiteConfig.site.title,
+        urlBuilders: {
+          buildEnclosureUrl: buildStaticMediaUrl,
+          buildEpisodeArtworkUrl: buildStaticMediaUrl,
+          buildChaptersUrl: ({ episodeId }) =>
+            buildStaticCanonicalUrl(
+              canonicalOrigin,
+              baseUrl,
+              `podcast/chapters/${encodeURIComponent(episodeId)}.json`
+            ),
+          buildTranscriptUrl: ({ episodeId, format }) =>
+            buildStaticCanonicalUrl(
+              canonicalOrigin,
+              baseUrl,
+              `podcast/transcripts/${encodeURIComponent(episodeId)}.${format === 'vtt' ? 'vtt' : 'txt'}`
+            ),
+        },
+      });
+      const podcastPath = assertPathWithinDir(distDir, path.join(distDir, 'podcast.xml'));
+      await writeFile(podcastPath, rssXml, 'utf8');
+      podcastFeedWritten = true;
+    }
   }
 
   return {
@@ -1764,5 +2112,7 @@ export async function runPrerenderStaticCommand(
     vignetteFallbacks,
     sitemapWritten,
     robotsWritten,
+    calendarFeedWritten,
+    podcastFeedWritten,
   };
 }

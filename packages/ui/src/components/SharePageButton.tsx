@@ -18,6 +18,8 @@ export interface SharePageButtonProps {
   readonly isLiving?: boolean | undefined;
   readonly className?: string | undefined;
   readonly label?: string | undefined;
+  readonly targetPathOverride?: string | undefined;
+  readonly testId?: string | undefined;
 }
 
 const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
@@ -25,14 +27,23 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
   isLiving = false,
   className,
   label = 'Share',
+  targetPathOverride,
+  testId,
 }) => {
   const { siteConfig, baseUrl, bundle } = useArchiveData();
   const location = useLocation();
   const [modalOpen, setModalOpen] = useState(false);
 
   const isPrivate = bundle?.meta.build_mode === 'private';
-  const targetPath = `${location.pathname}${location.search}`;
-  const ariaLabel = !isLiving && pageTitle ? `Share ${pageTitle}` : 'Share this page';
+  const targetPath = targetPathOverride ?? `${location.pathname}${location.search}`;
+  const ariaLabel =
+    label === 'Share'
+      ? !isLiving && pageTitle
+        ? `Share ${pageTitle}`
+        : 'Share this page'
+      : !isLiving && pageTitle
+        ? `${label}: ${pageTitle}`
+        : label;
 
   const handleClick = () => {
     if (!isPrivate && canUseNativeShare() && isCoarsePointerMobile()) {
@@ -64,7 +75,7 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
         type="button"
         className={buttonClassName}
         aria-label={ariaLabel}
-        data-testid="share-page-btn"
+        data-testid={testId ?? 'share-page-btn'}
         onClick={handleClick}
       >
         <svg

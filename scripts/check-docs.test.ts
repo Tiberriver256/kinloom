@@ -3,18 +3,36 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  checkAdminConfigParity,
+  checkAdminRunbookParity,
+  checkCliInventoryParity,
   checkCompanionGuideDrift,
   checkDocInventoryParity,
   checkDocsHubCoverage,
   checkMarkdownLinks,
   checkPluginRegistryParity,
+  checkSecurityAndAccessDocsParity,
+  checkServerPluginHookParity,
   checkSyntheticEmailDomains,
   collectArchitectureRuleIds,
+  collectCheckedDocFiles,
   collectCheckGates,
+  collectCliBookSubcommands,
+  collectCliEmbeddedGuides,
+  collectCliRecordCommands,
+  collectCoreD1Migrations,
   collectCorePackageExports,
   collectPluginRegistries,
   collectPluginSdkExports,
+  collectPrerenderStaticJsonKeys,
+  collectSecurityHeaderPolicies,
+  collectSeoRuntimeExports,
+  collectServerPluginContractMembers,
+  collectSiteConfigSchemaInventory,
+  collectUserRoles,
+  collectVerifyHelpSpec,
   collectVitestProjects,
+  collectWorkerEnvProperties,
   collectWorkspaceInventory,
   extractHeadingSlugs,
   extractTypecheckSnippets,
@@ -688,5 +706,960 @@ describe('scripts/check-docs.mjs', () => {
     expect(registries.RESERVED_UI_ROUTE_PATHS.length).toBeGreaterThanOrEqual(14);
     expect(registries.RESERVED_UI_ROUTE_PATHS).toContain('/ai-assistants');
     expect(checkPluginRegistryParity(repoRoot)).toEqual([]);
+  });
+
+  it('collects CLI command, guide, and book subcommand inventories (ignoring comments) and passes parity when docs match', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/records/registry.ts': [
+        'export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [',
+        "  // { kind: 'native', command: 'commented-out' },",
+        "  /* { kind: 'guide-only', command: 'block-commented' }, */",
+        "  { kind: 'native', command: 'nara', aliases: [] },",
+        "  { kind: 'native', command: 'grpl', aliases: [] },",
+        '];',
+      ].join('\n'),
+      'packages/cli/src/guides/index.ts': [
+        'export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [',
+        '  // COMMENTED_GUIDE,',
+        '  /* ANOTHER_COMMENTED_GUIDE, */',
+        '  NARA_GUIDE,',
+        '  GRPL_GUIDE,',
+        '  OCR_GUIDE,',
+        '];',
+      ].join('\n'),
+      'packages/cli/src/plugins/bookPublishing.ts': [
+        'function createBookCommand() {',
+        '  return {',
+        '    async run(args) {',
+        '      const [subcommand] = args;',
+        '      switch (subcommand) {',
+        "        // case 'commented':",
+        "        case 'build':",
+        '          return 0;',
+        "        case 'quote':",
+        '          return 0;',
+        "        case 'publish':",
+        '          return 0;',
+        '        default:',
+        '          return 1;',
+        '      }',
+        '    },',
+        '  };',
+        '}',
+      ].join('\n'),
+      'README.md':
+        '| `packages/cli` | `@kinloom/cli` | CLI with 2 archival/OCR/audio commands, and 3 embedded guides (`kinloom guide`). |',
+      'docs/README.md': '# Docs\n- [Book Publishing](book-publishing.md)\n',
+      'docs/book-publishing.md': [
+        '# Book publishing',
+        'Once registered, the `kinloom book` command provides three subcommands: `build`, `quote`, and `publish`.',
+      ].join('\n'),
+    });
+
+    expect(collectCliRecordCommands(repoDir)).toEqual(['nara', 'grpl']);
+    expect(collectCliEmbeddedGuides(repoDir)).toEqual(['NARA_GUIDE', 'GRPL_GUIDE', 'OCR_GUIDE']);
+    expect(collectCliBookSubcommands(repoDir)).toEqual(['build', 'quote', 'publish']);
+    expect(checkCliInventoryParity(repoDir)).toEqual([]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags stale README CLI counts and stale or mismatched kinloom book subcommands in docs/book-publishing.md', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/records/registry.ts': [
+        'export const RECORD_COMMAND_SPECS = [',
+        "  { kind: 'native', command: 'nara' },",
+        "  { kind: 'native', command: 'grpl' },",
+        '];',
+      ].join('\n'),
+      'packages/cli/src/guides/index.ts': [
+        'export const EMBEDDED_GUIDES = [',
+        '  NARA_GUIDE,',
+        '  GRPL_GUIDE,',
+        '  OCR_GUIDE,',
+        '];',
+      ].join('\n'),
+      'packages/cli/src/plugins/bookPublishing.ts': [
+        'function createBookCommand() {',
+        '  switch (subcommand) {',
+        "    case 'build':",
+        '      return 0;',
+        "    case 'quote':",
+        '      return 0;',
+        "    case 'submit':",
+        '      return 0;',
+        "    case 'status':",
+        '      return 0;',
+        "    case 'publish':",
+        '      return 0;',
+        '    default:',
+        '      return 1;',
+        '  }',
+        '}',
+      ].join('\n'),
+      'README.md': [
+        '# Kinloom',
+        'CLI covers 1 archival/OCR/audio commands, and 2 embedded guides (`kinloom guide`).',
+      ].join('\n'),
+      'docs/README.md': '# Docs\n- [Book Publishing](book-publishing.md)\n',
+      'docs/book-publishing.md': [
+        '# Book publishing',
+        'Once registered, the `kinloom book` command provides four subcommands: `build`, `quote`, `submit`, `status`, and `legacy`.',
+      ].join('\n'),
+    });
+
+    const violations = checkCliInventoryParity(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'stale-cli-command-count',
+        file: 'README.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'stale-cli-guide-count',
+        file: 'README.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'stale-book-subcommand-count',
+        file: 'docs/book-publishing.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'missing-book-subcommand',
+        file: 'docs/book-publishing.md',
+        line: 2,
+      }),
+      expect.objectContaining({
+        rule: 'obsolete-book-subcommand',
+        file: 'docs/book-publishing.md',
+        line: 2,
+      }),
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(5);
+  });
+
+  it('parses numeral counts in docs/book-publishing.md and skips CLI parity checks when CLI sources are absent', () => {
+    const minimalRepo = createTempRepo({
+      'README.md': '# Minimal repo without CLI sources\n',
+    });
+    expect(checkCliInventoryParity(minimalRepo)).toEqual([]);
+
+    const numeralRepo = createTempRepo({
+      'packages/cli/src/plugins/bookPublishing.ts': [
+        'function createBookCommand() {',
+        '  switch (subcommand) {',
+        "    case 'build':",
+        "    case 'publish':",
+        '      return 0;',
+        '  }',
+        '}',
+      ].join('\n'),
+      'docs/book-publishing.md': 'The `kinloom book` command provides 2 subcommands: `build` and `publish`.',
+    });
+    expect(checkCliInventoryParity(numeralRepo)).toEqual([]);
+  });
+
+  it('extracts live CLI inventories from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const recordCommands = collectCliRecordCommands(repoRoot);
+    const embeddedGuides = collectCliEmbeddedGuides(repoRoot);
+    const bookSubcommands = collectCliBookSubcommands(repoRoot);
+
+    expect(recordCommands).toHaveLength(50);
+    expect(recordCommands).toContain('grpl');
+    expect(embeddedGuides).toHaveLength(57);
+    expect(embeddedGuides).toContain('GRPL_GUIDE');
+    expect(bookSubcommands).toEqual(['build', 'quote', 'submit', 'status', 'publish']);
+    expect(checkCliInventoryParity(repoRoot)).toEqual([]);
+  });
+
+  it('passes admin runbook parity when sync commands, verify checks, and D1 migrations match', () => {
+    const repoDir = createTempRepo({
+      'packages/worker/migrations/0001_initial.sql': 'CREATE TABLE entities (id TEXT);',
+      'packages/worker/migrations/0002_pronunciations.sql': 'CREATE TABLE pronunciations (id TEXT);',
+      'packages/worker/migrations/0003_latest_index.sql': 'CREATE INDEX idx_latest ON entities(id);',
+      'packages/cli/src/commands/ops/help.ts': [
+        'export const VERIFY_HELP = `Usage: kinloom verify [options]',
+        '',
+        'Run full-archive invariants:',
+        '  1. Citation integrity',
+        '  2. Place coordinates',
+        '  3. Tree hygiene',
+        '',
+        'Options:',
+        '  --strict-hygiene          Fail on hygiene warnings',
+        '  --strict-pronunciation    Fail on pronunciation warnings',
+        '  --strict                  Enable all strict checks',
+        '`;',
+      ].join('\n'),
+      'docs/admin/operations.md': [
+        '# Operations',
+        '',
+        '```bash',
+        'npx kinloom sync --dry-run --sync-missing-media',
+        'npx kinloom sync \\',
+        '    --sync-missing-media \\',
+        '    --verify-live \\',
+        '    -m "chore: Sync archival updates"',
+        'npx kinloom sync --kind research --title "Added 1880 census records"',
+        '```',
+        '',
+        'Bare prose reference `npx kinloom sync` exits with code 3 on conflict.',
+        'Inline dry-run `npx kinloom sync --dry-run` is allowed.',
+        '',
+        '### Full-archive verification (`kinloom verify`)',
+        '',
+        'Run `kinloom verify` to check all 3 archive invariants locally:',
+        '',
+        '1. Citation integrity.',
+        '2. Place coordinates.',
+        '3. Tree hygiene.',
+        '',
+        'Pass `--strict`, `--strict-hygiene`, or `--strict-pronunciation`.',
+      ].join('\n'),
+      'docs/admin/installation.md': [
+        '# Installation',
+        '',
+        '1. Test all 3 core migrations (`0001_initial.sql` through `0003_latest_index.sql`):',
+        '',
+        '```text',
+        'Pending core migrations: 3 (0001_initial.sql .. 0003_latest_index.sql)',
+        '```',
+        '',
+        'Upload scans with `npx kinloom sync --sync-missing-media -m "addition: Upload initial scans"`.',
+      ].join('\n'),
+      'docs/admin/automatic-updates.md': [
+        '# Automatic updates',
+        'Uses D1 migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql`.',
+      ].join('\n'),
+    });
+
+    expect(collectCoreD1Migrations(repoDir)).toEqual([
+      '0001_initial.sql',
+      '0002_pronunciations.sql',
+      '0003_latest_index.sql',
+    ]);
+    expect(collectVerifyHelpSpec(repoDir)).toEqual({
+      invariantCount: 3,
+      strictFlags: ['--strict-hygiene', '--strict-pronunciation'],
+    });
+    expect(checkAdminRunbookParity(repoDir)).toEqual([]);
+  });
+
+  it('flags invalid live kinloom sync flags, missing verify invariants/strict flags, and stale D1 migrations', () => {
+    const repoDir = createTempRepo({
+      'packages/worker/migrations/0001_initial.sql': 'CREATE TABLE entities (id TEXT);',
+      'packages/worker/migrations/0002_pronunciations.sql': 'CREATE TABLE pronunciations (id TEXT);',
+      'packages/worker/migrations/0003_latest_index.sql': 'CREATE INDEX idx_latest ON entities(id);',
+      'packages/cli/src/commands/ops/help.ts': [
+        'export const VERIFY_HELP = `Usage: kinloom verify [options]',
+        '',
+        'Run full-archive invariants:',
+        '  1. Citation integrity',
+        '  2. Place coordinates',
+        '  3. Tree hygiene',
+        '',
+        'Options:',
+        '  --strict-hygiene          Fail on hygiene warnings',
+        '  --strict-pronunciation    Fail on pronunciation warnings',
+        '  --strict-brandkit         Fail on brandkit drift',
+        '  --strict                  Enable all strict checks',
+        '`;',
+      ].join('\n'),
+      'docs/admin/operations.md': [
+        '# Operations',
+        '',
+        '```bash',
+        'npx kinloom sync --dry-run --sync-missing-media',
+        'npx kinloom sync \\',
+        '    --sync-missing-media \\',
+        '    --summary "Sync archival updates"',
+        'npx kinloom sync -m "Unprefixed sync summary"',
+        'npx kinloom sync --kind invalidkind --title "Bad kind example"',
+        '```',
+        '',
+        '### Full-archive verification (`kinloom verify`)',
+        '',
+        'Run `kinloom verify` to check all two archive invariants locally:',
+        '',
+        '1. Citation integrity.',
+        '2. Place coordinates.',
+        '',
+        'Pass `--strict` or `--strict-hygiene`.',
+      ].join('\n'),
+      'docs/admin/installation.md': [
+        '# Installation',
+        '',
+        '1. Test all 2 core migrations (`0001_initial.sql` through `0002_pronunciations.sql`):',
+        '',
+        '```text',
+        'Pending core migrations: 2 (0001_initial.sql .. 0002_pronunciations.sql)',
+        '```',
+        '',
+        'Upload scans with `npx kinloom sync --sync-missing-media --verify-live`.',
+      ].join('\n'),
+    });
+
+    const violations = checkAdminRunbookParity(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'admin-sync-invalid-changeset',
+        file: 'docs/admin/installation.md',
+        line: 9,
+      }),
+      expect.objectContaining({
+        rule: 'admin-sync-invalid-changeset',
+        file: 'docs/admin/operations.md',
+        line: 5,
+      }),
+      expect.objectContaining({
+        rule: 'admin-sync-invalid-changeset',
+        file: 'docs/admin/operations.md',
+        line: 8,
+      }),
+      expect.objectContaining({
+        rule: 'admin-sync-invalid-changeset',
+        file: 'docs/admin/operations.md',
+        line: 9,
+      }),
+      expect.objectContaining({
+        rule: 'admin-verify-invariant-count',
+        file: 'docs/admin/operations.md',
+        line: 14,
+      }),
+      expect.objectContaining({
+        rule: 'admin-verify-invariant-count',
+        file: 'docs/admin/operations.md',
+        line: 12,
+      }),
+      expect.objectContaining({
+        rule: 'admin-verify-missing-strict-flag',
+        file: 'docs/admin/operations.md',
+        line: 12,
+        message: expect.stringContaining('--strict-pronunciation'),
+      }),
+      expect.objectContaining({
+        rule: 'admin-verify-missing-strict-flag',
+        file: 'docs/admin/operations.md',
+        line: 12,
+        message: expect.stringContaining('--strict-brandkit'),
+      }),
+      expect.objectContaining({
+        rule: 'admin-d1-migration-count',
+        file: 'docs/admin/installation.md',
+        line: 3,
+      }),
+      expect.objectContaining({
+        rule: 'admin-d1-migration-latest',
+        file: 'docs/admin/installation.md',
+        line: 3,
+      }),
+      expect.objectContaining({
+        rule: 'admin-d1-migration-count',
+        file: 'docs/admin/installation.md',
+        line: 6,
+      }),
+      expect.objectContaining({
+        rule: 'admin-d1-migration-latest',
+        file: 'docs/admin/installation.md',
+        line: 6,
+      }),
+    ]);
+  });
+
+  it('passes admin runbook parity on the live repository', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const migrations = collectCoreD1Migrations(repoRoot);
+    expect(migrations.length).toBeGreaterThanOrEqual(21);
+    expect(migrations[0]).toBe('0001_initial.sql');
+    expect(migrations[migrations.length - 1]).toBe('0021_revisions_change_kind_index.sql');
+
+    const verifySpec = collectVerifyHelpSpec(repoRoot);
+    expect(verifySpec).not.toBeNull();
+    expect(verifySpec?.invariantCount).toBe(15);
+    expect(verifySpec?.strictFlags).toEqual([
+      '--strict-hygiene',
+      '--strict-pronunciation',
+      '--strict-external-media',
+      '--strict-tracked-media',
+      '--strict-brandkit',
+      '--strict-extension-css',
+    ]);
+    expect(checkAdminRunbookParity(repoRoot)).toEqual([]);
+  });
+
+  it('extracts server plugin contract members and passes parity when plugin-api-reference.md documents all members', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/contracts.ts': [
+        'export interface KinloomServerPluginRoute {',
+        '  method: string;',
+        '  pathPrefix: string;',
+        '  minRole: PluginRouteMinRole;',
+        '  readonly csrfExempt?: boolean;',
+        '  handle(ctx: KinloomServerPluginContext): Promise<Response>;',
+        '}',
+        '',
+        'export interface KinloomServerPlugin {',
+        '  readonly id: string;',
+        '  readonly routes?: readonly KinloomServerPluginRoute[];',
+        '  onRevisionCommitted?(event: {',
+        '    revisions: readonly RevisionRecord[];',
+        '    headRevisionId: RevisionId;',
+        '  }): Promise<void>;',
+        '  onScheduled?(ctx: KinloomServerPluginScheduledContext): Promise<void>;',
+        '  onUserDeleted?(event: KinloomServerPluginUserDeletedEvent): Promise<void>;',
+        '  onPluginVersionUpdated?(event: KinloomServerPluginVersionUpdatedEvent): Promise<void>;',
+        '}',
+      ].join('\n'),
+      'packages/server/src/http/pluginLifecycle.ts': [
+        'export interface KinloomServerPlugin extends CoreKinloomServerPlugin {',
+        '  /** Optional OG preview hook. */',
+        '  resolveOgContent?(ctx: PluginOgResolveContext): ResolvedPluginOgContent | null;',
+        '  listPublicSitemapRoutes?(ctx: PluginSitemapRoutesContext): PluginSitemapRoutesResult | null;',
+        '}',
+      ].join('\n'),
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Route options: `method`, `pathPrefix`, `minRole`, `csrfExempt`, `handle`.',
+        'Plugin members: `id`, `routes`, `onRevisionCommitted`, `onScheduled`, `onUserDeleted`, `onPluginVersionUpdated`, `resolveOgContent`, `listPublicSitemapRoutes`.',
+      ].join('\n'),
+    });
+
+    expect(collectServerPluginContractMembers(repoDir)).toEqual([
+      {
+        interfaceName: 'KinloomServerPlugin',
+        sourceFile: 'packages/core/src/contracts.ts',
+        members: [
+          'id',
+          'routes',
+          'onRevisionCommitted',
+          'onScheduled',
+          'onUserDeleted',
+          'onPluginVersionUpdated',
+        ],
+      },
+      {
+        interfaceName: 'KinloomServerPlugin',
+        sourceFile: 'packages/server/src/http/pluginLifecycle.ts',
+        members: ['resolveOgContent', 'listPublicSitemapRoutes'],
+      },
+      {
+        interfaceName: 'KinloomServerPluginRoute',
+        sourceFile: 'packages/core/src/contracts.ts',
+        members: ['method', 'pathPrefix', 'minRole', 'csrfExempt', 'handle'],
+      },
+    ]);
+    expect(checkServerPluginHookParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags undocumented server plugin hooks and route options in plugin-api-reference.md', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/contracts.ts': [
+        'export interface KinloomServerPluginRoute {',
+        '  method: string;',
+        '  readonly csrfExempt?: boolean;',
+        '}',
+        'export interface KinloomServerPlugin {',
+        '  readonly id: string;',
+        '  onScheduled?(ctx: KinloomServerPluginScheduledContext): Promise<void>;',
+        '}',
+      ].join('\n'),
+      'packages/server/src/http/pluginLifecycle.ts': [
+        'export interface KinloomServerPlugin extends CoreKinloomServerPlugin {',
+        '  resolveOgContent?(ctx: PluginOgResolveContext): ResolvedPluginOgContent | null;',
+        '}',
+      ].join('\n'),
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Documents `id` and `method` only.',
+      ].join('\n'),
+    });
+
+    const violations = checkServerPluginHookParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-server-plugin-hook-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' does not document 'KinloomServerPlugin.onScheduled' (defined in packages/core/src/contracts.ts).",
+      },
+      {
+        rule: 'missing-server-plugin-hook-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' does not document 'KinloomServerPlugin.resolveOgContent' (defined in packages/server/src/http/pluginLifecycle.ts).",
+      },
+      {
+        rule: 'missing-server-plugin-hook-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin reference 'docs/developers/plugin-api-reference.md' does not document 'KinloomServerPluginRoute.csrfExempt' (defined in packages/core/src/contracts.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(3);
+  });
+
+  it('extracts live server plugin contract members from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const contracts = collectServerPluginContractMembers(repoRoot);
+    const corePlugin = contracts.find(
+      (c) => c.interfaceName === 'KinloomServerPlugin' && c.sourceFile === 'packages/core/src/contracts.ts'
+    );
+    const serverPlugin = contracts.find(
+      (c) =>
+        c.interfaceName === 'KinloomServerPlugin' &&
+        c.sourceFile === 'packages/server/src/http/pluginLifecycle.ts'
+    );
+    const routeContract = contracts.find((c) => c.interfaceName === 'KinloomServerPluginRoute');
+
+    expect(corePlugin?.members).toEqual(
+      expect.arrayContaining(['onScheduled', 'onUserDeleted', 'onPluginVersionUpdated'])
+    );
+    expect(serverPlugin?.members).toEqual(
+      expect.arrayContaining(['resolveOgContent', 'listPublicSitemapRoutes'])
+    );
+    expect(routeContract?.members).toContain('csrfExempt');
+    expect(checkServerPluginHookParity(repoRoot)).toEqual([]);
+  });
+
+  it('includes SECURITY.md in collectCheckedDocFiles and checks its relative links', () => {
+    const repoDir = createTempRepo({
+      'README.md': '# Home\n',
+      'SECURITY.md': ['# Security', 'Broken link: [Missing](docs/missing.md)'].join('\n'),
+    });
+
+    expect(collectCheckedDocFiles(repoDir)).toContain('SECURITY.md');
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        rule: 'broken-relative-link',
+        file: 'SECURITY.md',
+        line: 2,
+      })
+    );
+  });
+
+  it('passes security and access doc parity when roles, CSP headers, and canonical OG PNG routes match (allowing explicit legacy .svg redirects)', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/revisions.ts':
+        "export const UserRoleSchema = z.enum(['admin', 'editor', 'viewer']);\n",
+      'packages/server/src/http/securityHeaders.ts': [
+        'const BASE_CSP_DIRECTIVES = [',
+        "  ['object-src', \"'self'\"],",
+        '] as const;',
+        'export const MEDIA_CONTENT_SECURITY_POLICY = "default-src \'none\'; sandbox";',
+        "export const PDF_MEDIA_CONTENT_SECURITY_POLICY = \"default-src 'none'; frame-ancestors 'self'\";",
+        "headers.set('x-frame-options', allowSameOriginPdfFrame ? 'SAMEORIGIN' : 'DENY');",
+      ].join('\n'),
+      'docs/admin/access-and-privacy.md': ['# Access control', 'Roles: `viewer`, `editor`, `admin`.'].join(
+        '\n'
+      ),
+      'SECURITY.md': [
+        '# Security policy',
+        'Open Graph cards (`/og/person/:id.png`; legacy `/og/*.svg` paths issue a `301` redirect on public archives).',
+        'Roles: enrolled `viewer`, `editor`, and `admin` accounts.',
+        "CSP: `object-src 'self'`, media `default-src 'none'; sandbox`, PDF `default-src 'none'; frame-ancestors 'self'` with `X-Frame-Options: SAMEORIGIN`.",
+      ].join('\n'),
+      'docs/README.md': '# Docs\n- [Observability](observability.md)\n',
+      'docs/observability.md': ['# Observability', 'Templates include `/og/person/:id.png`.'].join('\n'),
+    });
+
+    expect(collectUserRoles(repoDir)).toEqual(['admin', 'editor', 'viewer']);
+    expect(collectSecurityHeaderPolicies(repoDir)).toEqual({
+      objectSrc: "'self'",
+      mediaCsp: "default-src 'none'; sandbox",
+      pdfMediaCsp: "default-src 'none'; frame-ancestors 'self'",
+      pdfFrameOptions: 'SAMEORIGIN',
+    });
+    expect(checkSecurityAndAccessDocsParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags omitted viewer role, stale object-src none or missing PDF CSP, and unqualified /og/person/:id.svg claims', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/revisions.ts':
+        "export const UserRoleSchema = z.enum(['admin', 'editor', 'viewer']);\n",
+      'packages/server/src/http/securityHeaders.ts': [
+        'const BASE_CSP_DIRECTIVES = [',
+        "  ['object-src', \"'self'\"],",
+        '] as const;',
+        'export const MEDIA_CONTENT_SECURITY_POLICY = "default-src \'none\'; sandbox";',
+        "export const PDF_MEDIA_CONTENT_SECURITY_POLICY = \"default-src 'none'; frame-ancestors 'self'\";",
+        "headers.set('x-frame-options', allowSameOriginPdfFrame ? 'SAMEORIGIN' : 'DENY');",
+      ].join('\n'),
+      'docs/admin/access-and-privacy.md': [
+        '# Access control',
+        'Roles: `invite_viewer`, `editor`, and `admin`.',
+      ].join('\n'),
+      'SECURITY.md': [
+        '# Security policy',
+        'Open Graph cards (`/og/person/:id.svg`) enforce privacy.',
+        'Roles: invited viewers, `editor`, and `admin`.',
+        "CSP: `object-src 'none'` and media `default-src 'none'; sandbox` with `X-Frame-Options: DENY`.",
+      ].join('\n'),
+      'docs/observability.md': [
+        '# Observability',
+        'Normalized route templates include `/og/person/:id.svg`.',
+      ].join('\n'),
+    });
+
+    const violations = checkSecurityAndAccessDocsParity(repoDir);
+    expect(violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: 'missing-user-role-doc',
+          file: 'docs/admin/access-and-privacy.md',
+        }),
+        expect.objectContaining({
+          rule: 'missing-user-role-doc',
+          file: 'SECURITY.md',
+        }),
+        expect.objectContaining({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 1,
+        }),
+        expect.objectContaining({
+          rule: 'stale-security-header-doc',
+          file: 'SECURITY.md',
+          line: 4,
+        }),
+        expect.objectContaining({
+          rule: 'stale-og-svg-route',
+          file: 'SECURITY.md',
+          line: 2,
+        }),
+        expect.objectContaining({
+          rule: 'stale-og-svg-route',
+          file: 'docs/observability.md',
+          line: 2,
+        }),
+      ])
+    );
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations.length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('passes live security and access doc parity on the repository', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    expect(collectCheckedDocFiles(repoRoot)).toContain('SECURITY.md');
+    expect(collectUserRoles(repoRoot)).toEqual(['admin', 'editor', 'viewer']);
+    expect(collectSecurityHeaderPolicies(repoRoot)).toEqual({
+      objectSrc: "'self'",
+      mediaCsp: "default-src 'none'; sandbox",
+      pdfMediaCsp: "default-src 'none'; frame-ancestors 'self'",
+      pdfFrameOptions: 'SAMEORIGIN',
+    });
+    expect(checkSecurityAndAccessDocsParity(repoRoot)).toEqual([]);
+  });
+
+  it('passes admin configuration parity when schema keys, boolean defaults, and worker env vars match', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/config.ts': [
+        "import { z } from 'zod';",
+        'export const SiteBrandConfigSchema = z.object({',
+        '  showFooterCredit: z.boolean().default(false),',
+        '  dynamicOg: z.boolean().default(true),',
+        '});',
+        'export const BookConfigSchema = z.object({',
+        '  strategy: z.string().optional(),',
+        '});',
+        'export const KinloomSiteConfigSchema = z.object({',
+        '  schemaVersion: z.literal(1).default(1),',
+        '  brand: SiteBrandConfigSchema.optional(),',
+        '  focalPersonId: z.string().min(1).optional(),',
+        '  branches: z.array(z.string()).default([]),',
+        '  book: BookConfigSchema.optional(),',
+        '});',
+      ].join('\n'),
+      'packages/worker/src/types.ts': [
+        'export interface KinloomWorkerEnv {',
+        '  DB: D1Database;',
+        '  RESEND_API_KEY?: string;',
+        '  BOOK_GITHUB_OWNER?: string;',
+        '}',
+      ].join('\n'),
+      'docs/admin/configuration.md': [
+        '# Configure a Kinloom archive',
+        '',
+        '## `kinloom.config.yaml` reference',
+        '',
+        '| Key | Type | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `schemaVersion` | `1` | Default `1` | Schema version. |',
+        '| `brand.showFooterCredit` | `boolean` | Default `false` | Controls footer credit. |',
+        '| `brand.dynamicOg` | `boolean` | Default `true` | Enables dynamic OG cards. |',
+        '| `focalPersonId` | `string` | Optional | Default focal person ID. |',
+        '| `branches[]` | `string[]` | Default `[]` | Lineage branches. |',
+        '| `book.strategy` | `string` | Optional | Book sequencing strategy. |',
+        '',
+        '## Cloudflare Worker bindings and environment variables',
+        '',
+        '| Variable | Kind | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `DB` | D1 Database | Yes | Primary archive database. |',
+        '| `RESEND_API_KEY` | Secret | Optional | Resend API key. |',
+        '| `BOOK_GITHUB_OWNER` | Var | Optional | GitHub owner for book builds. |',
+      ].join('\n'),
+    });
+
+    expect(collectSiteConfigSchemaInventory(repoDir)).toEqual([
+      { key: 'schemaVersion', booleanDefault: undefined },
+      { key: 'brand.showFooterCredit', booleanDefault: false },
+      { key: 'brand.dynamicOg', booleanDefault: true },
+      { key: 'focalPersonId', booleanDefault: undefined },
+      { key: 'branches', booleanDefault: undefined },
+      { key: 'book.strategy', booleanDefault: undefined },
+    ]);
+    expect(collectWorkerEnvProperties(repoDir)).toEqual(['DB', 'RESEND_API_KEY', 'BOOK_GITHUB_OWNER']);
+    expect(checkAdminConfigParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags missing schema keys, missing worker env vars, and inverted boolean defaults in admin config docs', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/config.ts': [
+        "import { z } from 'zod';",
+        'export const SiteBrandConfigSchema = z.object({',
+        '  showFooterCredit: z.boolean().default(false),',
+        '  dynamicOg: z.boolean().default(true),',
+        '});',
+        'export const BookConfigSchema = z.object({',
+        '  strategy: z.string().optional(),',
+        '});',
+        'export const KinloomSiteConfigSchema = z.object({',
+        '  brand: SiteBrandConfigSchema.optional(),',
+        '  focalPersonId: z.string().min(1).optional(),',
+        '  book: BookConfigSchema.optional(),',
+        '});',
+      ].join('\n'),
+      'packages/worker/src/types.ts': [
+        'export interface KinloomWorkerEnv {',
+        '  DB: D1Database;',
+        '  RESEND_API_KEY?: string;',
+        '  BOOK_CI_PUBLISH_TOKEN?: string;',
+        '}',
+      ].join('\n'),
+      'docs/admin/configuration.md': [
+        '# Configure a Kinloom archive',
+        '',
+        '## `kinloom.config.yaml` reference',
+        '',
+        '| Key | Type | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `brand.showFooterCredit` | `boolean` | Default `true` | Inverted false default. |',
+        '| `brand.dynamicOg` | `boolean` | Default `false` | Inverted true default. |',
+        '',
+        '## Cloudflare Worker bindings and environment variables',
+        '',
+        '| Variable | Kind | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `DB` | D1 Database | Yes | Primary archive database. |',
+      ].join('\n'),
+    });
+
+    const violations = checkAdminConfigParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'mismatched-config-default-doc',
+        file: 'docs/admin/configuration.md',
+        line: 7,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' documents 'brand.showFooterCredit' with 'Default `true`', but 'packages/core/src/schemas/config.ts' defaults it to 'false'.",
+      },
+      {
+        rule: 'mismatched-config-default-doc',
+        file: 'docs/admin/configuration.md',
+        line: 8,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' documents 'brand.dynamicOg' with 'Default `false`', but 'packages/core/src/schemas/config.ts' defaults it to 'true'.",
+      },
+      {
+        rule: 'missing-site-config-key-doc',
+        file: 'docs/admin/configuration.md',
+        line: 3,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' does not document KinloomSiteConfigSchema key 'focalPersonId' (packages/core/src/schemas/config.ts).",
+      },
+      {
+        rule: 'missing-site-config-key-doc',
+        file: 'docs/admin/configuration.md',
+        line: 3,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' does not document KinloomSiteConfigSchema key 'book.strategy' (packages/core/src/schemas/config.ts).",
+      },
+      {
+        rule: 'missing-worker-env-doc',
+        file: 'docs/admin/configuration.md',
+        line: 10,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' does not document KinloomWorkerEnv property 'RESEND_API_KEY' (packages/worker/src/types.ts).",
+      },
+      {
+        rule: 'missing-worker-env-doc',
+        file: 'docs/admin/configuration.md',
+        line: 10,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' does not document KinloomWorkerEnv property 'BOOK_CI_PUBLISH_TOKEN' (packages/worker/src/types.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(6);
+  });
+
+  it('verifies live admin configuration reference parity against KinloomSiteConfigSchema and KinloomWorkerEnv', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const schemaEntries = collectSiteConfigSchemaInventory(repoRoot);
+    const workerEnvProps = collectWorkerEnvProperties(repoRoot);
+    expect(schemaEntries.find((entry) => entry.key === 'brand.showFooterCredit')).toEqual({
+      key: 'brand.showFooterCredit',
+      booleanDefault: false,
+    });
+    expect(schemaEntries.map((entry) => entry.key)).toEqual(
+      expect.arrayContaining(['focalPersonId', 'book.strategy', 'book.volumes'])
+    );
+    expect(workerEnvProps).toEqual(
+      expect.arrayContaining([
+        'RESEND_API_KEY',
+        'RESEND_WEBHOOK_SECRET',
+        'BOOK_CI_PUBLISH_TOKEN',
+        'BOOK_GITHUB_WORKFLOW_FILE',
+      ])
+    );
+    expect(checkAdminConfigParity(repoRoot)).toEqual([]);
+  });
+
+  it('collects SEO runtime exports and prerender-static --json fields and passes when documented', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/seo.ts': [
+        'export const DEFAULT_PUBLIC_SITEMAP_ROUTES = ["/"];',
+        'export type SeoRouteDescriptor = { kind: "site" };',
+        'export interface BuildSitemapXmlOptions { canonicalOrigin: string; }',
+        '/* export function ignoredInComment() {} */',
+        'export function buildSitemapXml() { return ""; }',
+        'export async function resolveSeoCanonicalOrigin() { return null; }',
+      ].join('\n'),
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        'export interface PrerenderStaticCommandResult {',
+        '  readonly htmlFilesWritten: number;',
+        '  readonly storyRoutesWritten: number;',
+        '  readonly recipeRoutesWritten: number;',
+        '  readonly sitemapWritten: boolean;',
+        '  readonly robotsWritten: boolean;',
+        '}',
+      ].join('\n'),
+      'docs/developers/core-sdk-reference.md':
+        'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`, `resolveSeoCanonicalOrigin`.',
+      'docs/admin/operations.md':
+        'JSON fields: `htmlFilesWritten`, `storyRoutesWritten`, `recipeRoutesWritten`, `sitemapWritten`, `robotsWritten`.',
+    });
+
+    expect(collectSeoRuntimeExports(repoDir)).toEqual([
+      'DEFAULT_PUBLIC_SITEMAP_ROUTES',
+      'buildSitemapXml',
+      'resolveSeoCanonicalOrigin',
+    ]);
+    expect(collectPrerenderStaticJsonKeys(repoDir)).toEqual([
+      'htmlFilesWritten',
+      'recipeRoutesWritten',
+      'robotsWritten',
+      'sitemapWritten',
+      'storyRoutesWritten',
+    ]);
+    expect(checkDocInventoryParity(repoDir)).toEqual([]);
+  });
+
+  it('flags missing SEO runtime exports and omitted prerender-static --json counters', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/seo.ts': [
+        'export const DEFAULT_PUBLIC_SITEMAP_ROUTES = ["/"];',
+        'export function buildSitemapXml() { return ""; }',
+        'export function buildArticleJsonLd() { return null; }',
+      ].join('\n'),
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        'export interface PrerenderStaticCommandResult {',
+        '  readonly storyRoutesWritten: number;',
+        '  readonly recipeRoutesWritten: number;',
+        '  readonly sitemapWritten: boolean;',
+        '  readonly robotsWritten: boolean;',
+        '}',
+      ].join('\n'),
+      'docs/developers/core-sdk-reference.md': 'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`.',
+      'docs/admin/operations.md': 'JSON fields: `storyRoutesWritten`, `sitemapWritten`.',
+    });
+
+    const violations = checkDocInventoryParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-seo-export-doc',
+        file: 'docs/developers/core-sdk-reference.md',
+        line: 1,
+        message:
+          "Core doc 'docs/developers/core-sdk-reference.md' does not document @kinloom/core SEO export 'buildArticleJsonLd' (packages/core/src/seo.ts).",
+      },
+      {
+        rule: 'missing-prerender-json-key-doc',
+        file: 'docs/admin/operations.md',
+        line: 1,
+        message:
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+      },
+      {
+        rule: 'missing-prerender-json-key-doc',
+        file: 'docs/admin/operations.md',
+        line: 1,
+        message:
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'missing-seo-export-doc' }),
+        expect.objectContaining({ rule: 'missing-prerender-json-key-doc' }),
+      ])
+    );
+  });
+
+  it('extracts live SEO exports and prerender --json fields from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const seoExports = collectSeoRuntimeExports(repoRoot);
+    const prerenderKeys = collectPrerenderStaticJsonKeys(repoRoot);
+    expect(seoExports.length).toBeGreaterThanOrEqual(16);
+    expect(seoExports).toContain('DEFAULT_PUBLIC_SITEMAP_ROUTES');
+    expect(seoExports).toContain('buildRouteJsonLd');
+    expect(seoExports).toContain('buildArticleJsonLd');
+    expect(prerenderKeys.length).toBeGreaterThanOrEqual(15);
+    expect(prerenderKeys).toContain('storyRoutesWritten');
+    expect(prerenderKeys).toContain('recipeRoutesWritten');
+    expect(prerenderKeys).toContain('sitemapWritten');
+    expect(prerenderKeys).toContain('robotsWritten');
+    expect(checkDocInventoryParity(repoRoot)).toEqual([]);
   });
 });

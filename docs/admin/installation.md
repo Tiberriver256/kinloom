@@ -195,7 +195,7 @@ Test migrations locally first, then apply them to your remote D1 database right 
 
 > **Warning:** Passing `--remote` modifies your live production D1 database permanently. Always run `--local` and `--remote --dry-run` before applying remote migrations.
 
-1. Test core migrations (`0001_initial.sql` through `0010_site_update_runtime.sql`) against your local Wrangler SQLite state:
+1. Test all 21 core migrations (`0001_initial.sql` through `0021_revisions_change_kind_index.sql`) against your local Wrangler SQLite state:
 
 ```bash
 npx kinloom migrate --local
@@ -211,7 +211,7 @@ The output is similar to the following:
 
 ```text
 Target: remote (alder-archive-db)
-Pending core migrations: 10 (0001_initial.sql .. 0010_site_update_runtime.sql)
+Pending core migrations: 21 (0001_initial.sql .. 0021_revisions_change_kind_index.sql)
 Dry run complete. No changes were written.
 ```
 
@@ -285,7 +285,7 @@ npx kinloom seed \
     --token "$KINLOOM_TOKEN"
 ```
 
-If you have local scans under `archive-media/` or `media/`, upload them into R2 with `npx kinloom sync --sync-missing-media --verify-live`.
+If you have local scans under `archive-media/` or `media/`, upload them into R2 with `npx kinloom sync --sync-missing-media --verify-live -m "addition: Upload initial archive media"`.
 
 ### Attach a custom domain and deduplicate React
 
@@ -333,11 +333,13 @@ On `http://localhost`, Kinloom uses `kinloom_session` and `kinloom_oauth` cookie
 
 Public-domain or read-only Kinloom archives can deploy as static bundles on GitHub Pages without Cloudflare Workers. Run `npx kinloom setup --mode static --family "Alder"` to scaffold `.github/workflows/deploy-pages.yml`, which builds the Vite bundle and runs `npx kinloom prerender-static --dist dist` before uploading `dist/`.
 
-`kinloom prerender-static` wipes stale pre-rendered route/OG directories inside `dist/`, reads `dist/index.html`, compiles public archive data through `applyPrivacyFilter`, and emits HTTP `200` SPA shells plus `1200x630` PNG Open Graph cards for every public route:
+`kinloom prerender-static` cleans stale pre-rendered outputs inside `dist/` (removing `person/`, `place/`, `tree/`, `map/`, `kinship/`, `places/`, `time/`, `evidence/`, `og/`, `sitemap.xml`, and `robots.txt`, and cleaning only pre-rendered HTML files inside shared asset directories `books/`, `stories/`, and `recipes/` so compiled assets such as `books/manifest.json` and `stories/*.story.json` stay intact). It then reads `dist/index.html`, compiles public archive data through `applyPrivacyFilter`, injects canonical `<link>` tags plus XSS-safe Schema.org JSON-LD into every route `<head>`, and emits HTTP `200` SPA shells, `1200x630` PNG Open Graph cards, and crawler files:
 
-- Top-level shells: `dist/index.html`, `dist/404.html`, `dist/tree/index.html`, `dist/map/index.html`, and `dist/kinship/index.html`.
-- Public entity shells: `dist/person/<slug>/index.html` (confirmed-deceased people only) and `dist/place/<slug>/index.html` (living-only places excluded).
-- Open Graph PNG cards under `dist/og/` (`site.png`, `tree.png`, `map.png`, `kinship.png`, `person/<slug>.png`, and `place/<slug>.png`), each kept under 300 KB with automatic fallback to vignette-free SVG when a portrait or place photo exceeds the size budget.
+- Top-level shells: `dist/index.html`, `dist/404.html`, `/tree`, `/map`, `/kinship`, `/places`, `/time`, `/evidence`, `/stories`, plus conditional `/books` (when book publishing is configured or `dist/books/manifest.json` exists) and conditional `/recipes` (when `kinloom-recipes` is enabled or static recipes are discovered).
+- Public entity shells: `dist/person/<slug>/index.html` with `Person` JSON-LD (confirmed-deceased people only) and `dist/place/<slug>/index.html` with `Place` JSON-LD (living-only places excluded).
+- Public story and recipe shells: `dist/stories/<slug>/index.html` with `Article` JSON-LD and `dist/recipes/<slug>/index.html` with `Recipe` JSON-LD (living-linked stories are omitted; living recipe attributions are redacted fail-closed).
+- Open Graph PNG cards under `dist/og/` (`site.png`, `tree.png`, `map.png`, `kinship.png`, `places.png`, `time.png`, `evidence.png`, `stories.png`, conditional `books.png` and `recipes.png`, `person/<slug>.png`, `place/<slug>.png`, `story/<slug>.png` using non-living beat cover vignettes with deceased subject portrait fallback, and `recipe/<slug>.png`), each kept under 300 KB with automatic fallback to vignette-free SVG when a photo exceeds the size budget.
+- Crawler metadata files: `dist/sitemap.xml` and `dist/robots.txt` when a valid `http://` or `https://` `canonicalOrigin` is configured.
 
 Living people are excluded fail-closed and produce zero HTML or PNG files. For repository subpath deployments (such as `https://archive.example.com/kinloom/`), pass `--base-url` and `--canonical-origin` (or set `VITE_BASE_PATH` and `VITE_CANONICAL_ORIGIN` repository variables in GitHub Actions):
 

@@ -429,6 +429,22 @@ The calendar module (`packages/core/src/calendar/`) extracts recurring annual hi
 | `escapeIcsText` | `(value: string) => string` | Escapes RFC 5545 text characters (`\`, `;`, `,`, and newlines). |
 | `foldIcsLine` | `(line: string) => string` | Folds a single ICS content line at 75 UTF-8 octets on code-point boundaries. |
 
+## Podcast episode extraction, chapters, transcripts, and RSS serialization
+
+The podcast modules (`packages/core/src/podcast/extractEpisodes.ts`, `packages/core/src/podcast/chaptersAndTranscripts.ts`, and `packages/core/src/podcast/serializeRss.ts`) extract deceased-only podcast episodes, build Podcasting 2.0 JSON Chapters v1.2.0 and synced WebVTT or plain-text transcripts, and serialize RSS 2.0 + iTunes + Podcast Index XML. See [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md) for the server HTTP contract and R2 enclosure hydration behavior.
+
+> **Warning:** `extractPodcastEpisodes()` and `extractPodcastChaptersAndTranscripts()` accept raw `people`, `narratives`, and `stories` collections so `resolveEffectiveLiving()` and `compileLivingNamePattern()` see all living relatives' names before redaction. Both functions fail closed in `'public'` and `'private'` modes (excluding living-linked episodes and scrubbing living names from titles, descriptions, chapter titles, WebVTT cues, and plain-text transcripts), but spoken audio files are not automatically redubbed.
+
+| Function or constant | Signature summary | Description |
+| --- | --- | --- |
+| `PODCAST_EPISODE_KINDS` | `readonly ['biography', 'family_story', 'memoir', 'documentary']` | Supported podcast episode categories (`research_note` narratives are excluded). |
+| `extractPodcastEpisodes` | `(input: ExtractPodcastEpisodesInput) => PodcastEpisode[]` | Extracts deceased-only narrated episodes with living-name scrubbing and media key normalization. |
+| `extractPodcastChaptersAndTranscripts` | `(input: ExtractPodcastEpisodesInput) => PodcastChaptersAndTranscriptsResult` | Builds token-independent documentary chapters (`PodcastChapterRecord[]`) and WebVTT or plain-text transcripts. |
+| `serializePodcastChaptersJson` | `(chapters, { siteOrigin, token? }) => PodcastChaptersDocument` | Emits Podcasting 2.0 JSON Chapters v1.2.0 (`PODCAST_CHAPTERS_SPEC_VERSION = '1.2.0'`) with per-request tokenized `img` URLs. |
+| `buildDocumentaryWebVtt` | `(story: DocumentaryStory, livingPattern: RegExp \| null) => string \| null` | Formats timestamped documentary beats into scrubbed `WEBVTT` (`text/vtt`) cues. |
+| `buildNarrativePlainTextTranscript` | `(narrative: Narrative, livingPattern: RegExp \| null) => string \| null` | Strips Markdown from `narrative.body_md` and scrubs living names for `text/plain` transcripts. |
+| `serializePodcastFeedXml` | `(episodes, options: SerializePodcastFeedOptions) => string` | Serializes RSS 2.0 + iTunes + Podcast Index XML with `<podcast:locked>yes</podcast:locked>`, `<itunes:block>yes</itunes:block>`, `<itunes:image>`, `<podcast:chapters>`, and `<podcast:transcript>`. |
+
 ## SSRF IPv4 and IPv6 reserved-range classification
 
 The SSRF IP policy module (`packages/core/src/ssrfIpPolicy.ts`) provides runtime-agnostic IPv4 and IPv6 literal parsing and reserved CIDR classification with zero Node-only dependencies, shared across `@kinloom/book-backend-cloudflare-container`, `@kinloom/server`, and `@kinloom/cli`.
@@ -499,12 +515,212 @@ if (anchor) {
 }
 ```
 
+## SEO, sitemaps, and Schema.org JSON-LD
+
+The SEO module (`packages/core/src/seo.ts`, re-exported from `@kinloom/core`) provides canonical URL helpers, deterministic XML sitemap generation, fail-closed living-person indexability guards, and XSS-safe Schema.org JSON-LD builders shared across `@kinloom/server`, `@kinloom/worker`, and `@kinloom/cli`.
+
+> **Warning:** All SEO builders enforce fail-closed living-person privacy rules. Living people (`is_living: true`), people within `livingCutoffYears` without a death date, and undated people without death evidence are excluded from sitemaps and `Person` JSON-LD (falling back to generic `WebSite` JSON-LD), omitted from `Recipe` `author` and `Article` `author`/`about` fields, and excluded from public place indexing when a place is referenced exclusively by living-person events or narratives.
+
+| Export | Kind | Description |
+| --- | --- | --- |
+| `DEFAULT_PUBLIC_SITEMAP_ROUTES` | Constant (`readonly string[]`) | Default public index routes included in sitemaps: `/`, `/places`, `/tree`, `/map`, `/kinship`, `/time`, and `/evidence`. |
+| `normalizeSeoBaseUrl` | Function | Validates an absolute `http://` or `https://` base URL, stripping trailing slashes while preserving any configured subpath prefix. |
+| `resolveSeoCanonicalOrigin` | Function | Resolves the canonical base URL from an optional `site.canonicalUrl` with an optional fallback request origin. |
+| `buildCanonicalRouteUrl` | Function | Joins a validated `http(s)://` canonical base URL with a route path, rejecting path traversal (`..`, `%2e%2e`, backslashes, and null bytes). |
+| `isPersonPubliclyIndexable` | Function | Fail-closed check delegating to `isPersonLivingPublic()` (`referenceYear ?? 0`); returns `true` only for confirmed-deceased people. |
+| `filterPublicIndexablePlaces` | Function | Excludes places referenced exclusively by living-person events or narratives or whose names contain a living person's name. |
+| `buildSitemapXml` | Function | Builds a deterministic UTF-8 XML `urlset` for public routes, deceased `/person/:slug` entries, and indexable `/place/:slug` entries. |
+| `serializeJsonLd` | Function | Serializes JSON-LD while escaping `<`, `>`, `&`, `U+2028`, and `U+2029` so user text containing `</script>` or `<!--` cannot break out of `<script>`. |
+| `renderJsonLdScriptTag` | Function | Wraps `serializeJsonLd()` output in `<script type="application/ld+json">...</script>`. |
+| `renderCanonicalLinkTag` | Function | Validates an `http(s)://` canonical URL and renders an XML-escaped `<link rel="canonical" href="..." />` tag. |
+| `buildWebSiteJsonLd` | Function | Builds a Schema.org `WebSite` JSON-LD object for archive home, directory, or redacted fallback routes. |
+| `buildPersonJsonLd` | Function | Builds a Schema.org `Person` JSON-LD object for a confirmed-deceased person, or returns `null` when the person is living or undated without a death record. |
+| `buildPlaceJsonLd` | Function | Builds a Schema.org `Place` JSON-LD object with optional `GeoCoordinates` when finite `lat`/`lng` coordinates exist. |
+| `buildRecipeJsonLd` | Function | Builds a Schema.org `Recipe` JSON-LD object with ISO-8601 durations, `HowToStep` instructions, and fail-closed `author` redaction. |
+| `buildArticleJsonLd` | Function | Builds a Schema.org `Article` JSON-LD object for an illustrated story with living-name scrubbing and fail-closed `author`/`about` redaction, returning `null` when redacted. |
+| `buildBookJsonLd` | Function | Builds a Schema.org `Book` JSON-LD object for `/books` using pre-filtered public manifest metadata, suppressing manifest-derived fields when `edition === 'private'`. |
+| `buildPodcastSeriesJsonLd` | Function | Builds a Schema.org `PodcastSeries` JSON-LD object for a public `/podcast` route with eligible deceased-only episodes (rejecting tokenized `?token=` RSS feeds), returning `null` when empty. |
+| `buildRouteJsonLd` | Function | Dispatches by `SeoRouteDescriptor` (`person`, `place`, `recipe`, `story`, or directory routes) and falls back to `WebSite` JSON-LD whenever an entity is missing or redacted. |
+
+### Generating canonical links, sitemaps, and XSS-safe JSON-LD
+
+Resolve a canonical origin, check living-person indexability, emit a filtered sitemap, and render XSS-safe JSON-LD tags from `@kinloom/core`:
+
+```ts kinloom-check
+import {
+  buildCanonicalRouteUrl,
+  buildRouteJsonLd,
+  buildSitemapXml,
+  DEFAULT_PUBLIC_SITEMAP_ROUTES,
+  filterPublicIndexablePlaces,
+  isPersonPubliclyIndexable,
+  parseKinloomConfig,
+  RawPersonSchema,
+  renderCanonicalLinkTag,
+  renderJsonLdScriptTag,
+  resolveSeoCanonicalOrigin,
+} from '@kinloom/core';
+
+const siteConfig = parseKinloomConfig({
+  site: {
+    title: 'Alder Family Archive',
+    familyName: 'Alder',
+    gedcomSourceName: 'ALDER_ARCHIVE',
+    canonicalUrl: 'https://archive.example.com/kinloom/',
+  },
+  privacy: { referenceYear: 2026 },
+});
+
+const origin = resolveSeoCanonicalOrigin(
+  siteConfig.site.canonicalUrl,
+  'https://fallback.example.com'
+);
+if (!origin) {
+  throw new Error('Expected a valid canonical origin.');
+}
+
+const people = [
+  RawPersonSchema.parse({
+    id: 'p_sidney',
+    slug: 'sidney-jones',
+    full_name: 'Sidney Jones',
+    given_name: 'Sidney',
+    surname: 'Jones',
+    is_living: false,
+    birth_edtf: '1884~',
+    death_edtf: '1952-03-15',
+  }),
+  RawPersonSchema.parse({
+    id: 'p_alex',
+    slug: 'alex-garcia',
+    full_name: 'Alex Garcia',
+    given_name: 'Alex',
+    surname: 'Garcia',
+    is_living: true,
+    birth_edtf: '1992-07-04',
+  }),
+];
+
+const indexableCount = people.filter((person) =>
+  isPersonPubliclyIndexable(person, siteConfig.privacy, 2026)
+).length;
+const safePlaces = filterPublicIndexablePlaces({
+  places: [],
+  people,
+  privacyConfig: siteConfig.privacy,
+  referenceYear: 2026,
+});
+
+const sitemapXml = buildSitemapXml({
+  siteConfig,
+  canonicalOrigin: origin,
+  publicRoutes: [...DEFAULT_PUBLIC_SITEMAP_ROUTES, '/stories'],
+  people,
+  places: safePlaces,
+  referenceYear: 2026,
+});
+
+const personUrl = buildCanonicalRouteUrl(origin, '/person/sidney-jones');
+const canonicalTag = renderCanonicalLinkTag(personUrl);
+const jsonLdTag = renderJsonLdScriptTag(
+  buildRouteJsonLd({
+    siteConfig,
+    route: { kind: 'person', id: 'p_sidney' },
+    canonicalUrl: personUrl,
+    person: people[0],
+    referenceYear: 2026,
+  })
+);
+
+console.log(indexableCount, sitemapXml.includes('/person/sidney-jones'), canonicalTag, jsonLdTag);
+```
+
+## Inline document strips in narratives
+
+The inline media strip module (`packages/core/src/inlineMediaStrip.ts`) provides zero-Zod parsing, privacy-safe resolution, plain-text stripping, and archive validation for standalone `[[media:...]]` directives in narrative Markdown.
+
+> **Warning:** `resolveInlineMediaStrip()` enforces fail-closed living-person privacy checks on both raw and pre-filtered archive collections. It returns `null` when the media item is missing, is not a previewable raster image, or is linked via `person_id` or `person_ids` to any living person (`is_living: true` or redacted `'Living'` name) in `peopleById`.
+
+| Function | Signature summary | Description |
+| --- | --- | --- |
+| `parseInlineMediaStripLine` | `(line: string) => ParsedInlineMediaStrip \| null` | Parses one trimmed standalone `[[media:...]]` line across all six directive forms, returning `null` for non-matching lines or out-of-bounds `@x,y,w,h` boxes. |
+| `extractInlineMediaStrips` | `(markdown: string) => ParsedInlineMediaStrip[]` | Extracts every valid standalone `[[media:...]]` directive in reading order while skipping triple-backtick fenced code blocks. |
+| `stripInlineMediaStripDirectives` | `(markdown: string) => string` | Removes standalone `[[media:...]]` lines outside fenced code blocks so plain-text transcripts, podcast descriptions, and audio scripts never expose raw directive syntax. |
+| `resolveInlineMediaStrip` | `(strip: ParsedInlineMediaStrip, options: ResolveInlineMediaStripOptions) => ResolvedInlineMediaStrip \| null` | Resolves a parsed strip against `mediaById` or `mediaItems`, enforces fail-closed living-person privacy checks via `peopleById`, matches callout or custom `bbox` crops, and resolves caption fallback order. |
+| `validateNarrativeInlineMediaStrips` | `(narratives, knownMediaIds, mediaById?) => string[]` | Validates standalone `[[media:...]]` directives across narratives for malformed syntax, unknown `mediaId`, and unknown `#calloutId` references. |
+
+### Parsing, validating, and resolving inline document strips
+
+Parse narrative Markdown, validate references, resolve a privacy-safe strip, and strip directives for plain-text output:
+
+```ts kinloom-check
+import {
+  extractInlineMediaStrips,
+  MediaItemSchema,
+  parseInlineMediaStripLine,
+  RawPersonSchema,
+  resolveInlineMediaStrip,
+  stripInlineMediaStripDirectives,
+  validateNarrativeInlineMediaStrips,
+} from '@kinloom/core';
+
+const mediaItem = MediaItemSchema.parse({
+  id: 'med_1880_census',
+  kind: 'record_scan',
+  person_id: 'p_sidney',
+  file: '/media/scans/1880-census-sheet-4.jpg',
+  caption: '1880 U.S. Federal Census, Sheet 4',
+  callouts: [
+    {
+      id: 'row-12',
+      label: 'Line 12',
+      note: 'Sidney Jones household entry on line 12',
+      bbox: [0.05, 0.42, 0.9, 0.08],
+    },
+  ],
+});
+
+const sidney = RawPersonSchema.parse({
+  id: 'p_sidney',
+  slug: 'sidney-jones',
+  full_name: 'Sidney Jones',
+  given_name: 'Sidney',
+  surname: 'Jones',
+  is_living: false,
+  birth_edtf: '1855',
+  death_edtf: '1928',
+});
+
+const bodyMd = [
+  'The 1880 federal census records the household on Sheet 4.',
+  '',
+  '[[media:med_1880_census#row-12|Line 12 of the 1880 census]]',
+].join('\n');
+
+const single = parseInlineMediaStripLine('[[media:med_1880_census@0.05,0.42,0.9,0.08]]');
+const strips = extractInlineMediaStrips(bodyMd);
+const mediaById = new Map([[mediaItem.id, mediaItem]]);
+const peopleById = new Map([[sidney.id, sidney]]);
+const errors = validateNarrativeInlineMediaStrips(
+  [{ id: 'nar_sidney', body_md: bodyMd }],
+  new Set([mediaItem.id]),
+  mediaById
+);
+const resolved = strips[0]
+  ? resolveInlineMediaStrip(strips[0], { mediaById, peopleById })
+  : null;
+const plainText = stripInlineMediaStripDirectives(bodyMd);
+
+console.log(Boolean(single), errors.length, resolved?.caption, plainText.includes('[[media:'));
+```
+
 ## Related topics
 
 - [Kinloom architecture](architecture.md) for workspace boundaries across `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, and `@kinloom/cli`.
 - [Kinloom plugin authoring guide](plugin-authoring.md) for building a full-stack plugin across server, worker, UI, and CLI surfaces.
 - [Testing and publishing Kinloom plugins](testing-and-publishing-plugins.md) for Vitest fixture patterns and npm package publishing requirements.
 - [Access Control and Privacy](../admin/access-and-privacy.md) for instance-level authentication and living-person redaction policies.
+- [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md) for `/api/podcast/*` routes, RSS/Podcasting 2.0 tags, and podcast privacy checks.
 - [Kinloom ubiquitous language](../ubiquitous-language.md) for canonical genealogy, GPS source, and archive terminology.
 
 ## Troubleshooting

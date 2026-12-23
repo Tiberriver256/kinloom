@@ -44,7 +44,12 @@ export type SeoRouteDescriptor =
   | { readonly kind: 'recipe'; readonly slug?: string | undefined }
   | { readonly kind: 'time'; readonly year?: string | undefined; readonly era?: string | undefined }
   | { readonly kind: 'evidence'; readonly tab?: string | undefined }
-  | { readonly kind: 'books' };
+  | {
+      readonly kind: 'books';
+      readonly format?: 'portrait-pdf' | 'landscape-pdf' | 'epub' | undefined;
+      readonly volume?: number | undefined;
+    }
+  | { readonly kind: 'podcast' };
 
 export interface BuildSitemapXmlOptions {
   readonly siteConfig?: KinloomSiteConfig | null | undefined;
@@ -152,6 +157,63 @@ export interface BuildArticleJsonLdOptions {
   readonly imageUrl?: string | undefined;
 }
 
+export interface SeoBookWorkExampleInput {
+  readonly format: 'portrait-pdf' | 'landscape-pdf' | 'epub';
+  readonly name: string;
+  readonly url: string;
+  readonly bookFormat:
+    | 'https://schema.org/EBook'
+    | 'https://schema.org/Hardcover'
+    | 'https://schema.org/Paperback';
+  readonly encodingFormat?: 'application/pdf' | 'application/epub+zip' | undefined;
+  readonly numberOfPages?: number | undefined;
+}
+
+/**
+ * Pre-filtered published Family Book payload for Schema.org `Book` JSON-LD.
+ * Living-person privacy filter: callers must never supply `edition: 'private'` manifests
+ * for public HTML head output; `buildBookJsonLd` strips manifest-specific details if
+ * `edition === 'private'` as defense-in-depth.
+ */
+export interface SeoBookJsonLdInput {
+  readonly name?: string | null | undefined;
+  readonly description?: string | null | undefined;
+  readonly datePublished?: string | null | undefined;
+  readonly numberOfPages?: number | undefined;
+  readonly bookFormat?:
+    | 'https://schema.org/EBook'
+    | 'https://schema.org/Hardcover'
+    | 'https://schema.org/Paperback'
+    | undefined;
+  readonly imageUrl?: string | null | undefined;
+  readonly edition?: 'public' | 'private' | undefined;
+  readonly workExample?: readonly SeoBookWorkExampleInput[] | undefined;
+}
+
+export interface BuildBookJsonLdOptions {
+  readonly book?: SeoBookJsonLdInput | null | undefined;
+  readonly siteConfig?: KinloomSiteConfig | null | undefined;
+  readonly canonicalUrl: string;
+  readonly imageUrl?: string | undefined;
+}
+
+export interface SeoPodcastEpisodeJsonLdInput {
+  readonly title: string;
+  readonly description?: string | null | undefined;
+  readonly canonicalPath: string;
+  readonly durationSeconds?: number | null | undefined;
+  readonly pubDateIso?: string | null | undefined;
+  readonly author?: string | null | undefined;
+}
+
+export interface BuildPodcastSeriesJsonLdOptions {
+  readonly episodes: readonly SeoPodcastEpisodeJsonLdInput[];
+  readonly canonicalUrl: string;
+  readonly siteConfig?: KinloomSiteConfig | null | undefined;
+  readonly imageUrl?: string | undefined;
+  readonly webFeedUrl?: string | undefined;
+}
+
 export interface BuildRouteJsonLdOptions {
   readonly siteConfig?: KinloomSiteConfig | null | undefined;
   readonly route: SeoRouteDescriptor;
@@ -160,6 +222,9 @@ export interface BuildRouteJsonLdOptions {
   readonly place?: Place | null | undefined;
   readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
   readonly story?: SeoStoryJsonLdInput | null | undefined;
+  readonly book?: SeoBookJsonLdInput | null | undefined;
+  readonly podcastEpisodes?: readonly SeoPodcastEpisodeJsonLdInput[] | null | undefined;
+  readonly podcastWebFeedUrl?: string | undefined;
   readonly privacyConfig?: Partial<PrivacyConfig> | undefined;
   readonly referenceYear?: number | undefined;
   readonly imageUrl?: string | undefined;
@@ -889,18 +954,197 @@ export function buildArticleJsonLd(options: BuildArticleJsonLdOptions): Record<s
   };
 }
 
+function formatIsoDurationSeconds(seconds: number | null | undefined): string | null {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) {
+    return null;
+  }
+  const rounded = Math.round(seconds);
+  const hours = Math.floor(rounded / 3600);
+  const minutes = Math.floor((rounded % 3600) / 60);
+  const secs = rounded % 60;
+  let out = 'PT';
+  if (hours > 0) {
+    out += `${hours}H`;
+  }
+  if (minutes > 0) {
+    out += `${minutes}M`;
+  }
+  if (secs > 0 || out === 'PT') {
+    out += `${secs}S`;
+  }
+  return out;
+}
+
+function sanitizePublicPodcastFeedUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    if (parsed.searchParams.has('token')) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Builds Schema.org `PodcastSeries` JSON-LD for a public `/podcast` route with eligible
+ * non-living episodes. Returns `null` when there are no eligible episodes.
+ *
+ * @remarks
+ * Living-person privacy filter: callers must pass episodes already extracted via
+ * `extractPodcastEpisodes` (which excludes all living-linked narratives and scrubs living
+ * relatives' names). Personal RSS tokens (`?token=`) are strictly rejected from `webFeed`.
+ */
+export function buildPodcastSeriesJsonLd(
+  options: BuildPodcastSeriesJsonLdOptions
+): Record<string, unknown> | null {
+  if (options.episodes.length === 0) {
+    return null;
+  }
+
+  let canonicalOrigin: string | null = null;
+  try {
+    canonicalOrigin = new URL(options.canonicalUrl).origin;
+  } catch {
+    canonicalOrigin = null;
+  }
+
+  const siteTitle = options.siteConfig?.site.title?.trim() || 'Family Archive';
+  const name = `${siteTitle} Podcast`;
+  const description = `Listen to narrated biographies and family stories from ${siteTitle}.`;
+  const imageUrl = options.imageUrl?.trim() || null;
+  const webFeed = sanitizePublicPodcastFeedUrl(options.webFeedUrl);
+
+  const episodeItems: Record<string, unknown>[] = [];
+  for (const episode of options.episodes) {
+    const epTitle = episode.title.trim();
+    if (!epTitle) {
+      continue;
+    }
+    const epDescription = episode.description?.trim() || null;
+    const epUrl =
+      canonicalOrigin && episode.canonicalPath.trim()
+        ? `${canonicalOrigin}${episode.canonicalPath.startsWith('/') ? episode.canonicalPath : `/${episode.canonicalPath}`}`
+        : null;
+    const timeRequired = formatIsoDurationSeconds(episode.durationSeconds);
+    const datePublished =
+      episode.pubDateIso &&
+      (ISO_DATETIME_PATTERN.test(episode.pubDateIso.trim()) ||
+        ISO_DATE_PATTERN.test(episode.pubDateIso.trim()))
+        ? episode.pubDateIso.trim()
+        : null;
+
+    episodeItems.push({
+      '@type': 'PodcastEpisode',
+      name: epTitle,
+      ...(epDescription ? { description: epDescription } : {}),
+      ...(epUrl ? { url: epUrl } : {}),
+      ...(datePublished ? { datePublished } : {}),
+      ...(timeRequired ? { timeRequired } : {}),
+    });
+  }
+
+  if (episodeItems.length === 0) {
+    return null;
+  }
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'PodcastSeries',
+    name,
+    description,
+    url: options.canonicalUrl,
+    ...(imageUrl ? { image: imageUrl } : {}),
+    ...(webFeed ? { webFeed } : {}),
+    episode: episodeItems,
+  };
+}
+
+/**
+ * Builds Schema.org `Book` JSON-LD for `/books`.
+ *
+ * @remarks
+ * Living-person privacy filter: expects pre-filtered public manifest metadata. If
+ * `book.edition === 'private'` is passed defensively, all manifest-derived fields
+ * (`datePublished`, `numberOfPages`, `workExample`, custom `name`/`description`) are
+ * suppressed so private-edition details never leak into public HTML.
+ */
+export function buildBookJsonLd(options: BuildBookJsonLdOptions): Record<string, unknown> {
+  const siteTitle =
+    options.siteConfig?.brand?.title?.trim() || options.siteConfig?.site.title?.trim() || 'Family Archive';
+  const safeBook = options.book && options.book.edition !== 'private' ? options.book : null;
+  const name = safeBook?.name?.trim() || `${siteTitle} — Family Book`;
+  const description = safeBook?.description?.trim() || `Archival family book editions for ${siteTitle}.`;
+  const imageUrl = safeBook?.imageUrl?.trim() || options.imageUrl?.trim() || '';
+  const datePublished = toSchemaIsoDateTime(safeBook?.datePublished);
+  const numberOfPages =
+    typeof safeBook?.numberOfPages === 'number' &&
+    Number.isInteger(safeBook.numberOfPages) &&
+    safeBook.numberOfPages > 0
+      ? safeBook.numberOfPages
+      : undefined;
+  const bookFormat = safeBook?.bookFormat ?? 'https://schema.org/EBook';
+
+  const workExamples = (safeBook?.workExample ?? [])
+    .filter((entry) => entry.name.trim().length > 0 && entry.url.trim().length > 0)
+    .map((entry) => ({
+      '@type': 'Book',
+      name: entry.name.trim(),
+      url: entry.url.trim(),
+      bookFormat: entry.bookFormat,
+      ...(entry.encodingFormat ? { encodingFormat: entry.encodingFormat } : {}),
+      ...(typeof entry.numberOfPages === 'number' &&
+      Number.isInteger(entry.numberOfPages) &&
+      entry.numberOfPages > 0
+        ? { numberOfPages: entry.numberOfPages }
+        : {}),
+    }));
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Book',
+    name,
+    url: options.canonicalUrl,
+    ...(description ? { description } : {}),
+    ...(imageUrl ? { image: imageUrl } : {}),
+    ...(datePublished ? { datePublished } : {}),
+    ...(numberOfPages !== undefined ? { numberOfPages } : {}),
+    bookFormat,
+    ...(workExamples.length > 0 ? { workExample: workExamples } : {}),
+  };
+}
+
 /**
  * Builds route-appropriate Schema.org JSON-LD for public HTML routes (`/`, `/tree`,
  * `/map`, `/kinship`, deceased `/person/:slug`, `/place/:slug`, `/recipes/:slug`,
- * and `/stories/:slug`).
+ * `/stories/:slug`, `/books`, and `/podcast`).
  *
  * @remarks
  * Living-person privacy filter: living or undated people without a death record never
  * produce `Person` JSON-LD (falling back to generic `WebSite` JSON-LD), are omitted
- * from `Recipe` `author` and `Article` `author`/`about` attribution, and redacted
- * stories fall back to generic `WebSite` JSON-LD.
+ * from `Recipe` `author` and `Article` `author`/`about` attribution, redacted
+ * stories fall back to generic `WebSite` JSON-LD, private-edition book manifests
+ * never emit manifest-specific fields, and `/podcast` emits `PodcastSeries`
+ * only for public archives with eligible non-living episodes.
  */
 export function buildRouteJsonLd(options: BuildRouteJsonLdOptions): Record<string, unknown> {
+  if (options.route.kind === 'books') {
+    return buildBookJsonLd({
+      book: options.book,
+      siteConfig: options.siteConfig,
+      canonicalUrl: options.canonicalUrl,
+      imageUrl: options.imageUrl,
+    });
+  }
+
   if (options.route.kind === 'person' && options.person) {
     const personJsonLd = buildPersonJsonLd({
       person: options.person,
@@ -948,6 +1192,19 @@ export function buildRouteJsonLd(options: BuildRouteJsonLdOptions): Record<strin
     });
     if (articleJsonLd) {
       return articleJsonLd;
+    }
+  }
+
+  if (options.route.kind === 'podcast' && options.podcastEpisodes && options.podcastEpisodes.length > 0) {
+    const podcastJsonLd = buildPodcastSeriesJsonLd({
+      episodes: options.podcastEpisodes,
+      canonicalUrl: options.canonicalUrl,
+      siteConfig: options.siteConfig,
+      imageUrl: options.imageUrl,
+      webFeedUrl: options.podcastWebFeedUrl,
+    });
+    if (podcastJsonLd) {
+      return podcastJsonLd;
     }
   }
 

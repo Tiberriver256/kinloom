@@ -4,12 +4,9 @@ import {
   createStaticRecipesClient,
   type RecipesClient,
 } from '../adapters/recipesClient.js';
-import {
-  DEFAULT_RECIPES_ROUTE_BASE,
-  type UiRecipeComment,
-  type UiRecipeDetail,
-  type UiRecipePhoto,
-} from '../lib/recipesModel.js';
+import { DEFAULT_RECIPES_ROUTE_BASE } from '../lib/recipes/catalogFilter.js';
+import type { UiRecipeComment } from '../lib/recipes/comments.js';
+import type { UiRecipeDetail, UiRecipePhoto } from '../lib/recipes/schemas.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
 import { RecipeCatalogPage, RecipeFavoritesPage } from './recipes/RecipeCatalogPage.js';
 import { RecipeDetailPage } from './recipes/RecipeDetailPage.js';

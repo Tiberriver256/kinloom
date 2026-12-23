@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { BookPublishedManifest } from './bookPublishing/contracts.js';
+import { buildBookOgAndJsonLdFromManifest } from './bookPublishing/ogMetadata.js';
 import { compileLivingNamePattern } from './privacy.js';
 import { parseKinloomConfig } from './schemas/config.js';
 import type { Narrative, Place, RawEvent, RawPerson } from './schemas/entities.js';
 import {
   buildArticleJsonLd,
+  buildBookJsonLd,
   buildCanonicalRouteUrl,
   buildPersonJsonLd,
   buildPlaceJsonLd,
@@ -992,5 +995,202 @@ describe('Schema.org Article JSON-LD builders', () => {
     const parsed = JSON.parse(jsonMatch?.[1] ?? '{}') as Record<string, unknown>;
     expect(parsed['@type']).toBe('Article');
     expect(parsed['headline']).toBe('Crossing </script><img src=x> & Notes');
+  });
+
+  it('emits schema.org/Book JSON-LD with workExample, page counts, and datePublished for /books and suppresses private manifests', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const manifest: BookPublishedManifest = {
+      contentHash: 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      engineVersion: 'typst-0.15.1',
+      irSchemaVersion: '1.0.0',
+      edition: 'public',
+      publishedAt: '2026-12-10T12:00:00Z',
+      publishedBy: 'github-actions',
+      backendKind: 'github-actions',
+      totalPeople: 42,
+      totalVolumes: 2,
+      epubTotalVolumes: 1,
+      artifacts: [
+        {
+          artifactId: 'portrait-v1-interior',
+          format: 'portrait-pdf',
+          kind: 'interior',
+          volumeNumber: 1,
+          totalVolumes: 2,
+          volumeTitle: 'Volume I: Early Generations',
+          filename: 'alder-portrait-v1.pdf',
+          contentType: 'application/pdf',
+          byteLength: 8_000_000,
+          pageCount: 120,
+          coverPreviewUrl: '/books/cover-v1.png',
+          sha256: 'sha256:aaaa',
+          r2Key: 'books/v1.pdf',
+        },
+        {
+          artifactId: 'portrait-v2-interior',
+          format: 'portrait-pdf',
+          kind: 'interior',
+          volumeNumber: 2,
+          totalVolumes: 2,
+          volumeTitle: 'Volume II: Later Generations',
+          filename: 'alder-portrait-v2.pdf',
+          contentType: 'application/pdf',
+          byteLength: 7_500_000,
+          pageCount: 110,
+          coverPreviewUrl: '/books/cover-v2.png',
+          sha256: 'sha256:bbbb',
+          r2Key: 'books/v2.pdf',
+        },
+        {
+          artifactId: 'epub-v1',
+          format: 'epub',
+          kind: 'epub',
+          volumeNumber: 1,
+          totalVolumes: 1,
+          volumeTitle: 'Complete Family Chronicle (EPUB)',
+          filename: 'alder-book.epub',
+          contentType: 'application/epub+zip',
+          byteLength: 4_200_000,
+          sha256: 'sha256:cccc',
+          r2Key: 'books/book.epub',
+        },
+      ],
+    };
+
+    const derived = buildBookOgAndJsonLdFromManifest({
+      manifest,
+      siteTitle: 'Alder Family Archive',
+      canonicalBooksUrl: 'https://archive.example.com/books',
+    });
+    expect(derived).not.toBeNull();
+    expect(derived?.coverPreviewUrl).toBe('/books/cover-v1.png');
+
+    const jsonLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'books' },
+      canonicalUrl: 'https://archive.example.com/books',
+      imageUrl: 'https://archive.example.com/og/books.png',
+      book: derived?.bookJsonLd,
+    });
+    expect(jsonLd['@context']).toBe('https://schema.org');
+    expect(jsonLd['@type']).toBe('Book');
+    expect(jsonLd['name']).toBe('Alder Family Archive — Family Book');
+    expect(jsonLd['url']).toBe('https://archive.example.com/books');
+    expect(jsonLd['image']).toBe('https://archive.example.com/og/books.png');
+    expect(jsonLd['datePublished']).toBe('2026-12-10T12:00:00Z');
+    expect(jsonLd['numberOfPages']).toBe(230);
+    expect(jsonLd['bookFormat']).toBe('https://schema.org/EBook');
+    expect(jsonLd['workExample']).toEqual([
+      {
+        '@type': 'Book',
+        name: 'Alder Family Archive — Portrait Print PDF',
+        url: 'https://archive.example.com/books?format=portrait-pdf',
+        bookFormat: 'https://schema.org/Paperback',
+        encodingFormat: 'application/pdf',
+        numberOfPages: 230,
+      },
+      {
+        '@type': 'Book',
+        name: 'Alder Family Archive — Kindle / E-Reader (EPUB)',
+        url: 'https://archive.example.com/books?format=epub',
+        bookFormat: 'https://schema.org/EBook',
+        encodingFormat: 'application/epub+zip',
+      },
+    ]);
+
+    // Unpublished fallback still emits valid baseline schema.org/Book JSON-LD
+    const baselineLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'books' },
+      canonicalUrl: 'https://archive.example.com/books',
+      imageUrl: 'https://archive.example.com/og/books.png',
+    });
+    expect(baselineLd['@type']).toBe('Book');
+    expect(baselineLd['datePublished']).toBeUndefined();
+    expect(baselineLd['workExample']).toBeUndefined();
+
+    // Private manifest fails closed
+    expect(
+      buildBookOgAndJsonLdFromManifest({
+        manifest: { ...manifest, edition: 'private' },
+        siteTitle: 'Alder Family Archive',
+      })
+    ).toBeNull();
+    const defensivePrivateLd = buildBookJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/books',
+      book: {
+        edition: 'private',
+        name: 'Secret Private Living Edition',
+        datePublished: '2026-12-10T12:00:00Z',
+        numberOfPages: 500,
+      },
+    });
+    expect(defensivePrivateLd['@type']).toBe('Book');
+    expect(defensivePrivateLd['name']).not.toContain('Secret');
+    expect(defensivePrivateLd['datePublished']).toBeUndefined();
+    expect(defensivePrivateLd['numberOfPages']).toBeUndefined();
+  });
+
+  it('emits PodcastSeries JSON-LD for public /podcast routes with eligible episodes and strips tokenized webFeed URLs', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const jsonLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'podcast' },
+      canonicalUrl: 'https://archive.example.com/podcast',
+      imageUrl: 'https://archive.example.com/og/podcast.png',
+      podcastWebFeedUrl: 'https://archive.example.com/api/podcast/feed.xml',
+      podcastEpisodes: [
+        {
+          title: 'Life of Clara Alder',
+          description: 'Narrated biography of Clara Alder.',
+          canonicalPath: '/person/clara-alder',
+          durationSeconds: 135,
+          pubDateIso: '2026-03-15T12:00:00Z',
+          author: 'Clara Alder',
+        },
+      ],
+    });
+
+    expect(jsonLd['@type']).toBe('PodcastSeries');
+    expect(jsonLd['name']).toBe('Alder Family Archive Podcast');
+    expect(jsonLd['url']).toBe('https://archive.example.com/podcast');
+    expect(jsonLd['image']).toBe('https://archive.example.com/og/podcast.png');
+    expect(jsonLd['webFeed']).toBe('https://archive.example.com/api/podcast/feed.xml');
+    const episodes = jsonLd['episode'] as Array<Record<string, unknown>>;
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]).toMatchObject({
+      '@type': 'PodcastEpisode',
+      name: 'Life of Clara Alder',
+      url: 'https://archive.example.com/person/clara-alder',
+      timeRequired: 'PT2M15S',
+      datePublished: '2026-03-15T12:00:00Z',
+    });
+
+    // Rejects tokenized webFeed URLs so personal tokens never leak into JSON-LD
+    const tokenizedLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'podcast' },
+      canonicalUrl: 'https://archive.example.com/podcast',
+      podcastWebFeedUrl: 'https://archive.example.com/api/podcast/feed.xml?token=secret-tok',
+      podcastEpisodes: [
+        {
+          title: 'Life of Clara Alder',
+          canonicalPath: '/person/clara-alder',
+        },
+      ],
+    });
+    expect(tokenizedLd['@type']).toBe('PodcastSeries');
+    expect(tokenizedLd['webFeed']).toBeUndefined();
+    expect(JSON.stringify(tokenizedLd)).not.toContain('secret-tok');
+
+    // Empty episodes list falls back to WebSite JSON-LD
+    const emptyFallback = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'podcast' },
+      canonicalUrl: 'https://archive.example.com/podcast',
+      podcastEpisodes: [],
+    });
+    expect(emptyFallback['@type']).toBe('WebSite');
   });
 });

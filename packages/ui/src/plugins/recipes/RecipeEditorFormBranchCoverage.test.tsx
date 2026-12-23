@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
-import type { UiRecipeDetail, UiRecipePhoto } from '../../lib/recipesModel.js';
+import type { UiRecipeDetail, UiRecipePhoto } from '../../lib/recipes/schemas.js';
 import { KinloomPluginProvider } from '../PluginContext.js';
 import { RecipeEditorForm } from './RecipeEditorForm.js';
 

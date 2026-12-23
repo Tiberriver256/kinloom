@@ -46,7 +46,7 @@ const PersonActionPrimaryGroup: React.FC<PersonActionPrimaryGroupProps> = ({
 }) => {
   if (viewingSubPanel) {
     return (
-      <div className={cx(personStyles, 'person-action-primary-group')}>
+      <div className={cx(personStyles, 'person-action-primary-group is-subpanel-back')}>
         <button
           type="button"
           className={cx(personStyles, 'person-action-btn is-back')}
@@ -195,6 +195,10 @@ const PersonDesktopSecondaryGroup: React.FC<PersonDesktopSecondaryGroupProps> = 
 interface PersonMoreActionsSheetProps {
   readonly id: string;
   readonly open: boolean;
+  readonly canDiscuss: boolean;
+  readonly isDiscussionMode: boolean;
+  readonly threadCount: number;
+  readonly onToggleDiscussionMode?: (() => void) | undefined;
   readonly canEdit: boolean;
   readonly canUploadPhoto: boolean;
   readonly hasTalk: boolean;
@@ -210,6 +214,10 @@ interface PersonMoreActionsSheetProps {
 const PersonMoreActionsSheet: React.FC<PersonMoreActionsSheetProps> = ({
   id,
   open,
+  canDiscuss,
+  isDiscussionMode,
+  threadCount,
+  onToggleDiscussionMode,
   canEdit,
   canUploadPhoto,
   hasTalk,
@@ -230,6 +238,58 @@ const PersonMoreActionsSheet: React.FC<PersonMoreActionsSheetProps> = ({
     onClose={onClose}
   >
     <div className={cx(personStyles, 'person-sheet-list')}>
+      {canDiscuss && onToggleDiscussionMode && (
+        <button
+          type="button"
+          className={cx(personStyles, 'person-sheet-item')}
+          aria-pressed={isDiscussionMode}
+          onClick={() => {
+            onClose();
+            onToggleDiscussionMode();
+          }}
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          <span>{isDiscussionMode ? 'Hide Discussions' : 'Discuss'}</span>
+          {threadCount > 0 && <span className={cx(personStyles, 'person-sheet-meta')}>{threadCount}</span>}
+        </button>
+      )}
+      {canEdit && (
+        <button
+          type="button"
+          className={cx(personStyles, 'person-sheet-item')}
+          onClick={() => {
+            onClose();
+            onSelectTab('edit');
+          }}
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z" />
+          </svg>
+          <span>Edit</span>
+        </button>
+      )}
       {canUploadPhoto && (
         <button
           type="button"
@@ -364,7 +424,9 @@ function derivePersonActionStripState(
     props.capabilities.hasTalk ||
     canUploadPhoto;
   const viewingSubPanel = props.wikiTab === 'history' || props.wikiTab === 'talk';
+  const shouldRender = canDiscuss || hasContributorSurface;
   const hasOverflowActions =
+    shouldRender ||
     canUploadPhoto ||
     props.capabilities.hasTalk ||
     props.capabilities.hasRevisionHistory ||
@@ -380,7 +442,7 @@ function derivePersonActionStripState(
     threadCount,
     canUploadPhoto,
     canExportGedcom,
-    shouldRender: canDiscuss || hasContributorSurface,
+    shouldRender,
     viewingSubPanel,
     hasOverflowActions,
     regionAriaLabel,
@@ -432,7 +494,10 @@ export const PersonActionStrip: React.FC<PersonActionStripProps> = (props) => {
           <button
             ref={moreTriggerRef}
             type="button"
-            className={cx(personStyles, 'person-action-btn is-overflow')}
+            className={cx(
+              personStyles,
+              `person-action-btn is-overflow${state.isDiscussionMode ? ' is-discussion-active' : ''}`
+            )}
             aria-label="More actions"
             aria-expanded={moreOpen}
             aria-controls={moreSheetId}
@@ -455,6 +520,10 @@ export const PersonActionStrip: React.FC<PersonActionStripProps> = (props) => {
         <PersonMoreActionsSheet
           id={moreSheetId}
           open={moreOpen}
+          canDiscuss={state.canDiscuss}
+          isDiscussionMode={state.isDiscussionMode}
+          threadCount={state.threadCount}
+          onToggleDiscussionMode={discussion?.toggleDiscussionMode}
           canEdit={capabilities.canEdit}
           canUploadPhoto={state.canUploadPhoto}
           hasTalk={capabilities.hasTalk}

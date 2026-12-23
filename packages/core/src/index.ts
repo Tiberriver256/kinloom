@@ -5,6 +5,7 @@ export * from './bookPublishing/backendBuilders.js';
 export * from './bookPublishing/bookLedger.js';
 export * from './bookPublishing/contentHash.js';
 export * from './bookPublishing/contracts.js';
+export * from './bookPublishing/ogMetadata.js';
 // Brandkit SVG, Manifest, Head Tags & Privacy-Safe OG Metadata
 export * from './brandkit.js';
 export * from './bundleFastValidate.js';
@@ -30,6 +31,7 @@ export * from './domain/completeness.js';
 export * from './domain/epistemicTiers.js';
 export * from './domain/geoMap.js';
 export * from './domain/kinshipFinder.js';
+export * from './domain/kinshipPresentation.js';
 export * from './domain/mapJourney.js';
 export * from './domain/narratives.js';
 export * from './domain/openFinance.js';

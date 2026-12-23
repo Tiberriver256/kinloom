@@ -29,16 +29,15 @@ import {
   resolveFamilySearchFilm,
 } from './dasFilm.js';
 import { runFamilySearchDownloadWorkflow } from './downloadWorkflow.js';
+import { normalizeMemoriesResponse } from './gedcomx/memories.js';
 import {
   isExplicitlySignedOutUserPayload,
-  normalizeAncestryResponse,
   normalizeCurrentUser,
-  normalizeMemoriesResponse,
   normalizePersonResponse,
-  normalizeRecordResponse,
-  normalizeSearchResponse,
-  normalizeSourcesResponse,
-} from './gedcomxNormalizers.js';
+} from './gedcomx/personAndUser.js';
+import { normalizeRecordResponse } from './gedcomx/records.js';
+import { normalizeSearchResponse } from './gedcomx/search.js';
+import { normalizeAncestryResponse, normalizeSourcesResponse } from './gedcomx/sourcesAndAncestry.js';
 import {
   assertAllowedFamilySearchUrl,
   buildRecordRequestUrl,
@@ -725,7 +724,14 @@ export function createBrowserTransport(options: {
         );
         return result.source === 'service'
           ? normalizeServiceMemoriesResponse(result.data, pid, filterType, limit, env, 'browser')
-          : normalizeMemoriesResponse(result.data, pid, filterType, limit, env, 'browser');
+          : normalizeMemoriesResponse({
+              payload: result.data,
+              pid,
+              filterType,
+              limit,
+              env,
+              transport: 'browser',
+            });
       });
     },
 

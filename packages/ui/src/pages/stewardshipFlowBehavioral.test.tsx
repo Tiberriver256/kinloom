@@ -309,11 +309,11 @@ describe('Issue #69 stewardship flows: EvidenceLegend, uncited CTA, completeness
     await flushUi();
     await flushUi();
 
-    expect(container.textContent).toMatch(/1 entry needing citation/i);
     const needsCitationTab = Array.from(container.querySelectorAll('[role="tab"]')).find((t) =>
       /needs citation/i.test(t.textContent || '')
     ) as HTMLElement | undefined;
     expect(needsCitationTab).toBeDefined();
+    expect(needsCitationTab?.textContent?.trim()).toBe('Needs Citation (1)');
     expect(needsCitationTab?.getAttribute('aria-selected')).toBe('false');
 
     act(() => {

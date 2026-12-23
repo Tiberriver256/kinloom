@@ -88,7 +88,7 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
               onOpenGuideDialog();
             }}
           >
-            <span>Interactive Tutorials</span>
+            <span>Archive Guide</span>
             {totalCount > 0 && (
               <span className={cx(topBarStyles, 'topbar-guide-badge')} aria-hidden="true">
                 {completedCount}/{totalCount}

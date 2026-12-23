@@ -1,7 +1,7 @@
 import type React from 'react';
 import { createContext, createElement, useContext, useMemo } from 'react';
 import type { RecipesClient } from '../../adapters/recipesClient.js';
-import { DEFAULT_RECIPES_ROUTE_BASE } from '../../lib/recipesModel.js';
+import { DEFAULT_RECIPES_ROUTE_BASE } from '../../lib/recipes/catalogFilter.js';
 
 export interface RecipesPluginRuntimeValue {
   readonly client: RecipesClient;

@@ -229,7 +229,7 @@ const ExpandedChecklistBody: React.FC<{
       {checklist.allResolved && (
         <div className={cx(styles, 'onboarding-complete-banner')} role="status">
           You’ve completed every getting-started step. You can dismiss this card or reopen it anytime from the
-          Guide menu.{' '}
+          Guide or Archive menu.{' '}
           <button
             type="button"
             className={cx(styles, 'onboarding-ctrl-btn')}

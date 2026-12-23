@@ -21,9 +21,10 @@ import { formatEventCount, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { EvidencePage } from '../pages/EvidencePage.js';
 import { PersonPage } from '../pages/PersonPage.js';
 import { TreePage } from '../pages/TreePage.js';
-import { ExplorerTopBar, resolveOverflowNavSection, resolveSharePageContext } from './ExplorerTopBar.js';
+import { ExplorerTopBar, resolveOverflowNavSection } from './ExplorerTopBar.js';
 import { GlobalSearchModal } from './GlobalSearchModal.js';
 import { SourceReaderDrawer } from './SourceReaderDrawer.js';
+import { resolveSharePageContext } from './share/TopBarShareModal.js';
 import { AuthStatusBanner, getInviteStripDismissKey } from './wiki/AuthStatusBanner.js';
 
 declare global {
@@ -535,6 +536,13 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(
       container.querySelector('.topbar-account-menu button.topbar-shortcuts-item')?.textContent?.trim()
     ).toBe('Keyboard Shortcuts');
+    const keyboardPrefsGroup = container.querySelector(
+      '.topbar-account-menu [aria-label="Keyboard preferences"]'
+    );
+    expect(keyboardPrefsGroup?.closest('li')?.className).toContain('topbar-shortcuts-item');
+    expect(
+      container.querySelector('.topbar-account-menu [aria-label="Guide and help"]')?.textContent
+    ).toContain('Archive Guide');
 
     // Pointerdown on scrim must NOT unmount scrim prematurely (prevents mobile touch click-through)
     act(() => {
@@ -1912,5 +1920,87 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     );
     expect(byIdLivingPair.isLiving).toBe(true);
     expect(byIdLivingPair.pageTitle).toBe(KINLOOM_VOCABULARY.kinship.heading);
+
+    const { bundle: connectedBundle } = compileArchive({
+      siteConfig,
+      mode: 'private',
+      people: [
+        {
+          id: 'per_elias',
+          slug: 'elias-alder',
+          full_name: 'Elias Alder',
+          given_name: 'Elias',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1840',
+          death_edtf: '1902',
+          portrait_url: null,
+        },
+        {
+          id: 'per_clara',
+          slug: 'clara-mercer',
+          full_name: 'Clara Mercer',
+          given_name: 'Clara',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1865',
+          death_edtf: '1930',
+          portrait_url: null,
+        },
+        {
+          id: 'per_sidney',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'X',
+          is_living: true,
+          lineage_group: 'descendant',
+          birth_edtf: '1988',
+          death_edtf: '',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [
+        { from: 'per_elias', to: 'per_clara', relation: 'parent' },
+        { from: 'per_clara', to: 'per_sidney', relation: 'parent' },
+      ],
+    });
+    const connectedBySlug = new Map<string, Person>(connectedBundle.people.map((p) => [p.slug, p]));
+    const connectedById = new Map<string, Person>(connectedBundle.people.map((p) => [p.id, p]));
+    const connectedDeceased = resolveSharePageContext(
+      'page',
+      '/kinship',
+      '?from=elias-alder&to=clara-mercer',
+      connectedBySlug,
+      placesBySlug,
+      connectedById,
+      connectedBundle
+    );
+    expect(connectedDeceased.isLiving).toBe(false);
+    expect(connectedDeceased.pageTitle).toBe('Elias Alder is the Parent of Clara Mercer');
+
+    const connectedLiving = resolveSharePageContext(
+      'page',
+      '/kinship',
+      '?from=elias-alder&to=sidney-jones',
+      connectedBySlug,
+      placesBySlug,
+      connectedById,
+      connectedBundle
+    );
+    expect(connectedLiving.isLiving).toBe(true);
+    expect(connectedLiving.pageTitle).toBe(KINLOOM_VOCABULARY.kinship.heading);
+    expect(connectedLiving.pageTitle).not.toContain('Sidney');
   });
 });

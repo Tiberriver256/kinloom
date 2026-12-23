@@ -1,44 +1,29 @@
 import type React from 'react';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useInRouterContext, useLocation } from 'react-router-dom';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
+import {
+  type ActiveNarrativeAudioTrack,
+  NarrativeAudioContext,
+  type NarrativeAudioContextValue,
+  type NarrativeAudioKind,
+  type NarrativeAudioLabels,
+  type NarrativeAudioTrackMeta,
+  useNarrativeAudio,
+} from '../../context/NarrativeAudioContext.js';
 import { buildSafeMediaSessionArtwork, useMediaSession } from '../../hooks/useMediaSession.js';
 import { cx } from '../../lib/cx.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
+import { parseNarrativeAudioDeepLink, resolveNarrativeAudioTrackFromBundle } from './narrativeAudioShare.js';
 
-export type NarrativeAudioKind = 'biography' | 'family_story' | 'research_note' | 'memoir';
-
-export interface NarrativeAudioLabels {
-  readonly marginLabel: string;
-  readonly dockLabel: string;
-  readonly returnLabel: string;
-}
-
-export interface NarrativeAudioTrackMeta {
-  readonly file: string;
-  readonly duration_seconds?: number | undefined;
-  readonly editor_notes_start_seconds?: number | undefined;
-  readonly story_voice?: string | undefined;
-  readonly notes_voice?: string | undefined;
-  readonly label?: string | undefined;
-}
-
-export interface ActiveNarrativeAudioTrack {
-  readonly narrativeId: string;
-  readonly narrativeSlug?: string | null;
-  readonly narrativeTitle: string;
-  readonly narrativeKind: NarrativeAudioKind;
-  readonly customLabel?: string | null;
-  readonly personName: string | null;
-  readonly personSlug: string | null;
-  readonly personInitials: string;
-  readonly src: string;
-  readonly duration: number | null;
-  readonly editorNotesStart: number | null;
-  readonly storyVoice: string;
-  readonly notesVoice: string;
-  readonly artworkUrl?: string | null | undefined;
-  readonly isLivingSubject?: boolean | undefined;
-}
+export type {
+  ActiveNarrativeAudioTrack,
+  NarrativeAudioContextValue,
+  NarrativeAudioKind,
+  NarrativeAudioLabels,
+  NarrativeAudioTrackMeta,
+};
+export { useNarrativeAudio };
 
 const NARRATIVE_AUDIO_KIND_LABELS: Readonly<Record<NarrativeAudioKind, NarrativeAudioLabels>> = {
   biography: {
@@ -99,28 +84,6 @@ export interface NarrativeAudioPluginOptions {
 
 export const NARRATIVE_PLAYBACK_SPEEDS = [1, 1.25, 1.5] as const;
 
-export interface NarrativeAudioContextValue {
-  readonly activeTrack: ActiveNarrativeAudioTrack | null;
-  readonly isPlaying: boolean;
-  readonly playbackError: string | null;
-  readonly currentTime: number;
-  readonly duration: number;
-  readonly playbackRate: number;
-  readonly toggleTrack: (track: ActiveNarrativeAudioTrack) => void;
-  readonly togglePlayPause: () => void;
-  readonly seek: (seconds: number) => void;
-  readonly seekTrack: (track: ActiveNarrativeAudioTrack, seconds: number, autoPlay?: boolean) => void;
-  readonly skip: (deltaSeconds: number) => void;
-  readonly cycleSpeed: () => void;
-  readonly dismiss: () => void;
-}
-
-const NarrativeAudioContext = createContext<NarrativeAudioContextValue | null>(null);
-
-export function useNarrativeAudio(): NarrativeAudioContextValue | null {
-  return useContext(NarrativeAudioContext);
-}
-
 const AUDIO_LOAD_ERROR_MESSAGE =
   'Audio narration could not be loaded. Check your connection or sign-in session and try again.';
 
@@ -134,6 +97,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
   const [measuredDuration, setMeasuredDuration] = useState<number | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const pendingSeekRef = useRef<number | null>(null);
+  const pendingMetadataSeekRef = useRef<number | null>(null);
 
   const duration = measuredDuration ?? activeTrack?.duration ?? 0;
 
@@ -144,7 +108,11 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
         result.catch((err: unknown) => {
           const name = err instanceof Error ? err.name : '';
           const message = err instanceof Error ? err.message : '';
-          if (name === 'NotAllowedError' || name === 'AbortError' || /not implemented/i.test(message)) {
+          if (name === 'NotAllowedError') {
+            setIsPlaying(false);
+            return;
+          }
+          if (name === 'AbortError' || /not implemented/i.test(message)) {
             return;
           }
           setIsPlaying(false);
@@ -183,6 +151,9 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
       pendingSeekRef.current = null;
       el.currentTime = target;
       setCurrentTime(target);
+      if (el.readyState >= 1) {
+        pendingMetadataSeekRef.current = null;
+      }
     }
     if (isPlaying) {
       safePlay(el);
@@ -202,6 +173,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
       setMeasuredDuration(track.duration);
       setCurrentTime(0);
       pendingSeekRef.current = 0;
+      pendingMetadataSeekRef.current = null;
       setIsPlaying(true);
     },
     [activeTrack]
@@ -236,6 +208,8 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
         seek(clamped);
         if (autoPlay) {
           setIsPlaying(true);
+        } else {
+          setIsPlaying(false);
         }
         return;
       }
@@ -243,9 +217,8 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
       setMeasuredDuration(track.duration);
       setCurrentTime(clamped);
       pendingSeekRef.current = clamped;
-      if (autoPlay) {
-        setIsPlaying(true);
-      }
+      pendingMetadataSeekRef.current = clamped;
+      setIsPlaying(autoPlay);
     },
     [activeTrack, seek]
   );
@@ -274,6 +247,8 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
     setActiveTrack(null);
     setCurrentTime(0);
     setMeasuredDuration(null);
+    pendingSeekRef.current = null;
+    pendingMetadataSeekRef.current = null;
   }, [safePause]);
 
   const archiveTitle = archiveData?.siteConfig.site.title || 'Kinloom';
@@ -360,6 +335,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
 
   return (
     <NarrativeAudioContext.Provider value={ctxValue}>
+      <NarrativeAudioUrlHydrator />
       {children}
       {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: persistent hidden audio element controlled by custom player buttons */}
       <audio
@@ -377,6 +353,14 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
           if (Number.isFinite(d) && d > 0) {
             setMeasuredDuration(d);
           }
+          if (pendingMetadataSeekRef.current !== null) {
+            const rawTarget = pendingMetadataSeekRef.current;
+            pendingMetadataSeekRef.current = null;
+            const max = Number.isFinite(d) && d > 0 ? d : Number.POSITIVE_INFINITY;
+            const clamped = Math.max(0, Math.min(rawTarget, max));
+            event.currentTarget.currentTime = clamped;
+            setCurrentTime(clamped);
+          }
         }}
         onCanPlay={() => {
           setPlaybackError(null);
@@ -391,4 +375,73 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
       />
     </NarrativeAudioContext.Provider>
   );
+};
+
+interface NarrativeAudioUrlHydratorProps {
+  readonly defaultStoryVoice?: string | undefined;
+  readonly defaultNotesVoice?: string | undefined;
+}
+
+const NarrativeAudioUrlHydratorInner: React.FC<NarrativeAudioUrlHydratorProps> = ({
+  defaultStoryVoice,
+  defaultNotesVoice,
+}) => {
+  const location = useLocation();
+  const archiveData = useContext(ArchiveDataContext);
+  const audio = useNarrativeAudio();
+  const lastHydratedKeyRef = useRef<string | null>(null);
+  const seekTrack = audio?.seekTrack;
+  const bundle = archiveData?.bundle;
+  const siteConfig = archiveData?.siteConfig;
+  const baseUrl = archiveData?.baseUrl ?? '/';
+
+  useEffect(() => {
+    if (!seekTrack || !bundle) {
+      return;
+    }
+    const parsed = parseNarrativeAudioDeepLink(location.search);
+    if (!parsed) {
+      return;
+    }
+    const routeKey = `${location.pathname}${location.search}`;
+    if (lastHydratedKeyRef.current === routeKey) {
+      return;
+    }
+    lastHydratedKeyRef.current = routeKey;
+    const track = resolveNarrativeAudioTrackFromBundle({
+      bundle,
+      siteConfig,
+      baseUrl,
+      audioParam: parsed.audio,
+      defaultStoryVoice,
+      defaultNotesVoice,
+    });
+    if (!track) {
+      return;
+    }
+    seekTrack(track, parsed.timeSeconds, false);
+  }, [
+    seekTrack,
+    bundle,
+    siteConfig,
+    baseUrl,
+    location.pathname,
+    location.search,
+    defaultStoryVoice,
+    defaultNotesVoice,
+  ]);
+
+  return null;
+};
+
+/**
+ * Router-safe URL deep-link hydrator for `?audio=<narrativeSlugOrId>&t=<seconds>`.
+ * Cues the matching non-living narrative track at the clamped timestamp without auto-playing.
+ */
+export const NarrativeAudioUrlHydrator: React.FC<NarrativeAudioUrlHydratorProps> = (props) => {
+  const inRouter = useInRouterContext();
+  if (!inRouter) {
+    return null;
+  }
+  return <NarrativeAudioUrlHydratorInner {...props} />;
 };

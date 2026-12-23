@@ -1,10 +1,10 @@
+import type { UiRecipeListResponse } from '../../lib/recipes/apiSchemas.js';
+import type { UiCatalogSortOption } from '../../lib/recipes/catalogFilter.js';
 import {
-  type UiCatalogSortOption,
   type UiRecipeCourse,
   UiRecipeCourseSchema,
-  type UiRecipeListResponse,
   type UiRecipeSummary,
-} from '../../lib/recipesModel.js';
+} from '../../lib/recipes/schemas.js';
 
 export const CATALOG_PAGE_SIZE = 24;
 export const CATALOG_ERA_FETCH_LIMIT = 100;

@@ -10,6 +10,7 @@ import {
   KINLOOM_OG_DIMENSIONS,
   KINLOOM_PODCAST_ARTWORK_SIZE,
   normalizeHex,
+  type OgKinshipPortraitSlot,
   type RenderFaviconSvgOptions,
   relativeLuminance,
   renderDarkFaviconSvg,
@@ -43,6 +44,7 @@ export {
   KINLOOM_ICON_SIZES,
   KINLOOM_OG_DIMENSIONS,
   KINLOOM_PODCAST_ARTWORK_SIZE,
+  type OgKinshipPortraitSlot,
   type RenderFaviconSvgOptions,
   relativeLuminance,
   renderDarkFaviconSvg,
@@ -124,7 +126,71 @@ export type OgRouteKind =
   | 'recipe'
   | 'time'
   | 'evidence'
-  | 'books';
+  | 'books'
+  | 'podcast';
+
+export const BOOK_OG_FORMATS = ['portrait-pdf', 'landscape-pdf', 'epub'] as const;
+export type BookOgFormat = (typeof BOOK_OG_FORMATS)[number];
+
+const BOOK_OG_FORMAT_LABELS: Readonly<Record<BookOgFormat, string>> = {
+  'portrait-pdf': 'Portrait Print PDF',
+  'landscape-pdf': 'Landscape Monograph PDF',
+  epub: 'Kindle / E-Reader (EPUB)',
+};
+
+const MAX_OG_BOOK_VOLUME = 999;
+
+/**
+ * Sanitizes a `?format=` query parameter for `/books` against the explicit allowlist.
+ */
+export function sanitizeOgBookFormat(raw?: string | null): BookOgFormat | undefined {
+  const normalized = raw?.trim().toLowerCase();
+  if (!normalized) {
+    return undefined;
+  }
+  if (normalized === 'portrait-pdf' || normalized === 'landscape-pdf' || normalized === 'epub') {
+    return normalized;
+  }
+  return undefined;
+}
+
+/**
+ * Sanitizes a `?volume=` query parameter for `/books` as a positive integer,
+ * optionally constrained to published bounds (`1..maxVolume`).
+ */
+export function sanitizeOgBookVolume(
+  raw?: string | number | null,
+  maxVolume?: number | null
+): number | undefined {
+  let parsed: number;
+  if (typeof raw === 'number') {
+    parsed = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d{1,4}$/.test(trimmed)) {
+      return undefined;
+    }
+    parsed = Number.parseInt(trimmed, 10);
+  } else {
+    return undefined;
+  }
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return undefined;
+  }
+  const upperBound =
+    typeof maxVolume === 'number' && Number.isInteger(maxVolume) && maxVolume >= 1
+      ? Math.min(maxVolume, MAX_OG_BOOK_VOLUME)
+      : MAX_OG_BOOK_VOLUME;
+  if (parsed > upperBound) {
+    return undefined;
+  }
+  return parsed;
+}
+
+export function formatBookOgFormatLabel(format?: BookOgFormat | string | null): string | null {
+  const safe = sanitizeOgBookFormat(format);
+  return safe ? BOOK_OG_FORMAT_LABELS[safe] : null;
+}
 
 export type OgRouteDescriptor =
   | { readonly kind: 'site' }
@@ -161,7 +227,12 @@ export type OgRouteDescriptor =
       readonly kind: 'evidence';
       readonly tab?: string | undefined;
     }
-  | { readonly kind: 'books' };
+  | {
+      readonly kind: 'books';
+      readonly format?: BookOgFormat | undefined;
+      readonly volume?: number | undefined;
+    }
+  | { readonly kind: 'podcast' };
 
 export interface OgStoryMetadataInput {
   readonly slug: string;
@@ -191,12 +262,67 @@ export interface OgRecipeMetadataInput {
   readonly course?: string | null | undefined;
 }
 
+export interface OgKinshipMetadataInput {
+  /** Computed grammatical relationship headline (e.g. "Abraham Lincoln (1744) is the Grandparent of Abraham Lincoln"). */
+  readonly headline?: string | null | undefined;
+  /** True when a documented kinship path connects the two deceased people. */
+  readonly connected: boolean;
+  /** Number of genealogical steps along the shortest path. */
+  readonly stepCount: number;
+  /** Raw relationship label from `findKinshipPath` (e.g. "Grandparent of"). */
+  readonly relationshipLabel?: string | null | undefined;
+  /** Pre-filtered deceased common ancestor or connecting relative name (must be null/undefined if living). */
+  readonly commonAncestorName?: string | null | undefined;
+  /** Whether `commonAncestorName` is a V-topology MRCA apex (`mrca`) or a linear intermediate (`via`). */
+  readonly connectorKind?: 'mrca' | 'via' | null | undefined;
+  /** Lifespan overlap years when both endpoints have birth years and overlapped. */
+  readonly overlapYears?:
+    | {
+        readonly start: number;
+        readonly end: number;
+        readonly durationYears: number;
+      }
+    | null
+    | undefined;
+  /** Combined deceased lifespan span (e.g. "1744–1865") when available. */
+  readonly lifespanSpan?: string | null | undefined;
+}
+
+export interface OgBookFormatAvailability {
+  readonly format: BookOgFormat;
+  readonly label: string;
+  readonly totalVolumes: number;
+  readonly pageCount?: number | undefined;
+}
+
+/**
+ * Pre-filtered published Family Book metadata for Open Graph tags and cards.
+ * Living-person privacy filter: callers must never pass `edition: 'private'` manifests
+ * into public OG metadata; `resolveRouteOgMetadata` also ignores `edition === 'private'`
+ * as defense-in-depth.
+ */
+export interface OgBookMetadataInput {
+  readonly title?: string | null | undefined;
+  readonly edition?: 'public' | 'private' | undefined;
+  readonly publishedAt?: string | null | undefined;
+  readonly totalPeople: number;
+  readonly totalVolumes: number;
+  readonly epubTotalVolumes?: number | undefined;
+  readonly pageCount?: number | undefined;
+  readonly coverPreviewUrl?: string | null | undefined;
+  readonly formats?: readonly OgBookFormatAvailability[] | undefined;
+  readonly selectedVolumeTitle?: string | null | undefined;
+  readonly selectedVolumePageCount?: number | undefined;
+  readonly selectedVolumeNumber?: number | undefined;
+  readonly selectedFormatTotalVolumes?: number | undefined;
+}
+
 export interface RouteOgMetadata {
   readonly title: string;
   readonly description: string;
   readonly imagePath: string;
   readonly imageAlt: string;
-  readonly ogType: 'website' | 'profile' | 'article';
+  readonly ogType: 'website' | 'profile' | 'article' | 'book';
   readonly redacted: boolean;
 }
 
@@ -595,8 +721,10 @@ export function resolveRouteOgMetadata(options: {
   focusPerson?: RawPerson | null;
   fromPerson?: RawPerson | null;
   toPerson?: RawPerson | null;
+  kinship?: OgKinshipMetadataInput | null;
   story?: OgStoryMetadataInput | null;
   recipe?: OgRecipeMetadataInput | null;
+  book?: OgBookMetadataInput | null;
   privacyConfig?: PrivacyConfig;
   referenceYear?: number;
 }): RouteOgMetadata {
@@ -794,9 +922,47 @@ export function resolveRouteOgMetadata(options: {
             ['to', toParam || toPerson.slug || toPerson.id],
           ])
         : spec.ogImagePath;
+      const kinship = options.kinship ?? null;
+      const headline = kinship?.connected ? kinship.headline?.trim() || null : null;
+      if (kinship && headline) {
+        const descParts: string[] = [];
+        const ancestorName = kinship.commonAncestorName?.trim();
+        if (ancestorName) {
+          descParts.push(
+            kinship.connectorKind === 'mrca'
+              ? `Common ancestor: ${ancestorName}`
+              : `Connected via ${ancestorName}`
+          );
+        }
+        if (kinship.stepCount > 0) {
+          descParts.push(`${kinship.stepCount} step${kinship.stepCount === 1 ? '' : 's'}`);
+        }
+        if (kinship.overlapYears) {
+          const { start, end, durationYears } = kinship.overlapYears;
+          descParts.push(
+            `${durationYears} yr${durationYears === 1 ? '' : 's'} lifespan overlap (${start}–${end})`
+          );
+        } else {
+          descParts.push('No lifespan overlap');
+        }
+        return {
+          title: `${headline} | ${spec.title}`,
+          description: `${descParts.join(' · ')} in ${spec.title}.`,
+          imagePath,
+          imageAlt: `${headline} — ${spec.title}`,
+          ogType: 'website',
+          redacted: false,
+        };
+      }
+      const fallbackDescription =
+        kinship && !kinship.connected
+          ? kinship.overlapYears
+            ? `No documented kinship path between ${fromName} and ${toName} · ${kinship.overlapYears.durationYears} yr${kinship.overlapYears.durationYears === 1 ? '' : 's'} lifespan overlap (${kinship.overlapYears.start}–${kinship.overlapYears.end}) in ${spec.title}.`
+            : `No documented kinship path between ${fromName} and ${toName} in ${spec.title}.`
+          : `Explore the family relationship between ${fromName} and ${toName} in ${spec.title}.`;
       return {
         title: `${fromName} & ${toName} — Kinship | ${spec.title}`,
-        description: `Explore the family relationship between ${fromName} and ${toName} in ${spec.title}.`,
+        description: fallbackDescription,
         imagePath,
         imageAlt: `${fromName} and ${toName} — Kinship — ${spec.title}`,
         ogType: 'website',
@@ -826,11 +992,132 @@ export function resolveRouteOgMetadata(options: {
   }
 
   if (routeKind === 'books') {
+    const safeBook = options.book && options.book.edition !== 'private' ? options.book : null;
+    const rawFormat = descriptor?.kind === 'books' ? descriptor.format : undefined;
+    const safeFormat = sanitizeOgBookFormat(rawFormat);
+    const matchingFormatEntry =
+      safeFormat && safeBook?.formats
+        ? safeBook.formats.find((entry) => entry.format === safeFormat)
+        : undefined;
+    const maxVolumeBound =
+      safeBook?.selectedFormatTotalVolumes ??
+      matchingFormatEntry?.totalVolumes ??
+      (safeFormat === 'epub'
+        ? (safeBook?.epubTotalVolumes ?? safeBook?.totalVolumes)
+        : safeBook?.totalVolumes);
+    const rawVolume = descriptor?.kind === 'books' ? descriptor.volume : undefined;
+    const safeVolume = sanitizeOgBookVolume(rawVolume, maxVolumeBound);
+    const formatLabel = formatBookOgFormatLabel(safeFormat);
+    const imagePath = spec.dynamicOg
+      ? appendOgQueryParams('/og/books.png', [
+          ['format', safeFormat],
+          ['volume', safeVolume !== undefined ? String(safeVolume) : undefined],
+        ])
+      : spec.ogImagePath;
+
+    const formatLabelsList =
+      safeBook?.formats && safeBook.formats.length > 0 ? safeBook.formats.map((entry) => entry.label) : [];
+    const formatCountSummary = (volumeCount: number): string =>
+      `${volumeCount} ${volumeCount === 1 ? 'volume' : 'volumes'}`;
+    const ancestorCountSummary = (peopleCount: number): string =>
+      `${peopleCount} ${peopleCount === 1 ? 'ancestor' : 'ancestors'}`;
+
+    if (formatLabel && safeVolume !== undefined) {
+      const volumeDetailParts: string[] = [];
+      if (safeBook?.selectedVolumePageCount && safeBook.selectedVolumePageCount > 0) {
+        volumeDetailParts.push(`${safeBook.selectedVolumePageCount} pages`);
+      }
+      if (safeBook && safeBook.totalPeople > 0) {
+        volumeDetailParts.push(ancestorCountSummary(safeBook.totalPeople));
+      }
+      const detailSuffix = volumeDetailParts.length > 0 ? ` (${volumeDetailParts.join(', ')})` : '';
+      return {
+        title: `Volume ${safeVolume} — ${formatLabel} — Family Book | ${spec.title}`,
+        description: `Read or download Volume ${safeVolume} in ${formatLabel}${detailSuffix} from the ${spec.title} Family Book.`,
+        imagePath,
+        imageAlt: `Volume ${safeVolume} — ${formatLabel} — Family Book — ${spec.title}`,
+        ogType: 'book',
+        redacted: false,
+      };
+    }
+
+    if (formatLabel) {
+      const formatVolumes = matchingFormatEntry?.totalVolumes ?? maxVolumeBound;
+      const detailParts: string[] = [];
+      if (formatVolumes !== undefined && formatVolumes > 0) {
+        detailParts.push(formatCountSummary(formatVolumes));
+      }
+      if (matchingFormatEntry?.pageCount && matchingFormatEntry.pageCount > 0) {
+        detailParts.push(`${matchingFormatEntry.pageCount} pages`);
+      }
+      if (safeBook && safeBook.totalPeople > 0) {
+        detailParts.push(ancestorCountSummary(safeBook.totalPeople));
+      }
+      const detailSuffix = detailParts.length > 0 ? ` (${detailParts.join(', ')})` : '';
+      return {
+        title: `${formatLabel} — Family Book | ${spec.title}`,
+        description: `Read or download the ${formatLabel} edition${detailSuffix} of ${spec.title}.`,
+        imagePath,
+        imageAlt: `${formatLabel} — Family Book — ${spec.title}`,
+        ogType: 'book',
+        redacted: false,
+      };
+    }
+
+    if (safeVolume !== undefined) {
+      const detailParts: string[] = [];
+      if (safeBook?.selectedVolumePageCount && safeBook.selectedVolumePageCount > 0) {
+        detailParts.push(`${safeBook.selectedVolumePageCount} pages`);
+      }
+      if (safeBook && safeBook.totalPeople > 0) {
+        detailParts.push(ancestorCountSummary(safeBook.totalPeople));
+      }
+      const detailSuffix = detailParts.length > 0 ? ` (${detailParts.join(', ')})` : '';
+      return {
+        title: `Volume ${safeVolume} — Family Book | ${spec.title}`,
+        description: `Read or download Volume ${safeVolume}${detailSuffix} of the ${spec.title} Family Book.`,
+        imagePath,
+        imageAlt: `Volume ${safeVolume} — Family Book — ${spec.title}`,
+        ogType: 'book',
+        redacted: false,
+      };
+    }
+
+    if (safeBook) {
+      const summaryParts: string[] = [formatCountSummary(safeBook.totalVolumes)];
+      if (safeBook.totalPeople > 0) {
+        summaryParts.push(ancestorCountSummary(safeBook.totalPeople));
+      }
+      if (safeBook.pageCount && safeBook.pageCount > 0) {
+        summaryParts.push(`${safeBook.pageCount} pages`);
+      }
+      const formatsClause = formatLabelsList.length > 0 ? ` in ${formatLabelsList.join(', ')}` : '';
+      return {
+        title: `Family Book | ${spec.title}`,
+        description: `Read or download the ${spec.title} Family Book (${summaryParts.join(', ')})${formatsClause}.`,
+        imagePath,
+        imageAlt: `Family Book — ${spec.title}`,
+        ogType: 'book',
+        redacted: false,
+      };
+    }
+
     return {
       title: `Family Book | ${spec.title}`,
       description: `Read or download archival family book editions for ${spec.title}.`,
-      imagePath: spec.dynamicOg ? '/og/books.png' : spec.ogImagePath,
+      imagePath,
       imageAlt: `Family Book — ${spec.title}`,
+      ogType: 'book',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'podcast') {
+    return {
+      title: `Family Podcast | ${spec.title}`,
+      description: `Listen to narrated biographies and family stories from ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/podcast.png' : spec.ogImagePath,
+      imageAlt: `Family Podcast — ${spec.title}`,
       ogType: 'website',
       redacted: false,
     };

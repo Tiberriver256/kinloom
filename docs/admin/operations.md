@@ -69,13 +69,18 @@ npx kinloom sync --dry-run --sync-missing-media
 npx kinloom sync \
     --sync-missing-media \
     --verify-live \
-    --summary "Sync archival updates"
+    -m "chore: Sync archival updates"
 ```
 
 3. Use targeted sync flags when working with large archives or specific media files:
 
 | Flag | Default | Description |
 | --- | --- | --- |
+| `-m, --message "<kind>: <title>"` | Required for live sync | Prefixed changeset summary using one of the 5 valid change kinds (`addition`, `story`, `research`, `fix`, or `chore`). Required for non-dry-run syncs unless `--kind` and `--title` are passed. |
+| `--kind <kind>` | None | Explicit changeset kind (`addition`, `story`, `research`, `fix`, or `chore`), paired with `--title`. |
+| `--title <text>` | None | Changeset title (5-120 characters), paired with `--kind`. |
+| `--notes <text>` | None | Optional supplemental changeset notes. |
+| `--no-digest` | Off | Excludes synced batches from the weekly family digest. |
 | `--types person,event,source` | All types | Restricts the sync to selected entity types in dependency order. |
 | `--upload-media PATH` | None | Uploads specific local files (such as `media/scan-01.jpg`) to R2 in parallel. |
 | `--chunk-size 25` | `25` | Sets maximum patches per `POST /api/batches` request. |
@@ -97,7 +102,7 @@ Run local verification before every sync and run bundle reconciliation periodica
 
 ### Full-archive verification (`kinloom verify`)
 
-Run `kinloom verify` to check all nine archive invariants locally:
+Run `kinloom verify` to check all 15 archive invariants locally:
 
 ```bash
 npx kinloom verify
@@ -105,17 +110,23 @@ npx kinloom verify
 
 `kinloom verify` checks:
 
-1. Narrative inline citation integrity (zero dangling source or media IDs).
+1. Narrative inline citation integrity (zero dangling `src_id` or `med_id` references).
 2. Valid place coordinates (`-90..90`, `-180..180`, finite, no `(0, 0)` placeholders).
 3. Zero Social Security number patterns across `data/*.yaml`.
-4. Dual-mode (`private` and `public`) compilation with zero review flags, zero living leaks, and zero duplicate residence spans.
+4. Dual-mode (`private` and `public`) compilation with zero review flags, zero living leaks, and zero duplicate `residence_spans`.
 5. Every file in `data/media.yaml` exists under `archive-media/` or `media/` with no duplicate normalized paths.
-6. Public living-name scan across redacted narratives, events, media captions, and source citations.
-7. Tree hygiene diagnostics (excess parents, chronology anomalies, duplicate vital events, placeholder events).
-8. Pronunciation audit (fails on living leaks; warns on coverage gaps).
-9. Any registered site CLI plugin `verifyChecks`.
+6. Public living-name scan across redacted narratives, events without living participants, media captions, and source citations.
+7. Tree hygiene diagnostics (excess parents, parent-child chronology anomalies, child marriage, duplicate vital events, placeholder events; warns unless `--strict-hygiene` or `--strict` is set).
+8. Pronunciation audit (fails on living leaks; warns on coverage or provenance gaps unless `--strict-pronunciation` or `--strict` is set).
+9. External media and audio URL CSP check (flags non-local `audio_url`, `token_audio_urls`, `portrait_url`, or media asset URLs pointing to external hosts while ignoring `sources.yaml` citation URLs; warns unless `--strict-external-media` or `--strict` is set).
+10. Tracked binary media check (flags `.mp3`, `.wav`, or `.mp4` files tracked in Git; warns unless `--strict-tracked-media` or `--strict` is set).
+11. Brandkit manifest and asset check (warns when `public/site.webmanifest`, `public/favicon-light.svg`, or `public/sw.js` drifts from `kinloom.config.yaml`; fails with `--strict-brandkit` or `--strict`).
+12. Extension stylesheet theme-token check (flags hardcoded non-token colors in `extensions/**/*.css` outside `var(...)` fallbacks and `/* kinloom-allow-color */` lines; warns unless `--strict-extension-css` or `--strict` is set).
+13. Duplicate entity ID rejection across `data/people.yaml`, `data/places.yaml`, `data/sources.yaml`, `data/events.yaml`, `data/media.yaml`, and `data/narratives.yaml`.
+14. Unknown top-level YAML key rejection across all six `data/*.yaml` entity collections against `@kinloom/core` schemas.
+15. Any registered site CLI plugin `verifyChecks`.
 
-If you want CI or pre-sync checks to fail with exit code `1` on hygiene or pronunciation warnings, pass `--strict` (or `--strict-hygiene` / `--strict-pronunciation`).
+To fail CI or pre-sync checks with exit code `1` on warnings, pass `--strict` (which enables all six individual strict flags plus plugin `strictFailures`), or pass individual strict flags: `--strict-hygiene`, `--strict-pronunciation`, `--strict-external-media`, `--strict-tracked-media`, `--strict-brandkit`, and `--strict-extension-css`.
 
 ### Staged research package audit (`kinloom audit`)
 
@@ -147,18 +158,40 @@ Exit code `0` confirms the cached bundle and D1 snapshot match at the current he
 
 ### Static archive pre-rendering (`kinloom prerender-static`)
 
-For static GitHub Pages deployments, run `npm run build` followed by `npx kinloom prerender-static` to wipe stale pre-rendered outputs and generate per-route HTML files, `dist/404.html`, and `dist/og/*.png` preview cards:
+For static GitHub Pages deployments, run `npm run build` followed by `npx kinloom prerender-static` to clean stale pre-rendered outputs and generate per-route HTML files, `dist/404.html`, `dist/og/*.png` preview cards, `dist/sitemap.xml`, and `dist/robots.txt`:
 
 ```bash
 VITE_BASE_PATH=/kinloom/ VITE_CANONICAL_ORIGIN=https://archive.example.com \
     npx kinloom prerender-static --dist dist --json
 ```
 
-Verify three operational invariants before publishing `dist/`:
+Verify these operational invariants before publishing `dist/`:
 
-1. Confirm `skippedLivingPeople` matches your expected living count and zero living-person slugs or IDs appear in `dist/person/` or `dist/og/person/`.
-2. Confirm every generated HTML file contains absolute `og:url` and `og:image` values matching your configured origin and subpath without duplicate slashes.
-3. Confirm every PNG under `dist/og/` is `1200x630` and under `300 KB` (cards with oversized portraits fall back to vignette-free SVG automatically and report the count in `vignetteFallbacks`).
+1. Confirm `skippedLivingPeople` matches your expected living count and zero living-person slugs or IDs appear in `dist/person/`, `dist/og/person/`, `dist/stories/`, `dist/og/story/`, or `dist/sitemap.xml`.
+2. Confirm every generated HTML file contains absolute `<link rel="canonical">`, `og:url`, and `og:image` values matching your configured `canonicalOrigin` and `baseUrl` without duplicate slashes.
+3. Confirm every generated HTML file contains an XSS-safe `<script type="application/ld+json">` tag (`WebSite`, `Person`, `Place`, `Article`, or `Recipe`) with zero living-person names or attributions.
+4. Confirm `dist/sitemap.xml` and `dist/robots.txt` exist when `canonicalOrigin` is set (`sitemapWritten: true`, `robotsWritten: true`), `dist/robots.txt` points `Sitemap:` to your canonical `sitemap.xml` URL, `calendarFeedWritten` and `podcastFeedWritten` reflect whether `dist/calendar.ics` and `dist/podcast.xml` were emitted, and `storyRoutesWritten` plus `recipeRoutesWritten` match your public story and recipe counts.
+5. Confirm every PNG under `dist/og/` is `1200x630` and under `300 KB` (cards with oversized photos fall back to vignette-free SVG automatically and report the count in `vignetteFallbacks`).
+
+`--json` prints the structured `PrerenderStaticCommandResult` object for CI assertions:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `distDir` | `string` | Resolved output directory path written by the command. |
+| `baseUrl` | `string` | Normalized deployment base path (for example, `/` or `/kinloom/`). |
+| `canonicalOrigin` | `string \| null` | Validated `http://` or `https://` origin, or `null` when unconfigured. |
+| `source` | `'bundle' \| 'yaml'` | Input source used (`dist/data/archive.json` bundle or raw YAML files). |
+| `htmlFilesWritten` | `number` | Total HTML shells written (root, `404.html`, top-level views, entities, stories, and recipes). |
+| `ogImagesWritten` | `number` | Total `1200x630` Open Graph PNG cards written under `dist/og/`. |
+| `secondaryRoutesWritten` | `number` | Top-level view shells written (`/tree`, `/map`, `/kinship`, `/places`, `/time`, `/evidence`, `/stories`, and conditional `/books`, `/recipes`). |
+| `storyRoutesWritten` | `number` | Public `/stories/<slug>/index.html` shells written with `Article` JSON-LD. |
+| `recipeRoutesWritten` | `number` | Public `/recipes/<slug>/index.html` shells written with `Recipe` JSON-LD. |
+| `personRoutesWritten` | `number` | Confirmed-deceased `/person/<slug>/index.html` shells written with `Person` JSON-LD. |
+| `placeRoutesWritten` | `number` | Non-living-only `/place/<slug>/index.html` shells written with `Place` JSON-LD. |
+| `skippedLivingPeople` | `number` | Living or undated people excluded fail-closed from HTML, OG cards, JSON-LD, and sitemaps. |
+| `vignetteFallbacks` | `number` | Open Graph cards that fell back to vignette-free SVG to stay under the `300 KB` budget. |
+| `sitemapWritten` | `boolean` | `true` when `dist/sitemap.xml` was written (requires a valid `canonicalOrigin`). |
+| `robotsWritten` | `boolean` | `true` when `dist/robots.txt` was written (requires a valid `canonicalOrigin`). |
 
 <!-- kinloom-section id=welcome-guide kind=guide keywords=welcome-guide,invite-url,qr,pdf,onboarding,no-qr,privacy -->
 ## Generate a printable family welcome guide
@@ -308,7 +341,7 @@ npx kinloom seed \
     --token "$KINLOOM_TOKEN"
 ```
 
-5. Restore R2 media objects. If restoring from local `archive-media/` or `media/`, run `npx kinloom sync --sync-missing-media --verify-live`. If restoring from an R2 backup mirror, copy `media/` and `sources/` back into `kinloom-archive-media-restored` with `rclone sync`.
+5. Restore R2 media objects. If restoring from local `archive-media/` or `media/`, run `npx kinloom sync --sync-missing-media --verify-live -m "chore: Restore archive media"`. If restoring from an R2 backup mirror, copy `media/` and `sources/` back into `kinloom-archive-media-restored` with `rclone sync`.
 
 6. Deploy and verify end-to-end health:
 

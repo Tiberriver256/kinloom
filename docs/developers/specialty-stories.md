@@ -147,6 +147,15 @@ List published stories filtered by deceased person ID:
 kinloom stories list --person PERSON_ID
 ```
 
+### SEO, Open Graph cards, and invite preview parity
+
+Published Specialty Stories receive the same fail-closed living-person privacy guarantees across search indexing, structured data, social preview cards, and private invite previews:
+
+- **Live `/sitemap.xml` story indexing:** In `public` mode, `createPublicSeoRouteHandler` (`packages/server/src/http/routes/seoRoutes.ts`) loads `/stories/stories-manifest.json` and each `<slug>.story.json` asset, validates every slug against `/^[a-z0-9]+(?:-[a-z0-9]+)*$/i`, and includes `/stories` plus public `/stories/<slug>` routes in `/sitemap.xml` (cached by revision and manifest hash). Stories linked to a living person, referencing a soft-deleted person or narrative, or containing a living person's name in the title or slug are excluded fail-closed; in `private` mode, `/sitemap.xml` returns `404`.
+- **Schema.org `Article` JSON-LD:** Both live Worker responses and `kinloom prerender-static` emit XSS-safe `Article` JSON-LD via `buildArticleJsonLd()` (`packages/core/src/seo.ts`), setting `headline`, `url`, optional `description`, `image`, `datePublished`, deceased `author`, and deceased `about` (`subjectPerson`). Living-person names are scrubbed defensively, living authors or subjects are omitted, and redacted stories return `null` and fall back to generic `WebSite` JSON-LD.
+- **Story Open Graph cover vignettes:** `kinloom prerender-static` writes `dist/og/story/<slug>.png` (`1200x630`, under 300 KB) by selecting the first non-living-linked raster beat media asset as an `attention`-cropped cover vignette. When no beat cover asset is available, it falls back to the deceased subject's portrait (`north` crop), and if the rasterized PNG exceeds the byte budget it falls back to a vignette-free SVG card.
+- **Private invite preview fallback:** When an unauthenticated visitor opens `/invite/:token?next=/stories/<slug>` (or `/story/<slug>`) and no matching active `narrative` record exists in storage, `resolveInvitePreviewDestination` (`packages/server/src/http/invitePreviewDestination.ts`) falls back to `resolveSafeStoryForOg`, loading `/stories/<slug>.story.json` with full soft-delete and living-person redaction checks before returning `{ kind: 'story', title }` (or `null` when redacted or missing).
+
 ## Integrate the Specialty Stories UI plugin
 
 Register `createStoriesUiPlugin()` in the `plugins` array passed to `<KinloomApp />`:
@@ -184,10 +193,21 @@ export const ArchiveStoriesApp: React.FC<ArchiveStoriesAppProps> = ({
 - **`scroll`:** Renders every chapter in sequence with its chapter counter, optional date and place metadata, title, media image and caption, body prose, optional `pullQuote` blockquote, and inline citation pills.
 - **`map`:** Renders a chronological route map SVG (`polyline` route line and labeled stop pins) followed by every stop with its stop counter, date, place label, WGS-84 coordinates (`lat`, `lng`), title, media image and caption, narrative prose, and inline citation pills.
 
+### Podcasting 2.0 chapters and WebVTT transcripts for documentaries
+
+Published `documentary` stories that include a local `audio.asset` are indexed automatically as `documentary` episodes in `/api/podcast/feed.xml`:
+
+- **Chapters (`application/json+chapters`):** `buildDocumentaryChapterRecords` and `serializePodcastChaptersJson` convert each beat's `startMs`, `title`, and optional `media.asset` into Podcasting 2.0 JSON Chapters v1.2.0 served at `/api/podcast/chapters/:episodeId.json`.
+- **Synced transcripts (`text/vtt`):** `buildDocumentaryWebVtt` converts each beat's `startMs`, `durationMs`, and `narration` into timed WebVTT cues served at `/api/podcast/transcript/:episodeId.vtt`.
+- **Privacy enforcement:** Stories linked to living people are excluded fail-closed, living relatives' names are scrubbed from chapter titles, descriptions, and WebVTT cues, and beat images linked to living people are stripped by `isMediaBlobLinkedToLiving`. Spoken narration audio is not automatically redubbed.
+
+See [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md) for the full RSS XML, chapters JSON, and HTTP caching contract.
+
 ## Related topics
 
 - [Kinloom plugin authoring guide](plugin-authoring.md)
 - [Testing and publishing Kinloom plugins](testing-and-publishing-plugins.md)
+- [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md)
 - [Kinloom ubiquitous language](../ubiquitous-language.md)
 - [Kinloom architecture overview](architecture.md)
 

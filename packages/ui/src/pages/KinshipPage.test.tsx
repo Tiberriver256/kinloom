@@ -764,49 +764,121 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     expect(hanksSelectorProps?.filteredCount).toBe(10);
   });
 
-  it('composes staged helpers in computeKinshipPageView and preserves empty-state defaults when loading or bundle is null', () => {
+  it('computes staged kinship helpers directly and preserves empty-state defaults when loading or bundle is null', () => {
     const { siteConfig, bundle } = buildFilterableKinshipFixture();
     const peopleById = new Map(bundle.people.map((p) => [p.id, p]));
     const peopleBySlug = new Map(bundle.people.map((p) => [p.slug, p]));
     const placesById = new Map<string, Place>();
 
-    const emptyView = kinshipPageHelpers.computeKinshipPageView({
-      bundle: null,
+    const emptyPeopleById = new Map<string, Person>();
+    const emptyPeopleBySlug = new Map<string, Person>();
+    const emptySelectablePeople = kinshipPageHelpers.computeSelectableKinshipPeople(undefined);
+    const emptyPairSelection = kinshipPageHelpers.computeKinshipPairSelection({
+      featuredPairs: siteConfig.featuredKinshipPairs,
+      fromParam: null,
+      toParam: null,
+      selectablePeople: emptySelectablePeople,
+      peopleById: emptyPeopleById,
+      peopleBySlug: emptyPeopleBySlug,
       loading: true,
-      siteConfig,
-      searchParams: new URLSearchParams(),
-      personFilter: '',
-      peopleById: new Map(),
-      peopleBySlug: new Map(),
+      bundle: null,
+    });
+    const emptyPathPresentation = kinshipPageHelpers.computeKinshipPathPresentation({
+      bundle: null,
+      effectiveFromId: emptyPairSelection.effectiveFromId,
+      effectiveToId: emptyPairSelection.effectiveToId,
+      personA: emptyPairSelection.personA,
+      personB: emptyPairSelection.personB,
+      peopleById: emptyPeopleById,
       placesById,
     });
-    expect(emptyView.selectablePeople).toEqual([]);
-    expect(emptyView.visiblePresetsKey).toBe('');
-    expect(emptyView.result).toBeNull();
-    expect(emptyView.presentation).toBeNull();
-    expect(emptyView.topology).toBeNull();
-    expect(emptyView.sparkline).toBeNull();
-    expect(emptyView.treePathUrl).toBeNull();
+    const emptyFilterOptions = kinshipPageHelpers.computeKinshipFilterOptions({
+      selectablePeople: emptySelectablePeople,
+      personFilter: '',
+      personA: emptyPairSelection.personA,
+      personB: emptyPairSelection.personB,
+    });
 
-    const fullView = kinshipPageHelpers.computeKinshipPageView({
-      bundle,
-      loading: false,
-      siteConfig,
-      searchParams: new URLSearchParams('from=thomas-lincoln&to=abraham-lincoln'),
-      personFilter: 'Outsider',
+    expect(emptySelectablePeople).toEqual([]);
+    expect(emptyPairSelection.visiblePresetsKey).toBe('');
+    expect(emptyPathPresentation.result).toBeNull();
+    expect(emptyPathPresentation.presentation).toBeNull();
+    expect(emptyPathPresentation.topology).toBeNull();
+    expect(emptyPathPresentation.sparkline).toBeNull();
+    expect(emptyPathPresentation.treePathUrl).toBeNull();
+    expect(emptyFilterOptions.filteredPeople).toEqual([]);
+    expect(emptyFilterOptions.fromOptions).toEqual([]);
+    expect(emptyFilterOptions.toOptions).toEqual([]);
+
+    const fullSelectablePeople = kinshipPageHelpers.computeSelectableKinshipPeople(bundle.people);
+    const fullPairSelection = kinshipPageHelpers.computeKinshipPairSelection({
+      featuredPairs: siteConfig.featuredKinshipPairs,
+      fromParam: 'thomas-lincoln',
+      toParam: 'abraham-lincoln',
+      selectablePeople: fullSelectablePeople,
       peopleById,
       peopleBySlug,
+      loading: false,
+      bundle,
+    });
+    const fullPathPresentation = kinshipPageHelpers.computeKinshipPathPresentation({
+      bundle,
+      effectiveFromId: fullPairSelection.effectiveFromId,
+      effectiveToId: fullPairSelection.effectiveToId,
+      personA: fullPairSelection.personA,
+      personB: fullPairSelection.personB,
+      peopleById,
       placesById,
     });
-    expect(fullView.selectablePeople).toHaveLength(bundle.people.length);
-    expect(fullView.effectiveFromId).toBe('per_thomas');
-    expect(fullView.effectiveToId).toBe('per_abraham');
-    expect(fullView.fromOptions.map((p) => p.id)).toEqual(['per_thomas', 'per_unconnected']);
-    expect(fullView.toOptions.map((p) => p.id)).toEqual(['per_abraham', 'per_unconnected']);
-    expect(fullView.result?.connected).toBe(true);
-    expect(fullView.presentation).not.toBeNull();
-    expect(fullView.topology).not.toBeNull();
-    expect(fullView.sparkline).not.toBeNull();
-    expect(fullView.treePathUrl).toContain('/tree?mode=full');
+    const fullFilterOptions = kinshipPageHelpers.computeKinshipFilterOptions({
+      selectablePeople: fullSelectablePeople,
+      personFilter: 'Outsider',
+      personA: fullPairSelection.personA,
+      personB: fullPairSelection.personB,
+    });
+
+    expect(fullSelectablePeople).toHaveLength(bundle.people.length);
+    expect(fullPairSelection.effectiveFromId).toBe('per_thomas');
+    expect(fullPairSelection.effectiveToId).toBe('per_abraham');
+    expect(fullFilterOptions.fromOptions.map((p) => p.id)).toEqual(['per_thomas', 'per_unconnected']);
+    expect(fullFilterOptions.toOptions.map((p) => p.id)).toEqual(['per_abraham', 'per_unconnected']);
+    expect(fullPathPresentation.result?.connected).toBe(true);
+    expect(fullPathPresentation.presentation).not.toBeNull();
+    expect(fullPathPresentation.topology).not.toBeNull();
+    expect(fullPathPresentation.sparkline).not.toBeNull();
+    expect(fullPathPresentation.treePathUrl).toContain('/tree?mode=full');
+  });
+
+  it('syncs the default featured pair into ?from=...&to=... using replace: true and renders an in-context Share Discovery button with relationship-aware title', () => {
+    const { siteConfig, bundle } = buildFilterableKinshipFixture();
+
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/kinship']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <LocationHarness />
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    // Default featured pair is immediately synced into URL query parameters
+    expect(container.querySelector('[data-testid="kinship-location"]')?.textContent).toBe(
+      '/kinship?from=thomas-lincoln&to=abraham-lincoln'
+    );
+
+    // Share Discovery button is rendered inside KinshipResultSection with WCAG Label-in-Name parity
+    const shareBtn = container.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]');
+    expect(shareBtn).not.toBeNull();
+    expect(shareBtn?.textContent).toContain('Share Discovery');
+    expect(shareBtn?.getAttribute('aria-label')).toContain('Share Discovery:');
+    expect(shareBtn?.getAttribute('aria-label')).toContain('Parent of Abraham Lincoln');
+
+    // Clicking Share Discovery opens ShareInviteModal with the synced ?from=...&to=... link
+    act(() => {
+      shareBtn?.click();
+    });
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('Parent of Abraham Lincoln');
   });
 });

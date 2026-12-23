@@ -905,6 +905,73 @@ export function renderPodcastArtworkSvg(options: {
 `;
 }
 
+export interface OgKinshipPortraitSlot {
+  readonly initials: string;
+  readonly portraitDataUri?: string | undefined;
+}
+
+function renderKinshipDualPortraitPanel(params: {
+  readonly slots: readonly [OgKinshipPortraitSlot, OgKinshipPortraitSlot];
+  readonly isNavy: boolean;
+  readonly panelBg: string;
+  readonly cardBg: string;
+  readonly ruleColor: string;
+  readonly innerRuleColor: string;
+  readonly accent: string;
+  readonly serifBoldFont: string;
+}): { readonly defs: string; readonly panel: string } {
+  const { slots, isNavy, panelBg, cardBg, ruleColor, innerRuleColor, accent, serifBoldFont } = params;
+  const effectiveAccent = isNavy ? deriveDarkModeFaviconAccent(accent, cardBg) : accent;
+  const medallionBg = isNavy ? '#22344F' : KINLOOM_BRAND_PALETTE.linen;
+  const cy = 315;
+  const r = 52;
+  const clipR = 50;
+  const centers: readonly [number, number] = [OG_RIGHT_PANEL_X + 86, OG_RIGHT_PANEL_X + 224];
+  const clipPaths: string[] = [];
+  const medallions: string[] = [];
+
+  for (let i = 0; i < 2; i += 1) {
+    const slot = slots[i];
+    const cx = centers[i];
+    if (!slot || cx === undefined) {
+      continue;
+    }
+    const initials = (slot.initials.trim() || '?').slice(0, 3).toUpperCase();
+    if (slot.portraitDataUri) {
+      const clipId = `kl-kinship-clip-${i}`;
+      clipPaths.push(`    <clipPath id="${clipId}">
+      <circle cx="${cx}" cy="${cy}" r="${clipR}"/>
+    </clipPath>`);
+      medallions.push(`  <circle cx="${cx}" cy="${cy}" r="${r}" fill="${medallionBg}"/>
+  <image href="${escapeXml(slot.portraitDataUri)}" x="${cx - clipR}" y="${cy - clipR}" width="${clipR * 2}" height="${clipR * 2}" preserveAspectRatio="xMidYMin slice" clip-path="url(#${clipId})"/>
+  <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${effectiveAccent}" stroke-width="3.5"/>`);
+    } else {
+      medallions.push(`  <circle cx="${cx}" cy="${cy}" r="${r}" fill="${medallionBg}" stroke="${effectiveAccent}" stroke-width="3.5"/>
+  <text x="${cx}" y="${cy + 13}" text-anchor="middle" fill="${effectiveAccent}" font-family="${serifBoldFont}" font-size="36" font-weight="700" letter-spacing="1.5">${escapeXml(initials)}</text>`);
+    }
+  }
+
+  const defs =
+    clipPaths.length > 0
+      ? `  <defs>
+${clipPaths.join('\n')}
+  </defs>`
+      : '';
+
+  const connectorX1 = centers[0] + r + 2;
+  const connectorX2 = centers[1] - r - 2;
+  const midX = Math.round((centers[0] + centers[1]) / 2);
+
+  const panel = `  <rect x="${OG_RIGHT_PANEL_X}" y="92" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
+  <rect x="${OG_RIGHT_PANEL_X + 14}" y="106" width="282" height="418" rx="2" fill="none" stroke="${innerRuleColor}" stroke-width="1"/>
+  <rect x="${OG_RIGHT_PANEL_X + 20}" y="220" width="270" height="190" rx="6" fill="${cardBg}" stroke="${ruleColor}" stroke-width="1.25"/>
+  <line x1="${connectorX1}" y1="${cy}" x2="${connectorX2}" y2="${cy}" stroke="${ruleColor}" stroke-width="2"/>
+  <circle cx="${midX}" cy="${cy}" r="3.5" fill="${effectiveAccent}"/>
+${medallions.join('\n')}`;
+
+  return { defs, panel };
+}
+
 export function renderOgCardSvg(options: {
   title: string;
   subtitle: string;
@@ -916,6 +983,7 @@ export function renderOgCardSvg(options: {
   customMarkInnerSvg?: string;
   vignetteDataUri?: string;
   vignetteAlign?: 'top' | 'center';
+  kinshipPortraits?: readonly [OgKinshipPortraitSlot, OgKinshipPortraitSlot];
 }): string {
   const { width, height } = KINLOOM_OG_DIMENSIONS;
   const surface: BrandSurface = options.surface ?? 'parchment';
@@ -998,20 +1066,37 @@ export function renderOgCardSvg(options: {
     ? `<text x="1146" y="576" text-anchor="end" fill="${subtitleColor}" opacity="0.58" font-family="${monoFont}" font-size="13" letter-spacing="1.4">${escapeXml(options.footerCredit.trim().toUpperCase())}</text>`
     : '';
 
-  const rightPanelDefs = options.vignetteDataUri
-    ? `  <defs>
+  const kinshipPanel = options.kinshipPortraits
+    ? renderKinshipDualPortraitPanel({
+        slots: options.kinshipPortraits,
+        isNavy,
+        panelBg,
+        cardBg,
+        ruleColor,
+        innerRuleColor,
+        accent,
+        serifBoldFont,
+      })
+    : null;
+
+  const rightPanelDefs = kinshipPanel
+    ? kinshipPanel.defs
+    : options.vignetteDataUri
+      ? `  <defs>
     <clipPath id="kl-vignette-clip">
       <rect x="816" y="100" width="294" height="430" rx="2"/>
     </clipPath>
   </defs>`
-    : '';
+      : '';
 
   const vignetteAspectRatio = options.vignetteAlign === 'center' ? 'xMidYMid slice' : 'xMidYMin slice';
 
-  const rightPanelSvg = options.vignetteDataUri
-    ? `  <rect x="${OG_RIGHT_PANEL_X}" y="92" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
+  const rightPanelSvg = kinshipPanel
+    ? kinshipPanel.panel
+    : options.vignetteDataUri
+      ? `  <rect x="${OG_RIGHT_PANEL_X}" y="92" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
   <image href="${escapeXml(options.vignetteDataUri)}" x="816" y="100" width="294" height="430" preserveAspectRatio="${vignetteAspectRatio}" clip-path="url(#kl-vignette-clip)"/>`
-    : `  <g transform="translate(${OG_RIGHT_PANEL_X}, 92)">
+      : `  <g transform="translate(${OG_RIGHT_PANEL_X}, 92)">
     <rect x="0" y="0" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
     <path d="M155 376 V300 M85 300 H225 M85 300 V220 M225 300 V220 M45 220 H125 M185 220 H265 M45 220 V140 M125 220 V140 M185 220 V140 M265 220 V140 M45 140 V82 M125 140 V82 M185 140 V82 M265 140 V82" stroke="${treeInk}" stroke-width="3" stroke-linecap="round" opacity="0.28"/>
     <path d="M155 376 V300 H85 V220 H125 V140" stroke="${accent}" stroke-width="4" stroke-linecap="round" opacity="0.88"/>

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('People landing mobile editorial layout (#89, #90)', () => {
-  test('renders collapsed Reader guide strip and above-the-fold ancestors on fresh 390x844 and 360x800 visits with zero pre-dismissal', async ({
+  test('renders frontispiece Reader guide trigger and above-the-fold ancestors on fresh 390x844 and 360x800 visits with zero pre-dismissal', async ({
     browser,
   }) => {
     for (const vp of [
@@ -17,12 +17,14 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         const storageLen = await page.evaluate(() => window.localStorage.length);
         expect(storageLen, `fresh visitor localStorage at ${vp.name}`).toBe(0);
 
-        const guideStrip = page.getByTestId('onboarding-checklist-card');
-        await expect(guideStrip).toBeVisible();
-        await expect(guideStrip).toContainText('Reader guide');
+        const guideTrigger = page.getByTestId('frontispiece-guide-trigger');
+        await expect(guideTrigger).toBeVisible();
+        await expect(guideTrigger).toContainText('Reader guide');
+        await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
 
         const metrics = await page.evaluate(() => {
-          const strip = document.querySelector('[data-testid="onboarding-checklist-card"]');
+          const trigger = document.querySelector('[data-testid="frontispiece-guide-trigger"]');
+          const directoryShell = document.querySelector('.index-directory-shell');
           const firstCard = document.querySelector('.person-card');
           const cards = [...document.querySelectorAll('.person-card')];
           const visibleAboveFold = cards.filter((card) => {
@@ -36,7 +38,8 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
           const aboutBody = document.querySelector('.index-banner-about');
           return {
             docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
-            guideStripHeight: strip ? Math.round(strip.getBoundingClientRect().height) : 9999,
+            guideTriggerHeight: trigger ? Math.round(trigger.getBoundingClientRect().height) : 0,
+            directoryShellTop: directoryShell ? Math.round(directoryShell.getBoundingClientRect().top) : 9999,
             firstCardTop: firstCard ? Math.round(firstCard.getBoundingClientRect().top) : 9999,
             visibleAboveFold,
             headingTitle: firstHeading?.querySelector('.index-section-heading-title')?.textContent ?? '',
@@ -53,13 +56,13 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
 
         expect(metrics.docOverflowX, `docOverflowX at ${vp.name}`).toBeLessThanOrEqual(1);
         expect(
-          metrics.guideStripHeight,
-          `guideStrip compact height on fresh landing at ${vp.name}`
-        ).toBeGreaterThan(0);
+          metrics.guideTriggerHeight,
+          `guideTrigger >= 44px touch height on fresh landing at ${vp.name}`
+        ).toBeGreaterThanOrEqual(44);
         expect(
-          metrics.guideStripHeight,
-          `guideStrip compact height on fresh landing at ${vp.name}`
-        ).toBeLessThanOrEqual(48);
+          metrics.directoryShellTop,
+          `directoryShellTop within compact budget at ${vp.name}`
+        ).toBeLessThanOrEqual(270);
         expect(metrics.firstCardTop, `firstCardTop at ${vp.name}`).toBeLessThan(420);
         expect(metrics.visibleAboveFold, `visibleAboveFold at ${vp.name}`).toBeGreaterThanOrEqual(3);
         expect(metrics.headingTitle).toBe('Before 1700(8)');

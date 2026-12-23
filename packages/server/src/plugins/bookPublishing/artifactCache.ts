@@ -22,7 +22,8 @@ const ARTIFACT_MEDIA_PREFIX = 'plugins/book-publishing/';
 export const BOOK_RENDER_CACHE_PREFIX = 'plugins/book-publishing/cache/';
 export const BOOK_RENDER_CACHE_LATEST_KEY = `${BOOK_RENDER_CACHE_PREFIX}latest.json`;
 export const BOOK_MEDIA_BYTES_CACHE_LATEST_KEY = `${BOOK_RENDER_CACHE_PREFIX}media-bytes-latest.json`;
-const BOOK_RENDER_CACHE_SCHEMA = 'kinloom-book-render-cache-v1';
+const BOOK_RENDER_CACHE_SCHEMA_V1 = 'kinloom-book-render-cache-v1';
+const BOOK_RENDER_CACHE_SCHEMA_V2 = 'kinloom-book-render-cache-v2';
 const SAFE_ARTIFACT_ID_PATTERN = /^[a-zA-Z0-9_-]{8,80}$/;
 export const EPUB_IR_RENDERER_KIND = 'kinloom-epub3-ir-v2';
 
@@ -45,6 +46,7 @@ export interface NormalizedBookRenderSpec {
 export interface CachedBookRenderManifest {
   readonly version: 1;
   readonly contentHash: string;
+  readonly contentHashVersion?: 1 | 2 | undefined;
   readonly compiledAt: string;
   readonly renderer: string;
   readonly spec: NormalizedBookRenderSpec;
@@ -200,29 +202,84 @@ export function normalizeBookRenderSpec(
   };
 }
 
-export async function computeBookContentHash(params: {
-  readonly bundle: {
-    readonly people: readonly unknown[];
-    readonly events: readonly unknown[];
-    readonly places: readonly unknown[];
-    readonly sources: readonly unknown[];
-    readonly kinship: readonly unknown[];
-    readonly media?: readonly unknown[] | undefined;
-    readonly narratives?: readonly unknown[] | undefined;
+export interface BookContentHashBundle {
+  readonly people: readonly unknown[];
+  readonly events: readonly unknown[];
+  readonly places: readonly unknown[];
+  readonly sources: readonly unknown[];
+  readonly kinship: readonly unknown[];
+  readonly media?: readonly unknown[] | undefined;
+  readonly narratives?: readonly unknown[] | undefined;
+}
+
+export interface BookContentHashSiteConfig {
+  readonly site: {
+    readonly title: string;
+    readonly familyName: string;
+    readonly description?: string | undefined;
   };
-  readonly siteConfig: {
-    readonly site: {
-      readonly title: string;
-      readonly familyName: string;
-      readonly description?: string | undefined;
-    };
-    readonly branches: readonly { readonly id: string; readonly label: string }[];
-  };
+  readonly branches: readonly { readonly id: string; readonly label: string }[];
+}
+
+export type ComputeBookContentHashParams = (
+  | {
+      readonly bundle: BookContentHashBundle;
+      readonly archiveDigest?: undefined;
+    }
+  | {
+      readonly bundle?: BookContentHashBundle | undefined;
+      readonly archiveDigest: string;
+    }
+) & {
+  readonly siteConfig: BookContentHashSiteConfig;
   readonly spec: NormalizedBookRenderSpec;
   readonly rendererKind: string;
-}): Promise<string> {
+};
+
+export type ComputeLegacyBookContentHashV1Params = (
+  | {
+      readonly bundle: BookContentHashBundle;
+      readonly serializedArchiveJson?: undefined;
+    }
+  | {
+      readonly bundle?: BookContentHashBundle | undefined;
+      readonly serializedArchiveJson: string;
+    }
+) & {
+  readonly siteConfig: BookContentHashSiteConfig;
+  readonly spec: NormalizedBookRenderSpec;
+  readonly rendererKind: string;
+};
+
+export type ArtifactHeadExistsCache = Map<string, boolean>;
+
+export function isV2ContentHashManifest(manifest: CachedBookRenderManifest): boolean {
+  return manifest.contentHashVersion === 2;
+}
+
+export function serializeArchiveBundleForHash(bundle: BookContentHashBundle): string {
+  return JSON.stringify({
+    people: bundle.people,
+    events: bundle.events,
+    places: bundle.places,
+    sources: bundle.sources,
+    kinship: bundle.kinship,
+    media: bundle.media ?? [],
+    narratives: bundle.narratives ?? [],
+  });
+}
+
+export async function computeArchiveBundleDigest(bundle: BookContentHashBundle): Promise<string> {
+  return sha256Hex(new TextEncoder().encode(serializeArchiveBundleForHash(bundle)));
+}
+
+export async function computeBookContentHash(params: ComputeBookContentHashParams): Promise<string> {
+  const archiveDigest =
+    params.archiveDigest !== undefined
+      ? params.archiveDigest
+      : await computeArchiveBundleDigest(params.bundle);
   const payload = {
-    schema: BOOK_RENDER_CACHE_SCHEMA,
+    schema: BOOK_RENDER_CACHE_SCHEMA_V2,
     serverVersion: KINLOOM_SERVER_VERSION,
     renderer: params.rendererKind,
     site: {
@@ -232,17 +289,32 @@ export async function computeBookContentHash(params: {
       branches: params.siteConfig.branches.map((b) => ({ id: b.id, label: b.label })),
     },
     spec: params.spec,
-    archive: {
-      people: params.bundle.people,
-      events: params.bundle.events,
-      places: params.bundle.places,
-      sources: params.bundle.sources,
-      kinship: params.bundle.kinship,
-      media: params.bundle.media ?? [],
-      narratives: params.bundle.narratives ?? [],
-    },
+    archiveDigest,
   };
   return sha256Hex(new TextEncoder().encode(JSON.stringify(payload)));
+}
+
+export async function computeLegacyBookContentHashV1(
+  params: ComputeLegacyBookContentHashV1Params
+): Promise<string> {
+  const serializedArchiveJson =
+    params.serializedArchiveJson !== undefined
+      ? params.serializedArchiveJson
+      : serializeArchiveBundleForHash(params.bundle);
+  const metadataJson = JSON.stringify({
+    schema: BOOK_RENDER_CACHE_SCHEMA_V1,
+    serverVersion: KINLOOM_SERVER_VERSION,
+    renderer: params.rendererKind,
+    site: {
+      title: params.siteConfig.site.title,
+      familyName: params.siteConfig.site.familyName,
+      description: params.siteConfig.site.description ?? '',
+      branches: params.siteConfig.branches.map((b) => ({ id: b.id, label: b.label })),
+    },
+    spec: params.spec,
+  });
+  const legacyPayloadJson = `${metadataJson.slice(0, -1)},"archive":${serializedArchiveJson}}`;
+  return sha256Hex(new TextEncoder().encode(legacyPayloadJson));
 }
 
 export async function signExistingArtifactToken(
@@ -309,9 +381,24 @@ export async function storeSignedArtifact(
   });
 }
 
+async function checkArtifactExists(
+  ports: KinloomServerPorts,
+  artifactId: string,
+  headExistsCache?: ArtifactHeadExistsCache
+): Promise<boolean> {
+  const cached = headExistsCache?.get(artifactId);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const headResult = await ports.mediaStore.head(artifactMediaKey(artifactId));
+  headExistsCache?.set(artifactId, headResult.exists);
+  return headResult.exists;
+}
+
 export async function loadCachedRenderManifest(
   ports: KinloomServerPorts,
-  manifestKey: string
+  manifestKey: string,
+  headExistsCache?: ArtifactHeadExistsCache
 ): Promise<CachedBookRenderManifest | null> {
   if (!ports.mediaStore || typeof ports.mediaStore.get !== 'function') {
     return null;
@@ -329,8 +416,11 @@ export async function loadCachedRenderManifest(
       typeof raw?.coverArtifactId === 'string' &&
       SAFE_ARTIFACT_ID_PATTERN.test(raw.interiorArtifactId) &&
       SAFE_ARTIFACT_ID_PATTERN.test(raw.coverArtifactId);
+    const hasValidHashVersion =
+      raw?.contentHashVersion === undefined || raw.contentHashVersion === 1 || raw.contentHashVersion === 2;
     if (
       raw?.version !== 1 ||
+      !hasValidHashVersion ||
       typeof raw.contentHash !== 'string' ||
       typeof raw.compiledAt !== 'string' ||
       typeof raw.renderer !== 'string' ||
@@ -341,16 +431,16 @@ export async function loadCachedRenderManifest(
       return null;
     }
     if (hasValidEpub && !hasValidPdfs && raw.epubArtifactId) {
-      const epubHead = await ports.mediaStore.head(artifactMediaKey(raw.epubArtifactId));
-      if (!epubHead.exists) {
+      const epubExists = await checkArtifactExists(ports, raw.epubArtifactId, headExistsCache);
+      if (!epubExists) {
         return null;
       }
     } else if (hasValidPdfs && raw.interiorArtifactId && raw.coverArtifactId) {
-      const [intHead, covHead] = await Promise.all([
-        ports.mediaStore.head(artifactMediaKey(raw.interiorArtifactId)),
-        ports.mediaStore.head(artifactMediaKey(raw.coverArtifactId)),
+      const [intExists, covExists] = await Promise.all([
+        checkArtifactExists(ports, raw.interiorArtifactId, headExistsCache),
+        checkArtifactExists(ports, raw.coverArtifactId, headExistsCache),
       ]);
-      if (!intHead.exists || !covHead.exists) {
+      if (!intExists || !covExists) {
         return null;
       }
     }

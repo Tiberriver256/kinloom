@@ -12,15 +12,11 @@ import { isPlainRecord } from '../../runtime/primitives.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
 import { type DasFrameIdentity, parseFilmTarget, resolveFamilySearchFilm } from './dasFilm.js';
 import { runFamilySearchDownloadWorkflow } from './downloadWorkflow.js';
-import {
-  normalizeAncestryResponse,
-  normalizeCurrentUser,
-  normalizeMemoriesResponse,
-  normalizePersonResponse,
-  normalizeRecordResponse,
-  normalizeSearchResponse,
-  normalizeSourcesResponse,
-} from './gedcomxNormalizers.js';
+import { normalizeMemoriesResponse } from './gedcomx/memories.js';
+import { normalizeCurrentUser, normalizePersonResponse } from './gedcomx/personAndUser.js';
+import { normalizeRecordResponse } from './gedcomx/records.js';
+import { normalizeSearchResponse } from './gedcomx/search.js';
+import { normalizeAncestryResponse, normalizeSourcesResponse } from './gedcomx/sourcesAndAncestry.js';
 import {
   buildRecordRequestUrl,
   extractForwardedPersonPid,
@@ -775,7 +771,14 @@ export function createOAuthTransport(options: {
         allowNoContent: true,
         random,
       });
-      return normalizeMemoriesResponse(data, pid, filterType, limit, env, 'oauth');
+      return normalizeMemoriesResponse({
+        payload: data,
+        pid,
+        filterType,
+        limit,
+        env,
+        transport: 'oauth',
+      });
     },
 
     async downloadMemory(memoryIdOrUrl: string, downloadOptions?: { readonly offset?: number | undefined }) {

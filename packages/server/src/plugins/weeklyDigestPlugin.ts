@@ -5,23 +5,35 @@
  */
 
 import {
+  type ArchiveBundle,
+  buildLivingTextGuard,
+  type CachedBundleObject,
   CHANGE_KIND_DIGEST_SECTIONS,
   type CompiledWeeklyDigest,
   compileArchive,
   compileWeeklyDigest,
   DIGEST_SECTION_KINDS,
   type DigestSection,
-  extractCollectionsFromSnapshot,
+  extractCollectionsFromEntityRows,
+  extractUpcomingMilestones,
   formatDigestDateRange,
   type KinloomServerPlugin,
   type KinloomServerPluginContext,
   type KinloomServerPluginScheduledContext,
   type KinloomServerPorts,
   type KinloomSiteConfig,
+  type LivingTextGuard,
+  type MediaItem,
+  type Narrative,
+  type NonKinshipEntityType,
   type PluginDatabasePort,
   type PluginSettingsSchema,
+  type RawEvent,
+  type RawPerson,
   type RevisionBatchMeta,
+  type RevisionId,
 } from '@kinloom/core';
+import { loadActiveFeedEntities, resolveFeedReferenceYear } from '../services/feedHelpers.js';
 import {
   computeLocalIsoWeekKey,
   type DigestDeliveryProvider,
@@ -168,6 +180,136 @@ function htmlResp(html: string, status = 200): Response {
   });
 }
 
+function acceptsHtml(request: Request): boolean {
+  const accept = request.headers.get('accept')?.toLowerCase() ?? '';
+  return accept.includes('text/html');
+}
+
+function prefersJson(request: Request): boolean {
+  const accept = request.headers.get('accept')?.toLowerCase() ?? '';
+  return accept.includes('application/json') && !accept.includes('text/html');
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function resolveSafeArchiveHref(siteOrigin: string | undefined, requestUrl: URL): string {
+  const candidate = siteOrigin ?? requestUrl.origin;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return `${parsed.origin}/`;
+    }
+  } catch {
+    // Fall back to root-relative archive path.
+  }
+  return '/';
+}
+
+async function extractDigestToken(request: Request, url: URL): Promise<string> {
+  const queryToken = url.searchParams.get('token')?.trim();
+  if (queryToken) {
+    return queryToken;
+  }
+  if (request.method.toUpperCase() !== 'POST') {
+    return '';
+  }
+  const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
+  if (contentType.includes('application/json')) {
+    try {
+      const body = (await request.json()) as { token?: unknown };
+      return typeof body.token === 'string' ? body.token.trim() : '';
+    } catch {
+      return '';
+    }
+  }
+  if (contentType.includes('application/x-www-form-urlencoded')) {
+    try {
+      const text = await request.text();
+      const params = new URLSearchParams(text);
+      return params.get('token')?.trim() ?? '';
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+function renderDigestActionHtml(params: {
+  readonly title: string;
+  readonly heading: string;
+  readonly message: string;
+  readonly archiveTitle: string;
+  readonly archiveHref: string;
+  readonly status: number;
+  readonly form?: {
+    readonly action: string;
+    readonly submitLabel: string;
+    readonly hiddenToken?: string | undefined;
+    readonly buttonVariant?: 'primary' | 'secondary' | undefined;
+  };
+}): Response {
+  const safeTitle = escapeHtml(params.title);
+  const safeHeading = escapeHtml(params.heading);
+  const safeMessage = escapeHtml(params.message);
+  const safeArchiveTitle = escapeHtml(params.archiveTitle);
+  const safeArchiveHref = escapeHtml(params.archiveHref);
+
+  const formHtml = params.form
+    ? [
+        `<form method="POST" action="${escapeHtml(params.form.action)}" class="actions">`,
+        params.form.hiddenToken
+          ? `<input type="hidden" name="token" value="${escapeHtml(params.form.hiddenToken)}">`
+          : '',
+        `<button type="submit" class="btn ${params.form.buttonVariant === 'secondary' ? 'btn-secondary' : 'btn-primary'}">${escapeHtml(params.form.submitLabel)}</button>`,
+        '</form>',
+      ].join('')
+    : '';
+
+  const html = [
+    '<!DOCTYPE html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${safeTitle} | ${safeArchiveTitle}</title>`,
+    '<style>',
+    'body{margin:0;padding:40px 16px;background:#F5EFE2;color:#23272E;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.6}',
+    'main{max-width:540px;margin:0 auto;padding:32px 28px;background:#FCF9F2;border:1px solid #EAE1CE;border-radius:8px}',
+    '.eyebrow{margin:0 0 8px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#5D534A}',
+    'h1{margin:0 0 12px 0;font-family:Georgia,"Times New Roman",serif;font-size:26px;line-height:1.25;color:#1B2A41}',
+    'p{margin:0 0 18px 0;font-size:16px;color:#23272E}',
+    '.actions{margin:20px 0 0 0}',
+    '.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:6px;font-size:15px;font-weight:600;cursor:pointer;border:1px solid transparent}',
+    '.btn-primary{background:#42240D;color:#FFFFFF;border-color:#42240D}',
+    '.btn-primary:hover{background:#5C3A21}',
+    '.btn-secondary{background:#F5EFE2;color:#23272E;border-color:#C7B8A5}',
+    '.btn-secondary:hover{background:#EAE1CE}',
+    '.footer-link{margin:24px 0 0 0;padding-top:16px;border-top:1px solid #EAE1CE;font-size:14px}',
+    '.footer-link a{color:#42240D;font-weight:600;text-decoration:underline;display:inline-flex;align-items:center;min-height:44px}',
+    '</style>',
+    '</head>',
+    '<body>',
+    '<main>',
+    `<p class="eyebrow">${safeArchiveTitle}</p>`,
+    `<h1>${safeHeading}</h1>`,
+    `<p>${safeMessage}</p>`,
+    formHtml,
+    `<p class="footer-link"><a href="${safeArchiveHref}">Return to ${safeArchiveTitle}</a></p>`,
+    '</main>',
+    '</body>',
+    '</html>',
+  ].join('');
+
+  return htmlResp(html, params.status);
+}
+
 function isValidHttpsOrigin(origin: string | undefined): origin is string {
   if (!origin) return false;
   try {
@@ -178,10 +320,138 @@ function isValidHttpsOrigin(origin: string | undefined): origin is string {
   }
 }
 
+const DIGEST_ACTIVE_ENTITY_TYPES: readonly NonKinshipEntityType[] = [
+  'person',
+  'event',
+  'place',
+  'source',
+  'media',
+  'narrative',
+];
+
+const DIGEST_QUIET_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'event'];
+
+interface CachedDigestArchiveContext {
+  readonly headRevisionId: RevisionId;
+  readonly referenceYear: number;
+  readonly publicBundle: ArchiveBundle;
+  readonly rawPeople: readonly RawPerson[];
+  readonly rawEvents: readonly RawEvent[];
+  readonly rawNarratives: readonly Narrative[];
+  readonly rawMedia: readonly MediaItem[];
+  readonly livingGuard: LivingTextGuard;
+}
+
+interface CachedQuietWeekMilestoneContext {
+  readonly headRevisionId: RevisionId;
+  readonly referenceYear: number;
+  readonly rawPeople: readonly RawPerson[];
+  readonly rawEvents: readonly RawEvent[];
+  readonly livingGuard: LivingTextGuard;
+}
+
+function isUsablePublicArchiveBundle(value: unknown): value is ArchiveBundle {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const candidate = value as Partial<ArchiveBundle>;
+  return (
+    candidate.meta?.build_mode === 'public' &&
+    Array.isArray(candidate.people) &&
+    Array.isArray(candidate.events) &&
+    Array.isArray(candidate.places) &&
+    Array.isArray(candidate.sources)
+  );
+}
+
+/**
+ * Attempts to read a fresh `'public'`-mode {@link ArchiveBundle} from `ports.bundleCache`
+ * matching `expectedRevisionId`.
+ *
+ * @remarks
+ * Privacy state (raw vs. pre-filtered):
+ * - Fail-closed guard: strictly requires `parsed.meta.build_mode === 'public'`. On `'private'`
+ *   archives where `ports.bundleCache` stores a `'private'`-mode bundle, this helper returns
+ *   `null` so the caller compiles a `'public'`-mode bundle instead.
+ */
+async function tryLoadFreshPublicBundle(
+  bundleCache: KinloomServerPorts['bundleCache'] | undefined,
+  expectedRevisionId: RevisionId
+): Promise<{ readonly revisionId: RevisionId; readonly bundle: ArchiveBundle } | null> {
+  if (!bundleCache) {
+    return null;
+  }
+  try {
+    let cached:
+      | { status: 'not_modified'; etag: string }
+      | { status: 'hit'; object: CachedBundleObject }
+      | { status: 'miss' } = { status: 'miss' };
+
+    if (bundleCache.hasWarmMemo?.() && typeof bundleCache.getCachedFromMemo === 'function') {
+      const memoResult = bundleCache.getCachedFromMemo(null, expectedRevisionId);
+      if (memoResult.status !== 'miss') {
+        cached = memoResult;
+      } else if (typeof bundleCache.getCached === 'function') {
+        cached = await bundleCache.getCached(null);
+      }
+    } else if (typeof bundleCache.getCached === 'function') {
+      cached = await bundleCache.getCached(null);
+    }
+
+    if (cached.status !== 'hit') {
+      return null;
+    }
+
+    if (cached.object.revision_id !== expectedRevisionId) {
+      if (typeof cached.object.body !== 'string') {
+        await cached.object.body.cancel().catch(() => undefined);
+      }
+      return null;
+    }
+
+    let parsed: unknown;
+    if (cached.object.parsedBundle !== undefined) {
+      parsed = cached.object.parsedBundle;
+      if (typeof cached.object.body !== 'string') {
+        await cached.object.body.cancel().catch(() => undefined);
+      }
+    } else if (typeof cached.object.body === 'string') {
+      parsed = JSON.parse(cached.object.body);
+    } else {
+      parsed = await new Response(cached.object.body).json();
+    }
+
+    if (!isUsablePublicArchiveBundle(parsed)) {
+      return null;
+    }
+
+    return {
+      revisionId: cached.object.revision_id,
+      bundle: parsed,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Creates the built-in `kinloom-weekly-digest` server plugin.
+ *
+ * @remarks
+ * Privacy state (raw vs. pre-filtered):
+ * - Revision-cached loaders read raw, unfiltered entity rows via `loadActiveEntitiesByTypes`
+ *   (falling back to `loadActiveSnapshot`) so `buildLivingTextGuard`, `extractUpcomingMilestones`,
+ *   and `compileWeeklyDigest` have complete living-person visibility before redaction.
+ * - Digest compilation always passes a `'public'`-mode `ArchiveBundle` (reusing `ports.bundleCache`
+ *   only when `meta.build_mode === 'public'` and the revision matches) plus raw collections so
+ *   living-person records are withheld fail-closed on both `'private'` and `'public'` archives.
+ */
 export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}): KinloomServerPlugin {
   const invalidTokenLimiter = new InvalidTokenRateLimiter();
   const sendTestTimestamps = new Map<string, number[]>();
   let lastManualSendMs = 0;
+  let cachedDigestContext: CachedDigestArchiveContext | null = null;
+  let cachedQuietContext: CachedQuietWeekMilestoneContext | null = null;
 
   function resolveStore(pluginDb?: PluginDatabasePort): WeeklyDigestStore {
     if (options.storeOverride) {
@@ -316,6 +586,149 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     };
   }
 
+  async function loadQuietWeekMilestoneContext(
+    ports: KinloomServerPorts,
+    siteConfig: KinloomSiteConfig,
+    referenceYear: number
+  ): Promise<CachedQuietWeekMilestoneContext> {
+    const headRevisionId = await ports.repository.getHeadRevisionId();
+    if (
+      cachedDigestContext !== null &&
+      cachedDigestContext.headRevisionId === headRevisionId &&
+      cachedDigestContext.referenceYear === referenceYear
+    ) {
+      return {
+        headRevisionId: cachedDigestContext.headRevisionId,
+        referenceYear: cachedDigestContext.referenceYear,
+        rawPeople: cachedDigestContext.rawPeople,
+        rawEvents: cachedDigestContext.rawEvents,
+        livingGuard: cachedDigestContext.livingGuard,
+      };
+    }
+    if (
+      cachedQuietContext !== null &&
+      cachedQuietContext.headRevisionId === headRevisionId &&
+      cachedQuietContext.referenceYear === referenceYear
+    ) {
+      return cachedQuietContext;
+    }
+
+    // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
+    const loaded = await loadActiveFeedEntities(ports.repository, DIGEST_QUIET_ENTITY_TYPES);
+    const collections = extractCollectionsFromEntityRows(loaded.entities, DIGEST_QUIET_ENTITY_TYPES);
+    const livingGuard = buildLivingTextGuard({
+      rawPeople: collections.people,
+      privacy: siteConfig.privacy,
+      referenceYear,
+    });
+    const entry: CachedQuietWeekMilestoneContext = {
+      headRevisionId: loaded.head_revision_id,
+      referenceYear,
+      rawPeople: collections.people,
+      rawEvents: collections.events,
+      livingGuard,
+    };
+    if (cachedQuietContext === null || entry.headRevisionId >= cachedQuietContext.headRevisionId) {
+      cachedQuietContext = entry;
+    }
+    return entry;
+  }
+
+  async function loadActiveDigestContext(
+    ports: KinloomServerPorts,
+    siteConfig: KinloomSiteConfig,
+    referenceYear: number
+  ): Promise<CachedDigestArchiveContext> {
+    const headRevisionId = await ports.repository.getHeadRevisionId();
+    if (
+      cachedDigestContext !== null &&
+      cachedDigestContext.headRevisionId === headRevisionId &&
+      cachedDigestContext.referenceYear === referenceYear
+    ) {
+      return cachedDigestContext;
+    }
+
+    // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
+    const [loaded, cachedPublic] = await Promise.all([
+      loadActiveFeedEntities(ports.repository, DIGEST_ACTIVE_ENTITY_TYPES),
+      tryLoadFreshPublicBundle(ports.bundleCache, headRevisionId),
+    ]);
+    const collections = extractCollectionsFromEntityRows(loaded.entities, DIGEST_ACTIVE_ENTITY_TYPES);
+
+    // Fail-closed: ALWAYS use a 'public'-mode ArchiveBundle matching loaded.head_revision_id.
+    const publicBundle =
+      cachedPublic !== null && cachedPublic.revisionId === loaded.head_revision_id
+        ? cachedPublic.bundle
+        : compileArchive({
+            mode: 'public',
+            referenceYear,
+            siteConfig,
+            people: collections.people,
+            events: collections.events,
+            places: collections.places,
+            sources: collections.sources,
+            media: collections.media,
+            narratives: collections.narratives,
+            kinship: [],
+          }).bundle;
+
+    const livingGuard = buildLivingTextGuard({
+      rawPeople: collections.people,
+      privacy: siteConfig.privacy,
+      referenceYear,
+    });
+
+    const entry: CachedDigestArchiveContext = {
+      headRevisionId: loaded.head_revision_id,
+      referenceYear,
+      publicBundle,
+      rawPeople: collections.people,
+      rawEvents: collections.events,
+      rawNarratives: collections.narratives,
+      rawMedia: collections.media,
+      livingGuard,
+    };
+
+    if (cachedDigestContext === null || entry.headRevisionId >= cachedDigestContext.headRevisionId) {
+      cachedDigestContext = entry;
+    }
+    return entry;
+  }
+
+  function buildQuietWeekDigest(
+    siteConfig: KinloomSiteConfig,
+    windowStart: string,
+    windowEnd: string,
+    referenceYear: number,
+    quietContext: CachedQuietWeekMilestoneContext
+  ): CompiledWeeklyDigest {
+    const base = buildEmptyWeeklyDigest(siteConfig, windowStart, windowEnd);
+    const siteTitle = siteConfig.site.title.trim();
+    const rawSubject =
+      siteTitle.length > 0 ? `${siteTitle} Weekly Updates — ${base.dateRange}` : base.subject;
+    const subjectFallbackUsed = quietContext.livingGuard.matches(rawSubject);
+    const subject = subjectFallbackUsed ? base.subject : rawSubject;
+
+    const parsedWindowEndMs = Date.parse(windowEnd);
+    const upcomingMilestones = Number.isFinite(parsedWindowEndMs)
+      ? extractUpcomingMilestones({
+          people: quietContext.rawPeople,
+          events: quietContext.rawEvents,
+          privacy: siteConfig.privacy,
+          referenceYear,
+          fromDate: new Date(parsedWindowEndMs),
+          windowDays: 14,
+        })
+      : [];
+
+    return {
+      ...base,
+      subject,
+      subjectFallbackUsed,
+      upcomingMilestones,
+    };
+  }
+
   async function compileLiveDigest(
     ports: KinloomServerPorts,
     siteConfig: KinloomSiteConfig,
@@ -350,22 +763,30 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       };
     }
 
-    const snapshot = await ports.repository.loadActiveSnapshot();
-    const collections = extractCollectionsFromSnapshot(snapshot);
+    const referenceYear = resolveFeedReferenceYear(siteConfig, ports.clock);
+    const siteOrigin = options.siteOrigin ?? 'https://archive.example.org';
 
-    // Fail-closed: ALWAYS compile in 'public' mode even on private archives
-    const compiled = compileArchive({
-      mode: 'public',
-      referenceYear: ports.clock.currentYear(),
-      siteConfig,
-      people: collections.people,
-      events: collections.events,
-      places: collections.places,
-      sources: collections.sources,
-      media: collections.media,
-      narratives: collections.narratives,
-      kinship: collections.kinship,
-    });
+    if (listed.items.length === 0) {
+      const quietContext = await loadQuietWeekMilestoneContext(ports, siteConfig, referenceYear);
+      const digest = buildQuietWeekDigest(
+        siteConfig,
+        params.windowStart,
+        params.windowEnd,
+        referenceYear,
+        quietContext
+      );
+      const rendered = renderWeeklyDigestEmail(digest, {
+        siteTitle: siteConfig.site.title,
+        siteOrigin,
+        archiveMode: mode,
+        displayName: DISPLAY_NAME_PLACEHOLDER,
+        unsubscribeUrl: UNSUBSCRIBE_URL_PLACEHOLDER,
+        replyToEmail: settings.replyToEmail,
+      });
+      return { digest, rendered, settings };
+    }
+
+    const context = await loadActiveDigestContext(ports, siteConfig, referenceYear);
 
     const batchIds = [
       ...new Set(listed.items.map((r) => r.batch_id).filter((id): id is string => Boolean(id))),
@@ -377,13 +798,14 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     const previouslyIncludedBatchIds = await store.listIncludedBatchIds(batchIds);
 
     const digest = compileWeeklyDigest({
-      publicBundle: compiled.bundle,
-      rawPeople: collections.people,
-      rawEvents: collections.events,
-      rawNarratives: collections.narratives,
-      rawMedia: collections.media,
+      publicBundle: context.publicBundle,
+      rawPeople: context.rawPeople,
+      rawEvents: context.rawEvents,
+      rawNarratives: context.rawNarratives,
+      rawMedia: context.rawMedia,
+      livingGuard: context.livingGuard,
       siteConfig,
-      referenceYear: ports.clock.currentYear(),
+      referenceYear,
       revisions: listed.items,
       batchesById: batchesMap,
       windowStart: params.windowStart,
@@ -393,7 +815,6 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       previouslyIncludedBatchIds,
     });
 
-    const siteOrigin = options.siteOrigin ?? 'https://archive.example.org';
     const rendered = renderWeeklyDigestEmail(digest, {
       siteTitle: siteConfig.site.title,
       siteOrigin,
@@ -983,8 +1404,10 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             );
           }
           const store = resolveStore(ctx.pluginDb);
+          const settings = await loadSettings(ctx.ports);
           const sub = await store.getSubscriber(ctx.principal.email);
           return jsonResp({
+            enabled: settings.enabled,
             email: ctx.principal.email.toLowerCase(),
             subscribed: Boolean(sub?.subscribed && !sub.suppressed_at),
             suppressed: Boolean(sub?.suppressed_at),
@@ -1032,16 +1455,48 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         csrfExempt: true,
         handle: async (ctx: KinloomServerPluginContext) => {
           const settings = await loadSettings(ctx.ports, ctx.derivePluginSigningKey);
+          const url = new URL(ctx.request.url);
+          const archiveTitle = ctx.siteConfig.site.title || 'Family Archive';
+          const archiveHref = resolveSafeArchiveHref(options.siteOrigin, url);
+
           if (!settings.enabled) {
-            return htmlResp('<!DOCTYPE html><html lang="en"><body><h1>Not Found</h1></body></html>', 404);
+            if (prefersJson(ctx.request)) {
+              return jsonResp({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, 404, {
+                ...UNSUB_SECURITY_HEADERS,
+              });
+            }
+            return renderDigestActionHtml({
+              title: 'Weekly updates unavailable',
+              heading: 'Weekly updates unavailable',
+              message: 'Weekly Family Updates emails are not currently enabled for this archive.',
+              archiveTitle,
+              archiveHref,
+              status: 404,
+            });
           }
           if (!settings.hmacPrimary) {
-            return htmlResp(
-              '<!DOCTYPE html><html lang="en"><body><h1>Service unavailable</h1></body></html>',
-              503
-            );
+            if (prefersJson(ctx.request)) {
+              return jsonResp(
+                {
+                  error: {
+                    code: 'SERVICE_UNAVAILABLE',
+                    message: 'Unsubscribe signing key is not configured',
+                  },
+                },
+                503,
+                { ...UNSUB_SECURITY_HEADERS }
+              );
+            }
+            return renderDigestActionHtml({
+              title: 'Service unavailable',
+              heading: 'Service unavailable',
+              message:
+                'Weekly email preferences are temporarily unavailable. Please try again later or sign in to the archive.',
+              archiveTitle,
+              archiveHref,
+              status: 503,
+            });
           }
-          const url = new URL(ctx.request.url);
           const token = url.searchParams.get('token') ?? '';
           const siteOrigin = options.siteOrigin ?? url.origin;
           const verified = await verifyDigestToken({
@@ -1053,15 +1508,37 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             nowUnixSeconds: Math.floor(ctx.ports.clock.now().getTime() / 1000),
           });
           if (!verified.ok) {
-            return htmlResp(
-              '<!DOCTYPE html><html lang="en"><body><h1>Invalid or expired unsubscribe link</h1><p>Sign in to your archive account to manage email preferences.</p></body></html>',
-              400
-            );
+            if (prefersJson(ctx.request)) {
+              return jsonResp(
+                { error: { code: 'INVALID_TOKEN', message: 'Invalid or expired unsubscribe link' } },
+                400,
+                { ...UNSUB_SECURITY_HEADERS }
+              );
+            }
+            return renderDigestActionHtml({
+              title: 'Invalid or expired unsubscribe link',
+              heading: 'Invalid or expired unsubscribe link',
+              message:
+                'This unsubscribe link is invalid or has expired. Sign in to your archive account to manage your email preferences.',
+              archiveTitle,
+              archiveHref,
+              status: 400,
+            });
           }
-          return htmlResp(
-            `<!DOCTYPE html><html lang="en"><body><h1>Unsubscribe from Weekly Updates</h1><form method="POST" action="/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}"><button type="submit">Confirm Unsubscribe</button></form></body></html>`,
-            200
-          );
+          return renderDigestActionHtml({
+            title: 'Unsubscribe from Weekly Updates',
+            heading: 'Unsubscribe from Weekly Updates',
+            message:
+              'Confirm below to stop receiving Weekly Family Updates summary emails from this archive. You can turn them back on anytime.',
+            archiveTitle,
+            archiveHref,
+            status: 200,
+            form: {
+              action: `/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`,
+              submitLabel: 'Confirm Unsubscribe',
+              buttonVariant: 'primary',
+            },
+          });
         },
       },
       {
@@ -1071,12 +1548,38 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         csrfExempt: true,
         handle: async (ctx: KinloomServerPluginContext) => {
           const settings = await loadSettings(ctx.ports, ctx.derivePluginSigningKey);
+          const url = new URL(ctx.request.url);
+          const wantHtml = acceptsHtml(ctx.request);
+          const archiveTitle = ctx.siteConfig.site.title || 'Family Archive';
+          const archiveHref = resolveSafeArchiveHref(options.siteOrigin, url);
+
           if (!settings.enabled) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Weekly updates unavailable',
+                heading: 'Weekly updates unavailable',
+                message: 'Weekly Family Updates emails are not currently enabled for this archive.',
+                archiveTitle,
+                archiveHref,
+                status: 404,
+              });
+            }
             return jsonResp({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, 404, {
               ...UNSUB_SECURITY_HEADERS,
             });
           }
           if (!settings.hmacPrimary) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Service unavailable',
+                heading: 'Service unavailable',
+                message:
+                  'Weekly email preferences are temporarily unavailable. Please try again later or sign in to the archive.',
+                archiveTitle,
+                archiveHref,
+                status: 503,
+              });
+            }
             return jsonResp(
               {
                 error: {
@@ -1088,12 +1591,23 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               { ...UNSUB_SECURITY_HEADERS }
             );
           }
-          const url = new URL(ctx.request.url);
-          const token = url.searchParams.get('token') ?? '';
+          const token = await extractDigestToken(ctx.request, url);
           const ip = ctx.request.headers.get('cf-connecting-ip') ?? 'unknown';
           const nowMs = ctx.ports.clock.now().getTime();
           if (invalidTokenLimiter.isBlocked(ip, nowMs)) {
-            return jsonResp({ error: { code: 'RATE_LIMITED', message: 'Too many invalid attempts' } }, 429);
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Too many attempts',
+                heading: 'Too many attempts',
+                message: 'Please wait a few minutes before trying this unsubscribe link again.',
+                archiveTitle,
+                archiveHref,
+                status: 429,
+              });
+            }
+            return jsonResp({ error: { code: 'RATE_LIMITED', message: 'Too many invalid attempts' } }, 429, {
+              ...UNSUB_SECURITY_HEADERS,
+            });
           }
           const siteOrigin = options.siteOrigin ?? url.origin;
           const verified = await verifyDigestToken({
@@ -1106,6 +1620,17 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           });
           if (!verified.ok) {
             invalidTokenLimiter.recordFailure(ip, nowMs);
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Invalid or expired unsubscribe link',
+                heading: 'Invalid or expired unsubscribe link',
+                message:
+                  'This unsubscribe link is invalid or has expired. Sign in to your archive account to manage your email preferences.',
+                archiveTitle,
+                archiveHref,
+                status: 400,
+              });
+            }
             return jsonResp(
               { error: { code: 'INVALID_TOKEN', message: 'Invalid or expired unsubscribe token' } },
               400,
@@ -1116,6 +1641,16 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           const store = resolveStore(ctx.pluginDb);
           const existing = await store.getSubscriber(verified.claims.email);
           if (!existing) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Unsubscribed from Weekly Updates',
+                heading: 'You are unsubscribed',
+                message: 'You will no longer receive Weekly Family Updates summary emails from this archive.',
+                archiveTitle,
+                archiveHref,
+                status: 200,
+              });
+            }
             return jsonResp({ unsubscribed: true }, 200, {
               ...UNSUB_SECURITY_HEADERS,
             });
@@ -1140,6 +1675,24 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             settings.hmacPrimary
           );
 
+          if (wantHtml) {
+            return renderDigestActionHtml({
+              title: 'Unsubscribed from Weekly Updates',
+              heading: 'You are unsubscribed',
+              message:
+                'You will no longer receive Weekly Family Updates summary emails. Changed your mind? You can resubscribe below or anytime from your Account menu.',
+              archiveTitle,
+              archiveHref,
+              status: 200,
+              form: {
+                action: '/api/plugins/weekly-digest/resubscribe',
+                submitLabel: 'Resubscribe to Weekly Updates',
+                hiddenToken: resubToken,
+                buttonVariant: 'secondary',
+              },
+            });
+          }
+
           return jsonResp({ unsubscribed: true, resubscribe_token: resubToken }, 200, {
             ...UNSUB_SECURITY_HEADERS,
           });
@@ -1152,12 +1705,38 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         csrfExempt: false,
         handle: async (ctx: KinloomServerPluginContext) => {
           const settings = await loadSettings(ctx.ports, ctx.derivePluginSigningKey);
+          const url = new URL(ctx.request.url);
+          const wantHtml = acceptsHtml(ctx.request);
+          const archiveTitle = ctx.siteConfig.site.title || 'Family Archive';
+          const archiveHref = resolveSafeArchiveHref(options.siteOrigin, url);
+
           if (!settings.enabled) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Weekly updates unavailable',
+                heading: 'Weekly updates unavailable',
+                message: 'Weekly Family Updates emails are not currently enabled for this archive.',
+                archiveTitle,
+                archiveHref,
+                status: 404,
+              });
+            }
             return jsonResp({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, 404, {
               ...UNSUB_SECURITY_HEADERS,
             });
           }
           if (!settings.hmacPrimary) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Service unavailable',
+                heading: 'Service unavailable',
+                message:
+                  'Weekly email preferences are temporarily unavailable. Please try again later or sign in to the archive.',
+                archiveTitle,
+                archiveHref,
+                status: 503,
+              });
+            }
             return jsonResp(
               {
                 error: {
@@ -1169,14 +1748,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               { ...UNSUB_SECURITY_HEADERS }
             );
           }
-          const url = new URL(ctx.request.url);
-          let body: { token?: string } = {};
-          try {
-            body = (await ctx.request.json()) as { token?: string };
-          } catch {
-            body = {};
-          }
-          const token = body.token ?? url.searchParams.get('token') ?? '';
+          const token = await extractDigestToken(ctx.request, url);
           const siteOrigin = options.siteOrigin ?? url.origin;
           const nowMs = ctx.ports.clock.now().getTime();
           const verified = await verifyDigestToken({
@@ -1188,6 +1760,17 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             nowUnixSeconds: Math.floor(nowMs / 1000),
           });
           if (!verified.ok) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Invalid or expired resubscribe link',
+                heading: 'Invalid or expired resubscribe link',
+                message:
+                  'This resubscribe link is invalid or has expired. Sign in to the archive to turn Weekly Family Updates back on.',
+                archiveTitle,
+                archiveHref,
+                status: 400,
+              });
+            }
             return jsonResp(
               { error: { code: 'INVALID_TOKEN', message: 'Invalid or expired resubscribe token' } },
               400,
@@ -1198,6 +1781,17 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           const store = resolveStore(ctx.pluginDb);
           const existing = await store.getSubscriber(verified.claims.email);
           if (existing?.suppressed_at) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Email delivery paused',
+                heading: 'Email delivery paused',
+                message:
+                  'Weekly emails are paused for your address because a previous delivery bounced or was reported.',
+                archiveTitle,
+                archiveHref,
+                status: 403,
+              });
+            }
             return jsonResp(
               {
                 error: {
@@ -1210,6 +1804,17 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             );
           }
           if (existing && existing.subscription_nonce !== verified.claims.subscriptionNonce) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Resubscribe link already used',
+                heading: 'This link was already used',
+                message:
+                  'Your weekly email preference has already been updated. Sign in to the archive anytime to review your settings.',
+                archiveTitle,
+                archiveHref,
+                status: 409,
+              });
+            }
             return jsonResp(
               { error: { code: 'TOKEN_REPLAYED', message: 'Resubscribe token was already used' } },
               409,
@@ -1220,6 +1825,16 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           const activeUsers = await ctx.ports.repository.listUsers();
           const isActive = activeUsers.some((u) => u.email.trim().toLowerCase() === verified.claims.email);
           if (!isActive) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Active archive membership required',
+                heading: 'Active archive membership required',
+                message: 'Weekly Family Updates are available to active archive members.',
+                archiveTitle,
+                archiveHref,
+                status: 403,
+              });
+            }
             return jsonResp(
               { error: { code: 'FORBIDDEN', message: 'Active archive membership required' } },
               403,
@@ -1234,6 +1849,18 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             bumpNonce: true,
             nowIso: ctx.ports.clock.nowIso(),
           });
+
+          if (wantHtml) {
+            return renderDigestActionHtml({
+              title: 'Subscribed to Weekly Updates',
+              heading: 'You are resubscribed',
+              message:
+                'Weekly Family Updates summary emails are turned back on for your account. You can change this preference anytime in your Account menu.',
+              archiveTitle,
+              archiveHref,
+              status: 200,
+            });
+          }
 
           return jsonResp({ subscribed: true }, 200, { ...UNSUB_SECURITY_HEADERS });
         },

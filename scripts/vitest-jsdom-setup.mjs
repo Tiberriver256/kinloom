@@ -4,6 +4,7 @@ import { afterAll, afterEach, vi } from 'vitest';
 
 const ORIGINAL_FETCH = globalThis.fetch;
 const PENDING_DYNAMIC_IMPORTS_KEY = Symbol.for('kinloom.pendingDynamicImports');
+const PENDING_OBJECT_URL_REVOCATIONS_KEY = Symbol.for('kinloom.pendingObjectUrlRevocations');
 const WIDTH_CLAUSE_RE = /^\(\s*(min|max)-width\s*:\s*(\d+(?:\.\d+)?)px\s*\)$/i;
 const DESKTOP_CAPABILITY_CLAUSES = new Set(['(hover: hover)', '(pointer: fine)']);
 
@@ -75,6 +76,17 @@ async function flushPendingDynamicImports() {
   while (pending.size > 0) {
     await Promise.allSettled([...pending]);
   }
+}
+
+function clearPendingObjectUrlRevocations() {
+  const pending = globalThis[PENDING_OBJECT_URL_REVOCATIONS_KEY];
+  if (!(pending instanceof Set)) {
+    return;
+  }
+  for (const timerId of pending) {
+    clearTimeout(timerId);
+  }
+  pending.clear();
 }
 
 /**
@@ -209,6 +221,7 @@ const SNAPSHOTS = [
 
 afterEach(async () => {
   await flushPendingDynamicImports();
+  clearPendingObjectUrlRevocations();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -259,8 +272,10 @@ afterEach(async () => {
     document.title = '';
   }
   await flushPendingDynamicImports();
+  clearPendingObjectUrlRevocations();
 });
 
 afterAll(async () => {
   await flushPendingDynamicImports();
+  clearPendingObjectUrlRevocations();
 });

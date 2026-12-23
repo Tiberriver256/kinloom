@@ -11,15 +11,16 @@ Kinloom (`Tiberriver256/kinloom`, the open-source, privacy-first, local-first co
 
 Use this guide to understand access scopes, choose between Cloudflare Custom Domains and Worker Routes, execute an emergency lockdown if a link is shared by mistake, enforce the living-person privacy fence, and keep sensitive credentials out of the wiki.
 
-<!-- kinloom-section id=privacy-by-default kind=permissions keywords=privacy-by-default,archive_mode,roles,rbac,anonymous,invite_viewer,editor,admin,agent,tokens -->
+<!-- kinloom-section id=privacy-by-default kind=permissions keywords=privacy-by-default,archive_mode,roles,rbac,anonymous,invite_viewer,viewer,editor,admin,agent,tokens -->
 ## Privacy-by-default architecture and roles
 
-Every HTTP request resolves to one `CallerPrincipal` in `packages/server/src/http/authMiddleware.ts`. In default `ARCHIVE_MODE=private` deployments, anonymous requests are denied before archive data is returned. Read-only family visitors (`invite_viewer`) can browse the archive without editing records, while enrolled `editor` accounts can edit entities and upload compliant media. Regardless of mode, `@kinloom/core` enforces the living-person privacy filter (`resolveEffectiveLiving` in `packages/core/src/privacy/policy.ts`) across web views, API responses, Open Graph tags, and exports.
+Every HTTP request resolves to one `CallerPrincipal` in `packages/server/src/http/authMiddleware.ts`. In default `ARCHIVE_MODE=private` deployments, anonymous requests are denied before archive data is returned. Read-only family guests (`invite_viewer`) and enrolled `viewer` accounts can browse the archive without editing records, while enrolled `editor` accounts can edit entities and upload compliant media. Regardless of mode, `@kinloom/core` enforces the living-person privacy filter (`resolveEffectiveLiving` in `packages/core/src/privacy/policy.ts`) across web views, API responses, Open Graph tags, and exports.
 
 | Principal / role | Auth mechanism | Read archive | Edit entities and upload media | Batch writes | Raw exports | Admin routes | Description |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `anonymous` | None | Only when `ARCHIVE_MODE=public` | No (`401`) | No (`401`) | No (`401`) | No (`401`) | Unauthenticated browser or crawler visitor. |
 | `invite_viewer` | Signed cookie from active invite link | Yes (re-checked per request) | No (`403`) | No (`403`) | No (`403`) | No (`403`) | Read-only family guest using `/api/auth/invite/TOKEN`. |
+| `user` (`viewer`) | Signed cookie via Google OAuth or magic link | Yes | No (`403`) | No (`403`) | No (`403`) | No (`403`) | Enrolled read-only family member who reads archives, posts Talk discussions, and mints personal calendar and podcast tokens; entity writes return HTTP `403`. |
 | `user` (`editor`) | Signed cookie via Google OAuth or magic link | Yes | Yes | No (`403`) | No (`403`) | No (`403`) | Family contributor who edits records, uploads media, and posts Talk notes. |
 | `user` (`admin`) | Signed cookie via Google OAuth or magic link | Yes | Yes | Yes | Yes | Yes | Archive steward with full access to `/api/admin/*` and backups. |
 | `agent` (`read_backup`) | `Authorization: Bearer klm_...` (SHA-256 hash) | Yes | No (`403`) | No (`403`) | Yes | No (`403`) | Automation token for nightly YAML exports and `kinloom reconcile`. |
@@ -71,9 +72,9 @@ Manage invites, member accounts, and agent tokens in `/admin` (backed by `/api/a
 
 ### Enroll editors and promote admins
 
-You can enroll editors in two ways:
+You can enroll family members in two ways:
 
-- **Direct enrollment in `/admin`:** Go to **Members**, enter the person's email address (for example `alex@example.com`), display name (`Alex Garcia`), and role (`editor` or `admin`), and select **Add member**. They can then sign in via Google OAuth or magic link.
+- **Direct enrollment in `/admin`:** Go to **Members**, enter the person's email address (for example `alex@example.com`), display name (`Alex Garcia`), and role (`viewer`, `editor`, or `admin`; `/admin` defaults new members to `viewer`), and select **Add member**. They can then sign in via Google OAuth or magic link.
 - **Self-enrollment via an active family invite:** A relative who opens an active invite link and signs in with Google OAuth or a magic link enrolls automatically as an `editor`. Invited sign-ins never auto-enroll as `admin`.
 
 ### Rotate and revoke agent tokens
@@ -154,7 +155,7 @@ Generate a fresh 32-byte secret and update the Worker secret whenever you suspec
 openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET
 ```
 
-Rotating `SESSION_SECRET` immediately invalidates every active browser session cookie (`__Host-kinloom_session`) and in-flight OAuth cookie (`__Host-kinloom_oauth`). Signed-in members sign in again; agent bearer tokens in D1 are unaffected because they authenticate by SHA-256 hash. To rotate `SESSION_SECRET` without breaking existing personal calendar subscriptions, set `SESSION_SECRET_PREVIOUS` to the outgoing secret during the transition window.
+Rotating `SESSION_SECRET` immediately invalidates every active browser session cookie (`__Host-kinloom_session`) and in-flight OAuth cookie (`__Host-kinloom_oauth`). Signed-in members sign in again; agent bearer tokens in D1 are unaffected because they authenticate by SHA-256 hash. To rotate `SESSION_SECRET` without breaking existing personal calendar or podcast subscriptions, set `SESSION_SECRET_PREVIOUS` to the outgoing secret during the transition window.
 
 ### Built-in ICS calendar feeds and encrypted feed tokens
 
@@ -165,6 +166,15 @@ Server-hosted Kinloom archives expose three built-in calendar routes under `/api
 - `POST /api/calendar/token/rotate`: Increments `users.calendar_token_nonce` (added in D1 migration `packages/worker/migrations/0013_user_calendar_token_nonce.sql`) and issues a fresh encrypted token, immediately revoking all previously issued links with HTTP `401`. Deleting a member account in `/admin` also revokes their calendar token immediately.
 
 Private-archive invite-only viewers (`invite_viewer`) cannot mint personal calendar tokens and must sign in with an enrolled member account to subscribe. Static site deployments do not expose `/api/calendar/*`; instead, they show **Export Calendar (.ics)** to generate a living-redacted `.ics` file locally in the browser.
+
+### Built-in podcast feeds and encrypted feed tokens
+
+Server-hosted Kinloom archives expose eight built-in podcast routes under `/api/podcast/*` (`token`, `token/rotate`, `feed.xml`, `artwork.png`, `audio/*`, `image/*`, `chapters/:episodeId.json`, and `transcript/:episodeId.(vtt|txt)`). Every route sets `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`, and `feed.xml` always emits `<podcast:locked>yes</podcast:locked>` and `<itunes:block>yes</itunes:block>`.
+
+- **Encrypted token lifecycle:** Signed-in `user` accounts (`viewer`+) mint AES-256-GCM encrypted tokens (`v1.<base64url>`) at `GET /api/podcast/token` and revoke prior links immediately via `POST /api/podcast/token/rotate`, which increments `users.podcast_token_nonce` (D1 migration `packages/worker/migrations/0016_user_podcast_token_nonce.sql`). Temporary `invite_viewer` sessions receive HTTP `403`.
+- **Fail-closed living-person privacy:** In both `'public'` and `'private'` modes, narratives and documentaries linked to living people are excluded, generated titles, descriptions, chapter titles, and transcripts scrub living names, and `isMediaBlobLinkedToLiving` strips living-linked episode and chapter artwork. Spoken audio files are not automatically redubbed.
+
+See [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md) for the complete HTTP contract, caching headers, and R2 enclosure hydration rules.
 
 ### Default HTTP security headers and Content Security Policy
 
@@ -189,6 +199,7 @@ If you discover a security or privacy vulnerability in Kinloom itself, report it
 - [Operate, back up, and upgrade a Kinloom archive](./operations.md)
 - [Automatic updates, Admin Panel upgrades, and rollback](./automatic-updates.md)
 - [Troubleshoot a Kinloom archive](./troubleshooting.md)
+- [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md)
 - [Cloudflare Workers observability](../observability.md)
 
 ## Troubleshooting

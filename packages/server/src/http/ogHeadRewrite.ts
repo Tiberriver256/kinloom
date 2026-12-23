@@ -6,19 +6,25 @@ import {
   type CallerPrincipal,
   type Clock,
   escapeXml,
+  extractCollectionsFromEntityRows,
+  extractPodcastEpisodes,
   isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
+  type OgBookMetadataInput,
+  type OgKinshipMetadataInput,
   type OgRecipeMetadataInput,
   type OgRouteDescriptor,
   type OgStoryMetadataInput,
   type Place,
+  type PodcastEpisode,
   type RawPerson,
   type RouteOgMetadata,
   renderJsonLdScriptTag,
   resolveBrandSpec,
   resolveRouteOgMetadata,
   resolveSeoCanonicalOrigin,
+  type SeoBookJsonLdInput,
   type SeoRecipeJsonLdInput,
   type SeoStoryJsonLdInput,
 } from '@kinloom/core';
@@ -29,12 +35,15 @@ import {
   type OgEntityStore,
   resolvePluginOgContentForRoute,
   resolveSafeStoryForOg,
+  sanitizeOgBookFormat,
+  sanitizeOgBookVolume,
   sanitizeOgBranchValue,
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
+import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
 import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
@@ -187,6 +196,18 @@ function isCanonicalLinkTag(tagLower: string): boolean {
   return rel.trim().split(/\s+/).includes('canonical');
 }
 
+function isRssAlternateLinkTag(tagLower: string): boolean {
+  const attrs = parseTagAttributesLower(tagLower, 5);
+  const rel = attrs.get('rel');
+  const typeAttr = attrs.get('type');
+  if (!rel || !typeAttr) {
+    return false;
+  }
+  const relTokens = rel.trim().split(/\s+/);
+  const mime = typeAttr.split(';', 1)[0]?.trim() ?? '';
+  return relTokens.includes('alternate') && mime === 'application/rss+xml';
+}
+
 function isJsonLdScriptTag(tagLower: string): boolean {
   const attrs = parseTagAttributesLower(tagLower, 7);
   const typeAttr = attrs.get('type');
@@ -243,7 +264,8 @@ function stripExistingOgAndTitleTags(innerHead: string): string {
         search = lt + 5;
         continue;
       }
-      if (isCanonicalLinkTag(lower.slice(lt, tagGt + 1))) {
+      const tagSlice = lower.slice(lt, tagGt + 1);
+      if (isCanonicalLinkTag(tagSlice) || isRssAlternateLinkTag(tagSlice)) {
         removeEnd = tagGt + 1;
       } else {
         search = tagGt + 1;
@@ -403,7 +425,16 @@ export function parseOgHtmlRoute(
     return { kind: 'recipes' };
   }
   if (clean === '/books') {
-    return { kind: 'books' };
+    const format = sanitizeOgBookFormat(searchParams?.get('format'));
+    const volume = sanitizeOgBookVolume(searchParams?.get('volume'));
+    return {
+      kind: 'books',
+      ...(format ? { format } : {}),
+      ...(volume !== undefined ? { volume } : {}),
+    };
+  }
+  if (clean === '/podcast') {
+    return { kind: 'podcast' };
   }
 
   const segments = clean.split('/').filter(Boolean);
@@ -460,9 +491,17 @@ function buildCanonicalQueryString(
     if (route.era) params.set('era', route.era);
   } else if (route.kind === 'evidence') {
     if (route.tab) params.set('tab', route.tab);
+  } else if (route.kind === 'books') {
+    if (route.format) params.set('format', route.format);
+    if (route.volume !== undefined) params.set('volume', String(route.volume));
   }
   const qs = params.toString();
   return qs ? `?${qs}` : '';
+}
+
+export interface RssFeedDiscoveryLink {
+  readonly href: string;
+  readonly title: string;
 }
 
 export function renderRouteOgHeadTags(params: {
@@ -471,19 +510,27 @@ export function renderRouteOgHeadTags(params: {
   readonly canonicalUrl: string;
   readonly absoluteImageUrl: string;
   readonly jsonLd?: Record<string, unknown> | null | undefined;
+  readonly rssFeed?: RssFeedDiscoveryLink | null | undefined;
 }): string {
-  const { metadata, siteName, canonicalUrl, absoluteImageUrl, jsonLd } = params;
+  const { metadata, siteName, canonicalUrl, absoluteImageUrl, jsonLd, rssFeed } = params;
   const title = escapeXml(metadata.title);
   const description = escapeXml(metadata.description);
   const escapedSiteName = escapeXml(siteName);
   const escapedUrl = escapeXml(canonicalUrl);
   const escapedImage = escapeXml(absoluteImageUrl);
   const escapedAlt = escapeXml(metadata.imageAlt);
+  const rssHref = !metadata.redacted ? rssFeed?.href.trim() : '';
+  const rssTitle = rssFeed?.title.trim() || `${siteName} Podcast`;
 
   const lines = [
     `    <title>${title}</title>`,
     `    <meta name="description" content="${description}" />`,
     `    <link rel="canonical" href="${escapedUrl}" />`,
+    ...(rssHref
+      ? [
+          `    <link rel="alternate" type="application/rss+xml" title="${escapeXml(rssTitle)}" href="${escapeXml(rssHref)}" />`,
+        ]
+      : []),
     `    <meta property="og:site_name" content="${escapedSiteName}" />`,
     `    <meta property="og:title" content="${title}" />`,
     `    <meta property="og:description" content="${description}" />`,
@@ -553,6 +600,31 @@ function buildAuthorizedOgImageUrl(canonicalOrigin: string, imagePath: string, o
     return appendOgPreviewKeyToUrl(absoluteUrl, ogKey);
   }
   return absoluteUrl;
+}
+
+async function loadPublicPodcastEpisodesForSeo(params: {
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear: number;
+}): Promise<readonly PodcastEpisode[]> {
+  const { entityStore, siteConfig, referenceYear } = params;
+  const entityTypes = ['person', 'narrative'] as const;
+  const entities =
+    typeof entityStore.loadActiveEntitiesByTypes === 'function'
+      ? (await entityStore.loadActiveEntitiesByTypes(entityTypes)).entities
+      : typeof entityStore.loadActiveSnapshot === 'function'
+        ? (await entityStore.loadActiveSnapshot()).entities
+        : null;
+  if (!entities) {
+    return [];
+  }
+  const collections = extractCollectionsFromEntityRows(entities, entityTypes);
+  return extractPodcastEpisodes({
+    people: collections.people,
+    narratives: collections.narratives,
+    privacy: siteConfig.privacy,
+    referenceYear,
+  });
 }
 
 function resolveCanonicalOrigin(canonicalUrl: string | null, fallbackOrigin: string): string {
@@ -642,8 +714,10 @@ export async function resolveRouteHeadTagsBlock(params: {
             focusPerson: resolved.focusPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
+            kinship: resolved.kinship ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
+            book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
@@ -720,8 +794,10 @@ export async function resolveRouteHeadTagsBlock(params: {
             focusPerson: resolved.focusPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
+            kinship: resolved.kinship ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
+            book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
@@ -756,6 +832,14 @@ export async function resolveRouteHeadTagsBlock(params: {
     });
   }
 
+  const publicRssFeed: RssFeedDiscoveryLink | null =
+    mode === 'public'
+      ? {
+          href: toAbsoluteOriginUrl(canonicalOrigin, '/api/podcast/feed.xml'),
+          title: `${siteConfig.site.title.trim() || spec.siteName} Podcast`,
+        }
+      : null;
+
   if (!route) {
     const genericMeta = resolveRouteOgMetadata({
       siteConfig,
@@ -768,6 +852,7 @@ export async function resolveRouteHeadTagsBlock(params: {
       siteName: spec.siteName,
       canonicalUrl: unmappedCanonicalUrl,
       absoluteImageUrl: unmappedImageUrl,
+      rssFeed: publicRssFeed,
       jsonLd: buildRouteJsonLd({
         siteConfig,
         route: { kind: 'site' },
@@ -782,10 +867,15 @@ export async function resolveRouteHeadTagsBlock(params: {
   let focusPerson: RawPerson | null = null;
   let fromPerson: RawPerson | null = null;
   let toPerson: RawPerson | null = null;
+  let kinship: OgKinshipMetadataInput | null = null;
   let story: OgStoryMetadataInput | null = null;
   let storyJsonLd: SeoStoryJsonLdInput | null = null;
   let recipe: OgRecipeMetadataInput | null = null;
   let recipeJsonLd: SeoRecipeJsonLdInput | null = null;
+  let book: OgBookMetadataInput | null = null;
+  let bookJsonLd: SeoBookJsonLdInput | null = null;
+  let effectiveRoute: OgRouteDescriptor = route;
+  let podcastEpisodes: readonly PodcastEpisode[] | null = null;
 
   if (route.kind === 'person' && route.id) {
     person = await lookupOgPersonEntity(entityStore, route.id);
@@ -798,6 +888,20 @@ export async function resolveRouteHeadTagsBlock(params: {
       route.from ? lookupOgPersonEntity(entityStore, route.from) : Promise.resolve(null),
       route.to ? lookupOgPersonEntity(entityStore, route.to) : Promise.resolve(null),
     ]);
+    if (
+      fromPerson &&
+      toPerson &&
+      !isOgPersonRedacted(fromPerson, siteConfig.privacy, refYear) &&
+      !isOgPersonRedacted(toPerson, siteConfig.privacy, refYear)
+    ) {
+      kinship = await resolveKinshipOgSummary({
+        fromPerson,
+        toPerson,
+        entityStore,
+        siteConfig,
+        refYear,
+      });
+    }
   } else if (route.kind === 'map') {
     [person, place] = await Promise.all([
       route.person ? lookupOgPersonEntity(entityStore, route.person) : Promise.resolve(null),
@@ -884,22 +988,56 @@ export async function resolveRouteHeadTagsBlock(params: {
         };
       }
     }
+  } else if (route.kind === 'books') {
+    const resolvedBook = await resolvePluginOgContentForRoute({
+      kind: 'books',
+      slug: 'books',
+      format: route.format,
+      volume: route.volume,
+      canonicalUrl: buildCanonicalRouteUrl(canonicalOrigin, '/books'),
+      plugins,
+      ports,
+      siteConfig,
+      mode,
+      clock,
+    });
+    if (resolvedBook?.bookMetadata && resolvedBook.bookMetadata.edition !== 'private') {
+      book = resolvedBook.bookMetadata;
+      bookJsonLd = resolvedBook.bookJsonLd ?? null;
+      const maxBound =
+        book.selectedFormatTotalVolumes ??
+        (route.format === 'epub' ? (book.epubTotalVolumes ?? book.totalVolumes) : book.totalVolumes);
+      const boundedVolume = sanitizeOgBookVolume(route.volume, maxBound);
+      effectiveRoute = {
+        kind: 'books',
+        ...(route.format ? { format: route.format } : {}),
+        ...(boundedVolume !== undefined ? { volume: boundedVolume } : {}),
+      };
+    }
+  } else if (route.kind === 'podcast' && mode === 'public') {
+    podcastEpisodes = await loadPublicPodcastEpisodesForSeo({
+      entityStore,
+      siteConfig,
+      referenceYear: refYear ?? new Date().getUTCFullYear(),
+    });
   }
 
   const metadata = resolveRouteOgMetadata({
     siteConfig,
-    route,
+    route: effectiveRoute,
     person,
     place,
     focusPerson,
     fromPerson,
     toPerson,
+    kinship,
     story,
     recipe,
+    book,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
   });
 
-  const canonicalQuery = buildCanonicalQueryString(route, metadata.redacted, {
+  const canonicalQuery = buildCanonicalQueryString(effectiveRoute, metadata.redacted, {
     focusResolved: Boolean(focusPerson),
     mapPersonResolved: Boolean(person),
     mapPlaceResolved: Boolean(place),
@@ -909,12 +1047,17 @@ export async function resolveRouteHeadTagsBlock(params: {
   const absoluteImageUrl = toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath);
   const jsonLd = buildRouteJsonLd({
     siteConfig,
-    route,
+    route: effectiveRoute,
     canonicalUrl,
     person,
     place,
     recipe: recipeJsonLd,
     story: storyJsonLd,
+    book: bookJsonLd,
+    ...(podcastEpisodes ? { podcastEpisodes } : {}),
+    ...(route.kind === 'podcast' && mode === 'public'
+      ? { podcastWebFeedUrl: buildCanonicalRouteUrl(canonicalOrigin, '/api/podcast/feed.xml') }
+      : {}),
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
     imageUrl: absoluteImageUrl,
   });
@@ -924,6 +1067,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     siteName: spec.siteName,
     canonicalUrl,
     absoluteImageUrl,
+    rssFeed: metadata.redacted ? null : publicRssFeed,
     jsonLd,
   });
 }

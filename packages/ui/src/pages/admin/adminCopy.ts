@@ -1,7 +1,7 @@
 import type { HealthCheckStatus, PluginRuntimeStatus } from '@kinloom/core';
+import type { WeeklyDigestCronStatus, WeeklyDigestDeliveryProvider } from '../../lib/weeklyDigestModel.js';
 
-export type WeeklyDigestDeliveryProvider = 'resend' | 'cloudflare_email';
-export type WeeklyDigestCronStatus = 'active' | 'awaiting_first_tick';
+export type { WeeklyDigestCronStatus, WeeklyDigestDeliveryProvider };
 
 const DIGEST_DELIVERY_PROVIDER_LABELS = new Map<string, string>(
   Object.entries({

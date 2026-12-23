@@ -452,11 +452,80 @@ describe('brandkit core primitives', () => {
       description: 'Read or download archival family book editions for Alder Family Archive.',
       imagePath: '/og/books.png',
       imageAlt: 'Family Book — Alder Family Archive',
+      ogType: 'book',
+      redacted: false,
+    });
+    const publishedBookOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'books', format: 'portrait-pdf', volume: 2 },
+      book: {
+        edition: 'public',
+        totalPeople: 42,
+        totalVolumes: 2,
+        pageCount: 280,
+        formats: [
+          { format: 'portrait-pdf', label: 'Portrait Print PDF', totalVolumes: 2, pageCount: 280 },
+          { format: 'epub', label: 'Kindle / E-Reader (EPUB)', totalVolumes: 1 },
+        ],
+        selectedVolumePageCount: 140,
+        selectedFormatTotalVolumes: 2,
+      },
+    });
+    expect(publishedBookOg).toEqual({
+      title: 'Volume 2 — Portrait Print PDF — Family Book | Alder Family Archive',
+      description:
+        'Read or download Volume 2 in Portrait Print PDF (140 pages, 42 ancestors) from the Alder Family Archive Family Book.',
+      imagePath: '/og/books.png?format=portrait-pdf&volume=2',
+      imageAlt: 'Volume 2 — Portrait Print PDF — Family Book — Alder Family Archive',
+      ogType: 'book',
+      redacted: false,
+    });
+
+    // Out-of-bounds volume is dropped when book bounds are known, and private edition metadata is suppressed
+    const outOfBoundsBookOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'books', format: 'epub', volume: 9 },
+      book: {
+        edition: 'public',
+        totalPeople: 42,
+        totalVolumes: 2,
+        epubTotalVolumes: 1,
+        formats: [{ format: 'epub', label: 'Kindle / E-Reader (EPUB)', totalVolumes: 1 }],
+      },
+    });
+    expect(outOfBoundsBookOg.imagePath).toBe('/og/books.png?format=epub');
+    expect(outOfBoundsBookOg.title).toBe('Kindle / E-Reader (EPUB) — Family Book | Alder Family Archive');
+    expect(outOfBoundsBookOg.ogType).toBe('book');
+
+    const privateBookOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'books' },
+      book: {
+        edition: 'private',
+        totalPeople: 99,
+        totalVolumes: 4,
+        pageCount: 512,
+      },
+    });
+    expect(privateBookOg.description).toBe(
+      'Read or download archival family book editions for Alder Family Archive.'
+    );
+    expect(privateBookOg.description).not.toContain('99');
+    expect(privateBookOg.ogType).toBe('book');
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'books' } }).imagePath).toBe(
+      '/og/books.png'
+    );
+    const podcastOg = resolveRouteOgMetadata({ siteConfig: config, route: 'podcast' });
+    expect(podcastOg).toEqual({
+      title: 'Family Podcast | Alder Family Archive',
+      description: 'Listen to narrated biographies and family stories from Alder Family Archive.',
+      imagePath: '/og/podcast.png',
+      imageAlt: 'Family Podcast — Alder Family Archive',
       ogType: 'website',
       redacted: false,
     });
-    expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'books' } }).imagePath).toBe(
-      '/og/books.png'
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'podcast' } }).imagePath).toBe(
+      '/og/podcast.png'
     );
     expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'site' } }).imagePath).toBe(
       '/og/site.png'
@@ -467,6 +536,9 @@ describe('brandkit core primitives', () => {
       '/og-default.png'
     );
     expect(resolveRouteOgMetadata({ siteConfig: staticConfig, route: 'books' }).imagePath).toBe(
+      '/og-default.png'
+    );
+    expect(resolveRouteOgMetadata({ siteConfig: staticConfig, route: 'podcast' }).imagePath).toBe(
       '/og-default.png'
     );
     expect(resolveRouteOgMetadata({ siteConfig: staticConfig, person: livingPerson }).imagePath).toBe(
@@ -991,5 +1063,188 @@ describe('brandkit core primitives', () => {
     expect(svg).toContain('…');
     expect(svg).not.toContain(',…');
     expect(elapsedMs).toBeLessThan(1000);
+  });
+
+  it('emits relationship-aware kinship OG metadata with MRCA/via connector, step count, overlap, and living redaction', () => {
+    const config = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_TEST' },
+      brand: { dynamicOg: true },
+    });
+    const ancestorA = {
+      id: 'per_a',
+      slug: 'arthur-alder',
+      full_name: 'Arthur Alder (1744)',
+      given_name: 'Arthur',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M' as const,
+      is_living: false,
+      lineage_group: 'ancestor' as const,
+      birth_edtf: '1744',
+      death_edtf: '1786',
+      portrait_url: null,
+    };
+    const ancestorB = {
+      id: 'per_b',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F' as const,
+      is_living: false,
+      lineage_group: 'ancestor' as const,
+      birth_edtf: '1809',
+      death_edtf: '1865',
+      portrait_url: null,
+    };
+    const livingPerson = {
+      id: 'per_living',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'U' as const,
+      is_living: true,
+      lineage_group: 'descendant' as const,
+      birth_edtf: '1992',
+      death_edtf: '',
+      portrait_url: null,
+    };
+
+    const mrcaMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'kinship', from: ancestorA.slug, to: ancestorB.slug },
+      fromPerson: ancestorA,
+      toPerson: ancestorB,
+      kinship: {
+        headline: 'Arthur Alder (1744) is the 1st Cousin of Clara Alder',
+        connected: true,
+        stepCount: 4,
+        relationshipLabel: '1st Cousin of',
+        commonAncestorName: 'Elias Alder',
+        connectorKind: 'mrca',
+        overlapYears: { start: 1809, end: 1825, durationYears: 16 },
+        lifespanSpan: '1744–1865',
+      },
+    });
+    expect(mrcaMeta.redacted).toBe(false);
+    expect(mrcaMeta.title).toBe(
+      'Arthur Alder (1744) is the 1st Cousin of Clara Alder | Alder Family Archive'
+    );
+    expect(mrcaMeta.description).toContain('Common ancestor: Elias Alder');
+    expect(mrcaMeta.description).toContain('4 steps');
+    expect(mrcaMeta.description).toContain('16 yrs lifespan overlap (1809–1825)');
+
+    const viaMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'kinship', from: ancestorA.slug, to: ancestorB.slug },
+      fromPerson: ancestorA,
+      toPerson: ancestorB,
+      kinship: {
+        headline: 'Arthur Alder (1744) is the Grandparent of Clara Alder',
+        connected: true,
+        stepCount: 2,
+        relationshipLabel: 'Grandparent of',
+        commonAncestorName: 'Thomas Alder',
+        connectorKind: 'via',
+        overlapYears: null,
+        lifespanSpan: '1744–1865',
+      },
+    });
+    expect(viaMeta.description).toContain('Connected via Thomas Alder');
+    expect(viaMeta.description).toContain('2 steps');
+    expect(viaMeta.description).toContain('No lifespan overlap');
+
+    const redactedIntermediateMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'kinship', from: ancestorA.slug, to: ancestorB.slug },
+      fromPerson: ancestorA,
+      toPerson: ancestorB,
+      kinship: {
+        headline: 'Arthur Alder (1744) is the Grandparent of Clara Alder',
+        connected: true,
+        stepCount: 2,
+        relationshipLabel: 'Grandparent of',
+        commonAncestorName: null,
+        connectorKind: null,
+        overlapYears: null,
+      },
+    });
+    expect(redactedIntermediateMeta.title).toContain('Grandparent of Clara Alder');
+    expect(redactedIntermediateMeta.description).not.toContain('Common ancestor');
+    expect(redactedIntermediateMeta.description).not.toContain('Connected via');
+
+    const unconnectedMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'kinship', from: ancestorA.slug, to: ancestorB.slug },
+      fromPerson: ancestorA,
+      toPerson: ancestorB,
+      kinship: {
+        connected: false,
+        stepCount: 0,
+        overlapYears: null,
+      },
+    });
+    expect(unconnectedMeta.title).toBe('Arthur Alder (1744) & Clara Alder — Kinship | Alder Family Archive');
+    expect(unconnectedMeta.description).toContain('No documented kinship path');
+
+    const livingMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'kinship', from: ancestorA.slug, to: livingPerson.slug },
+      fromPerson: ancestorA,
+      toPerson: livingPerson,
+      kinship: {
+        headline: 'Should never appear',
+        connected: true,
+        stepCount: 1,
+      },
+    });
+    expect(livingMeta.redacted).toBe(true);
+    expect(livingMeta.title).toBe('Kinship Finder | Alder Family Archive');
+    expect(livingMeta.title).not.toContain('Sidney');
+    expect(livingMeta.imagePath).toBe('/og/kinship.png');
+  });
+
+  it('renders dual-portrait, single-portrait + monogram, and dual-monogram kinship OG cards cleanly', () => {
+    const pngDataUri =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=';
+
+    const dualPortraitSvg = renderOgCardSvg({
+      kicker: 'ALDER FAMILY ARCHIVE · KINSHIP FINDER',
+      title: 'Arthur Alder is the Grandparent of Clara Alder',
+      subtitle: 'Connected via Thomas Alder · 2 steps',
+      metadataLine: 'No lifespan overlap · 1744–1865',
+      kinshipPortraits: [
+        { initials: 'AA', portraitDataUri: pngDataUri },
+        { initials: 'CA', portraitDataUri: pngDataUri },
+      ],
+    });
+    expect(dualPortraitSvg).toContain('id="kl-kinship-clip-0"');
+    expect(dualPortraitSvg).toContain('id="kl-kinship-clip-1"');
+    expect((dualPortraitSvg.match(/<image /g) ?? []).length).toBe(2);
+
+    const mixedSvg = renderOgCardSvg({
+      kicker: 'ALDER FAMILY ARCHIVE · KINSHIP FINDER',
+      title: 'Arthur Alder is the Grandparent of Clara Alder',
+      subtitle: 'Connected via Thomas Alder · 2 steps',
+      kinshipPortraits: [{ initials: 'AA' }, { initials: 'CA', portraitDataUri: pngDataUri }],
+    });
+    expect(mixedSvg).not.toContain('id="kl-kinship-clip-0"');
+    expect(mixedSvg).toContain('id="kl-kinship-clip-1"');
+    expect((mixedSvg.match(/<image /g) ?? []).length).toBe(1);
+    expect(mixedSvg).toContain('>AA<');
+
+    const monogramOnlySvg = renderOgCardSvg({
+      kicker: 'ALDER FAMILY ARCHIVE · KINSHIP FINDER',
+      title: 'Arthur Alder is the Grandparent of Clara Alder',
+      subtitle: '2 steps',
+      surface: 'navy',
+      kinshipPortraits: [{ initials: 'AA' }, { initials: 'CA' }],
+    });
+    expect(monogramOnlySvg).not.toContain('<image ');
+    expect(monogramOnlySvg).toContain('>AA<');
+    expect(monogramOnlySvg).toContain('>CA<');
   });
 });
