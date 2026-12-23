@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { asRevisionId, type EntityReadStore } from '@kinloom/core';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
 import { sha256Hex } from '../crypto.js';
 import { createKinloomServer, createWorkersObservabilityPlugin, signSessionToken } from '../index.js';
@@ -8,7 +9,12 @@ import {
   createSyntheticSiteConfig,
 } from '../testing/adapterContractSuite.js';
 import { computeCrc32, stripImageMetadata } from './imageMetadataStripper.js';
-import { MediaService, type MediaUploadRejectionInfo, parseHttpByteRangeSpec } from './mediaService.js';
+import {
+  findMediaBlobsLinkedToLiving,
+  MediaService,
+  type MediaUploadRejectionInfo,
+  parseHttpByteRangeSpec,
+} from './mediaService.js';
 import { WikiWriteService } from './wikiWriteService.js';
 
 const ORIGIN = CONTRACT_TEST_ORIGIN;
@@ -960,5 +966,135 @@ describe('MediaService core upload EXIF/metadata stripping', () => {
     await expect(minimalStubService.getMedia({ key: 'stub.bin', rangeHeader: 'bytes=0-1' })).rejects.toThrow(
       'Synthetic R2 500'
     );
+  });
+
+  it('findMediaBlobsLinkedToLiving uses batch lookup when available and falls back safely for InMemory and minimal stubs', async () => {
+    // 1. Batch delegation when repository implements findMediaUrlsLinkedToLiving
+    const batchSpy = vi.fn(async (urls: readonly string[]) => {
+      return new Set(urls.filter((u) => u.includes('living')));
+    });
+    const batchRepo: EntityReadStore = {
+      getHeadRevisionId: async () => asRevisionId(1),
+      getEntity: async () => null,
+      getLivingPersonIds: async () => new Set(['p-living']),
+      findMediaUrlsLinkedToLiving: batchSpy,
+      loadActiveSnapshot: async () => ({ head_revision_id: asRevisionId(1), entities: [], kinship: [] }),
+    };
+    const batchResult = await findMediaBlobsLinkedToLiving(batchRepo, [
+      '/media/living-a.jpg',
+      'media/living-a.jpg',
+      'deceased-b.jpg',
+    ]);
+    expect(batchSpy).toHaveBeenCalledTimes(1);
+    expect(batchSpy).toHaveBeenCalledWith(['/media/living-a.jpg', '/media/deceased-b.jpg']);
+    expect([...batchResult]).toEqual(['/media/living-a.jpg']);
+
+    // 2. InMemoryEntityReadStore fallback (isMediaUrlLinkedToLivingPerson) resolves getLivingPersonIds once
+    const { ports } = await setupServerWithEditor();
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'editor@example.com', author_name: 'Sidney Jones', author_type: 'human' },
+      nowIso: '2026-06-01T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-living-batch',
+          slug: 'alex-garcia-batch',
+          expected_parent_revision_id: null,
+          summary: 'Create living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'p-living-batch',
+            slug: 'alex-garcia-batch',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            alt_names: [],
+            sex: 'U',
+            is_living: true,
+            lineage_group: 'direct',
+            birth_edtf: '1995-01-01',
+            death_edtf: '',
+            portrait_url: '/media/living-portrait.jpg',
+          },
+        },
+      ],
+    });
+    const getLivingSpy = vi.spyOn(ports.repository, 'getLivingPersonIds');
+    const inMemResult = await findMediaBlobsLinkedToLiving(ports.repository, [
+      '/media/living-portrait.jpg',
+      '/media/safe-other.jpg',
+    ]);
+    expect(getLivingSpy).toHaveBeenCalledTimes(1);
+    expect([...inMemResult]).toEqual(['/media/living-portrait.jpg']);
+
+    // 3. Minimal EntityReadStore stub (snapshot scan fallback loads snapshot once and fails closed)
+    let snapshotLoads = 0;
+    const minimalRepo: EntityReadStore = {
+      getHeadRevisionId: async () => asRevisionId(1),
+      getEntity: async () => null,
+      getLivingPersonIds: async () => new Set(['p-living']),
+      loadActiveSnapshot: async () => {
+        snapshotLoads += 1;
+        return {
+          head_revision_id: asRevisionId(1),
+          kinship: [],
+          entities: [
+            {
+              entity_type: 'person',
+              entity_id: 'p-living',
+              slug: 'alex-garcia',
+              current_revision_id: asRevisionId(1),
+              has_primary_source: false,
+              deleted_at: null,
+              updated_at: '2026-06-01T12:00:00.000Z',
+              data: { id: 'p-living', portrait_url: '/media/stub-portrait.jpg' },
+            },
+            {
+              entity_type: 'media',
+              entity_id: 'med-malformed',
+              slug: null,
+              current_revision_id: asRevisionId(1),
+              has_primary_source: false,
+              deleted_at: null,
+              updated_at: '2026-06-01T12:00:00.000Z',
+              data: { id: 'med-malformed', file: '/media/stub-malformed.mp3' },
+            },
+            {
+              entity_type: 'event',
+              entity_id: 'evt-living',
+              slug: null,
+              current_revision_id: asRevisionId(1),
+              has_primary_source: false,
+              deleted_at: null,
+              updated_at: '2026-06-01T12:00:00.000Z',
+              data: {
+                id: 'evt-living',
+                kind: 'other',
+                title: 'Reunion',
+                date_edtf: '2020',
+                participants: [{ person_id: 'p-living', role: 'principal' }],
+                photo_url: '/media/stub-event.jpg',
+                sources: [],
+              },
+            },
+          ],
+        };
+      },
+    };
+    const stubResult = await findMediaBlobsLinkedToLiving(minimalRepo, [
+      '/media/stub-portrait.jpg',
+      '/media/stub-malformed.mp3',
+      '/media/stub-event.jpg',
+      '/media/stub-safe.jpg',
+    ]);
+    expect(snapshotLoads).toBe(1);
+    expect([...stubResult].sort()).toEqual([
+      '/media/stub-event.jpg',
+      '/media/stub-malformed.mp3',
+      '/media/stub-portrait.jpg',
+    ]);
   });
 });
