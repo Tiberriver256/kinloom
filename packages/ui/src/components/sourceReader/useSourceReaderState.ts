@@ -6,7 +6,10 @@ import { triggerTextDownload } from '../../browser/download.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../../context/ArchiveUiContext.js';
 import { readerNextPage, readerPrevPage, resolveReaderPageIndex } from '../../lib/sourceReaderNav.js';
+import { buildSourceReaderCanonicalPath } from '../../lib/sourceReaderUrl.js';
 import { resolveAssetUrl } from '../Atoms.js';
+import { buildPlainUrl } from '../share/useShareInviteState.js';
+import { copyToClipboard } from '../shareHelpers.js';
 import { type ReaderViewMode, slugifyFamilyName } from './SourceReaderStage.js';
 import {
   buildCitedByLinks,
@@ -35,12 +38,16 @@ export interface UseSourceReaderStateResult {
   readonly scanZoomOpen: boolean;
   readonly setScanZoomOpen: React.Dispatch<React.SetStateAction<boolean>>;
   readonly copyFeedback: string;
+  readonly copyLinkFeedback: string;
+  readonly shareTargetPath: string;
+  readonly sharePageTitle: string;
   readonly orderedDocs: ReadingDocument[];
   readonly currentDoc: ReadingDocument | null;
   readonly currentPage: ReadingPage | null;
   readonly matchingPageIndices: number[];
   readonly citedByLinks: CitedByLinkItem[];
   readonly handleSelectDoc: (docId: string) => void;
+  readonly handleCopyPageLink: () => Promise<void>;
   readonly handleDownloadFullText: () => void;
   readonly handleCopyFullText: () => Promise<void>;
   readonly handleDownloadAllSources: () => void;
@@ -133,6 +140,48 @@ function useReaderCopyFeedback(): {
   return { copyFeedback, copyFullText };
 }
 
+function useReaderCopyLinkFeedback(): {
+  readonly copyLinkFeedback: string;
+  readonly copyPageLink: (url: string) => Promise<void>;
+} {
+  const [copyLinkFeedback, setCopyLinkFeedback] = useState<string>('');
+  const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  const copyPageLink = async (url: string): Promise<void> => {
+    const copied = await copyToClipboard(url);
+    if (!mountedRef.current) {
+      return;
+    }
+    setCopyLinkFeedback(copied ? 'Link copied' : 'Copy blocked');
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      if (mountedRef.current) {
+        setCopyLinkFeedback('');
+      }
+    }, 2500);
+  };
+
+  return { copyLinkFeedback, copyPageLink };
+}
+
 export function useSourceReaderState(): UseSourceReaderStateResult {
   const {
     bundle,
@@ -144,15 +193,19 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
     featuredDocumentId,
     baseUrl,
   } = useArchiveData();
-  const { sourceReader, closeSourceReader } = useArchiveUi();
+  const { sourceReader, updateSourceReader, closeSourceReader } = useArchiveUi();
 
-  const [activeDocId, setActiveDocId] = useState<string>('');
+  const [activeDocId, setActiveDocId] = useState<string>(() => sourceReader?.sourceId ?? '');
   const [pageIdx, setPageIdx] = useState<number>(0);
-  const [searchTerm, setSearchTerm] = useState<string>('');
-  const [mobileSearchOpen, setMobileSearchOpen] = useState<boolean>(false);
+  const [searchTerm, setSearchTerm] = useState<string>(() => sourceReader?.highlightQuery ?? '');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState<boolean>(
+    () => (sourceReader?.highlightQuery?.trim().length ?? 0) > 0
+  );
   const [viewMode, setViewMode] = useState<ReaderViewMode>('text');
   const [scanZoomOpen, setScanZoomOpen] = useState<boolean>(false);
   const { copyFeedback, copyFullText } = useReaderCopyFeedback();
+  const { copyLinkFeedback, copyPageLink } = useReaderCopyLinkFeedback();
+  const lastSyncedKeyRef = useRef<string | null>(null);
 
   const orderedDocs = useMemo(
     () => orderReadingDocs(readings, featuredDocumentId),
@@ -161,8 +214,14 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
 
   useEffect(() => {
     if (!sourceReader) {
+      lastSyncedKeyRef.current = null;
       return;
     }
+    const incomingKey = `${sourceReader.sourceId}|${sourceReader.page ?? ''}|${sourceReader.eventId ?? ''}|${sourceReader.highlightQuery?.trim() ?? ''}`;
+    if (lastSyncedKeyRef.current === incomingKey && readings) {
+      return;
+    }
+
     const requestedDocId = sourceReader.sourceId || featuredDocumentId || orderedDocs[0]?.source_id || '';
     setActiveDocId(requestedDocId);
     const initialQuery = sourceReader.highlightQuery || '';
@@ -209,6 +268,46 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
   const scanSrc = currentPage?.image_url ? resolveAssetUrl(currentPage.image_url, baseUrl) : '';
   const pdfSrc = currentDoc?.pdf_url ? resolveAssetUrl(currentDoc.pdf_url, baseUrl) : '';
 
+  const trimmedQuery = searchTerm.trim();
+  const shareTargetPath = currentDoc
+    ? buildSourceReaderCanonicalPath({
+        sourceId: currentDoc.source_id,
+        page: currentPage?.page,
+        highlightQuery: trimmedQuery || undefined,
+      })
+    : '/evidence';
+  const sharePageTitle = currentDoc
+    ? currentPage?.label
+      ? `${currentDoc.title} — ${currentPage.label}`
+      : currentDoc.title
+    : 'Source Reader';
+
+  useEffect(() => {
+    if (!sourceReader || !currentDoc || !currentPage || !activeDocId) {
+      return;
+    }
+    // Wait until activeDocId has resolved to an existing reading document before syncing back.
+    if (currentDoc.source_id !== activeDocId) {
+      return;
+    }
+    const nextHighlight = trimmedQuery || undefined;
+    const nextKey = `${currentDoc.source_id}|${currentPage.page}||${nextHighlight ?? ''}`;
+    if (
+      sourceReader.sourceId === currentDoc.source_id &&
+      sourceReader.page === currentPage.page &&
+      (sourceReader.highlightQuery?.trim() ?? '') === (nextHighlight ?? '')
+    ) {
+      lastSyncedKeyRef.current = nextKey;
+      return;
+    }
+    lastSyncedKeyRef.current = nextKey;
+    updateSourceReader({
+      sourceId: currentDoc.source_id,
+      page: currentPage.page,
+      highlightQuery: nextHighlight,
+    });
+  }, [sourceReader, activeDocId, currentDoc, currentPage, trimmedQuery, updateSourceReader]);
+
   const citedByLinks = useMemo(
     () => buildCitedByLinks({ readings, bundle, peopleById, currentDoc, currentPage }),
     [readings, bundle, peopleById, currentDoc, currentPage]
@@ -218,6 +317,14 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
     setActiveDocId(docId);
     setPageIdx(0);
     setSearchTerm('');
+  };
+
+  const handleCopyPageLink = async (): Promise<void> => {
+    if (!currentDoc) {
+      return;
+    }
+    const absoluteUrl = buildPlainUrl(shareTargetPath, baseUrl);
+    await copyPageLink(absoluteUrl);
   };
 
   const handleDownloadFullText = (): void => {
@@ -258,12 +365,16 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
     scanZoomOpen,
     setScanZoomOpen,
     copyFeedback,
+    copyLinkFeedback,
+    shareTargetPath,
+    sharePageTitle,
     orderedDocs,
     currentDoc,
     currentPage,
     matchingPageIndices,
     citedByLinks,
     handleSelectDoc,
+    handleCopyPageLink,
     handleDownloadFullText,
     handleCopyFullText,
     handleDownloadAllSources,

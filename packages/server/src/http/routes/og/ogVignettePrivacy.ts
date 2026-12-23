@@ -252,6 +252,67 @@ export async function resolveStoryVignetteDataUri(params: {
   return null;
 }
 
+export async function resolveReadingScanVignetteDataUri(params: {
+  imageUrl?: string | null | undefined;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+}): Promise<string | null> {
+  const { imageUrl, repository, mediaStore, assetHandler, origin } = params;
+  const candidate = imageUrl?.trim();
+  if (!candidate || (!mediaStore && !assetHandler)) {
+    return null;
+  }
+  const candidateKeys = normalizeVignetteCandidateKeys(candidate);
+  if (!candidateKeys) {
+    return null;
+  }
+  if (typeof repository.getLivingPersonIds !== 'function') {
+    return null;
+  }
+  const livingIds = await repository.getLivingPersonIds();
+  if (livingIds.size > 0) {
+    if (typeof repository.isMediaUrlLinkedToLiving === 'function') {
+      if (await repository.isMediaUrlLinkedToLiving(candidate)) {
+        return null;
+      }
+    } else if (typeof repository.isMediaUrlLinkedToLivingPerson === 'function') {
+      if (await repository.isMediaUrlLinkedToLivingPerson(candidate, livingIds)) {
+        return null;
+      }
+    } else {
+      const livingMediaKeys = await loadLivingLinkedMediaKeySet(repository, livingIds);
+      if (candidateKeys.some((key) => livingMediaKeys.has(key))) {
+        return null;
+      }
+    }
+  }
+
+  if (mediaStore) {
+    const fromMediaStore = await resolveFirstValidVignetteFromCandidates(
+      [candidateKeys],
+      mediaStore,
+      MAX_OG_VIGNETTE_BYTES
+    );
+    if (fromMediaStore) {
+      return fromMediaStore;
+    }
+  }
+  if (assetHandler) {
+    const fromAsset = await resolveAssetVignetteDataUri(
+      candidate,
+      assetHandler,
+      origin,
+      MAX_OG_VIGNETTE_BYTES
+    );
+    if (fromAsset) {
+      return fromAsset;
+    }
+  }
+  return null;
+}
+
 export async function resolveBookCoverVignetteDataUri(params: {
   coverPreviewUrl: string | null | undefined;
   mediaStore?: MediaStore | undefined;

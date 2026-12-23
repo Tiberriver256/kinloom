@@ -43,7 +43,12 @@ export type SeoRouteDescriptor =
   | { readonly kind: 'recipes' }
   | { readonly kind: 'recipe'; readonly slug?: string | undefined }
   | { readonly kind: 'time'; readonly year?: string | undefined; readonly era?: string | undefined }
-  | { readonly kind: 'evidence'; readonly tab?: string | undefined }
+  | {
+      readonly kind: 'evidence';
+      readonly tab?: string | undefined;
+      readonly read?: string | undefined;
+      readonly page?: number | undefined;
+    }
   | {
       readonly kind: 'books';
       readonly format?: 'portrait-pdf' | 'landscape-pdf' | 'epub' | undefined;

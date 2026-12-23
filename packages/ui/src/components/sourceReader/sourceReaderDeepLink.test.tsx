@@ -1,0 +1,260 @@
+import { type ArchiveBundle, parseKinloomConfigYaml, type ReadingsBundle } from '@kinloom/core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { KinloomApp } from '../../KinloomApp.js';
+import {
+  applySourceReaderParams,
+  buildSourceReaderCanonicalPath,
+  parseSourceReaderUrlParams,
+} from '../../lib/sourceReaderUrl.js';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const TEST_SITE_CONFIG = parseKinloomConfigYaml(`site:
+  title: Jones Family Archive
+  familyName: Jones
+  gedcomSourceName: JONES_ARCHIVE
+`);
+
+const TEST_BUNDLE: ArchiveBundle = {
+  meta: {
+    version: '1',
+    build_mode: 'public',
+    generated_at: '2026-01-01T00:00:00Z',
+    counts: {
+      people: 1,
+      living_redacted: 0,
+      events: 1,
+      residence_spans: 0,
+      places: 0,
+      sources: 1,
+      media: 0,
+      narratives: 0,
+    },
+  },
+  people: [
+    {
+      id: 'p_alex',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      given_name: 'Alex',
+      surname: 'Garcia',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'core',
+      birth_edtf: '1809-02-12',
+      death_edtf: '1865-04-15',
+      portrait_url: null,
+      birth_year: 1809,
+      death_year: 1865,
+      event_count: 1,
+      primary_place_id: null,
+    },
+  ],
+  events: [
+    {
+      id: 'evt_census_1850',
+      title: '1850 Federal Census',
+      scope: 'family',
+      event_kind: 'point_event',
+      edtf_date: '1850-08-29',
+      display_date: 'Aug 29, 1850',
+      year: 1850,
+      time_min: 1850,
+      time_max: 1850,
+      place_id: null,
+      summary: 'Enumerated in Springfield.',
+      participants: [{ person_id: 'p_alex', role: 'subject' }],
+      sources: [{ source_id: 'src_census_1850', citation_detail: 'Sheet 129A', confidence: 'high' }],
+    },
+  ],
+  residence_spans: [],
+  places: [],
+  place_ancestors: {},
+  kinship: [],
+  sources: [
+    {
+      id: 'src_census_1850',
+      source_type: 'census',
+      citation: '1850 U.S. Federal Census — Springfield, NARA M432 Roll 127',
+    },
+  ],
+  media: [],
+  narratives: [],
+};
+
+const TEST_READINGS: ReadingsBundle = {
+  version: 1,
+  documents: {
+    src_census_1850: {
+      source_id: 'src_census_1850',
+      title: '1850 U.S. Federal Census — Springfield',
+      author: 'U.S. Bureau of the Census',
+      provenance: 'NARA M432, Roll 127 (public domain).',
+      pages: [
+        {
+          page: 1,
+          label: 'Sheet 129A — Family 375',
+          file: 'p1.txt',
+          image_url: '/media/scan-129a.jpg',
+          text: 'Dwelling 375: Alex Garcia, Age 41, Carpenter.',
+        },
+        {
+          page: 2,
+          label: 'Sheet 129B — Notes',
+          file: 'p2.txt',
+          text: 'Enumerator notes mentioning Springfield courthouse.',
+        },
+      ],
+    },
+  },
+  event_page_map: {
+    evt_census_1850: {
+      src_census_1850: 1,
+    },
+  },
+};
+
+let container: HTMLDivElement | null = null;
+let root: Root | null = null;
+
+afterEach(() => {
+  if (root) {
+    act(() => {
+      root?.unmount();
+    });
+    root = null;
+  }
+  if (container) {
+    container.remove();
+    container = null;
+  }
+  vi.restoreAllMocks();
+});
+
+async function flushUi(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => {
+      window.setTimeout(resolve, 25);
+    });
+  });
+}
+
+async function waitForSelector<T extends Element>(
+  rootEl: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<T | null> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const found = rootEl.querySelector<T>(selector);
+    if (found) {
+      return found;
+    }
+    await flushUi();
+  }
+  return rootEl.querySelector<T>(selector);
+}
+
+describe('sourceReaderUrl pure helpers', () => {
+  it('parses read, page, and q params while ignoring ?source= citation filters', () => {
+    expect(parseSourceReaderUrlParams('?tab=citations&source=src_census_1850')).toBeNull();
+    expect(parseSourceReaderUrlParams('?read=src_census_1850&page=2&q=Springfield')).toEqual({
+      sourceId: 'src_census_1850',
+      page: 2,
+      highlightQuery: 'Springfield',
+    });
+    expect(
+      buildSourceReaderCanonicalPath({
+        sourceId: 'src_census_1850',
+        page: 2,
+        highlightQuery: 'Springfield',
+      })
+    ).toBe('/evidence?read=src_census_1850&page=2&q=Springfield');
+  });
+
+  it('preserves unrelated query params when applying or clearing reader params', () => {
+    const added = applySourceReaderParams('?tab=citations&source=src_census_1850', {
+      sourceId: 'src_census_1850',
+      page: 1,
+    });
+    expect(added).toBe('?tab=citations&source=src_census_1850&read=src_census_1850&page=1');
+
+    const cleared = applySourceReaderParams(added, null);
+    expect(cleared).toBe('?tab=citations&source=src_census_1850');
+  });
+});
+
+describe('SourceReaderDrawer URL deep links and toolbar share actions', () => {
+  it('restores document, page, and search highlight from /evidence?read=...&page=...&q=... and copies canonical link with live-region announcement', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <KinloomApp
+          siteConfig={TEST_SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialReadings={TEST_READINGS}
+          initialEntries={['/evidence?read=src_census_1850&page=2&q=Springfield']}
+        />
+      );
+    });
+    const dialog = await waitForSelector<HTMLDialogElement>(container, 'dialog[open]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('1850 U.S. Federal Census — Springfield');
+    expect(dialog?.textContent).toContain('Enumerator notes mentioning');
+
+    const searchInput = dialog?.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput?.value).toBe('Springfield');
+
+    const copyBtn = dialog?.querySelector<HTMLButtonElement>('[data-testid="source-reader-copy-link-btn"]');
+    expect(copyBtn).not.toBeNull();
+
+    await act(async () => {
+      copyBtn?.click();
+    });
+    await flushUi();
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copiedUrl = writeText.mock.calls[0]?.[0] as string;
+    expect(copiedUrl).toContain('/evidence?read=src_census_1850&page=2&q=Springfield');
+    expect(copyBtn?.textContent).toContain('Link copied');
+
+    const liveStatus = Array.from(dialog?.querySelectorAll('[role="status"]') ?? [])
+      .map((el) => el.textContent ?? '')
+      .join(' ');
+    expect(liveStatus).toContain('Page link copied to clipboard');
+
+    const shareBtn = dialog?.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]');
+    expect(shareBtn).not.toBeNull();
+  });
+
+  it('does not auto-open SourceReaderDrawer for /evidence?tab=citations&source=<id>', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <KinloomApp
+          siteConfig={TEST_SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialReadings={TEST_READINGS}
+          initialEntries={['/evidence?tab=citations&source=src_census_1850']}
+        />
+      );
+    });
+    await flushUi();
+
+    expect(container.querySelector('dialog[open]')).toBeNull();
+  });
+});

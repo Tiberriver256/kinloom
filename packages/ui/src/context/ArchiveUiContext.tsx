@@ -1,6 +1,7 @@
 import type { SourceInspectorRequest, SourceReaderRequest } from '@kinloom/core';
 import type React from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { areSourceReaderRequestsEqual } from '../lib/sourceReaderUrl.js';
 import { useArchiveData } from './ArchiveDataContext.js';
 
 export interface PivotCrumb {
@@ -62,6 +63,7 @@ export interface ArchiveUiContextValue {
   pushPivot: (crumb: PivotCrumb) => void;
   sourceReader: SourceReaderRequest | null;
   openSourceReader: (req: SourceReaderRequestInput) => void;
+  updateSourceReader: (req: SourceReaderRequestInput) => void;
   closeSourceReader: () => void;
   sourceInspector: SourceInspectorRequest | null;
   openSourceInspector: (req: SourceInspectorRequestInput) => void;
@@ -111,10 +113,21 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     (req: SourceReaderRequestInput) => {
       ensureReadings();
       setSourceInspector(null);
-      setSourceReader(stripUndefinedProps(req) as SourceReaderRequest);
+      const normalized = stripUndefinedProps(req) as SourceReaderRequest;
+      setSourceReader((prev) => (areSourceReaderRequestsEqual(prev, normalized) ? prev : normalized));
     },
     [ensureReadings]
   );
+
+  const updateSourceReader = useCallback((req: SourceReaderRequestInput) => {
+    const normalized = stripUndefinedProps(req) as SourceReaderRequest;
+    setSourceReader((prev) => {
+      if (!prev || areSourceReaderRequestsEqual(prev, normalized)) {
+        return prev;
+      }
+      return normalized;
+    });
+  }, []);
 
   const closeSourceReader = useCallback(() => {
     setSourceReader(null);
@@ -189,6 +202,7 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       pushPivot,
       sourceReader,
       openSourceReader,
+      updateSourceReader,
       closeSourceReader,
       sourceInspector,
       openSourceInspector,
@@ -207,6 +221,7 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       pushPivot,
       sourceReader,
       openSourceReader,
+      updateSourceReader,
       closeSourceReader,
       sourceInspector,
       openSourceInspector,

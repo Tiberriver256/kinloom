@@ -2384,6 +2384,172 @@ describe('kinloom prerender-static command', () => {
     expect(capturedSvgs[0]).not.toContain('data:image/');
   });
 
+  it('pre-renders one canonical HTML shell and 1200x630 OG PNG per public reading document and skips living-linked documents', async () => {
+    const dir = await makeTempDir('kinloom-prerender-readings-');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+
+    // Add sources and events linking one reading document to deceased Arthur Alder and one to living Sidney Jones
+    await writeFile(
+      path.join(dataDir, 'sources.yaml'),
+      serializeSourcesYaml([
+        {
+          id: 'src_census_1850',
+          source_type: 'census',
+          citation: '1850 U.S. Federal Census — Springfield, NARA M432, Roll 127',
+        },
+        {
+          id: 'src_living_vital',
+          source_type: 'vital_record',
+          citation: 'Modern Vital Record Extract, Private folder',
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(
+      path.join(dataDir, 'events.yaml'),
+      serializeEventsYaml([
+        {
+          id: 'evt_arthur_census',
+          title: '1850 Federal Census',
+          scope: 'family',
+          event_kind: 'point_event',
+          edtf_date: '1850-08-29',
+          place_id: 'pl_springfield_il',
+          summary: 'Enumerated in Springfield.',
+          participants: [{ person_id: 'p_arthur_alder_1850', role: 'subject' }],
+          sources: [{ source_id: 'src_census_1850', citation_detail: 'Sheet 129A', confidence: 'high' }],
+        },
+        {
+          id: 'evt_sidney_birth',
+          title: 'Modern Birth Record',
+          scope: 'family',
+          event_kind: 'point_event',
+          edtf_date: '1988-05-10',
+          place_id: null,
+          summary: 'Living person birth event.',
+          participants: [{ person_id: 'p_sidney_jones_living', role: 'subject' }],
+          sources: [{ source_id: 'src_living_vital', citation_detail: 'Page 1', confidence: 'high' }],
+        },
+      ]),
+      'utf8'
+    );
+
+    const distDir = path.join(dir, 'dist');
+    await mkdir(path.join(distDir, 'data'), { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    await createSampleJpeg(path.join(distDir, 'media', 'arthur.jpg'));
+    await createSampleJpeg(path.join(distDir, 'media', 'springfield.jpg'));
+    await createSampleJpeg(path.join(distDir, 'media', 'census-scan-1850.jpg'));
+    await createSampleJpeg(path.join(distDir, 'media', 'sidney-scan.jpg'));
+
+    const readingsBundle = {
+      version: 1,
+      documents: {
+        src_census_1850: {
+          source_id: 'src_census_1850',
+          title: '1850 U.S. Federal Census — Springfield',
+          author: 'U.S. Bureau of the Census',
+          provenance: 'NARA M432, Roll 127 (public domain).',
+          pages: [
+            {
+              page: 1,
+              label: 'Sheet 129A — Family 375',
+              file: 'p1.txt',
+              image_url: '/media/census-scan-1850.jpg',
+              text: 'Dwelling 375: Arthur Alder, Age 41, Farmer in Springfield.',
+            },
+            {
+              page: 2,
+              label: 'Sheet 129B',
+              file: 'p2.txt',
+              text: 'Second page transcript.',
+            },
+          ],
+        },
+        src_living_vital: {
+          source_id: 'src_living_vital',
+          title: 'Modern Vital Record Extract',
+          author: 'County Clerk',
+          provenance: 'Private folder',
+          pages: [
+            {
+              page: 1,
+              label: 'Page 1',
+              file: 'v1.txt',
+              image_url: '/media/sidney-scan.jpg',
+              text: 'Birth record for a living descendant.',
+            },
+          ],
+        },
+        src_living_name_in_title: {
+          source_id: 'src_living_name_in_title',
+          title: 'Journal of Sidney Jones',
+          author: 'Sidney Jones',
+          provenance: 'Held privately',
+          pages: [
+            {
+              page: 1,
+              label: 'Entry 1',
+              file: 'j1.txt',
+              text: 'Personal notes.',
+            },
+          ],
+        },
+      },
+      event_page_map: {
+        evt_arthur_census: { src_census_1850: 1 },
+        evt_sidney_birth: { src_living_vital: 1 },
+      },
+    };
+    await writeFile(path.join(distDir, 'data', 'readings.json'), JSON.stringify(readingsBundle), 'utf8');
+
+    const capturedSvgs: string[] = [];
+    const result = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      referenceYear: 2026,
+      rasterizeSvg: async (svg, width, height) => {
+        if (svg.includes('Dwelling 375')) {
+          capturedSvgs.push(svg);
+        }
+        return await defaultRasterizeSvgToPng(svg, width, height);
+      },
+    });
+
+    expect(result.readingRoutesWritten).toBe(1);
+
+    // Public reading document has canonical HTML shell and 1200x630 OG PNG with matted scan vignette
+    const publicHtmlPath = path.join(distDir, 'evidence', 'src_census_1850', 'index.html');
+    const publicOgPath = path.join(distDir, 'og', 'evidence-src_census_1850.png');
+    expect(await exists(publicHtmlPath)).toBe(true);
+    expect(await exists(publicOgPath)).toBe(true);
+
+    const publicHtml = await readFile(publicHtmlPath, 'utf8');
+    expect(publicHtml).toContain('1850 U.S. Federal Census');
+    expect(publicHtml).toContain('/alder/og/evidence-src_census_1850.png');
+    expect(publicHtml).toContain('property="og:type" content="article"');
+    expect(publicHtml).toContain(
+      'rel="canonical" href="https://archive.example.com/alder/evidence/src_census_1850"'
+    );
+
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).toContain('data:image/jpeg;base64,');
+
+    const pngMeta = await sharp(publicOgPath).metadata();
+    expect(pngMeta.width).toBe(KINLOOM_OG_DIMENSIONS.width);
+    expect(pngMeta.height).toBe(KINLOOM_OG_DIMENSIONS.height);
+
+    // Living-linked and living-name-matching reading documents must NEVER be prerendered
+    expect(await exists(path.join(distDir, 'evidence', 'src_living_vital', 'index.html'))).toBe(false);
+    expect(await exists(path.join(distDir, 'og', 'evidence-src_living_vital.png'))).toBe(false);
+    expect(await exists(path.join(distDir, 'evidence', 'src_living_name_in_title', 'index.html'))).toBe(
+      false
+    );
+    expect(await exists(path.join(distDir, 'og', 'evidence-src_living_name_in_title.png'))).toBe(false);
+  });
+
   it('prerenders /books/index.html with schema.org/Book JSON-LD and /og/books.png with cover vignette and counts from public dist/books/manifest.json', async () => {
     const dir = await makeTempDir('kinloom-prerender-books-');
     const dataDir = path.join(dir, 'data');
