@@ -679,4 +679,368 @@ describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
     expect(afterCo.length).toBeGreaterThan(beforeCo.length);
     expect(afterCo.some((item) => item.person.id === 'per_parent_1')).toBe(true);
   });
+
+  it('invalidates the WeakMap radar index when bundle.residence_spans is mutated in place via push', () => {
+    const { bundle, peopleById, placesById } = buildFixture();
+    const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880')!;
+
+    // Prime cache and verify per_parent_1 is not initially co-present
+    const before = computeCoPresenceForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
+    expect(before.some((item) => item.person.id === 'per_parent_1')).toBe(false);
+
+    // Mutate bundle.residence_spans in place with push -> spansLength check must invalidate cache
+    bundle.residence_spans.push({
+      id: 'span_pushed_1880',
+      person_id: 'per_parent_1',
+      place_id: 'pl_town_a',
+      time_min: activeEvent.time_min! - 30,
+      time_max: activeEvent.time_max! + 30,
+      start_year: 1880,
+      end_year: 1880,
+      confidence_tier: 'Confirmed',
+      from_event_id: 'evt_focus_1880',
+      to_event_id: 'evt_focus_1880',
+    });
+
+    const after = computeCoPresenceForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
+    expect(after.find((item) => item.person.id === 'per_parent_1')).toMatchObject({
+      tier: 'Confirmed',
+      sameHousehold: true,
+      distanceMiles: 0,
+      kinshipLabel: 'Parent',
+      kinshipRank: 1,
+      placeId: 'pl_town_a',
+    });
+  });
+
+  it('does not linearly scan non-overlapping archive eras for events or residence spans and memoizes spatial lookups per place_id', () => {
+    const extraPeople = Array.from({ length: 12 }, (_, idx) =>
+      RawPersonSchema.parse({
+        id: `per_era_${idx}`,
+        slug: `era-${idx}`,
+        full_name: `Era ${idx} Alder`,
+        given_name: `Era ${idx}`,
+        surname: 'Alder',
+        is_living: false,
+        birth_edtf: idx < 6 ? '1710' : '1950',
+        death_edtf: idx < 6 ? '1770' : '2010',
+      })
+    );
+    const extraEvents = [
+      // 60 non-overlapping 1720s-1740s events (well before 1880)
+      ...Array.from({ length: 60 }, (_, idx) =>
+        RawEventSchema.parse({
+          id: `evt_early_era_${idx}`,
+          title: `Early Era Event ${idx}`,
+          scope: idx % 2 === 0 ? 'personal' : 'family',
+          event_kind: idx % 3 === 0 ? 'residence_anchor' : 'point_event',
+          edtf_date: `${1720 + (idx % 25)}-05-01`,
+          place_id: 'pl_town_a',
+          summary: 'Early era event.',
+          participants: [{ person_id: `per_era_${idx % 6}`, role: 'household' }],
+          sources: [],
+        })
+      ),
+      // 60 non-overlapping 1960s-1990s events (well after 1880)
+      ...Array.from({ length: 60 }, (_, idx) =>
+        RawEventSchema.parse({
+          id: `evt_late_era_${idx}`,
+          title: `Late Era Event ${idx}`,
+          scope: idx % 2 === 0 ? 'personal' : 'family',
+          event_kind: idx % 3 === 0 ? 'residence_anchor' : 'point_event',
+          edtf_date: `${1960 + (idx % 30)}-05-01`,
+          place_id: 'pl_town_a',
+          summary: 'Late era event.',
+          participants: [{ person_id: `per_era_${6 + (idx % 6)}`, role: 'household' }],
+          sources: [],
+        })
+      ),
+      // 10 overlapping 1880 events at the same nearby place to verify per-place spatial memoization
+      ...Array.from({ length: 10 }, (_, idx) =>
+        RawEventSchema.parse({
+          id: `evt_overlap_near_${idx}`,
+          title: `Overlapping Nearby ${idx}`,
+          scope: 'personal',
+          event_kind: 'point_event',
+          edtf_date: '1880-06-02',
+          place_id: 'pl_town_near',
+          summary: 'Overlapping nearby event.',
+          participants: [{ person_id: 'per_sibling', role: 'subject' }],
+          sources: [],
+        })
+      ),
+      // 6 focus events in 1880 to evaluate sequentially
+      ...Array.from({ length: 6 }, (_, idx) =>
+        RawEventSchema.parse({
+          id: `evt_focus_multi_${idx}`,
+          title: `Focus Multi ${idx}`,
+          scope: 'family',
+          event_kind: 'point_event',
+          edtf_date: `1880-06-0${idx + 1}`,
+          place_id: 'pl_town_a',
+          summary: 'Focus timeline event.',
+          participants: [{ person_id: 'per_focus', role: 'head' }],
+          sources: [],
+        })
+      ),
+    ];
+
+    const { bundle, peopleById, placesById } = buildFixture({ extraPeople, extraEvents });
+
+    let measuringQueries = false;
+    let distantEventPropertyReads = 0;
+    let distantSpanPropertyReads = 0;
+
+    const wrappedEvents = bundle.events.map((ev) => {
+      if (!ev.id.startsWith('evt_early_era_') && !ev.id.startsWith('evt_late_era_')) {
+        return ev;
+      }
+      return new Proxy(ev, {
+        get(target, prop, receiver) {
+          if (measuringQueries) {
+            distantEventPropertyReads += 1;
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+    });
+
+    const wrappedSpans = bundle.residence_spans.map((span) => {
+      const isDistant = (span.end_year ?? 0) < 1800 || (span.start_year ?? 9999) > 1920;
+      if (!isDistant) {
+        return span;
+      }
+      return new Proxy(span, {
+        get(target, prop, receiver) {
+          if (measuringQueries) {
+            distantSpanPropertyReads += 1;
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+    });
+    expect(wrappedSpans.some((s) => (s.end_year ?? 0) < 1800)).toBe(true);
+    expect(wrappedSpans.some((s) => (s.start_year ?? 9999) > 1920)).toBe(true);
+
+    let eventArrayReads = 0;
+    let spanArrayReads = 0;
+    const proxiedEvents = new Proxy(wrappedEvents, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+          eventArrayReads += 1;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const proxiedSpans = new Proxy(wrappedSpans, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+          spanArrayReads += 1;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+    const instrumentedBundle: ArchiveBundle = {
+      ...bundle,
+      events: proxiedEvents,
+      residence_spans: proxiedSpans,
+    };
+
+    const focusEvents = bundle.events.filter((e) => e.id.startsWith('evt_focus_multi_'));
+    expect(focusEvents).toHaveLength(6);
+
+    // First call builds the WeakMap index once
+    const firstResult = computeCoPresenceForEvent(
+      instrumentedBundle,
+      focusEvents[0]!,
+      'per_focus',
+      peopleById,
+      placesById
+    );
+    expect(firstResult.some((c) => c.person.id === 'per_sibling')).toBe(true);
+    expect(firstResult.some((c) => c.person.id === 'per_child')).toBe(true);
+
+    // Subsequent calls must not touch non-overlapping era events/spans or re-read bundle arrays
+    measuringQueries = true;
+    for (let i = 1; i < focusEvents.length; i += 1) {
+      const result = computeCoPresenceForEvent(
+        instrumentedBundle,
+        focusEvents[i]!,
+        'per_focus',
+        peopleById,
+        placesById
+      );
+      expect(result.some((c) => c.person.id === 'per_sibling')).toBe(true);
+      expect(result.some((c) => c.person.id === 'per_child')).toBe(true);
+    }
+
+    expect(eventArrayReads).toBe(bundle.events.length);
+    expect(spanArrayReads).toBe(bundle.residence_spans.length);
+    expect(distantEventPropertyReads).toBe(0);
+    expect(distantSpanPropertyReads).toBe(0);
+
+    // Verify per-place spatial memoization within a single computeCoPresenceForEvent call:
+    // 11 overlapping events share `pl_town_near`, so `placesById.get('pl_town_near')` must be called once.
+    let nearPlaceLookups = 0;
+    const trackedPlacesById: ReadonlyMap<string, Place> = {
+      ...placesById,
+      get(key: string) {
+        if (key === 'pl_town_near') {
+          nearPlaceLookups += 1;
+        }
+        return placesById.get(key);
+      },
+      has: (key: string) => placesById.has(key),
+      forEach: (cb, thisArg) => placesById.forEach(cb, thisArg),
+      entries: () => placesById.entries(),
+      keys: () => placesById.keys(),
+      values: () => placesById.values(),
+      [Symbol.iterator]: () => placesById[Symbol.iterator](),
+      get size() {
+        return placesById.size;
+      },
+    };
+    const memoizedResult = computeCoPresenceForEvent(
+      instrumentedBundle,
+      focusEvents[0]!,
+      'per_focus',
+      peopleById,
+      trackedPlacesById
+    );
+    expect(memoizedResult.some((c) => c.person.id === 'per_sibling')).toBe(true);
+    expect(nearPlaceLookups).toBe(1);
+  });
+
+  it('short-circuits archive scans when activePlace is undefined while still registering direct participants', () => {
+    const { bundle, peopleById, placesById } = buildFixture();
+    const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880')!;
+
+    let measuring = false;
+    let candidateReads = 0;
+    const proxiedEvents = bundle.events.map(
+      (ev) =>
+        new Proxy(ev, {
+          get(target, prop, receiver) {
+            if (measuring) {
+              candidateReads += 1;
+            }
+            return Reflect.get(target, prop, receiver);
+          },
+        })
+    );
+    const proxiedSpans = bundle.residence_spans.map(
+      (sp) =>
+        new Proxy(sp, {
+          get(target, prop, receiver) {
+            if (measuring) {
+              candidateReads += 1;
+            }
+            return Reflect.get(target, prop, receiver);
+          },
+        })
+    );
+    const instrumentedBundle: ArchiveBundle = {
+      ...bundle,
+      events: proxiedEvents,
+      residence_spans: proxiedSpans,
+    };
+
+    // Prime the index first
+    computeCoPresenceForEvent(instrumentedBundle, activeEvent, 'per_focus', peopleById, placesById);
+
+    measuring = true;
+    const noPlaceEvent: ArchiveEvent = { ...activeEvent, place_id: null };
+    const resNullPlace = computeCoPresenceForEvent(
+      instrumentedBundle,
+      noPlaceEvent,
+      'per_focus',
+      peopleById,
+      placesById
+    );
+    expect(resNullPlace).toHaveLength(1);
+    expect(resNullPlace[0]).toMatchObject({
+      person: { id: 'per_spouse' },
+      tier: 'Confirmed',
+      sameHousehold: true,
+      distanceMiles: 0,
+      placeId: null,
+    });
+
+    const unknownPlaceEvent: ArchiveEvent = { ...activeEvent, place_id: 'pl_missing' };
+    const resUnknownPlace = computeCoPresenceForEvent(
+      instrumentedBundle,
+      unknownPlaceEvent,
+      'per_focus',
+      peopleById,
+      placesById
+    );
+    expect(resUnknownPlace).toHaveLength(1);
+    expect(resUnknownPlace[0]?.person.id).toBe('per_spouse');
+    expect(candidateReads).toBe(0);
+  });
+
+  it('handles undated archive records and non-canonical event place_ancestors safely', () => {
+    const { bundle, peopleById, placesById } = buildFixture();
+    const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880')!;
+
+    const undatedEvent: ArchiveEvent = {
+      ...activeEvent,
+      id: 'evt_undated',
+      time_min: null,
+      time_max: null,
+      participants: [{ person_id: 'per_parent_1', role: 'subject' }],
+    };
+    const customAncestorEvent: ArchiveEvent = {
+      ...activeEvent,
+      id: 'evt_custom_anc',
+      place_id: 'pl_distant',
+      place_ancestors: ['pl_county'],
+      participants: [{ person_id: 'per_parent_2', role: 'witness' }],
+    };
+    const noPlaceArchiveEvent: ArchiveEvent = {
+      ...activeEvent,
+      id: 'evt_no_place',
+      place_id: null,
+      place_ancestors: [],
+      participants: [{ person_id: 'per_parent_1', role: 'witness' }],
+    };
+
+    const customBundle: ArchiveBundle = {
+      ...bundle,
+      events: [...bundle.events, undatedEvent, customAncestorEvent, noPlaceArchiveEvent],
+      residence_spans: [
+        {
+          id: 'span_distant_canonical',
+          person_id: 'per_parent_1',
+          place_id: 'pl_distant',
+          time_min: activeEvent.time_min!,
+          time_max: activeEvent.time_max!,
+          start_year: 1880,
+          end_year: 1880,
+          confidence_tier: 'Confirmed',
+          from_event_id: 'evt_focus_1880',
+          to_event_id: 'evt_focus_1880',
+        },
+      ],
+    };
+
+    const results = computeCoPresenceForEvent(customBundle, activeEvent, 'per_focus', peopleById, placesById);
+    // Custom ancestor event at pl_distant matched via its own place_ancestors: ['pl_county']
+    expect(results.some((c) => c.person.id === 'per_parent_2')).toBe(true);
+    // Residence span at pl_distant uses bundle.place_ancestors['pl_distant'] (no pl_county) -> must NOT match
+    expect(results.some((c) => c.person.id === 'per_parent_1')).toBe(false);
+
+    // Queries strictly before or after all archive intervals prune at the root cleanly
+    const farFutureEvent: ArchiveEvent = {
+      ...activeEvent,
+      id: 'evt_far_future',
+      time_min: activeEvent.time_max! + 50000,
+      time_max: activeEvent.time_max! + 50000,
+      participants: [{ person_id: 'per_focus', role: 'head' }],
+    };
+    expect(
+      computeCoPresenceForEvent(customBundle, farFutureEvent, 'per_focus', peopleById, placesById)
+    ).toEqual([]);
+  });
 });
