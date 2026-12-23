@@ -75,7 +75,9 @@ function buildMediaByIdMap(
   }
   const map = new Map<string, MediaItem>();
   for (const item of mediaItems) {
-    map.set(item.id, item);
+    if (!map.has(item.id)) {
+      map.set(item.id, item);
+    }
   }
   return map;
 }
@@ -201,9 +203,13 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
   const effectiveReadableSourceIds =
     readableSourceIdsProp ?? archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
   const effectiveMediaItems = mediaItems ?? archiveData?.bundle?.media;
-  const mediaById = useMemo(() => buildMediaByIdMap(effectiveMediaItems), [effectiveMediaItems]);
   const [hoveredSourceId, setHoveredSourceId] = useState<string | null>(null);
   const blocks = useMemo(() => parseMarkdownBlocks(markdown), [markdown]);
+  const hasMediaStrips = useMemo(() => blocks.some((block) => block.kind === 'media_strip'), [blocks]);
+  const mediaById = useMemo(
+    () => (hasMediaStrips ? buildMediaByIdMap(effectiveMediaItems) : undefined),
+    [hasMediaStrips, effectiveMediaItems]
+  );
   const keyedBlocks = useMemo(() => {
     const seen = new Map<string, number>();
     return blocks.map((block) => {
