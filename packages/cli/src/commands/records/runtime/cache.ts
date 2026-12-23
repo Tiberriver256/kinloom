@@ -227,8 +227,7 @@ export function atomicWriteJsonSync(targetPath: string, payload: unknown): void 
 }
 
 export type CacheReadResult<T> =
-  | { readonly hit: true; readonly value: T; readonly mtimeMs: number }
-  | { readonly hit: false };
+  { readonly hit: true; readonly value: T; readonly mtimeMs: number } | { readonly hit: false };
 
 export function readBinaryCache(
   filePath: string,

@@ -67,8 +67,7 @@ export function parseUiUpdateRecipeCommentResponse(raw: unknown): UiUpdateRecipe
 }
 
 export type ValidateRecipeCommentResult =
-  | { readonly ok: true; readonly body_md: string }
-  | { readonly ok: false; readonly error: string };
+  { readonly ok: true; readonly body_md: string } | { readonly ok: false; readonly error: string };
 
 export function validateRecipeCommentBody(raw: string): ValidateRecipeCommentResult {
   const trimmed = raw.trim();
