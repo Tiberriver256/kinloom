@@ -992,4 +992,203 @@ describe('SubscribeCalendarModal', () => {
       root.unmount();
     });
   });
+
+  it('resets copied state after 1800ms and cancels pending copy timer on unmount', async () => {
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const bundle = makeBundle('public');
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle, etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getCalendarToken: vi.fn(),
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider siteConfig={SITE_CONFIG} dataSource={dataSource} initialBundle={bundle}>
+            <SubscribeCalendarModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
+      const copyBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent?.trim() === 'Copy Link'
+      );
+      expect(copyBtn).toBeTruthy();
+
+      await act(async () => {
+        copyBtn?.click();
+      });
+      expect(copyBtn?.textContent).toBe('Copied');
+
+      await act(async () => {
+        vi.advanceTimersByTime(1800);
+      });
+      expect(copyBtn?.textContent).toBe('Copy Link');
+
+      // Re-trigger copy and unmount before the 1800ms timer expires
+      await act(async () => {
+        copyBtn?.click();
+      });
+      expect(copyBtn?.textContent).toBe('Copied');
+      clearTimeoutSpy.mockClear();
+
+      await act(async () => {
+        root.unmount();
+      });
+      expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+    } finally {
+      vi.useRealTimers();
+      container.remove();
+    }
+  });
+
+  it('preserves dataSource this-binding for token calls and cancels in-flight fetch on unmount', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    class BoundCalendarDataSource implements ArchiveDataSource {
+      readonly prefix = 'bound-cal';
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      }
+      async loadReadings() {
+        return null;
+      }
+      async getCalendarToken() {
+        return {
+          token: `${this.prefix}-v1`,
+          feed_url: `https://archive.example.org/api/calendar/milestones.ics?token=${this.prefix}-v1`,
+          webcal_url: `webcal://archive.example.org/api/calendar/milestones.ics?token=${this.prefix}-v1`,
+          archive_mode: 'private' as const,
+        };
+      }
+      async rotateCalendarToken() {
+        return {
+          token: `${this.prefix}-v2`,
+          feed_url: `https://archive.example.org/api/calendar/milestones.ics?token=${this.prefix}-v2`,
+          webcal_url: `webcal://archive.example.org/api/calendar/milestones.ics?token=${this.prefix}-v2`,
+          archive_mode: 'private' as const,
+        };
+      }
+    }
+
+    const session = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      email: 'alex@example.com',
+      role: 'viewer' as const,
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={new BoundCalendarDataSource()}
+            initialBundle={makeBundle('private')}
+            session={session}
+          >
+            <SubscribeCalendarModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
+      const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
+      expect(input?.value).toContain('token=bound-cal-v1');
+
+      const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent?.trim() === 'Create New Link'
+      );
+      await act(async () => {
+        rotateBtn?.click();
+      });
+      expect(input?.value).toContain('token=bound-cal-v2');
+
+      // Unmount while a token fetch is still pending
+      let resolvePending!: (value: {
+        token: string;
+        feed_url: string;
+        webcal_url: string;
+        archive_mode: 'private';
+      }) => void;
+      const pendingTokenPromise = new Promise<{
+        token: string;
+        feed_url: string;
+        webcal_url: string;
+        archive_mode: 'private';
+      }>((resolve) => {
+        resolvePending = resolve;
+      });
+      const pendingDataSource: ArchiveDataSource = {
+        async loadArchive() {
+          return { bundle: makeBundle('private'), etag: null, notModified: false };
+        },
+        async loadReadings() {
+          return null;
+        },
+        getCalendarToken: vi.fn().mockReturnValue(pendingTokenPromise),
+      };
+
+      const pendingContainer = document.createElement('div');
+      document.body.appendChild(pendingContainer);
+      const pendingRoot = createRoot(pendingContainer);
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await act(async () => {
+        pendingRoot.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={pendingDataSource}
+            initialBundle={makeBundle('private')}
+            session={session}
+          >
+            <SubscribeCalendarModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      await act(async () => {
+        pendingRoot.unmount();
+      });
+      await act(async () => {
+        resolvePending({
+          token: 'late-token',
+          feed_url: 'https://archive.example.org/api/calendar/milestones.ics?token=late-token',
+          webcal_url: 'webcal://archive.example.org/api/calendar/milestones.ics?token=late-token',
+          archive_mode: 'private',
+        });
+        await pendingTokenPromise;
+      });
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+      pendingContainer.remove();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
 });

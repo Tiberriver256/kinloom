@@ -11,6 +11,7 @@ import treeFocusStyles from '../components/tree/TreeFocusDrawer.module.css';
 import { DiagramNodeCard, SiblingToggleItem } from '../components/tree/TreeNodesLayer.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import * as accessibleNameMod from '../lib/accessibleName.js';
 import { buildArchivalTreeModel, EMPTY_DIAGRAM_LAYOUT } from '../lib/archivalTreeModel.js';
 import * as diagramLayoutMod from '../lib/tree/diagramLayout.js';
 import { buildSynthetic145PersonArchive } from '../lib/tree/largeMultiBranchTree.test.js';
@@ -1988,6 +1989,107 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
       ).toBeGreaterThan(0);
     } finally {
       layoutSpy.mockRestore();
+    }
+  });
+
+  it('does not re-render TreeMinimap when typing in search or anchor inputs or panning on a 145-person tree', () => {
+    const { bundle } = buildSynthetic145PersonArchive();
+    const accessibleNameSpy = vi.spyOn(accessibleNameMod, 'buildAccessibleName');
+
+    try {
+      const { container } = mountTreeAtWidth(1440, '/tree', bundle, TEST_SITE_CONFIG, 900);
+      const countMinimapRenders = (): number =>
+        accessibleNameSpy.mock.calls.filter(([, context]) => context === 'overview minimap').length;
+
+      const initialRenders = countMinimapRenders();
+      expect(initialRenders).toBeGreaterThanOrEqual(1);
+
+      const minimapSvg = container.querySelector<SVGSVGElement>('.tree-minimap-svg');
+      const viewportRect = container.querySelector<SVGRectElement>('.tree-minimap-viewport');
+      expect(minimapSvg).not.toBeNull();
+      expect(viewportRect).not.toBeNull();
+
+      const nodeRectsBefore = [
+        ...container.querySelectorAll('.tree-minimap-svg rect:not(.tree-minimap-viewport)'),
+      ];
+      expect(nodeRectsBefore.length).toBeGreaterThan(50);
+
+      const setInputValue = (input: HTMLInputElement, nextVal: string): void => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, nextVal);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      };
+
+      // Typing into the person search input updates searchQuery in TreePage without re-rendering TreeMinimap
+      const searchInput = container.querySelector<HTMLInputElement>(
+        'input.tree-search-input[role="combobox"]'
+      );
+      expect(searchInput).not.toBeNull();
+      act(() => {
+        searchInput?.focus();
+        for (const query of ['H', 'Ha', 'Hal', 'Hale', '']) {
+          if (searchInput) {
+            setInputValue(searchInput, query);
+          }
+        }
+      });
+      expect(countMinimapRenders()).toBe(initialRenders);
+
+      // Opening Trace from and typing into anchorQuery does not re-render TreeMinimap
+      const anchorTrigger = container.querySelector<HTMLButtonElement>('button.tree-anchor-trigger');
+      expect(anchorTrigger).not.toBeNull();
+      act(() => {
+        anchorTrigger?.click();
+      });
+      const anchorInput = container.querySelector<HTMLInputElement>('.tree-anchor-search-input');
+      expect(anchorInput).not.toBeNull();
+      act(() => {
+        for (const query of ['A', 'Al', 'Ale', '']) {
+          if (anchorInput) {
+            setInputValue(anchorInput, query);
+          }
+        }
+      });
+      expect(countMinimapRenders()).toBe(initialRenders);
+
+      // Navigating via the minimap updates the viewport indicator attributes via ref without re-rendering
+      if (minimapSvg) {
+        minimapSvg.getBoundingClientRect = () =>
+          ({
+            left: 0,
+            top: 0,
+            right: 180,
+            bottom: 100,
+            width: 180,
+            height: 100,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          }) as DOMRect;
+      }
+      const beforeX = viewportRect?.getAttribute('x');
+      const minimapSurface = container.querySelector<HTMLElement>('.tree-minimap-surface');
+      act(() => {
+        minimapSurface?.dispatchEvent(
+          new window.MouseEvent('pointerdown', { clientX: 165, clientY: 80, bubbles: true })
+        );
+        minimapSurface?.dispatchEvent(
+          new window.MouseEvent('pointermove', { clientX: 25, clientY: 20, bubbles: true })
+        );
+        minimapSurface?.dispatchEvent(
+          new window.MouseEvent('pointerup', { clientX: 25, clientY: 20, bubbles: true })
+        );
+      });
+      expect(viewportRect?.getAttribute('x')).not.toBe(beforeX);
+      expect(countMinimapRenders()).toBe(initialRenders);
+
+      const nodeRectsAfter = [
+        ...container.querySelectorAll('.tree-minimap-svg rect:not(.tree-minimap-viewport)'),
+      ];
+      expect(nodeRectsAfter[0]).toBe(nodeRectsBefore[0]);
+      expect(nodeRectsAfter.at(-1)).toBe(nodeRectsBefore.at(-1));
+    } finally {
+      accessibleNameSpy.mockRestore();
     }
   });
 });

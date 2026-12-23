@@ -1,15 +1,24 @@
 import { CliValidationError } from '../../../errors.js';
 import {
   type CommandParseSpec,
+  endYearOptionSpec,
   formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
+  mergeSearchQuery,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
+  resolveSearchQuery,
   resolveSubcommandAlias,
+  startYearOptionSpec,
+  validateYearNumberOption,
 } from '../runtime/args.js';
-import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
+import { fetchRecordJson, fetchRecordText, type UrlSecurityPolicy } from '../runtime/http.js';
 import { collapseWhitespace, loadHtml, parseXml } from '../runtime/parse.js';
 import { handleRecordCommandError, isPlainRecord } from '../runtime/primitives.js';
 import {
@@ -97,7 +106,7 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'type',
     kind: 'string',
@@ -105,28 +114,11 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'TYPE',
     help: 'Optional dc:type substring filter (e.g. text_newspaper, image_photo).',
   },
-  { key: 'from', kind: 'string', flags: ['--from'], metavar: 'YYYY', help: 'Start year filter (4 digits).' },
-  { key: 'to', kind: 'string', flags: ['--to'], metavar: 'YYYY', help: 'End year filter (4 digits).' },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum results to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  startYearOptionSpec({ key: 'from', flags: ['--from'] }),
+  endYearOptionSpec({ key: 'to', flags: ['--to'] }),
+  pageOptionSpec(),
+  limitOptionSpec({ max: 50 }),
+  jsonOptionSpec(),
 ];
 
 const OAI_OPTIONS: readonly OptionSpec[] = [
@@ -140,13 +132,12 @@ const OAI_OPTIONS: readonly OptionSpec[] = [
     help: 'OAI-PMH verb: Identify, ListSets, ListRecords, GetRecord (default: ListRecords).',
   },
   { key: 'set', kind: 'string', flags: ['--set'], metavar: 'SPEC', help: 'OAI setSpec filter.' },
-  {
+  startYearOptionSpec({
     key: 'from',
-    kind: 'string',
     flags: ['--from'],
     metavar: 'DATE',
     help: 'Datestamp start (YYYY or YYYY-MM-DD).',
-  },
+  }),
   {
     key: 'until',
     kind: 'string',
@@ -176,17 +167,8 @@ const OAI_OPTIONS: readonly OptionSpec[] = [
     metavar: 'PREFIX',
     help: 'Metadata prefix (default: oai_dc).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum records or sets to emit (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 50, help: 'Maximum records or sets to emit (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const VITALS_OPTIONS: readonly OptionSpec[] = [
@@ -239,17 +221,8 @@ const VITALS_OPTIONS: readonly OptionSpec[] = [
     metavar: 'M|F',
     help: 'Gender filter (M or F).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 15,
-    metavar: 'N',
-    help: 'Maximum vital hits to return (1..50, default: 15).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 50, default: 15, help: 'Maximum vital hits to return (1..50, default: 15).' }),
+  jsonOptionSpec(),
 ];
 
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
@@ -275,20 +248,6 @@ export function renderOkArchivesRootHelp(): string {
       },
     ],
   });
-}
-
-function validateFourDigitYear(raw: string | undefined, flag: string): number | undefined {
-  if (raw === undefined) {
-    return undefined;
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-  if (!/^\d{4}$/.test(trimmed)) {
-    throw new CliValidationError(`Invalid ${flag} value '${raw}' (expected 4-digit YYYY).`);
-  }
-  return Number.parseInt(trimmed, 10);
 }
 
 function validateOaiDate(raw: string | undefined, flag: string): string | undefined {
@@ -624,7 +583,7 @@ export function buildOk2ExploreRequest(options: {
   const given = options.given?.trim() ?? '';
   const middle = options.middle?.trim() ?? '';
   const county = options.county?.trim() ?? '';
-  const yearNum = validateFourDigitYear(options.year, '--year') ?? 0;
+  const yearNum = validateYearNumberOption(options.year, '--year', { emptyBehavior: 'ignore-blank' }) ?? 0;
   const monthNum = options.month ?? 0;
   const dayNum = options.day ?? 0;
   const gender = options.gender?.trim() ?? '';
@@ -791,58 +750,42 @@ async function runOkSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom ok-archives search [QUERY...] [--query Q] [--type TYPE] [--from YYYY] [--to YYYY] [--page N] [--limit N] [--json]',
-          summary: 'Search Gateway to Oklahoma History via the open OpenSearch JSON endpoint.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage:
+        'kinloom ok-archives search [QUERY...] [--query Q] [--type TYPE] [--from YYYY] [--to YYYY] [--page N] [--limit N] [--json]',
+      summary: 'Search Gateway to Oklahoma History via the open OpenSearch JSON endpoint.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
-  const parts = parsed.positionals.map((p) => p.trim()).filter(Boolean);
-  const queryOpt = getStringOption(parsed, 'queryOpt')?.trim();
-  if (queryOpt) {
-    parts.unshift(queryOpt);
-  }
-  const query = parts.join(' ').trim();
+  const { parsed } = argResult;
+
+  const query = resolveSearchQuery(
+    parsed.positionals,
+    getStringOption(parsed, 'queryOpt'),
+    'kinloom ok-archives search "Tulsa"'
+  );
   const typeFilter = getStringOption(parsed, 'type');
-  const fromYear = validateFourDigitYear(getStringOption(parsed, 'from'), '--from');
-  const toYear = validateFourDigitYear(getStringOption(parsed, 'to'), '--to');
+  const fromYear = validateYearNumberOption(getStringOption(parsed, 'from'), '--from', {
+    emptyBehavior: 'ignore-blank',
+  });
+  const toYear = validateYearNumberOption(getStringOption(parsed, 'to'), '--to', {
+    emptyBehavior: 'ignore-blank',
+  });
   const page = getNumberOption(parsed, 'page') ?? 1;
   const limit = getNumberOption(parsed, 'limit') ?? 10;
   const asJson = getBooleanOption(parsed, 'asJson');
 
   const apiUrl = buildOkOpenSearchUrl({ query, page });
-  const resp = await httpRequest(apiUrl, {
-    userAgent: DEFAULT_USER_AGENT,
-    headers: { Accept: 'application/json' },
+  const { data: parsedJson } = await fetchRecordJson(apiUrl, ctx, {
+    label: 'Gateway to Oklahoma History',
     urlPolicy: OK_GATEWAY_POLICY,
-    maxAttempts: 3,
-    rejectAntiBotChallenge: true,
-    throwOnHttpError: false,
-    fetchImpl: ctx.fetchImpl,
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
   });
-
-  if (resp.status < 200 || resp.status >= 300) {
-    throw new RecordRuntimeError(`Gateway to Oklahoma History returned HTTP ${resp.status} for ${apiUrl}`);
-  }
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(resp.bytes.toString('utf8'));
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new RecordRuntimeError(`Gateway to Oklahoma History returned invalid JSON: ${msg}`);
-  }
 
   const { total, results } = parseOkOpenSearchJson(parsedJson, {
     limit,
@@ -876,21 +819,21 @@ async function runOkSearch(
 }
 
 async function runOkOai(argv: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, OAI_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom ok-archives oai [--verb Identify|ListSets|ListRecords|GetRecord] [--set SPEC] [--from DATE] [--until DATE] [--identifier ID] [--limit N] [--json]',
-          summary: 'Query Gateway to Oklahoma History OAI-PMH XML endpoint.',
-          options: OAI_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    OAI_SPEC,
+    {
+      usage:
+        'kinloom ok-archives oai [--verb Identify|ListSets|ListRecords|GetRecord] [--set SPEC] [--from DATE] [--until DATE] [--identifier ID] [--limit N] [--json]',
+      summary: 'Query Gateway to Oklahoma History OAI-PMH XML endpoint.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
+
   const verb = (getStringOption(parsed, 'verb') ?? 'ListRecords') as OkOaiVerb;
   const set = getStringOption(parsed, 'set');
   const from = getStringOption(parsed, 'from');
@@ -902,23 +845,13 @@ async function runOkOai(argv: readonly string[], ctx: RecordCommandContext): Pro
   const asJson = getBooleanOption(parsed, 'asJson');
 
   const oaiUrl = buildOkOaiUrl({ verb, set, from, until, identifier, resumptionToken, prefix });
-  const resp = await httpRequest(oaiUrl, {
-    userAgent: DEFAULT_USER_AGENT,
-    headers: { Accept: 'application/xml, text/xml' },
+  const { text: xmlText } = await fetchRecordText(oaiUrl, ctx, {
+    label: 'Gateway to Oklahoma History OAI-PMH',
     urlPolicy: OK_GATEWAY_POLICY,
-    maxAttempts: 3,
-    rejectAntiBotChallenge: true,
-    throwOnHttpError: false,
-    fetchImpl: ctx.fetchImpl,
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
+    headers: { Accept: 'application/xml, text/xml' },
   });
 
-  if (resp.status < 200 || resp.status >= 300) {
-    throw new RecordRuntimeError(`Gateway to Oklahoma History OAI-PMH returned HTTP ${resp.status}`);
-  }
-
-  const parsedOai = parseOkOaiXml(resp.bytes.toString('utf8'), verb, limit);
+  const parsedOai = parseOkOaiXml(xmlText, verb, limit);
 
   if (asJson) {
     return {
@@ -955,28 +888,23 @@ async function runOkVitals(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, VITALS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom ok-archives vitals [SURNAME] [--type birth|death] [--surname NAME] [--given NAME] [--county NAME] [--year YYYY] [--variance N] [--limit N] [--json]',
-          summary: 'Search OK2Explore Oklahoma historical birth and death indexes.',
-          options: VITALS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    VITALS_SPEC,
+    {
+      usage:
+        'kinloom ok-archives vitals [SURNAME] [--type birth|death] [--surname NAME] [--given NAME] [--county NAME] [--year YYYY] [--variance N] [--limit N] [--json]',
+      summary: 'Search OK2Explore Oklahoma historical birth and death indexes.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const recordType = (getStringOption(parsed, 'type') ?? 'death') as OkVitalType;
-  const positionalSurname =
-    parsed.positionals
-      .map((p) => p.trim())
-      .filter(Boolean)
-      .join(' ') || undefined;
+  const positionalSurname = mergeSearchQuery(parsed.positionals, undefined) || undefined;
   const surname = getStringOption(parsed, 'surname') ?? positionalSurname;
   const given = getStringOption(parsed, 'given');
   const middle = getStringOption(parsed, 'middle');
@@ -1002,29 +930,18 @@ async function runOkVitals(
     gender,
   });
 
-  const resp = await httpRequest(req.apiUrl, {
+  const { text: bodyText } = await fetchRecordText(req.apiUrl, ctx, {
+    label: 'OK2Explore',
+    urlPolicy: OK2EXPLORE_POLICY,
     method: 'POST',
-    userAgent: DEFAULT_USER_AGENT,
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/html',
       Referer: req.webUrl,
     },
     body: JSON.stringify(req.payload),
-    urlPolicy: OK2EXPLORE_POLICY,
-    maxAttempts: 3,
-    rejectAntiBotChallenge: true,
-    throwOnHttpError: false,
-    fetchImpl: ctx.fetchImpl,
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
   });
 
-  if (resp.status < 200 || resp.status >= 300) {
-    throw new RecordRuntimeError(`OK2Explore returned HTTP ${resp.status} for ${req.apiUrl}`);
-  }
-
-  const bodyText = resp.bytes.toString('utf8');
   const trimmed = bodyText.trimStart();
   let parsedVitals: {
     readonly total: number;

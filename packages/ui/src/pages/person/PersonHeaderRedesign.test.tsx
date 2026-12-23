@@ -20,6 +20,7 @@ import { PersonActionStrip } from './PersonActionStrip.js';
 import { PersonExploreSheet, PersonPronunciationPopover } from './PersonHeaderSheets.js';
 import { PersonMediaSection } from './PersonMediaSection.js';
 import { PersonSectionJumpBar } from './PersonPageSections.js';
+import { PersonProfileHeader } from './PersonProfileHeader.js';
 import { buildPersonSectionJumpItems } from './personViewModel.js';
 
 declare global {
@@ -478,12 +479,26 @@ describe('Round 2 A+C Hybrid PersonPage header sheets, action strip, jump bar, a
       moreBtn?.click();
     });
     const sheet = editorEl.querySelector('dialog');
+    expect(sheet?.textContent).toContain('Hide Discussions');
+    expect(sheet?.textContent).toContain('Edit');
     expect(sheet?.textContent).toContain('Add Photo');
     expect(sheet?.textContent).toContain('Family Notes');
     expect(sheet?.textContent).toContain('History');
     expect(sheet?.textContent).toContain('Export GEDCOM');
 
-    const sheetAddPhoto = [...(sheet?.querySelectorAll('button') ?? [])].find((b) =>
+    const sheetEdit = [...(sheet?.querySelectorAll('button') ?? [])].find(
+      (b) => b.textContent?.trim() === 'Edit'
+    );
+    act(() => {
+      sheetEdit?.click();
+    });
+    expect(onSelectEditorTab).toHaveBeenCalledWith('edit');
+
+    // Reopen sheet and trigger Add Photo
+    act(() => {
+      moreBtn?.click();
+    });
+    const sheetAddPhoto = [...editorEl.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) =>
       b.textContent?.includes('Add Photo')
     );
     act(() => {
@@ -576,5 +591,181 @@ describe('Round 2 A+C Hybrid PersonPage header sheets, action strip, jump bar, a
       addPhotoBtn?.click();
     });
     expect(onUpload).toHaveBeenCalledTimes(1);
+  });
+
+  it('embeds PersonActionStrip inside PersonProfileHeader controls without utility or pronunciation bands for guest, viewer, and editor roles', async () => {
+    const emptyFamily = {
+      parents: [],
+      spouses: [],
+      children: [],
+      livingParentCount: 0,
+      livingSpouseCount: 0,
+      livingChildCount: 0,
+    };
+    const pronunciations: Record<string, Pronunciation> = {
+      Alder: { phonetic: 'AWL-der', ipa: '/ˈɔːl.dər/', language: 'en-US' },
+    };
+
+    // 1. Guest: no utility row, no expanded pronunciation row, inline speaker opens popover, zero action strip
+    const guestEl = mount(
+      <PersonProfileHeader
+        person={DECEASED_PERSON}
+        branchLabel="Alder Line (1615–1985)"
+        routePlaceCount={2}
+        canEdit={false}
+        pronunciations={pronunciations}
+        immediateFamily={emptyFamily}
+        residenceSpans={[]}
+        placesById={new Map()}
+        actionControls={
+          <PersonActionStrip
+            capabilities={{
+              canEdit: false,
+              hasRevisionHistory: false,
+              hasTalk: false,
+              canUploadMedia: false,
+            }}
+            wikiTab="read"
+            entityLabel={DECEASED_PERSON.full_name}
+            isLiving={false}
+            isRedactedPerson={false}
+            mediaCount={1}
+            onSelectTab={vi.fn()}
+            onUploadMedia={vi.fn()}
+          />
+        }
+        onOpenPortraitLightbox={vi.fn()}
+        onEditPronunciation={vi.fn()}
+        onOpenWallPrint={vi.fn()}
+        onOpenRelativeModal={vi.fn()}
+      />
+    );
+    expect(guestEl.querySelector('.person-header-utility-row')).toBeNull();
+    expect(guestEl.querySelector('.person-pronunciation-row')).toBeNull();
+    expect(guestEl.querySelector('.person-header .person-header-controls .person-action-strip')).toBeNull();
+    expect(guestEl.querySelector('.person-branch-badge')?.textContent).toBe('Alder Line (1615–1985)');
+
+    const speakerBtn = guestEl.querySelector<HTMLButtonElement>(
+      'button[aria-label="Pronunciation for Alex Alder"]'
+    );
+    expect(speakerBtn).not.toBeNull();
+    act(() => {
+      speakerBtn?.click();
+    });
+    expect(
+      guestEl.querySelector('[role="region"][aria-label="Pronunciation for Alex Alder"]')?.textContent
+    ).toContain('AWL-der');
+
+    // 2. Viewer: action strip mounts inside .person-header-controls with Discuss and More actions, no Edit
+    const viewerEl = mount(
+      <DiscussionModeProvider entityType="person" entityId={DECEASED_PERSON.id} fallbackRevisionId={1}>
+        <PersonProfileHeader
+          person={DECEASED_PERSON}
+          branchLabel="Alder Line (1615–1985)"
+          routePlaceCount={2}
+          canEdit={false}
+          pronunciations={pronunciations}
+          immediateFamily={emptyFamily}
+          residenceSpans={[]}
+          placesById={new Map()}
+          actionControls={
+            <PersonActionStrip
+              capabilities={{
+                canEdit: false,
+                hasRevisionHistory: true,
+                hasTalk: false,
+                canUploadMedia: false,
+              }}
+              wikiTab="read"
+              entityLabel={DECEASED_PERSON.full_name}
+              isLiving={false}
+              isRedactedPerson={false}
+              mediaCount={1}
+              onSelectTab={vi.fn()}
+              onUploadMedia={vi.fn()}
+              onExportGedcom={vi.fn()}
+            />
+          }
+          onOpenPortraitLightbox={vi.fn()}
+          onEditPronunciation={vi.fn()}
+          onOpenWallPrint={vi.fn()}
+          onOpenRelativeModal={vi.fn()}
+        />
+      </DiscussionModeProvider>,
+      {
+        discussionsClient: makeFakeDiscussionsClient(1),
+        initialEntries: ['/person/alex-alder'],
+        session: {
+          authenticated: true,
+          principal_kind: 'user',
+          email: 'viewer@example.com',
+          displayName: 'Alex Garcia',
+          role: 'viewer',
+        },
+      }
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    const viewerHeaderControls = viewerEl.querySelector('.person-header .person-header-controls');
+    expect(viewerHeaderControls?.querySelector('.person-action-strip')).not.toBeNull();
+    expect(viewerHeaderControls?.textContent).toContain('Discuss');
+    expect(viewerHeaderControls?.textContent).not.toContain('Edit');
+
+    // 3. Editor: action strip mounts inside .person-header-controls with Discuss, Edit, Family Notes, History, and More actions
+    const editorEl = mount(
+      <DiscussionModeProvider entityType="person" entityId={DECEASED_PERSON.id} fallbackRevisionId={1}>
+        <PersonProfileHeader
+          person={DECEASED_PERSON}
+          branchLabel="Alder Line (1615–1985)"
+          routePlaceCount={2}
+          canEdit={true}
+          pronunciations={pronunciations}
+          immediateFamily={emptyFamily}
+          residenceSpans={[]}
+          placesById={new Map()}
+          actionControls={
+            <PersonActionStrip
+              capabilities={{ canEdit: true, hasRevisionHistory: true, hasTalk: true, canUploadMedia: true }}
+              wikiTab="read"
+              entityLabel={DECEASED_PERSON.full_name}
+              isLiving={false}
+              isRedactedPerson={false}
+              mediaCount={0}
+              onSelectTab={vi.fn()}
+              onUploadMedia={vi.fn()}
+              onExportGedcom={vi.fn()}
+            />
+          }
+          onOpenPortraitLightbox={vi.fn()}
+          onEditPronunciation={vi.fn()}
+          onOpenWallPrint={vi.fn()}
+          onOpenRelativeModal={vi.fn()}
+        />
+      </DiscussionModeProvider>,
+      {
+        discussionsClient: makeFakeDiscussionsClient(3),
+        initialEntries: ['/person/alex-alder'],
+        session: {
+          authenticated: true,
+          principal_kind: 'user',
+          email: 'editor@example.com',
+          displayName: 'Zhang Wei',
+          role: 'editor',
+        },
+      }
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    const editorHeaderControls = editorEl.querySelector('.person-header .person-header-controls');
+    expect(editorHeaderControls?.querySelector('.person-action-strip')).not.toBeNull();
+    expect(editorHeaderControls?.textContent).toContain('Discuss');
+    expect(editorHeaderControls?.textContent).toContain('Edit');
+    expect(editorHeaderControls?.textContent).toContain('Family Notes');
+    expect(editorHeaderControls?.textContent).toContain('History');
+    expect(editorHeaderControls?.querySelector('button[aria-label="More actions"]')).not.toBeNull();
   });
 });

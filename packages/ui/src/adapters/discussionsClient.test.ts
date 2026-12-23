@@ -8,7 +8,6 @@ import {
   computeTextQuoteRevisionBadge,
   computeThreadRevisionBadge,
   extractSnapshotFieldText,
-  formatCalloutSummaryText,
   formatDiscussionAuthorRoleLabel,
   formatDiscussionStatusLabel,
   formatDiscussionTimestamp,
@@ -355,16 +354,29 @@ describe('discussionModel pure helpers & markdown plain-text projection', () => 
     expect(formatDiscussionStatusLabel('declined')).toBe('Declined');
 
     const emptyCounts = summarizeDiscussionCounts([]);
-    expect(formatCalloutSummaryText(emptyCounts)).toBe('Have a memory or question about this record?');
+    expect(emptyCounts).toEqual({
+      totalThreads: 0,
+      commentCount: 0,
+      openResearchCount: 0,
+      answeredResearchCount: 0,
+    });
     const mixedCounts = summarizeDiscussionCounts([
       SAMPLE_THREAD,
       { ...SAMPLE_THREAD, thread_id: 'thr_2', thread_kind: 'comment' },
       { ...SAMPLE_THREAD, thread_id: 'thr_3', status: 'answered' },
     ]);
-    expect(formatCalloutSummaryText(mixedCounts)).toBe('1 family comment · 1 open research request');
-    expect(
-      formatCalloutSummaryText(summarizeDiscussionCounts([{ ...SAMPLE_THREAD, status: 'answered' }]))
-    ).toBe('1 answered research request');
+    expect(mixedCounts).toEqual({
+      totalThreads: 3,
+      commentCount: 1,
+      openResearchCount: 1,
+      answeredResearchCount: 1,
+    });
+    expect(summarizeDiscussionCounts([{ ...SAMPLE_THREAD, status: 'answered' }])).toEqual({
+      totalThreads: 1,
+      commentCount: 0,
+      openResearchCount: 0,
+      answeredResearchCount: 1,
+    });
 
     expect(
       buildDiscussionEntityHref({

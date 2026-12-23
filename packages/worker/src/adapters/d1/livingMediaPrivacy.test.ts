@@ -9,9 +9,14 @@ import {
   toEntityPayload,
 } from '@kinloom/core';
 import {
+  createKinloomServer,
+  FakeAuthProvider,
   FixedClock,
+  InMemoryDiscussionStore,
+  InMemoryEmailSender,
   InMemoryIncrementalBundleCache,
   InMemoryMediaStore,
+  InMemoryUserOnboardingStore,
   KinloomHttpError,
   MediaService,
   WikiWriteService,
@@ -1754,5 +1759,629 @@ describe('mediaUrlReferences pure helpers', () => {
     expect(evaluateMediaUrlReferenceRows(malformedRows, new Set())).toBe(false);
     expect(evaluateMediaUrlReferenceRows(personRows, new Set(['p_1']))).toBe(true);
     expect(evaluateMediaUrlReferenceRows(personRows, new Set(['p_other']))).toBe(false);
+  });
+});
+
+describe('D1EntityReadStore batched living-media checks and cold cache coalescing', () => {
+  const isLivingFullSql = (sql: string): boolean =>
+    sql.includes('FROM entities') &&
+    sql.includes("entity_type = 'person'") &&
+    sql.includes('deleted_at IS NULL') &&
+    sql.includes('$.is_living');
+
+  it('coalesces concurrent cold getLivingPersonIds and isMediaUrlLinkedToLiving loads to 1 LIVING_FULL_SQL scan per isolate', async () => {
+    const mf = createMiniflareWorker({
+      d1Databases: { DB: 'living-media-coalesce-db' },
+    });
+
+    try {
+      const rawDb = (await mf.getD1Database('DB')) as unknown as D1Database;
+      await applySqlScript(rawDb, INITIAL_MIGRATION_SQL);
+      await applySqlScript(rawDb, STEWARD_REVIEWS_MIGRATION_SQL);
+      await applySqlScript(rawDb, REVISION_BATCHES_MIGRATION_SQL);
+      await applySqlScript(rawDb, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+
+      const clock = new FixedClock('2026-06-01T12:00:00.000Z');
+      const seedRepo = createD1ArchiveRepository(rawDb, { clock });
+      const author = {
+        author_id: 'alex@example.com',
+        author_name: 'Alex Garcia',
+        author_type: 'human' as const,
+      };
+      const pLiving = createSyntheticHistoricalPerson({
+        id: 'p_coal_liv',
+        slug: 'alex-garcia-coal',
+        full_name: 'Alex Garcia',
+        birth_edtf: '1994-03-10',
+        death_edtf: '',
+        is_living: true,
+        portrait_url: '/media/coal-living.jpg',
+      });
+      const pDeceased = createSyntheticHistoricalPerson({
+        id: 'p_coal_dec',
+        slug: 'sidney-jones-coal',
+        full_name: 'Sidney Jones',
+        birth_edtf: '1885-05-05',
+        death_edtf: '1960-05-05',
+        is_living: false,
+      });
+      await seedRepo.commitAtomicMutations({
+        batch_id: null,
+        author,
+        nowIso: clock.nowIso(),
+        operations: [
+          {
+            entity_type: 'person',
+            entity_id: pLiving.id,
+            slug: pLiving.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed living person',
+            has_primary_source: false,
+            before_json: null,
+            after_json: toEntityPayload(pLiving),
+          },
+          {
+            entity_type: 'person',
+            entity_id: pDeceased.id,
+            slug: pDeceased.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed deceased person',
+            has_primary_source: true,
+            before_json: null,
+            after_json: toEntityPayload(pDeceased),
+          },
+        ],
+      });
+
+      const makeColdTrackedDb = () => {
+        const stmtSql = new WeakMap<object, string>();
+        let livingFullExecutions = 0;
+        let batchCalls = 0;
+        const wrapStmt = (stmt: ReturnType<D1Database['prepare']>, sql: string) => {
+          stmtSql.set(stmt as unknown as object, sql);
+          const wrapped = {
+            bind: (...values: unknown[]) => wrapStmt(stmt.bind(...values), sql),
+            first: <T = unknown>() => stmt.first<T>(),
+            all: <T = unknown>() => stmt.all<T>(),
+            run: () => stmt.run(),
+            __raw: stmt,
+          };
+          stmtSql.set(wrapped, sql);
+          return wrapped as unknown as ReturnType<D1Database['prepare']>;
+        };
+        const db: D1Database = {
+          prepare: (sql) => wrapStmt(rawDb.prepare(sql), sql),
+          batch: async (statements) => {
+            batchCalls += 1;
+            const rawStmts = statements.map((s) => {
+              const sql = stmtSql.get(s as unknown as object) ?? '';
+              if (isLivingFullSql(sql)) {
+                livingFullExecutions += 1;
+              }
+              return ((s as unknown as { __raw?: unknown }).__raw ?? s) as ReturnType<D1Database['prepare']>;
+            });
+            return rawDb.batch(rawStmts);
+          },
+          exec: (query) => rawDb.exec(query),
+        };
+        return {
+          db,
+          getLivingFullExecutions: () => livingFullExecutions,
+          getBatchCalls: () => batchCalls,
+        };
+      };
+
+      // 8 concurrent cold getLivingPersonIds calls share 1 LIVING_FULL_SQL scan.
+      const tracker1 = makeColdTrackedDb();
+      const coldRepo1 = createD1ArchiveRepository(tracker1.db, { clock });
+      const livingSets = await Promise.all(Array.from({ length: 8 }, () => coldRepo1.getLivingPersonIds()));
+      expect(tracker1.getLivingFullExecutions()).toBe(1);
+      for (const s of livingSets) {
+        expect([...s]).toEqual(['p_coal_liv']);
+      }
+
+      // 8 concurrent cold isMediaUrlLinkedToLiving calls share 1 LIVING_FULL_SQL scan.
+      const tracker2 = makeColdTrackedDb();
+      const coldRepo2 = createD1ArchiveRepository(tracker2.db, { clock });
+      const urls = [
+        '/media/coal-living.jpg',
+        '/media/coal-safe-1.jpg',
+        '/media/coal-safe-2.jpg',
+        '/media/coal-safe-3.jpg',
+        '/media/coal-safe-4.jpg',
+        '/media/coal-safe-5.jpg',
+        '/media/coal-safe-6.jpg',
+        '/media/coal-living.jpg',
+      ];
+      const checks = await Promise.all(urls.map((u) => coldRepo2.isMediaUrlLinkedToLiving!(u)));
+      expect(tracker2.getLivingFullExecutions()).toBe(1);
+      expect(checks).toEqual([true, false, false, false, false, false, false, true]);
+    } finally {
+      await mf.dispose();
+    }
+  });
+
+  it('hydrates cold podcast episodeCache for 30 un-sized episodes and 120 chapter artworks in <= 2 D1 batches and <= 1 LIVING_FULL_SQL scan while enforcing full living privacy in indexed and legacy modes', async () => {
+    const runScenario = async (mode: 'indexed' | 'legacy') => {
+      const mf = createMiniflareWorker({
+        d1Databases: { DB: `podcast-hydration-${mode}-db` },
+      });
+
+      try {
+        const rawDb = (await mf.getD1Database('DB')) as unknown as D1Database;
+        await applySqlScript(rawDb, INITIAL_MIGRATION_SQL);
+        await applySqlScript(rawDb, STEWARD_REVIEWS_MIGRATION_SQL);
+        await applySqlScript(rawDb, REVISION_BATCHES_MIGRATION_SQL);
+        if (mode === 'indexed') {
+          await applySqlScript(rawDb, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+        }
+
+        const clock = new FixedClock('2026-06-01T12:00:00.000Z');
+        const seedRepo = createD1ArchiveRepository(rawDb, { clock });
+        const author = {
+          author_id: 'steward@example.org',
+          author_name: 'Steward Admin',
+          author_type: 'human' as const,
+        };
+
+        const pDeceased = createSyntheticHistoricalPerson({
+          id: 'p_pod_dec',
+          slug: 'sidney-jones-pod',
+          full_name: 'Sidney Jones',
+          birth_edtf: '1884-02-12',
+          death_edtf: '1958-10-03',
+          is_living: false,
+        });
+        const pLiving = createSyntheticHistoricalPerson({
+          id: 'p_pod_liv',
+          slug: 'alex-garcia-pod',
+          full_name: 'Alex Garcia',
+          birth_edtf: '1992-06-18',
+          death_edtf: '',
+          is_living: true,
+          portrait_url: '/media/pod-art-historical-portrait.jpg',
+        });
+        const evtLiving = createSyntheticEvent({
+          id: 'evt_pod_liv',
+          title: 'Living Reunion',
+          participants: [{ person_id: pLiving.id, role: 'principal' }],
+          photo_url: '/media/pod-art-event.jpg',
+        });
+
+        await seedRepo.commitAtomicMutations({
+          batch_id: null,
+          author,
+          nowIso: clock.nowIso(),
+          operations: [
+            {
+              entity_type: 'person',
+              entity_id: pDeceased.id,
+              slug: pDeceased.slug,
+              action: 'create',
+              expected_parent_revision_id: null,
+              summary: 'Seed deceased person',
+              has_primary_source: true,
+              before_json: null,
+              after_json: toEntityPayload(pDeceased),
+            },
+            {
+              entity_type: 'person',
+              entity_id: pLiving.id,
+              slug: pLiving.slug,
+              action: 'create',
+              expected_parent_revision_id: null,
+              summary: 'Seed living person with historical portrait',
+              has_primary_source: false,
+              before_json: null,
+              after_json: toEntityPayload(pLiving),
+            },
+            {
+              entity_type: 'event',
+              entity_id: evtLiving.id,
+              slug: null,
+              action: 'create',
+              expected_parent_revision_id: null,
+              summary: 'Seed living event',
+              has_primary_source: false,
+              before_json: null,
+              after_json: toEntityPayload(evtLiving),
+            },
+            {
+              entity_type: 'media',
+              entity_id: 'med_pod_soft_deleted',
+              slug: null,
+              action: 'create',
+              expected_parent_revision_id: null,
+              summary: 'Seed living media before soft-delete',
+              has_primary_source: false,
+              before_json: null,
+              after_json: {
+                id: 'med_pod_soft_deleted',
+                kind: 'audio',
+                file: '/media/pod-audio-soft-deleted.mp3',
+                poster_url: '/media/pod-art-soft-deleted.jpg',
+                caption: 'Living audio',
+                person_ids: [pLiving.id],
+              },
+            },
+            {
+              entity_type: 'media',
+              entity_id: 'med_pod_event_linked',
+              slug: null,
+              action: 'create',
+              expected_parent_revision_id: null,
+              summary: 'Seed event-linked audio',
+              has_primary_source: false,
+              before_json: null,
+              after_json: {
+                id: 'med_pod_event_linked',
+                kind: 'audio',
+                file: '/media/pod-audio-event.mp3',
+                caption: 'Event audio',
+                event_id: evtLiving.id,
+              },
+            },
+          ],
+        });
+
+        // Update living person portrait so pod-art-historical-portrait.jpg is historical and pod-art-active-portrait.jpg is active;
+        // soft-delete med_pod_soft_deleted.
+        const currentLiving = await seedRepo.getEntity('person', pLiving.id);
+        const currentMedia = await seedRepo.getEntity('media', 'med_pod_soft_deleted');
+        if (!currentLiving || 'edge' in currentLiving || !currentMedia || 'edge' in currentMedia) {
+          throw new Error('Expected seeded entities');
+        }
+        await seedRepo.commitAtomicMutations({
+          batch_id: null,
+          author,
+          nowIso: '2026-06-01T12:05:00.000Z',
+          operations: [
+            {
+              entity_type: 'person',
+              entity_id: pLiving.id,
+              slug: pLiving.slug,
+              action: 'update',
+              expected_parent_revision_id: currentLiving.current_revision_id,
+              summary: 'Swap living portrait',
+              has_primary_source: false,
+              before_json: currentLiving.data,
+              after_json: { ...currentLiving.data, portrait_url: '/media/pod-art-active-portrait.jpg' },
+            },
+            {
+              entity_type: 'media',
+              entity_id: 'med_pod_soft_deleted',
+              slug: null,
+              action: 'delete',
+              soft_delete: true,
+              expected_parent_revision_id: currentMedia.current_revision_id,
+              summary: 'Soft-delete living media',
+              has_primary_source: false,
+              before_json: currentMedia.data,
+              after_json: null,
+            },
+          ],
+        });
+
+        // Insert a malformed media row referencing pod-audio-malformed.mp3 & pod-art-malformed.jpg
+        const malformedPayload = JSON.stringify({
+          id: 'med_pod_malformed',
+          file: '/media/pod-audio-malformed.mp3',
+          thumb_file: '/media/pod-art-malformed.jpg',
+        });
+        await rawDb
+          .prepare(
+            `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+             VALUES ('media', 'med_pod_malformed', NULL, ?, 1, 0, NULL, ?)`
+          )
+          .bind(malformedPayload, clock.nowIso())
+          .run();
+        if (mode === 'indexed') {
+          await rawDb
+            .prepare(
+              `INSERT OR IGNORE INTO media_url_references (media_url, source_kind, entity_id, linked_person_id, linked_event_id, is_malformed)
+               VALUES ('/media/pod-audio-malformed.mp3', 'media_malformed', 'med_pod_malformed', NULL, NULL, 1),
+                      ('/media/pod-art-malformed.jpg', 'media_malformed', 'med_pod_malformed', NULL, NULL, 1)`
+            )
+            .run();
+        }
+
+        // Seed media blobs: 30 eligible un-sized episodes + 3 living-linked episodes + 120 safe chapter artworks + 5 living-linked artworks
+        const mediaStore = new InMemoryMediaStore();
+        const audioBytes = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 1, 2, 3, 4, 5, 6, 7, 8]);
+        const imgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+        const sha = asSha256Hex('c'.repeat(64));
+
+        const manifestStories: Array<Record<string, unknown>> = [];
+        const storyDocs = new Map<string, Record<string, unknown>>();
+
+        for (let i = 0; i < 30; i += 1) {
+          const epId = `doc-ep-${i}`;
+          const slug = `sidney-ep-${i}`;
+          const audioKey = `pod-audio-${i}.mp3`;
+          await mediaStore.put({
+            key: `media/${audioKey}`,
+            body: audioBytes.buffer,
+            contentType: 'audio/mpeg',
+            sha256: sha,
+          });
+          const beats: Array<Record<string, unknown>> = [];
+          for (let b = 0; b < 4; b += 1) {
+            const artKey = `pod-art-${i}-${b}.jpg`;
+            await mediaStore.put({
+              key: `media/${artKey}`,
+              body: imgBytes.buffer,
+              contentType: 'image/jpeg',
+              sha256: sha,
+            });
+            beats.push({
+              id: `b-${i}-${b}`,
+              title: `Chapter ${b + 1}`,
+              startMs: b * 5000,
+              durationMs: 5000,
+              narration: `Narration ${i}-${b}`,
+              caption: `Caption ${i}-${b}`,
+              media: { asset: `/media/${artKey}`, alt: `Art ${i}-${b}` },
+              citationIds: [],
+            });
+          }
+          // Attach all 5 living-linked artwork variants to episode 0 so they must be stripped
+          if (i === 0) {
+            const livingArts = [
+              'pod-art-active-portrait.jpg',
+              'pod-art-historical-portrait.jpg',
+              'pod-art-soft-deleted.jpg',
+              'pod-art-event.jpg',
+              'pod-art-malformed.jpg',
+            ];
+            for (const [idx, artKey] of livingArts.entries()) {
+              await mediaStore.put({
+                key: `media/${artKey}`,
+                body: imgBytes.buffer,
+                contentType: 'image/jpeg',
+                sha256: sha,
+              });
+              beats.push({
+                id: `b-living-${idx}`,
+                title: `Living Art ${idx}`,
+                startMs: (4 + idx) * 5000,
+                durationMs: 5000,
+                narration: 'Beat',
+                caption: 'Beat',
+                media: { asset: `/media/${artKey}`, alt: 'Living' },
+                citationIds: [],
+              });
+            }
+          }
+          manifestStories.push({
+            id: epId,
+            slug,
+            personId: pDeceased.id,
+            personName: 'Sidney Jones',
+            title: `Episode ${i}`,
+            summary: `Summary ${i}`,
+            format: 'documentary',
+            beatCount: beats.length,
+            durationMs: beats.length * 5000,
+            citationCount: 0,
+            publishedAt: '2026-05-25T12:00:00.000Z',
+          });
+          storyDocs.set(`/stories/${slug}.story.json`, {
+            schemaVersion: 1,
+            id: epId,
+            slug,
+            personId: pDeceased.id,
+            personName: 'Sidney Jones',
+            title: `Episode ${i}`,
+            summary: `Summary ${i}`,
+            publishedAt: '2026-05-25T12:00:00.000Z',
+            citations: [],
+            format: 'documentary',
+            aspectRatio: '16:9',
+            audio: { asset: `/media/${audioKey}`, durationMs: beats.length * 5000 },
+            beats,
+          });
+        }
+
+        // Add 3 episodes whose audio blobs are living-linked (soft-deleted, event-linked, malformed)
+        const blockedAudioFixtures = [
+          { id: 'doc-blocked-soft', slug: 'blocked-soft', audioKey: 'pod-audio-soft-deleted.mp3' },
+          { id: 'doc-blocked-event', slug: 'blocked-event', audioKey: 'pod-audio-event.mp3' },
+          { id: 'doc-blocked-mal', slug: 'blocked-mal', audioKey: 'pod-audio-malformed.mp3' },
+        ];
+        for (const blocked of blockedAudioFixtures) {
+          await mediaStore.put({
+            key: `media/${blocked.audioKey}`,
+            body: audioBytes.buffer,
+            contentType: 'audio/mpeg',
+            sha256: sha,
+          });
+          manifestStories.push({
+            id: blocked.id,
+            slug: blocked.slug,
+            personId: pDeceased.id,
+            personName: 'Sidney Jones',
+            title: `Blocked ${blocked.id}`,
+            summary: 'Must be excluded',
+            format: 'documentary',
+            beatCount: 1,
+            durationMs: 5000,
+            citationCount: 0,
+            publishedAt: '2026-05-25T12:00:00.000Z',
+          });
+          storyDocs.set(`/stories/${blocked.slug}.story.json`, {
+            schemaVersion: 1,
+            id: blocked.id,
+            slug: blocked.slug,
+            personId: pDeceased.id,
+            personName: 'Sidney Jones',
+            title: `Blocked ${blocked.id}`,
+            summary: 'Must be excluded',
+            publishedAt: '2026-05-25T12:00:00.000Z',
+            citations: [],
+            format: 'documentary',
+            aspectRatio: '16:9',
+            audio: { asset: `/media/${blocked.audioKey}`, durationMs: 5000 },
+            beats: [
+              {
+                id: 'b-0',
+                title: 'Opening',
+                startMs: 0,
+                durationMs: 5000,
+                narration: 'Opening',
+                caption: 'Opening',
+                citationIds: [],
+              },
+            ],
+          });
+        }
+
+        // Create a fresh cold D1Database wrapper so WeakMap caches start completely empty.
+        const stmtSql = new WeakMap<object, string>();
+        let batchCalls = 0;
+        let livingFullSqlCalls = 0;
+        const wrapStmt = (stmt: ReturnType<D1Database['prepare']>, sql: string) => {
+          stmtSql.set(stmt as unknown as object, sql);
+          const wrapped = {
+            bind: (...values: unknown[]) => wrapStmt(stmt.bind(...values), sql),
+            first: <T = unknown>() => stmt.first<T>(),
+            all: <T = unknown>() => stmt.all<T>(),
+            run: () => stmt.run(),
+            __raw: stmt,
+          };
+          stmtSql.set(wrapped, sql);
+          return wrapped as unknown as ReturnType<D1Database['prepare']>;
+        };
+        const coldDb: D1Database = {
+          prepare: (sql) => wrapStmt(rawDb.prepare(sql), sql),
+          batch: async (statements) => {
+            batchCalls += 1;
+            const rawStmts = statements.map((s) => {
+              const sql = stmtSql.get(s as unknown as object) ?? '';
+              if (isLivingFullSql(sql)) {
+                livingFullSqlCalls += 1;
+              }
+              return ((s as unknown as { __raw?: unknown }).__raw ?? s) as ReturnType<D1Database['prepare']>;
+            });
+            return rawDb.batch(rawStmts);
+          },
+          exec: (query) => rawDb.exec(query),
+        };
+
+        const coldRepo = createD1ArchiveRepository(coldDb, { clock });
+        const manifest = {
+          version: 1,
+          updatedAt: '2026-06-01T12:00:00.000Z',
+          stories: manifestStories,
+        };
+        const server = createKinloomServer({
+          siteConfig: TEST_SITE_CONFIG,
+          ports: {
+            repository: coldRepo,
+            mediaStore,
+            bundleCache: new InMemoryIncrementalBundleCache(TEST_SITE_CONFIG, clock),
+            authProvider: new FakeAuthProvider(),
+            emailSender: new InMemoryEmailSender(),
+            discussionStore: new InMemoryDiscussionStore(),
+            userOnboardingStore: new InMemoryUserOnboardingStore(),
+            clock,
+            assetHandler: {
+              async fetch(req: Request): Promise<Response> {
+                const p = new URL(req.url).pathname;
+                if (p === '/stories/stories-manifest.json') {
+                  return new Response(JSON.stringify(manifest), { status: 200 });
+                }
+                const doc = storyDocs.get(p);
+                if (doc) {
+                  return new Response(JSON.stringify(doc), { status: 200 });
+                }
+                return new Response('Not Found', { status: 404 });
+              },
+            },
+          },
+          sessionSecret: 'test-podcast-d1-secret-0123456789abcdef',
+          mode: 'public',
+        });
+
+        const startMs = performance.now();
+        const feedRes = await server.fetch(new Request('https://archive.example.org/api/podcast/feed.xml'));
+        const hydrationMs = performance.now() - startMs;
+
+        expect(feedRes.status).toBe(200);
+        expect(Number.isFinite(hydrationMs) && hydrationMs >= 0).toBe(true);
+        const xml = await feedRes.text();
+
+        // All 30 deceased episodes appear; all 3 living-linked audio episodes are excluded.
+        for (let i = 0; i < 30; i += 1) {
+          expect(xml).toContain(`pod-audio-${i}.mp3`);
+        }
+        expect(xml).not.toContain('pod-audio-soft-deleted.mp3');
+        expect(xml).not.toContain('pod-audio-event.mp3');
+        expect(xml).not.toContain('pod-audio-malformed.mp3');
+
+        // Living-linked chapter artworks are stripped from chapters JSON and 404 on /api/podcast/image/*.
+        const chapRes = await server.fetch(
+          new Request('https://archive.example.org/api/podcast/chapters/doc-ep-0.json')
+        );
+        expect(chapRes.status).toBe(200);
+        const chapBody = await chapRes.text();
+        expect(chapBody).toContain('pod-art-0-0.jpg');
+        for (const blockedArt of [
+          'pod-art-active-portrait.jpg',
+          'pod-art-historical-portrait.jpg',
+          'pod-art-soft-deleted.jpg',
+          'pod-art-event.jpg',
+          'pod-art-malformed.jpg',
+        ]) {
+          expect(chapBody).not.toContain(blockedArt);
+          const imgRes = await server.fetch(
+            new Request(`https://archive.example.org/api/podcast/image/${blockedArt}`)
+          );
+          expect(imgRes.status).toBe(404);
+        }
+
+        if (mode === 'indexed') {
+          // Cold hydration for 30 un-sized episodes + 120 chapter artworks must run <= 2 D1 batches and <= 1 LIVING_FULL_SQL scan.
+          expect(batchCalls).toBeLessThanOrEqual(2);
+          expect(livingFullSqlCalls).toBeLessThanOrEqual(1);
+        }
+
+        // Direct findMediaUrlsLinkedToLiving parity check (with and without pre-resolved livingPersonIds).
+        const probeUrls = [
+          'media/pod-art-active-portrait.jpg',
+          '/media/pod-art-historical-portrait.jpg',
+          'pod-art-soft-deleted.jpg',
+          '/media/pod-art-event.jpg',
+          '/media/pod-art-malformed.jpg',
+          '/media/pod-audio-soft-deleted.mp3',
+          '/media/pod-audio-event.mp3',
+          '/media/pod-audio-malformed.mp3',
+          '/media/pod-art-0-0.jpg',
+          '/media/pod-audio-0.mp3',
+        ];
+        const expectedLiving = [
+          '/media/pod-art-active-portrait.jpg',
+          '/media/pod-art-event.jpg',
+          '/media/pod-art-historical-portrait.jpg',
+          '/media/pod-art-malformed.jpg',
+          '/media/pod-art-soft-deleted.jpg',
+          '/media/pod-audio-event.mp3',
+          '/media/pod-audio-malformed.mp3',
+          '/media/pod-audio-soft-deleted.mp3',
+        ];
+        const foundCombined = await coldRepo.findMediaUrlsLinkedToLiving!(probeUrls);
+        expect([...foundCombined].sort()).toEqual(expectedLiving);
+        const livingIds = await coldRepo.getLivingPersonIds();
+        const foundWithIds = await coldRepo.findMediaUrlsLinkedToLiving!(probeUrls, livingIds);
+        expect([...foundWithIds].sort()).toEqual(expectedLiving);
+        expect([...(await coldRepo.findMediaUrlsLinkedToLiving!(probeUrls, new Set()))]).toEqual([]);
+      } finally {
+        await mf.dispose();
+      }
+    };
+
+    await runScenario('indexed');
+    await runScenario('legacy');
   });
 });

@@ -1,16 +1,16 @@
 import {
   CdpEndpointError,
   DEFAULT_CDP_CONNECT_TIMEOUT_MS,
-  ensurePrivateDir,
   formatStoredCdpTarget,
-  loadOptionalPlaywrightHeaded,
-  type PlaywrightContextLike,
   type PlaywrightHeadedModule,
-  type PlaywrightPageLike,
   parseCdpTargetSpec,
   resolveLocalhostCdpEndpoint,
 } from '../../runtime/cdp.js';
 import { DEFAULT_USER_AGENT, httpRequest } from '../../runtime/http.js';
+import {
+  createHeadedPlaywrightBrowserHandle,
+  type PlaywrightResponseHeaderMapping,
+} from '../../runtime/playwrightLifecycle.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
 import {
   ensureGrplBridgeRunning,
@@ -38,7 +38,6 @@ import {
   GRPL_ORIGIN,
   GRPL_URL_POLICY,
   type GrplBrowserFactory,
-  type GrplBrowserFetchResponse,
   type GrplBrowserHandle,
   type GrplCommandOverrides,
   GrplError,
@@ -72,104 +71,11 @@ export function isReusableGrplTabUrl(rawUrl: string): boolean {
   }
 }
 
-function wrapGrplPlaywrightPage(options: {
-  readonly kind: 'persistent' | 'cdp';
-  readonly page: PlaywrightPageLike;
-  readonly context: PlaywrightContextLike;
-  readonly closeTarget: () => Promise<void>;
-  readonly profileDir?: string | undefined;
-  readonly cdpUrl?: string | undefined;
-  readonly onDisconnected?: ((listener: () => void) => void) | undefined;
-}): GrplBrowserHandle {
-  const { page, context, closeTarget } = options;
-  let queueTail: Promise<void> = Promise.resolve();
-  const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = queueTail.then(work, work);
-    queueTail = next.then(
-      () => undefined,
-      () => undefined
-    );
-    return next;
-  };
-
-  return {
-    kind: options.kind,
-    profileDir: options.profileDir,
-    cdpUrl: options.cdpUrl,
-    onDisconnected: options.onDisconnected,
-
-    async goto(url: string, timeoutMs: number) {
-      assertAllowedGrplUrl(url);
-      return enqueue(async () => {
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
-        return { url: page.url(), html: await page.content() };
-      });
-    },
-
-    async currentState() {
-      return enqueue(async () => ({
-        url: page.url(),
-        html: await page.content(),
-      }));
-    },
-
-    async hasCookie(name: string) {
-      return enqueue(async () => {
-        if (typeof context.cookies === 'function') {
-          const cookies = await context.cookies([GRPL_ORIGIN]);
-          return cookies.some((c) => c.name === name && c.value.trim().length > 0);
-        }
-        return false;
-      });
-    },
-
-    async fetchInContext(
-      url: string,
-      acceptHeader: string,
-      timeoutMs: number
-    ): Promise<GrplBrowserFetchResponse> {
-      assertAllowedGrplUrl(url);
-      return enqueue(() =>
-        page.evaluate(
-          async (req: { readonly url: string; readonly accept: string; readonly timeoutMs: number }) => {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), req.timeoutMs);
-            try {
-              const response = await fetch(req.url, {
-                method: 'GET',
-                credentials: 'include',
-                headers: { Accept: req.accept },
-                signal: controller.signal,
-              });
-              const buf = new Uint8Array(await response.arrayBuffer());
-              let binary = '';
-              const chunk = 0x8000;
-              for (let i = 0; i < buf.length; i += chunk) {
-                binary += String.fromCharCode(...buf.subarray(i, i + chunk));
-              }
-              return {
-                status: response.status,
-                url: response.url || req.url,
-                contentType: response.headers.get('content-type') ?? 'application/octet-stream',
-                bodyBase64: btoa(binary),
-                cfMitigated: response.headers.get('cf-mitigated'),
-                retryAfter: response.headers.get('retry-after'),
-                location: response.headers.get('location'),
-              };
-            } finally {
-              clearTimeout(timer);
-            }
-          },
-          { url, accept: acceptHeader, timeoutMs }
-        )
-      );
-    },
-
-    async close() {
-      await closeTarget();
-    },
-  };
-}
+const GRPL_RESPONSE_HEADERS: readonly PlaywrightResponseHeaderMapping[] = [
+  { header: 'cf-mitigated', property: 'cfMitigated', includeNull: true },
+  { header: 'retry-after', property: 'retryAfter', includeNull: true },
+  { header: 'location', property: 'location', includeNull: true },
+];
 
 export async function defaultGrplBrowserFactory(options: {
   readonly env: NodeJS.ProcessEnv;
@@ -178,79 +84,17 @@ export async function defaultGrplBrowserFactory(options: {
   readonly timeoutMs: number;
   readonly loadPlaywright?: (() => Promise<PlaywrightHeadedModule>) | undefined;
 }): Promise<GrplBrowserHandle> {
-  let playwrightMod: PlaywrightHeadedModule;
-  try {
-    playwrightMod = await loadOptionalPlaywrightHeaded(options.loadPlaywright);
-  } catch (err: unknown) {
-    rethrowCdpError(err);
-  }
-
-  if (options.cdpUrl) {
-    const safeCdp = resolveGrplCdpEndpoint(options.cdpUrl, options.env);
-    const connectTimeoutMs = Math.max(options.timeoutMs, DEFAULT_CDP_CONNECT_TIMEOUT_MS);
-    const browser = await playwrightMod.chromium.connectOverCDP(safeCdp, { timeout: connectTimeoutMs });
-    const contexts = browser.contexts();
-    let reused: { readonly context: PlaywrightContextLike; readonly page: PlaywrightPageLike } | undefined;
-    for (const candidateContext of contexts) {
-      const match = candidateContext.pages().find((p) => isReusableGrplTabUrl(p.url()));
-      if (match) {
-        reused = { context: candidateContext, page: match };
-        break;
-      }
-    }
-    const onDisconnected =
-      typeof browser.on === 'function'
-        ? (listener: () => void): void => {
-            browser.on?.('disconnected', listener);
-          }
-        : undefined;
-
-    if (reused) {
-      return wrapGrplPlaywrightPage({
-        kind: 'cdp',
-        cdpUrl: safeCdp,
-        context: reused.context,
-        page: reused.page,
-        onDisconnected,
-        closeTarget: async () => {
-          await browser.close();
-        },
-      });
-    }
-
-    const context = contexts[0] ?? (await browser.newContext());
-    const tempPage = await context.newPage();
-    return wrapGrplPlaywrightPage({
-      kind: 'cdp',
-      cdpUrl: safeCdp,
-      context,
-      page: tempPage,
-      onDisconnected,
-      closeTarget: async () => {
-        try {
-          await tempPage.close();
-        } finally {
-          await browser.close();
-        }
-      },
-    });
-  }
-
-  ensurePrivateDir(options.profileDir);
-  const context = await playwrightMod.chromium.launchPersistentContext(options.profileDir, {
-    headless: false,
-    args: ['--no-first-run', '--no-default-browser-check'],
-    timeout: options.timeoutMs,
-  });
-  const page = context.pages()[0] ?? (await context.newPage());
-  return wrapGrplPlaywrightPage({
-    kind: 'persistent',
+  return createHeadedPlaywrightBrowserHandle({
+    env: options.env,
     profileDir: options.profileDir,
-    context,
-    page,
-    closeTarget: async () => {
-      await context.close();
-    },
+    cdpUrl: options.cdpUrl,
+    timeoutMs: options.timeoutMs,
+    loadPlaywright: options.loadPlaywright,
+    validateUrl: assertAllowedGrplUrl,
+    isReusablePageUrl: isReusableGrplTabUrl,
+    mapCdpError: rethrowCdpError,
+    cookieOrigins: [GRPL_ORIGIN],
+    responseHeaders: GRPL_RESPONSE_HEADERS,
   });
 }
 

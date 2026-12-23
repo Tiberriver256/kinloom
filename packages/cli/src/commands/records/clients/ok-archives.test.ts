@@ -479,9 +479,16 @@ describe('kinloom ok-archives CLI subcommands', () => {
     expect(minimalCtx.stdout.join('\n')).toContain('OK2Explore Births');
     expect(minimalCtx.stdout.join('\n')).toContain('- (unnamed)');
 
-    // Error paths: HTTP 500, malformed JSON, Cloudflare 403
+    // Error paths: HTTP 500, HTML on JSON endpoint, malformed JSON, Cloudflare 403
+    const htmlErrCtx = makeCaptureCtx(
+      async () => new Response('<!DOCTYPE html><html><body>Maintenance</body></html>', { status: 200 })
+    );
+    expect((await runOkArchivesCommand(['search', 'Tulsa'], htmlErrCtx.ctx)).exitCode).toBe(1);
+    expect(htmlErrCtx.stderr.join('\n')).toContain('received an HTML page');
+
     const badJsonCtx = makeCaptureCtx(async () => new Response('{broken', { status: 200 }));
     expect((await runOkArchivesCommand(['search', 'Tulsa'], badJsonCtx.ctx)).exitCode).toBe(1);
+    expect(badJsonCtx.stderr.join('\n')).toContain('Invalid JSON');
     expect((await runOkArchivesCommand(['vitals', '--surname', 'Mercer'], badJsonCtx.ctx)).exitCode).toBe(1);
 
     const httpErrCtx = makeCaptureCtx(async () => new Response('fail', { status: 404 }));

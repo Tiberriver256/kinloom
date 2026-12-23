@@ -24,22 +24,24 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       waitUntil: 'networkidle',
     });
     const card = page.getByTestId('onboarding-checklist-card');
+    const guideTrigger = page.getByTestId('frontispiece-guide-trigger');
     const liveRegion = page.getByTestId('onboarding-live-region');
-    await expect(card).toBeVisible();
-    await expect(card).toContainText('Reader guide');
-    await expect(card.getByRole('button', { name: 'Open Reader guide' })).toBeVisible();
-    await expect(card.getByRole('button', { name: 'Dismiss Reader guide' })).toBeVisible();
+    await expect(guideTrigger).toBeVisible();
+    await expect(guideTrigger).toContainText('Reader guide');
+    await expect(card).toHaveCount(0);
 
-    const mobileCollapsedHeight = await card.evaluate((el) => Math.round(el.getBoundingClientRect().height));
-    expect(mobileCollapsedHeight).toBeLessThanOrEqual(48);
+    const mobileTriggerHeight = await guideTrigger.evaluate((el) =>
+      Math.round(el.getBoundingClientRect().height)
+    );
+    expect(mobileTriggerHeight).toBeGreaterThanOrEqual(44);
 
     const mobileOverflowCollapsed = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
     expect(mobileOverflowCollapsed).toBeLessThanOrEqual(1);
 
-    // Open checklist from the collapsed strip on mobile
-    await card.getByRole('button', { name: 'Open Reader guide' }).click();
+    // Open checklist drawer from the frontispiece trigger on mobile
+    await guideTrigger.click();
     await expect(card).toBeVisible();
     await expect(card).toContainText('Reader Guide');
     await expect(card).toContainText('Listen to a narrated story');
@@ -53,8 +55,8 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     // Close the modal drawer before opening the mobile Archive menu behind the backdrop
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[data-testid="onboarding-checklist-card"]')).toHaveCount(0);
-    await expect(card).toBeVisible();
-    await expect(card).toContainText('Reader guide');
+    await expect(guideTrigger).toBeVisible();
+    await expect(guideTrigger).toContainText('Reader guide');
 
     // Mobile Archive Menu contains Guide controls and opens real interactive TutorialModal
     await page.getByRole('button', { name: 'Archive menu' }).click();
@@ -124,10 +126,12 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
 
     await page.getByRole('button', { name: 'Dismiss checklist' }).click();
     await expect(card).toHaveCount(0);
+    await expect(guideTrigger).toHaveCount(0);
     await expect(liveRegion).toHaveText('Getting Started checklist dismissed.');
 
     await page.reload({ waitUntil: 'networkidle' });
     await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
+    await expect(guideTrigger).toHaveCount(0);
 
     const guideBtn = page.getByRole('button', { name: 'Guide', exact: true });
     await guideBtn.click();
@@ -140,26 +144,21 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toBeVisible();
 
-    // Guide button remains visible while checklist is open, and Collapse returns to the collapsed strip without unmounting
+    // Guide button remains visible while checklist is open, and Collapse closes drawer while keeping the frontispiece trigger visible
     await expect(guideBtn).toBeVisible();
     await page.getByRole('button', { name: 'Collapse' }).click();
-    await expect(page.getByTestId('onboarding-checklist-card')).toBeVisible();
-    await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Reader guide');
-    await expect(page.getByTestId('onboarding-checklist-card')).not.toContainText(
-      'Explore this family archive'
-    );
+    await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
+    await expect(guideTrigger).toBeVisible();
+    await expect(guideTrigger).toContainText('Reader guide');
     await expect(liveRegion).toHaveText('Getting Started checklist collapsed.');
     await expect(guideBtn).toBeVisible();
-    await page
-      .getByTestId('onboarding-checklist-card')
-      .getByRole('button', { name: 'Open Reader guide' })
-      .click();
+    await guideTrigger.click();
     await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Explore this family archive');
 
     // Collapse drawer before opening Guide menu again to reset progress
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[data-testid="onboarding-checklist-card"]')).toHaveCount(0);
-    await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Reader guide');
+    await expect(guideTrigger).toContainText('Reader guide');
 
     await guideBtn.click();
     await page.getByRole('menuitem', { name: 'Reset Tutorial & Onboarding Progress' }).click();
@@ -291,7 +290,9 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto('/', { waitUntil: 'networkidle' });
       await page.waitForSelector('.person-card', { state: 'visible' });
-      await expect(page.getByTestId('onboarding-checklist-card')).toBeVisible();
+      const frontispieceTrigger = page.getByTestId('frontispiece-guide-trigger');
+      await expect(frontispieceTrigger).toBeVisible();
+      await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
 
       const measurePositions = () =>
         page.evaluate(() => {
@@ -331,17 +332,14 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
         await page.mouse.click(8, Math.round(vp.height / 2));
       }
       await expect(drawer).toHaveCount(0);
-      await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Reader guide');
+      await expect(frontispieceTrigger).toContainText('Reader guide');
 
-      // Reopen via strip trigger and verify Escape closes + restores focus to trigger
-      const openTrigger = page
-        .getByTestId('onboarding-checklist-card')
-        .getByRole('button', { name: 'Open Reader guide' });
-      await openTrigger.click();
+      // Reopen via frontispiece trigger and verify Escape closes + restores focus to trigger
+      await frontispieceTrigger.click();
       await expect(drawer).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(drawer).toHaveCount(0);
-      await expect(openTrigger).toBeFocused();
+      await expect(frontispieceTrigger).toBeFocused();
     }
   });
 });

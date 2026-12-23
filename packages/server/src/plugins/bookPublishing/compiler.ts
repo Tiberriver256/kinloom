@@ -11,12 +11,25 @@ import {
 } from '@kinloom/core';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import {
+  cleanArchivalCaptionText,
+  cleanPersonDisplayName,
+  cleanPlateTitle,
+  compressPageRanges,
+  formatUniquePlateMeta,
+  restoreNordicPlaceDiacritics,
+} from './bookArchivalText.js';
+import {
   packPhotoPlateChunks,
   paginateGazetteerByRowHeight,
   paginateIndexSectionsBalanced,
   paginateScholarlyEndnotes,
   stripHtmlToPlainText,
 } from './bookBackMatter.js';
+import {
+  createBookCitationRegistry,
+  formatEvidenceExplainedSource,
+  isDraftPlaceholderSource,
+} from './bookCitations.js';
 import {
   buildAhnentafelPedigreeCharts,
   buildSafeAncestralKinshipMaps,
@@ -40,48 +53,43 @@ import {
   selectPersonNarratives,
 } from './bookDataModel.js';
 import {
-  buildPersonIndexName,
-  cleanArchivalCaptionText,
-  cleanPersonDisplayName,
-  cleanPlateTitle,
-  compressPageRanges,
-  createBookCitationRegistry,
-  escapeHtml,
-  formatArchivalDate,
-  formatBindingProse,
-  formatCompactNoteRefs,
-  formatConfidenceBadge,
-  formatCoordinates,
-  formatEvidenceExplainedSource,
   formatInlineProofCaption,
-  formatLongProseDate,
-  formatPaperStockProse,
-  formatUniquePlateMeta,
-  formatVitalCoverageNote,
-  isDraftPlaceholderSource,
-  isRenderableImageUri,
-  normalizeEventTitleProse,
   normalizeSingleNewlineMarkdownParagraphs,
-  pluralize,
   type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
-  restoreNordicPlaceDiacritics,
-  sanitizePortraitRailText,
   splitOversizedOpeningMarkdownParagraph,
   stripMarkdownToPlain,
-  toRomanLower,
-  toRomanUpper,
   trimTextToClauseBoundary,
-  typographize,
-} from './bookFormatting.js';
+} from './bookMarkdownProofs.js';
 import { createMentionMatcher } from './bookMentionMatcher.js';
 import { packPedigreeChartsIntoPlates } from './bookPedigreeLayout.js';
+import {
+  buildPersonIndexName,
+  formatCompactNoteRefs,
+  formatConfidenceBadge,
+  formatVitalCoverageNote,
+  isRenderableImageUri,
+  normalizeEventTitleProse,
+  sanitizePortraitRailText,
+} from './bookPersonFormatting.js';
 import {
   renderAhnentafelPedigreePlateSvg,
   renderBookMigrationAtlasSvg,
   renderBookTimelineSvg,
 } from './bookPlates.js';
 import { buildBookInteriorCss, renderBookCoverHtml } from './bookStyles.js';
+import {
+  escapeHtml,
+  formatArchivalDate,
+  formatBindingProse,
+  formatCoordinates,
+  formatLongProseDate,
+  formatPaperStockProse,
+  pluralize,
+  toRomanLower,
+  toRomanUpper,
+  typographize,
+} from './bookTypography.js';
 import {
   BOOK_TRIM_PRESETS,
   computeCoverDimensionsOffline,
