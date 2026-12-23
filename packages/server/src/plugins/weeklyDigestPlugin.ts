@@ -278,7 +278,7 @@ function renderDigestActionHtml(params: {
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${safeTitle} — ${safeArchiveTitle}</title>`,
+    `<title>${safeTitle} | ${safeArchiveTitle}</title>`,
     '<style>',
     'body{margin:0;padding:40px 16px;background:#F5EFE2;color:#23272E;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.6}',
     'main{max-width:540px;margin:0 auto;padding:32px 28px;background:#FCF9F2;border:1px solid #EAE1CE;border-radius:8px}',

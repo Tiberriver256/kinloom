@@ -2,7 +2,12 @@ export type WeeklyDigestDeliveryProvider = 'resend' | 'cloudflare_email';
 export type WeeklyDigestCronStatus = 'active' | 'awaiting_first_tick';
 export type WeeklyDigestRunTriggerKind = 'scheduled' | 'manual' | 'manual_force';
 export type WeeklyDigestRunStatus =
-  'running' | 'sent' | 'partial' | 'partial_complete' | 'skipped_empty' | 'failed';
+  | 'running'
+  | 'sent'
+  | 'partial'
+  | 'partial_complete'
+  | 'skipped_empty'
+  | 'failed';
 export type WeeklyDigestSuppressionReason = 'hard_bounce' | 'complaint' | 'provider_suppressed';
 
 export interface WeeklyDigestPreviewData {

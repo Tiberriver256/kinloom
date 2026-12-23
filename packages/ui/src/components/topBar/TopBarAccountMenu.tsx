@@ -1,6 +1,7 @@
 import type React from 'react';
 import type { ArchiveCapabilities, ArchiveSession } from '../../context/ArchiveDataContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { PluginSlot } from '../../plugins/PluginContext.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
 import {
