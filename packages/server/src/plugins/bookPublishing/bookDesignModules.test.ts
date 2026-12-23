@@ -563,6 +563,14 @@ describe('bookFormatting archival typography and citation utilities', () => {
     expect(cleanArchivalCaptionText(`${spaces}Caption`)).toBe('Caption');
     expect(cleanPlateTitle(`${spaces}Plate`)).toBe('Plate');
     expect(cleanPlateTitle(`(lccn ${spaces}!`)).toBe('(lccn !');
+    expect(cleanPlateTitle('(lccn !'.repeat(5_000))).toContain('(lccn !');
+    expect(cleanPlateTitle('(habs !'.repeat(5_000))).toContain('(habs !');
+    expect(cleanPlateTitle('(chronicling america, lccn !'.repeat(5_000))).toContain(
+      '(chronicling america, lccn !'
+    );
+    expect(cleanArchivalCaptionText('(lccn !'.repeat(5_000))).toContain('(lccn !');
+    expect(cleanArchivalProvenance('(public domain '.repeat(5_000))).toContain('(public domain');
+    expect(cleanArchivalProvenance('(http://'.repeat(5_000))).toBe('(');
     expect(sanitizeNarrativeProseJargon(`(ark:/${'!ark:/'.repeat(1_000)}!`)).toBe('(');
     expect(sanitizeNarrativeProseJargon(`(pid -,${'-and'.repeat(1_000)}!`)).toContain('(pid');
     expect(sanitizeNarrativeProseJargon(`(ark:/!${spaces}!`)).toBe('(!');

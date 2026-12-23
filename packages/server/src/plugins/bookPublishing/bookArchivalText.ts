@@ -251,13 +251,13 @@ export function cleanArchivalProvenance(raw?: string | null): string {
   const preCleaned = normalized
     .replace(/[.;,|]? ?\bSource: ?https?:\/\/\S+/gi, '')
     .replace(/ ?\| ?https?:\/\/\S+/gi, '')
-    .replace(/ ?\( ?https?:\/\/[^)\s]+ ?\)/gi, '')
+    .replace(/ ?\( ?https?:\/\/[^()\s]+ ?\)/gi, '')
     .replace(/[,;]? ?https?:\/\/[^\s;)]+;?/gi, '')
     .replace(/ ?\|\?\S+/g, '')
     .replace(/ ?\((?:src|med|per|evt|pla)_[a-z0-9_]+\)/gi, '')
     .replace(/\.? ?Companion to (?:med|src)_[a-z0-9_]+\.?/gi, '')
     .replace(/ ?\([0-9a-f]{32,64}\)/gi, '')
-    .replace(/ ?\(Public Domain[^)]*\)/gi, '')
+    .replace(/ ?\(Public Domain[^()]*\)/gi, '')
     .replace(/ ?(?:via|\/) Wikimedia Commons/gi, '')
     .replace(
       /^(?:(?:early |late )?(?:(?:ca?\.|circa) ?)?(?:\d{4}s?|nineteenth-century) )?(?:u\.s\. |illinois |studio )?(?:daguerreotype|ambrotype\/photograph|ambrotype|photograph|studio portrait|portrait)(?:, ?| via )/i,
@@ -265,7 +265,7 @@ export function cleanArchivalProvenance(raw?: string | null): string {
     )
     .replace(/;? ?all subjects confirmed deceased/gi, '')
     .replace(/; approved public[- ]obituary portrait[^;|.]*/gi, '')
-    .replace(/ ?\( ?(?:image )?[^\s,)]*\.(?:jpe?g|png|webp|tiff?|pdf) ?\)/gi, '')
+    .replace(/ ?\( ?(?:image )?[^\s,()]*\.(?:jpe?g|png|webp|tiff?|pdf) ?\)/gi, '')
     .replace(/,? ?\bimage [^\s,)]+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
     .replace(/(?:, ?|(?<=^|[\s,(/]))[^\s,(/)]+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
     .replace(/(?<!\*)\*+([^*]+)\*+/g, '$1')
@@ -281,9 +281,9 @@ export function cleanArchivalCaptionText(caption: string): string {
   const normalized = caption.replace(/\s+/g, ' ').trim();
   const preCleaned = normalized
     .replace(/;? ?all subjects confirmed deceased/gi, '')
-    .replace(/,? ?captioned [‘'""][^’'""]+[’'""]/gi, '')
-    .replace(/ ?\(LCCN [^\s)][^)]*\)/gi, '')
-    .replace(/\([‘']([^’']+)[’']\)/g, '(“$1”)');
+    .replace(/,? ?captioned [‘'""][^‘’'""]+[’'""]/gi, '')
+    .replace(/ ?\(LCCN [^\s()][^()]*\)/gi, '')
+    .replace(/\([‘']([^()‘’']+)[’']\)/g, '(“$1”)');
   const cleaned = typographize(stripRawArchivalJargon(trimTrailingChars(preCleaned, '.').trim()));
   return softWrapLongArchivalTokens(cleaned);
 }
@@ -309,11 +309,11 @@ export function cleanPlateTitle(caption: string): string {
   return typographize(
     stripRawArchivalJargon(
       normalized
-        .replace(/ ?\(LCCN [^\s)][^)]*\)/gi, '')
-        .replace(/ ?\(HABS [^\s)][^)]*\)/gi, '')
+        .replace(/ ?\(LCCN [^\s()][^()]*\)/gi, '')
+        .replace(/ ?\(HABS [^\s()][^()]*\)/gi, '')
         .replace(/, ?Historic American Buildings Survey$/gi, '')
         .replace(/, ?direct NARA catalog scan\b/gi, '')
-        .replace(/\(Chronicling America, ?LCCN [^\s)][^)]*\)/gi, '(Chronicling America)')
+        .replace(/\(Chronicling America, ?LCCN [^\s()][^()]*\)/gi, '(Chronicling America)')
         .trim()
     )
   ).replace(/”,/g, ',”');
