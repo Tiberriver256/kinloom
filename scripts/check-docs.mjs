@@ -648,7 +648,6 @@ export const SERVER_PLUGIN_CONTRACT_SOURCES = [
   },
 ];
 
-
 export const CLI_RECORD_REGISTRY_SOURCE = 'packages/cli/src/commands/records/registry.ts';
 export const CLI_EMBEDDED_GUIDES_SOURCE = 'packages/cli/src/guides/index.ts';
 export const CLI_BOOK_PUBLISHING_SOURCE = 'packages/cli/src/plugins/bookPublishing.ts';
@@ -2517,62 +2516,6 @@ export function checkAdminRunbookParity(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
-function findMatchingDelimiter(source, openIdx, openChar, closeChar) {
-  let depth = 0;
-  let activeQuote = null;
-  let inLineComment = false;
-  let inBlockComment = false;
-
-  for (let i = openIdx; i < source.length; i += 1) {
-    const ch = source[i];
-    const next = source[i + 1];
-    if (inLineComment) {
-      if (ch === '\n') {
-        inLineComment = false;
-      }
-      continue;
-    }
-    if (inBlockComment) {
-      if (ch === '*' && next === '/') {
-        inBlockComment = false;
-        i += 1;
-      }
-      continue;
-    }
-    if (activeQuote) {
-      if (ch === '\\') {
-        i += 1;
-      } else if (ch === activeQuote) {
-        activeQuote = null;
-      }
-      continue;
-    }
-    if (ch === '/' && next === '/') {
-      inLineComment = true;
-      i += 1;
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      inBlockComment = true;
-      i += 1;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      activeQuote = ch;
-      continue;
-    }
-    if (ch === openChar) {
-      depth += 1;
-    } else if (ch === closeChar) {
-      depth -= 1;
-      if (depth === 0) {
-        return i;
-      }
-    }
-  }
-  return -1;
-}
-
 function skipWhitespaceAndComments(source, startIdx) {
   let i = startIdx;
   while (i < source.length) {
@@ -2812,7 +2755,6 @@ export function checkServerPluginHookParity(
 
   return violations;
 }
-
 
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
