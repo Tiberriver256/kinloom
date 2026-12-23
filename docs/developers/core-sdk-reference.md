@@ -83,9 +83,9 @@ Add optional `transcription`, `translation`, and `callouts` fields to any `Media
   caption: Handwritten letter from Sidney Jones, 1884
   date_edtf: "1884~"
   transcription: |
-    Alder Creek, 14. April 1884 — Wir sind wohlbehalten angekommen.
+    Alder Creek, 14. April 1884: Wir sind wohlbehalten angekommen.
   translation: |
-    Alder Creek, April 14, 1884 — We arrived safely.
+    Alder Creek, April 14, 1884: We arrived safely.
   callouts:
     - id: letter-1884-heading
       label: Zoom to date and greeting
