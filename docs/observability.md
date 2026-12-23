@@ -121,7 +121,7 @@ Log levels follow HTTP status codes: `info` for statuses below `400`, `warn` for
 
 The plugin protects living relatives and archive credentials in four ways:
 
-- **Normalized route templates:** Paths with dynamic parameters log as templates such as `/api/entities/:type/:id`, `/api/admin/users/:email`, `/og/person/:id.svg`, `/invite/:token`, `/media/:key`, and `/people/:slug`. Unmatched routes collapse to `/api/*` or `/*`.
+- **Normalized route templates:** Paths with dynamic parameters log as templates such as `/api/entities/:type/:id`, `/api/admin/users/:email`, `/og/person/:id.png`, `/invite/:token`, `/media/:key`, and `/people/:slug`. Unmatched routes collapse to `/api/*` or `/*`.
 - **No query strings, bodies, or auth headers:** Query parameters (such as magic-link `token` or OAuth `code` and `state`), `Authorization` headers, `Cookie` headers, session IDs, and request bodies never enter log records.
 - **Canonical error codes only:** Logs record only validated uppercase error codes (such as `UNAUTHORIZED` or `OPTIMISTIC_CONFLICT`) and never raw exception messages or stack traces.
 - **Fault-isolated lifecycle hooks:** If a plugin hook or custom `sink` throws synchronously or rejects asynchronously, `@kinloom/server` catches the error, reports it through `onPluginError` if configured, and returns the original HTTP response to the caller.

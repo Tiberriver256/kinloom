@@ -3,6 +3,7 @@ import { Suspense } from 'react';
 import type { useThemePreference } from '../../hooks/useThemePreference.js';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
+import topBarStyles from '../ExplorerTopBar.module.css';
 import { lazyImport } from '../lazyImport.js';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
 
@@ -86,7 +87,7 @@ export const KeyboardPreferencesGroup: React.FC<{
   }
 
   return (
-    <li>
+    <li className={cx(topBarStyles, 'topbar-shortcuts-item')}>
       <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
       <div
         className={cx(wikiChromeStyles, 'topbar-menu-group')}

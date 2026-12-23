@@ -141,6 +141,8 @@ export interface KinloomUiPluginSlots {
   readonly topBarNav?: KinloomUiPluginSlotRenderer;
   /** Optional mobile menu item slot inside the ExplorerTopBar responsive Archive Menu. */
   readonly topBarMobileMenu?: KinloomUiPluginSlotRenderer;
+  /** Optional signed-in member preferences slot inside the TopBarAccountMenu dropdown. */
+  readonly topBarAccountPreferences?: KinloomUiPluginSlotRenderer;
   /** Optional inline slot inside the KinloomFooter navigation bar. */
   readonly footer?: KinloomUiPluginSlotRenderer;
   /** Admin-only settings slot rendered inside AdminSettingsShell alongside Core Application Settings. */

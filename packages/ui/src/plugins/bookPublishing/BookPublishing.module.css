@@ -1458,6 +1458,20 @@
   border-radius: var(--radius-control);
 }
 
+.bp-epub-volume-item-highlighted,
+.bp-showcase-card-highlighted,
+.bp-epub-card-highlighted {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px var(--accent-primary);
+}
+
+.bp-epub-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .bp-epub-volume-copy {
   min-width: 0;
   flex: 1 1 220px;

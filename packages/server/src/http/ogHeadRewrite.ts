@@ -11,6 +11,7 @@ import {
   isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
+  type OgBookMetadataInput,
   type OgRecipeMetadataInput,
   type OgRouteDescriptor,
   type OgStoryMetadataInput,
@@ -22,6 +23,7 @@ import {
   resolveBrandSpec,
   resolveRouteOgMetadata,
   resolveSeoCanonicalOrigin,
+  type SeoBookJsonLdInput,
   type SeoRecipeJsonLdInput,
   type SeoStoryJsonLdInput,
 } from '@kinloom/core';
@@ -32,6 +34,8 @@ import {
   type OgEntityStore,
   resolvePluginOgContentForRoute,
   resolveSafeStoryForOg,
+  sanitizeOgBookFormat,
+  sanitizeOgBookVolume,
   sanitizeOgBranchValue,
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
@@ -406,7 +410,13 @@ export function parseOgHtmlRoute(
     return { kind: 'recipes' };
   }
   if (clean === '/books') {
-    return { kind: 'books' };
+    const format = sanitizeOgBookFormat(searchParams?.get('format'));
+    const volume = sanitizeOgBookVolume(searchParams?.get('volume'));
+    return {
+      kind: 'books',
+      ...(format ? { format } : {}),
+      ...(volume !== undefined ? { volume } : {}),
+    };
   }
   if (clean === '/podcast') {
     return { kind: 'podcast' };
@@ -466,6 +476,9 @@ function buildCanonicalQueryString(
     if (route.era) params.set('era', route.era);
   } else if (route.kind === 'evidence') {
     if (route.tab) params.set('tab', route.tab);
+  } else if (route.kind === 'books') {
+    if (route.format) params.set('format', route.format);
+    if (route.volume !== undefined) params.set('volume', String(route.volume));
   }
   const qs = params.toString();
   return qs ? `?${qs}` : '';
@@ -675,6 +688,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             toPerson: resolved.toPerson ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
+            book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
@@ -753,6 +767,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             toPerson: resolved.toPerson ?? null,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
+            book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
@@ -818,6 +833,9 @@ export async function resolveRouteHeadTagsBlock(params: {
   let recipe: OgRecipeMetadataInput | null = null;
   let recipeJsonLd: SeoRecipeJsonLdInput | null = null;
   let podcastEpisodes: readonly PodcastEpisode[] | null = null;
+  let book: OgBookMetadataInput | null = null;
+  let bookJsonLd: SeoBookJsonLdInput | null = null;
+  let effectiveRoute: OgRouteDescriptor = route;
 
   if (route.kind === 'person' && route.id) {
     person = await lookupOgPersonEntity(entityStore, route.id);
@@ -922,11 +940,37 @@ export async function resolveRouteHeadTagsBlock(params: {
       siteConfig,
       referenceYear: refYear ?? new Date().getUTCFullYear(),
     });
+  } else if (route.kind === 'books') {
+    const resolvedBook = await resolvePluginOgContentForRoute({
+      kind: 'books',
+      slug: 'books',
+      format: route.format,
+      volume: route.volume,
+      canonicalUrl: buildCanonicalRouteUrl(canonicalOrigin, '/books'),
+      plugins,
+      ports,
+      siteConfig,
+      mode,
+      clock,
+    });
+    if (resolvedBook?.bookMetadata && resolvedBook.bookMetadata.edition !== 'private') {
+      book = resolvedBook.bookMetadata;
+      bookJsonLd = resolvedBook.bookJsonLd ?? null;
+      const maxBound =
+        book.selectedFormatTotalVolumes ??
+        (route.format === 'epub' ? (book.epubTotalVolumes ?? book.totalVolumes) : book.totalVolumes);
+      const boundedVolume = sanitizeOgBookVolume(route.volume, maxBound);
+      effectiveRoute = {
+        kind: 'books',
+        ...(route.format ? { format: route.format } : {}),
+        ...(boundedVolume !== undefined ? { volume: boundedVolume } : {}),
+      };
+    }
   }
 
   const metadata = resolveRouteOgMetadata({
     siteConfig,
-    route,
+    route: effectiveRoute,
     person,
     place,
     focusPerson,
@@ -934,10 +978,11 @@ export async function resolveRouteHeadTagsBlock(params: {
     toPerson,
     story,
     recipe,
+    book,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
   });
 
-  const canonicalQuery = buildCanonicalQueryString(route, metadata.redacted, {
+  const canonicalQuery = buildCanonicalQueryString(effectiveRoute, metadata.redacted, {
     focusResolved: Boolean(focusPerson),
     mapPersonResolved: Boolean(person),
     mapPlaceResolved: Boolean(place),
@@ -947,7 +992,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   const absoluteImageUrl = toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath);
   const jsonLd = buildRouteJsonLd({
     siteConfig,
-    route,
+    route: effectiveRoute,
     canonicalUrl,
     person,
     place,
@@ -957,6 +1002,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     ...(route.kind === 'podcast' && mode === 'public'
       ? { podcastWebFeedUrl: buildCanonicalRouteUrl(canonicalOrigin, '/api/podcast/feed.xml') }
       : {}),
+    book: bookJsonLd,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
     imageUrl: absoluteImageUrl,
   });

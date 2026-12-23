@@ -535,6 +535,13 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(
       container.querySelector('.topbar-account-menu button.topbar-shortcuts-item')?.textContent?.trim()
     ).toBe('Keyboard Shortcuts');
+    const keyboardPrefsGroup = container.querySelector(
+      '.topbar-account-menu [aria-label="Keyboard preferences"]'
+    );
+    expect(keyboardPrefsGroup?.closest('li')?.className).toContain('topbar-shortcuts-item');
+    expect(
+      container.querySelector('.topbar-account-menu [aria-label="Guide and help"]')?.textContent
+    ).toContain('Archive Guide');
 
     // Pointerdown on scrim must NOT unmount scrim prematurely (prevents mobile touch click-through)
     act(() => {

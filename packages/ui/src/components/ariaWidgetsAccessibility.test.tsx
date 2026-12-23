@@ -522,7 +522,7 @@ describe('ArchivalPrimitives and ARIA widget accessibility fixes', () => {
       }
 
       const tutorialsItem = Array.from(menu?.querySelectorAll('[role="menuitem"]') ?? []).find((el) =>
-        el.textContent?.includes('Interactive Tutorials')
+        el.textContent?.includes('Archive Guide')
       );
       const describedBy = tutorialsItem?.getAttribute('aria-describedby');
       expect(describedBy).toBe('test-guide-menu-tutorials-progress');

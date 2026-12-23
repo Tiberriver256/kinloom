@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { BookPublishedManifest } from './bookPublishing/contracts.js';
+import { buildBookOgAndJsonLdFromManifest } from './bookPublishing/ogMetadata.js';
 import { compileLivingNamePattern } from './privacy.js';
 import { parseKinloomConfig } from './schemas/config.js';
 import type { Narrative, Place, RawEvent, RawPerson } from './schemas/entities.js';
 import {
   buildArticleJsonLd,
+  buildBookJsonLd,
   buildCanonicalRouteUrl,
   buildPersonJsonLd,
   buildPlaceJsonLd,
@@ -1054,5 +1057,140 @@ describe('Schema.org Article JSON-LD builders', () => {
       podcastEpisodes: [],
     });
     expect(emptyFallback['@type']).toBe('WebSite');
+  });
+
+  it('emits schema.org/Book JSON-LD with workExample, page counts, and datePublished for /books and suppresses private manifests', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const manifest: BookPublishedManifest = {
+      contentHash: 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      engineVersion: 'typst-0.15.1',
+      irSchemaVersion: '1.0.0',
+      edition: 'public',
+      publishedAt: '2026-12-10T12:00:00Z',
+      publishedBy: 'github-actions',
+      backendKind: 'github-actions',
+      totalPeople: 42,
+      totalVolumes: 2,
+      epubTotalVolumes: 1,
+      artifacts: [
+        {
+          artifactId: 'portrait-v1-interior',
+          format: 'portrait-pdf',
+          kind: 'interior',
+          volumeNumber: 1,
+          totalVolumes: 2,
+          volumeTitle: 'Volume I: Early Generations',
+          filename: 'alder-portrait-v1.pdf',
+          contentType: 'application/pdf',
+          byteLength: 8_000_000,
+          pageCount: 120,
+          coverPreviewUrl: '/books/cover-v1.png',
+          sha256: 'sha256:aaaa',
+          r2Key: 'books/v1.pdf',
+        },
+        {
+          artifactId: 'portrait-v2-interior',
+          format: 'portrait-pdf',
+          kind: 'interior',
+          volumeNumber: 2,
+          totalVolumes: 2,
+          volumeTitle: 'Volume II: Later Generations',
+          filename: 'alder-portrait-v2.pdf',
+          contentType: 'application/pdf',
+          byteLength: 7_500_000,
+          pageCount: 110,
+          coverPreviewUrl: '/books/cover-v2.png',
+          sha256: 'sha256:bbbb',
+          r2Key: 'books/v2.pdf',
+        },
+        {
+          artifactId: 'epub-v1',
+          format: 'epub',
+          kind: 'epub',
+          volumeNumber: 1,
+          totalVolumes: 1,
+          volumeTitle: 'Complete Family Chronicle (EPUB)',
+          filename: 'alder-book.epub',
+          contentType: 'application/epub+zip',
+          byteLength: 4_200_000,
+          sha256: 'sha256:cccc',
+          r2Key: 'books/book.epub',
+        },
+      ],
+    };
+
+    const derived = buildBookOgAndJsonLdFromManifest({
+      manifest,
+      siteTitle: 'Alder Family Archive',
+      canonicalBooksUrl: 'https://archive.example.com/books',
+    });
+    expect(derived).not.toBeNull();
+    expect(derived?.coverPreviewUrl).toBe('/books/cover-v1.png');
+
+    const jsonLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'books' },
+      canonicalUrl: 'https://archive.example.com/books',
+      imageUrl: 'https://archive.example.com/og/books.png',
+      book: derived?.bookJsonLd,
+    });
+    expect(jsonLd['@context']).toBe('https://schema.org');
+    expect(jsonLd['@type']).toBe('Book');
+    expect(jsonLd['name']).toBe('Alder Family Archive — Family Book');
+    expect(jsonLd['url']).toBe('https://archive.example.com/books');
+    expect(jsonLd['image']).toBe('https://archive.example.com/og/books.png');
+    expect(jsonLd['datePublished']).toBe('2026-12-10T12:00:00Z');
+    expect(jsonLd['numberOfPages']).toBe(230);
+    expect(jsonLd['bookFormat']).toBe('https://schema.org/EBook');
+    expect(jsonLd['workExample']).toEqual([
+      {
+        '@type': 'Book',
+        name: 'Alder Family Archive — Portrait Print PDF',
+        url: 'https://archive.example.com/books?format=portrait-pdf',
+        bookFormat: 'https://schema.org/Paperback',
+        encodingFormat: 'application/pdf',
+        numberOfPages: 230,
+      },
+      {
+        '@type': 'Book',
+        name: 'Alder Family Archive — Kindle / E-Reader (EPUB)',
+        url: 'https://archive.example.com/books?format=epub',
+        bookFormat: 'https://schema.org/EBook',
+        encodingFormat: 'application/epub+zip',
+      },
+    ]);
+
+    // Unpublished fallback still emits valid baseline schema.org/Book JSON-LD
+    const baselineLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'books' },
+      canonicalUrl: 'https://archive.example.com/books',
+      imageUrl: 'https://archive.example.com/og/books.png',
+    });
+    expect(baselineLd['@type']).toBe('Book');
+    expect(baselineLd['datePublished']).toBeUndefined();
+    expect(baselineLd['workExample']).toBeUndefined();
+
+    // Private manifest fails closed
+    expect(
+      buildBookOgAndJsonLdFromManifest({
+        manifest: { ...manifest, edition: 'private' },
+        siteTitle: 'Alder Family Archive',
+      })
+    ).toBeNull();
+    const defensivePrivateLd = buildBookJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/books',
+      book: {
+        edition: 'private',
+        name: 'Secret Private Living Edition',
+        datePublished: '2026-12-10T12:00:00Z',
+        numberOfPages: 500,
+      },
+    });
+    expect(defensivePrivateLd['@type']).toBe('Book');
+    expect(defensivePrivateLd['name']).not.toContain('Secret');
+    expect(defensivePrivateLd['datePublished']).toBeUndefined();
+    expect(defensivePrivateLd['numberOfPages']).toBeUndefined();
   });
 });

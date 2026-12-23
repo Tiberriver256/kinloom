@@ -1267,7 +1267,7 @@ export const SCREENSHOT_MANIFEST = [
     waitForSelector: 'button:has-text("Guide")',
     prepare: async (page) => {
       await page.getByRole('button', { name: 'Guide', exact: true }).click();
-      await page.getByRole('menuitem', { name: /Interactive Tutorials/i }).click();
+      await page.getByRole('menuitem', { name: /Archive Guide/i }).click();
       await page.waitForSelector('h2:has-text("Kinloom Archive Guide")', {
         state: 'visible',
         timeout: 10_000,

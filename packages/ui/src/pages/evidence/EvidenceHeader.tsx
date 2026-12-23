@@ -30,11 +30,8 @@ export const EvidenceLoadingSkeleton: React.FC = () => (
 );
 
 export interface EvidenceBannerProps {
-  readonly sourceCount: number;
   readonly detailedCitationCount: number;
   readonly linkedRecordScanCount: number;
-  readonly mediaCount: number;
-  readonly unverifiedCount: number;
   readonly featuredDocumentId?: string | null;
   readonly onOpenSourceReader?: (opts: { sourceId: string; page?: number; eventId?: string }) => void;
   readonly legendTrigger?: React.ReactNode;
@@ -69,61 +66,41 @@ const EvidenceSourceReaderButton: React.FC<{
 const EvidenceCitationMetricsLine: React.FC<{
   readonly detailedCitationCount: number;
   readonly linkedRecordScanCount: number;
-}> = ({ detailedCitationCount, linkedRecordScanCount }) => (
+  readonly trailing?: React.ReactNode;
+}> = ({ detailedCitationCount, linkedRecordScanCount, trailing }) => (
   <div>
     <strong>{detailedCitationCount}</strong>{' '}
     {detailedCitationCount === 1 ? 'page/roll citation' : 'page/roll citations'} ·{' '}
     <strong>{linkedRecordScanCount}</strong>{' '}
     {linkedRecordScanCount === 1 ? 'linked record scan' : 'linked record scans'}
+    {trailing && (
+      <>
+        {' · '}
+        {trailing}
+      </>
+    )}
   </div>
 );
 
 const EvidenceDesktopBannerMetrics: React.FC<{
-  readonly sourceCount: number;
   readonly detailedCitationCount: number;
   readonly linkedRecordScanCount: number;
-  readonly mediaCount: number;
-  readonly unverifiedCount: number;
   readonly legendTrigger?: React.ReactNode;
-}> = ({
-  sourceCount,
-  detailedCitationCount,
-  linkedRecordScanCount,
-  mediaCount,
-  unverifiedCount,
-  legendTrigger,
-}) => (
+}> = ({ detailedCitationCount, linkedRecordScanCount, legendTrigger }) => (
   <div
     className={joinClasses(cx(atomStyles, 'folio-metrics'), cx(evidenceStyles, 'evidence-banner-metrics'))}
   >
-    <div>
-      <strong>{sourceCount}</strong> {sourceCount === 1 ? 'cataloged source' : 'cataloged sources'}
-    </div>
     <EvidenceCitationMetricsLine
       detailedCitationCount={detailedCitationCount}
       linkedRecordScanCount={linkedRecordScanCount}
+      trailing={legendTrigger}
     />
-    <div className={cx(evidenceStyles, 'evidence-banner-accent-line')}>
-      <strong>{mediaCount}</strong> {mediaCount === 1 ? 'photo or document' : 'photos & documents'} ·{' '}
-      <span>
-        <strong>{unverifiedCount}</strong> {unverifiedCount === 1 ? 'entry' : 'entries'} needing citation
-      </span>
-      {legendTrigger && (
-        <>
-          {' · '}
-          {legendTrigger}
-        </>
-      )}
-    </div>
   </div>
 );
 
 export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
-  sourceCount,
   detailedCitationCount,
   linkedRecordScanCount,
-  mediaCount,
-  unverifiedCount,
   featuredDocumentId = null,
   onOpenSourceReader,
   legendTrigger,
@@ -146,11 +123,8 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
             onOpenSourceReader={onOpenSourceReader}
           />
           <EvidenceDesktopBannerMetrics
-            sourceCount={sourceCount}
             detailedCitationCount={detailedCitationCount}
             linkedRecordScanCount={linkedRecordScanCount}
-            mediaCount={mediaCount}
-            unverifiedCount={unverifiedCount}
             legendTrigger={legendTrigger}
           />
         </>

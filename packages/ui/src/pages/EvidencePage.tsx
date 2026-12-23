@@ -82,11 +82,8 @@ export const EvidencePage: React.FC = () => {
         className={joinClasses(cx(layoutStyles, 'place-page'), cx(evidenceStyles, 'evidence-page'))}
       >
         <EvidenceBanner
-          sourceCount={bundle.sources.length}
           detailedCitationCount={state.detailedCitationCount}
           linkedRecordScanCount={state.linkedRecordScanCount}
-          mediaCount={state.allMedia.length}
-          unverifiedCount={state.unverifiedEvents.length}
           featuredDocumentId={readableSourceIds.size > 0 ? featuredDocumentId : null}
           onOpenSourceReader={openSourceReader}
           isMobile={isMobile}

@@ -1,6 +1,13 @@
-import { type BookPublishedChapterOutlineEntry, isSafeSameOriginRelativePath } from '@kinloom/core';
+import {
+  type BookPublishedChapterOutlineEntry,
+  isSafeSameOriginRelativePath,
+  sanitizeOgBookFormat,
+  sanitizeOgBookVolume,
+} from '@kinloom/core';
 import type React from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useInRouterContext, useLocation } from 'react-router-dom';
+import { SharePageButton } from '../../components/SharePageButton.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import type { UiBookPrebuiltArtifact, UiBookPrebuiltResponse } from '../../lib/bookBackendModel.js';
@@ -18,6 +25,27 @@ export interface PrebuiltBookEditionsSectionProps {
   readonly prebuilt: UiBookPrebuiltResponse;
   readonly archiveTitle?: string | undefined;
   readonly onReadPdf?: ((selection: BookPdfReaderSelection) => void) | undefined;
+  readonly locationSearch?: string | undefined;
+}
+
+function buildBookEditionTargetPath(format: UiBookDownloadFormat, volume: number): string {
+  const params = new URLSearchParams();
+  params.set('format', format);
+  params.set('volume', String(volume));
+  return `/books?${params.toString()}`;
+}
+
+function parseRequestedEditionTarget(search: string): {
+  readonly format?: UiBookDownloadFormat | undefined;
+  readonly volume?: number | undefined;
+} {
+  const params = new URLSearchParams(search);
+  const format = sanitizeOgBookFormat(params.get('format'));
+  const volume = sanitizeOgBookVolume(params.get('volume'));
+  return {
+    ...(format ? { format } : {}),
+    ...(volume !== undefined ? { volume } : {}),
+  };
 }
 
 interface VolumeArtifactGroup {
@@ -141,11 +169,28 @@ const PrebuiltPdfEditionCard: React.FC<{
   readonly formatDescription: string;
   readonly editionLabel: string;
   readonly archiveTitle?: string | undefined;
+  readonly highlighted?: boolean | undefined;
+  readonly highlightedRef?: React.RefObject<HTMLElement | null> | undefined;
   readonly onReadPdf?: ((selection: BookPdfReaderSelection) => void) | undefined;
-}> = ({ vol, formatId, formatLabel, formatDescription, editionLabel, archiveTitle, onReadPdf }) => {
+}> = ({
+  vol,
+  formatId,
+  formatLabel,
+  formatDescription,
+  editionLabel,
+  archiveTitle,
+  highlighted = false,
+  highlightedRef,
+  onReadPdf,
+}) => {
   const coverPreviewUrl = vol.cover?.coverPreviewUrl ?? vol.interior?.coverPreviewUrl;
   const chapters = vol.interior?.chapterSummaries ?? vol.cover?.chapterSummaries ?? [];
   const coverTitle = archiveTitle || vol.volumeTitle;
+  const shareTargetPath = buildBookEditionTargetPath(formatId, vol.volumeNumber);
+  const sharePageTitle =
+    vol.totalVolumes > 1
+      ? `${vol.volumeTitle} (${formatLabel}, Volume ${vol.volumeNumber})`
+      : `${vol.volumeTitle} (${formatLabel})`;
 
   const openInteriorReader = (): void => {
     if (!vol.interior || !onReadPdf) {
@@ -176,8 +221,13 @@ const PrebuiltPdfEditionCard: React.FC<{
 
   return (
     <article
-      className={cx(styles, 'bp-showcase-card')}
+      ref={highlighted ? highlightedRef : undefined}
+      className={cx(
+        styles,
+        highlighted ? 'bp-showcase-card bp-showcase-card-highlighted' : 'bp-showcase-card'
+      )}
       data-testid={`member-prebuilt-card-${formatId}-v${vol.volumeNumber}`}
+      data-highlighted={highlighted ? 'true' : undefined}
     >
       <BookCoverMat
         coverPreviewUrl={coverPreviewUrl}
@@ -242,6 +292,12 @@ const PrebuiltPdfEditionCard: React.FC<{
               Download Cover ({formatBookByteSize(vol.cover.byteLength)})
             </a>
           )}
+          <SharePageButton
+            pageTitle={sharePageTitle}
+            isLiving={false}
+            targetPathOverride={shareTargetPath}
+            testId={`member-prebuilt-share-${formatId}-v${vol.volumeNumber}`}
+          />
         </div>
       </div>
     </article>
@@ -252,17 +308,22 @@ const PrebuiltSingleEpubCard: React.FC<{
   readonly vol: VolumeArtifactGroup;
   readonly formatDescription: string;
   readonly archiveTitle?: string | undefined;
-}> = ({ vol, formatDescription, archiveTitle }) => {
+  readonly highlighted?: boolean | undefined;
+  readonly highlightedRef?: React.RefObject<HTMLElement | null> | undefined;
+}> = ({ vol, formatDescription, archiveTitle, highlighted = false, highlightedRef }) => {
   const epub = vol.epub;
   if (!epub) {
     return null;
   }
   const thumbTitle = archiveTitle || vol.volumeTitle;
+  const shareTargetPath = buildBookEditionTargetPath('epub', vol.volumeNumber);
 
   return (
     <article
-      className={cx(styles, 'bp-epub-card')}
+      ref={highlighted ? highlightedRef : undefined}
+      className={cx(styles, highlighted ? 'bp-epub-card bp-epub-card-highlighted' : 'bp-epub-card')}
       data-testid={`member-prebuilt-card-epub-v${vol.volumeNumber}`}
+      data-highlighted={highlighted ? 'true' : undefined}
     >
       <div className={cx(styles, 'bp-epub-info')}>
         <div className={cx(styles, 'bp-epub-thumb')} aria-hidden="true">
@@ -296,6 +357,12 @@ const PrebuiltSingleEpubCard: React.FC<{
         >
           Download E-Book (EPUB, {formatEpubFileSize(epub.byteLength)})
         </a>
+        <SharePageButton
+          pageTitle={`${vol.volumeTitle} (EPUB)`}
+          isLiving={false}
+          targetPathOverride={shareTargetPath}
+          testId={`member-prebuilt-share-epub-v${vol.volumeNumber}`}
+        />
       </div>
     </article>
   );
@@ -305,7 +372,9 @@ const PrebuiltMultiVolumeEpubSection: React.FC<{
   readonly groups: readonly VolumeArtifactGroup[];
   readonly bundleArtifact: UiBookPrebuiltArtifact | null;
   readonly archiveTitle?: string | undefined;
-}> = ({ groups, bundleArtifact, archiveTitle }) => {
+  readonly highlightedVolumeNumber?: number | undefined;
+  readonly highlightedRef?: React.RefObject<HTMLLIElement | null> | undefined;
+}> = ({ groups, bundleArtifact, archiveTitle, highlightedVolumeNumber, highlightedRef }) => {
   const totalVolumes = Math.max(
     groups.length,
     ...groups.map((g) => g.totalVolumes),
@@ -328,11 +397,18 @@ const PrebuiltMultiVolumeEpubSection: React.FC<{
             return null;
           }
           const volTotal = Math.max(totalVolumes, vol.totalVolumes);
+          const isHighlighted = highlightedVolumeNumber === vol.volumeNumber;
+          const shareTargetPath = buildBookEditionTargetPath('epub', vol.volumeNumber);
           return (
             <li
               key={`epub-v${vol.volumeNumber}`}
-              className={cx(styles, 'bp-epub-volume-item')}
+              ref={isHighlighted ? highlightedRef : undefined}
+              className={cx(
+                styles,
+                isHighlighted ? 'bp-epub-volume-item bp-epub-volume-item-highlighted' : 'bp-epub-volume-item'
+              )}
               data-testid={`member-prebuilt-card-epub-v${vol.volumeNumber}`}
+              data-highlighted={isHighlighted ? 'true' : undefined}
             >
               <div className={cx(styles, 'bp-epub-volume-copy')}>
                 <span className={cx(styles, 'bp-epub-volume-title')}>{vol.volumeTitle}</span>
@@ -346,6 +422,12 @@ const PrebuiltMultiVolumeEpubSection: React.FC<{
                 >
                   Volume {vol.volumeNumber} of {volTotal} ({formatEpubFileSize(epub.byteLength)})
                 </a>
+                <SharePageButton
+                  pageTitle={`${vol.volumeTitle} (EPUB Volume ${vol.volumeNumber})`}
+                  isLiving={false}
+                  targetPathOverride={shareTargetPath}
+                  testId={`member-prebuilt-share-epub-v${vol.volumeNumber}`}
+                />
               </div>
             </li>
           );
@@ -377,17 +459,50 @@ const PrebuiltMultiVolumeEpubSection: React.FC<{
   );
 };
 
-/**
- * Read-only member showcase surface for pre-built Typst/EPUB editions stored in R2.
- * Members can preview cover art, inspect chapter outlines, read PDFs inline in the browser,
- * or download any pre-built volume or format directly, with zero member-triggered build controls.
- */
-export const PrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionProps> = ({
-  prebuilt,
-  archiveTitle,
-  onReadPdf,
-}) => {
+const PrebuiltBookEditionsSectionInner: React.FC<
+  PrebuiltBookEditionsSectionProps & { readonly effectiveSearch: string }
+> = ({ prebuilt, archiveTitle, onReadPdf, effectiveSearch }) => {
   const manifest = prebuilt.manifest;
+  const highlightedCardRef = useRef<HTMLElement | null>(null);
+  const highlightedListItemRef = useRef<HTMLLIElement | null>(null);
+
+  const requestedTarget = parseRequestedEditionTarget(effectiveSearch);
+  let highlightedFormat: UiBookDownloadFormat | undefined;
+  let highlightedVolume: number | undefined;
+
+  if (manifest && manifest.artifacts.length > 0 && (requestedTarget.format || requestedTarget.volume)) {
+    const candidateFormats: readonly UiBookDownloadFormat[] = requestedTarget.format
+      ? [requestedTarget.format]
+      : UI_BOOK_DOWNLOAD_FORMATS.map((f) => f.id);
+    for (const fmtId of candidateFormats) {
+      const groups = groupFormatArtifacts(manifest.artifacts, fmtId);
+      if (groups.length === 0) {
+        continue;
+      }
+      if (requestedTarget.volume !== undefined) {
+        const matchedVol = groups.find((g) => g.volumeNumber === requestedTarget.volume);
+        if (matchedVol) {
+          highlightedFormat = fmtId;
+          highlightedVolume = matchedVol.volumeNumber;
+          break;
+        }
+      } else if (groups[0]) {
+        highlightedFormat = fmtId;
+        highlightedVolume = groups[0].volumeNumber;
+        break;
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!highlightedFormat || highlightedVolume === undefined) {
+      return;
+    }
+    const targetEl = highlightedListItemRef.current ?? highlightedCardRef.current;
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightedFormat, highlightedVolume]);
 
   if (!manifest || manifest.artifacts.length === 0) {
     return (
@@ -459,12 +574,16 @@ export const PrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionPr
                     vol={groups[0]}
                     formatDescription={fmt.description}
                     archiveTitle={archiveTitle}
+                    highlighted={highlightedFormat === 'epub' && highlightedVolume === groups[0].volumeNumber}
+                    highlightedRef={highlightedCardRef}
                   />
                 ) : (
                   <PrebuiltMultiVolumeEpubSection
                     groups={groups}
                     bundleArtifact={epubBundleArtifact}
                     archiveTitle={archiveTitle}
+                    highlightedVolumeNumber={highlightedFormat === 'epub' ? highlightedVolume : undefined}
+                    highlightedRef={highlightedListItemRef}
                   />
                 )
               ) : (
@@ -477,6 +596,8 @@ export const PrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionPr
                     formatDescription={fmt.description}
                     editionLabel={editionLabel}
                     archiveTitle={archiveTitle}
+                    highlighted={highlightedFormat === fmt.id && highlightedVolume === vol.volumeNumber}
+                    highlightedRef={highlightedCardRef}
                     onReadPdf={onReadPdf}
                   />
                 ))
@@ -487,4 +608,27 @@ export const PrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionPr
       })}
     </div>
   );
+};
+
+const RouterAwarePrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionProps> = (props) => {
+  const location = useLocation();
+  return (
+    <PrebuiltBookEditionsSectionInner {...props} effectiveSearch={props.locationSearch ?? location.search} />
+  );
+};
+
+/**
+ * Read-only member showcase surface for pre-built Typst/EPUB editions stored in R2.
+ * Members can preview cover art, inspect chapter outlines, read PDFs inline in the browser,
+ * share deep links to specific editions/volumes, or download any pre-built volume or format directly,
+ * with zero member-triggered build controls.
+ */
+export const PrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionProps> = (props) => {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterAwarePrebuiltBookEditionsSection {...props} />;
+  }
+  const fallbackSearch =
+    props.locationSearch ?? (typeof window !== 'undefined' ? window.location.search : '');
+  return <PrebuiltBookEditionsSectionInner {...props} effectiveSearch={fallbackSearch} />;
 };

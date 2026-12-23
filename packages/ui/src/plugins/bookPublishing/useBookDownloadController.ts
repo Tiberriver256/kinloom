@@ -1,3 +1,4 @@
+import { sanitizeOgBookFormat } from '@kinloom/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import type { UiBookPrebuiltResponse } from '../../lib/bookBackendModel.js';
@@ -13,6 +14,7 @@ import { useBookPublishingContext } from './BookPublishingContext.js';
 import {
   getFormatMeta,
   inferCachedFormat,
+  resolveAvailableFormats,
   resolveInitialMemberFormat,
   resolveVolumePlanForFormat,
   shouldRefreshVolumePlanOnError,
@@ -55,13 +57,32 @@ export function useBookCompileStatusAnnouncement(params: {
   return message;
 }
 
-export function useBookDownloadController() {
+function isFormatAvailableForStatus(
+  res: UiBookMemberStatusResponse,
+  format: UiBookDownloadFormat,
+  canCompile: boolean
+): boolean {
+  return resolveAvailableFormats(res, canCompile).some((f) => f.id === format);
+}
+
+function parseRequestedFormatFromSearch(search?: string): UiBookDownloadFormat | undefined {
+  const effectiveSearch = search ?? (typeof window !== 'undefined' ? window.location.search : '');
+  if (!effectiveSearch) {
+    return undefined;
+  }
+  return sanitizeOgBookFormat(new URLSearchParams(effectiveSearch).get('format'));
+}
+
+export function useBookDownloadController(locationSearch?: string) {
   const { client } = useBookPublishingContext();
+  const requestedFormat = parseRequestedFormatFromSearch(locationSearch);
   const [prebuilt, setPrebuilt] = useState<UiBookPrebuiltResponse | null>(null);
   const [status, setStatus] = useState<UiBookMemberStatusResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [selectedFormat, setSelectedFormat] = useState<UiBookDownloadFormat>('portrait-pdf');
+  const [selectedFormat, setSelectedFormat] = useState<UiBookDownloadFormat>(
+    requestedFormat ?? 'portrait-pdf'
+  );
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [compiling, setCompiling] = useState<boolean>(false);
   const [activeVolumeNumber, setActiveVolumeNumber] = useState<number | null>(null);
@@ -93,7 +114,14 @@ export function useBookDownloadController() {
         if (!signal?.aborted) {
           setStatus(res);
           if (res) {
-            setSelectedFormat(resolveInitialMemberFormat(res));
+            if (
+              requestedFormat &&
+              isFormatAvailableForStatus(res, requestedFormat, Boolean(client.compileMemberBook))
+            ) {
+              setSelectedFormat(requestedFormat);
+            } else {
+              setSelectedFormat(resolveInitialMemberFormat(res));
+            }
           }
         }
       } catch (err) {
@@ -104,8 +132,18 @@ export function useBookDownloadController() {
         setLoading(false);
       }
     },
-    [client]
+    [client, requestedFormat]
   );
+
+  useEffect(() => {
+    if (
+      status &&
+      requestedFormat &&
+      isFormatAvailableForStatus(status, requestedFormat, Boolean(client.compileMemberBook))
+    ) {
+      setSelectedFormat(requestedFormat);
+    }
+  }, [status, requestedFormat, client.compileMemberBook]);
 
   const refreshMemberStatusSilently = useCallback(async (): Promise<void> => {
     if (!client.getMemberStatus) {

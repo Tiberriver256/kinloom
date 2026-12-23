@@ -1,9 +1,11 @@
 import {
   type AssetHandler,
+  type BookOgFormat,
   type Clock,
   type EntityReadStore,
   isOgPersonRedacted,
   type KinloomSiteConfig,
+  type OgBookMetadataInput,
   type OgRecipeMetadataInput,
   type OgStoryMetadataInput,
   type Place,
@@ -16,6 +18,8 @@ import {
   type OgEntityStore,
   resolvePluginOgContentForRoute,
   resolveSafeStoryForOg,
+  sanitizeOgBookFormat,
+  sanitizeOgBookVolume,
   sanitizeOgBranchValue,
   sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
@@ -54,7 +58,11 @@ export type OgPreviewTarget =
   | { readonly kind: 'story'; readonly slug: string }
   | { readonly kind: 'recipes' }
   | { readonly kind: 'recipe'; readonly slug: string }
-  | { readonly kind: 'books' }
+  | {
+      readonly kind: 'books';
+      readonly format?: BookOgFormat | undefined;
+      readonly volume?: number | undefined;
+    }
   | { readonly kind: 'podcast' }
   | {
       readonly kind: 'time';
@@ -79,6 +87,8 @@ export type ResolvedOgPreviewTarget =
       readonly story?: OgStoryMetadataInput;
       readonly recipe?: OgRecipeMetadataInput;
       readonly pluginRecipe?: ResolvedPluginOgContent;
+      readonly book?: OgBookMetadataInput;
+      readonly pluginBook?: ResolvedPluginOgContent;
     }
   | { readonly status: 'living' }
   | { readonly status: 'ineligible' };
@@ -111,6 +121,10 @@ function extractCanonicalTargetQueryEntries(target: OgPreviewTarget): Array<read
     push('year', sanitizeOgYearValue(target.year));
   } else if (target.kind === 'evidence') {
     push('tab', sanitizeOgEvidenceTab(target.tab));
+  } else if (target.kind === 'books') {
+    push('format', sanitizeOgBookFormat(target.format));
+    const safeVolume = sanitizeOgBookVolume(target.volume);
+    push('volume', safeVolume !== undefined ? String(safeVolume) : undefined);
   }
 
   entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
@@ -447,7 +461,44 @@ export async function resolveOgPreviewTargetForPath(params: {
     return { status: 'eligible', target: { kind: 'recipes' } };
   }
   if (clean === '/books') {
-    return { status: 'eligible', target: { kind: 'books' } };
+    const format = sanitizeOgBookFormat(searchParams?.get('format'));
+    let volume = sanitizeOgBookVolume(searchParams?.get('volume'));
+    let book: OgBookMetadataInput | undefined;
+    let pluginBook: ResolvedPluginOgContent | undefined;
+
+    if (params.mode !== 'private' && params.plugins && params.ports) {
+      const resolvedBook = await resolvePluginOgContentForRoute({
+        kind: 'books',
+        slug: 'books',
+        format,
+        volume,
+        canonicalUrl: params.origin ? `${params.origin}/books` : '/books',
+        plugins: params.plugins,
+        ports: params.ports,
+        siteConfig,
+        mode: params.mode ?? 'public',
+        clock,
+      });
+      if (resolvedBook?.bookMetadata && resolvedBook.bookMetadata.edition !== 'private') {
+        pluginBook = resolvedBook;
+        book = resolvedBook.bookMetadata;
+        const maxBound =
+          book.selectedFormatTotalVolumes ??
+          (format === 'epub' ? (book.epubTotalVolumes ?? book.totalVolumes) : book.totalVolumes);
+        volume = sanitizeOgBookVolume(volume, maxBound);
+      }
+    }
+
+    return {
+      status: 'eligible',
+      target: {
+        kind: 'books',
+        ...(format ? { format } : {}),
+        ...(volume !== undefined ? { volume } : {}),
+      },
+      ...(book ? { book } : {}),
+      ...(pluginBook ? { pluginBook } : {}),
+    };
   }
   if (clean === '/podcast') {
     return { status: 'eligible', target: { kind: 'podcast' } };
