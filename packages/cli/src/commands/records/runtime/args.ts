@@ -1,4 +1,5 @@
 import { CliValidationError } from '../../../errors.js';
+import { emitStdout, type RecordCommandContext, type RecordCommandOutcome } from './types.js';
 
 export type OptionValueKind = 'string' | 'boolean' | 'integer' | 'number';
 
@@ -488,4 +489,161 @@ export function formatCommandUsage(spec: CommandUsageSpec): string {
   }
 
   return lines.join('\n');
+}
+
+export interface OptionSpecOverrides {
+  readonly key?: string;
+  readonly flags?: readonly [string, ...string[]];
+  readonly choices?: readonly string[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly default?: string | boolean | number | readonly string[];
+  readonly required?: boolean;
+  readonly metavar?: string;
+  readonly help?: string;
+}
+
+export interface YearOptionSpecOverrides extends OptionSpecOverrides {
+  readonly kind?: 'string' | 'integer';
+}
+
+function mergeOptionSpec(
+  base: OptionSpec,
+  overrides?: OptionSpecOverrides & { readonly kind?: OptionValueKind }
+): OptionSpec {
+  if (!overrides) {
+    return base;
+  }
+  return {
+    ...base,
+    ...overrides,
+  };
+}
+
+export function queryOptionSpec(overrides?: OptionSpecOverrides): OptionSpec {
+  return mergeOptionSpec(
+    {
+      key: 'queryOpt',
+      kind: 'string',
+      flags: ['--query', '-q'],
+      metavar: 'QUERY',
+      help: 'Search terms.',
+    },
+    overrides
+  );
+}
+
+export function startYearOptionSpec(overrides?: YearOptionSpecOverrides): OptionSpec {
+  return mergeOptionSpec(
+    {
+      key: 'startYear',
+      kind: 'string',
+      flags: ['--start-year', '--from'],
+      metavar: 'YYYY',
+      help: 'Start year filter (4 digits).',
+    },
+    overrides
+  );
+}
+
+export function endYearOptionSpec(overrides?: YearOptionSpecOverrides): OptionSpec {
+  return mergeOptionSpec(
+    {
+      key: 'endYear',
+      kind: 'string',
+      flags: ['--end-year', '--to'],
+      metavar: 'YYYY',
+      help: 'End year filter (4 digits).',
+    },
+    overrides
+  );
+}
+
+export function limitOptionSpec(overrides?: OptionSpecOverrides): OptionSpec {
+  const min = overrides?.min ?? 1;
+  const max = overrides?.max ?? 100;
+  const defaultValue = typeof overrides?.default === 'number' ? overrides.default : 10;
+  return mergeOptionSpec(
+    {
+      key: 'limit',
+      kind: 'integer',
+      flags: ['--limit', '-n'],
+      min,
+      max,
+      default: defaultValue,
+      metavar: 'N',
+      help: `Maximum results to return (${min}..${max}, default: ${defaultValue}).`,
+    },
+    overrides
+  );
+}
+
+export function pageOptionSpec(overrides?: OptionSpecOverrides): OptionSpec {
+  const min = overrides?.min ?? 1;
+  const defaultValue = typeof overrides?.default === 'number' ? overrides.default : 1;
+  return mergeOptionSpec(
+    {
+      key: 'page',
+      kind: 'integer',
+      flags: ['--page'],
+      min,
+      default: defaultValue,
+      metavar: 'N',
+      help: `${min}-based page number (default: ${defaultValue}).`,
+    },
+    overrides
+  );
+}
+
+export function jsonOptionSpec(overrides?: OptionSpecOverrides): OptionSpec {
+  return mergeOptionSpec(
+    {
+      key: 'asJson',
+      kind: 'boolean',
+      flags: ['--json'],
+      help: 'Emit structured JSON output.',
+    },
+    overrides
+  );
+}
+
+export function offlineOptionSpec(overrides?: OptionSpecOverrides): OptionSpec {
+  return mergeOptionSpec(
+    {
+      key: 'offline',
+      kind: 'boolean',
+      flags: ['--offline'],
+      help: 'Emit offline results without making HTTP requests.',
+    },
+    overrides
+  );
+}
+
+export type ParseOrHelpResult =
+  | { readonly ok: true; readonly parsed: ParsedCommandArgs }
+  | { readonly ok: false; readonly outcome: RecordCommandOutcome };
+
+export function parseCommandArgsOrHelp(
+  argv: readonly string[],
+  spec: CommandParseSpec,
+  usage: Omit<CommandUsageSpec, 'options'> & { readonly options?: readonly OptionSpec[] },
+  ctx: Pick<RecordCommandContext, 'io'>
+): ParseOrHelpResult {
+  const parsed = parseCommandArgs(argv, spec);
+  if (parsed.helpRequested) {
+    return {
+      ok: false,
+      outcome: {
+        exitCode: 0,
+        bytesOut: emitStdout(
+          ctx.io,
+          formatCommandUsage({
+            ...usage,
+            options: usage.options ?? spec.options,
+          })
+        ),
+      },
+    };
+  }
+  return { ok: true, parsed };
 }
