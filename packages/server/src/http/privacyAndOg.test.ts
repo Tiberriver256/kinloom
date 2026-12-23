@@ -4855,4 +4855,362 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(capturedSvgs).toHaveLength(1);
     expect(capturedSvgs[0]).not.toContain('data:image/');
   });
+
+  it('batches /sitemap.xml story soft-delete lookups via getEntitiesBatch with deduplicated keys and matches fallback XML byte-for-byte', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const deletedPerson: RawPerson = {
+      ...deceased,
+      id: 'per_batch_deleted',
+      slug: 'batch-deleted-person',
+      full_name: 'Batch Deleted Person',
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deletedPerson.id,
+          slug: deletedPerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed batch deleted person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(deletedPerson),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_active_public',
+          slug: 'active-public-story',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed active public narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_active_public',
+            slug: 'active-public-story',
+            title: 'Active Public Story',
+            narrative_kind: 'biography',
+            body_md: 'Public archival notes.',
+            person_ids: [deceased.id],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_batch_deleted',
+          slug: 'batch-deleted-narrative',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed batch deleted narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_batch_deleted',
+            slug: 'batch-deleted-narrative',
+            title: 'Batch Deleted Narrative',
+            narrative_kind: 'biography',
+            body_md: 'Removed notes.',
+            person_ids: [deceased.id],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+      ],
+    });
+
+    const delPersonRow = await ports.repository.getEntity('person', deletedPerson.id);
+    const delNarRow = await ports.repository.getEntity('narrative', 'nar_batch_deleted');
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deletedPerson.id,
+          slug: deletedPerson.slug,
+          action: 'delete',
+          expected_parent_revision_id: delPersonRow?.current_revision_id ?? null,
+          summary: 'Soft-delete batch person',
+          has_primary_source: false,
+          before_json: toEntityPayload(deletedPerson),
+          after_json: null,
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_batch_deleted',
+          slug: 'batch-deleted-narrative',
+          action: 'delete',
+          expected_parent_revision_id: delNarRow?.current_revision_id ?? null,
+          summary: 'Soft-delete batch narrative',
+          has_primary_source: false,
+          before_json: delNarRow && 'data' in delNarRow ? delNarRow.data : null,
+          after_json: null,
+        },
+      ],
+    });
+
+    const makeStory = (id: string, slug: string, personId: string, title: string) => ({
+      schemaVersion: 1,
+      format: 'scroll',
+      id,
+      slug,
+      personId,
+      title,
+      summary: 'Summary.',
+      citations: [],
+      beats: [{ id: 'b1', key: 'b1', title: 'B1', body: 'Body', caption: 'Cap', citationIds: [] }],
+    });
+
+    const storiesBySlug: Record<string, unknown> = {
+      'active-public-story': makeStory(
+        'nar_active_public',
+        'active-public-story',
+        deceased.id,
+        'Active Public Story'
+      ),
+      'unmatched-story-b': makeStory(
+        'story_unmatched_b',
+        'unmatched-story-b',
+        'per_shared_unmatched',
+        'Harbor Logbook Part Two'
+      ),
+      'unmatched-story-a': makeStory(
+        'story_unmatched_a',
+        'unmatched-story-a',
+        'per_shared_unmatched',
+        'Harbor Logbook Part One'
+      ),
+      'batch-deleted-narrative': makeStory(
+        'nar_batch_deleted',
+        'batch-deleted-narrative',
+        deceased.id,
+        'Deleted Narrative Story'
+      ),
+      'batch-deleted-person-story': makeStory(
+        'story_batch_del_person',
+        'batch-deleted-person-story',
+        deletedPerson.id,
+        'Deleted Person Story'
+      ),
+      'living-title-filtered': makeStory(
+        'story_living_sync',
+        'living-title-filtered',
+        'per_never_queried',
+        'Memories with Jordan Alder'
+      ),
+    };
+    const manifest = {
+      version: 1,
+      updatedAt: '2026-03-15T00:00:00Z',
+      stories: Object.keys(storiesBySlug).map((slug) => ({
+        id: `id_${slug}`,
+        slug,
+        personId: deceased.id,
+        title: slug,
+        summary: slug,
+        format: 'scroll',
+        beatCount: 1,
+        citationCount: 0,
+        publishedAt: '2026-03-15',
+      })),
+    };
+    const assetHandler: AssetHandler = {
+      async fetch(request: Request): Promise<Response> {
+        const p = new URL(request.url).pathname;
+        if (p === '/stories/stories-manifest.json') {
+          return new Response(JSON.stringify(manifest), { status: 200 });
+        }
+        const m = p.match(/^\/stories\/([^/]+)\.story\.json$/);
+        if (m?.[1] && storiesBySlug[m[1]]) {
+          return new Response(JSON.stringify(storiesBySlug[m[1]]), { status: 200 });
+        }
+        return new Response('missing', { status: 404 });
+      },
+    };
+
+    const getEntitiesBatchSpy = vi.spyOn(ports.repository, 'getEntitiesBatch');
+    const getEntitySpy = vi.spyOn(ports.repository, 'getEntity');
+    const getEntityBySlugSpy = vi.spyOn(ports.repository, 'getEntityBySlug');
+
+    const batchedServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, assetHandler },
+      sessionSecret,
+      mode: 'public',
+    });
+    const batchedRes = await batchedServer.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(batchedRes.status).toBe(200);
+    const batchedXml = await batchedRes.text();
+
+    expect(batchedXml).toContain(`<loc>${origin}/stories</loc>`);
+    expect(batchedXml).toContain(`<loc>${origin}/stories/active-public-story</loc>`);
+    expect(batchedXml).toContain(`<loc>${origin}/stories/unmatched-story-a</loc>`);
+    expect(batchedXml).toContain(`<loc>${origin}/stories/unmatched-story-b</loc>`);
+    expect(batchedXml).not.toContain('batch-deleted-narrative');
+    expect(batchedXml).not.toContain('batch-deleted-person-story');
+    expect(batchedXml).not.toContain('living-title-filtered');
+
+    expect(getEntitiesBatchSpy).toHaveBeenCalledTimes(1);
+    expect(getEntitiesBatchSpy.mock.calls[0]?.[0]).toEqual([
+      { entityType: 'narrative', entityId: 'story_unmatched_b' },
+      { entityType: 'person', entityId: 'per_shared_unmatched' },
+      { entityType: 'narrative', entityId: 'story_unmatched_a' },
+      { entityType: 'narrative', entityId: 'nar_batch_deleted' },
+      { entityType: 'narrative', entityId: 'story_batch_del_person' },
+      { entityType: 'person', entityId: deletedPerson.id },
+    ]);
+    expect(getEntitySpy).toHaveBeenCalledTimes(0);
+    expect(getEntityBySlugSpy).toHaveBeenCalledTimes(0);
+
+    getEntitiesBatchSpy.mockRestore();
+    getEntitySpy.mockRestore();
+    getEntityBySlugSpy.mockRestore();
+
+    // Verify byte-identical XML and deduplicated getEntity fallback when getEntitiesBatch is omitted
+    const fallbackGetEntitySpy = vi.fn(ports.repository.getEntity.bind(ports.repository));
+    const boundGetEntityBySlug = ports.repository.getEntityBySlug?.bind(ports.repository);
+    const fallbackGetEntityBySlugSpy = vi.fn(boundGetEntityBySlug ?? (async () => null));
+    const fallbackRepository = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.repository) as object),
+      ports.repository,
+      {
+        getEntitiesBatch: undefined,
+        getEntity: fallbackGetEntitySpy,
+        getEntityBySlug: fallbackGetEntityBySlugSpy,
+      }
+    ) as typeof ports.repository;
+
+    const fallbackServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, repository: fallbackRepository, assetHandler },
+      sessionSecret,
+      mode: 'public',
+    });
+    const fallbackRes = await fallbackServer.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(fallbackRes.status).toBe(200);
+    const fallbackXml = await fallbackRes.text();
+
+    expect(fallbackXml).toBe(batchedXml);
+    expect(fallbackGetEntitySpy).toHaveBeenCalledTimes(6);
+    expect(fallbackGetEntityBySlugSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it('makes zero repository soft-delete lookup calls on /sitemap.xml when no unmatched story candidates remain', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_active_only',
+          slug: 'active-only-story',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed active narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_active_only',
+            slug: 'active-only-story',
+            title: 'Active Only Story',
+            narrative_kind: 'biography',
+            body_md: 'Public story.',
+            person_ids: [deceased.id],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+      ],
+    });
+
+    const storiesBySlug: Record<string, unknown> = {
+      'active-only-story': {
+        schemaVersion: 1,
+        format: 'scroll',
+        id: 'nar_active_only',
+        slug: 'active-only-story',
+        personId: deceased.id,
+        title: 'Active Only Story',
+        summary: 'Summary.',
+        citations: [],
+        beats: [{ id: 'b1', key: 'b1', title: 'B1', body: 'Body', caption: 'Cap', citationIds: [] }],
+      },
+      'sync-filtered-story': {
+        schemaVersion: 1,
+        format: 'scroll',
+        id: 'story_sync_filtered',
+        slug: 'sync-filtered-story',
+        personId: 'per_unmatched_sync_filtered',
+        title: 'Visit with Jordan Alder',
+        summary: 'Summary.',
+        citations: [],
+        beats: [{ id: 'b1', key: 'b1', title: 'B1', body: 'Body', caption: 'Cap', citationIds: [] }],
+      },
+    };
+    const manifest = {
+      version: 1,
+      updatedAt: '2026-03-15T00:00:00Z',
+      stories: Object.keys(storiesBySlug).map((slug) => ({
+        id: `id_${slug}`,
+        slug,
+        personId: deceased.id,
+        title: slug,
+        summary: slug,
+        format: 'scroll',
+        beatCount: 1,
+        citationCount: 0,
+        publishedAt: '2026-03-15',
+      })),
+    };
+    const assetHandler: AssetHandler = {
+      async fetch(request: Request): Promise<Response> {
+        const p = new URL(request.url).pathname;
+        if (p === '/stories/stories-manifest.json') {
+          return new Response(JSON.stringify(manifest), { status: 200 });
+        }
+        const m = p.match(/^\/stories\/([^/]+)\.story\.json$/);
+        if (m?.[1] && storiesBySlug[m[1]]) {
+          return new Response(JSON.stringify(storiesBySlug[m[1]]), { status: 200 });
+        }
+        return new Response('missing', { status: 404 });
+      },
+    };
+
+    const getEntitiesBatchSpy = vi.spyOn(ports.repository, 'getEntitiesBatch');
+    const getEntitySpy = vi.spyOn(ports.repository, 'getEntity');
+    const getEntityBySlugSpy = vi.spyOn(ports.repository, 'getEntityBySlug');
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, assetHandler },
+      sessionSecret,
+      mode: 'public',
+    });
+    const res = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(res.status).toBe(200);
+    const xml = await res.text();
+
+    expect(xml).toContain(`<loc>${origin}/stories/active-only-story</loc>`);
+    expect(xml).not.toContain('sync-filtered-story');
+    expect(getEntitiesBatchSpy).toHaveBeenCalledTimes(0);
+    expect(getEntitySpy).toHaveBeenCalledTimes(0);
+    expect(getEntityBySlugSpy).toHaveBeenCalledTimes(0);
+  });
 });
