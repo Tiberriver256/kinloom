@@ -7,7 +7,7 @@ import type {
 } from '@kinloom/core';
 import { resolveInlineMediaStrip } from '@kinloom/core';
 import type React from 'react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx } from '../../lib/cx.js';
 import markdownStyles from '../ArchivalMarkdown.module.css';
@@ -21,6 +21,7 @@ export interface OpenMediaOptions {
 
 export interface InlineMediaStripFigureProps {
   readonly strip: ParsedInlineMediaStrip;
+  readonly mediaById?: ReadonlyMap<string, MediaItem> | undefined;
   readonly mediaItems?: readonly MediaItem[] | undefined;
   readonly peopleById?: ReadonlyMap<string, Person> | undefined;
   readonly baseUrl?: string | undefined;
@@ -74,11 +75,14 @@ function resolveStripImageSrc(
   effectiveBase: string | undefined,
   resolveMediaUrl: ((media: MediaItem) => string | null) | undefined
 ): string {
-  const fullSrc = resolveAssetUrl(resolved.media.file, effectiveBase);
-  if (resolved.bbox) {
-    return fullSrc;
+  if (resolveMediaUrl) {
+    const customSrc = resolveMediaUrl(resolved.media);
+    if (customSrc) {
+      return customSrc;
+    }
+    return resolveAssetUrl(resolved.media.file, effectiveBase);
   }
-  return fullSrc || resolveMediaUrl?.(resolved.media) || '';
+  return resolveAssetUrl(resolved.media.thumb_file || resolved.media.file, effectiveBase);
 }
 
 const InlineMediaStripVisualFrame: React.FC<{
@@ -98,7 +102,7 @@ const InlineMediaStripVisualFrame: React.FC<{
           <img
             src={src}
             alt=""
-            loading="eager"
+            loading="lazy"
             decoding="async"
             className={cx(markdownStyles, 'archival-md-strip-crop-img')}
             style={buildCropImageStyle(bbox)}
@@ -113,7 +117,7 @@ const InlineMediaStripVisualFrame: React.FC<{
       <img
         src={src}
         alt=""
-        loading="eager"
+        loading="lazy"
         decoding="async"
         className={cx(markdownStyles, 'archival-md-strip-full-img')}
         onLoad={onLoad}
@@ -124,6 +128,7 @@ const InlineMediaStripVisualFrame: React.FC<{
 
 export const InlineMediaStripFigure: React.FC<InlineMediaStripFigureProps> = ({
   strip,
+  mediaById,
   mediaItems,
   peopleById,
   baseUrl,
@@ -132,11 +137,18 @@ export const InlineMediaStripFigure: React.FC<InlineMediaStripFigureProps> = ({
 }) => {
   const archiveData = useOptionalArchiveData();
   const [naturalRatio, setNaturalRatio] = useState<number>(DEFAULT_DOCUMENT_RATIO);
+  const effectiveMediaItems = mediaItems ?? archiveData?.bundle?.media;
+  const effectivePeopleById = peopleById ?? archiveData?.peopleById;
 
-  const resolved = resolveInlineMediaStrip(strip, {
-    mediaItems: mediaItems ?? archiveData?.bundle?.media,
-    peopleById: peopleById ?? archiveData?.peopleById,
-  });
+  const resolved = useMemo(
+    () =>
+      resolveInlineMediaStrip(strip, {
+        mediaById,
+        mediaItems: effectiveMediaItems,
+        peopleById: effectivePeopleById,
+      }),
+    [strip, mediaById, effectiveMediaItems, effectivePeopleById]
+  );
   if (!resolved) {
     return null;
   }
@@ -149,7 +161,8 @@ export const InlineMediaStripFigure: React.FC<InlineMediaStripFigureProps> = ({
   const handleLoad = (event: React.SyntheticEvent<HTMLImageElement>): void => {
     const { naturalWidth, naturalHeight } = event.currentTarget;
     if (naturalWidth > 0 && naturalHeight > 0) {
-      setNaturalRatio(naturalWidth / naturalHeight);
+      const nextRatio = naturalWidth / naturalHeight;
+      setNaturalRatio((prev) => (prev === nextRatio ? prev : nextRatio));
     }
   };
 
