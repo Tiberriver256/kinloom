@@ -1,5 +1,11 @@
 import { formatDeceasedLifespan, type MediaItem, type Person } from '@kinloom/core';
 import {
+  cleanArchivalCaptionText,
+  cleanPersonDisplayName,
+  formatUniquePlateMeta,
+  restoreNordicPlaceDiacritics,
+} from '../bookArchivalText.js';
+import {
   comparePeopleChronologically,
   deduplicateChronologicalEvents,
   lookupImageDimensions,
@@ -8,14 +14,8 @@ import {
   selectPersonNarratives,
 } from '../bookDataModel.js';
 import {
-  cleanArchivalCaptionText,
-  cleanPersonDisplayName,
-  formatUniquePlateMeta,
-  restoreNordicPlaceDiacritics,
-} from '../bookArchivalText.js';
-import {
-  type RenderedNarrativeBlock,
   normalizeSingleNewlineMarkdownParagraphs,
+  type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
   splitOversizedOpeningMarkdownParagraph,
   stripMarkdownToPlain,

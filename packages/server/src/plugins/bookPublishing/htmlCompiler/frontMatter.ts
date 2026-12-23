@@ -1,18 +1,13 @@
 import { type MediaItem, renderKinloomMarkPaths } from '@kinloom/core';
-import { computeArchiveYearSpan, parseImageDataUriDimensions } from '../bookDataModel.js';
 import {
   cleanArchivalCaptionText,
   cleanPersonDisplayName,
   formatUniquePlateMeta,
   restoreNordicPlaceDiacritics,
 } from '../bookArchivalText.js';
-import {
-  escapeHtml,
-  formatArchivalDate,
-  pluralize,
-  typographize,
-} from '../bookTypography.js';
+import { computeArchiveYearSpan, parseImageDataUriDimensions } from '../bookDataModel.js';
 import { renderAhnentafelPedigreePlateSvg } from '../bookPlates.js';
+import { escapeHtml, formatArchivalDate, pluralize, typographize } from '../bookTypography.js';
 import type { HtmlBookCompileContext, PushedPageRef } from './context.js';
 
 export interface HtmlFrontMatterResult {

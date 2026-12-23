@@ -1,9 +1,6 @@
-import type { SelectedInlineProofExhibit } from '../bookDataModel.js';
 import { formatUniquePlateMeta } from '../bookArchivalText.js';
-import {
-  formatInlineProofCaption,
-  trimTextToClauseBoundary,
-} from '../bookMarkdownProofs.js';
+import type { SelectedInlineProofExhibit } from '../bookDataModel.js';
+import { formatInlineProofCaption, trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
 import { formatCompactNoteRefs } from '../bookPersonFormatting.js';
 import { escapeHtml } from '../bookTypography.js';
 import { countWrappedTextLines, type HtmlBookTrimGeometry } from './context.js';

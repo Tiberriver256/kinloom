@@ -12,6 +12,12 @@ import type {
   MediaItem,
   Person,
 } from '@kinloom/core';
+import {
+  cleanPersonDisplayName,
+  cleanPlateTitle,
+  formatUniquePlateMeta,
+  restoreNordicPlaceDiacritics,
+} from '../bookArchivalText.js';
 import { resolveIndexCollationKey, splitArchivalPlateCaption } from '../bookBackMatter.js';
 import {
   buildAhnentafelPedigreeCharts,
@@ -20,28 +26,16 @@ import {
   extractEdtfYear,
   resolveMediaPersonIds,
 } from '../bookDataModel.js';
-import {
-  cleanPersonDisplayName,
-  cleanPlateTitle,
-  formatUniquePlateMeta,
-  restoreNordicPlaceDiacritics,
-} from '../bookArchivalText.js';
 import { trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
-import { buildPersonIndexName } from '../bookPersonFormatting.js';
-import {
-  formatCoordinates,
-  pluralize,
-  toRomanLower,
-  toRomanUpper,
-  typographize,
-} from '../bookTypography.js';
 import { packPedigreeChartsIntoPlates } from '../bookPedigreeLayout.js';
+import { buildPersonIndexName } from '../bookPersonFormatting.js';
 import {
   renderAhnentafelPedigreePlateSvg,
   renderBookMigrationAtlasSvg,
   renderBookTimelineSvg,
 } from '../bookPlates.js';
 import { resolveOverviewMilestoneCount } from '../bookTimelineSvg.js';
+import { formatCoordinates, pluralize, toRomanLower, toRomanUpper, typographize } from '../bookTypography.js';
 import type { BookTrimPresetId } from '../types.js';
 import type { BookIrCompileContext } from './context.js';
 import { ALL_BOOK_TRIM_PRESETS, isIrRenderableImageFile, resolveMediaCropInsets } from './irHelpers.js';

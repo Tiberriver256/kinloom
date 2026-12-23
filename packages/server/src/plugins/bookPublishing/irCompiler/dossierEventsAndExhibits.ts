@@ -12,12 +12,6 @@ import {
   resolveInlineMediaStrip,
 } from '@kinloom/core';
 import {
-  deduplicateChronologicalEvents,
-  extractEdtfYear,
-  type SelectedInlineProofExhibit,
-  selectInlineBiographyProofMedia,
-} from '../bookDataModel.js';
-import {
   cleanArchivalCaptionText,
   cleanPersonDisplayName,
   formatUniquePlateMeta,
@@ -25,9 +19,15 @@ import {
 } from '../bookArchivalText.js';
 import { isDraftPlaceholderSource } from '../bookCitations.js';
 import {
-  type RenderedNarrativeBlock,
+  deduplicateChronologicalEvents,
+  extractEdtfYear,
+  type SelectedInlineProofExhibit,
+  selectInlineBiographyProofMedia,
+} from '../bookDataModel.js';
+import {
   formatInlineProofCaption,
   normalizeSingleNewlineMarkdownParagraphs,
+  type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
   splitOversizedOpeningMarkdownParagraph,
   trimTextToClauseBoundary,
@@ -38,10 +38,7 @@ import {
   normalizeEventTitleProse,
   sanitizePortraitRailText,
 } from '../bookPersonFormatting.js';
-import {
-  formatArchivalDate,
-  typographize,
-} from '../bookTypography.js';
+import { formatArchivalDate, typographize } from '../bookTypography.js';
 import type { BookIrCompileContext } from './context.js';
 import {
   attachFigCalloutToHtml,

@@ -1,16 +1,8 @@
 import { formatDeceasedLifespan, type Person } from '@kinloom/core';
+import { cleanPersonDisplayName, restoreNordicPlaceDiacritics } from '../bookArchivalText.js';
 import { deduplicateChronologicalEvents } from '../bookDataModel.js';
-import {
-  cleanPersonDisplayName,
-  restoreNordicPlaceDiacritics,
-} from '../bookArchivalText.js';
 import { trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
-import {
-  escapeHtml,
-  pluralize,
-  toRomanUpper,
-  typographize,
-} from '../bookTypography.js';
+import { escapeHtml, pluralize, toRomanUpper, typographize } from '../bookTypography.js';
 import { countWrappedTextLines, type HtmlBookCompileContext } from './context.js';
 import { emitHtmlPersonDossier } from './dossierRenderer.js';
 

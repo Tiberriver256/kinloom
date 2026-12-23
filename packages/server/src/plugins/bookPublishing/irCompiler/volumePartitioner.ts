@@ -16,10 +16,7 @@ import {
   type BookIrVolume,
   type BookLedgerV2,
 } from '@kinloom/core';
-import {
-  pluralize,
-  toRomanUpper,
-} from '../bookTypography.js';
+import { pluralize, toRomanUpper } from '../bookTypography.js';
 import {
   buildModernFamilyQuickFinder,
   finalizeBookLedgerWithVolumes,

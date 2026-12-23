@@ -5,7 +5,9 @@ import {
   type Narrative,
   type Person,
 } from '@kinloom/core';
+import { cleanPersonDisplayName, cleanPlateTitle } from '../bookArchivalText.js';
 import { packPhotoPlateChunks, stripHtmlToPlainText } from '../bookBackMatter.js';
+import { isDraftPlaceholderSource } from '../bookCitations.js';
 import {
   type ContinuationPagePlan,
   collectNormalizedAltNamesAndPlaces,
@@ -15,26 +17,12 @@ import {
   type SelectedInlineProofExhibit,
 } from '../bookDataModel.js';
 import {
-  cleanPersonDisplayName,
-  cleanPlateTitle,
-} from '../bookArchivalText.js';
-import { isDraftPlaceholderSource } from '../bookCitations.js';
-import {
-  type RenderedNarrativeBlock,
   formatInlineProofCaption,
+  type RenderedNarrativeBlock,
   trimTextToClauseBoundary,
 } from '../bookMarkdownProofs.js';
-import {
-  buildPersonIndexName,
-  formatVitalCoverageNote,
-} from '../bookPersonFormatting.js';
-import {
-  escapeHtml,
-  formatArchivalDate,
-  pluralize,
-  toRomanUpper,
-  typographize,
-} from '../bookTypography.js';
+import { buildPersonIndexName, formatVitalCoverageNote } from '../bookPersonFormatting.js';
+import { escapeHtml, formatArchivalDate, pluralize, toRomanUpper, typographize } from '../bookTypography.js';
 import { countWrappedTextLines, type HtmlBookCompileContext, type PushedPageRef } from './context.js';
 import { renderInlineProofExhibitHtml } from './proofExhibits.js';
 
