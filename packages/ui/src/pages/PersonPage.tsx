@@ -288,6 +288,21 @@ export const PersonPage: React.FC = () => {
               residenceSpans={data.personResidenceSpans}
               placesById={placesById}
               namesakes={personNamesakes}
+              actionControls={
+                <PersonActionStrip
+                  capabilities={capabilities}
+                  wikiTab={ui.wikiTab}
+                  entityLabel={person.full_name}
+                  isLiving={person.is_living}
+                  isRedactedPerson={isRedactedPerson}
+                  mediaCount={data.personMedia.length}
+                  onSelectTab={ui.selectWikiTab}
+                  onUploadMedia={() => {
+                    ui.setUploadModalOpen(true);
+                  }}
+                  onExportGedcom={handleExportPersonGedcom}
+                />
+              }
               onOpenPortraitLightbox={() => {
                 const next = resolvePortraitLightboxState(person, data.personMedia, resolvedPortraitUrl);
                 if (next) {
@@ -302,20 +317,6 @@ export const PersonPage: React.FC = () => {
                 ui.setWallPrintOpen(true);
               }}
               onOpenRelativeModal={ui.setRelativeModal}
-            />
-
-            <PersonActionStrip
-              capabilities={capabilities}
-              wikiTab={ui.wikiTab}
-              entityLabel={person.full_name}
-              isLiving={person.is_living}
-              isRedactedPerson={isRedactedPerson}
-              mediaCount={data.personMedia.length}
-              onSelectTab={ui.selectWikiTab}
-              onUploadMedia={() => {
-                ui.setUploadModalOpen(true);
-              }}
-              onExportGedcom={handleExportPersonGedcom}
             />
 
             <PersonCompletenessInvite
