@@ -9,6 +9,7 @@ import {
   buildPeopleDirectoryModel,
   buildPersonStoryHookMap,
   compareByBirthThenName,
+  compareByDeathDescThenBirthDescThenName,
   compareBySurnameThenGiven,
   computeDirectoryBranchCounts,
   computeVisibleSectionPeople,
@@ -141,7 +142,7 @@ describe('peopleDirectoryModel', () => {
     const snapshotYears = PEOPLE_DIRECTORY_ERA_BANDS.filter((b) => b.snapshotYear !== null).map(
       (b) => b.snapshotYear as number
     );
-    expect(snapshotYears).toEqual([1665, 1750, 1850, 1880, 1925, 1970]);
+    expect(snapshotYears).toEqual([1970, 1925, 1880, 1850, 1750, 1665]);
   });
 
   it('buckets By Era monotonically, separates named living relatives, and excludes redacted placeholders', () => {
@@ -247,17 +248,29 @@ describe('peopleDirectoryModel', () => {
     expect(model.withPhotosCount).toBe(2);
 
     expect(model.sections.map((s) => s.heading)).toEqual([
-      'Before 1700',
-      '1700s',
-      '1800–1849',
-      '1850–1899',
-      '1900–1949',
       '1950 & Later',
+      '1900–1949',
+      '1850–1899',
+      '1800–1849',
+      '1700s',
+      'Before 1700',
       'Undated',
     ]);
-    // Spouses born in 1855 and 1858 stay together in ascending chronological order
+    // Within each era band, most recently deceased appear first (death_year desc, birth_year desc, name asc)
     const late1800s = model.sections.find((s) => s.id === '1850-1899');
-    expect(late1800s?.people.map((p) => p.full_name)).toEqual(['Henry Alder', 'Mabel Birch']);
+    expect(late1800s?.people.map((p) => p.full_name)).toEqual(['Mabel Birch', 'Henry Alder']);
+
+    // Jump strip matches newest-to-oldest order with Living last
+    expect(model.jumpItems.map((j) => j.id)).toEqual([
+      'dir-sec-1950-plus',
+      'dir-sec-1900-1949',
+      'dir-sec-1850-1899',
+      'dir-sec-1800-1849',
+      'dir-sec-1700s',
+      'dir-sec-before-1700',
+      'dir-sec-undated',
+      'dir-sec-living',
+    ]);
 
     // Living relatives separated and sorted by surname -> given name
     expect(model.livingPeople.map((p) => p.full_name)).toEqual(['Sam Alder', 'Nora Birch']);
@@ -725,6 +738,56 @@ describe('peopleDirectoryModel', () => {
         livingDated
       )
     ).toBeLessThan(0);
+
+    // compareByDeathDescThenBirthDescThenName: death_year desc, birth_year desc fallback, full_name asc
+    const diedLater = makePerson({ id: 'd1', full_name: 'Clara Alder', birth_year: 1900, death_year: 1995 });
+    const diedEarlier = makePerson({
+      id: 'd2',
+      full_name: 'Arthur Alder',
+      birth_year: 1910,
+      death_year: 1980,
+    });
+    const diedSameYounger = makePerson({
+      id: 'd3',
+      full_name: 'Zoe Alder',
+      birth_year: 1915,
+      death_year: 1995,
+    });
+    const diedSameBornSameA = makePerson({
+      id: 'd4',
+      full_name: 'Ada Alder',
+      birth_year: 1915,
+      death_year: 1995,
+    });
+    const noDeathBorn1920 = makePerson({
+      id: 'd5',
+      full_name: 'Beth Alder',
+      birth_year: 1920,
+      death_year: null,
+    });
+    const noDeathBorn1905 = makePerson({
+      id: 'd6',
+      full_name: 'Caleb Alder',
+      birth_year: 1905,
+      death_year: null,
+    });
+    const undatedA = makePerson({ id: 'd7', full_name: 'Anna Alder', birth_year: null, death_year: null });
+    const undatedB = makePerson({ id: 'd8', full_name: 'Ben Alder', birth_year: null, death_year: null });
+
+    expect(
+      [
+        undatedB,
+        noDeathBorn1905,
+        diedEarlier,
+        diedSameYounger,
+        diedLater,
+        noDeathBorn1920,
+        undatedA,
+        diedSameBornSameA,
+      ]
+        .toSorted(compareByDeathDescThenBirthDescThenName)
+        .map((p) => p.id)
+    ).toEqual(['d4', 'd3', 'd1', 'd2', 'd5', 'd6', 'd7', 'd8']);
   });
 
   it('omits redundant date-range era subtitles while keeping Undated explanation (#89)', () => {

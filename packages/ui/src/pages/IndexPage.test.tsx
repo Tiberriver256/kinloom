@@ -220,11 +220,11 @@ describe('IndexPage People Directory (#65)', () => {
 
     // Monotonic era headings with inline counts, zero redundant date-range subtitles, and standalone snapshot links
     const headings = [...container.querySelectorAll('h2')].map((h) => h.textContent ?? '');
-    expect(headings[0]).toContain('Before 1700');
+    expect(headings[0]).toContain('1850–1899');
     expect(headings[0]).toContain('(1)');
     expect(headings[1]).toContain('1800–1849');
     expect(headings[1]).toContain('(1)');
-    expect(headings[2]).toContain('1850–1899');
+    expect(headings[2]).toContain('Before 1700');
     expect(headings[2]).toContain('(1)');
     expect(headings[3]).toContain('Living relatives');
     expect(headings[3]).toContain('(1)');
@@ -756,8 +756,8 @@ describe('IndexPage People Directory (#65)', () => {
     expect(filtersToggle?.querySelector('.index-filters-badge')).toBeNull();
 
     const jumpLinks = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Jump to era"] a')];
-    expect(jumpLinks[0]?.textContent).toBe('Before 1700 (8)');
-    expect(jumpLinks[1]?.textContent).toBe('1850–99 (20)');
+    expect(jumpLinks[0]?.textContent).toBe('1850–99 (20)');
+    expect(jumpLinks[1]?.textContent).toBe('Before 1700 (8)');
 
     const pre1700Heading = container.querySelector('#dir-sec-before-1700 .index-section-heading');
     expect(pre1700Heading?.querySelector('.index-section-heading-title')?.textContent).toBe('Before 1700(8)');
@@ -768,10 +768,10 @@ describe('IndexPage People Directory (#65)', () => {
       'Birth year not yet documented'
     );
 
-    const firstCard = container.querySelector('#dir-sec-before-1700 .person-card');
-    expect(firstCard?.querySelector('.person-card-hook')?.textContent).toBe(
-      'Sailed from Great Yarmouth to Hingham, Massachusetts'
+    const hooks = [...container.querySelectorAll('#dir-sec-before-1700 .person-card-hook')].map(
+      (el) => el.textContent
     );
+    expect(hooks).toContain('Sailed from Great Yarmouth to Hingham, Massachusetts');
     expect(container.textContent).not.toContain('Private living career note that must not leak');
 
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(

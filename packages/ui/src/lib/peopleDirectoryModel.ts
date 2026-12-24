@@ -30,40 +30,13 @@ export interface EraBandDefinition {
 
 export const PEOPLE_DIRECTORY_ERA_BANDS: readonly EraBandDefinition[] = [
   {
-    id: 'before-1700',
-    heading: 'Before 1700',
-    shortLabel: 'Before 1700',
+    id: '1950-plus',
+    heading: '1950 & Later',
+    shortLabel: '1950+',
     subtitle: '',
-    minYear: null,
-    maxYear: 1699,
-    snapshotYear: 1665,
-  },
-  {
-    id: '1700s',
-    heading: '1700s',
-    shortLabel: '1700s',
-    subtitle: '',
-    minYear: 1700,
-    maxYear: 1799,
-    snapshotYear: 1750,
-  },
-  {
-    id: '1800-1849',
-    heading: '1800–1849',
-    shortLabel: '1800–49',
-    subtitle: '',
-    minYear: 1800,
-    maxYear: 1849,
-    snapshotYear: 1850,
-  },
-  {
-    id: '1850-1899',
-    heading: '1850–1899',
-    shortLabel: '1850–99',
-    subtitle: '',
-    minYear: 1850,
-    maxYear: 1899,
-    snapshotYear: 1880,
+    minYear: 1950,
+    maxYear: null,
+    snapshotYear: 1970,
   },
   {
     id: '1900-1949',
@@ -75,13 +48,40 @@ export const PEOPLE_DIRECTORY_ERA_BANDS: readonly EraBandDefinition[] = [
     snapshotYear: 1925,
   },
   {
-    id: '1950-plus',
-    heading: '1950 & Later',
-    shortLabel: '1950+',
+    id: '1850-1899',
+    heading: '1850–1899',
+    shortLabel: '1850–99',
     subtitle: '',
-    minYear: 1950,
-    maxYear: null,
-    snapshotYear: 1970,
+    minYear: 1850,
+    maxYear: 1899,
+    snapshotYear: 1880,
+  },
+  {
+    id: '1800-1849',
+    heading: '1800–1849',
+    shortLabel: '1800–49',
+    subtitle: '',
+    minYear: 1800,
+    maxYear: 1849,
+    snapshotYear: 1850,
+  },
+  {
+    id: '1700s',
+    heading: '1700s',
+    shortLabel: '1700s',
+    subtitle: '',
+    minYear: 1700,
+    maxYear: 1799,
+    snapshotYear: 1750,
+  },
+  {
+    id: 'before-1700',
+    heading: 'Before 1700',
+    shortLabel: 'Before 1700',
+    subtitle: '',
+    minYear: null,
+    maxYear: 1699,
+    snapshotYear: 1665,
   },
   {
     id: 'undated',
@@ -507,6 +507,30 @@ export function compareByBirthThenName(a: Person, b: Person): number {
   return a.birth_year - b.birth_year || fastLocaleCompare(a.full_name, b.full_name);
 }
 
+export function compareByDeathDescThenBirthDescThenName(a: Person, b: Person): number {
+  if (a.death_year !== null && b.death_year !== null) {
+    if (a.death_year !== b.death_year) {
+      return b.death_year - a.death_year;
+    }
+  } else if (a.death_year !== null) {
+    return -1;
+  } else if (b.death_year !== null) {
+    return 1;
+  }
+
+  if (a.birth_year !== null && b.birth_year !== null) {
+    if (a.birth_year !== b.birth_year) {
+      return b.birth_year - a.birth_year;
+    }
+  } else if (a.birth_year !== null) {
+    return -1;
+  } else if (b.birth_year !== null) {
+    return 1;
+  }
+
+  return fastLocaleCompare(a.full_name, b.full_name);
+}
+
 export function extractSurnameSortKey(person: Person): string {
   const explicitSurname = person.surname.trim();
   if (explicitSurname.length > 0) {
@@ -731,7 +755,7 @@ export function buildPeopleDirectoryModel(params: {
       shortLabel: band.shortLabel,
       subtitle: band.subtitle,
       snapshotYear: band.snapshotYear,
-      people: matched.toSorted(compareByBirthThenName),
+      people: matched.toSorted(compareByDeathDescThenBirthDescThenName),
     });
   }
 
