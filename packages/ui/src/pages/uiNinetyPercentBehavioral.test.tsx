@@ -2366,6 +2366,7 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
       });
     };
     openMenu();
+    await waitForLazySelector(topBarView, '.topbar-account-menu');
     act(() => {
       [
         ...topBarView.querySelectorAll<HTMLButtonElement>(
@@ -2381,6 +2382,7 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
     });
     for (const itemText of ['Sources', 'Evidence', 'Kinship']) {
       openMenu();
+      await waitForLazySelector(topBarView, '.topbar-account-menu');
       act(() => {
         [...topBarView.querySelectorAll<HTMLElement>('.topbar-account-menu a, .topbar-account-menu button')]
           .find((el) => el.textContent?.includes(itemText))

@@ -159,6 +159,7 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
         provenance: 'Family Album',
       })),
     ];
+    document.body.style.overflow = '';
     const container = mount(<LightboxHarness initialState={{ kind: 'closed' }} media={nineMedia} />);
     const mediaSection = container.querySelector<HTMLElement>('#person-media');
     expect(mediaSection?.style.scrollMarginTop).toContain('--topbar-height');
