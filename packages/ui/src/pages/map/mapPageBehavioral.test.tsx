@@ -12,6 +12,7 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
   const mapInstances: Array<{
     emit: (event: string, payload?: unknown) => void;
     panByCalls: Array<{ offset: [number, number]; options?: { duration?: number } | undefined }>;
+    fitBoundsCalls: number;
     getCanvas: () => HTMLCanvasElement;
   }> = [];
   class FakeMap {
@@ -22,6 +23,7 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
     private container: HTMLElement;
     private zoom = 4;
     panByCalls: Array<{ offset: [number, number]; options?: { duration?: number } | undefined }> = [];
+    fitBoundsCalls = 0;
 
     constructor(opts: { container: HTMLElement }) {
       this.container = opts.container;
@@ -105,6 +107,7 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
       return { layers: [] };
     }
     fitBounds(): void {
+      this.fitBoundsCalls += 1;
       this.emit('moveend');
     }
     flyTo(): void {
@@ -1318,5 +1321,41 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
       await flushUi();
       expect(getLiveTexts().some((text) => text.includes('Route mode: By Person.'))).toBe(false);
     }
+  });
+
+  it('does not reset camera via fitBounds when selecting a stop', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ version: 8, sources: {}, layers: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+    mapInstances.length = 0;
+
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <MapPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    await flushUi();
+
+    const mapInst = mapInstances.at(-1);
+    expect(mapInst).toBeDefined();
+    const initialFitCount = mapInst?.fitBoundsCalls ?? 0;
+
+    const nextBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.map-bottom-dock button')).find(
+      (b) => /next/i.test(b.textContent ?? '') || /next/i.test(b.getAttribute('aria-label') ?? '')
+    );
+    expect(nextBtn).toBeDefined();
+    act(() => {
+      nextBtn?.click();
+    });
+    await flushUi();
+    await flushUi();
+
+    expect(mapInst?.fitBoundsCalls).toBe(initialFitCount);
   });
 });

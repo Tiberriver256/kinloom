@@ -85,7 +85,7 @@ function formatStopStatusAnnouncement(
   stop: MigrationStop,
   stageLabelMap: ReadonlyMap<string, string>
 ): string {
-  const stageLabel = stageLabelMap.get(stop.lineageStage) ?? stop.lineageStage;
+  const stageLabel = stageLabelMap.get(stop.lineageStage) ?? '';
   return [stop.displayDate, stop.place.full_name, stageLabel].filter(Boolean).join(', ');
 }
 

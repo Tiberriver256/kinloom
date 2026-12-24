@@ -103,7 +103,7 @@ export function classifyMigrationStage(
       return era.id;
     }
   }
-  return eras.at(-1)?.id ?? 'other';
+  return 'other';
 }
 
 function mergeStopParticipants(

@@ -673,11 +673,13 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     setCardSide((side) => (side === 'right' ? 'left' : 'right'));
   }, [selectedStop, historicalMap]);
 
+  const personParam = searchParams.get('person');
+  const placeSlug = searchParams.get('place');
+
   useEffect(() => {
     if (!bundle) {
       return;
     }
-    const personParam = searchParams.get('person');
     if (personParam !== lastHandledPersonParamRef.current) {
       lastHandledPersonParamRef.current = personParam;
       const targetPerson = personParam
@@ -692,7 +694,6 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         return;
       }
     }
-    const placeSlug = searchParams.get('place');
     const targetPlace = placeSlug ? placesBySlug.get(placeSlug) : undefined;
     if (targetPlace) {
       const match = allStopsForPerson.find((stop) => stop.place.id === targetPlace.id);
@@ -713,7 +714,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     const bounds = hasScopedStops
       ? (computeAntimeridianSafeBounds(stops, siteConfig.mapDefaults) ?? defaultBounds)
       : defaultBounds;
-    fitCameraBounds(bounds, selectedStopId !== null);
+    fitCameraBounds(bounds, journeyRef.current.selectedStopId !== null);
   }, [
     bundle,
     fitCameraBounds,
@@ -721,8 +722,8 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     stops,
     selectedPersonId,
     selectedEraId,
-    selectedStopId,
-    searchParams,
+    personParam,
+    placeSlug,
     placesBySlug,
     defaultBounds,
     siteConfig.mapDefaults,

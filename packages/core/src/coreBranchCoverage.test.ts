@@ -1649,6 +1649,24 @@ describe('domain/geoMap and domain/placesDirectory branch coverage', () => {
     expect(classifyMigrationStage(harbor, customEras, 1800)).toBe('fallback');
     expect(classifyMigrationStage(harbor, customEras, 1950)).toBe('fallback');
 
+    const boundedOnlyEras = [
+      {
+        id: 'box',
+        label: 'Box',
+        minLat: 39,
+        maxLat: 41,
+        minLng: -83,
+        maxLng: -81,
+      },
+    ];
+    expect(
+      classifyMigrationStage(
+        makePlace({ id: 'ph', slug: 'zamboanga', name: 'Zamboanga', full_name: 'Zamboanga, Philippines', lat: 6.92, lng: 122.08 }),
+        boundedOnlyEras,
+        1931
+      )
+    ).toBe('other');
+
     const p1 = makePerson({ id: 'p1', slug: 'p1', full_name: 'Arthur Alder' });
     const p2 = makePerson({ id: 'p2', slug: 'p2', full_name: 'Clara Alder' });
     const pLiv = makePerson({ id: 'p_liv', slug: 'liv', full_name: 'Living', is_living: true });

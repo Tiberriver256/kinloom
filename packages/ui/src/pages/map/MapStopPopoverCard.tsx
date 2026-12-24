@@ -50,9 +50,11 @@ export const MapStopPopoverCard: React.FC<MapStopPopoverCardProps> = ({
           }}
         >
           <span>{selectedStop.displayDate}</span>
-          <span className={cx(mapStyles, 'map-stop-stage')}>
-            {stageLabelMap.get(selectedStop.lineageStage) ?? selectedStop.lineageStage}
-          </span>
+          {stageLabelMap.has(selectedStop.lineageStage) && (
+            <span className={cx(mapStyles, 'map-stop-stage')}>
+              {stageLabelMap.get(selectedStop.lineageStage)}
+            </span>
+          )}
         </span>
         <h2 className={cx(mapStyles, 'map-stop-title')}>{selectedStop.place.full_name}</h2>
       </div>
