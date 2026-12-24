@@ -19,7 +19,7 @@ Configure the weekly family summary email schedule, delivery provider, sender de
 ## Configure schedule, sender, and secret settings
 
 1. Open **Site Administration** from **Account menu** (top-right initials), select **Plugins & Publishing**, and locate **Weekly Family Updates Email**.
-2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email** and set **Schedule timezone (IANA)** (such as `America/New_York`), **Delivery day**, and **Delivery hour (0-23)**.
+2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email** and set **Schedule timezone (IANA)** (region timezone name, e.g. `America/New_York`), **Delivery day**, and **Delivery hour (0-23)**.
 3. Set **Delivery provider** (`resend` or `cloudflare_email`), then enter **Sender display name**, **Sender email address**, and optional **Reply-to email address**.
 4. Set **AI research batch policy** to `require_review` (default, holds unreviewed AI batches until reviewed) or `include_all`.
 5. Select **Set** or **Replace** to store a write-only secret from the table below, or **Clear** to remove an optional one.
@@ -42,7 +42,7 @@ Members manage their own enrollment from the home page banner or **Account menu*
 | Field | Purpose |
 | --- | --- |
 | **Resend API key (write-only fallback)** | Service credential for sending email through Resend. |
-| **Resend Svix webhook secret (write-only fallback)** | Webhook signing secret for tracking delivery status. |
+| **Resend Svix webhook secret (write-only fallback)** | Signing secret for automated delivery notifications (webhooks). |
 | **Unsubscribe HMAC secret** | Tamper-proof signing key for unsubscribe links. |
 | **Previous unsubscribe HMAC secret (rotation)** | Prior signing key kept temporarily during rotation so recent unsubscribe links keep working. |
 
