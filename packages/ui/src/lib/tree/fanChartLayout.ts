@@ -2,11 +2,7 @@ import type { KinshipEdge, Person } from '@kinloom/core';
 import { formatCardLifespan, isRedactedLivingPlaceholder, sortPeopleChronologically } from './types.js';
 
 export type FanQuadrant =
-  | 'center'
-  | 'paternal-paternal'
-  | 'paternal-maternal'
-  | 'maternal-paternal'
-  | 'maternal-maternal';
+  'center' | 'paternal-paternal' | 'paternal-maternal' | 'maternal-paternal' | 'maternal-maternal';
 
 export interface FanWedge {
   /** Ahnentafel number (1 = focal, 2 = father/parent1, 3 = mother/parent2, etc.) */
