@@ -4159,7 +4159,9 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
     act(() => {
       acctBtn?.click();
     });
-    expect(topMount.container.textContent).toContain('Editor');
+    await vi.waitFor(() => {
+      expect(topMount.container.textContent).toContain('Editor');
+    });
     act(() => {
       document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     });

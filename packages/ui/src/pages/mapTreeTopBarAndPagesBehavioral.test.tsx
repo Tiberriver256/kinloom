@@ -647,7 +647,9 @@ describe('Map, Tree, TopBar, Context, Telemetry, NarrativeAudio, and Pages behav
     act(() => {
       accountBtn?.click();
     });
-    expect(container.querySelector('.topbar-account-menu')).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(container.querySelector('.topbar-account-menu')).toBeTruthy();
+    });
     act(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });

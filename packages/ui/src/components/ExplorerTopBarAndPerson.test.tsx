@@ -152,7 +152,7 @@ async function waitForLazySelector(
 }
 
 describe('ExplorerTopBar mobile & account menu behavior', () => {
-  it('renders compact account pill with initials and Source Reader item inside menu when signed in', () => {
+  it('renders compact account pill with initials and Source Reader item inside menu when signed in', async () => {
     const bundle = buildTestBundle([]);
     const dataSource: ArchiveDataSource = {
       loadArchive: async () => ({ bundle, etag: null, notModified: false }),
@@ -203,6 +203,9 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
 
     act(() => {
       accountBtn?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.querySelector('.topbar-account-menu')).not.toBeNull();
     });
 
     const menu = container.querySelector('.topbar-account-menu');

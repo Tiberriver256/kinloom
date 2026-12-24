@@ -583,6 +583,9 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
     act(() => {
       archiveMenuBtn?.click();
     });
+    await vi.waitFor(() => {
+      expect(container.querySelector('.topbar-account-menu')).not.toBeNull();
+    });
     const mobileMenuItems = [
       ...container.querySelectorAll('.topbar-account-menu a, .topbar-account-menu button'),
     ].map((el) => el.textContent);

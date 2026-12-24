@@ -1,4 +1,5 @@
 import { fastLocaleCompare, type KinshipEdge, type Person } from '@kinloom/core';
+import { formatGenerationNumeral } from '../generationNumeral.js';
 
 export type TreeLineageMode = 'spine' | 'full';
 export type TreeViewSurface = 'diagram' | 'fan' | 'roll' | 'loom';
@@ -261,14 +262,6 @@ export interface BuildArchivalTreeInput {
 
 const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI'] as const;
 
-const GENERATION_ROMAN_PAIRS = [
-  [10, 'X'],
-  [9, 'IX'],
-  [5, 'V'],
-  [4, 'IV'],
-  [1, 'I'],
-] as const;
-
 export function formatUnionOtherChildrenLabel(params: {
   readonly hiddenCount: number;
   readonly totalCollateralCount: number;
@@ -316,20 +309,7 @@ export function toRomanNumeral(order: number): string {
   return String(order);
 }
 
-export function formatGenerationNumeral(order: number): string {
-  if (!Number.isInteger(order) || order < 1 || order > 39) {
-    return String(order);
-  }
-  let remaining = order;
-  let result = '';
-  for (const [value, glyph] of GENERATION_ROMAN_PAIRS) {
-    while (remaining >= value) {
-      result += glyph;
-      remaining -= value;
-    }
-  }
-  return result;
-}
+export { formatGenerationNumeral };
 
 export function formatGenerationLabel(genIndex: number): string {
   return `Gen\u00A0${formatGenerationNumeral(genIndex + 1)}`;

@@ -9,9 +9,9 @@ import type {
   ResidenceSpan,
 } from '@kinloom/core';
 import { fastLocaleCompare, resolveDefaultBranchId } from '@kinloom/core';
+import { formatGenerationNumeral } from './generationNumeral.js';
 import { isRedactedLivingPlaceholder } from './redactedLiving.js';
 import { addUnique, inferGenerations } from './tree/generationInference.js';
-import { formatGenerationNumeral } from './tree/types.js';
 import { isGenericFamilyName } from './vocabulary.js';
 
 export type PeopleDirectoryView = 'generation' | 'az';
