@@ -18,40 +18,36 @@ Configure the weekly family summary email schedule, delivery provider, sender de
 
 ## Configure schedule, sender, and secret settings
 
-1. Open **Site Administration** from **Account menu** (your initials at top right), select **Plugins & Publishing**, and locate **Weekly Family Updates Email**.
-2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email**. Set **Schedule timezone (IANA)** (region timezone name, such as `America/New_York`), **Delivery day**, and **Delivery hour (0-23)**.
-3. Set **Delivery provider** (`resend` or `cloudflare_email`), then enter your **Sender display name**, **Sender email address**, and optional **Reply-to email address**.
-4. Set **AI research batch policy** to `require_review` (default, holds unreviewed AI research batches until an editor marks them reviewed) or `include_all`.
-5. Select **Set** or **Replace** to store a write-only secret from the table below, or select **Clear** to remove an optional one.
-6. Select **Save Weekly Family Updates Email Settings** to apply your changes, or **Reset Changes** to discard unsaved edits.
+1. Open **Site Administration** from **Account menu** (top-right initials), select **Plugins & Publishing**, and locate **Weekly Family Updates Email**.
+2. Under **Schedule & Delivery**, turn on **Enable Weekly Updates Email** and set **Schedule timezone (IANA)** (such as `America/New_York`), **Delivery day**, and **Delivery hour (0-23)**.
+3. Set **Delivery provider** (`resend` or `cloudflare_email`), then enter **Sender display name**, **Sender email address**, and optional **Reply-to email address**.
+4. Set **AI research batch policy** to `require_review` (default, holds unreviewed AI batches until reviewed) or `include_all`.
+5. Select **Set** or **Replace** to store a write-only secret from the table below, or **Clear** to remove an optional one.
+6. Select **Save Weekly Family Updates Email Settings** to apply changes, or **Reset Changes** to discard unsaved edits.
 
 ## Preview, inspect runs, and send weekly updates
 
-Below plugin settings under **Plugins & Publishing**, the **Weekly Family Updates Email** editorial desk lets site administrators review and send summaries:
+Below plugin settings under **Plugins & Publishing**, the **Weekly Family Updates Email** editorial desk lets administrators review and send summaries:
 
-1. Switch between the **Light**, **Dark**, and **Plain Text** preview tabs to inspect the rendered message and subject line.
-2. Review **Recent Delivery Runs** in the side column to check scheduled and manual delivery history and recipient counts.
-3. Select **Refresh Preview** after publishing new archive edits to reload the latest draft and diagnostics.
+1. Switch between **Light**, **Dark**, and **Plain Text** preview tabs to inspect the message and subject line.
+2. Check **Recent Delivery Runs** in the side column for scheduled and manual delivery history and recipient counts.
+3. Select **Refresh Preview** after publishing new edits to reload the latest draft and diagnostics.
 4. Select **Send Test Email** to deliver a test copy to your own administrator email address.
-5. Select **Send This Week's Email** to send the weekly summary to opted-in members, or open **Force Re-send This Week** and select **Confirm Force Send** if you need to send again in the same week.
+5. Select **Send This Week's Email** to send to opted-in members, or open **Force Re-send This Week** and **Confirm Force Send** to send again in the same week.
 
-Members manage their own enrollment from the home page banner or **Account menu**. Administrators cannot enroll other members' email addresses on their behalf.
+Members manage their own enrollment from the home page banner or **Account menu**; administrators cannot enroll other members.
 
 ## Write-only secret fields
 
 | Field | Purpose |
 | --- | --- |
-| **Resend API key (write-only fallback)** | Service access credential for sending email through Resend. |
-| **Resend Svix webhook secret (write-only fallback)** | Automated delivery notification secret for tracking email delivery status. |
-| **Unsubscribe HMAC secret** | Tamper-proof signing key for unsubscribe links in weekly emails. |
+| **Resend API key (write-only fallback)** | Service credential for sending email through Resend. |
+| **Resend Svix webhook secret (write-only fallback)** | Webhook signing secret for tracking delivery status. |
+| **Unsubscribe HMAC secret** | Tamper-proof signing key for unsubscribe links. |
 | **Previous unsubscribe HMAC secret (rotation)** | Prior signing key kept temporarily during rotation so recent unsubscribe links keep working. |
 
 <Callout type="tip">
-Leave already-configured write-only secret fields untouched when updating schedule or sender settings. Stored secrets stay hidden after saving and remain active unless you replace or clear them.
-</Callout>
-
-<Callout type="note">
-Keep **Previous unsubscribe HMAC secret (rotation)** populated temporarily when rotating **Unsubscribe HMAC secret** so unsubscribe links in recently sent weekly emails keep working.
+Leave already-configured write-only secret fields untouched when updating schedule or sender settings; stored secrets remain hidden and active unless replaced or cleared. Keep **Previous unsubscribe HMAC secret (rotation)** populated temporarily when rotating **Unsubscribe HMAC secret**.
 </Callout>
 
 ## Related tasks
