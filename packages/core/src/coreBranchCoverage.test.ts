@@ -1661,7 +1661,14 @@ describe('domain/geoMap and domain/placesDirectory branch coverage', () => {
     ];
     expect(
       classifyMigrationStage(
-        makePlace({ id: 'ph', slug: 'zamboanga', name: 'Zamboanga', full_name: 'Zamboanga, Philippines', lat: 6.92, lng: 122.08 }),
+        makePlace({
+          id: 'ph',
+          slug: 'zamboanga',
+          name: 'Zamboanga',
+          full_name: 'Zamboanga, Philippines',
+          lat: 6.92,
+          lng: 122.08,
+        }),
         boundedOnlyEras,
         1931
       )
