@@ -97,7 +97,7 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
         selectedEra: 'all',
         onlyWithMedia: onlyWithPhotos,
         query,
-        sortBy: view === 'az' ? 'name_asc' : 'birth_asc',
+        sortBy: view === 'az' ? 'name_asc' : 'death_desc',
         count: peopleToExport.length,
       });
 
