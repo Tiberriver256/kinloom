@@ -857,6 +857,7 @@ describe('3-way co-author kinloom sync engine', () => {
         runSyncCommand({
           repoDir: folders[name]!,
           message: `research: Concurrent sync from ${name}`,
+          includeLiving: false,
           chunkSize: 2,
           maxRetries: 8,
           verifyLive: true,
@@ -925,6 +926,7 @@ describe('3-way co-author kinloom sync engine', () => {
       const catchup = await runSyncCommand({
         repoDir: folders[name]!,
         message: `chore: Catch-up convergence ${name}`,
+        includeLiving: false,
         fetchImpl,
         execWrangler,
       });
@@ -1383,10 +1385,11 @@ describe('3-way co-author kinloom sync engine', () => {
       execWrangler: server.createWranglerMock(),
     });
 
-    // Must detect preCommitSha (HEAD~1) as true ancestor, push all 3 local changes, AND pull src_peer_live!
+    // Must detect preCommitSha (HEAD~1) as true ancestor, push all 3 local changes + 1 living person create, AND pull src_peer_live!
     expect(res.conflicts).toEqual([]);
     expect(res.coAuthor?.gitRef).toBe(preCommitSha);
-    expect(res.totalPatches).toBe(3);
+    expect(res.totalPatches).toBe(4);
+    expect(server.entities.person.has('per_living_sample')).toBe(true);
     expect(server.entities.source.has('src_committed_1')).toBe(true);
     expect(server.entities.source.has('src_committed_2')).toBe(true);
     expect(server.entities.source.has('src_peer_live')).toBe(true);

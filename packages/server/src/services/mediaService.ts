@@ -911,6 +911,9 @@ export class MediaService {
   }
 
   private async checkLivingPrivacy(media: MediaItem): Promise<void> {
+    if (this.mode === 'private' && this.siteConfig.privacy.stripLivingPortraits === false) {
+      return;
+    }
     const livingPersonIds = await this.repository.getLivingPersonIds();
     const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
     if (media.event_id) {

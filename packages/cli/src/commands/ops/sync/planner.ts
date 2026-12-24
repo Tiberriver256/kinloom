@@ -507,6 +507,22 @@ function computeThreeWaySyncPlan(params: {
 
       // Existed in base, deleted remotely
       if (localEntry && !remoteEntry) {
+        if (entityType === 'person' && localEntry.isLiving && params.includeLiving) {
+          // Living people may have been skipped on earlier syncs; push as create instead of deleting locally.
+          upsertPatches.push({
+            action: 'create',
+            entity_type: entityType,
+            entity_id: id,
+            data: localEntry.data,
+            has_primary_source: localEntry.has_primary_source,
+          });
+          recordProjectedUpsert(entityType, id, localEntry.data);
+          created += 1;
+          if (changedSamples.length < 25) {
+            changedSamples.push({ action: 'create', entity_type: entityType, entity_id: id });
+          }
+          continue;
+        }
         if (normalizedEntitiesEqual(entityType, baseRaw, localEntry.data)) {
           localUpdatesToPull.push({
             entity_type: entityType,

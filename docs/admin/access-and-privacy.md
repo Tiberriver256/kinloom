@@ -111,14 +111,14 @@ Recording a `death_edtf` value and setting `is_living: false` marks a person as 
 | --- | --- | --- | --- |
 | Reader access | Active invite link, member session, or agent token required | Open to anonymous visitors | Controls who can load `/api/bundle` and archive pages. |
 | Living person names | Named living relatives with `b. YYYY` or `Living` | Redacted to `full_name: "Living"`, `surname: ""`, `alt_names: []` | Protects living identities on profiles and directory views. |
-| Living exact birthdates | Stripped to birth year only (or cleared) | Cleared completely | Prevents month-and-day birthdate exposure. |
+| Living exact birthdates | Birth year only by default; full birth date when `privateModeShowsBirthDate: true` | Cleared completely | Configurable for private family sites; always excluded from public builds and PDF/EPUB exports. |
 | Living-linked events | Location cleared, date reduced to year, summary redacted | Living-only events dropped; mixed events redacted and scrubbed | Prevents address and schedule leaks for living relatives. |
-| Living portraits and residence spans | Stripped by default (`stripLivingPortraits: true`) | Always stripped | Keeps photos and home locations of living people out of bundles. |
+| Living portraits and residence spans | Stripped by default; allowed on private sites when `stripLivingPortraits: false` | Always stripped | Private family archives may include one photo per living relative; public builds and PDF/EPUB exports always strip them. |
 | Narratives mentioning living people | Preserved for signed-in family members | `subject_person_id` and living `person_ids` stripped; names scrubbed | Prevents living-person name leaks in published stories. |
 
 ### Why media uploads fail with `422 LIVING_MEDIA_FORBIDDEN`
 
-`MediaService.uploadMedia` runs `assertMediaAllowedForPrivacy` before writing bytes to R2 and runs the check a second time before committing the entity revision. If uploaded media links to any effective-living person directly (`person_id` or `person_ids`) or through an event (`event_id` participants), the server rejects it with HTTP `422 LIVING_MEDIA_FORBIDDEN` and zero objects reach R2.
+When `privacy.stripLivingPortraits` is `true` (default) or the archive runs in `public` mode, `MediaService.uploadMedia` runs `assertMediaAllowedForPrivacy` before writing bytes to R2 and runs the check a second time before committing the entity revision. If uploaded media links to any effective-living person directly (`person_id` or `person_ids`) or through an event (`event_id` participants), the server rejects it with HTTP `422 LIVING_MEDIA_FORBIDDEN` and zero objects reach R2. Private archives can set `privacy.stripLivingPortraits: false` to allow living-relative photos while keeping public builds and permanent PDF/EPUB exports living-free.
 
 ### Audit privacy before publishing
 

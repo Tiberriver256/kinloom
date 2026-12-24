@@ -86,7 +86,7 @@ npx kinloom sync \
 | `--chunk-size 25` | `25` | Sets maximum patches per `POST /api/batches` request. |
 | `--concurrency 6` | `6` | Sets parallel R2 upload workers. |
 | `--site-url https://archive.example.com` | From `wrangler.jsonc` | Overrides the site URL derived from `routes[0].pattern`. |
-| `--include-living` | Off | Includes living person records in diffing and patching. |
+| `--include-living` / `--exclude-living` | Include (`--include-living`) | Includes living person records in diffing and patching by default; pass `--exclude-living` to skip them. |
 
 ### Why deletes require explicit opt-in
 

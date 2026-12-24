@@ -110,6 +110,7 @@ export const PrivacyConfigSchema = z.object({
   livingCutoffYears: z.number().int().min(1).max(150).default(101),
   referenceYear: z.number().int().min(1900).max(2200).optional(),
   privateModeShowsBirthYear: z.boolean().default(true),
+  privateModeShowsBirthDate: z.boolean().default(false),
   stripLivingPortraits: z.boolean().default(true),
   stripLivingResidenceSpans: z.boolean().default(true),
   markGedcomLivingConfidential: z.boolean().default(true),

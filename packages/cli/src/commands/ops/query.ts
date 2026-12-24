@@ -123,10 +123,8 @@ function validateQueryOptions(options: QueryCommandOptions): void {
   if (options.deceased && options.living) {
     throw new CliValidationError('Cannot combine `--deceased` and `--living` in one query.');
   }
-  if (options.living && !options.includeLiving) {
-    throw new CliValidationError(
-      'Privacy fence: `--living` requires explicit `--include-living` on local private repositories.'
-    );
+  if (options.living && options.includeLiving === false) {
+    throw new CliValidationError('Privacy fence: `--living` cannot be combined with `--exclude-living`.');
   }
   if (options.depth !== undefined) {
     if (!Number.isInteger(options.depth) || options.depth < 0) {
@@ -152,7 +150,7 @@ function validateQueryOptions(options: QueryCommandOptions): void {
       options.missing !== undefined ||
       options.person !== undefined ||
       options.fields !== undefined ||
-      options.includeLiving
+      options.includeLiving !== undefined
     ) {
       throw new CliValidationError('`kinloom query schema` only accepts `--repo` and `--json`.');
     }
@@ -382,7 +380,7 @@ export async function runQueryCommand(options: QueryCommandOptions): Promise<Que
     return { ...schemaReport, rendered };
   }
 
-  const includeLiving = Boolean(options.includeLiving);
+  const includeLiving = options.includeLiving !== false;
   const livingIds = buildLivingIds(repo);
   const peopleById = new Map<string, RawPerson>();
   for (const person of repo.people) {

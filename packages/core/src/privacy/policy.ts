@@ -275,10 +275,13 @@ function applyRawLivingRedactionFields(
     return { birthYear: null, stripPortraits: true };
   }
 
+  const showBirthDate = options?.privacy?.privateModeShowsBirthDate ?? false;
   const showBirthYear = options?.privacy?.privateModeShowsBirthYear ?? true;
   const stripPortraits = options?.privacy?.stripLivingPortraits ?? true;
-  const birthYear = showBirthYear ? edtfYear(target.birth_edtf) : null;
-  target.birth_edtf = birthYear !== null ? String(birthYear) : '';
+  const birthYear = showBirthDate || showBirthYear ? edtfYear(target.birth_edtf) : null;
+  if (!showBirthDate) {
+    target.birth_edtf = birthYear !== null ? String(birthYear) : '';
+  }
   if (stripPortraits) {
     target.portrait_url = null;
     if ('pronunciation' in target) {

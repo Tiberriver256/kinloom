@@ -5001,6 +5001,7 @@ describe('ops/sync', () => {
       repoDir,
       message: 'research: Sync Arthur Alder archive updates',
       syncMissingMedia: true,
+      includeLiving: false,
       chunkSize: 10,
       fetchImpl,
       execWrangler,

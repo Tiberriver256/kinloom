@@ -133,7 +133,8 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | --- | --- | --- | --- |
 | `privacy.livingCutoffYears` | `integer` (`1..150`) | Default `101` | Cutoff age in years used to treat undated-death records as deceased (`birthYear <= referenceYear - livingCutoffYears`). |
 | `privacy.referenceYear` | `integer` (`1900..2200`) | Optional | Fixed reference year for deterministic privacy compilation (defaults to current UTC year at runtime). |
-| `privacy.privateModeShowsBirthYear` | `boolean` | Default `true` | Shows birth year only (never month or day) for living relatives on private archives. |
+| `privacy.privateModeShowsBirthYear` | `boolean` | Default `true` | Shows birth year for living relatives on private archives when `privateModeShowsBirthDate` is `false`. |
+| `privacy.privateModeShowsBirthDate` | `boolean` | Default `false` | Preserves full birth dates for living relatives on private archives (public builds and PDF/EPUB exports still exclude them). |
 | `privacy.stripLivingPortraits` | `boolean` | Default `true` | Strips portraits and media counts from living person records. |
 | `privacy.stripLivingResidenceSpans` | `boolean` | Default `true` | Omits residence spans linked to living people. |
 | `privacy.markGedcomLivingConfidential` | `boolean` | Default `true` | Marks living people confidential when exporting GEDCOM. |

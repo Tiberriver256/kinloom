@@ -567,11 +567,22 @@ describe('kinloom query helpers & schema inspection', () => {
 });
 
 describe('kinloom query people & living privacy defaults', () => {
-  it('defaults strictly to confirmed-deceased people and excludes explicit + inferred living records', async () => {
+  it('includes living people by default and excludes explicit + inferred living records when includeLiving is false', async () => {
     const repoDir = await createRichFixtureRepo();
+    const defaultResult = (await runQueryCommand({
+      target: 'people',
+      repoDir,
+      json: true,
+    })) as QueryEntitiesReport & { rendered: string };
+
+    expect(defaultResult.ok).toBe(true);
+    expect(defaultResult.privacy).toEqual({ includeLiving: true, excludedLivingCount: 0 });
+    expect(defaultResult.count).toBe(10);
+
     const result = (await runQueryCommand({
       target: 'people',
       repoDir,
+      includeLiving: false,
       json: true,
     })) as QueryEntitiesReport & { rendered: string };
 
@@ -587,12 +598,12 @@ describe('kinloom query people & living privacy defaults', () => {
     expect(result.rendered).not.toContain('Taylor Birch');
   });
 
-  it('rejects --living without --include-living and allows living queries with --include-living', async () => {
+  it('rejects --living combined with --exclude-living and allows living queries by default', async () => {
     const repoDir = await createRichFixtureRepo();
 
-    await expect(runQueryCommand({ target: 'people', repoDir, living: true })).rejects.toThrow(
-      /Privacy fence: `--living` requires explicit `--include-living`/
-    );
+    await expect(
+      runQueryCommand({ target: 'people', repoDir, living: true, includeLiving: false })
+    ).rejects.toThrow(/Privacy fence: `--living` cannot be combined with `--exclude-living`/);
 
     const livingOnly = (await runQueryCommand({
       target: 'people',
@@ -630,6 +641,7 @@ describe('kinloom query people & living privacy defaults', () => {
     const res = (await runQueryCommand({
       target: 'people',
       repoDir,
+      includeLiving: false,
       match: 'cedar',
       missing: 'pronunciation.ipa',
       fields: ['id', 'full_name', 'death_edtf'],
@@ -670,12 +682,13 @@ describe('kinloom query bounded BFS kinship traversal', () => {
     expect(depth1.rendered).toContain('m. Clara Oak (p_gen0_spouse)');
     expect(depth1.rendered).toContain('m. Martha Pine (p_gen1_spouse)');
 
-    // Full depth without --include-living excludes living child & living spouse of p_gen4
+    // Full depth with --exclude-living excludes living child & living spouse of p_gen4
     const fullPrivate = (await runQueryCommand({
       target: 'people',
       repoDir,
       descendantsOf: 'p_gen0',
       depth: 6,
+      includeLiving: false,
     })) as QueryEntitiesReport & { rendered: string };
 
     expect(fullPrivate.traversal?.truncatedByDepth).toBe(false);
@@ -709,7 +722,13 @@ describe('kinloom query bounded BFS kinship traversal', () => {
     const repoDir = await createRichFixtureRepo();
 
     await expect(
-      runQueryCommand({ target: 'people', repoDir, ancestorsOf: 'p_living_flag', depth: 2 })
+      runQueryCommand({
+        target: 'people',
+        repoDir,
+        ancestorsOf: 'p_living_flag',
+        depth: 2,
+        includeLiving: false,
+      })
     ).rejects.toThrow(/Privacy fence: person 'p_living_flag' is living/);
 
     await expect(
@@ -780,10 +799,11 @@ describe('kinloom query places, events, narratives, sources, media, and schema',
     })) as QueryEntitiesReport;
     expect(henryPlaces.items.map((p) => (p as Place).id)).toEqual(['pl_farm', 'pl_holland', 'pl_ottawa']);
 
-    // Events: excludes living event by default; matches event_kind, scope, or category
+    // Events: excludes living event when includeLiving is false; matches event_kind, scope, or category
     const allPublicEvents = (await runQueryCommand({
       target: 'events',
       repoDir,
+      includeLiving: false,
     })) as QueryEntitiesReport & { rendered: string };
     expect(allPublicEvents.count).toBe(2);
     expect(allPublicEvents.privacy.excludedLivingCount).toBe(1);
@@ -806,10 +826,10 @@ describe('kinloom query places, events, narratives, sources, media, and schema',
     expect(vitalCategoryEvents.count).toBe(1);
     expect((vitalCategoryEvents.items[0] as RawEvent).id).toBe('ev_birth_henry');
 
-    // Living person filter blocked without --include-living, allowed with --include-living
-    await expect(runQueryCommand({ target: 'events', repoDir, person: 'p_living_flag' })).rejects.toThrow(
-      /Privacy fence: person 'p_living_flag' is living/
-    );
+    // Living person filter blocked with --exclude-living, allowed by default
+    await expect(
+      runQueryCommand({ target: 'events', repoDir, person: 'p_living_flag', includeLiving: false })
+    ).rejects.toThrow(/Privacy fence: person 'p_living_flag' is living/);
 
     const livingEvents = (await runQueryCommand({
       target: 'events',
@@ -820,10 +840,11 @@ describe('kinloom query places, events, narratives, sources, media, and schema',
     expect(livingEvents.count).toBe(1);
     expect((livingEvents.items[0] as RawEvent).id).toBe('ev_living_grad');
 
-    // Narratives: excludes living narrative by default; filters by kind and person
+    // Narratives: excludes living narrative when includeLiving is false; filters by kind and person
     const publicNarratives = (await runQueryCommand({
       target: 'narratives',
       repoDir,
+      includeLiving: false,
     })) as QueryEntitiesReport;
     expect(publicNarratives.count).toBe(2);
     expect(publicNarratives.privacy.excludedLivingCount).toBe(1);
@@ -858,10 +879,11 @@ describe('kinloom query places, events, narratives, sources, media, and schema',
     expect(newspaperSources.count).toBe(1);
     expect((newspaperSources.items[0] as SourceRecord).id).toBe('src_obituary');
 
-    // Media: excludes living media by default; filters by kind and person (person_id & person_ids)
+    // Media: excludes living media when includeLiving is false; filters by kind and person (person_id & person_ids)
     const publicMedia = (await runQueryCommand({
       target: 'media',
       repoDir,
+      includeLiving: false,
     })) as QueryEntitiesReport & { rendered: string };
     expect(publicMedia.count).toBe(2);
     expect(publicMedia.privacy.excludedLivingCount).toBe(1);
@@ -961,7 +983,16 @@ describe('kinloom query CLI dispatch via runCli', () => {
       })
     ).toBe(EXIT_OK);
     const parsedPeople = JSON.parse(peopleCap.stdout.join('\n')) as QueryEntitiesReport;
-    expect(parsedPeople.count).toBe(7);
+    expect(parsedPeople.count).toBe(10);
+
+    const excludeCap = createCaptureIo();
+    expect(
+      await runCli(['query', 'people', '--exclude-living', '--repo', repoDir, '--fields', 'id', '--json'], {
+        io: excludeCap.io,
+      })
+    ).toBe(EXIT_OK);
+    const parsedExcluded = JSON.parse(excludeCap.stdout.join('\n')) as QueryEntitiesReport;
+    expect(parsedExcluded.count).toBe(7);
 
     const travCap = createCaptureIo();
     expect(
