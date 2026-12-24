@@ -561,11 +561,13 @@ function renderBlockNodes(nodes, context, options = {}) {
           .trim()
           .toLowerCase() !== 'related tasks';
       if (node.ordered && context.hasScreenshot && items.length >= 6 && nextIsPostProcedureHeading) {
-        const splitAt = context.compactFigure ? items.length - 1 : Math.min(4, items.length - 2);
+        const splitAt = context.compactFigure
+          ? (context.hasOptionalFeature ? Math.min(2, items.length - 2) : items.length - 1)
+          : Math.min(4, items.length - 2);
         const headList = { ...node, children: items.slice(0, splitAt) };
         const tailList = { ...node, children: items.slice(splitAt) };
         blocks.push(renderListNode(headList, context));
-        blocks.push('#pagebreak()');
+        blocks.push('#pagebreak(weak: true)');
         blocks.push(renderListNode(tailList, context, { startIndex: splitAt + 1 }));
         continue;
       }
