@@ -14,8 +14,8 @@ import controlStyles from '../../styles/Controls.module.css';
 import indexStyles from '../IndexPage.module.css';
 
 const INDEX_VIEW_MODES: readonly (readonly [PeopleDirectoryView, string])[] = [
-  ['era', 'By Era'],
-  ['az', 'A–Z'],
+  ['generation', 'By Generation'],
+  ['az', 'A-Z'],
 ];
 
 export interface IndexFilterBarProps {

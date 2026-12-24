@@ -206,6 +206,7 @@ export interface TreeFocusHeaderProps {
   readonly lineageGroup: string;
   readonly isLiving: boolean;
   readonly isCurrentAnchor: boolean;
+  readonly isFanSurface?: boolean | undefined;
   readonly onClearFocus: () => void;
 }
 
@@ -215,6 +216,7 @@ export const TreeFocusHeader: React.FC<TreeFocusHeaderProps> = ({
   lineageGroup,
   isLiving,
   isCurrentAnchor,
+  isFanSurface = false,
   onClearFocus,
 }) => (
   <div className={cx(treeFocusStyles, 'tree-focus-header')}>
@@ -222,18 +224,20 @@ export const TreeFocusHeader: React.FC<TreeFocusHeaderProps> = ({
       {gen !== undefined && (
         <span className={cx(treeFocusStyles, 'tree-focus-gen-tag')}>{formatGenerationLabel(gen)}</span>
       )}
-      <span
-        className={cx(treeFocusStyles, 'tree-focus-role-label')}
-        title={isEarlyLoss ? KINLOOM_VOCABULARY.tree.diedYoungTooltip : undefined}
-      >
-        {isEarlyLoss ? KINLOOM_VOCABULARY.tree.diedYoung : formatLineageGroupLabel(lineageGroup)}
-      </span>
+      {(!isFanSurface || isEarlyLoss) && (
+        <span
+          className={cx(treeFocusStyles, 'tree-focus-role-label')}
+          title={isEarlyLoss ? KINLOOM_VOCABULARY.tree.diedYoungTooltip : undefined}
+        >
+          {isEarlyLoss ? KINLOOM_VOCABULARY.tree.diedYoung : formatLineageGroupLabel(lineageGroup)}
+        </span>
+      )}
       {isLiving && (
         <span className={cx(treeFocusStyles, 'tree-focus-living-pill')}>
           {KINLOOM_VOCABULARY.tree.livingBadge}
         </span>
       )}
-      {isCurrentAnchor && <span className={cx(treeFocusStyles, 'tree-focus-anchor-pill')}>Spine anchor</span>}
+      {isCurrentAnchor && <span className={cx(treeFocusStyles, 'tree-focus-anchor-pill')}>Fan center</span>}
     </div>
     <button
       type="button"
@@ -422,7 +426,7 @@ export const TreeFocusActions: React.FC<TreeFocusActionsProps> = ({
           onSetAnchorPerson(person);
         }}
       >
-        Trace ancestors from here
+        Center fan here
       </button>
     )}
     {onResetAnchor && isCurrentAnchor && (

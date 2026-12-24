@@ -647,18 +647,28 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
       await flushUi();
     }
 
+    // Switch to Fan view to access TreeAnchorPicker ("Center on:")
+    const fanBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Fan'
+    ) as HTMLButtonElement | undefined;
+    expect(fanBtn).toBeDefined();
+    act(() => {
+      fanBtn?.click();
+    });
+    await flushUi();
+    await waitForLazySelector(container, 'svg[aria-label*="fan chart"]');
+
     // Open TreeAnchorPicker and select Jordan Alder (named living person)
     const trigger = container.querySelector('button[aria-haspopup="dialog"]') as HTMLButtonElement | null;
     expect(trigger).not.toBeNull();
-    expect(trigger?.textContent).toContain('Trace from:');
-    expect(trigger?.textContent).toContain('Default');
+    expect(trigger?.textContent).toContain('Center on:');
     act(() => {
       trigger?.click();
     });
     await flushUi();
 
     const anchorInput = container.querySelector(
-      'input[placeholder="Trace ancestors from…"]'
+      'input[placeholder="Center fan chart on…"]'
     ) as HTMLInputElement | null;
     expect(anchorInput).not.toBeNull();
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -678,63 +688,16 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
     });
     await flushUi();
 
-    // Verify URL sync, Direct Line mode, cleared branch filter, live announcement, canvas + minimap anchor markers
-    expect(latestSearch).toBe('?surface=diagram&anchor=jordan-alder');
-    expect(container.querySelector('main')?.getAttribute('data-mode')).toBe('spine');
-    expect(branchSelect?.value).toBe('all');
-    expect(container.querySelector('output.visually-hidden[aria-live="polite"]')?.textContent).toContain(
-      'Switched to All Branches and traced ancestors from Jordan Alder.'
-    );
-    expect(container.querySelector('g[data-person-id="per_jordan"][data-anchor="true"]')).not.toBeNull();
-    expect(container.querySelector('.tree-minimap-svg rect[data-anchor="true"]')).not.toBeNull();
-    // Both Henry (alder_line) and Gideon (mercer_line grandfather) appear on Jordan's ancestor spine
-    expect(container.querySelector('g[data-person-id="per_henry"]')).not.toBeNull();
-    expect(container.querySelector('g[data-person-id="per_gideon"]')).not.toBeNull();
+    expect(latestSearch).toContain('surface=fan');
+    expect(latestSearch).toContain('anchor=jordan-alder');
 
-    // Click Clara Mercer on chart to open TreeFocusDrawer, then click "Trace ancestors from here"
-    const claraNode = container.querySelector('g[data-person-id="per_clara"]') as SVGGElement | null;
-    expect(claraNode).not.toBeNull();
-    act(() => {
-      claraNode?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    await flushUi();
-
-    const traceFromHereBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Trace ancestors from here'
-    );
-    expect(traceFromHereBtn).toBeDefined();
-    act(() => {
-      traceFromHereBtn?.click();
-    });
-    await flushUi();
-
-    expect(latestSearch).toBe('?surface=diagram&anchor=clara-mercer&focus=clara-mercer');
-    expect(container.querySelector('g[data-person-id="per_clara"][data-anchor="true"]')).not.toBeNull();
-    expect(container.querySelector('g[data-person-id="per_gideon"]')).not.toBeNull();
-    // Jordan is Clara's child, not ancestor, so Jordan is NOT a rank node on Clara's spine
-    expect(container.querySelector('g[data-person-id="per_jordan"]')).toBeNull();
-    expect(container.textContent).toContain('Spine anchor');
-
-    // Reset to default via toolbar Reset button
-    const resetBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Reset to default'
-    );
-    expect(resetBtn).toBeDefined();
-    act(() => {
-      resetBtn?.click();
-    });
-    await flushUi();
-
-    expect(latestSearch).toBe('?surface=diagram&focus=clara-mercer');
-    expect(container.querySelector('g[data-anchor="true"]')).toBeNull();
-
-    // Keyboard navigation in TreeAnchorPicker: ArrowDown, ArrowUp, Enter, Escape, outside click, and branch-filter conflict clearing
+    // Keyboard navigation in TreeAnchorPicker: ArrowDown, ArrowUp, Enter, Escape, outside click
     act(() => {
       trigger?.click();
     });
     await flushUi();
     const kbInput = container.querySelector(
-      'input[placeholder="Trace ancestors from…"]'
+      'input[placeholder="Center fan chart on…"]'
     ) as HTMLInputElement | null;
     expect(kbInput).not.toBeNull();
     act(() => {
@@ -745,23 +708,13 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
     await flushUi();
     expect(latestSearch).toContain('anchor=');
 
-    // Selecting an incompatible branch clears custom anchor cleanly
-    if (branchSelect) {
-      act(() => {
-        branchSelect.value = 'alder_line';
-        branchSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-      await flushUi();
-    }
-    expect(latestSearch).toBe('?surface=diagram&branch=alder_line');
-
-    // Open popover, type query with no matches, Escape clears query, second Escape closes popover
+    // Open popover, type query with no matches, Escape clears query, outside click closes popover
     act(() => {
       trigger?.click();
     });
     await flushUi();
     const escInput = container.querySelector(
-      'input[placeholder="Trace ancestors from…"]'
+      'input[placeholder="Center fan chart on…"]'
     ) as HTMLInputElement | null;
     act(() => {
       setter?.call(escInput, 'NoMatchXYZ');
@@ -780,7 +733,7 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
     await flushUi();
     expect(container.querySelector('div[role="dialog"]')).toBeNull();
 
-    // Mobile Pedigree Roll (?surface=roll&anchor=clara-mercer) marks anchor with Spine anchor badge
+    // Legacy ?surface=roll maps cleanly to interactive Tree diagram + Full Tree
     const rollMount = mountEl(
       <MemoryRouter initialEntries={['/tree?surface=roll&anchor=clara-mercer']}>
         <ArchiveProvider siteConfig={multiBranchConfig} initialBundle={multiBranchBundle}>
@@ -791,14 +744,8 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
     await flushUi();
     await flushUi();
 
-    expect(rollMount.querySelector('main')?.getAttribute('data-surface')).toBe('roll');
-    expect(rollMount.querySelector('main')?.getAttribute('data-mode')).toBe('spine');
-    const rollAnchorCard = await waitForLazySelector(
-      rollMount,
-      'button[data-person-id="per_clara"][data-anchor="true"]'
-    );
-    expect(rollAnchorCard).not.toBeNull();
-    expect(rollAnchorCard?.textContent).toContain('Spine anchor');
+    expect(rollMount.querySelector('main')?.getAttribute('data-surface')).toBe('diagram');
+    expect(rollMount.querySelector('main')?.getAttribute('data-mode')).toBe('full');
   });
 
   it('pans TreePage chart via CanvasPanControls D-pad buttons and transfers/restores focus with TreeFocusDrawer', async () => {

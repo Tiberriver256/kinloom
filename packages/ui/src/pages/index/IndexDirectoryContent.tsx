@@ -359,7 +359,7 @@ const IndexDirectorySectionBlock: React.FC<IndexDirectorySectionBlockProps> = ({
             <span>{section.heading}</span>
             <span className={cx(indexStyles, 'section-heading-count')}>({section.people.length})</span>
           </span>
-          {section.kind === 'historical' && section.snapshotYear !== null && (
+          {section.kind === 'generation' && section.snapshotYear !== null && (
             <Link
               to={`/time?year=${section.snapshotYear}`}
               className={cx(indexStyles, 'index-era-snapshot-link')}
@@ -368,7 +368,7 @@ const IndexDirectorySectionBlock: React.FC<IndexDirectorySectionBlockProps> = ({
             </Link>
           )}
         </h2>
-        {section.kind === 'historical' && section.subtitle && (
+        {section.kind === 'generation' && section.subtitle && (
           <p className={cx(indexStyles, 'index-section-subtitle')}>{section.subtitle}</p>
         )}
       </div>
@@ -501,9 +501,9 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
     <div className={cx(indexStyles, 'index-directory-shell')}>
       {model.showJumpStrip && (
         <DirectoryJumpStrip
-          ariaLabel={view === 'era' ? 'Jump to era' : 'Jump to surname letter'}
+          ariaLabel={view === 'generation' ? 'Jump to generation' : 'Jump to surname letter'}
           compact={view === 'az'}
-          showCounts={view === 'era'}
+          showCounts={view === 'generation'}
           items={model.jumpItems.map((item) => ({
             id: item.id,
             label: item.label,
@@ -536,7 +536,7 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
         />
       ))}
 
-      {view === 'era' && model.livingPeople.length > 0 && (
+      {view === 'generation' && model.livingPeople.length > 0 && (
         <LivingRelativesSection
           people={model.livingPeople}
           autoCollapse={model.autoCollapseLiving}

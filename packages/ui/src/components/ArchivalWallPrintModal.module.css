@@ -124,8 +124,8 @@
 .wall-print-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  padding: 14px 16px;
+  gap: 10px;
+  padding: 12px 16px 36px;
   border-right: var(--border-width-thin) solid var(--border-decorative);
   background: var(--surface-subtle);
   overflow-y: auto;
@@ -155,8 +155,8 @@
   align-items: flex-start;
   gap: 2px;
   width: 100%;
-  min-height: var(--control-height-md);
-  padding: 8px 11px;
+  min-height: 36px;
+  padding: 6px 10px;
   text-align: left;
   border-radius: var(--radius-control);
   border: var(--border-width-thin) solid var(--border-decorative);
@@ -727,10 +727,10 @@
   }
 
   .wall-print-preview-wrap {
-    min-height: 360px;
-    /* biome-ignore lint/suspicious/noDuplicateProperties: 360px fallback before max(360px, 46dvh) */
-    min-height: max(360px, 46dvh);
-    padding: 8px;
+    min-height: 260px;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: 260px fallback before max(260px, 38dvh) */
+    min-height: max(260px, 38dvh);
+    padding: 6px;
   }
 
   .wall-print-preview-frame {

@@ -179,7 +179,7 @@ test('KinloomApp applies white-label title, theme accent, custom loader, and qui
   assert.equal(appEl?.style.getPropertyValue('--radar-copresence'), '');
 
   // By Era section and person card rendered (while customSiteConfig.lineageSections stays backwards-compatible)
-  assert.match(container.textContent ?? '', /1800–1849/);
+  assert.match(container.textContent ?? '', /Generation I/);
   assert.match(container.textContent ?? '', /Clara Barton/);
 
   // Quiet footer displays "Built with Kinloom" + SVG mark

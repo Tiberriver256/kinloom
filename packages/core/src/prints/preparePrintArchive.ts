@@ -156,7 +156,9 @@ function computeGenerations(
       }
     }
     if (Number.isFinite(anchorYr)) {
-      const birthById = new Map<string, number | null>(people.map((p) => [p.id, p.birth_year]));
+      const birthById = new Map<string, number | null>(
+        people.map((p) => [p.id, p.birth_year ?? (p.death_year !== null ? p.death_year - 35 : null)])
+      );
       for (let i = 1; i < visitedComponents.length; i += 1) {
         const comp = visitedComponents[i] as Map<string, number>;
         let firstYr = Infinity;
@@ -762,7 +764,9 @@ function buildTrajectories(
   let migrationTransitions = 0;
 
   for (const p of people) {
-    const bYr = p.birthYear ?? fallbackStartYear;
+    const bYr =
+      p.birthYear ??
+      (p.deathYear !== null ? Math.max(fallbackStartYear, p.deathYear - 35) : fallbackStartYear);
     const dYr = Math.max(bYr, p.deathYear ?? bYr + 60);
     const primaryBand = placeToBandId(p.placeId);
     const rawSpans = spansByPerson.get(p.id);

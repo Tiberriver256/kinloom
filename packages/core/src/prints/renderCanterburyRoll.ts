@@ -613,7 +613,13 @@ function formatPersonNameLines(fullName: string, maxPillWidth: number, fontSize:
  * never appends a four-dot ellipsis after abbreviations (e.g. "Jr." -> "Jr…").
  */
 function wrapChronicleLines(text: string, maxChars: number, maxLines: number): string[] {
-  const cleanText = typographicQuotes(text.replace(/\s+/g, ' ').trim());
+  const strippedMd = text
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/(^|\s)_([^_]+)_(?=\s|[.,;:!?]|$)/g, '$1$2')
+    .replace(/\*/g, '');
+  const cleanText = typographicQuotes(strippedMd.replace(/\s+/g, ' ').trim());
   const words = cleanText.split(' ');
   const lines: string[] = [];
   let current = words[0] as string;

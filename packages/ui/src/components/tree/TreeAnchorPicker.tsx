@@ -199,7 +199,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
           }}
         >
           <span className={cx(treeToolbarStyles, 'tree-anchor-trigger-label')}>
-            Trace from: <strong>{displayAnchorLabel}</strong>
+            Center on: <strong>{displayAnchorLabel}</strong>
           </span>
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true" focusable="false">
             <path

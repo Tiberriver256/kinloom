@@ -154,6 +154,11 @@ describe('Issue #108: full-viewport invite banner offset, Tree minimap/padding, 
       </MemoryRouter>
     );
 
+    const minimapToggle = container.querySelector<HTMLButtonElement>('.tree-minimap-toggle');
+    expect(minimapToggle).not.toBeNull();
+    act(() => {
+      minimapToggle?.click();
+    });
     const viewportRect = container.querySelector<SVGRectElement>('.tree-minimap-viewport');
     expect(viewportRect).not.toBeNull();
     expect(viewportRect!.getAttribute('stroke')).toBe('var(--accent-primary)');

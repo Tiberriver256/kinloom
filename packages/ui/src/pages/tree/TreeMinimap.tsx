@@ -2,7 +2,6 @@ import type React from 'react';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import type { ArchivalDiagramLayout, LineageSpotlight } from '../../lib/archivalTreeModel.js';
-import { MOBILE_TREE_BREAKPOINT_PX } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import treePageStyles from '../TreePage.module.css';
@@ -96,9 +95,7 @@ export const TreeMinimap = memo(function TreeMinimap({
   onPanBy,
   onFit,
 }: TreeMinimapProps) {
-  const [expanded, setExpanded] = useState<boolean>(() =>
-    typeof window === 'undefined' ? true : window.innerWidth >= MOBILE_TREE_BREAKPOINT_PX
-  );
+  const [expanded, setExpanded] = useState<boolean>(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const viewportRectRef = useRef<SVGRectElement | null>(null);
   const draggingPointerIdRef = useRef<number | null>(null);
@@ -191,14 +188,14 @@ export const TreeMinimap = memo(function TreeMinimap({
           aria-label={
             expanded
               ? buildAccessibleName('Hide', 'overview minimap', { separator: ' ' })
-              : buildAccessibleName('Map', 'expand overview minimap')
+              : buildAccessibleName('Overview', 'expand overview minimap')
           }
           onClick={(e) => {
             e.stopPropagation();
             setExpanded((prev) => !prev);
           }}
         >
-          {expanded ? 'Hide' : 'Map'}
+          {expanded ? 'Hide' : 'Overview'}
         </button>
       </div>
 

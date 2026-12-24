@@ -123,7 +123,7 @@ describe('GEDCOM narrative export in indexExportHelpers and triggerPersonGedcomD
         branch: 'all',
         query: '',
         onlyWithPhotos: false,
-        view: 'era',
+        view: 'generation',
       },
     });
 
@@ -138,7 +138,7 @@ describe('GEDCOM narrative export in indexExportHelpers and triggerPersonGedcomD
       activeBranchLabel: null,
       onlyWithPhotos: false,
       query: '',
-      view: 'era',
+      view: 'generation',
       onStatus: (nextStatus) => {
         statusUpdates.push(nextStatus);
       },

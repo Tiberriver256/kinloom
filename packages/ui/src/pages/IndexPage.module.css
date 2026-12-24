@@ -936,6 +936,10 @@
 }
 
 @media (max-width: 768px) {
+  .index-page-main {
+    padding-top: 14px;
+  }
+
   .index-banner {
     padding: 0 0 4px;
     margin-bottom: 4px;
@@ -1110,7 +1114,7 @@
 
 @media (max-width: 640px) {
   .index-page-main {
-    padding-top: 2px;
+    padding-top: 14px;
   }
 
   .index-banner {

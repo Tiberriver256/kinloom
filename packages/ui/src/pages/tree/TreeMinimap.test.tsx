@@ -215,7 +215,13 @@ describe('TreeMinimap ref-driven viewport updates and memoization', () => {
     });
 
     expect(renderCount).toBe(1);
+    const toggleBtn = container.querySelector<HTMLButtonElement>('.tree-minimap-toggle');
+    expect(toggleBtn).not.toBeNull();
+    act(() => {
+      toggleBtn?.click();
+    });
     expect(listeners.size).toBe(1);
+    const expandedRenderCount = renderCount;
 
     const viewportRect = container.querySelector<SVGRectElement>('.tree-minimap-viewport');
     expect(viewportRect).not.toBeNull();
@@ -245,7 +251,7 @@ describe('TreeMinimap ref-driven viewport updates and memoization', () => {
     });
 
     // Zero React re-renders during all 60 frames
-    expect(renderCount).toBe(1);
+    expect(renderCount).toBe(expandedRenderCount);
     expect(viewportRect?.getAttribute('x')).toBe('700');
     expect(viewportRect?.getAttribute('y')).toBe('350');
     expect(viewportRect?.getAttribute('width')).toBe('800');
@@ -275,7 +281,7 @@ describe('TreeMinimap ref-driven viewport updates and memoization', () => {
     expect(onPanBy).toHaveBeenNthCalledWith(1, -160, 0);
     expect(onPanBy).toHaveBeenNthCalledWith(2, 0, -96);
     expect(onFit).toHaveBeenCalledTimes(1);
-    expect(renderCount).toBe(1);
+    expect(renderCount).toBe(expandedRenderCount);
   });
 
   it('skips subscribing while collapsed, seeds attributes on expand, and re-syncs when layout bounds change', () => {
@@ -400,7 +406,7 @@ describe('TreeMinimap ref-driven viewport updates and memoization', () => {
         );
       });
       const initialCalls = accessibleNameSpy.mock.calls.filter(
-        ([, context]) => context === 'overview minimap'
+        ([, context]) => context === 'expand overview minimap'
       ).length;
       expect(initialCalls).toBe(1);
 
@@ -412,7 +418,7 @@ describe('TreeMinimap ref-driven viewport updates and memoization', () => {
       });
       expect(container.querySelector('[data-tick="3"]')).not.toBeNull();
       const afterCalls = accessibleNameSpy.mock.calls.filter(
-        ([, context]) => context === 'overview minimap'
+        ([, context]) => context === 'expand overview minimap'
       ).length;
       expect(afterCalls).toBe(1);
     } finally {

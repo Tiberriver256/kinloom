@@ -186,7 +186,7 @@ function readDirectoryUrlParams(searchParams: URLSearchParams): {
   const rawPhotos = searchParams.get('photos');
   return {
     urlQuery: searchParams.get('q') ?? '',
-    rawView: searchParams.get('view') === 'az' ? 'az' : 'era',
+    rawView: searchParams.get('view') === 'az' ? 'az' : 'generation',
     rawBranch: searchParams.get('branch') ?? 'all',
     onlyWithPhotos: rawPhotos === '1' || rawPhotos === 'true',
   };

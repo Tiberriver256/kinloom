@@ -80,7 +80,11 @@ function makePerson(overrides: Partial<Person> & { id: string; full_name: string
   };
 }
 
-function makeBundle(people: Person[], places: Place[] = []): ArchiveBundle {
+function makeBundle(
+  people: Person[],
+  places: Place[] = [],
+  kinship: ArchiveBundle['kinship'] = []
+): ArchiveBundle {
   return {
     meta: {
       build_mode: 'private',
@@ -100,7 +104,7 @@ function makeBundle(people: Person[], places: Place[] = []): ArchiveBundle {
     residence_spans: [],
     place_ancestors: {},
     sources: [],
-    kinship: [],
+    kinship,
     narratives: [],
     media: [],
   };
@@ -192,23 +196,28 @@ describe('IndexPage People Directory (#65)', () => {
       defaultBranchId: 'alder',
     });
 
+    const kinship: ArchiveBundle['kinship'] = [
+      { from: 'p_1640', to: 'p_1821', relation: 'parent' },
+      { from: 'p_1821', to: 'p_1855', relation: 'parent' },
+    ];
+
     const container = mountElement(
       <MemoryRouter initialEntries={['/']}>
-        <ArchiveProvider siteConfig={siteConfig} initialBundle={makeBundle(people, [place])}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={makeBundle(people, [place], kinship)}>
           <IndexPage />
           <LocationEcho />
         </ArchiveProvider>
       </MemoryRouter>
     );
 
-    // Calm browse toolbar: filter input, By Era | A–Z switch, All Branches select, With photos (N)
+    // Calm browse toolbar: filter input, By Generation | A-Z switch, All Branches select, With photos (N)
     const filterBar = container.querySelector('.index-filter-bar');
     expect(filterBar).toBeTruthy();
     const filterInput = filterBar?.querySelector<HTMLInputElement>('input[type="search"]');
     expect(filterInput?.placeholder).toBe('Filter people by name or place…');
     expect(filterInput?.getAttribute('spellcheck')).toBe('false');
-    expect(filterBar?.textContent).toContain('By Era');
-    expect(filterBar?.textContent).toContain('A–Z');
+    expect(filterBar?.textContent).toContain('By Generation');
+    expect(filterBar?.textContent).toContain('A-Z');
     expect(filterBar?.textContent).toContain('With photos (2)');
     // Demoted Export GEDCOM must NOT be in the browse filter bar
     expect(filterBar?.textContent).not.toContain('Export GEDCOM');
@@ -218,19 +227,18 @@ describe('IndexPage People Directory (#65)', () => {
     expect(utilityBar?.textContent).toContain('Showing 4 of 4 people');
     expect(utilityBar?.textContent).toContain('Export GEDCOM (4)');
 
-    // Monotonic era headings with inline counts, zero redundant date-range subtitles, and standalone snapshot links
+    // Generation headings with inline counts and standalone snapshot links
     const headings = [...container.querySelectorAll('h2')].map((h) => h.textContent ?? '');
-    expect(headings[0]).toContain('1850–1899');
+    expect(headings[0]).toContain('Generation I');
     expect(headings[0]).toContain('(1)');
-    expect(headings[1]).toContain('1800–1849');
+    expect(headings[1]).toContain('Generation II');
     expect(headings[1]).toContain('(1)');
-    expect(headings[2]).toContain('Before 1700');
+    expect(headings[2]).toContain('Generation III');
     expect(headings[2]).toContain('(1)');
     expect(headings[3]).toContain('Living relatives');
     expect(headings[3]).toContain('(1)');
-    expect(container.textContent).not.toContain('Born in the early nineteenth century');
-    expect(container.querySelector('a[href="/time?year=1850"]')?.textContent).toBe('1850 snapshot →');
-    expect(container.querySelector('a[href="/time?year=1880"]')?.textContent).toBe('1880 snapshot →');
+    expect(container.querySelector('a[href="/time?year=1640"]')?.textContent).toBe('1640 snapshot →');
+    expect(container.querySelector('a[href="/time?year=1821"]')?.textContent).toBe('1821 snapshot →');
     expect(container.querySelector('.index-section-meta-sep')).toBeNull();
 
     // Compact living section renders named living relative with b. YYYY · Living and suppresses boilerplate
@@ -259,7 +267,7 @@ describe('IndexPage People Directory (#65)', () => {
 
     // Switch to A–Z updates URL (?branch=birch&view=az) and includes living relative in surname bucket without boilerplate
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'A–Z'
+      (b) => b.textContent?.trim() === 'A-Z'
     );
     act(() => {
       azBtn?.click();
@@ -443,7 +451,7 @@ describe('IndexPage People Directory (#65)', () => {
 
     expect(container.querySelector('select[aria-label="Filter by family branch"]')).toBeNull();
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'A–Z'
+      (b) => b.textContent?.trim() === 'A-Z'
     );
     expect(azBtn?.getAttribute('aria-pressed')).toBe('true');
     const sectionLabels = [...container.querySelectorAll('section[id^="dir-sec-"]')].map((s) =>
@@ -483,13 +491,13 @@ describe('IndexPage People Directory (#65)', () => {
       </MemoryRouter>
     );
 
-    const jumpNav = container.querySelector('nav[aria-label="Jump to era"]');
+    const jumpNav = container.querySelector('nav[aria-label="Jump to generation"]');
     expect(jumpNav).toBeTruthy();
-    expect(jumpNav?.querySelector('a[href="#dir-sec-1850-1899"]')).toBeTruthy();
+    expect(jumpNav?.querySelector('a[href="#dir-sec-gen-1"]')).toBeTruthy();
     const livingJumpLink = jumpNav?.querySelector<HTMLAnchorElement>('a[href="#dir-sec-living"]');
     expect(livingJumpLink).toBeTruthy();
 
-    const eraSection = container.querySelector('#dir-sec-1850-1899');
+    const eraSection = container.querySelector('#dir-sec-gen-1');
     expect(eraSection?.querySelectorAll('.person-card').length).toBe(18);
     const showAllBtn = [...(eraSection?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
       (b) => b.textContent?.trim() === 'Show all 25'
@@ -522,10 +530,10 @@ describe('IndexPage People Directory (#65)', () => {
     expect(livingSection?.querySelectorAll('li').length).toBe(14);
 
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'A–Z'
+      (b) => b.textContent?.trim() === 'A-Z'
     );
     const eraBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'By Era'
+      (b) => b.textContent?.trim() === 'By Generation'
     );
     act(() => {
       azBtn?.click();
@@ -534,7 +542,7 @@ describe('IndexPage People Directory (#65)', () => {
     act(() => {
       eraBtn?.click();
     });
-    expect(container.querySelector('nav[aria-label="Jump to era"]')).toBeTruthy();
+    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeTruthy();
 
     const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
     if (searchInput) {
@@ -632,8 +640,13 @@ describe('IndexPage People Directory (#65)', () => {
       death_year: null,
       branch: 'alder',
     });
+    const genKinship: ArchiveBundle['kinship'] = late1800People.map((p) => ({
+      from: 'pre_0',
+      to: p.id,
+      relation: 'parent' as const,
+    }));
     const bundle: ArchiveBundle = {
-      ...makeBundle([...pre1700People, ...late1800People, livingPerson, undatedPerson], [place]),
+      ...makeBundle([...pre1700People, ...late1800People, livingPerson, undatedPerson], [place], genKinship),
       events: [
         {
           id: 'evt_pre_0',
@@ -755,27 +768,26 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(filtersToggle?.querySelector('.index-filters-badge')).toBeNull();
 
-    const jumpLinks = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Jump to era"] a')];
-    expect(jumpLinks[0]?.textContent).toBe('1850–99 (20)');
-    expect(jumpLinks[1]?.textContent).toBe('Before 1700 (8)');
+    const jumpLinks = [
+      ...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Jump to generation"] a'),
+    ];
+    expect(jumpLinks[0]?.textContent).toBe('Gen I (9)');
+    expect(jumpLinks[1]?.textContent).toBe('Gen II (20)');
 
-    const pre1700Heading = container.querySelector('#dir-sec-before-1700 .index-section-heading');
-    expect(pre1700Heading?.querySelector('.index-section-heading-title')?.textContent).toBe('Before 1700(8)');
-    expect(pre1700Heading?.querySelector('.index-era-snapshot-link')?.textContent).toBe('1665 snapshot →');
-    expect(pre1700Heading?.querySelector('.index-section-meta-sep')).toBeNull();
-    expect(container.querySelector('#dir-sec-before-1700 .index-section-subtitle')).toBeNull();
-    expect(container.querySelector('#dir-sec-undated .index-section-subtitle')?.textContent).toBe(
-      'Birth year not yet documented'
-    );
+    const gen1Heading = container.querySelector('#dir-sec-gen-1 .index-section-heading');
+    expect(gen1Heading?.querySelector('.index-section-heading-title')?.textContent).toBe('Generation I(9)');
+    expect(gen1Heading?.querySelector('.index-era-snapshot-link')?.textContent).toBe('1644 snapshot →');
+    expect(gen1Heading?.querySelector('.index-section-meta-sep')).toBeNull();
+    expect(container.querySelector('#dir-sec-gen-1 .index-section-subtitle')?.textContent).toBe('1640-1647');
 
-    const hooks = [...container.querySelectorAll('#dir-sec-before-1700 .person-card-hook')].map(
+    const hooks = [...container.querySelectorAll('#dir-sec-gen-1 .person-card-hook')].map(
       (el) => el.textContent
     );
     expect(hooks).toContain('Sailed from Great Yarmouth to Hingham, Massachusetts');
     expect(container.textContent).not.toContain('Private living career note that must not leak');
 
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'A–Z'
+      (b) => b.textContent?.trim() === 'A-Z'
     );
     act(() => {
       azBtn?.click();
@@ -807,7 +819,10 @@ describe('IndexPage People Directory (#65)', () => {
     ];
     const smallContainer = mountElement(
       <MemoryRouter initialEntries={['/']}>
-        <ArchiveProvider siteConfig={config} initialBundle={makeBundle(smallPeople)}>
+        <ArchiveProvider
+          siteConfig={config}
+          initialBundle={makeBundle(smallPeople, [], [{ from: 's1', to: 's2', relation: 'parent' }])}
+        >
           <IndexPage />
         </ArchiveProvider>
       </MemoryRouter>
@@ -842,7 +857,14 @@ describe('IndexPage People Directory (#65)', () => {
     );
     const largeContainer = mountElement(
       <MemoryRouter initialEntries={['/']}>
-        <ArchiveProvider siteConfig={config} initialBundle={makeBundle(largePeople)}>
+        <ArchiveProvider
+          siteConfig={config}
+          initialBundle={makeBundle(
+            largePeople,
+            [],
+            largePeople.slice(80).map((p) => ({ from: 'lg_0', to: p.id, relation: 'parent' as const }))
+          )}
+        >
           <IndexPage />
         </ArchiveProvider>
       </MemoryRouter>
@@ -1209,10 +1231,10 @@ describe('IndexPage People Directory (#65)', () => {
 
     // Switch view between A–Z and By Era
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'A–Z'
+      (b) => b.textContent?.trim() === 'A-Z'
     );
     const eraBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'By Era'
+      (b) => b.textContent?.trim() === 'By Generation'
     );
     act(() => {
       azBtn?.click();

@@ -1,7 +1,7 @@
 import { fastLocaleCompare, type KinshipEdge, type Person } from '@kinloom/core';
 
 export type TreeLineageMode = 'spine' | 'full';
-export type TreeViewSurface = 'roll' | 'diagram' | 'loom';
+export type TreeViewSurface = 'diagram' | 'fan' | 'roll' | 'loom';
 export type SemanticZoomLevel = 'overview' | 'compact' | 'detail';
 export type TreeUnionKind = 'couple' | 'single_parent';
 
@@ -355,13 +355,10 @@ export function resolveSemanticZoomLevel(zoom: number): SemanticZoomLevel {
   return 'detail';
 }
 
-export function resolveInitialTreePreferences(viewportWidth: number): {
+export function resolveInitialTreePreferences(_viewportWidth: number): {
   readonly surface: TreeViewSurface;
   readonly mode: TreeLineageMode;
 } {
-  if (viewportWidth < MOBILE_TREE_BREAKPOINT_PX) {
-    return { surface: 'roll', mode: 'spine' };
-  }
   return { surface: 'diagram', mode: 'full' };
 }
 
@@ -372,9 +369,13 @@ export function formatCardLifespan(person: Pick<Person, 'birth_year' | 'death_ye
   if (person.birth_year === null && person.death_year === null) {
     return 'Dates unrecorded';
   }
-  const birth = person.birth_year !== null ? String(person.birth_year) : '?';
-  const death = person.death_year !== null ? String(person.death_year) : '?';
-  return `${birth}–${death}`;
+  if (person.birth_year === null && person.death_year !== null) {
+    return `d. ${person.death_year}`;
+  }
+  if (person.birth_year !== null && person.death_year === null) {
+    return `b. ${person.birth_year}`;
+  }
+  return `${person.birth_year}-${person.death_year}`;
 }
 
 export function formatEdtfLifespan(

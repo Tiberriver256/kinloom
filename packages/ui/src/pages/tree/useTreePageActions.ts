@@ -64,10 +64,7 @@ export function useTreePageActions({
   }, [searchParams, state.surface, state.expandedUnionIds, onboarding]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle(
-      'tree-viewport-lock',
-      state.surface === 'diagram' || state.surface === 'loom'
-    );
+    document.documentElement.classList.toggle('tree-viewport-lock', state.surface === 'diagram');
     return (): void => {
       document.documentElement.classList.remove('tree-viewport-lock');
     };
@@ -185,12 +182,11 @@ export function useTreePageActions({
       if (clearedBranch) {
         state.setBranchFilter(nextBranchFilter);
       }
-      state.setMode('spine');
+      state.setMode('full');
       state.setExpandedUnionIds(new Set());
       setMobileSearchOpen(false);
       state.commitTreeSearchParams({
         anchorSlug: person.slug,
-        mode: 'spine',
         ...(clearedBranch ? { branch: nextBranchFilter } : {}),
       });
       pendingFocusPersonIdRef.current = person.id;

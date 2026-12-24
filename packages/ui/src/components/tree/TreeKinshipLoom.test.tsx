@@ -439,43 +439,17 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
     const layoutGroup = container.querySelector<HTMLElement>('[role="group"][aria-label="Tree layout"]');
     expect(layoutGroup).not.toBeNull();
     const layoutButtons = [...(layoutGroup?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
-    expect(layoutButtons.map((b) => b.textContent?.trim())).toEqual(['List', 'Chart', 'Loom']);
+    expect(layoutButtons.map((b) => b.textContent?.trim())).toEqual(['Tree', 'Fan']);
 
-    const [listBtn, chartBtn, loomBtn] = layoutButtons;
-    expect(listBtn?.getAttribute('aria-pressed')).toBe('false');
-    expect(chartBtn?.getAttribute('aria-pressed')).toBe('false');
-    expect(loomBtn?.getAttribute('aria-pressed')).toBe('true');
+    const [treeBtn, fanBtn] = layoutButtons;
+    expect(treeBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(fanBtn?.getAttribute('aria-pressed')).toBe('false');
 
     const main = container.querySelector<HTMLElement>('main#main-content');
-    expect(main?.getAttribute('data-surface')).toBe('loom');
-    expect(await waitForLazySelector(container, 'section[aria-label*="Kinship Loom"]')).not.toBeNull();
-
-    // Switch to Chart via primary toolbar segmented control
-    act(() => {
-      chartBtn?.click();
-    });
-    expect(chartBtn?.getAttribute('aria-pressed')).toBe('true');
-    expect(loomBtn?.getAttribute('aria-pressed')).toBe('false');
     expect(main?.getAttribute('data-surface')).toBe('diagram');
     expect(container.querySelector('svg.tree-canvas')).not.toBeNull();
-
-    // Switch back to Loom via primary toolbar segmented control
-    act(() => {
-      loomBtn?.click();
-    });
-    expect(loomBtn?.getAttribute('aria-pressed')).toBe('true');
-    expect(main?.getAttribute('data-surface')).toBe('loom');
-    expect(await waitForLazySelector(container, 'section[aria-label*="Kinship Loom"]')).not.toBeNull();
-
-    // While on Loom, Direct Line / Full Tree and Trace from anchor picker are hidden
     expect(container.querySelector('[role="group"][aria-label="Lineage scope"]')).toBeNull();
-    expect(container.querySelector('.tree-anchor-picker')).toBeNull();
 
-    // Switch back to Chart: scope controls return, TreeZoomControls omits duplicate Loom button, and zooming out stays on Chart
-    act(() => {
-      chartBtn?.click();
-    });
-    expect(container.querySelector('[role="group"][aria-label="Lineage scope"]')).not.toBeNull();
     const zoomBtns = [
       ...container.querySelectorAll<HTMLButtonElement>('.tree-zoom-controls button.tree-zoom-btn'),
     ];
@@ -490,13 +464,18 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
     }
     expect(main?.getAttribute('data-surface')).toBe('diagram');
 
-    // Switch to List via primary toolbar segmented control
     act(() => {
-      listBtn?.click();
+      fanBtn?.click();
     });
-    expect(listBtn?.getAttribute('aria-pressed')).toBe('true');
-    expect(main?.getAttribute('data-surface')).toBe('roll');
-    expect(container.querySelector('section[aria-label*="Kinship Loom"]')).toBeNull();
+    expect(fanBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(treeBtn?.getAttribute('aria-pressed')).toBe('false');
+    expect(main?.getAttribute('data-surface')).toBe('fan');
+    expect(
+      await waitForLazySelector(
+        container,
+        'svg[aria-label*="Fan chart"], svg[aria-label*="fan chart"], section[aria-label*="Fan chart"]'
+      )
+    ).not.toBeNull();
   });
 
   it('uses portrait-proportioned fit layout on narrow mobile viewports and updates on resize', () => {

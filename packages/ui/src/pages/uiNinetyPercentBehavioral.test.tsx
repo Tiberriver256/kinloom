@@ -410,7 +410,7 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
       </MemoryRouter>
     );
     await flushUi();
-    expect(indexContainer.textContent).toContain('1850–1899');
+    expect(indexContainer.textContent).toContain('Generation I');
     expect(indexContainer.textContent).not.toContain('Other relatives');
 
     const searchInput = indexContainer.querySelector<HTMLInputElement>('input[type="search"]');

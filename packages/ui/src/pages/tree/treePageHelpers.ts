@@ -1,6 +1,6 @@
 import type { ArchiveBundle } from '@kinloom/core';
 import type { TreeLineageMode, TreeViewSurface } from '../../lib/archivalTreeModel.js';
-import { isRedactedLivingPlaceholder, resolveInitialTreePreferences } from '../../lib/archivalTreeModel.js';
+import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
 import type { CanvasTransform } from '../../lib/treeGestures.js';
 
 export const INITIAL_TREE_TRANSFORM: CanvasTransform = {
@@ -27,7 +27,7 @@ export function parseTreeGenerationDepthParam(raw: string | null): number | null
 
 export function readInitialTreePreferences(
   searchParams: URLSearchParams,
-  viewportWidth?: number
+  _viewportWidth?: number
 ): {
   readonly surface: TreeViewSurface;
   readonly mode: TreeLineageMode;
@@ -35,30 +35,19 @@ export function readInitialTreePreferences(
   readonly branchFilter: string;
   readonly focusSlug: string | null;
 } {
-  const width = viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1200);
-  const fallback = resolveInitialTreePreferences(width);
   const surfaceParam = searchParams.get('surface');
   const viewAlias = searchParams.get('view');
-  const modeParam = searchParams.get('mode');
-  const hasAnchorParam = Boolean(searchParams.get('anchor')?.trim());
   const rawBranch = searchParams.get('branch')?.trim();
   const branchFilter = rawBranch && rawBranch.length > 0 ? rawBranch : 'all';
   const rawFocus = searchParams.get('focus')?.trim();
   const focusSlug = rawFocus && rawFocus.length > 0 ? rawFocus : null;
 
-  let surface: TreeViewSurface = fallback.surface;
-  if (surfaceParam === 'diagram' || surfaceParam === 'roll' || surfaceParam === 'loom') {
-    surface = surfaceParam;
-  } else if (viewAlias === 'chart') {
-    surface = 'diagram';
-  } else if (viewAlias === 'list') {
-    surface = 'roll';
-  } else if (viewAlias === 'loom') {
-    surface = 'loom';
-  }
+  // Primary view is always the interactive Tree ('diagram'); secondary view is 'fan'.
+  // Legacy ?surface=roll, ?surface=loom, ?view=list, ?view=loom gracefully fall back to 'diagram'.
+  const surface: TreeViewSurface = surfaceParam === 'fan' || viewAlias === 'fan' ? 'fan' : 'diagram';
 
-  const mode: TreeLineageMode =
-    modeParam === 'spine' || modeParam === 'full' ? modeParam : hasAnchorParam ? 'spine' : fallback.mode;
+  // Always show the full tree; the Direct/Full toggle was removed to reduce cognitive load.
+  const mode: TreeLineageMode = 'full';
 
   const maxGenerations = parseTreeGenerationDepthParam(searchParams.get('depth') ?? searchParams.get('gens'));
 
@@ -77,14 +66,16 @@ export interface TreeSearchParamsPatch {
 export function buildNextTreeSearchParams(
   current: URLSearchParams,
   patch: TreeSearchParamsPatch,
-  viewportWidth?: number
+  _viewportWidth?: number
 ): URLSearchParams {
-  const width = viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1200);
-  const fallback = resolveInitialTreePreferences(width);
   const next = new URLSearchParams(current);
 
   if (patch.surface !== undefined) {
-    next.set('surface', patch.surface);
+    if (patch.surface === 'fan') {
+      next.set('surface', 'fan');
+    } else {
+      next.delete('surface');
+    }
     next.delete('view');
   }
 
@@ -96,18 +87,8 @@ export function buildNextTreeSearchParams(
     }
   }
 
-  const effectiveHasAnchor = Boolean(next.get('anchor')?.trim());
-  const contextualDefaultMode: TreeLineageMode = effectiveHasAnchor ? 'spine' : fallback.mode;
-
-  if (patch.mode !== undefined) {
-    if (patch.mode === contextualDefaultMode) {
-      next.delete('mode');
-    } else {
-      next.set('mode', patch.mode);
-    }
-  } else if (patch.anchorSlug !== undefined && patch.anchorSlug) {
-    next.delete('mode');
-  }
+  // Always clean legacy mode param since Tree is always Full
+  next.delete('mode');
 
   if (patch.maxGenerations !== undefined) {
     if (patch.maxGenerations !== null && patch.maxGenerations > 0) {

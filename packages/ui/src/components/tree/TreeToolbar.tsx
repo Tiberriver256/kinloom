@@ -18,10 +18,10 @@ export interface TreeToolbarProps {
   readonly branchCounts: Readonly<Record<string, number>>;
   readonly branchFilter: string;
   readonly onBranchFilterChange: (nextBranch: string) => void;
-  readonly showDirectToggle: boolean;
-  readonly mode: TreeLineageMode;
-  readonly activeCount: number;
-  readonly onModeChange: (nextMode: TreeLineageMode) => void;
+  readonly showDirectToggle?: boolean;
+  readonly mode?: TreeLineageMode;
+  readonly activeCount?: number;
+  readonly onModeChange?: (nextMode: TreeLineageMode) => void;
   readonly surface: TreeViewSurface;
   readonly onSurfaceChange: (nextSurface: TreeViewSurface) => void;
   readonly searchQuery: string;
@@ -53,10 +53,6 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   branchCounts,
   branchFilter,
   onBranchFilterChange,
-  showDirectToggle,
-  mode,
-  activeCount,
-  onModeChange,
   surface,
   onSurfaceChange,
   searchQuery,
@@ -74,8 +70,6 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   anchorCandidates = EMPTY_ANCHOR_CANDIDATES,
   onSelectAnchor,
   onResetAnchor,
-  maxGenerations = null,
-  onMaxGenerationsChange,
   sharePageTitle,
   shareIsLiving = false,
 }) => {
@@ -97,16 +91,16 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
     [shellRef]
   );
 
-  const isLoomSurface = surface === 'loom';
-  const showScopeControls = showDirectToggle && !isLoomSurface;
-  const showAnchorPicker = !isLoomSurface && Boolean(onSelectAnchor && onAnchorQueryChange && onResetAnchor);
+  const isFanSurface = surface === 'fan';
+  // Focal person picker is dedicated to the secondary Fan chart view so Tree view stays uncluttered
+  const showFocalPicker = isFanSurface && Boolean(onSelectAnchor && onAnchorQueryChange && onResetAnchor);
 
   const activeFilterCount = countActiveToolbarFilters({
-    branchFilter,
-    showAnchorPicker,
+    branchFilter: isFanSurface ? 'all' : branchFilter,
+    showAnchorPicker: showFocalPicker,
     activeAnchor,
-    maxGenerations,
-    searchQuery,
+    maxGenerations: null,
+    searchQuery: isFanSurface ? '' : searchQuery,
   });
 
   const hasOpenPopover = mobileFiltersOpen || mobileSearchOpen || desktopSearchOpen || anchorPopoverOpen;
@@ -166,13 +160,6 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
             setMobileFiltersOpen(false);
             onSurfaceChange(nextSurface);
           }}
-          showScopeControls={showScopeControls}
-          mode={mode}
-          activeCount={activeCount}
-          onSelectMode={(nextMode) => {
-            setMobileFiltersOpen(false);
-            onModeChange(nextMode);
-          }}
           filtersTriggerRef={filtersTriggerRef}
           mobileFiltersOpen={mobileFiltersOpen}
           activeFilterCount={activeFilterCount}
@@ -197,7 +184,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
         <TreeToolbarFiltersPanel
           filtersPanelId={filtersPanelId}
           mobileFiltersOpen={mobileFiltersOpen}
-          isLoomSurface={isLoomSurface}
+          isFanSurface={isFanSurface}
           onCloseMobileFiltersToTrigger={closeMobileFiltersToTrigger}
           onCloseMobileFilters={closeMobileFilters}
           searchQuery={searchQuery}
@@ -211,15 +198,13 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
           branchCounts={branchCounts}
           branchFilter={branchFilter}
           onBranchFilterChange={onBranchFilterChange}
-          showAnchorPicker={showAnchorPicker}
+          showFocalPicker={showFocalPicker}
           activeAnchor={activeAnchor}
           anchorQuery={anchorQuery}
           onAnchorQueryChange={onAnchorQueryChange}
           anchorCandidates={anchorCandidates}
           onSelectAnchor={onSelectAnchor}
           onResetAnchor={onResetAnchor}
-          maxGenerations={maxGenerations}
-          onMaxGenerationsChange={onMaxGenerationsChange}
           onAnchorPopoverOpenChange={setAnchorPopoverOpen}
           onOpenWallPrint={onOpenWallPrint}
           sharePageTitle={sharePageTitle}

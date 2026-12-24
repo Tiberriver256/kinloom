@@ -12,7 +12,8 @@
   z-index: 38;
 }
 
-:global(.tree-page-roll) .tree-toolbar-shell {
+:global(.tree-page-roll) .tree-toolbar-shell,
+:global(.tree-page-fan) .tree-toolbar-shell {
   position: sticky;
   top: var(--shell-chrome-offset, var(--topbar-height));
   left: auto;
@@ -31,7 +32,8 @@
   pointer-events: none;
 }
 
-:global(.tree-page-roll) .tree-toolbar-shell .tree-toolbar {
+:global(.tree-page-roll) .tree-toolbar-shell .tree-toolbar,
+:global(.tree-page-fan) .tree-toolbar-shell .tree-toolbar {
   pointer-events: auto;
   max-width: 100%;
 }
@@ -223,12 +225,12 @@
 }
 
 .tree-search-listbox {
-  max-height: min(320px, 50dvh);
+  max-height: min(280px, 46dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  padding: 4px;
+  padding: 4px 4px 8px;
 }
 
 .tree-search-option {
@@ -382,23 +384,11 @@
 }
 
 .tree-segmented :global(.tree-seg-btn):global(.active) {
-  background: var(--surface-card);
-  color: var(--jump-active-fg);
-  border-color: var(--border-decorative);
+  background: var(--surface-action-primary);
+  color: var(--text-on-action-primary);
+  border-color: var(--border-action-primary);
   box-shadow: var(--shadow-card);
   font-weight: 600;
-}
-
-:global(html[data-theme="dark"]) .tree-segmented :global(.tree-seg-btn):global(.active) {
-  background: var(--surface-linen);
-  border-color: var(--border-control);
-}
-
-@media (prefers-color-scheme: dark) {
-  :global(:root:not([data-theme="light"])) .tree-segmented :global(.tree-seg-btn):global(.active) {
-    background: var(--surface-linen);
-    border-color: var(--border-control);
-  }
 }
 
 .tree-branch-select {

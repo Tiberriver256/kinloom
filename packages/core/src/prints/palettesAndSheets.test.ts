@@ -105,7 +105,7 @@ describe('Archival Wall Prints — Multi-Palette Contrast, Sheet Sizes, & Cartog
         expect(Math.abs(vbW / vbH - spec.widthPx / spec.heightPx)).toBeLessThan(0.01);
 
         if (presetMeta.id === 'celestial-astrolabe') {
-          expect(res.svg).toContain(`VECTOR ARCHIVAL EDITION · ${spec.widthPx} × ${spec.heightPx} PX`);
+          expect(res.svg).toContain('VECTOR ARCHIVAL MASTER · SVG / PDF');
         }
       }
     }

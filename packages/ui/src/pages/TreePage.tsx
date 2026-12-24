@@ -41,7 +41,7 @@ function resolveTreeShareMetadata(
   );
   const pageTitle =
     selectedPerson && !isLiving
-      ? `${selectedPerson.full_name} — ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`
+      ? `${selectedPerson.full_name} - ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`
       : `${activeBranchLabel} ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`;
   return { isLiving, pageTitle };
 }
@@ -109,7 +109,7 @@ export const TreePage: React.FC = () => {
 
   return (
     <div className={cx(treePageStyles, `tree-shell tree-shell-${state.surface}`)}>
-      <ExplorerTopBar canvasChromeCollapsible={state.surface !== 'roll'} />
+      <ExplorerTopBar canvasChromeCollapsible={state.surface === 'diagram'} />
       <main
         id="main-content"
         ref={containerRef}
@@ -118,8 +118,7 @@ export const TreePage: React.FC = () => {
           cx(treePageStyles, `tree-page-${state.surface}`)
         )}
         data-surface={state.surface}
-        data-mode={state.model.effectiveMode}
-        data-depth={state.maxGenerations !== null ? String(state.maxGenerations) : undefined}
+        data-mode="full"
         data-has-selection={state.selectedPerson ? 'true' : undefined}
         onPointerDown={interactions.handlePointerDown}
       >
@@ -133,23 +132,18 @@ export const TreePage: React.FC = () => {
           branchCounts={state.branchCounts}
           branchFilter={state.branchFilter}
           onBranchFilterChange={actions.handleBranchFilterChange}
-          showDirectToggle={state.showDirectToggle}
-          mode={state.model.effectiveMode}
-          activeCount={state.branchCounts[state.branchFilter] ?? state.model.totalVisibleCount}
-          onModeChange={(nextMode) => {
-            state.setMode(nextMode);
-            state.setExpandedUnionIds(new Set());
-            setMobileSearchOpen(false);
-            state.commitTreeSearchParams({ mode: nextMode });
-          }}
           surface={state.surface}
           onSurfaceChange={(nextSurface) => {
             state.setSurface(nextSurface);
             if (nextSurface === 'diagram' && viewport.zoomPercent < KINSHIP_LOOM_ZOOM_THRESHOLD) {
               viewport.handleDiagramResetZoom();
             }
+            if (nextSurface === 'fan' && state.selectedPerson && !state.activeAnchorPerson) {
+              state.commitTreeSearchParams({ surface: nextSurface, anchorSlug: state.selectedPerson.slug });
+            } else {
+              state.commitTreeSearchParams({ surface: nextSurface });
+            }
             setMobileSearchOpen(false);
-            state.commitTreeSearchParams({ surface: nextSurface });
           }}
           searchQuery={state.searchQuery}
           onSearchQueryChange={state.setSearchQuery}
@@ -164,14 +158,12 @@ export const TreePage: React.FC = () => {
           onOpenWallPrint={() => {
             setWallPrintOpen(true);
           }}
-          activeAnchor={state.activeAnchorPerson}
+          activeAnchor={state.fanFocalPerson}
           anchorQuery={state.anchorQuery}
           onAnchorQueryChange={state.setAnchorQuery}
           anchorCandidates={state.anchorCandidates}
           onSelectAnchor={actions.handleSelectAnchorPerson}
           onResetAnchor={actions.handleResetAnchor}
-          maxGenerations={state.maxGenerations}
-          onMaxGenerationsChange={actions.handleMaxGenerationsChange}
           sharePageTitle={shareMeta.pageTitle}
           shareIsLiving={shareMeta.isLiving}
         />
@@ -183,6 +175,9 @@ export const TreePage: React.FC = () => {
           spotlight={state.spotlight}
           selectedPersonId={state.selectedPerson?.id ?? null}
           totalArchivePeople={bundle.people.length}
+          allPeople={bundle.people}
+          allKinship={bundle.kinship}
+          fanFocalPersonId={state.fanFocalPerson?.id ?? null}
           branchFilter={state.branchFilter}
           mode={state.mode}
           maxGenerations={state.maxGenerations}
@@ -199,6 +194,7 @@ export const TreePage: React.FC = () => {
           stageStyle={stageStyle}
           viewport={viewport}
           onSelectPerson={actions.handleSelectPerson}
+          onChangeFanFocalPerson={actions.handleSelectAnchorPerson}
           onToggleUnionSiblings={actions.handleToggleUnionSiblings}
           onAddPerson={() => {
             setCreatePersonOpen(true);
@@ -223,9 +219,9 @@ export const TreePage: React.FC = () => {
             focusRequestSeq={actions.drawerFocusRequestSeq}
             onSelectPerson={actions.handleFocusAndCenterPerson}
             onClearFocus={actions.handleClearFocus}
-            activeAnchorPersonId={state.model.anchorPersonId}
-            onSetAnchorPerson={actions.handleSelectAnchorPerson}
-            onResetAnchor={actions.handleResetAnchor}
+            activeAnchorPersonId={state.surface === 'fan' ? (state.fanFocalPerson?.id ?? null) : null}
+            onSetAnchorPerson={state.surface === 'fan' ? actions.handleSelectAnchorPerson : undefined}
+            onResetAnchor={state.surface === 'fan' ? actions.handleResetAnchor : undefined}
           />
         )}
 
@@ -252,7 +248,7 @@ export const TreePage: React.FC = () => {
             familyName={siteConfig.site.familyName}
             baseUrl={baseUrl}
             branches={siteConfig.branches}
-            initialFocalPersonId={state.selectedPerson?.id ?? state.activeAnchorPerson?.id ?? null}
+            initialFocalPersonId={state.selectedPerson?.id ?? state.fanFocalPerson?.id ?? null}
             onClose={() => {
               setWallPrintOpen(false);
             }}

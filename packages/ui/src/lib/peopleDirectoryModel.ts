@@ -10,12 +10,20 @@ import type {
 } from '@kinloom/core';
 import { fastLocaleCompare, resolveDefaultBranchId } from '@kinloom/core';
 import { isRedactedLivingPlaceholder } from './redactedLiving.js';
+import { addUnique, inferGenerations } from './tree/generationInference.js';
+import { formatGenerationNumeral } from './tree/types.js';
 import { isGenericFamilyName } from './vocabulary.js';
 
-export type PeopleDirectoryView = 'era' | 'az';
+export type PeopleDirectoryView = 'generation' | 'az';
 
 export type EraBandId =
-  'before-1700' | '1700s' | '1800-1849' | '1850-1899' | '1900-1949' | '1950-plus' | 'undated';
+  | 'before-1700'
+  | '1700s'
+  | '1800-1849'
+  | '1850-1899'
+  | '1900-1949'
+  | '1950-plus'
+  | 'undated';
 
 export interface EraBandDefinition {
   readonly id: EraBandId;
@@ -101,9 +109,9 @@ export const LIVING_AUTO_COLLAPSE_THRESHOLD = 12;
 export const FRONTISPIECE_MAX_LINKS = 4;
 export const PHOTO_FILTER_SATURATION_RATIO = 0.85;
 
-export interface HistoricalDirectorySection {
-  readonly kind: 'historical';
-  readonly eraId: EraBandId;
+export interface GenerationDirectorySection {
+  readonly kind: 'generation';
+  readonly generationIndex: number;
   readonly id: string;
   readonly heading: string;
   readonly shortLabel: string;
@@ -111,6 +119,8 @@ export interface HistoricalDirectorySection {
   readonly snapshotYear: number | null;
   readonly people: readonly Person[];
 }
+
+export type HistoricalDirectorySection = GenerationDirectorySection;
 
 export interface AlphabeticalDirectorySection {
   readonly kind: 'az';
@@ -122,7 +132,7 @@ export interface AlphabeticalDirectorySection {
   readonly people: readonly Person[];
 }
 
-export type DirectorySection = HistoricalDirectorySection | AlphabeticalDirectorySection;
+export type DirectorySection = GenerationDirectorySection | AlphabeticalDirectorySection;
 
 export interface DirectoryJumpItem {
   readonly id: string;
@@ -144,6 +154,7 @@ export interface PeopleDirectoryArchiveBase {
   readonly branchCounts: Readonly<Record<string, number>>;
   readonly populatedBranches: readonly BranchConfig[];
   readonly storyHooks: ReadonlyMap<string, string>;
+  readonly genByPersonId: ReadonlyMap<string, number>;
 }
 
 export interface PeopleDirectoryModel {
@@ -604,6 +615,50 @@ function matchesSearchQuery(
  * redacted living placeholders from `publicPeople` via `isRedactedLivingPerson`, and excludes both
  * `person.is_living` and redacted living placeholders from `storyHooks` via `buildPersonStoryHookMap`.
  */
+function computeDirectoryGenerations(bundle: ArchiveBundle | null): ReadonlyMap<string, number> {
+  if (!bundle || bundle.people.length === 0) {
+    return new Map<string, number>();
+  }
+  const parentMap = new Map<string, string[]>();
+  const childMap = new Map<string, string[]>();
+  const spouseMap = new Map<string, string[]>();
+  for (const edge of bundle.kinship) {
+    if (edge.relation === 'parent') {
+      addUnique(parentMap, edge.to, edge.from);
+      addUnique(childMap, edge.from, edge.to);
+    } else if (edge.relation === 'child') {
+      addUnique(parentMap, edge.from, edge.to);
+      addUnique(childMap, edge.to, edge.from);
+    } else if (edge.relation === 'spouse') {
+      addUnique(spouseMap, edge.from, edge.to);
+      addUnique(spouseMap, edge.to, edge.from);
+    }
+  }
+  return inferGenerations(bundle.people, bundle.kinship, parentMap, childMap, spouseMap);
+}
+
+function formatGenerationYearRange(people: readonly Person[]): {
+  subtitle: string;
+  snapshotYear: number | null;
+} {
+  const years: number[] = [];
+  for (const p of people) {
+    if (p.birth_year !== null) {
+      years.push(p.birth_year);
+    }
+  }
+  if (years.length === 0) {
+    return { subtitle: '', snapshotYear: null };
+  }
+  years.sort((a, b) => a - b);
+  const minYear = years[0] as number;
+  const maxYear = years[years.length - 1] as number;
+  const medianYear = years[Math.floor(years.length / 2)] as number;
+  const snapshotYear = Math.max(1600, Math.min(1995, medianYear));
+  const subtitle = minYear === maxYear ? String(minYear) : `${minYear}-${maxYear}`;
+  return { subtitle, snapshotYear };
+}
+
 export function buildPeopleDirectoryArchiveBase(params: {
   readonly bundle: ArchiveBundle | null;
   readonly siteConfig: KinloomSiteConfig;
@@ -615,12 +670,14 @@ export function buildPeopleDirectoryArchiveBase(params: {
   const branchCounts = computeDirectoryBranchCounts(publicPeople, defaultBranchId);
   const populatedBranches = siteConfig.branches.filter((b) => (branchCounts[b.id] || 0) > 0);
   const storyHooks = buildPersonStoryHookMap(bundle, placesById);
+  const genByPersonId = computeDirectoryGenerations(bundle);
   return {
     publicPeople,
     defaultBranchId,
     branchCounts,
     populatedBranches,
     storyHooks,
+    genByPersonId,
   };
 }
 
@@ -638,7 +695,7 @@ export function buildPeopleDirectoryModel(params: {
   readonly archiveBase?: PeopleDirectoryArchiveBase | undefined;
 }): PeopleDirectoryModel {
   const { bundle, siteConfig, placesById, filter, archiveBase } = params;
-  const { publicPeople, defaultBranchId, branchCounts, populatedBranches, storyHooks } =
+  const { publicPeople, defaultBranchId, branchCounts, populatedBranches, storyHooks, genByPersonId } =
     archiveBase ?? buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById });
 
   const activeBranch =
@@ -724,7 +781,7 @@ export function buildPeopleDirectoryModel(params: {
     };
   }
 
-  const buckets = new Map<EraBandId, Person[]>();
+  const buckets = new Map<number, Person[]>();
   const livingRaw: Person[] = [];
 
   for (const person of filteredPeople) {
@@ -732,30 +789,33 @@ export function buildPeopleDirectoryModel(params: {
       livingRaw.push(person);
       continue;
     }
-    const eraId = resolveEraBandId(person.birth_year);
-    const list = buckets.get(eraId);
+    const genIndex = genByPersonId.get(person.id) ?? 0;
+    const list = buckets.get(genIndex);
     if (list) {
       list.push(person);
     } else {
-      buckets.set(eraId, [person]);
+      buckets.set(genIndex, [person]);
     }
   }
 
-  const sections: HistoricalDirectorySection[] = [];
-  for (const band of PEOPLE_DIRECTORY_ERA_BANDS) {
-    const matched = buckets.get(band.id);
+  const sortedGenIndices = [...buckets.keys()].toSorted((a, b) => a - b);
+  const sections: GenerationDirectorySection[] = [];
+  for (const genIndex of sortedGenIndices) {
+    const matched = buckets.get(genIndex);
     if (!matched || matched.length === 0) {
       continue;
     }
+    const numeral = formatGenerationNumeral(genIndex + 1);
+    const { subtitle, snapshotYear } = formatGenerationYearRange(matched);
     sections.push({
-      kind: 'historical',
-      eraId: band.id,
-      id: band.id,
-      heading: band.heading,
-      shortLabel: band.shortLabel,
-      subtitle: band.subtitle,
-      snapshotYear: band.snapshotYear,
-      people: matched.toSorted(compareByDeathDescThenBirthDescThenName),
+      kind: 'generation',
+      generationIndex: genIndex,
+      id: `gen-${genIndex + 1}`,
+      heading: `Generation ${numeral}`,
+      shortLabel: `Gen ${numeral}`,
+      subtitle,
+      snapshotYear,
+      people: matched.toSorted(compareBySurnameThenGiven),
     });
   }
 
@@ -837,7 +897,7 @@ export function parseDirectoryUrlParams(
   readonly view: PeopleDirectoryView;
   readonly branch: string;
 } {
-  const view: PeopleDirectoryView = searchParams.get('view') === 'az' ? 'az' : 'era';
+  const view: PeopleDirectoryView = searchParams.get('view') === 'az' ? 'az' : 'generation';
   const rawBranch = searchParams.get('branch') ?? 'all';
   const branch = rawBranch !== 'all' && populatedBranches.some((b) => b.id === rawBranch) ? rawBranch : 'all';
   return { view, branch };

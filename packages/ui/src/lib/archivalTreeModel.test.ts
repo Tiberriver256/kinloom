@@ -277,7 +277,7 @@ describe('archivalTreeModel', () => {
     expect(model.peopleById.has('p_living_named')).toBe(true);
     expect(formatCardLifespan(model.peopleById.get('p_living_named')!)).toBe('b. 1992 · Living');
 
-    expect(resolveInitialTreePreferences(390)).toEqual({ surface: 'roll', mode: 'spine' });
+    expect(resolveInitialTreePreferences(390)).toEqual({ surface: 'diagram', mode: 'full' });
     expect(resolveInitialTreePreferences(1280)).toEqual({ surface: 'diagram', mode: 'full' });
 
     expect(resolveSemanticZoomLevel(0.35)).toBe('overview');

@@ -1,6 +1,6 @@
 import type { BranchConfig, Person } from '@kinloom/core';
 import type React from 'react';
-import type { TreeLineageMode, TreeSearchCandidate, TreeViewSurface } from '../../lib/archivalTreeModel.js';
+import type { TreeSearchCandidate, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -28,10 +28,6 @@ export function countActiveToolbarFilters(params: {
 export interface TreeToolbarPrimaryBarProps {
   readonly surface: TreeViewSurface;
   readonly onSelectSurface: (nextSurface: TreeViewSurface) => void;
-  readonly showScopeControls: boolean;
-  readonly mode: TreeLineageMode;
-  readonly activeCount: number;
-  readonly onSelectMode: (nextMode: TreeLineageMode) => void;
   readonly filtersTriggerRef: React.RefObject<HTMLButtonElement | null>;
   readonly mobileFiltersOpen: boolean;
   readonly activeFilterCount: number;
@@ -42,10 +38,6 @@ export interface TreeToolbarPrimaryBarProps {
 export const TreeToolbarPrimaryBar: React.FC<TreeToolbarPrimaryBarProps> = ({
   surface,
   onSelectSurface,
-  showScopeControls,
-  mode,
-  activeCount,
-  onSelectMode,
   filtersTriggerRef,
   mobileFiltersOpen,
   activeFilterCount,
@@ -60,68 +52,25 @@ export const TreeToolbarPrimaryBar: React.FC<TreeToolbarPrimaryBarProps> = ({
     >
       <button
         type="button"
-        className={cx(controlStyles, `pill-btn tree-seg-btn${surface === 'roll' ? ' active' : ''}`)}
-        aria-pressed={surface === 'roll'}
-        onClick={() => {
-          onSelectSurface('roll');
-        }}
-      >
-        {KINLOOM_VOCABULARY.tree.listViewShort}
-      </button>
-      <button
-        type="button"
         className={cx(controlStyles, `pill-btn tree-seg-btn${surface === 'diagram' ? ' active' : ''}`)}
         aria-pressed={surface === 'diagram'}
         onClick={() => {
           onSelectSurface('diagram');
         }}
       >
-        {KINLOOM_VOCABULARY.tree.chartViewShort}
+        {KINLOOM_VOCABULARY.tree.treeViewShort}
       </button>
       <button
         type="button"
-        className={cx(controlStyles, `pill-btn tree-seg-btn${surface === 'loom' ? ' active' : ''}`)}
-        aria-pressed={surface === 'loom'}
+        className={cx(controlStyles, `pill-btn tree-seg-btn${surface === 'fan' ? ' active' : ''}`)}
+        aria-pressed={surface === 'fan'}
         onClick={() => {
-          onSelectSurface('loom');
+          onSelectSurface('fan');
         }}
       >
-        {KINLOOM_VOCABULARY.tree.loomViewShort}
+        {KINLOOM_VOCABULARY.tree.fanViewShort}
       </button>
     </div>
-
-    {showScopeControls && (
-      <div
-        className={cx(treeToolbarStyles, 'tree-segmented tree-scope-segmented')}
-        role="group"
-        aria-label={KINLOOM_VOCABULARY.tree.scopeGroupAria}
-      >
-        <button
-          type="button"
-          className={cx(controlStyles, `pill-btn tree-seg-btn${mode === 'spine' ? ' active' : ''}`)}
-          aria-pressed={mode === 'spine'}
-          onClick={() => {
-            onSelectMode('spine');
-          }}
-        >
-          <span>
-            Direct<span className={cx(treeToolbarStyles, 'tree-seg-detail')}> Line</span>
-          </span>
-        </button>
-        <button
-          type="button"
-          className={cx(controlStyles, `pill-btn tree-seg-btn${mode === 'full' ? ' active' : ''}`)}
-          aria-pressed={mode === 'full'}
-          onClick={() => {
-            onSelectMode('full');
-          }}
-        >
-          <span>
-            Full<span className={cx(treeToolbarStyles, 'tree-seg-detail')}> Tree ({activeCount})</span>
-          </span>
-        </button>
-      </div>
-    )}
 
     <button
       ref={filtersTriggerRef}
@@ -135,9 +84,7 @@ export const TreeToolbarPrimaryBar: React.FC<TreeToolbarPrimaryBarProps> = ({
       )}
       aria-expanded={mobileFiltersOpen}
       aria-controls={filtersPanelId}
-      aria-label={
-        activeFilterCount > 0 ? `Filters and trace (${activeFilterCount} active)` : 'Filters and trace'
-      }
+      aria-label={activeFilterCount > 0 ? `Options (${activeFilterCount} active)` : 'Options'}
       onClick={onToggleMobileFilters}
     >
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
@@ -149,7 +96,7 @@ export const TreeToolbarPrimaryBar: React.FC<TreeToolbarPrimaryBarProps> = ({
           strokeLinecap="round"
         />
       </svg>
-      <span>Filters</span>
+      <span>Options</span>
       {activeFilterCount > 0 && (
         <span
           className={cx(treeToolbarStyles, 'tree-filters-badge')}
@@ -166,7 +113,7 @@ export const TreeToolbarPrimaryBar: React.FC<TreeToolbarPrimaryBarProps> = ({
 export interface TreeToolbarFiltersPanelProps {
   readonly filtersPanelId: string;
   readonly mobileFiltersOpen: boolean;
-  readonly isLoomSurface: boolean;
+  readonly isFanSurface: boolean;
   readonly onCloseMobileFiltersToTrigger: () => void;
   readonly onCloseMobileFilters: () => void;
   readonly searchQuery: string;
@@ -180,15 +127,13 @@ export interface TreeToolbarFiltersPanelProps {
   readonly branchCounts: Readonly<Record<string, number>>;
   readonly branchFilter: string;
   readonly onBranchFilterChange: (nextBranch: string) => void;
-  readonly showAnchorPicker: boolean;
+  readonly showFocalPicker: boolean;
   readonly activeAnchor: Person | null;
   readonly anchorQuery: string;
   readonly onAnchorQueryChange?: ((nextQuery: string) => void) | undefined;
   readonly anchorCandidates: readonly TreeSearchCandidate[];
   readonly onSelectAnchor?: ((person: Person) => void) | undefined;
   readonly onResetAnchor?: (() => void) | undefined;
-  readonly maxGenerations: number | null;
-  readonly onMaxGenerationsChange?: ((nextDepth: number | null) => void) | undefined;
   readonly onAnchorPopoverOpenChange: (open: boolean) => void;
   readonly onOpenWallPrint?: (() => void) | undefined;
   readonly sharePageTitle?: string | undefined;
@@ -200,7 +145,7 @@ export interface TreeToolbarFiltersPanelProps {
 export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = ({
   filtersPanelId,
   mobileFiltersOpen,
-  isLoomSurface,
+  isFanSurface,
   onCloseMobileFiltersToTrigger,
   onCloseMobileFilters,
   searchQuery,
@@ -214,15 +159,13 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
   branchCounts,
   branchFilter,
   onBranchFilterChange,
-  showAnchorPicker,
+  showFocalPicker,
   activeAnchor,
   anchorQuery,
   onAnchorQueryChange,
   anchorCandidates,
   onSelectAnchor,
   onResetAnchor,
-  maxGenerations,
-  onMaxGenerationsChange,
   onAnchorPopoverOpenChange,
   onOpenWallPrint,
   sharePageTitle,
@@ -237,7 +180,7 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
   >
     <div className={cx(treeToolbarStyles, 'tree-filters-sheet-header')}>
       <span className={cx(treeToolbarStyles, 'tree-filters-sheet-title')}>
-        {isLoomSurface ? 'Filters' : 'Filters & Trace'}
+        {isFanSurface ? 'Fan Chart Options' : 'Tree Options'}
       </span>
       <button
         type="button"
@@ -248,20 +191,22 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
       </button>
     </div>
 
-    <TreePersonSearch
-      query={searchQuery}
-      onQueryChange={onSearchQueryChange}
-      candidates={searchCandidates}
-      onSelectCandidate={(person) => {
-        onCloseMobileFilters();
-        onSelectSearchPerson(person);
-      }}
-      mobileOpen={mobileSearchOpen}
-      onMobileOpenChange={onMobileSearchOpenChange}
-      onDesktopOpenChange={onDesktopSearchOpenChange}
-    />
+    {!isFanSurface && (
+      <TreePersonSearch
+        query={searchQuery}
+        onQueryChange={onSearchQueryChange}
+        candidates={searchCandidates}
+        onSelectCandidate={(person) => {
+          onCloseMobileFilters();
+          onSelectSearchPerson(person);
+        }}
+        mobileOpen={mobileSearchOpen}
+        onMobileOpenChange={onMobileSearchOpenChange}
+        onDesktopOpenChange={onDesktopSearchOpenChange}
+      />
+    )}
 
-    {populatedBranches.length > 1 && (
+    {!isFanSurface && populatedBranches.length > 1 && (
       <Select
         variant="compact"
         className={cx(treeToolbarStyles, 'tree-branch-select')}
@@ -282,7 +227,7 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
       </Select>
     )}
 
-    {showAnchorPicker && onSelectAnchor && onAnchorQueryChange && onResetAnchor && (
+    {showFocalPicker && onSelectAnchor && onAnchorQueryChange && onResetAnchor && (
       <TreeAnchorPicker
         activeAnchor={activeAnchor}
         query={anchorQuery}
@@ -293,8 +238,6 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
           onCloseMobileFilters();
         }}
         onResetAnchor={onResetAnchor}
-        maxGenerations={maxGenerations}
-        onMaxGenerationsChange={onMaxGenerationsChange}
         onOpenChange={onAnchorPopoverOpenChange}
       />
     )}

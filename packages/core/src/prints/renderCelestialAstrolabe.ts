@@ -218,8 +218,6 @@ export function renderCelestialAstrolabeSvg(
   const MEDALLION_R = 210;
   const INNER_ECLIPTIC_R = 1334;
   const activeTheme = theme ?? getArchivalWallPrintPaletteTheme('nocturne');
-  const outWidthPx = renderSpec?.outWidthPx ?? W;
-  const outHeightPx = renderSpec?.outHeightPx ?? H;
   const platePxPerInch = renderSpec?.platePxPerInch ?? 100;
 
   if (archive.people.length === 0) {
@@ -937,7 +935,7 @@ export function renderCelestialAstrolabeSvg(
       <text x="0" y="24" dx="2.8" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="${brassMid}" letter-spacing="2.8">PRINT SPECIFICATION</text>
       <line x1="-316" y1="40" x2="0" y2="40" stroke="${brassMid}" stroke-width="1.1" />
       <text x="0" y="72" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-size="20" font-weight="600" fill="${activeTheme.ink}" ${TNUM_ATTR}>${esc(physicalSizeLabel)}</text>
-      <text x="0" y="98" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>VECTOR ARCHIVAL EDITION · ${outWidthPx} × ${outHeightPx} PX</text>
+      <text x="0" y="98" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>VECTOR ARCHIVAL MASTER · SVG / PDF</text>
       <g transform="translate(${(-barTotalW).toFixed(1)}, 122)">
         ${scaleSegments.join('\n')}
       </g>

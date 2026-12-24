@@ -68,6 +68,8 @@ export const KINLOOM_VOCABULARY = {
     directLine: 'Direct Line',
     fullTree: 'Full Tree',
     layoutGroupAria: 'Tree layout',
+    treeViewShort: 'Tree',
+    fanViewShort: 'Fan',
     listViewShort: 'List',
     chartViewShort: 'Chart',
     loomViewShort: 'Loom',

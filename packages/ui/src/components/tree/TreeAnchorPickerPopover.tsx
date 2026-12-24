@@ -22,13 +22,13 @@ export function buildAnchorDisplayLabels(
   maxGenerations: number | null
 ): AnchorDisplayLabels {
   const hasCustomState = activeAnchor !== null || maxGenerations !== null;
-  const baseAnchorLabel = activeAnchor ? formatTreeCardName(activeAnchor.full_name, 18) : 'Default';
+  const baseAnchorLabel = activeAnchor ? formatTreeCardName(activeAnchor.full_name, 26) : 'Default';
   const displayAnchorLabel =
     maxGenerations !== null ? `${baseAnchorLabel} · ${maxGenerations}\u00A0gen` : baseAnchorLabel;
   const depthSuffix = maxGenerations !== null ? ` (${maxGenerations} generations)` : '';
   const triggerAriaLabel = activeAnchor
-    ? `Trace from: ${activeAnchor.full_name}${depthSuffix}. Select focal person`
-    : `Trace from: Default${depthSuffix}. Select focal person`;
+    ? `Center on: ${activeAnchor.full_name}${depthSuffix}. Choose focal person for fan chart`
+    : `Center on: Default${depthSuffix}. Choose focal person for fan chart`;
   return { hasCustomState, displayAnchorLabel, triggerAriaLabel };
 }
 
@@ -50,7 +50,7 @@ export function buildAnchorCandidateMeta(candidate: TreeSearchCandidate, isCurre
     metaBits.push(candidate.branchLabel);
   }
   if (isCurrentAnchor) {
-    metaBits.push('Spine anchor');
+    metaBits.push('Fan center');
   }
   return metaBits.join(' · ');
 }
@@ -226,7 +226,7 @@ export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = (
     <dialog
       id={popoverId}
       open
-      aria-label="Select focal person to trace ancestors from"
+      aria-label="Choose focal person for fan chart"
       className={cx(treeToolbarStyles, 'tree-search-popover tree-anchor-popover')}
       style={{ padding: 0, margin: 0, color: 'inherit' }}
     >
@@ -240,7 +240,7 @@ export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = (
           type="search"
           role="combobox"
           className={cx(treeToolbarStyles, 'tree-anchor-search-input')}
-          placeholder="Trace ancestors from…"
+          placeholder="Center fan chart on…"
           value={query}
           spellCheck={false}
           autoComplete="off"

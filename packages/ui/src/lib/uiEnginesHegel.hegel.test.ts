@@ -1203,7 +1203,7 @@ describe('Directory models (peopleDirectoryModel & placesDirectoryModel) Hegel p
     hegel.test((tc) => {
       const count = tc.draw(gs.integers({ minValue: 0, maxValue: 24 }));
       const redactedCount = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
-      const view = tc.draw(gs.sampledFrom(['era', 'az'] as const));
+      const view = tc.draw(gs.sampledFrom(['generation', 'az'] as const));
       const branch = tc.draw(gs.sampledFrom(['all', ...BRANCH_IDS]));
       const onlyWithPhotos = tc.draw(gs.booleans());
       const query = tc.draw(gs.sampledFrom(['', 'Alder', 'Mercer', 'zzzz_no_match']));

@@ -25,9 +25,9 @@ export interface TreeFocusDrawerProps {
   readonly focusRequestSeq?: number;
   readonly onSelectPerson: (person: Person) => void;
   readonly onClearFocus: () => void;
-  readonly activeAnchorPersonId?: string | null;
-  readonly onSetAnchorPerson?: (person: Person) => void;
-  readonly onResetAnchor?: () => void;
+  readonly activeAnchorPersonId?: string | null | undefined;
+  readonly onSetAnchorPerson?: ((person: Person) => void) | undefined;
+  readonly onResetAnchor?: (() => void) | undefined;
 }
 
 export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
@@ -102,6 +102,7 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
         lineageGroup={person.lineage_group}
         isLiving={person.is_living}
         isCurrentAnchor={data.isCurrentAnchor}
+        isFanSurface={surface === 'fan'}
         onClearFocus={onClearFocus}
       />
 

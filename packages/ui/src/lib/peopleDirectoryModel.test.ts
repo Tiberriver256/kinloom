@@ -79,7 +79,11 @@ function makePlace(id: string, name: string, fullName: string): Place {
   };
 }
 
-function makeBundle(people: Person[], places: Place[] = []): ArchiveBundle {
+function makeBundle(
+  people: Person[],
+  places: Place[] = [],
+  kinship: ArchiveBundle['kinship'] = []
+): ArchiveBundle {
   return {
     meta: {
       build_mode: 'private',
@@ -99,7 +103,7 @@ function makeBundle(people: Person[], places: Place[] = []): ArchiveBundle {
     residence_spans: [],
     place_ancestors: {},
     sources: [],
-    kinship: [],
+    kinship,
     narratives: [],
     media: [],
   };
@@ -235,11 +239,20 @@ describe('peopleDirectoryModel', () => {
       }),
     ];
 
+    const kinship: ArchiveBundle['kinship'] = [
+      { from: 'p_1640', to: 'p_1755', relation: 'parent' },
+      { from: 'p_1755', to: 'p_1820', relation: 'parent' },
+      { from: 'p_1820', to: 'p_1858', relation: 'parent' },
+      { from: 'p_1820', to: 'p_1855', relation: 'parent' },
+      { from: 'p_1855', to: 'p_1912', relation: 'parent' },
+      { from: 'p_1912', to: 'p_1955', relation: 'parent' },
+    ];
+
     const model = buildPeopleDirectoryModel({
-      bundle: makeBundle(people, places),
+      bundle: makeBundle(people, places, kinship),
       siteConfig: makeSiteConfig(),
       placesById,
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
 
     expect(model.publicPeople.map((p) => p.id)).not.toContain('p_redacted');
@@ -248,27 +261,25 @@ describe('peopleDirectoryModel', () => {
     expect(model.withPhotosCount).toBe(2);
 
     expect(model.sections.map((s) => s.heading)).toEqual([
-      '1950 & Later',
-      '1900–1949',
-      '1850–1899',
-      '1800–1849',
-      '1700s',
-      'Before 1700',
-      'Undated',
+      'Generation I',
+      'Generation II',
+      'Generation III',
+      'Generation IV',
+      'Generation V',
+      'Generation VI',
     ]);
-    // Within each era band, most recently deceased appear first (death_year desc, birth_year desc, name asc)
-    const late1800s = model.sections.find((s) => s.id === '1850-1899');
-    expect(late1800s?.people.map((p) => p.full_name)).toEqual(['Mabel Birch', 'Henry Alder']);
+    // Within each generation group, people sort alphabetically by surname then given name
+    const gen4 = model.sections.find((s) => s.id === 'gen-4');
+    expect(gen4?.people.map((p) => p.full_name)).toEqual(['Henry Alder', 'Mabel Birch']);
 
-    // Jump strip matches newest-to-oldest order with Living last
+    // Jump strip matches generation order with Living last
     expect(model.jumpItems.map((j) => j.id)).toEqual([
-      'dir-sec-1950-plus',
-      'dir-sec-1900-1949',
-      'dir-sec-1850-1899',
-      'dir-sec-1800-1849',
-      'dir-sec-1700s',
-      'dir-sec-before-1700',
-      'dir-sec-undated',
+      'dir-sec-gen-1',
+      'dir-sec-gen-2',
+      'dir-sec-gen-3',
+      'dir-sec-gen-4',
+      'dir-sec-gen-5',
+      'dir-sec-gen-6',
       'dir-sec-living',
     ]);
 
@@ -375,7 +386,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(people, places),
       siteConfig: makeSiteConfig(),
       placesById,
-      filter: { view: 'era', branch: 'birch', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'birch', onlyWithPhotos: false, query: '' },
     });
     expect(birchOnly.withPhotosCount).toBe(1);
     expect(birchOnly.filteredPeople.map((p) => p.id)).toEqual(['p_m', 'p_n']);
@@ -384,7 +395,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(people, places),
       siteConfig: makeSiteConfig(),
       placesById,
-      filter: { view: 'era', branch: 'birch', onlyWithPhotos: true, query: '' },
+      filter: { view: 'generation', branch: 'birch', onlyWithPhotos: true, query: '' },
     });
     expect(birchPhotos.filteredPeople.map((p) => p.id)).toEqual(['p_m']);
 
@@ -392,7 +403,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(people, places),
       siteConfig: makeSiteConfig(),
       placesById,
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: 'hendrik' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: 'hendrik' },
     });
     expect(byAlt.filteredPeople.map((p) => p.id)).toEqual(['p_h']);
 
@@ -400,7 +411,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(people, places),
       siteConfig: makeSiteConfig(),
       placesById,
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: 'ottawa' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: 'ottawa' },
     });
     expect(byPlace.filteredPeople.map((p) => p.id)).toEqual(['p_h']);
 
@@ -408,7 +419,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(people, places),
       siteConfig: makeSiteConfig(),
       placesById,
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: 'birch' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: 'birch' },
     });
     expect(bySurname.filteredPeople.map((p) => p.id)).toEqual(['p_m', 'p_n']);
 
@@ -417,7 +428,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(people, places),
       siteConfig: makeSiteConfig(),
       placesById,
-      filter: { view: 'era', branch: 'does-not-exist', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'does-not-exist', onlyWithPhotos: false, query: '' },
     });
     expect(invalidBranch.filteredPeople.length).toBe(3);
 
@@ -426,7 +437,7 @@ describe('peopleDirectoryModel', () => {
       bundle: null,
       siteConfig: makeSiteConfig(),
       placesById: new Map(),
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
     expect(emptyModel.publicPeople).toEqual([]);
     expect(emptyModel.sections).toEqual([]);
@@ -440,7 +451,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(people25),
       siteConfig: makeSiteConfig(),
       placesById: new Map(),
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
     expect(model25.showJumpStrip).toBe(false);
 
@@ -452,7 +463,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(people26),
       siteConfig: makeSiteConfig(),
       placesById: new Map(),
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
     expect(model26.showJumpStrip).toBe(true);
 
@@ -503,7 +514,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(living13.slice(0, LIVING_AUTO_COLLAPSE_THRESHOLD)),
       siteConfig: makeSiteConfig(),
       placesById: new Map(),
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
     expect(modelLiving12.autoCollapseLiving).toBe(false);
 
@@ -511,7 +522,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(living13),
       siteConfig: makeSiteConfig(),
       placesById: new Map(),
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
     expect(modelLiving13.autoCollapseLiving).toBe(true);
 
@@ -519,7 +530,7 @@ describe('peopleDirectoryModel', () => {
       bundle: makeBundle(living13),
       siteConfig: makeSiteConfig(),
       placesById: new Map(),
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: 'Rowan' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: 'Rowan' },
     });
     expect(modelLivingQuery.autoCollapseLiving).toBe(false);
   });
@@ -527,15 +538,19 @@ describe('peopleDirectoryModel', () => {
   it('parses and builds directory URL parameters cleanly while preserving unrelated params', () => {
     const branches = makeSiteConfig().branches.slice(0, 2);
     expect(parseDirectoryUrlParams(new URLSearchParams(''), branches)).toEqual({
-      view: 'era',
+      view: 'generation',
       branch: 'all',
     });
     expect(parseDirectoryUrlParams(new URLSearchParams('view=az&branch=birch'), branches)).toEqual({
       view: 'az',
       branch: 'birch',
     });
+    expect(parseDirectoryUrlParams(new URLSearchParams('view=era&branch=birch'), branches)).toEqual({
+      view: 'generation',
+      branch: 'birch',
+    });
     expect(parseDirectoryUrlParams(new URLSearchParams('view=weird&branch=unknown'), branches)).toEqual({
-      view: 'era',
+      view: 'generation',
       branch: 'all',
     });
 
@@ -551,7 +566,7 @@ describe('peopleDirectoryModel', () => {
       true
     );
     expect(parseDirectoryFilterUrlParams(new URLSearchParams(''), branches)).toEqual({
-      view: 'era',
+      view: 'generation',
       branch: 'all',
       query: '',
       onlyWithPhotos: false,
@@ -1182,13 +1197,13 @@ describe('peopleDirectoryModel', () => {
       siteConfig,
       placesById,
       archiveBase: nullBase,
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
     const nullWithoutBase = buildPeopleDirectoryModel({
       bundle: null,
       siteConfig,
       placesById,
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
     expect(nullWithBase).toEqual(nullWithoutBase);
 
@@ -1297,12 +1312,12 @@ describe('peopleDirectoryModel', () => {
     expect(archiveBase.storyHooks.has('p_redacted')).toBe(false);
 
     const filterCases = [
-      { view: 'era' as const, branch: 'all', onlyWithPhotos: false, query: '' },
+      { view: 'generation' as const, branch: 'all', onlyWithPhotos: false, query: '' },
       { view: 'az' as const, branch: 'all', onlyWithPhotos: false, query: '' },
-      { view: 'era' as const, branch: 'birch', onlyWithPhotos: false, query: '' },
-      { view: 'era' as const, branch: 'alder', onlyWithPhotos: true, query: '' },
+      { view: 'generation' as const, branch: 'birch', onlyWithPhotos: false, query: '' },
+      { view: 'generation' as const, branch: 'alder', onlyWithPhotos: true, query: '' },
       { view: 'az' as const, branch: 'birch', onlyWithPhotos: true, query: 'camden' },
-      { view: 'era' as const, branch: 'all', onlyWithPhotos: false, query: 'hudsonville' },
+      { view: 'generation' as const, branch: 'all', onlyWithPhotos: false, query: 'hudsonville' },
     ];
 
     for (const filter of filterCases) {

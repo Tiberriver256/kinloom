@@ -209,6 +209,17 @@
   color: var(--jump-active-fg);
 }
 
+@media (min-width: 769px) {
+  .jump-strip {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    mask: none;
+    -webkit-mask-image: none;
+    animation: none;
+    row-gap: 4px;
+  }
+}
+
 @media (max-width: 1023px) {
   :global(html[data-topbar-hidden="true"]) .jump-strip-wrap[data-stuck="true"] {
     transform: translateY(calc(-1 * var(--topbar-height)));

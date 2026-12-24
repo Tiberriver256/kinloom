@@ -497,8 +497,8 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
 
     const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')];
     const svgBtn = buttons.find((b) => b.textContent?.includes('Download SVG'));
-    const pngBtn = buttons.find((b) => b.textContent?.includes('Download Print PNG'));
-    const pdfBtn = buttons.find((b) => b.textContent?.includes('Print / Save PDF'));
+    const pngBtn = buttons.find((b) => b.textContent?.includes('Print PNG'));
+    const pdfBtn = buttons.find((b) => b.textContent?.includes('Print / PDF'));
 
     act(() => {
       svgBtn?.click();
@@ -600,7 +600,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     act(() => {
       pngBtn?.click();
     });
-    expect(pngBtn?.textContent).toBe('Download Print PNG');
+    expect(pngBtn?.textContent).toBe('Print PNG');
     expect(pngBtn?.getAttribute('aria-busy')).toBe('true');
     expect(pngBtn?.disabled).toBe(true);
     expect(container.textContent).toContain('Rendering high-resolution PNG…');
@@ -609,7 +609,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       pendingImgLoad?.();
     });
     expect(drawImage).toHaveBeenCalled();
-    expect(pngBtn?.textContent).toBe('Download Print PNG');
+    expect(pngBtn?.textContent).toBe('Print PNG');
     expect(pngBtn?.getAttribute('aria-busy')).toBeNull();
     expect(container.textContent).toContain('Downloaded kinloom-spacetime-tapestry-48x30.png');
 
@@ -772,7 +772,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     // 1. SVG export embeds Newsreader and IBM Plex Mono WOFF2 @font-face rules
     const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')];
     const svgBtn = buttons.find((b) => b.textContent?.includes('Download SVG'));
-    const pngBtn = buttons.find((b) => b.textContent?.includes('Download Print PNG'));
+    const pngBtn = buttons.find((b) => b.textContent?.includes('Print PNG'));
 
     await act(async () => {
       svgBtn?.click();

@@ -231,8 +231,9 @@ describe('Tree focus camera, two-color SVG focus rings, and Kinship Loom keyboar
       expect(earlyChips[0]?.querySelector('.tree-focus-ring-stroke')).not.toBeNull();
 
       const siblingToggles = [...container.querySelectorAll<SVGGElement>('.tree-diagram-sibling-btn')];
-      expect(siblingToggles.length).toBeGreaterThan(0);
-      expect(siblingToggles[0]?.querySelector('.tree-focus-ring-stroke')).not.toBeNull();
+      for (const toggle of siblingToggles) {
+        expect(toggle.querySelector('.tree-focus-ring-stroke')).not.toBeNull();
+      }
 
       // Zoom in multiple times so nodes move outside the safe viewport, then focus a card
       const zoomInBtn = container.querySelector<HTMLButtonElement>(

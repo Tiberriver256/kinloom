@@ -68,8 +68,11 @@ html:global(.tree-viewport-lock) body {
   height: auto;
 }
 
-.tree-page-roll {
+.tree-page-roll,
+.tree-page-fan {
   min-height: calc(100dvh - var(--shell-chrome-offset, var(--topbar-height)));
+  display: flex;
+  flex-direction: column;
   overflow: visible;
   touch-action: pan-y;
   cursor: auto;
@@ -121,6 +124,11 @@ html:global(.tree-viewport-lock) body {
 }
 
 .tree-zoom-controls :global(.pill-btn).tree-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
   min-width: var(--control-height-touch);
   min-height: var(--control-height-touch);
   width: var(--control-height-touch);

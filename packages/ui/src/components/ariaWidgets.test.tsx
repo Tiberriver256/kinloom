@@ -1922,7 +1922,7 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
         vi.advanceTimersByTime(250);
       });
       expect(loomStatus?.textContent).toContain('Sidney Jones');
-      expect(loomStatus?.textContent).toContain('1862–1938');
+      expect(loomStatus?.textContent).toContain('1862-1938');
       expect(loomStatus?.textContent).toContain('2 ancestors, 3 descendants');
     } finally {
       vi.useRealTimers();

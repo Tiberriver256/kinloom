@@ -167,8 +167,11 @@ export function renderPriestleyChartSvg(
   let totalTracks = 0;
 
   for (const branch of themedBranches) {
+    const estBirth = (p: PrintPerson): number =>
+      p.birthYear ??
+      (p.deathYear !== null ? Math.max(yearMin, p.deathYear - 35) : yearMin + Math.floor(yearSpanNum * 0.25));
     const members = (membersByBranch.get(branch.key) ?? []).sort(
-      (a, b) => (a.birthYear ?? yearMin) - (b.birthYear ?? yearMin) || a.fullName.localeCompare(b.fullName)
+      (a, b) => estBirth(a) - estBirth(b) || a.fullName.localeCompare(b.fullName)
     );
 
     const tracks: number[] = [];
@@ -183,7 +186,7 @@ export function renderPriestleyChartSvg(
       if (p.deathYear !== null) {
         bandMax = bandMax === null ? p.deathYear : Math.max(bandMax, p.deathYear);
       }
-      const bYr = p.birthYear ?? yearMin + Math.floor(yearSpanNum * 0.25);
+      const bYr = estBirth(p);
       const dYr = Math.max(bYr, p.deathYear ?? bYr + 60);
       allIntervals.push([bYr, dYr]);
 

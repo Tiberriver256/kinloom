@@ -12,6 +12,7 @@ import {
   isTreeSearchEligible,
   searchTreePeople,
 } from '../../lib/archivalTreeModel.js';
+import { resolveDefaultFanFocalPerson } from '../../lib/tree/fanChartLayout.js';
 import {
   buildNextTreeSearchParams,
   computeTreeBranchCounts,
@@ -42,7 +43,7 @@ export function useTreeDerivedModel({
   const defaultBranchId = useMemo(() => resolveDefaultBranchId(siteConfig), [siteConfig]);
 
   const [surface, setSurface] = useState<TreeViewSurface>(initialPrefs.surface);
-  const [mode, setMode] = useState<TreeLineageMode>(initialPrefs.mode);
+  const [mode, setMode] = useState<TreeLineageMode>('full');
   const [maxGenerations, setMaxGenerations] = useState<number | null>(initialPrefs.maxGenerations);
   const [branchFilter, setBranchFilter] = useState<string>(initialPrefs.branchFilter);
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
@@ -77,7 +78,7 @@ export function useTreeDerivedModel({
     lastSyncedSearchRef.current = serialized;
     const synced = readInitialTreePreferences(searchParams);
     setSurface(synced.surface);
-    setMode(synced.mode);
+    setMode('full');
     setMaxGenerations(synced.maxGenerations);
     setBranchFilter(synced.branchFilter);
   }, [searchParams]);
@@ -121,11 +122,7 @@ export function useTreeDerivedModel({
 
   const activeBranchLabel =
     branchFilter === 'all' ? siteConfig.site.familyName : (activeBranchConfig?.label ?? branchFilter);
-  const showDirectToggle =
-    surface !== 'loom' &&
-    (activeAnchorPerson !== null ||
-      branchFilter === 'all' ||
-      (activeBranchConfig?.supportsDirectMode ?? true));
+  const showDirectToggle = false;
 
   const model = useMemo(
     () =>
@@ -135,20 +132,19 @@ export function useTreeDerivedModel({
         branchFilter: branchFilter === 'all' ? null : branchFilter,
         defaultBranchId,
         directModeBranchIds: directModeBranchIds.length > 0 ? directModeBranchIds : undefined,
-        mode,
+        mode: 'full',
         expandedUnionIds,
-        anchorPersonId: activeAnchorPerson?.id ?? null,
-        maxGenerations,
+        anchorPersonId: surface === 'fan' ? (activeAnchorPerson?.id ?? null) : null,
+        maxGenerations: null,
       }),
     [
       bundle,
       branchFilter,
       defaultBranchId,
       directModeBranchIds,
-      mode,
       expandedUnionIds,
       activeAnchorPerson,
-      maxGenerations,
+      surface,
     ]
   );
 
@@ -157,9 +153,23 @@ export function useTreeDerivedModel({
     [surface, model]
   );
   const selectedPerson = useMemo(
-    () => (selectedPersonId ? (model.peopleById.get(selectedPersonId) ?? null) : null),
-    [selectedPersonId, model.peopleById]
+    () =>
+      selectedPersonId
+        ? (fullPeopleById.get(selectedPersonId) ?? model.peopleById.get(selectedPersonId) ?? null)
+        : null,
+    [selectedPersonId, fullPeopleById, model.peopleById]
   );
+  const fanFocalPerson = useMemo(() => {
+    if (!bundle) {
+      return null;
+    }
+    return resolveDefaultFanFocalPerson({
+      people: bundle.people,
+      kinship: bundle.kinship,
+      preferredPersonId: activeAnchorPerson?.id ?? null,
+    });
+  }, [bundle, activeAnchorPerson]);
+
   const spotlight = useMemo(
     () =>
       selectedPerson
@@ -191,14 +201,14 @@ export function useTreeDerivedModel({
             people: bundle.people,
             buildMode: bundle.meta.build_mode,
             model,
-            branchFilter,
+            branchFilter: 'all',
             defaultBranchId,
             branchLabelsById,
             limit: 12,
             rankingMode: 'anchor',
           })
         : [],
-    [bundle, anchorQuery, model, branchFilter, defaultBranchId, branchLabelsById]
+    [bundle, anchorQuery, model, defaultBranchId, branchLabelsById]
   );
 
   return {
@@ -223,6 +233,7 @@ export function useTreeDerivedModel({
     commitTreeSearchParams,
     fullPeopleById,
     activeAnchorPerson,
+    fanFocalPerson,
     branchCounts,
     populatedBranches,
     branchLabelsById,

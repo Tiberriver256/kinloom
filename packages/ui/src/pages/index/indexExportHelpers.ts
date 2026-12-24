@@ -24,7 +24,7 @@ export function parseRawDirectoryParams(searchParams: URLSearchParams): RawDirec
   const rawPhotos = searchParams.get('photos');
   return {
     urlQuery: searchParams.get('q') ?? '',
-    rawView: searchParams.get('view') === 'az' ? 'az' : 'era',
+    rawView: searchParams.get('view') === 'az' ? 'az' : 'generation',
     rawBranch: searchParams.get('branch') ?? 'all',
     onlyWithPhotos: rawPhotos === '1' || rawPhotos === 'true',
   };
@@ -55,7 +55,6 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
     activeBranchLabel,
     onlyWithPhotos,
     query,
-    view,
     onStatus,
   } = input;
 
@@ -97,7 +96,7 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
         selectedEra: 'all',
         onlyWithMedia: onlyWithPhotos,
         query,
-        sortBy: view === 'az' ? 'name_asc' : 'death_desc',
+        sortBy: 'name_asc',
         count: peopleToExport.length,
       });
 

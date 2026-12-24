@@ -1,4 +1,4 @@
-import type { Person } from '@kinloom/core';
+import type { KinshipEdge, Person } from '@kinloom/core';
 import type React from 'react';
 import { Suspense, useCallback } from 'react';
 import { EmptyStateNotice } from '../../components/Atoms.js';
@@ -19,13 +19,9 @@ import { TreeMinimap } from './TreeMinimap.js';
 import { TreeZoomControls } from './TreeZoomControls.js';
 import type { useTreeViewportTransform } from './useTreeViewportTransform.js';
 
-const LazyTreePedigreeRoll = lazyImport(async () => {
-  const module = await import('../../components/tree/TreePedigreeRoll.js');
-  return { default: module.TreePedigreeRoll };
-});
-const LazyTreeKinshipLoom = lazyImport(async () => {
-  const module = await import('../../components/tree/TreeKinshipLoom.js');
-  return { default: module.TreeKinshipLoom };
+const LazyTreeFanChart = lazyImport(async () => {
+  const module = await import('../../components/tree/TreeFanChart.js');
+  return { default: module.TreeFanChart };
 });
 
 interface TreeEmptyStateProps {
@@ -50,7 +46,7 @@ const TreeEmptyState: React.FC<TreeEmptyStateProps> = ({
       <EmptyStateNotice
         eyebrow="Family Tree"
         title="Your family tree is ready for its first branch"
-        body="This archive has no people yet. Add connected relatives to build the interactive pedigree diagram and printable roll."
+        body="This archive has no people yet. Add connected relatives to build the interactive family tree and fan chart."
         action={
           canEdit ? (
             <button type="button" className={cx(controlStyles, 'pill-btn active')} onClick={onAddPerson}>
@@ -74,12 +70,12 @@ const TreeEmptyState: React.FC<TreeEmptyStateProps> = ({
       />
     ) : (
       <EmptyStateNotice
-        title="No people appear in this branch or lineage view."
-        body="Switch to All Branches or Full Tree to view the documented family lines."
+        title="No people appear in this branch view."
+        body="Switch to All Branches to view the documented family lines."
         action={
           hasResettableFilter ? (
             <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onShowFullTree}>
-              Show Full Tree
+              Show All Branches
             </button>
           ) : undefined
         }
@@ -95,6 +91,9 @@ export interface TreeSurfaceViewportProps {
   readonly spotlight: LineageSpotlight | null;
   readonly selectedPersonId: string | null;
   readonly totalArchivePeople: number;
+  readonly allPeople: readonly Person[];
+  readonly allKinship: readonly KinshipEdge[];
+  readonly fanFocalPersonId: string | null;
   readonly branchFilter: string;
   readonly mode: TreeLineageMode;
   readonly maxGenerations: number | null;
@@ -111,6 +110,7 @@ export interface TreeSurfaceViewportProps {
   readonly stageStyle: React.CSSProperties;
   readonly viewport: ReturnType<typeof useTreeViewportTransform>;
   readonly onSelectPerson: (person: Person, fromKeyboard?: boolean) => void;
+  readonly onChangeFanFocalPerson: (person: Person) => void;
   readonly onToggleUnionSiblings: (unionId: string) => void;
   readonly onAddPerson: () => void;
   readonly onShowFullTree: () => void;
@@ -123,12 +123,13 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
   spotlight,
   selectedPersonId,
   totalArchivePeople,
+  allPeople,
+  allKinship,
+  fanFocalPersonId,
   branchFilter,
   mode,
   maxGenerations,
   activeBranchLabel,
-  branchLabelsById,
-  showBranchLabels,
   personThumbMap,
   baseUrl,
   canEdit,
@@ -139,6 +140,7 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
   stageStyle,
   viewport,
   onSelectPerson,
+  onChangeFanFocalPerson,
   onToggleUnionSiblings,
   onAddPerson,
   onShowFullTree,
@@ -160,7 +162,7 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
     [animateToTransform, animationTargetRef, transformRef]
   );
 
-  if (model.totalVisibleCount === 0) {
+  if (model.totalVisibleCount === 0 && surface !== 'fan') {
     return (
       <TreeEmptyState
         totalArchivePeople={totalArchivePeople}
@@ -173,36 +175,29 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
     );
   }
 
-  if (surface === 'roll') {
-    return (
-      <Suspense fallback={null}>
-        <LazyTreePedigreeRoll
-          model={model}
-          spotlight={spotlight}
-          selectedPersonId={selectedPersonId}
-          anchorPersonId={model.anchorPersonId}
-          personThumbMap={personThumbMap}
-          baseUrl={baseUrl}
-          familyLabel={activeBranchLabel}
-          branchLabelsById={branchLabelsById}
-          showBranchLabels={showBranchLabels}
-          onSelectPerson={(person) => {
-            onSelectPerson(person, true);
-          }}
-          onToggleUnionSiblings={onToggleUnionSiblings}
+  if (surface === 'fan') {
+    if (totalArchivePeople === 0) {
+      return (
+        <TreeEmptyState
+          totalArchivePeople={totalArchivePeople}
+          canEdit={canEdit}
+          onboarding={onboarding}
+          hasResettableFilter={false}
+          onAddPerson={onAddPerson}
+          onShowFullTree={onShowFullTree}
         />
-      </Suspense>
-    );
-  }
-
-  if (surface === 'loom') {
+      );
+    }
     return (
       <Suspense fallback={null}>
-        <LazyTreeKinshipLoom
-          model={model}
+        <LazyTreeFanChart
+          people={allPeople}
+          kinship={allKinship}
+          focalPersonId={fanFocalPersonId}
           selectedPersonId={selectedPersonId}
           familyLabel={activeBranchLabel}
           onSelectPerson={onSelectPerson}
+          onChangeFocalPerson={onChangeFanFocalPerson}
         />
       </Suspense>
     );

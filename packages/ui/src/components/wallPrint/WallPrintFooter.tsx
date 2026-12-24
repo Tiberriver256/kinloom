@@ -24,7 +24,7 @@ export const WallPrintFooter: React.FC<WallPrintFooterProps> = ({
 }) => {
   const defaultStatus = inliningMedia
     ? 'Embedding archival portraits & place photographs…'
-    : `Ready to export ${printResult.physicalSizeLabel} (${printResult.widthPx} × ${printResult.heightPx}\u00A0px).`;
+    : `${printResult.physicalSizeLabel} · ${printResult.widthPx} × ${printResult.heightPx}\u00A0px`;
 
   return (
     <div className={cx(styles, 'wall-print-footer')}>
@@ -42,10 +42,10 @@ export const WallPrintFooter: React.FC<WallPrintFooterProps> = ({
           aria-busy={exportingPng || undefined}
           onClick={onDownloadPng}
         >
-          Download Print PNG
+          Print PNG
         </button>
         <button type="button" className={cx(styles, 'wall-print-action-secondary')} onClick={onPrintPdf}>
-          Print / Save PDF
+          Print / PDF
         </button>
       </div>
     </div>

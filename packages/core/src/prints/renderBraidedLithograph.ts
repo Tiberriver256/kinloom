@@ -661,11 +661,11 @@ export function renderBraidedLithographSvg(
   }
 
   const maxGenCount = Math.max(1, ...genCounts);
-  const visibleCounts = genCounts.slice(0, 12);
+  const visibleCounts = genCounts;
   const chartAvailW = titleBlockW - 36 - 472;
   const barMaxH = denseColumns ? 68 : 78;
   const barBaseY = denseColumns ? 76 : 86;
-  const barW = Math.max(14, Math.min(30, Math.floor(chartAvailW / Math.max(1, visibleCounts.length)) - 14));
+  const barW = Math.max(10, Math.min(30, Math.floor(chartAvailW / Math.max(1, visibleCounts.length)) - 8));
   const barStep =
     visibleCounts.length > 1 ? Math.min(52, (chartAvailW - barW) / (visibleCounts.length - 1)) : barW;
   const barChartSvg = visibleCounts

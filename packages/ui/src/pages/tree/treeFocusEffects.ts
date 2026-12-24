@@ -195,14 +195,8 @@ export function reconcileTreeViewportLayout(p: ReconcileTreeViewportParams): voi
   const fitKey = `${p.branchFilter}|${p.model.effectiveMode}|${p.surface}|${p.model.anchorPersonId ?? 'default'}|${p.maxGenerations ?? 'all'}`;
   if (p.prevAnchorIdRef.current !== p.model.anchorPersonId) {
     p.prevAnchorIdRef.current = p.model.anchorPersonId;
-    if (p.model.anchorPersonId !== null) {
-      if (p.mode !== 'spine' && p.searchParams.get('mode') !== 'full') {
-        p.setMode('spine');
-        return;
-      }
-      if (!p.pendingFocusPersonIdRef.current) {
-        p.pendingFocusPersonIdRef.current = p.model.anchorPersonId;
-      }
+    if (p.model.anchorPersonId !== null && !p.pendingFocusPersonIdRef.current) {
+      p.pendingFocusPersonIdRef.current = p.model.anchorPersonId;
     }
   }
 
@@ -235,7 +229,7 @@ export function reconcileTreeViewportLayout(p: ReconcileTreeViewportParams): voi
       totalVisibleCount: p.model.totalVisibleCount,
       generationCount: p.model.generations.length,
     });
-  } else if (p.surface === 'roll' || p.surface === 'loom') {
+  } else if (p.surface === 'fan' || p.surface === 'roll' || p.surface === 'loom') {
     p.lastFitKeyRef.current = fitKey;
   }
 }

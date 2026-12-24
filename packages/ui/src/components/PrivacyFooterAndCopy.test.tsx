@@ -480,7 +480,7 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
       bundle: EMPTY_BUNDLE,
       siteConfig: config,
       placesById: new Map(),
-      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
 
     const viewerContainer = renderElement(
@@ -488,7 +488,7 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
         <IndexDirectoryContent
           totalPeopleCount={0}
           model={model}
-          view="era"
+          view="generation"
           query=""
           onlyWithPhotos={false}
           hasActiveQuery={false}
@@ -519,7 +519,7 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
         <IndexDirectoryContent
           totalPeopleCount={0}
           model={model}
-          view="era"
+          view="generation"
           query=""
           onlyWithPhotos={false}
           hasActiveQuery={false}
@@ -551,12 +551,12 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
         bundle: EMPTY_BUNDLE,
         siteConfig: config,
         placesById: new Map(),
-        filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+        filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
       });
       const container = renderElement(
         <IndexFilterBar
           familyName={familyName}
-          view="era"
+          view="generation"
           branch="all"
           query=""
           onlyWithPhotos={false}

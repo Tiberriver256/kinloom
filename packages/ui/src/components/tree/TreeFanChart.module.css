@@ -1,0 +1,389 @@
+.fan-chart-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 54px 20px 28px;
+  background: var(--surface-canvas);
+}
+
+.fan-chart-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  width: 100%;
+  max-width: 1060px;
+  margin-bottom: 12px;
+}
+
+.fan-chart-heading-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fan-chart-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(1.25rem, 2vw, 1.6rem);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.fan-chart-subtitle {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.fan-chart-depth-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+}
+
+.fan-chart-depth-label {
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  padding: 0 6px;
+}
+
+.fan-chart-depth-btn {
+  min-height: 30px;
+  min-width: 34px;
+  padding: 4px 10px;
+  border-radius: var(--radius-control);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.fan-chart-depth-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+
+.fan-chart-depth-btn:global(.active) {
+  background: var(--surface-action-primary);
+  color: var(--text-on-action-primary);
+  font-weight: 600;
+}
+
+.fan-chart-depth-btn:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.fan-chart-stage {
+  position: relative;
+  width: 100%;
+  max-width: 1080px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.fan-chart-svg {
+  width: 100%;
+  height: auto;
+  max-height: min(56vh, 520px);
+  display: block;
+  overflow: visible;
+}
+
+.fan-wedge {
+  cursor: pointer;
+  transition:
+    opacity 0.16s ease,
+    filter 0.16s ease;
+}
+
+.fan-wedge-empty {
+  cursor: default;
+}
+
+.fan-wedge-path {
+  stroke: var(--border-decorative);
+  stroke-width: 1.25;
+  transition:
+    fill 0.16s ease,
+    stroke 0.16s ease,
+    stroke-width 0.16s ease;
+}
+
+.fan-wedge-empty .fan-wedge-path {
+  fill: var(--surface-subtle);
+  fill-opacity: 0.34;
+  stroke: var(--border-control);
+  stroke-dasharray: 3 3;
+  stroke-opacity: 0.56;
+}
+
+.fan-wedge-paternal-paternal .fan-wedge-path {
+  fill: var(--surface-card);
+}
+
+.fan-wedge-paternal-maternal .fan-wedge-path {
+  fill: color-mix(in srgb, var(--surface-linen, var(--surface-subtle)) 88%, var(--accent-primary) 12%);
+}
+
+.fan-wedge-maternal-paternal .fan-wedge-path {
+  fill: var(--surface-card);
+}
+
+.fan-wedge-maternal-maternal .fan-wedge-path {
+  fill: color-mix(in srgb, var(--surface-linen, var(--surface-subtle)) 88%, var(--accent-primary) 12%);
+}
+
+.fan-wedge:hover .fan-wedge-path,
+.fan-wedge:focus-visible .fan-wedge-path {
+  stroke: var(--accent-primary);
+  stroke-width: 2.2;
+}
+
+.fan-wedge:global(.is-path-lit) .fan-wedge-path {
+  stroke: var(--accent-primary);
+  stroke-width: 2.4;
+}
+
+.fan-wedge:global(.is-selected) .fan-wedge-path {
+  fill: color-mix(in srgb, var(--surface-card) 82%, var(--accent-primary) 18%);
+  stroke: var(--accent-primary);
+  stroke-width: 2.8;
+}
+
+.fan-wedge:global(.is-dimmed) {
+  opacity: 0.55;
+}
+
+.fan-wedge:focus,
+.fan-wedge:focus-visible {
+  outline: none;
+}
+
+.fan-wedge-name {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  fill: var(--text-primary);
+  pointer-events: none;
+  user-select: none;
+}
+
+.fan-wedge-dates {
+  font-family: var(--font-mono);
+  fill: var(--text-secondary);
+  pointer-events: none;
+  user-select: none;
+}
+
+.fan-hub-group {
+  cursor: pointer;
+}
+
+.fan-hub-circle {
+  fill: var(--surface-card);
+  stroke: var(--accent-primary);
+  stroke-width: 2.6;
+  transition:
+    fill 0.16s ease,
+    stroke-width 0.16s ease;
+}
+
+.fan-hub-group:hover .fan-hub-circle,
+.fan-hub-group:focus-visible .fan-hub-circle {
+  stroke-width: 3.4;
+}
+
+.fan-hub-group:focus,
+.fan-hub-group:focus-visible {
+  outline: none;
+}
+
+.fan-hub-name {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 600;
+  fill: var(--text-primary);
+  pointer-events: none;
+}
+
+.fan-hub-dates {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  fill: var(--text-secondary);
+  pointer-events: none;
+}
+
+.fan-hub-eyebrow {
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  fill: var(--text-secondary);
+  pointer-events: none;
+}
+
+.fan-family-strip {
+  width: 100%;
+  max-width: 960px;
+  margin-top: 16px;
+  padding: 14px 18px;
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fan-family-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fan-family-label {
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  min-width: 78px;
+}
+
+.fan-family-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 240px;
+}
+
+.fan-family-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 11px;
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--border-control);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.fan-family-chip:hover {
+  background: var(--surface-card);
+  border-color: var(--accent-primary);
+}
+
+.fan-family-chip:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.fan-family-chip-name {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: 0.875rem;
+}
+
+.fan-family-chip-dates {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+}
+
+.fan-chart-hint {
+  margin: 10px 0 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+@media (max-width: 767px) {
+  .fan-chart-shell {
+    padding: 52px 12px 24px;
+  }
+
+  .fan-chart-header {
+    gap: 8px;
+  }
+
+  .fan-chart-stage {
+    overflow-x: visible;
+    justify-content: center;
+    padding-bottom: 4px;
+  }
+
+  .fan-chart-svg {
+    width: 100%;
+    min-width: 0;
+    max-height: none;
+  }
+
+  .fan-family-strip {
+    padding: 12px;
+  }
+
+  .fan-family-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .fan-family-chips {
+    flex: none;
+    width: 100%;
+  }
+
+  .fan-family-chip {
+    width: 100%;
+    justify-content: space-between;
+    text-align: left;
+    min-height: 44px;
+  }
+
+  .fan-family-chip-dates {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .fan-chart-depth-btn {
+    min-height: 36px;
+    min-width: 38px;
+  }
+}
