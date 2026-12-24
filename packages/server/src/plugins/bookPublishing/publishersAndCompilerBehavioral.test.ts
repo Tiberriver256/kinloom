@@ -715,6 +715,7 @@ describe('compileArchivalBook empty-archive and private-edition fallbacks', () =
         privacy: {
           livingCutoffYears: 101,
           privateModeShowsBirthYear: true,
+          privateModeShowsBirthDate: false,
           stripLivingPortraits: true,
           stripLivingResidenceSpans: true,
           markGedcomLivingConfidential: true,

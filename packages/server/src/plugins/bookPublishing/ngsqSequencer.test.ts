@@ -414,6 +414,7 @@ function makeHourglassSyntheticFixture(): {
     privacy: {
       livingCutoffYears: 101,
       privateModeShowsBirthYear: true,
+      privateModeShowsBirthDate: false,
       stripLivingPortraits: true,
       stripLivingResidenceSpans: true,
       markGedcomLivingConfidential: true,

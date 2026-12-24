@@ -118,6 +118,7 @@ function makeSampleSiteConfig(): KinloomSiteConfig {
         livingCutoffYears: 101,
         referenceYear: 2026,
         privateModeShowsBirthYear: true,
+        privateModeShowsBirthDate: false,
         stripLivingPortraits: true,
         stripLivingResidenceSpans: true,
         markGedcomLivingConfidential: true,

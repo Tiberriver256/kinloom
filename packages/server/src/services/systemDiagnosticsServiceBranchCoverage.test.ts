@@ -9,6 +9,7 @@ const TEST_SITE_CONFIG: KinloomSiteConfig = {
   privacy: {
     livingCutoffYears: 110,
     privateModeShowsBirthYear: true,
+    privateModeShowsBirthDate: false,
     stripLivingPortraits: true,
     stripLivingResidenceSpans: true,
     markGedcomLivingConfidential: true,

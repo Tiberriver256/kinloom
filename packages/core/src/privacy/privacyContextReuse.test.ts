@@ -94,6 +94,7 @@ function makeSiteConfig(referenceYear = 2026): KinloomSiteConfig {
       livingCutoffYears: 101,
       referenceYear,
       privateModeShowsBirthYear: true,
+      privateModeShowsBirthDate: false,
       stripLivingPortraits: true,
       stripLivingResidenceSpans: true,
     },

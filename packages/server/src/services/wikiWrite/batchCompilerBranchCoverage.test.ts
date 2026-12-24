@@ -20,6 +20,7 @@ const SITE_CONFIG: KinloomSiteConfig = {
     livingCutoffYears: 110,
     referenceYear: 2026,
     privateModeShowsBirthYear: true,
+    privateModeShowsBirthDate: false,
     stripLivingPortraits: true,
     stripLivingResidenceSpans: true,
     markGedcomLivingConfidential: true,
