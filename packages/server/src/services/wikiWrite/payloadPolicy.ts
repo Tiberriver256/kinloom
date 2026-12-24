@@ -201,6 +201,9 @@ const NON_KINSHIP_SANITIZERS: {
   },
   async media({ deps, candidate, livingPersonIdsOverride, extraEventsById, prefetchedEventIds }) {
     const parsed = parseEntityPayload('media', candidate);
+    if (deps.siteConfig.privacy.stripLivingPortraits === false) {
+      return toEntityPayload(parsed);
+    }
     const livingIds = livingPersonIdsOverride ?? (await deps.repository.getLivingPersonIds());
     let eventsMap: ReadonlyMap<string, Pick<RawEvent, 'id' | 'participants'>> | undefined = extraEventsById;
     if (

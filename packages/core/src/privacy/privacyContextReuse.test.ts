@@ -624,3 +624,48 @@ describe('shared privacy context reuse and coalesced prefiltering', () => {
     expect(withCtx).toEqual(standalone);
   });
 });
+
+describe('privateModeShowsBirthDate privacy option', () => {
+  it('preserves full birth_edtf in private mode when privateModeShowsBirthDate is true while public mode still redacts it', () => {
+    const livingPerson = {
+      id: 'p_living_exact',
+      slug: 'living-exact',
+      full_name: 'Jordan Alder',
+      given_name: 'Jordan',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M' as const,
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '1988-04-12',
+      death_edtf: '',
+      portrait_url: '/media/jordan.jpg',
+    };
+    const priv = applyPrivacyFilter([livingPerson], [], [], 'private', {
+      privacy: {
+        privateModeShowsBirthYear: true,
+        privateModeShowsBirthDate: true,
+        stripLivingPortraits: false,
+        livingCutoffYears: 101,
+        referenceYear: 2026,
+      },
+      referenceYear: 2026,
+    });
+    expect(priv.people[0]?.birth_edtf).toBe('1988-04-12');
+    expect(priv.people[0]?.portrait_url).toBe('/media/jordan.jpg');
+
+    const pub = applyPrivacyFilter([livingPerson], [], [], 'public', {
+      privacy: {
+        privateModeShowsBirthYear: true,
+        privateModeShowsBirthDate: true,
+        stripLivingPortraits: false,
+        livingCutoffYears: 101,
+        referenceYear: 2026,
+      },
+      referenceYear: 2026,
+    });
+    expect(pub.people[0]?.full_name).toBe('Living');
+    expect(pub.people[0]?.birth_edtf).toBe('');
+    expect(pub.people[0]?.portrait_url).toBeNull();
+  });
+});

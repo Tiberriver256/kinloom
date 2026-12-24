@@ -8,7 +8,7 @@ Kinloom is a public MIT repository. Enforce these boundaries on every edit:
 
 - Never commit real relatives' names, living-person records, private email addresses, personal GEDCOM exports (`.ged`), or scanned personal family documents.
 - Use strictly synthetic fixtures (`Sidney Jones`, `Zhang Wei`, `Alex Garcia`, `archive.example.com`, `alex@example.com`, `steward@example.org`) or verified public-domain examples (`examples/demo/`).
-- Preserve the living-person privacy filter in `@kinloom/core`: living people (`is_living: true` or born within the living-cutoff window without a death date) must have portraits, exact birth dates, addresses, residence spans, and pronunciations stripped, and media uploads targeting living people must be rejected before object storage writes.
+- Preserve the living-person privacy filter in `@kinloom/core`: public builds, public exports, and permanent PDF/EPUB book exports must redact or exclude living people (`is_living: true` or born within the living-cutoff window without a death date). Private family archive repositories may include living relatives (recommended minimal fields: one photo if possible, first and last name, birth date, spouse, and children) via `privacy.stripLivingPortraits: false` and `privacy.privateModeShowsBirthDate: true`, while keeping public and PDF/EPUB boundaries fail-closed.
 - Document living-person privacy-filter state (raw versus pre-filtered) on any modified export, search, or plugin hook.
 
 ## Build, lint, test, and documentation commands

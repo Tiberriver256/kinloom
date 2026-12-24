@@ -219,7 +219,8 @@ Options:
   --summary <text>          Deprecated alias for -m/--message (cannot be combined with -m)
   --allow-deletes           Emit delete patches for remote entities absent locally
   --delete <type:id,...>    Explicitly soft-delete specific remote entities (e.g. narrative:nar_old)
-  --include-living          Include living person records in diff and sync
+  --include-living          Include living person records in diff and sync (default)
+  --exclude-living          Skip living person records during diff and sync
   --verify-live             Probe live /api/bundle and every newly uploaded R2 object before revoking temp tokens
   --dry-run                 Compute diff and planned actions without mutating remote D1 or R2
   --json                    Emit structured JSON report
@@ -441,7 +442,7 @@ export const QUERY_HELP = `Usage: kinloom query <target> [options]
 
 Read-only schema-aware inspection of local archive YAML files, kinship traversal,
 and fast YAML-only regex grep across data/*.yaml.
-Entity targets default strictly to confirmed-deceased records unless --include-living is passed on a local private repository.
+Entity targets include living records by default on local private repositories (pass --exclude-living to omit living records).
 Fast --grep scans raw local data/*.yaml files directly (privacyFilter: "raw", no living-person redaction).
 
 Targets:
@@ -459,9 +460,10 @@ Options:
   -i, --ignore-case        Case-insensitive matching for --grep
   --files <csv>            Comma-separated data/*.yaml files to search with --grep (e.g. narratives,media.yaml,data/people.yaml)
   --limit <N>              Max matches to return for --grep (non-negative integer; 0 = unlimited)
-  --deceased               Restrict \`people\` to confirmed-deceased records (default)
-  --living                 Restrict \`people\` to effective-living records (requires --include-living)
-  --include-living         Include effective-living records on a local private repository
+  --deceased               Restrict \`people\` to confirmed-deceased records
+  --living                 Restrict \`people\` to effective-living records
+  --include-living         Include effective-living records on a local private repository (default)
+  --exclude-living         Exclude effective-living records from query results
   --descendants-of <id>    Run bounded BFS descendant traversal from person <id> with generation grouping & spouse pairing
   --ancestors-of <id>      Run bounded BFS ancestor traversal from person <id> with generation grouping & spouse pairing
   --depth <N>              Max BFS generation depth for traversal (non-negative integer, default: 6)

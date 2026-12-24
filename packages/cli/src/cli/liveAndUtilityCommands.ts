@@ -37,7 +37,7 @@ function parseSyncArgs(argv: readonly string[]): ParsedSyncArgs {
     noDigest: false,
     allowDeletes: false,
     deleteTokens: [],
-    includeLiving: false,
+    includeLiving: true,
     verifyLive: false,
     dryRun: false,
     json: false,
@@ -75,6 +75,10 @@ function parseSyncArgs(argv: readonly string[]): ParsedSyncArgs {
     }
     if (arg === '--include-living') {
       parsed.includeLiving = true;
+      continue;
+    }
+    if (arg === '--exclude-living') {
+      parsed.includeLiving = false;
       continue;
     }
     if (arg === '--verify-live') {

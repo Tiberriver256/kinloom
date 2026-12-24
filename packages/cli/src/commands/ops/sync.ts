@@ -118,7 +118,7 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
   const chunkSize = options.chunkSize ?? DEFAULT_CHUNK_SIZE;
   const dryRun = Boolean(options.dryRun);
   const verifyLive = Boolean(options.verifyLive);
-  const includeLiving = Boolean(options.includeLiving);
+  const includeLiving = options.includeLiving !== false;
   const allowDeletes = Boolean(options.allowDeletes);
   const threeWay = options.threeWay !== false;
   const pullRemoteUpdates = options.pull !== false;
