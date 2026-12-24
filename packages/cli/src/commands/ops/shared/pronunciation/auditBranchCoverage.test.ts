@@ -47,6 +47,7 @@ describe('runPronounceAuditCommand behavioral branch coverage', () => {
         livingCutoffYears: 110,
         referenceYear: 2026,
         privateModeShowsBirthYear: true,
+        privateModeShowsBirthDate: false,
         stripLivingPortraits: true,
         stripLivingResidenceSpans: true,
         markGedcomLivingConfidential: true,

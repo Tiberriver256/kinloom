@@ -403,6 +403,7 @@ describe('compileArchive and living-person privacy', () => {
 
     const sanitizedNoYear = sanitizeEventForWrite(SYNTHETIC_EVENTS[2]!, livingIds, {
       privateModeShowsBirthYear: false,
+      privateModeShowsBirthDate: false,
     });
     expect(sanitizedNoYear.edtf_date).toBe('');
 
@@ -433,6 +434,7 @@ describe('compileArchive and living-person privacy', () => {
         livingCutoffYears: 80,
         referenceYear: 2020,
         privateModeShowsBirthYear: false,
+        privateModeShowsBirthDate: false,
         stripLivingPortraits: true,
         stripLivingResidenceSpans: true,
       },

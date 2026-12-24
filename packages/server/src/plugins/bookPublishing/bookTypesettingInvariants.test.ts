@@ -471,6 +471,7 @@ function buildFourGenMultiVolumeFixture(): {
     privacy: {
       livingCutoffYears: 101,
       privateModeShowsBirthYear: true,
+      privateModeShowsBirthDate: false,
       stripLivingPortraits: true,
       stripLivingResidenceSpans: true,
       markGedcomLivingConfidential: true,
@@ -1023,6 +1024,7 @@ function buildLivingBridgeMultiVolumeFixture(): {
     privacy: {
       livingCutoffYears: 101,
       privateModeShowsBirthYear: true,
+      privateModeShowsBirthDate: false,
       stripLivingPortraits: true,
       stripLivingResidenceSpans: true,
       markGedcomLivingConfidential: true,
@@ -1595,6 +1597,7 @@ function buildNarrowRailAndLargeChapterFixture(): {
     privacy: {
       livingCutoffYears: 101,
       privateModeShowsBirthYear: true,
+      privateModeShowsBirthDate: false,
       stripLivingPortraits: true,
       stripLivingResidenceSpans: true,
       markGedcomLivingConfidential: true,

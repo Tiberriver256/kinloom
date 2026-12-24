@@ -319,6 +319,17 @@ function referenceThreeWaySyncPlan(params: {
       }
 
       if (l && !r && localEntry) {
+        if (entityType === 'person' && localEntry.isLiving && params.includeLiving) {
+          upsertPatches.push({
+            action: 'create',
+            entity_type: entityType,
+            entity_id: id,
+            data: localEntry.data,
+            has_primary_source: localEntry.has_primary_source,
+          });
+          projectedRemote[entityType].set(id, l);
+          continue;
+        }
         if (eq(b, l)) {
           localUpdatesToPull.push({ entity_type: entityType, entity_id: id, action: 'delete' });
           skippedPeerChanges += 1;

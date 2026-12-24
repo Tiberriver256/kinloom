@@ -57,6 +57,7 @@ const BASE_SITE_CONFIG = parseKinloomConfig({
     livingCutoffYears: 101,
     referenceYear: REFERENCE_YEAR,
     privateModeShowsBirthYear: true,
+    privateModeShowsBirthDate: false,
     stripLivingPortraits: true,
   },
 });

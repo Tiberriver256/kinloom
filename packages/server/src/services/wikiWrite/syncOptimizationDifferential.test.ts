@@ -32,6 +32,7 @@ const TEST_CONFIG = parseKinloomConfig({
     livingCutoffYears: 100,
     referenceYear: 2026,
     privateModeShowsBirthYear: true,
+    privateModeShowsBirthDate: false,
     stripLivingPortraits: true,
     stripLivingResidenceSpans: true,
     markGedcomLivingConfidential: true,
@@ -522,7 +523,7 @@ describe('server sync optimization property & differential tests', () => {
     };
 
     let warm = true;
-    let memoRev = asRevisionId(5);
+    const memoRev = asRevisionId(5);
     const getCachedSpy = vi.fn(async () => ({ status: 'hit' as const, object: freshObj }));
     const mockCache: BundleCache = {
       hasWarmMemo: () => warm,
