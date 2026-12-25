@@ -1,5 +1,5 @@
 import type React from 'react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useSyncExternalStore } from 'react';
 import { CanvasPanControls, type CanvasPanDirection } from '../../components/CanvasPanControls.js';
 import canvasSurfaceStyles from '../../components/CanvasSurfacePrimitives.module.css';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
@@ -8,6 +8,34 @@ import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import treePageStyles from '../TreePage.module.css';
 import type { ViewportSnapshot } from './useTreeViewportTransform.js';
+
+const getServerZoomPercent = (): number => 100;
+
+interface TreeZoomReadoutProps {
+  readonly getViewportSnapshot: () => ViewportSnapshot;
+  readonly subscribeTransform: (listener: (snapshot: ViewportSnapshot) => void) => () => void;
+}
+
+const TreeZoomReadout = memo(function TreeZoomReadout({
+  getViewportSnapshot,
+  subscribeTransform,
+}: TreeZoomReadoutProps) {
+  const getZoomPercentSnapshot = useCallback(
+    (): number => Math.round(getViewportSnapshot().zoom * 100),
+    [getViewportSnapshot]
+  );
+  const zoomPercent = useSyncExternalStore(subscribeTransform, getZoomPercentSnapshot, getServerZoomPercent);
+
+  return (
+    <output
+      className={cx(treePageStyles, 'tree-zoom-readout')}
+      aria-live="polite"
+      aria-label={`Zoom ${zoomPercent}%`}
+    >
+      {`${zoomPercent}%`}
+    </output>
+  );
+});
 
 export interface TreeZoomControlsProps {
   readonly controlsRef?: React.RefObject<HTMLDivElement | null>;
@@ -30,25 +58,7 @@ export const TreeZoomControls = memo(function TreeZoomControls({
   onFit,
   onResetZoom,
 }: TreeZoomControlsProps) {
-  const [initialZoomPercent] = useState<number>(() => Math.round(getViewportSnapshot().zoom * 100));
-  const readoutRef = useRef<HTMLOutputElement | null>(null);
-  const lastZoomPercentRef = useRef<number>(initialZoomPercent);
   const buttonClass = joinClasses(cx(controlStyles, 'pill-btn'), cx(treePageStyles, 'tree-zoom-btn'));
-
-  useEffect(() => {
-    const syncZoomReadout = (snapshot: ViewportSnapshot): void => {
-      const nextPercent = Math.round(snapshot.zoom * 100);
-      const readoutEl = readoutRef.current;
-      if (!readoutEl || nextPercent === lastZoomPercentRef.current) {
-        return;
-      }
-      lastZoomPercentRef.current = nextPercent;
-      readoutEl.textContent = `${nextPercent}%`;
-      readoutEl.setAttribute('aria-label', `Zoom ${nextPercent}%`);
-    };
-    syncZoomReadout(getViewportSnapshot());
-    return subscribeTransform(syncZoomReadout);
-  }, [getViewportSnapshot, subscribeTransform]);
 
   return (
     <div
@@ -91,14 +101,7 @@ export const TreeZoomControls = memo(function TreeZoomControls({
       >
         1:1
       </button>
-      <output
-        ref={readoutRef}
-        className={cx(treePageStyles, 'tree-zoom-readout')}
-        aria-live="polite"
-        aria-label={`Zoom ${initialZoomPercent}%`}
-      >
-        {`${initialZoomPercent}%`}
-      </output>
+      <TreeZoomReadout getViewportSnapshot={getViewportSnapshot} subscribeTransform={subscribeTransform} />
     </div>
   );
 });

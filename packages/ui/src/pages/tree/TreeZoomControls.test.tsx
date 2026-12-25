@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, Profiler, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as accessibleNameMod from '../../lib/accessibleName.js';
 import { TreeZoomControls } from './TreeZoomControls.js';
@@ -60,8 +61,8 @@ function ParentRerenderHarness({
   );
 }
 
-describe('TreeZoomControls ref-driven zoom readout and memoization', () => {
-  it('renders initial rounded zoom on mount and updates readout via ref across frames with zero re-renders', () => {
+describe('TreeZoomControls useSyncExternalStore zoom readout and memoization', () => {
+  it('renders initial rounded zoom, skips sub-1% re-renders, and isolates zoom updates to the readout leaf', () => {
     let currentSnapshot: ViewportSnapshot = {
       pan: { x: 0, y: 0 },
       zoom: 0.874,
@@ -76,8 +77,9 @@ describe('TreeZoomControls ref-driven zoom readout and memoization', () => {
         listeners.delete(listener);
       };
     });
+    const accessibleNameSpy = vi.spyOn(accessibleNameMod, 'buildAccessibleName');
 
-    let renderCount = 0;
+    let subtreeCommitCount = 0;
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -88,72 +90,77 @@ describe('TreeZoomControls ref-driven zoom readout and memoization', () => {
       container.remove();
     };
 
-    act(() => {
-      root.render(
-        <Profiler
-          id="tree-zoom-controls"
-          onRender={() => {
-            renderCount += 1;
-          }}
-        >
-          <TreeZoomControls
-            getViewportSnapshot={getViewportSnapshot}
-            subscribeTransform={subscribeTransform}
-            onZoomIn={vi.fn()}
-            onZoomOut={vi.fn()}
-            onFit={vi.fn()}
-            onResetZoom={vi.fn()}
-          />
-        </Profiler>
-      );
-    });
+    try {
+      act(() => {
+        root.render(
+          <Profiler
+            id="tree-zoom-controls"
+            onRender={() => {
+              subtreeCommitCount += 1;
+            }}
+          >
+            <TreeZoomControls
+              getViewportSnapshot={getViewportSnapshot}
+              subscribeTransform={subscribeTransform}
+              onZoomIn={vi.fn()}
+              onZoomOut={vi.fn()}
+              onFit={vi.fn()}
+              onResetZoom={vi.fn()}
+            />
+          </Profiler>
+        );
+      });
 
-    expect(renderCount).toBe(1);
-    expect(listeners.size).toBe(1);
+      expect(subtreeCommitCount).toBe(1);
+      expect(listeners.size).toBe(1);
+      const countControlsRenders = (): number =>
+        accessibleNameSpy.mock.calls.filter(
+          ([label, context]) => label === '1:1' && context === 'Reset zoom to 100%'
+        ).length;
+      expect(countControlsRenders()).toBe(1);
 
-    const readout = container.querySelector<HTMLOutputElement>('output.tree-zoom-readout');
-    expect(readout).not.toBeNull();
-    expect(readout?.getAttribute('aria-live')).toBe('polite');
-    expect(readout?.textContent).toBe('87%');
-    expect(readout?.getAttribute('aria-label')).toBe('Zoom 87%');
+      const readout = container.querySelector<HTMLOutputElement>('output.tree-zoom-readout');
+      expect(readout).not.toBeNull();
+      expect(readout?.getAttribute('aria-live')).toBe('polite');
+      expect(readout?.textContent).toBe('87%');
+      expect(readout?.getAttribute('aria-label')).toBe('Zoom 87%');
 
-    const setAttributeSpy = vi.spyOn(readout as HTMLOutputElement, 'setAttribute');
-
-    // Emit sub-1% change (87.4% -> 87.2%): rounds to same 87%, should skip DOM write
-    act(() => {
-      currentSnapshot = { ...currentSnapshot, zoom: 0.872 };
-      for (const listener of listeners) {
-        listener(currentSnapshot);
-      }
-    });
-    expect(setAttributeSpy).not.toHaveBeenCalled();
-    expect(renderCount).toBe(1);
-
-    // Emit 30 zoom frames increasing by 1% each frame
-    act(() => {
-      for (let pct = 88; pct <= 117; pct += 1) {
-        currentSnapshot = { ...currentSnapshot, zoom: pct / 100 };
+      // Emit sub-1% change (87.4% -> 87.2%): rounds to same 87%, Object.is skips even leaf re-render
+      act(() => {
+        currentSnapshot = { ...currentSnapshot, zoom: 0.872 };
         for (const listener of listeners) {
           listener(currentSnapshot);
         }
+      });
+      expect(subtreeCommitCount).toBe(1);
+      expect(countControlsRenders()).toBe(1);
+
+      // Emit 30 zoom frames increasing by 1% each frame
+      for (let pct = 88; pct <= 117; pct += 1) {
+        act(() => {
+          currentSnapshot = { ...currentSnapshot, zoom: pct / 100 };
+          for (const listener of listeners) {
+            listener(currentSnapshot);
+          }
+        });
       }
-    });
 
-    expect(renderCount).toBe(1);
-    expect(setAttributeSpy).toHaveBeenCalledTimes(30);
-    expect(readout?.textContent).toBe('117%');
-    expect(readout?.getAttribute('aria-label')).toBe('Zoom 117%');
+      // TreeZoomControls buttons must record zero re-renders; only TreeZoomReadout updates
+      expect(countControlsRenders()).toBe(1);
+      expect(readout?.textContent).toBe('117%');
+      expect(readout?.getAttribute('aria-label')).toBe('Zoom 117%');
 
-    setAttributeSpy.mockRestore();
-
-    // Unmount unsubscribes cleanly
-    act(() => {
-      root.unmount();
-    });
-    expect(listeners.size).toBe(0);
-    activeCleanup = () => {
-      container.remove();
-    };
+      // Unmount unsubscribes cleanly
+      act(() => {
+        root.unmount();
+      });
+      expect(listeners.size).toBe(0);
+      activeCleanup = () => {
+        container.remove();
+      };
+    } finally {
+      accessibleNameSpy.mockRestore();
+    }
   });
 
   it('skips re-rendering when parent re-renders with stable props', () => {
@@ -215,5 +222,25 @@ describe('TreeZoomControls ref-driven zoom readout and memoization', () => {
     } finally {
       accessibleNameSpy.mockRestore();
     }
+  });
+
+  it('uses the 100% server snapshot during SSR without reading viewport refs', () => {
+    const getViewportSnapshot = vi.fn(() => {
+      throw new Error('getViewportSnapshot should not run during SSR');
+    });
+    const subscribeTransform = vi.fn(() => () => {});
+    const markup = renderToStaticMarkup(
+      <TreeZoomControls
+        getViewportSnapshot={getViewportSnapshot}
+        subscribeTransform={subscribeTransform}
+        onZoomIn={vi.fn()}
+        onZoomOut={vi.fn()}
+        onFit={vi.fn()}
+        onResetZoom={vi.fn()}
+      />
+    );
+    expect(getViewportSnapshot).not.toHaveBeenCalled();
+    expect(markup).toContain('aria-label="Zoom 100%"');
+    expect(markup).toContain('>100%</output>');
   });
 });
