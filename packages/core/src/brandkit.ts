@@ -1032,10 +1032,7 @@ export function resolveRouteOgMetadata(options: {
           title: `Ancestor Fan Chart | ${spec.title}`,
           description: `Interactive ancestor fan chart for ${spec.title}.`,
           imagePath: spec.dynamicOg
-            ? appendOgQueryParams('/og/tree.png', [
-                ['surface', 'fan'],
-                ['branch', allowedBranch?.id],
-              ])
+            ? appendOgQueryParams('/og/tree.png', [['surface', 'fan']])
             : spec.ogImagePath,
           imageAlt: `Ancestor Fan Chart — ${spec.title}`,
           ogType: 'website',

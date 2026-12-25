@@ -13,6 +13,7 @@ import { buildCanonicalQueryString, parseOgHtmlRoute, resolveRouteHeadTagsBlock 
 import { resolveOgPreviewTargetForPath, serializeOgPreviewTarget, signOgPreviewKey } from './ogPreviewKey.js';
 import { renderTreeOgCardSvg } from './routes/og/ogExplorerCards.js';
 import { computeNormalizedOgQueryHash } from './routes/og/ogPathAndCache.js';
+import { handleDynamicOgRequest } from './routes/ogRoutes.js';
 
 const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
   site: {
@@ -382,5 +383,92 @@ describe('Ancestor Fan Chart OG routing, canonicalization, preview keys, caching
     expect(livingCard.svg).not.toContain('1992');
     expect(livingCard.svg).not.toContain('<image ');
     expect(livingCard.renderSvgWithoutVignette).toBeNull();
+  });
+
+  it('completes a private-mode handleDynamicOgRequest round-trip: 200 PNG for signed deceased anchor, 403 for living anchor', async () => {
+    const secret = 'synthetic-session-secret-for-fan-chart-og-roundtrip';
+    const capturedSvgs: string[] = [];
+    const rasterizer = {
+      async rasterizeSvgToPng(svg: string): Promise<Uint8Array> {
+        capturedSvgs.push(svg);
+        return TINY_PNG_BYTES;
+      },
+    };
+
+    const deceasedTarget = await resolveOgPreviewTargetForPath({
+      pathname: '/tree',
+      searchParams: new URLSearchParams('surface=fan&anchor=arthur-alder'),
+      entityStore: store,
+      siteConfig: SITE_CONFIG,
+      clock: CLOCK,
+    });
+    expect(deceasedTarget.status).toBe('eligible');
+    if (deceasedTarget.status !== 'eligible') {
+      return;
+    }
+
+    const signedDeceasedKey = await signOgPreviewKey(deceasedTarget.target, secret);
+    const deceasedRes = await handleDynamicOgRequest({
+      pathname: '/og/tree.png',
+      searchParams: new URLSearchParams('surface=fan&anchor=arthur-alder'),
+      ogPreviewKey: signedDeceasedKey,
+      sessionSecret: secret,
+      headOnly: false,
+      isSecure: true,
+      mode: 'private',
+      origin: 'https://archive.example.com',
+      siteConfig: SITE_CONFIG,
+      repository: store,
+      mediaStore,
+      clock: CLOCK,
+      ogImageRasterizer: rasterizer,
+    });
+    expect(deceasedRes?.status).toBe(200);
+    expect(deceasedRes?.headers.get('content-type')).toBe('image/png');
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).toContain('data-og-visual="fan-chart"');
+    expect(capturedSvgs[0]).toContain('Arthur Alder');
+
+    // Even if a key were signed for a living anchor target, private-mode handleDynamicOgRequest must fail closed with 403
+    const livingSignedKey = await signOgPreviewKey(
+      { kind: 'tree', surface: 'fan', anchor: 'per_sidney' },
+      secret
+    );
+    const livingRes = await handleDynamicOgRequest({
+      pathname: '/og/tree.png',
+      searchParams: new URLSearchParams('surface=fan&anchor=sidney-jones'),
+      ogPreviewKey: livingSignedKey,
+      sessionSecret: secret,
+      headOnly: false,
+      isSecure: true,
+      mode: 'private',
+      origin: 'https://archive.example.com',
+      siteConfig: SITE_CONFIG,
+      repository: store,
+      mediaStore,
+      clock: CLOCK,
+      ogImageRasterizer: rasterizer,
+    });
+    expect(livingRes?.status).toBe(403);
+    expect(capturedSvgs).toHaveLength(1);
+
+    // Reusing the deceased key with a living anchor also returns 403
+    const swappedRes = await handleDynamicOgRequest({
+      pathname: '/og/tree.png',
+      searchParams: new URLSearchParams('surface=fan&anchor=sidney-jones'),
+      ogPreviewKey: signedDeceasedKey,
+      sessionSecret: secret,
+      headOnly: false,
+      isSecure: true,
+      mode: 'private',
+      origin: 'https://archive.example.com',
+      siteConfig: SITE_CONFIG,
+      repository: store,
+      mediaStore,
+      clock: CLOCK,
+      ogImageRasterizer: rasterizer,
+    });
+    expect(swappedRes?.status).toBe(403);
+    expect(capturedSvgs).toHaveLength(1);
   });
 });

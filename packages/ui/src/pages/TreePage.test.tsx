@@ -1993,5 +1993,32 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
       isLiving: false,
       pageTitle: 'Thomas Hale - Family Tree',
     });
+
+    // Empty branch label does not produce a leading space
+    expect(
+      resolveTreeShareMetadata({
+        surface: 'fan',
+        selectedPerson: null,
+        activeAnchorPerson: living,
+        fanFocalPerson: living,
+        activeBranchLabel: '',
+      })
+    ).toEqual({
+      isLiving: true,
+      pageTitle: 'Ancestor Fan Chart',
+    });
+
+    expect(
+      resolveTreeShareMetadata({
+        surface: 'diagram',
+        selectedPerson: null,
+        activeAnchorPerson: null,
+        fanFocalPerson: null,
+        activeBranchLabel: '',
+      })
+    ).toEqual({
+      isLiving: false,
+      pageTitle: 'Family Tree',
+    });
   });
 });

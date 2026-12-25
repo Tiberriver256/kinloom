@@ -50,14 +50,14 @@ export function resolveTreeShareMetadata(params: {
     const pageTitle =
       fanPerson && !isLiving
         ? `${fanPerson.full_name} - ${KINLOOM_VOCABULARY.tree.fanPageTitleSuffix}`
-        : `${activeBranchLabel} ${KINLOOM_VOCABULARY.tree.fanPageTitleSuffix}`;
+        : formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.fanPageTitleSuffix);
     return { isLiving, pageTitle };
   }
   const isLiving = isPersonLivingOrRedacted(selectedPerson) || isPersonLivingOrRedacted(activeAnchorPerson);
   const pageTitle =
     selectedPerson && !isLiving
       ? `${selectedPerson.full_name} - ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`
-      : `${activeBranchLabel} ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`;
+      : formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.pageTitleSuffix);
   return { isLiving, pageTitle };
 }
 

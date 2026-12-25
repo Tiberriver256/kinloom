@@ -1378,7 +1378,7 @@ describe('brandkit core primitives', () => {
     expect(fanLiving.redacted).toBe(true);
     expect(fanLiving.title).toBe('Ancestor Fan Chart | Alder Family Archive');
     expect(fanLiving.title).not.toContain('Sidney');
-    expect(fanLiving.imagePath).toBe('/og/tree.png?surface=fan&branch=alder');
+    expect(fanLiving.imagePath).toBe('/og/tree.png?surface=fan');
 
     const fanGeneric = resolveRouteOgMetadata({
       siteConfig: config,
