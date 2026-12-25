@@ -10,7 +10,13 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import {
+  ArchiveUiProvider,
+  SINGLE_KEY_SHORTCUTS_STORAGE_KEY,
+  useArchiveUi,
+} from '../context/ArchiveUiContext.js';
 import { TreePage } from '../pages/TreePage.js';
 import { ArchivalWallPrintModal, resolveArchivalAssetUrl } from './ArchivalWallPrintModal.js';
 import {
@@ -172,6 +178,18 @@ function createTestBundle(includeLiving = true, includeMedia = false): ArchiveBu
   }).bundle;
 }
 
+function WallPrintShortcutHarness({
+  bundle,
+  onReady,
+}: {
+  readonly bundle: ArchiveBundle;
+  readonly onReady: (setEnabled: (enabled: boolean) => void) => void;
+}) {
+  const { setSingleKeyShortcutsEnabled } = useArchiveUi();
+  onReady(setSingleKeyShortcutsEnabled);
+  return <ArchivalWallPrintModal open bundle={bundle} familyName="Mercer" onClose={vi.fn()} />;
+}
+
 describe('ArchivalWallPrintModal & TreePage integration', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -187,6 +205,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       root.unmount();
     });
     container.remove();
+    window.localStorage.removeItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY);
     vi.restoreAllMocks();
   });
 
@@ -1079,5 +1098,201 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(container.querySelector('output[aria-live="polite"]')?.textContent).toBe(
       'Preview zoom and pan reset.'
     );
+  });
+
+  it('does not intercept or preventDefault on Ctrl, Meta, or Alt key combinations while preserving Shift on symbol keys', () => {
+    const bundle = createTestBundle(true);
+
+    act(() => {
+      root.render(<ArchivalWallPrintModal open bundle={bundle} familyName="Mercer" onClose={vi.fn()} />);
+    });
+
+    const dialog = container.querySelector('dialog');
+    const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
+    const resetZoomBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset preview zoom"]'
+    );
+    const previewFrame = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-frame"]');
+
+    act(() => {
+      zoomInBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('150%');
+    const initialTransform = previewFrame?.style.transform ?? '';
+    expect(initialTransform).toContain('scale(1.5)');
+
+    const modifiers: ReadonlyArray<Pick<KeyboardEventInit, 'ctrlKey' | 'metaKey' | 'altKey'>> = [
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+    ];
+    const keys = ['+', '=', '-', '_', '0', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+
+    for (const modifier of modifiers) {
+      for (const key of keys) {
+        const evt = new KeyboardEvent('keydown', { key, ...modifier, bubbles: true, cancelable: true });
+        act(() => {
+          dialog?.dispatchEvent(evt);
+        });
+        expect(evt.defaultPrevented).toBe(false);
+        expect(resetZoomBtn?.textContent).toBe('150%');
+        expect(previewFrame?.style.transform).toBe(initialTransform);
+      }
+    }
+
+    // Shift alone on + and _ remains active when shortcuts are enabled (standalone render defaults to true)
+    const shiftPlus = new KeyboardEvent('keydown', {
+      key: '+',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      dialog?.dispatchEvent(shiftPlus);
+    });
+    expect(shiftPlus.defaultPrevented).toBe(true);
+    expect(resetZoomBtn?.textContent).toBe('225%');
+
+    const shiftUnderscore = new KeyboardEvent('keydown', {
+      key: '_',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      dialog?.dispatchEvent(shiftUnderscore);
+    });
+    expect(shiftUnderscore.defaultPrevented).toBe(true);
+    expect(resetZoomBtn?.textContent).toBe('150%');
+  });
+
+  it('gates single-key zoom shortcuts on ArchiveUiProvider singleKeyShortcutsEnabled while keeping toolbar zoom buttons and Arrow panning active', async () => {
+    window.localStorage.setItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY, 'false');
+    const bundle = createTestBundle(true);
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle, etag: null, notModified: false }),
+      loadReadings: async () => ({ version: 1, documents: {}, event_page_map: {} }),
+    };
+
+    let setShortcutsEnabled: ((enabled: boolean) => void) | null = null;
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider dataSource={dataSource} siteConfig={SITE_CONFIG} baseUrl="/">
+          <ArchiveUiProvider>
+            <WallPrintShortcutHarness
+              bundle={bundle}
+              onReady={(setter) => {
+                setShortcutsEnabled = setter;
+              }}
+            />
+          </ArchiveUiProvider>
+        </ArchiveDataProvider>
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const dialog = container.querySelector('dialog');
+    const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
+    const zoomOutBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom out preview"]');
+    const resetZoomBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset preview zoom"]'
+    );
+    const previewFrame = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-frame"]');
+
+    // When disabled, +, =, -, _, and 0 do nothing and do not preventDefault
+    for (const key of ['+', '=', '-', '_', '0']) {
+      const evt = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      act(() => {
+        dialog?.dispatchEvent(evt);
+      });
+      expect(evt.defaultPrevented).toBe(false);
+      expect(resetZoomBtn?.textContent).toBe('Fit');
+    }
+
+    // Toolbar zoom buttons still work when single-key shortcuts are disabled
+    act(() => {
+      zoomInBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('150%');
+    expect(previewFrame?.style.transform).toContain('scale(1.5)');
+
+    for (const key of ['+', '=', '-', '_', '0']) {
+      const evt = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      act(() => {
+        dialog?.dispatchEvent(evt);
+      });
+      expect(evt.defaultPrevented).toBe(false);
+      expect(resetZoomBtn?.textContent).toBe('150%');
+    }
+
+    // Unmodified Arrow-key panning still works when zoomed and single-key shortcuts are disabled
+    const arrowRight = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+    const arrowDown = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+    act(() => {
+      dialog?.dispatchEvent(arrowRight);
+      dialog?.dispatchEvent(arrowDown);
+    });
+    expect(arrowRight.defaultPrevented).toBe(true);
+    expect(arrowDown.defaultPrevented).toBe(true);
+    expect(previewFrame?.style.transform).toContain('translate(48px, 48px)');
+
+    const arrowLeft = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
+    const arrowUp = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
+    act(() => {
+      dialog?.dispatchEvent(arrowLeft);
+      dialog?.dispatchEvent(arrowUp);
+    });
+    expect(arrowLeft.defaultPrevented).toBe(true);
+    expect(arrowUp.defaultPrevented).toBe(true);
+    expect(previewFrame?.style.transform).toContain('translate(0px)');
+
+    act(() => {
+      zoomOutBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('Fit');
+
+    act(() => {
+      zoomInBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('150%');
+
+    act(() => {
+      resetZoomBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('Fit');
+
+    // Re-enabling singleKeyShortcutsEnabled restores +, =, -, _, and 0
+    act(() => {
+      setShortcutsEnabled?.(true);
+    });
+
+    const eqEvt = new KeyboardEvent('keydown', { key: '=', bubbles: true, cancelable: true });
+    act(() => {
+      dialog?.dispatchEvent(eqEvt);
+    });
+    expect(eqEvt.defaultPrevented).toBe(true);
+    expect(resetZoomBtn?.textContent).toBe('150%');
+
+    const plusEvt = new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true });
+    act(() => {
+      dialog?.dispatchEvent(plusEvt);
+    });
+    expect(plusEvt.defaultPrevented).toBe(true);
+    expect(resetZoomBtn?.textContent).toBe('225%');
+
+    const underscoreEvt = new KeyboardEvent('keydown', { key: '_', bubbles: true, cancelable: true });
+    act(() => {
+      dialog?.dispatchEvent(underscoreEvt);
+    });
+    expect(underscoreEvt.defaultPrevented).toBe(true);
+    expect(resetZoomBtn?.textContent).toBe('150%');
+
+    const zeroEvt = new KeyboardEvent('keydown', { key: '0', bubbles: true, cancelable: true });
+    act(() => {
+      dialog?.dispatchEvent(zeroEvt);
+    });
+    expect(zeroEvt.defaultPrevented).toBe(true);
+    expect(resetZoomBtn?.textContent).toBe('Fit');
   });
 });
