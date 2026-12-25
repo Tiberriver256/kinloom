@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  mapActiveKinshipEdgeRow,
   mapAgentTokenRow,
   mapEntityRow,
   mapInviteRow,
@@ -9,6 +10,7 @@ import {
   mapRevisionRow,
   mapTalkRow,
   mapUserRow,
+  parseDbActiveKinshipEdgeRow,
   parseDbEntityRow,
   parseDbHeadRevisionRow,
   parseDbKinshipRow,
@@ -122,6 +124,25 @@ describe('D1 rowMappers validation and domain mapping behaviors', () => {
       updated_at: '2026-01-01T00:00:00Z',
     });
     expect(mapKinshipRow(kinRow).edge.family_xref).toBe('@F1@');
+
+    const activeEdgeRow = parseDbActiveKinshipEdgeRow({
+      from_person_id: 'per_1',
+      to_person_id: 'per_2',
+      relation: 'child',
+    });
+    expect(mapActiveKinshipEdgeRow(activeEdgeRow)).toEqual({
+      from: 'per_1',
+      to: 'per_2',
+      relation: 'child',
+    });
+    expect(() => parseDbActiveKinshipEdgeRow('bad')).toThrow(/active kinship edge row object/);
+    expect(() =>
+      mapActiveKinshipEdgeRow({
+        from_person_id: 'per_1',
+        to_person_id: 'per_2',
+        relation: 'cousin',
+      })
+    ).toThrow(/Invalid active kinship edge row/);
 
     const rev = mapRevisionRow({
       revision_id: 4,

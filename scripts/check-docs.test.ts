@@ -1684,6 +1684,78 @@ describe('scripts/check-docs.mjs', () => {
     expect(checkDocInventoryParity(repoRoot)).toEqual([]);
   });
 
+  it('discovers docs/admin kinloom-check snippets while excluding docs/plans/', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const repoDir = createTempRepo({
+      'docs/admin/configuration.md': [
+        '# Admin config',
+        '```ts kinloom-check',
+        'export const ok: number = 1;',
+        '```',
+      ].join('\n'),
+      'docs/plans/historical-plan.md': [
+        '# Historical plan',
+        '```ts kinloom-check',
+        'export const broken: number = "not-a-number";',
+        '```',
+      ].join('\n'),
+    });
+    const tscBin = path.join(
+      repoRoot,
+      'node_modules',
+      '.bin',
+      process.platform === 'win32' ? 'tsc.cmd' : 'tsc'
+    );
+    const tempBinDir = path.join(repoDir, 'node_modules', '.bin');
+    fs.mkdirSync(tempBinDir, { recursive: true });
+    fs.symlinkSync(tscBin, path.join(tempBinDir, path.basename(tscBin)));
+    fs.symlinkSync(
+      path.join(repoRoot, 'node_modules', '@types'),
+      path.join(repoDir, 'node_modules', '@types'),
+      'dir'
+    );
+
+    const result = typecheckDocSnippets(repoDir);
+    expect(result.snippetCount).toBe(1);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags stale CLI command and guide counts in CONTRIBUTING.md when present', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/records/registry.ts': [
+        'export const RECORD_COMMAND_SPECS = [',
+        "  { kind: 'native', command: 'nara' },",
+        "  { kind: 'native', command: 'grpl' },",
+        '];',
+      ].join('\n'),
+      'packages/cli/src/guides/index.ts': [
+        'export const EMBEDDED_GUIDES = [',
+        '  NARA_GUIDE,',
+        '  GRPL_GUIDE,',
+        '  OCR_GUIDE,',
+        '];',
+      ].join('\n'),
+      'README.md':
+        '| `packages/cli` | `@kinloom/cli` | CLI with 2 archival/OCR/audio commands, and 3 embedded guides. |',
+      'CONTRIBUTING.md':
+        '| `packages/cli` | `@kinloom/cli` | CLI with 1 archival/OCR/audio commands, and 2 embedded guides. |',
+    });
+
+    const violations = checkCliInventoryParity(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'stale-cli-command-count',
+        file: 'CONTRIBUTING.md',
+        line: 1,
+      }),
+      expect.objectContaining({
+        rule: 'stale-cli-guide-count',
+        file: 'CONTRIBUTING.md',
+        line: 1,
+      }),
+    ]);
+  });
+
   it('collects KinloomUiPluginSlots members and passes when docs and slot counts match', () => {
     const repoDir = createTempRepo({
       'packages/ui/src/plugins/types.ts': [

@@ -49,6 +49,7 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
   Partial<
     Pick<
       EntityReadStore,
+      | 'getCacheIdentity'
       | 'getEntityBySlug'
       | 'getEntitiesBatch'
       | 'getHeadRevisionId'
@@ -57,6 +58,7 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
       | 'isMediaUrlLinkedToLivingPerson'
       | 'listPortraitMediaForPerson'
       | 'loadActiveEntitiesByTypes'
+      | 'loadActiveKinshipEdges'
       | 'loadActiveSnapshot'
     >
   >;

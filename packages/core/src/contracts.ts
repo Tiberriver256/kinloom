@@ -1,6 +1,7 @@
 import type {
   ActiveEntitiesByTypesResult,
   ActiveEntityCountsResult,
+  ActiveKinshipEdgesResult,
   AgentTokenRecord,
   ArchiveRawSnapshot,
   AtomicMutationOp,
@@ -64,6 +65,7 @@ import type {
 export {
   type ActiveEntitiesByTypesResult,
   type ActiveEntityCountsResult,
+  type ActiveKinshipEdgesResult,
   type AgentTokenRecord,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
@@ -141,6 +143,13 @@ export interface PrefetchedWriteContext {
 }
 
 export interface EntityReadStore {
+  /**
+   * Optional stable object identity for isolate-lifetime read caches (for example, the underlying
+   * `D1Database` binding when per-request repository wrappers are allocated). Callers caching
+   * revision-scoped derived structures in a `WeakMap` should key on this object when present and
+   * fall back to the store instance itself.
+   */
+  getCacheIdentity?(): object;
   getHeadRevisionId(): Promise<RevisionId>;
   getEntity(entityType: EntityType, entityId: string): Promise<StoredEntityRecord | null>;
   getEntityBySlug?(
@@ -220,6 +229,16 @@ export interface EntityReadStore {
    * privacy rules, e.g., combining `person` with `getLivingPersonIds()`).
    */
   getActiveEntityCounts?(): Promise<ActiveEntityCountsResult>;
+  /**
+   * Loads up to `MAX_KINSHIP_OG_EDGES + 1` active (non-deleted) kinship edges
+   * `(from, to, relation)` alongside the current `head_revision_id`, sorted deterministically by
+   * `(from, to, relation)` without reading the `entities` table. Returning at most
+   * `MAX_KINSHIP_OG_EDGES + 1` rows prevents oversized graphs from materializing all rows before
+   * callers enforce `MAX_KINSHIP_OG_EDGES`.
+   * Raw store output (unfiltered for living-person privacy; callers must enforce living-person
+   * redaction on endpoints and any displayed connector people).
+   */
+  loadActiveKinshipEdges?(): Promise<ActiveKinshipEdgesResult>;
   loadActiveSnapshot(): Promise<ArchiveRawSnapshot>;
 }
 

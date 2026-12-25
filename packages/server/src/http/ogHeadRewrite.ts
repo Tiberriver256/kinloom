@@ -5,6 +5,7 @@ import {
   buildWebSiteJsonLd,
   type CallerPrincipal,
   type Clock,
+  type EntityReadStore,
   escapeXml,
   extractCollectionsFromEntityRows,
   extractPodcastEpisodes,
@@ -24,6 +25,7 @@ import {
   type Place,
   type PodcastEpisode,
   type RawPerson,
+  type RevisionId,
   type RouteOgMetadata,
   renderJsonLdScriptTag,
   resolveBrandSpec,
@@ -34,6 +36,7 @@ import {
   type SeoStoryJsonLdInput,
 } from '@kinloom/core';
 import { sanitizeNextPath } from '../services/authService.js';
+import { loadActiveFeedEntities } from '../services/feedHelpers.js';
 import {
   lookupOgPersonEntity,
   lookupOgPlaceEntity,
@@ -700,27 +703,147 @@ function buildAuthorizedOgImageUrl(canonicalOrigin: string, imagePath: string, o
   return absoluteUrl;
 }
 
+const PUBLIC_PODCAST_SEO_ENTITY_TYPES = ['person', 'narrative'] as const;
+const MAX_LOCAL_PODCAST_SEO_CACHE_ENTRIES = 16;
+
+export interface CachedPublicPodcastSeoEpisodes {
+  readonly headRevisionId: RevisionId;
+  readonly referenceYear: number;
+  readonly episodes: readonly PodcastEpisode[];
+}
+
+/**
+ * Plain-data backing store for public `/podcast` HTML SEO episodes.
+ * Implementations MUST store only resolved plain episode arrays (never `Promise`s or
+ * request-scoped I/O handles) so entries can be safely shared across warm Cloudflare Workers
+ * requests without triggering Error 1101.
+ */
+export interface PublicPodcastSeoEpisodeCacheStore {
+  get(referenceYear: number): CachedPublicPodcastSeoEpisodes | null;
+  set(entry: CachedPublicPodcastSeoEpisodes): void;
+  delete?(referenceYear: number): void;
+}
+
+export interface PublicPodcastSeoEpisodeCache {
+  load(referenceYear: number): Promise<readonly PodcastEpisode[]>;
+}
+
+function createInMemoryPodcastSeoEpisodeCacheStore(): PublicPodcastSeoEpisodeCacheStore {
+  const entries = new Map<number, CachedPublicPodcastSeoEpisodes>();
+  return {
+    get(referenceYear: number): CachedPublicPodcastSeoEpisodes | null {
+      const cached = entries.get(referenceYear);
+      return cached && Number.isFinite(cached.headRevisionId) && cached.headRevisionId > 0 ? cached : null;
+    },
+    set(entry: CachedPublicPodcastSeoEpisodes): void {
+      if (!Number.isFinite(entry.headRevisionId) || entry.headRevisionId <= 0) {
+        return;
+      }
+      const existing = entries.get(entry.referenceYear);
+      if (existing && entry.headRevisionId < existing.headRevisionId) {
+        return;
+      }
+      if (!existing && entries.size >= MAX_LOCAL_PODCAST_SEO_CACHE_ENTRIES) {
+        const oldestKey = entries.keys().next().value;
+        if (oldestKey !== undefined) {
+          entries.delete(oldestKey);
+        }
+      }
+      entries.set(entry.referenceYear, entry);
+    },
+    delete(referenceYear: number): void {
+      entries.delete(referenceYear);
+    },
+  };
+}
+
+function buildPublicPodcastSeoEpisodes(params: {
+  readonly entities: Parameters<typeof extractCollectionsFromEntityRows>[0];
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear: number;
+}): readonly PodcastEpisode[] {
+  const collections = extractCollectionsFromEntityRows(params.entities, PUBLIC_PODCAST_SEO_ENTITY_TYPES);
+  return extractPodcastEpisodes({
+    people: collections.people,
+    narratives: collections.narratives,
+    privacy: params.siteConfig.privacy,
+    referenceYear: params.referenceYear,
+  });
+}
+
+/**
+ * Creates a revision-keyed cache for public `/podcast` HTML SEO episodes.
+ * Reads raw `person` and `narrative` entity rows from `repository`, filters out living people
+ * and living-linked narratives via `extractPodcastEpisodes` using `siteConfig.privacy` and
+ * `referenceYear`, and caches the resulting plain public-safe episodes by `(headRevisionId, referenceYear)`
+ * without loading documentary stories, probing R2 media sizes, or sharing I/O Promises across requests.
+ *
+ * Cold requests skip `getHeadRevisionId()` and execute a single `loadActiveEntitiesByTypes` read;
+ * warm requests validate `headRevisionId > 0` before returning cached episodes.
+ */
+export function createPublicPodcastSeoEpisodeCache(params: {
+  readonly repository: EntityReadStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly store?: PublicPodcastSeoEpisodeCacheStore | undefined;
+}): PublicPodcastSeoEpisodeCache {
+  const cacheStore = params.store ?? createInMemoryPodcastSeoEpisodeCacheStore();
+
+  return {
+    async load(referenceYear: number): Promise<readonly PodcastEpisode[]> {
+      const cached = cacheStore.get(referenceYear);
+      if (cached !== null && Number.isFinite(cached.headRevisionId) && cached.headRevisionId > 0) {
+        const headRevisionId = await params.repository.getHeadRevisionId();
+        if (
+          Number.isFinite(headRevisionId) &&
+          headRevisionId > 0 &&
+          headRevisionId === cached.headRevisionId
+        ) {
+          return cached.episodes;
+        }
+        if (!Number.isFinite(headRevisionId) || headRevisionId <= 0) {
+          cacheStore.delete?.(referenceYear);
+        }
+      }
+
+      // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
+      const loaded = await loadActiveFeedEntities(params.repository, PUBLIC_PODCAST_SEO_ENTITY_TYPES);
+      const episodes = buildPublicPodcastSeoEpisodes({
+        entities: loaded.entities,
+        siteConfig: params.siteConfig,
+        referenceYear,
+      });
+      if (Number.isFinite(loaded.head_revision_id) && loaded.head_revision_id > 0) {
+        cacheStore.set({
+          headRevisionId: loaded.head_revision_id,
+          referenceYear,
+          episodes,
+        });
+      } else {
+        cacheStore.delete?.(referenceYear);
+      }
+      return episodes;
+    },
+  };
+}
+
 async function loadPublicPodcastEpisodesForSeo(params: {
   readonly entityStore: OgEntityStore;
   readonly siteConfig: KinloomSiteConfig;
   readonly referenceYear: number;
 }): Promise<readonly PodcastEpisode[]> {
   const { entityStore, siteConfig, referenceYear } = params;
-  const entityTypes = ['person', 'narrative'] as const;
   const entities =
     typeof entityStore.loadActiveEntitiesByTypes === 'function'
-      ? (await entityStore.loadActiveEntitiesByTypes(entityTypes)).entities
+      ? (await entityStore.loadActiveEntitiesByTypes(PUBLIC_PODCAST_SEO_ENTITY_TYPES)).entities
       : typeof entityStore.loadActiveSnapshot === 'function'
         ? (await entityStore.loadActiveSnapshot()).entities
         : null;
   if (!entities) {
     return [];
   }
-  const collections = extractCollectionsFromEntityRows(entities, entityTypes);
-  return extractPodcastEpisodes({
-    people: collections.people,
-    narratives: collections.narratives,
-    privacy: siteConfig.privacy,
+  return buildPublicPodcastSeoEpisodes({
+    entities,
+    siteConfig,
     referenceYear,
   });
 }
@@ -758,6 +881,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   readonly sessionSecret?: string | undefined;
   readonly previousSessionSecret?: string | undefined;
   readonly previewInvite?: ((token: string) => Promise<{ readonly status: string }>) | undefined;
+  readonly podcastEpisodesCache?: PublicPodcastSeoEpisodeCache | undefined;
 }): Promise<string | null> {
   const {
     url,
@@ -772,6 +896,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     sessionSecret,
     previousSessionSecret,
     previewInvite,
+    podcastEpisodesCache,
   } = params;
 
   const cleanPath = normalizeCleanPathname(url.pathname);
@@ -884,6 +1009,7 @@ export async function resolveRouteHeadTagsBlock(params: {
         plugins,
         ports,
         mode,
+        skipExpensiveEnrichment: true,
       });
       if (resolved.status === 'eligible') {
         const verified = await verifyOgPreviewKey({
@@ -893,6 +1019,16 @@ export async function resolveRouteHeadTagsBlock(params: {
           previousSessionSecret,
         });
         if (verified) {
+          const kinship =
+            resolved.target.kind === 'kinship' && resolved.fromPerson && resolved.toPerson
+              ? await resolveKinshipOgSummary({
+                  fromPerson: resolved.fromPerson,
+                  toPerson: resolved.toPerson,
+                  entityStore,
+                  siteConfig,
+                  refYear,
+                })
+              : (resolved.kinship ?? null);
           const metadata = resolveRouteOgMetadata({
             siteConfig,
             route: resolved.target,
@@ -901,7 +1037,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             focusPerson: resolved.focusPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
-            kinship: resolved.kinship ?? null,
+            kinship,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             media: resolved.media ?? null,
@@ -1151,11 +1287,16 @@ export async function resolveRouteHeadTagsBlock(params: {
       };
     }
   } else if (route.kind === 'podcast' && mode === 'public') {
-    podcastEpisodes = await loadPublicPodcastEpisodesForSeo({
-      entityStore,
-      siteConfig,
-      referenceYear: refYear ?? new Date().getUTCFullYear(),
-    });
+    const referenceYear = refYear ?? new Date().getUTCFullYear();
+    if (podcastEpisodesCache && typeof entityStore.getHeadRevisionId === 'function') {
+      podcastEpisodes = await podcastEpisodesCache.load(referenceYear);
+    } else {
+      podcastEpisodes = await loadPublicPodcastEpisodesForSeo({
+        entityStore,
+        siteConfig,
+        referenceYear,
+      });
+    }
   }
 
   if ((route.kind === 'person' || route.kind === 'evidence' || route.kind === 'recipe') && route.item) {

@@ -1,6 +1,7 @@
 import {
   type ActiveEntitiesByTypesResult,
   type ActiveEntityCountsResult,
+  type ActiveKinshipEdgesResult,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
   asRevisionId,
@@ -15,7 +16,9 @@ import {
   entitySlugLookupCompositeKey,
   fastLocaleCompare,
   getMediaPersonIds,
+  type KinshipEdge,
   type LinkedNarrativeMetadataRow,
+  MAX_KINSHIP_OG_EDGES,
   type MediaItem,
   normalizeMediaReferencePath,
   type PrefetchedWriteContext,
@@ -61,12 +64,14 @@ import {
   parsePortraitMediaLinksMetaRow,
 } from './portraitMediaLinks.js';
 import {
+  mapActiveKinshipEdgeRow,
   mapEntityRow,
   mapKinshipRow,
   mapLinkedNarrativeRow,
   mapRevisionBatchRow,
   mapRevisionRow,
   type NonKinshipEntityType,
+  parseDbActiveKinshipEdgeRow,
   parseDbEntityRow,
   parseDbEntityTypeCountRow,
   parseDbHeadRevisionRow,
@@ -100,10 +105,16 @@ interface CachedLivingMediaUrlState {
   livingMediaUrls: Set<string>;
 }
 
+interface CachedActiveKinshipEdgesState {
+  headRevisionId: number;
+  edges: readonly KinshipEdge[];
+}
+
 const MAX_INCREMENTAL_LIVING_REVISIONS = 500;
 const MEDIA_REFS_NEGATIVE_RECHECK_MS = 15_000;
 const livingPeopleCaches = new WeakMap<D1Database, CachedLivingPeopleState>();
 const livingMediaUrlCaches = new WeakMap<D1Database, CachedLivingMediaUrlState>();
+const activeKinshipEdgesCaches = new WeakMap<D1Database, CachedActiveKinshipEdgesState>();
 const mediaRefsUnavailableUntilMs = new WeakMap<D1Database, number>();
 const portraitLinksUnavailableUntilMs = new WeakMap<D1Database, number>();
 
@@ -413,6 +424,16 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
   }
 
   notifyCommittedMutations(operations: readonly AtomicMutationOp[], headRevisionId: RevisionId): void {
+    const cachedEdges = activeKinshipEdgesCaches.get(this.db);
+    if (cachedEdges) {
+      const hasKinshipOp = operations.some((op) => op.entity_type === 'kinship_edge');
+      if (hasKinshipOp || headRevisionId !== cachedEdges.headRevisionId + operations.length) {
+        activeKinshipEdgesCaches.delete(this.db);
+      } else {
+        cachedEdges.headRevisionId = headRevisionId;
+      }
+    }
+
     const referenceYear = this.clock.currentYear();
     const cached = livingPeopleCaches.get(this.db);
     if (
@@ -439,6 +460,10 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       }
     }
     cached.headRevisionId = headRevisionId;
+  }
+
+  getCacheIdentity(): object {
+    return this.db;
   }
 
   async getHeadRevisionId(): Promise<RevisionId> {
@@ -1550,6 +1575,49 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       source,
       media,
       narrative,
+    };
+  }
+
+  async loadActiveKinshipEdges(): Promise<ActiveKinshipEdgesResult> {
+    const cached = activeKinshipEdgesCaches.get(this.db);
+    if (cached && cached.headRevisionId > 0) {
+      const currentHeadRevisionId = await this.getHeadRevisionId();
+      if (currentHeadRevisionId === cached.headRevisionId) {
+        return {
+          head_revision_id: currentHeadRevisionId,
+          edges: cached.edges,
+        };
+      }
+    }
+
+    const [edgesRes, headRes] = await this.db.batch([
+      prepareD1Statement(
+        this.db,
+        `SELECT from_person_id, to_person_id, relation
+         FROM kinship_edges
+         WHERE deleted_at IS NULL
+         ORDER BY from_person_id, to_person_id, relation
+         LIMIT ${MAX_KINSHIP_OG_EDGES + 1}`
+      ),
+      prepareD1Statement(this.db, HEAD_REV_SQL),
+    ]);
+
+    const edges = (edgesRes?.results ?? []).map((rawRow) =>
+      mapActiveKinshipEdgeRow(parseDbActiveKinshipEdgeRow(rawRow))
+    );
+    const headRaw = headRes?.results[0];
+    const headRow = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw) : undefined;
+    const headRevisionId = asRevisionId(headRow?.head_revision_id ?? 0);
+
+    if (headRevisionId > 0) {
+      activeKinshipEdgesCaches.set(this.db, { headRevisionId, edges });
+    } else {
+      activeKinshipEdgesCaches.delete(this.db);
+    }
+
+    return {
+      head_revision_id: headRevisionId,
+      edges,
     };
   }
 
