@@ -298,5 +298,115 @@ describe('ObservabilityStatsPanel comparative KPIs, direct chart labels, context
     const table = c.querySelector('[data-testid="obs-top-pages-table"]');
     expect(table?.textContent).toContain('Window Share');
     expect(table?.textContent).toContain('25.0%');
+
+    const desc = svg?.querySelector('desc');
+    expect(desc?.textContent).toContain('totaling 21 visits with a daily peak of 14 visits');
+    expect(desc?.textContent).toContain('daily visit data table below');
+
+    const details = c.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details?.querySelector('summary')?.textContent).toBe('View daily visit data table (2 days)');
+
+    const dailyTable = details?.querySelector('[data-testid="obs-daily-trend-table"]');
+    expect(dailyTable?.querySelector('caption')?.textContent).toContain('Daily archive visits by UTC date');
+    const colHeaders = [...(dailyTable?.querySelectorAll('thead th[scope="col"]') ?? [])].map(
+      (th) => th.textContent
+    );
+    expect(colHeaders).toEqual(['Date (UTC)', 'Visits', 'Window Share', 'Notes']);
+
+    const rows = [...(dailyTable?.querySelectorAll('tbody tr') ?? [])];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.querySelector('th[scope="row"]')?.textContent).toBe('2026-11-27');
+    expect(rows[0]?.textContent).toContain('33.3%');
+    expect(rows[0]?.textContent).not.toContain('Peak day');
+    expect(rows[1]?.querySelector('th[scope="row"]')?.textContent).toBe('2026-11-28');
+    expect(rows[1]?.textContent).toContain('66.7%');
+    expect(rows[1]?.textContent).toContain('Peak day');
+  });
+
+  it('handles empty daily_trend, zero-visit windows, and tied peak days in the collapsible daily visit table', async () => {
+    let scenario: 'empty' | 'zeros' | 'tied' = 'empty';
+    const client: ObservabilityStatsClient = {
+      async getAdminStats() {
+        if (scenario === 'empty') {
+          return makeStats({ daily_trend: [] });
+        }
+        if (scenario === 'zeros') {
+          return makeStats({
+            daily_trend: [{ day_utc: '2026-11-27', views: 0 }],
+          });
+        }
+        return makeStats({
+          daily_trend: [
+            { day_utc: '2026-11-26', views: 5 },
+            { day_utc: '2026-11-27', views: 10 },
+            { day_utc: '2026-11-28', views: 10 },
+          ],
+        });
+      },
+      async setPublicBadgesEnabled(enabled) {
+        return enabled;
+      },
+      async getPublicPageVisitCount() {
+        return null;
+      },
+    };
+
+    const c = document.createElement('div');
+    document.body.append(c);
+    const root = createRoot(c);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      c.remove();
+    });
+
+    const renderPanel = async () => {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/admin?tab=plugins']}>
+            <KinloomPluginProvider plugins={[]}>
+              <ObservabilityStatsProvider client={client} defaultWindow="30d" initialShowPublicBadges={true}>
+                <ObservabilityStatsPanel />
+              </ObservabilityStatsProvider>
+            </KinloomPluginProvider>
+          </MemoryRouter>
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    };
+
+    // Empty daily_trend renders empty-state message instead of an empty table
+    await renderPanel();
+    expect(c.textContent).toContain('No daily visit data recorded for this window yet.');
+    expect(c.querySelector('[data-testid="obs-daily-trend-table"]')).toBeNull();
+
+    // Zero-visit window renders 0.0% share and omits Peak day badge
+    scenario = 'zeros';
+    await act(async () => {
+      [...c.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh Stats'))?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(c.querySelector('details summary')?.textContent).toBe('View daily visit data table (1 day)');
+    const zeroTable = c.querySelector('[data-testid="obs-daily-trend-table"]');
+    expect(zeroTable?.textContent).toContain('2026-11-27');
+    expect(zeroTable?.textContent).toContain('0.0%');
+    expect(zeroTable?.textContent).not.toContain('Peak day');
+
+    // Tied peak days each receive a Peak day badge
+    scenario = 'tied';
+    await act(async () => {
+      [...c.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh Stats'))?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const tiedRows = [...c.querySelectorAll('[data-testid="obs-daily-trend-table"] tbody tr')];
+    expect(tiedRows).toHaveLength(3);
+    expect(tiedRows[0]?.textContent).not.toContain('Peak day');
+    expect(tiedRows[1]?.textContent).toContain('Peak day');
+    expect(tiedRows[1]?.textContent).toContain('40.0%');
+    expect(tiedRows[2]?.textContent).toContain('Peak day');
+    expect(tiedRows[2]?.textContent).toContain('40.0%');
   });
 });
