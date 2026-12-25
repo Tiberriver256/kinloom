@@ -8,8 +8,10 @@ import {
   type NarrativeAudioContextValue,
   type NarrativeAudioKind,
   type NarrativeAudioLabels,
+  NarrativeAudioTimeContext,
   type NarrativeAudioTrackMeta,
   useNarrativeAudio,
+  useNarrativeAudioTime,
 } from '../../context/NarrativeAudioContext.js';
 import { buildSafeMediaSessionArtwork, useMediaSession } from '../../hooks/useMediaSession.js';
 import { cx } from '../../lib/cx.js';
@@ -23,7 +25,7 @@ export type {
   NarrativeAudioLabels,
   NarrativeAudioTrackMeta,
 };
-export { useNarrativeAudio };
+export { NarrativeAudioTimeContext, useNarrativeAudio, useNarrativeAudioTime };
 
 const NARRATIVE_AUDIO_KIND_LABELS: Readonly<Record<NarrativeAudioKind, NarrativeAudioLabels>> = {
   biography: {
@@ -106,12 +108,20 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
+  const currentTimeRef = useRef(0);
   const [measuredDuration, setMeasuredDuration] = useState<number | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const pendingSeekRef = useRef<number | null>(null);
   const pendingMetadataSeekRef = useRef<number | null>(null);
 
   const duration = measuredDuration ?? activeTrack?.duration ?? 0;
+
+  const updateCurrentTime = useCallback((nextTime: number) => {
+    currentTimeRef.current = nextTime;
+    setCurrentTime(nextTime);
+  }, []);
+
+  const getCurrentTime = useCallback(() => currentTimeRef.current, []);
 
   const safePlay = useCallback((el: HTMLAudioElement) => {
     try {
@@ -162,7 +172,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
       const target = pendingSeekRef.current;
       pendingSeekRef.current = null;
       el.currentTime = target;
-      setCurrentTime(target);
+      updateCurrentTime(target);
       if (el.readyState >= 1) {
         pendingMetadataSeekRef.current = null;
       }
@@ -172,7 +182,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
     } else {
       safePause(el);
     }
-  }, [activeTrack, isPlaying, safePlay, safePause]);
+  }, [activeTrack, isPlaying, safePlay, safePause, updateCurrentTime]);
 
   const toggleTrack = useCallback(
     (track: ActiveNarrativeAudioTrack) => {
@@ -183,12 +193,12 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
       }
       setActiveTrack(track);
       setMeasuredDuration(track.duration);
-      setCurrentTime(0);
+      updateCurrentTime(0);
       pendingSeekRef.current = 0;
       pendingMetadataSeekRef.current = null;
       setIsPlaying(true);
     },
-    [activeTrack]
+    [activeTrack, updateCurrentTime]
   );
 
   const togglePlayPause = useCallback(() => {
@@ -202,12 +212,12 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
   const seek = useCallback(
     (seconds: number) => {
       const clamped = clampAudioSeekSeconds(seconds, duration);
-      setCurrentTime(clamped);
+      updateCurrentTime(clamped);
       if (audioRef.current) {
         audioRef.current.currentTime = clamped;
       }
     },
-    [duration]
+    [duration, updateCurrentTime]
   );
 
   const seekTrack = useCallback(
@@ -225,19 +235,19 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
       }
       setActiveTrack(track);
       setMeasuredDuration(track.duration);
-      setCurrentTime(clamped);
+      updateCurrentTime(clamped);
       pendingSeekRef.current = clamped;
       pendingMetadataSeekRef.current = clamped;
       setIsPlaying(autoPlay);
     },
-    [activeTrack, seek]
+    [activeTrack, seek, updateCurrentTime]
   );
 
   const skip = useCallback(
     (deltaSeconds: number) => {
-      seek(currentTime + deltaSeconds);
+      seek(currentTimeRef.current + deltaSeconds);
     },
-    [currentTime, seek]
+    [seek]
   );
 
   const cycleSpeed = useCallback(() => {
@@ -255,11 +265,11 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
     setIsPlaying(false);
     setPlaybackError(null);
     setActiveTrack(null);
-    setCurrentTime(0);
+    updateCurrentTime(0);
     setMeasuredDuration(null);
     pendingSeekRef.current = null;
     pendingMetadataSeekRef.current = null;
-  }, [safePause]);
+  }, [safePause, updateCurrentTime]);
 
   const archiveTitle = archiveData?.siteConfig.site.title || 'Kinloom';
   const mediaSessionArtwork = useMemo(
@@ -270,6 +280,33 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
         baseUrl: archiveData?.baseUrl,
       }),
     [activeTrack?.artworkUrl, activeTrack?.isLivingSubject, archiveData?.baseUrl]
+  );
+
+  const mediaSessionHandlers = useMemo(
+    () => ({
+      play: () => {
+        if (!activeTrack) {
+          return;
+        }
+        setPlaybackError(null);
+        setIsPlaying(true);
+      },
+      pause: () => {
+        setIsPlaying(false);
+      },
+      seekbackward: (details?: MediaSessionActionDetails) => {
+        skip(-(details?.seekOffset ?? 15));
+      },
+      seekforward: (details?: MediaSessionActionDetails) => {
+        skip(details?.seekOffset ?? 15);
+      },
+      seekto: (details?: MediaSessionActionDetails) => {
+        if (typeof details?.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+          seek(details.seekTime);
+        }
+      },
+    }),
+    [activeTrack, seek, skip]
   );
 
   useMediaSession({
@@ -285,29 +322,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
     duration,
     position: currentTime,
     playbackRate,
-    handlers: {
-      play: () => {
-        if (!activeTrack) {
-          return;
-        }
-        setPlaybackError(null);
-        setIsPlaying(true);
-      },
-      pause: () => {
-        setIsPlaying(false);
-      },
-      seekbackward: (details) => {
-        skip(-(details?.seekOffset ?? 15));
-      },
-      seekforward: (details) => {
-        skip(details?.seekOffset ?? 15);
-      },
-      seekto: (details) => {
-        if (typeof details?.seekTime === 'number' && Number.isFinite(details.seekTime)) {
-          seek(details.seekTime);
-        }
-      },
-    },
+    handlers: mediaSessionHandlers,
   });
 
   const ctxValue = useMemo<NarrativeAudioContextValue>(
@@ -315,9 +330,9 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
       activeTrack,
       isPlaying,
       playbackError,
-      currentTime,
       duration,
       playbackRate,
+      getCurrentTime,
       toggleTrack,
       togglePlayPause,
       seek,
@@ -330,9 +345,9 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
       activeTrack,
       isPlaying,
       playbackError,
-      currentTime,
       duration,
       playbackRate,
+      getCurrentTime,
       toggleTrack,
       togglePlayPause,
       seek,
@@ -345,43 +360,44 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
 
   return (
     <NarrativeAudioContext.Provider value={ctxValue}>
-      <NarrativeAudioUrlHydrator />
-      {children}
-      {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: persistent hidden audio element controlled by custom player buttons */}
-      <audio
-        ref={audioRef}
-        src={activeTrack?.src}
-        preload="metadata"
-        className={cx(audioPluginStyles, 'narrative-audio-hidden-el')}
-        aria-hidden="true"
-        onTimeUpdate={(event) => {
-          setCurrentTime(event.currentTarget.currentTime);
-        }}
-        onLoadedMetadata={(event) => {
-          setPlaybackError(null);
-          const d = event.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) {
-            setMeasuredDuration(d);
-          }
-          if (pendingMetadataSeekRef.current !== null) {
-            const rawTarget = pendingMetadataSeekRef.current;
-            pendingMetadataSeekRef.current = null;
-            const clamped = clampAudioSeekSeconds(rawTarget, d);
-            event.currentTarget.currentTime = clamped;
-            setCurrentTime(clamped);
-          }
-        }}
-        onCanPlay={() => {
-          setPlaybackError(null);
-        }}
-        onEnded={() => {
-          setIsPlaying(false);
-        }}
-        onError={() => {
-          setIsPlaying(false);
-          setPlaybackError(AUDIO_LOAD_ERROR_MESSAGE);
-        }}
-      />
+      <NarrativeAudioTimeContext.Provider value={currentTime}>
+        {children}
+        {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: persistent hidden audio element controlled by custom player buttons */}
+        <audio
+          ref={audioRef}
+          src={activeTrack?.src}
+          preload="metadata"
+          className={cx(audioPluginStyles, 'narrative-audio-hidden-el')}
+          aria-hidden="true"
+          onTimeUpdate={(event) => {
+            updateCurrentTime(event.currentTarget.currentTime);
+          }}
+          onLoadedMetadata={(event) => {
+            setPlaybackError(null);
+            const d = event.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) {
+              setMeasuredDuration(d);
+            }
+            if (pendingMetadataSeekRef.current !== null) {
+              const rawTarget = pendingMetadataSeekRef.current;
+              pendingMetadataSeekRef.current = null;
+              const clamped = clampAudioSeekSeconds(rawTarget, d);
+              event.currentTarget.currentTime = clamped;
+              updateCurrentTime(clamped);
+            }
+          }}
+          onCanPlay={() => {
+            setPlaybackError(null);
+          }}
+          onEnded={() => {
+            setIsPlaying(false);
+          }}
+          onError={() => {
+            setIsPlaying(false);
+            setPlaybackError(AUDIO_LOAD_ERROR_MESSAGE);
+          }}
+        />
+      </NarrativeAudioTimeContext.Provider>
     </NarrativeAudioContext.Provider>
   );
 };
@@ -408,12 +424,12 @@ const NarrativeAudioUrlHydratorInner: React.FC<NarrativeAudioUrlHydratorProps> =
     if (!seekTrack || !bundle) {
       return;
     }
-    const parsed = parseNarrativeAudioDeepLink(location.search);
-    if (!parsed) {
-      return;
-    }
     const routeKey = `${location.pathname}${location.search}`;
     if (lastHydratedKeyRef.current === routeKey) {
+      return;
+    }
+    const parsed = parseNarrativeAudioDeepLink(location.search);
+    if (!parsed) {
       return;
     }
     lastHydratedKeyRef.current = routeKey;

@@ -5,7 +5,7 @@ import {
   type PodcastEpisodeKind,
 } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyStateNotice, initialsOf, resolveAssetUrl } from '../components/Atoms.js';
 import atomStyles from '../components/Atoms.module.css';
@@ -165,83 +165,135 @@ interface EpisodeCardProps {
   readonly isActive: boolean;
   readonly shareFeedback: 'idle' | 'copied' | 'shared';
   readonly inlineFallbackSrc: string | null;
-  readonly onPlayToggle: () => void;
-  readonly onShare: () => void;
+  readonly onPlayToggle: (episode: PodcastEpisode) => void;
+  readonly onShare: (episode: PodcastEpisode) => void;
 }
 
-const PodcastEpisodeCard: React.FC<EpisodeCardProps> = ({
-  episode,
-  isPlaying,
-  isActive,
-  shareFeedback,
-  inlineFallbackSrc,
-  onPlayToggle,
-  onShare,
-}) => {
-  const durationLabel = episode.durationSeconds ? formatDurationSeconds(episode.durationSeconds) : null;
-  const playLabel = isPlaying ? 'Pause' : 'Play';
-  const shareLabel = shareFeedback === 'copied' ? 'Copied' : shareFeedback === 'shared' ? 'Shared' : 'Share';
+const PodcastEpisodeCard: React.FC<EpisodeCardProps> = memo(
+  ({ episode, isPlaying, isActive, shareFeedback, inlineFallbackSrc, onPlayToggle, onShare }) => {
+    const durationLabel = episode.durationSeconds ? formatDurationSeconds(episode.durationSeconds) : null;
+    const playLabel = isPlaying ? 'Pause' : 'Play';
+    const shareLabel =
+      shareFeedback === 'copied' ? 'Copied' : shareFeedback === 'shared' ? 'Shared' : 'Share';
 
-  return (
-    <li
-      className={joinClasses(
-        cx(styles, 'podcast-episode-card'),
-        isActive ? cx(styles, 'podcast-episode-card-active') : undefined
-      )}
-      data-testid={`podcast-episode-${episode.narrativeSlug}`}
-    >
-      <div className={cx(styles, 'podcast-episode-meta')}>
-        <span className={cx(styles, 'podcast-episode-kind')}>{KIND_LABELS[episode.kind]}</span>
-        {episode.author && <span>{episode.author}</span>}
-        {durationLabel && <span>{durationLabel}</span>}
+    return (
+      <li
+        className={joinClasses(
+          cx(styles, 'podcast-episode-card'),
+          isActive ? cx(styles, 'podcast-episode-card-active') : undefined
+        )}
+        data-testid={`podcast-episode-${episode.narrativeSlug}`}
+      >
+        <div className={cx(styles, 'podcast-episode-meta')}>
+          <span className={cx(styles, 'podcast-episode-kind')}>{KIND_LABELS[episode.kind]}</span>
+          {episode.author && <span>{episode.author}</span>}
+          {durationLabel && <span>{durationLabel}</span>}
+        </div>
+
+        <h2 className={cx(styles, 'podcast-episode-title')}>
+          <Link to={episode.canonicalPath} className={cx(styles, 'podcast-episode-link')}>
+            {episode.title}
+          </Link>
+        </h2>
+
+        {episode.description && <p className={cx(styles, 'podcast-episode-desc')}>{episode.description}</p>}
+
+        <div className={cx(styles, 'podcast-episode-actions')}>
+          <button
+            type="button"
+            className={cx(styles, 'podcast-play-btn')}
+            data-testid={`podcast-play-${episode.narrativeSlug}`}
+            aria-label={`${playLabel} ${episode.title}`}
+            aria-pressed={isPlaying}
+            onClick={() => {
+              onPlayToggle(episode);
+            }}
+          >
+            <TransportPlayPauseIcon playing={isPlaying} />
+            <span>{playLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            className={cx(styles, 'podcast-secondary-action')}
+            data-testid={`podcast-share-${episode.narrativeSlug}`}
+            aria-label={`${shareLabel} episode ${episode.title}`}
+            onClick={() => {
+              onShare(episode);
+            }}
+          >
+            <ShareLinkIcon />
+            <span>{shareLabel}</span>
+          </button>
+        </div>
+
+        {inlineFallbackSrc && (
+          <audio
+            controls
+            src={inlineFallbackSrc}
+            className={cx(styles, 'podcast-inline-audio')}
+            aria-label={`Audio player for ${episode.title}`}
+          >
+            <track kind="captions" />
+          </audio>
+        )}
+      </li>
+    );
+  }
+);
+PodcastEpisodeCard.displayName = 'PodcastEpisodeCard';
+
+interface PodcastPageHeaderProps {
+  readonly siteTitle: string;
+  readonly episodeCount: number | null;
+  readonly pageShareLabel: string;
+  readonly onOpenSubscribe: () => void;
+  readonly onSharePage: () => void;
+}
+
+const PodcastPageHeader: React.FC<PodcastPageHeaderProps> = ({
+  siteTitle,
+  episodeCount,
+  pageShareLabel,
+  onOpenSubscribe,
+  onSharePage,
+}) => (
+  <header
+    className={joinClasses(cx(atomStyles, 'folio-header axis-page-header'), cx(styles, 'podcast-header'))}
+  >
+    <div className={cx(styles, 'podcast-header-top')}>
+      <div>
+        <h1 className={cx(atomStyles, 'folio-title')}>Family Podcast</h1>
+        <p className={cx(atomStyles, 'folio-lead')}>
+          Narrated biographies and family stories from {siteTitle}.
+          {episodeCount !== null
+            ? ` ${episodeCount} ${episodeCount === 1 ? 'episode' : 'episodes'} available.`
+            : ''}
+        </p>
       </div>
-
-      <h2 className={cx(styles, 'podcast-episode-title')}>
-        <Link to={episode.canonicalPath} className={cx(styles, 'podcast-episode-link')}>
-          {episode.title}
-        </Link>
-      </h2>
-
-      {episode.description && <p className={cx(styles, 'podcast-episode-desc')}>{episode.description}</p>}
-
-      <div className={cx(styles, 'podcast-episode-actions')}>
+      <div className={cx(styles, 'podcast-header-actions')}>
         <button
           type="button"
-          className={cx(styles, 'podcast-play-btn')}
-          data-testid={`podcast-play-${episode.narrativeSlug}`}
-          aria-label={`${playLabel} ${episode.title}`}
-          aria-pressed={isPlaying}
-          onClick={onPlayToggle}
+          className={cx(styles, 'podcast-primary-action')}
+          data-testid="podcast-page-subscribe-btn"
+          onClick={onOpenSubscribe}
         >
-          <TransportPlayPauseIcon playing={isPlaying} />
-          <span>{playLabel}</span>
+          <PodcastSubscribeIcon />
+          <span>Subscribe to Podcast</span>
         </button>
-
         <button
           type="button"
           className={cx(styles, 'podcast-secondary-action')}
-          data-testid={`podcast-share-${episode.narrativeSlug}`}
-          aria-label={`${shareLabel} episode ${episode.title}`}
-          onClick={onShare}
+          data-testid="podcast-page-share-btn"
+          onClick={onSharePage}
         >
           <ShareLinkIcon />
-          <span>{shareLabel}</span>
+          <span>{pageShareLabel}</span>
         </button>
       </div>
-
-      {inlineFallbackSrc && (
-        <audio
-          controls
-          src={inlineFallbackSrc}
-          className={cx(styles, 'podcast-inline-audio')}
-          aria-label={`Audio player for ${episode.title}`}
-        >
-          <track kind="captions" />
-        </audio>
-      )}
-    </li>
-  );
-};
+    </div>
+  </header>
+);
 
 export const PodcastPage: React.FC = () => {
   const { siteConfig, bundle, baseUrl, loading, error, reloadArchive } = useArchiveData();
@@ -255,6 +307,11 @@ export const PodcastPage: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState('');
   const [fallbackEpisodeId, setFallbackEpisodeId] = useState<string | null>(null);
   const timerRef = useRef<number | null>(null);
+  const audioRef = useRef(audio);
+
+  useEffect(() => {
+    audioRef.current = audio;
+  }, [audio]);
 
   useEffect(() => {
     return () => {
@@ -301,7 +358,7 @@ export const PodcastPage: React.FC = () => {
     [episodes, selectedKind]
   );
 
-  const scheduleFeedbackClear = (clearFn: () => void): void => {
+  const scheduleFeedbackClear = useCallback((clearFn: () => void): void => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
     }
@@ -309,7 +366,7 @@ export const PodcastPage: React.FC = () => {
       timerRef.current = null;
       clearFn();
     }, 1800);
-  };
+  }, []);
 
   const handleSharePodcastPage = (): void => {
     const origin =
@@ -335,57 +392,65 @@ export const PodcastPage: React.FC = () => {
     });
   };
 
-  const handlePlayEpisode = (episode: PodcastEpisode): void => {
-    if (!audio) {
-      setFallbackEpisodeId((prev) => (prev === episode.narrativeId ? null : episode.narrativeId));
-      return;
-    }
-    const track = buildTrackForEpisode({
-      episode,
-      baseUrl,
-      editorNotesStart: notesStartByNarrativeId.get(episode.narrativeId) ?? null,
-      personSlug: extractPersonSlugFromCanonicalPath(episode.canonicalPath),
-    });
-    audio.toggleTrack(track);
-  };
-
-  const handleShareEpisode = (episode: PodcastEpisode): void => {
-    const origin =
-      typeof window !== 'undefined' && window.location.origin
-        ? window.location.origin
-        : 'https://archive.example.org';
-    const isThisActive = audio?.activeTrack?.narrativeId === episode.narrativeId;
-    const currentSec = isThisActive && audio ? audio.currentTime : 0;
-    const url = buildNarrativeAudioShareUrl({
-      track: {
-        narrativeId: episode.narrativeId,
-        narrativeSlug: episode.narrativeSlug,
-        personSlug: extractPersonSlugFromCanonicalPath(episode.canonicalPath),
-      },
-      currentTimeSeconds: currentSec,
-      origin,
-      pathname: episode.canonicalPath,
-      baseUrl,
-      canonicalPath: episode.canonicalPath,
-    });
-    void shareOrCopyLink({
-      title: `${episode.title} — ${siteConfig.site.title}`,
-      text: `Listen to ${episode.title} from ${siteConfig.site.title}.`,
-      url,
-    }).then((outcome) => {
-      if (outcome === 'copied' || outcome === 'shared') {
-        setEpisodeShareFeedback((prev) => ({ ...prev, [episode.narrativeId]: outcome }));
-        setStatusMessage(
-          outcome === 'shared'
-            ? `Shared episode link for ${episode.title}.`
-            : `Episode link copied for ${episode.title}.`
-        );
-        scheduleFeedbackClear(() => {
-          setEpisodeShareFeedback({});
-        });
+  const handlePlayEpisode = useCallback(
+    (episode: PodcastEpisode): void => {
+      const currentAudio = audioRef.current;
+      if (!currentAudio) {
+        setFallbackEpisodeId((prev) => (prev === episode.narrativeId ? null : episode.narrativeId));
+        return;
       }
-    });
-  };
+      const track = buildTrackForEpisode({
+        episode,
+        baseUrl,
+        editorNotesStart: notesStartByNarrativeId.get(episode.narrativeId) ?? null,
+        personSlug: extractPersonSlugFromCanonicalPath(episode.canonicalPath),
+      });
+      currentAudio.toggleTrack(track);
+    },
+    [baseUrl, notesStartByNarrativeId]
+  );
+
+  const handleShareEpisode = useCallback(
+    (episode: PodcastEpisode): void => {
+      const origin =
+        typeof window !== 'undefined' && window.location.origin
+          ? window.location.origin
+          : 'https://archive.example.org';
+      const currentAudio = audioRef.current;
+      const isThisActive = currentAudio?.activeTrack?.narrativeId === episode.narrativeId;
+      const currentSec = isThisActive && currentAudio ? currentAudio.getCurrentTime() : 0;
+      const url = buildNarrativeAudioShareUrl({
+        track: {
+          narrativeId: episode.narrativeId,
+          narrativeSlug: episode.narrativeSlug,
+          personSlug: extractPersonSlugFromCanonicalPath(episode.canonicalPath),
+        },
+        currentTimeSeconds: currentSec,
+        origin,
+        pathname: episode.canonicalPath,
+        baseUrl,
+        canonicalPath: episode.canonicalPath,
+      });
+      void shareOrCopyLink({
+        title: `${episode.title} — ${siteConfig.site.title}`,
+        text: `Listen to ${episode.title} from ${siteConfig.site.title}.`,
+        url,
+      }).then((outcome) => {
+        if (outcome === 'copied' || outcome === 'shared') {
+          setEpisodeShareFeedback((prev) => ({ ...prev, [episode.narrativeId]: outcome }));
+          setStatusMessage(
+            outcome === 'shared'
+              ? `Shared episode link for ${episode.title}.`
+              : `Episode link copied for ${episode.title}.`
+          );
+          scheduleFeedbackClear(() => {
+            setEpisodeShareFeedback({});
+          });
+        }
+      });
+    },
+    [baseUrl, scheduleFeedbackClear, siteConfig.site.title]
+  );
 
   const pageShareLabel =
     pageShareFeedback === 'copied'
@@ -398,46 +463,15 @@ export const PodcastPage: React.FC = () => {
     <div>
       <ExplorerTopBar />
       <main id="main-content" className={cx(styles, 'podcast-page')}>
-        <header
-          className={joinClasses(
-            cx(atomStyles, 'folio-header axis-page-header'),
-            cx(styles, 'podcast-header')
-          )}
-        >
-          <div className={cx(styles, 'podcast-header-top')}>
-            <div>
-              <h1 className={cx(atomStyles, 'folio-title')}>Family Podcast</h1>
-              <p className={cx(atomStyles, 'folio-lead')}>
-                Narrated biographies and family stories from {siteConfig.site.title}.
-                {bundle
-                  ? ` ${episodes.length} ${episodes.length === 1 ? 'episode' : 'episodes'} available.`
-                  : ''}
-              </p>
-            </div>
-            <div className={cx(styles, 'podcast-header-actions')}>
-              <button
-                type="button"
-                className={cx(styles, 'podcast-primary-action')}
-                data-testid="podcast-page-subscribe-btn"
-                onClick={() => {
-                  setSubscribeOpen(true);
-                }}
-              >
-                <PodcastSubscribeIcon />
-                <span>Subscribe to Podcast</span>
-              </button>
-              <button
-                type="button"
-                className={cx(styles, 'podcast-secondary-action')}
-                data-testid="podcast-page-share-btn"
-                onClick={handleSharePodcastPage}
-              >
-                <ShareLinkIcon />
-                <span>{pageShareLabel}</span>
-              </button>
-            </div>
-          </div>
-        </header>
+        <PodcastPageHeader
+          siteTitle={siteConfig.site.title}
+          episodeCount={bundle ? episodes.length : null}
+          pageShareLabel={pageShareLabel}
+          onOpenSubscribe={() => {
+            setSubscribeOpen(true);
+          }}
+          onSharePage={handleSharePodcastPage}
+        />
 
         {statusMessage && (
           <output aria-live="polite" className={cx(styles, 'podcast-status-live')}>
@@ -510,12 +544,8 @@ export const PodcastPage: React.FC = () => {
                   isActive={isActive}
                   shareFeedback={episodeShareFeedback[episode.narrativeId] ?? 'idle'}
                   inlineFallbackSrc={inlineFallbackSrc}
-                  onPlayToggle={() => {
-                    handlePlayEpisode(episode);
-                  }}
-                  onShare={() => {
-                    handleShareEpisode(episode);
-                  }}
+                  onPlayToggle={handlePlayEpisode}
+                  onShare={handleShareEpisode}
                 />
               );
             })}
