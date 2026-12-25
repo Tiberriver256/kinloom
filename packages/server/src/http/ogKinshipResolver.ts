@@ -9,6 +9,7 @@ import {
   isOgPersonRedacted,
   type KinloomSiteConfig,
   type KinshipEdge,
+  MAX_KINSHIP_OG_EDGES,
   type OgKinshipMetadataInput,
   type Person,
   partitionKinshipTopology,
@@ -17,8 +18,6 @@ import {
   storedRecordToEntityPayload,
 } from '@kinloom/core';
 import type { OgEntityStore } from './ogContentResolvers.js';
-
-const MAX_KINSHIP_OG_EDGES = 100_000;
 
 interface KinshipEdgeGraphStoreCache {
   readonly headRevisionId: number;
@@ -70,7 +69,10 @@ async function resolveConnectorRawPerson(
   fallbackSnapshot: ArchiveRawSnapshot | null
 ): Promise<RawPerson | null> {
   const record = await entityStore.getEntity('person', personId);
-  if (record && record.deleted_at === null) {
+  if (record) {
+    if (record.deleted_at !== null) {
+      return null;
+    }
     const parsed = safeParseEntityPayload('person', storedRecordToEntityPayload(record));
     return parsed.success ? parsed.data : null;
   }

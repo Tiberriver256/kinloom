@@ -18,6 +18,7 @@ import {
   getMediaPersonIds,
   type KinshipEdge,
   type LinkedNarrativeMetadataRow,
+  MAX_KINSHIP_OG_EDGES,
   type MediaItem,
   normalizeMediaReferencePath,
   type PrefetchedWriteContext,
@@ -1595,7 +1596,8 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         `SELECT from_person_id, to_person_id, relation
          FROM kinship_edges
          WHERE deleted_at IS NULL
-         ORDER BY from_person_id, to_person_id, relation`
+         ORDER BY from_person_id, to_person_id, relation
+         LIMIT ${MAX_KINSHIP_OG_EDGES + 1}`
       ),
       prepareD1Statement(this.db, HEAD_REV_SQL),
     ]);

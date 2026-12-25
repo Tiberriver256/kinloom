@@ -679,4 +679,79 @@ describe('edge-only kinship OG loader, revision cache, and caller deduplication'
     expect(r3?.connected).toBe(false);
     expect(loadEdgesSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('does not resurrect a soft-deleted connector from a stale fallbackSnapshot', async () => {
+    const parent = makePerson({
+      id: 'per_deleted_parent',
+      full_name: 'Sidney Jones',
+      birth_edtf: '1820',
+      death_edtf: '1890',
+    });
+    const childA = makePerson({
+      id: 'per_a',
+      full_name: 'Zhang Wei',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+    });
+    const childB = makePerson({
+      id: 'per_b',
+      full_name: 'Taylor Brown',
+      birth_edtf: '1852',
+      death_edtf: '1925',
+    });
+
+    const staleActiveRow = makeStoredPersonRow(parent, 10);
+    const softDeletedRow: StoredEntityRow = {
+      ...staleActiveRow,
+      current_revision_id: asRevisionId(11),
+      deleted_at: '2026-06-15T00:00:00Z',
+    };
+
+    const store: OgEntityStore = {
+      getEntity: async (entityType, entityId) => {
+        if (entityType === 'person' && entityId === parent.id) {
+          return softDeletedRow;
+        }
+        return null;
+      },
+      getLivingPersonIds: async () => new Set(),
+      loadActiveSnapshot: async () => ({
+        head_revision_id: asRevisionId(10),
+        entities: [staleActiveRow],
+        kinship: [
+          {
+            edge_id: 'e1',
+            edge: { from: childA.id, to: parent.id, relation: 'child' },
+            family_xref: null,
+            current_revision_id: asRevisionId(10),
+            deleted_at: null,
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+          {
+            edge_id: 'e2',
+            edge: { from: parent.id, to: childB.id, relation: 'parent' },
+            family_xref: null,
+            current_revision_id: asRevisionId(10),
+            deleted_at: null,
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+      }),
+    };
+
+    const summary = await resolveKinshipOgSummary({
+      fromPerson: childA,
+      toPerson: childB,
+      entityStore: store,
+      siteConfig: SITE_CONFIG,
+      refYear: 2026,
+    });
+
+    expect(summary).toMatchObject({
+      connected: true,
+      stepCount: 2,
+      commonAncestorName: null,
+      connectorKind: null,
+    });
+  });
 });

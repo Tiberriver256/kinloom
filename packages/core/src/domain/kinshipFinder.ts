@@ -1,6 +1,9 @@
 import { getCurrentReferenceYear } from '../clock.js';
 import type { ArchiveBundle, KinshipEdge, Person, Place } from '../schemas/entities.js';
 
+/** Maximum active kinship edges materialized for server-side OG kinship resolution. */
+export const MAX_KINSHIP_OG_EDGES = 100_000;
+
 export interface KinshipStep {
   fromId: string;
   toId: string;

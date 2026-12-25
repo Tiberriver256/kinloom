@@ -3,6 +3,7 @@ import {
   asRevisionId,
   entityLookupCompositeKey,
   entitySlugLookupCompositeKey,
+  MAX_KINSHIP_OG_EDGES,
 } from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
@@ -1408,6 +1409,7 @@ describe('D1EntityReadStore hardening and edge branches', () => {
       { from_person_id: 'per-zhang', to_person_id: 'per-sidney', relation: 'spouse' },
     ];
     let kinshipBatchCount = 0;
+    const kinshipStatements: RecordedStatement[] = [];
 
     const { db } = makeMockD1({
       first: (sql) => {
@@ -1420,6 +1422,7 @@ describe('D1EntityReadStore hardening and edge branches', () => {
         stmts.map((stmt) => {
           if (stmt.sql.includes('FROM kinship_edges')) {
             kinshipBatchCount += 1;
+            kinshipStatements.push(stmt);
             return { results: edgeRows };
           }
           if (stmt.sql.includes('MAX(revision_id)')) {
@@ -1445,6 +1448,8 @@ describe('D1EntityReadStore hardening and edge branches', () => {
       ],
     });
     expect(kinshipBatchCount).toBe(1);
+    expect(kinshipStatements[0]?.sql).toContain(`LIMIT ${MAX_KINSHIP_OG_EDGES + 1}`);
+    expect(kinshipStatements[0]?.args).toEqual([]);
 
     // Fresh per-request wrapper repo2 hits the D1Database WeakMap cache with 0 kinship_edges queries.
     const second = await repo2.loadActiveKinshipEdges?.();

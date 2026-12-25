@@ -230,9 +230,11 @@ export interface EntityReadStore {
    */
   getActiveEntityCounts?(): Promise<ActiveEntityCountsResult>;
   /**
-   * Loads active (non-deleted) kinship edges `(from, to, relation)` alongside the current
-   * `head_revision_id`, sorted deterministically by `(from, to, relation)` without reading the
-   * `entities` table.
+   * Loads up to `MAX_KINSHIP_OG_EDGES + 1` active (non-deleted) kinship edges
+   * `(from, to, relation)` alongside the current `head_revision_id`, sorted deterministically by
+   * `(from, to, relation)` without reading the `entities` table. Returning at most
+   * `MAX_KINSHIP_OG_EDGES + 1` rows prevents oversized graphs from materializing all rows before
+   * callers enforce `MAX_KINSHIP_OG_EDGES`.
    * Raw store output (unfiltered for living-person privacy; callers must enforce living-person
    * redaction on endpoints and any displayed connector people).
    */

@@ -23,6 +23,7 @@ import {
   isChangeKind,
   type KinshipEdge,
   type LinkedNarrativeMetadataRow,
+  MAX_KINSHIP_OG_EDGES,
   type MediaItem,
   type NonKinshipEntityType,
   normalizeMediaReferencePath,
@@ -499,7 +500,7 @@ export class InMemoryEntityAndMutationStore
 
     return {
       head_revision_id: await this.getHeadRevisionId(),
-      edges,
+      edges: edges.length > MAX_KINSHIP_OG_EDGES + 1 ? edges.slice(0, MAX_KINSHIP_OG_EDGES + 1) : edges,
     };
   }
 
