@@ -10,6 +10,7 @@ import {
   buildCanonicalRouteUrl,
   buildPersonJsonLd,
   buildPlaceJsonLd,
+  buildReadingDocumentJsonLd,
   buildRecipeJsonLd,
   buildRouteJsonLd,
   buildSitemapXml,
@@ -1228,5 +1229,73 @@ describe('Schema.org Article JSON-LD builders', () => {
     expect(undefEditionLd['name']).not.toContain('Unmarked Edition Leak');
     expect(undefEditionLd['datePublished']).toBeUndefined();
     expect(undefEditionLd['numberOfPages']).toBeUndefined();
+  });
+
+  it('emits DigitalDocument JSON-LD for public reading documents and falls back to WebSite when redacted', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const livingPattern = compileLivingNamePattern(['Sidney Jones']);
+
+    const docLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'evidence', read: 'src_census_1850', page: 1 },
+      canonicalUrl: 'https://archive.example.com/evidence/src_census_1850',
+      imageUrl: 'https://archive.example.com/og/evidence-src_census_1850.png',
+      readingDocument: {
+        sourceId: 'src_census_1850',
+        title: '1850 U.S. Federal Census — Springfield',
+        description: 'Dwelling 375: Alex Garcia, Age 41, Carpenter.',
+        author: 'U.S. Bureau of the Census',
+        provenance: 'NARA M432, Roll 127',
+        page: 1,
+        totalPages: 2,
+      },
+    });
+    expect(docLd['@type']).toBe('DigitalDocument');
+    expect(docLd['name']).toBe('1850 U.S. Federal Census — Springfield');
+    expect(docLd['identifier']).toBe('src_census_1850');
+    expect(docLd['url']).toBe('https://archive.example.com/evidence/src_census_1850');
+    expect(docLd['description']).toBe('Dwelling 375: Alex Garcia, Age 41, Carpenter.');
+    expect(docLd['image']).toBe('https://archive.example.com/og/evidence-src_census_1850.png');
+    expect(docLd['author']).toEqual({ '@type': 'Person', name: 'U.S. Bureau of the Census' });
+    expect(docLd['isPartOf']).toEqual({ '@type': 'WebSite', name: 'Alder Family Archive' });
+
+    // Living-name scrubbing and omitting Living author
+    const scrubbed = buildReadingDocumentJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/evidence/src_notes',
+      readingDocument: {
+        sourceId: 'src_notes',
+        title: 'Notes mentioning Sidney Jones',
+        description: 'Recorded by Sidney Jones',
+        author: 'Sidney Jones',
+        livingNamePattern: livingPattern,
+      },
+    });
+    expect(scrubbed).not.toBeNull();
+    expect(scrubbed?.['name']).not.toContain('Sidney Jones');
+    expect(scrubbed?.['description']).not.toContain('Sidney Jones');
+    expect(scrubbed?.['author']).toBeUndefined();
+
+    // Redacted reading document falls back to WebSite JSON-LD
+    const redactedFallback = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'evidence', read: 'src_living_linked' },
+      canonicalUrl: 'https://archive.example.com/evidence',
+      readingDocument: {
+        sourceId: 'src_living_linked',
+        title: 'Private Vital Record',
+        redacted: true,
+      },
+    });
+    expect(redactedFallback['@type']).toBe('WebSite');
+    expect(JSON.stringify(redactedFallback)).not.toContain('Private Vital Record');
+
+    // Missing readingDocument falls back to WebSite JSON-LD
+    const missingFallback = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'evidence', read: 'src_missing' },
+      canonicalUrl: 'https://archive.example.com/evidence',
+    });
+    expect(missingFallback['@type']).toBe('WebSite');
   });
 });

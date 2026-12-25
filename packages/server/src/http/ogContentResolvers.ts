@@ -26,6 +26,8 @@ import {
   safeParseEntityPayload,
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
+  sanitizeReadingPage,
+  sanitizeReadingSourceId,
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
@@ -34,8 +36,6 @@ import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent }
 
 const MAX_OG_QUERY_PARAM_LENGTH = 128;
 const SAFE_STORY_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
-const SAFE_READING_SOURCE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const SAFE_READING_PAGE_PATTERN = /^[1-9]\d{0,3}$/;
 const SAFE_YEAR_PATTERN = /^\d{1,4}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional stripping of ASCII control chars in query sanitization
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/g;
@@ -90,23 +90,11 @@ export function sanitizeOgEvidenceTab(raw: string | null | undefined): string | 
 }
 
 export function sanitizeOgReadingSourceId(raw: string | null | undefined): string | undefined {
-  const cleaned = sanitizeOgQueryValue(raw);
-  if (!cleaned || !SAFE_READING_SOURCE_ID_PATTERN.test(cleaned)) {
-    return undefined;
-  }
-  return cleaned;
+  return sanitizeReadingSourceId(raw);
 }
 
 export function sanitizeOgReadingPage(raw: string | number | null | undefined): number | undefined {
-  if (typeof raw === 'number') {
-    return Number.isInteger(raw) && raw >= 1 && raw <= 9999 ? raw : undefined;
-  }
-  const cleaned = sanitizeOgQueryValue(raw);
-  if (!cleaned || !SAFE_READING_PAGE_PATTERN.test(cleaned)) {
-    return undefined;
-  }
-  const parsed = Number.parseInt(cleaned, 10);
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 9999 ? parsed : undefined;
+  return sanitizeReadingPage(raw);
 }
 
 export function sanitizeOgBranchValue(
@@ -302,7 +290,7 @@ export async function resolveSafeReadingDocumentForOg(params: {
 
     const mappedEventIds = new Set<string>();
     for (const [eventId, sourcePages] of Object.entries(readings.event_page_map)) {
-      if (sourcePages && Object.prototype.hasOwnProperty.call(sourcePages, doc.source_id)) {
+      if (sourcePages && Object.hasOwn(sourcePages, doc.source_id)) {
         mappedEventIds.add(eventId);
       }
     }

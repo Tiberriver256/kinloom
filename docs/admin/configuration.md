@@ -340,7 +340,7 @@ The `dynamic-og` Worker bundle totals ~1.28 MiB gzipped (within the 3 MiB Cloudf
 <!-- kinloom-section id=static-prerender-config kind=configuration keywords=prerender-static,base-url,canonical-origin,github-pages,subpath,open-graph -->
 ## Configure static pre-rendering and GitHub Pages subpaths
 
-Static GitHub Pages archives use `kinloom prerender-static` after `vite build` to rewrite route `<head>` tags (`<title>`, `<meta name="description">`, `<link rel="canonical">`, Open Graph, Twitter, and XSS-safe Schema.org `<script type="application/ld+json">` tags built via `buildRouteJsonLd`) and rasterize `1200x630` PNG preview cards under `dist/og/`. `buildRouteJsonLd` emits `Person` JSON-LD for confirmed-deceased people, `Place` JSON-LD for public places, `Article` JSON-LD for public stories, `Recipe` JSON-LD for public heirloom recipes, and `WebSite` JSON-LD for directory routes or any redacted record.
+Static GitHub Pages archives use `kinloom prerender-static` after `vite build` to rewrite route `<head>` tags (`<title>`, `<meta name="description">`, `<link rel="canonical">`, Open Graph, Twitter, and XSS-safe Schema.org `<script type="application/ld+json">` tags built via `buildRouteJsonLd`) and rasterize `1200x630` PNG preview cards under `dist/og/`. `buildRouteJsonLd` emits `Person` JSON-LD for confirmed-deceased people, `Place` JSON-LD for public places, `Article` JSON-LD for public stories, `Recipe` JSON-LD for public heirloom recipes, `DigitalDocument` JSON-LD for public reading documents, and `WebSite` JSON-LD for directory routes or any redacted record.
 
 | Flag or variable | Default | Description |
 | --- | --- | --- |

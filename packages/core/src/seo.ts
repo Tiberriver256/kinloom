@@ -220,6 +220,34 @@ export interface BuildPodcastSeriesJsonLdOptions {
   readonly webFeedUrl?: string | undefined;
 }
 
+/**
+ * Pre-filtered archival reading document payload for Schema.org `DigitalDocument` JSON-LD.
+ * Living-person privacy filter: callers must redact living-linked documents before calling;
+ * `buildReadingDocumentJsonLd` also fails closed when `redacted === true`, omits `'Living'`
+ * authors, and scrubs names when `livingNamePattern` is supplied.
+ */
+export interface SeoReadingDocumentJsonLdInput {
+  readonly sourceId: string;
+  readonly title: string;
+  readonly description?: string | null | undefined;
+  readonly author?: string | null | undefined;
+  readonly provenance?: string | null | undefined;
+  readonly page?: number | null | undefined;
+  readonly pageLabel?: string | null | undefined;
+  readonly totalPages?: number | null | undefined;
+  /** Optional living-person name scrubber pattern applied defensively to text and author fields. */
+  readonly livingNamePattern?: RegExp | null | undefined;
+  /** True when the reading document was redacted for living-person privacy; forces `null` return. */
+  readonly redacted?: boolean | undefined;
+}
+
+export interface BuildReadingDocumentJsonLdOptions {
+  readonly readingDocument: SeoReadingDocumentJsonLdInput;
+  readonly canonicalUrl: string;
+  readonly siteConfig?: KinloomSiteConfig | null | undefined;
+  readonly imageUrl?: string | undefined;
+}
+
 export interface BuildRouteJsonLdOptions {
   readonly siteConfig?: KinloomSiteConfig | null | undefined;
   readonly route: SeoRouteDescriptor;
@@ -229,6 +257,7 @@ export interface BuildRouteJsonLdOptions {
   readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
   readonly story?: SeoStoryJsonLdInput | null | undefined;
   readonly book?: SeoBookJsonLdInput | null | undefined;
+  readonly readingDocument?: SeoReadingDocumentJsonLdInput | null | undefined;
   readonly podcastEpisodes?: readonly SeoPodcastEpisodeJsonLdInput[] | null | undefined;
   readonly podcastWebFeedUrl?: string | undefined;
   readonly privacyConfig?: Partial<PrivacyConfig> | undefined;
@@ -1141,16 +1170,72 @@ export function buildBookJsonLd(options: BuildBookJsonLdOptions): Record<string,
 }
 
 /**
+ * Builds a Schema.org `DigitalDocument` JSON-LD object for a public archival reading
+ * document route (`/evidence/<sourceId>`), or returns `null` when redacted or lacking a title.
+ *
+ * @remarks
+ * Living-person privacy filter: fails closed when `readingDocument.redacted === true`, omits
+ * `'Living'` authors, and scrubs living relatives' names from title, description, provenance,
+ * and author when `livingNamePattern` is supplied.
+ */
+export function buildReadingDocumentJsonLd(
+  options: BuildReadingDocumentJsonLdOptions
+): Record<string, unknown> | null {
+  const { readingDocument } = options;
+  if (readingDocument.redacted === true) {
+    return null;
+  }
+
+  const livingPattern = readingDocument.livingNamePattern ?? null;
+  const scrub = (value: string | null | undefined): string => {
+    const trimmed = value?.trim() ?? '';
+    if (!trimmed) {
+      return '';
+    }
+    return livingPattern ? scrubLivingNames(trimmed, livingPattern).trim() : trimmed;
+  };
+
+  const name = scrub(readingDocument.title);
+  if (!name) {
+    return null;
+  }
+
+  const identifier = readingDocument.sourceId.trim();
+  const description = scrub(readingDocument.description) || scrub(readingDocument.provenance);
+  const imageUrl = options.imageUrl?.trim() || '';
+  const rawAuthor = readingDocument.author?.trim() ?? '';
+  const authorName =
+    rawAuthor.length > 0 &&
+    rawAuthor.toLowerCase() !== 'living' &&
+    (!livingPattern || scrubLivingNames(rawAuthor, livingPattern) === rawAuthor)
+      ? rawAuthor
+      : '';
+  const siteTitle = options.siteConfig?.brand?.title?.trim() || options.siteConfig?.site.title?.trim() || '';
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'DigitalDocument',
+    name,
+    ...(identifier ? { identifier } : {}),
+    url: options.canonicalUrl,
+    ...(description ? { description } : {}),
+    ...(imageUrl ? { image: imageUrl } : {}),
+    ...(authorName ? { author: { '@type': 'Person', name: authorName } } : {}),
+    ...(siteTitle ? { isPartOf: { '@type': 'WebSite', name: siteTitle } } : {}),
+  };
+}
+
+/**
  * Builds route-appropriate Schema.org JSON-LD for public HTML routes (`/`, `/tree`,
  * `/map`, `/kinship`, deceased `/person/:slug`, `/place/:slug`, `/recipes/:slug`,
- * `/stories/:slug`, `/books`, and `/podcast`).
+ * `/stories/:slug`, `/evidence/:sourceId`, `/books`, and `/podcast`).
  *
  * @remarks
  * Living-person privacy filter: living or undated people without a death record never
  * produce `Person` JSON-LD (falling back to generic `WebSite` JSON-LD), are omitted
  * from `Recipe` `author` and `Article` `author`/`about` attribution, redacted
- * stories fall back to generic `WebSite` JSON-LD, private-edition book manifests
- * never emit manifest-specific fields, and `/podcast` emits `PodcastSeries`
+ * stories and reading documents fall back to generic `WebSite` JSON-LD, private-edition
+ * book manifests never emit manifest-specific fields, and `/podcast` emits `PodcastSeries`
  * only for public archives with eligible non-living episodes.
  */
 export function buildRouteJsonLd(options: BuildRouteJsonLdOptions): Record<string, unknown> {
@@ -1161,6 +1246,18 @@ export function buildRouteJsonLd(options: BuildRouteJsonLdOptions): Record<strin
       canonicalUrl: options.canonicalUrl,
       imageUrl: options.imageUrl,
     });
+  }
+
+  if (options.route.kind === 'evidence' && options.route.read && options.readingDocument) {
+    const readingJsonLd = buildReadingDocumentJsonLd({
+      readingDocument: options.readingDocument,
+      canonicalUrl: options.canonicalUrl,
+      siteConfig: options.siteConfig,
+      imageUrl: options.imageUrl,
+    });
+    if (readingJsonLd) {
+      return readingJsonLd;
+    }
   }
 
   if (options.route.kind === 'person' && options.person) {

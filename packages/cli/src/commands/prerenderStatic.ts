@@ -6,6 +6,7 @@ import {
   type BookPublishedManifest,
   BookPublishedManifestSchema,
   buildBookOgAndJsonLdFromManifest,
+  buildReadingDocumentPath,
   buildRouteJsonLd,
   buildSitemapXml,
   collectLivingEventMediaUrls,
@@ -52,6 +53,7 @@ import {
   resolveBrandSpec,
   resolveRouteOgMetadata,
   type SeoBookJsonLdInput,
+  type SeoReadingDocumentJsonLdInput,
   type SeoRecipeIngredientInput,
   type SeoRecipeJsonLdInput,
   type SeoRecipeStepInput,
@@ -59,6 +61,7 @@ import {
   type SeoStoryJsonLdInput,
   type SpecialtyStory,
   SpecialtyStorySchema,
+  sanitizeReadingSourceId,
   scrubLivingNames,
   serializeMilestonesToIcs,
   serializePodcastChaptersJson,
@@ -983,6 +986,7 @@ interface HtmlWriteJob {
   readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
   readonly story?: SeoStoryJsonLdInput | null | undefined;
   readonly book?: SeoBookJsonLdInput | null | undefined;
+  readonly readingDocument?: SeoReadingDocumentJsonLdInput | null | undefined;
 }
 
 interface OgRenderJob {
@@ -1110,6 +1114,7 @@ export async function runPrerenderStaticCommand(
       readonly recipe?: SeoRecipeJsonLdInput | null | undefined;
       readonly story?: SeoStoryJsonLdInput | null | undefined;
       readonly book?: SeoBookJsonLdInput | null | undefined;
+      readonly readingDocument?: SeoReadingDocumentJsonLdInput | null | undefined;
     }
   ): void => {
     const safeTarget = assertPathWithinDir(distDir, targetPath);
@@ -1124,6 +1129,7 @@ export async function runPrerenderStaticCommand(
       ...(entity?.recipe !== undefined ? { recipe: entity.recipe } : {}),
       ...(entity?.story !== undefined ? { story: entity.story } : {}),
       ...(entity?.book !== undefined ? { book: entity.book } : {}),
+      ...(entity?.readingDocument !== undefined ? { readingDocument: entity.readingDocument } : {}),
     });
   };
 
@@ -2032,6 +2038,7 @@ export async function runPrerenderStaticCommand(
       : null;
 
   // 5c. Public reading documents from data/readings.json (bounded: 1 canonical route + card per document)
+  const publicReadingRoutes: string[] = [];
   const readingsBundle = await loadStaticReadingsBundle(distDir, cwd);
   if (readingsBundle) {
     const readingDocs = Object.values(readingsBundle.documents).toSorted((a, b) =>
@@ -2043,6 +2050,9 @@ export async function runPrerenderStaticCommand(
         continue;
       }
       const safeSegment = assertSafeStaticRouteSegment(doc.source_id, 'reading');
+      if (!sanitizeReadingSourceId(safeSegment)) {
+        continue;
+      }
 
       const mappedEventIds = new Set<string>();
       for (const [eventId, sourcePages] of Object.entries(readingsBundle.event_page_map)) {
@@ -2149,12 +2159,25 @@ export async function runPrerenderStaticCommand(
         ...rawReadingMeta,
         imagePath: `/og/evidence-${encodeURIComponent(safeSegment)}.png`,
       };
+      const readingCanonicalPath = buildReadingDocumentPath({ sourceId: safeSegment });
+      const readingJsonLd: SeoReadingDocumentJsonLdInput = {
+        sourceId: doc.source_id,
+        title: safeTitle,
+        description: safeExcerpt || safeProvenance,
+        author: safeAuthor,
+        provenance: safeProvenance,
+        page: primaryPage.page,
+        pageLabel: safePageLabel,
+        totalPages: doc.pages.length,
+      };
       enqueueRouteHtml(
         path.join(distDir, 'evidence', safeSegment, 'index.html'),
-        `evidence/${safeSegment}`,
+        readingCanonicalPath.slice(1),
         readingRoute,
-        readingMeta
+        readingMeta,
+        { readingDocument: readingJsonLd }
       );
+      publicReadingRoutes.push(readingCanonicalPath);
       readingRoutesWritten += 1;
 
       const scanCandidate = primaryPage.image_url?.trim() || null;
@@ -2216,6 +2239,7 @@ export async function runPrerenderStaticCommand(
         recipe: job.recipe,
         story: job.story,
         book: job.book,
+        readingDocument: job.readingDocument,
         referenceYear,
         imageUrl: absoluteImageUrl,
       });
@@ -2255,6 +2279,7 @@ export async function runPrerenderStaticCommand(
       ...(shouldPrerenderRecipes ? ['/recipes'] : []),
       ...publicStorySlugs.map((slug) => `/stories/${encodeURIComponent(slug)}`),
       ...publicRecipeSlugs.map((slug) => `/recipes/${encodeURIComponent(slug)}`),
+      ...publicReadingRoutes,
     ];
     const sitemapXml = buildSitemapXml({
       siteConfig: effectiveSiteConfig,

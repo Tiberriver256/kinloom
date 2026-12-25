@@ -69,6 +69,8 @@ export * from './privacy.js';
 export * from './pwa.js';
 // Deterministic Zero-Dependency ISO/IEC 18004 QR Code SVG Renderer
 export * from './qrCodeSvg.js';
+// Shared Archival Reading Document Route Contract
+export * from './readingRoute.js';
 // Recent Changes Field Report Formatter & Duplicate Event Detector (UI-agnostic)
 export * from './recentChanges/fieldReportFormatter.js';
 // Residence Spans & Place Ancestor Graph
