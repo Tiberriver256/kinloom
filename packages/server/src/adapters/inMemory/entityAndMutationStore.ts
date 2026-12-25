@@ -1,6 +1,7 @@
 import {
   type ActiveEntitiesByTypesResult,
   type ActiveEntityCountsResult,
+  type ActiveKinshipEdgesResult,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
   type AtomicMutationStore,
@@ -22,6 +23,7 @@ import {
   isChangeKind,
   type KinshipEdge,
   type LinkedNarrativeMetadataRow,
+  MAX_KINSHIP_OG_EDGES,
   type MediaItem,
   type NonKinshipEntityType,
   normalizeMediaReferencePath,
@@ -523,6 +525,35 @@ export class InMemoryEntityAndMutationStore
       source,
       media,
       narrative,
+    };
+  }
+
+  async loadActiveKinshipEdges(): Promise<ActiveKinshipEdgesResult> {
+    const edges: KinshipEdge[] = [];
+    for (const row of this.kinship.values()) {
+      if (row.deleted_at === null) {
+        edges.push({
+          from: row.edge.from,
+          to: row.edge.to,
+          relation: row.edge.relation,
+        });
+      }
+    }
+    edges.sort((a, b) => {
+      const fromCmp = fastLocaleCompare(a.from, b.from);
+      if (fromCmp !== 0) {
+        return fromCmp;
+      }
+      const toCmp = fastLocaleCompare(a.to, b.to);
+      if (toCmp !== 0) {
+        return toCmp;
+      }
+      return fastLocaleCompare(a.relation, b.relation);
+    });
+
+    return {
+      head_revision_id: await this.getHeadRevisionId(),
+      edges: edges.length > MAX_KINSHIP_OG_EDGES + 1 ? edges.slice(0, MAX_KINSHIP_OG_EDGES + 1) : edges,
     };
   }
 

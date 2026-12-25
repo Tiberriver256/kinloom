@@ -4,7 +4,7 @@ import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { middleTruncateUrl } from '../components/shareHelpers.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
@@ -14,7 +14,7 @@ import notFoundStyles from './NotFoundPage.module.css';
 export const NotFoundPage: React.FC = () => {
   const location = useLocation();
   const { siteConfig } = useArchiveData();
-  const { openSearch } = useArchiveUi();
+  const { openSearch } = useArchiveUiActions();
   const fullMissingPath = `${location.pathname}${location.search}`;
   const displayMissingPath = middleTruncateUrl(fullMissingPath, 48);
 

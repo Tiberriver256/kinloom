@@ -103,6 +103,11 @@ export interface ActiveEntitiesByTypesResult {
   entities: readonly StoredEntityRow[];
 }
 
+export interface ActiveKinshipEdgesResult {
+  head_revision_id: RevisionId;
+  edges: readonly KinshipEdge[];
+}
+
 /**
  * Targeted lookup of active (non-deleted) `event`, `media`, and `narrative` rows linked to a
  * reading document `sourceId` or `mappedEventIds`, alongside a fail-closed flag indicating whether

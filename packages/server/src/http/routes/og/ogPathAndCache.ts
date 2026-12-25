@@ -6,6 +6,7 @@ import {
   type KinloomSiteConfig,
   LIGHTBOX_CALLOUT_QUERY_PARAM,
   type MediaStore,
+  type OgKinshipMetadataInput,
   type OgMediaMetadataInput,
   type OgReadingDocumentMetadataInput,
   type OgStoryMetadataInput,
@@ -66,6 +67,9 @@ export type ResolvedOgCardSvg = {
 export type PrefetchedOgEntities = {
   readonly person?: RawPerson | null | undefined;
   readonly place?: Place | null | undefined;
+  readonly fromPerson?: RawPerson | null | undefined;
+  readonly toPerson?: RawPerson | null | undefined;
+  readonly kinship?: OgKinshipMetadataInput | null | undefined;
   readonly story?: OgStoryMetadataInput | null | undefined;
   readonly recipe?: ResolvedPluginOgContent | null | undefined;
   readonly media?: OgMediaMetadataInput | null | undefined;
@@ -328,17 +332,19 @@ export function buildOgCacheKey(params: {
   readingsVersion?: string | undefined;
 }): string {
   const { parsed, headRev, siteConfig, effectiveSearchParams, referenceYear, readingsVersion } = params;
-  const brandHash = computeOgBrandConfigHash(siteConfig, referenceYear);
+  const brandHash = computeOgBrandConfigHash(siteConfig);
   const routeSegment =
     parsed.kind === 'person' || parsed.kind === 'place' || parsed.kind === 'media'
       ? `${parsed.kind}/${normalizeBoundedCacheSegment(parsed.id)}`
       : parsed.kind === 'story' || parsed.kind === 'recipe'
         ? `${parsed.kind}/${normalizeBoundedCacheSegment(parsed.slug)}`
         : parsed.kind;
+  const yearSuffix =
+    siteConfig.privacy.referenceYear === undefined && referenceYear !== undefined ? `-y${referenceYear}` : '';
   const queryHash = computeNormalizedOgQueryHash(parsed.kind, siteConfig, effectiveSearchParams);
   const querySuffix = queryHash ? `-${queryHash}` : '';
   const readingsSuffix = readingsVersion ? `-rv${normalizeBoundedCacheSegment(readingsVersion)}` : '';
-  return `og/v1/${routeSegment}/r${headRev}-${brandHash}${querySuffix}${readingsSuffix}.png`;
+  return `og/v1/${routeSegment}/r${headRev}-${brandHash}${yearSuffix}${querySuffix}${readingsSuffix}.png`;
 }
 
 export async function tryReadOgImageCache(

@@ -169,6 +169,9 @@ export async function authorizePrivateDynamicOgRequest(params: {
     prefetched: {
       person: resolved.person,
       place: resolved.place,
+      fromPerson: resolved.fromPerson,
+      toPerson: resolved.toPerson,
+      kinship: resolved.kinship,
       story: resolved.story,
       recipe: resolved.pluginRecipe,
       media: resolved.media,
@@ -244,6 +247,7 @@ export function createOgPreviewKeyRouteHandler(deps: OgPreviewKeyRouteHandlerDep
       plugins,
       ports,
       mode,
+      skipExpensiveEnrichment: true,
     });
 
     if (resolved.status === 'living') {

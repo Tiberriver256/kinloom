@@ -409,17 +409,17 @@ describe('useMediaSession and web audio player integrations', () => {
     await act(async () => {
       ms.handlers.get('seekforward')?.({ action: 'seekforward', seekOffset: 15 });
     });
-    expect(ctxHolder.current?.currentTime).toBe(15);
+    expect(ctxHolder.current?.getCurrentTime()).toBe(15);
 
     await act(async () => {
       ms.handlers.get('seekbackward')?.({ action: 'seekbackward', seekOffset: 10 });
     });
-    expect(ctxHolder.current?.currentTime).toBe(5);
+    expect(ctxHolder.current?.getCurrentTime()).toBe(5);
 
     await act(async () => {
       ms.handlers.get('seekto')?.({ action: 'seekto', seekTime: 90 });
     });
-    expect(ctxHolder.current?.currentTime).toBe(90);
+    expect(ctxHolder.current?.getCurrentTime()).toBe(90);
 
     await act(async () => {
       ms.handlers.get('pause')?.({ action: 'pause' });
