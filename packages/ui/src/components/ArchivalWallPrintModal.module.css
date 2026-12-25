@@ -578,6 +578,10 @@
 }
 
 .wall-print-action-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: var(--control-height-md);
   padding: 6px 14px;
   border-radius: var(--radius-control);
@@ -587,6 +591,7 @@
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
   transition:
@@ -612,6 +617,10 @@
 }
 
 .wall-print-action-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: var(--control-height-md);
   padding: 6px 12px;
   border-radius: var(--radius-control);
@@ -621,12 +630,17 @@
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
   transition:
     background-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
     color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
     transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wall-print-action-icon {
+  flex-shrink: 0;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -810,15 +824,20 @@
   .wall-print-actions {
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
+  }
+
+  .wall-print-action-primary {
+    grid-column: 1 / -1;
   }
 
   .wall-print-action-primary,
   .wall-print-action-secondary {
-    padding: 6px 6px;
+    padding: 6px 8px;
     text-align: center;
     justify-content: center;
+    white-space: normal;
   }
 }
 

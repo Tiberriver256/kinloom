@@ -1,31 +1,27 @@
-import type {
-  ArchivalWallPrintPalette,
-  ArchivalWallPrintPreset,
-  ArchivalWallPrintSize,
-  ArchiveBundle,
-  BranchConfig,
-} from '@kinloom/core';
+import type { ArchiveBundle, BranchConfig } from '@kinloom/core';
 import { getArchivalWallPrintPresetMeta, preparePrintArchive, renderArchivalWallPrint } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type SetURLSearchParams, useInRouterContext, useLocation, useSearchParams } from 'react-router-dom';
+import { useOptionalArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalArchiveUiState } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
+import { buildWallPrintDeepLinkPath } from '../lib/wallPrintUrlSync.js';
 import overlayStyles from '../styles/Overlays.module.css';
 import styles from './ArchivalWallPrintModal.module.css';
 import type { CanvasPanDirection } from './CanvasPanControls.js';
+import { ShareInviteModal } from './ShareInviteModal.js';
+import { useWallPrintConfigState } from './wallPrint/useWallPrintConfigState.js';
+import { useWallPrintExportActions } from './wallPrint/useWallPrintExportActions.js';
 import { WallPrintFooter } from './wallPrint/WallPrintFooter.js';
 import { WallPrintSidebar } from './wallPrint/WallPrintSidebar.js';
 import { WALL_PRINT_ZOOM_STEPS, WallPrintStage } from './wallPrint/WallPrintStage.js';
 import {
-  openWallPrintPdfWindow,
   preloadWallPrintFonts,
   REDACTED_NAME_RE,
-  rasterizeSvgToPng,
   resolveArchivalAssetUrl,
-  triggerBlobDownload,
   useWallPrintMediaInlining,
-  withWallPrintEmbeddedSvg,
 } from './wallPrint/wallPrintExport.js';
 
 export { resolveArchivalAssetUrl };
@@ -33,10 +29,11 @@ export { resolveArchivalAssetUrl };
 export interface ArchivalWallPrintModalProps {
   readonly open: boolean;
   readonly bundle: ArchiveBundle;
-  readonly familyName?: string;
-  readonly baseUrl?: string;
-  readonly branches?: readonly BranchConfig[];
-  readonly initialFocalPersonId?: string | null;
+  readonly familyName?: string | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly branches?: readonly BranchConfig[] | undefined;
+  readonly initialFocalPersonId?: string | null | undefined;
+  readonly shareIsLiving?: boolean | undefined;
   readonly onClose: () => void;
 }
 
@@ -206,49 +203,85 @@ function useWallPrintViewport(onResetAnnounce?: () => void, singleKeyShortcutsEn
   };
 }
 
-export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
+interface ArchivalWallPrintModalInnerProps extends ArchivalWallPrintModalProps {
+  readonly searchParams?: URLSearchParams | undefined;
+  readonly setSearchParams?: SetURLSearchParams | undefined;
+  readonly pathname?: string | undefined;
+}
+
+const ArchivalWallPrintModalInner: React.FC<ArchivalWallPrintModalInnerProps> = ({
   open,
   bundle,
   familyName,
   baseUrl,
   branches = EMPTY_BRANCHES,
   initialFocalPersonId = null,
+  shareIsLiving = false,
+  searchParams,
+  setSearchParams,
+  pathname,
   onClose,
 }) => {
   const titleId = useId();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [preset, setPreset] = useState<ArchivalWallPrintPreset>('spacetime-tapestry');
-  const [palette, setPalette] = useState<ArchivalWallPrintPalette>('parchment');
-  const [size, setSize] = useState<ArchivalWallPrintSize>('48x30');
-  const [focalPersonId, setFocalPersonId] = useState<string>(initialFocalPersonId ?? '');
-  const [includePortraits, setIncludePortraits] = useState<boolean>(true);
-  const [includeEvents, setIncludeEvents] = useState<boolean>(true);
-  const [exportStatus, setExportStatus] = useState<string>('');
-  const [exportingPng, setExportingPng] = useState<boolean>(false);
+  const archiveData = useOptionalArchiveData();
+  const [shareLinkOpen, setShareLinkOpen] = useState<boolean>(false);
 
   const singleKeyShortcutsEnabled = useOptionalArchiveUiState()?.singleKeyShortcutsEnabled ?? true;
 
+  const eligibleFocalOptions = useMemo(
+    () =>
+      bundle.people
+        .filter((p) => !p.is_living && !REDACTED_NAME_RE.test(p.full_name.trim()))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
+    [bundle.people]
+  );
+
+  const eligibleFocalIds = useMemo(
+    () => new Set(eligibleFocalOptions.map((person) => person.id)),
+    [eligibleFocalOptions]
+  );
+
+  const branchLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const b of branches) {
+      map[b.id.toLowerCase()] = b.label;
+    }
+    return map;
+  }, [branches]);
+
+  const setExportStatusRef = useRef<((status: string) => void) | null>(null);
   const announceViewportReset = useCallback((): void => {
-    setExportStatus('Preview zoom and pan reset.');
+    setExportStatusRef.current?.('Preview zoom and pan reset.');
+  }, []);
+
+  const clearFeedback = useCallback((): void => {
+    setExportStatusRef.current?.('');
+    setShareLinkOpen(false);
   }, []);
 
   const viewport = useWallPrintViewport(announceViewportReset, singleKeyShortcutsEnabled);
   const dialogRef = useDialogFocusTrap({ open, onClose, initialFocusRef: closeBtnRef });
 
-  const [prevOpen, setPrevOpen] = useState(open);
-  const [prevInitialFocalPersonId, setPrevInitialFocalPersonId] = useState(initialFocalPersonId);
-  if (open !== prevOpen || initialFocalPersonId !== prevInitialFocalPersonId) {
-    setPrevOpen(open);
-    setPrevInitialFocalPersonId(initialFocalPersonId);
-    if (open) {
-      setExportStatus('');
-      viewport.resetViewport();
-      if (initialFocalPersonId) {
-        setFocalPersonId(initialFocalPersonId);
-      }
-    }
-  }
+  const {
+    config,
+    selectPreset,
+    selectPalette,
+    selectSize,
+    selectFocalPerson,
+    togglePortraits,
+    toggleEvents,
+  } = useWallPrintConfigState({
+    open,
+    eligibleFocalIds,
+    initialFocalPersonId,
+    searchParams,
+    setSearchParams,
+    onResetFeedback: clearFeedback,
+    onResetViewport: viewport.resetViewport,
+  });
 
+  const { preset, palette, size, focalPersonId, includePortraits, includeEvents } = config;
   const { portraitDataUris, placePhotoDataUris, inliningMedia } = useWallPrintMediaInlining({
     open,
     includePortraits,
@@ -262,24 +295,7 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     }
   }, [open]);
 
-  const branchLabels = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const b of branches) {
-      map[b.id.toLowerCase()] = b.label;
-    }
-    return map;
-  }, [branches]);
-
-  const eligibleFocalOptions = useMemo(
-    () =>
-      bundle.people
-        .filter((p) => !p.is_living && !REDACTED_NAME_RE.test(p.full_name.trim()))
-        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
-    [bundle.people]
-  );
-
   const activePresetMeta = useMemo(() => getArchivalWallPrintPresetMeta(preset), [preset]);
-
   const preparedArchive = useMemo(() => {
     if (!open) {
       return null;
@@ -314,166 +330,154 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     return renderArchivalWallPrint(bundle, { preset, palette, size, preparedArchive });
   }, [open, bundle, preset, palette, size, preparedArchive]);
 
-  const handleSelectPreset = useCallback(
-    (nextPreset: ArchivalWallPrintPreset): void => {
-      const meta = getArchivalWallPrintPresetMeta(nextPreset);
-      setPreset(nextPreset);
-      setSize(meta.recommendedSize);
-      setPalette(meta.defaultPalette);
-      viewport.resetViewport();
-      setExportStatus('');
-    },
-    [viewport.resetViewport]
-  );
+  const exports = useWallPrintExportActions({ printResult, activePresetMeta, familyName });
+  useEffect(() => {
+    setExportStatusRef.current = exports.setExportStatus;
+  }, [exports.setExportStatus]);
 
-  const buildExportFilename = useCallback(
-    (ext: 'svg' | 'png'): string => {
-      if (!printResult) {
-        return `kinloom-wall-print.${ext}`;
-      }
-      const paletteSuffix =
-        printResult.palette === activePresetMeta.defaultPalette ? '' : `-${printResult.palette}`;
-      return `kinloom-${printResult.preset}${paletteSuffix}-${printResult.physicalSize}.${ext}`;
-    },
-    [printResult, activePresetMeta.defaultPalette]
-  );
+  const handleOpenShareStudioLink = useCallback((): void => {
+    setShareLinkOpen(true);
+  }, []);
 
-  const handleDownloadSvg = useCallback((): void => {
-    if (!printResult) {
-      return;
-    }
-    const filename = buildExportFilename('svg');
-    const physicalSizeLabel = printResult.physicalSizeLabel;
-    withWallPrintEmbeddedSvg(printResult.svg, (embeddedSvg) => {
-      triggerBlobDownload(new Blob([embeddedSvg], { type: 'image/svg+xml;charset=utf-8' }), filename);
-      setExportStatus(`Downloaded ${filename} (${physicalSizeLabel}).`);
-    });
-  }, [printResult, buildExportFilename]);
-
-  const handleDownloadPng = useCallback((): void => {
-    if (!printResult || exportingPng) {
-      return;
-    }
-    setExportingPng(true);
-    setExportStatus('Rendering high-resolution PNG…');
-    const { widthPx, heightPx } = printResult;
-    const filename = buildExportFilename('png');
-    withWallPrintEmbeddedSvg(printResult.svg, (embeddedSvg) => {
-      rasterizeSvgToPng({
-        svg: embeddedSvg,
-        widthPx,
-        heightPx,
-        filename,
-        onFinish: (status) => {
-          setExportingPng(false);
-          setExportStatus(status);
-        },
-      });
-    });
-  }, [printResult, exportingPng, buildExportFilename]);
-
-  const handlePrintPdf = useCallback((): void => {
-    if (printResult) {
-      setExportStatus(openWallPrintPdfWindow(printResult));
-    }
-  }, [printResult]);
+  const shareTargetPath = useMemo(() => {
+    const resolvedPathname = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '/tree');
+    const resolvedSearch =
+      searchParams !== undefined
+        ? searchParams.toString()
+        : typeof window !== 'undefined'
+          ? window.location.search
+          : '';
+    return buildWallPrintDeepLinkPath(resolvedPathname, resolvedSearch, config);
+  }, [pathname, searchParams, config]);
 
   if (!open || !printResult) {
     return null;
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      open
-      className={`${cx(overlayStyles, 'lightbox-backdrop')} ${cx(styles, 'wall-print-backdrop')}`}
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onKeyDown={viewport.handleDialogKeyDown}
-    >
-      <button
-        type="button"
-        className={cx(overlayStyles, 'lightbox-backdrop-close')}
-        aria-label="Close archival wall prints dialog"
-        onClick={onClose}
-      />
-
-      <div className={cx(styles, 'wall-print-card')}>
-        <div className={cx(styles, 'wall-print-header')}>
-          <div className={cx(styles, 'wall-print-header-copy')}>
-            <span className={cx(styles, 'wall-print-eyebrow')}>
-              Archival Wall Prints
-              <span className={cx(styles, 'wall-print-eyebrow-inspiration')}>
-                {' '}
-                · {activePresetMeta.historicalInspiration}
-              </span>
-            </span>
-            <h2 id={titleId} className={cx(styles, 'wall-print-title')}>
-              {activePresetMeta.title}
-            </h2>
-          </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            className={cx(styles, 'wall-print-close-btn')}
-            onClick={onClose}
-          >
-            Close
-          </button>
-        </div>
-
-        <div className={cx(styles, 'wall-print-body')}>
-          <WallPrintSidebar
-            preset={preset}
-            palette={palette}
-            size={size}
-            focalPersonId={focalPersonId}
-            eligibleFocalOptions={eligibleFocalOptions}
-            includePortraits={includePortraits}
-            includeEvents={includeEvents}
-            onSelectPreset={handleSelectPreset}
-            onSelectPalette={(nextPalette) => {
-              setPalette(nextPalette);
-              setExportStatus('');
-            }}
-            onSelectSize={(nextSize) => {
-              setSize(nextSize);
-              setExportStatus('');
-            }}
-            onSelectFocalPerson={(nextId) => {
-              setFocalPersonId(nextId);
-              setExportStatus('');
-            }}
-            onTogglePortraits={setIncludePortraits}
-            onToggleEvents={setIncludeEvents}
-          />
-
-          <WallPrintStage
-            printResult={printResult}
-            zoomIndex={viewport.zoomIndex}
-            zoom={viewport.zoom}
-            pan={viewport.pan}
-            isDragging={viewport.isDragging}
-            onZoomOut={viewport.handleZoomOut}
-            onZoomIn={viewport.handleZoomIn}
-            onResetZoom={viewport.handleResetZoom}
-            onPan={viewport.handlePanStep}
-            onPointerDown={viewport.handlePointerDown}
-            onPointerMove={viewport.handlePointerMove}
-            onPointerEnd={viewport.handlePointerEnd}
-          />
-        </div>
-
-        <WallPrintFooter
-          exportStatus={exportStatus}
-          inliningMedia={inliningMedia}
-          exportingPng={exportingPng}
-          printResult={printResult}
-          onDownloadSvg={handleDownloadSvg}
-          onDownloadPng={handleDownloadPng}
-          onPrintPdf={handlePrintPdf}
+    <>
+      <dialog
+        ref={dialogRef}
+        open
+        className={`${cx(overlayStyles, 'lightbox-backdrop')} ${cx(styles, 'wall-print-backdrop')}`}
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onKeyDown={viewport.handleDialogKeyDown}
+      >
+        <button
+          type="button"
+          className={cx(overlayStyles, 'lightbox-backdrop-close')}
+          aria-label="Close archival wall prints dialog"
+          onClick={onClose}
         />
-      </div>
-    </dialog>
+
+        <div className={cx(styles, 'wall-print-card')}>
+          <div className={cx(styles, 'wall-print-header')}>
+            <div className={cx(styles, 'wall-print-header-copy')}>
+              <span className={cx(styles, 'wall-print-eyebrow')}>
+                Archival Wall Prints
+                <span className={cx(styles, 'wall-print-eyebrow-inspiration')}>
+                  {' '}
+                  · {activePresetMeta.historicalInspiration}
+                </span>
+              </span>
+              <h2 id={titleId} className={cx(styles, 'wall-print-title')}>
+                {activePresetMeta.title}
+              </h2>
+            </div>
+            <button
+              ref={closeBtnRef}
+              type="button"
+              className={cx(styles, 'wall-print-close-btn')}
+              onClick={onClose}
+            >
+              Close
+            </button>
+          </div>
+
+          <div className={cx(styles, 'wall-print-body')}>
+            <WallPrintSidebar
+              preset={preset}
+              palette={palette}
+              size={size}
+              focalPersonId={focalPersonId}
+              eligibleFocalOptions={eligibleFocalOptions}
+              includePortraits={includePortraits}
+              includeEvents={includeEvents}
+              onSelectPreset={selectPreset}
+              onSelectPalette={selectPalette}
+              onSelectSize={selectSize}
+              onSelectFocalPerson={selectFocalPerson}
+              onTogglePortraits={togglePortraits}
+              onToggleEvents={toggleEvents}
+            />
+
+            <WallPrintStage
+              printResult={printResult}
+              zoomIndex={viewport.zoomIndex}
+              zoom={viewport.zoom}
+              pan={viewport.pan}
+              isDragging={viewport.isDragging}
+              onZoomOut={viewport.handleZoomOut}
+              onZoomIn={viewport.handleZoomIn}
+              onResetZoom={viewport.handleResetZoom}
+              onPan={viewport.handlePanStep}
+              onPointerDown={viewport.handlePointerDown}
+              onPointerMove={viewport.handlePointerMove}
+              onPointerEnd={viewport.handlePointerEnd}
+            />
+          </div>
+
+          <WallPrintFooter
+            exportStatus={exports.exportStatus}
+            inliningMedia={inliningMedia}
+            exportingPng={exports.exportingPng}
+            sharingPng={exports.sharingPng}
+            printResult={printResult}
+            onSharePosterImage={exports.handleSharePosterImage}
+            onShareStudioLink={archiveData ? handleOpenShareStudioLink : undefined}
+            onDownloadSvg={exports.handleDownloadSvg}
+            onDownloadPng={exports.handleDownloadPng}
+            onPrintPdf={exports.handlePrintPdf}
+          />
+        </div>
+      </dialog>
+
+      {archiveData && (
+        <ShareInviteModal
+          open={shareLinkOpen}
+          onClose={() => {
+            setShareLinkOpen(false);
+          }}
+          mode="page"
+          shareKind="print"
+          targetPath={shareTargetPath}
+          pageTitle={shareIsLiving ? undefined : activePresetMeta.title}
+          isLiving={shareIsLiving}
+          portalToBody={true}
+        />
+      )}
+    </>
   );
+};
+
+const ArchivalWallPrintModalWithRouter: React.FC<ArchivalWallPrintModalProps> = (props) => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  return (
+    <ArchivalWallPrintModalInner
+      {...props}
+      searchParams={searchParams}
+      setSearchParams={setSearchParams}
+      pathname={location.pathname}
+    />
+  );
+};
+
+export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = (props) => {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <ArchivalWallPrintModalWithRouter {...props} />;
+  }
+  return <ArchivalWallPrintModalInner {...props} />;
 };

@@ -441,6 +441,7 @@ export const PersonPage: React.FC = () => {
               baseUrl={baseUrl}
               branches={siteConfig.branches}
               initialFocalPersonId={person.id}
+              shareIsLiving={person.is_living || isRedactedPerson}
               onClose={() => {
                 ui.setWallPrintOpen(false);
               }}

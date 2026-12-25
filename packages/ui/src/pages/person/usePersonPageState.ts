@@ -35,6 +35,11 @@ import {
 } from '../../lib/lightboxUrlSync.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import {
+  clearWallPrintSearchParams,
+  isWallPrintOpenInSearchParams,
+  openWallPrintSearchParams,
+} from '../../lib/wallPrintUrlSync.js';
+import {
   buildImmediateFamily,
   buildTimelineScrubberTicks,
   collectPersonMedia,
@@ -151,7 +156,7 @@ export function usePersonUiState(
     undefined
   );
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [wallPrintOpen, setWallPrintOpen] = useState(false);
+  const wallPrintOpen = isWallPrintOpenInSearchParams(searchParams);
   const [relativeModal, setRelativeModal] = useState<RelativeCreateContext | null>(null);
   const [prevObservedUrlKey, setPrevObservedUrlKey] = useState<string | null>(null);
   const [pendingSelfUrlKey, setPendingSelfUrlKey] = useState<string | null>(null);
@@ -172,7 +177,6 @@ export function usePersonUiState(
     setExpandedSourceNarrativeIds(new Set());
     setWikiTab('read');
     setEditInitialSection(undefined);
-    setWallPrintOpen(false);
     setRelativeModal(null);
   }
 
@@ -241,6 +245,17 @@ export function usePersonUiState(
       syncLightboxUrl(media.id, calloutKey);
     },
     [lightbox, personMedia, syncLightboxUrl]
+  );
+
+  const setWallPrintOpen = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) {
+        setSearchParams((prev) => openWallPrintSearchParams(prev), { replace: false });
+      } else {
+        setSearchParams((prev) => clearWallPrintSearchParams(prev), { replace: true });
+      }
+    },
+    [setSearchParams]
   );
 
   const toggleNarrativeBody = useCallback((narrativeId: string) => {

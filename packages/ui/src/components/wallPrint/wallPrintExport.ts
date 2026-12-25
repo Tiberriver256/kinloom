@@ -272,12 +272,16 @@ export function useWallPrintMediaInlining(params: {
   }, [mediaAssetEntries, mediaStore, mediaStoreVersion]);
 }
 
-export function rasterizeSvgToPng(params: {
+function isAbortError(err: unknown): boolean {
+  return err !== null && typeof err === 'object' && 'name' in err && err.name === 'AbortError';
+}
+
+function rasterizeSvgToPngBlob(params: {
   readonly svg: string;
   readonly widthPx: number;
   readonly heightPx: number;
-  readonly filename: string;
-  readonly onFinish: (status: string) => void;
+  readonly onBlob: (pngBlob: Blob, widthPx: number, heightPx: number) => void;
+  readonly onError: (status: string) => void;
 }): void {
   const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(params.svg)}`;
   const img = new Image();
@@ -289,28 +293,105 @@ export function rasterizeSvgToPng(params: {
       canvas.height = params.heightPx;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        params.onFinish('Canvas rendering is unavailable in this browser.');
+        params.onError('Canvas rendering is unavailable in this browser.');
         return;
       }
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       canvas.toBlob((pngBlob) => {
         if (pngBlob) {
-          triggerBlobDownload(pngBlob, params.filename);
-          params.onFinish(`Downloaded ${params.filename} (${canvas.width} × ${canvas.height}\u00A0px).`);
+          params.onBlob(pngBlob, canvas.width, canvas.height);
         } else {
-          params.onFinish('Unable to encode PNG image.');
+          params.onError('Unable to encode PNG image.');
         }
       }, 'image/png');
     } catch {
-      params.onFinish('PNG export failed due to browser image security restrictions.');
+      params.onError('PNG export failed due to browser image security restrictions.');
     }
   };
 
   img.onerror = (): void => {
-    params.onFinish('Unable to rasterize SVG to PNG.');
+    params.onError('Unable to rasterize SVG to PNG.');
   };
 
   img.src = svgDataUrl;
+}
+
+export function rasterizeSvgToPng(params: {
+  readonly svg: string;
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly filename: string;
+  readonly onFinish: (status: string) => void;
+}): void {
+  rasterizeSvgToPngBlob({
+    svg: params.svg,
+    widthPx: params.widthPx,
+    heightPx: params.heightPx,
+    onBlob: (pngBlob, widthPx, heightPx) => {
+      triggerBlobDownload(pngBlob, params.filename);
+      params.onFinish(`Downloaded ${params.filename} (${widthPx} × ${heightPx}\u00A0px).`);
+    },
+    onError: params.onFinish,
+  });
+}
+
+async function tryNativeSharePngFile(
+  pngBlob: Blob,
+  filename: string,
+  title: string
+): Promise<'shared' | 'cancelled' | 'unsupported'> {
+  if (
+    typeof File !== 'function' ||
+    typeof navigator === 'undefined' ||
+    typeof navigator.share !== 'function' ||
+    typeof navigator.canShare !== 'function'
+  ) {
+    return 'unsupported';
+  }
+  const pngFile = new File([pngBlob], filename, { type: 'image/png' });
+  const shareData: ShareData = { title, files: [pngFile] };
+  try {
+    if (!navigator.canShare(shareData)) {
+      return 'unsupported';
+    }
+    await navigator.share(shareData);
+    return 'shared';
+  } catch (err) {
+    if (isAbortError(err)) {
+      return 'cancelled';
+    }
+    return 'unsupported';
+  }
+}
+
+export function shareOrDownloadWallPrintPng(params: {
+  readonly svg: string;
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly filename: string;
+  readonly title: string;
+  readonly onFinish: (status: string) => void;
+}): void {
+  rasterizeSvgToPngBlob({
+    svg: params.svg,
+    widthPx: params.widthPx,
+    heightPx: params.heightPx,
+    onBlob: (pngBlob) => {
+      void tryNativeSharePngFile(pngBlob, params.filename, params.title).then((outcome) => {
+        if (outcome === 'shared') {
+          params.onFinish(`Shared ${params.filename}.`);
+          return;
+        }
+        if (outcome === 'cancelled') {
+          params.onFinish('');
+          return;
+        }
+        triggerBlobDownload(pngBlob, params.filename);
+        params.onFinish(`Native image sharing is unavailable here — downloaded ${params.filename}.`);
+      });
+    },
+    onError: params.onFinish,
+  });
 }
 
 function triggerPrintAfterFontsReady(printWin: Window, timeoutMs: number): void {

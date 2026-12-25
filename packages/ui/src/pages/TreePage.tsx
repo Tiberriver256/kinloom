@@ -14,6 +14,11 @@ import { cx, joinClasses } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
 import { KINSHIP_LOOM_ZOOM_THRESHOLD } from '../lib/tree/kinshipLoomModel.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
+import {
+  clearWallPrintSearchParams,
+  isWallPrintOpenInSearchParams,
+  openWallPrintSearchParams,
+} from '../lib/wallPrintUrlSync.js';
 import treePageStyles from './TreePage.module.css';
 import { TreeLoadingSkeleton } from './tree/TreeLoadingSkeleton.js';
 import { TreeSurfaceViewport } from './tree/TreeSurfaceViewport.js';
@@ -54,6 +59,7 @@ function TreePageOverlays({
   baseUrl,
   branches,
   initialFocalPersonId,
+  shareIsLiving,
   onCloseCreatePerson,
   onCloseWallPrint,
 }: {
@@ -64,6 +70,7 @@ function TreePageOverlays({
   readonly baseUrl: string;
   readonly branches: ReturnType<typeof useArchiveData>['siteConfig']['branches'];
   readonly initialFocalPersonId: string | null;
+  readonly shareIsLiving: boolean;
   readonly onCloseCreatePerson: () => void;
   readonly onCloseWallPrint: () => void;
 }) {
@@ -83,6 +90,7 @@ function TreePageOverlays({
             baseUrl={baseUrl}
             branches={branches}
             initialFocalPersonId={initialFocalPersonId}
+            shareIsLiving={shareIsLiving}
             onClose={onCloseWallPrint}
           />
         </Suspense>
@@ -276,8 +284,16 @@ export const TreePage: React.FC = () => {
   const state = useTreeDerivedModel({ bundle, siteConfig, placesById, searchParams, setSearchParams });
 
   const [createPersonOpen, setCreatePersonOpen] = useState<boolean>(false);
-  const [wallPrintOpen, setWallPrintOpen] = useState<boolean>(false);
+  const wallPrintOpen = isWallPrintOpenInSearchParams(searchParams);
   const [mobileSearchOpen, setMobileSearchOpen] = useState<boolean>(false);
+
+  const handleOpenWallPrint = (): void => {
+    setSearchParams((prev) => openWallPrintSearchParams(prev), { replace: false });
+  };
+
+  const handleCloseWallPrint = (): void => {
+    setSearchParams((prev) => clearWallPrintSearchParams(prev), { replace: true });
+  };
 
   const containerRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -349,7 +365,7 @@ export const TreePage: React.FC = () => {
         mobileSearchOpen={mobileSearchOpen}
         setMobileSearchOpen={setMobileSearchOpen}
         onOpenCreatePerson={() => setCreatePersonOpen(true)}
-        onOpenWallPrint={() => setWallPrintOpen(true)}
+        onOpenWallPrint={handleOpenWallPrint}
       />
       <TreePageOverlays
         createPersonOpen={createPersonOpen}
@@ -359,8 +375,12 @@ export const TreePage: React.FC = () => {
         baseUrl={baseUrl}
         branches={siteConfig.branches}
         initialFocalPersonId={state.selectedPerson?.id ?? state.fanFocalPerson?.id ?? null}
+        shareIsLiving={Boolean(
+          state.selectedPerson &&
+            (state.selectedPerson.is_living || isRedactedLivingPlaceholder(state.selectedPerson))
+        )}
         onCloseCreatePerson={() => setCreatePersonOpen(false)}
-        onCloseWallPrint={() => setWallPrintOpen(false)}
+        onCloseWallPrint={handleCloseWallPrint}
       />
     </div>
   );

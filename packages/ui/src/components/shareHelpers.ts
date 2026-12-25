@@ -88,7 +88,7 @@ export async function triggerNativeShare(payload: SharePayload): Promise<NativeS
     await navigator.share(shareData);
     return 'shared';
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
+    if (err !== null && typeof err === 'object' && 'name' in err && err.name === 'AbortError') {
       return 'cancelled';
     }
     return 'unsupported';
@@ -155,6 +155,7 @@ export type ShareContentKind =
   | 'kinship'
   | 'map'
   | 'tree'
+  | 'print'
   | 'book'
   | 'person'
   | 'place'
@@ -198,6 +199,11 @@ const SHARE_KIND_COPY: Readonly<Record<ShareContentKind, ShareKindCopySpec>> = {
     modalTitle: 'Share family tree',
     objectPhrase: 'this family tree',
     actionPhrase: 'explore this family tree',
+  },
+  print: {
+    modalTitle: 'Share archival wall print',
+    objectPhrase: 'this archival wall print',
+    actionPhrase: 'view this archival wall print',
   },
   book: {
     modalTitle: 'Share family book',

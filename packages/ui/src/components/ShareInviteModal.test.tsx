@@ -163,6 +163,19 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(pagePublic.modalSubject).toBe('Arthur Alder');
     expect(pagePublic.messageText).toContain('Thought you’d like');
 
+    const printPublic = buildShareCopy({
+      archiveTitle: 'Alder Family Archive',
+      mode: 'page',
+      kind: 'print',
+      pageTitle: 'Space–Time Tapestry',
+      isPrivate: false,
+      includeInvite: false,
+      url: 'https://alder.example.com/tree?print=1&palette=nocturne',
+    });
+    expect(printPublic.modalTitle).toBe('Share archival wall print');
+    expect(printPublic.modalSubtitle).toBe('Send a direct link so family can view this archival wall print.');
+    expect(printPublic.modalSubject).toBe('Space–Time Tapestry');
+
     expect(middleTruncateUrl('https://alder.example/', 44)).toBe('https://alder.example/');
     expect(middleTruncateUrl('https://alder.example/very/long/path', 8)).toBe(
       'https://alder.example/very/long/path'

@@ -8,7 +8,7 @@ import {
 } from '@kinloom/core';
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
@@ -17,6 +17,7 @@ import {
   SINGLE_KEY_SHORTCUTS_STORAGE_KEY,
   useArchiveUi,
 } from '../context/ArchiveUiContext.js';
+import { PersonPage } from '../pages/PersonPage.js';
 import { TreePage } from '../pages/TreePage.js';
 import { ArchivalWallPrintModal, resolveArchivalAssetUrl } from './ArchivalWallPrintModal.js';
 import {
@@ -176,6 +177,14 @@ function createTestBundle(includeLiving = true, includeMedia = false): ArchiveBu
     narratives: [],
     media: [],
   }).bundle;
+}
+
+function LocationProbe({ onSearch }: { readonly onSearch: (search: string) => void }) {
+  const loc = useLocation();
+  useEffect(() => {
+    onSearch(loc.search);
+  }, [loc.search, onSearch]);
+  return null;
 }
 
 function WallPrintShortcutHarness({
@@ -1299,5 +1308,393 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     });
     expect(zeroEvt.defaultPrevented).toBe(true);
     expect(resetZoomBtn?.textContent).toBe('Fit');
+  });
+
+  it('restores exact poster settings from TreePage deep link, syncs changes via replace, and clears wall print params on close', async () => {
+    const bundle = createTestBundle(true);
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle, etag: null, notModified: false }),
+      loadReadings: async () => ({ version: 1, documents: {}, event_page_map: {} }),
+    };
+
+    let currentSearch = '';
+    const handleSearch = (next: string): void => {
+      currentSearch = next;
+    };
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter
+          initialEntries={[
+            '/tree?surface=fan&branch=mercer&print=1&preset=celestial-astrolabe&palette=nocturne&size=30x30',
+          ]}
+        >
+          <ArchiveProvider dataSource={dataSource} siteConfig={SITE_CONFIG} baseUrl="/">
+            <LocationProbe onSearch={handleSearch} />
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).not.toBeNull();
+    });
+
+    const dialog = container.querySelector('dialog');
+    expect(dialog?.querySelector('h2')?.textContent).toBe('Celestial Ahnentafel');
+    const paletteBtns = [...(dialog?.querySelectorAll<HTMLButtonElement>('button[aria-pressed]') ?? [])];
+    expect(paletteBtns[1]?.getAttribute('aria-pressed')).toBe('true');
+    const selects = [...(dialog?.querySelectorAll<HTMLSelectElement>('select') ?? [])];
+    expect(selects[0]?.value).toBe('30x30');
+
+    // Changing palette and unchecking events updates URL while preserving unrelated tree params
+    act(() => {
+      paletteBtns[2]?.click();
+    });
+    const checkboxes = [...(dialog?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])];
+    act(() => {
+      checkboxes[1]?.click();
+    });
+    expect(currentSearch).toContain('surface=fan');
+    expect(currentSearch).toContain('branch=mercer');
+    expect(currentSearch).toContain('print=1');
+    expect(currentSearch).toContain('preset=celestial-astrolabe');
+    expect(currentSearch).toContain('palette=blueprint');
+    expect(currentSearch).toContain('events=0');
+
+    // Closing removes all wall print params while keeping surface & branch intact
+    const closeBtn = [...(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+      (b) => b.textContent?.trim() === 'Close'
+    );
+    act(() => {
+      closeBtn?.click();
+    });
+    expect(container.querySelector('dialog')).toBeNull();
+    const afterCloseParams = new URLSearchParams(currentSearch);
+    expect(afterCloseParams.get('surface')).toBe('fan');
+    expect(afterCloseParams.get('branch')).toBe('mercer');
+    expect(afterCloseParams.has('print')).toBe(false);
+    expect(afterCloseParams.has('preset')).toBe(false);
+    expect(afterCloseParams.has('palette')).toBe(false);
+    expect(afterCloseParams.has('events')).toBe(false);
+  });
+
+  it('opens from PersonPage deep link with portraits=0&events=0, rejects living focal IDs, and preserves unrelated params on close', async () => {
+    const bundle = createTestBundle(true);
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle, etag: null, notModified: false }),
+      loadReadings: async () => ({ version: 1, documents: {}, event_page_map: {} }),
+    };
+
+    let currentSearch = '';
+    const handleSearch = (next: string): void => {
+      currentSearch = next;
+    };
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter
+          key="person-deep-link"
+          initialEntries={['/person/arthur-mercer?event=ev_1812&print=1&portraits=0&events=0']}
+        >
+          <ArchiveProvider dataSource={dataSource} siteConfig={SITE_CONFIG} baseUrl="/">
+            <LocationProbe onSearch={handleSearch} />
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).not.toBeNull();
+    });
+
+    const dialog = container.querySelector('dialog');
+    const checkboxes = [...(dialog?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])];
+    expect(checkboxes[0]?.checked).toBe(false);
+    expect(checkboxes[1]?.checked).toBe(false);
+    const selects = [...(dialog?.querySelectorAll<HTMLSelectElement>('select') ?? [])];
+    expect(selects[1]?.value).toBe('p_arthur');
+
+    const closeBtn = [...(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+      (b) => b.textContent?.trim() === 'Close'
+    );
+    act(() => {
+      closeBtn?.click();
+    });
+    expect(container.querySelector('dialog')).toBeNull();
+    const afterCloseParams = new URLSearchParams(currentSearch);
+    expect(afterCloseParams.get('event')).toBe('ev_1812');
+    expect(afterCloseParams.has('print')).toBe(false);
+    expect(afterCloseParams.has('portraits')).toBe(false);
+    expect(afterCloseParams.has('events')).toBe(false);
+
+    // Invalid preset/palette/size and living-person focal ID fall back safely without exposing living data
+    await act(async () => {
+      root.render(
+        <MemoryRouter
+          key="tree-invalid-fallback"
+          initialEntries={['/tree?print=1&preset=bogus&palette=invalid&size=huge&focal=p_living']}
+        >
+          <ArchiveProvider dataSource={dataSource} siteConfig={SITE_CONFIG} baseUrl="/">
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).not.toBeNull();
+    });
+    const fallbackDialog = container.querySelector('dialog');
+    expect(fallbackDialog?.querySelector('h2')?.textContent).toBe('Space–Time Tapestry');
+    const fallbackSelects = [...(fallbackDialog?.querySelectorAll<HTMLSelectElement>('select') ?? [])];
+    expect(fallbackSelects[0]?.value).toBe('48x30');
+    expect(fallbackSelects[1]?.value).toBe('');
+    expect(fallbackDialog?.textContent).not.toContain('Jordan LivingHidden');
+  });
+
+  it('shares rasterized PNG via Web Share Level 2, ignores AbortError silently, and falls back to PNG download when unsupported', async () => {
+    await loadWallPrintFonts();
+    const bundle = createTestBundle(true);
+
+    const origShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+    const origCanShare = Object.getOwnPropertyDescriptor(navigator, 'canShare');
+    const origImage = globalThis.Image;
+
+    const createObjectURL = vi.fn(() => 'blob:mock-share-url');
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
+    const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => {
+      cb(new Blob(['png-bytes'], { type: 'image/png' }));
+    });
+    class MockImmediateImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        this.onload?.();
+      }
+    }
+    globalThis.Image = MockImmediateImage as unknown as typeof Image;
+
+    try {
+      const shareMock = vi.fn().mockResolvedValue(undefined);
+      const canShareMock = vi.fn().mockReturnValue(true);
+      Object.defineProperty(navigator, 'share', {
+        value: shareMock,
+        writable: true,
+        configurable: true,
+      });
+      Object.defineProperty(navigator, 'canShare', {
+        value: canShareMock,
+        writable: true,
+        configurable: true,
+      });
+
+      act(() => {
+        root.render(<ArchivalWallPrintModal open bundle={bundle} familyName="Mercer" onClose={vi.fn()} />);
+      });
+
+      const shareImgBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+        b.textContent?.includes('Share Poster Image')
+      );
+      expect(shareImgBtn).toBeDefined();
+
+      // 1. Supported Web Share Level 2 invokes navigator.share({ files: [pngFile] })
+      await act(async () => {
+        shareImgBtn?.click();
+      });
+      await vi.waitFor(() => {
+        expect(shareMock).toHaveBeenCalledTimes(1);
+      });
+      const sharedArg = shareMock.mock.calls[0]?.[0] as ShareData | undefined;
+      expect(sharedArg?.files?.[0]).toBeInstanceOf(File);
+      expect(sharedArg?.files?.[0]?.type).toBe('image/png');
+      expect(sharedArg?.files?.[0]?.name).toBe('kinloom-spacetime-tapestry-48x30.png');
+      expect(anchorClickSpy).not.toHaveBeenCalled();
+      expect(container.textContent).toContain('Shared kinloom-spacetime-tapestry-48x30.png.');
+
+      // 2. User cancellation (AbortError) clears status silently without downloading
+      const abortErr = new Error('User cancelled');
+      abortErr.name = 'AbortError';
+      shareMock.mockRejectedValueOnce(abortErr);
+      await act(async () => {
+        shareImgBtn?.click();
+      });
+      await vi.waitFor(() => {
+        expect(shareMock).toHaveBeenCalledTimes(2);
+      });
+      expect(anchorClickSpy).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain('unavailable');
+      expect(container.textContent).not.toContain('Preparing poster image');
+
+      // 3. Unsupported canShare falls back to downloading PNG and updates status
+      canShareMock.mockReturnValue(false);
+      await act(async () => {
+        shareImgBtn?.click();
+      });
+      await vi.waitFor(() => {
+        expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(container.textContent).toContain(
+        'Native image sharing is unavailable here — downloaded kinloom-spacetime-tapestry-48x30.png.'
+      );
+    } finally {
+      globalThis.Image = origImage;
+      if (origShare) {
+        Object.defineProperty(navigator, 'share', origShare);
+      } else {
+        Reflect.deleteProperty(navigator, 'share');
+      }
+      if (origCanShare) {
+        Object.defineProperty(navigator, 'canShare', origCanShare);
+      } else {
+        Reflect.deleteProperty(navigator, 'canShare');
+      }
+    }
+  });
+
+  it('opens ShareInviteModal from Share Studio Link with deep-link URL, private invite minting, and living-person privacy checks', async () => {
+    const privateBundle = compileArchive({
+      siteConfig: SITE_CONFIG,
+      mode: 'private',
+      people: [
+        {
+          id: 'p_arthur',
+          slug: 'arthur-mercer',
+          full_name: 'Arthur Mercer',
+          given_name: 'Arthur',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'pivot_ancestor',
+          branch: 'mercer',
+          birth_edtf: '1780',
+          death_edtf: '1850',
+          portrait_url: null,
+        },
+        {
+          id: 'p_living',
+          slug: 'jordan-living',
+          full_name: 'Jordan LivingHidden',
+          given_name: 'Jordan',
+          surname: 'LivingHidden',
+          alt_names: [],
+          sex: 'U',
+          is_living: true,
+          lineage_group: 'descendant',
+          branch: 'mercer',
+          birth_edtf: '1999',
+          death_edtf: '',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [],
+      media: [],
+    }).bundle;
+
+    const getOrCreatePersonalShareInvite = vi.fn(async (params?: { next?: string; label?: string }) => {
+      const shareUrl = `https://archive.example.org/invite/inv_print_123?next=${encodeURIComponent(params?.next ?? '/')}`;
+      return {
+        invite: {
+          token: 'inv_print_123',
+          role: 'viewer' as const,
+          label: 'Personal share link',
+          created_by: 'u_1',
+          created_at: '2026-01-01T00:00:00Z',
+          expires_at: '2026-02-01T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+        },
+        invite_url: shareUrl,
+        share_url: shareUrl,
+        reused: false,
+      };
+    });
+
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: privateBundle, etag: null, notModified: false }),
+      loadReadings: async () => ({ version: 1, documents: {}, event_page_map: {} }),
+      getSession: async () => ({
+        session: {
+          authenticated: true,
+          principal_kind: 'user',
+          role: 'admin',
+          user: {
+            id: 'u_1',
+            email: 'steward@example.org',
+            display_name: 'Archive Steward',
+            role: 'admin',
+          },
+          invite: null,
+          access_scope: 'private',
+        },
+        capabilities: {
+          canReadArchive: true,
+          canEdit: true,
+          canReview: true,
+          canManageUsers: true,
+          canCreateInvites: true,
+          canUploadMedia: true,
+          hasRevisionHistory: false,
+          hasTalk: false,
+          canManageSite: true,
+        },
+      }),
+      getOrCreatePersonalShareInvite,
+    };
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/tree?print=1&palette=nocturne']}>
+          <ArchiveProvider dataSource={dataSource} siteConfig={SITE_CONFIG} baseUrl="/">
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).not.toBeNull();
+    });
+
+    const shareLinkBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Share Studio Link')
+    );
+    expect(shareLinkBtn).toBeDefined();
+
+    await act(async () => {
+      shareLinkBtn?.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
+    });
+
+    const shareModal = document.body.querySelector('[data-testid="share-invite-modal"]');
+    expect(shareModal?.textContent).toContain('Share archival wall print');
+    await vi.waitFor(() => {
+      expect(getOrCreatePersonalShareInvite).toHaveBeenCalled();
+    });
+    const requestedNext = getOrCreatePersonalShareInvite.mock.calls[0]?.[0]?.next ?? '';
+    expect(requestedNext).toContain('/tree?');
+    expect(requestedNext).toContain('print=1');
+    expect(requestedNext).toContain('palette=nocturne');
+    expect(shareModal?.textContent).not.toContain('Jordan LivingHidden');
   });
 });
