@@ -590,7 +590,17 @@ export function filterNarrativesForPrivacy(
     options?.unlinkedLivingPattern !== undefined
       ? { clone, unlinkedLivingPattern: options.unlinkedLivingPattern }
       : { clone };
-  return narratives.map((n) => redactSingleNarrative(n, livingIds, livingPattern, mode, redactOpts));
+  if (mode !== 'public') {
+    return narratives.map((n) => redactSingleNarrative(n, livingIds, livingPattern, mode, redactOpts));
+  }
+  const result: Narrative[] = [];
+  for (const n of narratives) {
+    if (isLivingOnlyNarrative(n, livingIds)) {
+      continue;
+    }
+    result.push(redactSingleNarrative(n, livingIds, livingPattern, mode, redactOpts));
+  }
+  return result;
 }
 
 export interface RedactSourceOptions {

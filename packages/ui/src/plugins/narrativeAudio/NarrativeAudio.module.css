@@ -21,7 +21,7 @@
     calc(18px + env(safe-area-inset-left, 0px));
 }
 
-/* Keep "Listen to Biography" inline beside Play circle on 360px mobile viewports */
+/* Keep header column inline beside the labeled Listen button on mobile viewports */
 .margin-bar-main.margin-bar-main {
   flex: 1 1 170px;
   min-inline-size: 0;

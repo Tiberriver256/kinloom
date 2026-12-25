@@ -186,50 +186,231 @@ function computeGenerations(
   return gen;
 }
 
-/**
- * Memoized DAG reachability builder so ancestor/descendant sets are computed
- * once per node across the entire archive rather than O(V * (V + E)).
- */
-function buildReachabilityGetter(
-  adj: ReadonlyMap<string, ReadonlySet<string>>
-): (startId: string) => ReadonlySet<string> {
-  const memo = new Map<string, ReadonlySet<string>>();
-  const visiting = new Set<string>();
+function popcount32(x: number): number {
+  let v = (x >>> 0) - ((x >>> 1) & 0x55555555);
+  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+  return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+}
 
-  const getReachable = (id: string): ReadonlySet<string> => {
-    const cached = memo.get(id);
-    if (cached) {
-      return cached;
-    }
-    if (visiting.has(id)) {
-      return new Set<string>();
-    }
-    visiting.add(id);
-    const out = new Set<string>();
-    const neighbors = adj.get(id);
+/**
+ * Computes the number of distinct reachable people (excluding self) for each
+ * person in `people` using iterative Tarjan SCC condensation and 32-person
+ * batched `Uint32Array` bitset propagation in O(V) working memory.
+ */
+function computeReachableCounts(
+  people: readonly Person[],
+  adj: ReadonlyMap<string, ReadonlySet<string>>
+): Uint32Array {
+  const n = people.length;
+  const counts = new Uint32Array(n);
+  if (n === 0) {
+    return counts;
+  }
+
+  const idToIndex = new Map<string, number>();
+  for (let i = 0; i < n; i += 1) {
+    idToIndex.set((people[i] as Person).id, i);
+  }
+
+  const offsets = new Int32Array(n + 1);
+  const targetsList: number[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const neighbors = adj.get((people[i] as Person).id);
     if (neighbors) {
-      for (const next of neighbors) {
-        out.add(next);
-        for (const sub of getReachable(next)) {
-          out.add(sub);
+      for (const nextId of neighbors) {
+        const nextIdx = idToIndex.get(nextId);
+        if (nextIdx !== undefined) {
+          targetsList.push(nextIdx);
         }
       }
     }
-    out.delete(id);
-    visiting.delete(id);
-    memo.set(id, out);
-    return out;
-  };
+    offsets[i + 1] = targetsList.length;
+  }
 
-  return getReachable;
+  // Iterative Tarjan SCC condensation (emits SCCs in reverse topological order 0..sccCount-1)
+  const disc = new Int32Array(n).fill(-1);
+  const low = new Int32Array(n);
+  const onStack = new Uint8Array(n);
+  const tarjanStack = new Int32Array(n);
+  const compOf = new Int32Array(n).fill(-1);
+  const dfsNode = new Int32Array(n);
+  const dfsEdge = new Int32Array(n);
+  let tarjanTop = 0;
+  let sccCount = 0;
+  let timer = 0;
+
+  for (let start = 0; start < n; start += 1) {
+    if ((disc[start] as number) !== -1) {
+      continue;
+    }
+    disc[start] = timer;
+    low[start] = timer;
+    timer += 1;
+    tarjanStack[tarjanTop] = start;
+    tarjanTop += 1;
+    onStack[start] = 1;
+
+    dfsNode[0] = start;
+    dfsEdge[0] = offsets[start] as number;
+    let dfsTop = 1;
+
+    while (dfsTop > 0) {
+      const frame = dfsTop - 1;
+      const u = dfsNode[frame] as number;
+      const edgeIdx = dfsEdge[frame] as number;
+      const edgeEnd = offsets[u + 1] as number;
+
+      if (edgeIdx < edgeEnd) {
+        dfsEdge[frame] = edgeIdx + 1;
+        const v = targetsList[edgeIdx] as number;
+        const vDisc = disc[v] as number;
+        if (vDisc === -1) {
+          disc[v] = timer;
+          low[v] = timer;
+          timer += 1;
+          tarjanStack[tarjanTop] = v;
+          tarjanTop += 1;
+          onStack[v] = 1;
+
+          dfsNode[dfsTop] = v;
+          dfsEdge[dfsTop] = offsets[v] as number;
+          dfsTop += 1;
+        } else if (onStack[v] === 1 && vDisc < (low[u] as number)) {
+          low[u] = vDisc;
+        }
+      } else {
+        dfsTop -= 1;
+        if (low[u] === disc[u]) {
+          while (tarjanTop > 0) {
+            tarjanTop -= 1;
+            const w = tarjanStack[tarjanTop] as number;
+            onStack[w] = 0;
+            compOf[w] = sccCount;
+            if (w === u) {
+              break;
+            }
+          }
+          sccCount += 1;
+        }
+        if (dfsTop > 0) {
+          const parent = dfsNode[dfsTop - 1] as number;
+          if ((low[u] as number) < (low[parent] as number)) {
+            low[parent] = low[u] as number;
+          }
+        }
+      }
+    }
+  }
+
+  // Group nodes by SCC and build deduplicated condensed DAG in CSR format
+  const sccNodeOffsets = new Int32Array(sccCount + 1);
+  for (let u = 0; u < n; u += 1) {
+    const c = compOf[u] as number;
+    sccNodeOffsets[c + 1] = (sccNodeOffsets[c + 1] as number) + 1;
+  }
+  for (let c = 0; c < sccCount; c += 1) {
+    sccNodeOffsets[c + 1] = (sccNodeOffsets[c + 1] as number) + (sccNodeOffsets[c] as number);
+  }
+  const sccCursor = sccNodeOffsets.slice(0, sccCount);
+  const sccNodes = new Int32Array(n);
+  for (let u = 0; u < n; u += 1) {
+    const c = compOf[u] as number;
+    const pos = sccCursor[c] as number;
+    sccNodes[pos] = u;
+    sccCursor[c] = pos + 1;
+  }
+
+  const dagOffsets = new Int32Array(sccCount + 1);
+  const dagTargetsList: number[] = [];
+  const lastSeen = new Int32Array(sccCount).fill(-1);
+  for (let c = 0; c < sccCount; c += 1) {
+    dagOffsets[c] = dagTargetsList.length;
+    const nodeStart = sccNodeOffsets[c] as number;
+    const nodeEnd = sccNodeOffsets[c + 1] as number;
+    for (let idx = nodeStart; idx < nodeEnd; idx += 1) {
+      const u = sccNodes[idx] as number;
+      const edgeStart = offsets[u] as number;
+      const edgeEnd = offsets[u + 1] as number;
+      for (let e = edgeStart; e < edgeEnd; e += 1) {
+        const vc = compOf[targetsList[e] as number] as number;
+        if (vc !== c && (lastSeen[vc] as number) !== c) {
+          lastSeen[vc] = c;
+          dagTargetsList.push(vc);
+        }
+      }
+    }
+  }
+  dagOffsets[sccCount] = dagTargetsList.length;
+
+  // Batched 32-person bitset propagation across the condensed DAG
+  const bits = new Uint32Array(sccCount);
+  const sccCounts = new Uint32Array(sccCount);
+  for (let batchStart = 0; batchStart < n; batchStart += 32) {
+    bits.fill(0);
+    const batchEnd = Math.min(n, batchStart + 32);
+    for (let v = batchStart; v < batchEnd; v += 1) {
+      const c = compOf[v] as number;
+      bits[c] = (bits[c] as number) | (1 << (v - batchStart));
+    }
+    for (let c = 0; c < sccCount; c += 1) {
+      let mask = bits[c] as number;
+      const start = dagOffsets[c] as number;
+      const end = dagOffsets[c + 1] as number;
+      for (let e = start; e < end; e += 1) {
+        mask |= bits[dagTargetsList[e] as number] as number;
+      }
+      bits[c] = mask;
+      if (mask !== 0) {
+        sccCounts[c] = (sccCounts[c] as number) + popcount32(mask);
+      }
+    }
+  }
+
+  for (let u = 0; u < n; u += 1) {
+    counts[u] = (sccCounts[compOf[u] as number] as number) - 1;
+  }
+  return counts;
+}
+
+/**
+ * Iterative single-source traversal returning all distinct IDs reachable from
+ * `startId` in `adj`, excluding `startId` itself.
+ */
+function collectReachableSet(adj: ReadonlyMap<string, ReadonlySet<string>>, startId: string): Set<string> {
+  const visited = new Set<string>();
+  const startNeighbors = adj.get(startId);
+  if (!startNeighbors || startNeighbors.size === 0) {
+    return visited;
+  }
+  const stack: string[] = [];
+  for (const next of startNeighbors) {
+    if (next !== startId && !visited.has(next)) {
+      visited.add(next);
+      stack.push(next);
+    }
+  }
+  while (stack.length > 0) {
+    const current = stack.pop() as string;
+    const neighbors = adj.get(current);
+    if (!neighbors) {
+      continue;
+    }
+    for (const next of neighbors) {
+      if (next !== startId && !visited.has(next)) {
+        visited.add(next);
+        stack.push(next);
+      }
+    }
+  }
+  return visited;
 }
 
 function pickFocalPersonId(
   people: readonly Person[],
   peopleById: ReadonlyMap<string, Person>,
   requestedId: string | undefined,
-  getAncestors: (id: string) => ReadonlySet<string>,
-  getDescendants: (id: string) => ReadonlySet<string>,
+  parentsOf: ReadonlyMap<string, ReadonlySet<string>>,
+  childrenOf: ReadonlyMap<string, ReadonlySet<string>>,
   spousesOf: ReadonlyMap<string, ReadonlySet<string>>,
   spanCountsByPerson: ReadonlyMap<string, number>,
   generations: ReadonlyMap<string, number>
@@ -240,6 +421,9 @@ function pickFocalPersonId(
   if (requestedId && peopleById.has(requestedId)) {
     return requestedId;
   }
+
+  const ancestorCounts = computeReachableCounts(people, parentsOf);
+  const descendantCounts = computeReachableCounts(people, childrenOf);
 
   let maxGen = 1;
   for (const g of generations.values()) {
@@ -252,9 +436,10 @@ function pickFocalPersonId(
   let bestId = (people[0] as Person).id;
   let bestScore = -Infinity;
 
-  for (const p of people) {
-    const anc = getAncestors(p.id).size;
-    const desc = getDescendants(p.id).size;
+  for (let i = 0; i < people.length; i += 1) {
+    const p = people[i] as Person;
+    const anc = ancestorCounts[i] as number;
+    const desc = descendantCounts[i] as number;
     const spouses = spousesOf.get(p.id) as ReadonlySet<string>;
     const hasSpouse = spouses.size > 0 ? 8 : 0;
     let bestSpouseBonus = 0;
@@ -1101,15 +1286,13 @@ export function preparePrintArchive(
   });
 
   const generations = computeGenerations(eligiblePeople, parentsOf, childrenOf, spousesOf);
-  const getAncestors = buildReachabilityGetter(parentsOf);
-  const getDescendants = buildReachabilityGetter(childrenOf);
 
   const focalPersonId = pickFocalPersonId(
     eligiblePeople,
     eligiblePeopleById,
     options.focalPersonId,
-    getAncestors,
-    getDescendants,
+    parentsOf,
+    childrenOf,
     spousesOf,
     spanCountsByPerson,
     generations
@@ -1133,9 +1316,11 @@ export function preparePrintArchive(
     focalSpouseId = focalSpouses[0] ?? null;
   }
 
-  const directAncestors = focalPersonId ? getAncestors(focalPersonId) : new Set<string>();
-  const directDescendants = focalPersonId ? getDescendants(focalPersonId) : new Set<string>();
-  const spouseAncestors = focalSpouseId ? getAncestors(focalSpouseId) : new Set<string>();
+  const directAncestors = focalPersonId ? collectReachableSet(parentsOf, focalPersonId) : new Set<string>();
+  const directDescendants = focalPersonId
+    ? collectReachableSet(childrenOf, focalPersonId)
+    : new Set<string>();
+  const spouseAncestors = focalSpouseId ? collectReachableSet(parentsOf, focalSpouseId) : new Set<string>();
 
   const rawBranchCounts = new Map<string, number>();
   const rawBranchOfPerson = new Map<string, string>();

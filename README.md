@@ -44,11 +44,11 @@ Explore the live public-domain demo archive at [Kinloom Lincoln and Todd Demo Ar
   <tr>
     <td width="50%">
       <img src="docs/assets/demo-home.png" alt="Kinloom People Directory showing the Lincoln and Todd family." />
-      <p><strong>People Directory.</strong> Era-grouped family directory with instant search, branch filters, WCAG AAA dark mode, and GEDCOM 7 export.</p>
+      <p><strong>People Directory.</strong> By Generation and A-Z family directory with instant search, branch filters, WCAG AAA dark mode, and GEDCOM 7 export.</p>
     </td>
     <td width="50%">
       <img src="docs/assets/demo-tree.png" alt="Kinloom interactive ten-generation Family Tree chart." />
-      <p><strong>Family Tree.</strong> Zoomable multi-generation pedigree chart, Kinship Finder, Direct Line framing, and accessible List View.</p>
+      <p><strong>Family Tree.</strong> Interactive multi-generation Tree chart, Fan ancestor chart, Options drawer, and Kinship Finder.</p>
     </td>
   </tr>
   <tr>

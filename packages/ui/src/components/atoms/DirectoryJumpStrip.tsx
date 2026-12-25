@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
+import { useStickySubbarOffset } from '../../hooks/useStickySubbarOffset.js';
 import { cx } from '../../lib/cx.js';
 import styles from './DirectoryJumpStrip.module.css';
 
@@ -308,6 +309,7 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
   }, [selectedActiveId, items, firstItemId]);
 
   useHorizontalScrollFade(navRef, navKey && firstItemId && lastItemId ? navKey : '');
+  useStickySubbarOffset(wrapRef, items.length > 0);
 
   // Deterministic, passive, rAF-throttled scroll-spy with top-of-page, bottom-of-page, and sticky-state guards.
   useEffect(() => {

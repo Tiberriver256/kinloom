@@ -191,6 +191,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
           }
         : {}),
       migrations_url: `${baseDownloadUrl}/kinloom-migrations-${cleanTag}.json`,
+      ...(manifestMeta.migrationsSha256 ? { migrations_sha256: manifestMeta.migrationsSha256 } : {}),
       requires_migrations: [...manifestMeta.requiresMigrations],
       breaking_notes: bumpKind === 'major' ? 'Review major release notes before upgrading.' : null,
     };
@@ -222,6 +223,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     readonly dynamicOgWasmSha256: string | null;
     readonly dynamicOgWasmModuleName: string | null;
     readonly spaAssetsSha256: string | null;
+    readonly migrationsSha256: string | null;
     readonly requiresMigrations: readonly string[];
   }> {
     const empty = {
@@ -232,6 +234,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       dynamicOgWasmSha256: null,
       dynamicOgWasmModuleName: null,
       spaAssetsSha256: null,
+      migrationsSha256: null,
       requiresMigrations: [] as readonly string[],
     };
     if (!isAllowedReleaseUrl(manifestUrl, DEFAULT_ALLOWED_RELEASE_ORIGINS)) {
@@ -280,6 +283,11 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       const rawSpaSha = manifest.spa_assets_bundle?.sha256;
       const spaAssetsSha256 =
         typeof rawSpaSha === 'string' && /^[a-f0-9]{64}$/i.test(rawSpaSha) ? rawSpaSha.toLowerCase() : null;
+      const rawMigrationsSha = manifest.migrations_manifest?.sha256;
+      const migrationsSha256 =
+        typeof rawMigrationsSha === 'string' && /^[a-f0-9]{64}$/i.test(rawMigrationsSha)
+          ? rawMigrationsSha.toLowerCase()
+          : null;
       const allNames = Array.isArray(manifest.migrations_manifest?.names)
         ? manifest.migrations_manifest.names.filter((n): n is string => typeof n === 'string' && n.length > 0)
         : [];
@@ -293,6 +301,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         dynamicOgWasmSha256,
         dynamicOgWasmModuleName,
         spaAssetsSha256,
+        migrationsSha256,
         requiresMigrations: pending,
       };
     } catch {
@@ -346,6 +355,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
           dynamicOgWasmSha256: null,
           dynamicOgWasmModuleName: null,
           spaAssetsSha256: null,
+          migrationsSha256: null,
           requiresMigrations: [] as readonly string[],
         };
 
@@ -387,6 +397,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       ...(migrationsAsset?.browser_download_url
         ? { migrations_url: migrationsAsset.browser_download_url }
         : {}),
+      ...(manifestMeta.migrationsSha256 ? { migrations_sha256: manifestMeta.migrationsSha256 } : {}),
       requires_migrations: [...manifestMeta.requiresMigrations],
       breaking_notes: bumpKind === 'major' ? 'Review major release notes before upgrading.' : null,
     };

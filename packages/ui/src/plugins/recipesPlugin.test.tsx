@@ -1746,7 +1746,7 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
       setNativeValue(must(allIngItems[1]), 'cinnamon');
     });
     const moveIngUpBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Move ingredient 2 up"]'
+      'button[aria-label="Move Up — ingredient 2"]'
     );
     act(() => {
       moveIngUpBtn?.click();
@@ -2169,7 +2169,7 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
 
     // Move Down ingredient 1 and Remove ingredient 2; Add Step, Move Down, Move Up, Remove Step
     act(() => {
-      c2.querySelector<HTMLButtonElement>('button[aria-label="Move ingredient 1 down"]')?.click();
+      c2.querySelector<HTMLButtonElement>('button[aria-label="Move Down — ingredient 1"]')?.click();
       c2.querySelector<HTMLButtonElement>('button[aria-label="Remove ingredient 2"]')?.click();
     });
     const addStepBtn = [...c2.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
@@ -2179,8 +2179,8 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
       addStepBtn?.click();
     });
     act(() => {
-      c2.querySelector<HTMLButtonElement>('button[aria-label="Move step 1 down"]')?.click();
-      c2.querySelector<HTMLButtonElement>('button[aria-label="Move step 2 up"]')?.click();
+      c2.querySelector<HTMLButtonElement>('button[aria-label="Move Down — step 1"]')?.click();
+      c2.querySelector<HTMLButtonElement>('button[aria-label="Move Up — step 2"]')?.click();
       c2.querySelector<HTMLButtonElement>('button[aria-label="Remove step 3"]')?.click();
     });
 

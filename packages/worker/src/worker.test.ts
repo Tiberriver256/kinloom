@@ -2094,4 +2094,360 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
       });
     }
   });
+
+  it('caches public /podcast SEO episodes across per-request createCloudflareWorker().fetch() calls via per-D1Database WeakMap without extra cold D1 round-trips', async () => {
+    const fixture = await createMiniflareFixture();
+    const clock = new FixedClock('2026-06-15T12:00:00.000Z');
+    const baseSiteConfig = createSyntheticSiteConfig();
+    const { referenceYear: _ignoredRefYear, ...basePrivacyWithoutFixedYear } = baseSiteConfig.privacy;
+    const siteConfig = {
+      ...baseSiteConfig,
+      privacy: {
+        ...basePrivacyWithoutFixedYear,
+        livingCutoffYears: 101,
+      },
+    };
+
+    // Give this test a fresh D1Database handle identity and record every D1 SQL round-trip.
+    const executedSql: string[] = [];
+    const stmtSql = new WeakMap<object, string>();
+    const rawStmtMap = new WeakMap<object, ReturnType<D1Database['prepare']>>();
+    const wrapStmt = (
+      raw: ReturnType<D1Database['prepare']>,
+      sql: string
+    ): ReturnType<D1Database['prepare']> => {
+      const wrapped: ReturnType<D1Database['prepare']> = {
+        bind: (...values: unknown[]) => wrapStmt(raw.bind(...values), sql),
+        first: <T = Record<string, unknown>>(column?: string) => {
+          executedSql.push(sql);
+          return column !== undefined ? raw.first<T>(column) : raw.first<T>();
+        },
+        run: () => {
+          executedSql.push(sql);
+          return raw.run();
+        },
+        all: <T = Record<string, unknown>>() => {
+          executedSql.push(sql);
+          return raw.all<T>();
+        },
+      };
+      stmtSql.set(wrapped, sql);
+      rawStmtMap.set(wrapped, raw);
+      return wrapped;
+    };
+    const trackedDb: D1Database = {
+      prepare: (query: string) => wrapStmt(fixture.db.prepare(query), query),
+      batch: <T = unknown>(statements: readonly ReturnType<D1Database['prepare']>[]) => {
+        for (const stmt of statements) {
+          executedSql.push(`BATCH:${stmtSql.get(stmt) ?? 'unknown'}`);
+        }
+        return fixture.db.batch<T>(statements.map((stmt) => rawStmtMap.get(stmt) ?? stmt));
+      },
+      exec: (query: string) => fixture.db.exec(query),
+    };
+
+    const repo = createD1ArchiveRepository(trackedDb, {
+      privacyConfig: siteConfig.privacy,
+      clock,
+    });
+    const nowIso = clock.nowIso();
+    await repo.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso,
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'per_worker_podcast_deceased',
+          slug: 'arthur-alder',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_worker_podcast_deceased',
+            slug: 'arthur-alder',
+            given_name: 'Arthur',
+            surname: 'Alder',
+            full_name: 'Arthur Alder',
+            birth_edtf: '1880',
+            death_edtf: '1950',
+            is_living: false,
+          },
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'per_worker_podcast_living',
+          slug: 'sidney-jones',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'per_worker_podcast_living',
+            slug: 'sidney-jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            full_name: 'Sidney Jones',
+            birth_edtf: '1992',
+            is_living: true,
+          },
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'per_worker_podcast_cutoff',
+          slug: 'zhang-wei',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed cutoff boundary person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_worker_podcast_cutoff',
+            slug: 'zhang-wei',
+            given_name: 'Wei',
+            surname: 'Zhang',
+            full_name: 'Zhang Wei',
+            birth_edtf: '1926',
+            is_living: false,
+          },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_worker_podcast_deceased',
+          slug: 'arthur-biography',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased podcast narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_worker_podcast_deceased',
+            slug: 'arthur-biography',
+            title: 'Arthur Alder Biography',
+            kind: 'biography',
+            subject_person_id: 'per_worker_podcast_deceased',
+            person_ids: ['per_worker_podcast_deceased'],
+            place_ids: [],
+            body_md: 'A narrated biography of Arthur Alder.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/arthur.mp3',
+                duration_seconds: 135,
+              },
+            },
+          },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_worker_podcast_living',
+          slug: 'sidney-story',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living podcast narrative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar_worker_podcast_living',
+            slug: 'sidney-story',
+            title: 'Sidney Jones Private Story',
+            kind: 'biography',
+            subject_person_id: 'per_worker_podcast_living',
+            person_ids: ['per_worker_podcast_living'],
+            place_ids: [],
+            body_md: 'Private living story.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/sidney.mp3',
+                duration_seconds: 90,
+              },
+            },
+          },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_worker_podcast_cutoff',
+          slug: 'zhang-wei-memoir',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed cutoff boundary podcast narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_worker_podcast_cutoff',
+            slug: 'zhang-wei-memoir',
+            title: 'Zhang Wei Memoir',
+            kind: 'biography',
+            subject_person_id: 'per_worker_podcast_cutoff',
+            person_ids: ['per_worker_podcast_cutoff'],
+            place_ids: [],
+            body_md: 'A narrated memoir at the living cutoff boundary.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/zhang-wei.mp3',
+                duration_seconds: 110,
+              },
+            },
+          },
+        },
+      ],
+    });
+
+    const htmlAssets: Fetcher = {
+      fetch: async () =>
+        new Response('<!doctype html><html><head><title>Archive</title></head><body>ok</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+    };
+
+    const worker = createCloudflareWorker({
+      siteConfig,
+      clock,
+      emailSender: new InMemoryEmailSender(),
+      authProvider: new FakeAuthProvider(),
+    });
+
+    const baseEnv: KinloomWorkerEnv = {
+      DB: trackedDb,
+      MEDIA_BUCKET: fixture.bucket,
+      ASSETS: htmlAssets,
+      SESSION_SECRET: CONTRACT_SESSION_SECRET,
+      ARCHIVE_MODE: 'public',
+    };
+
+    // Prime runtime config persistence so subsequent SQL assertions isolate /podcast queries.
+    await worker.fetch!(new Request(`${CONTRACT_TEST_ORIGIN}/api/health`), baseEnv);
+
+    // 1. Cold public GET /podcast: executes 1 batched entity+head query (no separate pre-check getHeadRevisionId).
+    executedSql.length = 0;
+    const coldRes = await worker.fetch!(new Request(`${CONTRACT_TEST_ORIGIN}/podcast`), baseEnv);
+    expect(coldRes.status).toBe(200);
+    const coldHtml = await coldRes.text();
+    expect(coldHtml).toContain('"@type":"PodcastSeries"');
+    expect(coldHtml).toContain('Arthur Alder Biography');
+    expect(coldHtml).not.toContain('Sidney Jones');
+    expect(coldHtml).not.toContain('Zhang Wei Memoir');
+    const coldEntityScans = executedSql.filter((sql) => sql.includes('FROM entities'));
+    const coldStandaloneHeadQueries = executedSql.filter(
+      (sql) => !sql.startsWith('BATCH:') && sql.includes('FROM revisions')
+    );
+    expect(coldEntityScans).toHaveLength(1);
+    expect(coldStandaloneHeadQueries).toHaveLength(0);
+
+    // 2. Warm public GET /podcast across a fresh createKinloomServer() call: hits per-D1Database WeakMap cache
+    //    with 0 entity scans and only 1 lightweight getHeadRevisionId query.
+    executedSql.length = 0;
+    const warmRes = await worker.fetch!(new Request(`${CONTRACT_TEST_ORIGIN}/podcast`), baseEnv);
+    expect(warmRes.status).toBe(200);
+    const warmHtml = await warmRes.text();
+    expect(warmHtml).toContain('Arthur Alder Biography');
+    expect(warmHtml).not.toContain('Sidney Jones');
+    expect(warmHtml).not.toContain('Zhang Wei Memoir');
+    expect(executedSql.filter((sql) => sql.includes('FROM entities'))).toHaveLength(0);
+    expect(
+      executedSql.filter((sql) => !sql.startsWith('BATCH:') && sql.includes('FROM revisions'))
+    ).toHaveLength(1);
+
+    // 3. Revision bump invalidates the WeakMap cache and reflects the newly committed episode.
+    await repo.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_worker_podcast_deceased_2',
+          slug: 'arthur-letters',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed second deceased podcast narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_worker_podcast_deceased_2',
+            slug: 'arthur-letters',
+            title: 'Arthur Alder Letters',
+            kind: 'biography',
+            subject_person_id: 'per_worker_podcast_deceased',
+            person_ids: ['per_worker_podcast_deceased'],
+            place_ids: [],
+            body_md: 'Narrated letters of Arthur Alder.',
+            updated_at: '2026-02-02T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/arthur-letters.mp3',
+                duration_seconds: 150,
+              },
+            },
+          },
+        },
+      ],
+    });
+
+    executedSql.length = 0;
+    const afterBumpRes = await worker.fetch!(new Request(`${CONTRACT_TEST_ORIGIN}/podcast`), baseEnv);
+    expect(afterBumpRes.status).toBe(200);
+    const afterBumpHtml = await afterBumpRes.text();
+    expect(afterBumpHtml).toContain('Arthur Alder Biography');
+    expect(afterBumpHtml).toContain('Arthur Alder Letters');
+    expect(executedSql.filter((sql) => sql.includes('FROM entities'))).toHaveLength(1);
+
+    // Warm hit at the new revision skips entity scans again.
+    executedSql.length = 0;
+    const afterBumpWarmRes = await worker.fetch!(new Request(`${CONTRACT_TEST_ORIGIN}/podcast`), baseEnv);
+    expect(afterBumpWarmRes.status).toBe(200);
+    expect(executedSql.filter((sql) => sql.includes('FROM entities'))).toHaveLength(0);
+
+    // 4. Year rollover invalidates cache and re-evaluates living-cutoff privacy without an extra head query.
+    clock.setIso('2028-06-15T12:00:00.000Z');
+    executedSql.length = 0;
+    const rolloverRes = await worker.fetch!(new Request(`${CONTRACT_TEST_ORIGIN}/podcast`), baseEnv);
+    expect(rolloverRes.status).toBe(200);
+    const rolloverHtml = await rolloverRes.text();
+    expect(rolloverHtml).toContain('Zhang Wei Memoir');
+    expect(rolloverHtml).not.toContain('Sidney Jones');
+    expect(executedSql.filter((sql) => sql.includes('FROM entities'))).toHaveLength(1);
+    expect(
+      executedSql.filter((sql) => !sql.startsWith('BATCH:') && sql.includes('FROM revisions'))
+    ).toHaveLength(0);
+
+    // 5. Different privacy config on the same D1Database uses an isolated cache key.
+    const stricterWorker = createCloudflareWorker({
+      siteConfig: {
+        ...siteConfig,
+        privacy: {
+          ...siteConfig.privacy,
+          livingCutoffYears: 110,
+        },
+      },
+      clock,
+      emailSender: new InMemoryEmailSender(),
+      authProvider: new FakeAuthProvider(),
+    });
+    executedSql.length = 0;
+    const stricterRes = await stricterWorker.fetch!(new Request(`${CONTRACT_TEST_ORIGIN}/podcast`), baseEnv);
+    expect(stricterRes.status).toBe(200);
+    const stricterHtml = await stricterRes.text();
+    expect(stricterHtml).toContain('Arthur Alder Biography');
+    expect(stricterHtml).not.toContain('Zhang Wei Memoir');
+    expect(executedSql.filter((sql) => sql.includes('FROM entities'))).toHaveLength(1);
+
+    // 6. Private mode stays redacted and never scans entities or populates the cache.
+    executedSql.length = 0;
+    const privateRes = await worker.fetch!(new Request(`${CONTRACT_TEST_ORIGIN}/podcast`), {
+      ...baseEnv,
+      ARCHIVE_MODE: 'private',
+    });
+    expect(privateRes.status).toBe(200);
+    const privateHtml = await privateRes.text();
+    expect(privateHtml).not.toContain('PodcastSeries');
+    expect(privateHtml).not.toContain('Arthur Alder Biography');
+    expect(executedSql.filter((sql) => sql.includes('FROM entities'))).toHaveLength(0);
+  });
 });

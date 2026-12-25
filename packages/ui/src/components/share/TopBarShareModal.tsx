@@ -1,10 +1,11 @@
 import type { ArchiveBundle, Person, Place } from '@kinloom/core';
-import { findKinshipPath, formatKinshipHeadline, formatKinshipPresentation } from '@kinloom/core';
+import { findKinshipPath } from '@kinloom/core';
 import type React from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { ShareInviteModal } from '../ShareInviteModal.js';
+import { formatKinshipShareSubject, type ShareContentKind } from '../shareHelpers.js';
 
 function decodeRouteSlug(rawSlug: string): string | null {
   try {
@@ -23,7 +24,12 @@ export function resolveSharePageContext(
   peopleById?: ReadonlyMap<string, Person>,
   bundle?: ArchiveBundle | null,
   placesById?: ReadonlyMap<string, Place>
-): { readonly targetPath: string; readonly pageTitle?: string; readonly isLiving: boolean } {
+): {
+  readonly targetPath: string;
+  readonly pageTitle?: string;
+  readonly shareKind?: ShareContentKind;
+  readonly isLiving: boolean;
+} {
   if (shareModalMode !== 'page') {
     return { targetPath: '/', isLiving: false };
   }
@@ -33,7 +39,12 @@ export function resolveSharePageContext(
     const slug = decodeRouteSlug(personMatch[1]);
     const person = slug ? peopleBySlug.get(slug) : undefined;
     if (person) {
-      return { targetPath, pageTitle: person.full_name, isLiving: Boolean(person.is_living) };
+      return {
+        targetPath,
+        pageTitle: person.full_name,
+        shareKind: 'person',
+        isLiving: Boolean(person.is_living),
+      };
     }
     return { targetPath, isLiving: false };
   }
@@ -42,7 +53,7 @@ export function resolveSharePageContext(
     const slug = decodeRouteSlug(placeMatch[1]);
     const place = slug ? placesBySlug.get(slug) : undefined;
     if (place) {
-      return { targetPath, pageTitle: place.full_name, isLiving: false };
+      return { targetPath, pageTitle: place.full_name, shareKind: 'place', isLiving: false };
     }
     return { targetPath, isLiving: false };
   }
@@ -69,26 +80,23 @@ export function resolveSharePageContext(
           bundle,
           placesById: placesById ?? new Map(),
         });
-        if (result.connected) {
-          const presentation = formatKinshipPresentation({
-            fromId: personA.id,
-            toId: personB.id,
-            personAName: personA.full_name,
-            personBName: personB.full_name,
-            result,
-          });
-          pageTitle = formatKinshipHeadline(presentation);
-        } else {
-          pageTitle = `${personA.full_name} & ${personB.full_name} — ${KINLOOM_VOCABULARY.kinship.heading}`;
-        }
+        pageTitle = result.connected
+          ? formatKinshipShareSubject(personA.full_name, personB.full_name, result.relationshipLabel)
+          : formatKinshipShareSubject(personA.full_name, personB.full_name);
       } else {
-        pageTitle = `${personA.full_name} & ${personB.full_name} — ${KINLOOM_VOCABULARY.kinship.heading}`;
+        pageTitle = formatKinshipShareSubject(personA.full_name, personB.full_name);
       }
     }
-    return { targetPath, pageTitle, isLiving };
+    return { targetPath, pageTitle, shareKind: 'kinship', isLiving };
+  }
+  if (/^\/tree\/?$/.test(pathname)) {
+    return { targetPath, shareKind: 'tree', isLiving: false };
+  }
+  if (/^\/map\/?$/.test(pathname)) {
+    return { targetPath, shareKind: 'map', isLiving: false };
   }
   if (/^\/books\/?$/.test(pathname)) {
-    return { targetPath, pageTitle: 'Family Book', isLiving: false };
+    return { targetPath, pageTitle: 'Family Book', shareKind: 'book', isLiving: false };
   }
   return { targetPath, isLiving: false };
 }
@@ -117,6 +125,7 @@ export const TopBarShareModal: React.FC<TopBarShareModalProps> = ({ mode, pathna
     <ShareInviteModal
       open={true}
       mode={mode}
+      shareKind={sharePageContext.shareKind}
       targetPath={sharePageContext.targetPath}
       pageTitle={sharePageContext.pageTitle}
       isLiving={sharePageContext.isLiving}

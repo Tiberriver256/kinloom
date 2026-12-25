@@ -516,4 +516,29 @@ describe('createFeedRevisionCache', () => {
     const recoveredExtra = await extraCache.load(8 as RevisionId, 2026, ORIGIN);
     expect(recoveredExtra.data).toBe(`ok:${ORIGIN}`);
   });
+
+  it('bypasses cache reads and writes when headRevisionId <= 0', async () => {
+    let callCount = 0;
+    const loadByTypesSpy = vi.fn(async () => {
+      callCount += 1;
+      return {
+        head_revision_id: 0 as RevisionId,
+        entities: [] as readonly StoredEntityRow[],
+      };
+    });
+    const cache = createFeedRevisionCache<number>({
+      repository: createMockRepository({ loadByTypesImpl: loadByTypesSpy }),
+      entityTypes: ['person', 'narrative'],
+      buildData: () => callCount,
+    });
+
+    const first = await cache.load(0 as RevisionId, 2026);
+    const second = await cache.load(0 as RevisionId, 2026);
+    const negative = await cache.load(-1 as RevisionId, 2026);
+
+    expect(first.data).toBe(1);
+    expect(second.data).toBe(2);
+    expect(negative.data).toBe(3);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(3);
+  });
 });

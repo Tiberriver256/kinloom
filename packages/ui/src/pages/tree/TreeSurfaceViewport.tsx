@@ -2,6 +2,7 @@ import type { KinshipEdge, Person } from '@kinloom/core';
 import type React from 'react';
 import { Suspense, useCallback } from 'react';
 import { EmptyStateNotice } from '../../components/Atoms.js';
+import type { CanvasPanDirection } from '../../components/CanvasPanControls.js';
 import { lazyImport } from '../../components/lazyImport.js';
 import { TreeOrthogonalCanvas } from '../../components/tree/TreeOrthogonalCanvas.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
@@ -145,7 +146,8 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
   onAddPerson,
   onShowFullTree,
 }) => {
-  const { centerDiagramOnPoint, animateToTransform, animationTargetRef, transformRef } = viewport;
+  const { centerDiagramOnPoint, animateToTransform, animationTargetRef, transformRef, handleDiagramZoomBy } =
+    viewport;
 
   const handleMinimapNavigateToPoint = useCallback(
     (gx: number, gy: number) => {
@@ -161,6 +163,25 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
     },
     [animateToTransform, animationTargetRef, transformRef]
   );
+
+  const handleControlsPan = useCallback(
+    (direction: CanvasPanDirection) => {
+      const step = 120;
+      const base = animationTargetRef.current ?? transformRef.current;
+      const dx = direction === 'left' ? step : direction === 'right' ? -step : 0;
+      const dy = direction === 'up' ? step : direction === 'down' ? -step : 0;
+      animateToTransform({ zoom: base.zoom, pan: { x: base.pan.x + dx, y: base.pan.y + dy } }, 140);
+    },
+    [animateToTransform, animationTargetRef, transformRef]
+  );
+
+  const handleControlsZoomIn = useCallback(() => {
+    handleDiagramZoomBy(1.28);
+  }, [handleDiagramZoomBy]);
+
+  const handleControlsZoomOut = useCallback(() => {
+    handleDiagramZoomBy(1 / 1.28);
+  }, [handleDiagramZoomBy]);
 
   if (model.totalVisibleCount === 0 && surface !== 'fan') {
     return (
@@ -240,23 +261,11 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
 
       <TreeZoomControls
         controlsRef={controlsRef}
-        zoomPercent={viewport.zoomPercent}
-        onPan={(direction) => {
-          const step = 120;
-          const base = viewport.animationTargetRef.current ?? viewport.transformRef.current;
-          const dx = direction === 'left' ? step : direction === 'right' ? -step : 0;
-          const dy = direction === 'up' ? step : direction === 'down' ? -step : 0;
-          viewport.animateToTransform(
-            { zoom: base.zoom, pan: { x: base.pan.x + dx, y: base.pan.y + dy } },
-            140
-          );
-        }}
-        onZoomIn={() => {
-          viewport.handleDiagramZoomBy(1.28);
-        }}
-        onZoomOut={() => {
-          viewport.handleDiagramZoomBy(1 / 1.28);
-        }}
+        getViewportSnapshot={viewport.getViewportSnapshot}
+        subscribeTransform={viewport.subscribeTransform}
+        onPan={handleControlsPan}
+        onZoomIn={handleControlsZoomIn}
+        onZoomOut={handleControlsZoomOut}
         onFit={viewport.animateFitToViewport}
         onResetZoom={viewport.handleDiagramResetZoom}
       />

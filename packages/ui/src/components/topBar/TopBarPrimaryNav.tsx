@@ -215,7 +215,7 @@ export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
   const showMoreMenu = isCompactDesktop || navPluginRoutes.length > 0;
   return (
     <div className={cx(topBarStyles, 'topbar-left')}>
-      <Link to="/" className={cx(topBarStyles, 'brand-link')} title={siteTitle}>
+      <Link to="/" className={cx(topBarStyles, 'brand-link')}>
         {siteTitle}
       </Link>
 

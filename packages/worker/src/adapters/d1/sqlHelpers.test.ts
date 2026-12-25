@@ -5,6 +5,8 @@ import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
 import {
   buildCommittedRevisionRecord,
   chunkJsonArrayWithRanges,
+  ensureAdditiveColumns,
+  ensureCachedAdditiveColumns,
   extractErrorMessages,
   isMissingColumnError,
   isMissingTableError,
@@ -309,5 +311,150 @@ describe('d1 sqlHelpers seam', () => {
     expect(calls).toBe(3);
     expect(user?.email).toBe('steward@example.org');
     expect(user?.role).toBe('admin');
+  });
+
+  it('ensures additive columns with cache hits, missing-table guards, duplicate column races, fatal errors, and onVerified callbacks', async () => {
+    const makeFakeDb = (handlers: {
+      readonly all?: (sql: string) => Promise<{ results: unknown }>;
+      readonly run?: (sql: string) => Promise<unknown>;
+      readonly prepareThrows?: Error;
+    }): { db: D1Database; allSql: string[]; runSql: string[] } => {
+      const allSql: string[] = [];
+      const runSql: string[] = [];
+      const db: D1Database = {
+        prepare(sql: string) {
+          if (handlers.prepareThrows) {
+            throw handlers.prepareThrows;
+          }
+          const stmt: D1PreparedStatement = {
+            bind: () => stmt,
+            first: async () => null,
+            all: async <T = unknown>() => {
+              allSql.push(sql);
+              const res = handlers.all ? await handlers.all(sql) : { results: [] };
+              return { success: true, results: res.results as T[], meta: {} };
+            },
+            run: async () => {
+              runSql.push(sql);
+              if (handlers.run) {
+                await handlers.run(sql);
+              }
+              return { success: true, results: [], meta: { changes: 0 } };
+            },
+          };
+          return stmt;
+        },
+        batch: async () => [],
+        exec: async () => ({ count: 0, duration: 0 }),
+      };
+      return { db, allSql, runSql };
+    };
+
+    const specs = [
+      { name: 'col_a', alterSql: 'ALTER TABLE sample ADD COLUMN col_a TEXT' },
+      { name: 'col_b', alterSql: 'ALTER TABLE sample ADD COLUMN col_b INTEGER' },
+    ] as const;
+
+    // 1) Missing table (empty results) and non-array results return false without altering, caching, or invoking onVerified
+    const emptyCache = new WeakSet<D1Database>();
+    let verifiedCount = 0;
+    const emptyDb = makeFakeDb({ all: async () => ({ results: [] }) });
+    expect(
+      await ensureCachedAdditiveColumns(emptyDb.db, emptyCache, 'sample', specs, {
+        onVerified: () => {
+          verifiedCount += 1;
+        },
+      })
+    ).toBe(false);
+    expect(emptyDb.runSql).toEqual([]);
+    expect(emptyCache.has(emptyDb.db)).toBe(false);
+    expect(verifiedCount).toBe(0);
+
+    const nonArrayDb = makeFakeDb({ all: async () => ({ results: null }) });
+    expect(await ensureAdditiveColumns(nonArrayDb.db, 'sample', specs)).toBe(false);
+    expect(nonArrayDb.runSql).toEqual([]);
+
+    // 2) Adds missing columns (ignoring non-string PRAGMA names), caches WeakSet, and invokes onVerified on both initial check and cache hit
+    const partialCache = new WeakSet<D1Database>();
+    const verifiedDbs: D1Database[] = [];
+    const partialDb = makeFakeDb({
+      all: async () => ({ results: [{ name: 'id' }, { name: 42 }, { name: undefined }, { name: 'col_a' }] }),
+    });
+    expect(
+      await ensureCachedAdditiveColumns(partialDb.db, partialCache, 'sample', specs, {
+        onVerified: (verifiedDb) => {
+          verifiedDbs.push(verifiedDb);
+        },
+      })
+    ).toBe(true);
+    expect(partialDb.allSql).toEqual(['PRAGMA table_info(sample)']);
+    expect(partialDb.runSql).toEqual(['ALTER TABLE sample ADD COLUMN col_b INTEGER']);
+    expect(partialCache.has(partialDb.db)).toBe(true);
+    expect(verifiedDbs).toEqual([partialDb.db]);
+
+    // Second call hits cache without running PRAGMA or ALTER, but still invokes onVerified
+    expect(
+      await ensureCachedAdditiveColumns(partialDb.db, partialCache, 'sample', specs, {
+        onVerified: (verifiedDb) => {
+          verifiedDbs.push(verifiedDb);
+        },
+      })
+    ).toBe(true);
+    expect(partialDb.allSql).toHaveLength(1);
+    expect(partialDb.runSql).toHaveLength(1);
+    expect(verifiedDbs).toEqual([partialDb.db, partialDb.db]);
+
+    // 3) Case-insensitive duplicate column name race succeeds, caches, and invokes onVerified
+    const raceCache = new WeakSet<D1Database>();
+    let raceVerified = 0;
+    const raceDb = makeFakeDb({
+      all: async () => ({ results: [{ name: 'id' }] }),
+      run: async (sql) => {
+        if (sql.includes('col_a')) {
+          throw new Error('D1_ERROR: DUPLICATE COLUMN NAME: col_a');
+        }
+        throw 'duplicate column name: col_b';
+      },
+    });
+    expect(
+      await ensureCachedAdditiveColumns(raceDb.db, raceCache, 'sample', specs, {
+        onVerified: () => {
+          raceVerified += 1;
+        },
+      })
+    ).toBe(true);
+    expect(raceCache.has(raceDb.db)).toBe(true);
+    expect(raceVerified).toBe(1);
+
+    // 4) Fatal ALTER errors (Error and non-Error) and PRAGMA errors return false without caching or invoking onVerified
+    const fatalCache = new WeakSet<D1Database>();
+    let fatalVerified = 0;
+    const fatalAlterDb = makeFakeDb({
+      all: async () => ({ results: [{ name: 'id' }] }),
+      run: async () => {
+        throw new Error('SQLITE_READONLY');
+      },
+    });
+    expect(
+      await ensureCachedAdditiveColumns(fatalAlterDb.db, fatalCache, 'sample', specs, {
+        onVerified: () => {
+          fatalVerified += 1;
+        },
+      })
+    ).toBe(false);
+    expect(fatalCache.has(fatalAlterDb.db)).toBe(false);
+    expect(fatalVerified).toBe(0);
+
+    const fatalStringAlterDb = makeFakeDb({
+      all: async () => ({ results: [{ name: 'id' }] }),
+      run: async () => {
+        throw 'disk full';
+      },
+    });
+    expect(await ensureAdditiveColumns(fatalStringAlterDb.db, 'sample', specs)).toBe(false);
+
+    const throwingPragmaDb = makeFakeDb({ prepareThrows: new Error('D1 unavailable') });
+    expect(await ensureCachedAdditiveColumns(throwingPragmaDb.db, fatalCache, 'sample', specs)).toBe(false);
+    expect(fatalCache.has(throwingPragmaDb.db)).toBe(false);
   });
 });

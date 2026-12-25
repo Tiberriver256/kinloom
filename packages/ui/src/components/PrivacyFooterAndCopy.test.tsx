@@ -535,7 +535,7 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
       </MemoryRouter>
     );
     expect(adminContainer.textContent).toContain('Open archive settings');
-    expect(adminContainer.textContent).not.toContain('Open Admin setup');
+    expect(adminContainer.textContent).not.toContain('Open Getting Started Checklist');
   });
 
   it('drops generic or trailing Family from IndexFilterBar search aria-label while preserving custom surnames', () => {

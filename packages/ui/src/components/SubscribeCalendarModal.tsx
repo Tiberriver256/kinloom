@@ -15,12 +15,14 @@ import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import { resolveCalendarFeedSupport } from '../lib/feedSupport.js';
 import {
+  CATEGORY_MIN_SELECTED_MESSAGE,
   FeedCategorySection,
   FeedLinkSection,
   type FeedTokenMessages,
   useCopyFeedLink,
   useFeedToken,
 } from './FeedSubscriptionParts.js';
+import { StatusAnnouncer, useStatusAnnouncement } from './StatusAnnouncer.js';
 import styles from './SubscribeCalendarModal.module.css';
 
 export interface SubscribeCalendarModalProps {
@@ -252,6 +254,7 @@ const CalendarFooter: React.FC<{
 const CalendarStaticExportBody: React.FC<{
   readonly selectedCategories: readonly CalendarMilestoneCategory[];
   readonly onToggleCategory: (category: CalendarMilestoneCategory) => void;
+  readonly onBlockedCategoryToggle: () => void;
   readonly privacyNoticeText: string;
   readonly milestoneCount: number;
   readonly canDownloadIcs: boolean;
@@ -259,6 +262,7 @@ const CalendarStaticExportBody: React.FC<{
 }> = ({
   selectedCategories,
   onToggleCategory,
+  onBlockedCategoryToggle,
   privacyNoticeText,
   milestoneCount,
   canDownloadIcs,
@@ -266,12 +270,12 @@ const CalendarStaticExportBody: React.FC<{
 }) => (
   <div data-testid="calendar-static-export">
     <FeedCategorySection
-      styles={styles}
-      classPrefix="calendar"
       label="Milestone Categories"
+      hint="Select at least one category."
       options={CATEGORY_OPTIONS}
       selected={selectedCategories}
       onToggle={onToggleCategory}
+      onBlockedToggle={onBlockedCategoryToggle}
     />
 
     <div className={cx(styles, 'calendar-privacy-box')}>
@@ -315,6 +319,7 @@ const SubscribeCalendarBody: React.FC<{
   readonly errorMessage: string | null;
   readonly selectedCategories: readonly CalendarMilestoneCategory[];
   readonly onToggleCategory: (category: CalendarMilestoneCategory) => void;
+  readonly onBlockedCategoryToggle: () => void;
   readonly privacyNoticeText: string;
   readonly inputId: string;
   readonly canFetchPersonalToken: boolean;
@@ -337,6 +342,7 @@ const SubscribeCalendarBody: React.FC<{
   errorMessage,
   selectedCategories,
   onToggleCategory,
+  onBlockedCategoryToggle,
   privacyNoticeText,
   inputId,
   canFetchPersonalToken,
@@ -376,6 +382,7 @@ const SubscribeCalendarBody: React.FC<{
       <CalendarStaticExportBody
         selectedCategories={selectedCategories}
         onToggleCategory={onToggleCategory}
+        onBlockedCategoryToggle={onBlockedCategoryToggle}
         privacyNoticeText={privacyNoticeText}
         milestoneCount={milestoneCount}
         canDownloadIcs={canDownloadIcs}
@@ -392,12 +399,12 @@ const SubscribeCalendarBody: React.FC<{
       )}
 
       <FeedCategorySection
-        styles={styles}
-        classPrefix="calendar"
         label={isStaticCalendarFeed ? 'Download Categories (.ics file)' : 'Milestone Categories'}
+        hint="Select at least one category."
         options={CATEGORY_OPTIONS}
         selected={selectedCategories}
         onToggle={onToggleCategory}
+        onBlockedToggle={onBlockedCategoryToggle}
       />
 
       <div className={cx(styles, 'calendar-privacy-box')}>
@@ -494,22 +501,18 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
     CALENDAR_MILESTONE_CATEGORIES
   );
 
-  const {
-    tokenInfo,
-    loadingToken,
-    rotating,
-    errorMessage,
-    statusMessage,
-    setStatusMessage,
-    handleRotateToken,
-  } = useFeedToken<CalendarTokenResponse>({
-    open,
-    canFetchPersonalToken: access.canFetchPersonalToken,
-    dataSource,
-    getToken: dataSource.getCalendarToken,
-    rotateToken: dataSource.rotateCalendarToken,
-    messages: CALENDAR_TOKEN_MESSAGES,
-  });
+  const { message: statusMessage, announce: announceStatus } = useStatusAnnouncement();
+
+  const { tokenInfo, loadingToken, rotating, errorMessage, handleRotateToken } =
+    useFeedToken<CalendarTokenResponse>({
+      open,
+      canFetchPersonalToken: access.canFetchPersonalToken,
+      dataSource,
+      getToken: dataSource.getCalendarToken,
+      rotateToken: dataSource.rotateCalendarToken,
+      messages: CALENDAR_TOKEN_MESSAGES,
+      onStatusMessage: announceStatus,
+    });
 
   const fallbackOrigin = resolveCalendarOrigin();
   const calendarName = `${siteConfig.site.title} Milestones`;
@@ -533,7 +536,7 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
   const { copied, handleCopyLink } = useCopyFeedLink(
     urls.httpsUrl,
     'Calendar subscription link copied to clipboard.',
-    setStatusMessage
+    announceStatus
   );
 
   const extractedMilestones = useMemo(() => {
@@ -564,7 +567,7 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
       siteOrigin: fallbackOrigin,
       filename,
     });
-    setStatusMessage(`Downloaded ${formatMilestoneCountLabel(extractedMilestones.length)} to ${filename}.`);
+    announceStatus(`Downloaded ${formatMilestoneCountLabel(extractedMilestones.length)} to ${filename}.`);
   };
 
   const privacyNoticeText = computePrivacyNoticeText(access.supportsCalendarFeeds, effectivePrivate);
@@ -621,6 +624,9 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
           onToggleCategory={(category) => {
             setSelectedCategories((prev) => toggleCategorySelection(prev, category));
           }}
+          onBlockedCategoryToggle={() => {
+            announceStatus(CATEGORY_MIN_SELECTED_MESSAGE);
+          }}
           privacyNoticeText={privacyNoticeText}
           inputId={inputId}
           canFetchPersonalToken={access.canFetchPersonalToken}
@@ -642,10 +648,11 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
         />
 
         {statusMessage && (
-          <output aria-live="polite" className={cx(styles, 'calendar-status')}>
+          <output aria-hidden="true" className={cx(styles, 'calendar-status')}>
             {statusMessage}
           </output>
         )}
+        <StatusAnnouncer message={statusMessage} />
       </div>
     </div>
   );

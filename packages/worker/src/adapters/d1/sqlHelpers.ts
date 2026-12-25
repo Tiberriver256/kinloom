@@ -348,3 +348,63 @@ export function resolveSlugForOp(op: AtomicMutationOp): { updateSlug: boolean; v
   }
   return { updateSlug: false, value: null };
 }
+
+export interface AdditiveColumnSpec {
+  readonly name: string;
+  readonly alterSql: string;
+}
+
+export async function ensureAdditiveColumns(
+  db: D1Database,
+  tableName: string,
+  columns: readonly AdditiveColumnSpec[]
+): Promise<boolean> {
+  try {
+    const info = await db.prepare(`PRAGMA table_info(${tableName})`).all<{ name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    if (rows.length === 0) {
+      return false;
+    }
+    const existingNames = new Set<string>();
+    for (const col of rows) {
+      if (typeof col.name === 'string') {
+        existingNames.add(col.name);
+      }
+    }
+    for (const col of columns) {
+      if (!existingNames.has(col.name)) {
+        try {
+          await db.prepare(col.alterSql).run();
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if (!msg.toLowerCase().includes('duplicate column name')) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function ensureCachedAdditiveColumns(
+  db: D1Database,
+  cache: WeakSet<D1Database>,
+  tableName: string,
+  columns: readonly AdditiveColumnSpec[],
+  options?: { readonly onVerified?: (db: D1Database) => void }
+): Promise<boolean> {
+  if (cache.has(db)) {
+    options?.onVerified?.(db);
+    return true;
+  }
+  const verified = await ensureAdditiveColumns(db, tableName, columns);
+  if (!verified) {
+    return false;
+  }
+  cache.add(db);
+  options?.onVerified?.(db);
+  return true;
+}

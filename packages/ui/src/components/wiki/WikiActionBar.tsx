@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx } from '../../lib/cx.js';
+import type { ShareContentKind } from '../shareHelpers.js';
 import { WikiActionBarPrimary, WikiActionBarSecondary, type WikiEntityTab } from './WikiActionBarParts.js';
 import wikiChromeStyles from './WikiChrome.module.css';
 
@@ -14,6 +15,7 @@ export interface WikiActionBarProps {
   onUploadMedia?: () => void;
   onCreateRecord?: () => void;
   entityLabel?: string;
+  shareKind?: ShareContentKind | undefined;
   isLiving?: boolean;
 }
 
@@ -44,6 +46,7 @@ export const WikiActionBar: React.FC<WikiActionBarProps> = ({
   talkCount,
   onUploadMedia,
   entityLabel = 'page',
+  shareKind,
   isLiving = false,
 }) => {
   const { capabilities } = useArchiveData();
@@ -80,6 +83,7 @@ export const WikiActionBar: React.FC<WikiActionBarProps> = ({
         talkCount={talkCount}
         revisionCount={revisionCount}
         entityLabel={entityLabel}
+        shareKind={shareKind}
         isLiving={isLiving}
       />
     </div>

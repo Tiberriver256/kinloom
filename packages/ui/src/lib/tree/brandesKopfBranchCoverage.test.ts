@@ -446,4 +446,85 @@ describe('brandesKopf behavioral branch coverage', () => {
       }
     }
   });
+
+  it('accelerates PAVA convergence with adaptive PSOR and early-exit centering on a 10-layer multi-branch graph', () => {
+    const layers: LayerItem[][] = [];
+    const edges: LayeredGraph['edges'][number][] = [];
+    const numLayers = 10;
+
+    // Build an asymmetric 10-layer unit-only tree (no dummies) with wide fan-out in deeper layers
+    // so horizontal coordinates must propagate across all 10 generations.
+    for (let l = 0; l < numLayers; l += 1) {
+      const count = 4 + l * 3;
+      const row: LayerItem[] = [];
+      for (let i = 0; i < count; i += 1) {
+        row.push(makeUnitItem(`g${l}_u${i}`, l, i % 2 === 0 ? 220 : 180));
+      }
+      layers.push(row);
+    }
+
+    for (let l = 0; l < numLayers - 1; l += 1) {
+      const upper = layers[l] ?? [];
+      const lower = layers[l + 1] ?? [];
+      for (let j = 0; j < lower.length; j += 1) {
+        const parentIdx = Math.min(upper.length - 1, Math.floor((j * upper.length) / lower.length));
+        const src = upper[parentIdx];
+        const tgt = lower[j];
+        if (!src || !tgt) continue;
+        edges.push({
+          sourceId: src.id,
+          targetId: tgt.id,
+          sourceLayer: l,
+          targetLayer: l + 1,
+          sourcePortOffsetX: src.width / 2,
+          targetPortOffsetX: tgt.width / 2,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: true,
+        });
+      }
+    }
+
+    const graph: LayeredGraph = {
+      layers,
+      edges,
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+
+    const run1 = assignBrandesKopfXWithStats(graph, 148);
+    const run2 = assignBrandesKopfXWithStats(graph, 148);
+    const plain = assignBrandesKopfX(graph, 148);
+
+    // Adaptive PSOR must converge well below the 25-sweep cap and below 0.5 px.
+    expect(run1.pavaStats.converged).toBe(true);
+    expect(run1.pavaStats.sweepsRun).toBeGreaterThanOrEqual(2);
+    expect(run1.pavaStats.sweepsRun).toBeLessThanOrEqual(16);
+    expect(run1.pavaStats.finalMaxDelta).toBeLessThan(0.5);
+    expect(run1.pavaStats.sweepMaxDeltas.length).toBe(run1.pavaStats.sweepsRun);
+
+    // Deterministic output identical to assignBrandesKopfX.
+    expect([...run1.coords.entries()]).toEqual([...run2.coords.entries()]);
+    expect([...run1.coords.entries()]).toEqual([...plain.entries()]);
+
+    // Finite coordinates, normalized to leftPad, and strict non-overlap on every layer.
+    let minX = Number.POSITIVE_INFINITY;
+    for (const x of run1.coords.values()) {
+      expect(Number.isFinite(x)).toBe(true);
+      if (x < minX) minX = x;
+    }
+    expect(minX).toBe(148);
+
+    for (const layer of layers) {
+      for (let i = 1; i < layer.length; i += 1) {
+        const prev = layer[i - 1];
+        const cur = layer[i];
+        if (!prev || !cur) continue;
+        const prevRight = (run1.coords.get(prev.id) ?? 0) + prev.width;
+        const curLeft = run1.coords.get(cur.id) ?? 0;
+        expect(curLeft).toBeGreaterThanOrEqual(prevRight + minItemSeparation(prev, cur));
+      }
+    }
+  });
 });

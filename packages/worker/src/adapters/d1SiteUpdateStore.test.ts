@@ -191,6 +191,7 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
     // When api.github.com is rate-limited (403 on shared Worker IPs), falls back to un-rate-limited github.com redirect + release manifest
     const workerSha = 'a'.repeat(64);
     const spaSha = 'b'.repeat(64);
+    const migrationsSha = 'c'.repeat(64);
     const fallbackAdapter = new D1SiteUpdateAdapter({
       db: emptyDb,
       bucket,
@@ -206,7 +207,7 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
             JSON.stringify({
               worker_bundle: { filename: 'kinloom-worker-v0.95.1.mjs', sha256: workerSha },
               spa_assets_bundle: { filename: 'kinloom-spa-assets-v0.95.1.json', sha256: spaSha },
-              migrations_manifest: { names: ['0010_site_update_runtime.sql'] },
+              migrations_manifest: { sha256: migrationsSha, names: ['0010_site_update_runtime.sql'] },
             }),
             { status: 200, headers: { 'content-type': 'application/json' } }
           );
@@ -236,6 +237,7 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
     expect(fallbackRelease?.migrations_url).toBe(
       'https://github.com/Tiberriver256/kinloom/releases/download/v0.95.1/kinloom-migrations-v0.95.1.json'
     );
+    expect(fallbackRelease?.migrations_sha256).toBe(migrationsSha);
     expect(fallbackRelease?.requires_migrations).toEqual(['0010_site_update_runtime.sql']);
     expect(fallbackRelease?.provenance_url).toBe(
       'https://github.com/Tiberriver256/kinloom/releases/download/v0.95.1/kinloom-v0.95.1.intoto.jsonl'

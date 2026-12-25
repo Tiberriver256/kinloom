@@ -388,6 +388,7 @@ const PronunciationPopoverBody: React.FC<PronunciationPopoverBodyProps> = ({
         <PronunciationDetailsPanel
           detailsId={detailsId}
           detailsOpen={detailsOpen}
+          primaryGuide={vm.primaryGuide}
           secondaryIpa={vm.secondaryIpa}
           note={vm.note}
           sourceLabel={vm.sourceLabel}
