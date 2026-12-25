@@ -98,6 +98,7 @@ export function hasActiveTopBarOverlay(params: {
 export function deriveTopBarSessionState(params: {
   session: ReturnType<typeof useArchiveData>['session'];
   bundle: ReturnType<typeof useArchiveData>['bundle'];
+  capabilities?: ReturnType<typeof useArchiveData>['capabilities'] | undefined;
   dataSource: ReturnType<typeof useArchiveData>['dataSource'];
   canonicalUrl?: string | null | undefined;
   pathname: string;
@@ -107,7 +108,17 @@ export function deriveTopBarSessionState(params: {
   const isInviteViewer = Boolean(params.session && params.session.principal_kind === 'invite_viewer');
   const isShareableSubpage = params.pathname !== '/' && !params.pathname.startsWith('/admin');
   const memberLabel = params.session?.displayName || params.session?.email || 'Member';
-  const canShowTopBarShare = isSignedInMember || params.bundle?.meta.build_mode !== 'private';
+  const isPrivateArchive = params.bundle?.meta.build_mode === 'private';
+  const canShowTopBarShare = isSignedInMember || !isPrivateArchive;
+  const canCreateInvites = params.capabilities?.canCreateInvites ?? isSignedInMember;
+  const canInviteFamily = Boolean(
+    isPrivateArchive && canCreateInvites && Boolean(params.dataSource.getOrCreatePersonalShareInvite)
+  );
+  const topBarShareLabel = isShareableSubpage
+    ? 'Share this page'
+    : canInviteFamily
+      ? 'Invite family'
+      : 'Share archive';
   const supportsCalendarFeeds = resolveCalendarFeedSupport(
     params.dataSource,
     params.canonicalUrl
@@ -124,6 +135,8 @@ export function deriveTopBarSessionState(params: {
     isShareableSubpage,
     memberLabel,
     canShowTopBarShare,
+    canInviteFamily,
+    topBarShareLabel,
     supportsCalendarFeeds,
     supportsPodcastFeeds,
     canOpenCalendar,

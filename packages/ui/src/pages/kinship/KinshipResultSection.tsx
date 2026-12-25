@@ -1,11 +1,11 @@
 import type { KinshipPathResult, Person } from '@kinloom/core';
-import { formatKinshipHeadline } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { PersonPortrait } from '../../components/Atoms.js';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
+import { formatKinshipShareSubject } from '../../components/shareHelpers.js';
 import { focusTargetElement, scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
@@ -275,8 +275,8 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
   const sharePageTitle =
     !isLivingPair && isDistinctPair
       ? result.connected
-        ? formatKinshipHeadline(presentation)
-        : `${personA.full_name} & ${personB.full_name} — ${KINLOOM_VOCABULARY.kinship.heading}`
+        ? formatKinshipShareSubject(personA.full_name, personB.full_name, result.relationshipLabel)
+        : formatKinshipShareSubject(personA.full_name, personB.full_name)
       : KINLOOM_VOCABULARY.kinship.heading;
   const { message: resultAnnouncement, announce: announceResult } = useStatusAnnouncement();
   const prevPairRef = useRef<{ readonly fromId: string; readonly toId: string }>({
@@ -322,6 +322,7 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
         {isDistinctPair && (
           <SharePageButton
             label="Share Discovery"
+            shareKind="kinship"
             pageTitle={sharePageTitle}
             isLiving={isLivingPair}
             className={joinClasses(

@@ -208,6 +208,7 @@ export const SourceReaderToolbar: React.FC<SourceReaderToolbarProps> = ({
           )}
           <SharePageButton
             className={cx(readerStyles, 'source-reader-share-btn')}
+            shareKind="document"
             targetPath={shareTargetPath}
             pageTitle={sharePageTitle}
             label="Share"

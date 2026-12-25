@@ -1489,6 +1489,7 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     ).toEqual({
       targetPath: '/person/sidney-jones?tab=timeline',
       pageTitle: 'Sidney Jones',
+      shareKind: 'person',
       isLiving: true,
     });
     expect(
@@ -1496,11 +1497,13 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     ).toEqual({
       targetPath: '/person/jos%C3%A9-garcia',
       pageTitle: 'José Garcia',
+      shareKind: 'person',
       isLiving: false,
     });
     expect(resolveSharePageContext('page', '/place/oxford-ma', '', peopleBySlug, placesBySlug)).toEqual({
       targetPath: '/place/oxford-ma',
       pageTitle: 'Oxford, Massachusetts',
+      shareKind: 'place',
       isLiving: false,
     });
     expect(resolveSharePageContext('page', '/person/%E0%A4%A', '', peopleBySlug, placesBySlug)).toEqual({
@@ -1521,16 +1524,24 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     });
     expect(resolveSharePageContext('page', '/tree', '', peopleBySlug, placesBySlug)).toEqual({
       targetPath: '/tree',
+      shareKind: 'tree',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/map', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/map',
+      shareKind: 'map',
       isLiving: false,
     });
     expect(resolveSharePageContext('page', '/books', '', peopleBySlug, placesBySlug)).toEqual({
       targetPath: '/books',
       pageTitle: 'Family Book',
+      shareKind: 'book',
       isLiving: false,
     });
     expect(resolveSharePageContext('page', '/books/', '?format=epub', peopleBySlug, placesBySlug)).toEqual({
       targetPath: '/books/?format=epub',
       pageTitle: 'Family Book',
+      shareKind: 'book',
       isLiving: false,
     });
 
@@ -1671,7 +1682,10 @@ describe('PersonPage biography narratives and plain-English copy', () => {
         await Promise.resolve();
       });
       expect(modal).not.toBeNull();
-      expect(modal?.textContent).toContain('Share Oxford, Massachusetts');
+      expect(modal?.querySelector('h2')?.textContent).toBe('Share place');
+      expect(modal?.querySelector('[data-testid="share-modal-subject"]')?.textContent).toBe(
+        'Oxford, Massachusetts'
+      );
       expect(modal?.textContent).not.toContain('Includes private details for living family');
     } finally {
       topBarPlaceView.unmount();
@@ -1932,7 +1946,8 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       peopleById
     );
     expect(deceasedPair.isLiving).toBe(false);
-    expect(deceasedPair.pageTitle).toBe(`Elias Alder & Clara Mercer — ${KINLOOM_VOCABULARY.kinship.heading}`);
+    expect(deceasedPair.shareKind).toBe('kinship');
+    expect(deceasedPair.pageTitle).toBe('Elias Alder & Clara Mercer');
 
     const livingPair = resolveSharePageContext(
       'page',
@@ -2024,7 +2039,8 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       connectedBundle
     );
     expect(connectedDeceased.isLiving).toBe(false);
-    expect(connectedDeceased.pageTitle).toBe('Elias Alder is the Parent of Clara Mercer');
+    expect(connectedDeceased.shareKind).toBe('kinship');
+    expect(connectedDeceased.pageTitle).toBe('Elias Alder & Clara Mercer (Parent)');
 
     const connectedLiving = resolveSharePageContext(
       'page',
@@ -2038,5 +2054,178 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     expect(connectedLiving.isLiving).toBe(true);
     expect(connectedLiving.pageTitle).toBe(KINLOOM_VOCABULARY.kinship.heading);
     expect(connectedLiving.pageTitle).not.toContain('Sidney');
+  });
+
+  it('derives ExplorerTopBar share button label from archive privacy and invite capability', async () => {
+    const { bundle: publicBundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      people: [],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+    });
+    const { bundle: privateBundle } = compileArchive({
+      siteConfig,
+      mode: 'private',
+      people: [],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+    });
+    const publicDataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: publicBundle, etag: '"pub"', notModified: false }),
+      loadReadings: async () => null,
+    };
+    const privateInviteDataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: privateBundle, etag: '"priv"', notModified: false }),
+      loadReadings: async () => null,
+      getOrCreatePersonalShareInvite: async ({ next } = {}) => ({
+        invite: {
+          token: 'inv_topbar_1',
+          label: 'Shared by Alex',
+          created_by: 'alex@example.com',
+          created_at: '2026-11-29T00:00:00Z',
+          expires_at: '2026-12-29T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+        },
+        invite_url: 'https://archive.example.com/invite/inv_topbar_1',
+        share_url: `https://archive.example.com/invite/inv_topbar_1?next=${encodeURIComponent(next ?? '/')}`,
+        reused: false,
+      }),
+    };
+    const editorSession = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      role: 'editor' as const,
+      email: 'alex@example.com',
+      displayName: 'Alex Garcia',
+    };
+
+    // 1. Public archive on home route shows "Share archive"
+    const publicHomeView = renderIntoDom(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={publicBundle}
+          dataSource={publicDataSource}
+          capabilities={{
+            canEdit: false,
+            canUploadMedia: false,
+            hasRevisionHistory: false,
+            hasTalk: false,
+            canManageSite: false,
+            canCreateInvites: false,
+          }}
+        >
+          <ExplorerTopBar />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      const btn = publicHomeView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="topbar-share-desktop-btn"]'
+      );
+      expect(btn?.getAttribute('aria-label')).toBe('Share archive');
+      expect(btn?.getAttribute('title')).toBe('Share archive');
+    } finally {
+      publicHomeView.unmount();
+    }
+
+    // 2. Public archive on subpage shows "Share this page"
+    const publicSubpageView = renderIntoDom(
+      <MemoryRouter initialEntries={['/tree']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={publicBundle}
+          dataSource={publicDataSource}
+          capabilities={{
+            canEdit: false,
+            canUploadMedia: false,
+            hasRevisionHistory: false,
+            hasTalk: false,
+            canManageSite: false,
+            canCreateInvites: false,
+          }}
+        >
+          <ExplorerTopBar />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      const btn = publicSubpageView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="topbar-share-desktop-btn"]'
+      );
+      expect(btn?.getAttribute('aria-label')).toBe('Share this page');
+      expect(btn?.getAttribute('title')).toBe('Share this page');
+    } finally {
+      publicSubpageView.unmount();
+    }
+
+    // 3. Private archive on home with invite capability retains "Invite family"
+    const privateInviteView = renderIntoDom(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={privateBundle}
+          dataSource={privateInviteDataSource}
+          session={editorSession}
+          capabilities={{
+            canEdit: true,
+            canUploadMedia: true,
+            hasRevisionHistory: true,
+            hasTalk: true,
+            canManageSite: false,
+            canCreateInvites: true,
+          }}
+        >
+          <ExplorerTopBar />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      const btn = privateInviteView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="topbar-share-desktop-btn"]'
+      );
+      expect(btn?.getAttribute('aria-label')).toBe('Invite family');
+      expect(btn?.getAttribute('title')).toBe('Invite family');
+    } finally {
+      privateInviteView.unmount();
+    }
+
+    // 4. Private archive on home without invite capability shows "Share archive"
+    const privateNoInviteView = renderIntoDom(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={privateBundle}
+          dataSource={privateInviteDataSource}
+          session={{ ...editorSession, role: 'viewer' }}
+          capabilities={{
+            canEdit: false,
+            canUploadMedia: false,
+            hasRevisionHistory: true,
+            hasTalk: true,
+            canManageSite: false,
+            canCreateInvites: false,
+          }}
+        >
+          <ExplorerTopBar />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      const btn = privateNoInviteView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="topbar-share-desktop-btn"]'
+      );
+      expect(btn?.getAttribute('aria-label')).toBe('Share archive');
+      expect(btn?.getAttribute('title')).toBe('Share archive');
+    } finally {
+      privateNoInviteView.unmount();
+    }
   });
 });

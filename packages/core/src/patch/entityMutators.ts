@@ -17,6 +17,7 @@ import { edtfYear } from '../edtf.js';
 import { applyCitationCleanings, cleanSourceCitationTitle } from '../gedcom/citations.js';
 import {
   filterMediaForPrivacy,
+  isLivingOnlyNarrative,
   redactSingleEvent,
   redactSingleNarrative,
   redactSinglePerson,
@@ -104,6 +105,20 @@ function applyNarrativeMutation(state: PatchWorkingState, mutation: BundlePatchM
   }
   const { living } = state.ensurePeopleIndex();
   const parsedNarrative = parseEntityPayload('narrative', after_json);
+  if (state.mode === 'public' && isLivingOnlyNarrative(parsedNarrative, living)) {
+    if (state.narratives) {
+      const existingIdx = state.ensureNarrativesIndex(false).get(entity_id);
+      if (existingIdx !== undefined) {
+        state.ensureNarrativesIndex(true).delete(entity_id);
+        setTombstone(state.ensureMutableNarratives(), existingIdx);
+        state.narrativesHasDeletions = true;
+      }
+    } else {
+      state.ensureMutableNarratives();
+    }
+    updateUncitedKey(state.uncitedKeys, 'narrative', entity_id, undefined, true, state);
+    return;
+  }
   const parsed = redactSingleNarrative(
     parsedNarrative,
     living,
@@ -340,6 +355,7 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       setTombstone(state.ensureMutableEvents(), existingIdx);
       state.eventsHasDeletions = true;
     }
+    state.dirtyOrderEventIds.delete(entity_id);
     updateUncitedKey(state.uncitedKeys, 'event', entity_id, undefined, true, state);
     return;
   }
@@ -370,6 +386,7 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       setTombstone(state.ensureMutableEvents(), existingIdx);
       state.eventsHasDeletions = true;
     }
+    state.dirtyOrderEventIds.delete(entity_id);
     updateUncitedKey(state.uncitedKeys, 'event', entity_id, undefined, true, state);
     return;
   }
@@ -424,12 +441,12 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
   if (existingIdx !== undefined && prevEvent) {
     mutableEvents[existingIdx] = redacted;
     if (sortOrderChanged) {
-      state.eventsOrderDirty = true;
+      state.dirtyOrderEventIds.add(redacted.id);
     }
   } else {
     state.ensureEventsIndex(true).set(redacted.id, mutableEvents.length);
     mutableEvents.push(redacted);
-    state.eventsOrderDirty = true;
+    state.dirtyOrderEventIds.add(redacted.id);
   }
   updateUncitedKey(state.uncitedKeys, 'event', entity_id, effectiveHasPrimary, false, state);
 }

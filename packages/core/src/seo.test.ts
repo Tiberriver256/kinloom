@@ -355,6 +355,38 @@ describe('buildSitemapXml', () => {
     // Deterministic sorting by canonical slug
     expect(xml.indexOf('/person/arthur-alder')).toBeLessThan(xml.indexOf('/person/beatrice-alder'));
     expect(xml.indexOf('/place/alder%26creek')).toBeLessThan(xml.indexOf('/place/zanesville-ohio'));
+    // /podcast is omitted by default
+    expect(xml).not.toContain('https://archive.example.com/podcast');
+  });
+
+  it('conditionally appends /podcast without duplicates when includePodcastRoute is true', () => {
+    const withDefaultRoutes = buildSitemapXml({
+      canonicalOrigin: 'https://archive.example.com',
+      includePodcastRoute: true,
+    });
+    expect(withDefaultRoutes).toContain('<url><loc>https://archive.example.com/podcast</loc></url>');
+    expect(withDefaultRoutes.split('https://archive.example.com/podcast').length - 1).toBe(1);
+
+    const withCustomRoutes = buildSitemapXml({
+      canonicalOrigin: 'https://archive.example.com',
+      publicRoutes: ['/', '/stories'],
+      includePodcastRoute: true,
+    });
+    expect(withCustomRoutes).toContain('<url><loc>https://archive.example.com/podcast</loc></url>');
+    expect(withCustomRoutes.split('https://archive.example.com/podcast').length - 1).toBe(1);
+
+    const withDuplicateRoute = buildSitemapXml({
+      canonicalOrigin: 'https://archive.example.com',
+      publicRoutes: ['/', '/podcast', '/stories'],
+      includePodcastRoute: true,
+    });
+    expect(withDuplicateRoute.split('https://archive.example.com/podcast').length - 1).toBe(1);
+
+    const withDisabledFlag = buildSitemapXml({
+      canonicalOrigin: 'https://archive.example.com',
+      includePodcastRoute: false,
+    });
+    expect(withDisabledFlag).not.toContain('https://archive.example.com/podcast');
   });
 
   it('rejects invalid canonicalOrigin values', () => {
