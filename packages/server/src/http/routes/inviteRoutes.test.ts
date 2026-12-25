@@ -826,4 +826,268 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(getEntitySpy).not.toHaveBeenCalled();
     expect(getBySlugSpy).not.toHaveBeenCalled();
   });
+
+  it('excludes living-only places from GET /api/auth/invite/:token/preview in private mode while preserving historical and shared places', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_PLACES' },
+      privacy: { livingCutoffYear: 1920, referenceYear: 2026 },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    const nowIso = '2026-01-15T00:00:00.000Z';
+    const author = {
+      author_id: 'clara@alder.example.com',
+      author_name: 'Clara Alder',
+      author_type: 'human' as const,
+    };
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author,
+      nowIso,
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_deceased',
+          slug: 'sidney-jones',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_deceased',
+            slug: 'sidney-jones',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            is_living: false,
+            birth_edtf: '1880-05-01',
+            death_edtf: '1950-09-12',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed deceased ancestor',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_living',
+          slug: 'alex-garcia',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_living',
+            slug: 'alex-garcia',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            is_living: true,
+            birth_edtf: '1994-03-20',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+            primary_place_id: 'plc_living_primary',
+          },
+          summary: 'Seed living relative',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_springfield',
+          slug: 'springfield',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_springfield',
+            slug: 'springfield',
+            name: 'Springfield',
+            full_name: 'Springfield, Illinois',
+            place_type: 'town',
+            parent_id: null,
+            lat: 39.7817,
+            lng: -89.6501,
+          },
+          summary: 'Seed historical parent town',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_living_home',
+          slug: 'living-home-address',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_living_home',
+            slug: 'living-home-address',
+            name: '123 Oak Street',
+            full_name: '123 Oak Street, Springfield',
+            place_type: 'homestead',
+            parent_id: 'plc_springfield',
+            lat: 39.782,
+            lng: -89.651,
+          },
+          summary: 'Seed living-only home address',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_living_primary',
+          slug: 'living-primary-address',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_living_primary',
+            slug: 'living-primary-address',
+            name: '900 Birch Way',
+            full_name: '900 Birch Way, Springfield',
+            place_type: 'homestead',
+            parent_id: 'plc_springfield',
+            lat: 39.783,
+            lng: -89.652,
+          },
+          summary: 'Seed living-only primary_place_id address',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_shared',
+          slug: 'town-square',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_shared',
+            slug: 'town-square',
+            name: 'Town Square',
+            full_name: 'Town Square, Springfield',
+            place_type: 'town',
+            parent_id: 'plc_springfield',
+            lat: 39.784,
+            lng: -89.653,
+          },
+          summary: 'Seed shared place',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev_living_home',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'ev_living_home',
+            title: 'Residence',
+            scope: 'personal',
+            event_kind: 'residence_anchor',
+            edtf_date: '2021',
+            place_id: 'plc_living_home',
+            participants: [{ person_id: 'per_living', role: 'principal' }],
+            sources: [],
+          },
+          summary: 'Living person residence event',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev_shared_deceased',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'ev_shared_deceased',
+            title: '1910 Census',
+            scope: 'personal',
+            event_kind: 'point_event',
+            edtf_date: '1910',
+            place_id: 'plc_shared',
+            participants: [{ person_id: 'per_deceased', role: 'principal' }],
+            sources: [],
+          },
+          summary: 'Deceased ancestor event at Town Square',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev_shared_living',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'ev_shared_living',
+            title: 'Residence',
+            scope: 'personal',
+            event_kind: 'residence_anchor',
+            edtf_date: '2022',
+            place_id: 'plc_shared',
+            participants: [{ person_id: 'per_living', role: 'principal' }],
+            sources: [],
+          },
+          summary: 'Living person event at Town Square',
+        },
+      ],
+    });
+
+    await ports.repository.createInvite({
+      token: 'inv_living_place_probe',
+      label: 'Shared by Clara Alder',
+      created_by: 'clara@alder.example.com',
+      created_at: nowIso,
+      expires_at: '2026-12-31T00:00:00.000Z',
+      revoked_at: null,
+      uses: 0,
+      last_used_at: null,
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      ports,
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const fetchPreview = async (next: string) => {
+      const res = await server.fetch(
+        new Request(
+          `${ORIGIN}/api/auth/invite/inv_living_place_probe/preview?next=${encodeURIComponent(next)}`
+        )
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as {
+        status: string;
+        destination: { kind: string; title: string } | null;
+      };
+    };
+
+    // Living-only street address linked via event -> redacted to null
+    const livingHome = await fetchPreview('/place/living-home-address');
+    expect(livingHome.status).toBe('active');
+    expect(livingHome.destination).toBeNull();
+    expect(JSON.stringify(livingHome)).not.toContain('123 Oak Street');
+
+    // Living-only street address linked via primary_place_id -> redacted to null
+    const livingPrimary = await fetchPreview('/place/living-primary-address');
+    expect(livingPrimary.status).toBe('active');
+    expect(livingPrimary.destination).toBeNull();
+    expect(JSON.stringify(livingPrimary)).not.toContain('900 Birch Way');
+
+    // Historical parent town and shared place remain visible
+    expect(await fetchPreview('/place/springfield')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'place', title: 'Springfield, Illinois' },
+    });
+    expect(await fetchPreview('/place/town-square')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'place', title: 'Town Square, Springfield' },
+    });
+  });
 });

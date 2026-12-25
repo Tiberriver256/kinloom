@@ -588,6 +588,9 @@ describe('resolveInvitePreviewDestination', () => {
         getEntitiesBatchCalls += 1;
         return repo.getEntitiesBatch ? repo.getEntitiesBatch(...args) : new Map();
       },
+      loadActiveSnapshot: () => repo.loadActiveSnapshot(),
+      loadActiveEntitiesByTypes: (...args: Parameters<NonNullable<typeof repo.loadActiveEntitiesByTypes>>) =>
+        repo.loadActiveEntitiesByTypes ? repo.loadActiveEntitiesByTypes(...args) : repo.loadActiveSnapshot(),
     };
 
     const baseArgs = {
@@ -872,6 +875,535 @@ describe('resolveInvitePreviewDestination', () => {
     // Missing story returns null
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/stories/nonexistent-story' })
+    ).toBeNull();
+  });
+
+  it('excludes living-only places across events, narratives, primary_place_id, and hierarchy while retaining historical, shared, and standalone places', async () => {
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    const repo = ports.repository;
+    const author = {
+      author_id: 'steward@example.org',
+      author_name: 'Steward',
+      author_type: 'human' as const,
+    };
+
+    await repo.commitAtomicMutations({
+      batch_id: null,
+      author,
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-deceased',
+          slug: 'sidney-jones',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-deceased',
+            slug: 'sidney-jones',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            is_living: false,
+            birth_edtf: '1875-03-10',
+            death_edtf: '1945-08-22',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed deceased ancestor',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-living',
+          slug: 'alex-garcia',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-living',
+            slug: 'alex-garcia',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            is_living: true,
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+            primary_place_id: 'pl-living-primary',
+          },
+          summary: 'Seed living relative with primary_place_id',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-town',
+          slug: 'springfield-town',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-town',
+            slug: 'springfield-town',
+            name: 'Springfield',
+            full_name: 'Springfield, Illinois',
+            place_type: 'town',
+            parent_id: null,
+            lat: 39.7817,
+            lng: -89.6501,
+          },
+          summary: 'Seed historical parent town',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-historical-mill',
+          slug: 'old-mill',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-historical-mill',
+            slug: 'old-mill',
+            name: 'Old Mill',
+            full_name: 'Old Mill, Springfield',
+            place_type: 'homestead',
+            parent_id: 'pl-town',
+            lat: 39.782,
+            lng: -89.651,
+          },
+          summary: 'Seed historical child place',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-living-home',
+          slug: 'living-home-address',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-living-home',
+            slug: 'living-home-address',
+            name: '123 Oak Street',
+            full_name: '123 Oak Street, Springfield',
+            place_type: 'homestead',
+            parent_id: 'pl-town',
+            lat: 39.783,
+            lng: -89.652,
+          },
+          summary: 'Seed living-only child street address',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-living-alt',
+          slug: 'living-alt-address',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-living-alt',
+            slug: 'living-alt-address',
+            name: '456 Pine Lane',
+            full_name: '456 Pine Lane, Springfield',
+            place_type: 'homestead',
+            parent_id: 'pl-town',
+            lat: 39.784,
+            lng: -89.653,
+          },
+          summary: 'Seed living-only alternate event place',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-living-narrative',
+          slug: 'living-cabin',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-living-narrative',
+            slug: 'living-cabin',
+            name: 'Lake Cabin',
+            full_name: 'Lake Cabin, Michigan',
+            place_type: 'homestead',
+            parent_id: null,
+            lat: 44.3148,
+            lng: -85.6024,
+          },
+          summary: 'Seed living-only narrative place',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-living-only-parent',
+          slug: 'modern-suburb',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-living-only-parent',
+            slug: 'modern-suburb',
+            name: 'Cedar Park',
+            full_name: 'Cedar Park, Texas',
+            place_type: 'town',
+            parent_id: null,
+            lat: 30.5052,
+            lng: -97.8203,
+          },
+          summary: 'Seed living-only parent town',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-living-primary',
+          slug: 'living-primary-residence',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-living-primary',
+            slug: 'living-primary-residence',
+            name: '789 Maple Drive',
+            full_name: '789 Maple Drive, Cedar Park',
+            place_type: 'homestead',
+            parent_id: 'pl-living-only-parent',
+            lat: 30.506,
+            lng: -97.821,
+          },
+          summary: 'Seed place linked only via living primary_place_id',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-shared',
+          slug: 'shared-chapel',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-shared',
+            slug: 'shared-chapel',
+            name: 'St. Jude Chapel',
+            full_name: 'St. Jude Chapel, Springfield',
+            place_type: 'homestead',
+            parent_id: 'pl-town',
+            lat: 39.785,
+            lng: -89.654,
+          },
+          summary: 'Seed shared place referenced by deceased and living events',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-shared-named-living',
+          slug: 'alex-garcia-chapel',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-shared-named-living',
+            slug: 'alex-garcia-chapel',
+            name: 'Alex Garcia Chapel',
+            full_name: 'Alex Garcia Chapel, Springfield',
+            place_type: 'homestead',
+            parent_id: 'pl-town',
+            lat: 39.786,
+            lng: -89.655,
+          },
+          summary: 'Seed historical place whose title mentions a living relative',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-standalone',
+          slug: 'standalone-county',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-standalone',
+            slug: 'standalone-county',
+            name: 'Sangamon County',
+            full_name: 'Sangamon County, Illinois',
+            place_type: 'county',
+            parent_id: null,
+            lat: 39.7589,
+            lng: -89.6589,
+          },
+          summary: 'Seed standalone gazetteer place with zero references',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev-deceased-mill',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'ev-deceased-mill',
+            title: 'Worked at Old Mill',
+            scope: 'personal',
+            event_kind: 'point_event',
+            edtf_date: '1905',
+            place_id: 'pl-historical-mill',
+            participants: [{ person_id: 'p-deceased', role: 'principal' }],
+            sources: [],
+          },
+          summary: 'Deceased event at Old Mill (makes parent town historical)',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev-living-home',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'ev-living-home',
+            title: 'Residence',
+            scope: 'personal',
+            event_kind: 'residence_anchor',
+            edtf_date: '2020',
+            place_id: 'pl-living-home',
+            alternate_places: [
+              { place_name: '456 Pine Lane', place_id: 'pl-living-alt', source_id: 'src-1' },
+            ],
+            participants: [{ person_id: 'p-living', role: 'principal' }],
+            sources: [],
+          },
+          summary: 'Living-only event at 123 Oak Street and alternate 456 Pine Lane',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev-shared-deceased',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'ev-shared-deceased',
+            title: 'Baptism at St. Jude Chapel',
+            scope: 'personal',
+            event_kind: 'point_event',
+            edtf_date: '1875',
+            place_id: 'pl-shared',
+            participants: [{ person_id: 'p-deceased', role: 'principal' }],
+            sources: [],
+          },
+          summary: 'Deceased event at shared chapel',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev-shared-living',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'ev-shared-living',
+            title: 'Marriage at St. Jude Chapel',
+            scope: 'personal',
+            event_kind: 'point_event',
+            edtf_date: '2022',
+            place_id: 'pl-shared',
+            participants: [{ person_id: 'p-living', role: 'principal' }],
+            sources: [],
+          },
+          summary: 'Living event at shared chapel',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev-deceased-named-living',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'ev-deceased-named-living',
+            title: 'Burial',
+            scope: 'personal',
+            event_kind: 'point_event',
+            edtf_date: '1945',
+            place_id: 'pl-shared-named-living',
+            participants: [{ person_id: 'p-deceased', role: 'principal' }],
+            sources: [],
+          },
+          summary: 'Deceased event at place naming living relative',
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar-living-cabin',
+          slug: 'summer-cabin-notes',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar-living-cabin',
+            slug: 'summer-cabin-notes',
+            title: 'Summer Notes',
+            body_md: 'Synthetic living narrative.',
+            person_ids: ['p-living'],
+            place_ids: ['pl-living-narrative'],
+            source_ids: [],
+          },
+          summary: 'Living-only narrative referencing Lake Cabin',
+        },
+      ],
+    });
+
+    const baseArgs = {
+      repository: repo,
+      clock: CLOCK,
+      siteConfig: SITE_CONFIG,
+      plugins: [] as readonly KinloomServerPlugin[],
+      ports,
+    };
+
+    // Living-only places (event place_id, event alternate_places, narrative place_ids, primary_place_id, and living-only parent) -> null
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/living-home-address' })
+    ).toBeNull();
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/living-alt-address' })
+    ).toBeNull();
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/living-cabin' })
+    ).toBeNull();
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/living-primary-residence' })
+    ).toBeNull();
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/modern-suburb' })
+    ).toBeNull();
+
+    // Historical parent town, historical child, shared place, and standalone gazetteer place -> allowed
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/springfield-town' })
+    ).toEqual({
+      kind: 'place',
+      title: 'Springfield, Illinois',
+    });
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/old-mill' })).toEqual({
+      kind: 'place',
+      title: 'Old Mill, Springfield',
+    });
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/shared-chapel' })).toEqual({
+      kind: 'place',
+      title: 'St. Jude Chapel, Springfield',
+    });
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/standalone-county' })
+    ).toEqual({
+      kind: 'place',
+      title: 'Sangamon County, Illinois',
+    });
+
+    // Historical place whose name contains a living relative's name still fails closed (defense in depth)
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/alex-garcia-chapel' })
+    ).toBeNull();
+
+    // Fallback to loadActiveSnapshot when loadActiveEntitiesByTypes is omitted
+    const snapshotOnlyRepo = {
+      getHeadRevisionId: () => repo.getHeadRevisionId(),
+      getEntity: repo.getEntity.bind(repo),
+      ...(repo.getEntityBySlug ? { getEntityBySlug: repo.getEntityBySlug.bind(repo) } : {}),
+      ...(repo.getEntitiesBatch ? { getEntitiesBatch: repo.getEntitiesBatch.bind(repo) } : {}),
+      getLivingPersonIds: repo.getLivingPersonIds.bind(repo),
+      loadActiveSnapshot: () => repo.loadActiveSnapshot(),
+    };
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        repository: snapshotOnlyRepo,
+        nextPath: '/place/living-home-address',
+      })
+    ).toBeNull();
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        repository: snapshotOnlyRepo,
+        nextPath: '/place/springfield-town',
+      })
+    ).toEqual({
+      kind: 'place',
+      title: 'Springfield, Illinois',
+    });
+
+    // Fail closed when loadActiveSnapshot throws
+    const throwingSnapshotRepo = {
+      ...snapshotOnlyRepo,
+      loadActiveSnapshot: async () => {
+        throw new Error('snapshot unavailable');
+      },
+    };
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        repository: throwingSnapshotRepo,
+        nextPath: '/place/springfield-town',
+      })
+    ).toBeNull();
+
+    // Fail closed when loadActiveSnapshot returns malformed entities payload
+    const malformedSnapshotRepo = {
+      ...snapshotOnlyRepo,
+      loadActiveSnapshot: async () =>
+        ({
+          head_revision_id: asRevisionId(1),
+          entities: null,
+          kinship: [],
+        }) as unknown as Awaited<ReturnType<EntityReadStore['loadActiveSnapshot']>>,
+    };
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        repository: malformedSnapshotRepo,
+        nextPath: '/place/springfield-town',
+      })
+    ).toBeNull();
+
+    // Fail closed when an active event row in snapshot is malformed
+    const malformedRowRepo = {
+      ...snapshotOnlyRepo,
+      loadActiveSnapshot: async () => ({
+        head_revision_id: asRevisionId(1),
+        entities: [
+          {
+            entity_type: 'event' as const,
+            entity_id: 'ev-corrupt',
+            slug: null,
+            data: { broken: true },
+            current_revision_id: asRevisionId(1),
+            has_primary_source: false,
+            updated_at: CLOCK.nowIso(),
+            deleted_at: null,
+          },
+        ],
+        kinship: [],
+      }),
+    };
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        repository: malformedRowRepo,
+        nextPath: '/place/springfield-town',
+      })
     ).toBeNull();
   });
 });

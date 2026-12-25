@@ -10,8 +10,10 @@ import {
   type Narrative,
   type Place,
   parseEntityPayload,
+  type RawEvent,
   type RawPerson,
   resolveEffectiveLiving,
+  safeParseEntityPayload,
   sanitizeLightboxQueryParam,
   scrubLivingNames,
   storedRecordToEntityPayload,
@@ -71,14 +73,173 @@ function formatFamilyBookTitle(siteConfig: KinloomSiteConfig): string {
   return /family$/i.test(familyName) ? `${familyName} Book` : `${familyName} Family Book`;
 }
 
+function addPlaceWithAncestors(
+  placeId: string | null | undefined,
+  placesById: ReadonlyMap<string, Place>,
+  target: Set<string>
+): void {
+  let current = placeId?.trim() || null;
+  const visited = new Set<string>();
+  while (current && !visited.has(current)) {
+    visited.add(current);
+    target.add(current);
+    current = placesById.get(current)?.parent_id?.trim() || null;
+  }
+}
+
+type InvitePreviewRepository = Pick<
+  EntityReadStore,
+  'getEntity' | 'getEntityBySlug' | 'getEntitiesBatch' | 'getLivingPersonIds' | 'loadActiveSnapshot'
+> &
+  Partial<Pick<EntityReadStore, 'getHeadRevisionId' | 'loadActiveEntitiesByTypes'>>;
+
+/**
+ * Verifies that `place` is not referenced exclusively by living people (via events,
+ * narratives, or `person.primary_place_id`), matching Kinloom's living-only place
+ * privacy fence (`filterPublicIndexablePlaces` / `collectVisiblePlaces`).
+ *
+ * Fails closed (`false`) if the active entity snapshot cannot be loaded or contains
+ * malformed active `person`, `place`, `event`, or `narrative` rows.
+ */
+async function isPlacePermittedForInvitePreview(params: {
+  readonly place: Place;
+  readonly livingIds: ReadonlySet<string>;
+  readonly repository: InvitePreviewRepository;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear: number;
+}): Promise<boolean> {
+  const { place, livingIds, repository, siteConfig, referenceYear } = params;
+
+  let entities: readonly unknown[];
+  try {
+    const loaded =
+      typeof repository.loadActiveEntitiesByTypes === 'function'
+        ? await repository.loadActiveEntitiesByTypes(['person', 'place', 'event', 'narrative'])
+        : typeof repository.loadActiveSnapshot === 'function'
+          ? await repository.loadActiveSnapshot()
+          : null;
+    if (!loaded || !Array.isArray(loaded.entities)) {
+      return false;
+    }
+    entities = loaded.entities;
+  } catch {
+    return false;
+  }
+
+  const placesById = new Map<string, Place>([[place.id, place]]);
+  const effectiveLivingIds = new Set<string>(livingIds);
+  const personPrimaryPlaces: Array<{ readonly personId: string; readonly primaryPlaceId: string }> = [];
+  const events: RawEvent[] = [];
+  const narratives: Narrative[] = [];
+
+  for (const rawRow of entities) {
+    if (!rawRow || typeof rawRow !== 'object') {
+      return false;
+    }
+    const row = rawRow as {
+      readonly entity_type?: unknown;
+      readonly deleted_at?: unknown;
+      readonly data?: unknown;
+    };
+    if (row.deleted_at !== null && row.deleted_at !== undefined) {
+      continue;
+    }
+    if (row.entity_type === 'place') {
+      const parsedPlace = safeParseEntityPayload('place', row.data);
+      if (!parsedPlace.success) {
+        return false;
+      }
+      placesById.set(parsedPlace.data.id, parsedPlace.data);
+      continue;
+    }
+    if (row.entity_type === 'person') {
+      const parsedPerson = safeParseEntityPayload('person', row.data);
+      if (!parsedPerson.success) {
+        return false;
+      }
+      const person = parsedPerson.data;
+      if (resolveEffectiveLiving(person, siteConfig.privacy, referenceYear)) {
+        effectiveLivingIds.add(person.id);
+      }
+      if (row.data && typeof row.data === 'object') {
+        const rawPrimaryPlaceId = (row.data as { readonly primary_place_id?: unknown }).primary_place_id;
+        if (typeof rawPrimaryPlaceId === 'string' && rawPrimaryPlaceId.trim().length > 0) {
+          personPrimaryPlaces.push({
+            personId: person.id,
+            primaryPlaceId: rawPrimaryPlaceId.trim(),
+          });
+        }
+      }
+      continue;
+    }
+    if (row.entity_type === 'event') {
+      const parsedEvent = safeParseEntityPayload('event', row.data);
+      if (!parsedEvent.success) {
+        return false;
+      }
+      events.push(parsedEvent.data);
+      continue;
+    }
+    if (row.entity_type === 'narrative') {
+      const parsedNarrative = safeParseEntityPayload('narrative', row.data);
+      if (!parsedNarrative.success) {
+        return false;
+      }
+      narratives.push(parsedNarrative.data);
+    }
+  }
+
+  const livingReferencedPlaceIds = new Set<string>();
+  const publicReferencedPlaceIds = new Set<string>();
+
+  for (const entry of personPrimaryPlaces) {
+    const target = effectiveLivingIds.has(entry.personId)
+      ? livingReferencedPlaceIds
+      : publicReferencedPlaceIds;
+    addPlaceWithAncestors(entry.primaryPlaceId, placesById, target);
+  }
+
+  for (const ev of events) {
+    const touchesLiving = ev.participants.some((participant) =>
+      effectiveLivingIds.has(participant.person_id)
+    );
+    const target = touchesLiving ? livingReferencedPlaceIds : publicReferencedPlaceIds;
+    addPlaceWithAncestors(ev.place_id, placesById, target);
+    if (ev.alternate_places) {
+      for (const alt of ev.alternate_places) {
+        addPlaceWithAncestors(alt.place_id, placesById, target);
+      }
+    }
+  }
+
+  for (const narrative of narratives) {
+    const touchesLiving =
+      Boolean(narrative.living_redacted) ||
+      Boolean(narrative.subject_person_id && effectiveLivingIds.has(narrative.subject_person_id)) ||
+      isLivingOnlyNarrative(narrative, effectiveLivingIds) ||
+      narrative.person_ids.some((pid) => effectiveLivingIds.has(pid));
+    const target = touchesLiving ? livingReferencedPlaceIds : publicReferencedPlaceIds;
+    for (const placeId of narrative.place_ids) {
+      addPlaceWithAncestors(placeId, placesById, target);
+    }
+  }
+
+  if (livingReferencedPlaceIds.has(place.id) && !publicReferencedPlaceIds.has(place.id)) {
+    return false;
+  }
+
+  return true;
+}
+
 /**
  * Resolves redacted destination preview metadata for an active invite token's sanitized `next` path.
  *
  * Living-person privacy invariant (pre-filtered before returning):
  * - Never returns a living person's name, birth details, or raw URL slug.
  * - Redacts stories linked to any living person (`subject_person_id` or `person_ids`) or naming a living person.
+ * - Redacts places referenced exclusively by living people (via events, narratives, or `primary_place_id`) or naming a living person.
  * - Redacts recipes attributed to a living person or naming a living person.
- * - Fails closed to `null` for unknown routes, missing/deleted records, or plugin errors.
+ * - Fails closed to `null` for unknown routes, missing/deleted records, unreadable snapshots, or plugin errors.
  */
 async function resolveInviteMediaDestination(params: {
   readonly itemId: string;
@@ -121,11 +282,7 @@ async function resolveInviteMediaDestination(params: {
 
 export async function resolveInvitePreviewDestination(params: {
   readonly nextPath: string;
-  readonly repository: Pick<
-    EntityReadStore,
-    'getEntity' | 'getEntityBySlug' | 'getEntitiesBatch' | 'getLivingPersonIds'
-  > &
-    Partial<Pick<EntityReadStore, 'getHeadRevisionId'>>;
+  readonly repository: InvitePreviewRepository;
   readonly clock: Clock;
   readonly siteConfig: KinloomSiteConfig;
   readonly plugins: readonly KinloomServerPlugin[];
@@ -264,9 +421,9 @@ export async function resolveInvitePreviewDestination(params: {
     if (!slug) {
       return null;
     }
-    const [place, livingPattern] = await Promise.all([
+    const [place, livingIds] = await Promise.all([
       lookupActiveEntity<Place>(repository, 'place', slug, (payload) => parseEntityPayload('place', payload)),
-      compileLivingNamePatternFromStore(repository, siteConfig, referenceYear),
+      repository.getLivingPersonIds(),
     ]);
     if (!place) {
       return null;
@@ -275,8 +432,24 @@ export async function resolveInvitePreviewDestination(params: {
     if (!title) {
       return null;
     }
-    if (containsLivingPersonName(title, livingPattern)) {
-      return null;
+    if (livingIds.size > 0) {
+      const [isAllowed, livingPattern] = await Promise.all([
+        isPlacePermittedForInvitePreview({
+          place,
+          livingIds,
+          repository,
+          siteConfig,
+          referenceYear,
+        }),
+        compileLivingNamePatternFromStore(repository, siteConfig, referenceYear, livingIds),
+      ]);
+      if (!isAllowed || containsLivingPersonName(title, livingPattern)) {
+        return null;
+      }
+      const shortName = place.name.trim();
+      if (shortName && shortName !== title && containsLivingPersonName(shortName, livingPattern)) {
+        return null;
+      }
     }
     return { kind: 'place', title };
   }
