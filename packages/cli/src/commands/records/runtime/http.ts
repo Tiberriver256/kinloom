@@ -453,6 +453,7 @@ export interface CurlFetchOptions {
   readonly baseBackoffMs?: number;
   readonly maxRetryAfterMs?: number;
   readonly retryStatuses?: ReadonlySet<number>;
+  readonly maxRedirects?: number | undefined;
   readonly urlPolicy?: UrlSecurityPolicy;
   readonly execFileImpl?: ExecFileFn | undefined;
   readonly sleepFn: (ms: number) => Promise<void>;
@@ -460,6 +461,12 @@ export interface CurlFetchOptions {
   readonly throwOnHttpError?: boolean;
   readonly rejectHtml?: boolean;
 }
+
+const CROSS_ORIGIN_STRIPPED_HEADERS: ReadonlySet<string> = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+]);
 
 function parseCurlHeaders(rawHeaders: string): Headers {
   const headers = new Headers();
@@ -484,12 +491,15 @@ function parseCurlHeaders(rawHeaders: string): Headers {
 }
 
 export async function fetchWithCurl(rawUrl: string, options: CurlFetchOptions): Promise<HttpResponseResult> {
-  const validatedUrl = assertSafeUrl(rawUrl, options.urlPolicy).toString();
+  const validatedParsedUrl = assertSafeUrl(rawUrl, options.urlPolicy);
+  const validatedUrl = validatedParsedUrl.toString();
+  const initialOrigin = validatedParsedUrl.origin;
   const execFn = options.execFileImpl ?? defaultExecFile;
   const maxAttempts = Math.max(1, options.maxAttempts ?? 4);
   const baseBackoffMs = options.baseBackoffMs ?? 1000;
   const maxRetryAfterMs = options.maxRetryAfterMs ?? 30_000;
   const retryStatuses = options.retryStatuses ?? DEFAULT_RETRY_STATUSES;
+  const maxRedirects = Math.max(0, options.maxRedirects ?? 10);
   const timeoutMs = Math.max(1000, options.timeoutMs ?? 60_000);
   const connectTimeoutSec = Math.max(1, Math.ceil(options.connectTimeoutSec ?? 15));
   const nowMs = options.nowMs ?? (() => Date.now());
@@ -500,62 +510,95 @@ export async function fetchWithCurl(rawUrl: string, options: CurlFetchOptions): 
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-curl-'));
-    const hdrPath = path.join(tmpDir, 'headers.txt');
     try {
       const attemptMaxSec = Math.max(1, Math.ceil(timeoutMs / 1000));
-      const args: string[] = [
-        '-sSL',
-        '-A',
-        userAgent,
-        '--max-time',
-        String(attemptMaxSec),
-        '--connect-timeout',
-        String(Math.min(connectTimeoutSec, attemptMaxSec)),
-        '-D',
-        hdrPath,
-        '-w',
-        `\n${CURL_META_MARKER}\n%{http_code}\n%{url_effective}`,
-      ];
-      if (options.headers) {
-        for (const [k, v] of Object.entries(options.headers)) {
-          args.push('-H', `${k}: ${v}`);
-        }
-      }
-      args.push(validatedUrl);
-
-      const { stdout } = await execFn('curl', args, { timeout: timeoutMs + 5000 });
-      const markerBuf = Buffer.from(`\n${CURL_META_MARKER}\n`, 'utf8');
-      const markerIdx = stdout.lastIndexOf(markerBuf);
-      let bodyBytes: Buffer;
+      let currentUrl = validatedUrl;
+      let bodyBytes: Buffer = Buffer.alloc(0);
       let statusCode = 200;
-      let effectiveUrl = validatedUrl;
-
-      if (markerIdx !== -1) {
-        bodyBytes = stdout.subarray(0, markerIdx);
-        const metaLines = stdout
-          .subarray(markerIdx + markerBuf.length)
-          .toString('utf8')
-          .trim()
-          .split(/\r?\n/);
-        const parsedCode = Number.parseInt(metaLines[0]?.trim() ?? '', 10);
-        if (Number.isInteger(parsedCode) && parsedCode > 0) {
-          statusCode = parsedCode;
-        }
-        if (metaLines[1]?.trim()) {
-          effectiveUrl = metaLines[1].trim();
-        }
-      } else {
-        bodyBytes = stdout;
-      }
-
-      const safeEffectiveUrl = assertSafeUrl(effectiveUrl, options.urlPolicy).toString();
+      let safeEffectiveUrl = validatedUrl;
       let responseHeaders = new Headers();
-      try {
-        if (fs.existsSync(hdrPath)) {
-          responseHeaders = parseCurlHeaders(fs.readFileSync(hdrPath, 'utf8'));
+
+      for (let hop = 0; hop <= maxRedirects; hop += 1) {
+        const currentParsedUrl = assertSafeUrl(currentUrl, options.urlPolicy);
+        const hdrPath = path.join(tmpDir, `headers-${hop}.txt`);
+        const args: string[] = [
+          '-sS',
+          '--proto',
+          '=http,https',
+          '-A',
+          userAgent,
+          '--max-time',
+          String(attemptMaxSec),
+          '--connect-timeout',
+          String(Math.min(connectTimeoutSec, attemptMaxSec)),
+          '-D',
+          hdrPath,
+          '-w',
+          `\n${CURL_META_MARKER}\n%{http_code}\n%{url_effective}`,
+        ];
+        if (options.headers) {
+          const sameOrigin = currentParsedUrl.origin === initialOrigin;
+          for (const [k, v] of Object.entries(options.headers)) {
+            if (!sameOrigin && CROSS_ORIGIN_STRIPPED_HEADERS.has(k.toLowerCase())) {
+              continue;
+            }
+            args.push('-H', `${k}: ${v}`);
+          }
         }
-      } catch {
-        // Ignore missing header dump (e.g. when execFileImpl is mocked in tests).
+        args.push(currentUrl);
+
+        const { stdout } = await execFn('curl', args, { timeout: timeoutMs + 5000 });
+        const markerBuf = Buffer.from(`\n${CURL_META_MARKER}\n`, 'utf8');
+        const markerIdx = stdout.lastIndexOf(markerBuf);
+        let effectiveUrl = currentUrl;
+        statusCode = 200;
+
+        if (markerIdx !== -1) {
+          bodyBytes = stdout.subarray(0, markerIdx);
+          const metaLines = stdout
+            .subarray(markerIdx + markerBuf.length)
+            .toString('utf8')
+            .trim()
+            .split(/\r?\n/);
+          const parsedCode = Number.parseInt(metaLines[0]?.trim() ?? '', 10);
+          if (Number.isInteger(parsedCode) && parsedCode > 0) {
+            statusCode = parsedCode;
+          }
+          if (metaLines[1]?.trim()) {
+            effectiveUrl = metaLines[1].trim();
+          }
+        } else {
+          bodyBytes = stdout;
+        }
+
+        safeEffectiveUrl = assertSafeUrl(effectiveUrl, options.urlPolicy).toString();
+        responseHeaders = new Headers();
+        try {
+          if (fs.existsSync(hdrPath)) {
+            responseHeaders = parseCurlHeaders(fs.readFileSync(hdrPath, 'utf8'));
+          }
+        } catch {
+          // Ignore missing header dump (e.g. when execFileImpl is mocked in tests).
+        }
+
+        if (REDIRECT_STATUSES.has(statusCode)) {
+          const location = responseHeaders.get('location');
+          if (location) {
+            if (hop === maxRedirects) {
+              throw new RecordRuntimeError(`Too many redirects (${maxRedirects}) for ${rawUrl}`);
+            }
+            let nextUrl: string;
+            try {
+              nextUrl = new URL(location, safeEffectiveUrl).toString();
+            } catch {
+              throw new SsrfBlockedError(location, 'malformed redirect Location URL');
+            }
+            assertSafeUrl(nextUrl, options.urlPolicy);
+            currentUrl = nextUrl;
+            continue;
+          }
+        }
+        break;
       }
 
       if (retryStatuses.has(statusCode) && attempt < maxAttempts) {
@@ -583,7 +626,11 @@ export async function fetchWithCurl(rawUrl: string, options: CurlFetchOptions): 
         bytes: Buffer.from(bodyBytes),
       };
     } catch (err: unknown) {
-      if (err instanceof SsrfBlockedError || err instanceof HttpStatusError) {
+      if (
+        err instanceof SsrfBlockedError ||
+        err instanceof HttpStatusError ||
+        err instanceof RecordRuntimeError
+      ) {
         throw err;
       }
       const errObj = err as { code?: unknown; stderr?: Buffer; message?: string };

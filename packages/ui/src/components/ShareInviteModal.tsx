@@ -18,12 +18,14 @@ import {
   canUseNativeShare,
   isCoarsePointerMobile,
   middleTruncateUrl,
+  type ShareContentKind,
 } from './shareHelpers.js';
 
 export interface ShareInviteModalProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly mode: 'archive' | 'page';
+  readonly shareKind?: ShareContentKind | undefined;
   readonly targetPath?: string | undefined;
   readonly pageTitle?: string | undefined;
   readonly isLiving?: boolean | undefined;
@@ -176,6 +178,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
   mode,
+  shareKind,
   targetPath,
   pageTitle,
   isLiving = false,
@@ -228,6 +231,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   const copy = buildShareCopy({
     archiveTitle: siteConfig.site.title,
     mode,
+    kind: shareKind,
     pageTitle,
     isLiving,
     isPrivate,
@@ -268,6 +272,16 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
         </div>
 
         <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>
+
+        {copy.modalSubject && (
+          <p
+            className={cx(styles, 'share-subject')}
+            data-testid="share-modal-subject"
+            title={copy.modalSubject}
+          >
+            {copy.modalSubject}
+          </p>
+        )}
 
         {vm.showAccountRequiredNotice && (
           <div

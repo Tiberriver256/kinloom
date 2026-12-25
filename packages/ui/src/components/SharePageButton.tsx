@@ -10,10 +10,12 @@ import {
   buildShareCopy,
   canUseNativeShare,
   isCoarsePointerMobile,
+  type ShareContentKind,
   triggerNativeShare,
 } from './shareHelpers.js';
 
 export interface SharePageButtonProps {
+  readonly shareKind?: ShareContentKind | undefined;
   readonly pageTitle?: string | undefined;
   readonly isLiving?: boolean | undefined;
   readonly targetPath?: string | undefined;
@@ -25,6 +27,7 @@ export interface SharePageButtonProps {
 }
 
 const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
+  shareKind,
   pageTitle,
   isLiving = false,
   targetPath: explicitTargetPath,
@@ -55,6 +58,7 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
       const copy = buildShareCopy({
         archiveTitle: siteConfig.site.title,
         mode: 'page',
+        kind: shareKind,
         pageTitle,
         isLiving,
         isPrivate: false,
@@ -106,6 +110,7 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
           setModalOpen(false);
         }}
         mode="page"
+        shareKind={shareKind}
         targetPath={targetPath}
         pageTitle={pageTitle}
         isLiving={isLiving}

@@ -38,6 +38,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         isInviteViewer={sessionState.isInviteViewer}
         showInviteSignIn={sessionState.showInviteSignIn}
         canShowTopBarShare={sessionState.canShowTopBarShare}
+        canInviteFamily={sessionState.canInviteFamily}
         isShareableSubpage={sessionState.isShareableSubpage}
         memberLabel={sessionState.memberLabel}
         session={state.session}
@@ -153,7 +154,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         <TopBarCenterActions
           pathname={state.pathname}
           canShowTopBarShare={sessionState.canShowTopBarShare}
-          topBarShareLabel={sessionState.isShareableSubpage ? 'Share this page' : 'Invite family'}
+          topBarShareLabel={sessionState.topBarShareLabel}
           isDark={theme.isDark}
           showInviteSignIn={sessionState.showInviteSignIn}
           isSignedInMember={sessionState.isSignedInMember}

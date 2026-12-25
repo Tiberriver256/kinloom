@@ -213,6 +213,7 @@ const PrebuiltPdfEditionActions: React.FC<{
       </a>
     )}
     <SharePageButton
+      shareKind="book"
       pageTitle={sharePageTitle}
       isLiving={false}
       targetPathOverride={shareTargetPath}
@@ -378,6 +379,7 @@ const PrebuiltSingleEpubCard: React.FC<{
           Download E-Book (EPUB, {formatEpubFileSize(epub.byteLength)})
         </a>
         <SharePageButton
+          shareKind="book"
           pageTitle={`${vol.volumeTitle} (EPUB)`}
           isLiving={false}
           targetPathOverride={shareTargetPath}
@@ -443,6 +445,7 @@ const PrebuiltMultiVolumeEpubSection: React.FC<{
                   Volume {vol.volumeNumber} of {volTotal} ({formatEpubFileSize(epub.byteLength)})
                 </a>
                 <SharePageButton
+                  shareKind="book"
                   pageTitle={`${vol.volumeTitle} (EPUB Volume ${vol.volumeNumber})`}
                   isLiving={false}
                   targetPathOverride={shareTargetPath}

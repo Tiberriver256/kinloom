@@ -684,7 +684,7 @@ Both registration-time DDL validation (`validatePluginMigrationSql`) and runtime
 
 `validateAndCompileUiPlugins` (`packages/ui/src/plugins/validatePlugins.ts`) throws a `RangeError` on empty or duplicate plugin IDs, duplicate routes, non-finite `navOrder`, duplicate `entityEditForms` or `entityCreateForms` overrides, or collisions with `RESERVED_UI_ROUTE_PATHS` (see [UI plugin contracts](plugin-api-reference.md#ui-plugin-contracts-kinloomui) for the full canonical list).
 
-All 13 slots in `KinloomUiPluginSlots` (`packages/ui/src/plugins/types.ts`) receive `KinloomUiPluginSlotContext`:
+All 14 slots in `KinloomUiPluginSlots` (`packages/ui/src/plugins/types.ts`) receive `KinloomUiPluginSlotContext`:
 
 | Slot name | Host surface | Context entities | Description |
 | --- | --- | --- | --- |
@@ -699,6 +699,7 @@ All 13 slots in `KinloomUiPluginSlots` (`packages/ui/src/plugins/types.ts`) rece
 | `appShell` | Root shell sibling to routes | `bundle`, `session`, `capabilities` | Persists across navigation for audio bars or visit beacons. |
 | `topBarNav` | `ExplorerTopBar` desktop nav | `session`, `capabilities` | Adds inline navigation items alongside core links. |
 | `topBarMobileMenu` | `ExplorerTopBar` mobile menu | `session`, `capabilities` | Adds matching items to the mobile navigation drawer. |
+| `topBarAccountPreferences` | `TopBarAccountMenu` dropdown | `session`, `capabilities` | Adds signed-in member preference controls inside the account menu dropdown. |
 | `footer` | `KinloomFooter` | `siteConfig` | Adds quiet colophon or disclosure links in the site footer. |
 | `adminSettings` | `AdminSettingsShell` | `session`, `capabilities` | Adds admin-only panels alongside automatic `settingsSchema` forms. |
 

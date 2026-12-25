@@ -3,9 +3,11 @@ import {
   collectLivingNames,
   compileLivingNamePattern,
   DEFAULT_PUBLIC_SITEMAP_ROUTES,
+  type DocumentaryStory,
   type EntityLookupKey,
   entityLookupCompositeKey,
   extractCollectionsFromEntityRows,
+  extractPodcastEpisodes,
   fastLocaleCompare,
   isLivingOnlyNarrative,
   isPersonPubliclyIndexable,
@@ -97,17 +99,20 @@ export function createPublicSeoRouteHandler(
     readonly people: readonly RawPerson[];
     readonly narratives: readonly Narrative[];
     readonly refYear: number;
-  }): Promise<readonly string[]> {
+  }): Promise<{
+    readonly routes: readonly string[];
+    readonly documentaryStories: readonly DocumentaryStory[];
+  }> {
     const assetHandler = ports.assetHandler;
     if (!assetHandler || params.manifest.stories.length === 0) {
-      return [];
+      return { routes: [], documentaryStories: [] };
     }
 
     const validEntries = params.manifest.stories.filter((entry) =>
       SAFE_STORY_SLUG_PATTERN.test(entry.slug.trim())
     );
     if (validEntries.length === 0) {
-      return [];
+      return { routes: [], documentaryStories: [] };
     }
 
     const loadedStories = await Promise.all(
@@ -175,6 +180,7 @@ export function createPublicSeoRouteHandler(
 
     interface SitemapStoryCandidate {
       readonly safeSlug: string;
+      readonly story: SpecialtyStory;
       readonly narrativeLookupKey: string | null;
       readonly personLookupKey: string | null;
     }
@@ -251,11 +257,11 @@ export function createPublicSeoRouteHandler(
       if (narrativeLookupKey === null && personLookupKey === null) {
         confirmedSlugs.add(safeSlug);
       }
-      candidates.push({ safeSlug, narrativeLookupKey, personLookupKey });
+      candidates.push({ safeSlug, story, narrativeLookupKey, personLookupKey });
     }
 
     if (candidates.length === 0) {
-      return [];
+      return { routes: [], documentaryStories: [] };
     }
 
     let prefetchedRecords: Map<string, StoredEntityRecord | null> | null = null;
@@ -274,6 +280,7 @@ export function createPublicSeoRouteHandler(
     }
 
     const publicSlugs: string[] = [];
+    const documentaryStories: DocumentaryStory[] = [];
     const seenSlugs = new Set<string>();
     for (const candidate of candidates) {
       if (seenSlugs.has(candidate.safeSlug)) {
@@ -288,13 +295,19 @@ export function createPublicSeoRouteHandler(
       }
       seenSlugs.add(candidate.safeSlug);
       publicSlugs.push(candidate.safeSlug);
+      if (candidate.story.format === 'documentary') {
+        documentaryStories.push(candidate.story);
+      }
     }
 
     if (publicSlugs.length === 0) {
-      return [];
+      return { routes: [], documentaryStories: [] };
     }
     publicSlugs.sort(fastLocaleCompare);
-    return ['/stories', ...publicSlugs.map((slug) => `/stories/${encodeURIComponent(slug)}`)];
+    return {
+      routes: ['/stories', ...publicSlugs.map((slug) => `/stories/${encodeURIComponent(slug)}`)],
+      documentaryStories,
+    };
   }
 
   return async ({ request, url, pathname, method }) => {
@@ -437,7 +450,7 @@ export function createPublicSeoRouteHandler(
             ? etag
             : `"sitemap-r${effectiveHeadRevisionId}-${(await sha256Hex(effectiveKey)).slice(0, 12)}"`;
         const collections = extractCollectionsFromEntityRows(loaded.entities, SITEMAP_ENTITY_TYPES);
-        const storyRoutes = storiesManifestInfo
+        const storySitemapData = storiesManifestInfo
           ? await resolvePublicStorySitemapRoutes({
               manifest: storiesManifestInfo.manifest,
               origin: url.origin,
@@ -445,18 +458,28 @@ export function createPublicSeoRouteHandler(
               narratives: collections.narratives,
               refYear,
             })
-          : [];
+          : { routes: [], documentaryStories: [] };
+        const publicPodcastEpisodes = extractPodcastEpisodes({
+          people: collections.people,
+          narratives: collections.narratives,
+          stories: storySitemapData.documentaryStories,
+          privacy: siteConfig.privacy,
+          referenceYear: refYear,
+        });
+        const sitemapIncludesPodcast = publicPodcastEpisodes.length > 0;
         const publicRoutes = [
           ...DEFAULT_PUBLIC_SITEMAP_ROUTES,
           ...(sitemapIncludesBooks ? ['/books'] : []),
+          ...(sitemapIncludesPodcast ? ['/podcast'] : []),
           ...pluginRoutes,
-          ...storyRoutes,
+          ...storySitemapData.routes,
         ];
         const builtXml = buildSitemapXml({
           siteConfig,
           canonicalOrigin,
           publicRoutes,
           includeBooksRoute: sitemapIncludesBooks,
+          includePodcastRoute: sitemapIncludesPodcast,
           people: collections.people,
           places: collections.places,
           events: collections.events,

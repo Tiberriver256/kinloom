@@ -68,6 +68,7 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
   const sessionState = deriveTopBarSessionState({
     session,
     bundle,
+    capabilities,
     dataSource,
     canonicalUrl: siteConfig.site.canonicalUrl,
     pathname: location.pathname,

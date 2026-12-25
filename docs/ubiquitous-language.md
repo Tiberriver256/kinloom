@@ -37,10 +37,10 @@ Keep reader copy direct, warm, and free of internal developer jargon or dark eup
 | Canonical term | Where used | Avoid (deprecated synonyms) | Description |
 | --- | --- | --- | --- |
 | **Family Tree** | UI, Docs | 2D Tree, 2D Family Tree, Family lineage tree | The interactive genealogy view (`/tree`) showing ancestors, couples, and descendants. |
-| **Direct Line** | UI, Docs | Direct Spine, Direct Mode, Main Line, Living Spine | Lineage scope showing direct ancestors and descendants along the core family line (`mode: 'spine'`). |
-| **Full Tree** | UI, Docs | Complete graph, Full graph | Lineage scope showing all people in the active branch, including extended relatives (`mode: 'full'`). |
-| **List View** | UI, Docs | Pedigree Roll, Portrait Roll, Vertical Roll | Vertical, generation-by-generation card view on `/tree` (`surface: 'roll'`). Toolbar short label: **List**. |
-| **Chart View** | UI, Docs | Orthogonal Diagram, 2D Canvas, Hierarchical 2D canvas | Pan-and-zoom two-dimensional family tree chart on `/tree` (`surface: 'diagram'`). Toolbar short label: **Chart**. |
+| **Tree** | UI, Docs | Chart View, Chart, List View, List, Loom, Direct Line, Full Tree, Orthogonal Diagram, 2D Canvas | Pan-and-zoom two-dimensional family tree chart on `/tree` (`surface: 'diagram'`). |
+| **Fan** | UI, Docs | Radial chart, Pedigree fan, Sunburst chart | 210-degree ancestor fan chart on `/tree` (`surface: 'fan'`) with **Center on:**, **Rings** (3, 4, 5), and **Spouse** / **Children** chips. |
+| **Options** | UI, Docs | Filters (on `/tree`), Toolbar menu | Collapsible drawer button on `/tree` holding search, branch selection, **Center on:**, **Share**, and **Wall Print** controls on narrower screens. |
+| **By Generation** | UI, Docs | By Era, Era-grouped, Era view (on `/`) | Default **People** directory grouping listing living relatives first and generations newest first with A-Z sorting inside collapsible accordions. |
 | **Family Branch** | UI, CLI, Docs, Code | Subtree, Wing | A configured surname or lineage grouping in `kinloom.config.yaml` (filterable on `/tree`). |
 
 ### Family tree relationships and life labels
@@ -50,7 +50,7 @@ Keep reader copy direct, warm, and free of internal developer jargon or dark eup
 | **Focus Ancestor** | UI, Docs | Pivot Ancestor, Root node | The central anchor ancestor for a branch or archive (`lineage_group: 'pivot_ancestor'`). |
 | **Extended Relative** | UI, Docs | Collateral Relative, Side branch | A relative outside the direct ancestor-descendant line (`lineage_group: 'collateral' \| 'extended'`). |
 | **Marriage** | UI, Docs | Union hub, Marriage hub, Couple node (in reader copy) | A couple pairing connecting two partners and their children on the tree (`Marriage I`, `Marriage II` for remarriages). Internal layout model may use `TreeUnion`. |
-| **Other Children** | UI, Docs | Sibling tray, Hanging grid, Collateral siblings, Hide N siblings | Collapsed children under a parent couple unit, expandable via `+N other children (M in direct line below)` in Direct Line or `+N other children (M shown below)` in Full Tree (or `+N children` when none appear below). Search tag: **Other children**. |
+| **Other Children** | UI, Docs | Sibling tray, Hanging grid, Collateral siblings, Hide N siblings | Collapsed children under a parent couple unit, expandable in place via the sibling count badge (for example, `+2 other children`). Search tag: **Other children**. |
 | **Died young** | UI, Docs | Remembered early, Early-loss cohort, Infant loss (in reader badges) | Plain-English, non-dark label for children who died at age five or younger. Tooltip: `Children who died at age 5 or younger`. |
 | **Living** | UI, CLI, Docs, Code | Private person, Active person | A person who is living today (`is_living: true` or within the living-cutoff window). Strictly redacted in public archives. |
 | **Focus Drawer** | UI, Docs | Node popover, Preview card | The detail panel shown when a reader selects a person on `/tree`, linking directly to their **Person Profile**. |

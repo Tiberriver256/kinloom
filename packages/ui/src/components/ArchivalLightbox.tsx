@@ -42,8 +42,30 @@ import {
   useLightboxModalSync,
   useLightboxScrollLock,
 } from './lightbox/useLightboxDialog.js';
+import type { ShareContentKind } from './shareHelpers.js';
 
 export type { ArchivalLightboxItem };
+
+function resolveLightboxShareKind(item: ArchivalLightboxItem): ShareContentKind {
+  const normalizedKind = item.kind?.trim().toLowerCase();
+  if (normalizedKind === 'portrait') {
+    return 'portrait';
+  }
+  if (normalizedKind === 'document_scan' || normalizedKind === 'record_scan') {
+    return 'document';
+  }
+  if (normalizedKind === 'family_photo' || normalizedKind === 'headstone' || normalizedKind === 'milestone') {
+    return 'photo';
+  }
+  const normalizedLabel = item.kindLabel?.trim().toLowerCase() ?? '';
+  if (normalizedLabel.includes('portrait')) {
+    return 'portrait';
+  }
+  if (normalizedLabel.includes('document') || normalizedLabel.includes('record')) {
+    return 'document';
+  }
+  return 'photo';
+}
 
 export interface LightboxInitialCallout {
   readonly key: string;
@@ -833,6 +855,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           <LightboxShareButton
             itemId={activeItem.id}
             calloutKey={activeCalloutKey}
+            shareKind={resolveLightboxShareKind(activeItem)}
             pageTitle={headerTitle}
             isLiving={shareIsLiving}
             className={cx(styles, 'archival-lightbox-btn')}
@@ -911,6 +934,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
             <LightboxShareButton
               itemId={activeItem.id}
               calloutKey={activeCalloutKey}
+              shareKind={resolveLightboxShareKind(activeItem)}
               pageTitle={headerTitle}
               isLiving={shareIsLiving}
               className={cx(styles, 'archival-lightbox-btn')}

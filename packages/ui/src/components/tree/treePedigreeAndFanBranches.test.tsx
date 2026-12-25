@@ -1115,11 +1115,7 @@ describe('useKinshipLoomViewport uncovered branches', () => {
       cleanups.pop()?.();
       expect(disconnectSpy).toHaveBeenCalled();
     } finally {
-      Object.defineProperty(window, 'innerWidth', {
-        configurable: true,
-        writable: true,
-        value: origWidth,
-      });
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
       Object.defineProperty(globalThis, 'ResizeObserver', {
         configurable: true,
         writable: true,
