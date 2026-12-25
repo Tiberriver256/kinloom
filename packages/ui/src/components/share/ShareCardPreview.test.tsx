@@ -721,7 +721,7 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenLastCalledWith('/og/site.png', expect.anything());
 
-    // Private non-previewable route (/podcast) without invite link previews /og/site.png
+    // Private non-previewable route (/media/:id) without invite link previews /og/site.png
     // and explains that private links to this page keep chat previews generic
     while (cleanups.length > 0) {
       cleanups.pop()?.();
@@ -731,8 +731,8 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
       siteConfig: dynamicOgSiteConfig,
       bundle: privateBundle,
       mode: 'page',
-      targetPath: '/podcast',
-      pageTitle: 'Family Podcast',
+      targetPath: '/media/m-letter-1892',
+      pageTitle: 'Harbor Letter (1892)',
       mintOgPreviewKey: async () => ({ key: 'unused', query_param: 'og', ttl_seconds: 604800 }),
     });
     await flushMicrotasks();

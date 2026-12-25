@@ -14,7 +14,7 @@ Kinloom evaluates three rules in order to determine whether a **Person** is prot
 2. **Recorded death or burial:** If a death date or burial event is recorded (and **Living status** is set to **Deceased ancestor**), Kinloom treats that ancestor as deceased.
 3. **100-year privacy cutoff:** If no death or burial record exists, Kinloom checks the person's birth year—or, if birth is blank, their earliest recorded event year. Anyone born within the last 100 years (configured by `livingCutoffYears`, which defaults to `101`, so anyone born after `currentYear - 101`) is automatically treated as living.
 
-If both birth and death dates are blank (and **Living status** isn't explicitly set to **Living person**), Kinloom defaults that undated **Person** to deceased—not living. On **People**, marked living relatives appear under **Living relatives** (**Living**), whereas unmarked people with blank dates appear under **Undated** (`?–?`). Always set **Living status** to **Living person** explicitly for any living relative (such as a child or grandchild) whose birth date is blank.
+If both birth and death dates are blank (and **Living status** isn't explicitly set to **Living person**), Kinloom defaults that undated **Person** to deceased—not living. On **People**, marked living relatives appear under **Living relatives** (**Living**), whereas unmarked people with blank dates appear under **By Generation** with `Dates unknown`. Always set **Living status** to **Living person** explicitly for any living relative (such as a child or grandchild) whose birth date is blank.
 
 ## What family members, guests, and public visitors see
 
@@ -24,8 +24,8 @@ Kinloom protects living relatives across three access levels: a **signed-in fami
 | --- | --- | --- | --- | --- |
 | Without sign-in or link | Sign-in screen only (zero names) | Sign-in screen only (zero names) | Deceased records; living shown as `Living` | Blocks anonymous browsing of private family archives |
 | Name on **People** and **Family Tree** | Full name shown (for example, `Alex Garcia`) | Full name shown (read-only) | Replaced with `Living`; surname and alternate names cleared | Prevents public search indexing of living relatives |
-| Birth date | Birth year only by default (`b. 1984, living`); month and day hidden | Birth year only by default (`b. 1984, living`); month and day hidden | Cleared completely | Protects full dates of birth from identity theft |
-| Portraits and **Photos & Documents** | Stripped by default; uploads linked to living people are blocked | Stripped and blocked | Stripped and blocked | Keeps photos of living relatives off storage |
+| Birth date | Birth year only by default (`b. 1984 · Living`); full birth date when `privacy.privateModeShowsBirthDate: true` | Birth year only by default (`b. 1984 · Living`); full birth date when `privacy.privateModeShowsBirthDate: true` | Cleared completely | Protects full dates of birth from identity theft; public builds and PDF/EPUB exports always exclude them |
+| Portraits and **Photos & Documents** | Stripped by default and blocked in the browser uploader; portraits and API/CLI uploads allowed on private archives when `privacy.stripLivingPortraits: false` | Stripped by default; visible when `privacy.stripLivingPortraits: false` (read-only) | Always stripped and blocked | Keeps photos of living relatives off public builds and PDF/EPUB exports |
 | Street addresses and residence spans | Stripped by default | Stripped by default | Stripped | Prevents exposing current or recent home locations |
 | Living-only **Life Timeline** events | Year shown; location and exact date omitted | Year shown; location and exact date omitted | Hidden completely | Keeps private milestones out of public timelines |
 | Shared events with deceased ancestors | Year shown; location omitted | Year shown; location omitted | Living names replaced with `Living`; summary redacted | Preserves ancestor timelines without naming living people |
@@ -35,7 +35,7 @@ Kinloom protects living relatives across three access levels: a **signed-in fami
 
 ## Keeping undated historical ancestors visible with estimated decades
 
-Because blank birth and death dates default to deceased, any living relative missing a birth date (such as a grandchild) will be treated as deceased unless you set **Living status** to **Living person** explicitly. On **People**, verify that living relatives appear under **Living relatives** rather than **Undated** (`?–?`).
+Because blank birth and death dates default to deceased, any living relative missing a birth date (such as a grandchild) will be treated as deceased unless you set **Living status** to **Living person** explicitly. On **People**, verify that living relatives appear under **Living relatives** rather than under **By Generation** with `Dates unknown`.
 
 For an 1800s ancestor whose exact birth and death dates are unknown, entering an estimated birth decade such as `188X` (the 1880s) or an approximate year such as `1885~` in **Birth date (optional)**—and confirming **Living status** is set to **Deceased ancestor**—places them accurately on timelines and era filters and prevents a later event year inside the 100-year cutoff from classifying them as living.
 
@@ -87,7 +87,7 @@ npx kinloom pronounce audit --strict
 
 ### "422 LIVING_MEDIA_FORBIDDEN" when uploading a photo or document
 
-Kinloom blocks media uploads linked to any **Living** person—either directly on a **Person Profile** or through an event that includes a living participant—before any file reaches storage. If the person is a deceased ancestor whose dates are missing, open their **Person Profile**, select **Edit**, set **Living status** to **Deceased ancestor**, add a death date or estimated birth decade (`188X`), and retry the upload.
+When `privacy.stripLivingPortraits` is `true` (default) or the archive runs in `public` mode, Kinloom blocks media uploads linked to any **Living** person—either directly on a **Person Profile** or through an event that includes a living participant—before any file reaches storage. If the person is a deceased ancestor whose dates are missing, open their **Person Profile**, select **Edit**, set **Living status** to **Deceased ancestor**, add a death date or estimated birth decade (`188X`), and retry the upload. On a private archive, an administrator can set `privacy.stripLivingPortraits: false` in `kinloom.config.yaml` to allow living-linked API or CLI uploads (the browser uploader still blocks living targets) while keeping public builds and PDF/EPUB exports fail-closed.
 
 ### A 19th-century ancestor appears as "Living" in public views
 

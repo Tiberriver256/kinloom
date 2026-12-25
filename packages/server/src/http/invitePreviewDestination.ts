@@ -217,6 +217,7 @@ export async function resolveInvitePreviewDestination(params: {
       media: resolved.media ?? null,
       readingDocument: resolved.readingDocument ?? null,
       book: resolved.book ?? null,
+      audioEpisode: resolved.audioEpisode ?? null,
       referenceYear,
     });
 

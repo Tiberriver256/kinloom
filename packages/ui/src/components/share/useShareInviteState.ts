@@ -43,6 +43,7 @@ const PREVIEWABLE_STATIC_OG_PATHS = new Set([
   '/stories',
   '/recipes',
   '/books',
+  '/podcast',
   '/time',
   '/evidence',
   '/places',

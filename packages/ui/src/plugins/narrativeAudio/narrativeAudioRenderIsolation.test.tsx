@@ -287,23 +287,32 @@ describe('narrativeAudio render isolation', () => {
       expect(pageRenders).toBe(0);
       expect(episodeCardRendersOnTick).toBe(0);
 
-      // Clicking Share on the active episode captures the exact ref-backed playback timestamp (?t=67)
+      // Clicking Share on the active episode opens ShareInviteModal with the exact ref-backed playback timestamp (?t=67)
       cxSpy.mockClear();
       const shareEp1 = container.querySelector<HTMLButtonElement>('[data-testid="podcast-share-ep-one"]');
       await act(async () => {
         shareEp1?.click();
         await Promise.resolve();
       });
+
+      // Opening the hoisted ShareInviteModal leaves all memoized episode cards untouched
+      const episodeCardRendersOnShare = cxSpy.mock.calls.filter(
+        (call) => call[1] === 'podcast-episode-card'
+      ).length;
+      expect(episodeCardRendersOnShare).toBe(0);
+
+      const modal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      expect(modal).not.toBeNull();
+      expect(modal?.textContent).toContain('Start at current time (1:07)');
+      const copyBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
+      await act(async () => {
+        copyBtn?.click();
+        await Promise.resolve();
+      });
       expect(writeText).toHaveBeenCalledTimes(1);
       const copiedUrl = String(writeText.mock.calls[0]?.[0] ?? '');
       expect(copiedUrl).toContain('audio=ep-one');
       expect(copiedUrl).toContain('t=67');
-
-      // Only the shared episode card re-renders for shareFeedback; sibling cards remain memoized
-      const episodeCardRendersOnShare = cxSpy.mock.calls.filter(
-        (call) => call[1] === 'podcast-episode-card'
-      ).length;
-      expect(episodeCardRendersOnShare).toBe(1);
     } finally {
       Object.defineProperty(navigator, 'clipboard', {
         configurable: true,

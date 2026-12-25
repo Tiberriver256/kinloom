@@ -128,4 +128,4 @@ An event displays **Family memory** when it has no attached documentary source o
 
 ### Record scan does not open from the Source Inspector
 
-Confirm that `scan_url` on the citation (or `file` in `data/media.yaml`) starts with a valid archive media path such as `/media/scans/...` and that the file was uploaded or synced to storage. If the scan belongs to a person classified as living, Kinloom blocks the upload with `422 LIVING_MEDIA_FORBIDDEN` to protect living-person privacy.
+Confirm that `scan_url` on the citation (or `file` in `data/media.yaml`) starts with a valid archive media path such as `/media/scans/...` and that the file was uploaded or synced to storage. If the scan belongs to a person classified as living, Kinloom blocks the upload with `422 LIVING_MEDIA_FORBIDDEN` in `public` mode and by default in `private` mode (`privacy.stripLivingPortraits: true`); on a private archive, an administrator can set `privacy.stripLivingPortraits: false` to permit living-linked API or CLI uploads (the browser uploader still blocks living targets) while public builds and PDF/EPUB exports remain fail-closed.

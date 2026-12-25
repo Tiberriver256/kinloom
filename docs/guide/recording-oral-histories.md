@@ -21,7 +21,7 @@ Before you press record, explain where the recording will live and who can liste
 
 Keep two privacy rules in mind before you upload:
 
-1. **Kinloom blocks media linked to living people in both private and public archives.** Whether your archive runs in `ARCHIVE_MODE=private` or `ARCHIVE_MODE=public`, Kinloom checks every linked person against the Living Privacy Rule when you upload an audio file. If a recording links to anyone marked living—or anyone without a death date who falls inside the 101-year living cutoff—the upload fails with `422 LIVING_MEDIA_FORBIDDEN` before any bytes reach storage.
+1. **Kinloom blocks media linked to living people by default.** In `ARCHIVE_MODE=public`, or in `ARCHIVE_MODE=private` with the default `privacy.stripLivingPortraits: true`, Kinloom checks every linked person against the Living Privacy Rule when you upload an audio file. If a recording links to anyone marked living—or anyone without a death date who falls inside the 101-year living cutoff—the upload fails with `422 LIVING_MEDIA_FORBIDDEN` before any bytes reach storage. Private archives can set `privacy.stripLivingPortraits: false` to allow living-linked API or CLI uploads (the browser uploader still blocks living targets), though public builds, podcast feeds, and PDF/EPUB exports remain strictly fail-closed.
 2. **Audio cannot be automatically redacted in public archives.** Kinloom scrubs living relatives' names from written narratives in `ARCHIVE_MODE=public` builds, but it cannot bleep spoken names out of an audio track. If your interviewee mentions living children or grandchildren by name, either trim those segments before uploading or keep your archive in `ARCHIVE_MODE=private`.
 
 Always link an uploaded Oral History recording to the **deceased ancestor** the story is about, and credit the living interviewee in the caption or provenance note only with their permission (or by relationship, such as "Recorded with a granddaughter of Sidney Jones").
@@ -86,7 +86,7 @@ When an interview covers several relatives or a memorable family milestone, you 
 
 ### Upload fails with `422 LIVING_MEDIA_FORBIDDEN`
 
-Kinloom rejected the file because it links to a person classified as living under the Living Privacy Rule (this block applies in both private and public archives). Link the Oral History recording to a deceased ancestor's Person Profile instead, or mark the ancestor as **Deceased ancestor** and add a verified `death_edtf` value (or an estimated historical birth decade such as `188X`).
+Kinloom rejected the file because it links to a person classified as living under the Living Privacy Rule (active in `public` mode and by default in `private` mode when `privacy.stripLivingPortraits` is `true`). Link the Oral History recording to a deceased ancestor's Person Profile instead, or mark the ancestor as **Deceased ancestor** and add a verified `death_edtf` value (or an estimated historical birth decade such as `188X`). On a private archive, an administrator can also set `privacy.stripLivingPortraits: false` in `kinloom.config.yaml` to allow living-linked API or CLI uploads (the browser uploader still blocks living targets) while keeping public builds, podcast feeds, and PDF/EPUB exports fail-closed.
 
 ### Upload fails with `415 UNSUPPORTED_MEDIA_TYPE`
 
