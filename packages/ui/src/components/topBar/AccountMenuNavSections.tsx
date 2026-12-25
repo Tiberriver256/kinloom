@@ -14,69 +14,72 @@ export const AccountMobileNavItems: React.FC<{
   readonly navPluginRoutes: readonly VisiblePluginNavRoute[];
   readonly onOpenSources: () => void;
   readonly onCloseAccount: () => void;
-}> = ({ pathname, navPluginRoutes, onOpenSources, onCloseAccount }) => (
-  <>
-    <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-      <button type="button" className={cx(wikiChromeStyles, 'topbar-account-item')} onClick={onOpenSources}>
-        {KINLOOM_VOCABULARY.nav.sourceReader}
-      </button>
-    </li>
+}> = ({ pathname, navPluginRoutes, onOpenSources, onCloseAccount }) => {
+  const isEvidenceActive = pathname === '/evidence' || pathname.startsWith('/evidence/');
+  return (
+    <>
+      <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+        <button type="button" className={cx(wikiChromeStyles, 'topbar-account-item')} onClick={onOpenSources}>
+          {KINLOOM_VOCABULARY.nav.sourceReader}
+        </button>
+      </li>
 
-    <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-      <Link
-        to="/evidence"
-        className={joinClasses(
-          cx(wikiChromeStyles, 'topbar-account-item'),
-          pathname === '/evidence' ? 'active' : ''
-        )}
-        aria-current={pathname === '/evidence' ? 'page' : undefined}
-        onClick={onCloseAccount}
-      >
-        {KINLOOM_VOCABULARY.nav.evidenceFull}
-      </Link>
-    </li>
-
-    <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-      <Link
-        to="/kinship"
-        className={joinClasses(
-          cx(wikiChromeStyles, 'topbar-account-item'),
-          pathname === '/kinship' ? 'active' : ''
-        )}
-        aria-current={pathname === '/kinship' ? 'page' : undefined}
-        onClick={onCloseAccount}
-      >
-        {KINLOOM_VOCABULARY.nav.kinshipFull}
-      </Link>
-    </li>
-
-    {navPluginRoutes.map((route) => {
-      const isActive = isPluginNavRouteActive(route, pathname);
-      return (
-        <li
-          key={`mobile:${route.pluginId}:${route.path}`}
-          className={cx(topBarStyles, 'topbar-account-item-mobile-only')}
+      <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+        <Link
+          to="/evidence"
+          className={joinClasses(
+            cx(wikiChromeStyles, 'topbar-account-item'),
+            isEvidenceActive ? 'active' : ''
+          )}
+          aria-current={isEvidenceActive ? 'page' : undefined}
+          onClick={onCloseAccount}
         >
-          <Link
-            to={route.path}
-            className={joinClasses(cx(wikiChromeStyles, 'topbar-account-item'), isActive ? 'active' : '')}
-            aria-current={isActive ? 'page' : undefined}
-            onClick={onCloseAccount}
-          >
-            {route.navIcon && (
-              <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
-                {route.navIcon}
-              </span>
-            )}
-            <span>{route.navLabel}</span>
-          </Link>
-        </li>
-      );
-    })}
+          {KINLOOM_VOCABULARY.nav.evidenceFull}
+        </Link>
+      </li>
 
-    <PluginSlot name="topBarMobileMenu" as="fragment" />
-  </>
-);
+      <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+        <Link
+          to="/kinship"
+          className={joinClasses(
+            cx(wikiChromeStyles, 'topbar-account-item'),
+            pathname === '/kinship' ? 'active' : ''
+          )}
+          aria-current={pathname === '/kinship' ? 'page' : undefined}
+          onClick={onCloseAccount}
+        >
+          {KINLOOM_VOCABULARY.nav.kinshipFull}
+        </Link>
+      </li>
+
+      {navPluginRoutes.map((route) => {
+        const isActive = isPluginNavRouteActive(route, pathname);
+        return (
+          <li
+            key={`mobile:${route.pluginId}:${route.path}`}
+            className={cx(topBarStyles, 'topbar-account-item-mobile-only')}
+          >
+            <Link
+              to={route.path}
+              className={joinClasses(cx(wikiChromeStyles, 'topbar-account-item'), isActive ? 'active' : '')}
+              aria-current={isActive ? 'page' : undefined}
+              onClick={onCloseAccount}
+            >
+              {route.navIcon && (
+                <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
+                  {route.navIcon}
+                </span>
+              )}
+              <span>{route.navLabel}</span>
+            </Link>
+          </li>
+        );
+      })}
+
+      <PluginSlot name="topBarMobileMenu" as="fragment" />
+    </>
+  );
+};
 
 export const MobileGuideMenuSection: React.FC<{
   readonly onOpenGuide: () => void;

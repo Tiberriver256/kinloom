@@ -1,10 +1,15 @@
-import type {
-  ArchiveBundle,
-  ArchiveDataSource,
-  KinloomSiteConfig,
-  OnboardingSessionResponse,
-  Pronunciation,
-  ReadingsBundle,
+import {
+  type ArchiveBundle,
+  type ArchiveDataSource,
+  buildReadingDocumentPath,
+  type KinloomSiteConfig,
+  type OnboardingSessionResponse,
+  type Pronunciation,
+  parseReadingDocumentRoute,
+  READING_ROUTE_PREFIX,
+  type ReadingsBundle,
+  type SourceReaderRequest,
+  sanitizeReadingSourceId,
 } from '@kinloom/core';
 import type React from 'react';
 import { Suspense, useEffect, useRef } from 'react';
@@ -40,8 +45,8 @@ import { cx } from './lib/cx.js';
 import type { DiscussionsClient } from './lib/discussionModel.js';
 import {
   applySourceReaderParams,
+  applySourceReaderPathSearch,
   areSourceReaderRequestsEqual,
-  parseSourceReaderUrlParams,
 } from './lib/sourceReaderUrl.js';
 import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialModel.js';
 import { KINLOOM_VOCABULARY } from './lib/vocabulary.js';
@@ -212,6 +217,7 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
   { path: '/map', pageTitle: KINLOOM_VOCABULARY.map.title },
   { path: '/kinship', pageTitle: KINLOOM_VOCABULARY.kinship.heading },
   { path: '/evidence', pageTitle: KINLOOM_VOCABULARY.evidence.heading },
+  { path: '/evidence/:sourceId', pageTitle: KINLOOM_VOCABULARY.evidence.heading },
   { path: '/changes', pageTitle: KINLOOM_VOCABULARY.nav.recentChanges },
   { path: '/research', pageTitle: KINLOOM_VOCABULARY.nav.researchQueue },
   { path: '/admin', pageTitle: KINLOOM_VOCABULARY.nav.siteSettings },
@@ -314,7 +320,7 @@ function useSourceReaderUrlSync(): void {
   const navigate = useNavigate();
   const { sourceReader } = useArchiveUiState();
   const { openSourceReader, closeSourceReader } = useArchiveUiActions();
-  const lastWrittenSearchRef = useRef<string | null>(null);
+  const lastWrittenLocationRef = useRef<string | null>(null);
   const prevSourceReaderRef = useRef(sourceReader);
   const locationRef = useRef(location);
 
@@ -322,23 +328,31 @@ function useSourceReaderUrlSync(): void {
     locationRef.current = location;
   }, [location]);
 
-  // Hydrate or close SourceReaderDrawer when URL search changes externally (load, reload, navigation).
+  // Hydrate or close SourceReaderDrawer when URL path or search changes externally (load, reload, navigation).
   useEffect(() => {
-    if (lastWrittenSearchRef.current === location.search) {
-      lastWrittenSearchRef.current = null;
+    const currentKey = `${location.pathname}${location.search}`;
+    if (lastWrittenLocationRef.current === currentKey) {
+      lastWrittenLocationRef.current = null;
       return;
     }
-    const parsed = parseSourceReaderUrlParams(location.search);
+    lastWrittenLocationRef.current = null;
+    const parsed = parseReadingDocumentRoute(location.pathname, location.search);
     if (parsed) {
-      if (!areSourceReaderRequestsEqual(parsed, prevSourceReaderRef.current)) {
-        openSourceReader(parsed);
+      const request: SourceReaderRequest = {
+        sourceId: parsed.sourceId,
+        ...(parsed.page !== undefined ? { page: parsed.page } : {}),
+        ...(parsed.highlightQuery !== undefined ? { highlightQuery: parsed.highlightQuery } : {}),
+      };
+      if (!areSourceReaderRequestsEqual(request, prevSourceReaderRef.current)) {
+        openSourceReader(request);
       }
     } else if (prevSourceReaderRef.current !== null) {
       closeSourceReader();
     }
-  }, [location.search, openSourceReader, closeSourceReader]);
+  }, [location.pathname, location.search, openSourceReader, closeSourceReader]);
 
-  // Sync SourceReaderDrawer open/update/close transitions back to URL query parameters.
+  // Sync SourceReaderDrawer open/update/close transitions back to canonical /evidence/:sourceId
+  // paths on evidence routes, or query parameters on non-evidence overlay routes.
   useEffect(() => {
     const prev = prevSourceReaderRef.current;
     prevSourceReaderRef.current = sourceReader;
@@ -346,21 +360,43 @@ function useSourceReaderUrlSync(): void {
       return;
     }
     const currentLocation = locationRef.current;
-    const nextSearch = applySourceReaderParams(
-      currentLocation.search,
-      sourceReader
-        ? {
-            sourceId: sourceReader.sourceId,
-            page: sourceReader.page,
-            highlightQuery: sourceReader.highlightQuery,
-          }
-        : null
-    );
-    if (nextSearch !== currentLocation.search) {
-      lastWrittenSearchRef.current = nextSearch;
+    const cleanPathname = currentLocation.pathname.replace(/\/+$/, '') || '/';
+    const isEvidenceRoute =
+      cleanPathname === READING_ROUTE_PREFIX || cleanPathname.startsWith(`${READING_ROUTE_PREFIX}/`);
+
+    let nextPathname = currentLocation.pathname;
+    let nextSearch: string;
+    if (isEvidenceRoute) {
+      const safeSourceId = sourceReader ? sanitizeReadingSourceId(sourceReader.sourceId) : undefined;
+      if (sourceReader && safeSourceId) {
+        nextPathname = buildReadingDocumentPath({ sourceId: safeSourceId });
+        nextSearch = applySourceReaderPathSearch(currentLocation.search, {
+          sourceId: safeSourceId,
+          page: sourceReader.page,
+          highlightQuery: sourceReader.highlightQuery,
+        });
+      } else {
+        nextPathname = READING_ROUTE_PREFIX;
+        nextSearch = applySourceReaderPathSearch(currentLocation.search, null);
+      }
+    } else {
+      nextSearch = applySourceReaderParams(
+        currentLocation.search,
+        sourceReader
+          ? {
+              sourceId: sourceReader.sourceId,
+              page: sourceReader.page,
+              highlightQuery: sourceReader.highlightQuery,
+            }
+          : null
+      );
+    }
+
+    if (nextPathname !== currentLocation.pathname || nextSearch !== currentLocation.search) {
+      lastWrittenLocationRef.current = `${nextPathname}${nextSearch}`;
       navigate(
         {
-          pathname: currentLocation.pathname,
+          pathname: nextPathname,
           search: nextSearch,
           hash: currentLocation.hash,
         },
@@ -461,6 +497,7 @@ const ArchiveRoutes: React.FC = () => {
       <Route path="/map" element={<MapPage />} />
       <Route path="/kinship" element={<KinshipPage />} />
       <Route path="/evidence" element={<EvidencePage />} />
+      <Route path="/evidence/:sourceId" element={<EvidencePage />} />
       <Route path="/changes" element={<RecentChangesPage />} />
       <Route path="/research" element={<ResearchQueuePage />} />
       <Route path="/admin" element={<AdminPage />} />

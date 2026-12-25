@@ -16,6 +16,7 @@ import {
   type OgStoryMetadataInput,
   type Place,
   parseEntityPayload,
+  parseReadingDocumentPathSegment,
   type RawPerson,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
@@ -380,6 +381,55 @@ export async function lookupActivePlaceForOg(
  * target and enforces fail-closed living-person refusal across entity routes, stories, recipes,
  * and person-referencing filter parameters (`focus`, `person`, `from`, `to`).
  */
+async function resolveEvidenceReadingPreviewTarget(params: {
+  readonly rawSourceId: string;
+  readonly searchParams?: URLSearchParams | undefined;
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly clock?: Clock | undefined;
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly origin?: string | undefined;
+}): Promise<ResolvedOgPreviewTarget> {
+  const readId = sanitizeOgReadingSourceId(params.rawSourceId);
+  if (!readId) {
+    return { status: 'ineligible' };
+  }
+  const rawPage = params.searchParams?.get('page');
+  const requestedPage =
+    rawPage !== null && rawPage !== undefined && rawPage.trim().length > 0
+      ? sanitizeOgReadingPage(rawPage)
+      : undefined;
+  if (rawPage !== null && rawPage !== undefined && rawPage.trim().length > 0 && requestedPage === undefined) {
+    return { status: 'ineligible' };
+  }
+  const refYear = params.siteConfig.privacy.referenceYear ?? params.clock?.currentYear();
+  const resolvedReading = await resolveSafeReadingDocumentForOg({
+    sourceId: readId,
+    page: requestedPage,
+    assetHandler: params.assetHandler,
+    origin: params.origin ?? 'https://kinloom.local',
+    entityStore: params.entityStore,
+    siteConfig: params.siteConfig,
+    referenceYear: refYear,
+  });
+  if (resolvedReading.status === 'redacted') {
+    return { status: 'living' };
+  }
+  if (resolvedReading.status !== 'ok') {
+    return { status: 'ineligible' };
+  }
+  const doc = resolvedReading.document;
+  return {
+    status: 'eligible',
+    target: {
+      kind: 'evidence',
+      read: doc.sourceId,
+      ...(requestedPage !== undefined && doc.page ? { page: doc.page } : {}),
+    },
+    readingDocument: doc,
+  };
+}
+
 export async function resolveOgPreviewTargetForPath(params: {
   readonly pathname: string;
   readonly searchParams?: URLSearchParams | undefined;
@@ -530,49 +580,15 @@ export async function resolveOgPreviewTargetForPath(params: {
     }
     const rawRead = searchParams?.get('read');
     if (rawRead !== null && rawRead !== undefined && rawRead.trim().length > 0) {
-      const readId = sanitizeOgReadingSourceId(rawRead);
-      if (!readId) {
-        return { status: 'ineligible' };
-      }
-      const rawPage = searchParams?.get('page');
-      const requestedPage =
-        rawPage !== null && rawPage !== undefined && rawPage.trim().length > 0
-          ? sanitizeOgReadingPage(rawPage)
-          : undefined;
-      if (
-        rawPage !== null &&
-        rawPage !== undefined &&
-        rawPage.trim().length > 0 &&
-        requestedPage === undefined
-      ) {
-        return { status: 'ineligible' };
-      }
-      const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
-      const resolvedReading = await resolveSafeReadingDocumentForOg({
-        sourceId: readId,
-        page: requestedPage,
-        assetHandler: params.assetHandler,
-        origin: params.origin ?? 'https://kinloom.local',
+      return resolveEvidenceReadingPreviewTarget({
+        rawSourceId: rawRead,
+        searchParams,
         entityStore,
         siteConfig,
-        referenceYear: refYear,
+        clock,
+        assetHandler: params.assetHandler,
+        origin: params.origin,
       });
-      if (resolvedReading.status === 'redacted') {
-        return { status: 'living' };
-      }
-      if (resolvedReading.status !== 'ok') {
-        return { status: 'ineligible' };
-      }
-      const doc = resolvedReading.document;
-      return {
-        status: 'eligible',
-        target: {
-          kind: 'evidence',
-          read: doc.sourceId,
-          ...(requestedPage !== undefined && doc.page ? { page: doc.page } : {}),
-        },
-        readingDocument: doc,
-      };
     }
 
     const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
@@ -666,6 +682,21 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
 
   const segments = clean.slice(1).split('/');
+  if (segments.length === 2 && segments[0] === 'evidence' && segments[1]) {
+    const sourceId = parseReadingDocumentPathSegment(clean);
+    if (!sourceId) {
+      return { status: 'ineligible' };
+    }
+    return resolveEvidenceReadingPreviewTarget({
+      rawSourceId: sourceId,
+      searchParams,
+      entityStore,
+      siteConfig,
+      clock,
+      assetHandler: params.assetHandler,
+      origin: params.origin,
+    });
+  }
   if (segments.length === 2 && segments[0] === 'media' && segments[1]) {
     const mediaId = safeDecodePathSegment(segments[1]);
     if (!mediaId) {

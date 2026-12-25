@@ -540,7 +540,8 @@ The SEO module (`packages/core/src/seo.ts`, re-exported from `@kinloom/core`) pr
 | `buildArticleJsonLd` | Function | Builds a Schema.org `Article` JSON-LD object for an illustrated story with living-name scrubbing and fail-closed `author`/`about` redaction, returning `null` when redacted. |
 | `buildBookJsonLd` | Function | Builds a Schema.org `Book` JSON-LD object for `/books` using pre-filtered public manifest metadata, suppressing manifest-derived fields when `edition === 'private'`. |
 | `buildPodcastSeriesJsonLd` | Function | Builds a Schema.org `PodcastSeries` JSON-LD object for a public `/podcast` route with eligible deceased-only episodes (rejecting tokenized `?token=` RSS feeds), returning `null` when empty. |
-| `buildRouteJsonLd` | Function | Dispatches by `SeoRouteDescriptor` (`person`, `place`, `recipe`, `story`, or directory routes) and falls back to `WebSite` JSON-LD whenever an entity is missing or redacted. |
+| `buildReadingDocumentJsonLd` | Function | Builds a Schema.org `DigitalDocument` JSON-LD object for a public `/evidence/:sourceId` reading document route with living-name scrubbing and fail-closed redaction, returning `null` when redacted or untitled. |
+| `buildRouteJsonLd` | Function | Dispatches by `SeoRouteDescriptor` (`person`, `place`, `recipe`, `story`, `evidence` reading documents, `books`, `podcast`, or directory routes) and falls back to `WebSite` JSON-LD whenever an entity is missing or redacted. |
 
 ### Generating canonical links, sitemaps, and XSS-safe JSON-LD
 

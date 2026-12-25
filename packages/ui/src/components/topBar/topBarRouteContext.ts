@@ -54,7 +54,9 @@ export function resolveOverflowNavSection(
     readonly pluginId: string;
   })[]
 ): ActiveOverflowNavSection | null {
-  const staticMatch = STATIC_OVERFLOW_SECTIONS[pathname];
+  const staticMatch =
+    STATIC_OVERFLOW_SECTIONS[pathname] ??
+    (pathname.startsWith('/evidence/') ? STATIC_OVERFLOW_SECTIONS['/evidence'] : undefined);
   if (staticMatch) {
     return staticMatch;
   }

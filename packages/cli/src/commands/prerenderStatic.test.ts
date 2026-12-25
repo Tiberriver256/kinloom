@@ -2533,6 +2533,13 @@ describe('kinloom prerender-static command', () => {
     expect(publicHtml).toContain(
       'rel="canonical" href="https://archive.example.com/alder/evidence/src_census_1850"'
     );
+    expect(publicHtml).toContain('"@type":"DigitalDocument"');
+    expect(publicHtml).toContain('"identifier":"src_census_1850"');
+
+    const sitemapXml = await readFile(path.join(distDir, 'sitemap.xml'), 'utf8');
+    expect(sitemapXml).toContain('<loc>https://archive.example.com/alder/evidence/src_census_1850</loc>');
+    expect(sitemapXml).not.toContain('src_living_vital');
+    expect(sitemapXml).not.toContain('src_living_name_in_title');
 
     expect(capturedSvgs).toHaveLength(1);
     expect(capturedSvgs[0]).toContain('data:image/jpeg;base64,');

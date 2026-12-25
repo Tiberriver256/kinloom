@@ -612,6 +612,106 @@ describe('Reading document Open Graph metadata, privacy redaction, and cards', (
     expect(malformedResult.status).toBe('redacted');
   });
 
+  it('matches /evidence/:sourceId on live server with canonical URLs, DigitalDocument JSON-LD, preview keys, and living redaction', async () => {
+    const secret = 'test-session-secret-for-path-reading-og-preview';
+    const assetHandler = createAssetHandler(SAMPLE_READINGS);
+    const entityStore = createMockEntityStore();
+
+    expect(parseOgHtmlRoute('/evidence/src_census_1850', new URLSearchParams(), TEST_SITE_CONFIG)).toEqual({
+      kind: 'evidence',
+      read: 'src_census_1850',
+    });
+    expect(
+      parseOgHtmlRoute('/evidence/src_census_1850', new URLSearchParams('page=2'), TEST_SITE_CONFIG)
+    ).toEqual({
+      kind: 'evidence',
+      read: 'src_census_1850',
+      page: 2,
+    });
+    expect(parseOgHtmlRoute('/evidence/has%20space', new URLSearchParams(), TEST_SITE_CONFIG)).toBeNull();
+
+    const pathHead = await resolveRouteHeadTagsBlock({
+      url: new URL('https://archive.example.com/evidence/src_census_1850'),
+      siteConfig: TEST_SITE_CONFIG,
+      entityStore,
+      assetHandler,
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+    });
+    expect(pathHead).toContain('1850 U.S. Federal Census — Springfield');
+    expect(pathHead).toContain('rel="canonical" href="https://archive.example.com/evidence/src_census_1850"');
+    expect(pathHead).toContain(
+      'property="og:url" content="https://archive.example.com/evidence/src_census_1850"'
+    );
+    expect(pathHead).toContain('"@type":"DigitalDocument"');
+    expect(pathHead).toContain('"identifier":"src_census_1850"');
+
+    // Legacy /evidence?read=... resolves to the canonical /evidence/<sourceId> URL
+    const legacyHead = await resolveRouteHeadTagsBlock({
+      url: new URL('https://archive.example.com/evidence?read=src_census_1850'),
+      siteConfig: TEST_SITE_CONFIG,
+      entityStore,
+      assetHandler,
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+    });
+    expect(legacyHead).toContain(
+      'rel="canonical" href="https://archive.example.com/evidence/src_census_1850"'
+    );
+    expect(legacyHead).toContain('"@type":"DigitalDocument"');
+
+    // Living-linked path-based route fails closed without exposing sourceId or title
+    const redactedPathHead = await resolveRouteHeadTagsBlock({
+      url: new URL('https://archive.example.com/evidence/src_living_linked'),
+      siteConfig: TEST_SITE_CONFIG,
+      entityStore,
+      assetHandler,
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+    });
+    expect(redactedPathHead).toContain('Evidence Registry | Jones Family Archive');
+    expect(redactedPathHead).toContain('rel="canonical" href="https://archive.example.com/evidence"');
+    expect(redactedPathHead).toContain('"@type":"WebSite"');
+    expect(redactedPathHead).not.toContain('src_living_linked');
+    expect(redactedPathHead).not.toContain('Modern Vital Record Extract');
+
+    // Preview key target matches identically for /evidence/:sourceId and /evidence?read=
+    const pathTarget = await resolveOgPreviewTargetForPath({
+      pathname: '/evidence/src_census_1850',
+      searchParams: new URLSearchParams('page=1'),
+      entityStore,
+      siteConfig: TEST_SITE_CONFIG,
+      assetHandler,
+      origin: 'https://archive.example.com',
+    });
+    expect(pathTarget.status).toBe('eligible');
+
+    const queryTarget = await resolveOgPreviewTargetForPath({
+      pathname: '/evidence',
+      searchParams: new URLSearchParams('read=src_census_1850&page=1'),
+      entityStore,
+      siteConfig: TEST_SITE_CONFIG,
+      assetHandler,
+      origin: 'https://archive.example.com',
+    });
+    expect(queryTarget.status).toBe('eligible');
+    if (pathTarget.status === 'eligible' && queryTarget.status === 'eligible') {
+      expect(await signOgPreviewKey(pathTarget.target, secret)).toBe(
+        await signOgPreviewKey(queryTarget.target, secret)
+      );
+    }
+
+    const livingPathTarget = await resolveOgPreviewTargetForPath({
+      pathname: '/evidence/src_living_linked',
+      searchParams: new URLSearchParams(),
+      entityStore,
+      siteConfig: TEST_SITE_CONFIG,
+      assetHandler,
+      origin: 'https://archive.example.com',
+    });
+    expect(livingPathTarget.status).toBe('living');
+  });
+
   it('serves cached /og/evidence.png?read= hits without fetching readings.json or querying D1 entities when headRev > 0, and never caches redacted/missing IDs', async () => {
     const cacheStore = new Map<string, Uint8Array>();
     const cacheGet = vi.fn(async (key: string) => cacheStore.get(key) ?? null);

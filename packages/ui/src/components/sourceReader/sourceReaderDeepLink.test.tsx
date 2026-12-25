@@ -171,7 +171,13 @@ describe('sourceReaderUrl pure helpers', () => {
         page: 2,
         highlightQuery: 'Springfield',
       })
-    ).toBe('/evidence?read=src_census_1850&page=2&q=Springfield');
+    ).toBe('/evidence/src_census_1850?page=2&q=Springfield');
+    expect(
+      buildSourceReaderCanonicalPath({
+        sourceId: 'src:census:1850',
+        page: 1,
+      })
+    ).toBe('/evidence/src%3Acensus%3A1850?page=1');
   });
 
   it('preserves unrelated query params when applying or clearing reader params', () => {
@@ -226,7 +232,7 @@ describe('SourceReaderDrawer URL deep links and toolbar share actions', () => {
 
     expect(writeText).toHaveBeenCalledTimes(1);
     const copiedUrl = writeText.mock.calls[0]?.[0] as string;
-    expect(copiedUrl).toContain('/evidence?read=src_census_1850&page=2&q=Springfield');
+    expect(copiedUrl).toContain('/evidence/src_census_1850?page=2&q=Springfield');
     expect(copyBtn?.textContent).toContain('Link copied');
 
     const liveStatus = Array.from(dialog?.querySelectorAll('[role="status"]') ?? [])
@@ -256,5 +262,140 @@ describe('SourceReaderDrawer URL deep links and toolbar share actions', () => {
     await flushUi();
 
     expect(container.querySelector('dialog[open]')).toBeNull();
+  });
+
+  it('loads /evidence/<sourceId> directly on EvidencePage without NotFoundPage and transitions cleanly back to /evidence on close', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <KinloomApp
+          siteConfig={TEST_SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialReadings={TEST_READINGS}
+          initialEntries={[
+            '/evidence/src_census_1850?tab=citations&source=src_census_1850&page=2&q=Springfield',
+          ]}
+        />
+      );
+    });
+    const dialog = await waitForSelector<HTMLDialogElement>(container, 'dialog[open]');
+    expect(dialog).not.toBeNull();
+    expect(container.textContent).not.toContain('Page not found');
+    expect(document.title).toContain('Evidence');
+    const primaryEvidenceLink = container.querySelector<HTMLAnchorElement>(
+      'nav[aria-label="Primary"] a[href="/evidence"]'
+    );
+    expect(primaryEvidenceLink?.getAttribute('aria-current')).toBe('page');
+    expect(dialog?.textContent).toContain('1850 U.S. Federal Census — Springfield');
+    expect(dialog?.textContent).toContain('Enumerator notes mentioning');
+
+    const closeBtn = dialog?.querySelector<HTMLButtonElement>('button[aria-label*="Close"]');
+    expect(closeBtn).not.toBeNull();
+
+    await act(async () => {
+      closeBtn?.click();
+    });
+    await flushUi();
+    await flushUi();
+
+    expect(container.querySelector('dialog[open]')).toBeNull();
+    expect(container.textContent).not.toContain('Page not found');
+  });
+
+  it('supports encoded source IDs on /evidence/:sourceId and overlay ?read= on /person/:slug', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const baseDoc = TEST_READINGS.documents['src_census_1850'];
+    if (!baseDoc) {
+      throw new Error('Missing base reading document fixture');
+    }
+    const encodedReadings: ReadingsBundle = {
+      version: 1,
+      documents: {
+        'src:census:1850': {
+          ...baseDoc,
+          source_id: 'src:census:1850',
+        },
+      },
+      event_page_map: {},
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <KinloomApp
+          siteConfig={TEST_SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialReadings={encodedReadings}
+          initialEntries={['/evidence/src%3Acensus%3A1850?page=2']}
+        />
+      );
+    });
+    const dialog = await waitForSelector<HTMLDialogElement>(container, 'dialog[open]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('Enumerator notes mentioning');
+
+    const copyBtn = dialog?.querySelector<HTMLButtonElement>('[data-testid="source-reader-copy-link-btn"]');
+    await act(async () => {
+      copyBtn?.click();
+    });
+    await flushUi();
+    expect(writeText.mock.calls[0]?.[0]).toContain('/evidence/src%3Acensus%3A1850?page=2');
+
+    // Unmount and verify overlay ?read= on /person/:slug still works and copies canonical /evidence/<id>
+    act(() => {
+      root?.unmount();
+    });
+    root = createRoot(container);
+    writeText.mockClear();
+
+    await act(async () => {
+      root?.render(
+        <KinloomApp
+          siteConfig={TEST_SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialReadings={TEST_READINGS}
+          initialEntries={['/person/alex-garcia?read=src_census_1850&page=2']}
+        />
+      );
+    });
+    const overlayDialog = await waitForSelector<HTMLDialogElement>(container, 'dialog[open]');
+    expect(overlayDialog).not.toBeNull();
+    const personHeading = await waitForSelector<HTMLHeadingElement>(container, 'main h1');
+    expect(personHeading?.textContent).toContain('Alex Garcia');
+
+    const overlayCopyBtn = overlayDialog?.querySelector<HTMLButtonElement>(
+      '[data-testid="source-reader-copy-link-btn"]'
+    );
+    await act(async () => {
+      overlayCopyBtn?.click();
+    });
+    await flushUi();
+    expect(writeText.mock.calls[0]?.[0]).toContain('/evidence/src_census_1850?page=2');
+
+    // Closing overlay drawer on /person/:slug keeps the user on PersonPage without reopening
+    const overlayCloseBtn = overlayDialog?.querySelector<HTMLButtonElement>('button[aria-label*="Close"]');
+    await act(async () => {
+      overlayCloseBtn?.click();
+    });
+    await flushUi();
+    expect(container.querySelector('dialog[open]')).toBeNull();
+    expect(container.querySelector('main h1')?.textContent).toContain('Alex Garcia');
   });
 });
