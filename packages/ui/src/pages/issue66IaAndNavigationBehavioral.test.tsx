@@ -209,6 +209,9 @@ describe('Issue #66: IA topbar grouping, semantic disclosure, cross-object links
     });
     await flushUi();
 
+    await vi.waitFor(() => {
+      expect(container.querySelector('nav[aria-label="Archive menu"] ul li')).not.toBeNull();
+    });
     expect(container.querySelector('[role="menu"]')).toBeNull();
     expect(container.querySelector('[role="menuitem"]')).toBeNull();
     const listItems = container.querySelectorAll('nav[aria-label="Archive menu"] ul li');

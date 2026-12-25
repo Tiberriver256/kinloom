@@ -147,4 +147,173 @@ describe('createHttpWeeklyDigestClient', () => {
     expect(await client.getSubscription()).toBeNull();
     await expect(client.sendNow()).rejects.toThrow('Wait 10 minutes');
   });
+
+  it('parses optional fields, falls back cleanly on unknown enum values, and skips malformed run rows', async () => {
+    const controller = new AbortController();
+    const fetchImpl: typeof fetch = vi.fn(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      expect(init?.signal).toBe(controller.signal);
+      if (url.endsWith('/preview')) {
+        return jsonResponse({
+          subject: 'Weekly Update',
+          html: '<p>Body</p>',
+          excluded_privacy_count: 2,
+          held_unreviewed_count: 1,
+          duplicate_warning_count: 3,
+          html_bytes: Number.NaN,
+          trimmed_count: 'bad',
+        });
+      }
+      if (url.endsWith('/diagnostics')) {
+        return jsonResponse({
+          enabled: 1,
+          delivery_provider: 'unknown_provider',
+          subscriber_count: 'bad',
+          cron_status: 'unknown_cron',
+          warnings: ['Check sender domain', 42, null],
+        });
+      }
+      if (url.endsWith('/runs')) {
+        return jsonResponse({
+          runs: [
+            null,
+            { not_run_id: true },
+            {
+              run_id: 'run_2',
+              trigger_kind: 'unexpected',
+              status: 'unexpected',
+              batch_count: null,
+            },
+          ],
+        });
+      }
+      if (url.endsWith('/send-test')) {
+        return jsonResponse({ ok: false, to: 'steward@example.org', outcome: 'suppressed' });
+      }
+      if (url.endsWith('/send-now')) {
+        return jsonResponse({});
+      }
+      if (url.endsWith('/subscription') && init?.method === 'POST') {
+        return jsonResponse({
+          email: 'alex@example.com',
+          subscribed: true,
+          suppressed: true,
+          suppression_reason: 'hard_bounce',
+        });
+      }
+      return jsonResponse({
+        enabled: false,
+        email: 'alex@example.com',
+        subscribed: false,
+        suppressed: true,
+        suppression_reason: 'unknown_reason',
+      });
+    });
+
+    const client = createHttpWeeklyDigestClient({ fetchImpl });
+    const reqOpts = { signal: controller.signal };
+
+    const preview = await client.getPreview(reqOpts);
+    expect(preview).toEqual({
+      subject: 'Weekly Update',
+      html: '<p>Body</p>',
+      text: '',
+      html_bytes: '<p>Body</p>'.length,
+      trimmed_count: 0,
+      excluded_privacy_count: 2,
+      held_unreviewed_count: 1,
+      duplicate_warning_count: 3,
+    });
+
+    const diagnostics = await client.getDiagnostics(reqOpts);
+    expect(diagnostics).toEqual({
+      enabled: true,
+      delivery_provider: 'resend',
+      subscriber_count: 0,
+      cron_status: 'awaiting_first_tick',
+      warnings: ['Check sender domain'],
+    });
+
+    const runs = await client.getRuns(reqOpts);
+    expect(runs).toEqual([
+      {
+        run_id: 'run_2',
+        week_key: '',
+        trigger_kind: 'scheduled',
+        triggered_by: null,
+        window_start: '',
+        window_end: '',
+        status: 'sent',
+        batch_count: 0,
+        recipient_count: 0,
+        sent_count: 0,
+        failed_count: 0,
+        subject: '',
+        error_summary: null,
+        started_at: '',
+        completed_at: null,
+      },
+    ]);
+
+    expect(await client.sendTest(reqOpts)).toEqual({
+      ok: false,
+      to: 'steward@example.org',
+      outcome: 'suppressed',
+    });
+
+    expect(await client.sendNow(undefined, reqOpts)).toEqual({
+      status: 'sent',
+      recipient_count: 0,
+    });
+
+    expect(await client.getSubscription(reqOpts)).toEqual({
+      enabled: false,
+      email: 'alex@example.com',
+      subscribed: false,
+      suppressed: true,
+      suppression_reason: null,
+    });
+
+    expect(await client.setSubscription({ subscribed: true }, reqOpts)).toEqual({
+      enabled: true,
+      email: 'alex@example.com',
+      subscribed: true,
+      suppressed: true,
+      suppression_reason: 'hard_bounce',
+    });
+  });
+
+  it('throws INVALID_API_RESPONSE on non-JSON bodies and malformed endpoint payloads', async () => {
+    const nonJsonFetch: typeof fetch = vi.fn(
+      async () => new Response('<html>oops</html>', { status: 200, headers: { 'content-type': 'text/html' } })
+    );
+    const nonJsonClient = createHttpWeeklyDigestClient({ fetchImpl: nonJsonFetch });
+    await expect(nonJsonClient.getPreview()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+
+    const malformedPayloads = new Map<string, unknown>([
+      ['/preview', { subject: 'Missing html' }],
+      ['/diagnostics', 'not-an-object'],
+      ['/runs', { runs: 'not-an-array' }],
+      ['/send-test', 123],
+      ['/send-now', null],
+      ['/subscription', 42],
+    ]);
+    const badPayloadFetch: typeof fetch = vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const pathname = new URL(url, 'https://archive.example.com').pathname;
+      const key = Object.keys(Object.fromEntries(malformedPayloads)).find((k) => pathname.endsWith(k));
+      return jsonResponse(key ? malformedPayloads.get(key) : null);
+    });
+    const badClient = createHttpWeeklyDigestClient({ fetchImpl: badPayloadFetch });
+
+    await expect(badClient.getPreview()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(badClient.getDiagnostics()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(badClient.getRuns()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(badClient.sendTest()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(badClient.sendNow()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(badClient.getSubscription()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(badClient.setSubscription({ subscribed: false })).rejects.toMatchObject({
+      code: 'INVALID_API_RESPONSE',
+    });
+  });
 });

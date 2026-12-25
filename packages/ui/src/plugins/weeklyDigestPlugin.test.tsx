@@ -3,7 +3,7 @@
 import type { ArchiveCapabilities, ArchiveDataSource, ArchiveSessionState } from '@kinloom/core';
 import { parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
-import { act, createRef } from 'react';
+import { act, createRef, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,10 @@ import { TopBarAccountMenu } from '../components/topBar/TopBarAccountMenu.js';
 import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import { AdminSettingsShell } from '../pages/admin/AdminSettingsShell.js';
 import { KinloomPluginProvider, PluginSlot } from './PluginContext.js';
+import {
+  useOptionalWeeklyDigestContext,
+  useWeeklyDigestContext,
+} from './weeklyDigest/weeklyDigestContextCore.js';
 import { createWeeklyDigestPlugin, WEEKLY_DIGEST_UI_PLUGIN_ID } from './weeklyDigestPlugin.js';
 
 const SITE_CONFIG = parseKinloomConfig({
@@ -174,6 +178,19 @@ function mount(node: React.ReactElement) {
     },
   };
 }
+
+const OutsideContextProbe: React.FC<{ readonly onValue: (val: unknown) => void }> = ({ onValue }) => {
+  const value = useOptionalWeeklyDigestContext();
+  useEffect(() => {
+    onValue(value);
+  });
+  return null;
+};
+
+const RequiredContextProbe: React.FC = () => {
+  useWeeklyDigestContext();
+  return null;
+};
 
 afterEach(() => {
   window.sessionStorage.clear();
@@ -439,5 +456,479 @@ describe('createWeeklyDigestPlugin UI integration', () => {
     expect(container.querySelector('[data-testid="weekly-digest-opt-in-banner"]')).toBeNull();
     expect(container.querySelector('[data-testid="account-menu-weekly-digest"]')).toBeNull();
     unmount();
+  });
+
+  it('hides WeeklyDigestAdminSection when all read endpoints return null', async () => {
+    const client = makeFakeClient({
+      getPreview: vi.fn(async () => null),
+      getDiagnostics: vi.fn(async () => null),
+      getRuns: vi.fn(async () => null),
+    });
+    const plugin = createWeeklyDigestPlugin({ client });
+
+    const { container, unmount } = mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={makeDataSource(ADMIN_SESSION, ADMIN_CAPS)}
+          initialAuthState={{ session: ADMIN_SESSION, capabilities: ADMIN_CAPS }}
+        >
+          <KinloomPluginProvider plugins={[plugin]}>
+            <AdminSettingsShell
+              activeTab="plugins"
+              diagnostics={null}
+              diagnosticsLoading={false}
+              diagnosticsError={null}
+              diagnosticsSupported={false}
+              onRefreshDiagnostics={async () => {}}
+            />
+          </KinloomPluginProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+
+    await vi.waitFor(() => {
+      expect(client.getPreview).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="weekly-digest-panel"]')).toBeNull();
+    unmount();
+  });
+
+  it('handles admin load errors, refresh, sendTest failures, and all sendNow delivery statuses', async () => {
+    const getRuns = vi.fn(async () => null);
+    let sendTestImpl: WeeklyDigestClient['sendTest'] = async () => ({
+      ok: false,
+      to: 'admin@archive.example.org',
+      outcome: 'suppressed',
+    });
+    let sendNowImpl: WeeklyDigestClient['sendNow'] = async () => ({
+      run_id: 'run_fail',
+      status: 'failed',
+      sent_count: 0,
+      failed_count: 2,
+      recipient_count: 2,
+    });
+    let getDiagImpl: WeeklyDigestClient['getDiagnostics'] = async () => {
+      throw new Error('Diagnostics offline');
+    };
+    const client = makeFakeClient({
+      getDiagnostics: vi.fn((opts) => getDiagImpl(opts)),
+      getRuns,
+      sendTest: vi.fn((opts) => sendTestImpl(opts)),
+      sendNow: vi.fn((input, opts) => sendNowImpl(input, opts)),
+    });
+    const plugin = createWeeklyDigestPlugin({ client });
+
+    const { container, unmount } = mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={makeDataSource(ADMIN_SESSION, ADMIN_CAPS)}
+          initialAuthState={{ session: ADMIN_SESSION, capabilities: ADMIN_CAPS }}
+        >
+          <KinloomPluginProvider plugins={[plugin]}>
+            <AdminSettingsShell
+              activeTab="plugins"
+              diagnostics={null}
+              diagnosticsLoading={false}
+              diagnosticsError={null}
+              diagnosticsSupported={false}
+              onRefreshDiagnostics={async () => {}}
+            />
+          </KinloomPluginProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Diagnostics offline');
+    });
+
+    getDiagImpl = async () => {
+      throw 'non-error string';
+    };
+    const refreshBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent === 'Refresh Preview'
+      );
+    await act(async () => {
+      refreshBtn()?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Unable to load weekly digest data.');
+    });
+
+    getDiagImpl = async () => ({
+      enabled: true,
+      delivery_provider: 'resend',
+      subscriber_count: 3,
+      cron_status: 'active',
+      warnings: [],
+    });
+    await act(async () => {
+      refreshBtn()?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('3 subscribers');
+    });
+    expect(container.textContent).toContain('No delivery runs recorded yet.');
+
+    const sendTestBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent === 'Send Test Email'
+      );
+    await act(async () => {
+      sendTestBtn()?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Test email was not delivered (suppressed).');
+    });
+
+    sendTestImpl = async () => ({ ok: false, to: 'admin@archive.example.org' });
+    await act(async () => {
+      sendTestBtn()?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Test email was not delivered.');
+    });
+
+    sendTestImpl = async () => ({
+      ok: true,
+      to: 'admin@archive.example.org',
+      messageId: 'msg_ok',
+    });
+    await act(async () => {
+      sendTestBtn()?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Test email sent');
+    });
+
+    const sendNowBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent === "Send This Week's Email"
+      );
+
+    await act(async () => {
+      sendNowBtn()?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Weekly family update failed to send.');
+    });
+
+    sendNowImpl = async () => ({
+      run_id: 'run_skip',
+      status: 'skipped_empty',
+      recipient_count: 0,
+    });
+    await act(async () => {
+      sendNowBtn()?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('No eligible updates to send this week. Run skipped.');
+    });
+
+    sendNowImpl = async () => ({
+      run_id: 'run_partial',
+      status: 'partial_complete',
+      sent_count: 2,
+      failed_count: 1,
+      recipient_count: 3,
+    });
+    await act(async () => {
+      sendNowBtn()?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Weekly update partially sent (2/3 delivered, 1 failed).');
+    });
+
+    sendNowImpl = async () => ({
+      run_id: 'run_partial_min',
+      status: 'partial',
+      recipient_count: 2,
+    });
+    await act(async () => {
+      sendNowBtn()?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Weekly update partially sent (0/2 delivered, 0 failed).');
+    });
+
+    unmount();
+  });
+
+  it('handles suppressed switch state, subscription errors, storage failures, and context hook invariants', async () => {
+    const optionalOutside: { value: unknown } = { value: 'unset' };
+    const outsideMount = mount(
+      <OutsideContextProbe
+        onValue={(val) => {
+          optionalOutside.value = val;
+        }}
+      />
+    );
+    expect(optionalOutside.value).toBeNull();
+    outsideMount.unmount();
+
+    const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => mount(<RequiredContextProbe />)).toThrow(
+      'useWeeklyDigestContext must be used inside WeeklyDigestProvider.'
+    );
+    consoleErr.mockRestore();
+
+    const storageGetSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage blocked');
+    });
+    const storageSetSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage blocked');
+    });
+
+    let subErrorMode: 'none' | 'error' | 'string' = 'none';
+    const client = makeFakeClient({
+      getSubscription: vi.fn(async () => {
+        if (subErrorMode === 'error') throw new Error('Preference fetch failed');
+        if (subErrorMode === 'string') throw 'raw failure';
+        return {
+          enabled: true,
+          email: 'member@archive.example.org',
+          subscribed: false,
+          suppressed: true,
+          suppression_reason: 'hard_bounce' as const,
+        };
+      }),
+      setSubscription: vi.fn(async () => {
+        throw new Error('Update failed');
+      }),
+    });
+    const plugin = createWeeklyDigestPlugin({ client });
+    const menuRef = createRef<HTMLElement>();
+
+    const { container, unmount } = mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={makeDataSource(MEMBER_SESSION, MEMBER_CAPS)}
+          initialAuthState={{ session: MEMBER_SESSION, capabilities: MEMBER_CAPS }}
+        >
+          <KinloomPluginProvider plugins={[plugin]}>
+            <PluginSlot name="indexWidgets" />
+            <TopBarAccountMenu
+              disclosureMenuId="account-menu-suppressed"
+              accountDropdownRef={menuRef}
+              pathname="/"
+              isSignedInMember
+              isInviteViewer={false}
+              showInviteSignIn={false}
+              canShowTopBarShare={false}
+              isShareableSubpage={false}
+              memberLabel="Alex Garcia"
+              session={MEMBER_SESSION}
+              capabilities={MEMBER_CAPS}
+              hasLogout={false}
+              signingOut={false}
+              hasOnboarding={false}
+              navPluginRoutes={[]}
+              preference="system"
+              systemTheme="light"
+              setPreference={() => {}}
+              onCloseAccount={() => {}}
+              onOpenShareModal={() => {}}
+              onTopBarShare={() => {}}
+              onOpenSignIn={() => {}}
+              onOpenSources={() => {}}
+              onOpenGuide={() => {}}
+              onOpenChecklist={() => {}}
+              onOpenShortcuts={() => {}}
+              onResetOnboarding={() => {}}
+              onLogout={() => {}}
+            />
+          </KinloomPluginProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain(
+        'Weekly emails are paused because a previous delivery bounced.'
+      );
+    });
+
+    const dismissBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Dismiss weekly updates banner"]'
+    );
+    await act(async () => {
+      dismissBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="weekly-digest-opt-in-banner"]')).toBeNull();
+    unmount();
+
+    subErrorMode = 'error';
+    const errMount = mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={makeDataSource(MEMBER_SESSION, MEMBER_CAPS)}
+          initialAuthState={{ session: MEMBER_SESSION, capabilities: MEMBER_CAPS }}
+        >
+          <KinloomPluginProvider plugins={[plugin]}>
+            <TopBarAccountMenu
+              disclosureMenuId="account-menu-err"
+              accountDropdownRef={createRef<HTMLElement>()}
+              pathname="/"
+              isSignedInMember
+              isInviteViewer={false}
+              showInviteSignIn={false}
+              canShowTopBarShare={false}
+              isShareableSubpage={false}
+              memberLabel="Alex Garcia"
+              session={MEMBER_SESSION}
+              capabilities={MEMBER_CAPS}
+              hasLogout={false}
+              signingOut={false}
+              hasOnboarding={false}
+              navPluginRoutes={[]}
+              preference="system"
+              systemTheme="light"
+              setPreference={() => {}}
+              onCloseAccount={() => {}}
+              onOpenShareModal={() => {}}
+              onTopBarShare={() => {}}
+              onOpenSignIn={() => {}}
+              onOpenSources={() => {}}
+              onOpenGuide={() => {}}
+              onOpenChecklist={() => {}}
+              onOpenShortcuts={() => {}}
+              onResetOnboarding={() => {}}
+              onLogout={() => {}}
+            />
+          </KinloomPluginProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+    await vi.waitFor(() => {
+      expect(client.getSubscription).toHaveBeenCalledTimes(2);
+    });
+    errMount.unmount();
+
+    subErrorMode = 'string';
+    const strErrMount = mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={makeDataSource(MEMBER_SESSION, MEMBER_CAPS)}
+          initialAuthState={{ session: MEMBER_SESSION, capabilities: MEMBER_CAPS }}
+        >
+          <KinloomPluginProvider plugins={[plugin]}>
+            <PluginSlot name="indexWidgets" />
+          </KinloomPluginProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+    await vi.waitFor(() => {
+      expect(client.getSubscription).toHaveBeenCalledTimes(3);
+    });
+    strErrMount.unmount();
+
+    let toggleFailMode: 'error' | 'string' = 'error';
+    const toggleErrClient = makeFakeClient({
+      setSubscription: vi.fn(async () => {
+        if (toggleFailMode === 'error') throw new Error('Update preference failed');
+        throw 'raw update error';
+      }),
+    });
+    const toggleErrPlugin = createWeeklyDigestPlugin({ client: toggleErrClient });
+    const toggleMount = mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={makeDataSource(MEMBER_SESSION, MEMBER_CAPS)}
+          initialAuthState={{ session: MEMBER_SESSION, capabilities: MEMBER_CAPS }}
+        >
+          <KinloomPluginProvider plugins={[toggleErrPlugin]}>
+            <TopBarAccountMenu
+              disclosureMenuId="account-menu-toggle-err"
+              accountDropdownRef={createRef<HTMLElement>()}
+              pathname="/"
+              isSignedInMember
+              isInviteViewer={false}
+              showInviteSignIn={false}
+              canShowTopBarShare={false}
+              isShareableSubpage={false}
+              memberLabel="Alex Garcia"
+              session={MEMBER_SESSION}
+              capabilities={MEMBER_CAPS}
+              hasLogout={false}
+              signingOut={false}
+              hasOnboarding={false}
+              navPluginRoutes={[]}
+              preference="system"
+              systemTheme="light"
+              setPreference={() => {}}
+              onCloseAccount={() => {}}
+              onOpenShareModal={() => {}}
+              onTopBarShare={() => {}}
+              onOpenSignIn={() => {}}
+              onOpenSources={() => {}}
+              onOpenGuide={() => {}}
+              onOpenChecklist={() => {}}
+              onOpenShortcuts={() => {}}
+              onResetOnboarding={() => {}}
+              onLogout={() => {}}
+            />
+          </KinloomPluginProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        toggleMount.container.querySelector('[data-testid="account-menu-weekly-digest-switch"]')
+      ).not.toBeNull();
+    });
+    const sw = toggleMount.container.querySelector<HTMLButtonElement>(
+      '[data-testid="account-menu-weekly-digest-switch"]'
+    );
+    await act(async () => {
+      sw?.click();
+    });
+    await vi.waitFor(() => {
+      expect(toggleMount.container.textContent).toContain('Update preference failed');
+    });
+
+    toggleFailMode = 'string';
+    await act(async () => {
+      sw?.click();
+    });
+    await vi.waitFor(() => {
+      expect(toggleMount.container.textContent).toContain('Could not update your weekly email preference.');
+    });
+    toggleMount.unmount();
+
+    const anonClient = makeFakeClient();
+    const anonPlugin = createWeeklyDigestPlugin({ client: anonClient });
+    const anonSession: ArchiveSessionState = { authenticated: false, principal_kind: 'anonymous' };
+    const anonMount = mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={makeDataSource(anonSession, MEMBER_CAPS)}
+          initialAuthState={{ session: anonSession, capabilities: MEMBER_CAPS }}
+        >
+          <KinloomPluginProvider plugins={[anonPlugin]}>
+            <PluginSlot name="indexWidgets" />
+          </KinloomPluginProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(anonClient.getSubscription).not.toHaveBeenCalled();
+    anonMount.unmount();
+
+    storageGetSpy.mockRestore();
+    storageSetSpy.mockRestore();
   });
 });
