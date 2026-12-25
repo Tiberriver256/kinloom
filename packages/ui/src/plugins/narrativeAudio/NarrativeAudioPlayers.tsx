@@ -1,6 +1,7 @@
 import type React from 'react';
 import { Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { lazyImport } from '../../components/lazyImport.js';
+import mediaTransportStyles from '../../components/mediaDownload.module.css';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -121,6 +122,7 @@ export const NarrativeAudioMarginBar: React.FC<{
       <button
         type="button"
         className={joinClasses(
+          cx(mediaTransportStyles, 'narrative-audio-play-btn'),
           cx(audioPluginStyles, `narrative-audio-play-btn narrative-audio-play-btn-labeled ${modeClass}`),
           cx(localStyles, 'tactile-btn')
         )}
@@ -143,15 +145,25 @@ export const NarrativeAudioMarginBar: React.FC<{
 
       <div
         className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-bar-main'),
+          cx(mediaTransportStyles, 'narrative-audio-bar-main'),
           cx(localStyles, 'margin-bar-main')
         )}
       >
-        <div className={cx(audioPluginStyles, 'narrative-audio-bar-top')}>
-          <span className={cx(audioPluginStyles, `narrative-audio-voice-label ${modeClass}`)}>
+        <div
+          className={joinClasses(
+            cx(mediaTransportStyles, 'narrative-audio-bar-top'),
+            cx(audioPluginStyles, 'narrative-audio-bar-top')
+          )}
+        >
+          <span
+            className={joinClasses(
+              cx(mediaTransportStyles, 'narrative-audio-voice-label'),
+              cx(audioPluginStyles, `narrative-audio-voice-label ${modeClass}`)
+            )}
+          >
             {metrics.inNotes ? "Editor's Notes" : metrics.labels.marginLabel}
           </span>
-          <span className={cx(audioPluginStyles, 'narrative-audio-time')}>{metrics.timeDisplay}</span>
+          <span className={cx(mediaTransportStyles, 'narrative-audio-time')}>{metrics.timeDisplay}</span>
         </div>
 
         <MarginScrubBar
@@ -215,7 +227,7 @@ export const NarrativeAudioMarginBar: React.FC<{
 
       {metrics.trackError && (
         <div
-          className={cx(audioPluginStyles, 'narrative-audio-error')}
+          className={cx(mediaTransportStyles, 'narrative-audio-error')}
           role="alert"
           data-testid="narrative-audio-error"
         >
