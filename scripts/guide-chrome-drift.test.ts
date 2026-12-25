@@ -75,6 +75,9 @@ describe('guideChrome shared metadata and capability drift checks', () => {
     expect(findLegacyCapabilityDrift('Use this tab to turn optional features on.')).toEqual([
       expect.objectContaining({ ruleId: 'turn-optional-features-on' }),
     ]);
+    expect(findLegacyCapabilityDrift('Ask your site\nhost to install it if missing.')).toEqual([
+      expect.objectContaining({ ruleId: 'site-host' }),
+    ]);
   });
 
   it('flags banned legacy capability phrases in PDF extracted text hygiene linter', () => {

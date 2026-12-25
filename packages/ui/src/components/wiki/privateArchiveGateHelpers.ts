@@ -54,6 +54,8 @@ const INVITE_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
   ['/people', 'A relative shared the family directory with you.'],
   ['/books', 'A relative shared the family book with you.'],
   ['/recipes', 'A relative shared family recipes with you.'],
+  ['/podcast', 'A relative shared the family podcast with you.'],
+  ['/media', 'A relative shared an archival artifact with you.'],
   ['/changes', 'A relative shared recent archive changes with you.'],
   ['/tree', 'A relative shared the family tree with you.'],
   ['/time', 'A relative shared the family timeline with you.'],
@@ -66,6 +68,8 @@ const SIGNIN_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
   ['/people', 'Sign in to explore family members'],
   ['/books', 'Sign in to open the family book'],
   ['/recipes', 'Sign in to explore family recipes'],
+  ['/podcast', 'Sign in to listen to the family podcast'],
+  ['/media', 'Sign in to view this archival artifact'],
   ['/changes', 'Sign in to view Recent Changes'],
   ['/tree', 'Sign in to explore the family tree'],
   ['/time', 'Sign in to explore the family timeline'],
@@ -174,10 +178,19 @@ export function resolveGateLeadCopy(
 
 const DESTINATION_KIND_LABELS: Readonly<Record<InvitePreviewDestinationKind, string>> = {
   person: 'Family Member',
-  story: 'Family Story',
   place: 'Family Place',
+  tree: 'Family Tree',
+  map: 'Migration Map',
+  kinship: 'Family Relationships',
+  stories: 'Family Stories',
+  story: 'Family Story',
+  recipes: 'Family Recipes',
   recipe: 'Family Recipe',
   book: 'Family Book',
+  podcast: 'Family Podcast',
+  time: 'Historical Snapshot',
+  evidence: 'Archival Evidence',
+  places: 'Family Places',
   media: 'Archival Artifact',
 };
 

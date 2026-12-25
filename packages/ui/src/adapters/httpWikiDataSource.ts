@@ -85,14 +85,27 @@ export {
 /**
  * Live HTTP Wiki adapter implementing ArchiveDataSource with segregated `admin` sub-port.
  */
-const INVITE_PREVIEW_DESTINATION_KINDS: ReadonlySet<InvitePreviewDestinationKind> = new Set([
-  'person',
-  'story',
-  'place',
-  'recipe',
-  'book',
-  'media',
-]);
+const INVITE_PREVIEW_DESTINATION_KIND_MAP: Readonly<Record<InvitePreviewDestinationKind, true>> = {
+  person: true,
+  place: true,
+  tree: true,
+  map: true,
+  kinship: true,
+  stories: true,
+  story: true,
+  recipes: true,
+  recipe: true,
+  book: true,
+  podcast: true,
+  time: true,
+  evidence: true,
+  places: true,
+  media: true,
+};
+
+const INVITE_PREVIEW_DESTINATION_KINDS: ReadonlySet<InvitePreviewDestinationKind> = new Set(
+  Object.keys(INVITE_PREVIEW_DESTINATION_KIND_MAP) as InvitePreviewDestinationKind[]
+);
 
 function parseInvitePreviewDestination(raw: unknown): InvitePreviewDestination | null {
   if (typeof raw !== 'object' || raw === null) {

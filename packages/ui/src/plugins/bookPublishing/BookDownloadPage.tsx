@@ -126,7 +126,7 @@ const BookDownloadPageInner: React.FC<{ readonly locationSearch: string }> = ({ 
             </p>
           </div>
           <div className={cx(styles, 'bp-banner-actions')}>
-            <SharePageButton pageTitle="Family Book" isLiving={false} />
+            <SharePageButton shareKind="book" pageTitle="Family Book" isLiving={false} />
           </div>
         </ArchivalBanner>
         <section className={cx(layoutStyles, 'place-map-box')} aria-busy={ctrl.loading || ctrl.compiling}>
