@@ -766,4 +766,58 @@ describe('HttpWikiDataSource', () => {
     });
     expect((await blankTitleDs.previewInvite('tok_valid')).destination).toBeNull();
   });
+
+  it('retains trimmed description and relative /og/ imageUrl in previewInvite while dropping blank or external URLs', async () => {
+    const validDs = new HttpWikiDataSource({
+      fetchImpl: async () =>
+        jsonResponse({
+          status: 'active',
+          label: 'Shared by Clara Alder',
+          expires_at: '2026-12-31T00:00:00Z',
+          destination: {
+            kind: 'story',
+            title: '  Harvest Summer at Miller Creek  ',
+            description: '  Fourteen relatives gathered at the stone farmhouse after harvest.  ',
+            imageUrl: '  /og/story/harvest-summer.png?og=v1.abc123  ',
+          },
+        }),
+    });
+    const validPreview = await validDs.previewInvite('tok_valid', { next: '/stories/harvest-summer' });
+    expect(validPreview.destination).toEqual({
+      kind: 'story',
+      title: 'Harvest Summer at Miller Creek',
+      description: 'Fourteen relatives gathered at the stone farmhouse after harvest.',
+      imageUrl: '/og/story/harvest-summer.png?og=v1.abc123',
+    });
+
+    const unsafeUrls = [
+      'https://evil.example.com/og/person/per_arthur.png',
+      '/og/../api/auth/logout',
+      '/og/story/../../secret.png',
+      '/og/./story/test.png',
+      '/og/story\\..\\secret.png',
+      '/og//evil.example.com/card.png',
+    ];
+    for (const unsafeImageUrl of unsafeUrls) {
+      const unsafeUrlDs = new HttpWikiDataSource({
+        fetchImpl: async () =>
+          jsonResponse({
+            status: 'active',
+            label: null,
+            expires_at: null,
+            destination: {
+              kind: 'person',
+              title: 'Arthur Alder',
+              description: '   ',
+              imageUrl: unsafeImageUrl,
+            },
+          }),
+      });
+      const unsafePreview = await unsafeUrlDs.previewInvite('tok_valid', { next: '/person/arthur-alder' });
+      expect(unsafePreview.destination).toEqual({
+        kind: 'person',
+        title: 'Arthur Alder',
+      });
+    }
+  });
 });

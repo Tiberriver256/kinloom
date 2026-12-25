@@ -13,6 +13,8 @@ import {
   readJsonBody,
   redirectResponse,
 } from '../httpPrimitives.js';
+import type { ResolvedInvitePreviewDestination } from '../invitePreviewDestination.js';
+import { appendOgPreviewKeyToUrl, signOgPreviewKey } from '../ogPreviewKey.js';
 import type { InviteInvalidReason, MagicLinkInvalidReason, OAuthFailureReason } from '../securityEvents.js';
 import {
   getOAuthCookieName,
@@ -249,6 +251,34 @@ async function readMagicLinkVerifyPayload(request: Request): Promise<{
   };
 }
 
+async function finalizeInvitePreviewDestination(
+  resolved: ResolvedInvitePreviewDestination | null,
+  sessionSecret: string
+): Promise<InvitePreviewDestination | null> {
+  if (!resolved) {
+    return null;
+  }
+  const description = resolved.description?.trim() || undefined;
+  let imageUrl: string | undefined;
+  const rawImagePath = resolved.imagePath?.trim();
+  if (rawImagePath?.startsWith('/og/')) {
+    if (rawImagePath === '/og/site.png') {
+      imageUrl = rawImagePath;
+    } else if (resolved.ogTarget && sessionSecret) {
+      const ogKey = await signOgPreviewKey(resolved.ogTarget, sessionSecret);
+      imageUrl = appendOgPreviewKeyToUrl(rawImagePath, ogKey);
+    }
+  } else if (resolved.imageUrl?.trim().startsWith('/og/')) {
+    imageUrl = resolved.imageUrl.trim();
+  }
+  return {
+    kind: resolved.kind,
+    title: resolved.title,
+    ...(description ? { description } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
+  };
+}
+
 export interface AuthRouteHandlerDeps {
   readonly authService: AuthService;
   readonly clock: Clock;
@@ -259,7 +289,7 @@ export interface AuthRouteHandlerDeps {
   readonly siteTitle?: string | undefined;
   readonly assetHandler?: AssetHandler | undefined;
   readonly resolveInviteDestination?:
-    | ((nextPath: string, origin?: string) => Promise<InvitePreviewDestination | null>)
+    | ((nextPath: string, origin?: string) => Promise<ResolvedInvitePreviewDestination | null>)
     | undefined;
   readonly resolveMcpCapability?: (origin: string) => Promise<{
     hasMcp: boolean;
@@ -581,10 +611,11 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
         );
       }
       const nextPath = sanitizeNextPath(url.searchParams.get('next'));
-      const destination =
+      const resolvedDestination =
         nextPath !== '/' && resolveInviteDestination
           ? await resolveInviteDestination(nextPath, url.origin).catch(() => null)
           : null;
+      const destination = await finalizeInvitePreviewDestination(resolvedDestination, sessionSecret);
       return jsonResponse(
         {
           status: 'active',

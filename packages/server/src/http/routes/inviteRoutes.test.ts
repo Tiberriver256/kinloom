@@ -748,7 +748,11 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       status: 'active',
       label: 'Shared by Clara Alder',
       expires_at: '2026-12-31T00:00:00.000Z',
-      destination: { kind: 'person', title: 'Arthur Alder' },
+      destination: {
+        kind: 'person',
+        title: 'Arthur Alder',
+        description: 'Arthur Alder (1882–1954) in Alder Family Archive.',
+      },
     });
 
     // Living person -> redacted destination: null (no living name or slug leaked)
@@ -842,5 +846,156 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
 
     expect(getEntitySpy).not.toHaveBeenCalled();
     expect(getBySlugSpy).not.toHaveBeenCalled();
+  });
+
+  it('signs relative /og/...png?og=... imageUrl and description on GET /api/auth/invite/:token/preview when dynamicOg is enabled', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_TEST' },
+      brand: { dynamicOg: true },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    const nowIso = '2026-01-15T00:00:00.000Z';
+    const author = {
+      author_id: 'clara@alder.example.com',
+      author_name: 'Clara Alder',
+      author_type: 'human' as const,
+    };
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author,
+      nowIso,
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_arthur',
+          slug: 'arthur-alder',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_arthur',
+            slug: 'arthur-alder',
+            full_name: 'Arthur Alder',
+            given_name: 'Arthur',
+            surname: 'Alder',
+            is_living: false,
+            birth_edtf: '1882-04-12',
+            death_edtf: '1954-11-03',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'M',
+            portrait_url: null,
+          },
+          summary: 'Seed deceased ancestor',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_living',
+          slug: 'jordan-alder',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_living',
+            slug: 'jordan-alder',
+            full_name: 'Jordan Alder',
+            given_name: 'Jordan',
+            surname: 'Alder',
+            is_living: true,
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed living relative',
+        },
+      ],
+    });
+
+    await ports.repository.createInvite({
+      token: 'inv_signed_og',
+      label: 'Shared by Clara Alder',
+      created_by: 'clara@alder.example.com',
+      created_at: nowIso,
+      expires_at: '2026-12-31T00:00:00.000Z',
+      revoked_at: null,
+      uses: 0,
+      last_used_at: null,
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      ports: {
+        ...ports,
+        ogImageRasterizer: {
+          rasterizeSvgToPng: async () => new Uint8Array([137, 80, 78, 71]),
+        },
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const personRes = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/auth/invite/inv_signed_og/preview?next=${encodeURIComponent('/person/arthur-alder')}`
+      )
+    );
+    expect(personRes.status).toBe(200);
+    expect(personRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(personRes.headers.get('cache-control')).toBe('private, no-store');
+
+    const personBody = (await personRes.json()) as {
+      status: string;
+      destination: {
+        kind: string;
+        title: string;
+        description?: string;
+        imageUrl?: string;
+        imagePath?: unknown;
+        ogTarget?: unknown;
+      } | null;
+    };
+    expect(personBody.status).toBe('active');
+    expect(personBody.destination?.kind).toBe('person');
+    expect(personBody.destination?.title).toBe('Arthur Alder');
+    expect(personBody.destination?.description).toBe('Arthur Alder (1882–1954) in Alder Family Archive.');
+    expect(personBody.destination?.imageUrl).toMatch(
+      /^\/og\/person\/per_arthur\.png\?og=v1\.[A-Za-z0-9_-]{43}$/
+    );
+    expect(personBody.destination?.imagePath).toBeUndefined();
+    expect(personBody.destination?.ogTarget).toBeUndefined();
+
+    // Signed relative imageUrl is authorized by the existing private dynamic OG endpoint
+    const ogPngRes = await server.fetch(new Request(`${ORIGIN}${personBody.destination?.imageUrl}`));
+    expect(ogPngRes.status).toBe(200);
+    expect(ogPngRes.headers.get('content-type')).toContain('image/png');
+
+    // Query-preserving OG route appends &og= cleanly
+    const bookRes = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/auth/invite/inv_signed_og/preview?next=${encodeURIComponent('/books?format=portrait-pdf&volume=2')}`
+      )
+    );
+    const bookBody = (await bookRes.json()) as {
+      destination: { imageUrl?: string; description?: string } | null;
+    };
+    expect(bookBody.destination?.imageUrl).toMatch(
+      /^\/og\/books\.png\?format=portrait-pdf&volume=2&og=v1\.[A-Za-z0-9_-]{43}$/
+    );
+    expect(bookBody.destination?.description).toBeTruthy();
+
+    // Living person stays fail-closed with destination: null
+    const livingRes = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/auth/invite/inv_signed_og/preview?next=${encodeURIComponent('/person/jordan-alder')}`
+      )
+    );
+    const livingBody = (await livingRes.json()) as { destination: unknown };
+    expect(livingBody.destination).toBeNull();
   });
 });

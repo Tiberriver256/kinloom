@@ -1,3 +1,4 @@
+import { joinPwaBasePath } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
@@ -27,6 +28,7 @@ export interface PrivateArchiveGateProps {
 
 interface PrivateArchiveGateBodyProps {
   inviteLoading: boolean;
+  baseUrl?: string | undefined;
   leadCopy: string;
   destinationPreview: GateDestinationPreviewDisplay | null;
   urlError: AuthUrlError | null;
@@ -40,8 +42,57 @@ interface PrivateArchiveGateBodyProps {
   onGuestPreview: (token: string) => void;
 }
 
+const GateDestinationPreviewCard: React.FC<{
+  destinationPreview: GateDestinationPreviewDisplay;
+  leadCopy: string;
+  baseUrl?: string | undefined;
+}> = ({ destinationPreview, leadCopy, baseUrl }) => {
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const resolvedPreviewImageUrl = destinationPreview.imageUrl
+    ? joinPwaBasePath(baseUrl, destinationPreview.imageUrl)
+    : undefined;
+  const previewImageUrl =
+    resolvedPreviewImageUrl && failedImageUrl !== resolvedPreviewImageUrl
+      ? resolvedPreviewImageUrl
+      : undefined;
+
+  return (
+    <div className={cx(wikiAuthStyles, 'private-archive-gate-preview')}>
+      {previewImageUrl && (
+        <div className={cx(wikiAuthStyles, 'private-archive-gate-preview-media')}>
+          <img
+            src={previewImageUrl}
+            alt={`${destinationPreview.title} — ${destinationPreview.kindLabel} preview`}
+            width={1200}
+            height={630}
+            loading="eager"
+            decoding="async"
+            className={cx(wikiAuthStyles, 'private-archive-gate-preview-image')}
+            onError={() => setFailedImageUrl(previewImageUrl)}
+          />
+        </div>
+      )}
+      <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-kind')}>
+        {destinationPreview.kindLabel}
+      </p>
+      <h2 className={cx(wikiAuthStyles, 'private-archive-gate-preview-title')}>{destinationPreview.title}</h2>
+      <p
+        className={cx(
+          wikiAuthStyles,
+          destinationPreview.description
+            ? 'private-archive-gate-preview-description'
+            : 'private-archive-gate-preview-note'
+        )}
+      >
+        {destinationPreview.description ?? leadCopy}
+      </p>
+    </div>
+  );
+};
+
 const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   inviteLoading,
+  baseUrl,
   leadCopy,
   destinationPreview,
   urlError,
@@ -66,15 +117,11 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
     return (
       <>
         {destinationPreview ? (
-          <div className={cx(wikiAuthStyles, 'private-archive-gate-preview')}>
-            <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-kind')}>
-              {destinationPreview.kindLabel}
-            </p>
-            <h2 className={cx(wikiAuthStyles, 'private-archive-gate-preview-title')}>
-              {destinationPreview.title}
-            </h2>
-            <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-note')}>{leadCopy}</p>
-          </div>
+          <GateDestinationPreviewCard
+            destinationPreview={destinationPreview}
+            leadCopy={leadCopy}
+            baseUrl={baseUrl}
+          />
         ) : (
           <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>{leadCopy}</p>
         )}
@@ -160,7 +207,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   inviteNextPath,
   onStartGuestPreview = defaultStartGuestPreview,
 }) => {
-  const { siteConfig, authProviders, dataSource } = useArchiveData();
+  const { siteConfig, baseUrl, authProviders, dataSource } = useArchiveData();
   const [urlError, setUrlError] = useState<AuthUrlError | null>(null);
   const { resolvedInviteToken, resolvedNextPath } = resolveInviteRouteContext(inviteToken, inviteNextPath);
   const { invitePreview, invitePreviewError, inviteLoading, retryInvitePreview } = useInvitePreview(
@@ -265,6 +312,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
 
           <PrivateArchiveGateBody
             inviteLoading={inviteLoading}
+            baseUrl={baseUrl}
             leadCopy={display.leadCopy}
             destinationPreview={display.destinationPreview}
             urlError={urlError}

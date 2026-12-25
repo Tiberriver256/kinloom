@@ -107,11 +107,23 @@ const INVITE_PREVIEW_DESTINATION_KINDS: ReadonlySet<InvitePreviewDestinationKind
   Object.keys(INVITE_PREVIEW_DESTINATION_KIND_MAP) as InvitePreviewDestinationKind[]
 );
 
-function parseInvitePreviewDestination(raw: unknown): InvitePreviewDestination | null {
+function isSafeRelativeOgImageUrl(url: string): boolean {
+  if (!url.startsWith('/og/') || url.includes('\\')) {
+    return false;
+  }
+  const pathOnly = url.split(/[?#]/, 1)[0] ?? '';
+  if (pathOnly.includes('//')) {
+    return false;
+  }
+  const segments = pathOnly.slice(1).split('/');
+  return !segments.some((segment) => segment === '.' || segment === '..');
+}
+
+export function parseInvitePreviewDestination(raw: unknown): InvitePreviewDestination | null {
   if (typeof raw !== 'object' || raw === null) {
     return null;
   }
-  const record = raw as { kind?: unknown; title?: unknown };
+  const record = raw as { kind?: unknown; title?: unknown; description?: unknown; imageUrl?: unknown };
   if (
     typeof record.kind !== 'string' ||
     !INVITE_PREVIEW_DESTINATION_KINDS.has(record.kind as InvitePreviewDestinationKind) ||
@@ -123,9 +135,14 @@ function parseInvitePreviewDestination(raw: unknown): InvitePreviewDestination |
   if (!title) {
     return null;
   }
+  const description = typeof record.description === 'string' ? record.description.trim() : '';
+  const rawImageUrl = typeof record.imageUrl === 'string' ? record.imageUrl.trim() : '';
+  const imageUrl = isSafeRelativeOgImageUrl(rawImageUrl) ? rawImageUrl : '';
   return {
     kind: record.kind as InvitePreviewDestinationKind,
     title,
+    ...(description ? { description } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
   };
 }
 

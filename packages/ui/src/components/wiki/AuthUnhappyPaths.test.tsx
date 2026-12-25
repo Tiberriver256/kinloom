@@ -1652,4 +1652,103 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(podcastFallback.container.textContent).toContain('A relative shared the family podcast with you.');
     podcastFallback.unmount();
   });
+
+  it('renders signed 1200x630 preview card artwork and two-line description on PrivateArchiveGate and collapses the image cleanly on error', async () => {
+    const richDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewInvite: async () => ({
+        status: 'active',
+        label: 'Shared by Clara Alder',
+        expires_at: '2026-12-31T00:00:00Z',
+        destination: {
+          kind: 'story',
+          title: 'Harvest Summer at Miller Creek, 1924',
+          description:
+            'Fourteen relatives gathered at the stone farmhouse after the July wheat harvest, documented in Arthur Alder’s field journal.',
+          imageUrl: '/og/story/harvest-summer.png?og=v1.signedkey123',
+        },
+      }),
+    };
+
+    const rendered = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={richDs} initialBundle={null}>
+        <PrivateArchiveGate inviteToken="tok_rich" inviteNextPath="/stories/harvest-summer" />
+      </ArchiveProvider>
+    );
+
+    await waitForCondition(() =>
+      Boolean(rendered.container.querySelector('[class*="private-archive-gate-preview-image"]'))
+    );
+
+    const previewBox = rendered.container.querySelector('[class*="private-archive-gate-preview"]');
+    expect(previewBox).not.toBeNull();
+    const img = rendered.container.querySelector<HTMLImageElement>(
+      '[class*="private-archive-gate-preview-image"]'
+    );
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src')).toBe('/og/story/harvest-summer.png?og=v1.signedkey123');
+    expect(img?.getAttribute('width')).toBe('1200');
+    expect(img?.getAttribute('height')).toBe('630');
+    expect(img?.getAttribute('alt')).toContain('Harvest Summer at Miller Creek, 1924');
+    expect(previewBox?.textContent).toContain('Family Story');
+    expect(previewBox?.textContent).toContain('Fourteen relatives gathered at the stone farmhouse');
+    expect(previewBox?.textContent).not.toContain('A relative shared a family story with you.');
+
+    // Firing image error collapses the media container cleanly while keeping text preview visible
+    await act(async () => {
+      img?.dispatchEvent(new Event('error'));
+    });
+
+    expect(rendered.container.querySelector('[class*="private-archive-gate-preview-media"]')).toBeNull();
+    expect(rendered.container.querySelector('[class*="private-archive-gate-preview-image"]')).toBeNull();
+    expect(previewBox?.textContent).toContain('Family Story');
+    expect(previewBox?.textContent).toContain('Harvest Summer at Miller Creek, 1924');
+    expect(previewBox?.textContent).toContain('Fourteen relatives gathered at the stone farmhouse');
+    rendered.unmount();
+
+    // Resolves signed /og/... preview image under a subpath baseUrl
+    const subpathRendered = renderIntoDom(
+      <ArchiveProvider
+        siteConfig={siteConfig}
+        dataSource={richDs}
+        baseUrl="/family-archive/"
+        initialBundle={null}
+      >
+        <PrivateArchiveGate inviteToken="tok_rich" inviteNextPath="/stories/harvest-summer" />
+      </ArchiveProvider>
+    );
+    await waitForCondition(() =>
+      Boolean(subpathRendered.container.querySelector('[class*="private-archive-gate-preview-image"]'))
+    );
+    const subpathImg = subpathRendered.container.querySelector<HTMLImageElement>(
+      '[class*="private-archive-gate-preview-image"]'
+    );
+    expect(subpathImg?.getAttribute('src')).toBe(
+      '/family-archive/og/story/harvest-summer.png?og=v1.signedkey123'
+    );
+    subpathRendered.unmount();
+
+    // When imageUrl and description are omitted, renders no image and falls back to leadCopy
+    const textOnlyDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewInvite: async () => ({
+        status: 'active',
+        label: 'Shared by Clara Alder',
+        expires_at: '2026-12-31T00:00:00Z',
+        destination: {
+          kind: 'story',
+          title: 'Legacy Narrative Story',
+        },
+      }),
+    };
+    const textOnly = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={textOnlyDs} initialBundle={null}>
+        <PrivateArchiveGate inviteToken="tok_text_only" inviteNextPath="/stories/legacy-story" />
+      </ArchiveProvider>
+    );
+    await waitForCondition(() => Boolean(textOnly.container.textContent?.includes('Legacy Narrative Story')));
+    expect(textOnly.container.querySelector('[class*="private-archive-gate-preview-media"]')).toBeNull();
+    expect(textOnly.container.textContent).toContain('A relative shared a family story with you.');
+    textOnly.unmount();
+  });
 });

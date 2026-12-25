@@ -358,7 +358,9 @@ describe('resolveInvitePreviewDestination', () => {
     expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/recipes/%E0%A4%A' })).toBeNull();
 
     // Person routes
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/person/sidney-jones' })).toEqual({
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/person/sidney-jones' })
+    ).toMatchObject({
       kind: 'person',
       title: 'Sidney Jones',
     });
@@ -370,7 +372,7 @@ describe('resolveInvitePreviewDestination', () => {
     // Story routes
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/stories/river-crossing' })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'story',
       title: 'The River Crossing',
     });
@@ -381,7 +383,9 @@ describe('resolveInvitePreviewDestination', () => {
     expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/story/missing' })).toBeNull();
 
     // Place routes
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/springfield' })).toEqual({
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/springfield' })
+    ).toMatchObject({
       kind: 'place',
       title: 'Springfield, Illinois',
     });
@@ -391,7 +395,7 @@ describe('resolveInvitePreviewDestination', () => {
     expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/missing' })).toBeNull();
 
     // Books route across familyName formats
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/books' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/books' })).toMatchObject({
       kind: 'book',
       title: 'Alder Family Book',
     });
@@ -404,7 +408,7 @@ describe('resolveInvitePreviewDestination', () => {
         siteConfig: familySuffixConfig,
         nextPath: '/books',
       })
-    ).toEqual({ kind: 'book', title: 'Alder Family Book' });
+    ).toMatchObject({ kind: 'book', title: 'Alder Family Book' });
     const blankFamilyConfig = {
       ...SITE_CONFIG,
       site: { ...SITE_CONFIG.site, familyName: '   ' },
@@ -415,7 +419,7 @@ describe('resolveInvitePreviewDestination', () => {
         siteConfig: blankFamilyConfig,
         nextPath: '/books',
       })
-    ).toEqual({ kind: 'book', title: 'Family Book' });
+    ).toMatchObject({ kind: 'book', title: 'Family Book' });
 
     // Recipes plugin routes: throwing, redacted, living name in title, and safe recipe
     const throwingPlugin: KinloomServerPlugin = {
@@ -479,7 +483,7 @@ describe('resolveInvitePreviewDestination', () => {
         plugins: [throwingPlugin, safePlugin],
         nextPath: '/recipes/oat-bread',
       })
-    ).toEqual({ kind: 'recipe', title: 'Oatmeal Bread' });
+    ).toMatchObject({ kind: 'recipe', title: 'Oatmeal Bread' });
   });
 
   it('uses single slug-first queries for /person, /place, /story and avoids duplicate privacy queries on /recipes', async () => {
@@ -599,7 +603,9 @@ describe('resolveInvitePreviewDestination', () => {
     };
 
     // /person/:slug -> 1 getEntityBySlug, 0 getEntity
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/person/sidney-jones' })).toEqual({
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/person/sidney-jones' })
+    ).toMatchObject({
       kind: 'person',
       title: 'Sidney Jones',
     });
@@ -610,7 +616,9 @@ describe('resolveInvitePreviewDestination', () => {
     getEntityCalls = 0;
     getEntityBySlugCalls = 0;
     getEntitiesBatchCalls = 0;
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/springfield' })).toEqual({
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/springfield' })
+    ).toMatchObject({
       kind: 'place',
       title: 'Springfield, Illinois',
     });
@@ -643,7 +651,7 @@ describe('resolveInvitePreviewDestination', () => {
         plugins: [inspectingPlugin],
         nextPath: '/recipes/oat-bread',
       })
-    ).toEqual({ kind: 'recipe', title: 'Oatmeal Bread' });
+    ).toMatchObject({ kind: 'recipe', title: 'Oatmeal Bread' });
     expect(receivedLivingIds?.has('p-living')).toBe(true);
     expect(receivedLivingPattern).toBeInstanceOf(RegExp);
     expect(getLivingCalls).toBe(1);
@@ -848,13 +856,13 @@ describe('resolveInvitePreviewDestination', () => {
     // Compiled specialty story without a narrative record resolves via assetHandler
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/stories/prairie-crossing' })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'story',
       title: 'Prairie Crossing',
     });
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/story/prairie-crossing' })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'story',
       title: 'Prairie Crossing',
     });
@@ -1099,36 +1107,38 @@ describe('resolveInvitePreviewDestination', () => {
     // Reading document & evidence tabs
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/evidence?read=census-1910&page=4' })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'evidence',
       title: '1910 Federal Census — Page 4',
     });
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/evidence?read=living-journal&page=1' })
     ).toBeNull();
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/evidence' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/evidence' })).toMatchObject({
       kind: 'evidence',
       title: 'Evidence Registry',
     });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/evidence?tab=sources' })).toEqual(
-      {
-        kind: 'evidence',
-        title: 'Evidence Registry — Sources',
-      }
-    );
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/evidence?tab=sources' })
+    ).toMatchObject({
+      kind: 'evidence',
+      title: 'Evidence Registry — Sources',
+    });
 
     // Tree routes + living focus redaction
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/tree' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/tree' })).toMatchObject({
       kind: 'tree',
       title: 'Family Tree',
     });
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/tree?focus=sidney-jones' })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'tree',
       title: 'Sidney Jones — Family Tree',
     });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/tree?branch=core' })).toEqual({
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/tree?branch=core' })
+    ).toMatchObject({
       kind: 'tree',
       title: 'Core Branch — Family Tree',
     });
@@ -1137,23 +1147,23 @@ describe('resolveInvitePreviewDestination', () => {
     ).toBeNull();
 
     // Map routes + living person/place redaction
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/map' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/map' })).toMatchObject({
       kind: 'map',
       title: 'Migration Map',
     });
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/map?person=sidney-jones' })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'map',
       title: 'Sidney Jones — Migration Map',
     });
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/map?place=springfield' })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'map',
       title: 'Springfield, Illinois — Migration Map',
     });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/map?year=1880' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/map?year=1880' })).toMatchObject({
       kind: 'map',
       title: 'Migration Map (1880)',
     });
@@ -1165,7 +1175,7 @@ describe('resolveInvitePreviewDestination', () => {
     ).toBeNull();
 
     // Kinship routes + living pair redaction
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/kinship' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/kinship' })).toMatchObject({
       kind: 'kinship',
       title: 'Kinship Finder',
     });
@@ -1174,7 +1184,7 @@ describe('resolveInvitePreviewDestination', () => {
         ...baseArgs,
         nextPath: '/kinship?from=sidney-jones&to=clara-alder',
       })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'kinship',
       title: 'Sidney Jones & Clara Alder — Kinship',
     });
@@ -1186,39 +1196,43 @@ describe('resolveInvitePreviewDestination', () => {
     ).toBeNull();
 
     // Time routes
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/time' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/time' })).toMatchObject({
       kind: 'time',
       title: 'Historical Snapshot',
     });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/time?year=1910' })).toEqual({
-      kind: 'time',
-      title: 'Historical Snapshot 1910',
-    });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/time?era=pioneer' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/time?year=1910' })).toMatchObject(
+      {
+        kind: 'time',
+        title: 'Historical Snapshot 1910',
+      }
+    );
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/time?era=pioneer' })
+    ).toMatchObject({
       kind: 'time',
       title: 'Historical Snapshot — Pioneer Era',
     });
 
     // Podcast, index pages, and direct media
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/podcast' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/podcast' })).toMatchObject({
       kind: 'podcast',
       title: 'Family Podcast',
     });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/stories' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/stories' })).toMatchObject({
       kind: 'stories',
       title: 'Family Stories',
     });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/recipes' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/recipes' })).toMatchObject({
       kind: 'recipes',
       title: 'Family Recipes',
     });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/places' })).toEqual({
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/places' })).toMatchObject({
       kind: 'places',
       title: 'Places',
     });
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/media/m-harbor-letter' })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'media',
       title: 'Letter from Portland Harbor',
     });
@@ -1229,18 +1243,22 @@ describe('resolveInvitePreviewDestination', () => {
     // Edition-specific book routes
     expect(
       await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/books?format=portrait-pdf&volume=2' })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'book',
       title: 'Volume 2 — Portrait Print PDF — Family Book',
     });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/books?format=epub' })).toEqual({
+    expect(
+      await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/books?format=epub' })
+    ).toMatchObject({
       kind: 'book',
       title: 'Kindle / E-Reader (EPUB) — Family Book',
     });
-    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/books?volume=2' })).toEqual({
-      kind: 'book',
-      title: 'Volume 2 — Family Book',
-    });
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/books?volume=2' })).toMatchObject(
+      {
+        kind: 'book',
+        title: 'Volume 2 — Family Book',
+      }
+    );
 
     // Kinship invite previews skip expensive full-table snapshot scans (skipExpensiveEnrichment: true)
     let loadActiveSnapshotCalls = 0;
@@ -1257,7 +1275,7 @@ describe('resolveInvitePreviewDestination', () => {
         repository: kinshipRepo,
         nextPath: '/kinship?from=sidney-jones&to=clara-alder',
       })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'kinship',
       title: 'Sidney Jones & Clara Alder — Kinship',
     });
@@ -1278,7 +1296,7 @@ describe('resolveInvitePreviewDestination', () => {
         origin: 'https://archive.example.org',
         nextPath: '/evidence?read=census-1910&page=4',
       })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'evidence',
       title: '1910 Federal Census — Page 4',
     });
@@ -1418,7 +1436,7 @@ describe('resolveInvitePreviewDestination', () => {
         ...baseArgs,
         nextPath: '/podcast?audio=clara-alder-biography',
       })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'podcast',
       title: 'Life of Clara Alder — Family Podcast',
     });
@@ -1428,7 +1446,7 @@ describe('resolveInvitePreviewDestination', () => {
         ...baseArgs,
         nextPath: '/person/clara-alder?audio=clara-alder-biography&t=134',
       })
-    ).toEqual({
+    ).toMatchObject({
       kind: 'podcast',
       title: 'Life of Clara Alder (2:14) — Family Podcast',
     });
@@ -1439,5 +1457,118 @@ describe('resolveInvitePreviewDestination', () => {
         nextPath: '/podcast?audio=alex-garcia-interview&t=30',
       })
     ).toBeNull();
+  });
+
+  it('retains description, imagePath, and ogTarget when dynamicOg is enabled and redacts place previews whose description names a living person', async () => {
+    const dynamicConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+      privacy: { livingCutoffYear: 1920, referenceYear: 2026 },
+      brand: { dynamicOg: true },
+    });
+    const ports = createInMemoryServerPorts(dynamicConfig);
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        author_type: 'human' as const,
+      },
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-living',
+          slug: 'alex-garcia',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-living',
+            slug: 'alex-garcia',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            is_living: true,
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed living relative',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-safe',
+          slug: 'millers-creek',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-safe',
+            slug: 'millers-creek',
+            name: 'Millers Creek',
+            full_name: 'Millers Creek, Ohio',
+            summary: 'Stone farmhouse and wheat fields settled in 1888.',
+            place_type: 'town',
+            parent_id: null,
+            lat: 40.5,
+            lng: -82.1,
+          },
+          summary: 'Seed safe place with summary',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-living-desc',
+          slug: 'cedar-valley-farm',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-living-desc',
+            slug: 'cedar-valley-farm',
+            name: 'Cedar Valley Farm',
+            full_name: 'Cedar Valley Farm, Ohio',
+            summary: 'Maintained today by Alex Garcia.',
+            place_type: 'town',
+            parent_id: null,
+            lat: 40.6,
+            lng: -82.2,
+          },
+          summary: 'Seed place naming living person only in summary',
+        },
+      ],
+    });
+
+    const baseArgs = {
+      repository: ports.repository,
+      clock: CLOCK,
+      siteConfig: dynamicConfig,
+      plugins: [] as readonly KinloomServerPlugin[],
+      ports,
+    };
+
+    const safePlace = await resolveInvitePreviewDestination({
+      ...baseArgs,
+      nextPath: '/place/millers-creek',
+    });
+    expect(safePlace).toEqual({
+      kind: 'place',
+      title: 'Millers Creek, Ohio',
+      description: 'Stone farmhouse and wheat fields settled in 1888.',
+      imagePath: '/og/place/pl-safe.png',
+      ogTarget: { kind: 'place', id: 'pl-safe' },
+    });
+
+    // Place with safe title but living person named in description -> fails closed to null
+    const redactedPlace = await resolveInvitePreviewDestination({
+      ...baseArgs,
+      nextPath: '/place/cedar-valley-farm',
+    });
+    expect(redactedPlace).toBeNull();
   });
 });

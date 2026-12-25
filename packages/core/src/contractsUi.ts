@@ -204,6 +204,8 @@ export type InvitePreviewDestinationKind =
 export interface InvitePreviewDestination {
   readonly kind: InvitePreviewDestinationKind;
   readonly title: string;
+  readonly description?: string | undefined;
+  readonly imageUrl?: string | undefined;
 }
 
 export interface InvitePreviewResponse {

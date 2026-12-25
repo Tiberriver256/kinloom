@@ -722,7 +722,10 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   // 1. Valid /invite/:token?next=... lands on guest-first gate WITHOUT auto-starting a guest session
   await page.goto(inviteLandingUrl);
   await expect(page.getByRole('heading', { name: /You[’']ve been invited to/ })).toBeVisible();
-  await expect(page.getByText("A relative shared a family member's page with you.")).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Abraham Lincoln (1809–1865) in Lincoln & Todd Historical Archive.')
+  ).toBeVisible();
   const guestBtn = page.getByRole('button', { name: 'Open shared page' });
   await expect(guestBtn).toBeVisible();
   const meBeforeClick = await (await page.request.get(`${wiki.baseUrl}/api/auth/me`)).json();
