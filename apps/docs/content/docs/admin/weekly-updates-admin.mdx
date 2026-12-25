@@ -12,7 +12,7 @@ screenshot: admin-weekly-updates.png
 
 Configure the weekly family summary email schedule, delivery provider, sender details, AI research batch policy, and write-only service keys from the **Weekly Family Updates Email** settings card and editorial desk.
 
-<OptionalFeature label="Optional archive feature. Appears under Plugins & Publishing when installed; ask your site host to enable it if missing." />
+<OptionalFeature label="Optional archive feature. Appears under Plugins & Publishing when installed; ask your hosting helper to install it if missing." />
 
 ![Site Administration Plugins & Publishing tab showing Weekly Family Updates Email schedule, delivery provider, sender settings, and secret controls](/images/admin-weekly-updates.png)
 
@@ -41,8 +41,8 @@ Members manage their own enrollment from the home page banner or **Account menu*
 
 | Field | Purpose |
 | --- | --- |
-| **Resend API key (write-only fallback)** | Service credential for sending email through Resend. |
-| **Resend Svix webhook secret (automated delivery notification)** | Write-only fallback signing secret. |
+| **Resend API key (write-only fallback)** | Service credential for Resend email; saved key stays hidden after entry. |
+| **Resend Svix webhook secret (automated delivery notification)** | Signing secret for Svix (delivery-event signing service), hidden after entry. |
 | **Unsubscribe HMAC secret** | Tamper-proof signing key for unsubscribe links. |
 | **Previous unsubscribe HMAC secret (rotation)** | Prior signing key kept temporarily during rotation so recent unsubscribe links keep working. |
 
