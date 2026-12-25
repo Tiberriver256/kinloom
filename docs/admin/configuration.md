@@ -135,7 +135,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `privacy.referenceYear` | `integer` (`1900..2200`) | Optional | Fixed reference year for deterministic privacy compilation (defaults to current UTC year at runtime). |
 | `privacy.privateModeShowsBirthYear` | `boolean` | Default `true` | Shows birth year for living relatives on private archives when `privateModeShowsBirthDate` is `false`. |
 | `privacy.privateModeShowsBirthDate` | `boolean` | Default `false` | Preserves full birth dates for living relatives on private archives (public builds and PDF/EPUB exports still exclude them). |
-| `privacy.stripLivingPortraits` | `boolean` | Default `true` | Strips portraits and media counts from living person records and rejects living-linked uploads with `422 LIVING_MEDIA_FORBIDDEN`. Setting `false` on a private archive allows living-linked uploads and portraits while public builds and PDF/EPUB exports remain fail-closed. |
+| `privacy.stripLivingPortraits` | `boolean` | Default `true` | Strips portraits and media counts from living person records and rejects living-linked uploads with `422 LIVING_MEDIA_FORBIDDEN`. Setting `false` on a private archive allows living-linked API/CLI uploads and portraits (the browser uploader still blocks living targets), while public builds and PDF/EPUB exports remain fail-closed. |
 | `privacy.stripLivingResidenceSpans` | `boolean` | Default `true` | Omits residence spans linked to living people. |
 | `privacy.markGedcomLivingConfidential` | `boolean` | Default `true` | Marks living people confidential when exporting GEDCOM. |
 | `wiki.allowTalk` | `boolean` | Default `true` | Enables entity Talk discussion threads for signed-in editors. |

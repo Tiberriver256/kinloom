@@ -144,7 +144,7 @@ Replace the following:
 - **Cause:** When `privacy.stripLivingPortraits` is `true` (default) or the archive runs in `ARCHIVE_MODE=public`, Kinloom forbids linking media files to any effective-living person directly (`person_id` or `person_ids`) or indirectly through participants of `event_id`.
 - **Resolution:**
   - If the subject is deceased, update that person's record with a verified `death_edtf` date and `is_living: false` first, then retry the upload.
-  - If the subject is living on a private archive and you want to allow living-linked uploads, set `privacy.stripLivingPortraits: false` in `kinloom.config.yaml` (public builds and PDF/EPUB exports remain fail-closed). Otherwise, do not upload portraits or linked scans for that person.
+  - If the subject is living on a private archive and you want to allow living-linked API or CLI uploads, set `privacy.stripLivingPortraits: false` in `kinloom.config.yaml` (the browser uploader still blocks living targets, and public builds and PDF/EPUB exports remain fail-closed). Otherwise, do not upload portraits or linked scans for that person.
 
 ### "SQLITE_BUSY: database is locked" on local Docker or NAS mounts
 

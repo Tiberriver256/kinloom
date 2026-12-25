@@ -216,7 +216,7 @@ For full error runbooks and live edge log streaming with `npx wrangler tail`, se
 
 - **Symptom:** Uploading media fails with `"422 LIVING_MEDIA_FORBIDDEN"` and returns `blocked_person_ids`.
 - **Cause:** When `privacy.stripLivingPortraits` is `true` (default) or `ARCHIVE_MODE=public`, Kinloom blocks uploads that link directly or via an event to a person classified as effective-living by `resolveEffectiveLiving`.
-- **Resolution:** If the subject is deceased, record a verified `death_edtf` date and `is_living: false` first, then retry the upload. If the subject is living on a private archive and you want to allow living-linked photos, set `privacy.stripLivingPortraits: false` in `kinloom.config.yaml` (public builds and PDF/EPUB exports remain fail-closed); otherwise, do not upload linked media for living subjects.
+- **Resolution:** If the subject is deceased, record a verified `death_edtf` date and `is_living: false` first, then retry the upload. If the subject is living on a private archive and you want to allow living-linked photos via API or CLI uploads, set `privacy.stripLivingPortraits: false` in `kinloom.config.yaml` (the browser uploader still blocks living targets, and public builds and PDF/EPUB exports remain fail-closed); otherwise, do not upload linked media for living subjects.
 
 ### "409 LAST_ADMIN_PROTECTED" when editing members
 
