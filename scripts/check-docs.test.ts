@@ -15,6 +15,7 @@ import {
   checkServerPluginHookParity,
   checkSyntheticEmailDomains,
   collectArchitectureRuleIds,
+  collectBuildRouteJsonLdTypes,
   collectCheckedDocFiles,
   collectCheckGates,
   collectCliBookSubcommands,
@@ -22,6 +23,7 @@ import {
   collectCliRecordCommands,
   collectCoreD1Migrations,
   collectCorePackageExports,
+  collectDynamicOgRoutes,
   collectPluginRegistries,
   collectPluginSdkExports,
   collectPrerenderStaticJsonKeys,
@@ -1574,8 +1576,15 @@ describe('scripts/check-docs.mjs', () => {
       ].join('\n'),
       'docs/developers/core-sdk-reference.md':
         'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`, `resolveSeoCanonicalOrigin`.',
-      'docs/admin/operations.md':
-        'JSON fields: `htmlFilesWritten`, `storyRoutesWritten`, `recipeRoutesWritten`, `sitemapWritten`, `robotsWritten`.',
+      'docs/admin/operations.md': [
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `htmlFilesWritten` | `number` | Total HTML shells. |',
+        '| `storyRoutesWritten` | `number` | Story routes. |',
+        '| `recipeRoutesWritten` | `number` | Recipe routes. |',
+        '| `sitemapWritten` | `boolean` | Sitemap written. |',
+        '| `robotsWritten` | `boolean` | Robots written. |',
+      ].join('\n'),
     });
 
     expect(collectSeoRuntimeExports(repoDir)).toEqual([
@@ -1593,7 +1602,7 @@ describe('scripts/check-docs.mjs', () => {
     expect(checkDocInventoryParity(repoDir)).toEqual([]);
   });
 
-  it('flags missing SEO runtime exports and omitted prerender-static --json counters', () => {
+  it('flags missing SEO runtime exports and omitted prerender-static --json table rows (even if mentioned in prose)', () => {
     const repoDir = createTempRepo({
       'packages/core/src/seo.ts': [
         'export const DEFAULT_PUBLIC_SITEMAP_ROUTES = ["/"];',
@@ -1609,7 +1618,14 @@ describe('scripts/check-docs.mjs', () => {
         '}',
       ].join('\n'),
       'docs/developers/core-sdk-reference.md': 'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`.',
-      'docs/admin/operations.md': 'JSON fields: `storyRoutesWritten`, `sitemapWritten`.',
+      'docs/admin/operations.md': [
+        'Prose mentions `recipeRoutesWritten` and `robotsWritten`, but the table omits them.',
+        '',
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `storyRoutesWritten` | `number` | Story routes. |',
+        '| `sitemapWritten` | `boolean` | Sitemap written. |',
+      ].join('\n'),
     });
 
     const violations = checkDocInventoryParity(repoDir);
@@ -1626,14 +1642,14 @@ describe('scripts/check-docs.mjs', () => {
         file: 'docs/admin/operations.md',
         line: 1,
         message:
-          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' in its result table (packages/cli/src/commands/prerenderStatic.ts).",
       },
       {
         rule: 'missing-prerender-json-key-doc',
         file: 'docs/admin/operations.md',
         line: 1,
         message:
-          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' in its result table (packages/cli/src/commands/prerenderStatic.ts).",
       },
     ]);
 
@@ -1647,19 +1663,158 @@ describe('scripts/check-docs.mjs', () => {
     );
   });
 
-  it('extracts live SEO exports and prerender --json fields from the repository and passes parity', () => {
+  it('flags omitted buildRouteJsonLd Schema.org types and omitted dynamic OG routes', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/seo.ts': [
+        'export function buildBookJsonLd() {',
+        "  const bookFormat = 'https://schema.org/EBook';",
+        "  return { '@context': 'https://schema.org', '@type': 'Book', bookFormat };",
+        '}',
+        'export function buildPodcastSeriesJsonLd() {',
+        "  return { '@context': 'https://schema.org', '@type': 'PodcastSeries' };",
+        '}',
+        'export function buildWebSiteJsonLd() {',
+        "  return { '@context': 'https://schema.org', '@type': 'WebSite' };",
+        '}',
+        'export function buildRouteJsonLd(kind: string) {',
+        "  if (kind === 'books') return buildBookJsonLd();",
+        "  if (kind === 'podcast') return buildPodcastSeriesJsonLd();",
+        '  return buildWebSiteJsonLd();',
+        '}',
+      ].join('\n'),
+      'packages/server/src/http/routes/og/ogPathAndCache.ts': [
+        'const STATIC_OG_PATH_MAP = {',
+        "  '/og/site.png': { kind: 'site', ext: 'png' },",
+        "  '/og/podcast.png': { kind: 'podcast', ext: 'png' },",
+        '};',
+        'export function parseDynamicOgPath(pathname: string) {',
+        '  const personMatch = pathname.match(/^\\/og\\/person\\/([^/]+)\\.(png|svg)$/);',
+        "  if (personMatch) return { kind: 'person', id: personMatch[1], ext: 'png' };",
+        '  const mediaMatch = pathname.match(/^\\/og\\/media\\/([^/]+)\\.(png|svg)$/);',
+        "  if (mediaMatch) return { kind: 'media', id: mediaMatch[1], ext: 'png' };",
+        '  return null;',
+        '}',
+      ].join('\n'),
+      'docs/developers/core-sdk-reference.md':
+        '`buildBookJsonLd`, `buildPodcastSeriesJsonLd`, `buildWebSiteJsonLd`, `buildRouteJsonLd`.',
+      'docs/admin/configuration.md': [
+        '## Configure static pre-rendering and GitHub Pages subpaths',
+        'Emits `WebSite` JSON-LD only.',
+        '## Enable optional built-in plugins and runtime settings',
+        'Hardcover Book Publishing and `/og/site.png`, `/og/person/:id.png`.',
+      ].join('\n'),
+      'docs/admin/operations.md': [
+        '### Static archive pre-rendering (`kinloom prerender-static`)',
+        'Emits `WebSite` and `Book` JSON-LD.',
+      ].join('\n'),
+    });
+
+    expect(collectBuildRouteJsonLdTypes(repoDir)).toEqual(['Book', 'PodcastSeries', 'WebSite']);
+    expect(collectDynamicOgRoutes(repoDir)).toEqual([
+      '/og/media/:id.png',
+      '/og/person/:id.png',
+      '/og/podcast.png',
+      '/og/site.png',
+    ]);
+
+    const violations = checkDocInventoryParity(repoDir);
+    expect(violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: 'missing-jsonld-type-doc',
+          file: 'docs/admin/configuration.md',
+          message: expect.stringContaining("'Book'"),
+        }),
+        expect.objectContaining({
+          rule: 'missing-jsonld-type-doc',
+          file: 'docs/admin/configuration.md',
+          message: expect.stringContaining("'PodcastSeries'"),
+        }),
+        expect.objectContaining({
+          rule: 'missing-jsonld-type-doc',
+          file: 'docs/admin/operations.md',
+          message: expect.stringContaining("'PodcastSeries'"),
+        }),
+        expect.objectContaining({
+          rule: 'missing-dynamic-og-route-doc',
+          file: 'docs/admin/configuration.md',
+          message: expect.stringContaining("'/og/podcast.png'"),
+        }),
+        expect.objectContaining({
+          rule: 'missing-dynamic-og-route-doc',
+          file: 'docs/admin/configuration.md',
+          message: expect.stringContaining("'/og/media/:id.png'"),
+        }),
+      ])
+    );
+  });
+
+  it('rejects stale /reading/... paths and stale static calendar export-only claims', () => {
+    const repoDir = createTempRepo({
+      'packages/ui/src/lib/feedSupport.ts':
+        'export function resolveCalendarFeedSupport() { return { supportsCalendarFeeds: true }; }',
+      'docs/admin/operations.md': [
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `readingRoutesWritten` | `number` | Public `/reading/...` document reader route shells. |',
+      ].join('\n'),
+      'docs/admin/access-and-privacy.md': [
+        '### Built-in ICS calendar feeds and encrypted feed tokens',
+        'Static site deployments do not expose `/api/calendar/*`; instead, they show **Export Calendar (.ics)** locally.',
+      ].join('\n'),
+    });
+
+    const violations = checkAdminRunbookParity(repoDir);
+    expect(violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: 'stale-reading-route-doc',
+          file: 'docs/admin/operations.md',
+          line: 3,
+        }),
+        expect.objectContaining({
+          rule: 'stale-static-calendar-doc',
+          file: 'docs/admin/access-and-privacy.md',
+          line: 2,
+        }),
+      ])
+    );
+  });
+
+  it('extracts live SEO exports, JSON-LD types, dynamic OG routes, and prerender --json fields from the repository and passes parity', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..');
     const seoExports = collectSeoRuntimeExports(repoRoot);
     const prerenderKeys = collectPrerenderStaticJsonKeys(repoRoot);
+    const jsonLdTypes = collectBuildRouteJsonLdTypes(repoRoot);
+    const dynamicOgRoutes = collectDynamicOgRoutes(repoRoot);
     expect(seoExports.length).toBeGreaterThanOrEqual(16);
     expect(seoExports).toContain('DEFAULT_PUBLIC_SITEMAP_ROUTES');
     expect(seoExports).toContain('buildRouteJsonLd');
     expect(seoExports).toContain('buildArticleJsonLd');
-    expect(prerenderKeys.length).toBeGreaterThanOrEqual(15);
+    expect(prerenderKeys.length).toBeGreaterThanOrEqual(17);
     expect(prerenderKeys).toContain('storyRoutesWritten');
     expect(prerenderKeys).toContain('recipeRoutesWritten');
+    expect(prerenderKeys).toContain('readingRoutesWritten');
     expect(prerenderKeys).toContain('sitemapWritten');
     expect(prerenderKeys).toContain('robotsWritten');
+    expect(prerenderKeys).toContain('calendarFeedWritten');
+    expect(prerenderKeys).toContain('podcastFeedWritten');
+    expect(jsonLdTypes).toEqual(
+      expect.arrayContaining(['Article', 'Book', 'Person', 'Place', 'PodcastSeries', 'Recipe', 'WebSite'])
+    );
+    expect(dynamicOgRoutes.length).toBeGreaterThanOrEqual(16);
+    expect(dynamicOgRoutes).toEqual(
+      expect.arrayContaining([
+        '/og/site.png',
+        '/og/podcast.png',
+        '/og/books.png',
+        '/og/kinship.png',
+        '/og/media/:id.png',
+        '/og/story/:slug.png',
+        '/og/recipe/:slug.png',
+      ])
+    );
     expect(checkDocInventoryParity(repoRoot)).toEqual([]);
+    expect(checkAdminRunbookParity(repoRoot)).toEqual([]);
   });
 });

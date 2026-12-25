@@ -610,6 +610,10 @@ export const SEO_EXPORTS_INVENTORY_DOCS = ['docs/developers/core-sdk-reference.m
 
 export const PRERENDER_JSON_INVENTORY_DOCS = ['docs/admin/operations.md'];
 
+export const BUILD_ROUTE_JSONLD_DOCS = ['docs/admin/configuration.md', 'docs/admin/operations.md'];
+
+export const DYNAMIC_OG_ROUTE_DOCS = ['docs/admin/configuration.md'];
+
 export const PLUGIN_SDK_INVENTORY_DOCS = ['docs/developers/plugin-api-reference.md'];
 
 export const ARCHITECTURE_RULES_INVENTORY_DOCS = ['docs/developers/architecture.md'];
@@ -1068,6 +1072,217 @@ export function collectPrerenderStaticJsonKeys(rootDir = DEFAULT_ROOT) {
   return [...keys].toSorted();
 }
 
+export function collectBuildRouteJsonLdTypes(rootDir = DEFAULT_ROOT) {
+  const seoSourcePath = path.join(rootDir, 'packages/core/src/seo.ts');
+  if (!fs.existsSync(seoSourcePath)) {
+    return [];
+  }
+  const source = fs.readFileSync(seoSourcePath, 'utf8');
+  const routeFnNeedle = 'export function buildRouteJsonLd';
+  let searchFrom = 0;
+  let routeFnIdx = -1;
+  while (searchFrom < source.length) {
+    const idx = source.indexOf(routeFnNeedle, searchFrom);
+    if (idx === -1) {
+      break;
+    }
+    if (!isIdentChar(source[idx + routeFnNeedle.length])) {
+      routeFnIdx = idx;
+      break;
+    }
+    searchFrom = idx + routeFnNeedle.length;
+  }
+  if (routeFnIdx === -1) {
+    return [];
+  }
+  const routeOpenBrace = source.indexOf('{', routeFnIdx + routeFnNeedle.length);
+  if (routeOpenBrace === -1) {
+    return [];
+  }
+  const routeCloseBrace = findMatchingDelimiter(source, routeOpenBrace, '{', '}');
+  if (routeCloseBrace === -1) {
+    return [];
+  }
+
+  const routeBody = source.slice(routeOpenBrace + 1, routeCloseBrace);
+  const builderNames = new Set();
+  for (const match of routeBody.matchAll(/\b(build[A-Z][A-Za-z0-9]*JsonLd)\s*\(/g)) {
+    builderNames.add(match[1]);
+  }
+
+  const schemaTypes = new Set();
+  for (const builderName of builderNames) {
+    const builderNeedle = `export function ${builderName}`;
+    let builderIdx = -1;
+    let pos = 0;
+    while (pos < source.length) {
+      const idx = source.indexOf(builderNeedle, pos);
+      if (idx === -1) {
+        break;
+      }
+      if (!isIdentChar(source[idx + builderNeedle.length])) {
+        builderIdx = idx;
+        break;
+      }
+      pos = idx + builderNeedle.length;
+    }
+    if (builderIdx === -1) {
+      continue;
+    }
+    const openBrace = source.indexOf('{', builderIdx + builderNeedle.length);
+    if (openBrace === -1) {
+      continue;
+    }
+    const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+    if (closeBrace === -1) {
+      continue;
+    }
+    const builderBody = source.slice(openBrace + 1, closeBrace);
+    const contextMatch = /['"]@context['"]\s*:\s*['"]https:\/\/schema\.org['"]/.exec(builderBody);
+    if (!contextMatch) {
+      continue;
+    }
+    const windowAfterContext = builderBody.slice(contextMatch.index, contextMatch.index + 160);
+    const typeMatch = /['"]@type['"]\s*:\s*['"]([A-Za-z][A-Za-z0-9]*)['"]/.exec(windowAfterContext);
+    if (typeMatch) {
+      schemaTypes.add(typeMatch[1]);
+    }
+  }
+
+  return [...schemaTypes].toSorted();
+}
+
+export function collectDynamicOgRoutes(rootDir = DEFAULT_ROOT) {
+  const ogSourcePath = path.join(rootDir, 'packages/server/src/http/routes/og/ogPathAndCache.ts');
+  if (!fs.existsSync(ogSourcePath)) {
+    return [];
+  }
+  const source = fs.readFileSync(ogSourcePath, 'utf8');
+  const routes = new Set();
+
+  // 1. Static-path OG routes from STATIC_OG_PATH_MAP (.png keys)
+  const mapIdx = source.indexOf('STATIC_OG_PATH_MAP');
+  if (mapIdx !== -1) {
+    const eqIdx = source.indexOf('=', mapIdx);
+    const openBrace = eqIdx !== -1 ? source.indexOf('{', eqIdx) : -1;
+    const closeBrace = openBrace !== -1 ? findMatchingDelimiter(source, openBrace, '{', '}') : -1;
+    if (closeBrace !== -1) {
+      const mapBlock = source.slice(openBrace + 1, closeBrace);
+      for (const match of mapBlock.matchAll(/['"](\/og\/[a-z0-9-]+\.png)['"]\s*:/g)) {
+        routes.add(match[1]);
+      }
+    }
+  }
+
+  // 2. Entity dynamic OG routes from parseDynamicOgPath
+  const parseNeedle = 'export function parseDynamicOgPath';
+  const parseIdx = source.indexOf(parseNeedle);
+  if (parseIdx !== -1) {
+    const openBrace = source.indexOf('{', parseIdx + parseNeedle.length);
+    const closeBrace = openBrace !== -1 ? findMatchingDelimiter(source, openBrace, '{', '}') : -1;
+    if (closeBrace !== -1) {
+      const parseLines = source.slice(openBrace + 1, closeBrace).split(/\r?\n/);
+      for (let i = 0; i < parseLines.length; i += 1) {
+        const line = parseLines[i];
+        if (!line.includes('pathname.match(')) {
+          continue;
+        }
+        const segMatch = /\\\/og\\\/([a-z0-9-]+)\\\//.exec(line);
+        if (!segMatch) {
+          continue;
+        }
+        const segment = segMatch[1];
+        const lookahead = parseLines.slice(i, i + 6).join(' ');
+        const paramName = /\bslug\b/.test(lookahead) ? 'slug' : 'id';
+        routes.add(`/og/${segment}/:${paramName}.png`);
+      }
+    }
+  }
+
+  return [...routes].toSorted();
+}
+
+function extractMarkdownTableFirstColumnKeys(content) {
+  const keys = new Set();
+  let fence = null;
+  for (const line of content.split(/\r?\n/)) {
+    if (fence) {
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fence = open;
+      continue;
+    }
+    const cells = splitMarkdownTableCells(line);
+    if (!cells || cells.length < 2 || isMarkdownTableSeparator(cells)) {
+      continue;
+    }
+    for (const token of extractInlineBacktickTokens(cells[0])) {
+      keys.add(token);
+    }
+  }
+  return keys;
+}
+
+function extractMarkdownSectionByHeading(content, headingRe) {
+  const lines = content.split(/\r?\n/);
+  let fence = null;
+  let startIdx = -1;
+  let startLevel = 0;
+  let endIdx = lines.length;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (fence) {
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fence = open;
+      continue;
+    }
+    if (startIdx === -1) {
+      if (headingRe.test(line)) {
+        const hashMatch = /^(#{1,6})\s+/.exec(line);
+        startIdx = i;
+        startLevel = hashMatch ? hashMatch[1].length : 2;
+      }
+    } else {
+      const hashMatch = /^(#{1,6})\s+/.exec(line);
+      if (hashMatch && hashMatch[1].length <= startLevel) {
+        endIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (startIdx === -1) {
+    return null;
+  }
+  return {
+    line: startIdx + 1,
+    text: lines.slice(startIdx, endIdx).join('\n'),
+  };
+}
+
+function documentsDynamicOgRoute(content, route) {
+  const paramIdx = route.indexOf('/:');
+  if (paramIdx !== -1 && route.endsWith('.png')) {
+    const prefix = route.slice(0, paramIdx + 1);
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`${escapedPrefix}(?::[A-Za-z0-9_-]+|<[A-Za-z0-9_-]+>)\\.png`);
+    return pattern.test(content);
+  }
+  return mentionsToken(content, route);
+}
+
 export function checkDocInventoryParity(
   rootDir = DEFAULT_ROOT,
   {
@@ -1077,6 +1292,8 @@ export function checkDocInventoryParity(
     coreExportDocs = CORE_EXPORTS_INVENTORY_DOCS,
     seoExportDocs = SEO_EXPORTS_INVENTORY_DOCS,
     prerenderJsonDocs = PRERENDER_JSON_INVENTORY_DOCS,
+    buildRouteJsonLdDocs = BUILD_ROUTE_JSONLD_DOCS,
+    dynamicOgRouteDocs = DYNAMIC_OG_ROUTE_DOCS,
     pluginSdkDocs = PLUGIN_SDK_INVENTORY_DOCS,
     architectureRuleDocs = ARCHITECTURE_RULES_INVENTORY_DOCS,
   } = {}
@@ -1088,6 +1305,8 @@ export function checkDocInventoryParity(
   const coreExports = collectCorePackageExports(rootDir);
   const seoExports = collectSeoRuntimeExports(rootDir);
   const prerenderJsonKeys = collectPrerenderStaticJsonKeys(rootDir);
+  const buildRouteJsonLdTypes = collectBuildRouteJsonLdTypes(rootDir);
+  const dynamicOgRoutes = collectDynamicOgRoutes(rootDir);
   const pluginSdkExports = collectPluginSdkExports(rootDir);
   const architectureRuleIds = collectArchitectureRuleIds(rootDir);
   const contentCache = new Map();
@@ -1237,13 +1456,72 @@ export function checkDocInventoryParity(
         });
         continue;
       }
+      const tableKeys = extractMarkdownTableFirstColumnKeys(content);
       for (const fieldName of prerenderJsonKeys) {
-        if (!mentionsToken(content, fieldName)) {
+        if (!tableKeys.has(fieldName)) {
           violations.push({
             rule: 'missing-prerender-json-key-doc',
             file: relFile,
             line: 1,
-            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' (packages/cli/src/commands/prerenderStatic.ts).`,
+            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' in its result table (packages/cli/src/commands/prerenderStatic.ts).`,
+          });
+        }
+      }
+    }
+  }
+
+  if (buildRouteJsonLdTypes.length > 0) {
+    for (const relFile of buildRouteJsonLdDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for buildRouteJsonLd Schema.org type verification.`,
+        });
+        continue;
+      }
+      const section =
+        relFile === 'docs/admin/configuration.md'
+          ? extractMarkdownSectionByHeading(content, /^##\s+Configure static pre-rendering\b/i)
+          : relFile === 'docs/admin/operations.md'
+            ? extractMarkdownSectionByHeading(content, /^###\s+Static archive pre-rendering\b/i)
+            : null;
+      const scopeText = section ? section.text : content;
+      const scopeLine = section ? section.line : 1;
+      for (const schemaType of buildRouteJsonLdTypes) {
+        if (!scopeText.includes(`\`${schemaType}\``)) {
+          violations.push({
+            rule: 'missing-jsonld-type-doc',
+            file: relFile,
+            line: scopeLine,
+            message: `Operator doc '${relFile}' does not document buildRouteJsonLd Schema.org type '${schemaType}' (packages/core/src/seo.ts).`,
+          });
+        }
+      }
+    }
+  }
+
+  if (dynamicOgRoutes.length > 0) {
+    for (const relFile of dynamicOgRouteDocs) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        violations.push({
+          rule: 'missing-inventory-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' is missing for dynamic Open Graph route verification.`,
+        });
+        continue;
+      }
+      for (const route of dynamicOgRoutes) {
+        if (!documentsDynamicOgRoute(content, route)) {
+          violations.push({
+            rule: 'missing-dynamic-og-route-doc',
+            file: relFile,
+            line: 1,
+            message: `Operator doc '${relFile}' does not document dynamic Open Graph route '${route}' (packages/server/src/http/routes/og/ogPathAndCache.ts).`,
           });
         }
       }
@@ -2691,6 +2969,109 @@ export function checkAdminRunbookParity(rootDir = DEFAULT_ROOT) {
         line: firstMigrationLine,
         message: `Admin installation runbook does not reference latest core D1 migration '${latestMigration}' from packages/worker/migrations/.`,
       });
+    }
+  }
+
+  // 4. Reject stale `/reading/...` path claims for `readingRoutesWritten` in docs/admin/operations.md
+  if (fs.existsSync(opsAbsPath)) {
+    const opsLines = fs.readFileSync(opsAbsPath, 'utf8').split(/\r?\n/);
+    let opsFence = null;
+    for (let i = 0; i < opsLines.length; i += 1) {
+      const line = opsLines[i];
+      if (opsFence) {
+        if (isFenceClose(line, opsFence)) {
+          opsFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        opsFence = open;
+        continue;
+      }
+      if (
+        line.includes('/reading/...') ||
+        line.includes('/reading/<') ||
+        (line.includes('readingRoutesWritten') && line.includes('/reading/'))
+      ) {
+        violations.push({
+          rule: 'stale-reading-route-doc',
+          file: opsRelPath,
+          line: i + 1,
+          message:
+            "Stale '/reading/...' path documented for 'readingRoutesWritten'. Static pre-rendering writes 'dist/evidence/<source_id>/index.html' and 'dist/og/evidence-<source_id>.png'.",
+        });
+      }
+    }
+  }
+
+  // 5. Reject stale claims in docs/admin/access-and-privacy.md that static sites omit `/calendar.ics` subscriptions
+  const accessRelPath = 'docs/admin/access-and-privacy.md';
+  const accessAbsPath = path.join(rootDir, accessRelPath);
+  if (fs.existsSync(accessAbsPath)) {
+    const accessContent = fs.readFileSync(accessAbsPath, 'utf8');
+    const accessLines = accessContent.split(/\r?\n/);
+    let accessFence = null;
+    let flaggedCalendarDrift = false;
+    for (let i = 0; i < accessLines.length; i += 1) {
+      const line = accessLines[i];
+      if (accessFence) {
+        if (isFenceClose(line, accessFence)) {
+          accessFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        accessFence = open;
+        continue;
+      }
+      const lower = line.toLowerCase();
+      const claimsStaticExportOnly =
+        lower.includes('static site deployment') &&
+        !lower.includes('calendar.ics') &&
+        (lower.includes('instead, they show') ||
+          lower.includes('instead, they only show') ||
+          lower.includes('only show **export calendar') ||
+          lower.includes('only show export calendar'));
+      const claimsStaticOmitsCalendarSub =
+        lower.includes('static') &&
+        lower.includes('calendar.ics') &&
+        (lower.includes('do not support') ||
+          lower.includes('does not support') ||
+          lower.includes('omit') ||
+          lower.includes('cannot subscribe'));
+      if (claimsStaticExportOnly || claimsStaticOmitsCalendarSub) {
+        flaggedCalendarDrift = true;
+        violations.push({
+          rule: 'stale-static-calendar-doc',
+          file: accessRelPath,
+          line: i + 1,
+          message:
+            "Stale static calendar claim: static deployments emit 'dist/calendar.ics' and support static '/calendar.ics' subscriptions in SubscribeCalendarModal alongside local '.ics' export.",
+        });
+      }
+    }
+
+    const feedSupportPath = path.join(rootDir, 'packages/ui/src/lib/feedSupport.ts');
+    if (
+      !flaggedCalendarDrift &&
+      fs.existsSync(feedSupportPath) &&
+      fs.readFileSync(feedSupportPath, 'utf8').includes('resolveCalendarFeedSupport')
+    ) {
+      const calendarSection = extractMarkdownSectionByHeading(
+        accessContent,
+        /^###\s+Built-in ICS calendar feeds\b/i
+      );
+      if (calendarSection && !calendarSection.text.includes('/calendar.ics')) {
+        violations.push({
+          rule: 'stale-static-calendar-doc',
+          file: accessRelPath,
+          line: calendarSection.line,
+          message:
+            "Built-in ICS calendar feeds section in 'docs/admin/access-and-privacy.md' must document static '/calendar.ics' subscription support (packages/ui/src/lib/feedSupport.ts).",
+        });
+      }
     }
   }
 
