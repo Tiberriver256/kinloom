@@ -33,6 +33,7 @@ import {
   type RevisionBatchMeta,
   type RevisionId,
 } from '@kinloom/core';
+import { extractRequestTokenWithLimit, prefersJson } from '../http/httpPrimitives.js';
 import { loadActiveFeedEntities, resolveFeedReferenceYear } from '../services/feedHelpers.js';
 import {
   computeLocalIsoWeekKey,
@@ -188,11 +189,6 @@ function acceptsHtml(request: Request): boolean {
   return accept.includes('text/html');
 }
 
-function prefersJson(request: Request): boolean {
-  const accept = request.headers.get('accept')?.toLowerCase() ?? '';
-  return accept.includes('application/json') && !accept.includes('text/html');
-}
-
 function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -213,87 +209,6 @@ function resolveSafeArchiveHref(siteOrigin: string | undefined, requestUrl: URL)
     // Fall back to root-relative archive path.
   }
   return '/';
-}
-
-type ExtractDigestTokenResult =
-  { readonly ok: true; readonly token: string } | { readonly ok: false; readonly status: 413 };
-
-async function readRequestBodyWithLimit(request: Request, maxBytes: number): Promise<string | null> {
-  const rawContentLength = request.headers.get('content-length')?.trim();
-  if (rawContentLength) {
-    const declared = Number.parseInt(rawContentLength, 10);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return null;
-    }
-  }
-  if (!request.body) {
-    const text = await request.text();
-    return new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
-  }
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      if (value) {
-        total += value.byteLength;
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => undefined);
-          return null;
-        }
-        chunks.push(value);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder('utf-8').decode(merged);
-}
-
-async function extractDigestToken(request: Request, url: URL): Promise<ExtractDigestTokenResult> {
-  const queryToken = url.searchParams.get('token')?.trim();
-  if (queryToken) {
-    return { ok: true, token: queryToken };
-  }
-  if (request.method.toUpperCase() !== 'POST') {
-    return { ok: true, token: '' };
-  }
-  const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
-  if (contentType.includes('application/json')) {
-    const text = await readRequestBodyWithLimit(request, MAX_PUBLIC_DIGEST_BODY_BYTES);
-    if (text === null) {
-      return { ok: false, status: 413 };
-    }
-    try {
-      const body = JSON.parse(text) as { token?: unknown };
-      return { ok: true, token: typeof body.token === 'string' ? body.token.trim() : '' };
-    } catch {
-      return { ok: true, token: '' };
-    }
-  }
-  if (contentType.includes('application/x-www-form-urlencoded')) {
-    const text = await readRequestBodyWithLimit(request, MAX_PUBLIC_DIGEST_BODY_BYTES);
-    if (text === null) {
-      return { ok: false, status: 413 };
-    }
-    try {
-      const params = new URLSearchParams(text);
-      return { ok: true, token: params.get('token')?.trim() ?? '' };
-    } catch {
-      return { ok: true, token: '' };
-    }
-  }
-  return { ok: true, token: '' };
 }
 
 function renderDigestActionHtml(params: {
@@ -1709,7 +1624,11 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               ...UNSUB_SECURITY_HEADERS,
             });
           }
-          const extracted = await extractDigestToken(ctx.request, url);
+          const extracted = await extractRequestTokenWithLimit(
+            ctx.request,
+            url,
+            MAX_PUBLIC_DIGEST_BODY_BYTES
+          );
           if (!extracted.ok) {
             if (wantHtml) {
               return renderDigestActionHtml({
@@ -1886,7 +1805,11 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               ...UNSUB_SECURITY_HEADERS,
             });
           }
-          const extracted = await extractDigestToken(ctx.request, url);
+          const extracted = await extractRequestTokenWithLimit(
+            ctx.request,
+            url,
+            MAX_PUBLIC_DIGEST_BODY_BYTES
+          );
           if (!extracted.ok) {
             if (wantHtml) {
               return renderDigestActionHtml({

@@ -48,8 +48,11 @@ import {
 } from './http/documentContributions.js';
 import {
   buildAuthErrorRedirectUrl,
+  extractRequestToken,
+  extractRequestTokenWithLimit,
   mapAuthErrorToBrowserCode,
   parsePositiveInt,
+  prefersJson,
   readJsonBody,
 } from './http/httpPrimitives.js';
 import {
@@ -839,6 +842,185 @@ describe('httpPrimitives, session, authMiddleware, authService, and authRoutes b
     expect(buildAuthErrorRedirectUrl('/people', 'bad code!', 'google')).toBe(
       '/people?auth_error=AUTH_ERROR&auth_provider=google'
     );
+
+    // prefersJson Accept header combinations
+    expect(
+      prefersJson(new Request('https://alder.test/x', { headers: { accept: 'application/json' } }))
+    ).toBe(true);
+    expect(
+      prefersJson(
+        new Request('https://alder.test/x', { headers: { accept: 'APPLICATION/JSON; charset=utf-8' } })
+      )
+    ).toBe(true);
+    expect(
+      prefersJson(new Request('https://alder.test/x', { headers: { accept: 'text/html, application/json' } }))
+    ).toBe(false);
+    expect(prefersJson(new Request('https://alder.test/x', { headers: { accept: 'text/html' } }))).toBe(
+      false
+    );
+    expect(prefersJson(new Request('https://alder.test/x', { headers: { accept: '*/*' } }))).toBe(false);
+    expect(prefersJson(new Request('https://alder.test/x'))).toBe(false);
+
+    // extractRequestToken: query precedence, non-POST, JSON, form-urlencoded, unsupported, unreadable
+    const queryOverBodyUrl = new URL('https://alder.test/opt-out?token=%20query-tok%20');
+    expect(
+      await extractRequestToken(
+        new Request(queryOverBodyUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token: 'body-tok' }),
+        }),
+        queryOverBodyUrl
+      )
+    ).toBe('query-tok');
+
+    const whitespaceQueryUrl = new URL('https://alder.test/opt-out?token=%20%20');
+    expect(
+      await extractRequestToken(
+        new Request(whitespaceQueryUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ token: '  json-tok  ' }),
+        }),
+        whitespaceQueryUrl
+      )
+    ).toBe('json-tok');
+
+    const baseOptOutUrl = new URL('https://alder.test/opt-out');
+    expect(await extractRequestToken(new Request(baseOptOutUrl, { method: 'GET' }), baseOptOutUrl)).toBe('');
+    expect(
+      await extractRequestToken(
+        new Request(baseOptOutUrl, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token: 'ignored' }),
+        }),
+        baseOptOutUrl
+      )
+    ).toBe('');
+    expect(
+      await extractRequestToken(
+        new Request(baseOptOutUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token: 12345 }),
+        }),
+        baseOptOutUrl
+      )
+    ).toBe('');
+    expect(
+      await extractRequestToken(
+        new Request(baseOptOutUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: 'null',
+        }),
+        baseOptOutUrl
+      )
+    ).toBe('');
+    expect(
+      await extractRequestToken(
+        new Request(baseOptOutUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{not-valid-json',
+        }),
+        baseOptOutUrl
+      )
+    ).toBe('');
+    expect(
+      await extractRequestToken(
+        new Request(baseOptOutUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' },
+          body: 'foo=1&token=%20form-tok%20',
+        }),
+        baseOptOutUrl
+      )
+    ).toBe('form-tok');
+    expect(
+      await extractRequestToken(
+        new Request(baseOptOutUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: 'token=%20%20',
+        }),
+        baseOptOutUrl
+      )
+    ).toBe('');
+    expect(
+      await extractRequestToken(
+        new Request(baseOptOutUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'text/plain' },
+          body: 'token=plain-tok',
+        }),
+        baseOptOutUrl
+      )
+    ).toBe('');
+    const unreadablePostReq = new Request(baseOptOutUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'never-read' }),
+    });
+    vi.spyOn(unreadablePostReq, 'text').mockRejectedValueOnce(new Error('stream failed'));
+    expect(await extractRequestToken(unreadablePostReq, baseOptOutUrl)).toBe('');
+
+    // extractRequestTokenWithLimit: query, non-POST, unsupported, within limit, 413, unreadable
+    expect(
+      await extractRequestTokenWithLimit(
+        new Request(queryOverBodyUrl, { method: 'GET' }),
+        queryOverBodyUrl,
+        64
+      )
+    ).toEqual({ ok: true, token: 'query-tok' });
+    expect(
+      await extractRequestTokenWithLimit(new Request(baseOptOutUrl, { method: 'GET' }), baseOptOutUrl, 64)
+    ).toEqual({ ok: true, token: '' });
+    expect(
+      await extractRequestTokenWithLimit(
+        new Request(baseOptOutUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'text/plain' },
+          body: 'token=plain',
+        }),
+        baseOptOutUrl,
+        64
+      )
+    ).toEqual({ ok: true, token: '' });
+    expect(
+      await extractRequestTokenWithLimit(
+        new Request(baseOptOutUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token: 'bounded-tok' }),
+        }),
+        baseOptOutUrl,
+        64
+      )
+    ).toEqual({ ok: true, token: 'bounded-tok' });
+    expect(
+      await extractRequestTokenWithLimit(
+        new Request(baseOptOutUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token: 'x'.repeat(100) }),
+        }),
+        baseOptOutUrl,
+        64
+      )
+    ).toEqual({ ok: false, status: 413 });
+    const unreadableBoundedReq = new Request(baseOptOutUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'never-read' }),
+    });
+    Object.defineProperty(unreadableBoundedReq, 'body', { value: null });
+    vi.spyOn(unreadableBoundedReq, 'text').mockRejectedValueOnce(new Error('stream failed'));
+    expect(await extractRequestTokenWithLimit(unreadableBoundedReq, baseOptOutUrl, 64)).toEqual({
+      ok: true,
+      token: '',
+    });
 
     expect(getOAuthCookieName(false)).toBe('kinloom_oauth');
     const cookies = parseCookies('badsegment; =empty; alpha=1; alpha=2');

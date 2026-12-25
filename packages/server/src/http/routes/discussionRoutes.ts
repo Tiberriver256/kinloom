@@ -11,7 +11,14 @@ import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
 import type { DiscussionService } from '../../services/discussionService.js';
 import { enforceCsrfOrigin, requireMinRole } from '../authMiddleware.js';
-import { decodeSegment, type HttpRouteHandler, jsonResponse, readJsonBody } from '../httpPrimitives.js';
+import {
+  decodeSegment,
+  extractRequestToken,
+  type HttpRouteHandler,
+  jsonResponse,
+  prefersJson,
+  readJsonBody,
+} from '../httpPrimitives.js';
 import { timeSpan } from '../pluginLifecycle.js';
 
 const DiscussionPreferencesBodySchema = z.object({
@@ -48,11 +55,6 @@ function parseOptionalResearchStatus(raw: string | null): DiscussionThreadStatus
   return parsed.data;
 }
 
-function prefersJson(request: Request): boolean {
-  const accept = request.headers.get('accept')?.toLowerCase() ?? '';
-  return accept.includes('application/json') && !accept.includes('text/html');
-}
-
 function renderOptOutHtml(title: string, message: string, status: number): Response {
   const html = [
     '<!DOCTYPE html>',
@@ -77,35 +79,6 @@ function renderOptOutHtml(title: string, message: string, status: number): Respo
   });
 }
 
-async function extractOptOutToken(request: Request, url: URL): Promise<string> {
-  const queryToken = url.searchParams.get('token')?.trim();
-  if (queryToken) {
-    return queryToken;
-  }
-  if (request.method.toUpperCase() !== 'POST') {
-    return '';
-  }
-  const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
-  if (contentType.includes('application/json')) {
-    try {
-      const body = (await request.json()) as { token?: unknown };
-      return typeof body.token === 'string' ? body.token.trim() : '';
-    } catch {
-      return '';
-    }
-  }
-  if (contentType.includes('application/x-www-form-urlencoded')) {
-    try {
-      const text = await request.text();
-      const params = new URLSearchParams(text);
-      return params.get('token')?.trim() ?? '';
-    } catch {
-      return '';
-    }
-  }
-  return '';
-}
-
 export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): HttpRouteHandler {
   const { discussionService, mode = 'private' } = deps;
 
@@ -114,7 +87,7 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
 
     // 1. Signed one-click research email opt-out (GET & POST, public, token-authenticated)
     if ((method === 'GET' || method === 'POST') && pathname === '/api/discussions/email-opt-out') {
-      const token = await extractOptOutToken(request, url);
+      const token = await extractRequestToken(request, url);
       try {
         await timeSpan(telemetry, 'd1', () =>
           discussionService.applyEmailOptOutToken({

@@ -99,6 +99,123 @@ export function isBrowserNavigation(request: Request): boolean {
   return accept.includes('text/html');
 }
 
+export function prefersJson(request: Request): boolean {
+  const accept = request.headers.get('accept')?.toLowerCase() ?? '';
+  return accept.includes('application/json') && !accept.includes('text/html');
+}
+
+export type ExtractRequestTokenResult =
+  { readonly ok: true; readonly token: string } | { readonly ok: false; readonly status: 413 };
+
+export async function readRequestBodyWithLimit(request: Request, maxBytes: number): Promise<string | null> {
+  const rawContentLength = request.headers.get('content-length')?.trim();
+  if (rawContentLength) {
+    const declared = Number.parseInt(rawContentLength, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return null;
+    }
+  }
+  if (!request.body) {
+    const text = await request.text();
+    return new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return null;
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8').decode(merged);
+}
+
+function parseTokenFromBodyText(isJson: boolean, text: string): string {
+  if (isJson) {
+    try {
+      const body = JSON.parse(text) as unknown;
+      if (typeof body === 'object' && body !== null && 'token' in body) {
+        const token = (body as { token?: unknown }).token;
+        return typeof token === 'string' ? token.trim() : '';
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  }
+  const params = new URLSearchParams(text);
+  return params.get('token')?.trim() ?? '';
+}
+
+export async function extractRequestToken(request: Request, url: URL): Promise<string> {
+  const queryToken = url.searchParams.get('token')?.trim();
+  if (queryToken) {
+    return queryToken;
+  }
+  if (request.method.toUpperCase() !== 'POST') {
+    return '';
+  }
+  const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
+  const isJson = contentType.includes('application/json');
+  const isForm = !isJson && contentType.includes('application/x-www-form-urlencoded');
+  if (!isJson && !isForm) {
+    return '';
+  }
+  try {
+    return parseTokenFromBodyText(isJson, await request.text());
+  } catch {
+    return '';
+  }
+}
+
+export async function extractRequestTokenWithLimit(
+  request: Request,
+  url: URL,
+  maxBodyBytes: number
+): Promise<ExtractRequestTokenResult> {
+  const queryToken = url.searchParams.get('token')?.trim();
+  if (queryToken) {
+    return { ok: true, token: queryToken };
+  }
+  if (request.method.toUpperCase() !== 'POST') {
+    return { ok: true, token: '' };
+  }
+  const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
+  const isJson = contentType.includes('application/json');
+  const isForm = !isJson && contentType.includes('application/x-www-form-urlencoded');
+  if (!isJson && !isForm) {
+    return { ok: true, token: '' };
+  }
+  try {
+    const text = await readRequestBodyWithLimit(request, maxBodyBytes);
+    if (text === null) {
+      return { ok: false, status: 413 };
+    }
+    return { ok: true, token: parseTokenFromBodyText(isJson, text) };
+  } catch {
+    return { ok: true, token: '' };
+  }
+}
+
 function readDetailString(details: unknown, key: string): string | null {
   if (typeof details !== 'object' || details === null || !(key in details)) {
     return null;
