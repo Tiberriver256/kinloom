@@ -115,22 +115,18 @@ const BookDownloadPageInner: React.FC<{ readonly locationSearch: string }> = ({ 
   return (
     <div>
       {archiveData && <ExplorerTopBar />}
-      <ArchivalPageShell data-testid="member-book-download-page">
-        <ArchivalBanner>
-          <div className={cx(styles, 'bp-banner-row')}>
-            <div className={cx(styles, 'bp-banner-copy')}>
-              <h1>Family Book</h1>
-              <p>
-                Read in your browser or download Portrait Print PDF, Landscape Monograph PDF, and Kindle EPUB
-                editions of {archiveTitle}.{' '}
-                {isPrivateEdition
-                  ? "Private Family Edition includes living relatives' names, birth years, and family ties only."
-                  : 'Living relatives are automatically redacted for privacy.'}
-              </p>
-            </div>
-            <div className={cx(styles, 'bp-banner-actions')}>
-              <SharePageButton pageTitle="Family Book" isLiving={false} />
-            </div>
+      <ArchivalPageShell density="compact" data-testid="member-book-download-page">
+        <ArchivalBanner density="compact">
+          <div className={cx(styles, 'bp-banner-copy')}>
+            <h1>Family Book</h1>
+            <p>
+              {isPrivateEdition
+                ? `Read in your browser or download PDF and EPUB editions of ${archiveTitle} (includes living relatives' names, birth years, and family ties only).`
+                : `Read in your browser or download PDF and EPUB editions of ${archiveTitle}, with living relatives automatically redacted.`}
+            </p>
+          </div>
+          <div className={cx(styles, 'bp-banner-actions')}>
+            <SharePageButton pageTitle="Family Book" isLiving={false} />
           </div>
         </ArchivalBanner>
         <section className={cx(layoutStyles, 'place-map-box')} aria-busy={ctrl.loading || ctrl.compiling}>
