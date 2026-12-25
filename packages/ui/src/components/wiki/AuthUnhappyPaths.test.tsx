@@ -1506,4 +1506,150 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       Element.prototype.scrollIntoView = origScrollIntoView;
     }
   });
+
+  it('renders destination preview cards across all new OG destination kinds and shows podcast/media route-class fallback copy', async () => {
+    expect(resolvePrivateGateDestinationCopy('/podcast', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared the family podcast with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/podcast/episode-1', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared the family podcast with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/media/m-1892', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared an archival artifact with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/podcast', 'Alder Family Archive', 'signin')).toBe(
+      'Sign in to listen to the family podcast'
+    );
+    expect(resolvePrivateGateDestinationCopy('/media/m-1892', 'Alder Family Archive', 'signin')).toBe(
+      'Sign in to view this archival artifact'
+    );
+
+    const previewCases = [
+      {
+        nextPath: '/evidence?read=census-1910&page=4',
+        kind: 'evidence' as const,
+        title: '1910 Federal Census — Page 4',
+        expectedKindLabel: 'Archival Evidence',
+        expectedLeadCopy: 'A relative shared family sources and evidence with you.',
+      },
+      {
+        nextPath: '/books?format=portrait-pdf&volume=2',
+        kind: 'book' as const,
+        title: 'Volume 2 — Portrait Print PDF — Family Book',
+        expectedKindLabel: 'Family Book',
+        expectedLeadCopy: 'A relative shared the family book with you.',
+      },
+      {
+        nextPath: '/tree?focus=sidney-jones',
+        kind: 'tree' as const,
+        title: 'Sidney Jones — Family Tree',
+        expectedKindLabel: 'Family Tree',
+        expectedLeadCopy: 'A relative shared the family tree with you.',
+      },
+      {
+        nextPath: '/map?place=springfield',
+        kind: 'map' as const,
+        title: 'Springfield, Illinois — Migration Map',
+        expectedKindLabel: 'Migration Map',
+        expectedLeadCopy: 'A relative shared the family map with you.',
+      },
+      {
+        nextPath: '/kinship?from=sidney-jones&to=clara-alder',
+        kind: 'kinship' as const,
+        title: 'Sidney Jones & Clara Alder — Kinship',
+        expectedKindLabel: 'Family Relationships',
+        expectedLeadCopy: 'A relative shared family relationships with you.',
+      },
+      {
+        nextPath: '/time?year=1910',
+        kind: 'time' as const,
+        title: 'Historical Snapshot 1910',
+        expectedKindLabel: 'Historical Snapshot',
+        expectedLeadCopy: 'A relative shared the family timeline with you.',
+      },
+      {
+        nextPath: '/podcast',
+        kind: 'podcast' as const,
+        title: 'Family Podcast',
+        expectedKindLabel: 'Family Podcast',
+        expectedLeadCopy: 'A relative shared the family podcast with you.',
+      },
+      {
+        nextPath: '/media/m-harbor-letter',
+        kind: 'media' as const,
+        title: 'Letter from Portland Harbor',
+        expectedKindLabel: 'Archival Artifact',
+        expectedLeadCopy: 'A relative shared an archival artifact with you.',
+      },
+      {
+        nextPath: '/stories',
+        kind: 'stories' as const,
+        title: 'Family Stories',
+        expectedKindLabel: 'Family Stories',
+        expectedLeadCopy: 'A relative shared family stories with you.',
+      },
+      {
+        nextPath: '/recipes',
+        kind: 'recipes' as const,
+        title: 'Family Recipes',
+        expectedKindLabel: 'Family Recipes',
+        expectedLeadCopy: 'A relative shared family recipes with you.',
+      },
+      {
+        nextPath: '/places',
+        kind: 'places' as const,
+        title: 'Places',
+        expectedKindLabel: 'Family Places',
+        expectedLeadCopy: 'A relative shared family places with you.',
+      },
+    ];
+
+    for (const tc of previewCases) {
+      const ds: ArchiveDataSource = {
+        ...makeAuthDataSource({ google: true, magicLink: true }),
+        previewInvite: async () => ({
+          status: 'active',
+          label: 'Shared by Clara Alder',
+          expires_at: '2026-12-31T00:00:00Z',
+          destination: { kind: tc.kind, title: tc.title },
+        }),
+      };
+      const rendered = renderIntoDom(
+        <ArchiveProvider siteConfig={siteConfig} dataSource={ds} initialBundle={null}>
+          <PrivateArchiveGate inviteToken="tok_active" inviteNextPath={tc.nextPath} />
+        </ArchiveProvider>
+      );
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      const previewBox = rendered.container.querySelector('[class*="private-archive-gate-preview"]');
+      expect(previewBox).not.toBeNull();
+      expect(previewBox?.textContent).toContain(tc.expectedKindLabel);
+      expect(previewBox?.textContent).toContain(tc.title);
+      expect(previewBox?.textContent).toContain(tc.expectedLeadCopy);
+      rendered.unmount();
+    }
+
+    // Podcast link with destination: null falls back to podcast-specific lead copy without preview box
+    const nullPodcastDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewInvite: async () => ({
+        status: 'active',
+        label: 'Shared by Clara Alder',
+        expires_at: '2026-12-31T00:00:00Z',
+        destination: null,
+      }),
+    };
+    const podcastFallback = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={nullPodcastDs} initialBundle={null}>
+        <PrivateArchiveGate inviteToken="tok_active" inviteNextPath="/podcast" />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(podcastFallback.container.querySelector('[class*="private-archive-gate-preview"]')).toBeNull();
+    expect(podcastFallback.container.textContent).toContain('A relative shared the family podcast with you.');
+    podcastFallback.unmount();
+  });
 });

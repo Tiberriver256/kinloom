@@ -750,4 +750,223 @@ describe('mode-aware /robots.txt and X-Robots-Tag crawler policy', () => {
     expect(xml2).not.toContain('evil.example');
     expect(xml2).not.toContain('/admin');
   });
+
+  it('conditionally includes /podcast in public /sitemap.xml only when public non-living podcast episodes exist', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    const arthur: RawPerson = {
+      id: 'per_arthur_1850',
+      slug: 'arthur-alder-1850',
+      full_name: 'Arthur Alder',
+      given_name: 'Arthur',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      lineage_group: 'ancestor',
+      portrait_url: null,
+    };
+    const sidney: RawPerson = {
+      id: 'per_sidney_living',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'U',
+      is_living: true,
+      birth_edtf: '1992',
+      death_edtf: '',
+      lineage_group: 'descendant',
+      portrait_url: null,
+    };
+
+    // 1. Living-only audio narrative -> /podcast must be omitted
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: arthur.id,
+          slug: arthur.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(arthur),
+        },
+        {
+          entity_type: 'person',
+          entity_id: sidney.id,
+          slug: sidney.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(sidney),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_sidney_audio',
+          slug: 'sidney-audio',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living-only audio narrative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_sidney_audio',
+            slug: 'sidney-audio',
+            title: 'Sidney Audio',
+            kind: 'biography',
+            subject_person_id: sidney.id,
+            summary: 'Living biography',
+            person_ids: [sidney.id],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+            body_md: 'Private living biography.',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/sidney.mp3',
+                duration_seconds: 60,
+              },
+            },
+          }),
+        },
+      ],
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const resLivingOnly = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(resLivingOnly.status).toBe(200);
+    const xmlLivingOnly = await resLivingOnly.text();
+    expect(xmlLivingOnly).not.toContain(`<loc>${origin}/podcast</loc>`);
+
+    // 2. Public documentary story with audio in stories manifest -> /podcast must be included
+    ports.assetHandler = {
+      async fetch(request: Request): Promise<Response> {
+        const pathname = new URL(request.url).pathname;
+        if (pathname === '/stories/stories-manifest.json') {
+          return new Response(
+            JSON.stringify({
+              version: 1,
+              updatedAt: '2026-01-01T00:00:00.000Z',
+              stories: [
+                {
+                  id: 'story_alder_doc',
+                  slug: 'alder-homestead',
+                  title: 'The Alder Homestead',
+                  summary: 'Documentary on Arthur Alder.',
+                  format: 'documentary',
+                  personId: arthur.id,
+                  beatCount: 1,
+                  durationMs: 60_000,
+                  citationCount: 0,
+                  publishedAt: '2026-01-01',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (pathname === '/stories/alder-homestead.story.json') {
+          return new Response(
+            JSON.stringify({
+              schemaVersion: 1,
+              format: 'documentary',
+              id: 'story_alder_doc',
+              slug: 'alder-homestead',
+              personId: arthur.id,
+              title: 'The Alder Homestead',
+              summary: 'Documentary on Arthur Alder.',
+              audio: {
+                asset: '/media/audio/alder-doc.mp3',
+                durationMs: 60_000,
+              },
+              citations: [],
+              beats: [
+                {
+                  id: 'b1',
+                  title: 'Opening',
+                  startMs: 0,
+                  durationMs: 60_000,
+                  narration: 'Arthur Alder settled here.',
+                  caption: 'Opening',
+                  media: { asset: '/media/arthur.jpg', alt: 'Arthur' },
+                  citationIds: [],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    };
+
+    const resWithDocStory = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(resWithDocStory.status).toBe(200);
+    const xmlWithDocStory = await resWithDocStory.text();
+    expect(xmlWithDocStory).toContain(`<loc>${origin}/podcast</loc>`);
+    expect(xmlWithDocStory.match(/\/podcast<\/loc>/g)).toHaveLength(1);
+
+    // 3. Remove stories manifest and add deceased narrative audio -> /podcast must still be included
+    delete ports.assetHandler;
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_arthur_audio',
+          slug: 'arthur-audio',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Add deceased narrative audio',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_arthur_audio',
+            slug: 'arthur-audio',
+            title: 'Life of Arthur Alder',
+            kind: 'biography',
+            subject_person_id: arthur.id,
+            summary: 'Historical biography',
+            person_ids: [arthur.id],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+            body_md: 'Arthur Alder lived in Springfield.',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/arthur.mp3',
+                duration_seconds: 120,
+              },
+            },
+          }),
+        },
+      ],
+    });
+
+    const resWithNarrativeAudio = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(resWithNarrativeAudio.status).toBe(200);
+    const xmlWithNarrativeAudio = await resWithNarrativeAudio.text();
+    expect(xmlWithNarrativeAudio).toContain(`<loc>${origin}/podcast</loc>`);
+    expect(xmlWithNarrativeAudio.match(/\/podcast<\/loc>/g)).toHaveLength(1);
+  });
 });

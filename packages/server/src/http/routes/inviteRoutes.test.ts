@@ -788,15 +788,32 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(livingNamedRecipe.destination).toBeNull();
     expect(JSON.stringify(livingNamedRecipe)).not.toContain('Jordan');
 
-    // Books -> safe preview
+    // Books -> safe preview (base & edition-specific)
     expect(await preview('inv_active_preview', '/books')).toMatchObject({
       status: 'active',
       destination: { kind: 'book', title: 'Alder Family Book' },
     });
+    expect(await preview('inv_active_preview', '/books?format=portrait-pdf&volume=2')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'book', title: 'Volume 2 — Portrait Print PDF — Family Book' },
+    });
 
-    // Non-entity routes & missing slugs -> destination: null
+    // Index and explorer OG routes -> unified destination previews
+    expect(await preview('inv_active_preview', '/recipes')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'recipes', title: 'Family Recipes' },
+    });
+    expect(await preview('inv_active_preview', '/podcast')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'podcast', title: 'Family Podcast' },
+    });
+    expect(await preview('inv_active_preview', '/tree')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'tree', title: 'Family Tree' },
+    });
+
+    // Non-OG routes & missing slugs -> destination: null
     expect((await preview('inv_active_preview', '/people')).destination).toBeNull();
-    expect((await preview('inv_active_preview', '/recipes')).destination).toBeNull();
     expect((await preview('inv_active_preview', '/person/does-not-exist')).destination).toBeNull();
     expect((await preview('inv_active_preview')).destination).toBeNull();
 
