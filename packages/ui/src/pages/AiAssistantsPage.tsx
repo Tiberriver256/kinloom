@@ -1,7 +1,8 @@
 import type { ArchiveMcpAuthMode } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ArchivalBanner, ArchivalPageShell } from '../components/ArchivalLayout.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
@@ -187,8 +188,10 @@ export const AiAssistantsPage: React.FC = () => {
       session.role === 'admin'
   );
   const [selectedClient, setSelectedClient] = useState<AiClientGuideId>('claude');
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [copiedTarget, setCopiedTarget] = useState<CopyTarget | null>(null);
   const [copyStatusMessage, setCopyStatusMessage] = useState('');
+  const privacyPanelId = useId();
   const copyTimerRef = useRef<number | null>(null);
   const isMountedRef = useRef(true);
   const tabRefs = useRef<Partial<Record<AiClientGuideId, HTMLButtonElement | null>>>({});
@@ -267,21 +270,49 @@ export const AiAssistantsPage: React.FC = () => {
   return (
     <div className={cx(layoutStyles, 'page-shell')}>
       <ExplorerTopBar />
-      <main className={styles['page']} id="main-content" tabIndex={-1}>
+      <ArchivalPageShell density="compact" className={styles['page']}>
         <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
           {copyStatusMessage}
         </span>
-        <h1 className={styles['title']}>Use This Archive with an AI Assistant</h1>
-        <p className={styles['lead']}>
-          You can connect {archiveTitle} to Claude, ChatGPT, Grok, Meta Muse, or Gemini CLI to ask questions
-          about ancestors, historical places, and original or derivative sources in plain English.
-        </p>
-
-        <div className={styles['privacyCallout']} role="note">
-          <strong>Privacy guarantee:</strong> Only deceased historical records are shared. Living family
-          members stay private, and your AI assistant can only read — it cannot edit or delete anything in the
-          archive.
-        </div>
+        <ArchivalBanner density="compact" className={styles['banner']}>
+          <div>
+            <h1 className={styles['title']}>Use This Archive with an AI Assistant</h1>
+            <p className={styles['lead']}>
+              Connect this archive to supported AI assistants to ask historical questions in plain English.
+            </p>
+            <div className={styles['privacyDisclosure']}>
+              <button
+                type="button"
+                className={styles['privacyToggle']}
+                aria-expanded={privacyOpen}
+                aria-controls={privacyPanelId}
+                onClick={() => setPrivacyOpen((open) => !open)}
+              >
+                <span>Privacy guarantee</span>
+                <svg
+                  className={
+                    privacyOpen
+                      ? `${styles['privacyChevron']} ${styles['privacyChevronOpen']}`
+                      : styles['privacyChevron']
+                  }
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  aria-hidden="true"
+                >
+                  <path d="M19 9l-7 7-7-7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              <div id={privacyPanelId} className={styles['privacyPanel']} role="note" hidden={!privacyOpen}>
+                Only deceased historical records are shared. Living family members stay private, and your AI
+                assistant can only read — it cannot edit or delete anything in the archive.
+              </div>
+            </div>
+          </div>
+        </ArchivalBanner>
 
         {!capabilities.hasMcp ? (
           <AiAssistantsDisabledBox isSignedInAdmin={isSignedInAdmin} />
@@ -347,7 +378,7 @@ export const AiAssistantsPage: React.FC = () => {
             )}
           </>
         )}
-      </main>
+      </ArchivalPageShell>
       <KinloomFooter />
     </div>
   );

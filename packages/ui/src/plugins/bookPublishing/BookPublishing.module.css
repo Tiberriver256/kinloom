@@ -1049,15 +1049,7 @@
   }
 }
 
-/* Family Book Banner Share Row */
-.bp-banner-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px 20px;
-}
-
+/* Family Book Banner Share Slots */
 .bp-banner-copy {
   flex: 1 1 320px;
   min-width: 0;
