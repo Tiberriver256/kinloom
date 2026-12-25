@@ -3,7 +3,11 @@ import { toErrorResponseData } from '../errors.js';
 import type { AuthService } from '../services/authService.js';
 import { type CompiledDocumentContributions, finalizeServerResponse } from './documentContributions.js';
 import { jsonResponse } from './httpPrimitives.js';
-import { resolveRouteHeadTagsBlock, rewriteHtmlHeadWithOgTags } from './ogHeadRewrite.js';
+import {
+  createPublicPodcastSeoEpisodeCache,
+  resolveRouteHeadTagsBlock,
+  rewriteHtmlHeadWithOgTags,
+} from './ogHeadRewrite.js';
 import {
   createRequestTelemetryTracker,
   hasRequestLifecyclePlugins,
@@ -82,6 +86,10 @@ export function createServerFetchHandler(
   const securityPlugins = hasSecurityPlugins
     ? plugins.filter((plugin) => typeof plugin.onSecurityEvent === 'function')
     : [];
+  const podcastEpisodesCache = createPublicPodcastSeoEpisodeCache({
+    repository: ports.repository,
+    siteConfig,
+  });
 
   return async (request: Request, fetchOptions?: KinloomServerFetchOptions): Promise<Response> => {
     const url = new URL(request.url);
@@ -102,6 +110,7 @@ export function createServerFetchHandler(
         sessionSecret,
         previousSessionSecret,
         previewInvite: (token) => authService.previewInvite(token),
+        podcastEpisodesCache,
       });
       return tagsBlock ? rewriteHtmlHeadWithOgTags(html, tagsBlock) : html;
     };

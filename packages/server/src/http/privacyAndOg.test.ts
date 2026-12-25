@@ -23,7 +23,11 @@ import {
   resolveAssetVignetteDataUri,
   resolveVignetteDataUri,
 } from '../services/ogImageHelpers.js';
-import { parseOgHtmlRoute } from './ogHeadRewrite.js';
+import {
+  createPublicPodcastSeoEpisodeCache,
+  parseOgHtmlRoute,
+  resolveRouteHeadTagsBlock,
+} from './ogHeadRewrite.js';
 import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
@@ -2714,6 +2718,320 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
 
     const privatePngRes = await privateServer.fetch(new Request(`${origin}/og/podcast.png`));
     expect(privatePngRes.status).toBe(403);
+  });
+
+  it('caches public /podcast SEO episodes by archive revision and reference year, reloads on revision bump or year rollover, keeps private mode redacted, and preserves uncached resolveRouteHeadTagsBlock fallback', async () => {
+    const siteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        footerCredit: 'Built with Kinloom',
+      },
+      theme: { accent: '#2F5245' },
+      brand: { dynamicOg: true },
+      privacy: {
+        livingCutoffYears: 101,
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-06-01T00:00:00Z' });
+    const clock = ports.clock;
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'per_deceased_cache',
+          slug: 'arthur-alder',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_deceased_cache',
+            slug: 'arthur-alder',
+            given_name: 'Arthur',
+            surname: 'Alder',
+            full_name: 'Arthur Alder',
+            birth_edtf: '1880',
+            death_edtf: '1950',
+            is_living: false,
+          }),
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'per_living_cache',
+          slug: 'sidney-jones',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_living_cache',
+            slug: 'sidney-jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            full_name: 'Sidney Jones',
+            birth_edtf: '1992',
+            is_living: true,
+          }),
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'per_cutoff_cache',
+          slug: 'zhang-wei',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed cutoff boundary person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_cutoff_cache',
+            slug: 'zhang-wei',
+            given_name: 'Wei',
+            surname: 'Zhang',
+            full_name: 'Zhang Wei',
+            birth_edtf: '1926',
+            is_living: false,
+          }),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_deceased_cache',
+          slug: 'arthur-biography',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_deceased_cache',
+            slug: 'arthur-biography',
+            title: 'Arthur Alder Biography',
+            kind: 'biography',
+            subject_person_id: 'per_deceased_cache',
+            person_ids: ['per_deceased_cache'],
+            place_ids: [],
+            body_md: 'A narrated biography of Arthur Alder.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/arthur.mp3',
+                duration_seconds: 135,
+              },
+            },
+          }),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_living_cache',
+          slug: 'sidney-story',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living narrative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_living_cache',
+            slug: 'sidney-story',
+            title: 'Sidney Jones Private Story',
+            kind: 'biography',
+            subject_person_id: 'per_living_cache',
+            person_ids: ['per_living_cache'],
+            place_ids: [],
+            body_md: 'Private living story.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/sidney.mp3',
+                duration_seconds: 90,
+              },
+            },
+          }),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_cutoff_cache',
+          slug: 'zhang-wei-memoir',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed cutoff boundary narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_cutoff_cache',
+            slug: 'zhang-wei-memoir',
+            title: 'Zhang Wei Memoir',
+            kind: 'biography',
+            subject_person_id: 'per_cutoff_cache',
+            person_ids: ['per_cutoff_cache'],
+            place_ids: [],
+            body_md: 'A narrated memoir at the living cutoff boundary.',
+            updated_at: '2026-02-01T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/zhang-wei.mp3',
+                duration_seconds: 110,
+              },
+            },
+          }),
+        },
+      ],
+    });
+
+    const loadByTypesSpy = vi.spyOn(ports.repository, 'loadActiveEntitiesByTypes');
+    const getHeadRevSpy = vi.spyOn(ports.repository, 'getHeadRevisionId');
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    // Cold request populates cache; warm request at same revision & year hits cache without rescanning entities.
+    const firstRes = await publicServer.fetch(new Request(`${origin}/podcast`));
+    expect(firstRes.status).toBe(200);
+    const firstHtml = await firstRes.text();
+    expect(firstHtml).toContain('"@type":"PodcastSeries"');
+    expect(firstHtml).toContain('Arthur Alder Biography');
+    expect(firstHtml).not.toContain('Sidney Jones');
+    expect(firstHtml).not.toContain('Zhang Wei Memoir');
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'narrative']);
+    expect(getHeadRevSpy).toHaveBeenCalledTimes(1);
+
+    const secondRes = await publicServer.fetch(new Request(`${origin}/podcast`));
+    expect(secondRes.status).toBe(200);
+    const secondHtml = await secondRes.text();
+    expect(secondHtml).toContain('Arthur Alder Biography');
+    expect(secondHtml).not.toContain('Sidney Jones');
+    expect(secondHtml).not.toContain('Zhang Wei Memoir');
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(getHeadRevSpy).toHaveBeenCalledTimes(2);
+
+    // Archive revision bump invalidates cache and reloads new episode.
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_deceased_cache_2',
+          slug: 'arthur-letters',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed second deceased narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'nar_deceased_cache_2',
+            slug: 'arthur-letters',
+            title: 'Arthur Alder Letters',
+            kind: 'biography',
+            subject_person_id: 'per_deceased_cache',
+            person_ids: ['per_deceased_cache'],
+            place_ids: [],
+            body_md: 'Narrated letters of Arthur Alder.',
+            updated_at: '2026-02-02T00:00:00Z',
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/arthur-letters.mp3',
+                duration_seconds: 150,
+              },
+            },
+          }),
+        },
+      ],
+    });
+
+    const afterBumpRes = await publicServer.fetch(new Request(`${origin}/podcast`));
+    expect(afterBumpRes.status).toBe(200);
+    const afterBumpHtml = await afterBumpRes.text();
+    expect(afterBumpHtml).toContain('Arthur Alder Biography');
+    expect(afterBumpHtml).toContain('Arthur Alder Letters');
+    expect(afterBumpHtml).not.toContain('Sidney Jones');
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
+
+    const afterBumpWarmRes = await publicServer.fetch(new Request(`${origin}/podcast`));
+    expect(afterBumpWarmRes.status).toBe(200);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
+
+    // Year rollover at the same revision invalidates cache and re-evaluates living-cutoff privacy.
+    clock.setIso('2028-06-01T00:00:00Z');
+    const afterRolloverRes = await publicServer.fetch(new Request(`${origin}/podcast`));
+    expect(afterRolloverRes.status).toBe(200);
+    const afterRolloverHtml = await afterRolloverRes.text();
+    expect(afterRolloverHtml).toContain('Zhang Wei Memoir');
+    expect(afterRolloverHtml).not.toContain('Sidney Jones');
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(3);
+
+    const afterRolloverWarmRes = await publicServer.fetch(new Request(`${origin}/podcast`));
+    expect(afterRolloverWarmRes.status).toBe(200);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(3);
+
+    // Private mode stays redacted and does not invoke podcast SEO episode loading.
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+    const privateRes = await privateServer.fetch(new Request(`${origin}/podcast`));
+    expect(privateRes.status).toBe(200);
+    const privateHtml = await privateRes.text();
+    expect(privateHtml).not.toContain('PodcastSeries');
+    expect(privateHtml).not.toContain('Arthur Alder Biography');
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(3);
+
+    // Direct resolveRouteHeadTagsBlock call without cache falls back cleanly.
+    const uncachedTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`${origin}/podcast`),
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+      siteConfig,
+      entityStore: ports.repository,
+      clock,
+    });
+    expect(uncachedTags).toContain('"@type":"PodcastSeries"');
+    expect(uncachedTags).toContain('Arthur Alder Biography');
+    expect(uncachedTags).not.toContain('Sidney Jones');
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(4);
+
+    // Minimal OgEntityStore mock without getHeadRevisionId falls back cleanly even when cache is supplied.
+    const cache = createPublicPodcastSeoEpisodeCache({
+      repository: ports.repository,
+      siteConfig,
+    });
+    const loadActiveEntitiesByTypes = ports.repository.loadActiveEntitiesByTypes?.bind(ports.repository);
+    const minimalStore = {
+      getEntity: ports.repository.getEntity.bind(ports.repository),
+      ...(loadActiveEntitiesByTypes ? { loadActiveEntitiesByTypes } : {}),
+    };
+    const fallbackTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`${origin}/podcast`),
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+      siteConfig,
+      entityStore: minimalStore,
+      clock,
+      podcastEpisodesCache: cache,
+    });
+    expect(fallbackTags).toContain('"@type":"PodcastSeries"');
+    expect(fallbackTags).toContain('Arthur Alder Biography');
+    expect(fallbackTags).not.toContain('Sidney Jones');
   });
 
   it('resolves linked portrait media, fails over across thumb/portrait/media/WebP candidates, keeps >300 KiB portrait PNGs, omits default Kinloom credit, and enforces living-person privacy fail-closed', async () => {
