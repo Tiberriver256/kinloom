@@ -1245,19 +1245,19 @@
 
 @media (max-width: 640px) {
   .index-page-main {
-    padding-top: 14px;
+    padding-top: 10px;
   }
 
   .index-banner {
     padding: 0;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
     gap: 0;
   }
 
   .index-frontispiece {
     border-bottom: none;
     padding: 0;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
   }
 
   .index-banner-head {
@@ -1286,8 +1286,8 @@
   }
 
   .index-banner-actions {
-    gap: 0 16px;
-    margin-top: 6px;
+    gap: 4px 10px;
+    margin-top: 4px;
   }
 
   .index-guide-trigger,
@@ -1300,7 +1300,7 @@
   }
 
   .index-guide-trigger {
-    padding: 0 12px;
+    padding: 0 10px;
   }
 
   .index-banner-about {
@@ -1560,6 +1560,25 @@
   .person-card {
     padding: 15px 2px;
     gap: 14px;
+  }
+}
+
+@media (max-width: 420px) {
+  .index-page-main {
+    padding-inline: 12px;
+  }
+
+  .index-banner-actions {
+    gap: 4px 8px;
+  }
+
+  .index-guide-trigger,
+  .index-about-toggle {
+    font-size: clamp(var(--text-2xs), 3.3vw, var(--text-xs));
+  }
+
+  .index-guide-trigger {
+    padding: 0 8px;
   }
 }
 

@@ -230,6 +230,12 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(mobile640Block).toMatch(/\.index-frontispiece\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
     expect(mobile640Block).toContain('min-height: var(--control-height-touch);');
 
+    const mobile420Start = indexCss.indexOf('@media (max-width: 420px)');
+    expect(mobile420Start).toBeGreaterThan(mobile640Start);
+    const mobile420Block = indexCss.slice(mobile420Start, indexCss.lastIndexOf('@media (max-width: 768px)'));
+    expect(mobile420Block).toContain('padding-inline: 12px;');
+    expect(mobile420Block).toContain('font-size: clamp(var(--text-2xs), 3.3vw, var(--text-xs));');
+
     const topBarCss = readFileSync(resolve(UI_SRC, 'components/ExplorerTopBar.module.css'), 'utf8');
     expect(topBarCss).toContain('inset: var(--topbar-height, 52px) 0 0 0;');
     expect(topBarCss).not.toContain('inset: 52px 0 0 0;');

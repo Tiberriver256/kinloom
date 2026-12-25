@@ -295,6 +295,28 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       await expect(expandAllBtn).toBeVisible();
       await expandAllBtn.click();
       await page.waitForSelector('.person-card', { state: 'visible' });
+      // Wait for the 220ms ::details-content block-size transition on open generation cards to settle
+      // before taking the pre-drawer vertical baseline.
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const groups = [
+              ...document.querySelectorAll<HTMLDetailsElement>('details[data-directory-group][open]'),
+            ];
+            return (
+              groups.length > 0 &&
+              groups.every((group) => {
+                const summary = group.querySelector<HTMLElement>('summary');
+                const body = group.querySelector<HTMLElement>('.index-group-body');
+                if (!summary || !body) {
+                  return true;
+                }
+                return group.clientHeight >= summary.offsetHeight + body.offsetHeight - 1;
+              })
+            );
+          })
+        )
+        .toBe(true);
       const frontispieceTrigger = page.getByTestId('frontispiece-guide-trigger');
       await expect(frontispieceTrigger).toBeVisible();
       await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
@@ -316,7 +338,10 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
 
       if (vp.isMobile) {
         await page.getByRole('button', { name: 'Archive menu' }).click();
-        await page.getByRole('button', { name: 'Getting Started Checklist' }).click();
+        await page
+          .getByRole('group', { name: 'Guide and help' })
+          .getByRole('button', { name: 'Getting Started Checklist' })
+          .click();
       } else {
         await page.getByRole('button', { name: 'Guide', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
