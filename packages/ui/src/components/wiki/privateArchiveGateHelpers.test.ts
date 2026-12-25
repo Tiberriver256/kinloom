@@ -4,6 +4,7 @@ import {
   buildGuestPreviewUrl,
   deriveGateDisplayState,
   formatGuestPassCaption,
+  resolveDestinationPreviewDisplay,
   resolveGateLeadCopy,
   resolveGuestEntryButtonLabel,
   resolveInviteRouteContext,
@@ -267,5 +268,51 @@ describe('privateArchiveGateHelpers', () => {
     expect(livingDisplay.inviterBadgeText).toBe('Shared by Clara Alder');
     expect(livingDisplay.destinationPreview).toBeNull();
     expect(livingDisplay.leadCopy).toBe("A relative shared a family member's page with you.");
+  });
+
+  it('maps optional description and relative /og/ imageUrl in resolveDestinationPreviewDisplay', () => {
+    expect(
+      resolveDestinationPreviewDisplay(true, {
+        status: 'active',
+        destination: {
+          kind: 'story',
+          title: '  Harvest Summer  ',
+          description: '  Documented in Arthur Alder’s field journal.  ',
+          imageUrl: '  /og/story/harvest-summer.png?og=v1.sig123  ',
+        },
+      })
+    ).toEqual({
+      kindLabel: 'Family Story',
+      title: 'Harvest Summer',
+      description: 'Documented in Arthur Alder’s field journal.',
+      imageUrl: '/og/story/harvest-summer.png?og=v1.sig123',
+    });
+
+    expect(
+      resolveDestinationPreviewDisplay(true, {
+        status: 'active',
+        destination: {
+          kind: 'person',
+          title: 'Arthur Alder',
+          description: '   ',
+          imageUrl: 'https://cdn.example.com/og/person.png',
+        },
+      })
+    ).toEqual({
+      kindLabel: 'Family Member',
+      title: 'Arthur Alder',
+    });
+
+    expect(
+      resolveDestinationPreviewDisplay(false, {
+        status: 'expired',
+        destination: {
+          kind: 'person',
+          title: 'Arthur Alder',
+          description: 'Should not show',
+          imageUrl: '/og/person/per_arthur.png?og=v1.sig123',
+        },
+      })
+    ).toBeNull();
   });
 });

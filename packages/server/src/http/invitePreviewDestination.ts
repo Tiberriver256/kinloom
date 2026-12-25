@@ -19,6 +19,11 @@ import type { KinloomServerPlugin, KinloomServerPorts } from './pluginLifecycle.
 
 export { compileLivingNamePatternFromStore, type LivingNamePatternStore };
 
+export interface ResolvedInvitePreviewDestination extends InvitePreviewDestination {
+  readonly imagePath?: string | undefined;
+  readonly ogTarget?: OgPreviewTarget | undefined;
+}
+
 type InvitePreviewRepository = Pick<
   EntityReadStore,
   'getEntity' | 'getEntityBySlug' | 'getEntitiesBatch' | 'getLivingPersonIds'
@@ -93,7 +98,7 @@ async function resolveNarrativeFallbackDestination(params: {
   readonly repository: InvitePreviewRepository;
   readonly siteConfig: KinloomSiteConfig;
   readonly referenceYear: number;
-}): Promise<InvitePreviewDestination | null> {
+}): Promise<ResolvedInvitePreviewDestination | null> {
   const { slug, repository, siteConfig, referenceYear } = params;
   const [narrative, livingIds] = await Promise.all([
     lookupActiveNarrative(repository, slug),
@@ -134,7 +139,9 @@ async function resolveNarrativeFallbackDestination(params: {
  * - Fails closed to `null` whenever `resolveOgPreviewTargetForPath` returns `'living'` or `'ineligible'`,
  *   or when `resolveRouteOgMetadata` sets `redacted: true`.
  * - Redacts stories linked to any living person, recipes attributed to a living person,
- *   reading documents or media linked to a living person, and titles naming a living person.
+ *   reading documents or media linked to a living person, titles naming a living person,
+ *   and place titles or descriptions naming a living person.
+ * - Retains pre-filtered `description`, `imagePath`, and `ogTarget` only when `metadata.redacted` is false.
  * - Fails closed to `null` for unknown routes, missing/deleted records, or plugin/store errors.
  */
 export async function resolveInvitePreviewDestination(params: {
@@ -146,7 +153,7 @@ export async function resolveInvitePreviewDestination(params: {
   readonly ports: KinloomServerPorts;
   readonly assetHandler?: AssetHandler | undefined;
   readonly origin?: string | undefined;
-}): Promise<InvitePreviewDestination | null> {
+}): Promise<ResolvedInvitePreviewDestination | null> {
   const { nextPath, repository, clock, siteConfig, plugins, ports, assetHandler, origin } = params;
   if (!nextPath || nextPath === '/') {
     return null;
@@ -244,14 +251,26 @@ export async function resolveInvitePreviewDestination(params: {
       return null;
     }
 
+    const description = metadata.description.trim();
+    const imagePath = metadata.imagePath.trim();
+
     if (resolved.place) {
       const livingPattern = await compileLivingNamePatternFromStore(repository, siteConfig, referenceYear);
-      if (containsLivingPersonName(title, livingPattern)) {
+      if (
+        containsLivingPersonName(title, livingPattern) ||
+        (description.length > 0 && containsLivingPersonName(description, livingPattern))
+      ) {
         return null;
       }
     }
 
-    return { kind, title };
+    return {
+      kind,
+      title,
+      ...(description.length > 0 ? { description } : {}),
+      ...(imagePath.length > 0 ? { imagePath } : {}),
+      ogTarget: resolved.target,
+    };
   } catch {
     return null;
   }

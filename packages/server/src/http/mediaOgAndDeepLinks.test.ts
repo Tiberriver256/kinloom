@@ -525,6 +525,10 @@ describe('media deep links, dynamic /og/media cards, ?og= keys, and invite previ
     expect(mediaPreview).toEqual({
       kind: 'media',
       title: 'Signature in top margin — Letter from Portland Harbor',
+      description:
+        'Highlighted excerpt "Signature in top margin" in Letter from Portland Harbor (1892) in Alder Family Archive.',
+      imagePath: '/og/media/m-letter-1892.png?callout=sig-top',
+      ogTarget: { kind: 'media', id: 'm-letter-1892', callout: 'sig-top' },
     });
 
     const recipePhotoPreview = await resolveInvitePreviewDestination({
@@ -535,10 +539,13 @@ describe('media deep links, dynamic /og/media cards, ?og= keys, and invite previ
       siteConfig,
       plugins: [recipesPlugin],
     });
-    expect(recipePhotoPreview).toEqual({
+    expect(recipePhotoPreview).toMatchObject({
       kind: 'media',
       title: 'Front of 1912 handwritten recipe card',
+      imagePath: '/og/media/rphoto-1.png',
+      ogTarget: { kind: 'media', id: 'rphoto-1' },
     });
+    expect(recipePhotoPreview?.description).toBeTruthy();
   });
 
   it('rejects forged ?og= keys before media lookups, screens lowercase provenance, fails closed on missing event_id, and avoids shared site cache writes on missing media', async () => {

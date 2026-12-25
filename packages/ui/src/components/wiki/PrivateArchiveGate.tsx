@@ -40,6 +40,50 @@ interface PrivateArchiveGateBodyProps {
   onGuestPreview: (token: string) => void;
 }
 
+const GateDestinationPreviewCard: React.FC<{
+  destinationPreview: GateDestinationPreviewDisplay;
+  leadCopy: string;
+}> = ({ destinationPreview, leadCopy }) => {
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const previewImageUrl =
+    destinationPreview.imageUrl && failedImageUrl !== destinationPreview.imageUrl
+      ? destinationPreview.imageUrl
+      : undefined;
+
+  return (
+    <div className={cx(wikiAuthStyles, 'private-archive-gate-preview')}>
+      {previewImageUrl && (
+        <div className={cx(wikiAuthStyles, 'private-archive-gate-preview-media')}>
+          <img
+            src={previewImageUrl}
+            alt={`${destinationPreview.title} — ${destinationPreview.kindLabel} preview`}
+            width={1200}
+            height={630}
+            loading="eager"
+            decoding="async"
+            className={cx(wikiAuthStyles, 'private-archive-gate-preview-image')}
+            onError={() => setFailedImageUrl(previewImageUrl)}
+          />
+        </div>
+      )}
+      <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-kind')}>
+        {destinationPreview.kindLabel}
+      </p>
+      <h2 className={cx(wikiAuthStyles, 'private-archive-gate-preview-title')}>{destinationPreview.title}</h2>
+      <p
+        className={cx(
+          wikiAuthStyles,
+          destinationPreview.description
+            ? 'private-archive-gate-preview-description'
+            : 'private-archive-gate-preview-note'
+        )}
+      >
+        {destinationPreview.description ?? leadCopy}
+      </p>
+    </div>
+  );
+};
+
 const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   inviteLoading,
   leadCopy,
@@ -66,15 +110,7 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
     return (
       <>
         {destinationPreview ? (
-          <div className={cx(wikiAuthStyles, 'private-archive-gate-preview')}>
-            <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-kind')}>
-              {destinationPreview.kindLabel}
-            </p>
-            <h2 className={cx(wikiAuthStyles, 'private-archive-gate-preview-title')}>
-              {destinationPreview.title}
-            </h2>
-            <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-note')}>{leadCopy}</p>
-          </div>
+          <GateDestinationPreviewCard destinationPreview={destinationPreview} leadCopy={leadCopy} />
         ) : (
           <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>{leadCopy}</p>
         )}

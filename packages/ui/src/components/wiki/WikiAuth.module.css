@@ -131,6 +131,24 @@
   border-radius: var(--radius-control);
 }
 
+.private-archive-gate-preview-media {
+  width: 100%;
+  aspect-ratio: 1200 / 630;
+  margin: 0 0 0.85rem;
+  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-mat);
+  background: var(--surface-card);
+  background-clip: padding-box;
+  overflow: hidden;
+}
+
+.private-archive-gate-preview-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .private-archive-gate-preview-kind {
   margin: 0 0 0.3rem;
   font-family: var(--font-ui);
@@ -158,6 +176,19 @@
   font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--text-secondary);
+}
+
+.private-archive-gate-preview-description {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .private-archive-gate-note {

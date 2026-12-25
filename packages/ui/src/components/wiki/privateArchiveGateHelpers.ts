@@ -197,6 +197,8 @@ const DESTINATION_KIND_LABELS: Readonly<Record<InvitePreviewDestinationKind, str
 export interface GateDestinationPreviewDisplay {
   readonly kindLabel: string;
   readonly title: string;
+  readonly description?: string | undefined;
+  readonly imageUrl?: string | undefined;
 }
 
 export interface GateInviteNotice {
@@ -226,7 +228,7 @@ function formatInviterBadgeText(isActiveInvite: boolean, label?: string | null):
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function resolveDestinationPreviewDisplay(
+export function resolveDestinationPreviewDisplay(
   isActiveInvite: boolean,
   invitePreview: InvitePreviewResponse | null
 ): GateDestinationPreviewDisplay | null {
@@ -237,9 +239,14 @@ function resolveDestinationPreviewDisplay(
   if (!title) {
     return null;
   }
+  const description = invitePreview.destination.description?.trim() || undefined;
+  const rawImageUrl = invitePreview.destination.imageUrl?.trim();
+  const imageUrl = rawImageUrl?.startsWith('/og/') ? rawImageUrl : undefined;
   return {
     kindLabel: DESTINATION_KIND_LABELS[invitePreview.destination.kind],
     title,
+    ...(description ? { description } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
   };
 }
 
