@@ -830,63 +830,28 @@ Inspect multidimensional genealogical configurations.
     expect(tableIssues.filter((i) => i.rule === 'user-guide/page-fkgl-max')).toEqual([]);
   });
 
-  it('flags stale static-feed claims and missing /podcast or feed parity details across feed guides', () => {
+  it('requires route: /podcast frontmatter on podcast-subscription.mdx without locking prose substrings', () => {
     const dir = createTempRepoWithPng('family-tree.png');
     const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
 
-    const staleCalendar = VALID_PAGE.replace(
-      'In the top bar, select **Tree**.',
-      '**Static or demo archives** have no live feeds.'
-    );
-    const calIssues = lintUserGuidePage({
-      relFile: 'apps/docs/content/docs/exploring/calendar-subscription.mdx',
-      rawSource: staleCalendar,
-      rootDir: dir,
-      knownRoutes,
-    });
-    const calErrorRules = calIssues.filter((i) => i.severity === 'error').map((i) => i.rule);
-    expect(calErrorRules).toContain('user-guide/stale-static-feed-claim');
-    expect(calErrorRules).toContain('user-guide/feed-parity-missing');
-
-    const stalePodcast = VALID_PAGE.replace('route: /tree', 'route: null');
-    const podcastIssues = lintUserGuidePage({
+    const missingPodcastRoute = VALID_PAGE.replace('route: /tree', 'route: null');
+    const missingRouteIssues = lintUserGuidePage({
       relFile: 'apps/docs/content/docs/optional-features/podcast-subscription.mdx',
-      rawSource: stalePodcast,
+      rawSource: missingPodcastRoute,
       rootDir: dir,
       knownRoutes,
     });
-    const podcastErrorRules = podcastIssues.filter((i) => i.severity === 'error').map((i) => i.rule);
-    expect(podcastErrorRules).toContain('user-guide/podcast-route-missing');
-    expect(podcastErrorRules).toContain('user-guide/feed-parity-missing');
-
-    const staleSpoken = VALID_PAGE;
-    const spokenIssues = lintUserGuidePage({
-      relFile: 'apps/docs/content/docs/optional-features/spoken-biographies.mdx',
-      rawSource: staleSpoken,
-      rootDir: dir,
-      knownRoutes,
-    });
-    expect(spokenIssues.filter((i) => i.severity === 'error').map((i) => i.rule)).toContain(
-      'user-guide/feed-parity-missing'
+    expect(missingRouteIssues.filter((i) => i.severity === 'error').map((i) => i.rule)).toContain(
+      'user-guide/podcast-route-missing'
     );
 
-    const compliantPodcast = VALID_PAGE.replace('route: /tree', 'route: /podcast').replace(
-      'In the top bar, select **Tree**.',
-      'Open `/podcast`, select **Share Podcast Page**, or subscribe to `podcast.xml`.'
-    );
+    const compliantPodcast = VALID_PAGE.replace('route: /tree', 'route: /podcast');
     const compliantPodcastIssues = lintUserGuidePage({
       relFile: 'apps/docs/content/docs/optional-features/podcast-subscription.mdx',
       rawSource: compliantPodcast,
       rootDir: dir,
       knownRoutes,
     });
-    expect(
-      compliantPodcastIssues.filter(
-        (i) =>
-          i.rule === 'user-guide/podcast-route-missing' ||
-          i.rule === 'user-guide/feed-parity-missing' ||
-          i.rule === 'user-guide/stale-static-feed-claim'
-      )
-    ).toEqual([]);
+    expect(compliantPodcastIssues.filter((i) => i.rule === 'user-guide/podcast-route-missing')).toEqual([]);
   });
 });

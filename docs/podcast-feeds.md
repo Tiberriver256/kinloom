@@ -10,7 +10,7 @@ Every Kinloom archive registers the `/podcast` route (`PodcastPage` in `packages
 
 - **Episode browsing and playback:** Lists all eligible deceased-only episodes extracted via `extractPodcastEpisodes`, with category filters (**All**, **Biographies**, **Family Stories**, **Memoirs**, **Documentaries**) and in-page playback integrated with `NarrativeAudioContext`.
 - **Token-free sharing:** Each episode card includes a **Share** button that builds a token-free `?audio=...&t=...` deep link (`buildNarrativeAudioShareUrl` in `packages/ui/src/components/shareHelpers.ts`). Both `/podcast` and `SubscribePodcastModal` also expose **Share Podcast Page** (`buildPodcastShowcaseUrl`), copying or sharing the clean `/podcast` URL without personal `?token=` credentials.
-- **Open Graph preview cards:** `packages/server/src/http/routes/og/ogPathAndCache.ts` serves `/og/podcast.png` (canonical `1200×630` PNG social card) and `/og/podcast.svg` (SVG / legacy 301 redirect route) for `/podcast`.
+- **Open Graph preview cards:** `handleDynamicOgRequest` (`packages/server/src/http/routes/ogRoutes.ts`) serves `/og/podcast.png` (canonical `1200×630` PNG social card) for `/podcast`. Legacy `/og/podcast.svg` requests never serve SVG; `buildLegacySvgOgResponse` (`packages/server/src/http/routes/og/ogRasterizeResponse.ts`) returns a `301` redirect to `/og/podcast.png` in `public` mode and `404` in `private` mode.
 - **Schema.org `PodcastSeries` JSON-LD:** `buildPodcastSeriesJsonLd` (`packages/core/src/seo.ts`) emits a `PodcastSeries` JSON-LD block containing `PodcastEpisode` items (`name`, `description`, `url`, `datePublished`, `timeRequired`) and a public `webFeed` URL (rejecting any URL containing `?token=`) when eligible episodes exist.
 - **HTML RSS autodiscovery:** `renderRouteOgHeadTags` (`packages/server/src/http/ogHeadRewrite.ts`) injects `<link rel="alternate" type="application/rss+xml" title="..." href="..." />` into non-redacted public HTML pages, pointing to `/api/podcast/feed.xml` on server-hosted public archives or canonical `podcast.xml` on static builds. Private or redacted pages omit the autodiscovery tag.
 
@@ -25,7 +25,7 @@ When `site.canonicalUrl` is configured with a valid `http(s)` origin and at leas
 | `dist/podcast/chapters/<episodeId>.json` | `application/json+chapters` | Podcasting 2.0 JSON Chapters v1.2.0 sidecar files for eligible documentary episodes. |
 | `dist/podcast/transcripts/<episodeId>.(vtt\|txt)` | `text/vtt` or `text/plain` | Synced WebVTT captions (`.vtt`) for documentaries or plain-text transcripts (`.txt`) for narratives. |
 
-In the UI, `resolvePodcastFeedSupport` (`packages/ui/src/lib/feedSupport.ts`) detects the canonical static `podcast.xml` URL so `SubscribePodcastModal` presents a live subscription link on public static archives while suppressing static feed URLs on private builds.
+In the UI, `resolvePodcastFeedSupport` (`packages/ui/src/lib/feedSupport.ts`) resolves the static `podcast.xml` URL, while `derivePodcastModalAccess` (`packages/ui/src/components/SubscribePodcastModal.tsx`) suppresses static feed URLs on private builds and hides **Episode Categories** on static feeds.
 
 ## HTTP endpoints under `/api/podcast/*`
 
