@@ -8,7 +8,7 @@
  * 5. Checks docs/guide/*.md companion guides for stale UI labels and inverted blank-date privacy claims.
  * 6. Checks docs/admin/*.md runbooks for valid live `kinloom sync` changeset flags, `kinloom verify` invariant/strict-flag parity, and core D1 migration count/filename parity.
  * 7. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
- *    from docs/developers/*.md and verifies them with `tsc --noEmit` against workspace builds.
+ *    from docs/**\/*.md (excluding docs/plans/) and verifies them with `tsc --noEmit` against workspace builds.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -464,7 +464,11 @@ export function extractTypecheckSnippets(markdownText, relFile) {
 }
 
 export function typecheckDocSnippets(rootDir = DEFAULT_ROOT, relFiles) {
-  const targetFiles = relFiles ?? walkMarkdownFiles(rootDir, 'docs/developers').toSorted();
+  const targetFiles =
+    relFiles ??
+    walkMarkdownFiles(rootDir, 'docs')
+      .filter((relFile) => !relFile.startsWith('docs/plans/'))
+      .toSorted();
   const snippets = [];
 
   for (const relFile of targetFiles) {
@@ -482,7 +486,7 @@ export function typecheckDocSnippets(rootDir = DEFAULT_ROOT, relFiles) {
       violations: [
         {
           rule: 'no-typecheck-snippets',
-          file: targetFiles[0] ?? 'docs/developers',
+          file: targetFiles[0] ?? 'docs',
           line: 1,
           message: 'Expected at least one `ts kinloom-check` or `tsx kinloom-check` code block.',
         },
@@ -659,7 +663,19 @@ export const CLI_RECORD_REGISTRY_SOURCE = 'packages/cli/src/commands/records/reg
 export const CLI_EMBEDDED_GUIDES_SOURCE = 'packages/cli/src/guides/index.ts';
 export const CLI_BOOK_PUBLISHING_SOURCE = 'packages/cli/src/plugins/bookPublishing.ts';
 export const CLI_README_DOC = 'README.md';
+export const CLI_CONTRIBUTING_DOC = 'CONTRIBUTING.md';
 export const CLI_BOOK_PUBLISHING_DOC = 'docs/book-publishing.md';
+
+export const UI_PLUGIN_SLOTS_SOURCE = 'packages/ui/src/plugins/types.ts';
+export const UI_PLUGIN_SLOTS_COUNT_DOCS = [
+  'docs/README.md',
+  'docs/developers/plugin-api-reference.md',
+  'docs/developers/plugin-authoring.md',
+];
+export const UI_PLUGIN_SLOTS_TABLE_DOCS = [
+  'docs/developers/plugin-api-reference.md',
+  'docs/developers/plugin-authoring.md',
+];
 
 function formatPackageExportSpecifier(packageName, subpath) {
   if (subpath === '.') {
@@ -1237,13 +1253,17 @@ export function checkDocInventoryParity(
         });
         continue;
       }
+      const { fields: documentedTableFields, tableLine } = extractMarkdownTableFirstColumnEntries(
+        content,
+        /^field$/i
+      );
       for (const fieldName of prerenderJsonKeys) {
-        if (!mentionsToken(content, fieldName)) {
+        if (!documentedTableFields.has(fieldName)) {
           violations.push({
             rule: 'missing-prerender-json-key-doc',
             file: relFile,
-            line: 1,
-            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' (packages/cli/src/commands/prerenderStatic.ts).`,
+            line: tableLine,
+            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' in its result table (packages/cli/src/commands/prerenderStatic.ts).`,
           });
         }
       }
@@ -1865,9 +1885,105 @@ const README_EMBEDDED_GUIDES_RE = /\b(\d+)\s+embedded\s+guides?\b/i;
 const BOOK_SUBCOMMANDS_SUMMARY_RE =
   /`kinloom book`[^.\n]*?\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+subcommands?\s*:/i;
 
+function checkCliCountsInDoc(
+  rootDir,
+  docRelPath,
+  recordCommands,
+  embeddedGuides,
+  violations,
+  { required = true } = {}
+) {
+  const absDoc = path.join(rootDir, docRelPath);
+  if (!fs.existsSync(absDoc)) {
+    if (required) {
+      violations.push({
+        rule: 'missing-cli-inventory-doc',
+        file: docRelPath,
+        line: 1,
+        message: `Core doc '${docRelPath}' is missing for CLI inventory parity verification.`,
+      });
+    }
+    return;
+  }
+
+  const lines = fs.readFileSync(absDoc, 'utf8').split(/\r?\n/);
+  let activeFence = null;
+  let foundCommandCount = false;
+  let foundGuideCount = false;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    if (activeFence) {
+      if (isFenceClose(line, activeFence)) {
+        activeFence = null;
+      }
+      continue;
+    }
+    const openFence = parseFenceOpen(line);
+    if (openFence) {
+      activeFence = openFence;
+      continue;
+    }
+
+    if (recordCommands.length > 0) {
+      const cmdMatch = README_ARCHIVAL_COMMANDS_RE.exec(line);
+      if (cmdMatch) {
+        foundCommandCount = true;
+        const stated = Number.parseInt(cmdMatch[1], 10);
+        if (stated !== recordCommands.length) {
+          violations.push({
+            rule: 'stale-cli-command-count',
+            file: docRelPath,
+            line: idx + 1,
+            message: `Stated archival/OCR/audio command count in '${docRelPath}' is ${stated}, but '${CLI_RECORD_REGISTRY_SOURCE}' defines ${recordCommands.length} entries in RECORD_COMMAND_SPECS.`,
+          });
+        }
+      }
+    }
+
+    if (embeddedGuides.length > 0) {
+      const guideMatch = README_EMBEDDED_GUIDES_RE.exec(line);
+      if (guideMatch) {
+        foundGuideCount = true;
+        const stated = Number.parseInt(guideMatch[1], 10);
+        if (stated !== embeddedGuides.length) {
+          violations.push({
+            rule: 'stale-cli-guide-count',
+            file: docRelPath,
+            line: idx + 1,
+            message: `Stated embedded guide count in '${docRelPath}' is ${stated}, but '${CLI_EMBEDDED_GUIDES_SOURCE}' exports ${embeddedGuides.length} entries in EMBEDDED_GUIDES.`,
+          });
+        }
+      }
+    }
+  }
+
+  if (recordCommands.length > 0 && !foundCommandCount) {
+    violations.push({
+      rule: 'missing-cli-command-count',
+      file: docRelPath,
+      line: 1,
+      message: `Core doc '${docRelPath}' does not state the archival/OCR/audio command count (${recordCommands.length} defined in '${CLI_RECORD_REGISTRY_SOURCE}').`,
+    });
+  }
+
+  if (embeddedGuides.length > 0 && !foundGuideCount) {
+    violations.push({
+      rule: 'missing-cli-guide-count',
+      file: docRelPath,
+      line: 1,
+      message: `Core doc '${docRelPath}' does not state the embedded guide count (${embeddedGuides.length} exported in '${CLI_EMBEDDED_GUIDES_SOURCE}').`,
+    });
+  }
+}
+
 export function checkCliInventoryParity(
   rootDir = DEFAULT_ROOT,
-  { readmeDoc = CLI_README_DOC, bookPublishingDoc = CLI_BOOK_PUBLISHING_DOC } = {}
+  {
+    readmeDoc = CLI_README_DOC,
+    contributingDoc = CLI_CONTRIBUTING_DOC,
+    bookPublishingDoc = CLI_BOOK_PUBLISHING_DOC,
+  } = {}
 ) {
   const recordCommands = collectCliRecordCommands(rootDir);
   const embeddedGuides = collectCliEmbeddedGuides(rootDir);
@@ -1875,84 +1991,13 @@ export function checkCliInventoryParity(
   const violations = [];
 
   if (recordCommands.length > 0 || embeddedGuides.length > 0) {
-    const absReadme = path.join(rootDir, readmeDoc);
-    if (!fs.existsSync(absReadme)) {
-      violations.push({
-        rule: 'missing-cli-inventory-doc',
-        file: readmeDoc,
-        line: 1,
-        message: `Core doc '${readmeDoc}' is missing for CLI inventory parity verification.`,
+    checkCliCountsInDoc(rootDir, readmeDoc, recordCommands, embeddedGuides, violations, {
+      required: true,
+    });
+    if (contributingDoc) {
+      checkCliCountsInDoc(rootDir, contributingDoc, recordCommands, embeddedGuides, violations, {
+        required: false,
       });
-    } else {
-      const lines = fs.readFileSync(absReadme, 'utf8').split(/\r?\n/);
-      let activeFence = null;
-      let foundCommandCount = false;
-      let foundGuideCount = false;
-
-      for (let idx = 0; idx < lines.length; idx += 1) {
-        const line = lines[idx];
-        if (activeFence) {
-          if (isFenceClose(line, activeFence)) {
-            activeFence = null;
-          }
-          continue;
-        }
-        const openFence = parseFenceOpen(line);
-        if (openFence) {
-          activeFence = openFence;
-          continue;
-        }
-
-        if (recordCommands.length > 0) {
-          const cmdMatch = README_ARCHIVAL_COMMANDS_RE.exec(line);
-          if (cmdMatch) {
-            foundCommandCount = true;
-            const stated = Number.parseInt(cmdMatch[1], 10);
-            if (stated !== recordCommands.length) {
-              violations.push({
-                rule: 'stale-cli-command-count',
-                file: readmeDoc,
-                line: idx + 1,
-                message: `Stated archival/OCR/audio command count in '${readmeDoc}' is ${stated}, but '${CLI_RECORD_REGISTRY_SOURCE}' defines ${recordCommands.length} entries in RECORD_COMMAND_SPECS.`,
-              });
-            }
-          }
-        }
-
-        if (embeddedGuides.length > 0) {
-          const guideMatch = README_EMBEDDED_GUIDES_RE.exec(line);
-          if (guideMatch) {
-            foundGuideCount = true;
-            const stated = Number.parseInt(guideMatch[1], 10);
-            if (stated !== embeddedGuides.length) {
-              violations.push({
-                rule: 'stale-cli-guide-count',
-                file: readmeDoc,
-                line: idx + 1,
-                message: `Stated embedded guide count in '${readmeDoc}' is ${stated}, but '${CLI_EMBEDDED_GUIDES_SOURCE}' exports ${embeddedGuides.length} entries in EMBEDDED_GUIDES.`,
-              });
-            }
-          }
-        }
-      }
-
-      if (recordCommands.length > 0 && !foundCommandCount) {
-        violations.push({
-          rule: 'missing-cli-command-count',
-          file: readmeDoc,
-          line: 1,
-          message: `Core doc '${readmeDoc}' does not state the archival/OCR/audio command count (${recordCommands.length} defined in '${CLI_RECORD_REGISTRY_SOURCE}').`,
-        });
-      }
-
-      if (embeddedGuides.length > 0 && !foundGuideCount) {
-        violations.push({
-          rule: 'missing-cli-guide-count',
-          file: readmeDoc,
-          line: 1,
-          message: `Core doc '${readmeDoc}' does not state the embedded guide count (${embeddedGuides.length} exported in '${CLI_EMBEDDED_GUIDES_SOURCE}').`,
-        });
-      }
     }
   }
 
@@ -3479,6 +3524,232 @@ export function checkAdminConfigParity(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+function extractMarkdownTableFirstColumnEntries(content, headerFirstColRe) {
+  const lines = content.split(/\r?\n/);
+  const fields = new Map();
+  let activeFence = null;
+  let inMatchingTable = false;
+  let tableLine = 1;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    if (activeFence) {
+      if (isFenceClose(line, activeFence)) {
+        activeFence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      activeFence = open;
+      inMatchingTable = false;
+      continue;
+    }
+
+    const cells = splitMarkdownTableCells(line);
+    if (!cells || cells.length < 2) {
+      inMatchingTable = false;
+      continue;
+    }
+    if (isMarkdownTableSeparator(cells)) {
+      continue;
+    }
+    if (headerFirstColRe.test(cells[0])) {
+      inMatchingTable = true;
+      if (tableLine === 1) {
+        tableLine = idx + 1;
+      }
+      continue;
+    }
+    if (!inMatchingTable) {
+      continue;
+    }
+    const tokens = extractInlineBacktickTokens(cells[0]);
+    if (tokens.length > 0 && !fields.has(tokens[0])) {
+      fields.set(tokens[0], idx + 1);
+    }
+  }
+
+  return { fields, tableLine };
+}
+
+export function collectUiPluginSlots(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, UI_PLUGIN_SLOTS_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  const match = /\bexport\s+interface\s+KinloomUiPluginSlots\s*\{/.exec(source);
+  if (!match) {
+    return [];
+  }
+  const openBrace = match.index + match[0].length - 1;
+  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+  const block = source.slice(openBrace + 1, closeBrace);
+  const slots = [];
+  const seen = new Set();
+  let inBlockComment = false;
+
+  for (const rawLine of block.split(/\r?\n/)) {
+    let line = rawLine;
+    if (inBlockComment) {
+      const endIdx = line.indexOf('*/');
+      if (endIdx === -1) {
+        continue;
+      }
+      inBlockComment = false;
+      line = line.slice(endIdx + 2);
+    }
+    const trimmed = line.trim();
+    if (trimmed.startsWith('/*')) {
+      const endIdx = trimmed.indexOf('*/', 2);
+      if (endIdx === -1) {
+        inBlockComment = true;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('//') || trimmed.length === 0) {
+      continue;
+    }
+    const propMatch = /^(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:/.exec(trimmed);
+    if (propMatch && !seen.has(propMatch[1])) {
+      seen.add(propMatch[1]);
+      slots.push(propMatch[1]);
+    }
+  }
+
+  return slots;
+}
+
+const UI_PLUGIN_SLOT_COUNT_RE =
+  /\b(?:all|each\s+of\s+the)\s+(\d+)\s+(?:named\s+)?(?:UI\s+)?slots?(?:\s+names?)?\b/gi;
+
+export function checkUiPluginSlotParity(
+  rootDir = DEFAULT_ROOT,
+  { countDocs = UI_PLUGIN_SLOTS_COUNT_DOCS, tableDocs = UI_PLUGIN_SLOTS_TABLE_DOCS } = {}
+) {
+  const slots = collectUiPluginSlots(rootDir);
+  if (slots.length === 0) {
+    return [];
+  }
+
+  const slotSet = new Set(slots);
+  const violations = [];
+  const contentCache = new Map();
+
+  function readDoc(relFile) {
+    if (!contentCache.has(relFile)) {
+      const absPath = path.join(rootDir, relFile);
+      contentCache.set(relFile, fs.existsSync(absPath) ? fs.readFileSync(absPath, 'utf8') : null);
+    }
+    return contentCache.get(relFile);
+  }
+
+  for (const relFile of countDocs) {
+    const content = readDoc(relFile);
+    if (content === null) {
+      violations.push({
+        rule: 'missing-ui-plugin-slots-doc',
+        file: relFile,
+        line: 1,
+        message: `Doc '${relFile}' is missing for KinloomUiPluginSlots parity verification.`,
+      });
+      continue;
+    }
+
+    const lines = content.split(/\r?\n/);
+    let activeFence = null;
+    let foundCount = false;
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const openFence = parseFenceOpen(line);
+      if (openFence) {
+        activeFence = openFence;
+        continue;
+      }
+
+      UI_PLUGIN_SLOT_COUNT_RE.lastIndex = 0;
+      let match = UI_PLUGIN_SLOT_COUNT_RE.exec(line);
+      while (match !== null) {
+        foundCount = true;
+        const stated = Number.parseInt(match[1], 10);
+        if (stated !== slots.length) {
+          violations.push({
+            rule: 'stale-ui-plugin-slot-count',
+            file: relFile,
+            line: idx + 1,
+            message: `Stated UI plugin slot count in '${relFile}' is ${stated}, but '${UI_PLUGIN_SLOTS_SOURCE}' defines ${slots.length} slots in KinloomUiPluginSlots.`,
+          });
+        }
+        match = UI_PLUGIN_SLOT_COUNT_RE.exec(line);
+      }
+    }
+
+    if (!foundCount) {
+      violations.push({
+        rule: 'missing-ui-plugin-slot-count',
+        file: relFile,
+        line: 1,
+        message: `Doc '${relFile}' does not state the UI plugin slot count (${slots.length} defined in '${UI_PLUGIN_SLOTS_SOURCE}').`,
+      });
+    }
+  }
+
+  for (const relFile of tableDocs) {
+    const content = readDoc(relFile);
+    if (content === null) {
+      if (!countDocs.includes(relFile)) {
+        violations.push({
+          rule: 'missing-ui-plugin-slots-doc',
+          file: relFile,
+          line: 1,
+          message: `Doc '${relFile}' is missing for KinloomUiPluginSlots table verification.`,
+        });
+      }
+      continue;
+    }
+
+    const { fields: documentedSlots, tableLine } = extractMarkdownTableFirstColumnEntries(
+      content,
+      /^slot\s+name$/i
+    );
+
+    for (const slotName of slots) {
+      if (!documentedSlots.has(slotName)) {
+        violations.push({
+          rule: 'missing-ui-plugin-slot-doc',
+          file: relFile,
+          line: tableLine,
+          message: `Doc '${relFile}' does not document KinloomUiPluginSlots entry '${slotName}' in its UI slots table (${UI_PLUGIN_SLOTS_SOURCE}).`,
+        });
+      }
+    }
+
+    for (const [docSlot, lineNum] of documentedSlots.entries()) {
+      if (!slotSet.has(docSlot)) {
+        violations.push({
+          rule: 'obsolete-ui-plugin-slot-doc',
+          file: relFile,
+          line: lineNum,
+          message: `Doc '${relFile}' lists obsolete UI plugin slot '${docSlot}' not present in KinloomUiPluginSlots (${UI_PLUGIN_SLOTS_SOURCE}).`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
@@ -3487,6 +3758,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const inventoryViolations = checkDocInventoryParity(rootDir);
   const pluginRegistryViolations = checkPluginRegistryParity(rootDir);
   const serverPluginHookViolations = checkServerPluginHookParity(rootDir);
+  const uiPluginSlotViolations = checkUiPluginSlotParity(rootDir);
   const cliInventoryViolations = checkCliInventoryParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
@@ -3503,6 +3775,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...inventoryViolations,
     ...pluginRegistryViolations,
     ...serverPluginHookViolations,
+    ...uiPluginSlotViolations,
     ...cliInventoryViolations,
     ...hubCoverageViolations,
     ...companionGuideViolations,

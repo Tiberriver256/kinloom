@@ -14,6 +14,7 @@ import {
   checkSecurityAndAccessDocsParity,
   checkServerPluginHookParity,
   checkSyntheticEmailDomains,
+  checkUiPluginSlotParity,
   collectArchitectureRuleIds,
   collectCheckedDocFiles,
   collectCheckGates,
@@ -29,6 +30,7 @@ import {
   collectSeoRuntimeExports,
   collectServerPluginContractMembers,
   collectSiteConfigSchemaInventory,
+  collectUiPluginSlots,
   collectUserRoles,
   collectVerifyHelpSpec,
   collectVitestProjects,
@@ -1574,8 +1576,15 @@ describe('scripts/check-docs.mjs', () => {
       ].join('\n'),
       'docs/developers/core-sdk-reference.md':
         'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`, `resolveSeoCanonicalOrigin`.',
-      'docs/admin/operations.md':
-        'JSON fields: `htmlFilesWritten`, `storyRoutesWritten`, `recipeRoutesWritten`, `sitemapWritten`, `robotsWritten`.',
+      'docs/admin/operations.md': [
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `htmlFilesWritten` | `number` | Total HTML files written. |',
+        '| `storyRoutesWritten` | `number` | Public story routes written. |',
+        '| `recipeRoutesWritten` | `number` | Public recipe routes written. |',
+        '| `sitemapWritten` | `boolean` | Sitemap written flag. |',
+        '| `robotsWritten` | `boolean` | Robots written flag. |',
+      ].join('\n'),
     });
 
     expect(collectSeoRuntimeExports(repoDir)).toEqual([
@@ -1609,7 +1618,14 @@ describe('scripts/check-docs.mjs', () => {
         '}',
       ].join('\n'),
       'docs/developers/core-sdk-reference.md': 'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`.',
-      'docs/admin/operations.md': 'JSON fields: `storyRoutesWritten`, `sitemapWritten`.',
+      'docs/admin/operations.md': [
+        'Prose mentions `recipeRoutesWritten` and `robotsWritten`, but only two fields appear in the table:',
+        '',
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `storyRoutesWritten` | `number` | Public story routes written. |',
+        '| `sitemapWritten` | `boolean` | Sitemap written flag. |',
+      ].join('\n'),
     });
 
     const violations = checkDocInventoryParity(repoDir);
@@ -1624,16 +1640,16 @@ describe('scripts/check-docs.mjs', () => {
       {
         rule: 'missing-prerender-json-key-doc',
         file: 'docs/admin/operations.md',
-        line: 1,
+        line: 3,
         message:
-          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' in its result table (packages/cli/src/commands/prerenderStatic.ts).",
       },
       {
         rule: 'missing-prerender-json-key-doc',
         file: 'docs/admin/operations.md',
-        line: 1,
+        line: 3,
         message:
-          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' in its result table (packages/cli/src/commands/prerenderStatic.ts).",
       },
     ]);
 
@@ -1660,6 +1676,182 @@ describe('scripts/check-docs.mjs', () => {
     expect(prerenderKeys).toContain('recipeRoutesWritten');
     expect(prerenderKeys).toContain('sitemapWritten');
     expect(prerenderKeys).toContain('robotsWritten');
+    expect(prerenderKeys).toContain('calendarFeedWritten');
+    expect(prerenderKeys).toContain('podcastFeedWritten');
     expect(checkDocInventoryParity(repoRoot)).toEqual([]);
+  });
+
+  it('discovers docs/admin kinloom-check snippets while excluding docs/plans/', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const repoDir = createTempRepo({
+      'docs/admin/configuration.md': [
+        '# Admin config',
+        '```ts kinloom-check',
+        'export const ok: number = 1;',
+        '```',
+      ].join('\n'),
+      'docs/plans/historical-plan.md': [
+        '# Historical plan',
+        '```ts kinloom-check',
+        'export const broken: number = "not-a-number";',
+        '```',
+      ].join('\n'),
+    });
+    const tscBin = path.join(
+      repoRoot,
+      'node_modules',
+      '.bin',
+      process.platform === 'win32' ? 'tsc.cmd' : 'tsc'
+    );
+    const tempBinDir = path.join(repoDir, 'node_modules', '.bin');
+    fs.mkdirSync(tempBinDir, { recursive: true });
+    fs.symlinkSync(tscBin, path.join(tempBinDir, path.basename(tscBin)));
+    fs.symlinkSync(
+      path.join(repoRoot, 'node_modules', '@types'),
+      path.join(repoDir, 'node_modules', '@types'),
+      'dir'
+    );
+
+    const result = typecheckDocSnippets(repoDir);
+    expect(result.snippetCount).toBe(1);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags stale CLI command and guide counts in CONTRIBUTING.md when present', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/records/registry.ts': [
+        'export const RECORD_COMMAND_SPECS = [',
+        "  { kind: 'native', command: 'nara' },",
+        "  { kind: 'native', command: 'grpl' },",
+        '];',
+      ].join('\n'),
+      'packages/cli/src/guides/index.ts': [
+        'export const EMBEDDED_GUIDES = [',
+        '  NARA_GUIDE,',
+        '  GRPL_GUIDE,',
+        '  OCR_GUIDE,',
+        '];',
+      ].join('\n'),
+      'README.md':
+        '| `packages/cli` | `@kinloom/cli` | CLI with 2 archival/OCR/audio commands, and 3 embedded guides. |',
+      'CONTRIBUTING.md':
+        '| `packages/cli` | `@kinloom/cli` | CLI with 1 archival/OCR/audio commands, and 2 embedded guides. |',
+    });
+
+    const violations = checkCliInventoryParity(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'stale-cli-command-count',
+        file: 'CONTRIBUTING.md',
+        line: 1,
+      }),
+      expect.objectContaining({
+        rule: 'stale-cli-guide-count',
+        file: 'CONTRIBUTING.md',
+        line: 1,
+      }),
+    ]);
+  });
+
+  it('passes UI plugin slot parity when counts and slot tables match and flags drift', () => {
+    const validRepo = createTempRepo({
+      'packages/ui/src/plugins/types.ts': [
+        'export interface KinloomUiPluginSlots {',
+        '  /** First slot. */',
+        '  readonly indexHero?: KinloomUiPluginSlotRenderer;',
+        '  readonly topBarAccountPreferences?: KinloomUiPluginSlotRenderer;',
+        '}',
+      ].join('\n'),
+      'docs/README.md': '| [API](developers/plugin-api-reference.md) | Reference | Covers all 2 UI slots. |',
+      'docs/developers/plugin-api-reference.md': [
+        '- **Options / Types:** `KinloomUiPluginSlots` mapping each of the 2 slot names.',
+        '### All 2 named UI slots',
+        '| Slot name | Host surface | Context entities | Description |',
+        '| --- | --- | --- | --- |',
+        '| `indexHero` | `IndexPage` | `bundle` | Hero banner. |',
+        '| `topBarAccountPreferences` | `TopBarAccountMenu` | `session` | Member preferences. |',
+      ].join('\n'),
+      'docs/developers/plugin-authoring.md': [
+        'All 2 slots in `KinloomUiPluginSlots` receive context:',
+        '| Slot name | Host surface | Context entities | Description |',
+        '| --- | --- | --- | --- |',
+        '| `indexHero` | `IndexPage` | `bundle` | Hero banner. |',
+        '| `topBarAccountPreferences` | `TopBarAccountMenu` | `session` | Member preferences. |',
+      ].join('\n'),
+    });
+
+    expect(collectUiPluginSlots(validRepo)).toEqual(['indexHero', 'topBarAccountPreferences']);
+    expect(checkUiPluginSlotParity(validRepo)).toEqual([]);
+
+    const driftedRepo = createTempRepo({
+      'packages/ui/src/plugins/types.ts': [
+        'export interface KinloomUiPluginSlots {',
+        '  readonly indexHero?: KinloomUiPluginSlotRenderer;',
+        '  readonly topBarAccountPreferences?: KinloomUiPluginSlotRenderer;',
+        '}',
+      ].join('\n'),
+      'docs/README.md': '| [API](developers/plugin-api-reference.md) | Reference | Covers all 1 UI slots. |',
+      'docs/developers/plugin-api-reference.md': [
+        '- **Options / Types:** `KinloomUiPluginSlots` mapping each of the 1 slot names.',
+        '### All 1 named UI slots',
+        '| Slot name | Host surface | Context entities | Description |',
+        '| --- | --- | --- | --- |',
+        '| `indexHero` | `IndexPage` | `bundle` | Hero banner. |',
+        '| `legacySlot` | `Legacy` | `bundle` | Removed slot. |',
+      ].join('\n'),
+      'docs/developers/plugin-authoring.md': [
+        'All 1 slots in `KinloomUiPluginSlots` receive context:',
+        '| Slot name | Host surface | Context entities | Description |',
+        '| --- | --- | --- | --- |',
+        '| `indexHero` | `IndexPage` | `bundle` | Hero banner. |',
+      ].join('\n'),
+    });
+
+    const violations = checkUiPluginSlotParity(driftedRepo);
+    expect(violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: 'stale-ui-plugin-slot-count',
+          file: 'docs/README.md',
+          line: 1,
+        }),
+        expect.objectContaining({
+          rule: 'stale-ui-plugin-slot-count',
+          file: 'docs/developers/plugin-api-reference.md',
+          line: 1,
+        }),
+        expect.objectContaining({
+          rule: 'stale-ui-plugin-slot-count',
+          file: 'docs/developers/plugin-api-reference.md',
+          line: 2,
+        }),
+        expect.objectContaining({
+          rule: 'stale-ui-plugin-slot-count',
+          file: 'docs/developers/plugin-authoring.md',
+          line: 1,
+        }),
+        expect.objectContaining({
+          rule: 'missing-ui-plugin-slot-doc',
+          file: 'docs/developers/plugin-api-reference.md',
+          line: 3,
+        }),
+        expect.objectContaining({
+          rule: 'obsolete-ui-plugin-slot-doc',
+          file: 'docs/developers/plugin-api-reference.md',
+          line: 6,
+        }),
+        expect.objectContaining({
+          rule: 'missing-ui-plugin-slot-doc',
+          file: 'docs/developers/plugin-authoring.md',
+          line: 2,
+        }),
+      ])
+    );
+
+    const liveRoot = path.resolve(import.meta.dirname, '..');
+    const liveSlots = collectUiPluginSlots(liveRoot);
+    expect(liveSlots).toHaveLength(14);
+    expect(liveSlots).toContain('topBarAccountPreferences');
+    expect(checkUiPluginSlotParity(liveRoot)).toEqual([]);
   });
 });

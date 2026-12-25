@@ -193,6 +193,8 @@ Verify these operational invariants before publishing `dist/`:
 | `vignetteFallbacks` | `number` | Open Graph cards that fell back to vignette-free SVG to stay under the `300 KB` budget. |
 | `sitemapWritten` | `boolean` | `true` when `dist/sitemap.xml` was written (requires a valid `canonicalOrigin`). |
 | `robotsWritten` | `boolean` | `true` when `dist/robots.txt` was written (requires a valid `canonicalOrigin`). |
+| `calendarFeedWritten` | `boolean` | `true` when `dist/calendar.ics` was written (requires a valid `canonicalOrigin` and at least one public calendar milestone). |
+| `podcastFeedWritten` | `boolean` | `true` when `dist/podcast.xml` was written (requires a valid `canonicalOrigin` and at least one public podcast episode). |
 
 <!-- kinloom-section id=welcome-guide kind=guide keywords=welcome-guide,invite-url,qr,pdf,onboarding,no-qr,privacy -->
 ## Generate a printable family welcome guide
