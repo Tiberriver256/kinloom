@@ -340,6 +340,8 @@ export function createPrivacyAndOgRouteHandler(
 export interface DynamicOgRouteHandlerDeps extends Omit<PrivacyAndOgRouteHandlerDeps, 'privacyDisclosures'> {
   readonly sessionSecret?: string | undefined;
   readonly previousSessionSecret?: string | undefined;
+  readonly ogPreviewRevocationEpoch?: number | undefined;
+  readonly isInviteActive?: ((inviteHashPrefix: string) => Promise<boolean> | boolean) | undefined;
 }
 
 /**
@@ -362,6 +364,8 @@ export function createDynamicOgRouteHandler(deps: DynamicOgRouteHandlerDeps): Ht
     ports,
     sessionSecret,
     previousSessionSecret,
+    ogPreviewRevocationEpoch,
+    isInviteActive,
   } = deps;
 
   return async (ctx) => {
@@ -383,6 +387,8 @@ export function createDynamicOgRouteHandler(deps: DynamicOgRouteHandlerDeps): Ht
       ogPreviewKey: ctx.url.searchParams.get(OG_PREVIEW_QUERY_PARAM),
       sessionSecret,
       previousSessionSecret,
+      ogPreviewRevocationEpoch,
+      isInviteActive,
       siteConfig,
       repository: entityStore,
       mediaStore,

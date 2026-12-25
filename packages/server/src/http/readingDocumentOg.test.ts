@@ -487,7 +487,7 @@ describe('Reading document Open Graph metadata, privacy redaction, and cards', (
       put: cachePut,
     };
 
-    const forgedKey = `v1.${'A'.repeat(43)}`;
+    const forgedKey = `v2.4102444800.usr_0.${'A'.repeat(43)}`;
     const forgedRes = await handleDynamicOgRequest({
       pathname: '/og/evidence.png',
       searchParams: new URLSearchParams('read=src_census_1850&page=1'),

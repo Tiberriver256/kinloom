@@ -1560,7 +1560,12 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       );
       expect(unfurlHtml).not.toContain(inviteJson.invite.token);
       const guestOgImg = unfurlHtml.match(/<meta property="og:image" content="([^"]+)"/)?.[1];
-      expect(guestOgImg).toBe(`${origin}/og/person/${deceased.id}.png?og=${arthurKey}`);
+      expect(guestOgImg).toMatch(
+        new RegExp(
+          `^${origin.replaceAll('.', '\\.')}/og/person/${deceased.id}\\.png\\?og=v2\\.\\d+\\.inv_[0-9a-f]{16}\\.[A-Za-z0-9_-]{43}$`
+        )
+      );
+      expect(guestOgImg).not.toBe(`${origin}/og/person/${deceased.id}.png?og=${arthurKey}`);
       const guestImgRes = await server.fetch(new Request(guestOgImg!));
       expect(guestImgRes.status).toBe(200);
       expect(guestImgRes.headers.get('content-type')).toBe('image/png');
@@ -3936,11 +3941,11 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     ).text();
     expect(inviteFilteredHtml).toContain('Arthur Alder — Family Tree');
     const inviteCanonical = inviteFilteredHtml.match(/<link rel="canonical" href="([^"]+)"/)?.[1];
-    expect(inviteCanonical).toContain(`/tree?focus=${deceased.id}&amp;branch=alder&amp;og=v1.`);
+    expect(inviteCanonical).toContain(`/tree?focus=${deceased.id}&amp;branch=alder&amp;og=v2.`);
     const inviteImgUrl = inviteFilteredHtml
       .match(/<meta property="og:image" content="([^"]+)"/)![1]!
       .replaceAll('&amp;', '&');
-    expect(inviteImgUrl).toContain(`/og/tree.png?focus=${deceased.id}&branch=alder&og=v1.`);
+    expect(inviteImgUrl).toContain(`/og/tree.png?focus=${deceased.id}&branch=alder&og=v2.`);
     expect((await server.fetch(new Request(inviteImgUrl))).status).toBe(200);
 
     // 7. HEAD on signed filtered OG route returns 200 with exact Content-Length and empty body (#279 compatibility)
@@ -5818,5 +5823,352 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       '<title>Samuel Alder is the Grandparent of Clara Alder | Alder Family Archive</title>'
     );
     expect(signedHtml).toContain('Connected via Thomas Alder');
+  });
+
+  it('enforces OG preview key expiry, live invite revocation, arbitrary next restriction, legacy v1 rejection, and archive revocation epoch rotation', async () => {
+    const siteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder Family',
+        gedcomSourceName: 'ALDER_TEST',
+      },
+      brand: { dynamicOg: true },
+    });
+
+    let nowMs = Date.parse('2026-06-01T12:00:00.000Z');
+    const mutableClock = {
+      now: () => new Date(nowMs),
+      nowIso: () => new Date(nowMs).toISOString(),
+      currentYear: () => new Date(nowMs).getUTCFullYear(),
+    };
+
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-06-01T12:00:00.000Z' });
+    const origin = 'https://archive.example.test';
+    const sessionSecret = 'test-og-expiry-revocation-secret-0123456789';
+
+    await ports.repository.upsertUser({
+      email: 'steward@example.org',
+      display_name: 'Steward',
+      role: 'admin',
+      added_by: 'system',
+      added_at: mutableClock.nowIso(),
+      last_login_at: null,
+    });
+
+    const deceased = {
+      id: 'per_arthur_rev',
+      slug: 'arthur-alder',
+      given_name: 'Arthur',
+      surname: 'Alder',
+      full_name: 'Arthur Alder',
+      sex: 'M' as const,
+      birth_edtf: '1842',
+      death_edtf: '1918',
+      is_living: false,
+      lineage_group: 'descendant' as const,
+      branch: 'alder',
+      has_primary_source: true,
+      portrait_url: null,
+      thumb_url: null,
+    };
+    const secondDeceased = {
+      id: 'per_clara_rev',
+      slug: 'clara-alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+      full_name: 'Clara Alder',
+      sex: 'F' as const,
+      birth_edtf: '1846',
+      death_edtf: '1922',
+      is_living: false,
+      lineage_group: 'descendant' as const,
+      branch: 'alder',
+      has_primary_source: true,
+      portrait_url: null,
+      thumb_url: null,
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: mutableClock.nowIso(),
+      operations: [deceased, secondDeceased].map((person) => ({
+        entity_type: 'person' as const,
+        entity_id: person.id,
+        slug: person.slug,
+        action: 'create' as const,
+        expected_parent_revision_id: null,
+        summary: `Seed ${person.full_name}`,
+        has_primary_source: true,
+        before_json: null,
+        after_json: toEntityPayload(person),
+      })),
+    });
+
+    const adminToken = await signSessionToken({
+      secret: sessionSecret,
+      clock: mutableClock,
+      ttlSeconds: 30 * 24 * 60 * 60,
+      payload: {
+        kind: 'user',
+        email: 'steward@example.org',
+        role: 'admin',
+        display_name: 'Steward',
+      },
+    });
+    const adminCookie = `${PROD_SESSION_COOKIE_NAME}=${adminToken}`;
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        clock: mutableClock,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: {
+          async rasterizeSvgToPng() {
+            return TINY_PNG_BYTES;
+          },
+        },
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    // 1. Mint personal invite for Arthur Alder and extract invite-bound ?og= key without redeeming
+    const personalInviteRes = await server.fetch(
+      new Request(`${origin}/api/invites/personal`, {
+        method: 'POST',
+        headers: { cookie: adminCookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ next: `/person/${deceased.slug}` }),
+      })
+    );
+    expect(personalInviteRes.status).toBe(201);
+    const personalInviteJson = (await personalInviteRes.json()) as {
+      invite: { token: string };
+      share_url: string;
+    };
+
+    const invitePreviewRes = await server.fetch(
+      new Request(
+        `${origin}/invite/${personalInviteJson.invite.token}?next=${encodeURIComponent(`/person/${deceased.slug}`)}`,
+        { headers: { 'user-agent': 'Slackbot-LinkExpanding 1.0' } }
+      )
+    );
+    expect(invitePreviewRes.status).toBe(200);
+    const invitePreviewHtml = await invitePreviewRes.text();
+    expect(invitePreviewHtml).toContain('Arthur Alder');
+    expect((await ports.repository.getInvite(personalInviteJson.invite.token))?.uses).toBe(0);
+
+    const ogImgUrl = invitePreviewHtml.match(/<meta property="og:image" content="([^"]+)"/)?.[1];
+    expect(ogImgUrl).toBeDefined();
+    const inviteOgKey = new URL(ogImgUrl!).searchParams.get('og')!;
+    expect(inviteOgKey).toMatch(/^v2\.\d+\.inv_[0-9a-f]{16}\./);
+
+    // Active invite-bound key works on both HTML and /og/person/:id.png
+    const activeHtml = await (
+      await server.fetch(
+        new Request(`${origin}/person/${deceased.slug}?og=${encodeURIComponent(inviteOgKey)}`)
+      )
+    ).text();
+    expect(activeHtml).toContain('Arthur Alder');
+    const activeImgRes = await server.fetch(
+      new Request(`${origin}/og/person/${deceased.id}.png?og=${encodeURIComponent(inviteOgKey)}`)
+    );
+    expect(activeImgRes.status).toBe(200);
+
+    // 2. Arbitrary ?next= harvesting is blocked: same invite cannot mint a key for Clara Alder
+    const harvestedRes = await server.fetch(
+      new Request(
+        `${origin}/invite/${personalInviteJson.invite.token}?next=${encodeURIComponent(`/person/${secondDeceased.slug}`)}`,
+        { headers: { 'user-agent': 'Slackbot-LinkExpanding 1.0' } }
+      )
+    );
+    expect(harvestedRes.status).toBe(200);
+    const harvestedHtml = await harvestedRes.text();
+    expect(harvestedHtml).toContain('You&#39;re invited to Alder Family Archive');
+    expect(harvestedHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(harvestedHtml).not.toContain('Clara Alder');
+
+    // Admin invite with no configured destination also cannot harvest keys for arbitrary ?next= targets
+    const adminInviteRes = await server.fetch(
+      new Request(`${origin}/api/admin/invites`, {
+        method: 'POST',
+        headers: { cookie: adminCookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ label: 'General Family Invite' }),
+      })
+    );
+    expect(adminInviteRes.status).toBe(201);
+    const adminInviteJson = (await adminInviteRes.json()) as { invite: { token: string } };
+    const adminHarvestHtml = await (
+      await server.fetch(
+        new Request(
+          `${origin}/invite/${adminInviteJson.invite.token}?next=${encodeURIComponent(`/person/${deceased.slug}`)}`,
+          { headers: { 'user-agent': 'Slackbot-LinkExpanding 1.0' } }
+        )
+      )
+    ).text();
+    expect(adminHarvestHtml).toContain('You&#39;re invited to Alder Family Archive');
+    expect(adminHarvestHtml).not.toContain('Arthur Alder');
+
+    // 3. invite_viewer calling POST /api/og/preview-key receives an invite-bound key
+    const inviteViewerToken = await signSessionToken({
+      secret: sessionSecret,
+      clock: mutableClock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'invite_viewer',
+        invite_token: personalInviteJson.invite.token,
+        label: 'Shared by Steward',
+      },
+    });
+    const inviteViewerCookie = `${PROD_SESSION_COOKIE_NAME}=${inviteViewerToken}`;
+    const viewerMintRes = await server.fetch(
+      new Request(`${origin}/api/og/preview-key`, {
+        method: 'POST',
+        headers: { cookie: inviteViewerCookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ path: `/person/${deceased.slug}` }),
+      })
+    );
+    expect(viewerMintRes.status).toBe(200);
+    const viewerOgKey = ((await viewerMintRes.json()) as { key: string }).key;
+    expect(viewerOgKey).toMatch(/^v2\.\d+\.inv_[0-9a-f]{16}\./);
+    expect(
+      (
+        await server.fetch(
+          new Request(`${origin}/og/person/${deceased.id}.png?og=${encodeURIComponent(viewerOgKey)}`)
+        )
+      ).status
+    ).toBe(200);
+
+    // Member-minted key for the same person
+    const memberMintRes = await server.fetch(
+      new Request(`${origin}/api/og/preview-key`, {
+        method: 'POST',
+        headers: { cookie: adminCookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ path: `/person/${deceased.slug}` }),
+      })
+    );
+    expect(memberMintRes.status).toBe(200);
+    const memberOgKey = ((await memberMintRes.json()) as { key: string }).key;
+    expect(memberOgKey).toMatch(/^v2\.\d+\.usr_0\./);
+
+    // 4. Revoke invite -> both invite-bound keys immediately stop working (before TTL expires!)
+    await ports.repository.revokeInvite(personalInviteJson.invite.token, mutableClock.nowIso());
+    for (const revokedKey of [inviteOgKey, viewerOgKey]) {
+      const htmlRes = await server.fetch(
+        new Request(`${origin}/person/${deceased.slug}?og=${encodeURIComponent(revokedKey)}`)
+      );
+      const html = await htmlRes.text();
+      expect(html).toContain('<title>Alder Family Archive</title>');
+      expect(html).toContain(`property="og:image" content="${origin}/og/site.png"`);
+      expect(html).not.toContain('Arthur Alder');
+
+      const imgRes = await server.fetch(
+        new Request(`${origin}/og/person/${deceased.id}.png?og=${encodeURIComponent(revokedKey)}`)
+      );
+      expect(imgRes.status).toBe(403);
+    }
+
+    // Member-minted key still works while within its 7-day TTL and current revocation epoch
+    expect(
+      (
+        await server.fetch(
+          new Request(`${origin}/og/person/${deceased.id}.png?og=${encodeURIComponent(memberOgKey)}`)
+        )
+      ).status
+    ).toBe(200);
+
+    // 5. Archive revocation epoch rotation immediately invalidates earlier member-minted keys
+    const rotatedEpochServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        clock: mutableClock,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: {
+          async rasterizeSvgToPng() {
+            return TINY_PNG_BYTES;
+          },
+        },
+      },
+      sessionSecret,
+      ogPreviewRevocationEpoch: 1,
+      mode: 'private',
+    });
+    const epochRejectedHtml = await (
+      await rotatedEpochServer.fetch(
+        new Request(`${origin}/person/${deceased.slug}?og=${encodeURIComponent(memberOgKey)}`)
+      )
+    ).text();
+    expect(epochRejectedHtml).toContain('<title>Alder Family Archive</title>');
+    expect(epochRejectedHtml).not.toContain('Arthur Alder');
+    expect(
+      (
+        await rotatedEpochServer.fetch(
+          new Request(`${origin}/og/person/${deceased.id}.png?og=${encodeURIComponent(memberOgKey)}`)
+        )
+      ).status
+    ).toBe(403);
+
+    const epoch1Key = (
+      (await (
+        await rotatedEpochServer.fetch(
+          new Request(`${origin}/api/og/preview-key`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin, 'content-type': 'application/json' },
+            body: JSON.stringify({ path: `/person/${deceased.slug}` }),
+          })
+        )
+      ).json()) as { key: string }
+    ).key;
+    expect(epoch1Key).toMatch(/^v2\.\d+\.usr_1\./);
+    expect(
+      (
+        await rotatedEpochServer.fetch(
+          new Request(`${origin}/og/person/${deceased.id}.png?og=${encodeURIComponent(epoch1Key)}`)
+        )
+      ).status
+    ).toBe(200);
+
+    // 6. Legacy non-expiring v1 key is rejected on both HTML and /og/*.png
+    const legacyV1Key = `v1.${'A'.repeat(43)}`;
+    const legacyHtml = await (
+      await server.fetch(
+        new Request(`${origin}/person/${deceased.slug}?og=${encodeURIComponent(legacyV1Key)}`)
+      )
+    ).text();
+    expect(legacyHtml).toContain('<title>Alder Family Archive</title>');
+    expect(legacyHtml).not.toContain('Arthur Alder');
+    expect(
+      (
+        await server.fetch(
+          new Request(`${origin}/og/person/${deceased.id}.png?og=${encodeURIComponent(legacyV1Key)}`)
+        )
+      ).status
+    ).toBe(403);
+
+    // 7. Advancing clock past 7-day TTL (+365 days) expires member keys and invite keys
+    nowMs += 365 * 24 * 60 * 60 * 1000;
+    const expiredMemberHtml = await (
+      await server.fetch(
+        new Request(`${origin}/person/${deceased.slug}?og=${encodeURIComponent(memberOgKey)}`)
+      )
+    ).text();
+    expect(expiredMemberHtml).toContain('<title>Alder Family Archive</title>');
+    expect(expiredMemberHtml).not.toContain('Arthur Alder');
+    expect(
+      (
+        await server.fetch(
+          new Request(`${origin}/og/person/${deceased.id}.png?og=${encodeURIComponent(memberOgKey)}`)
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await server.fetch(
+          new Request(`${origin}/og/person/${deceased.id}.png?og=${encodeURIComponent(inviteOgKey)}`)
+        )
+      ).status
+    ).toBe(403);
   });
 });

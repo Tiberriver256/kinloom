@@ -54,6 +54,8 @@ import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
 import { resolveSafeMediaForOg } from './ogMediaResolver.js';
 import {
   appendOgPreviewKeyToUrl,
+  createInviteHashActiveChecker,
+  DEFAULT_INVITE_OG_PREVIEW_KEY_TTL_SECONDS,
   isWellFormedOgPreviewKey,
   OG_PREVIEW_QUERY_PARAM,
   resolveOgPreviewTargetForPath,
@@ -705,11 +707,11 @@ function resolveCanonicalOrigin(canonicalUrl: string | null, fallbackOrigin: str
 
 /**
  * Resolves the HTML `<head>` OG/Twitter tag block for an incoming HTML request.
- * Preserves signed `?og=v1.<hmac>` private-archive preview keys and `/invite/:token?next=...`
- * link-preview rewriting without redeeming invites, evaluates living-person privacy rules on
- * raw person records, strips unrecognized or redacted query parameters from `og:url`, fails
- * closed in private mode for unauthenticated callers, and falls back to site-level metadata
- * with an absolute `og:image` URL for unmapped SPA routes.
+ * Preserves signed `?og=v2.<exp>.<scope>.<hmac>` private-archive preview keys and
+ * `/invite/:token?next=...` link-preview rewriting without redeeming invites, evaluates
+ * living-person privacy rules on raw person records, strips unrecognized or redacted query
+ * parameters from `og:url`, fails closed in private mode for unauthenticated callers, and
+ * falls back to site-level metadata with an absolute `og:image` URL for unmapped SPA routes.
  */
 export async function resolveRouteHeadTagsBlock(params: {
   readonly url: URL;
@@ -723,7 +725,17 @@ export async function resolveRouteHeadTagsBlock(params: {
   readonly ports?: KinloomServerPorts | undefined;
   readonly sessionSecret?: string | undefined;
   readonly previousSessionSecret?: string | undefined;
-  readonly previewInvite?: ((token: string) => Promise<{ readonly status: string }>) | undefined;
+  readonly ogPreviewRevocationEpoch?: number | undefined;
+  readonly previewInvite?:
+    | ((token: string) => Promise<{
+        readonly status: string;
+        readonly invite?: { readonly expires_at?: string | null } | null;
+      }>)
+    | undefined;
+  readonly isInviteNextAllowed?:
+    | ((token: string, nextPath: string) => boolean | Promise<boolean>)
+    | undefined;
+  readonly isInviteActive?: ((inviteHashPrefix: string) => Promise<boolean> | boolean) | undefined;
 }): Promise<string | null> {
   const {
     url,
@@ -737,7 +749,10 @@ export async function resolveRouteHeadTagsBlock(params: {
     ports,
     sessionSecret,
     previousSessionSecret,
+    ogPreviewRevocationEpoch,
     previewInvite,
+    isInviteNextAllowed,
+    isInviteActive,
   } = params;
 
   const cleanPath = normalizeCleanPathname(url.pathname);
@@ -756,56 +771,73 @@ export async function resolveRouteHeadTagsBlock(params: {
       const preview = await previewInvite(inviteToken);
       if (preview.status === 'active') {
         const safeNext = sanitizeNextPath(url.searchParams.get('next'));
-        const nextUrl = new URL(safeNext, 'https://kinloom.local');
-        const resolved = await resolveOgPreviewTargetForPath({
-          pathname: nextUrl.pathname,
-          searchParams: nextUrl.searchParams,
-          entityStore,
-          siteConfig,
-          clock,
-          assetHandler,
-          origin: url.origin,
-          plugins,
-          ports,
-          mode,
-        });
-        if (resolved.status === 'eligible') {
-          const metadata = resolveRouteOgMetadata({
+        const nextAllowed = isInviteNextAllowed ? await isInviteNextAllowed(inviteToken, safeNext) : true;
+        if (nextAllowed) {
+          const nextUrl = new URL(safeNext, 'https://kinloom.local');
+          const resolved = await resolveOgPreviewTargetForPath({
+            pathname: nextUrl.pathname,
+            searchParams: nextUrl.searchParams,
+            entityStore,
             siteConfig,
-            route: resolved.target,
-            person: resolved.person ?? null,
-            place: resolved.place ?? null,
-            focusPerson: resolved.focusPerson ?? null,
-            fromPerson: resolved.fromPerson ?? null,
-            toPerson: resolved.toPerson ?? null,
-            kinship: resolved.kinship ?? null,
-            story: resolved.story ?? null,
-            recipe: resolved.recipe ?? null,
-            media: resolved.media ?? null,
-            readingDocument: resolved.readingDocument ?? null,
-            book: resolved.book ?? null,
-            ...(refYear !== undefined ? { referenceYear: refYear } : {}),
+            clock,
+            assetHandler,
+            origin: url.origin,
+            plugins,
+            ports,
+            mode,
           });
-          if (!metadata.redacted) {
-            const ogKey = await signOgPreviewKey(resolved.target, sessionSecret);
-            const canonicalQuery = buildCanonicalQueryString(resolved.target, metadata.redacted, {
-              focusResolved: Boolean(resolved.focusPerson),
-              mapPersonResolved: Boolean(resolved.person),
-              mapPlaceResolved: Boolean(resolved.place),
-              kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
-              evidenceTab:
-                nextUrl.pathname === '/evidence'
-                  ? sanitizeOgEvidenceTab(nextUrl.searchParams.get('tab'))
-                  : undefined,
-              readingResolved: Boolean(resolved.readingDocument),
+          if (resolved.status === 'eligible') {
+            const metadata = resolveRouteOgMetadata({
+              siteConfig,
+              route: resolved.target,
+              person: resolved.person ?? null,
+              place: resolved.place ?? null,
+              focusPerson: resolved.focusPerson ?? null,
+              fromPerson: resolved.fromPerson ?? null,
+              toPerson: resolved.toPerson ?? null,
+              kinship: resolved.kinship ?? null,
+              story: resolved.story ?? null,
+              recipe: resolved.recipe ?? null,
+              media: resolved.media ?? null,
+              readingDocument: resolved.readingDocument ?? null,
+              book: resolved.book ?? null,
+              ...(refYear !== undefined ? { referenceYear: refYear } : {}),
             });
-            const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, nextUrl.pathname)}${canonicalQuery}`;
-            return renderRouteOgHeadTags({
-              metadata,
-              siteName: spec.siteName,
-              canonicalUrl: appendOgPreviewKeyToUrl(canonicalBase, ogKey),
-              absoluteImageUrl: buildAuthorizedOgImageUrl(canonicalOrigin, metadata.imagePath, ogKey),
-            });
+            if (!metadata.redacted) {
+              let maxExpiresAtUnix: number | undefined;
+              const inviteExpiresAt = preview.invite?.expires_at;
+              if (inviteExpiresAt) {
+                const parsedMs = Date.parse(inviteExpiresAt);
+                const nowMs = clock ? clock.now().getTime() : Date.now();
+                if (Number.isFinite(parsedMs) && parsedMs > nowMs) {
+                  maxExpiresAtUnix = Math.floor(parsedMs / 1000);
+                }
+              }
+              const ogKey = await signOgPreviewKey(resolved.target, sessionSecret, {
+                clock,
+                ttlSeconds: DEFAULT_INVITE_OG_PREVIEW_KEY_TTL_SECONDS,
+                scope: { kind: 'invite', inviteToken },
+                ...(maxExpiresAtUnix !== undefined ? { maxExpiresAtUnix } : {}),
+              });
+              const canonicalQuery = buildCanonicalQueryString(resolved.target, metadata.redacted, {
+                focusResolved: Boolean(resolved.focusPerson),
+                mapPersonResolved: Boolean(resolved.person),
+                mapPlaceResolved: Boolean(resolved.place),
+                kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
+                evidenceTab:
+                  nextUrl.pathname === '/evidence'
+                    ? sanitizeOgEvidenceTab(nextUrl.searchParams.get('tab'))
+                    : undefined,
+                readingResolved: Boolean(resolved.readingDocument),
+              });
+              const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, nextUrl.pathname)}${canonicalQuery}`;
+              return renderRouteOgHeadTags({
+                metadata,
+                siteName: spec.siteName,
+                canonicalUrl: appendOgPreviewKeyToUrl(canonicalBase, ogKey),
+                absoluteImageUrl: buildAuthorizedOgImageUrl(canonicalOrigin, metadata.imagePath, ogKey),
+              });
+            }
           }
         }
       }
@@ -850,11 +882,23 @@ export async function resolveRouteHeadTagsBlock(params: {
         mode,
       });
       if (resolved.status === 'eligible') {
+        const inviteActiveChecker =
+          isInviteActive ??
+          (ports?.repository
+            ? createInviteHashActiveChecker({
+                listInvites: () => ports.repository.listInvites(),
+                clock,
+                previewInvite,
+              })
+            : undefined);
         const verified = await verifyOgPreviewKey({
           key: rawOgKey,
           target: resolved.target,
           sessionSecret,
           previousSessionSecret,
+          clock,
+          minRevocationEpoch: ogPreviewRevocationEpoch,
+          isInviteActive: inviteActiveChecker,
         });
         if (verified) {
           const metadata = resolveRouteOgMetadata({

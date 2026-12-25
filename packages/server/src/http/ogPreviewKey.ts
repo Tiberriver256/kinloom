@@ -3,6 +3,8 @@ import {
   type BookOgFormat,
   type Clock,
   type EntityReadStore,
+  type InviteRecord,
+  isInviteActive,
   isOgPersonRedacted,
   type KinloomSiteConfig,
   LIGHTBOX_CALLOUT_QUERY_PARAM,
@@ -18,7 +20,7 @@ import {
   type RawPerson,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
-import { hmacSignBase64Url, hmacVerifyBase64Url } from '../crypto.js';
+import { hmacSignBase64Url, hmacVerifyBase64Url, sha256Hex } from '../crypto.js';
 import {
   type OgEntityStore,
   resolvePluginOgContentForRoute,
@@ -39,10 +41,37 @@ import { resolveSafeMediaForOg } from './ogMediaResolver.js';
 import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent } from './pluginLifecycle.js';
 
 export const OG_PREVIEW_QUERY_PARAM = 'og' as const;
+export const DEFAULT_MEMBER_OG_PREVIEW_KEY_TTL_SECONDS = 7 * 24 * 60 * 60;
+export const DEFAULT_INVITE_OG_PREVIEW_KEY_TTL_SECONDS = 24 * 60 * 60;
 
-const OG_PREVIEW_KEY_VERSION = 'v1' as const;
-const OG_PREVIEW_HMAC_PREFIX = 'kinloom:og-preview:v1:';
-const OG_PREVIEW_KEY_RE = /^v1\.[A-Za-z0-9_-]{43}$/;
+const OG_PREVIEW_KEY_VERSION = 'v2' as const;
+const OG_PREVIEW_HMAC_PREFIX = 'kinloom:og-preview:v2:';
+const OG_PREVIEW_INVITE_HASH_PREFIX_LENGTH = 16;
+const OG_PREVIEW_KEY_RE =
+  /^v2\.([1-9]\d{0,14})\.(inv_[0-9a-f]{16}|usr_(?:0|[1-9]\d{0,9}))\.([A-Za-z0-9_-]{43})$/;
+
+export type OgPreviewKeyScope =
+  | { readonly kind: 'user'; readonly revocationEpoch?: number | undefined }
+  | { readonly kind: 'invite'; readonly inviteToken: string };
+
+export type ParsedOgPreviewKeyScope =
+  | { readonly kind: 'user'; readonly revocationEpoch: number }
+  | { readonly kind: 'invite'; readonly inviteHashPrefix: string };
+
+export interface ParsedOgPreviewKey {
+  readonly version: 'v2';
+  readonly expiresAtUnix: number;
+  readonly scopeTag: string;
+  readonly scope: ParsedOgPreviewKeyScope;
+  readonly signature: string;
+}
+
+export interface SignOgPreviewKeyOptions {
+  readonly clock?: Clock | undefined;
+  readonly ttlSeconds?: number | undefined;
+  readonly scope?: OgPreviewKeyScope | undefined;
+  readonly maxExpiresAtUnix?: number | undefined;
+}
 
 export type OgPreviewTarget =
   | { readonly kind: 'person'; readonly id: string }
@@ -114,8 +143,50 @@ export type ResolvedOgPreviewTarget =
   | { readonly status: 'living' }
   | { readonly status: 'ineligible' };
 
+export async function computeInviteOgScopeHashPrefix(inviteToken: string): Promise<string> {
+  const digest = await sha256Hex(inviteToken.trim());
+  return digest.slice(0, OG_PREVIEW_INVITE_HASH_PREFIX_LENGTH);
+}
+
+export function parseOgPreviewKey(raw: string | null | undefined): ParsedOgPreviewKey | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const match = OG_PREVIEW_KEY_RE.exec(raw);
+  if (!match) {
+    return null;
+  }
+  const [, rawExp, scopeTag, signature] = match;
+  if (!rawExp || !scopeTag || !signature) {
+    return null;
+  }
+  const expiresAtUnix = Number(rawExp);
+  if (!Number.isSafeInteger(expiresAtUnix) || expiresAtUnix <= 0) {
+    return null;
+  }
+  let scope: ParsedOgPreviewKeyScope;
+  if (scopeTag.startsWith('inv_')) {
+    scope = { kind: 'invite', inviteHashPrefix: scopeTag.slice(4) };
+  } else if (scopeTag.startsWith('usr_')) {
+    const revocationEpoch = Number(scopeTag.slice(4));
+    if (!Number.isSafeInteger(revocationEpoch) || revocationEpoch < 0) {
+      return null;
+    }
+    scope = { kind: 'user', revocationEpoch };
+  } else {
+    return null;
+  }
+  return {
+    version: OG_PREVIEW_KEY_VERSION,
+    expiresAtUnix,
+    scopeTag,
+    scope,
+    signature,
+  };
+}
+
 export function isWellFormedOgPreviewKey(raw: string | null | undefined): raw is string {
-  return typeof raw === 'string' && OG_PREVIEW_KEY_RE.test(raw);
+  return parseOgPreviewKey(raw) !== null;
 }
 
 function extractCanonicalTargetQueryEntries(target: OgPreviewTarget): Array<readonly [string, string]> {
@@ -212,41 +283,151 @@ export function serializeOgPreviewTarget(target: OgPreviewTarget): string {
   return qs ? `${base}?${qs}` : base;
 }
 
-function buildHmacPayload(target: OgPreviewTarget): string {
-  return `${OG_PREVIEW_HMAC_PREFIX}${serializeOgPreviewTarget(target)}`;
+function buildHmacPayload(params: {
+  readonly target: OgPreviewTarget;
+  readonly expiresAtUnix: number;
+  readonly scope: ParsedOgPreviewKeyScope;
+}): string {
+  const scopePayload =
+    params.scope.kind === 'invite'
+      ? `inv:${params.scope.inviteHashPrefix}`
+      : `usr:${params.scope.revocationEpoch}`;
+  return `${OG_PREVIEW_HMAC_PREFIX}${params.expiresAtUnix}:${scopePayload}:${serializeOgPreviewTarget(params.target)}`;
+}
+
+function normalizeRevocationEpoch(raw: number | undefined): number {
+  if (raw === undefined || !Number.isFinite(raw)) {
+    return 0;
+  }
+  return Math.max(0, Math.floor(raw));
 }
 
 /**
- * Signs a domain-separated, target-bound HMAC-SHA256 OG preview key (`v1.<base64url>`).
- * Grants access only to the matching entity or view OG HTML metadata and OG PNG card.
+ * Signs a domain-separated, target-bound, expiring HMAC-SHA256 OG preview key
+ * (`v2.<exp_unix>.<scope_tag>.<base64url>`).
+ * Grants access only to the matching entity or view OG HTML metadata and OG PNG card
+ * until `exp_unix` and while the bound invite or archive revocation epoch remains valid.
  */
-export async function signOgPreviewKey(target: OgPreviewTarget, secret: string): Promise<string> {
-  const sig = await hmacSignBase64Url(secret, buildHmacPayload(target));
-  return `${OG_PREVIEW_KEY_VERSION}.${sig}`;
+export async function signOgPreviewKey(
+  target: OgPreviewTarget,
+  secret: string,
+  options?: SignOgPreviewKeyOptions | undefined
+): Promise<string> {
+  const nowSec = Math.floor((options?.clock ? options.clock.now().getTime() : Date.now()) / 1000);
+  const scopeInput = options?.scope ?? { kind: 'user', revocationEpoch: 0 };
+  const defaultTtl =
+    scopeInput.kind === 'invite'
+      ? DEFAULT_INVITE_OG_PREVIEW_KEY_TTL_SECONDS
+      : DEFAULT_MEMBER_OG_PREVIEW_KEY_TTL_SECONDS;
+  const rawTtl = options?.ttlSeconds ?? defaultTtl;
+  const ttlSec = Number.isFinite(rawTtl) ? Math.floor(rawTtl) : defaultTtl;
+  let expiresAtUnix = nowSec + ttlSec;
+  if (options?.maxExpiresAtUnix !== undefined && Number.isFinite(options.maxExpiresAtUnix)) {
+    expiresAtUnix = Math.min(expiresAtUnix, Math.floor(options.maxExpiresAtUnix));
+  }
+  if (!Number.isSafeInteger(expiresAtUnix) || expiresAtUnix <= 0) {
+    throw new RangeError('OG preview key expiration timestamp must be a positive safe integer.');
+  }
+
+  let parsedScope: ParsedOgPreviewKeyScope;
+  let scopeTag: string;
+  if (scopeInput.kind === 'invite') {
+    const inviteHashPrefix = await computeInviteOgScopeHashPrefix(scopeInput.inviteToken);
+    parsedScope = { kind: 'invite', inviteHashPrefix };
+    scopeTag = `inv_${inviteHashPrefix}`;
+  } else {
+    const revocationEpoch = normalizeRevocationEpoch(scopeInput.revocationEpoch);
+    parsedScope = { kind: 'user', revocationEpoch };
+    scopeTag = `usr_${revocationEpoch}`;
+  }
+
+  const sig = await hmacSignBase64Url(
+    secret,
+    buildHmacPayload({ target, expiresAtUnix, scope: parsedScope })
+  );
+  return `${OG_PREVIEW_KEY_VERSION}.${expiresAtUnix}.${scopeTag}.${sig}`;
 }
 
 /**
- * Constant-time WebCrypto HMAC-SHA256 verification for an OG preview key, supporting
+ * Creates a live invite-revocation checker for `inv_<hash_prefix>` OG preview keys.
+ */
+export function createInviteHashActiveChecker(params: {
+  readonly listInvites: () => Promise<readonly InviteRecord[]>;
+  readonly clock?: Clock | undefined;
+  readonly previewInvite?: ((token: string) => Promise<{ readonly status: string }>) | undefined;
+}): (inviteHashPrefix: string) => Promise<boolean> {
+  return async (inviteHashPrefix: string): Promise<boolean> => {
+    const nowIso = params.clock ? params.clock.nowIso() : new Date().toISOString();
+    const invites = await params.listInvites();
+    for (const invite of invites) {
+      if (!isInviteActive(invite, nowIso)) {
+        continue;
+      }
+      const prefix = await computeInviteOgScopeHashPrefix(invite.token);
+      if (prefix !== inviteHashPrefix) {
+        continue;
+      }
+      if (params.previewInvite) {
+        const preview = await params.previewInvite(invite.token);
+        return preview.status === 'active';
+      }
+      return true;
+    }
+    return false;
+  };
+}
+
+/**
+ * Constant-time WebCrypto HMAC-SHA256 verification for a `v2` OG preview key, enforcing
+ * expiration, archive revocation epoch, optional live invite-revocation checks, and
  * zero-downtime secret rotation via optional `previousSessionSecret`.
+ * Legacy non-expiring `v1` keys are unconditionally rejected.
  */
 export async function verifyOgPreviewKey(params: {
   readonly key: string | null | undefined;
   readonly target: OgPreviewTarget;
   readonly sessionSecret: string;
   readonly previousSessionSecret?: string | undefined;
+  readonly clock?: Clock | undefined;
+  readonly minRevocationEpoch?: number | undefined;
+  readonly isInviteActive?: ((inviteHashPrefix: string) => Promise<boolean> | boolean) | undefined;
 }): Promise<boolean> {
-  if (!isWellFormedOgPreviewKey(params.key)) {
+  const parsed = parseOgPreviewKey(params.key);
+  if (!parsed) {
     return false;
   }
-  const sig = params.key.slice(OG_PREVIEW_KEY_VERSION.length + 1);
-  const payload = buildHmacPayload(params.target);
-  if (await hmacVerifyBase64Url(params.sessionSecret, payload, sig)) {
-    return true;
+
+  const nowSec = Math.floor((params.clock ? params.clock.now().getTime() : Date.now()) / 1000);
+  if (parsed.expiresAtUnix <= nowSec) {
+    return false;
   }
-  if (params.previousSessionSecret && params.previousSessionSecret.length > 0) {
-    return hmacVerifyBase64Url(params.previousSessionSecret, payload, sig);
+
+  const minEpoch = normalizeRevocationEpoch(params.minRevocationEpoch);
+  if (parsed.scope.kind === 'user' && parsed.scope.revocationEpoch < minEpoch) {
+    return false;
   }
-  return false;
+
+  const payload = buildHmacPayload({
+    target: params.target,
+    expiresAtUnix: parsed.expiresAtUnix,
+    scope: parsed.scope,
+  });
+  let sigValid = await hmacVerifyBase64Url(params.sessionSecret, payload, parsed.signature);
+  if (!sigValid && params.previousSessionSecret && params.previousSessionSecret.length > 0) {
+    sigValid = await hmacVerifyBase64Url(params.previousSessionSecret, payload, parsed.signature);
+  }
+  if (!sigValid) {
+    return false;
+  }
+
+  if (parsed.scope.kind === 'invite') {
+    if (!params.isInviteActive) {
+      return false;
+    }
+    return Boolean(await params.isInviteActive(parsed.scope.inviteHashPrefix));
+  }
+
+  return true;
 }
 
 export function appendOgPreviewKeyToUrl(urlOrPath: string, key: string): string {

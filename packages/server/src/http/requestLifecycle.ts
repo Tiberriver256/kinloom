@@ -36,6 +36,10 @@ export interface ServerFetchLifecycleDeps {
   readonly mode: 'private' | 'public';
   readonly sessionSecret: string;
   readonly previousSessionSecret?: string | undefined;
+  readonly ogPreviewRevocationEpoch?: number | undefined;
+  readonly isInviteNextAllowed?:
+    | ((token: string, nextPath: string) => boolean | Promise<boolean>)
+    | undefined;
   readonly plugins: readonly KinloomServerPlugin[];
   readonly pluginRoutes: readonly CompiledPluginRoute[];
   readonly documentContributions: CompiledDocumentContributions | null;
@@ -68,6 +72,8 @@ export function createServerFetchHandler(
     mode,
     sessionSecret,
     previousSessionSecret,
+    ogPreviewRevocationEpoch,
+    isInviteNextAllowed,
     plugins,
     pluginRoutes,
     documentContributions,
@@ -101,7 +107,9 @@ export function createServerFetchHandler(
         ports,
         sessionSecret,
         previousSessionSecret,
+        ogPreviewRevocationEpoch,
         previewInvite: (token) => authService.previewInvite(token),
+        isInviteNextAllowed,
       });
       return tagsBlock ? rewriteHtmlHeadWithOgTags(html, tagsBlock) : html;
     };

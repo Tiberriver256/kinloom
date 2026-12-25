@@ -12,8 +12,12 @@ import {
 } from '../../ogContentResolvers.js';
 import { hasPrivateArchiveViewerAccess } from '../../ogHeadRewrite.js';
 import {
+  createInviteHashActiveChecker,
+  DEFAULT_INVITE_OG_PREVIEW_KEY_TTL_SECONDS,
+  DEFAULT_MEMBER_OG_PREVIEW_KEY_TTL_SECONDS,
   isWellFormedOgPreviewKey,
   OG_PREVIEW_QUERY_PARAM,
+  type OgPreviewTarget,
   ogPreviewTargetToSearchParams,
   resolveOgPreviewTargetForPath,
   signOgPreviewKey,
@@ -78,18 +82,34 @@ export async function authorizePrivateDynamicOgRequest(params: {
     };
   }
 
+  const inviteRepo = options.ports?.repository;
+  const inviteActiveChecker =
+    options.isInviteActive ??
+    (inviteRepo
+      ? createInviteHashActiveChecker({
+          listInvites: () => inviteRepo.listInvites(),
+          clock: options.clock,
+        })
+      : undefined);
+
+  const verifyKey = (target: OgPreviewTarget): Promise<boolean> =>
+    verifyOgPreviewKey({
+      key: options.ogPreviewKey,
+      target,
+      sessionSecret: secret,
+      previousSessionSecret: options.previousSessionSecret,
+      clock: options.clock,
+      minRevocationEpoch: options.ogPreviewRevocationEpoch,
+      isInviteActive: inviteActiveChecker,
+    });
+
   // Pre-verify HMAC on expensive target kinds before triggering D1 scans, BFS, or asset fetches.
   if (parsed.kind === 'media') {
     const callout = sanitizeOgQueryValue(options.searchParams?.get('callout'));
-    const preVerified = await verifyOgPreviewKey({
-      key: options.ogPreviewKey,
-      target: {
-        kind: 'media',
-        id: parsed.id,
-        ...(callout ? { callout } : {}),
-      },
-      sessionSecret: secret,
-      previousSessionSecret: options.previousSessionSecret,
+    const preVerified = await verifyKey({
+      kind: 'media',
+      id: parsed.id,
+      ...(callout ? { callout } : {}),
     });
     if (!preVerified) {
       return {
@@ -110,15 +130,10 @@ export async function authorizePrivateDynamicOgRequest(params: {
           response: buildPrivateForbiddenOgResponse(options.headOnly, options.isSecure),
         };
       }
-      const preVerified = await verifyOgPreviewKey({
-        key: options.ogPreviewKey,
-        target: {
-          kind: 'evidence',
-          read: readId,
-          ...(requestedPage !== undefined ? { page: requestedPage } : {}),
-        },
-        sessionSecret: secret,
-        previousSessionSecret: options.previousSessionSecret,
+      const preVerified = await verifyKey({
+        kind: 'evidence',
+        read: readId,
+        ...(requestedPage !== undefined ? { page: requestedPage } : {}),
       });
       if (!preVerified) {
         return {
@@ -149,12 +164,7 @@ export async function authorizePrivateDynamicOgRequest(params: {
     };
   }
 
-  const valid = await verifyOgPreviewKey({
-    key: options.ogPreviewKey,
-    target: resolved.target,
-    sessionSecret: secret,
-    previousSessionSecret: options.previousSessionSecret,
-  });
+  const valid = await verifyKey(resolved.target);
   if (!valid) {
     return {
       ok: false,
@@ -189,15 +199,16 @@ export interface OgPreviewKeyRouteHandlerDeps {
   readonly clock: Clock;
   readonly mode?: 'private' | 'public' | undefined;
   readonly sessionSecret: string;
+  readonly ogPreviewRevocationEpoch?: number | undefined;
   readonly assetHandler?: AssetHandler | undefined;
   readonly plugins?: readonly KinloomServerPlugin[] | undefined;
   readonly ports?: KinloomServerPorts | undefined;
 }
 
 /**
- * Mints a signed, single-target `?og=` preview key for a non-living entity, secondary route, or
- * filtered explorer route on private archives so direct share links unfurl cleanly in messaging
- * apps without bypassing auth.
+ * Mints a signed, single-target, expiring `?og=` preview key for a non-living entity, secondary
+ * route, or filtered explorer route on private archives so direct share links unfurl cleanly in
+ * messaging apps without bypassing auth.
  */
 export function createOgPreviewKeyRouteHandler(deps: OgPreviewKeyRouteHandlerDeps): HttpRouteHandler {
   const {
@@ -206,6 +217,7 @@ export function createOgPreviewKeyRouteHandler(deps: OgPreviewKeyRouteHandlerDep
     clock,
     mode = 'private',
     sessionSecret,
+    ogPreviewRevocationEpoch,
     assetHandler,
     plugins,
     ports,
@@ -256,7 +268,32 @@ export function createOgPreviewKeyRouteHandler(deps: OgPreviewKeyRouteHandlerDep
       });
     }
 
-    const key = await signOgPreviewKey(resolved.target, sessionSecret);
+    let key: string;
+    if (auth.principal.kind === 'invite_viewer') {
+      const inviteToken = auth.principal.invite_token;
+      let maxExpiresAtUnix: number | undefined;
+      if (ports?.repository) {
+        const invite = await ports.repository.getInvite(inviteToken);
+        if (invite?.expires_at) {
+          const parsedMs = Date.parse(invite.expires_at);
+          if (Number.isFinite(parsedMs) && parsedMs > clock.now().getTime()) {
+            maxExpiresAtUnix = Math.floor(parsedMs / 1000);
+          }
+        }
+      }
+      key = await signOgPreviewKey(resolved.target, sessionSecret, {
+        clock,
+        ttlSeconds: DEFAULT_INVITE_OG_PREVIEW_KEY_TTL_SECONDS,
+        scope: { kind: 'invite', inviteToken },
+        ...(maxExpiresAtUnix !== undefined ? { maxExpiresAtUnix } : {}),
+      });
+    } else {
+      key = await signOgPreviewKey(resolved.target, sessionSecret, {
+        clock,
+        ttlSeconds: DEFAULT_MEMBER_OG_PREVIEW_KEY_TTL_SECONDS,
+        scope: { kind: 'user', revocationEpoch: ogPreviewRevocationEpoch ?? 0 },
+      });
+    }
     return jsonResponse({ key, query_param: OG_PREVIEW_QUERY_PARAM }, 200, {
       'cache-control': PRIVATE_OG_CACHE_CONTROL,
     });

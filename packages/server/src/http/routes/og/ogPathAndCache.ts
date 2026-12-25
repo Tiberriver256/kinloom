@@ -85,6 +85,8 @@ export interface DynamicOgRequestOptions {
   readonly ogPreviewKey?: string | null | undefined;
   readonly sessionSecret?: string | undefined;
   readonly previousSessionSecret?: string | undefined;
+  readonly ogPreviewRevocationEpoch?: number | undefined;
+  readonly isInviteActive?: ((inviteHashPrefix: string) => Promise<boolean> | boolean) | undefined;
   readonly siteConfig: KinloomSiteConfig;
   readonly repository: OgEntityStore & Partial<Pick<EntityReadStore, 'getHeadRevisionId'>>;
   readonly mediaStore?: MediaStore | undefined;

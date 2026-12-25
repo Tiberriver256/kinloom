@@ -461,7 +461,7 @@ describe('media deep links, dynamic /og/media cards, ?og= keys, and invite previ
     );
     expect(mintRes.status).toBe(200);
     const mintBody = (await mintRes.json()) as { key: string };
-    expect(mintBody.key).toMatch(/^v1\./);
+    expect(mintBody.key).toMatch(/^v2\./);
 
     const unlockedHtmlRes = await server.fetch(
       new Request(`${origin}/person/clara-alder?item=m-letter-1892&callout=sig-top&og=${mintBody.key}`, {

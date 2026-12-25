@@ -236,6 +236,7 @@ export class AdminService {
           (inv.expires_at === null || Date.parse(inv.expires_at) > nowMs + reuseBufferMs)
       );
       if (reusable) {
+        this.recordInvitePreviewNext(reusable.token, safeNext);
         return {
           invite: reusable,
           ...buildUrls(reusable.token),
@@ -260,6 +261,7 @@ export class AdminService {
       createdBy: params.createdBy,
       origin: params.origin,
     });
+    this.recordInvitePreviewNext(created.invite.token, safeNext);
     return {
       invite: created.invite,
       ...buildUrls(created.invite.token),
@@ -267,8 +269,44 @@ export class AdminService {
     };
   }
 
+  private readonly invitePreviewNextPaths = new Map<string, Set<string>>();
+
+  private recordInvitePreviewNext(token: string, safeNext: string): void {
+    if (safeNext === '/') {
+      return;
+    }
+    const trimmed = token.trim();
+    if (!trimmed) {
+      return;
+    }
+    let allowed = this.invitePreviewNextPaths.get(trimmed);
+    if (!allowed) {
+      if (this.invitePreviewNextPaths.size >= 500) {
+        const oldestKey = this.invitePreviewNextPaths.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.invitePreviewNextPaths.delete(oldestKey);
+        }
+      }
+      allowed = new Set<string>();
+      this.invitePreviewNextPaths.set(trimmed, allowed);
+    }
+    if (allowed.size < 50) {
+      allowed.add(safeNext);
+    }
+  }
+
+  isInvitePreviewNextAllowed(token: string, nextPath: string): boolean {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      return false;
+    }
+    const allowed = this.invitePreviewNextPaths.get(trimmed);
+    return Boolean(allowed?.has(sanitizeNextPath(nextPath)));
+  }
+
   async revokeInvite(params: { token: string }): Promise<void> {
     const revoked = await this.repository.revokeInvite(params.token, this.clock.nowIso());
+    this.invitePreviewNextPaths.delete(params.token.trim());
     if (!revoked) {
       throw new KinloomHttpError(404, 'NOT_FOUND', `Invite '${params.token}' was not found.`);
     }

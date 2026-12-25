@@ -71,6 +71,7 @@ export interface KinloomServerConfig {
   ports: KinloomServerPorts;
   sessionSecret: string;
   previousSessionSecret?: string | undefined;
+  ogPreviewRevocationEpoch?: number | undefined;
   mode?: 'private' | 'public';
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
@@ -290,10 +291,12 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       ports: config.ports,
       sessionSecret: config.sessionSecret,
       previousSessionSecret: config.previousSessionSecret,
+      ogPreviewRevocationEpoch: config.ogPreviewRevocationEpoch,
     }),
     createOgPreviewKeyRouteHandler({
       ...ogBaseDeps,
       sessionSecret: config.sessionSecret,
+      ogPreviewRevocationEpoch: config.ogPreviewRevocationEpoch,
       plugins,
       ports: config.ports,
     }),
@@ -480,6 +483,8 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       mode,
       sessionSecret: config.sessionSecret,
       previousSessionSecret: config.previousSessionSecret,
+      ogPreviewRevocationEpoch: config.ogPreviewRevocationEpoch,
+      isInviteNextAllowed: (token, nextPath) => adminService.isInvitePreviewNextAllowed(token, nextPath),
       plugins,
       pluginRoutes,
       documentContributions,

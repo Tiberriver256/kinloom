@@ -30,12 +30,15 @@ import {
 } from './ogContentResolvers.js';
 import {
   appendOgPreviewKeyToUrl,
+  computeInviteOgScopeHashPrefix,
+  createInviteHashActiveChecker,
   isPersonLivingForOg,
   isWellFormedOgPreviewKey,
   lookupActivePersonForOg,
   lookupActivePlaceForOg,
   type OgPreviewTarget,
   ogPreviewTargetToSearchParams,
+  parseOgPreviewKey,
   resolveOgPreviewTargetForPath,
   serializeOgPreviewTarget,
   signOgPreviewKey,
@@ -1158,18 +1161,41 @@ describe('resolveSafeStoryForOg and resolvePluginOgContentForRoute edge branches
 
 describe('ogPreviewKey helpers, serialization, signing, and verification', () => {
   it('validates preview key shape and appends ?og= with proper separator and encoding', () => {
-    const validKey = `v1.${'A'.repeat(43)}`;
+    const validUserKey = `v2.1790000000.usr_0.${'A'.repeat(43)}`;
+    const validInviteKey = `v2.1790000000.inv_0123456789abcdef.${'A'.repeat(43)}`;
     expect(isWellFormedOgPreviewKey(null)).toBe(false);
     expect(isWellFormedOgPreviewKey(undefined)).toBe(false);
+    // Legacy v1 keys and malformed v2 keys are rejected
+    expect(isWellFormedOgPreviewKey(`v1.${'A'.repeat(43)}`)).toBe(false);
     expect(isWellFormedOgPreviewKey(`v2.${'A'.repeat(43)}`)).toBe(false);
-    expect(isWellFormedOgPreviewKey(`v1.${'A'.repeat(42)}`)).toBe(false);
-    expect(isWellFormedOgPreviewKey(`v1.${'!'.repeat(43)}`)).toBe(false);
-    expect(isWellFormedOgPreviewKey(validKey)).toBe(true);
+    expect(isWellFormedOgPreviewKey(`v2.0.usr_0.${'A'.repeat(43)}`)).toBe(false);
+    expect(isWellFormedOgPreviewKey(`v2.1790000000.inv_short.${'A'.repeat(43)}`)).toBe(false);
+    expect(isWellFormedOgPreviewKey(`v2.1790000000.usr_0.${'A'.repeat(42)}`)).toBe(false);
+    expect(isWellFormedOgPreviewKey(`v2.1790000000.usr_0.${'!'.repeat(43)}`)).toBe(false);
+    expect(isWellFormedOgPreviewKey(validUserKey)).toBe(true);
+    expect(isWellFormedOgPreviewKey(validInviteKey)).toBe(true);
 
-    expect(appendOgPreviewKeyToUrl('/person/p-sidney', validKey)).toBe(
-      `/person/p-sidney?og=${encodeURIComponent(validKey)}`
+    expect(parseOgPreviewKey(validUserKey)).toEqual({
+      version: 'v2',
+      expiresAtUnix: 1790000000,
+      scopeTag: 'usr_0',
+      scope: { kind: 'user', revocationEpoch: 0 },
+      signature: 'A'.repeat(43),
+    });
+    expect(parseOgPreviewKey(validInviteKey)).toEqual({
+      version: 'v2',
+      expiresAtUnix: 1790000000,
+      scopeTag: 'inv_0123456789abcdef',
+      scope: { kind: 'invite', inviteHashPrefix: '0123456789abcdef' },
+      signature: 'A'.repeat(43),
+    });
+
+    expect(appendOgPreviewKeyToUrl('/person/p-sidney', validUserKey)).toBe(
+      `/person/p-sidney?og=${encodeURIComponent(validUserKey)}`
     );
-    expect(appendOgPreviewKeyToUrl('/map?year=1890', 'v1.a+b/c=')).toBe('/map?year=1890&og=v1.a%2Bb%2Fc%3D');
+    expect(appendOgPreviewKeyToUrl('/map?year=1890', 'v2.1790000000.usr_0.a+b/c=')).toBe(
+      '/map?year=1890&og=v2.1790000000.usr_0.a%2Bb%2Fc%3D'
+    );
   });
 
   it('serializes canonical targets and filters invalid or conflicting query parameters', () => {
@@ -1266,6 +1292,107 @@ describe('ogPreviewKey helpers, serialization, signing, and verification', () =>
         previousSessionSecret: PREV_SECRET,
       })
     ).toBe(true);
+
+    // Expiry enforcement, revocation epoch, and fail-closed invite scope verification
+    const fixedClock = {
+      now: () => new Date(1_780_000_000_000),
+      nowIso: () => new Date(1_780_000_000_000).toISOString(),
+      currentYear: () => 2026,
+    };
+    const expiringKey = await signOgPreviewKey(target, SECRET, {
+      clock: fixedClock,
+      ttlSeconds: 300,
+      scope: { kind: 'user', revocationEpoch: 1 },
+    });
+    expect(
+      await verifyOgPreviewKey({
+        key: expiringKey,
+        target,
+        sessionSecret: SECRET,
+        clock: fixedClock,
+        minRevocationEpoch: 1,
+      })
+    ).toBe(true);
+    // Reject at exact expiration boundary (exp <= nowSec)
+    const expiredClock = {
+      now: () => new Date(1_780_000_300_000),
+      nowIso: () => new Date(1_780_000_300_000).toISOString(),
+      currentYear: () => 2026,
+    };
+    expect(
+      await verifyOgPreviewKey({
+        key: expiringKey,
+        target,
+        sessionSecret: SECRET,
+        clock: expiredClock,
+        minRevocationEpoch: 1,
+      })
+    ).toBe(false);
+    // Reject when archive revocation epoch advances past key's epoch
+    expect(
+      await verifyOgPreviewKey({
+        key: expiringKey,
+        target,
+        sessionSecret: SECRET,
+        clock: fixedClock,
+        minRevocationEpoch: 2,
+      })
+    ).toBe(false);
+
+    // Invite-bound key fails closed without isInviteActive checker and enforces live checker result
+    const inviteKey = await signOgPreviewKey(target, SECRET, {
+      clock: fixedClock,
+      ttlSeconds: 3600,
+      maxExpiresAtUnix: 1_780_000_600,
+      scope: { kind: 'invite', inviteToken: 'inv_test_scope_123' },
+    });
+    expect(parseOgPreviewKey(inviteKey)?.expiresAtUnix).toBe(1_780_000_600);
+    expect(
+      await verifyOgPreviewKey({
+        key: inviteKey,
+        target,
+        sessionSecret: SECRET,
+        clock: fixedClock,
+      })
+    ).toBe(false);
+    const expectedPrefix = await computeInviteOgScopeHashPrefix('inv_test_scope_123');
+    expect(
+      await verifyOgPreviewKey({
+        key: inviteKey,
+        target,
+        sessionSecret: SECRET,
+        clock: fixedClock,
+        isInviteActive: (prefix) => prefix === expectedPrefix,
+      })
+    ).toBe(true);
+    expect(
+      await verifyOgPreviewKey({
+        key: inviteKey,
+        target,
+        sessionSecret: SECRET,
+        clock: fixedClock,
+        isInviteActive: () => false,
+      })
+    ).toBe(false);
+
+    const checker = createInviteHashActiveChecker({
+      listInvites: async () => [
+        {
+          token: 'inv_test_scope_123',
+          label: 'Family Link',
+          created_by: 'steward@example.org',
+          created_at: fixedClock.nowIso(),
+          expires_at: null,
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+        },
+      ],
+      clock: fixedClock,
+      previewInvite: async () => ({ status: 'active' }),
+    });
+    expect(await checker(expectedPrefix)).toBe(true);
+    expect(await checker('0000000000000000')).toBe(false);
   });
 
   it('evaluates isPersonLivingForOg and lookupActivePersonForOg/PlaceForOg fallback branches', async () => {
