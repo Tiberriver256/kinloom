@@ -9,7 +9,7 @@ import { TreeFocusDrawer } from '../components/tree/TreeFocusDrawer.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
-import { isRedactedLivingPlaceholder } from '../lib/archivalTreeModel.js';
+import { isRedactedLivingPlaceholder, type TreeViewSurface } from '../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
 import { KINSHIP_LOOM_ZOOM_THRESHOLD } from '../lib/tree/kinshipLoomModel.js';
@@ -32,17 +32,32 @@ const CreateEntityModal = lazyImport(async () => {
   return { default: m.CreateEntityModal };
 });
 
-function resolveTreeShareMetadata(
-  selectedPerson: Person | null,
-  activeBranchLabel: string
-): { isLiving: boolean; pageTitle: string } {
-  const isLiving = Boolean(
-    selectedPerson && (selectedPerson.is_living || isRedactedLivingPlaceholder(selectedPerson))
-  );
+function isPersonLivingOrRedacted(person: Person | null): boolean {
+  return Boolean(person && (person.is_living || isRedactedLivingPlaceholder(person)));
+}
+
+export function resolveTreeShareMetadata(params: {
+  readonly surface: TreeViewSurface;
+  readonly selectedPerson: Person | null;
+  readonly activeAnchorPerson: Person | null;
+  readonly fanFocalPerson: Person | null;
+  readonly activeBranchLabel: string;
+}): { readonly isLiving: boolean; readonly pageTitle: string } {
+  const { surface, selectedPerson, activeAnchorPerson, fanFocalPerson, activeBranchLabel } = params;
+  if (surface === 'fan') {
+    const fanPerson = activeAnchorPerson ?? fanFocalPerson;
+    const isLiving = isPersonLivingOrRedacted(fanPerson) || isPersonLivingOrRedacted(selectedPerson);
+    const pageTitle =
+      fanPerson && !isLiving
+        ? `${fanPerson.full_name} - ${KINLOOM_VOCABULARY.tree.fanPageTitleSuffix}`
+        : formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.fanPageTitleSuffix);
+    return { isLiving, pageTitle };
+  }
+  const isLiving = isPersonLivingOrRedacted(selectedPerson) || isPersonLivingOrRedacted(activeAnchorPerson);
   const pageTitle =
     selectedPerson && !isLiving
       ? `${selectedPerson.full_name} - ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`
-      : `${activeBranchLabel} ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`;
+      : formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.pageTitleSuffix);
   return { isLiving, pageTitle };
 }
 
@@ -149,7 +164,13 @@ function TreeMainContent({
   readonly onOpenCreatePerson: () => void;
   readonly onOpenWallPrint: () => void;
 }) {
-  const shareMeta = resolveTreeShareMetadata(state.selectedPerson, state.activeBranchLabel);
+  const shareMeta = resolveTreeShareMetadata({
+    surface: state.surface,
+    selectedPerson: state.selectedPerson,
+    activeAnchorPerson: state.activeAnchorPerson,
+    fanFocalPerson: state.fanFocalPerson,
+    activeBranchLabel: state.activeBranchLabel,
+  });
   const isFanSurface = state.surface === 'fan';
   const showBranchLabels = state.branchFilter === 'all' && state.populatedBranches.length > 1;
 

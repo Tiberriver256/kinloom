@@ -43,7 +43,7 @@ const ENTITY_PREFIX_TO_OG_KIND: Readonly<Record<string, 'person' | 'place' | 'st
   };
 
 const ALLOWLISTED_QUERY_PARAMS_BY_KIND: Readonly<Partial<Record<OgCardRouteKind, readonly string[]>>> = {
-  tree: ['branch', 'focus'],
+  tree: ['surface', 'anchor', 'branch', 'focus'],
   map: ['era', 'person', 'place', 'year'],
   kinship: ['from', 'to'],
   time: ['era', 'year'],
@@ -108,6 +108,14 @@ function buildFilteredQueryString(kind: OgCardRouteKind, searchParams: URLSearch
   }
   const filtered = new URLSearchParams();
   for (const key of allowlist) {
+    if (kind === 'tree' && key === 'surface') {
+      const surface = sanitizeQueryParamValue(searchParams.get('surface'))?.toLowerCase();
+      const legacyView = sanitizeQueryParamValue(searchParams.get('view'))?.toLowerCase();
+      if (surface === 'fan' || legacyView === 'fan') {
+        filtered.set('surface', 'fan');
+      }
+      continue;
+    }
     const value = sanitizeQueryParamValue(searchParams.get(key));
     if (value) {
       filtered.set(key, value);

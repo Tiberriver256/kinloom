@@ -1321,4 +1321,108 @@ describe('brandkit core primitives', () => {
     expect(redactedOg.imagePath).toBe('/og/site.png');
     expect(redactedOg.title).not.toContain('living-person-episode');
   });
+
+  it('resolves Ancestor Fan Chart OG metadata and redacts living anchors', () => {
+    const config = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_FAN' },
+      brand: { dynamicOg: true },
+      branches: [{ id: 'alder', label: 'Alder', surnames: ['Alder'] }],
+    });
+    const deceased: RawPerson = {
+      id: 'per_arthur',
+      slug: 'arthur-alder',
+      full_name: 'Arthur Alder',
+      given_name: 'Arthur',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1854',
+      death_edtf: '1931',
+      portrait_url: null,
+    };
+    const living: RawPerson = {
+      id: 'per_sidney',
+      slug: 'sidney-alder',
+      full_name: 'Sidney Alder',
+      given_name: 'Sidney',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'X',
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '1992',
+      death_edtf: '',
+      portrait_url: null,
+    };
+
+    const fanDeceased = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'tree', surface: 'fan', anchor: 'arthur-alder', branch: 'alder' },
+      anchorPerson: deceased,
+      referenceYear: 2026,
+    });
+    expect(fanDeceased.redacted).toBe(false);
+    expect(fanDeceased.title).toBe('Arthur Alder — Ancestor Fan Chart | Alder Family Archive');
+    expect(fanDeceased.description).toContain('Arthur Alder');
+    expect(fanDeceased.description).toContain('1854–1931');
+    expect(fanDeceased.imagePath).toBe('/og/tree.png?surface=fan&anchor=arthur-alder&branch=alder');
+
+    const fanLiving = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'tree', surface: 'fan', anchor: 'sidney-alder', branch: 'alder' },
+      anchorPerson: living,
+      referenceYear: 2026,
+    });
+    expect(fanLiving.redacted).toBe(true);
+    expect(fanLiving.title).toBe('Ancestor Fan Chart | Alder Family Archive');
+    expect(fanLiving.title).not.toContain('Sidney');
+    expect(fanLiving.imagePath).toBe('/og/tree.png?surface=fan');
+
+    const fanGeneric = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'tree', surface: 'fan' },
+      referenceYear: 2026,
+    });
+    expect(fanGeneric.redacted).toBe(false);
+    expect(fanGeneric.title).toBe('Ancestor Fan Chart | Alder Family Archive');
+    expect(fanGeneric.imagePath).toBe('/og/tree.png?surface=fan');
+  });
+
+  it('renders concentric-arc Fan Chart OG cards with portrait, monogram, and generic hub variants', () => {
+    const pngDataUri =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=';
+
+    const portraitSvg = renderOgCardSvg({
+      kicker: 'ALDER FAMILY ARCHIVE · ANCESTOR FAN CHART',
+      title: 'Arthur Alder',
+      subtitle: '1854–1931 · Ancestor Fan Chart',
+      fanChart: { initials: 'AA', portraitDataUri: pngDataUri },
+    });
+    expect(portraitSvg).toContain('width="1200" height="630"');
+    expect(portraitSvg).toContain('data-og-visual="fan-chart"');
+    expect(portraitSvg).toContain('id="kl-fan-focal-clip"');
+    expect(portraitSvg).toContain('<image href="data:image/png;base64,');
+
+    const monogramSvg = renderOgCardSvg({
+      kicker: 'ALDER FAMILY ARCHIVE · ANCESTOR FAN CHART',
+      title: 'Arthur Alder',
+      subtitle: '1854–1931 · Ancestor Fan Chart',
+      surface: 'navy',
+      fanChart: { initials: 'AA' },
+    });
+    expect(monogramSvg).toContain('data-og-visual="fan-chart"');
+    expect(monogramSvg).not.toContain('<image ');
+    expect(monogramSvg).toContain('>AA<');
+
+    const genericSvg = renderOgCardSvg({
+      kicker: 'ALDER FAMILY ARCHIVE',
+      title: 'Ancestor Fan Chart',
+      subtitle: 'Concentric ancestral lineage and family pedigree',
+      fanChart: {},
+    });
+    expect(genericSvg).toContain('data-og-visual="fan-chart"');
+    expect(genericSvg).not.toContain('<image ');
+  });
 });

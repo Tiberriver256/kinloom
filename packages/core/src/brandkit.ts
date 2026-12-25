@@ -10,6 +10,7 @@ import {
   KINLOOM_OG_DIMENSIONS,
   KINLOOM_PODCAST_ARTWORK_SIZE,
   normalizeHex,
+  type OgFanChartPanelOptions,
   type OgKinshipPortraitSlot,
   type RenderFaviconSvgOptions,
   relativeLuminance,
@@ -45,6 +46,7 @@ export {
   KINLOOM_ICON_SIZES,
   KINLOOM_OG_DIMENSIONS,
   KINLOOM_PODCAST_ARTWORK_SIZE,
+  type OgFanChartPanelOptions,
   type OgKinshipPortraitSlot,
   type RenderFaviconSvgOptions,
   relativeLuminance,
@@ -247,6 +249,8 @@ export type OgRouteDescriptor =
   | { readonly kind: 'places' }
   | {
       readonly kind: 'tree';
+      readonly surface?: 'fan' | undefined;
+      readonly anchor?: string | undefined;
       readonly focus?: string | undefined;
       readonly branch?: string | undefined;
     }
@@ -947,6 +951,7 @@ export function resolveRouteOgMetadata(options: {
   person?: RawPerson | null;
   place?: Place | null;
   focusPerson?: RawPerson | null;
+  anchorPerson?: RawPerson | null;
   fromPerson?: RawPerson | null;
   toPerson?: RawPerson | null;
   kinship?: OgKinshipMetadataInput | null;
@@ -1010,13 +1015,85 @@ export function resolveRouteOgMetadata(options: {
   }
 
   if (routeKind === 'tree') {
+    const isFan = descriptor?.kind === 'tree' && descriptor.surface === 'fan';
+    const anchorParam = descriptor?.kind === 'tree' ? descriptor.anchor?.trim() : undefined;
     const focusParam = descriptor?.kind === 'tree' ? descriptor.focus?.trim() : undefined;
     const allowedBranch =
       descriptor?.kind === 'tree' ? resolveAllowedOgBranch(descriptor.branch, options.siteConfig) : null;
     const focusPerson = options.focusPerson ?? options.person ?? null;
+    const anchorPerson = options.anchorPerson ?? null;
     const focusRedacted = Boolean(focusPerson && isOgPersonRedacted(focusPerson, privacy, referenceYear));
+    const anchorRedacted = Boolean(anchorPerson && isOgPersonRedacted(anchorPerson, privacy, referenceYear));
+    const anyRedacted = focusRedacted || anchorRedacted;
 
-    if (focusRedacted) {
+    if (isFan) {
+      if (anyRedacted) {
+        return {
+          title: `Ancestor Fan Chart | ${spec.title}`,
+          description: `Interactive ancestor fan chart for ${spec.title}.`,
+          imagePath: spec.dynamicOg
+            ? appendOgQueryParams('/og/tree.png', [['surface', 'fan']])
+            : spec.ogImagePath,
+          imageAlt: `Ancestor Fan Chart — ${spec.title}`,
+          ogType: 'website',
+          redacted: true,
+        };
+      }
+
+      const fanPerson = anchorPerson ?? focusPerson;
+      if (fanPerson) {
+        const displayName = fanPerson.full_name.trim() || 'Historical Person';
+        const lifespan = formatDeceasedLifespan(fanPerson);
+        const fanAnchorValue = anchorPerson
+          ? anchorParam || anchorPerson.slug || anchorPerson.id
+          : focusParam || fanPerson.slug || fanPerson.id;
+        const imagePath = spec.dynamicOg
+          ? appendOgQueryParams('/og/tree.png', [
+              ['surface', 'fan'],
+              ['anchor', fanAnchorValue],
+              ['branch', allowedBranch?.id],
+            ])
+          : spec.ogImagePath;
+        return {
+          title: `${displayName} — Ancestor Fan Chart | ${spec.title}`,
+          description: `Ancestor fan chart for ${displayName} (${lifespan}) in ${spec.title}.`,
+          imagePath,
+          imageAlt: `${displayName} — Ancestor Fan Chart — ${spec.title}`,
+          ogType: 'website',
+          redacted: false,
+        };
+      }
+
+      if (allowedBranch) {
+        const branchHeading = formatBranchHeading(allowedBranch.label);
+        return {
+          title: `${branchHeading} — Ancestor Fan Chart | ${spec.title}`,
+          description: `Interactive ancestor fan chart for the ${allowedBranch.label} branch in ${spec.title}.`,
+          imagePath: spec.dynamicOg
+            ? appendOgQueryParams('/og/tree.png', [
+                ['surface', 'fan'],
+                ['branch', allowedBranch.id],
+              ])
+            : spec.ogImagePath,
+          imageAlt: `${branchHeading} — Ancestor Fan Chart — ${spec.title}`,
+          ogType: 'website',
+          redacted: false,
+        };
+      }
+
+      return {
+        title: `Ancestor Fan Chart | ${spec.title}`,
+        description: `Interactive ancestor fan chart for ${spec.title}.`,
+        imagePath: spec.dynamicOg
+          ? appendOgQueryParams('/og/tree.png', [['surface', 'fan']])
+          : spec.ogImagePath,
+        imageAlt: `Ancestor Fan Chart — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+
+    if (anyRedacted) {
       return {
         title: `Family Tree | ${spec.title}`,
         description: `Interactive family tree for ${spec.title}.`,

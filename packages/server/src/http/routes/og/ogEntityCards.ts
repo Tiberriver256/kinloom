@@ -684,10 +684,15 @@ export async function resolveDynamicOgCardSvg(params: {
     case 'site':
       return { svg: renderSiteCardSvg(siteConfig), renderSvgWithoutVignette: null };
     case 'tree':
-      return {
-        svg: await renderTreeOgCardSvg({ siteConfig, repository, effectiveSearchParams, refYear }),
-        renderSvgWithoutVignette: null,
-      };
+      return renderTreeOgCardSvg({
+        siteConfig,
+        repository,
+        mediaStore,
+        effectiveSearchParams,
+        prefetchedFocusPerson: prefetched.focusPerson,
+        prefetchedAnchorPerson: prefetched.anchorPerson,
+        refYear,
+      });
     case 'map':
       return {
         svg: await renderMapOgCardSvg({ siteConfig, repository, effectiveSearchParams, refYear }),

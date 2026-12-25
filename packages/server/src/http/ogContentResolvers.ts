@@ -119,6 +119,15 @@ export function sanitizeOgBranchValue(
   return resolveAllowedOgBranch(cleaned, siteConfig)?.id;
 }
 
+export function sanitizeOgTreeSurface(
+  surfaceRaw: string | null | undefined,
+  viewRaw?: string | null | undefined
+): 'fan' | undefined {
+  const surface = sanitizeOgQueryValue(surfaceRaw)?.toLowerCase();
+  const view = sanitizeOgQueryValue(viewRaw)?.toLowerCase();
+  return surface === 'fan' || view === 'fan' ? 'fan' : undefined;
+}
+
 export function sanitizeOgEraValue(
   raw: string | null | undefined,
   siteConfig: Pick<KinloomSiteConfig, 'migrationEras'>

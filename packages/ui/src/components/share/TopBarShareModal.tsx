@@ -90,7 +90,39 @@ export function resolveSharePageContext(
     return { targetPath, pageTitle, shareKind: 'kinship', isLiving };
   }
   if (/^\/tree\/?$/.test(pathname)) {
-    return { targetPath, shareKind: 'tree', isLiving: false };
+    const params = new URLSearchParams(search);
+    const surfaceParam = params.get('surface')?.trim().toLowerCase();
+    const viewParam = params.get('view')?.trim().toLowerCase();
+    const isFan = surfaceParam === 'fan' || viewParam === 'fan';
+    const anchorParam = params.get('anchor')?.trim() ?? '';
+    const focusParam = params.get('focus')?.trim() ?? '';
+    const resolvePerson = (key: string): Person | undefined =>
+      key ? (peopleBySlug.get(key) ?? peopleById?.get(key)) : undefined;
+    const anchorPerson = resolvePerson(anchorParam);
+    const focusPerson = resolvePerson(focusParam);
+    const isLiving = Boolean(
+      anchorPerson?.is_living ||
+        focusPerson?.is_living ||
+        (anchorPerson && isRedactedLivingPlaceholder(anchorPerson)) ||
+        (focusPerson && isRedactedLivingPlaceholder(focusPerson))
+    );
+    if (isFan) {
+      const fanPerson = anchorPerson ?? focusPerson;
+      const pageTitle =
+        !isLiving && fanPerson
+          ? `${fanPerson.full_name} - ${KINLOOM_VOCABULARY.tree.fanPageTitleSuffix}`
+          : KINLOOM_VOCABULARY.tree.fanPageTitleSuffix;
+      return { targetPath, pageTitle, shareKind: 'tree', isLiving };
+    }
+    if (!isLiving && focusPerson) {
+      return {
+        targetPath,
+        pageTitle: `${focusPerson.full_name} - ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`,
+        shareKind: 'tree',
+        isLiving: false,
+      };
+    }
+    return { targetPath, shareKind: 'tree', isLiving };
   }
   if (/^\/map\/?$/.test(pathname)) {
     return { targetPath, shareKind: 'map', isLiving: false };

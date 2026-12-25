@@ -64,6 +64,7 @@ export const KINLOOM_VOCABULARY = {
   },
   tree: {
     pageTitleSuffix: 'Family Tree',
+    fanPageTitleSuffix: 'Ancestor Fan Chart',
     loading: 'Loading family tree…',
     toolbarAria: 'Family tree view controls',
     branchSelectAria: 'Select family branch',
