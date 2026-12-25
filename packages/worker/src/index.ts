@@ -1,4 +1,5 @@
 import {
+  type AssetHandler,
   type AuthProvider,
   type Clock,
   type DiscussionStore,
@@ -53,6 +54,7 @@ import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
 import { D1DiscussionStore } from './adapters/d1/discussionStore.js';
 import { backfillMediaUrlReferences } from './adapters/d1/mediaUrlReferences.js';
 import { backfillPortraitMediaLinks } from './adapters/d1/portraitMediaLinks.js';
+import { backfillReadingSourceLinks } from './adapters/d1/readingSourceLinks.js';
 import {
   loadSiteRuntimeConfig,
   type PersistedWorkerRuntimeOptions,
@@ -352,6 +354,11 @@ export {
   backfillPortraitMediaLinks,
 } from './adapters/d1/portraitMediaLinks.js';
 export {
+  type BackfillReadingSourceLinksOptions,
+  type BackfillReadingSourceLinksResult,
+  backfillReadingSourceLinks,
+} from './adapters/d1/readingSourceLinks.js';
+export {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   loadSiteRuntimeConfig,
   type PersistedSiteRuntimeRecord,
@@ -520,12 +527,37 @@ function resolveHealthCheckOrigin(
 }
 
 const d1PluginSettingsStoreByDb = new WeakMap<D1Database, D1PluginSettingsStore>();
+const assetHandlerByBinding = new WeakMap<
+  object,
+  { readonly siteConfig: KinloomSiteConfig; readonly handler: AssetHandler }
+>();
 const MAX_PUBLIC_PODCAST_SEO_CACHE_ENTRIES_PER_DB = 16;
 const publicPodcastSeoEpisodesByDb = new WeakMap<D1Database, Map<string, CachedPublicPodcastSeoEpisodes>>();
 const BACKGROUND_BACKFILL_BATCH_SIZE = 500;
 const BACKGROUND_BACKFILL_MAX_BATCHES = 20;
 const mediaUrlRefsCatchupScheduledDbs = new WeakSet<D1Database>();
 const portraitMediaLinksCatchupScheduledDbs = new WeakSet<D1Database>();
+const readingSourceLinksCatchupScheduledDbs = new WeakSet<D1Database>();
+
+function getOrCreateCloudflareAssetHandler(
+  assets: KinloomWorkerEnv['ASSETS'],
+  siteConfig: KinloomSiteConfig
+): AssetHandler {
+  if (
+    assets !== undefined &&
+    assets !== null &&
+    (typeof assets === 'object' || typeof assets === 'function')
+  ) {
+    const cached = assetHandlerByBinding.get(assets);
+    if (cached && cached.siteConfig === siteConfig) {
+      return cached.handler;
+    }
+    const handler = createCloudflareAssetHandler(assets, { siteConfig });
+    assetHandlerByBinding.set(assets, { siteConfig, handler });
+    return handler;
+  }
+  return createCloudflareAssetHandler(assets, { siteConfig });
+}
 
 function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: ExecutionContext): void {
   if (!ctx || db === null || (typeof db !== 'object' && typeof db !== 'function')) {
@@ -539,7 +571,11 @@ function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: Exe
     !portraitMediaLinksCatchupScheduledDbs.has(db) &&
     getD1SchemaCapability(db, 'portraitMediaLinksTable') === true &&
     getD1SchemaCapability(db, 'portraitMediaLinks') !== true;
-  if (!runMediaRefs && !runPortraitLinks) {
+  const runReadingSourceLinks =
+    !readingSourceLinksCatchupScheduledDbs.has(db) &&
+    getD1SchemaCapability(db, 'readingSourceLinksTable') === true &&
+    getD1SchemaCapability(db, 'readingSourceLinks') !== true;
+  if (!runMediaRefs && !runPortraitLinks && !runReadingSourceLinks) {
     return;
   }
   if (runMediaRefs) {
@@ -547,6 +583,9 @@ function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: Exe
   }
   if (runPortraitLinks) {
     portraitMediaLinksCatchupScheduledDbs.add(db);
+  }
+  if (runReadingSourceLinks) {
+    readingSourceLinksCatchupScheduledDbs.add(db);
   }
   const nowIso = clock.nowIso();
   ctx.waitUntil(
@@ -571,6 +610,17 @@ function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: Exe
           });
         } catch {
           // Non-fatal: pre-0018 schemas or transient D1 errors fall back safely to legacy lookup.
+        }
+      }
+      if (runReadingSourceLinks) {
+        try {
+          await backfillReadingSourceLinks(db, {
+            batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+            maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
+            nowIso,
+          });
+        } catch {
+          // Non-fatal: pre-0022 schemas or transient D1 errors fall back safely to legacy lookup.
         }
       }
     })()
@@ -869,9 +919,7 @@ export function createCloudflareWorker(
               clientSecret: env.GOOGLE_CLIENT_SECRET,
             })
           : undefined);
-      const assetHandler = createCloudflareAssetHandler(env.ASSETS, {
-        siteConfig: options.siteConfig,
-      });
+      const assetHandler = getOrCreateCloudflareAssetHandler(env.ASSETS, options.siteConfig);
       const pronunciationGenerator = options.pronunciationGenerator;
       const pronunciationEnv =
         env.GEMINI_API_KEY ||
@@ -1011,6 +1059,15 @@ export function createCloudflareWorker(
         });
       } catch {
         // Non-fatal: pre-0018 schemas without portrait_media_links fall back safely to legacy lookup.
+      }
+      try {
+        await backfillReadingSourceLinks(env.DB, {
+          batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+          maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
+          nowIso: clock.nowIso(),
+        });
+      } catch {
+        // Non-fatal: pre-0022 schemas without reading_source_links fall back safely to legacy lookup.
       }
       await ensureRuntimeConfigSavedOnce(env, clock);
       const persistedRuntime =
@@ -1188,9 +1245,7 @@ export function createCloudflareWorker(
         });
         const mediaStore = new R2MediaStore(env.MEDIA_BUCKET);
         const emailSender = resolveDefaultEmailSender(options, env, clock);
-        const assetHandler = createCloudflareAssetHandler(env.ASSETS, {
-          siteConfig: options.siteConfig,
-        });
+        const assetHandler = getOrCreateCloudflareAssetHandler(env.ASSETS, options.siteConfig);
         const pluginDatabaseFactory = options.pluginDatabaseFactory ?? new D1PluginDatabaseFactory(env.DB);
         const pronunciationLexiconStore =
           options.pronunciationLexiconStore ?? new D1PronunciationLexiconStore(env.DB);

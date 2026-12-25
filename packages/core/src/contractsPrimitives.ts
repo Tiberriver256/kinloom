@@ -109,6 +109,18 @@ export interface ActiveKinshipEdgesResult {
 }
 
 /**
+ * Targeted lookup of active (non-deleted) `event`, `media`, and `narrative` rows linked to a
+ * reading document `sourceId` or `mappedEventIds`, alongside a fail-closed flag indicating whether
+ * any active `event` row in the store has a malformed payload.
+ * Raw store output (unfiltered for living-person privacy; callers must apply living-person redaction).
+ */
+export interface ReadingSourceLinkedEntitiesResult {
+  readonly head_revision_id: RevisionId;
+  readonly entities: readonly StoredEntityRow[];
+  readonly has_malformed_active_event: boolean;
+}
+
+/**
  * Lightweight projection of an active (non-deleted) `narrative` row linked to a person,
  * omitting `body_md` prose while retaining metadata required for privacy checks and revision tracking.
  * Raw store output (unfiltered for living-person privacy; callers must apply living-person redaction).

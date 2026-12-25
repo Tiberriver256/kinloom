@@ -78,6 +78,8 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(tableNames.has('media_url_references_meta')).toBe(true);
     expect(tableNames.has('portrait_media_links')).toBe(true);
     expect(tableNames.has('portrait_media_links_meta')).toBe(true);
+    expect(tableNames.has('reading_source_links')).toBe(true);
+    expect(tableNames.has('reading_source_links_meta')).toBe(true);
     expect(indexNames.has('idx_entities_active_slug')).toBe(true);
     expect(indexNames.has('idx_revisions_entity_history')).toBe(true);
     expect(indexNames.has('idx_kinship_active_edge')).toBe(true);
@@ -93,6 +95,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(indexNames.has('idx_media_url_references_dedupe')).toBe(true);
     expect(indexNames.has('idx_media_url_references_url')).toBe(true);
     expect(indexNames.has('idx_portrait_media_links_media')).toBe(true);
+    expect(indexNames.has('idx_reading_source_links_entity')).toBe(true);
     expect(indexNames.has('idx_discussion_comments_author_created')).toBe(true);
 
     // Fresh bootstrap must seed media_url_references_meta and portrait_media_links_meta with backfill_complete = 1
@@ -112,6 +115,16 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       )
       .first<{ id: number; backfilled_revision_id: number; backfill_complete: number }>();
     expect(seededPortraitMeta).toEqual({
+      id: 1,
+      backfilled_revision_id: 0,
+      backfill_complete: 1,
+    });
+    const seededReadingSourceMeta = await db
+      .prepare(
+        'SELECT id, backfilled_revision_id, backfill_complete FROM reading_source_links_meta WHERE id = 1'
+      )
+      .first<{ id: number; backfilled_revision_id: number; backfill_complete: number }>();
+    expect(seededReadingSourceMeta).toEqual({
       id: 1,
       backfilled_revision_id: 0,
       backfill_complete: 1,

@@ -329,8 +329,9 @@ export function buildOgCacheKey(params: {
   siteConfig: KinloomSiteConfig;
   effectiveSearchParams?: URLSearchParams | undefined;
   referenceYear?: number | undefined;
+  readingsVersion?: string | undefined;
 }): string {
-  const { parsed, headRev, siteConfig, effectiveSearchParams, referenceYear } = params;
+  const { parsed, headRev, siteConfig, effectiveSearchParams, referenceYear, readingsVersion } = params;
   const brandHash = computeOgBrandConfigHash(siteConfig);
   const routeSegment =
     parsed.kind === 'person' || parsed.kind === 'place' || parsed.kind === 'media'
@@ -342,7 +343,8 @@ export function buildOgCacheKey(params: {
     siteConfig.privacy.referenceYear === undefined && referenceYear !== undefined ? `-y${referenceYear}` : '';
   const queryHash = computeNormalizedOgQueryHash(parsed.kind, siteConfig, effectiveSearchParams);
   const querySuffix = queryHash ? `-${queryHash}` : '';
-  return `og/v1/${routeSegment}/r${headRev}-${brandHash}${yearSuffix}${querySuffix}.png`;
+  const readingsSuffix = readingsVersion ? `-rv${normalizeBoundedCacheSegment(readingsVersion)}` : '';
+  return `og/v1/${routeSegment}/r${headRev}-${brandHash}${yearSuffix}${querySuffix}${readingsSuffix}.png`;
 }
 
 export async function tryReadOgImageCache(
