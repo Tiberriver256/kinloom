@@ -556,4 +556,165 @@ describe('renderWeeklyDigestEmail', () => {
       /Invalid relative archive path/i
     );
   });
+
+  it('renders two-column framed 76px thumbnails with signed HTTPS URLs, descriptive alt text, dark-mode CSS, clean plain text, and graceful text-only fallback', () => {
+    const digest = makeDigest([
+      makeSection('addition', [
+        makeBullet({
+          id: 'photo-1',
+          kind: 'addition',
+          title: 'Added 1924 Homestead Photograph',
+          notes: 'Front porch gathering after the barn raising in October 1924.',
+          previewMedia: {
+            mediaId: 'm_homestead',
+            path: '/media/homestead-1924-thumb.jpg',
+            alt: '1924 Homestead Photograph',
+            targetPath: '/person/arthur-jones',
+          },
+        }),
+        makeBullet({
+          id: 'text-only-1',
+          kind: 'addition',
+          title: 'Added Census Record for 1930',
+          notes: 'Transcribed household listing for Maple Creek township.',
+        }),
+      ]),
+    ]);
+
+    const signedUrl =
+      'https://archive.example.org/api/plugins/weekly-digest/media-preview?token=signed-homestead-token';
+    const rendered = renderWeeklyDigestEmail(
+      digest,
+      makeOptions({
+        archiveMode: 'private',
+        resolvePreviewMediaUrl: (preview) =>
+          preview.path === '/media/homestead-1924-thumb.jpg' ? signedUrl : null,
+      })
+    );
+
+    expect(rendered.htmlBytes).toBeLessThan(WEEKLY_DIGEST_HTML_MAX_BYTES);
+    expect(rendered.html).toContain(
+      '.kl-thumb-frame{background-color:#2A2723 !important;border-color:#3A3630 !important;}'
+    );
+
+    const doc = parseDocument(rendered.html);
+    const photoRow = doc.querySelector('tr[data-digest-bullet="photo-1"]');
+    expect(photoRow?.getAttribute('data-digest-has-thumbnail')).toBe('true');
+
+    const img = photoRow?.querySelector('img');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src')).toBe(signedUrl);
+    expect(img?.getAttribute('alt')).toBe('1924 Homestead Photograph');
+    expect(img?.getAttribute('width')).toBe('76');
+    expect(img?.getAttribute('height')).toBe('76');
+
+    const thumbLink = photoRow?.querySelector('td.kl-thumb-frame a');
+    expect(thumbLink?.getAttribute('href')).toBe('https://archive.example.org/person/arthur-jones');
+
+    const textOnlyRow = doc.querySelector('tr[data-digest-bullet="text-only-1"]');
+    expect(textOnlyRow?.getAttribute('data-digest-has-thumbnail')).toBeNull();
+    expect(textOnlyRow?.querySelector('img')).toBeNull();
+
+    // Plain-text output stays clean with no raw image URLs or HTML markup
+    expect(rendered.text).not.toContain('media-preview');
+    expect(rendered.text).not.toContain('homestead-1924-thumb.jpg');
+    expect(rendered.text).not.toContain('<img');
+  });
+
+  it('caps inline thumbnails at 6 per digest prioritizing human additions and stories, and fails closed on private archives without a signed resolver', () => {
+    const makeThumbBullet = (
+      id: string,
+      kind: DigestSectionKind,
+      authorType: 'human' | 'agent' = 'human',
+      createdAt = '2026-12-03T12:00:00.000Z'
+    ) =>
+      makeBullet({
+        id,
+        kind,
+        authorType,
+        createdAt,
+        previewMedia: {
+          mediaId: `m_${id}`,
+          path: `/media/${id}.jpg`,
+          alt: `Photo ${id}`,
+          targetPath: `/person/sidney-jones-${id}`,
+        },
+      });
+
+    const digest = makeDigest([
+      makeSection('addition', [
+        makeThumbBullet('add-h1', 'addition', 'human', '2026-12-05T12:00:00.000Z'),
+        makeThumbBullet('add-h2', 'addition', 'human', '2026-12-04T12:00:00.000Z'),
+        makeThumbBullet('add-h3', 'addition', 'human', '2026-12-03T12:00:00.000Z'),
+        makeThumbBullet('add-a1', 'addition', 'agent', '2026-12-06T12:00:00.000Z'),
+      ]),
+      makeSection('story', [
+        makeThumbBullet('story-h1', 'story', 'human', '2026-12-05T12:00:00.000Z'),
+        makeThumbBullet('story-h2', 'story', 'human', '2026-12-04T12:00:00.000Z'),
+        makeThumbBullet('story-h3', 'story', 'human', '2026-12-03T12:00:00.000Z'),
+      ]),
+      makeSection('research', [makeThumbBullet('res-h1', 'research', 'human', '2026-12-06T12:00:00.000Z')]),
+      makeSection('fix', [makeThumbBullet('fix-h1', 'fix', 'human', '2026-12-06T12:00:00.000Z')]),
+    ]);
+
+    const rendered = renderWeeklyDigestEmail(
+      digest,
+      makeOptions({
+        archiveMode: 'private',
+        resolvePreviewMediaUrl: (p) =>
+          `https://archive.example.org/api/plugins/weekly-digest/media-preview?token=${encodeURIComponent(p.mediaId)}`,
+      })
+    );
+
+    const doc = parseDocument(rendered.html);
+    const thumbRows = [...doc.querySelectorAll('tr[data-digest-has-thumbnail="true"]')];
+    expect(thumbRows).toHaveLength(6);
+    const selectedIds = thumbRows.map((row) => row.getAttribute('data-digest-bullet'));
+    expect(selectedIds).toEqual(['add-h1', 'add-h2', 'add-h3', 'story-h1', 'story-h2', 'story-h3']);
+
+    // Private archive without resolvePreviewMediaUrl fails closed (emits zero <img> tags)
+    const privateNoResolver = renderWeeklyDigestEmail(digest, makeOptions({ archiveMode: 'private' }));
+    const privateDoc = parseDocument(privateNoResolver.html);
+    expect([...privateDoc.querySelectorAll('img')]).toHaveLength(0);
+
+    // Cross-origin or non-HTTPS resolver URLs are rejected fail-closed
+    const badResolver = renderWeeklyDigestEmail(
+      digest,
+      makeOptions({
+        archiveMode: 'private',
+        resolvePreviewMediaUrl: () => 'https://evil.example.net/steal.jpg',
+      })
+    );
+    expect([...parseDocument(badResolver.html).querySelectorAll('img')]).toHaveLength(0);
+  });
+
+  it('stays under the HTML byte ceiling when trimming bullets with thumbnails', () => {
+    const bullets = Array.from({ length: 5 }, (_, i) =>
+      makeBullet({
+        id: `trim-thumb-${i + 1}`,
+        kind: 'addition',
+        notes: 'A'.repeat(1200),
+        previewMedia: {
+          mediaId: `m_trim_${i + 1}`,
+          path: `/media/trim-${i + 1}.jpg`,
+          alt: `Trimmed photo ${i + 1}`,
+          targetPath: `/person/sidney-jones-${i + 1}`,
+        },
+      })
+    );
+    const digest = makeDigest([makeSection('addition', bullets)]);
+    const maxBytes = 10_000;
+    const rendered = renderWeeklyDigestEmail(
+      digest,
+      makeOptions({
+        archiveMode: 'private',
+        maxHtmlBytes: maxBytes,
+        resolvePreviewMediaUrl: (p) =>
+          `https://archive.example.org/api/plugins/weekly-digest/media-preview?token=${encodeURIComponent(p.mediaId)}`,
+      })
+    );
+
+    expect(rendered.htmlBytes).toBeLessThan(maxBytes);
+    expect(rendered.trimmedCount).toBeGreaterThan(0);
+  });
 });

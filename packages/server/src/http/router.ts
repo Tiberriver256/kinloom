@@ -281,6 +281,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     ports: config.ports,
     mode,
     sessionSecret: config.sessionSecret,
+    previousSessionSecret: config.previousSessionSecret,
   });
 
   const routeHandlers: readonly HttpRouteHandler[] = [

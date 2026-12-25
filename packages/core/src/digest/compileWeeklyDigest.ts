@@ -20,6 +20,8 @@ import {
 } from '../privacy/livingNameMatcher.js';
 import {
   escapeLivingNameRegExp,
+  extractRawEventMediaUrls,
+  normalizeMediaReferencePath,
   resolveEffectiveLiving,
   validateMediaForPrivacy,
 } from '../privacy/policy.js';
@@ -92,6 +94,16 @@ export interface DigestLinkedRecord {
   readonly path: string;
 }
 
+export interface DigestBulletPreviewMedia {
+  readonly mediaId: string;
+  /** Canonical relative archive media path (preferring `thumb_file` / `thumb_url` over full-resolution files). */
+  readonly path: string;
+  /** Privacy-checked descriptive alt text for email clients. */
+  readonly alt: string;
+  /** Target archive record path opened when tapping the thumbnail. */
+  readonly targetPath: string;
+}
+
 export interface DigestBullet {
   readonly id: string;
   readonly kind: DigestSectionKind;
@@ -106,6 +118,7 @@ export interface DigestBullet {
   readonly distinctPeopleCount: number;
   readonly linkedRecords: readonly DigestLinkedRecord[];
   readonly extraLinkedRecordCount: number;
+  readonly previewMedia?: DigestBulletPreviewMedia | null | undefined;
 }
 
 export interface DigestSection {
@@ -186,6 +199,41 @@ export interface CompiledWeeklyDigest {
 const FOLD_PUNCTUATION_RE = /['’‘`\-–—_/]+/g;
 const COMBINING_MARKS_RE = /\p{Mn}+/gu;
 const WHITESPACE_RE = /\s+/g;
+const SAFE_DIGEST_MEDIA_SEGMENT_RE = /^[a-zA-Z0-9._-]+$/;
+const SAFE_DIGEST_IMAGE_EXT_RE = /\.(?:jpe?g|png|webp|gif|avif)$/i;
+const SAFE_DIGEST_IMAGE_MIME_RE = /^image\/(?:jpeg|jpg|png|webp|gif|avif)$/i;
+
+function normalizeSafeDigestImagePath(raw: unknown, mimeType?: string | null): string | null {
+  const canonical = normalizeMediaReferencePath(raw);
+  if (!canonical) {
+    return null;
+  }
+  const rest = canonical.startsWith('/media/')
+    ? canonical.slice('/media/'.length)
+    : canonical.startsWith('/sources/')
+      ? canonical.slice('/sources/'.length)
+      : '';
+  if (!rest) {
+    return null;
+  }
+  const segments = rest.split('/');
+  if (segments.length === 0 || segments.length > 8) {
+    return null;
+  }
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..' || !SAFE_DIGEST_MEDIA_SEGMENT_RE.test(segment)) {
+      return null;
+    }
+  }
+  const normalizedMime = mimeType?.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (normalizedMime.length > 0) {
+    if (!SAFE_DIGEST_IMAGE_MIME_RE.test(normalizedMime)) {
+      return null;
+    }
+    return canonical;
+  }
+  return SAFE_DIGEST_IMAGE_EXT_RE.test(canonical) ? canonical : null;
+}
 
 const LINK_TYPE_PRIORITY: Readonly<Record<DigestLinkedRecord['entityType'], number>> = {
   person: 0,
@@ -650,9 +698,18 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
 
   // 1. Compute effective living people & build livingGuard
   const effectiveLivingPersonIds = new Set<string>();
+  const livingMediaPaths = new Set<string>();
+  const addLivingMediaPath = (raw: unknown) => {
+    const normalized = normalizeMediaReferencePath(raw);
+    if (normalized) {
+      livingMediaPaths.add(normalized);
+    }
+  };
   for (const rawPerson of input.rawPeople) {
     if (resolveEffectiveLiving(rawPerson, input.siteConfig.privacy, input.referenceYear)) {
       effectiveLivingPersonIds.add(rawPerson.id);
+      addLivingMediaPath(rawPerson.portrait_url);
+      addLivingMediaPath(rawPerson.thumb_url);
     }
   }
   for (const bundlePerson of input.publicBundle.people) {
@@ -661,6 +718,8 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
       resolveEffectiveLiving(bundlePerson, input.siteConfig.privacy, input.referenceYear)
     ) {
       effectiveLivingPersonIds.add(bundlePerson.id);
+      addLivingMediaPath(bundlePerson.portrait_url);
+      addLivingMediaPath(bundlePerson.thumb_url);
     }
   }
 
@@ -675,13 +734,19 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
   // 2. Build pre-redaction event, narrative, and media maps for fail-closed living detection
   const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
   const effectiveLivingEventIds = new Set<string>();
-  const registerEvent = (ev: Pick<RawEvent, 'id' | 'participants'>) => {
+  const registerEvent = (
+    ev: Pick<RawEvent, 'id' | 'participants'> &
+      Partial<Pick<RawEvent, 'photo_url' | 'source_url' | 'sources'>>
+  ) => {
     const existing = eventsById.get(ev.id);
     if (!existing) {
       eventsById.set(ev.id, ev);
     }
     if (ev.participants.some((pt) => effectiveLivingPersonIds.has(pt.person_id))) {
       effectiveLivingEventIds.add(ev.id);
+      for (const url of extractRawEventMediaUrls(ev as unknown as Record<string, unknown>)) {
+        livingMediaPaths.add(url);
+      }
     }
   };
   for (const ev of input.rawEvents ?? []) {
@@ -744,6 +809,7 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
   }
 
   const mediaById = new Map<string, MediaItem>();
+  const mediaIdByNormalizedPath = new Map<string, string>();
   const effectiveLivingMediaIds = new Set<string>();
   const rawMediaStorageKeys = new Set<string>();
   const registerMedia = (m: MediaItem) => {
@@ -757,6 +823,18 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
     const check = validateMediaForPrivacy(m, effectiveLivingPersonIds, eventsById);
     if (!check.ok) {
       effectiveLivingMediaIds.add(m.id);
+      addLivingMediaPath(m.file);
+      addLivingMediaPath(m.thumb_file);
+      addLivingMediaPath(m.poster_url);
+    } else {
+      const thumbPath = normalizeMediaReferencePath(m.thumb_file);
+      const filePath = normalizeMediaReferencePath(m.file);
+      if (thumbPath && !mediaIdByNormalizedPath.has(thumbPath)) {
+        mediaIdByNormalizedPath.set(thumbPath, m.id);
+      }
+      if (filePath && !mediaIdByNormalizedPath.has(filePath)) {
+        mediaIdByNormalizedPath.set(filePath, m.id);
+      }
     }
   };
   for (const m of input.rawMedia ?? []) {
@@ -778,6 +856,11 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
         const check = validateMediaForPrivacy(mediaSlice, effectiveLivingPersonIds, eventsById);
         if (!check.ok) {
           effectiveLivingMediaIds.add(rev.entity_id);
+          if (payload) {
+            addLivingMediaPath(payload['file']);
+            addLivingMediaPath(payload['thumb_file']);
+            addLivingMediaPath(payload['poster_url']);
+          }
         }
       }
     }
@@ -786,6 +869,7 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
   // 3. Build current publicBundle presence set and public entity link lookup
   const currentBundleEntityKeys = new Set<string>();
   const publicLinkByKey = new Map<string, DigestLinkedRecord>();
+  const publicPersonById = new Map<string, (typeof input.publicBundle.people)[number]>();
 
   for (const p of input.publicBundle.people) {
     currentBundleEntityKeys.add(`person:${p.id}`);
@@ -795,6 +879,7 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
       p.full_name.trim().length > 0 &&
       p.full_name.trim().toLowerCase() !== 'living'
     ) {
+      publicPersonById.set(p.id, p);
       publicLinkByKey.set(`person:${p.id}`, {
         entityType: 'person',
         entityId: p.id,
@@ -932,9 +1017,12 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
         linkedRecords: DigestLinkedRecord[];
         extraLinkedRecordCount: number;
         distinctPeopleCount: number;
+        previewMedia: DigestBulletPreviewMedia | null;
       }
     | { ok: false } => {
     const touchedDeceasedPersonIds = new Set<string>();
+    const directMediaCandidateIds: string[] = [];
+    const directPersonCandidateIds: string[] = [];
     const linkedByKey = new Map<string, DigestLinkedRecord>();
     const extraTextSurfaces: string[] = [];
 
@@ -955,6 +1043,9 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
             return { ok: false };
           }
           touchedDeceasedPersonIds.add(rev.entity_id);
+          if (rev.action !== 'delete') {
+            directPersonCandidateIds.push(rev.entity_id);
+          }
           addPublicLink(`person:${rev.entity_id}`);
           break;
         }
@@ -998,6 +1089,9 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
         case 'media': {
           if (effectiveLivingMediaIds.has(rev.entity_id)) {
             return { ok: false };
+          }
+          if (rev.action !== 'delete') {
+            directMediaCandidateIds.push(rev.entity_id);
           }
           const storedMedia = mediaById.get(rev.entity_id);
           if (storedMedia) {
@@ -1071,28 +1165,111 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
       formatHumanAttribution(item.authorType, item.authorName, item.reviewerName),
     ];
 
-    for (const surface of surfacesToScan) {
+    const isSurfaceSafe = (surface: string): boolean => {
       if (livingGuard.matches(surface, guardOptions)) {
-        return { ok: false };
+        return false;
       }
       // Never leak raw kinship_edge IDs or R2 media storage keys in rendered text
       for (const kinId of rawKinshipEdgeIds) {
         if (kinId.length > 0 && surface.includes(kinId)) {
-          return { ok: false };
+          return false;
         }
       }
       for (const storageKey of rawMediaStorageKeys) {
         if (storageKey.length > 0 && surface.includes(storageKey)) {
-          return { ok: false };
+          return false;
         }
       }
+      return true;
+    };
+
+    for (const surface of surfacesToScan) {
+      if (!isSurfaceSafe(surface)) {
+        return { ok: false };
+      }
     }
+
+    const defaultTargetPath = sortedLinks[0]?.path ?? '/';
+
+    const resolveSafePreviewMedia = (): DigestBulletPreviewMedia | null => {
+      // 1. Prefer eligible deceased-only image media revisions (thumb_file over file)
+      for (const mediaId of directMediaCandidateIds) {
+        if (effectiveLivingMediaIds.has(mediaId) || deletedInWindowKeys.has(`media:${mediaId}`)) {
+          continue;
+        }
+        const media = mediaById.get(mediaId);
+        if (!media) {
+          continue;
+        }
+        if (!validateMediaForPrivacy(media, effectiveLivingPersonIds, eventsById).ok) {
+          continue;
+        }
+        const candidatePath =
+          normalizeSafeDigestImagePath(media.thumb_file) ??
+          normalizeSafeDigestImagePath(media.file, media.mime_type);
+        if (!candidatePath || livingMediaPaths.has(candidatePath)) {
+          continue;
+        }
+        const alt = media.caption.trim() || item.title.trim();
+        if (!alt || !isSurfaceSafe(alt)) {
+          continue;
+        }
+        const targetPath = defaultTargetPath;
+        if (!targetPath.startsWith('/') || !isSurfaceSafe(targetPath)) {
+          continue;
+        }
+        return {
+          mediaId: media.id,
+          path: candidatePath,
+          alt,
+          targetPath,
+        };
+      }
+
+      // 2. Fall back to eligible deceased ancestor portraits (direct person revisions first, then touched deceased)
+      const orderedPersonIds = [
+        ...directPersonCandidateIds,
+        ...[...touchedDeceasedPersonIds].filter((pid) => !directPersonCandidateIds.includes(pid)),
+      ];
+      for (const personId of orderedPersonIds) {
+        if (effectiveLivingPersonIds.has(personId) || deletedInWindowKeys.has(`person:${personId}`)) {
+          continue;
+        }
+        const person = publicPersonById.get(personId);
+        if (!person || person.is_living) {
+          continue;
+        }
+        const candidatePath =
+          normalizeSafeDigestImagePath(person.thumb_url) ?? normalizeSafeDigestImagePath(person.portrait_url);
+        if (!candidatePath || livingMediaPaths.has(candidatePath)) {
+          continue;
+        }
+        const matchedMediaId = mediaIdByNormalizedPath.get(candidatePath);
+        if (matchedMediaId && effectiveLivingMediaIds.has(matchedMediaId)) {
+          continue;
+        }
+        const alt = `Portrait of ${person.full_name.trim()}`;
+        const targetPath = sortedLinks[0]?.path ?? `/person/${person.slug}`;
+        if (!isSurfaceSafe(alt) || !targetPath.startsWith('/') || !isSurfaceSafe(targetPath)) {
+          continue;
+        }
+        return {
+          mediaId: matchedMediaId ?? `person:${person.id}`,
+          path: candidatePath,
+          alt,
+          targetPath,
+        };
+      }
+
+      return null;
+    };
 
     return {
       ok: true,
       linkedRecords: sortedLinks.slice(0, MAX_LINKED_RECORDS_PER_BULLET),
       extraLinkedRecordCount: Math.max(0, sortedLinks.length - MAX_LINKED_RECORDS_PER_BULLET),
       distinctPeopleCount: touchedDeceasedPersonIds.size,
+      previewMedia: resolveSafePreviewMedia(),
     };
   };
 
@@ -1425,6 +1602,7 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
       distinctPeopleCount: check.distinctPeopleCount,
       linkedRecords: check.linkedRecords,
       extraLinkedRecordCount: check.extraLinkedRecordCount,
+      ...(check.previewMedia ? { previewMedia: check.previewMedia } : {}),
     };
     clearedItems.push({
       bullet,

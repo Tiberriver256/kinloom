@@ -536,6 +536,11 @@ export interface KinloomServerPluginContext {
    * the host sessionSecret. Safe across Cloudflare Worker isolates.
    */
   readonly derivePluginSigningKey?: (purpose?: string) => Promise<string>;
+  /**
+   * Derives the corresponding domain-separated HMAC signing key from the host's previous
+   * sessionSecret during zero-downtime key rotation, when configured.
+   */
+  readonly derivePreviousPluginSigningKey?: (purpose?: string) => Promise<string>;
 }
 
 export interface KinloomServerPluginStatusContext {

@@ -26,6 +26,7 @@ import {
   type MediaItem,
   type Narrative,
   type NonKinshipEntityType,
+  normalizeMediaReferencePath,
   type PluginDatabasePort,
   type PluginSettingsSchema,
   type RawEvent,
@@ -34,6 +35,7 @@ import {
   type RevisionId,
 } from '@kinloom/core';
 import { loadActiveFeedEntities, resolveFeedReferenceYear } from '../services/feedHelpers.js';
+import { isMediaBlobLinkedToLiving } from '../services/mediaService.js';
 import {
   computeLocalIsoWeekKey,
   type DigestDeliveryProvider,
@@ -51,6 +53,13 @@ import {
   WEEKLY_DIGEST_PLUGIN_ID,
   WEEKLY_DIGEST_PLUGIN_MIGRATIONS,
 } from './weeklyDigest/migrations.js';
+import {
+  buildSignedDigestPreviewMediaUrl,
+  DIGEST_PREVIEW_MEDIA_ROUTE_PATH,
+  DIGEST_PREVIEW_MEDIA_SIGNING_PURPOSE,
+  parseSafeDigestPreviewMediaPath,
+  verifyDigestPreviewMediaToken,
+} from './weeklyDigest/previewMediaToken.js';
 import { sendResendEmailBatch } from './weeklyDigest/resendSender.js';
 import { verifyResendWebhook } from './weeklyDigest/resendWebhook.js';
 import { type DigestRunRow, SqlWeeklyDigestStore, type WeeklyDigestStore } from './weeklyDigest/store.js';
@@ -163,6 +172,51 @@ const UNSUB_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy':
     "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 };
+
+const PREVIEW_MEDIA_ERROR_HEADERS: Readonly<Record<string, string>> = {
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow',
+};
+
+const SAFE_PREVIEW_IMAGE_CONTENT_TYPES: ReadonlySet<string> = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+function normalizeContentType(raw: string | undefined | null): string {
+  return raw?.split(';')[0]?.trim().toLowerCase() ?? '';
+}
+
+async function isMediaPathReferencedByActiveRecord(
+  ports: Pick<KinloomServerPorts, 'repository'>,
+  canonicalPath: string
+): Promise<boolean> {
+  const loaded = await loadActiveFeedEntities(ports.repository, ['media', 'person']);
+  for (const row of loaded.entities) {
+    if (row.entity_type === 'media') {
+      if (
+        normalizeMediaReferencePath(row.data['file']) === canonicalPath ||
+        normalizeMediaReferencePath(row.data['thumb_file']) === canonicalPath
+      ) {
+        return true;
+      }
+    } else if (row.entity_type === 'person') {
+      if (
+        normalizeMediaReferencePath(row.data['portrait_url']) === canonicalPath ||
+        normalizeMediaReferencePath(row.data['thumb_url']) === canonicalPath
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 const MAX_PUBLIC_DIGEST_BODY_BYTES = 8 * 1024;
 
@@ -830,6 +884,157 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     };
   }
 
+  async function resolvePreviewMediaSecrets(
+    settings: Awaited<ReturnType<typeof loadSettings>>,
+    derivePluginSigningKey?: ((purpose?: string) => Promise<string>) | undefined,
+    derivePreviousPluginSigningKey?: ((purpose?: string) => Promise<string>) | undefined
+  ): Promise<{ readonly primarySecret: string | null; readonly previousSecret: string | null }> {
+    const derivedPrimary =
+      typeof derivePluginSigningKey === 'function'
+        ? (await derivePluginSigningKey(DIGEST_PREVIEW_MEDIA_SIGNING_PURPOSE)) || null
+        : null;
+    const derivedPrevious =
+      typeof derivePreviousPluginSigningKey === 'function'
+        ? (await derivePreviousPluginSigningKey(DIGEST_PREVIEW_MEDIA_SIGNING_PURPOSE)) || null
+        : null;
+    return {
+      primarySecret: derivedPrimary || settings.hmacPrimary,
+      previousSecret: derivedPrevious || settings.hmacPrev,
+    };
+  }
+
+  async function handlePreviewMediaRequest(
+    ctx: KinloomServerPluginContext,
+    method: 'GET' | 'HEAD'
+  ): Promise<Response> {
+    const settings = await loadSettings(ctx.ports, ctx.derivePluginSigningKey);
+    const { primarySecret, previousSecret } = await resolvePreviewMediaSecrets(
+      settings,
+      ctx.derivePluginSigningKey,
+      ctx.derivePreviousPluginSigningKey
+    );
+    if (!primarySecret) {
+      return jsonResp(
+        { error: { code: 'SERVICE_UNAVAILABLE', message: 'Preview signing key is not configured' } },
+        503,
+        { ...PREVIEW_MEDIA_ERROR_HEADERS }
+      );
+    }
+
+    const ip = ctx.request.headers.get('cf-connecting-ip') ?? 'unknown';
+    const nowMs = ctx.ports.clock.now().getTime();
+    if (invalidTokenLimiter.isBlocked(ip, nowMs)) {
+      return jsonResp({ error: { code: 'RATE_LIMITED', message: 'Too many invalid attempts' } }, 429, {
+        ...PREVIEW_MEDIA_ERROR_HEADERS,
+      });
+    }
+
+    const url = new URL(ctx.request.url);
+    const token = url.searchParams.get('token') ?? '';
+    const expectedOrigin = options.siteOrigin ?? url.origin;
+    const verified = await verifyDigestPreviewMediaToken({
+      token,
+      expectedOrigin,
+      primarySecret,
+      previousSecret,
+      nowUnixSeconds: Math.floor(nowMs / 1000),
+    });
+    if (!verified.ok) {
+      invalidTokenLimiter.recordFailure(ip, nowMs);
+      return jsonResp({ error: { code: verified.code, message: 'Invalid or expired preview token' } }, 403, {
+        ...PREVIEW_MEDIA_ERROR_HEADERS,
+      });
+    }
+
+    const parsedPath = parseSafeDigestPreviewMediaPath(verified.claims.mediaPath);
+    if (!parsedPath) {
+      return jsonResp({ error: { code: 'INVALID_MEDIA_PATH', message: 'Invalid media path' } }, 403, {
+        ...PREVIEW_MEDIA_ERROR_HEADERS,
+      });
+    }
+
+    // Fail-closed live living-person privacy verification on every request
+    const linkedToLiving = await isMediaBlobLinkedToLiving(ctx.ports.repository, parsedPath.canonicalPath);
+    if (linkedToLiving) {
+      return jsonResp(
+        { error: { code: 'LIVING_MEDIA_FORBIDDEN', message: 'Media is not available for digest preview' } },
+        403,
+        { ...PREVIEW_MEDIA_ERROR_HEADERS }
+      );
+    }
+
+    // Reject deleted or unreferenced records even when content-addressed blobs remain in storage
+    const stillActive = await isMediaPathReferencedByActiveRecord(ctx.ports, parsedPath.canonicalPath);
+    if (!stillActive) {
+      return jsonResp({ error: { code: 'NOT_FOUND', message: 'Media record was not found' } }, 404, {
+        ...PREVIEW_MEDIA_ERROR_HEADERS,
+      });
+    }
+
+    const storeKey = `${parsedPath.prefix}/${parsedPath.key}`;
+    if (method === 'HEAD') {
+      const head = await ctx.ports.mediaStore.head(storeKey);
+      if (!head.exists) {
+        return jsonResp({ error: { code: 'NOT_FOUND', message: 'Media object was not found' } }, 404, {
+          ...PREVIEW_MEDIA_ERROR_HEADERS,
+        });
+      }
+      const mime = normalizeContentType(head.contentType);
+      if (!SAFE_PREVIEW_IMAGE_CONTENT_TYPES.has(mime)) {
+        return jsonResp(
+          { error: { code: 'FORBIDDEN', message: 'Unsupported media type for digest preview' } },
+          403,
+          { ...PREVIEW_MEDIA_ERROR_HEADERS }
+        );
+      }
+      const headers = new Headers({
+        'content-type': mime,
+        'cache-control': 'private, max-age=3600',
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
+        'x-robots-tag': 'noindex, nofollow',
+      });
+      if (head.sizeBytes !== undefined) {
+        headers.set('content-length', String(head.sizeBytes));
+      }
+      if (head.etag) {
+        headers.set('etag', head.etag);
+      }
+      return new Response(null, { status: 200, headers });
+    }
+
+    const object = await ctx.ports.mediaStore.get(storeKey);
+    if (!object) {
+      return jsonResp({ error: { code: 'NOT_FOUND', message: 'Media object was not found' } }, 404, {
+        ...PREVIEW_MEDIA_ERROR_HEADERS,
+      });
+    }
+    const mime = normalizeContentType(object.contentType);
+    if (!SAFE_PREVIEW_IMAGE_CONTENT_TYPES.has(mime)) {
+      if (typeof object.body?.cancel === 'function') {
+        void object.body.cancel().catch(() => undefined);
+      }
+      return jsonResp(
+        { error: { code: 'FORBIDDEN', message: 'Unsupported media type for digest preview' } },
+        403,
+        { ...PREVIEW_MEDIA_ERROR_HEADERS }
+      );
+    }
+
+    const headers = new Headers({
+      'content-type': mime,
+      'content-length': String(object.sizeBytes),
+      'cache-control': 'private, max-age=3600',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'x-robots-tag': 'noindex, nofollow',
+    });
+    if (object.etag) {
+      headers.set('etag', object.etag);
+    }
+    return new Response(object.body, { status: 200, headers });
+  }
+
   async function compileLiveDigest(
     ports: KinloomServerPorts,
     siteConfig: KinloomSiteConfig,
@@ -840,9 +1045,11 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       readonly windowEnd: string;
       readonly triggerKind: 'scheduled' | 'manual' | 'manual_force';
       readonly skipCompileWhenNoRevisions?: boolean;
+      readonly derivePluginSigningKey?: ((purpose?: string) => Promise<string>) | undefined;
+      readonly siteOriginOverride?: string | undefined;
     }
   ) {
-    const settings = await loadSettings(ports);
+    const settings = await loadSettings(ports, params.derivePluginSigningKey);
     const listed = await ports.repository.listRevisions({
       from: params.windowStart,
       to: params.windowEnd,
@@ -865,7 +1072,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     }
 
     const referenceYear = resolveFeedReferenceYear(siteConfig, ports.clock);
-    const siteOrigin = options.siteOrigin ?? 'https://archive.example.org';
+    const siteOrigin = params.siteOriginOverride ?? options.siteOrigin ?? 'https://archive.example.org';
 
     if (listed.items.length === 0) {
       const quietContext = await loadQuietWeekMilestoneContext(ports, siteConfig, referenceYear);
@@ -916,6 +1123,34 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       previouslyIncludedBatchIds,
     });
 
+    const { primarySecret: previewSigningSecret } = await resolvePreviewMediaSecrets(
+      settings,
+      params.derivePluginSigningKey
+    );
+    const signedPreviewUrls = new Map<string, string>();
+    if (previewSigningSecret && isValidHttpsOrigin(siteOrigin)) {
+      const issuedAtUnix = Math.floor(ports.clock.now().getTime() / 1000);
+      for (const section of digest.sections) {
+        for (const bullet of section.bullets) {
+          const mediaPath = bullet.previewMedia?.path;
+          if (!mediaPath || signedPreviewUrls.has(mediaPath)) {
+            continue;
+          }
+          try {
+            const signedUrl = await buildSignedDigestPreviewMediaUrl({
+              siteOrigin,
+              mediaPath,
+              secret: previewSigningSecret,
+              issuedAtUnix,
+            });
+            signedPreviewUrls.set(mediaPath, signedUrl);
+          } catch {
+            // Fail closed if a media path is invalid
+          }
+        }
+      }
+    }
+
     const rendered = renderWeeklyDigestEmail(digest, {
       siteTitle: siteConfig.site.title,
       siteOrigin,
@@ -923,6 +1158,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       displayName: DISPLAY_NAME_PLACEHOLDER,
       unsubscribeUrl: UNSUBSCRIBE_URL_PLACEHOLDER,
       replyToEmail: settings.replyToEmail,
+      resolvePreviewMediaUrl: (preview) => signedPreviewUrls.get(preview.path) ?? null,
     });
 
     return { digest, rendered, settings };
@@ -1055,6 +1291,8 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           windowEnd: nowIso,
           triggerKind: 'scheduled',
           skipCompileWhenNoRevisions: true,
+          derivePluginSigningKey: ctx.derivePluginSigningKey,
+          siteOriginOverride: siteOrigin,
         }
       );
 
@@ -1172,6 +1410,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               windowStart,
               windowEnd: nowIso,
               triggerKind: 'manual',
+              derivePluginSigningKey: ctx.derivePluginSigningKey,
             }
           );
           return jsonResp({
@@ -1217,6 +1456,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               windowStart,
               windowEnd: nowIso,
               triggerKind: 'manual',
+              derivePluginSigningKey: ctx.derivePluginSigningKey,
             }
           );
 
@@ -1356,6 +1596,8 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               windowEnd: nowIso,
               triggerKind,
               skipCompileWhenNoRevisions: true,
+              derivePluginSigningKey: ctx.derivePluginSigningKey,
+              siteOriginOverride: siteOrigin,
             }
           );
 
@@ -2058,6 +2300,20 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           }
           return jsonResp({ ok: true, suppressed: result.suppression?.emails.length ?? 0 });
         },
+      },
+      {
+        method: 'GET',
+        pathPrefix: DIGEST_PREVIEW_MEDIA_ROUTE_PATH,
+        minRole: 'public',
+        csrfExempt: true,
+        handle: (ctx: KinloomServerPluginContext) => handlePreviewMediaRequest(ctx, 'GET'),
+      },
+      {
+        method: 'HEAD',
+        pathPrefix: DIGEST_PREVIEW_MEDIA_ROUTE_PATH,
+        minRole: 'public',
+        csrfExempt: true,
+        handle: (ctx: KinloomServerPluginContext) => handlePreviewMediaRequest(ctx, 'HEAD'),
       },
     ],
   };

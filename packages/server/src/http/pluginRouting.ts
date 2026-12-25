@@ -180,6 +180,7 @@ export interface PluginRouteDispatcherDeps {
   readonly ports: KinloomServerPorts;
   readonly mode: 'private' | 'public';
   readonly sessionSecret: string;
+  readonly previousSessionSecret?: string | undefined;
 }
 
 /**
@@ -187,7 +188,7 @@ export interface PluginRouteDispatcherDeps {
  * CSRF origin checks and role-based access control.
  */
 export function createPluginRouteDispatcher(deps: PluginRouteDispatcherDeps): HttpRouteHandler {
-  const { pluginRoutes, siteConfig, ports, mode, sessionSecret } = deps;
+  const { pluginRoutes, siteConfig, ports, mode, sessionSecret, previousSessionSecret } = deps;
 
   return async (ctx: HttpRequestContext): Promise<Response | null> => {
     const matchedPluginRoute = matchPluginRoute(pluginRoutes, ctx.method, ctx.pathname);
@@ -230,6 +231,11 @@ export function createPluginRouteDispatcher(deps: PluginRouteDispatcherDeps): Ht
       ports,
       mode,
       derivePluginSigningKey: createPluginSigningKeyDeriver(sessionSecret, pluginId),
+      ...(previousSessionSecret && previousSessionSecret.length > 0
+        ? {
+            derivePreviousPluginSigningKey: createPluginSigningKeyDeriver(previousSessionSecret, pluginId),
+          }
+        : {}),
       ...(pluginDb ? { pluginDb } : {}),
       ...(ctx.telemetry
         ? { emitSecurityEvent: (payload) => ctx.telemetry?.queueSecurityEvent(payload) }

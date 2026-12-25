@@ -2,6 +2,7 @@ import {
   type CompiledWeeklyDigest,
   DIGEST_SECTION_KINDS,
   type DigestBullet,
+  type DigestBulletPreviewMedia,
   type DigestLinkedRecord,
   type DigestSection,
   type DigestSectionKind,
@@ -28,6 +29,12 @@ export const DISPLAY_NAME_PLACEHOLDER = '{{DISPLAY_NAME}}';
 /** Default cap on visible upcoming milestones before folding remainder into an overflow summary. */
 export const MAX_VISIBLE_UPCOMING_MILESTONES = 10;
 
+/** Hard cap on inline framed thumbnails per digest email to stay well below the 80 KiB HTML limit. */
+export const MAX_DIGEST_THUMBNAILS = 6;
+
+/** Pixel width and height for inline archival bullet thumbnails. */
+export const DIGEST_THUMBNAIL_SIZE_PX = 76;
+
 export interface WeeklyDigestEmailRenderOptions {
   /** Canonical HTTPS archive origin (e.g. `https://archive.example.org`). */
   readonly siteOrigin: string;
@@ -43,6 +50,14 @@ export interface WeeklyDigestEmailRenderOptions {
   readonly replyToEmail?: string | null | undefined;
   /** Optional override for the HTML UTF-8 byte ceiling (defaults to `81_920`). */
   readonly maxHtmlBytes?: number | undefined;
+  /**
+   * Optional resolver returning a signed HTTPS preview image URL for an eligible bullet thumbnail.
+   * When omitted on `'private'` archives, thumbnails are omitted fail-closed so unauthenticated
+   * `/media/*` URLs are never emitted.
+   */
+  readonly resolvePreviewMediaUrl?:
+    | ((preview: DigestBulletPreviewMedia) => string | null | undefined)
+    | undefined;
 }
 
 export interface RenderedWeeklyDigestEmail {
@@ -306,7 +321,124 @@ function renderRelatedRecordsHtml(
   return `<p class="kl-muted" style="margin:6px 0 0 0;font-size:15px;line-height:1.8;mso-line-height-rule:exactly;color:#4E4A42;">Related: ${parts.join(' &middot; ')}</p>`;
 }
 
-function renderBulletHtml(bullet: DigestBullet, canonicalOrigin: string): string {
+function resolveSafePreviewImageUrl(params: {
+  readonly preview: DigestBulletPreviewMedia;
+  readonly canonicalOrigin: string;
+  readonly archiveMode: 'public' | 'private';
+  readonly resolvePreviewMediaUrl?:
+    | ((preview: DigestBulletPreviewMedia) => string | null | undefined)
+    | undefined;
+}): string | null {
+  const { preview, canonicalOrigin, archiveMode, resolvePreviewMediaUrl } = params;
+  if (resolvePreviewMediaUrl) {
+    const raw = resolvePreviewMediaUrl(preview)?.trim();
+    if (!raw) {
+      return null;
+    }
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:' || parsed.origin !== canonicalOrigin) {
+        return null;
+      }
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+  if (archiveMode !== 'public') {
+    return null;
+  }
+  try {
+    return resolveCanonicalPathUrl(canonicalOrigin, preview.path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ranks thumbnail-eligible bullets so human-authored additions and stories receive priority
+ * when capping inline thumbnails at `MAX_DIGEST_THUMBNAILS` (6).
+ */
+function compareThumbnailPriority(a: DigestBullet, b: DigestBullet): number {
+  const aHuman = a.authorType === 'human' ? 1 : 0;
+  const bHuman = b.authorType === 'human' ? 1 : 0;
+  if (aHuman !== bHuman) {
+    return bHuman - aHuman;
+  }
+  const sectionDiff = SECTION_PRIORITY[a.kind] - SECTION_PRIORITY[b.kind];
+  if (sectionDiff !== 0) {
+    return sectionDiff;
+  }
+  if (a.distinctPeopleCount !== b.distinctPeopleCount) {
+    return b.distinctPeopleCount - a.distinctPeopleCount;
+  }
+  if (a.createdAt !== b.createdAt) {
+    return b.createdAt > a.createdAt ? 1 : -1;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function selectBulletThumbnails(params: {
+  readonly sections: readonly MutableSection[];
+  readonly canonicalOrigin: string;
+  readonly archiveMode: 'public' | 'private';
+  readonly resolvePreviewMediaUrl?:
+    | ((preview: DigestBulletPreviewMedia) => string | null | undefined)
+    | undefined;
+}): ReadonlyMap<string, { readonly src: string; readonly alt: string; readonly targetHref: string }> {
+  const candidates: Array<{
+    readonly bullet: DigestBullet;
+    readonly src: string;
+    readonly alt: string;
+    readonly targetHref: string;
+  }> = [];
+
+  for (const section of params.sections) {
+    for (const bullet of section.bullets) {
+      const preview = bullet.previewMedia;
+      if (!preview) {
+        continue;
+      }
+      const src = resolveSafePreviewImageUrl({
+        preview,
+        canonicalOrigin: params.canonicalOrigin,
+        archiveMode: params.archiveMode,
+        resolvePreviewMediaUrl: params.resolvePreviewMediaUrl,
+      });
+      if (!src) {
+        continue;
+      }
+      let targetHref: string;
+      try {
+        targetHref = resolveCanonicalPathUrl(params.canonicalOrigin, preview.targetPath || '/');
+      } catch {
+        targetHref = resolveCanonicalPathUrl(params.canonicalOrigin, '/');
+      }
+      const alt = preview.alt.trim() || bullet.title.trim();
+      candidates.push({ bullet, src, alt, targetHref });
+    }
+  }
+
+  candidates.sort((a, b) => compareThumbnailPriority(a.bullet, b.bullet));
+  const selected = new Map<
+    string,
+    { readonly src: string; readonly alt: string; readonly targetHref: string }
+  >();
+  for (const item of candidates.slice(0, MAX_DIGEST_THUMBNAILS)) {
+    selected.set(item.bullet.id, {
+      src: item.src,
+      alt: item.alt,
+      targetHref: item.targetHref,
+    });
+  }
+  return selected;
+}
+
+function renderBulletHtml(
+  bullet: DigestBullet,
+  canonicalOrigin: string,
+  thumbnail?: { readonly src: string; readonly alt: string; readonly targetHref: string }
+): string {
   const notesHtml =
     bullet.notes && bullet.notes.trim().length > 0
       ? `<p class="kl-ink" style="margin:6px 0 0 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(bullet.notes.trim())}</p>`
@@ -316,24 +448,69 @@ function renderBulletHtml(bullet: DigestBullet, canonicalOrigin: string): string
     bullet.extraLinkedRecordCount,
     canonicalOrigin
   );
-  return [
-    `<tr data-digest-bullet="${escapeHtml(bullet.id)}">`,
-    '<td style="padding:0 0 18px 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">',
+  const textColumnHtml = [
     `<p class="kl-ink" style="margin:0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;font-weight:600;color:#23272E;">${escapeHtml(bullet.title)}</p>`,
     notesHtml,
     `<p class="kl-muted" style="margin:4px 0 0 0;font-size:15px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">&mdash; ${escapeHtml(bullet.attribution)}</p>`,
     relatedHtml,
+  ].join('');
+
+  if (thumbnail) {
+    const thumbSize = DIGEST_THUMBNAIL_SIZE_PX;
+    const frameWidth = thumbSize + 10;
+    const escapedSrc = escapeHtml(thumbnail.src);
+    const escapedAlt = escapeHtml(thumbnail.alt);
+    const escapedTargetHref = escapeHtml(thumbnail.targetHref);
+    return [
+      `<tr data-digest-bullet="${escapeHtml(bullet.id)}" data-digest-has-thumbnail="true">`,
+      '<td style="padding:0 0 18px 0;">',
+      '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">',
+      '<tr>',
+      `<td width="${frameWidth}" valign="top" style="width:${frameWidth}px;vertical-align:top;padding:0 16px 0 0;">`,
+      `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="${frameWidth}" style="width:${frameWidth}px;border-collapse:separate;">`,
+      '<tr>',
+      `<td class="kl-thumb-frame" style="padding:4px;background-color:#FFFFFF;border:1px solid #EAE1CE;border-radius:6px;line-height:0;font-size:0;">`,
+      `<a href="${escapedTargetHref}" style="display:block;text-decoration:none;border:0;">`,
+      `<img src="${escapedSrc}" alt="${escapedAlt}" width="${thumbSize}" height="${thumbSize}" style="display:block;width:${thumbSize}px;height:${thumbSize}px;object-fit:cover;border-radius:4px;border:0;outline:none;text-decoration:none;font-size:12px;line-height:1.3;color:#4E4A42;">`,
+      '</a>',
+      '</td>',
+      '</tr>',
+      '</table>',
+      '</td>',
+      '<td valign="top" style="vertical-align:top;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">',
+      textColumnHtml,
+      '</td>',
+      '</tr>',
+      '</table>',
+      '</td>',
+      '</tr>',
+    ].join('');
+  }
+
+  return [
+    `<tr data-digest-bullet="${escapeHtml(bullet.id)}">`,
+    '<td style="padding:0 0 18px 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">',
+    textColumnHtml,
     '</td>',
     '</tr>',
   ].join('');
 }
 
-function renderSectionHtml(section: MutableSection, canonicalOrigin: string): string {
+function renderSectionHtml(
+  section: MutableSection,
+  canonicalOrigin: string,
+  thumbnailsByBulletId: ReadonlyMap<
+    string,
+    { readonly src: string; readonly alt: string; readonly targetHref: string }
+  >
+): string {
   if (section.bullets.length === 0 && section.overflowCount === 0) {
     return '';
   }
 
-  const bulletsHtml = section.bullets.map((bullet) => renderBulletHtml(bullet, canonicalOrigin)).join('');
+  const bulletsHtml = section.bullets
+    .map((bullet) => renderBulletHtml(bullet, canonicalOrigin, thumbnailsByBulletId.get(bullet.id)))
+    .join('');
 
   const overflowHtml =
     section.overflowCount > 0 && section.overflowLabel && section.overflowPath
@@ -489,6 +666,9 @@ function renderEmailHtml(params: {
   readonly archiveMode: 'public' | 'private';
   readonly displayName: string | null;
   readonly unsubscribeTarget: string;
+  readonly resolvePreviewMediaUrl?:
+    | ((preview: DigestBulletPreviewMedia) => string | null | undefined)
+    | undefined;
 }): string {
   const {
     digest,
@@ -499,6 +679,7 @@ function renderEmailHtml(params: {
     archiveMode,
     displayName,
     unsubscribeTarget,
+    resolvePreviewMediaUrl,
   } = params;
 
   const archiveHomeUrl = resolveCanonicalPathUrl(canonicalOrigin, '/');
@@ -513,7 +694,15 @@ function renderEmailHtml(params: {
     ? `<p class="kl-ink" data-digest-salutation="true" style="margin:0 0 18px 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">Hi ${salutationNameHtml},</p>`
     : '';
 
-  const sectionsHtml = sections.map((section) => renderSectionHtml(section, canonicalOrigin)).join('');
+  const thumbnailsByBulletId = selectBulletThumbnails({
+    sections,
+    canonicalOrigin,
+    archiveMode,
+    resolvePreviewMediaUrl,
+  });
+  const sectionsHtml = sections
+    .map((section) => renderSectionHtml(section, canonicalOrigin, thumbnailsByBulletId))
+    .join('');
   const milestonesHtml = renderUpcomingMilestonesHtml(upcomingMilestones, canonicalOrigin);
 
   const privateNoteHtml =
@@ -678,6 +867,7 @@ export function renderWeeklyDigestEmail(
     archiveMode: options.archiveMode,
     displayName,
     unsubscribeTarget,
+    resolvePreviewMediaUrl: options.resolvePreviewMediaUrl,
   });
   let htmlBytes = utf8ByteLength(html);
 
@@ -706,6 +896,7 @@ export function renderWeeklyDigestEmail(
       archiveMode: options.archiveMode,
       displayName,
       unsubscribeTarget,
+      resolvePreviewMediaUrl: options.resolvePreviewMediaUrl,
     });
     htmlBytes = utf8ByteLength(html);
   }
