@@ -2949,7 +2949,7 @@ const UI_PLUGIN_SLOTS_COUNT_DOCS = [
   'docs/developers/plugin-authoring.md',
 ];
 const UI_PLUGIN_SLOT_COUNT_RE =
-  /\b(?:all\s+|each\s+of\s+the\s+|the\s+)?(\d+)\s+(?:named\s+)?(?:UI\s+)?(?:plugin\s+)?slots?(?:\s+names?)?\b/gi;
+  /\b(?:all|each\s+of\s+the)\s+(\d+)\s+(?:named\s+)?(?:UI\s+)?(?:plugin\s+)?slots?(?:\s+names?)?\b/gi;
 
 export function collectUiPluginSlotNames(rootDir = DEFAULT_ROOT) {
   const absPath = path.join(rootDir, UI_PLUGIN_SLOTS_SOURCE);
@@ -3003,14 +3003,18 @@ export function checkUiPluginSlotParity(
     }
 
     const lines = fs.readFileSync(absDocPath, 'utf8').split(/\r?\n/);
-    let inCodeFence = false;
+    let activeFence = null;
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
-      if (/^\s*(?:```|~~~)/.test(line)) {
-        inCodeFence = !inCodeFence;
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
         continue;
       }
-      if (inCodeFence) {
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
         continue;
       }
 

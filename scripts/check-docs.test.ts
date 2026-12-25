@@ -1687,6 +1687,13 @@ describe('scripts/check-docs.mjs', () => {
       'docs/developers/plugin-authoring.md': [
         '# Plugin authoring',
         'All 3 slots in `KinloomUiPluginSlots`: `indexHero`, `topBarAccountPreferences`, `adminSettings`.',
+        'A sample plugin wires 2 UI slots and uses 1 plugin slot.',
+        '````md',
+        '```ts',
+        '// Example snippet inside a 4-backtick fence',
+        '```',
+        'All 99 UI slots inside a nested 4-backtick fence should be ignored.',
+        '````',
       ].join('\n'),
     });
 
