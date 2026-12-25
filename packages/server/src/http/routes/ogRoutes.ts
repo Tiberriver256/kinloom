@@ -116,10 +116,36 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
 
   const cacheControl = isPrivateModeNonSite ? PRIVATE_OG_CACHE_CONTROL : PUBLIC_OG_CACHE_CONTROL;
   let canUseSharedCache = !isPrivateModeNonSite && Boolean(ogImageCache);
+  const effectiveRefYear = siteConfig.privacy.referenceYear ?? options.clock?.currentYear();
 
   let cacheKey: string | null = null;
   let cacheParsed: ParsedDynamicOgPath = parsed;
+  let cacheChecked = false;
   if (parsed.kind === 'media' && prefetched.media === undefined) {
+    let headRev: number | null = null;
+    let initialCacheKey: string | null = null;
+    if (canUseSharedCache && ogImageCache) {
+      headRev = repository.getHeadRevisionId ? await repository.getHeadRevisionId() : 0;
+      initialCacheKey = buildOgCacheKey({
+        parsed,
+        headRev,
+        siteConfig,
+        effectiveSearchParams,
+        referenceYear: effectiveRefYear,
+      });
+      const cached = await tryReadOgImageCache(ogImageCache, initialCacheKey, waitUntil);
+      cacheChecked = true;
+      if (cached) {
+        return buildPngResponse({
+          bytes: cached,
+          headOnly,
+          isSecure,
+          cacheControl,
+          cacheHeader: 'hit',
+        });
+      }
+    }
+
     const resolvedMedia = await resolveSafeMediaForOg({
       itemId: parsed.id,
       calloutParam: effectiveSearchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
@@ -144,18 +170,60 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       } else {
         effectiveSearchParams = undefined;
       }
+      if (canUseSharedCache && ogImageCache && headRev !== null) {
+        const canonicalCacheKey = buildOgCacheKey({
+          parsed: cacheParsed,
+          headRev,
+          siteConfig,
+          effectiveSearchParams,
+          referenceYear: effectiveRefYear,
+        });
+        cacheKey = canonicalCacheKey;
+        if (canonicalCacheKey !== initialCacheKey) {
+          const canonicalCached = await tryReadOgImageCache(ogImageCache, canonicalCacheKey, waitUntil);
+          if (canonicalCached) {
+            return buildPngResponse({
+              bytes: canonicalCached,
+              headOnly,
+              isSecure,
+              cacheControl,
+              cacheHeader: 'hit',
+            });
+          }
+        }
+      }
     } else {
       // Do not overwrite or pollute the shared `site` cache key on missing/redacted media IDs.
       prefetched = { ...prefetched, media: null, mediaVignetteCandidates: [] };
       canUseSharedCache = false;
       effectiveSearchParams = undefined;
+      cacheKey = null;
+      if (ogImageCache && headRev !== null) {
+        const siteCacheKey = buildOgCacheKey({
+          parsed: { kind: 'site', ext: parsed.ext },
+          headRev,
+          siteConfig,
+          referenceYear: effectiveRefYear,
+        });
+        if (siteCacheKey !== initialCacheKey) {
+          const siteCached = await tryReadOgImageCache(ogImageCache, siteCacheKey, waitUntil);
+          if (siteCached) {
+            return buildPngResponse({
+              bytes: siteCached,
+              headOnly,
+              isSecure,
+              cacheControl,
+              cacheHeader: 'hit',
+            });
+          }
+        }
+      }
     }
   } else if (parsed.kind === 'evidence' && prefetched.readingDocument === undefined) {
     const rawRead = effectiveSearchParams?.get('read');
     if (rawRead !== null && rawRead !== undefined && rawRead.trim().length > 0) {
       const readId = sanitizeOgReadingSourceId(rawRead);
       const readPage = readId ? sanitizeOgReadingPage(effectiveSearchParams?.get('page')) : undefined;
-      const refYear = siteConfig.privacy.referenceYear ?? options.clock?.currentYear();
       const resolvedReading = readId
         ? await resolveSafeReadingDocumentForOg({
             sourceId: readId,
@@ -164,7 +232,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
             origin,
             entityStore: repository,
             siteConfig,
-            referenceYear: refYear,
+            referenceYear: effectiveRefYear,
           })
         : { status: 'missing' as const };
       if (resolvedReading.status === 'ok') {
@@ -176,9 +244,15 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       }
     }
   }
-  if (canUseSharedCache && ogImageCache) {
+  if (canUseSharedCache && ogImageCache && !cacheChecked) {
     const headRev = repository.getHeadRevisionId ? await repository.getHeadRevisionId() : 0;
-    cacheKey = buildOgCacheKey({ parsed: cacheParsed, headRev, siteConfig, effectiveSearchParams });
+    cacheKey = buildOgCacheKey({
+      parsed: cacheParsed,
+      headRev,
+      siteConfig,
+      effectiveSearchParams,
+      referenceYear: effectiveRefYear,
+    });
     const cached = await tryReadOgImageCache(ogImageCache, cacheKey, waitUntil);
     if (cached) {
       return buildPngResponse({

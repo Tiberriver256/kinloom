@@ -44,8 +44,10 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
   Partial<
     Pick<
       EntityReadStore,
-      | 'getEntityBySlug'
+      | 'findMediaUrlsLinkedToLiving'
       | 'getEntitiesBatch'
+      | 'getEntitiesBySlugsBatch'
+      | 'getEntityBySlug'
       | 'getHeadRevisionId'
       | 'getLivingPersonIds'
       | 'isMediaUrlLinkedToLiving'

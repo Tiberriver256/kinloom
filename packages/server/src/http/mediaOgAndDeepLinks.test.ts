@@ -1,8 +1,11 @@
 import {
   type AssetHandler,
+  asRevisionId,
+  entitySlugLookupCompositeKey,
   type MediaItem,
   parseKinloomConfig,
   type RawPerson,
+  type StoredEntityRow,
   toEntityPayload,
 } from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,6 +15,7 @@ import { sha256Hex } from '../crypto.js';
 import { InMemoryRecipesRepository } from '../plugins/recipes/inMemoryRecipesRepository.js';
 import { createRecipesServerPlugin } from '../plugins/recipes/serverPlugin.js';
 import { resolveInvitePreviewDestination } from './invitePreviewDestination.js';
+import type { OgEntityStore } from './ogContentResolvers.js';
 import { resolveSafeMediaForOg } from './ogMediaResolver.js';
 import { createKinloomServer } from './router.js';
 import { handleDynamicOgRequest } from './routes/ogRoutes.js';
@@ -626,5 +630,422 @@ describe('media deep links, dynamic /og/media cards, ?og= keys, and invite previ
     });
     expect(missingCacheRes?.status).toBe(200);
     expect(cachePut).not.toHaveBeenCalled();
+  });
+
+  it('serves warm public /og/media/:id.png cache hits with at most one getHeadRevisionId query and zero entity or privacy queries', async () => {
+    const { server, ports, origin } = await seedFixtureArchive({ authMode: 'public' });
+
+    const coldRes = await server.fetch(new Request(`${origin}/og/media/m-letter-1892.png`));
+    expect(coldRes.status).toBe(200);
+    expect(coldRes.headers.get('x-kinloom-og-cache')).toBe('miss');
+
+    const headRevSpy = vi.spyOn(ports.repository, 'getHeadRevisionId');
+    const getEntitySpy = vi.spyOn(ports.repository, 'getEntity');
+    const getLivingSpy = vi.spyOn(ports.repository, 'getLivingPersonIds');
+    const getSlugsBatchSpy = vi.spyOn(ports.repository, 'getEntitiesBySlugsBatch');
+    const findMediaUrlsSpy = vi.fn(async () => new Set<string>());
+    Object.assign(ports.repository, { findMediaUrlsLinkedToLiving: findMediaUrlsSpy });
+
+    const warmRes = await server.fetch(new Request(`${origin}/og/media/m-letter-1892.png`));
+    expect(warmRes.status).toBe(200);
+    expect(warmRes.headers.get('x-kinloom-og-cache')).toBe('hit');
+    expect(headRevSpy).toHaveBeenCalledTimes(1);
+    expect(getEntitySpy).not.toHaveBeenCalled();
+    expect(getLivingSpy).not.toHaveBeenCalled();
+    expect(getSlugsBatchSpy).not.toHaveBeenCalled();
+    expect(findMediaUrlsSpy).not.toHaveBeenCalled();
+  });
+
+  it('re-checks and writes only the canonical cache key for unrecognized callout params and reuses cached site cards on redacted media', async () => {
+    const { ports, siteConfig, origin } = await seedFixtureArchive({ authMode: 'public' });
+    const cacheEntries = new Map<string, Uint8Array>();
+    const cacheGet = vi.fn(async (key: string) => {
+      const hit = cacheEntries.get(key);
+      return hit ? new Uint8Array(hit) : null;
+    });
+    const cachePut = vi.fn(async (key: string, bytes: Uint8Array) => {
+      cacheEntries.set(key, new Uint8Array(bytes));
+    });
+    const rasterizeSvgToPng = vi.fn(async () => TINY_PNG_BYTES);
+
+    const bogusColdRes = await handleDynamicOgRequest({
+      pathname: '/og/media/m-letter-1892.png',
+      searchParams: new URLSearchParams({ callout: 'bogus' }),
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin,
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: { get: cacheGet, put: cachePut },
+      ogImageRasterizer: { rasterizeSvgToPng },
+      clock: ports.clock,
+    });
+    expect(bogusColdRes?.status).toBe(200);
+    expect(bogusColdRes?.headers.get('x-kinloom-og-cache')).toBe('miss');
+    expect(rasterizeSvgToPng).toHaveBeenCalledTimes(1);
+    expect(cachePut).toHaveBeenCalledTimes(1);
+    const writtenKeys = [...cacheEntries.keys()];
+    expect(writtenKeys).toHaveLength(1);
+    expect(writtenKeys[0]).toMatch(/^og\/v1\/media\/m-letter-1892\/r\d+-[0-9a-f]+\.png$/);
+    expect(writtenKeys[0]).not.toContain('-q-');
+
+    // Second request with a different bogus callout misses raw key, then hits canonical media key without rasterizing.
+    const bogusWarmRes = await handleDynamicOgRequest({
+      pathname: '/og/media/m-letter-1892.png',
+      searchParams: new URLSearchParams({ callout: 'another-bogus' }),
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin,
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: { get: cacheGet, put: cachePut },
+      ogImageRasterizer: { rasterizeSvgToPng },
+      clock: ports.clock,
+    });
+    expect(bogusWarmRes?.status).toBe(200);
+    expect(bogusWarmRes?.headers.get('x-kinloom-og-cache')).toBe('hit');
+    expect(rasterizeSvgToPng).toHaveBeenCalledTimes(1);
+    expect(cachePut).toHaveBeenCalledTimes(1);
+
+    // Warm the shared site card, then request a living-linked media item: hits site card without writing under /media/:id.
+    const siteWarmRes = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin,
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: { get: cacheGet, put: cachePut },
+      ogImageRasterizer: { rasterizeSvgToPng },
+      clock: ports.clock,
+    });
+    expect(siteWarmRes?.status).toBe(200);
+    expect(rasterizeSvgToPng).toHaveBeenCalledTimes(2);
+    expect(cachePut).toHaveBeenCalledTimes(2);
+
+    const livingRes = await handleDynamicOgRequest({
+      pathname: '/og/media/m-living-pic.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin,
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: { get: cacheGet, put: cachePut },
+      ogImageRasterizer: { rasterizeSvgToPng },
+      clock: ports.clock,
+    });
+    expect(livingRes?.status).toBe(200);
+    expect(livingRes?.headers.get('x-kinloom-og-cache')).toBe('hit');
+    expect(rasterizeSvgToPng).toHaveBeenCalledTimes(2);
+    expect(cachePut).toHaveBeenCalledTimes(2);
+    expect([...cacheEntries.keys()].some((key) => key.includes('m-living-pic'))).toBe(false);
+  });
+
+  it('invalidates cached public /og/media/:id.png when a photo is updated to tag a living person and rolls over across calendar years', async () => {
+    const { server, ports, capturedSvgs, ogImageCache, origin } = await seedFixtureArchive({
+      authMode: 'public',
+    });
+
+    const firstRes = await server.fetch(new Request(`${origin}/og/media/m-letter-1892.png`));
+    expect(firstRes.status).toBe(200);
+    expect(firstRes.headers.get('x-kinloom-og-cache')).toBe('miss');
+
+    const secondRes = await server.fetch(new Request(`${origin}/og/media/m-letter-1892.png`));
+    expect(secondRes.status).toBe(200);
+    expect(secondRes.headers.get('x-kinloom-og-cache')).toBe('hit');
+
+    const existingMedia = await ports.repository.getEntity('media', 'm-letter-1892');
+    expect(existingMedia).not.toBeNull();
+    const currentMediaData = existingMedia && 'data' in existingMedia ? existingMedia.data : {};
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'editor@example.test', author_name: 'Sam Birch', author_type: 'human' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'media',
+          entity_id: 'm-letter-1892',
+          slug: null,
+          action: 'update',
+          expected_parent_revision_id: existingMedia?.current_revision_id ?? null,
+          summary: 'Tag living descendant on photo',
+          has_primary_source: true,
+          before_json: currentMediaData,
+          after_json: {
+            ...currentMediaData,
+            person_ids: ['p-clara', 'p-jordan'],
+          },
+        },
+      ],
+    });
+
+    const cacheSizeBefore = ogImageCache.size;
+    const afterUpdateRes = await server.fetch(new Request(`${origin}/og/media/m-letter-1892.png`));
+    expect(afterUpdateRes.status).toBe(200);
+    expect(afterUpdateRes.headers.get('x-kinloom-og-cache')).toBe('bypass');
+    const redactedSvg = capturedSvgs.at(-1) ?? '';
+    expect(redactedSvg).not.toContain('Letter from Portland');
+    expect(redactedSvg).not.toContain('data:image/');
+    expect(ogImageCache.size).toBe(cacheSizeBefore);
+
+    // Calendar-year rollover guardrail: when privacy.referenceYear is unset, advancing the year invalidates cache keys.
+    const dynamicYearConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        footerCredit: 'Built with Kinloom',
+      },
+      theme: { accent: '#2F5245' },
+      brand: { dynamicOg: true },
+      privacy: {
+        livingCutoffYears: 101,
+      },
+    });
+    const yearCache = new InMemoryOgImageCache();
+    let currentYear = 2026;
+    const rollingClock = {
+      now: () => new Date(`${currentYear}-06-01T12:00:00.000Z`),
+      nowIso: () => `${currentYear}-06-01T12:00:00.000Z`,
+      currentYear: () => currentYear,
+    };
+    const year2026Res = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin,
+      siteConfig: dynamicYearConfig,
+      repository: ports.repository,
+      ogImageCache: yearCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+      clock: rollingClock,
+    });
+    expect(year2026Res?.headers.get('x-kinloom-og-cache')).toBe('miss');
+
+    currentYear = 2027;
+    const year2027Res = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin,
+      siteConfig: dynamicYearConfig,
+      repository: ports.repository,
+      ogImageCache: yearCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+      clock: rollingClock,
+    });
+    expect(year2027Res?.headers.get('x-kinloom-og-cache')).toBe('miss');
+    expect(yearCache.size).toBe(2);
+  });
+
+  it('batches 15 tagged non-living people and 3 media URLs into single D1 round-trips and parallelizes event + living-ID lookups', async () => {
+    const siteConfig = makeSiteConfig(true);
+    const taggedPersonIds = Array.from({ length: 15 }, (_, idx) => `p-ancestor-${idx + 1}`);
+    const personRows = new Map<string, StoredEntityRow>();
+    for (const pid of taggedPersonIds) {
+      const person: RawPerson = {
+        id: pid,
+        slug: pid,
+        full_name: `Ancestor ${pid}`,
+        given_name: 'Ancestor',
+        surname: pid,
+        alt_names: [],
+        sex: 'U',
+        birth_edtf: '1850',
+        death_edtf: '1920',
+        is_living: false,
+        lineage_group: 'ancestor',
+        branch: 'alder',
+        portrait_url: null,
+        has_primary_source: true,
+      };
+      personRows.set(pid, {
+        entity_type: 'person',
+        entity_id: pid,
+        slug: pid,
+        data: toEntityPayload(person),
+        current_revision_id: asRevisionId(1),
+        has_primary_source: true,
+        updated_at: '2026-01-01T00:00:00.000Z',
+        deleted_at: null,
+      });
+    }
+
+    const mediaItem: MediaItem = {
+      id: 'm-group-1895',
+      file: '/media/group-1895.jpg',
+      thumb_file: '/media/group-1895-thumb.jpg',
+      poster_url: '/media/group-1895-poster.jpg',
+      kind: 'family_photo',
+      caption: '1895 Homestead Gathering',
+      date_edtf: '1895',
+      person_id: taggedPersonIds[0],
+      person_ids: taggedPersonIds.slice(0, 10),
+      event_id: 'ev-gathering-1895',
+    };
+
+    const eventRow: StoredEntityRow = {
+      entity_type: 'event',
+      entity_id: 'ev-gathering-1895',
+      slug: null,
+      data: toEntityPayload({
+        id: 'ev-gathering-1895',
+        type: 'custom',
+        scope: 'family',
+        event_kind: 'point_event',
+        title: '1895 Homestead Gathering',
+        participants: taggedPersonIds
+          .slice(10)
+          .map((personId) => ({ person_id: personId, role: 'attendee' })),
+        date_edtf: '1895',
+        date_display: '1895',
+        time_min: 1895,
+        time_max: 1895,
+      }),
+      current_revision_id: asRevisionId(1),
+      has_primary_source: true,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      deleted_at: null,
+    };
+
+    const mediaRow: StoredEntityRow = {
+      entity_type: 'media',
+      entity_id: mediaItem.id,
+      slug: null,
+      data: toEntityPayload(mediaItem),
+      current_revision_id: asRevisionId(1),
+      has_primary_source: true,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      deleted_at: null,
+    };
+
+    // Track concurrent invocation of getEntity('event', ...) and getLivingPersonIds().
+    let eventInFlight = false;
+    let sawEventAndLivingInParallel = false;
+    let releaseEvent: (() => void) | null = null;
+    const eventGate = new Promise<void>((resolve) => {
+      releaseEvent = resolve;
+    });
+
+    const getEntity = vi.fn(async (entityType: string, entityId: string) => {
+      if (entityType === 'media' && entityId === mediaItem.id) {
+        return mediaRow;
+      }
+      if (entityType === 'event' && entityId === 'ev-gathering-1895') {
+        eventInFlight = true;
+        await eventGate;
+        eventInFlight = false;
+        return eventRow;
+      }
+      return null;
+    });
+
+    const getLivingPersonIds = vi.fn(async () => {
+      if (eventInFlight) {
+        sawEventAndLivingInParallel = true;
+      }
+      releaseEvent?.();
+      return new Set<string>(['p-living-unrelated']);
+    });
+
+    const getEntitiesBySlugsBatch = vi.fn(
+      async (
+        keys: readonly { readonly entityType: 'person' | 'place' | 'narrative'; readonly slugOrId: string }[]
+      ) => {
+        const result = new Map<string, StoredEntityRow | null>();
+        for (const key of keys) {
+          const composite = entitySlugLookupCompositeKey(key.entityType, key.slugOrId);
+          result.set(composite, personRows.get(key.slugOrId) ?? null);
+        }
+        return result;
+      }
+    );
+
+    const findMediaUrlsLinkedToLiving = vi.fn(async () => new Set<string>());
+    const getEntityBySlug = vi.fn(async () => null);
+    const isMediaUrlLinkedToLiving = vi.fn(async () => false);
+    const isMediaUrlLinkedToLivingPerson = vi.fn(async () => false);
+    const getEntitiesBatch = vi.fn(async () => new Map<string, StoredEntityRow | null>());
+
+    const batchStore: OgEntityStore = {
+      getEntity,
+      getEntityBySlug,
+      getEntitiesBySlugsBatch,
+      getEntitiesBatch,
+      getLivingPersonIds,
+      findMediaUrlsLinkedToLiving,
+      isMediaUrlLinkedToLiving,
+      isMediaUrlLinkedToLivingPerson,
+      getHeadRevisionId: async () => asRevisionId(7),
+    };
+
+    const resolved = await resolveSafeMediaForOg({
+      itemId: mediaItem.id,
+      entityStore: batchStore,
+      siteConfig,
+      mode: 'public',
+    });
+
+    expect(resolved.status).toBe('ok');
+    expect(sawEventAndLivingInParallel).toBe(true);
+    expect(getEntity).toHaveBeenCalledTimes(2);
+    expect(getEntity).toHaveBeenNthCalledWith(1, 'media', mediaItem.id);
+    expect(getEntity).toHaveBeenNthCalledWith(2, 'event', 'ev-gathering-1895');
+    expect(getLivingPersonIds).toHaveBeenCalledTimes(1);
+    expect(getEntitiesBySlugsBatch).toHaveBeenCalledTimes(1);
+    expect(getEntitiesBySlugsBatch.mock.calls[0]?.[0]).toHaveLength(15);
+    expect(findMediaUrlsLinkedToLiving).toHaveBeenCalledTimes(1);
+    expect(findMediaUrlsLinkedToLiving).toHaveBeenCalledWith(
+      ['/media/group-1895-thumb.jpg', '/media/group-1895.jpg', '/media/group-1895-poster.jpg'],
+      new Set(['p-living-unrelated'])
+    );
+    expect(getEntityBySlug).not.toHaveBeenCalled();
+    expect(isMediaUrlLinkedToLiving).not.toHaveBeenCalled();
+    expect(isMediaUrlLinkedToLivingPerson).not.toHaveBeenCalled();
+
+    // Verify findMediaUrlsLinkedToLiving redacts when any URL is linked to a living person.
+    findMediaUrlsLinkedToLiving.mockResolvedValueOnce(new Set(['/media/group-1895.jpg']));
+    const redactedByUrl = await resolveSafeMediaForOg({
+      itemId: mediaItem.id,
+      entityStore: batchStore,
+      siteConfig,
+      mode: 'public',
+    });
+    expect(redactedByUrl.status).toBe('redacted');
+
+    // Verify minimal-store fallback without batch methods still resolves safely.
+    const minimalStore: OgEntityStore = {
+      async getEntity(entityType, entityId) {
+        if (entityType === 'media' && entityId === mediaItem.id) return mediaRow;
+        if (entityType === 'event' && entityId === 'ev-gathering-1895') return eventRow;
+        if (entityType === 'person') return personRows.get(entityId) ?? null;
+        return null;
+      },
+      async getLivingPersonIds() {
+        return new Set<string>();
+      },
+    };
+    const fallbackResolved = await resolveSafeMediaForOg({
+      itemId: mediaItem.id,
+      entityStore: minimalStore,
+      siteConfig,
+      mode: 'public',
+    });
+    expect(fallbackResolved.status).toBe('ok');
   });
 });
