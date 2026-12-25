@@ -86,6 +86,18 @@ export const NARRATIVE_PLAYBACK_SPEEDS = [1, 1.25, 1.5] as const;
 
 const AUDIO_LOAD_ERROR_MESSAGE =
   'Audio narration could not be loaded. Check your connection or sign-in session and try again.';
+const MAX_SAFE_AUDIO_SEEK_SECONDS = 86_400;
+
+function clampAudioSeekSeconds(seconds: number, candidateDuration: number | null | undefined): number {
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return 0;
+  }
+  const max =
+    typeof candidateDuration === 'number' && Number.isFinite(candidateDuration) && candidateDuration > 0
+      ? Math.min(candidateDuration, MAX_SAFE_AUDIO_SEEK_SECONDS)
+      : MAX_SAFE_AUDIO_SEEK_SECONDS;
+  return Math.max(0, Math.min(seconds, max));
+}
 
 export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const archiveData = useContext(ArchiveDataContext);
@@ -189,8 +201,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
 
   const seek = useCallback(
     (seconds: number) => {
-      const max = duration > 0 ? duration : Number.POSITIVE_INFINITY;
-      const clamped = Math.max(0, Math.min(seconds, max));
+      const clamped = clampAudioSeekSeconds(seconds, duration);
       setCurrentTime(clamped);
       if (audioRef.current) {
         audioRef.current.currentTime = clamped;
@@ -202,8 +213,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
   const seekTrack = useCallback(
     (track: ActiveNarrativeAudioTrack, seconds: number, autoPlay = false) => {
       setPlaybackError(null);
-      const max = track.duration && track.duration > 0 ? track.duration : Number.POSITIVE_INFINITY;
-      const clamped = Math.max(0, Math.min(seconds, max));
+      const clamped = clampAudioSeekSeconds(seconds, track.duration);
       if (activeTrack?.narrativeId === track.narrativeId) {
         seek(clamped);
         if (autoPlay) {
@@ -356,8 +366,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
           if (pendingMetadataSeekRef.current !== null) {
             const rawTarget = pendingMetadataSeekRef.current;
             pendingMetadataSeekRef.current = null;
-            const max = Number.isFinite(d) && d > 0 ? d : Number.POSITIVE_INFINITY;
-            const clamped = Math.max(0, Math.min(rawTarget, max));
+            const clamped = clampAudioSeekSeconds(rawTarget, d);
             event.currentTarget.currentTime = clamped;
             setCurrentTime(clamped);
           }

@@ -251,10 +251,15 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
     setPageIdx,
   });
 
-  const currentDoc = useMemo(
-    () => (readings ? readings.documents[activeDocId] || orderedDocs[0] || null : null),
-    [readings, activeDocId, orderedDocs]
-  );
+  const currentDoc = useMemo(() => {
+    if (!readings) {
+      return null;
+    }
+    if (activeDocId) {
+      return readings.documents[activeDocId] ?? null;
+    }
+    return orderedDocs[0] ?? null;
+  }, [readings, activeDocId, orderedDocs]);
 
   const matchingPageIndices = useMemo(
     () => findMatchingPageIndices(currentDoc, searchTerm),

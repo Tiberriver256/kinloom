@@ -864,6 +864,34 @@ export function runArchitectureCheck(rootDir = ROOT_DIR) {
     /\bnew\s+(?:Weak)?(?:Map|Set)\s*<[^;\n]*\bPromise\s*</g,
     /\blet\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:\s*[^=\n;]*\bPromise\s*<[^=\n;]*\|\s*(?:null|undefined)\s*=\s*(?:null|undefined)\b/g,
   ];
+  const collectPromiseWrapperTypeNames = (masked) => {
+    const names = new Set();
+    const ifaceRe = /\b(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:=[^{;\n]*)?\{/g;
+    let m;
+    while ((m = ifaceRe.exec(masked)) !== null) {
+      const name = m[1];
+      let depth = 1;
+      let i = m.index + m[0].length;
+      while (i < masked.length && depth > 0) {
+        const ch = masked[i];
+        if (ch === '{') depth += 1;
+        else if (ch === '}') depth -= 1;
+        i += 1;
+      }
+      const body = masked.slice(m.index + m[0].length, i - 1);
+      // Match properties typed as Promise<...> while ignoring single- and multi-line method signatures.
+      const memberRe =
+        /(?:^|[;,\n])\s*(?:readonly\s+)?[A-Za-z_$][A-Za-z0-9_$]*\s*\??\s*:\s*(?:readonly\s+)?[^;,\n{}()]*\bPromise\s*</;
+      if (memberRe.test(body)) {
+        names.add(name);
+      }
+    }
+    const aliasRe = /\btype\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=[^;\n]*\bPromise\s*</g;
+    while ((m = aliasRe.exec(masked)) !== null) {
+      names.add(m[1]);
+    }
+    return names;
+  };
   for (const file of packageFiles) {
     if (!file.startsWith('packages/worker/src/') && !file.startsWith('packages/server/src/')) {
       continue;
@@ -879,6 +907,25 @@ export function runArchitectureCheck(rootDir = ROOT_DIR) {
           lineNumberAt(masked, m.index),
           'Do not cache or share Promises across Cloudflare Worker requests (triggers Error 1101); use synchronous state/value caches and independent per-request execution instead.'
         );
+      }
+    }
+    const wrapperTypes = collectPromiseWrapperTypeNames(masked);
+    if (wrapperTypes.size > 0) {
+      const escaped = [...wrapperTypes].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+      const wrapperPatterns = [
+        new RegExp(`\\bnew\\s+(?:Weak)?(?:Map|Set)\\s*<[^;\\n]*\\b(?:${escaped})\\b`, 'g'),
+        new RegExp(`\\blet\\s+[A-Za-z_$][A-Za-z0-9_$]*\\s*:\\s*[^=\\n;]*\\b(?:${escaped})\\b`, 'g'),
+      ];
+      for (const re of wrapperPatterns) {
+        let m;
+        while ((m = re.exec(masked)) !== null) {
+          addViolation(
+            'no-cross-request-promise-cache',
+            file,
+            lineNumberAt(masked, m.index),
+            'Do not cache or share wrapper objects containing Promise fields across Cloudflare Worker requests (triggers Error 1101); use synchronous state/value caches and independent per-request execution instead.'
+          );
+        }
       }
     }
   }

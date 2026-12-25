@@ -1036,10 +1036,22 @@ export function buildPodcastSeriesJsonLd(
       continue;
     }
     const epDescription = episode.description?.trim() || null;
-    const epUrl =
-      canonicalOrigin && episode.canonicalPath.trim()
-        ? `${canonicalOrigin}${episode.canonicalPath.startsWith('/') ? episode.canonicalPath : `/${episode.canonicalPath}`}`
-        : null;
+    let epUrl: string | null = null;
+    const rawCanonicalPath = episode.canonicalPath.trim();
+    if (canonicalOrigin && rawCanonicalPath) {
+      try {
+        const candidatePath = rawCanonicalPath.startsWith('/') ? rawCanonicalPath : `/${rawCanonicalPath}`;
+        const parsed = new URL(candidatePath, canonicalOrigin);
+        if (
+          parsed.origin === canonicalOrigin &&
+          (parsed.protocol === 'https:' || parsed.protocol === 'http:')
+        ) {
+          epUrl = parsed.toString();
+        }
+      } catch {
+        epUrl = null;
+      }
+    }
     const timeRequired = formatIsoDurationSeconds(episode.durationSeconds);
     const datePublished =
       episode.pubDateIso &&
@@ -1086,7 +1098,7 @@ export function buildPodcastSeriesJsonLd(
 export function buildBookJsonLd(options: BuildBookJsonLdOptions): Record<string, unknown> {
   const siteTitle =
     options.siteConfig?.brand?.title?.trim() || options.siteConfig?.site.title?.trim() || 'Family Archive';
-  const safeBook = options.book && options.book.edition !== 'private' ? options.book : null;
+  const safeBook = options.book?.edition === 'public' ? options.book : null;
   const name = safeBook?.name?.trim() || `${siteTitle} — Family Book`;
   const description = safeBook?.description?.trim() || `Archival family book editions for ${siteTitle}.`;
   const imageUrl = safeBook?.imageUrl?.trim() || options.imageUrl?.trim() || '';

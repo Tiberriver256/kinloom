@@ -54,6 +54,7 @@ export interface WeeklyDigestSendTestResult {
   readonly ok: boolean;
   readonly to: string;
   readonly messageId?: string | null | undefined;
+  readonly outcome?: string | null | undefined;
 }
 
 export interface WeeklyDigestSendNowInput {

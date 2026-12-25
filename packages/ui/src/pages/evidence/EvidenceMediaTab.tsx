@@ -14,6 +14,7 @@ import { TogglePillGroup, type TogglePillOption } from '../../components/ToggleP
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { isMediaItemLivingLinked } from '../../lib/lightboxUrlSync.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
@@ -201,7 +202,7 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
   onSetLightboxItem,
   onChangeCallout,
 }) => {
-  const { baseUrl: contextBaseUrl } = useArchiveData();
+  const { baseUrl: contextBaseUrl, bundle } = useArchiveData();
   const effectiveBase = baseUrl ?? contextBaseUrl;
 
   const sourceList = useMemo<readonly MediaItem[]>(() => {
@@ -276,6 +277,8 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
     [sourceList, effectiveBase, baseUrl, handleClose]
   );
 
+  const shareIsLiving = useMemo(() => isMediaItemLivingLinked(lightboxItem, bundle), [lightboxItem, bundle]);
+
   return (
     <ArchivalLightbox
       items={items}
@@ -284,6 +287,7 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
       onClose={handleClose}
       onChangeIndex={handleChangeIndex}
       onChangeCallout={onChangeCallout}
+      shareIsLiving={shareIsLiving}
       thumbnailsAriaLabel="Evidence gallery thumbnails"
     />
   );

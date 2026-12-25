@@ -1,9 +1,11 @@
 import {
   type ArchiveBundle,
+  compileLivingNamePattern,
   type KinloomSiteConfig,
   type Narrative,
   type Person,
   resolveEffectiveLiving,
+  scrubLivingNames,
 } from '@kinloom/core';
 import { initialsOf, resolveAssetUrl } from '../../components/Atoms.js';
 import {
@@ -17,6 +19,8 @@ import type {
   NarrativeAudioKind,
   NarrativeAudioTrackMeta,
 } from '../../context/NarrativeAudioContext.js';
+
+const MAX_AUDIO_DEEP_LINK_SECONDS = 86_400;
 
 export type { AudioShareOutcome };
 export { buildNarrativeAudioShareUrl, buildPodcastShowcaseUrl, shareOrCopyLink };
@@ -146,7 +150,7 @@ export function parseNarrativeAudioDeepLink(search: string): ParsedAudioDeepLink
   if (rawTime) {
     const parsed = Number(rawTime);
     if (Number.isFinite(parsed) && parsed > 0) {
-      timeSeconds = Math.floor(parsed);
+      timeSeconds = Math.min(Math.floor(parsed), MAX_AUDIO_DEEP_LINK_SECONDS);
     }
   }
   return { audio, timeSeconds };
@@ -157,7 +161,8 @@ export function parseNarrativeAudioDeepLink(search: string): ParsedAudioDeepLink
  *
  * Living-person privacy state: evaluates `resolveEffectiveLiving` on the subject person and every
  * person referenced in `narrative.person_ids`, returning `null` (fail-closed) if any linked person
- * is living.
+ * is missing, redacted, or living, if `narrative.kind === 'research_note'`, and scrubs living names
+ * from `narrative.title`.
  */
 export function resolveNarrativeAudioTrackFromBundle(params: {
   readonly bundle: ArchiveBundle | null | undefined;
@@ -174,7 +179,7 @@ export function resolveNarrativeAudioTrackFromBundle(params: {
   }
 
   const narrative = (bundle.narratives ?? []).find((item) => item.slug === target || item.id === target);
-  if (!narrative) {
+  if (!narrative || narrative.kind === 'research_note') {
     return null;
   }
 
@@ -186,20 +191,33 @@ export function resolveNarrativeAudioTrackFromBundle(params: {
   const privacy = siteConfig?.privacy;
   const peopleById = new Map(bundle.people.map((person) => [person.id, person]));
 
-  const subjectPerson = narrative.subject_person_id
-    ? peopleById.get(narrative.subject_person_id)
-    : narrative.person_ids.length === 1 && narrative.person_ids[0]
-      ? peopleById.get(narrative.person_ids[0])
-      : undefined;
-
-  if (isNarrativePersonLiving(subjectPerson, privacy)) {
+  const subjectPersonId =
+    narrative.subject_person_id ?? (narrative.person_ids.length === 1 ? narrative.person_ids[0] : undefined);
+  const subjectPerson = subjectPersonId ? peopleById.get(subjectPersonId) : undefined;
+  // Fail closed when a referenced subject person is missing or redacted from the bundle.
+  if (subjectPersonId && !subjectPerson) {
+    return null;
+  }
+  if (subjectPerson && isNarrativePersonLiving(subjectPerson, privacy)) {
     return null;
   }
   for (const personId of narrative.person_ids) {
     const linked = peopleById.get(personId);
-    if (isNarrativePersonLiving(linked, privacy)) {
+    if (!linked || isNarrativePersonLiving(linked, privacy)) {
       return null;
     }
+  }
+
+  const livingNames = bundle.people
+    .filter((person) => isNarrativePersonLiving(person, privacy))
+    .map((person) => person.full_name)
+    .filter((name) => name.trim().length > 0 && name.trim().toLowerCase() !== 'living');
+  const livingPattern = livingNames.length > 0 ? compileLivingNamePattern(livingNames) : null;
+  const scrubbedTitle = livingPattern
+    ? scrubLivingNames(narrative.title, livingPattern).trim()
+    : narrative.title;
+  if (!scrubbedTitle) {
+    return null;
   }
 
   const rawPortrait = subjectPerson ? (subjectPerson.thumb_url ?? subjectPerson.portrait_url ?? null) : null;
@@ -208,7 +226,7 @@ export function resolveNarrativeAudioTrackFromBundle(params: {
   return {
     narrativeId: narrative.id,
     narrativeSlug: narrative.slug,
-    narrativeTitle: narrative.title,
+    narrativeTitle: scrubbedTitle,
     narrativeKind: resolveNarrativeAudioKind(narrative, subjectPerson),
     customLabel: meta.label ?? null,
     personName: subjectPerson?.full_name ?? null,

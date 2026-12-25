@@ -8,7 +8,12 @@ import {
 } from '@kinloom/core';
 import type { ServerPrivacyDisclosure } from '../documentContributions.js';
 import type { HttpRouteHandler } from '../httpPrimitives.js';
-import type { OgEntityStore } from '../ogContentResolvers.js';
+import {
+  type OgEntityStore,
+  resolveSafeReadingDocumentForOg,
+  sanitizeOgReadingPage,
+  sanitizeOgReadingSourceId,
+} from '../ogContentResolvers.js';
 import { resolveSafeMediaForOg } from '../ogMediaResolver.js';
 import { OG_PREVIEW_QUERY_PARAM } from '../ogPreviewKey.js';
 import type {
@@ -110,7 +115,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
   }
 
   const cacheControl = isPrivateModeNonSite ? PRIVATE_OG_CACHE_CONTROL : PUBLIC_OG_CACHE_CONTROL;
-  const canUseSharedCache = !isPrivateModeNonSite && Boolean(ogImageCache);
+  let canUseSharedCache = !isPrivateModeNonSite && Boolean(ogImageCache);
 
   let cacheKey: string | null = null;
   let cacheParsed: ParsedDynamicOgPath = parsed;
@@ -140,9 +145,35 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         effectiveSearchParams = undefined;
       }
     } else {
+      // Do not overwrite or pollute the shared `site` cache key on missing/redacted media IDs.
       prefetched = { ...prefetched, media: null, mediaVignetteCandidates: [] };
-      cacheParsed = { kind: 'site', ext: parsed.ext };
+      canUseSharedCache = false;
       effectiveSearchParams = undefined;
+    }
+  } else if (parsed.kind === 'evidence' && prefetched.readingDocument === undefined) {
+    const rawRead = effectiveSearchParams?.get('read');
+    if (rawRead !== null && rawRead !== undefined && rawRead.trim().length > 0) {
+      const readId = sanitizeOgReadingSourceId(rawRead);
+      const readPage = readId ? sanitizeOgReadingPage(effectiveSearchParams?.get('page')) : undefined;
+      const refYear = siteConfig.privacy.referenceYear ?? options.clock?.currentYear();
+      const resolvedReading = readId
+        ? await resolveSafeReadingDocumentForOg({
+            sourceId: readId,
+            page: readPage,
+            assetHandler,
+            origin,
+            entityStore: repository,
+            siteConfig,
+            referenceYear: refYear,
+          })
+        : { status: 'missing' as const };
+      if (resolvedReading.status === 'ok') {
+        prefetched = { ...prefetched, readingDocument: resolvedReading.document };
+      } else {
+        // Skip shared cache writes when a requested `?read=` ID is missing or redacted.
+        prefetched = { ...prefetched, readingDocument: null };
+        canUseSharedCache = false;
+      }
     }
   }
   if (canUseSharedCache && ogImageCache) {

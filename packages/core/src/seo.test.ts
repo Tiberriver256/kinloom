@@ -1193,4 +1193,40 @@ describe('Schema.org Article JSON-LD builders', () => {
     });
     expect(emptyFallback['@type']).toBe('WebSite');
   });
+
+  it('rejects protocol-relative episode canonicalPaths in buildPodcastSeriesJsonLd and undefined editions in buildBookJsonLd', () => {
+    const siteConfig = makeSiteConfig('https://archive.example.com');
+    const podcastLd = buildRouteJsonLd({
+      siteConfig,
+      route: { kind: 'podcast' },
+      canonicalUrl: 'https://archive.example.com/podcast',
+      podcastEpisodes: [
+        {
+          title: 'Protocol-relative attempt',
+          canonicalPath: '//evil.example/phish',
+        },
+        {
+          title: 'Valid episode',
+          canonicalPath: '/person/clara-alder',
+        },
+      ],
+    });
+    const episodes = podcastLd['episode'] as Array<Record<string, unknown>>;
+    expect(episodes).toHaveLength(2);
+    expect(episodes[0]?.['url']).toBeUndefined();
+    expect(episodes[1]?.['url']).toBe('https://archive.example.com/person/clara-alder');
+
+    const undefEditionLd = buildBookJsonLd({
+      siteConfig,
+      canonicalUrl: 'https://archive.example.com/books',
+      book: {
+        name: 'Unmarked Edition Leak',
+        datePublished: '2026-12-10T12:00:00Z',
+        numberOfPages: 400,
+      },
+    });
+    expect(undefEditionLd['name']).not.toContain('Unmarked Edition Leak');
+    expect(undefEditionLd['datePublished']).toBeUndefined();
+    expect(undefEditionLd['numberOfPages']).toBeUndefined();
+  });
 });

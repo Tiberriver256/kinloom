@@ -133,12 +133,13 @@ async function collectEffectiveLivingIdsForMedia(params: {
   readonly entityStore: OgEntityStore;
   readonly siteConfig: KinloomSiteConfig;
   readonly refYear: number | undefined;
-}): Promise<Set<string>> {
+}): Promise<{ readonly ok: true; readonly livingIds: Set<string> } | { readonly ok: false }> {
   const { media, linkedEvent, entityStore, siteConfig, refYear } = params;
-  const baseLivingIds =
-    typeof entityStore.getLivingPersonIds === 'function'
-      ? await entityStore.getLivingPersonIds()
-      : new Set<string>();
+  // Fail closed when living-person state cannot be verified from the repository.
+  if (typeof entityStore.getLivingPersonIds !== 'function') {
+    return { ok: false };
+  }
+  const baseLivingIds = await entityStore.getLivingPersonIds();
   const effectiveLivingIds = new Set<string>(baseLivingIds);
 
   const referencedPersonIds = new Set<string>(getMediaPersonIds(media));
@@ -150,16 +151,23 @@ async function collectEffectiveLivingIdsForMedia(params: {
 
   for (const pid of referencedPersonIds) {
     if (effectiveLivingIds.has(pid)) {
-      continue;
+      return { ok: false };
     }
     const person = await lookupOgPersonEntity(entityStore, pid);
-    if (person && isOgPersonRedacted(person, siteConfig.privacy, refYear)) {
-      effectiveLivingIds.add(person.id);
-      effectiveLivingIds.add(pid);
+    // Fail closed when any referenced person ID is missing, deleted, or redacted.
+    if (!person || isOgPersonRedacted(person, siteConfig.privacy, refYear)) {
+      return { ok: false };
     }
   }
 
-  return effectiveLivingIds;
+  return { ok: true, livingIds: effectiveLivingIds };
+}
+
+function toCaseInsensitiveLivingPattern(pattern: RegExp | null): RegExp | null {
+  if (!pattern) {
+    return null;
+  }
+  return new RegExp(pattern.source, 'giu');
 }
 
 function containsLivingName(text: string | null | undefined, pattern: RegExp | null): boolean {
@@ -208,21 +216,27 @@ export async function resolveSafeMediaForOg(params: {
     let linkedEvent: RawEvent | null = null;
     if (media.event_id) {
       const eventRecord = await entityStore.getEntity('event', media.event_id);
-      if (eventRecord && !eventRecord.deleted_at) {
-        const parsedEvent = safeParseEntityPayload('event', storedRecordToEntityPayload(eventRecord));
-        if (parsedEvent.success) {
-          linkedEvent = parsedEvent.data;
-        }
+      if (!eventRecord || eventRecord.deleted_at) {
+        return { status: 'redacted' };
       }
+      const parsedEvent = safeParseEntityPayload('event', storedRecordToEntityPayload(eventRecord));
+      if (!parsedEvent.success) {
+        return { status: 'redacted' };
+      }
+      linkedEvent = parsedEvent.data;
     }
 
-    const effectiveLivingIds = await collectEffectiveLivingIdsForMedia({
+    const livingCheck = await collectEffectiveLivingIdsForMedia({
       media,
       linkedEvent,
       entityStore,
       siteConfig,
       refYear,
     });
+    if (!livingCheck.ok) {
+      return { status: 'redacted' };
+    }
+    const effectiveLivingIds = livingCheck.livingIds;
 
     const eventsById = linkedEvent
       ? new Map<string, Pick<RawEvent, 'id' | 'participants'>>([[linkedEvent.id, linkedEvent]])
@@ -242,14 +256,16 @@ export async function resolveSafeMediaForOg(params: {
     const matchedCallout = findMediaCalloutByKey(media.callouts, params.calloutParam);
 
     if (effectiveLivingIds.size > 0) {
-      const livingPattern = await compileLivingNamePatternFromStore(
+      const rawLivingPattern = await compileLivingNamePatternFromStore(
         entityStore,
         siteConfig,
         refYear ?? 0,
         effectiveLivingIds
       );
+      const livingPattern = toCaseInsensitiveLivingPattern(rawLivingPattern);
       if (
         containsLivingName(media.caption, livingPattern) ||
+        containsLivingName(media.provenance, livingPattern) ||
         containsLivingName(media.person_name, livingPattern) ||
         containsLivingName(matchedCallout?.callout.label, livingPattern) ||
         containsLivingName(matchedCallout?.callout.note, livingPattern)
@@ -291,6 +307,15 @@ export async function resolveSafeMediaForOg(params: {
     if (resolvedPluginMedia) {
       if (resolvedPluginMedia.attributedPersonRedacted) {
         return { status: 'redacted' };
+      }
+      if (resolvedPluginMedia.coverMediaKey) {
+        if (typeof entityStore.getLivingPersonIds !== 'function') {
+          return { status: 'redacted' };
+        }
+        const livingIds = await entityStore.getLivingPersonIds();
+        if (await isAnyMediaUrlLinkedToLiving([resolvedPluginMedia.coverMediaKey], entityStore, livingIds)) {
+          return { status: 'redacted' };
+        }
       }
       const ogMedia: OgMediaMetadataInput = {
         id: safeItemId,

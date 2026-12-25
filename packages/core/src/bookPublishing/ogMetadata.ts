@@ -139,7 +139,7 @@ export function buildBookOgAndJsonLdFromManifest(params: {
   readonly volume?: string | number | null | undefined;
 }): ResolvedBookManifestOgData | null {
   const { manifest, siteTitle, canonicalBooksUrl } = params;
-  if (manifest.edition === 'private' || manifest.artifacts.length === 0) {
+  if (manifest.edition !== 'public' || manifest.artifacts.length === 0) {
     return null;
   }
 

@@ -1097,7 +1097,7 @@ export async function resolveRouteHeadTagsBlock(params: {
       mode,
       clock,
     });
-    if (resolvedBook?.bookMetadata && resolvedBook.bookMetadata.edition !== 'private') {
+    if (resolvedBook?.bookMetadata?.edition === 'public') {
       book = resolvedBook.bookMetadata;
       bookJsonLd = resolvedBook.bookJsonLd ?? null;
       const maxBound =

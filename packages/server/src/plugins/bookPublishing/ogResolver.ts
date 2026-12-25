@@ -50,7 +50,7 @@ export async function resolveBookPublishingOgContent(
     throw err;
   }
 
-  if (!manifest || manifest.edition === 'private' || manifest.artifacts.length === 0) {
+  if (!manifest || manifest.edition !== 'public' || manifest.artifacts.length === 0) {
     return null;
   }
 
@@ -84,6 +84,10 @@ export async function resolveBookPublishingOgContent(
   const title = scrub(derived.bookJsonLd.name) || 'Family Book';
   const summary = scrub(derived.bookJsonLd.description) || null;
   const selectedVolumeTitle = scrub(derived.bookMetadata.selectedVolumeTitle) || null;
+  const scrubbedWorkExample = derived.bookJsonLd.workExample?.map((entry) => ({
+    ...entry,
+    name: scrub(entry.name) || `${title} — ${entry.format}`,
+  }));
 
   return {
     title,
@@ -98,6 +102,7 @@ export async function resolveBookPublishingOgContent(
       ...derived.bookJsonLd,
       name: title,
       ...(summary ? { description: summary } : {}),
+      ...(scrubbedWorkExample ? { workExample: scrubbedWorkExample } : {}),
     },
   };
 }

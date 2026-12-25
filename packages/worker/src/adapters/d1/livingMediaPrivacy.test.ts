@@ -1762,14 +1762,14 @@ describe('mediaUrlReferences pure helpers', () => {
   });
 });
 
-describe('D1EntityReadStore batched living-media checks and cold cache coalescing', () => {
+describe('D1EntityReadStore batched living-media checks and independent cold loads', () => {
   const isLivingFullSql = (sql: string): boolean =>
     sql.includes('FROM entities') &&
     sql.includes("entity_type = 'person'") &&
     sql.includes('deleted_at IS NULL') &&
     sql.includes('$.is_living');
 
-  it('coalesces concurrent cold getLivingPersonIds and isMediaUrlLinkedToLiving loads to 1 LIVING_FULL_SQL scan per isolate', async () => {
+  it('executes concurrent cold getLivingPersonIds and isMediaUrlLinkedToLiving loads independently without sharing a D1 Promise across requests', async () => {
     const mf = createMiniflareWorker({
       d1Databases: { DB: 'living-media-coalesce-db' },
     });
@@ -1873,16 +1873,16 @@ describe('D1EntityReadStore batched living-media checks and cold cache coalescin
         };
       };
 
-      // 8 concurrent cold getLivingPersonIds calls share 1 LIVING_FULL_SQL scan.
+      // 8 concurrent cold getLivingPersonIds calls must NOT share an in-flight D1 Promise (Cloudflare Error 1101 prevention).
       const tracker1 = makeColdTrackedDb();
       const coldRepo1 = createD1ArchiveRepository(tracker1.db, { clock });
       const livingSets = await Promise.all(Array.from({ length: 8 }, () => coldRepo1.getLivingPersonIds()));
-      expect(tracker1.getLivingFullExecutions()).toBe(1);
+      expect(tracker1.getLivingFullExecutions()).toBe(8);
       for (const s of livingSets) {
         expect([...s]).toEqual(['p_coal_liv']);
       }
 
-      // 8 concurrent cold isMediaUrlLinkedToLiving calls share 1 LIVING_FULL_SQL scan.
+      // 8 concurrent cold isMediaUrlLinkedToLiving calls execute independently without cross-request Promise sharing.
       const tracker2 = makeColdTrackedDb();
       const coldRepo2 = createD1ArchiveRepository(tracker2.db, { clock });
       const urls = [
@@ -1896,7 +1896,7 @@ describe('D1EntityReadStore batched living-media checks and cold cache coalescin
         '/media/coal-living.jpg',
       ];
       const checks = await Promise.all(urls.map((u) => coldRepo2.isMediaUrlLinkedToLiving!(u)));
-      expect(tracker2.getLivingFullExecutions()).toBe(1);
+      expect(tracker2.getLivingFullExecutions()).toBe(8);
       expect(checks).toEqual([true, false, false, false, false, false, false, true]);
     } finally {
       await mf.dispose();

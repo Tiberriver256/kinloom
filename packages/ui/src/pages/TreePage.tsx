@@ -46,6 +46,228 @@ function resolveTreeShareMetadata(
   return { isLiving, pageTitle };
 }
 
+function TreePageOverlays({
+  createPersonOpen,
+  wallPrintOpen,
+  bundle,
+  familyName,
+  baseUrl,
+  branches,
+  initialFocalPersonId,
+  onCloseCreatePerson,
+  onCloseWallPrint,
+}: {
+  readonly createPersonOpen: boolean;
+  readonly wallPrintOpen: boolean;
+  readonly bundle: NonNullable<ReturnType<typeof useArchiveData>['bundle']>;
+  readonly familyName: string;
+  readonly baseUrl: string;
+  readonly branches: ReturnType<typeof useArchiveData>['siteConfig']['branches'];
+  readonly initialFocalPersonId: string | null;
+  readonly onCloseCreatePerson: () => void;
+  readonly onCloseWallPrint: () => void;
+}) {
+  return (
+    <>
+      {createPersonOpen && (
+        <Suspense fallback={null}>
+          <CreateEntityModal open={createPersonOpen} defaultKind="person" onClose={onCloseCreatePerson} />
+        </Suspense>
+      )}
+      {wallPrintOpen && (
+        <Suspense fallback={null}>
+          <ArchivalWallPrintModal
+            open={wallPrintOpen}
+            bundle={bundle}
+            familyName={familyName}
+            baseUrl={baseUrl}
+            branches={branches}
+            initialFocalPersonId={initialFocalPersonId}
+            onClose={onCloseWallPrint}
+          />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
+function computeTreeSurfaceChangePatch(params: {
+  readonly nextSurface: ReturnType<typeof useTreeDerivedModel>['surface'];
+  readonly zoomPercent: number;
+  readonly resetDiagramZoom: () => void;
+  readonly selectedPerson: Person | null;
+  readonly activeAnchorPerson: Person | null;
+}) {
+  if (params.nextSurface === 'diagram' && params.zoomPercent < KINSHIP_LOOM_ZOOM_THRESHOLD) {
+    params.resetDiagramZoom();
+  }
+  const anchorSlug =
+    params.nextSurface === 'fan' && params.selectedPerson && !params.activeAnchorPerson
+      ? params.selectedPerson.slug
+      : undefined;
+  return { surface: params.nextSurface, ...(anchorSlug ? { anchorSlug } : {}) };
+}
+
+function TreeMainContent({
+  state,
+  bundle,
+  baseUrl,
+  placesById,
+  capabilities,
+  onboarding,
+  viewport,
+  interactions,
+  actions,
+  containerRef,
+  stageRef,
+  toolbarRef,
+  controlsRef,
+  minimapRef,
+  stageStyle,
+  mobileSearchOpen,
+  setMobileSearchOpen,
+  onOpenCreatePerson,
+  onOpenWallPrint,
+}: {
+  readonly state: ReturnType<typeof useTreeDerivedModel>;
+  readonly bundle: NonNullable<ReturnType<typeof useArchiveData>['bundle']>;
+  readonly baseUrl: string;
+  readonly placesById: ReturnType<typeof useArchiveData>['placesById'];
+  readonly capabilities: ReturnType<typeof useArchiveData>['capabilities'];
+  readonly onboarding: ReturnType<typeof useOptionalOnboarding>;
+  readonly viewport: ReturnType<typeof useTreeViewportTransform>;
+  readonly interactions: ReturnType<typeof useTreeCanvasInteractions>;
+  readonly actions: ReturnType<typeof useTreePageActions>;
+  readonly containerRef: React.RefObject<HTMLElement | null>;
+  readonly stageRef: React.RefObject<HTMLDivElement | null>;
+  readonly toolbarRef: React.RefObject<HTMLDivElement | null>;
+  readonly controlsRef: React.RefObject<HTMLDivElement | null>;
+  readonly minimapRef: React.RefObject<HTMLElement | null>;
+  readonly stageStyle: React.CSSProperties;
+  readonly mobileSearchOpen: boolean;
+  readonly setMobileSearchOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  readonly onOpenCreatePerson: () => void;
+  readonly onOpenWallPrint: () => void;
+}) {
+  const shareMeta = resolveTreeShareMetadata(state.selectedPerson, state.activeBranchLabel);
+  const isFanSurface = state.surface === 'fan';
+  const showBranchLabels = state.branchFilter === 'all' && state.populatedBranches.length > 1;
+
+  const handleSurfaceChange = (nextSurface: typeof state.surface) => {
+    const patch = computeTreeSurfaceChangePatch({
+      nextSurface,
+      zoomPercent: viewport.zoomPercent,
+      resetDiagramZoom: viewport.handleDiagramResetZoom,
+      selectedPerson: state.selectedPerson,
+      activeAnchorPerson: state.activeAnchorPerson,
+    });
+    state.commitTreeSearchParams(patch);
+    setMobileSearchOpen(false);
+  };
+
+  return (
+    <main
+      id="main-content"
+      ref={containerRef}
+      className={joinClasses(
+        cx(canvasSurfaceStyles, 'tree-page'),
+        cx(treePageStyles, `tree-page-${state.surface}`)
+      )}
+      data-surface={state.surface}
+      data-mode="full"
+      data-has-selection={state.selectedPerson ? 'true' : undefined}
+      onPointerDown={interactions.handlePointerDown}
+    >
+      <h1 className={cx(canvasSurfaceStyles, 'canvas-sr-heading')}>
+        {formatTreeLabelWithSuffix(state.activeBranchLabel, KINLOOM_VOCABULARY.tree.pageTitleSuffix)}
+      </h1>
+
+      <TreeToolbar
+        shellRef={toolbarRef}
+        populatedBranches={state.populatedBranches}
+        branchCounts={state.branchCounts}
+        branchFilter={state.branchFilter}
+        onBranchFilterChange={actions.handleBranchFilterChange}
+        surface={state.surface}
+        onSurfaceChange={handleSurfaceChange}
+        searchQuery={state.searchQuery}
+        onSearchQueryChange={state.setSearchQuery}
+        searchCandidates={state.searchCandidates}
+        onSelectSearchPerson={actions.handleFocusAndCenterPerson}
+        mobileSearchOpen={mobileSearchOpen}
+        onMobileSearchOpenChange={setMobileSearchOpen}
+        canEdit={capabilities.canEdit}
+        onAddPerson={onOpenCreatePerson}
+        onOpenWallPrint={onOpenWallPrint}
+        activeAnchor={state.fanFocalPerson}
+        anchorQuery={state.anchorQuery}
+        onAnchorQueryChange={state.setAnchorQuery}
+        anchorCandidates={state.anchorCandidates}
+        onSelectAnchor={actions.handleSelectAnchorPerson}
+        onResetAnchor={actions.handleResetAnchor}
+        sharePageTitle={shareMeta.pageTitle}
+        shareIsLiving={shareMeta.isLiving}
+      />
+
+      <TreeSurfaceViewport
+        surface={state.surface}
+        model={state.model}
+        diagramLayout={state.diagramLayout}
+        spotlight={state.spotlight}
+        selectedPersonId={state.selectedPerson?.id ?? null}
+        totalArchivePeople={bundle.people.length}
+        allPeople={bundle.people}
+        allKinship={bundle.kinship}
+        fanFocalPersonId={state.fanFocalPerson?.id ?? null}
+        branchFilter={state.branchFilter}
+        mode={state.mode}
+        maxGenerations={state.maxGenerations}
+        activeBranchLabel={state.activeBranchLabel}
+        branchLabelsById={state.branchLabelsById}
+        showBranchLabels={showBranchLabels}
+        personThumbMap={state.personThumbMap}
+        baseUrl={baseUrl}
+        canEdit={capabilities.canEdit}
+        onboarding={onboarding}
+        stageRef={stageRef}
+        minimapRef={minimapRef}
+        controlsRef={controlsRef}
+        stageStyle={stageStyle}
+        viewport={viewport}
+        onSelectPerson={actions.handleSelectPerson}
+        onChangeFanFocalPerson={actions.handleSelectAnchorPerson}
+        onToggleUnionSiblings={actions.handleToggleUnionSiblings}
+        onAddPerson={onOpenCreatePerson}
+        onShowFullTree={() =>
+          state.commitTreeSearchParams({ branch: 'all', mode: 'full', maxGenerations: null })
+        }
+      />
+
+      {state.selectedPerson && (
+        <TreeFocusDrawer
+          person={state.selectedPerson}
+          model={state.model}
+          spotlight={state.spotlight}
+          placesById={placesById}
+          thumbUrl={resolvePersonPortraitUrl(state.selectedPerson, state.personThumbMap)}
+          baseUrl={baseUrl}
+          surface={state.surface}
+          focusRequestSeq={actions.drawerFocusRequestSeq}
+          onSelectPerson={actions.handleFocusAndCenterPerson}
+          onClearFocus={actions.handleClearFocus}
+          activeAnchorPersonId={isFanSurface ? (state.fanFocalPerson?.id ?? null) : null}
+          onSetAnchorPerson={isFanSurface ? actions.handleSelectAnchorPerson : undefined}
+          onResetAnchor={isFanSurface ? actions.handleResetAnchor : undefined}
+        />
+      )}
+
+      <output className={'visually-hidden'} aria-live="polite">
+        {actions.liveAnnouncement}
+      </output>
+    </main>
+  );
+}
+
 export const TreePage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, placesById, capabilities, loading } = useArchiveData();
   const onboarding = useOptionalOnboarding();
@@ -105,156 +327,41 @@ export const TreePage: React.FC = () => {
     return <TreeLoadingSkeleton surface={state.surface} activeBranchLabel={state.activeBranchLabel} />;
   }
 
-  const shareMeta = resolveTreeShareMetadata(state.selectedPerson, state.activeBranchLabel);
-
   return (
     <div className={cx(treePageStyles, `tree-shell tree-shell-${state.surface}`)}>
       <ExplorerTopBar canvasChromeCollapsible={state.surface === 'diagram'} />
-      <main
-        id="main-content"
-        ref={containerRef}
-        className={joinClasses(
-          cx(canvasSurfaceStyles, 'tree-page'),
-          cx(treePageStyles, `tree-page-${state.surface}`)
-        )}
-        data-surface={state.surface}
-        data-mode="full"
-        data-has-selection={state.selectedPerson ? 'true' : undefined}
-        onPointerDown={interactions.handlePointerDown}
-      >
-        <h1 className={cx(canvasSurfaceStyles, 'canvas-sr-heading')}>
-          {formatTreeLabelWithSuffix(state.activeBranchLabel, KINLOOM_VOCABULARY.tree.pageTitleSuffix)}
-        </h1>
-
-        <TreeToolbar
-          shellRef={toolbarRef}
-          populatedBranches={state.populatedBranches}
-          branchCounts={state.branchCounts}
-          branchFilter={state.branchFilter}
-          onBranchFilterChange={actions.handleBranchFilterChange}
-          surface={state.surface}
-          onSurfaceChange={(nextSurface) => {
-            state.setSurface(nextSurface);
-            if (nextSurface === 'diagram' && viewport.zoomPercent < KINSHIP_LOOM_ZOOM_THRESHOLD) {
-              viewport.handleDiagramResetZoom();
-            }
-            if (nextSurface === 'fan' && state.selectedPerson && !state.activeAnchorPerson) {
-              state.commitTreeSearchParams({ surface: nextSurface, anchorSlug: state.selectedPerson.slug });
-            } else {
-              state.commitTreeSearchParams({ surface: nextSurface });
-            }
-            setMobileSearchOpen(false);
-          }}
-          searchQuery={state.searchQuery}
-          onSearchQueryChange={state.setSearchQuery}
-          searchCandidates={state.searchCandidates}
-          onSelectSearchPerson={actions.handleFocusAndCenterPerson}
-          mobileSearchOpen={mobileSearchOpen}
-          onMobileSearchOpenChange={setMobileSearchOpen}
-          canEdit={capabilities.canEdit}
-          onAddPerson={() => {
-            setCreatePersonOpen(true);
-          }}
-          onOpenWallPrint={() => {
-            setWallPrintOpen(true);
-          }}
-          activeAnchor={state.fanFocalPerson}
-          anchorQuery={state.anchorQuery}
-          onAnchorQueryChange={state.setAnchorQuery}
-          anchorCandidates={state.anchorCandidates}
-          onSelectAnchor={actions.handleSelectAnchorPerson}
-          onResetAnchor={actions.handleResetAnchor}
-          sharePageTitle={shareMeta.pageTitle}
-          shareIsLiving={shareMeta.isLiving}
-        />
-
-        <TreeSurfaceViewport
-          surface={state.surface}
-          model={state.model}
-          diagramLayout={state.diagramLayout}
-          spotlight={state.spotlight}
-          selectedPersonId={state.selectedPerson?.id ?? null}
-          totalArchivePeople={bundle.people.length}
-          allPeople={bundle.people}
-          allKinship={bundle.kinship}
-          fanFocalPersonId={state.fanFocalPerson?.id ?? null}
-          branchFilter={state.branchFilter}
-          mode={state.mode}
-          maxGenerations={state.maxGenerations}
-          activeBranchLabel={state.activeBranchLabel}
-          branchLabelsById={state.branchLabelsById}
-          showBranchLabels={state.branchFilter === 'all' && state.populatedBranches.length > 1}
-          personThumbMap={state.personThumbMap}
-          baseUrl={baseUrl}
-          canEdit={capabilities.canEdit}
-          onboarding={onboarding}
-          stageRef={stageRef}
-          minimapRef={minimapRef}
-          controlsRef={controlsRef}
-          stageStyle={stageStyle}
-          viewport={viewport}
-          onSelectPerson={actions.handleSelectPerson}
-          onChangeFanFocalPerson={actions.handleSelectAnchorPerson}
-          onToggleUnionSiblings={actions.handleToggleUnionSiblings}
-          onAddPerson={() => {
-            setCreatePersonOpen(true);
-          }}
-          onShowFullTree={() => {
-            state.setBranchFilter('all');
-            state.setMode('full');
-            state.setMaxGenerations(null);
-            state.commitTreeSearchParams({ branch: 'all', mode: 'full', maxGenerations: null });
-          }}
-        />
-
-        {state.selectedPerson && (
-          <TreeFocusDrawer
-            person={state.selectedPerson}
-            model={state.model}
-            spotlight={state.spotlight}
-            placesById={placesById}
-            thumbUrl={resolvePersonPortraitUrl(state.selectedPerson, state.personThumbMap)}
-            baseUrl={baseUrl}
-            surface={state.surface}
-            focusRequestSeq={actions.drawerFocusRequestSeq}
-            onSelectPerson={actions.handleFocusAndCenterPerson}
-            onClearFocus={actions.handleClearFocus}
-            activeAnchorPersonId={state.surface === 'fan' ? (state.fanFocalPerson?.id ?? null) : null}
-            onSetAnchorPerson={state.surface === 'fan' ? actions.handleSelectAnchorPerson : undefined}
-            onResetAnchor={state.surface === 'fan' ? actions.handleResetAnchor : undefined}
-          />
-        )}
-
-        <output className={'visually-hidden'} aria-live="polite">
-          {actions.liveAnnouncement}
-        </output>
-      </main>
-      {createPersonOpen && (
-        <Suspense fallback={null}>
-          <CreateEntityModal
-            open={createPersonOpen}
-            defaultKind="person"
-            onClose={() => {
-              setCreatePersonOpen(false);
-            }}
-          />
-        </Suspense>
-      )}
-      {wallPrintOpen && (
-        <Suspense fallback={null}>
-          <ArchivalWallPrintModal
-            open={wallPrintOpen}
-            bundle={bundle}
-            familyName={siteConfig.site.familyName}
-            baseUrl={baseUrl}
-            branches={siteConfig.branches}
-            initialFocalPersonId={state.selectedPerson?.id ?? state.fanFocalPerson?.id ?? null}
-            onClose={() => {
-              setWallPrintOpen(false);
-            }}
-          />
-        </Suspense>
-      )}
+      <TreeMainContent
+        state={state}
+        bundle={bundle}
+        baseUrl={baseUrl}
+        placesById={placesById}
+        capabilities={capabilities}
+        onboarding={onboarding}
+        viewport={viewport}
+        interactions={interactions}
+        actions={actions}
+        containerRef={containerRef}
+        stageRef={stageRef}
+        toolbarRef={toolbarRef}
+        controlsRef={controlsRef}
+        minimapRef={minimapRef}
+        stageStyle={stageStyle}
+        mobileSearchOpen={mobileSearchOpen}
+        setMobileSearchOpen={setMobileSearchOpen}
+        onOpenCreatePerson={() => setCreatePersonOpen(true)}
+        onOpenWallPrint={() => setWallPrintOpen(true)}
+      />
+      <TreePageOverlays
+        createPersonOpen={createPersonOpen}
+        wallPrintOpen={wallPrintOpen}
+        bundle={bundle}
+        familyName={siteConfig.site.familyName}
+        baseUrl={baseUrl}
+        branches={siteConfig.branches}
+        initialFocalPersonId={state.selectedPerson?.id ?? state.fanFocalPerson?.id ?? null}
+        onCloseCreatePerson={() => setCreatePersonOpen(false)}
+        onCloseWallPrint={() => setWallPrintOpen(false)}
+      />
     </div>
   );
 };

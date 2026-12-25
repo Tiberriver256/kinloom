@@ -85,30 +85,44 @@ export async function resolveRecipesOgContent(
   ]);
   const photo = ctx.kind === 'media' ? requestedPhoto : coverPhoto;
 
-  if (entity && entity.deleted_at === null) {
-    const person = parseEntityPayload('person', storedRecordToEntityPayload(entity));
-    if (isOgPersonRedacted(person, ctx.siteConfig.privacy, refYear)) {
+  if (recipe.attributed_person_id !== null) {
+    if (!entity || entity.deleted_at !== null) {
+      // Fail closed when an attributed person record is missing or soft-deleted.
       attributedPersonRedacted = true;
     } else {
-      attributedPersonId = person.id;
-      attributedPersonName = person.full_name.trim() || null;
-      attributedPerson = person;
+      const person = parseEntityPayload('person', storedRecordToEntityPayload(entity));
+      if (isOgPersonRedacted(person, ctx.siteConfig.privacy, refYear)) {
+        attributedPersonRedacted = true;
+      } else {
+        attributedPersonId = person.id;
+        attributedPersonName = person.full_name.trim() || null;
+        attributedPerson = person;
+      }
     }
   }
 
-  const scrubbedTitle = scrubLivingNames(recipe.title, livingPattern).trim();
+  const caseInsensitiveLivingPattern = livingPattern ? new RegExp(livingPattern.source, 'giu') : null;
+  const scrubbedTitle = scrubLivingNames(recipe.title, caseInsensitiveLivingPattern).trim();
   if (!scrubbedTitle) {
     return null;
   }
-  const scrubbedSummary = recipe.summary ? scrubLivingNames(recipe.summary, livingPattern).trim() : null;
+  const scrubbedSummary = recipe.summary
+    ? scrubLivingNames(recipe.summary, caseInsensitiveLivingPattern).trim()
+    : null;
   const titleContainedLivingName = scrubbedTitle !== recipe.title.trim();
+  const summaryContainedLivingName = Boolean(recipe.summary && scrubbedSummary !== recipe.summary.trim());
 
   if (ctx.kind === 'media' && requestedPhoto) {
     const rawCaption = requestedPhoto.caption.trim();
-    const scrubbedCaption = rawCaption ? scrubLivingNames(rawCaption, livingPattern).trim() : '';
+    const scrubbedCaption = rawCaption
+      ? scrubLivingNames(rawCaption, caseInsensitiveLivingPattern).trim()
+      : '';
     const captionContainedLivingName = Boolean(rawCaption) && scrubbedCaption !== rawCaption;
     const finalMediaRedacted =
-      attributedPersonRedacted || titleContainedLivingName || captionContainedLivingName;
+      attributedPersonRedacted ||
+      titleContainedLivingName ||
+      summaryContainedLivingName ||
+      captionContainedLivingName;
     const mediaTitle = scrubbedCaption || scrubbedTitle;
     return {
       title: mediaTitle,

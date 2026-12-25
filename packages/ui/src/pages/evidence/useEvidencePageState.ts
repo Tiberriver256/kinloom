@@ -13,6 +13,7 @@ import {
   applyLightboxParamsToSearchParams,
   buildInitialCalloutFromUrl,
   hasSameLightboxParams,
+  isMediaItemLivingLinked,
 } from '../../lib/lightboxUrlSync.js';
 import {
   collectConflictEvents,
@@ -167,7 +168,10 @@ export function useEvidencePageState(
   if (currentLightboxUrlKey && currentLightboxUrlKey !== lastHydratedLightboxUrlKey && allMedia.length > 0) {
     const hydratedItem = allMedia.find((item) => item.id === urlItemId);
     setLastHydratedLightboxUrlKey(currentLightboxUrlKey);
-    if (hydratedItem) {
+    if (
+      hydratedItem &&
+      !(bundle?.meta.build_mode === 'public' && isMediaItemLivingLinked(hydratedItem, bundle))
+    ) {
       setLightboxItemState(hydratedItem);
       setLightboxInitialCallout(
         buildInitialCalloutFromUrl(hydratedItem.id, hydratedItem.callouts, urlCallout)

@@ -2687,10 +2687,11 @@ describe('kinloom prerender-static command', () => {
       'utf8'
     );
 
-    // Create audio files on disk for size hydration
+    // Create audio and raster image fixtures on disk for size hydration and magic-byte artwork checks
     await writeFile(path.join(distDir, 'media', 'audio', 'arthur-bio.mp3'), Buffer.alloc(4096, 7));
     await writeFile(path.join(distDir, 'media', 'audio', 'sidney-living.mp3'), Buffer.alloc(2048, 8));
     await writeFile(path.join(distDir, 'media', 'audio', 'alder-doc.mp3'), Buffer.alloc(8192, 9));
+    await createSampleJpeg(path.join(distDir, 'media', 'arthur.jpg'));
 
     // Seed narratives: one deceased bio (with living name in body_md to verify scrubbing) and one living-linked bio
     await writeFile(

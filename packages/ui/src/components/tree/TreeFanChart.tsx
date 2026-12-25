@@ -122,7 +122,7 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
         <svg
           className={cx(fanStyles, 'fan-chart-svg')}
           viewBox={`${minX} ${minY} ${width} ${height}`}
-          role="img"
+          role="group"
           aria-label={`Fan chart radiating from ${focalPerson.full_name}`}
         >
           <g>

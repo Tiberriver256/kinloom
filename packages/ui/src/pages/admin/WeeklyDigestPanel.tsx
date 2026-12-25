@@ -17,8 +17,10 @@ export interface WeeklyDigestPanelProps {
   readonly runs?: readonly WeeklyDigestRunSummary[] | undefined;
   readonly loading?: boolean;
   readonly error?: string | null | undefined;
-  readonly onSendTest?: () => Promise<void> | void;
-  readonly onSendNow?: (opts: { force: boolean; confirmForce: boolean }) => Promise<void> | void;
+  readonly onSendTest?: (() => Promise<unknown> | void) | undefined;
+  readonly onSendNow?:
+    | ((opts: { force: boolean; confirmForce: boolean }) => Promise<string | void | undefined> | void)
+    | undefined;
   readonly onRefresh?: () => Promise<void> | void;
 }
 
@@ -301,13 +303,16 @@ export function WeeklyDigestPanel({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  async function runAction(action: () => Promise<void> | void, message: string) {
+  async function runAction(
+    action: () => Promise<string | void | undefined | unknown> | void,
+    defaultMessage: string
+  ) {
     setBusy(true);
     setStatusMessage(null);
     setActionError(null);
     try {
-      await action();
-      setStatusMessage(message);
+      const result = await action();
+      setStatusMessage(typeof result === 'string' && result.trim() ? result : defaultMessage);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Action failed.');
     } finally {

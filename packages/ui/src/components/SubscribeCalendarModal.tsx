@@ -455,10 +455,15 @@ function deriveCalendarModalAccessState(params: {
   const requiresSignInForPrivate = isPrivateArchive && !isSignedInUser;
   const canFetchPersonalToken = Boolean(isSignedInUser && params.dataSource.getCalendarToken);
   const canRotate = Boolean(canFetchPersonalToken && params.dataSource.rotateCalendarToken);
+  // Suppress canonical static calendar URLs on private archives even when token helpers are unavailable.
+  const staticCalendarUrl = isPrivateArchive ? null : calendarSupport.staticCalendarUrl;
+  const isStaticCalendarFeed = isPrivateArchive ? false : calendarSupport.isStaticCalendarFeed;
   return {
-    supportsCalendarFeeds: calendarSupport.supportsCalendarFeeds,
-    isStaticCalendarFeed: calendarSupport.isStaticCalendarFeed,
-    staticCalendarUrl: calendarSupport.staticCalendarUrl,
+    supportsCalendarFeeds: isPrivateArchive
+      ? Boolean(params.dataSource.getCalendarToken)
+      : calendarSupport.supportsCalendarFeeds,
+    isStaticCalendarFeed,
+    staticCalendarUrl,
     isPrivateArchive,
     requiresSignInForPrivate,
     canFetchPersonalToken,

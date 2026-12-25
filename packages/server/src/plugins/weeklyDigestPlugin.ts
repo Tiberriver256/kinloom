@@ -160,8 +160,11 @@ const UNSUB_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex, nofollow',
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+  'Content-Security-Policy':
+    "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 };
+
+const MAX_PUBLIC_DIGEST_BODY_BYTES = 8 * 1024;
 
 function jsonResp(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(data), {
@@ -212,33 +215,85 @@ function resolveSafeArchiveHref(siteOrigin: string | undefined, requestUrl: URL)
   return '/';
 }
 
-async function extractDigestToken(request: Request, url: URL): Promise<string> {
+type ExtractDigestTokenResult =
+  { readonly ok: true; readonly token: string } | { readonly ok: false; readonly status: 413 };
+
+async function readRequestBodyWithLimit(request: Request, maxBytes: number): Promise<string | null> {
+  const rawContentLength = request.headers.get('content-length')?.trim();
+  if (rawContentLength) {
+    const declared = Number.parseInt(rawContentLength, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return null;
+    }
+  }
+  if (!request.body) {
+    const text = await request.text();
+    return new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return null;
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8').decode(merged);
+}
+
+async function extractDigestToken(request: Request, url: URL): Promise<ExtractDigestTokenResult> {
   const queryToken = url.searchParams.get('token')?.trim();
   if (queryToken) {
-    return queryToken;
+    return { ok: true, token: queryToken };
   }
   if (request.method.toUpperCase() !== 'POST') {
-    return '';
+    return { ok: true, token: '' };
   }
   const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
   if (contentType.includes('application/json')) {
+    const text = await readRequestBodyWithLimit(request, MAX_PUBLIC_DIGEST_BODY_BYTES);
+    if (text === null) {
+      return { ok: false, status: 413 };
+    }
     try {
-      const body = (await request.json()) as { token?: unknown };
-      return typeof body.token === 'string' ? body.token.trim() : '';
+      const body = JSON.parse(text) as { token?: unknown };
+      return { ok: true, token: typeof body.token === 'string' ? body.token.trim() : '' };
     } catch {
-      return '';
+      return { ok: true, token: '' };
     }
   }
   if (contentType.includes('application/x-www-form-urlencoded')) {
+    const text = await readRequestBodyWithLimit(request, MAX_PUBLIC_DIGEST_BODY_BYTES);
+    if (text === null) {
+      return { ok: false, status: 413 };
+    }
     try {
-      const text = await request.text();
       const params = new URLSearchParams(text);
-      return params.get('token')?.trim() ?? '';
+      return { ok: true, token: params.get('token')?.trim() ?? '' };
     } catch {
-      return '';
+      return { ok: true, token: '' };
     }
   }
-  return '';
+  return { ok: true, token: '' };
 }
 
 function renderDigestActionHtml(params: {
@@ -334,6 +389,7 @@ const DIGEST_QUIET_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'e
 interface CachedDigestArchiveContext {
   readonly headRevisionId: RevisionId;
   readonly referenceYear: number;
+  readonly configKey: string;
   readonly publicBundle: ArchiveBundle;
   readonly rawPeople: readonly RawPerson[];
   readonly rawEvents: readonly RawEvent[];
@@ -345,6 +401,7 @@ interface CachedDigestArchiveContext {
 interface CachedQuietWeekMilestoneContext {
   readonly headRevisionId: RevisionId;
   readonly referenceYear: number;
+  readonly configKey: string;
   readonly rawPeople: readonly RawPerson[];
   readonly rawEvents: readonly RawEvent[];
   readonly livingGuard: LivingTextGuard;
@@ -450,8 +507,24 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
   const invalidTokenLimiter = new InvalidTokenRateLimiter();
   const sendTestTimestamps = new Map<string, number[]>();
   let lastManualSendMs = 0;
-  let cachedDigestContext: CachedDigestArchiveContext | null = null;
-  let cachedQuietContext: CachedQuietWeekMilestoneContext | null = null;
+  const digestCaches = new WeakMap<
+    object,
+    { digest: CachedDigestArchiveContext | null; quiet: CachedQuietWeekMilestoneContext | null }
+  >();
+  const getDigestCacheSlot = (repository: object) => {
+    let slot = digestCaches.get(repository);
+    if (!slot) {
+      slot = { digest: null, quiet: null };
+      digestCaches.set(repository, slot);
+    }
+    return slot;
+  };
+  const buildDigestConfigKey = (siteConfig: KinloomSiteConfig): string =>
+    JSON.stringify({
+      privacy: siteConfig.privacy,
+      site: siteConfig.site,
+      branches: siteConfig.branches,
+    });
 
   function resolveStore(pluginDb?: PluginDatabasePort): WeeklyDigestStore {
     if (options.storeOverride) {
@@ -591,26 +664,31 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     siteConfig: KinloomSiteConfig,
     referenceYear: number
   ): Promise<CachedQuietWeekMilestoneContext> {
+    const slot = getDigestCacheSlot(ports.repository);
+    const configKey = buildDigestConfigKey(siteConfig);
     const headRevisionId = await ports.repository.getHeadRevisionId();
     if (
-      cachedDigestContext !== null &&
-      cachedDigestContext.headRevisionId === headRevisionId &&
-      cachedDigestContext.referenceYear === referenceYear
+      slot.digest !== null &&
+      slot.digest.headRevisionId === headRevisionId &&
+      slot.digest.referenceYear === referenceYear &&
+      slot.digest.configKey === configKey
     ) {
       return {
-        headRevisionId: cachedDigestContext.headRevisionId,
-        referenceYear: cachedDigestContext.referenceYear,
-        rawPeople: cachedDigestContext.rawPeople,
-        rawEvents: cachedDigestContext.rawEvents,
-        livingGuard: cachedDigestContext.livingGuard,
+        headRevisionId: slot.digest.headRevisionId,
+        referenceYear: slot.digest.referenceYear,
+        configKey: slot.digest.configKey,
+        rawPeople: slot.digest.rawPeople,
+        rawEvents: slot.digest.rawEvents,
+        livingGuard: slot.digest.livingGuard,
       };
     }
     if (
-      cachedQuietContext !== null &&
-      cachedQuietContext.headRevisionId === headRevisionId &&
-      cachedQuietContext.referenceYear === referenceYear
+      slot.quiet !== null &&
+      slot.quiet.headRevisionId === headRevisionId &&
+      slot.quiet.referenceYear === referenceYear &&
+      slot.quiet.configKey === configKey
     ) {
-      return cachedQuietContext;
+      return slot.quiet;
     }
 
     // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
@@ -624,12 +702,18 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     const entry: CachedQuietWeekMilestoneContext = {
       headRevisionId: loaded.head_revision_id,
       referenceYear,
+      configKey,
       rawPeople: collections.people,
       rawEvents: collections.events,
       livingGuard,
     };
-    if (cachedQuietContext === null || entry.headRevisionId >= cachedQuietContext.headRevisionId) {
-      cachedQuietContext = entry;
+    if (
+      slot.quiet === null ||
+      slot.quiet.configKey !== configKey ||
+      slot.quiet.referenceYear !== referenceYear ||
+      entry.headRevisionId >= slot.quiet.headRevisionId
+    ) {
+      slot.quiet = entry;
     }
     return entry;
   }
@@ -639,13 +723,16 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     siteConfig: KinloomSiteConfig,
     referenceYear: number
   ): Promise<CachedDigestArchiveContext> {
+    const slot = getDigestCacheSlot(ports.repository);
+    const configKey = buildDigestConfigKey(siteConfig);
     const headRevisionId = await ports.repository.getHeadRevisionId();
     if (
-      cachedDigestContext !== null &&
-      cachedDigestContext.headRevisionId === headRevisionId &&
-      cachedDigestContext.referenceYear === referenceYear
+      slot.digest !== null &&
+      slot.digest.headRevisionId === headRevisionId &&
+      slot.digest.referenceYear === referenceYear &&
+      slot.digest.configKey === configKey
     ) {
-      return cachedDigestContext;
+      return slot.digest;
     }
 
     // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
@@ -681,6 +768,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     const entry: CachedDigestArchiveContext = {
       headRevisionId: loaded.head_revision_id,
       referenceYear,
+      configKey,
       publicBundle,
       rawPeople: collections.people,
       rawEvents: collections.events,
@@ -689,8 +777,21 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       livingGuard,
     };
 
-    if (cachedDigestContext === null || entry.headRevisionId >= cachedDigestContext.headRevisionId) {
-      cachedDigestContext = entry;
+    if (
+      slot.digest === null ||
+      slot.digest.configKey !== configKey ||
+      slot.digest.referenceYear !== referenceYear ||
+      entry.headRevisionId >= slot.digest.headRevisionId
+    ) {
+      slot.digest = entry;
+      if (
+        slot.quiet !== null &&
+        (slot.quiet.configKey !== configKey ||
+          slot.quiet.referenceYear !== referenceYear ||
+          slot.quiet.headRevisionId <= entry.headRevisionId)
+      ) {
+        slot.quiet = null;
+      }
     }
     return entry;
   }
@@ -1591,7 +1692,6 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               { ...UNSUB_SECURITY_HEADERS }
             );
           }
-          const token = await extractDigestToken(ctx.request, url);
           const ip = ctx.request.headers.get('cf-connecting-ip') ?? 'unknown';
           const nowMs = ctx.ports.clock.now().getTime();
           if (invalidTokenLimiter.isBlocked(ip, nowMs)) {
@@ -1609,6 +1709,27 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               ...UNSUB_SECURITY_HEADERS,
             });
           }
+          const extracted = await extractDigestToken(ctx.request, url);
+          if (!extracted.ok) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Request too large',
+                heading: 'Request too large',
+                message: 'This unsubscribe request exceeded the maximum allowed size.',
+                archiveTitle,
+                archiveHref,
+                status: 413,
+              });
+            }
+            return jsonResp(
+              { error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body too large' } },
+              413,
+              {
+                ...UNSUB_SECURITY_HEADERS,
+              }
+            );
+          }
+          const token = extracted.token;
           const siteOrigin = options.siteOrigin ?? url.origin;
           const verified = await verifyDigestToken({
             token,
@@ -1748,9 +1869,45 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               { ...UNSUB_SECURITY_HEADERS }
             );
           }
-          const token = await extractDigestToken(ctx.request, url);
-          const siteOrigin = options.siteOrigin ?? url.origin;
+          const ip = ctx.request.headers.get('cf-connecting-ip') ?? 'unknown';
           const nowMs = ctx.ports.clock.now().getTime();
+          if (invalidTokenLimiter.isBlocked(ip, nowMs)) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Too many attempts',
+                heading: 'Too many attempts',
+                message: 'Please wait a few minutes before trying this resubscribe link again.',
+                archiveTitle,
+                archiveHref,
+                status: 429,
+              });
+            }
+            return jsonResp({ error: { code: 'RATE_LIMITED', message: 'Too many invalid attempts' } }, 429, {
+              ...UNSUB_SECURITY_HEADERS,
+            });
+          }
+          const extracted = await extractDigestToken(ctx.request, url);
+          if (!extracted.ok) {
+            if (wantHtml) {
+              return renderDigestActionHtml({
+                title: 'Request too large',
+                heading: 'Request too large',
+                message: 'This resubscribe request exceeded the maximum allowed size.',
+                archiveTitle,
+                archiveHref,
+                status: 413,
+              });
+            }
+            return jsonResp(
+              { error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body too large' } },
+              413,
+              {
+                ...UNSUB_SECURITY_HEADERS,
+              }
+            );
+          }
+          const token = extracted.token;
+          const siteOrigin = options.siteOrigin ?? url.origin;
           const verified = await verifyDigestToken({
             token,
             expectedPurpose: 'resub',
@@ -1760,6 +1917,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             nowUnixSeconds: Math.floor(nowMs / 1000),
           });
           if (!verified.ok) {
+            invalidTokenLimiter.recordFailure(ip, nowMs);
             if (wantHtml) {
               return renderDigestActionHtml({
                 title: 'Invalid or expired resubscribe link',

@@ -204,10 +204,12 @@ function parseSendTestResponse(raw: unknown): WeeklyDigestSendTestResult {
     throw new Error('Expected object in weekly digest send-test payload');
   }
   const messageId = readNullableString(raw, 'messageId');
+  const outcome = readNullableString(raw, 'outcome');
   return {
     ok: Boolean(raw['ok']),
     to: readString(raw, 'to'),
     ...(messageId !== null ? { messageId } : {}),
+    ...(outcome !== null ? { outcome } : {}),
   };
 }
 

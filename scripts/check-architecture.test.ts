@@ -142,4 +142,36 @@ describe('check-architecture plugin boundary guardrails', () => {
       { rule: 'no-cross-request-promise-cache', file: 'packages/worker/src/badPromiseMap.ts', line: 2 },
     ]);
   });
+
+  it('flags wrapper interfaces and type aliases containing Promise fields in WeakMap/Map/Set/let caches', () => {
+    const repo = createTempRepo({
+      'packages/worker/src/wrappedInFlight.ts': [
+        'interface InFlightLivingPeopleLoad {',
+        '  readonly referenceYear: number;',
+        '  readonly promise: Promise<ReadonlySet<string>>;',
+        '}',
+        'type PendingEntry = { pending: Promise<string> };',
+        'type DirectPromiseAlias = Promise<void>;',
+        'export const byDb = new WeakMap<object, InFlightLivingPeopleLoad>();',
+        'export const byKey = new Map<string, PendingEntry>();',
+        'export const pendingSet = new Set<DirectPromiseAlias>();',
+        'let currentLoad: InFlightLivingPeopleLoad | null = null;',
+        'export const getLoad = () => currentLoad;',
+      ].join('\n'),
+      'packages/worker/src/safeServiceWrapper.ts': [
+        'interface SyncState { readonly headRevisionId: number; readonly ids: Set<string>; }',
+        'interface AsyncPort { read(id: string): Promise<string>; }',
+        'export const stateCache = new WeakMap<object, SyncState>();',
+        'export const portCache = new WeakMap<object, AsyncPort>();',
+      ].join('\n'),
+    });
+
+    const result = runArchitectureCheck(repo);
+    expect(result.violations.map((v) => ({ rule: v.rule, file: v.file, line: v.line }))).toEqual([
+      { rule: 'no-cross-request-promise-cache', file: 'packages/worker/src/wrappedInFlight.ts', line: 7 },
+      { rule: 'no-cross-request-promise-cache', file: 'packages/worker/src/wrappedInFlight.ts', line: 8 },
+      { rule: 'no-cross-request-promise-cache', file: 'packages/worker/src/wrappedInFlight.ts', line: 9 },
+      { rule: 'no-cross-request-promise-cache', file: 'packages/worker/src/wrappedInFlight.ts', line: 10 },
+    ]);
+  });
 });

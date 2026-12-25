@@ -106,6 +106,36 @@ function safeDecode(raw: string): string {
   }
 }
 
+function safeDecodePathSegment(raw: string): string | null {
+  if (!raw || raw.length > 256 || /%2f|%5c|%00/i.test(raw)) {
+    return null;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  if (
+    !decoded ||
+    decoded.length > 128 ||
+    decoded === '.' ||
+    decoded === '..' ||
+    decoded.includes('..') ||
+    decoded.includes('/') ||
+    decoded.includes('\\')
+  ) {
+    return null;
+  }
+  for (let i = 0; i < decoded.length; i += 1) {
+    const code = decoded.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return null;
+    }
+  }
+  return decoded;
+}
+
 const STATIC_OG_PATH_MAP: Readonly<Record<string, ParsedDynamicOgPath>> = {
   '/og/site.png': { kind: 'site', ext: 'png' },
   '/og/site.svg': { kind: 'site', ext: 'svg' },
@@ -159,7 +189,8 @@ export function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null
 
   const mediaMatch = pathname.match(/^\/og\/media\/([^/]+)\.(png|svg)$/);
   if (mediaMatch?.[1] && (mediaMatch[2] === 'png' || mediaMatch[2] === 'svg')) {
-    return { kind: 'media', id: safeDecode(mediaMatch[1]), ext: mediaMatch[2] };
+    const id = safeDecodePathSegment(mediaMatch[1]);
+    return id ? { kind: 'media', id, ext: mediaMatch[2] } : null;
   }
 
   return null;

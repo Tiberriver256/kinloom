@@ -6,6 +6,7 @@ export const SOURCE_READER_QUERY_PARAM = 'q';
 
 const MAX_READER_PARAM_LENGTH = 128;
 const MAX_READER_QUERY_LENGTH = 200;
+const SAFE_READING_SOURCE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export interface SourceReaderUrlState {
   readonly sourceId: string;
@@ -32,7 +33,7 @@ function parsePositivePageParam(raw: string | null): number | undefined {
 export function parseSourceReaderUrlParams(search: string | URLSearchParams): SourceReaderRequest | null {
   const params = typeof search === 'string' ? new URLSearchParams(search) : search;
   const rawRead = params.get(SOURCE_READER_PARAM)?.trim() ?? '';
-  if (!rawRead || rawRead.length > MAX_READER_PARAM_LENGTH) {
+  if (!rawRead || rawRead.length > MAX_READER_PARAM_LENGTH || !SAFE_READING_SOURCE_ID_PATTERN.test(rawRead)) {
     return null;
   }
   const page = parsePositivePageParam(params.get(SOURCE_READER_PAGE_PARAM));

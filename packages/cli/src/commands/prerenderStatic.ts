@@ -906,6 +906,51 @@ async function discoverStaticRecipes(
   return Array.from(recipesBySlug.values()).sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
+async function isStaticRasterArtworkFile(
+  mediaPath: string | null | undefined,
+  searchDirs: readonly string[]
+): Promise<boolean> {
+  const trimmed = mediaPath?.trim();
+  if (
+    !trimmed ||
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes(':') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#')
+  ) {
+    return false;
+  }
+  const normalizedRel = trimmed.replace(/^\/+/, '');
+  if (!normalizedRel || normalizedRel.includes('..') || normalizedRel.includes('\0')) {
+    return false;
+  }
+  const candidates = normalizedRel.startsWith('media/')
+    ? [normalizedRel]
+    : [`media/${normalizedRel}`, normalizedRel];
+  for (const dir of searchDirs) {
+    const resolvedRoot = path.resolve(dir);
+    for (const relCandidate of candidates) {
+      const candidate = path.resolve(resolvedRoot, relCandidate);
+      const rel = path.relative(resolvedRoot, candidate);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+        continue;
+      }
+      if (!(await fileExists(candidate))) {
+        continue;
+      }
+      try {
+        const raw = await readFile(candidate);
+        return raw.byteLength > 0 && raw.byteLength <= MAX_STORY_VIGNETTE_BYTES && isJpegOrPngMagicBytes(raw);
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
 async function loadStaticPublicBookManifest(distDir: string): Promise<BookPublishedManifest | null> {
   const manifestPath = assertPathWithinDir(distDir, path.join(distDir, 'books', 'manifest.json'));
   if (!(await fileExists(manifestPath))) {
@@ -914,7 +959,7 @@ async function loadStaticPublicBookManifest(distDir: string): Promise<BookPublis
   try {
     const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
     const parsed = BookPublishedManifestSchema.safeParse(raw);
-    if (!parsed.success || parsed.data.edition === 'private' || parsed.data.artifacts.length === 0) {
+    if (!parsed.success || parsed.data.edition !== 'public' || parsed.data.artifacts.length === 0) {
       return null;
     }
     return parsed.data;
@@ -1246,7 +1291,9 @@ export async function runPrerenderStaticCommand(
       }
     }
     const safeCoverCandidate =
-      derivedBook?.coverPreviewUrl && isSafeSameOriginRelativePath(derivedBook.coverPreviewUrl)
+      derivedBook?.coverPreviewUrl &&
+      isSafeSameOriginRelativePath(derivedBook.coverPreviewUrl) &&
+      derivedBook.coverPreviewUrl.replace(/^\/+/, '').startsWith('books/')
         ? derivedBook.coverPreviewUrl
         : null;
     const baseBookCardOptions = {
@@ -1261,7 +1308,10 @@ export async function runPrerenderStaticCommand(
     };
     enqueueOgJob(path.join(distDir, 'og', 'books.png'), async () => {
       const vignetteDataUri = safeCoverCandidate
-        ? await loadLocalVignetteDataUri(safeCoverCandidate, mediaSearchDirs, 'attention', vignetteCache)
+        ? await loadLocalVignetteDataUri(safeCoverCandidate, mediaSearchDirs, 'attention', vignetteCache, {
+            maxBytes: MAX_STORY_VIGNETTE_BYTES,
+            allowedRasterOnly: true,
+          })
         : null;
       return {
         svg: renderOgCardSvg({
@@ -1522,9 +1572,11 @@ export async function runPrerenderStaticCommand(
 
   const discoveredStories = await discoverCompiledStories(distDir, cwd);
   const publicStorySlugs: string[] = [];
-  for (const story of discoveredStories) {
-    const safeSegment = assertSafeStaticRouteSegment(story.slug, 'story');
-
+  const caseInsensitiveLivingPattern = livingNamePattern ? new RegExp(livingNamePattern.source, 'giu') : null;
+  const isStoryEligibleForPublic = (
+    story: (typeof discoveredStories)[number],
+    safeSegment: string
+  ): boolean => {
     const matchingNarrative = narrativesById.get(story.id) ?? narrativesBySlug.get(safeSegment) ?? null;
     if (
       matchingNarrative &&
@@ -1532,7 +1584,7 @@ export async function runPrerenderStaticCommand(
         isLivingOnlyNarrative(matchingNarrative, livingPersonIds) ||
         matchingNarrative.person_ids.some((pid) => livingPersonIds.has(pid)))
     ) {
-      continue;
+      return false;
     }
 
     const storyPerson = peopleById.get(story.personId) ?? peopleBySlug.get(story.personId) ?? null;
@@ -1542,32 +1594,50 @@ export async function runPrerenderStaticCommand(
         (livingPersonIds.has(storyPerson.id) ||
           isOgPersonRedacted(storyPerson, siteConfig.privacy, referenceYear)))
     ) {
-      continue;
+      return false;
     }
 
     const safeTitle = story.title.trim();
-    let safeSummary = story.summary.trim();
     if (livingSlugNeedles.length > 0) {
       const normalizedSlug = ` ${safeSegment
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, ' ')
         .trim()} `;
       if (livingSlugNeedles.some((needle) => normalizedSlug.includes(needle))) {
-        continue;
+        return false;
       }
     }
-    if (livingNamePattern) {
-      if (scrubLivingNames(safeTitle, livingNamePattern) !== safeTitle) {
-        continue;
-      }
-      safeSummary = scrubLivingNames(safeSummary, livingNamePattern).trim();
+    if (
+      caseInsensitiveLivingPattern &&
+      scrubLivingNames(safeTitle, caseInsensitiveLivingPattern) !== safeTitle
+    ) {
+      return false;
+    }
+    return true;
+  };
+  const eligibleDocumentarySlugs = new Set<string>();
+
+  for (const story of discoveredStories) {
+    const safeSegment = assertSafeStaticRouteSegment(story.slug, 'story');
+    if (!isStoryEligibleForPublic(story, safeSegment)) {
+      continue;
+    }
+    const storyPerson = peopleById.get(story.personId) ?? peopleBySlug.get(story.personId) ?? null;
+    const safeTitle = story.title.trim();
+    let safeSummary = story.summary.trim();
+    if (caseInsensitiveLivingPattern) {
+      safeSummary = scrubLivingNames(safeSummary, caseInsensitiveLivingPattern).trim();
     }
 
     let safeAuthor: string | null = story.author?.trim() || null;
     if (safeAuthor && safeAuthor.toLowerCase() === 'living') {
       safeAuthor = null;
     }
-    if (safeAuthor && livingNamePattern && scrubLivingNames(safeAuthor, livingNamePattern) !== safeAuthor) {
+    if (
+      safeAuthor &&
+      caseInsensitiveLivingPattern &&
+      scrubLivingNames(safeAuthor, caseInsensitiveLivingPattern) !== safeAuthor
+    ) {
       safeAuthor = null;
     }
 
@@ -1588,6 +1658,9 @@ export async function runPrerenderStaticCommand(
     });
     if (rawStoryMeta.redacted) {
       continue;
+    }
+    if (story.format === 'documentary') {
+      eligibleDocumentarySlugs.add(safeSegment);
     }
 
     const storyMeta: RouteOgMetadata = {
@@ -1862,7 +1935,9 @@ export async function runPrerenderStaticCommand(
 
   if (canonicalOrigin) {
     const documentaryStories: readonly DocumentaryStory[] = discoveredStories.filter(
-      (story): story is DocumentaryStory => story.format === 'documentary'
+      (story): story is DocumentaryStory =>
+        story.format === 'documentary' &&
+        eligibleDocumentarySlugs.has(assertSafeStaticRouteSegment(story.slug, 'story'))
     );
     const podcastExtractInput = {
       people: privacyPeople,
@@ -1874,8 +1949,17 @@ export async function runPrerenderStaticCommand(
     const rawEpisodes = extractPodcastEpisodes(podcastExtractInput);
     const extractedExtras = extractPodcastChaptersAndTranscripts(podcastExtractInput);
 
+    const isStaticKeyBlockedOrInvalid = (mediaKey: string): boolean => {
+      const variants = normalizeStaticMediaKeyVariants(mediaKey);
+      return variants.length === 0 || variants.some((variant) => livingLinkedMediaKeys.has(variant));
+    };
+
     const hydratedEpisodes: PodcastEpisode[] = [];
     for (const ep of rawEpisodes) {
+      // Fail closed if the audio enclosure key itself is empty/unsafe or linked to a living person.
+      if (isStaticKeyBlockedOrInvalid(ep.mediaKey)) {
+        continue;
+      }
       let sizeBytes = ep.sizeBytes;
       if (sizeBytes <= 0) {
         const resolvedSize = await resolveStaticAudioByteSize(ep.mediaKey, mediaSearchDirs);
@@ -1884,16 +1968,15 @@ export async function runPrerenderStaticCommand(
         }
         sizeBytes = resolvedSize;
       }
-      const hasLivingArtwork =
+      const stripArtwork =
         ep.artworkMediaKey !== null &&
         ep.artworkMediaKey !== undefined &&
-        normalizeStaticMediaKeyVariants(ep.artworkMediaKey).some((variant) =>
-          livingLinkedMediaKeys.has(variant)
-        );
+        (isStaticKeyBlockedOrInvalid(ep.artworkMediaKey) ||
+          !(await isStaticRasterArtworkFile(ep.artworkMediaKey, mediaSearchDirs)));
       hydratedEpisodes.push({
         ...ep,
         sizeBytes,
-        ...(hasLivingArtwork ? { artworkMediaKey: null } : {}),
+        ...(stripArtwork ? { artworkMediaKey: null } : {}),
       });
     }
 
@@ -1903,17 +1986,18 @@ export async function runPrerenderStaticCommand(
       if (!survivingIds.has(episodeId)) {
         continue;
       }
-      const safeChapters = chapters.map((chapter): PodcastChapterRecord => {
+      const safeChapters: PodcastChapterRecord[] = [];
+      for (const chapter of chapters) {
         if (
           chapter.imgMediaKey &&
-          normalizeStaticMediaKeyVariants(chapter.imgMediaKey).some((variant) =>
-            livingLinkedMediaKeys.has(variant)
-          )
+          (isStaticKeyBlockedOrInvalid(chapter.imgMediaKey) ||
+            !(await isStaticRasterArtworkFile(chapter.imgMediaKey, mediaSearchDirs)))
         ) {
-          return { startTime: chapter.startTime, title: chapter.title };
+          safeChapters.push({ startTime: chapter.startTime, title: chapter.title });
+        } else {
+          safeChapters.push(chapter);
         }
-        return chapter;
-      });
+      }
       safeChaptersMap.set(episodeId, safeChapters);
     }
 
@@ -1961,14 +2045,31 @@ export async function runPrerenderStaticCommand(
         }
       }
 
-      const linkedToLiving = events.some((ev) => {
+      const linkedToLivingEvent = events.some((ev) => {
         const citesSource =
           mappedEventIds.has(ev.id) || ev.sources.some((citation) => citation.source_id === doc.source_id);
         return (
           citesSource && ev.participants.some((participant) => livingPersonIds.has(participant.person_id))
         );
       });
-      if (linkedToLiving) {
+      const linkedToLivingMedia = media.some((item) => {
+        if (item.source_id !== doc.source_id) {
+          return false;
+        }
+        const linkedIds = [...(item.person_id ? [item.person_id] : []), ...(item.person_ids ?? [])];
+        return linkedIds.some((pid) => livingPersonIds.has(pid));
+      });
+      const linkedToLivingNarrative = narratives.some((item) => {
+        if (!item.source_ids.includes(doc.source_id)) {
+          return false;
+        }
+        return (
+          Boolean(item.subject_person_id && livingPersonIds.has(item.subject_person_id)) ||
+          isLivingOnlyNarrative(item, livingPersonIds) ||
+          item.person_ids.some((pid) => livingPersonIds.has(pid))
+        );
+      });
+      if (linkedToLivingEvent || linkedToLivingMedia || linkedToLivingNarrative) {
         continue;
       }
 
@@ -1990,20 +2091,25 @@ export async function runPrerenderStaticCommand(
       if (safeAuthor && safeAuthor.toLowerCase() === 'living') {
         safeAuthor = null;
       }
-      if (livingNamePattern) {
+      if (caseInsensitiveLivingPattern) {
+        const normalizedDocSourceId = doc.source_id.replaceAll(/[-_.:]+/g, ' ');
         if (
-          scrubLivingNames(safeTitle, livingNamePattern) !== safeTitle ||
-          scrubLivingNames(safePageLabel, livingNamePattern) !== safePageLabel
+          scrubLivingNames(normalizedDocSourceId, caseInsensitiveLivingPattern) !== normalizedDocSourceId ||
+          scrubLivingNames(safeTitle, caseInsensitiveLivingPattern) !== safeTitle ||
+          scrubLivingNames(safePageLabel, caseInsensitiveLivingPattern) !== safePageLabel
         ) {
           continue;
         }
-        if (safeAuthor && scrubLivingNames(safeAuthor, livingNamePattern) !== safeAuthor) {
+        if (safeAuthor && scrubLivingNames(safeAuthor, caseInsensitiveLivingPattern) !== safeAuthor) {
           safeAuthor = null;
         }
-        if (safeProvenance && scrubLivingNames(safeProvenance, livingNamePattern) !== safeProvenance) {
+        if (
+          safeProvenance &&
+          scrubLivingNames(safeProvenance, caseInsensitiveLivingPattern) !== safeProvenance
+        ) {
           safeProvenance = null;
         }
-        safeText = scrubLivingNames(safeText, livingNamePattern);
+        safeText = scrubLivingNames(safeText, caseInsensitiveLivingPattern);
       }
 
       const safeExcerpt = extractReadingExcerpt(safeText, 180) || null;
@@ -2252,13 +2358,13 @@ export async function runPrerenderStaticCommand(
             buildStaticCanonicalUrl(
               canonicalOrigin,
               baseUrl,
-              `podcast/chapters/${encodeURIComponent(episodeId)}.json`
+              `podcast/chapters/${encodeURIComponent(episodeId.trim())}.json`
             ),
           buildTranscriptUrl: ({ episodeId, format }) =>
             buildStaticCanonicalUrl(
               canonicalOrigin,
               baseUrl,
-              `podcast/transcripts/${encodeURIComponent(episodeId)}.${format === 'vtt' ? 'vtt' : 'txt'}`
+              `podcast/transcripts/${encodeURIComponent(episodeId.trim())}.${format === 'vtt' ? 'vtt' : 'txt'}`
             ),
         },
       });

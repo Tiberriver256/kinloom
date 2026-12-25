@@ -83,14 +83,30 @@ export const WeeklyDigestAdminSection: React.FC = () => {
     await loadAll();
   }, [loadAll]);
 
-  const handleSendTest = useCallback(async (): Promise<void> => {
-    await client.sendTest();
+  const handleSendTest = useCallback(async () => {
+    const result = await client.sendTest();
+    if (!result.ok) {
+      throw new Error(
+        result.outcome ? `Test email was not delivered (${result.outcome}).` : 'Test email was not delivered.'
+      );
+    }
+    return result;
   }, [client]);
 
   const handleSendNow = useCallback(
-    async (opts: { force: boolean; confirmForce: boolean }): Promise<void> => {
-      await client.sendNow({ force: opts.force, confirmForce: opts.confirmForce });
+    async (opts: { force: boolean; confirmForce: boolean }) => {
+      const result = await client.sendNow({ force: opts.force, confirmForce: opts.confirmForce });
       await Promise.all([loadAll(), refreshSubscription()]);
+      if (result.status === 'failed') {
+        throw new Error('Weekly family update failed to send. Check delivery diagnostics and recent runs.');
+      }
+      if (result.status === 'skipped_empty') {
+        return 'No eligible updates to send this week. Run skipped.';
+      }
+      if (result.status === 'partial' || result.status === 'partial_complete') {
+        return `Weekly update partially sent (${result.sent_count ?? 0}/${result.recipient_count} delivered, ${result.failed_count ?? 0} failed).`;
+      }
+      return undefined;
     },
     [client, loadAll, refreshSubscription]
   );

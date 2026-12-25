@@ -1131,7 +1131,7 @@ export function resolveRouteOgMetadata(options: {
   }
 
   if (routeKind === 'books') {
-    const safeBook = options.book && options.book.edition !== 'private' ? options.book : null;
+    const safeBook = options.book?.edition === 'public' ? options.book : null;
     const rawFormat = descriptor?.kind === 'books' ? descriptor.format : undefined;
     const safeFormat = sanitizeOgBookFormat(rawFormat);
     const matchingFormatEntry =

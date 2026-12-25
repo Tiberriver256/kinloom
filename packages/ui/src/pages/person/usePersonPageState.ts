@@ -30,6 +30,7 @@ import {
   applyLightboxParamsToSearchParams,
   buildInitialCalloutFromUrl,
   hasSameLightboxParams,
+  isMediaItemLivingLinked,
   resolveCalloutKeyFromInitialCallout,
 } from '../../lib/lightboxUrlSync.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
@@ -104,20 +105,24 @@ function resolveActivePersonLightboxMedia(
 function resolveUrlHydratedPersonLightbox(
   personMedia: readonly MediaItem[],
   bundleMedia: readonly MediaItem[] | undefined,
+  bundle: ArchiveBundle | undefined,
   itemId: string,
   rawCallout: string | undefined
 ): PersonLightboxState | null {
+  const isBlockedInPublic = (media: MediaItem): boolean =>
+    bundle?.meta.build_mode === 'public' && isMediaItemLivingLinked(media, bundle);
+
   const galleryIndex = personMedia.findIndex((item) => item.id === itemId);
   if (galleryIndex !== -1) {
     const media = personMedia[galleryIndex];
-    if (!media) {
+    if (!media || isBlockedInPublic(media)) {
       return null;
     }
     const initialCallout = buildInitialCalloutFromUrl(media.id, media.callouts, rawCallout);
     return { kind: 'gallery', index: galleryIndex, ...(initialCallout ? { initialCallout } : {}) };
   }
   const fallbackMedia = bundleMedia?.find((item) => item.id === itemId);
-  if (fallbackMedia) {
+  if (fallbackMedia && !isBlockedInPublic(fallbackMedia)) {
     const initialCallout = buildInitialCalloutFromUrl(fallbackMedia.id, fallbackMedia.callouts, rawCallout);
     return { kind: 'single', media: fallbackMedia, ...(initialCallout ? { initialCallout } : {}) };
   }
@@ -129,6 +134,7 @@ export function usePersonUiState(
   mediaOptions?: {
     readonly personMedia?: readonly MediaItem[] | undefined;
     readonly bundleMedia?: readonly MediaItem[] | undefined;
+    readonly bundle?: ArchiveBundle | undefined;
   }
 ) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -177,7 +183,13 @@ export function usePersonUiState(
     currentUrlKey !== lastHydratedUrlKey &&
     (personMedia.length > 0 || (bundleMedia?.length ?? 0) > 0)
   ) {
-    const hydrated = resolveUrlHydratedPersonLightbox(personMedia, bundleMedia, urlItemId ?? '', urlCallout);
+    const hydrated = resolveUrlHydratedPersonLightbox(
+      personMedia,
+      bundleMedia,
+      mediaOptions?.bundle,
+      urlItemId ?? '',
+      urlCallout
+    );
     setLastHydratedUrlKey(currentUrlKey);
     if (hydrated) {
       setLightboxState(hydrated);

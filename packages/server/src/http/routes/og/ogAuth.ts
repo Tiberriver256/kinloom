@@ -4,7 +4,12 @@ import { KinloomHttpError } from '../../../errors.js';
 import { sanitizeNextPath } from '../../../services/authService.js';
 import { enforceCsrfOrigin, requireMinRole } from '../../authMiddleware.js';
 import { type HttpRouteHandler, jsonResponse, readJsonBody } from '../../httpPrimitives.js';
-import type { OgEntityStore } from '../../ogContentResolvers.js';
+import {
+  type OgEntityStore,
+  sanitizeOgQueryValue,
+  sanitizeOgReadingPage,
+  sanitizeOgReadingSourceId,
+} from '../../ogContentResolvers.js';
 import { hasPrivateArchiveViewerAccess } from '../../ogHeadRewrite.js';
 import {
   isWellFormedOgPreviewKey,
@@ -73,6 +78,57 @@ export async function authorizePrivateDynamicOgRequest(params: {
     };
   }
 
+  // Pre-verify HMAC on expensive target kinds before triggering D1 scans, BFS, or asset fetches.
+  if (parsed.kind === 'media') {
+    const callout = sanitizeOgQueryValue(options.searchParams?.get('callout'));
+    const preVerified = await verifyOgPreviewKey({
+      key: options.ogPreviewKey,
+      target: {
+        kind: 'media',
+        id: parsed.id,
+        ...(callout ? { callout } : {}),
+      },
+      sessionSecret: secret,
+      previousSessionSecret: options.previousSessionSecret,
+    });
+    if (!preVerified) {
+      return {
+        ok: false,
+        response: buildPrivateForbiddenOgResponse(options.headOnly, options.isSecure),
+      };
+    }
+  } else if (parsed.kind === 'evidence') {
+    const rawRead = options.searchParams?.get('read');
+    if (rawRead !== null && rawRead !== undefined && rawRead.trim().length > 0) {
+      const readId = sanitizeOgReadingSourceId(rawRead);
+      const rawPage = options.searchParams?.get('page');
+      const hasRawPage = rawPage !== null && rawPage !== undefined && rawPage.trim().length > 0;
+      const requestedPage = hasRawPage ? sanitizeOgReadingPage(rawPage) : undefined;
+      if (!readId || (hasRawPage && requestedPage === undefined)) {
+        return {
+          ok: false,
+          response: buildPrivateForbiddenOgResponse(options.headOnly, options.isSecure),
+        };
+      }
+      const preVerified = await verifyOgPreviewKey({
+        key: options.ogPreviewKey,
+        target: {
+          kind: 'evidence',
+          read: readId,
+          ...(requestedPage !== undefined ? { page: requestedPage } : {}),
+        },
+        sessionSecret: secret,
+        previousSessionSecret: options.previousSessionSecret,
+      });
+      if (!preVerified) {
+        return {
+          ok: false,
+          response: buildPrivateForbiddenOgResponse(options.headOnly, options.isSecure),
+        };
+      }
+    }
+  }
+
   const resolved = await resolveOgPreviewTargetForPath({
     pathname: toOgTargetPathname(parsed),
     searchParams: options.searchParams,
@@ -84,6 +140,7 @@ export async function authorizePrivateDynamicOgRequest(params: {
     plugins: options.plugins,
     ports: options.ports,
     mode,
+    skipExpensiveEnrichment: true,
   });
   if (resolved.status !== 'eligible') {
     return {

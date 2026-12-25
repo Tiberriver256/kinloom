@@ -2369,4 +2369,63 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     expect(unsubDisabledHtml.headers.get('content-type')).toContain('text/html');
     expect(await unsubDisabledHtml.text()).toContain('Weekly updates unavailable');
   });
+
+  it('hardens unsubscribe CSP, rejects oversized bodies with 413 before HMAC verification, and invalidates cache on privacy config changes', async () => {
+    const h = await setupHarness({ withChanges: true, provider: 'resend' });
+
+    // 1. Strict CSP includes script-src, img-src, object-src, base-uri, and form-action.
+    const cspRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=invalid`, {
+        headers: { accept: 'text/html' },
+      })
+    );
+    const csp = cspRes.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("script-src 'none'");
+    expect(csp).toContain("img-src 'none'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).toContain("form-action 'self'");
+
+    // 2. Bodies exceeding 8 KiB return HTTP 413 on public unsubscribe and resubscribe routes.
+    const hugeBody = `token=${'a'.repeat(9_000)}`;
+    const unsub413 = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'cf-connecting-ip': '203.0.113.99',
+        },
+        body: hugeBody,
+      })
+    );
+    expect(unsub413.status).toBe(413);
+
+    const resub413 = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: {
+          origin: ORIGIN,
+          'content-type': 'application/x-www-form-urlencoded',
+          'cf-connecting-ip': '203.0.113.98',
+        },
+        body: hugeBody,
+      })
+    );
+    expect(resub413.status).toBe(413);
+
+    // 3. Cache invalidates immediately when siteConfig.privacy changes at the same head revision.
+    const loadByTypesSpy = vi.spyOn(h.repository, 'loadActiveEntitiesByTypes');
+    const firstPreview = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: h.adminHeaders })
+    );
+    expect(firstPreview.status).toBe(200);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+
+    h.siteConfig.privacy.livingCutoffYears = 150;
+    const secondPreview = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: h.adminHeaders })
+    );
+    expect(secondPreview.status).toBe(200);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
+  });
 });

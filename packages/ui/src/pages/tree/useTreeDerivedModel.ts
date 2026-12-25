@@ -1,6 +1,6 @@
 import type { ArchiveBundle, Person, Place } from '@kinloom/core';
 import { buildPersonThumbMap, resolveDefaultBranchId } from '@kinloom/core';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SetURLSearchParams } from 'react-router-dom';
 import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
 import type { TreeLineageMode, TreeViewSurface } from '../../lib/archivalTreeModel.js';
@@ -39,49 +39,54 @@ export function useTreeDerivedModel({
     () => (bundle ? buildPersonThumbMap(bundle) : new Map<string, string>()),
     [bundle]
   );
+  const serializedSearch = searchParams.toString();
   const initialPrefs = useMemo(() => readInitialTreePreferences(searchParams), [searchParams]);
   const defaultBranchId = useMemo(() => resolveDefaultBranchId(siteConfig), [siteConfig]);
 
-  const [surface, setSurface] = useState<TreeViewSurface>(initialPrefs.surface);
-  const [mode, setMode] = useState<TreeLineageMode>('full');
-  const [maxGenerations, setMaxGenerations] = useState<number | null>(initialPrefs.maxGenerations);
-  const [branchFilter, setBranchFilter] = useState<string>(initialPrefs.branchFilter);
+  // URL searchParams are the single source of truth; derive view state directly without syncing via useEffect.
+  const surface: TreeViewSurface = initialPrefs.surface;
+  const mode: TreeLineageMode = 'full';
+  const maxGenerations: number | null = initialPrefs.maxGenerations;
+  const branchFilter: string = initialPrefs.branchFilter;
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [expandedUnionIds, setExpandedUnionIds] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [anchorQuery, setAnchorQuery] = useState<string>('');
-  const lastSyncedSearchRef = useRef<string | null>(null);
   const searchParamsRef = useRef<URLSearchParams>(searchParams);
   const setSearchParamsRef = useRef<SetURLSearchParams>(setSearchParams);
 
   useLayoutEffect(() => {
     searchParamsRef.current = searchParams;
     setSearchParamsRef.current = setSearchParams;
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, serializedSearch]);
 
   const commitTreeSearchParams = useCallback((patch: TreeSearchParamsPatch): void => {
     const currentParams = searchParamsRef.current;
     const nextParams = buildNextTreeSearchParams(currentParams, patch);
-    const nextSerialized = nextParams.toString();
-    lastSyncedSearchRef.current = nextSerialized;
-    if (nextSerialized !== currentParams.toString()) {
+    if (nextParams.toString() !== currentParams.toString()) {
       setSearchParamsRef.current(nextParams);
     }
   }, []);
 
-  useEffect(() => {
-    const serialized = searchParams.toString();
-    if (lastSyncedSearchRef.current === null || serialized === lastSyncedSearchRef.current) {
-      lastSyncedSearchRef.current = serialized;
-      return;
-    }
-    lastSyncedSearchRef.current = serialized;
-    const synced = readInitialTreePreferences(searchParams);
-    setSurface(synced.surface);
-    setMode('full');
-    setMaxGenerations(synced.maxGenerations);
-    setBranchFilter(synced.branchFilter);
-  }, [searchParams]);
+  const setSurface = useCallback(
+    (nextSurface: TreeViewSurface): void => {
+      commitTreeSearchParams({ surface: nextSurface });
+    },
+    [commitTreeSearchParams]
+  );
+  const setMode = useCallback((_nextMode: TreeLineageMode): void => {}, []);
+  const setMaxGenerations = useCallback(
+    (nextDepth: number | null): void => {
+      commitTreeSearchParams({ maxGenerations: nextDepth });
+    },
+    [commitTreeSearchParams]
+  );
+  const setBranchFilter = useCallback(
+    (nextBranch: string): void => {
+      commitTreeSearchParams({ branch: nextBranch });
+    },
+    [commitTreeSearchParams]
+  );
 
   const fullPeopleById = useMemo(
     () => (bundle ? new Map(bundle.people.map((p) => [p.id, p])) : new Map<string, Person>()),

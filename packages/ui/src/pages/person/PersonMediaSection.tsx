@@ -15,6 +15,7 @@ import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { isMediaItemLivingLinked } from '../../lib/lightboxUrlSync.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import type { PersonLightboxState } from './personViewModel.js';
@@ -342,6 +343,24 @@ function resolveActiveMediaThreadKey(
   return hasMatchingThread ? `${activeItemId}:${discussion.activeThreadId}` : null;
 }
 
+function resolvePersonLightboxShareIsLiving(
+  lightbox: PersonLightboxState,
+  personMedia: readonly MediaItem[],
+  shareIsLiving: boolean,
+  bundle: ReturnType<typeof useArchiveData>['bundle']
+): boolean {
+  if (shareIsLiving) {
+    return true;
+  }
+  const activeMediaItem =
+    lightbox.kind === 'single'
+      ? lightbox.media
+      : lightbox.kind === 'gallery'
+        ? (personMedia[lightbox.index] ?? null)
+        : null;
+  return isMediaItemLivingLinked(activeMediaItem, bundle);
+}
+
 export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   lightbox,
   personMedia,
@@ -350,7 +369,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   onSetLightbox,
   onChangeCallout,
 }) => {
-  const { baseUrl: contextBaseUrl } = useArchiveData();
+  const { baseUrl: contextBaseUrl, bundle } = useArchiveData();
   const discussion = useOptionalDiscussionMode();
   const effectiveBase = baseUrl ?? contextBaseUrl;
   const [isDrawingRegion, setIsDrawingRegion] = useState(false);
@@ -391,6 +410,12 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
 
   const activeIndex = lightbox.kind === 'gallery' ? lightbox.index : lightbox.kind === 'single' ? 0 : null;
   const activeItemId = activeIndex !== null ? (items[activeIndex]?.id ?? null) : null;
+  const effectiveShareIsLiving = resolvePersonLightboxShareIsLiving(
+    lightbox,
+    personMedia,
+    shareIsLiving,
+    bundle
+  );
   const activeMediaThreadKey = resolveActiveMediaThreadKey(activeItemId, discussion);
   const [lastDrawerAutoOpenKey, setLastDrawerAutoOpenKey] = useState<string | null>(null);
   if (activeMediaThreadKey !== lastDrawerAutoOpenKey) {
@@ -413,7 +438,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
       onClose={closeLightbox}
       onChangeIndex={handleChangeIndex}
       onChangeCallout={onChangeCallout}
-      shareIsLiving={shareIsLiving}
+      shareIsLiving={effectiveShareIsLiving}
       dialogAriaLabel={KINLOOM_VOCABULARY.person.mediaLightboxAria}
       thumbnailsAriaLabel="Lightbox thumbnails"
       stageOverlayActive={isDrawingRegion}

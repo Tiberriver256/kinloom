@@ -266,6 +266,7 @@ export const RecipeDetailPage: React.FC = () => {
           items={state.lightboxItems}
           activeIndex={activePhotoIndex}
           initialCallout={initialCallout}
+          shareIsLiving={Boolean(state.detail?.recipe.attributed_person_id && !state.resolvedAncestor)}
           onClose={() => handleOpenOrChangeLightboxIndex(null)}
           onChangeIndex={handleOpenOrChangeLightboxIndex}
           onChangeCallout={handleChangeLightboxCallout}

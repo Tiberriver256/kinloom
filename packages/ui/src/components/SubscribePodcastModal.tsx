@@ -219,6 +219,92 @@ const SubscribePodcastBody: React.FC<{
   );
 };
 
+function derivePodcastModalAccess(params: {
+  readonly dataSource: ReturnType<typeof useArchiveData>['dataSource'];
+  readonly siteConfig: ReturnType<typeof useArchiveData>['siteConfig'];
+  readonly session: ReturnType<typeof useArchiveData>['session'];
+  readonly bundle: ReturnType<typeof useArchiveData>['bundle'];
+}) {
+  const podcastSupport = resolvePodcastFeedSupport(params.dataSource, params.siteConfig.site.canonicalUrl);
+  const isSignedInUser = Boolean(params.session?.authenticated && params.session.principal_kind === 'user');
+  const isPrivateArchive = params.bundle?.meta.build_mode === 'private';
+  const requiresSignInForPrivate = isPrivateArchive && !isSignedInUser;
+  const canFetchPersonalToken = Boolean(isSignedInUser && params.dataSource.getPodcastToken);
+  // Suppress canonical static feed URLs on private archives even when token helpers are unavailable.
+  const staticPodcastUrl = isPrivateArchive ? null : podcastSupport.staticPodcastUrl;
+  const isStaticPodcastFeed = isPrivateArchive ? false : podcastSupport.isStaticPodcastFeed;
+  return {
+    supportsPodcastFeeds: isPrivateArchive
+      ? Boolean(params.dataSource.getPodcastToken)
+      : podcastSupport.supportsPodcastFeeds,
+    staticPodcastUrl,
+    isStaticPodcastFeed,
+    isPrivateArchive,
+    requiresSignInForPrivate,
+    canFetchPersonalToken,
+    canRotate: Boolean(canFetchPersonalToken && params.dataSource.rotatePodcastToken),
+  };
+}
+
+function usePodcastPageShare(params: {
+  readonly origin: string;
+  readonly baseUrl: string;
+  readonly siteTitle: string;
+  readonly setStatusMessage: (msg: string) => void;
+}) {
+  const { origin, baseUrl, siteTitle, setStatusMessage } = params;
+  const [pageShareFeedback, setPageShareFeedback] = useState<'idle' | 'copied' | 'shared'>('idle');
+  const shareTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+        shareTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleSharePodcastPage = async (): Promise<void> => {
+    const shareUrl = buildPodcastShowcaseUrl({ origin, baseUrl });
+    const archiveTitle = siteTitle.trim() || 'Family Archive';
+    const outcome = await shareOrCopyLink({
+      title: `${archiveTitle} — Family Podcast`,
+      text: `Browse and listen to the ${archiveTitle} family podcast.`,
+      url: shareUrl,
+    });
+    if (outcome === 'failed') {
+      setStatusMessage('Unable to copy the podcast page link automatically.');
+      return;
+    }
+    if (outcome !== 'copied' && outcome !== 'shared') {
+      return;
+    }
+    setPageShareFeedback(outcome);
+    setStatusMessage(
+      outcome === 'shared'
+        ? 'Shared the family podcast page link (without your personal subscription token).'
+        : 'Family podcast page link copied (without your personal subscription token).'
+    );
+    if (shareTimerRef.current !== null) {
+      window.clearTimeout(shareTimerRef.current);
+    }
+    shareTimerRef.current = window.setTimeout(() => {
+      shareTimerRef.current = null;
+      setPageShareFeedback('idle');
+    }, 1800);
+  };
+
+  return { pageShareFeedback, handleSharePodcastPage };
+}
+
+function resolvePodcastFallbackOrigin(): string {
+  if (typeof window !== 'undefined' && window.location.origin) {
+    return window.location.origin;
+  }
+  return 'https://archive.example.org';
+}
+
 const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
   open,
   onClose,
@@ -229,16 +315,8 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
   const inputId = useId();
   const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
 
-  const podcastSupport = resolvePodcastFeedSupport(dataSource, siteConfig.site.canonicalUrl);
-  const supportsPodcastFeeds = podcastSupport.supportsPodcastFeeds;
-  const isSignedInUser = Boolean(session?.authenticated && session.principal_kind === 'user');
-  const isPrivateArchive = bundle?.meta.build_mode === 'private';
-  const requiresSignInForPrivate = isPrivateArchive && !isSignedInUser;
-  const canFetchPersonalToken = Boolean(isSignedInUser && dataSource.getPodcastToken);
-
+  const access = derivePodcastModalAccess({ dataSource, siteConfig, session, bundle });
   const [selectedKinds, setSelectedKinds] = useState<readonly PodcastEpisodeKind[]>(PODCAST_EPISODE_KINDS);
-  const [pageShareFeedback, setPageShareFeedback] = useState<'idle' | 'copied' | 'shared'>('idle');
-  const shareTimerRef = useRef<number | null>(null);
 
   const {
     tokenInfo,
@@ -250,38 +328,32 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     handleRotateToken,
   } = useFeedToken<PodcastTokenResponse>({
     open,
-    canFetchPersonalToken,
+    canFetchPersonalToken: access.canFetchPersonalToken,
     dataSource,
     getToken: dataSource.getPodcastToken,
     rotateToken: dataSource.rotatePodcastToken,
     messages: PODCAST_TOKEN_MESSAGES,
   });
 
-  useEffect(() => {
-    return () => {
-      if (shareTimerRef.current !== null) {
-        window.clearTimeout(shareTimerRef.current);
-        shareTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const fallbackOrigin =
-    typeof window !== 'undefined' && window.location.origin
-      ? window.location.origin
-      : 'https://archive.example.org';
+  const fallbackOrigin = resolvePodcastFallbackOrigin();
+  const { pageShareFeedback, handleSharePodcastPage } = usePodcastPageShare({
+    origin: fallbackOrigin,
+    baseUrl,
+    siteTitle: siteConfig.site.title,
+    setStatusMessage,
+  });
 
   const baseFeedUrl =
-    tokenInfo?.feed_url ?? podcastSupport.staticPodcastUrl ?? `${fallbackOrigin}/api/podcast/feed.xml`;
-  const effectivePrivate = tokenInfo ? tokenInfo.archive_mode === 'private' : isPrivateArchive;
+    tokenInfo?.feed_url ?? access.staticPodcastUrl ?? `${fallbackOrigin}/api/podcast/feed.xml`;
+  const effectivePrivate = tokenInfo ? tokenInfo.archive_mode === 'private' : access.isPrivateArchive;
 
   const { httpsUrl, podcastUrl } = useMemo(
     () =>
       buildPodcastFeedUrls({
         baseFeedUrl,
-        kinds: podcastSupport.isStaticPodcastFeed ? PODCAST_EPISODE_KINDS : selectedKinds,
+        kinds: access.isStaticPodcastFeed ? PODCAST_EPISODE_KINDS : selectedKinds,
       }),
-    [baseFeedUrl, podcastSupport.isStaticPodcastFeed, selectedKinds]
+    [baseFeedUrl, access.isStaticPodcastFeed, selectedKinds]
   );
 
   const { copied, handleCopyLink } = useCopyFeedLink(
@@ -290,39 +362,12 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     setStatusMessage
   );
 
-  const handleSharePodcastPage = async (): Promise<void> => {
-    const shareUrl = buildPodcastShowcaseUrl({ origin: fallbackOrigin, baseUrl });
-    const archiveTitle = siteConfig.site.title.trim() || 'Family Archive';
-    const outcome = await shareOrCopyLink({
-      title: `${archiveTitle} — Family Podcast`,
-      text: `Browse and listen to the ${archiveTitle} family podcast.`,
-      url: shareUrl,
-    });
-    if (outcome === 'copied' || outcome === 'shared') {
-      setPageShareFeedback(outcome);
-      setStatusMessage(
-        outcome === 'shared'
-          ? 'Shared the family podcast page link (without your personal subscription token).'
-          : 'Family podcast page link copied (without your personal subscription token).'
-      );
-      if (shareTimerRef.current !== null) {
-        window.clearTimeout(shareTimerRef.current);
-      }
-      shareTimerRef.current = window.setTimeout(() => {
-        shareTimerRef.current = null;
-        setPageShareFeedback('idle');
-      }, 1800);
-    } else if (outcome === 'failed') {
-      setStatusMessage('Unable to copy the podcast page link automatically.');
-    }
-  };
-
   const privacyNoticeText = computePrivacyNoticeText(effectivePrivate);
   const feedReady =
-    supportsPodcastFeeds &&
-    !requiresSignInForPrivate &&
+    access.supportsPodcastFeeds &&
+    !access.requiresSignInForPrivate &&
     !loadingToken &&
-    (!canFetchPersonalToken || Boolean(tokenInfo));
+    (!access.canFetchPersonalToken || Boolean(tokenInfo));
 
   const modalContent = (
     <div className={cx(styles, 'podcast-backdrop')} data-testid="subscribe-podcast-backdrop">
@@ -361,9 +406,9 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
         </p>
 
         <SubscribePodcastBody
-          supportsPodcastFeeds={supportsPodcastFeeds}
-          showKindFilters={!podcastSupport.isStaticPodcastFeed}
-          requiresSignInForPrivate={requiresSignInForPrivate}
+          supportsPodcastFeeds={access.supportsPodcastFeeds}
+          showKindFilters={!access.isStaticPodcastFeed}
+          requiresSignInForPrivate={access.requiresSignInForPrivate}
           onRequestSignIn={onRequestSignIn}
           errorMessage={errorMessage}
           selectedKinds={selectedKinds}
@@ -372,8 +417,8 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
           }}
           privacyNoticeText={privacyNoticeText}
           inputId={inputId}
-          canFetchPersonalToken={canFetchPersonalToken}
-          canRotate={Boolean(canFetchPersonalToken && dataSource.rotatePodcastToken)}
+          canFetchPersonalToken={access.canFetchPersonalToken}
+          canRotate={access.canRotate}
           loadingToken={loadingToken}
           rotating={rotating}
           feedReady={feedReady}

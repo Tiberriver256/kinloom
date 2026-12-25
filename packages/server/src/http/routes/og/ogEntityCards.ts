@@ -428,6 +428,7 @@ async function renderBooksOgCardSvg(params: {
   prefetchedBook?: ResolvedPluginOgContent | null | undefined;
   effectiveSearchParams?: URLSearchParams | undefined;
   siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
   mediaStore?: MediaStore | undefined;
   assetHandler?: AssetHandler | undefined;
   origin: string;
@@ -440,6 +441,7 @@ async function renderBooksOgCardSvg(params: {
     prefetchedBook,
     effectiveSearchParams,
     siteConfig,
+    repository,
     mediaStore,
     assetHandler,
     origin,
@@ -471,10 +473,7 @@ async function renderBooksOgCardSvg(params: {
           })
         : null;
 
-  const bookMeta =
-    resolvedBook?.bookMetadata && resolvedBook.bookMetadata.edition !== 'private'
-      ? resolvedBook.bookMetadata
-      : null;
+  const bookMeta = resolvedBook?.bookMetadata?.edition === 'public' ? resolvedBook.bookMetadata : null;
 
   const maxBound = bookMeta
     ? (bookMeta.selectedFormatTotalVolumes ??
@@ -524,6 +523,7 @@ async function renderBooksOgCardSvg(params: {
     const coverCandidate = resolvedBook?.coverPreviewUrl ?? bookMeta.coverPreviewUrl;
     vignetteDataUri = await resolveBookCoverVignetteDataUri({
       coverPreviewUrl: coverCandidate,
+      repository,
       mediaStore,
       assetHandler,
       origin,
@@ -631,6 +631,7 @@ export async function resolveDynamicOgCardSvg(params: {
         prefetchedBook: prefetched.book,
         effectiveSearchParams,
         siteConfig,
+        repository,
         mediaStore,
         assetHandler,
         origin,

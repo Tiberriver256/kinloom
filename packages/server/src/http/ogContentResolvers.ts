@@ -292,7 +292,7 @@ export async function resolveSafeReadingDocumentForOg(params: {
   if (livingIds.size > 0) {
     const loaded =
       typeof entityStore.loadActiveEntitiesByTypes === 'function'
-        ? await entityStore.loadActiveEntitiesByTypes(['event'])
+        ? await entityStore.loadActiveEntitiesByTypes(['event', 'media', 'narrative'])
         : typeof entityStore.loadActiveSnapshot === 'function'
           ? await entityStore.loadActiveSnapshot()
           : null;
@@ -308,21 +308,54 @@ export async function resolveSafeReadingDocumentForOg(params: {
     }
 
     for (const row of loaded.entities) {
-      if (row.deleted_at !== null || row.entity_type !== 'event') {
+      if (row.deleted_at !== null) {
         continue;
       }
-      const parsedEvent = safeParseEntityPayload('event', row.data);
-      if (!parsedEvent.success) {
+      if (row.entity_type === 'event') {
+        const parsedEvent = safeParseEntityPayload('event', row.data);
+        if (!parsedEvent.success) {
+          // Fail closed on malformed active event rows when living people exist.
+          return { status: 'redacted' };
+        }
+        const ev = parsedEvent.data;
+        const citesSource =
+          mappedEventIds.has(ev.id) || ev.sources.some((citation) => citation.source_id === doc.source_id);
+        if (citesSource && ev.participants.some((participant) => livingIds.has(participant.person_id))) {
+          return { status: 'redacted' };
+        }
         continue;
       }
-      const ev = parsedEvent.data;
-      const citesSource =
-        mappedEventIds.has(ev.id) || ev.sources.some((citation) => citation.source_id === doc.source_id);
-      if (!citesSource) {
+      if (row.entity_type === 'media') {
+        const parsedMedia = safeParseEntityPayload('media', row.data);
+        if (!parsedMedia.success) {
+          continue;
+        }
+        const media = parsedMedia.data;
+        if (media.source_id !== doc.source_id) {
+          continue;
+        }
+        const linkedIds = [...(media.person_id ? [media.person_id] : []), ...(media.person_ids ?? [])];
+        if (linkedIds.some((pid) => livingIds.has(pid))) {
+          return { status: 'redacted' };
+        }
         continue;
       }
-      if (ev.participants.some((participant) => livingIds.has(participant.person_id))) {
-        return { status: 'redacted' };
+      if (row.entity_type === 'narrative') {
+        const parsedNarrative = safeParseEntityPayload('narrative', row.data);
+        if (!parsedNarrative.success) {
+          continue;
+        }
+        const narrative = parsedNarrative.data;
+        if (!narrative.source_ids.includes(doc.source_id)) {
+          continue;
+        }
+        if (
+          (narrative.subject_person_id && livingIds.has(narrative.subject_person_id)) ||
+          isLivingOnlyNarrative(narrative, livingIds) ||
+          narrative.person_ids.some((pid) => livingIds.has(pid))
+        ) {
+          return { status: 'redacted' };
+        }
       }
     }
   }
@@ -338,14 +371,17 @@ export async function resolveSafeReadingDocumentForOg(params: {
   }
 
   if (livingIds.size > 0) {
-    const livingPattern = await compileLivingNamePatternFromStore(
+    const rawLivingPattern = await compileLivingNamePatternFromStore(
       entityStore,
       siteConfig,
       effectiveRefYear,
       livingIds
     );
+    const livingPattern = rawLivingPattern ? new RegExp(rawLivingPattern.source, 'giu') : null;
     if (livingPattern) {
+      const normalizedSourceId = doc.source_id.replaceAll(/[-_.:]+/g, ' ');
       if (
+        scrubLivingNames(normalizedSourceId, livingPattern) !== normalizedSourceId ||
         scrubLivingNames(safeTitle, livingPattern) !== safeTitle ||
         scrubLivingNames(safePageLabel, livingPattern) !== safePageLabel
       ) {

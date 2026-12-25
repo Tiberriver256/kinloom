@@ -151,8 +151,8 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     lineage_group: 'descendant',
     branch: 'alder',
     has_primary_source: false,
-    portrait_url: '/media/arthur-portrait.png',
-    thumb_url: '/media/arthur-thumb.png',
+    portrait_url: '/media/jordan-portrait.png',
+    thumb_url: '/media/jordan-thumb.png',
   };
 
   const harborPlace: Place = {

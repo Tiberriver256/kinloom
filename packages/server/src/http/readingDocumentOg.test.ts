@@ -1,11 +1,12 @@
 import {
+  asRevisionId,
   extractReadingExcerpt,
   type KinloomSiteConfig,
   parseKinloomConfigYaml,
   type ReadingsBundle,
   resolveRouteOgMetadata,
 } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { OgEntityStore } from './ogContentResolvers.js';
 import {
   resolveSafeReadingDocumentForOg,
@@ -471,5 +472,140 @@ describe('Reading document Open Graph metadata, privacy redaction, and cards', (
       ogImageRasterizer: rasterizer,
     });
     expect(tamperedPageRes?.status).toBe(403);
+  });
+
+  it('rejects forged ?og= keys before fetching readings.json and skips shared cache writes for missing ?read= IDs', async () => {
+    const secret = 'test-session-secret-for-reading-og-preview-key';
+    const assetFetch = vi.fn(async () => new Response('unexpected', { status: 500 }));
+    const assetHandler = { fetch: assetFetch };
+    const entityStore = createMockEntityStore();
+    const cachePut = vi.fn(async () => undefined);
+    const ogImageCache = {
+      async get() {
+        return null;
+      },
+      put: cachePut,
+    };
+
+    const forgedKey = `v1.${'A'.repeat(43)}`;
+    const forgedRes = await handleDynamicOgRequest({
+      pathname: '/og/evidence.png',
+      searchParams: new URLSearchParams('read=src_census_1850&page=1'),
+      ogPreviewKey: forgedKey,
+      sessionSecret: secret,
+      headOnly: false,
+      isSecure: true,
+      mode: 'private',
+      origin: 'https://archive.example.com',
+      siteConfig: TEST_SITE_CONFIG,
+      repository: entityStore,
+      assetHandler,
+      ogImageCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(forgedRes?.status).toBe(403);
+    expect(assetFetch).not.toHaveBeenCalled();
+
+    const missingRes = await handleDynamicOgRequest({
+      pathname: '/og/evidence.png',
+      searchParams: new URLSearchParams('read=nonexistent-source'),
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin: 'https://archive.example.com',
+      siteConfig: TEST_SITE_CONFIG,
+      repository: entityStore,
+      assetHandler: createAssetHandler(SAMPLE_READINGS),
+      ogImageCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(missingRes?.status).toBe(200);
+    expect(cachePut).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on case-insensitive living names in reading source_id/title and malformed event rows', async () => {
+    const baseStore = createMockEntityStore();
+    const readingsWithLivingName: ReadingsBundle = {
+      ...SAMPLE_READINGS,
+      documents: {
+        ...SAMPLE_READINGS.documents,
+        'src-sidney-jones-note': {
+          source_id: 'src-sidney-jones-note',
+          title: 'Family Letter',
+          author: 'Unknown',
+          provenance: 'Archive box',
+          pages: [{ page: 1, label: 'Page 1', file: 'note-1.md', text: 'Note text' }],
+        },
+        src_lowercase_title: {
+          source_id: 'src_lowercase_title',
+          title: 'Letter mentioning sidney jones',
+          author: 'Unknown',
+          provenance: 'Archive box',
+          pages: [{ page: 1, label: 'Page 1', file: 'note-2.md', text: 'Note text' }],
+        },
+      },
+    };
+    const assetHandler = createAssetHandler(readingsWithLivingName);
+
+    const sourceIdResult = await resolveSafeReadingDocumentForOg({
+      sourceId: 'src-sidney-jones-note',
+      page: 1,
+      assetHandler,
+      origin: 'https://archive.example.com',
+      entityStore: baseStore,
+      siteConfig: TEST_SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(sourceIdResult.status).toBe('redacted');
+
+    const lowerResult = await resolveSafeReadingDocumentForOg({
+      sourceId: 'src_lowercase_title',
+      page: 1,
+      assetHandler,
+      origin: 'https://archive.example.com',
+      entityStore: baseStore,
+      siteConfig: TEST_SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(lowerResult.status).toBe('redacted');
+
+    const malformedEventStore = {
+      ...baseStore,
+      async loadActiveEntitiesByTypes() {
+        return {
+          entities: [
+            {
+              entity_type: 'event' as const,
+              entity_id: 'evt_bad',
+              slug: null,
+              deleted_at: null,
+              data: { bad: true },
+              current_revision_id: asRevisionId(1),
+              has_primary_source: false,
+              updated_at: '2026-06-01T00:00:00.000Z',
+            },
+          ],
+          head_revision_id: asRevisionId(1),
+        };
+      },
+    };
+    const malformedResult = await resolveSafeReadingDocumentForOg({
+      sourceId: 'src_census_1850',
+      page: 1,
+      assetHandler,
+      origin: 'https://archive.example.com',
+      entityStore: malformedEventStore,
+      siteConfig: TEST_SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(malformedResult.status).toBe('redacted');
   });
 });

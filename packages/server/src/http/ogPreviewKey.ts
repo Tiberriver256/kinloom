@@ -378,6 +378,7 @@ export async function resolveOgPreviewTargetForPath(params: {
   readonly plugins?: readonly KinloomServerPlugin[] | undefined;
   readonly ports?: KinloomServerPorts | undefined;
   readonly mode?: 'private' | 'public' | undefined;
+  readonly skipExpensiveEnrichment?: boolean | undefined;
 }): Promise<ResolvedOgPreviewTarget> {
   const { entityStore, siteConfig, clock, searchParams } = params;
   const clean = normalizeSafeOgPathname(params.pathname);
@@ -451,7 +452,7 @@ export async function resolveOgPreviewTargetForPath(params: {
     const bothResolved = Boolean(fromPerson && toPerson);
     const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
     const kinship =
-      bothResolved && fromPerson && toPerson
+      bothResolved && fromPerson && toPerson && !params.skipExpensiveEnrichment
         ? await resolveKinshipOgSummary({
             fromPerson,
             toPerson,
@@ -596,7 +597,7 @@ export async function resolveOgPreviewTargetForPath(params: {
         mode: params.mode ?? 'public',
         clock,
       });
-      if (resolvedBook?.bookMetadata && resolvedBook.bookMetadata.edition !== 'private') {
+      if (resolvedBook?.bookMetadata?.edition === 'public') {
         pluginBook = resolvedBook;
         book = resolvedBook.bookMetadata;
         const maxBound =

@@ -49,18 +49,56 @@ export async function listSafePortraitMediaForDeceasedPerson(
     return [];
   }
 
-  const livingIds =
-    typeof repository.getLivingPersonIds === 'function' ? await repository.getLivingPersonIds() : null;
-  if (!livingIds || livingIds.size === 0) {
+  if (typeof repository.getLivingPersonIds !== 'function') {
+    return [];
+  }
+  const livingIds = await repository.getLivingPersonIds();
+  if (livingIds.size === 0) {
     return rawMedia;
   }
 
-  return rawMedia.filter((item) => !getMediaPersonIds(item).some((pid) => livingIds.has(pid)));
+  const blockedKeys = await loadLivingLinkedMediaKeySet(repository, livingIds);
+  return rawMedia.filter((item) => {
+    if (getMediaPersonIds(item).some((pid) => livingIds.has(pid))) {
+      return false;
+    }
+    for (const candidate of [item.thumb_file, item.file, item.poster_url]) {
+      const keys = normalizeVignetteCandidateKeys(candidate);
+      if (keys?.some((key) => blockedKeys.has(key))) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+async function isMediaCandidateLinkedToLiving(
+  candidate: string,
+  candidateKeys: readonly string[],
+  repository: OgEntityStore,
+  livingIds: ReadonlySet<string>,
+  lazyBlockedKeys: { value: ReadonlySet<string> | null }
+): Promise<boolean> {
+  if (typeof repository.isMediaUrlLinkedToLiving === 'function') {
+    return repository.isMediaUrlLinkedToLiving(candidate);
+  }
+  if (livingIds.size === 0) {
+    return false;
+  }
+  if (typeof repository.isMediaUrlLinkedToLivingPerson === 'function') {
+    return repository.isMediaUrlLinkedToLivingPerson(candidate, livingIds);
+  }
+  if (lazyBlockedKeys.value === null) {
+    lazyBlockedKeys.value = await loadLivingLinkedMediaKeySet(repository, livingIds);
+  }
+  return candidateKeys.some((key) => lazyBlockedKeys.value?.has(key) === true);
 }
 
 /**
  * Resolves the first resvg-decodable portrait vignette for a confirmed-deceased person across
  * `[person.thumb_url, person.portrait_url, ...linkedPortraitMediaUrls]` (deduplicated).
+ * Fails closed when `repository.getLivingPersonIds` is missing or any candidate URL is linked
+ * to a living person directly or through an event.
  */
 export async function resolvePersonPortraitVignetteDataUri(
   person: RawPerson,
@@ -68,14 +106,16 @@ export async function resolvePersonPortraitVignetteDataUri(
   mediaStore?: MediaStore,
   maxBytes: number = MAX_OG_VIGNETTE_BYTES
 ): Promise<string | undefined> {
-  if (!mediaStore) {
+  if (!mediaStore || typeof repository.getLivingPersonIds !== 'function') {
     return undefined;
   }
+  const livingIds = await repository.getLivingPersonIds();
+  const lazyBlockedKeys: { value: ReadonlySet<string> | null } = { value: null };
 
   const tried = new Set<string>();
-  const collectCandidateKeySets = (
+  const collectSafeCandidateKeySets = async (
     rawCandidates: readonly (string | null | undefined)[]
-  ): Array<readonly string[]> => {
+  ): Promise<Array<readonly string[]>> => {
     const keySets: Array<readonly string[]> = [];
     for (const rawCandidate of rawCandidates) {
       const trimmed = rawCandidate?.trim();
@@ -84,14 +124,18 @@ export async function resolvePersonPortraitVignetteDataUri(
       }
       tried.add(trimmed);
       const keys = normalizeVignetteCandidateKeys(trimmed);
-      if (keys) {
-        keySets.push(keys);
+      if (!keys) {
+        continue;
       }
+      if (await isMediaCandidateLinkedToLiving(trimmed, keys, repository, livingIds, lazyBlockedKeys)) {
+        continue;
+      }
+      keySets.push(keys);
     }
     return keySets;
   };
 
-  const directKeySets = collectCandidateKeySets([person.thumb_url, person.portrait_url]);
+  const directKeySets = await collectSafeCandidateKeySets([person.thumb_url, person.portrait_url]);
   if (directKeySets.length > 0) {
     const resolvedDirect = await resolveFirstValidVignetteFromCandidates(directKeySets, mediaStore, maxBytes);
     if (resolvedDirect) {
@@ -104,7 +148,7 @@ export async function resolvePersonPortraitVignetteDataUri(
   for (const item of linkedMedia) {
     linkedRawCandidates.push(item.thumb_file, item.file);
   }
-  const linkedKeySets = collectCandidateKeySets(linkedRawCandidates);
+  const linkedKeySets = await collectSafeCandidateKeySets(linkedRawCandidates);
   if (linkedKeySets.length > 0) {
     return resolveFirstValidVignetteFromCandidates(linkedKeySets, mediaStore, maxBytes);
   }
@@ -315,26 +359,41 @@ export async function resolveReadingScanVignetteDataUri(params: {
 
 export async function resolveBookCoverVignetteDataUri(params: {
   coverPreviewUrl: string | null | undefined;
+  repository?: OgEntityStore | undefined;
   mediaStore?: MediaStore | undefined;
   assetHandler?: AssetHandler | undefined;
   origin: string;
 }): Promise<string | undefined> {
-  const { coverPreviewUrl, mediaStore, assetHandler, origin } = params;
+  const { coverPreviewUrl, repository, mediaStore, assetHandler, origin } = params;
   const trimmed = coverPreviewUrl?.trim();
   if (!trimmed || !isSafeSameOriginRelativePath(trimmed)) {
     return undefined;
   }
+  const normalizedRel = trimmed.replace(/^\/+/, '');
+  if (!normalizedRel.startsWith('books/')) {
+    return undefined;
+  }
+  const candidateKeys = normalizeVignetteCandidateKeys(trimmed);
+  if (!candidateKeys) {
+    return undefined;
+  }
+  if (repository && typeof repository.getLivingPersonIds === 'function') {
+    const livingIds = await repository.getLivingPersonIds();
+    const lazyBlockedKeys: { value: ReadonlySet<string> | null } = { value: null };
+    if (
+      await isMediaCandidateLinkedToLiving(trimmed, candidateKeys, repository, livingIds, lazyBlockedKeys)
+    ) {
+      return undefined;
+    }
+  }
   if (mediaStore) {
-    const candidateKeys = normalizeVignetteCandidateKeys(trimmed);
-    if (candidateKeys) {
-      const fromMediaStore = await resolveFirstValidVignetteFromCandidates(
-        [candidateKeys],
-        mediaStore,
-        MAX_OG_VIGNETTE_BYTES
-      );
-      if (fromMediaStore) {
-        return fromMediaStore;
-      }
+    const fromMediaStore = await resolveFirstValidVignetteFromCandidates(
+      [candidateKeys],
+      mediaStore,
+      MAX_OG_VIGNETTE_BYTES
+    );
+    if (fromMediaStore) {
+      return fromMediaStore;
     }
   }
   if (assetHandler) {

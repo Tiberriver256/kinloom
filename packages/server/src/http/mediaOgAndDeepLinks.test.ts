@@ -5,14 +5,16 @@ import {
   type RawPerson,
   toEntityPayload,
 } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts, InMemoryOgImageCache } from '../adapters/inMemory.js';
 import { createSharpOgImageRasterizer } from '../adapters/sharpOgRasterizer.js';
 import { sha256Hex } from '../crypto.js';
 import { InMemoryRecipesRepository } from '../plugins/recipes/inMemoryRecipesRepository.js';
 import { createRecipesServerPlugin } from '../plugins/recipes/serverPlugin.js';
 import { resolveInvitePreviewDestination } from './invitePreviewDestination.js';
+import { resolveSafeMediaForOg } from './ogMediaResolver.js';
 import { createKinloomServer } from './router.js';
+import { handleDynamicOgRequest } from './routes/ogRoutes.js';
 import { PROD_SESSION_COOKIE_NAME, signSessionToken } from './session.js';
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
@@ -398,7 +400,7 @@ describe('media deep links, dynamic /og/media cards, ?og= keys, and invite previ
   });
 
   it('fails closed for living-linked media across HTML OG tags, /og/media cards, and invite previews', async () => {
-    const { server, ports, siteConfig, recipesPlugin, origin } = await seedFixtureArchive({
+    const { server, ports, siteConfig, recipesPlugin, capturedSvgs, origin } = await seedFixtureArchive({
       authMode: 'public',
     });
 
@@ -414,13 +416,17 @@ describe('media deep links, dynamic /og/media cards, ?og= keys, and invite previ
       expect(html).not.toContain('Reunion group photo');
       expect(html).not.toContain(`/og/media/${livingMediaId}`);
 
-      const svgRes = await server.fetch(
-        new Request(`${origin}/og/media/${livingMediaId}.svg?callout=grad-cap`)
+      const pngRes = await server.fetch(
+        new Request(`${origin}/og/media/${livingMediaId}.png?callout=grad-cap`)
       );
-      const svg = await svgRes.text();
-      expect(svg).not.toContain('Jordan Alder');
-      expect(svg).not.toContain('Private graduation detail');
-      expect(svg).not.toContain('Reunion group photo');
+      expect(pngRes.status).toBe(200);
+      expect(pngRes.headers.get('content-type')).toBe('image/png');
+      const renderedSvg = capturedSvgs.at(-1) ?? '';
+      expect(renderedSvg.length).toBeGreaterThan(0);
+      expect(renderedSvg).not.toContain('Jordan Alder');
+      expect(renderedSvg).not.toContain('Private graduation detail');
+      expect(renderedSvg).not.toContain('Reunion group photo');
+      expect(renderedSvg).not.toContain('data:image/');
 
       const preview = await resolveInvitePreviewDestination({
         repository: ports.repository,
@@ -519,5 +525,106 @@ describe('media deep links, dynamic /og/media cards, ?og= keys, and invite previ
       kind: 'media',
       title: 'Front of 1912 handwritten recipe card',
     });
+  });
+
+  it('rejects forged ?og= keys before media lookups, screens lowercase provenance, fails closed on missing event_id, and avoids shared site cache writes on missing media', async () => {
+    const privateFixture = await seedFixtureArchive({ authMode: 'private' });
+    const getEntitySpy = vi.spyOn(privateFixture.ports.repository, 'getEntity');
+    const forgedKey = `v1.${'B'.repeat(43)}`;
+    const forgedRes = await privateFixture.server.fetch(
+      new Request(`${privateFixture.origin}/og/media/m-letter-1892.png?callout=sig-top&og=${forgedKey}`)
+    );
+    expect(forgedRes.status).toBe(403);
+    expect(getEntitySpy).not.toHaveBeenCalledWith('media', 'm-letter-1892');
+
+    const publicFixture = await seedFixtureArchive({ authMode: 'public' });
+    const author = { author_id: 'editor@example.test', author_name: 'Editor', author_type: 'human' as const };
+    await publicFixture.ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author,
+      nowIso: publicFixture.ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'media',
+          entity_id: 'm-prov-leak',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Media with lowercase living name in provenance',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'm-prov-leak',
+            person_id: 'per_clara',
+            person_name: 'Clara Alder',
+            file: '/media/prov-leak.jpg',
+            caption: 'Harbor postcard',
+            kind: 'family_photo',
+            provenance: 'Scanned by jordan alder in 2024',
+          },
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'm-dangling-event',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Media with missing event link',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'm-dangling-event',
+            person_id: 'per_clara',
+            person_name: 'Clara Alder',
+            file: '/media/dangling.jpg',
+            caption: 'Reunion snapshot',
+            kind: 'family_photo',
+            event_id: 'evt_missing_record',
+          },
+        },
+      ],
+    });
+
+    const provResult = await resolveSafeMediaForOg({
+      itemId: 'm-prov-leak',
+      entityStore: publicFixture.ports.repository,
+      siteConfig: publicFixture.siteConfig,
+      clock: publicFixture.ports.clock,
+      mode: 'public',
+    });
+    expect(provResult.status).toBe('redacted');
+
+    const danglingResult = await resolveSafeMediaForOg({
+      itemId: 'm-dangling-event',
+      entityStore: publicFixture.ports.repository,
+      siteConfig: publicFixture.siteConfig,
+      clock: publicFixture.ports.clock,
+      mode: 'public',
+    });
+    expect(danglingResult.status).toBe('redacted');
+
+    const cachePut = vi.fn(async () => undefined);
+    const missingCacheRes = await handleDynamicOgRequest({
+      pathname: '/og/media/does-not-exist.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin: publicFixture.origin,
+      siteConfig: publicFixture.siteConfig,
+      repository: publicFixture.ports.repository,
+      ogImageCache: {
+        async get() {
+          return null;
+        },
+        put: cachePut,
+      },
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(missingCacheRes?.status).toBe(200);
+    expect(cachePut).not.toHaveBeenCalled();
   });
 });

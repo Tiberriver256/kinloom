@@ -184,7 +184,11 @@ export const PersonPage: React.FC = () => {
   });
 
   const data = usePersonArchiveData({ bundle, person, siteConfig, peopleById, sourcesById });
-  const ui = usePersonUiState(slug, { personMedia: data.personMedia, bundleMedia: bundle?.media });
+  const ui = usePersonUiState(slug, {
+    personMedia: data.personMedia,
+    bundleMedia: bundle?.media,
+    bundle: bundle ?? undefined,
+  });
   const { activeEvent, setActiveEventId, cardRefs } = usePersonTimelineSync(slug, person, data.personEvents);
   const { alsoHereByEventId, alsoHere } = usePersonRadarData({
     bundle,

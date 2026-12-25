@@ -1,12 +1,56 @@
-import type { MediaCallout } from '@kinloom/core';
+import type { ArchiveBundle, MediaCallout, MediaItem } from '@kinloom/core';
 import {
   findMediaCalloutByKey,
+  getMediaPersonIds,
   LIGHTBOX_CALLOUT_QUERY_PARAM,
   LIGHTBOX_ITEM_QUERY_PARAM,
   resolveMediaCalloutKey,
   sanitizeLightboxQueryParam,
 } from '@kinloom/core';
 import type { LightboxInitialCallout } from '../components/ArchivalLightbox.js';
+import { isRedactedLivingPlaceholder } from './archivalTreeModel.js';
+
+/**
+ * Checks whether a media item is linked to a living person, a redacted placeholder,
+ * or (in public mode) a missing person ID via direct links or `event_id` participants.
+ */
+export function isMediaItemLivingLinked(
+  media: MediaItem | null | undefined,
+  bundle: ArchiveBundle | null | undefined
+): boolean {
+  if (!media) {
+    return false;
+  }
+  if (!bundle) {
+    return false;
+  }
+  const isPublic = bundle.meta.build_mode === 'public';
+  const peopleById = new Map(bundle.people.map((person) => [person.id, person]));
+  const referencedIds = new Set<string>(getMediaPersonIds(media));
+  if (media.event_id) {
+    const linkedEvent = bundle.events.find((ev) => ev.id === media.event_id);
+    if (linkedEvent) {
+      for (const participant of linkedEvent.participants) {
+        referencedIds.add(participant.person_id);
+      }
+    } else if (isPublic) {
+      return true;
+    }
+  }
+  for (const pid of referencedIds) {
+    const person = peopleById.get(pid);
+    if (!person) {
+      if (isPublic) {
+        return true;
+      }
+      continue;
+    }
+    if (person.is_living || isRedactedLivingPlaceholder(person)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function buildInitialCalloutFromUrl(
   itemId: string,
