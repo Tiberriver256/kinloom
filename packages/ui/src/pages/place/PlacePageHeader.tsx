@@ -216,7 +216,11 @@ export const PlacePageHeader: React.FC<{
       </Link>
       {hasPlaceMarginalia && <FolioMarginaliaToggle />}
       {showShareButton && (
-        <SharePageButton pageTitle={place.full_name} className={cx(controlStyles, 'pill-btn')} />
+        <SharePageButton
+          shareKind="place"
+          pageTitle={place.full_name}
+          className={cx(controlStyles, 'pill-btn')}
+        />
       )}
     </div>
   </div>
@@ -274,7 +278,12 @@ export const PlaceWikiActionBarSlot: React.FC<{
   }
   return (
     <Suspense fallback={null}>
-      <LazyWikiActionBar activeTab={wikiTab} onSelectTab={onSelectTab} entityLabel={entityLabel} />
+      <LazyWikiActionBar
+        activeTab={wikiTab}
+        onSelectTab={onSelectTab}
+        entityLabel={entityLabel}
+        shareKind="place"
+      />
     </Suspense>
   );
 };
