@@ -68,12 +68,14 @@ export type TypstCompileFn = (params: {
   readonly inputPath: string;
   readonly outputPath: string;
   readonly rootDir?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
 }) => Promise<void>;
 
 export type TypstIntrospectFn = (params: {
   readonly typstBin: string;
   readonly typPath: string;
   readonly rootDir?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
 }) => Promise<{
   readonly chartFolios: Record<string, string>;
   readonly personPages: Record<string, number>;
@@ -85,12 +87,13 @@ async function compileWithTypst(
   params: Parameters<TypstCompileFn>[0],
   runOptions?: RunTypstOptions
 ): Promise<void> {
-  const { typstBin, inputPath, outputPath, rootDir } = params;
+  const { typstBin, inputPath, outputPath, rootDir, signal } = params;
   const args = rootDir
     ? ['compile', '--root', rootDir, inputPath, outputPath]
     : ['compile', inputPath, outputPath];
   await runTypstAsync(typstBin, args, {
     ...runOptions,
+    ...(signal ? { signal } : {}),
     maxBuffer: 64 * 1024 * 1024,
   });
 }
@@ -113,7 +116,10 @@ async function queryTypstSingleLabelAsync(
       { ...runOptions, maxBuffer: 64 * 1024 * 1024 }
     );
     return JSON.parse(stdout);
-  } catch {
+  } catch (err) {
+    if (runOptions?.signal?.aborted) {
+      throw err;
+    }
     return [];
   }
 }
@@ -122,7 +128,11 @@ async function introspectWithTypst(
   params: Parameters<TypstIntrospectFn>[0],
   runOptions?: RunTypstOptions
 ): Promise<Awaited<ReturnType<TypstIntrospectFn>>> {
-  const { typstBin, typPath, rootDir } = params;
+  const { typstBin, typPath, rootDir, signal } = params;
+  const effectiveRunOptions: RunTypstOptions = {
+    ...runOptions,
+    ...(signal ? { signal } : {}),
+  };
   const extraArgs = ['--input', 'kinloom-stub-images=true', ...(rootDir ? ['--root', rootDir] : [])];
   try {
     const { stdout } = await runTypstAsync(
@@ -134,7 +144,7 @@ async function introspectWithTypst(
         typPath,
         ...extraArgs,
       ],
-      { ...runOptions, maxBuffer: 64 * 1024 * 1024 }
+      { ...effectiveRunOptions, maxBuffer: 64 * 1024 * 1024 }
     );
     const parsed = JSON.parse(stdout) as {
       readonly pageMap?: unknown;
@@ -145,21 +155,24 @@ async function introspectWithTypst(
     const totalPages =
       typeof parsed.totalPages === 'number' && parsed.totalPages > 0 ? parsed.totalPages : undefined;
     return { chartFolios, personPages, layoutReport: parsed.layoutReport ?? [], totalPages };
-  } catch {
+  } catch (err) {
+    if (effectiveRunOptions.signal?.aborted) {
+      throw err;
+    }
     // Strictly sequential fallback within a single introspection call.
     const rawPageMap = await queryTypstSingleLabelAsync(
       typstBin,
       typPath,
       '<kinloom-page-map>',
       extraArgs,
-      runOptions
+      effectiveRunOptions
     );
     const rawLayoutReport = await queryTypstSingleLabelAsync(
       typstBin,
       typPath,
       '<kinloom-layout-report>',
       extraArgs,
-      runOptions
+      effectiveRunOptions
     );
     const { chartFolios, personPages } = parseTypstPageMapEntries(rawPageMap);
     return { chartFolios, personPages, layoutReport: rawLayoutReport };
@@ -945,12 +958,45 @@ async function runWithConcurrency<T>(
   );
 }
 
+function createAsyncSemaphore(limit: number): {
+  run<T>(fn: () => Promise<T>): Promise<T>;
+} {
+  const maxActive = Math.max(1, Math.floor(limit));
+  let active = 0;
+  const waiters: Array<() => void> = [];
+
+  return {
+    async run<T>(fn: () => Promise<T>): Promise<T> {
+      if (active >= maxActive) {
+        await new Promise<void>((resolve) => {
+          waiters.push(resolve);
+        });
+      }
+      active += 1;
+      try {
+        return await fn();
+      } finally {
+        active -= 1;
+        const next = waiters.shift();
+        if (next) {
+          next();
+        }
+      }
+    },
+  };
+}
+
 async function runBoundedDynamicPool(
-  initialTasks: readonly ((enqueue: (task: () => Promise<void>) => void) => Promise<void>)[],
+  initialTasks: readonly ((
+    enqueue: (task: () => Promise<void>) => void,
+    signal: AbortSignal
+  ) => Promise<void>)[],
   limit: number
 ): Promise<void> {
   if (initialTasks.length === 0) return;
   const maxActive = Math.max(1, Math.floor(limit));
+  const controller = new AbortController();
+  const { signal } = controller;
   const queue: Array<() => Promise<void>> = [];
   let active = 0;
   let hasError = false;
@@ -986,6 +1032,8 @@ async function runBoundedDynamicPool(
             if (!hasError) {
               hasError = true;
               firstError = err;
+              queue.length = 0;
+              controller.abort(err);
             }
             active -= 1;
             finishIfDone();
@@ -996,13 +1044,13 @@ async function runBoundedDynamicPool(
     };
 
     const enqueue = (task: () => Promise<void>): void => {
-      if (hasError) return;
+      if (hasError || signal.aborted) return;
       queue.unshift(task);
       pump();
     };
 
     for (const task of initialTasks) {
-      queue.push(() => task(enqueue));
+      queue.push(() => task(enqueue, signal));
     }
     pump();
   });
@@ -2004,8 +2052,15 @@ export async function runBookPublishSubcommand(
     DEFAULT_LOCAL_MEDIA_STAGE_CONCURRENCY,
     Math.max(1, options.mediaFetchConcurrency ?? DEFAULT_MEDIA_FETCH_CONCURRENCY)
   );
+  // Share one bounded staging semaphore across all concurrent volume tasks so Sharp decodes
+  // never multiply by typstConcurrency.
+  const volumeMediaStageSemaphore = createAsyncSemaphore(volumeMediaConcurrency);
 
-  const getVolumeMediaResolver = async (vol: BookIrVolume): Promise<(mediaFile: string) => string | null> => {
+  const getVolumeMediaResolver = async (
+    vol: BookIrVolume,
+    signal?: AbortSignal
+  ): Promise<(mediaFile: string) => string | null> => {
+    signal?.throwIfAborted();
     let overridesPromise = volumeMediaOverridesPromiseByVolNumber.get(vol.volumeNumber);
     if (!overridesPromise) {
       overridesPromise = (async () => {
@@ -2022,25 +2077,28 @@ export async function runBookPublishSubcommand(
           const volDir = path.join(volumeMediaRootDir, `v${vol.volumeNumber}`);
           const entries = [...plan.targetMaxEdgeByFile.entries()];
           await runWithConcurrency(entries, volumeMediaConcurrency, async ([fileRef, targetEdge]) => {
-            const srcAbs = resolveLocalFileAbs(fileRef);
-            if (!srcAbs) return;
-            const rawBytes = new Uint8Array(await readFile(srcAbs));
-            const resized = await stageOptimizedPrintMediaBytes(rawBytes, path.extname(srcAbs), {
-              maxEdgePx: targetEdge,
-              sharpLoader: options.sharpLoader,
+            await volumeMediaStageSemaphore.run(async () => {
+              signal?.throwIfAborted();
+              const srcAbs = resolveLocalFileAbs(fileRef);
+              if (!srcAbs) return;
+              const rawBytes = new Uint8Array(await readFile(srcAbs));
+              const resized = await stageOptimizedPrintMediaBytes(rawBytes, path.extname(srcAbs), {
+                maxEdgePx: targetEdge,
+                sharpLoader: options.sharpLoader,
+              });
+              if (!resized.downscaled && !resized.formatNormalized) {
+                return;
+              }
+              const cleanRef = stripQueryAndHash(fileRef);
+              const safeRel = cleanRef.replace(/^\/+/, '');
+              const destRel = printStagedRelativePath(safeRel, resized.ext, resized.formatNormalized);
+              const destAbs = path.join(volDir, destRel);
+              await mkdir(path.dirname(destAbs), { recursive: true });
+              await writeFile(destAbs, resized.bytes);
+              const typstRel = `/${path.relative(typstRootDir, destAbs).replaceAll(path.sep, '/')}`;
+              builtOverrides.set(fileRef, typstRel);
+              builtOverrides.set(cleanRef, typstRel);
             });
-            if (!resized.downscaled && !resized.formatNormalized) {
-              return;
-            }
-            const cleanRef = stripQueryAndHash(fileRef);
-            const safeRel = cleanRef.replace(/^\/+/, '');
-            const destRel = printStagedRelativePath(safeRel, resized.ext, resized.formatNormalized);
-            const destAbs = path.join(volDir, destRel);
-            await mkdir(path.dirname(destAbs), { recursive: true });
-            await writeFile(destAbs, resized.bytes);
-            const typstRel = `/${path.relative(typstRootDir, destAbs).replaceAll(path.sep, '/')}`;
-            builtOverrides.set(fileRef, typstRel);
-            builtOverrides.set(cleanRef, typstRel);
           });
         }
         return builtOverrides as ReadonlyMap<string, string>;
@@ -2082,11 +2140,13 @@ export async function runBookPublishSubcommand(
 
     const initialPoolTasks = volumeTasks.map(
       ({ index, target, vol }) =>
-        async (enqueue: (task: () => Promise<void>) => void): Promise<void> => {
+        async (enqueue: (task: () => Promise<void>) => void, signal: AbortSignal): Promise<void> => {
+          signal.throwIfAborted();
           const base = `book-${target.slug}-v${vol.volumeNumber}`;
           const typPath = path.join(outDir, `${base}.typ`);
           const pdfPath = path.join(outDir, `${base}.pdf`);
-          const resolveVolumeMediaPath = await getVolumeMediaResolver(vol);
+          const resolveVolumeMediaPath = await getVolumeMediaResolver(vol, signal);
+          signal.throwIfAborted();
 
           const pass1Source = emitTypstVolumeFromIr(ir, vol, {
             trimPreset: target.trimPreset,
@@ -2099,7 +2159,10 @@ export async function runBookPublishSubcommand(
 
           let pdfBytes: Buffer | undefined;
           let inspectedPages = 0;
-          let finalPdfPrepress: ReturnType<typeof inspectPdfPrepress> | undefined;
+          // Retain only numeric counters from inspectPrepress so rawText (~2x PDF size) is GC-eligible.
+          let finalPdfPrepressSummary:
+            | { readonly pageCount: number; readonly embeddedImageCount: number }
+            | undefined;
 
           if (!useTwoPassRealTypst) {
             await typstCompile({
@@ -2107,17 +2170,19 @@ export async function runBookPublishSubcommand(
               inputPath: typPath,
               outputPath: pdfPath,
               rootDir: typstRootDir,
+              signal,
             });
             pdfBytes = await readFile(pdfPath);
-            finalPdfPrepress = inspectPrepress(new Uint8Array(pdfBytes));
-            inspectedPages = finalPdfPrepress.pageCount;
+            const { pageCount, embeddedImageCount } = inspectPrepress(new Uint8Array(pdfBytes));
+            finalPdfPrepressSummary = { pageCount, embeddedImageCount };
+            inspectedPages = pageCount;
           }
 
           if (
             runTwoPassFlow &&
             (useTwoPassRealTypst || inspectedPages > 0 || options.typstIntrospect !== undefined)
           ) {
-            let introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+            let introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir, signal });
             if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
               inspectedPages = introspected.totalPages;
             }
@@ -2131,6 +2196,7 @@ export async function runBookPublishSubcommand(
               (spilledCols.mainSpilledIds.length > 0 || spilledCols.railSpilledIds.length > 0);
               healAttempt += 1
             ) {
+              signal.throwIfAborted();
               if (spilledCols.mainSpilledIds.length > 0) {
                 openerBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
                   spilledCols.mainSpilledIds,
@@ -2159,12 +2225,14 @@ export async function runBookPublishSubcommand(
                   inputPath: typPath,
                   outputPath: pdfPath,
                   rootDir: typstRootDir,
+                  signal,
                 });
                 pdfBytes = await readFile(pdfPath);
-                finalPdfPrepress = inspectPrepress(new Uint8Array(pdfBytes));
-                inspectedPages = finalPdfPrepress.pageCount;
+                const { pageCount, embeddedImageCount } = inspectPrepress(new Uint8Array(pdfBytes));
+                finalPdfPrepressSummary = { pageCount, embeddedImageCount };
+                inspectedPages = pageCount;
               }
-              introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+              introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir, signal });
               if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
                 inspectedPages = introspected.totalPages;
               }
@@ -2198,6 +2266,7 @@ export async function runBookPublishSubcommand(
               contBalancedTailStartIndexByPersonId ||
               contSplitLastParagraphByPersonId
             ) {
+              signal.throwIfAborted();
               const balancedPass1Source = emitTypstVolumeFromIr(ir, vol, {
                 trimPreset: target.trimPreset,
                 binding: cliBinding,
@@ -2218,17 +2287,20 @@ export async function runBookPublishSubcommand(
                   inputPath: typPath,
                   outputPath: pdfPath,
                   rootDir: typstRootDir,
+                  signal,
                 });
                 pdfBytes = await readFile(pdfPath);
-                finalPdfPrepress = inspectPrepress(new Uint8Array(pdfBytes));
-                inspectedPages = finalPdfPrepress.pageCount;
+                const { pageCount, embeddedImageCount } = inspectPrepress(new Uint8Array(pdfBytes));
+                finalPdfPrepressSummary = { pageCount, embeddedImageCount };
+                inspectedPages = pageCount;
               }
-              introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+              introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir, signal });
               if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
                 inspectedPages = introspected.totalPages;
               }
             }
 
+            signal.throwIfAborted();
             const normalized = normalizeBookPageCount(
               inspectedPages > 0 ? inspectedPages : vol.estimatedPages
             );
@@ -2256,6 +2328,7 @@ export async function runBookPublishSubcommand(
               inputPath: typPath,
               outputPath: pdfPath,
               rootDir: typstRootDir,
+              signal,
             });
             const rawPass2Bytes = new Uint8Array(await readFile(pdfPath));
             if (useTwoPassRealTypst) {
@@ -2269,13 +2342,19 @@ export async function runBookPublishSubcommand(
                 { x0: bleedPt, y0: bleedPt, x1: fullW - bleedPt, y1: fullH - bleedPt }
               );
               await writeFile(pdfPath, stampedBytes);
-              pdfBytes = Buffer.from(stampedBytes);
-              finalPdfPrepress = inspectPrepress(stampedBytes);
-              inspectedPages = finalPdfPrepress.pageCount;
+              pdfBytes = Buffer.from(stampedBytes.buffer, stampedBytes.byteOffset, stampedBytes.byteLength);
+              const { pageCount, embeddedImageCount } = inspectPrepress(stampedBytes);
+              finalPdfPrepressSummary = { pageCount, embeddedImageCount };
+              inspectedPages = pageCount;
             } else {
-              pdfBytes = Buffer.from(rawPass2Bytes);
-              finalPdfPrepress = inspectPrepress(rawPass2Bytes);
-              inspectedPages = finalPdfPrepress.pageCount;
+              pdfBytes = Buffer.from(
+                rawPass2Bytes.buffer,
+                rawPass2Bytes.byteOffset,
+                rawPass2Bytes.byteLength
+              );
+              const { pageCount, embeddedImageCount } = inspectPrepress(rawPass2Bytes);
+              finalPdfPrepressSummary = { pageCount, embeddedImageCount };
+              inspectedPages = pageCount;
             }
           }
           if (!pdfBytes) {
@@ -2296,8 +2375,11 @@ export async function runBookPublishSubcommand(
               (ref) => isRasterImageRef(ref) && resolveMediaPath(ref) !== null
             ).length;
             if (expectedRasterImages > 0) {
-              const pdfPrepress = finalPdfPrepress ?? inspectPrepress(finalPdfBytes);
-              if (pdfPrepress.embeddedImageCount === 0) {
+              const embeddedImageCount =
+                finalPdfPrepressSummary !== undefined
+                  ? finalPdfPrepressSummary.embeddedImageCount
+                  : inspectPrepress(finalPdfBytes).embeddedImageCount;
+              if (embeddedImageCount === 0) {
                 throw new CliValidationError(
                   `Refusing to publish pictureless interior PDF '${base}.pdf': volume ${vol.volumeNumber} staged ${expectedRasterImages} raster image(s), but the compiled PDF contains 0 embedded images.`
                 );
@@ -2324,6 +2406,7 @@ export async function runBookPublishSubcommand(
           }
 
           enqueue(async () => {
+            signal.throwIfAborted();
             const coverBase = `${base}-cover`;
             const coverTypPath = path.join(outDir, `${coverBase}.typ`);
             const coverPdfPath = path.join(outDir, `${coverBase}.pdf`);
@@ -2339,8 +2422,9 @@ export async function runBookPublishSubcommand(
               inputPath: coverTypPath,
               outputPath: coverPdfPath,
               rootDir: typstRootDir,
+              signal,
             });
-            let coverBytes = await readFile(coverPdfPath);
+            let coverBytes: Buffer = await readFile(coverPdfPath);
             if (useTwoPassRealTypst) {
               const cDims = computeCoverDimensionsOffline({
                 trimPreset: target.trimPreset,
@@ -2360,7 +2444,7 @@ export async function runBookPublishSubcommand(
                 }
               );
               await writeFile(coverPdfPath, stampedCover);
-              coverBytes = Buffer.from(stampedCover);
+              coverBytes = Buffer.from(stampedCover.buffer, stampedCover.byteOffset, stampedCover.byteLength);
             }
             const finalCoverBytes = new Uint8Array(
               coverBytes.buffer,

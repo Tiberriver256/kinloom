@@ -3999,4 +3999,105 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       fs.rmSync(workDir, { recursive: true, force: true });
     }
   });
+
+  it('aborts sibling Typst workers immediately via AbortSignal when one target fails', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-abort-siblings-'));
+    const repoDir = path.join(workDir, 'repo');
+    const dataDir = path.join(repoDir, 'data');
+    const mediaDir = path.join(repoDir, 'public', 'media');
+    const outDir = path.join(workDir, 'out');
+    try {
+      await mkdir(dataDir, { recursive: true });
+      await mkdir(mediaDir, { recursive: true });
+      await writeFile(path.join(mediaDir, 'portrait.png'), TINY_PNG_BYTES);
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: "Abort Propagation Archive"',
+          '  familyName: "Mercer"',
+          '  description: "Synthetic test archive"',
+          '  gedcomSourceName: "KINLOOM_ARCHIVE"',
+          'branches: []',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'people.yaml'),
+        [
+          '- id: p_alex',
+          '  slug: alex-mercer',
+          '  full_name: Alex Mercer',
+          '  given_name: Alex',
+          '  surname: Mercer',
+          '  is_living: false',
+          '  birth_edtf: "1900"',
+          '  death_edtf: "1975"',
+          '  portrait_url: /media/portrait.png',
+          '  bio_summary: "Synthetic ancestor for abort propagation verification."',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+
+      let siblingSignalAborted = false;
+      let siblingStartedResolve: (() => void) | undefined;
+      const siblingStarted = new Promise<void>((resolve) => {
+        siblingStartedResolve = resolve;
+      });
+
+      const typstCompile = vi.fn(
+        async ({
+          outputPath,
+          signal,
+        }: {
+          readonly outputPath: string;
+          readonly signal?: AbortSignal | undefined;
+        }) => {
+          if (outputPath.includes('book-portrait-v1')) {
+            // Wait until landscape has started, then fail portrait
+            await siblingStarted;
+            throw new Error('portrait-compile-boom');
+          }
+          siblingStartedResolve?.();
+          await new Promise<void>((resolve, reject) => {
+            if (signal?.aborted) {
+              siblingSignalAborted = true;
+              reject(new Error('sibling-aborted'));
+              return;
+            }
+            const timer = setTimeout(() => resolve(), 10_000);
+            signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer);
+                siblingSignalAborted = true;
+                reject(new Error('sibling-aborted'));
+              },
+              { once: true }
+            );
+          });
+        }
+      );
+
+      await expect(
+        runBookPublishSubcommand(
+          ['--repo', repoDir, '--out', outDir, '--formats', 'portrait-pdf,landscape-pdf', '--json'],
+          {
+            cwd: workDir,
+            io: { stdout: () => {}, stderr: () => {} },
+          },
+          {
+            typstConcurrency: 2,
+            typstCompile,
+          }
+        )
+      ).rejects.toThrow(/portrait-compile-boom/);
+
+      expect(siblingSignalAborted).toBe(true);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
 });

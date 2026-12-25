@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,11 +17,16 @@ const MIB = 1024 ** 2;
 const GIB = 1024 ** 3;
 const TIB = 1024 ** 4;
 const DEFAULT_MEMORY_MAX = '3G';
-const MIN_SLOT_MEMORY_GIB = 3;
+const MIN_SLOT_MEMORY_GIB = 6;
+const LOCAL_SLOT_MEMORY_CAP_GIB = 3;
+const CONCURRENCY_MIN_TOTAL_MEM_BYTES = 12 * GIB;
+const DEFAULT_MAX_CONCURRENCY = 2;
 const HOST_MEMORY_BUDGET_MIN_GIB = 3;
 const HOST_MEMORY_BUDGET_MAX_GIB = 12;
 const HOST_MEMORY_BUDGET_RATIO = 0.75;
 const DEFAULT_JOBS = '2';
+const CGROUP_V2_MEMORY_MAX_PATH = '/sys/fs/cgroup/memory.max';
+const CGROUP_V1_MEMORY_LIMIT_PATH = '/sys/fs/cgroup/memory/memory.limit_in_bytes';
 
 let cachedSystemdScopeSupport: boolean | null = null;
 
@@ -29,6 +35,53 @@ function getDefaultCpuCount(): number {
     return Math.max(1, os.availableParallelism());
   }
   return Math.max(1, os.cpus().length);
+}
+
+export function readLinuxCgroupMemoryLimitBytes(options?: {
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly v2Path?: string | undefined;
+  readonly v1Path?: string | undefined;
+}): number | null {
+  if ((options?.platform ?? process.platform) !== 'linux') {
+    return null;
+  }
+  const v2Path = options?.v2Path ?? CGROUP_V2_MEMORY_MAX_PATH;
+  try {
+    const rawV2 = fs.readFileSync(v2Path, 'utf8').trim();
+    if (rawV2 !== 'max' && /^\d+$/.test(rawV2)) {
+      const parsed = Number.parseInt(rawV2, 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Cgroup v2 file unavailable; fall back to cgroup v1.
+  }
+
+  const v1Path = options?.v1Path ?? CGROUP_V1_MEMORY_LIMIT_PATH;
+  try {
+    const rawV1 = fs.readFileSync(v1Path, 'utf8').trim();
+    if (/^\d+$/.test(rawV1)) {
+      const parsed = Number.parseInt(rawV1, 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Cgroup v1 file unavailable.
+  }
+
+  return null;
+}
+
+export function resolveEffectiveTotalMemBytes(
+  hostTotalMemBytes: number = os.totalmem(),
+  cgroupLimitBytes: number | null = readLinuxCgroupMemoryLimitBytes()
+): number {
+  if (cgroupLimitBytes !== null && Number.isFinite(cgroupLimitBytes) && cgroupLimitBytes > 0) {
+    return Math.min(hostTotalMemBytes, cgroupLimitBytes);
+  }
+  return hostTotalMemBytes;
 }
 
 function isPidAlive(pid: number): boolean {
@@ -41,28 +94,99 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+function createAbortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const err = new Error(
+    typeof reason === 'string' && reason.length > 0 ? reason : 'The operation was aborted'
+  );
+  err.name = 'AbortError';
+  return err;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createAbortError(signal);
+  }
+}
+
+function waitForPollInterval(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError(signal));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(createAbortError(signal as AbortSignal));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 function tryClearStaleLock(lockPath: string): boolean {
+  let fd: number | null = null;
   try {
-    const stat = fs.statSync(lockPath);
-    const raw = fs.readFileSync(lockPath, 'utf8');
+    fd = fs.openSync(lockPath, 'r');
+    const stat = fs.fstatSync(fd);
+    const raw = fs.readFileSync(fd, 'utf8');
+    fs.closeSync(fd);
+    fd = null;
+
     const holderPid = Number.parseInt(raw.split('\n')[0] ?? '', 10);
-    if ((Number.isFinite(holderPid) && !isPidAlive(holderPid)) || Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
-      fs.unlinkSync(lockPath);
-      return true;
+    const hasValidPid = Number.isFinite(holderPid) && holderPid > 0;
+    // Never steal a slot held by a live PID, even on compiles exceeding STALE_LOCK_MS.
+    // Only clear locks owned by a dead PID, or corrupt/unparseable lock files older than STALE_LOCK_MS.
+    const isStale = hasValidPid ? !isPidAlive(holderPid) : Date.now() - stat.mtimeMs > STALE_LOCK_MS;
+    if (!isStale) {
+      return false;
     }
+
+    // Re-verify inode and payload immediately before unlinking to minimize TOCTOU races.
+    const currentStat = fs.lstatSync(lockPath);
+    if (stat.ino !== 0 && (currentStat.ino !== stat.ino || currentStat.dev !== stat.dev)) {
+      return false;
+    }
+    const currentRaw = fs.readFileSync(lockPath, 'utf8');
+    if (currentRaw !== raw) {
+      return false;
+    }
+    fs.unlinkSync(lockPath);
+    return true;
   } catch {
     // Lock disappeared or could not be read; caller will retry.
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error.
+      }
+    }
   }
   return false;
 }
 
 function tryCreateLockFile(lockPath: string): (() => void) | null {
-  const fd = fs.openSync(lockPath, 'wx');
-  fs.writeFileSync(fd, `${process.pid}\n${Date.now()}\n`, 'utf8');
-  fs.closeSync(fd);
+  const token = randomUUID();
+  const lockPayload = `${process.pid}\n${Date.now()}\n${token}\n`;
+  const fd = fs.openSync(lockPath, 'wx', 0o600);
+  try {
+    fs.writeFileSync(fd, lockPayload, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
   return () => {
     try {
-      fs.unlinkSync(lockPath);
+      const current = fs.readFileSync(lockPath, 'utf8');
+      if (current === lockPayload) {
+        fs.unlinkSync(lockPath);
+      }
     } catch {
       // Ignore cleanup race.
     }
@@ -99,6 +223,7 @@ export interface AcquireTypstSlotOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
   readonly totalMemBytes?: number | undefined;
   readonly cpuCount?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 function resolveSlotPaths(options?: AcquireTypstSlotOptions): readonly string[] {
@@ -135,7 +260,9 @@ export async function acquireTypstSlotAsync(options?: AcquireTypstSlotOptions): 
   const slotPaths = resolveSlotPaths(options);
   const timeoutMs = options?.timeoutMs ?? LOCK_WAIT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
+  const signal = options?.signal;
   while (true) {
+    throwIfAborted(signal);
     for (const slotPath of slotPaths) {
       const release = tryAcquireLockOnce(slotPath);
       if (release) return release;
@@ -145,12 +272,13 @@ export async function acquireTypstSlotAsync(options?: AcquireTypstSlotOptions): 
         `Timed out waiting for Typst execution slot (${slotPaths.length} slot(s) at ${path.dirname(slotPaths[0] ?? os.tmpdir())})`
       );
     }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
+    await waitForPollInterval(LOCK_POLL_INTERVAL_MS, signal);
   }
 }
 
 export function parseSystemdMemoryBytes(raw: string): number | null {
-  const match = /^\s*(\d+(?:\.\d+)?)\s*([KMGT]?)(?:i?B)?\s*$/i.exec(raw);
+  const trimmed = raw.trim();
+  const match = /^(\d+(?:\.\d+)?)[ \t]*([KMGT]?)(?:i?B)?$/i.exec(trimmed);
   if (!match) {
     return null;
   }
@@ -203,21 +331,22 @@ export function supportsSystemdMemoryScope(
 
 export function resolveTypstMemoryMax(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  totalMemBytes: number = os.totalmem()
+  totalMemBytes?: number
 ): string {
   const override = env['KINLOOM_TYPST_MEMORY_MAX']?.trim();
   if (override) {
     return override;
   }
+  const effectiveTotalMem = totalMemBytes ?? resolveEffectiveTotalMemBytes();
   if (env['GITHUB_ACTIONS'] === 'true' || env['CI'] === 'true') {
-    return `${resolveHostMemoryBudgetGib(totalMemBytes)}G`;
+    return `${resolveHostMemoryBudgetGib(effectiveTotalMem)}G`;
   }
   return DEFAULT_MEMORY_MAX;
 }
 
 export function resolveTypstConcurrency(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  totalMemBytes: number = os.totalmem(),
+  totalMemBytes?: number,
   cpuCount: number = getDefaultCpuCount()
 ): number {
   const overrideRaw = env['KINLOOM_TYPST_CONCURRENCY']?.trim();
@@ -228,38 +357,42 @@ export function resolveTypstConcurrency(
     }
   }
 
+  const effectiveTotalMem = totalMemBytes ?? resolveEffectiveTotalMemBytes();
+  if (!Number.isFinite(effectiveTotalMem) || effectiveTotalMem <= CONCURRENCY_MIN_TOTAL_MEM_BYTES) {
+    return 1;
+  }
+
+  const hostBudgetBytes = resolveHostMemoryBudgetGib(effectiveTotalMem) * GIB;
   const memOverride = env['KINLOOM_TYPST_MEMORY_MAX']?.trim();
   const parsedMemOverride = memOverride ? parseSystemdMemoryBytes(memOverride) : null;
-  const totalBudgetBytes =
-    parsedMemOverride !== null ? parsedMemOverride : resolveHostMemoryBudgetGib(totalMemBytes) * GIB;
-  const memSlots = Math.max(1, Math.floor(totalBudgetBytes / (MIN_SLOT_MEMORY_GIB * GIB)));
+  // Treat KINLOOM_TYPST_MEMORY_MAX as a per-slot cap and maintain at least MIN_SLOT_MEMORY_GIB per slot.
+  const slotMemoryBytes = Math.max(MIN_SLOT_MEMORY_GIB * GIB, parsedMemOverride ?? 0);
+  const memSlots = Math.max(1, Math.floor(hostBudgetBytes / slotMemoryBytes));
   const cpuSlots = Number.isFinite(cpuCount) && cpuCount >= 1 ? Math.floor(cpuCount) : 1;
-  return Math.max(1, Math.min(memSlots, cpuSlots));
+  return Math.max(1, Math.min(DEFAULT_MAX_CONCURRENCY, memSlots, cpuSlots));
 }
 
 export function resolveTypstSlotMemoryMax(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  totalMemBytes: number = os.totalmem(),
+  totalMemBytes?: number,
   concurrency = 1
 ): string {
-  const safeConcurrency = Math.max(1, Math.floor(concurrency));
-  if (safeConcurrency <= 1) {
-    return resolveTypstMemoryMax(env, totalMemBytes);
-  }
+  // Treat explicit KINLOOM_TYPST_MEMORY_MAX as a per-slot cap rather than dividing it across slots.
   const override = env['KINLOOM_TYPST_MEMORY_MAX']?.trim();
   if (override) {
-    const parsedBytes = parseSystemdMemoryBytes(override);
-    if (parsedBytes === null) {
-      return override;
-    }
-    return formatSystemdMemoryBytes(Math.floor(parsedBytes / safeConcurrency));
+    return override;
   }
-  const hostBudgetBytes = resolveHostMemoryBudgetGib(totalMemBytes) * GIB;
+  const effectiveTotalMem = totalMemBytes ?? resolveEffectiveTotalMemBytes();
+  const safeConcurrency = Math.max(1, Math.floor(concurrency));
+  if (safeConcurrency <= 1) {
+    return resolveTypstMemoryMax(env, effectiveTotalMem);
+  }
+  const hostBudgetBytes = resolveHostMemoryBudgetGib(effectiveTotalMem) * GIB;
   const perSlotBytes = Math.floor(hostBudgetBytes / safeConcurrency);
   if (env['GITHUB_ACTIONS'] === 'true' || env['CI'] === 'true') {
     return formatSystemdMemoryBytes(perSlotBytes);
   }
-  return formatSystemdMemoryBytes(Math.min(MIN_SLOT_MEMORY_GIB * GIB, perSlotBytes));
+  return formatSystemdMemoryBytes(Math.min(LOCAL_SLOT_MEMORY_CAP_GIB * GIB, perSlotBytes));
 }
 
 export function resolveTypstJobs(
@@ -406,6 +539,7 @@ export interface RunTypstOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
   readonly totalMemBytes?: number | undefined;
   readonly cpuCount?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export function runTypstSync(
@@ -414,7 +548,7 @@ export function runTypstSync(
   options?: RunTypstOptions
 ): string {
   const env = options?.env ?? process.env;
-  const totalMemBytes = options?.totalMemBytes ?? os.totalmem();
+  const totalMemBytes = options?.totalMemBytes ?? resolveEffectiveTotalMemBytes();
   const cpuCount = options?.cpuCount ?? getDefaultCpuCount();
   const effectiveConcurrency =
     options?.concurrency !== undefined
@@ -465,7 +599,7 @@ export async function runTypstAsync(
   options?: RunTypstOptions
 ): Promise<{ readonly stdout: string; readonly stderr: string }> {
   const env = options?.env ?? process.env;
-  const totalMemBytes = options?.totalMemBytes ?? os.totalmem();
+  const totalMemBytes = options?.totalMemBytes ?? resolveEffectiveTotalMemBytes();
   const cpuCount = options?.cpuCount ?? getDefaultCpuCount();
   const effectiveConcurrency =
     options?.concurrency !== undefined
@@ -481,8 +615,10 @@ export async function runTypstAsync(
     env,
     totalMemBytes,
     cpuCount,
+    signal: options?.signal,
   });
   try {
+    throwIfAborted(options?.signal);
     const useScope = options?.useSystemdScope ?? supportsSystemdMemoryScope(env);
     const activeMemoryMax = useScope
       ? (options?.memoryMax ?? resolveTypstSlotMemoryMax(env, totalMemBytes, effectiveConcurrency))
@@ -500,6 +636,7 @@ export async function runTypstAsync(
       const { stdout, stderr } = await execFileAsync(cmd, args, {
         encoding: 'utf8',
         maxBuffer: options?.maxBuffer ?? 64 * 1024 * 1024,
+        ...(options?.signal ? { signal: options.signal } : {}),
       });
       return { stdout, stderr };
     } catch (err) {
