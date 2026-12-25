@@ -38,6 +38,7 @@ test('index route renders white-labeled header, footer credit, demo lineage, and
 
   await expect(page.locator('.brand-link')).toHaveText('Lincoln & Todd Historical Archive');
   await expect(page.getByRole('heading', { name: 'Lincoln & Todd Family' })).toBeVisible();
+  await page.locator('.index-directory-toggle-all').click();
   await expect(page.getByRole('link', { name: /Abraham Lincoln/ }).first()).toBeVisible();
   await expect(page.getByRole('link', { name: /Mary Ann Todd/ }).first()).toBeVisible();
 

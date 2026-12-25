@@ -68,9 +68,7 @@ function assertDrawerInsideViewport(metrics: DrawerMetrics, label: string): void
 }
 
 test.describe('TreeFocusDrawer viewport positioning (#104)', () => {
-  test('List view keeps TreeFocusDrawer fixed inside viewport at top and deep scroll across mobile and desktop', async ({
-    page,
-  }) => {
+  test('Fan view keeps TreeFocusDrawer fixed inside viewport across mobile and desktop', async ({ page }) => {
     const matrix = [
       { name: '390x844 dark', width: 390, height: 844, colorScheme: 'dark' as const },
       { name: '390x844 light', width: 390, height: 844, colorScheme: 'light' as const },
@@ -82,19 +80,20 @@ test.describe('TreeFocusDrawer viewport positioning (#104)', () => {
     for (const entry of matrix) {
       await page.setViewportSize({ width: entry.width, height: entry.height });
       await page.emulateMedia({ colorScheme: entry.colorScheme });
-      await page.goto('/tree?surface=roll&mode=full');
+      await page.goto('/tree?surface=fan&anchor=abraham-lincoln-1809');
 
-      const cards = page.locator('button.tree-roll-card');
-      await expect(cards.first(), `${entry.name}: roll cards visible`).toBeVisible();
-      const cardCount = await cards.count();
-      expect(cardCount, `${entry.name}: cards rendered`).toBeGreaterThan(6);
+      const wedges = page.locator('g.fan-wedge[role="button"]');
+      await expect(wedges.first(), `${entry.name}: fan wedges visible`).toBeVisible();
+      const wedgeCount = await wedges.count();
+      expect(wedgeCount, `${entry.name}: populated wedges rendered`).toBeGreaterThan(2);
 
-      // 1. Tap a card near the top of List view
-      await cards.first().click();
+      // 1. Focus and open drawer via keyboard Enter on first ancestor wedge
+      await wedges.first().focus();
+      await page.keyboard.press('Enter');
       const drawer = page.locator('aside[aria-label*="Lineage focus"]');
       await expect(drawer).toBeVisible();
       const topMetrics = await readDrawerMetrics(page);
-      assertDrawerInsideViewport(topMetrics, `${entry.name} roll top`);
+      assertDrawerInsideViewport(topMetrics, `${entry.name} fan`);
       expect(topMetrics.htmlOverflow).not.toBe('hidden');
 
       if (entry.width <= 768) {
@@ -112,38 +111,28 @@ test.describe('TreeFocusDrawer viewport positioning (#104)', () => {
       await drawer.locator('.tree-focus-close-btn').click();
       await expect(drawer).toHaveCount(0);
 
-      // 3. Scroll far down (Generation 4+ / near bottom of list) and tap another person
-      const deepIndex = Math.min(cardCount - 2, 12);
-      const deepCard = cards.nth(deepIndex);
-      await deepCard.scrollIntoViewIfNeeded();
-      await deepCard.click();
+      // 3. Open another wedge and dismiss via Escape
+      const secondWedge = wedges.nth(1);
+      await secondWedge.focus();
+      await page.keyboard.press('Enter');
       await expect(drawer).toBeVisible();
+      const secondMetrics = await readDrawerMetrics(page);
+      assertDrawerInsideViewport(secondMetrics, `${entry.name} fan second`);
 
-      const deepMetrics = await readDrawerMetrics(page);
-      expect(deepMetrics.scrollY, `${entry.name}: page scrolled down`).toBeGreaterThan(200);
-      assertDrawerInsideViewport(deepMetrics, `${entry.name} roll scrolled`);
-
-      // 4. Switch to a sibling/adjacent person while drawer is open
-      const altCard = cards.nth(deepIndex - 1);
-      const altLabel = (await altCard.locator('.tree-roll-card-name').textContent())?.trim() ?? '';
-      expect(altLabel.length, `${entry.name}: adjacent card name`).toBeGreaterThan(0);
-      await altCard.scrollIntoViewIfNeeded();
-      await altCard.click();
-      await expect(drawer).toContainText(altLabel);
-
-      // 5. Dismiss via Escape
       await page.keyboard.press('Escape');
       await expect(drawer).toHaveCount(0);
     }
 
-    // 6. Primary action ("Open Profile →") navigates cleanly from List view drawer
+    // 4. Primary action ("Open Profile →") navigates cleanly from Fan view drawer
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/tree?surface=roll&mode=full');
-    await page.locator('button.tree-roll-card', { hasText: 'Abraham Lincoln' }).first().click();
+    await page.goto('/tree?surface=fan&anchor=abraham-lincoln-1809');
+    const firstWedge = page.locator('g.fan-wedge[role="button"]').first();
+    await firstWedge.focus();
+    await page.keyboard.press('Enter');
     const drawer = page.locator('aside[aria-label*="Lineage focus"]');
     await expect(drawer).toBeVisible();
     await drawer.getByRole('link', { name: 'Open Profile →' }).click();
-    await expect(page).toHaveURL(/\/person\/abraham-lincoln/);
+    await expect(page).toHaveURL(/\/person\//);
   });
 
   test('Chart view keeps TreeFocusDrawer fixed inside viewport without overlapping toolbar or mobile zoom controls', async ({

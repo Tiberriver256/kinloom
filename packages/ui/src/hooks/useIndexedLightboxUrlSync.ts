@@ -7,9 +7,9 @@ import { useCallback, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { ArchivalLightboxItem, LightboxInitialCallout } from '../components/ArchivalLightbox.js';
 import {
-  applyLightboxParamsToSearchParams,
   buildInitialCalloutFromUrl,
-  hasSameLightboxParams,
+  buildNextLightboxSearchParams,
+  resolveLightboxUrlTransition,
 } from '../lib/lightboxUrlSync.js';
 
 export function useIndexedLightboxUrlSync(
@@ -25,43 +25,46 @@ export function useIndexedLightboxUrlSync(
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [initialCallout, setInitialCallout] = useState<LightboxInitialCallout | undefined>(undefined);
-  const [lastHydratedUrlKey, setLastHydratedUrlKey] = useState<string | null>(null);
+  const [prevObservedUrlKey, setPrevObservedUrlKey] = useState<string | null>(null);
+  const [pendingSelfUrlKey, setPendingSelfUrlKey] = useState<string | null>(null);
 
   const resetLightbox = useCallback(() => {
     setActiveIndex(null);
     setInitialCallout(undefined);
-    setLastHydratedUrlKey(null);
+    setPrevObservedUrlKey(null);
+    setPendingSelfUrlKey(null);
   }, []);
 
   const urlItemId = sanitizeLightboxQueryParam(searchParams.get(LIGHTBOX_ITEM_QUERY_PARAM));
   const urlCallout = sanitizeLightboxQueryParam(searchParams.get(LIGHTBOX_CALLOUT_QUERY_PARAM));
   const currentUrlKey = urlItemId ? `${scopeKey ?? ''}|${urlItemId}|${urlCallout ?? ''}` : null;
 
-  if (currentUrlKey && currentUrlKey !== lastHydratedUrlKey && items.length > 0) {
-    const matchedIndex = items.findIndex((item) => item.id === urlItemId);
-    setLastHydratedUrlKey(currentUrlKey);
-    if (matchedIndex !== -1) {
-      const matchedItem = items[matchedIndex];
+  const transition = resolveLightboxUrlTransition({
+    currentUrlKey,
+    prevObservedUrlKey,
+    pendingSelfUrlKey,
+    ready: items.length > 0,
+  });
+
+  if (transition) {
+    setPrevObservedUrlKey(transition.nextObservedUrlKey);
+    setPendingSelfUrlKey(transition.nextPendingSelfUrlKey);
+    const matchedIndex = transition.shouldHydrate ? items.findIndex((item) => item.id === urlItemId) : -1;
+    const matchedItem = matchedIndex !== -1 ? items[matchedIndex] : undefined;
+    if (matchedItem) {
       setActiveIndex(matchedIndex);
-      setInitialCallout(
-        matchedItem ? buildInitialCalloutFromUrl(matchedItem.id, matchedItem.callouts, urlCallout) : undefined
-      );
+      setInitialCallout(buildInitialCalloutFromUrl(matchedItem.id, matchedItem.callouts, urlCallout));
     }
-  } else if (!currentUrlKey && lastHydratedUrlKey !== null) {
-    setLastHydratedUrlKey(null);
   }
 
   const syncLightboxUrl = useCallback(
     (itemId: string | null, calloutKey: string | null) => {
       if (itemId) {
-        setLastHydratedUrlKey(`${scopeKey ?? ''}|${itemId}|${calloutKey ?? ''}`);
+        setPendingSelfUrlKey(`${scopeKey ?? ''}|${itemId}|${calloutKey ?? ''}`);
       }
-      if (hasSameLightboxParams(searchParams, itemId, calloutKey)) {
-        return;
-      }
-      setSearchParams(applyLightboxParamsToSearchParams(searchParams, itemId, calloutKey), { replace: true });
+      setSearchParams((prev) => buildNextLightboxSearchParams(prev, itemId, calloutKey), { replace: true });
     },
-    [scopeKey, searchParams, setSearchParams]
+    [scopeKey, setSearchParams]
   );
 
   const setActiveIndexAndSync = useCallback(

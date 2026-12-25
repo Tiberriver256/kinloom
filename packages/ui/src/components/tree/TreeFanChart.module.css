@@ -383,7 +383,14 @@
   }
 
   .fan-chart-depth-btn {
-    min-height: 36px;
-    min-width: 38px;
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+  }
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .fan-chart-depth-btn {
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
   }
 }

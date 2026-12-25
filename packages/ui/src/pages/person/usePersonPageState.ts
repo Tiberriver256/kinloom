@@ -27,11 +27,11 @@ import type { RelativeCreateContext } from '../../components/wiki/CreateEntityMo
 import type { EntityEditDrawerSection } from '../../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../../components/wiki/WikiActionBar.js';
 import {
-  applyLightboxParamsToSearchParams,
   buildInitialCalloutFromUrl,
-  hasSameLightboxParams,
+  buildNextLightboxSearchParams,
   isMediaItemLivingLinked,
   resolveCalloutKeyFromInitialCallout,
+  resolveLightboxUrlTransition,
 } from '../../lib/lightboxUrlSync.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import {
@@ -153,7 +153,8 @@ export function usePersonUiState(
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [wallPrintOpen, setWallPrintOpen] = useState(false);
   const [relativeModal, setRelativeModal] = useState<RelativeCreateContext | null>(null);
-  const [lastHydratedUrlKey, setLastHydratedUrlKey] = useState<string | null>(null);
+  const [prevObservedUrlKey, setPrevObservedUrlKey] = useState<string | null>(null);
+  const [pendingSelfUrlKey, setPendingSelfUrlKey] = useState<string | null>(null);
 
   const personMedia = mediaOptions?.personMedia ?? EMPTY_PERSON_MEDIA;
   const bundleMedia = mediaOptions?.bundleMedia;
@@ -162,7 +163,8 @@ export function usePersonUiState(
   if (slug !== prevSlug) {
     setPrevSlug(slug);
     setLightboxState({ kind: 'closed' });
-    setLastHydratedUrlKey(null);
+    setPrevObservedUrlKey(null);
+    setPendingSelfUrlKey(null);
     setShowAllMedia(false);
     setShowAllNarratives(false);
     setShowAllFamilyStories(false);
@@ -177,38 +179,40 @@ export function usePersonUiState(
   const urlItemId = sanitizeLightboxQueryParam(searchParams.get(LIGHTBOX_ITEM_QUERY_PARAM));
   const urlCallout = sanitizeLightboxQueryParam(searchParams.get(LIGHTBOX_CALLOUT_QUERY_PARAM));
   const currentUrlKey = urlItemId ? `${slug ?? ''}|${urlItemId}|${urlCallout ?? ''}` : null;
+  const mediaReady = personMedia.length > 0 || (bundleMedia?.length ?? 0) > 0;
 
-  if (
-    currentUrlKey &&
-    currentUrlKey !== lastHydratedUrlKey &&
-    (personMedia.length > 0 || (bundleMedia?.length ?? 0) > 0)
-  ) {
-    const hydrated = resolveUrlHydratedPersonLightbox(
-      personMedia,
-      bundleMedia,
-      mediaOptions?.bundle,
-      urlItemId ?? '',
-      urlCallout
-    );
-    setLastHydratedUrlKey(currentUrlKey);
+  const transition = resolveLightboxUrlTransition({
+    currentUrlKey,
+    prevObservedUrlKey,
+    pendingSelfUrlKey,
+    ready: mediaReady,
+  });
+
+  if (transition) {
+    setPrevObservedUrlKey(transition.nextObservedUrlKey);
+    setPendingSelfUrlKey(transition.nextPendingSelfUrlKey);
+    const hydrated = transition.shouldHydrate
+      ? resolveUrlHydratedPersonLightbox(
+          personMedia,
+          bundleMedia,
+          mediaOptions?.bundle,
+          urlItemId ?? '',
+          urlCallout
+        )
+      : null;
     if (hydrated) {
       setLightboxState(hydrated);
     }
-  } else if (!currentUrlKey && lastHydratedUrlKey !== null) {
-    setLastHydratedUrlKey(null);
   }
 
   const syncLightboxUrl = useCallback(
     (itemId: string | null, calloutKey: string | null) => {
       if (itemId) {
-        setLastHydratedUrlKey(`${slug ?? ''}|${itemId}|${calloutKey ?? ''}`);
+        setPendingSelfUrlKey(`${slug ?? ''}|${itemId}|${calloutKey ?? ''}`);
       }
-      if (hasSameLightboxParams(searchParams, itemId, calloutKey)) {
-        return;
-      }
-      setSearchParams(applyLightboxParamsToSearchParams(searchParams, itemId, calloutKey), { replace: true });
+      setSearchParams((prev) => buildNextLightboxSearchParams(prev, itemId, calloutKey), { replace: true });
     },
-    [searchParams, setSearchParams, slug]
+    [setSearchParams, slug]
   );
 
   const setLightbox = useCallback(

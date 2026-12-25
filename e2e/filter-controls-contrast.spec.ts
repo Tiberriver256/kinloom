@@ -167,7 +167,12 @@ const ROUTE_CONTROLS: ReadonlyArray<{ route: string; readySelector: string; cont
   {
     route: '/tree',
     readySelector: 'select.tree-branch-select',
-    controls: ['.tree-search-input', 'select.tree-branch-select', '.tree-anchor-control'],
+    controls: ['.tree-search-input', 'select.tree-branch-select'],
+  },
+  {
+    route: '/tree?surface=fan',
+    readySelector: '.tree-anchor-control',
+    controls: ['.tree-anchor-control'],
   },
   {
     route: '/map',

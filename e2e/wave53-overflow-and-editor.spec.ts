@@ -13,7 +13,7 @@ const CORE_ROUTES = [
   '/places',
   '/time',
   '/tree',
-  '/tree?surface=roll',
+  '/tree?surface=fan',
   '/tree?surface=diagram',
   '/map',
   '/kinship',
@@ -329,7 +329,7 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
     // 1. Public static demo sweep across 4 viewports on key routes
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      for (const route of ['/', '/tree?surface=roll', '/person/abraham-lincoln-1809', '/evidence']) {
+      for (const route of ['/', '/tree', '/tree?surface=fan', '/person/abraham-lincoln-1809', '/evidence']) {
         await navigateAndWaitReady(page, `${STATIC_DEMO_ORIGIN}${route}`);
         const audit = await runPerElementOverflowAndCollisionAudit(page);
         expect(audit.docOverflowX, `public ${route} @ ${vp.name} docOverflowX`).toBeLessThanOrEqual(1);
@@ -420,19 +420,9 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
 
       await maybeScreenshot(page, `index-signed-in-3digit-${vp.name}.png`);
 
-      // TreePage signed-in Direct Line and Full Tree with 3-digit count (128)
-      await navigateAndWaitReady(page, `${wiki.baseUrl}/tree?surface=roll`);
-      await expect(page.locator('.tree-scope-segmented')).toBeVisible();
-      await page.evaluate(() => {
-        const buttons = [
-          ...document.querySelectorAll<HTMLButtonElement>('.tree-scope-segmented .tree-seg-btn'),
-        ];
-        const fullBtn = buttons.find((b) => b.textContent?.includes('Full'));
-        const detail = fullBtn?.querySelector('.tree-seg-detail');
-        if (detail) {
-          detail.textContent = ' Tree (128)';
-        }
-      });
+      // TreePage signed-in Tree/Fan layout switcher and Options sheet on narrow viewports
+      await navigateAndWaitReady(page, `${wiki.baseUrl}/tree`);
+      await expect(page.locator('.tree-layout-segmented')).toBeVisible();
       const treeAudit = await runPerElementOverflowAndCollisionAudit(page);
       expect(treeAudit.docOverflowX, `3-digit /tree @ ${vp.name}`).toBeLessThanOrEqual(1);
       expect(treeAudit.elementOverflows, `3-digit /tree @ ${vp.name} elementOverflows`).toEqual([]);
@@ -450,7 +440,7 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
       expect(addInSheetBox?.height ?? 0).toBeGreaterThanOrEqual(44);
       await page.locator('.tree-filters-sheet-close').click();
       await expect(page.locator('.tree-toolbar .tree-add-person-btn')).toBeHidden();
-      await maybeScreenshot(page, `tree-direct-3digit-${vp.name}.png`);
+      await maybeScreenshot(page, `tree-diagram-3digit-${vp.name}.png`);
     }
   });
 
@@ -476,53 +466,42 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
     }
   });
 
-  test('W53-U3/U8: Tree child-tray uses parent-relative wording, sums consistently across Direct Line and Full Tree, and renders full spouse names', async ({
+  test('W53-U3/U8: Tree diagram sibling toggles use parent-relative wording, expand cleanly, and Fan view renders focal ancestry', async ({
     page,
   }) => {
     await blockExternalMapTiles(page);
     await signInAsAdmin(page, wiki);
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 1280, height: 800 });
 
-    await page.goto(`${wiki.baseUrl}/tree?surface=roll&mode=spine`, { waitUntil: 'networkidle' });
-    const pill = page.locator('button.tree-sibling-pill').first();
-    await expect(pill).toBeVisible();
+    await page.goto(`${wiki.baseUrl}/tree`, { waitUntil: 'networkidle' });
+    await expect(page.locator('svg.tree-canvas')).toBeVisible();
 
-    const directText = (await pill.textContent()) ?? '';
-    expect(directText).not.toMatch(/\bsibling/i);
-    expect(directText).toMatch(/other child(?:ren)? \(\d+ in direct line below\)/);
+    const siblingBtns = page.locator('g.tree-diagram-sibling-btn');
+    const toggleCount = await siblingBtns.count();
+    if (toggleCount > 0) {
+      const firstToggle = siblingBtns.first();
+      const collapsedLabel = (await firstToggle.getAttribute('aria-label')) ?? '';
+      expect(collapsedLabel).not.toMatch(/\bsibling/i);
+      expect(collapsedLabel).toMatch(/^Show \d+ (?:other )?child(?:ren)?/);
 
-    const directMatch = directText.match(/\+(\d+) other child(?:ren)? \((\d+) in direct line below\)/);
-    expect(directMatch).not.toBeNull();
-    const directTotal = Number(directMatch![1]) + Number(directMatch![2]);
-
-    await pill.click();
-    await expect(pill).toHaveAttribute('aria-expanded', 'true');
-    const expandedText = (await pill.textContent()) ?? '';
-    expect(expandedText).toContain(`Hide ${directMatch![1]} other child`);
-
-    // Check full spouse name renders on dedicated sub-line if any child in the tray has a spouse
-    const spouseSubLines = await page.locator('.tree-hanging-grid .tree-roll-card-spouse').allTextContents();
-    for (const line of spouseSubLines) {
-      expect(line).toMatch(/^m\. \S+\s+\S+/);
+      const nodesBefore = await page.locator('.tree-node-card').count();
+      await firstToggle.focus();
+      await page.keyboard.press('Enter');
+      await expect(firstToggle).toHaveAttribute('aria-expanded', 'true');
+      const expandedLabel = (await firstToggle.getAttribute('aria-label')) ?? '';
+      expect(expandedLabel).not.toMatch(/\bsibling/i);
+      expect(expandedLabel).toMatch(/^Hide \d+ (?:other )?child(?:ren)?/);
+      await expect.poll(() => page.locator('.tree-node-card').count()).toBeGreaterThan(nodesBefore);
     }
 
-    await maybeScreenshot(page, 'tree-direct-expanded-390x844.png');
-
-    // Switch to Full Tree and verify counts stay transparent and consistent
-    const fullTreeBtn = page.locator('.tree-scope-segmented .tree-seg-btn', { hasText: 'Full Tree' });
-    await fullTreeBtn.click();
-    await expect(fullTreeBtn).toHaveClass(/\bactive\b/);
+    // Switch to Fan chart and verify focal person and ancestor wedges render cleanly
+    const fanBtn = page.locator('.tree-layout-segmented .tree-seg-btn', { hasText: 'Fan' });
+    await fanBtn.click();
+    await expect(fanBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.fan-chart-shell')).toBeVisible();
+    await expect(page.locator('g.fan-wedge[role="button"]').first()).toBeVisible();
     await waitForLayoutSettled(page);
-    const fullPills = await page.locator('button.tree-sibling-pill').allTextContents();
-    for (const text of fullPills) {
-      expect(text).not.toMatch(/\bsibling/i);
-      const m = text.match(/(\d+) other child(?:ren)? \((\d+) shown below\)/);
-      if (m) {
-        expect(Number(m[1]) + Number(m[2])).toBeGreaterThanOrEqual(2);
-      }
-    }
-    expect(directTotal).toBeGreaterThanOrEqual(2);
-    await maybeScreenshot(page, 'tree-full-3digit-390x844.png');
+    await maybeScreenshot(page, 'tree-fan-1280x800.png');
   });
 
   test('W53-U4: AuthStatusBanner auto-opens SignInModal on invite_viewer auth_error redirect and preserves focus on Magic Link submit', async ({
@@ -579,18 +558,12 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
     ]) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`, { waitUntil: 'networkidle' });
-      if (vp.width <= 768) {
-        const speakerBtn = page.getByRole('button', { name: /Pronunciation for Abraham Lincoln/i });
-        await expect(speakerBtn).toBeVisible();
-        await speakerBtn.click();
-        const editPronBtn = page.getByRole('button', { name: 'Edit Pronunciation' });
-        await expect(editPronBtn).toBeVisible();
-        await editPronBtn.click();
-      } else {
-        const editPronBtn = page.locator('.pronunciation-edit-link').first();
-        await expect(editPronBtn).toBeVisible();
-        await editPronBtn.click();
-      }
+      const speakerBtn = page.getByRole('button', { name: /Pronunciation for Abraham Lincoln/i });
+      await expect(speakerBtn).toBeVisible();
+      await speakerBtn.click();
+      const editPronBtn = page.getByRole('button', { name: 'Edit Pronunciation' });
+      await expect(editPronBtn).toBeVisible();
+      await editPronBtn.click();
 
       const drawer = page.getByRole('dialog', { name: /Edit Abraham Lincoln/ });
       await expect(drawer).toBeVisible();

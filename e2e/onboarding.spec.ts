@@ -291,6 +291,9 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     ]) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto('/', { waitUntil: 'networkidle' });
+      const expandAllBtn = page.locator('.index-directory-toggle-all');
+      await expect(expandAllBtn).toBeVisible();
+      await expandAllBtn.click();
       await page.waitForSelector('.person-card', { state: 'visible' });
       const frontispieceTrigger = page.getByTestId('frontispiece-guide-trigger');
       await expect(frontispieceTrigger).toBeVisible();

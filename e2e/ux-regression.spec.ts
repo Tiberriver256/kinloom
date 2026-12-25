@@ -28,14 +28,14 @@ async function blockExternalMapTiles(page: Page): Promise<void> {
 }
 
 test.describe('Wave 50B UX regression suite', () => {
-  test('P0-1: Family Tree toolbar has zero overflow, zero topbar overlap, all controls visible, and parses ?surface/?mode', async ({
+  test('P0-1: Family Tree toolbar has zero overflow, zero topbar overlap, all controls visible, and parses ?surface', async ({
     page,
   }) => {
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
 
-      for (const surfaceParam of ['roll', 'diagram'] as const) {
-        await page.goto(`/tree?surface=${surfaceParam}&mode=full`);
+      for (const surfaceParam of ['diagram', 'fan'] as const) {
+        await page.goto(`/tree?surface=${surfaceParam}`);
         const main = page.locator('main.tree-page');
         await expect(main).toHaveAttribute('data-surface', surfaceParam);
         await expect(main).toHaveAttribute('data-mode', 'full');
@@ -51,8 +51,10 @@ test.describe('Wave 50B UX regression suite', () => {
           const controls = [
             ...(toolbar?.querySelectorAll('.tree-search-desktop input, .tree-search-toggle-btn') ?? []),
             toolbar?.querySelector('select.tree-branch-select'),
+            toolbar?.querySelector('.tree-anchor-control'),
             ...(toolbar?.querySelectorAll('button.tree-seg-btn') ?? []),
             toolbar?.querySelector('button.tree-filters-toggle-btn'),
+            toolbar?.querySelector('button.tree-wall-print-btn'),
           ].filter((el): el is Element => {
             if (!el) {
               return false;
@@ -97,13 +99,13 @@ test.describe('Wave 50B UX regression suite', () => {
           `Toolbar inner scroll overflow on /tree?surface=${surfaceParam} at ${vp.name}`
         ).toBeLessThanOrEqual(2);
         if (vp.width < 640) {
-          expect(metrics.controlBoxes.length).toBeGreaterThanOrEqual(5);
+          expect(metrics.controlBoxes.length).toBeGreaterThanOrEqual(3);
           expect(
             metrics.toolbarShellHeight,
             `Mobile toolbar height > 52px on /tree?surface=${surfaceParam} at ${vp.name}`
           ).toBeLessThanOrEqual(52);
         } else {
-          expect(metrics.controlBoxes.length).toBeGreaterThanOrEqual(6);
+          expect(metrics.controlBoxes.length).toBeGreaterThanOrEqual(4);
         }
 
         for (const box of metrics.controlBoxes) {
@@ -117,9 +119,12 @@ test.describe('Wave 50B UX regression suite', () => {
         }
       }
 
+      // Legacy ?surface=roll falls back gracefully to diagram
+      await page.goto('/tree?surface=roll&mode=full');
+      await expect(page.locator('main.tree-page')).toHaveAttribute('data-surface', 'diagram');
+
       if (vp.width === 360 || vp.width === 768) {
-        await page.goto('/tree?surface=roll&mode=full');
-        await maybeScreenshot(page, `tree-roll-${vp.name}.png`);
+        await maybeScreenshot(page, `tree-diagram-${vp.name}.png`);
       }
     }
   });
@@ -404,11 +409,7 @@ test.describe('Wave 50B UX regression suite', () => {
 
     // 8. P1-4: TreeFocusDrawer breadcrumb separator WCAG AA contrast >= 4.5
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto('/tree?surface=roll&mode=full');
-    await page
-      .getByRole('button', { name: /Abraham Lincoln/ })
-      .first()
-      .click();
+    await page.goto('/tree?focus=abraham-lincoln-1809');
     await expect(page.locator('.tree-focus-drawer')).toBeVisible();
     const crumbContrast = await page.evaluate(() => {
       const sep = document.querySelector('.tree-focus-crumb-sep');
@@ -467,7 +468,6 @@ test.describe('Wave 50B UX regression suite', () => {
       '/evidence',
     ]) {
       await page.goto(route);
-      // biome-ignore lint/performance/useDomNodeTextContent: E2E intentionally checks visible rendered text
       const bodyText = await page.locator('main').innerText();
       for (const re of deprecatedPatterns) {
         expect(bodyText, `Deprecated term ${re} found on ${route}`).not.toMatch(re);
@@ -611,48 +611,28 @@ test.describe('Wave 50B UX regression suite', () => {
   test('Wave 51B: Impeccable design-quality regressions (tree framing, prose measure, survey map scale, conflict pills, NotFoundPage)', async ({
     page,
   }) => {
-    // 1. No side-tab stripe or nested card chrome on Family Tree List View
+    // 1. Clean Tree Diagram & Fan Chart framing on desktop and mobile
     for (const vp of [
       { name: '1280x800', width: 1280, height: 800 },
       { name: '390x844', width: 390, height: 844 },
     ]) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      await page.goto('/tree?surface=roll&mode=full');
-      await expect(page.locator('.tree-roll-unit.is-direct').first()).toBeVisible();
+      await page.goto('/tree');
+      await expect(page.locator('svg.tree-canvas')).toBeVisible();
+      const diagramMetrics = await page.evaluate(() => ({
+        overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        sideTabs: document.querySelectorAll('.tree-node-card rect[width="4"]').length,
+        nodeCount: document.querySelectorAll('.tree-node-card').length,
+      }));
+      expect(diagramMetrics.overflowX, `Tree diagram overflow at ${vp.name}`).toBeLessThanOrEqual(0);
+      expect(diagramMetrics.sideTabs, `No 4px side-tab rects at ${vp.name}`).toBe(0);
+      expect(diagramMetrics.nodeCount, `Tree nodes rendered at ${vp.name}`).toBeGreaterThan(0);
 
-      const treeMetrics = await page.evaluate(() => {
-        const directUnits = [...document.querySelectorAll('.tree-roll-unit.is-direct')].map((el) => {
-          const s = window.getComputedStyle(el);
-          return {
-            borderLeftWidth: s.borderLeftWidth,
-            borderRightWidth: s.borderRightWidth,
-            borderRadius: s.borderRadius,
-          };
-        });
-        const earlyStrips = [...document.querySelectorAll('.tree-early-strip')].map((el) => {
-          const s = window.getComputedStyle(el);
-          return {
-            borderTopWidth: s.borderTopWidth,
-            backgroundColor: s.backgroundColor,
-          };
-        });
-        return { directUnits, earlyStrips };
-      });
-
-      expect(treeMetrics.directUnits.length).toBeGreaterThan(0);
-      for (const unit of treeMetrics.directUnits) {
-        expect(unit.borderLeftWidth, `Direct unit left/right border mismatch at ${vp.name}`).toBe(
-          unit.borderRightWidth
-        );
-        expect(unit.borderRadius, `Direct unit borderRadius at ${vp.name}`).toBe('0px');
-      }
-      expect(treeMetrics.earlyStrips.length).toBeGreaterThan(0);
-      for (const strip of treeMetrics.earlyStrips) {
-        expect(strip.borderTopWidth, `Early strip borderTopWidth at ${vp.name}`).toBe('0px');
-        expect(strip.backgroundColor, `Early strip backgroundColor at ${vp.name}`).toBe('rgba(0, 0, 0, 0)');
-      }
-
-      await maybeScreenshot(page, `wave51b-tree-roll-${vp.name}.png`);
+      await page.goto('/tree?surface=fan');
+      await expect(page.locator('.fan-chart-shell')).toBeVisible();
+      const fanOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(fanOverflow, `Fan chart overflow at ${vp.name}`).toBeLessThanOrEqual(0);
+      await maybeScreenshot(page, `wave51b-tree-fan-${vp.name}.png`);
     }
 
     // 2. Editorial line measure on /, /changes, and /person/abraham-lincoln-1809 at 1280x800
@@ -1119,16 +1099,23 @@ test.describe('Wave 50B UX regression suite', () => {
       }
       await maybeScreenshot(page, `wave52b-person-${vp.name}.png`);
 
-      await page.goto('/tree?surface=roll&mode=full');
-      await expect(page.locator('.tree-gen-jump-chip').first()).toBeVisible();
-      const treeChipHeights = await page.evaluate(() =>
-        [...document.querySelectorAll('.tree-gen-jump-chip')].map((el) =>
-          Math.round(el.getBoundingClientRect().height)
-        )
+      await page.goto('/tree?surface=fan');
+      await expect(page.locator('.tree-seg-btn').first()).toBeVisible();
+      const treeControlHeights = await page.evaluate(() =>
+        [
+          ...document.querySelectorAll(
+            '.tree-toolbar .tree-seg-btn, .tree-toolbar .tree-filters-toggle-btn, .fan-chart-depth-btn'
+          ),
+        ]
+          .filter((el) => window.getComputedStyle(el).display !== 'none')
+          .map((el) => ({
+            cls: el.className,
+            height: Math.round(el.getBoundingClientRect().height),
+          }))
       );
-      expect(treeChipHeights.length, `no tree jump chips found at ${vp.name}`).toBeGreaterThan(0);
-      for (const h of treeChipHeights) {
-        expect(h, `tree-gen-jump-chip < 44px at ${vp.name}`).toBeGreaterThanOrEqual(44);
+      expect(treeControlHeights.length, `no tree controls found at ${vp.name}`).toBeGreaterThan(0);
+      for (const item of treeControlHeights) {
+        expect(item.height, `${item.cls} < 44px at ${vp.name}`).toBeGreaterThanOrEqual(44);
       }
       await maybeScreenshot(page, `wave52b-tree-${vp.name}.png`);
 

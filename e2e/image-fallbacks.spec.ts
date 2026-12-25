@@ -147,6 +147,11 @@ async function scrollAndWaitForImages(page: Page): Promise<{ total: number; brok
 
 async function auditRouteImages(page: Page, routePath: string): Promise<void> {
   await page.goto(routePath, { waitUntil: 'domcontentloaded' });
+  if (routePath === '/') {
+    const expandAllBtn = page.locator('.index-directory-toggle-all');
+    await expect(expandAllBtn).toBeVisible();
+    await expandAllBtn.click();
+  }
   await expect(page.locator('main img').first()).toBeAttached();
   const imgAudit = await scrollAndWaitForImages(page);
   expect(imgAudit.total, `expected rendered images on ${routePath}`).toBeGreaterThan(0);
@@ -167,6 +172,10 @@ test('directory and dossier routes load all archival portraits and photos with e
   await expect(heroImg).toHaveCount(1);
   await expect(heroImg).toHaveAttribute('loading', 'eager');
   await expect(heroImg).toHaveAttribute('fetchpriority', 'high');
+  const readFullBio = page.getByRole('button', { name: 'Read full biography' });
+  if (await readFullBio.isVisible()) {
+    await readFullBio.click();
+  }
   const personAudit = await scrollAndWaitForImages(page);
   expect(personAudit.total, 'expected rendered images on /person/abraham-lincoln-1809').toBeGreaterThan(0);
   expect(personAudit.broken, 'expected zero broken images on /person/abraham-lincoln-1809').toEqual([]);
@@ -212,6 +221,7 @@ test('404 portrait and place photo responses degrade gracefully to archival mono
   );
 
   await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.locator('.index-directory-toggle-all').click();
   await expect(page.locator('[data-portrait-status="error"]').first()).toBeVisible();
   const indexAudit = await scrollAndWaitForImages(page);
   expect(indexAudit.broken).toEqual([]);

@@ -298,10 +298,9 @@ test('natural-aspect document thumbnails and inline cropped document strips open
   const lightbox = page.getByLabel('Photo and document lightbox');
   await expect(lightbox).toBeVisible();
   await expect(lightbox.locator('[data-testid="lightbox-callout-highlight"]')).toBeVisible();
-  await expect(lightbox.getByRole('button', { name: /Zoom to Lincoln household/i })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  await expect(
+    lightbox.getByRole('button', { name: 'Zoom to Lincoln household', exact: true })
+  ).toHaveAttribute('aria-pressed', 'true');
 
   // First Escape resets callout zoom to 100%, second Escape closes the lightbox
   await page.keyboard.press('Escape');

@@ -23,8 +23,14 @@ export function useHorizontalScrollFade(
       CSS.supports('animation-timeline', 'scroll()');
 
     if (supportsScrollTimeline) {
+      let wasOverflowing: boolean | null = null;
       const syncOverflow = (): void => {
-        scroller.dataset['overflowing'] = scroller.scrollWidth > scroller.clientWidth + 1 ? 'true' : 'false';
+        const isOverflowing = scroller.scrollWidth > scroller.clientWidth + 1;
+        scroller.dataset['overflowing'] = isOverflowing ? 'true' : 'false';
+        if ((!isOverflowing || wasOverflowing === false) && scroller.scrollLeft !== 0) {
+          scroller.scrollLeft = 0;
+        }
+        wasOverflowing = isOverflowing;
       };
       syncOverflow();
       if (typeof ResizeObserver !== 'function') {

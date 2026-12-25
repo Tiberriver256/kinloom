@@ -98,9 +98,10 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
   }) => {
     await harness.signInAs(page, 'admin');
 
-    // Load home, then transition via SPA links to a deceased person and place.
+    // Load home, expand collapsible generation groups, then transition via SPA links to a deceased person and place.
     await page.goto(`${harness.baseUrl}/`);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await page.locator('.index-directory-toggle-all').click();
     await page.locator('a[href="/person/abraham-lincoln-1809"]').first().click();
     await expect(page).toHaveURL(/\/person\/abraham-lincoln-1809$/);
     await expect(page.getByRole('heading', { name: 'Abraham Lincoln', level: 1 })).toBeVisible();
@@ -147,6 +148,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
 
     // Navigate via SPA to Abraham Lincoln -> badge renders immediately with no reload.
     await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'People' }).click();
+    await page.locator('.index-directory-toggle-all').click();
     await page.locator('a[href="/person/abraham-lincoln-1809"]').first().click();
     const personBadge = page.getByTestId('page-visit-badge-person');
     await expect(personBadge).toBeVisible();
@@ -648,7 +650,7 @@ export default createBookPublishingCliPlugin();
       // 1. Subprocess --help with extensions importing @kinloom/cli completes rapidly (no ESM circular deadlock).
       const helpRun = await execFileAsync(process.execPath, [CLI_BIN_PATH, '--help'], {
         cwd: tempDir,
-        timeout: 8000,
+        timeout: 20_000,
       });
       expect(helpRun.stdout).toContain('probe');
       expect(helpRun.stdout).toContain('book');

@@ -12,7 +12,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
       try {
         const page = await context.newPage();
         await page.goto('/');
-        await page.waitForSelector('.person-card', { state: 'visible' });
+        await page.waitForSelector('details[data-directory-group]', { state: 'visible' });
 
         const storageLen = await page.evaluate(() => window.localStorage.length);
         expect(storageLen, `fresh visitor localStorage at ${vp.name}`).toBe(0);
@@ -25,28 +25,27 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         const metrics = await page.evaluate(() => {
           const trigger = document.querySelector('[data-testid="frontispiece-guide-trigger"]');
           const directoryShell = document.querySelector('.index-directory-shell');
-          const firstCard = document.querySelector('.person-card');
-          const cards = [...document.querySelectorAll('.person-card')];
-          const visibleAboveFold = cards.filter((card) => {
-            const rect = card.getBoundingClientRect();
+          const groups = [...document.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')];
+          const firstGroup = groups[0];
+          const visibleGroupsAboveFold = groups.filter((group) => {
+            const rect = group.getBoundingClientRect();
             return rect.top < window.innerHeight && rect.bottom > 0;
           }).length;
-          const firstHeading = document.querySelector('#dir-sec-before-1700 .index-section-heading');
-          const eraSubtitle = document.querySelector('#dir-sec-before-1700 .index-section-subtitle');
-          const firstHook = firstCard?.querySelector('.person-card-hook');
+          const allStartCollapsed = groups.length > 0 && groups.every((group) => !group.open);
+          const firstGroupTitle = firstGroup?.querySelector('.index-group-title')?.textContent?.trim() ?? '';
+          const lastGroupTitle =
+            groups.at(-1)?.querySelector('.index-group-title')?.textContent?.trim() ?? '';
           const filtersPanel = document.querySelector('.index-filters-panel');
           const aboutBody = document.querySelector('.index-banner-about');
           return {
             docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
             guideTriggerHeight: trigger ? Math.round(trigger.getBoundingClientRect().height) : 0,
             directoryShellTop: directoryShell ? Math.round(directoryShell.getBoundingClientRect().top) : 9999,
-            firstCardTop: firstCard ? Math.round(firstCard.getBoundingClientRect().top) : 9999,
-            visibleAboveFold,
-            headingTitle: firstHeading?.querySelector('.index-section-heading-title')?.textContent ?? '',
-            snapshotLink: firstHeading?.querySelector('.index-era-snapshot-link')?.textContent ?? '',
-            hasMiddotSep: Boolean(firstHeading?.querySelector('.index-section-meta-sep')),
-            hasRedundantSubtitle: Boolean(eraSubtitle),
-            firstHookText: firstHook?.textContent?.trim() ?? '',
+            firstGroupTop: firstGroup ? Math.round(firstGroup.getBoundingClientRect().top) : 9999,
+            visibleGroupsAboveFold,
+            allStartCollapsed,
+            firstGroupTitle,
+            lastGroupTitle,
             filtersPanelHidden: filtersPanel
               ? window.getComputedStyle(filtersPanel).display === 'none'
               : false,
@@ -63,15 +62,37 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
           metrics.directoryShellTop,
           `directoryShellTop within compact budget at ${vp.name}`
         ).toBeLessThanOrEqual(270);
-        expect(metrics.firstCardTop, `firstCardTop at ${vp.name}`).toBeLessThan(420);
-        expect(metrics.visibleAboveFold, `visibleAboveFold at ${vp.name}`).toBeGreaterThanOrEqual(3);
-        expect(metrics.headingTitle).toBe('Before 1700(8)');
-        expect(metrics.snapshotLink).toBe('1665 snapshot →');
-        expect(metrics.hasMiddotSep).toBe(false);
-        expect(metrics.hasRedundantSubtitle).toBe(false);
-        expect(metrics.firstHookText.length).toBeGreaterThan(10);
+        expect(metrics.firstGroupTop, `firstGroupTop at ${vp.name}`).toBeLessThan(420);
+        expect(metrics.visibleGroupsAboveFold, `visibleGroupsAboveFold at ${vp.name}`).toBeGreaterThanOrEqual(
+          3
+        );
+        expect(metrics.allStartCollapsed, `groups start collapsed at ${vp.name}`).toBe(true);
+        expect(metrics.firstGroupTitle).toMatch(/^Generation\s+[IVXLCDM]+$/);
+        expect(metrics.lastGroupTitle).toBe('Generation I');
         expect(metrics.filtersPanelHidden).toBe(true);
         expect(metrics.aboutBodyHidden).toBe(true);
+
+        // Expand all generation groups and verify cards, story hooks, and era snapshot links render cleanly
+        const expandAllBtn = page.locator('.index-directory-toggle-all');
+        await expandAllBtn.click();
+        await page.waitForSelector('.person-card', { state: 'visible' });
+        const expandedMetrics = await page.evaluate(() => {
+          const hooks = [...document.querySelectorAll('.person-card-hook')].map((el) =>
+            (el.textContent ?? '').trim()
+          );
+          const snapshotLinks = [...document.querySelectorAll('.index-era-snapshot-link')].map((el) =>
+            (el.textContent ?? '').trim()
+          );
+          return {
+            docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
+            longestHookLen: hooks.reduce((max, h) => Math.max(max, h.length), 0),
+            hasSnapshotLink: snapshotLinks.some((t) => /^\d{4} snapshot →$/.test(t)),
+          };
+        });
+        expect(expandedMetrics.docOverflowX, `overflow expanded at ${vp.name}`).toBeLessThanOrEqual(1);
+        expect(expandedMetrics.longestHookLen, `story hook rendered at ${vp.name}`).toBeGreaterThan(10);
+        expect(expandedMetrics.hasSnapshotLink, `snapshot link rendered at ${vp.name}`).toBe(true);
+        await expandAllBtn.click();
 
         // Expand About this archive disclosure and verify zero overflow
         await page.locator('.index-about-toggle').click();
@@ -107,7 +128,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
     try {
       const page = await context.newPage();
       await page.goto('/');
-      const eraNav = page.locator('nav[aria-label="Jump to era"]');
+      const eraNav = page.locator('nav[aria-label="Jump to generation"]');
       await expect(eraNav).toBeVisible();
 
       const readFadeState = async (selector: string) =>
@@ -132,7 +153,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
           };
         }, selector);
 
-      const eraStart = await readFadeState('nav[aria-label="Jump to era"]');
+      const eraStart = await readFadeState('nav[aria-label="Jump to generation"]');
       expect(eraStart).not.toBeNull();
       expect(eraStart?.scrollWidth).toBeGreaterThan(eraStart?.clientWidth ?? 0);
       expect(eraStart?.fadeStart).toBe('0px');
@@ -142,18 +163,18 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
       await eraNav.evaluate((el) => {
         el.scrollLeft = 40;
       });
-      const eraMid = await readFadeState('nav[aria-label="Jump to era"]');
+      const eraMid = await readFadeState('nav[aria-label="Jump to generation"]');
       expect(eraMid?.fadeStart).not.toBe('0px');
       expect(eraMid?.fadeEnd).not.toBe('0px');
 
       await eraNav.evaluate((el) => {
         el.scrollLeft = el.scrollWidth - el.clientWidth;
       });
-      const eraEnd = await readFadeState('nav[aria-label="Jump to era"]');
+      const eraEnd = await readFadeState('nav[aria-label="Jump to generation"]');
       expect(eraEnd?.fadeStart).not.toBe('0px');
       expect(eraEnd?.fadeEnd).toBe('0px');
 
-      await page.getByRole('button', { name: 'A–Z' }).click();
+      await page.getByRole('button', { name: 'A-Z' }).click();
       const azNav = page.locator('nav[aria-label="Jump to surname letter"]');
       await expect(azNav).toBeVisible();
       const azState = await readFadeState('nav[aria-label="Jump to surname letter"]');
@@ -179,25 +200,25 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         expect(azState?.fadeEnd).toBe('0px');
       }
 
-      await page.getByRole('button', { name: 'By Era' }).click();
+      await page.getByRole('button', { name: 'By Generation' }).click();
       await expect(eraNav).toBeVisible();
       await eraNav.evaluate((el) => {
         el.scrollLeft = 40;
       });
-      const eraScrolledAgain = await readFadeState('nav[aria-label="Jump to era"]');
+      const eraScrolledAgain = await readFadeState('nav[aria-label="Jump to generation"]');
       expect(eraScrolledAgain?.fadeStart).not.toBe('0px');
 
       await page.setViewportSize({ width: 1280, height: 800 });
       await expect
-        .poll(async () => readFadeState('nav[aria-label="Jump to era"]'))
+        .poll(async () => readFadeState('nav[aria-label="Jump to generation"]'))
         .toMatchObject({ fadeStart: '0px', fadeEnd: '0px' });
-      const desktopState = await readFadeState('nav[aria-label="Jump to era"]');
+      const desktopState = await readFadeState('nav[aria-label="Jump to generation"]');
       expect(desktopState?.scrollWidth).toBeLessThanOrEqual(desktopState?.clientWidth ?? 0);
 
       await page.setViewportSize({ width: 390, height: 844 });
       await expect
         .poll(async () => {
-          const state = await readFadeState('nav[aria-label="Jump to era"]');
+          const state = await readFadeState('nav[aria-label="Jump to generation"]');
           return state ? { fadeStart: state.fadeStart, hasEndFade: state.fadeEnd !== '0px' } : null;
         })
         .toEqual({ fadeStart: '0px', hasEndFade: true });

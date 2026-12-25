@@ -127,3 +127,43 @@ export function hasSameLightboxParams(
   const currentCallout = current.get(LIGHTBOX_CALLOUT_QUERY_PARAM);
   return currentItem === safeItem && currentCallout === safeCallout;
 }
+
+export function buildNextLightboxSearchParams(
+  prev: URLSearchParams,
+  itemId: string | null | undefined,
+  calloutKey: string | null | undefined
+): URLSearchParams {
+  return hasSameLightboxParams(prev, itemId, calloutKey)
+    ? prev
+    : applyLightboxParamsToSearchParams(prev, itemId, calloutKey);
+}
+
+export interface LightboxUrlTransition {
+  readonly nextObservedUrlKey: string | null;
+  readonly nextPendingSelfUrlKey: string | null;
+  readonly shouldHydrate: boolean;
+}
+
+export function resolveLightboxUrlTransition(params: {
+  readonly currentUrlKey: string | null;
+  readonly prevObservedUrlKey: string | null;
+  readonly pendingSelfUrlKey: string | null;
+  readonly ready: boolean;
+}): LightboxUrlTransition | null {
+  const { currentUrlKey, prevObservedUrlKey, pendingSelfUrlKey, ready } = params;
+  if (currentUrlKey === prevObservedUrlKey || (currentUrlKey !== null && !ready)) {
+    return null;
+  }
+  if (!currentUrlKey) {
+    return {
+      nextObservedUrlKey: null,
+      nextPendingSelfUrlKey: pendingSelfUrlKey,
+      shouldHydrate: false,
+    };
+  }
+  return {
+    nextObservedUrlKey: currentUrlKey,
+    nextPendingSelfUrlKey: null,
+    shouldHydrate: currentUrlKey !== pendingSelfUrlKey,
+  };
+}

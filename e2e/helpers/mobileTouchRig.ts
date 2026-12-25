@@ -573,6 +573,15 @@ export async function auditTouchTargetsInViewport(
         stickyHeaderBottom = hr.bottom;
       }
     }
+    let stickySubBarBottom = stickyHeaderBottom;
+    if (!activeModal && window.scrollY > 12) {
+      for (const stickyEl of document.querySelectorAll<HTMLElement>('[data-stuck="true"]')) {
+        const sr = stickyEl.getBoundingClientRect();
+        if (sr.height > 0 && sr.bottom > stickySubBarBottom && sr.top <= stickyHeaderBottom + 4) {
+          stickySubBarBottom = sr.bottom;
+        }
+      }
+    }
     let fixedBottomDockTop = vh;
     if (!activeModal) {
       for (const fixedEl of document.querySelectorAll<HTMLElement>('aside, footer, div[role="region"]')) {
@@ -697,8 +706,10 @@ export async function auditTouchTargetsInViewport(
 
       // Skip elements partially scrolled above the top edge or behind sticky sub-bars during mid-page scroll
       const inHeader = Boolean(header?.contains(el));
+      const inStickySubBar = Boolean(el.closest('[data-stuck="true"]'));
+      const effectiveTopOcclusion = inStickySubBar ? stickyHeaderBottom : stickySubBarBottom;
       const partlyBehindStickyHeader =
-        !inHeader && stickyHeaderBottom > 0 && rect.top < stickyHeaderBottom - 1;
+        !inHeader && effectiveTopOcclusion > 0 && rect.top < effectiveTopOcclusion - 1;
       if ((partlyBehindStickyHeader || (!inHeader && rect.top < 0)) && window.scrollY > 12) {
         continue;
       }

@@ -872,8 +872,11 @@ describe('useHorizontalScrollFade and MapStatusShells branch coverage', () => {
       disconnect() {}
     };
 
-    const { rerender } = mount(<ScrollFadeHarness depsKey="k1" />);
+    const { rerender, host } = mount(<ScrollFadeHarness depsKey="k1" />);
+    const scrollerEl = host.firstElementChild as HTMLElement;
+    scrollerEl.scrollLeft = 40;
     roRef.current?.();
+    expect(scrollerEl.scrollLeft).toBe(0);
 
     // 2. CSS.supports false + IntersectionObserver present
     const ioRef: {

@@ -30,7 +30,7 @@ test('time route updates town lanes when selecting anchor years, caps desktop ch
   await expect(page.locator('.time-lanes')).toContainText('Little Pigeon Creek');
 });
 
-test('tree route filters branches, toggles direct line, and opens focus drawer', async ({ page }) => {
+test('tree route filters branches, switches Tree/Fan surfaces, and opens focus drawer', async ({ page }) => {
   await page.goto('/tree');
   const canvas = page.getByRole('group', { name: /family tree chart/ });
   await expect(canvas).toBeVisible();
@@ -41,13 +41,22 @@ test('tree route filters branches, toggles direct line, and opens focus drawer',
   await branchSelect.selectOption('todd_edwards');
   await expect(page.locator('.tree-node-card', { hasText: 'Levi Todd' }).first()).toBeVisible();
 
-  // Switch back to all and test Direct Line toggle
+  // Switch back to all and toggle Fan chart surface
   await branchSelect.selectOption('all');
-  await page.getByRole('button', { name: 'Direct Line', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Direct Line', exact: true })).toHaveClass(/active/);
+  const fanBtn = page.getByRole('button', { name: 'Fan', exact: true });
+  await fanBtn.click();
+  await expect(fanBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('main.tree-page')).toHaveAttribute('data-surface', 'fan');
+  await expect(page.locator('.fan-chart-shell')).toBeVisible();
 
-  // Select a person node to open focus drawer
-  await page.locator('.tree-node-card[aria-label^="Abraham Lincoln 1809"]').click();
+  // Return to Tree diagram and open focus drawer on Abraham Lincoln
+  const treeBtn = page.getByRole('button', { name: 'Tree', exact: true });
+  await treeBtn.click();
+  await expect(treeBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('main.tree-page')).toHaveAttribute('data-surface', 'diagram');
+  const lincolnNode = page.locator('.tree-node-card[aria-label^="Abraham Lincoln 1809"]').first();
+  await lincolnNode.focus();
+  await page.keyboard.press('Enter');
   const popover = page.locator('.tree-popover');
   await expect(popover).toBeVisible();
   await expect(popover).toContainText('Abraham Lincoln');

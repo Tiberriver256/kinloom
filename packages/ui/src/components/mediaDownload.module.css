@@ -270,6 +270,7 @@
   }
 
   .narrative-audio-pill {
+    flex: 0 0 auto;
     padding: 4px 8px;
     white-space: nowrap;
   }

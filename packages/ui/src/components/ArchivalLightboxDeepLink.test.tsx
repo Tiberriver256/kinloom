@@ -351,4 +351,59 @@ describe('ArchivalLightbox share controls and host page URL sync', () => {
       '/evidence?tab=media&media=harbor'
     );
   });
+
+  it('opens PersonPage lightbox from UI card click, syncs ?item=, and stays closed when dismissed', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const dataCtx = createArchiveDataContextValue();
+
+    act(() => {
+      root?.render(
+        <MemoryRouter initialEntries={['/person/clara-alder']}>
+          <ArchiveDataContext.Provider value={dataCtx}>
+            <ArchiveUiProvider>
+              <Routes>
+                <Route
+                  path="/person/:slug"
+                  element={
+                    <>
+                      <PersonPage />
+                      <LocationProbe />
+                    </>
+                  }
+                />
+              </Routes>
+            </ArchiveUiProvider>
+          </ArchiveDataContext.Provider>
+        </MemoryRouter>
+      );
+    });
+
+    const mediaCard = container.querySelector<HTMLButtonElement>('button.person-media-card');
+    expect(mediaCard).not.toBeNull();
+    act(() => {
+      mediaCard?.click();
+    });
+
+    const dialog = container.querySelector('dialog');
+    expect(dialog).not.toBeNull();
+    expect(container.querySelector('[data-testid="location-probe"]')?.textContent).toBe(
+      '/person/clara-alder?item=m-portrait-1'
+    );
+
+    const closeBtn = Array.from(dialog?.querySelectorAll('button') ?? []).find(
+      (b) => b.getAttribute('aria-label')?.includes('Close') || b.textContent?.includes('Close')
+    );
+    expect(closeBtn).toBeDefined();
+    act(() => {
+      closeBtn?.click();
+    });
+
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(container.querySelector('[data-testid="location-probe"]')?.textContent).toBe(
+      '/person/clara-alder'
+    );
+  });
 });

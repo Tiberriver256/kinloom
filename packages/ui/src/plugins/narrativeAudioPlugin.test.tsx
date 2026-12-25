@@ -1208,4 +1208,47 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       container.remove();
     }
   });
+
+  it('omits compact-hidden dock Share and Podcast buttons when viewport matches <= 480px', async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('480px') || query.includes('768px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+
+    const plugin = createNarrativeAudioPlugin();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+            plugins={[plugin]}
+            initialEntries={['/person/thomas-mercer?audio=thomas-mercer-biography&t=12']}
+          />
+        );
+      });
+
+      await waitForCondition(() => container.querySelector('[data-testid="narrative-audio-dock"]') !== null);
+      expect(container.querySelector('[data-testid="narrative-audio-dock-share-btn"]')).toBeNull();
+      expect(container.querySelector('[data-testid="narrative-audio-dock-podcast-btn"]')).toBeNull();
+      expect(container.querySelector('[data-testid="narrative-audio-share-btn"]')).not.toBeNull();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
 });
