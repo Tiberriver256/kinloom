@@ -8,6 +8,8 @@ import {
   CreateDiscussionReplyInputSchema,
   type CreateDiscussionThreadInput,
   CreateDiscussionThreadInputSchema,
+  collectLivingNames,
+  compileLivingNamePattern,
   type DiscussionAnchor,
   type DiscussionComment,
   type DiscussionEntityType,
@@ -22,6 +24,7 @@ import {
   type KinloomSiteConfig,
   type LinkedNarrativeMetadataRow,
   type RawEvent,
+  type RawPerson,
   type ResearchQueueCounts,
   type ResearchQueueItem,
   resolveBrandSpec,
@@ -31,6 +34,7 @@ import {
   type StoredDiscussionThreadWithComments,
   type StoredEntityRow,
   safeParseEntityPayload,
+  scrubLivingNames,
   validateMediaForPrivacy,
 } from '@kinloom/core';
 import { deriveUserActorKey } from '../actorKey.js';
@@ -93,6 +97,11 @@ type DiscussionEntityKey = {
 
 type EntityRowCache = Map<string, StoredEntityRow | null>;
 type RowLivingCache = Map<string, boolean>;
+
+interface PlaceLivingContext {
+  readonly livingOnlyPlaceIds: ReadonlySet<string>;
+  readonly livingPattern: RegExp | null;
+}
 
 function toPublicComment(stored: StoredDiscussionComment): DiscussionComment {
   return {
@@ -235,6 +244,7 @@ export class DiscussionService {
   private readonly mode: 'private' | 'public';
   private readonly writeRateLimitMax: number;
   private readonly writeRateLimitWindowMs: number;
+  private readonly placeLivingContextByCache = new WeakMap<RowLivingCache, PlaceLivingContext>();
 
   constructor(deps: DiscussionServiceDeps) {
     this.repository = deps.repository;
@@ -722,6 +732,7 @@ export class DiscussionService {
     readonly rowLivingCache?: RowLivingCache | undefined;
   }): Promise<boolean> {
     const livingIds = params.livingIds ?? (await this.repository.getLivingPersonIds());
+    const rowLivingCache = params.rowLivingCache ?? new Map<string, boolean>();
 
     if (params.entityType === 'person' && livingIds.has(params.entityId)) {
       return true;
@@ -734,15 +745,7 @@ export class DiscussionService {
       return true;
     }
 
-    if (
-      await this.isRowLinkedToLiving(
-        params.entityType,
-        row,
-        livingIds,
-        params.rowCache,
-        params.rowLivingCache
-      )
-    ) {
+    if (await this.isRowLinkedToLiving(params.entityType, row, livingIds, params.rowCache, rowLivingCache)) {
       return true;
     }
 
@@ -753,8 +756,279 @@ export class DiscussionService {
       linkedSources: params.linkedSources,
       livingIds,
       rowCache: params.rowCache,
-      rowLivingCache: params.rowLivingCache,
+      rowLivingCache,
     });
+  }
+
+  private async getPlaceLivingContext(
+    livingIds: ReadonlySet<string>,
+    rowLivingCache?: RowLivingCache
+  ): Promise<PlaceLivingContext> {
+    if (rowLivingCache) {
+      const cached = this.placeLivingContextByCache.get(rowLivingCache);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    let rows: readonly StoredEntityRow[];
+    if (this.repository.loadActiveEntitiesByTypes) {
+      const loaded = await this.repository.loadActiveEntitiesByTypes([
+        'person',
+        'place',
+        'event',
+        'narrative',
+      ]);
+      rows = loaded.entities;
+    } else {
+      const snapshot = await this.repository.loadActiveSnapshot();
+      rows = snapshot.entities;
+    }
+
+    const activePeopleById = new Map<string, StoredEntityRow>();
+    const activePlacesById = new Map<
+      string,
+      { readonly parentId: string | null; readonly ancestorIds: readonly string[] }
+    >();
+    const activeEvents: StoredEntityRow[] = [];
+    const activeNarratives: StoredEntityRow[] = [];
+
+    for (const entityRow of rows) {
+      if (entityRow.deleted_at !== null) {
+        continue;
+      }
+      if (entityRow.entity_type === 'person') {
+        activePeopleById.set(entityRow.entity_id, entityRow);
+      } else if (entityRow.entity_type === 'place') {
+        const rawParentId = entityRow.data['parent_id'];
+        const parentId =
+          typeof rawParentId === 'string' && rawParentId.trim().length > 0 ? rawParentId.trim() : null;
+        const rawAncestors = entityRow.data['ancestor_ids'];
+        const ancestorIds = Array.isArray(rawAncestors)
+          ? rawAncestors.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          : [];
+        activePlacesById.set(entityRow.entity_id, { parentId, ancestorIds });
+      } else if (entityRow.entity_type === 'event') {
+        activeEvents.push(entityRow);
+      } else if (entityRow.entity_type === 'narrative') {
+        activeNarratives.push(entityRow);
+      }
+    }
+
+    const effectiveLivingIds = new Set<string>(livingIds);
+    const effectiveLivingPeople: RawPerson[] = [];
+    const referenceYear = this.clock.currentYear();
+    for (const [personId, personRow] of activePeopleById) {
+      const parsed = safeParseEntityPayload('person', personRow.data);
+      if (!parsed.success) {
+        effectiveLivingIds.add(personId);
+        continue;
+      }
+      const isLiving =
+        effectiveLivingIds.has(personId) ||
+        resolveEffectiveLiving(parsed.data, this.siteConfig.privacy, referenceYear);
+      if (isLiving) {
+        effectiveLivingIds.add(personId);
+        effectiveLivingPeople.push({ ...parsed.data, is_living: true });
+      }
+    }
+
+    const isReferencedPersonLiving = (personId: string): boolean => {
+      const trimmed = personId.trim();
+      if (trimmed.length === 0) {
+        return true;
+      }
+      if (effectiveLivingIds.has(trimmed)) {
+        return true;
+      }
+      // Fail closed when a referenced person is not in the active set (e.g. soft-deleted living or missing).
+      return !activePeopleById.has(trimmed);
+    };
+
+    const addPlaceWithAncestors = (placeId: string | null | undefined, target: Set<string>): void => {
+      let current = placeId?.trim() || null;
+      const visited = new Set<string>();
+      while (current && !visited.has(current)) {
+        visited.add(current);
+        target.add(current);
+        const meta = activePlacesById.get(current);
+        if (meta) {
+          for (const ancestorId of meta.ancestorIds) {
+            const trimmedAncestor = ancestorId.trim();
+            if (trimmedAncestor.length > 0) {
+              target.add(trimmedAncestor);
+            }
+          }
+          current = meta.parentId;
+        } else {
+          current = null;
+        }
+      }
+    };
+
+    const livingReferencedPlaceIds = new Set<string>();
+    const publicReferencedPlaceIds = new Set<string>();
+    const activeEventIds = new Set<string>();
+    const livingEventIds = new Set<string>();
+
+    for (const evRow of activeEvents) {
+      activeEventIds.add(evRow.entity_id);
+      const parsed = safeParseEntityPayload('event', evRow.data);
+      if (!parsed.success) {
+        livingEventIds.add(evRow.entity_id);
+        const rawPlaceId = evRow.data['place_id'];
+        if (typeof rawPlaceId === 'string') {
+          addPlaceWithAncestors(rawPlaceId, livingReferencedPlaceIds);
+        }
+        const rawAltPlaces = evRow.data['alternate_places'];
+        if (Array.isArray(rawAltPlaces)) {
+          for (const alt of rawAltPlaces) {
+            if (alt && typeof alt === 'object') {
+              const altPlaceId = (alt as Record<string, unknown>)['place_id'];
+              if (typeof altPlaceId === 'string') {
+                addPlaceWithAncestors(altPlaceId, livingReferencedPlaceIds);
+              }
+            }
+          }
+        }
+        continue;
+      }
+
+      const touchesLiving = parsed.data.participants.some((participant) =>
+        isReferencedPersonLiving(participant.person_id)
+      );
+      if (touchesLiving) {
+        livingEventIds.add(evRow.entity_id);
+      }
+      const target = touchesLiving ? livingReferencedPlaceIds : publicReferencedPlaceIds;
+      addPlaceWithAncestors(parsed.data.place_id, target);
+      if (parsed.data.alternate_places) {
+        for (const alt of parsed.data.alternate_places) {
+          addPlaceWithAncestors(alt.place_id, target);
+        }
+      }
+    }
+
+    for (const narRow of activeNarratives) {
+      const narData = narRow.data;
+      let touchesLiving = narData['living_redacted'] === true;
+      if (!touchesLiving) {
+        const subjectId = narData['subject_person_id'];
+        if (
+          typeof subjectId === 'string' &&
+          subjectId.trim().length > 0 &&
+          isReferencedPersonLiving(subjectId)
+        ) {
+          touchesLiving = true;
+        }
+      }
+      if (!touchesLiving && Array.isArray(narData['person_ids'])) {
+        for (const pid of narData['person_ids']) {
+          if (typeof pid === 'string' && isReferencedPersonLiving(pid)) {
+            touchesLiving = true;
+            break;
+          }
+        }
+      }
+      if (!touchesLiving && Array.isArray(narData['event_ids'])) {
+        for (const evId of narData['event_ids']) {
+          if (typeof evId === 'string') {
+            const trimmedEvId = evId.trim();
+            if (
+              trimmedEvId.length > 0 &&
+              (livingEventIds.has(trimmedEvId) || !activeEventIds.has(trimmedEvId))
+            ) {
+              touchesLiving = true;
+              break;
+            }
+          }
+        }
+      }
+
+      const target = touchesLiving ? livingReferencedPlaceIds : publicReferencedPlaceIds;
+      if (Array.isArray(narData['place_ids'])) {
+        for (const placeId of narData['place_ids']) {
+          if (typeof placeId === 'string') {
+            addPlaceWithAncestors(placeId, target);
+          }
+        }
+      }
+    }
+
+    const livingOnlyPlaceIds = new Set<string>();
+    for (const placeId of livingReferencedPlaceIds) {
+      if (!publicReferencedPlaceIds.has(placeId)) {
+        livingOnlyPlaceIds.add(placeId);
+      }
+    }
+
+    const livingPattern =
+      effectiveLivingPeople.length > 0
+        ? compileLivingNamePattern(collectLivingNames(effectiveLivingPeople))
+        : null;
+
+    const context: PlaceLivingContext = { livingOnlyPlaceIds, livingPattern };
+    if (rowLivingCache) {
+      this.placeLivingContextByCache.set(rowLivingCache, context);
+    }
+    return context;
+  }
+
+  private async isPlaceRowLinkedToLiving(
+    row: StoredEntityRow,
+    livingIds: ReadonlySet<string>,
+    rowCache?: EntityRowCache,
+    rowLivingCache?: RowLivingCache
+  ): Promise<boolean> {
+    if (row.deleted_at !== null) {
+      return true;
+    }
+
+    const data = row.data;
+    const singlePersonId = data['person_id'];
+    if (typeof singlePersonId === 'string' && singlePersonId.trim().length > 0) {
+      if (await this.isPersonIdLiving(singlePersonId, livingIds, rowCache, rowLivingCache)) {
+        return true;
+      }
+    }
+    const arrayPersonIds = data['person_ids'];
+    if (Array.isArray(arrayPersonIds)) {
+      for (const id of arrayPersonIds) {
+        if (
+          typeof id === 'string' &&
+          (await this.isPersonIdLiving(id, livingIds, rowCache, rowLivingCache))
+        ) {
+          return true;
+        }
+      }
+    }
+
+    const parsedPlace = safeParseEntityPayload('place', data);
+    if (!parsedPlace.success) {
+      return true;
+    }
+
+    const placeContext = await this.getPlaceLivingContext(livingIds, rowLivingCache);
+    if (
+      placeContext.livingOnlyPlaceIds.has(row.entity_id) ||
+      placeContext.livingOnlyPlaceIds.has(parsedPlace.data.id)
+    ) {
+      return true;
+    }
+
+    if (placeContext.livingPattern) {
+      placeContext.livingPattern.lastIndex = 0;
+      const fullName = parsedPlace.data.full_name.trim();
+      const shortName = parsedPlace.data.name.trim();
+      if (
+        (fullName && scrubLivingNames(fullName, placeContext.livingPattern) !== fullName) ||
+        (shortName && scrubLivingNames(shortName, placeContext.livingPattern) !== shortName)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   private async isRowLinkedToLiving(
@@ -892,7 +1166,11 @@ export class DiscussionService {
       return false;
     }
 
-    // place / source: check any optional person references in payload or extensions
+    if (entityType === 'place') {
+      return this.isPlaceRowLinkedToLiving(row, livingIds, rowCache, rowLivingCache);
+    }
+
+    // source: check any optional person references in payload or extensions
     const singlePersonId = data['person_id'];
     if (typeof singlePersonId === 'string' && singlePersonId.trim().length > 0) {
       if (await this.isPersonIdLiving(singlePersonId, livingIds, rowCache, rowLivingCache)) {

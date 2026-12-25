@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { deriveActorKey, deriveUserActorKey } from '../actorKey.js';
 import { createInMemoryServerPorts, InMemoryDiscussionStore } from '../adapters/inMemory.js';
 import { KinloomHttpError } from '../errors.js';
+import { createKinloomServer, signSessionToken } from '../index.js';
 import { DiscussionService } from './discussionService.js';
 import {
   buildDiscussionOptOutUrl,
@@ -4372,5 +4373,751 @@ describe('DiscussionService and researchCompletionEmail', () => {
     expect(fallbackRes.threads.map((t) => t.thread_id)).toEqual(publicRes.threads.map((t) => t.thread_id));
     expect(fallbackRes.entity_revisions).toEqual(publicRes.entity_revisions);
     expect(fallbackRes.current_revision_id).toBe(publicRes.current_revision_id);
+  });
+
+  it('classifies schema-valid living-only and living-named places across discussions, queue, and completion emails', async () => {
+    const { ports } = await seedFixtureArchive();
+
+    // Seed schema-valid places (no person_id/person_ids), events, narratives, and a soft-deleted living person.
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-02T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_deleted_living',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person to be soft-deleted',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_deleted_living',
+            slug: 'deleted-living-cousin',
+            full_name: 'Sam Alder',
+            given_name: 'Sam',
+            surname: 'Alder',
+            is_living: true,
+            birth_edtf: '1998-04-12',
+            death_edtf: '',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_living_county',
+          expected_parent_revision_id: null,
+          summary: 'Seed living-only ancestor county',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_living_county',
+            slug: 'private-maple-county',
+            name: 'Private Maple County',
+            full_name: 'Private Maple County, Oregon',
+            place_type: 'county',
+            parent_id: null,
+            lat: 44.6,
+            lng: -123.1,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_living_residence',
+          expected_parent_revision_id: null,
+          summary: 'Seed schema-valid living-only residence place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_living_residence',
+            slug: '1234-private-maple-lane',
+            name: '1234 Private Maple Lane',
+            full_name: '1234 Private Maple Lane, Private Maple County, Oregon',
+            place_type: 'address',
+            parent_id: 'plc_living_county',
+            lat: 44.61,
+            lng: -123.11,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_living_alt',
+          expected_parent_revision_id: null,
+          summary: 'Seed schema-valid place referenced only via living alternate_places',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_living_alt',
+            slug: '5678-private-birch-court',
+            name: '5678 Private Birch Court',
+            full_name: '5678 Private Birch Court, Oregon',
+            place_type: 'address',
+            parent_id: null,
+            lat: 44.62,
+            lng: -123.12,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_living_narrative',
+          expected_parent_revision_id: null,
+          summary: 'Seed schema-valid place referenced only by living narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_living_narrative',
+            slug: 'private-studio-loft',
+            name: 'Private Studio Loft',
+            full_name: 'Private Studio Loft, Oregon',
+            place_type: 'address',
+            parent_id: null,
+            lat: 44.63,
+            lng: -123.13,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_living_named',
+          expected_parent_revision_id: null,
+          summary: 'Seed standalone place whose name contains living person name',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_living_named',
+            slug: 'maya-alder-cottage',
+            name: 'Maya Alder Cottage',
+            full_name: 'Maya Alder Cottage, Oregon',
+            place_type: 'address',
+            parent_id: null,
+            lat: 44.64,
+            lng: -123.14,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_deleted_living_event',
+          expected_parent_revision_id: null,
+          summary: 'Seed place referenced only by event with soft-deleted living participant',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_deleted_living_event',
+            slug: '900-hidden-pine-way',
+            name: '900 Hidden Pine Way',
+            full_name: '900 Hidden Pine Way, Oregon',
+            place_type: 'address',
+            parent_id: null,
+            lat: 44.65,
+            lng: -123.15,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_standalone_gazetteer',
+          expected_parent_revision_id: null,
+          summary: 'Seed standalone historical gazetteer place with zero references',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_standalone_gazetteer',
+            slug: 'historic-river-crossing',
+            name: 'Historic River Crossing',
+            full_name: 'Historic River Crossing, Oregon',
+            place_type: 'town',
+            parent_id: null,
+            lat: 44.55,
+            lng: -123.25,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_deleted_place',
+          expected_parent_revision_id: null,
+          summary: 'Seed place to be soft-deleted',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_deleted_place',
+            slug: 'deleted-place',
+            name: 'Deleted Place',
+            full_name: 'Deleted Place, Oregon',
+            place_type: 'town',
+            parent_id: null,
+            lat: 44.56,
+            lng: -123.26,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_malformed_place',
+          expected_parent_revision_id: null,
+          summary: 'Seed malformed place row',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_malformed_place',
+            invalid: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_living_residence',
+          expected_parent_revision_id: null,
+          summary: 'Seed living residence event with alternate_places',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'evt_living_residence',
+            title: 'Current Residence',
+            scope: 'family',
+            event_kind: 'point_event',
+            edtf_date: '2024-01-01',
+            place_id: 'plc_living_residence',
+            alternate_places: [{ place_id: 'plc_living_alt', note: 'Mailing address' }],
+            summary: 'Maya moved in.',
+            participants: [{ person_id: 'per_living', role: 'resident' }],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_deleted_living_residence',
+          expected_parent_revision_id: null,
+          summary: 'Seed event referencing soft-deleted living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'evt_deleted_living_residence',
+            title: 'Deleted Living Residence',
+            scope: 'family',
+            event_kind: 'point_event',
+            edtf_date: '2023-05-01',
+            place_id: 'plc_deleted_living_event',
+            summary: 'Private residence.',
+            participants: [{ person_id: 'per_deleted_living', role: 'resident' }],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_living_place_story',
+          expected_parent_revision_id: null,
+          summary: 'Seed narrative referencing living person and place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_living_place_story',
+            slug: 'studio-notes',
+            title: 'Studio Notes',
+            body_md: 'Notes about the studio loft.',
+            subject_person_id: 'per_living',
+            person_ids: ['per_living'],
+            place_ids: ['plc_living_narrative'],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+      ],
+    });
+
+    // Soft-delete per_deleted_living and plc_deleted_place
+    const deletedLivingRow = await ports.repository.getEntity('person', 'per_deleted_living');
+    const deletedPlaceRow = await ports.repository.getEntity('place', 'plc_deleted_place');
+    const deleteResult = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-02T13:00:00.000Z',
+      operations: [
+        {
+          action: 'delete',
+          entity_type: 'person',
+          entity_id: 'per_deleted_living',
+          expected_parent_revision_id: deletedLivingRow!.current_revision_id,
+          summary: 'Soft-delete living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: null,
+          soft_delete: true,
+        },
+        {
+          action: 'delete',
+          entity_type: 'place',
+          entity_id: 'plc_deleted_place',
+          expected_parent_revision_id: deletedPlaceRow!.current_revision_id,
+          summary: 'Soft-delete place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: null,
+          soft_delete: true,
+        },
+      ],
+    });
+    expect(deleteResult.kind).toBe('committed');
+
+    const publicService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: ports.discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+
+    // Direct isEntityLivingLinked classification checks
+    expect(
+      await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_living_residence' })
+    ).toBe(true);
+    expect(
+      await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_living_county' })
+    ).toBe(true);
+    expect(
+      await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_living_alt' })
+    ).toBe(true);
+    expect(
+      await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_living_narrative' })
+    ).toBe(true);
+    expect(
+      await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_living_named' })
+    ).toBe(true);
+    expect(
+      await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_deleted_living_event' })
+    ).toBe(true);
+    expect(
+      await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_deleted_place' })
+    ).toBe(true);
+    expect(
+      await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_malformed_place' })
+    ).toBe(true);
+
+    // Shared historical place (plc_mill has both evt_deceased and evt_living) & standalone gazetteer remain public
+    expect(await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_mill' })).toBe(
+      false
+    );
+    expect(
+      await publicService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_standalone_gazetteer' })
+    ).toBe(false);
+
+    // Create research request threads on living-only places, shared historical place, and standalone place
+    const livingResThread = await publicService.createThread({
+      entityType: 'place',
+      entityId: 'plc_living_residence',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        thread_kind: 'research_request',
+        notify_on_complete: true,
+        anchor: {
+          kind: 'text_quote',
+          field: 'summary',
+          exact: 'MARKER_LIVING_PLACE_QUOTE',
+          prefix: '',
+          suffix: '',
+          revision_id: 1,
+        },
+        body_md: 'Can we verify the current move-in year?',
+      },
+    });
+    await publicService.createThread({
+      entityType: 'place',
+      entityId: 'plc_living_narrative',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        thread_kind: 'research_request',
+        notify_on_complete: false,
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        body_md: 'Check studio loft dates.',
+      },
+    });
+    await publicService.createThread({
+      entityType: 'place',
+      entityId: 'plc_living_named',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        thread_kind: 'research_request',
+        notify_on_complete: false,
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        body_md: 'Check cottage record.',
+      },
+    });
+    const sharedMillThread = await publicService.createThread({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        thread_kind: 'research_request',
+        notify_on_complete: true,
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        body_md: 'When was the mill expanded?',
+      },
+    });
+    await publicService.createThread({
+      entityType: 'place',
+      entityId: 'plc_standalone_gazetteer',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        thread_kind: 'comment',
+        notify_on_complete: false,
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        body_md: 'River crossing ferry notes.',
+      },
+    });
+
+    // Anonymous reads on living-only / living-named places MUST throw 404
+    for (const livingPlaceId of [
+      'plc_living_residence',
+      'plc_living_county',
+      'plc_living_alt',
+      'plc_living_narrative',
+      'plc_living_named',
+      'plc_deleted_living_event',
+    ]) {
+      await expect(
+        publicService.listEntityDiscussions({
+          entityType: 'place',
+          entityId: livingPlaceId,
+          principal: { kind: 'anonymous' },
+        })
+      ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    }
+
+    // Shared historical place and standalone gazetteer remain visible to anonymous callers
+    const anonMill = await publicService.listEntityDiscussions({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: { kind: 'anonymous' },
+    });
+    expect(anonMill.threads.map((t) => t.thread_id)).toEqual([sharedMillThread.thread_id]);
+
+    const anonGazetteer = await publicService.listEntityDiscussions({
+      entityType: 'place',
+      entityId: 'plc_standalone_gazetteer',
+      principal: { kind: 'anonymous' },
+    });
+    expect(anonGazetteer.threads).toHaveLength(1);
+
+    // Linked-source threads on a deceased person referencing a living-only place (typed & untyped) are hidden anonymously
+    await ports.discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_linked_living_place_typed',
+      entity_type: 'person',
+      entity_id: 'per_deceased',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'research_request',
+      author_id: VIEWER_PRINCIPAL.email,
+      author_key: await deriveUserActorKey(VIEWER_PRINCIPAL.email),
+      author_name: VIEWER_PRINCIPAL.display_name,
+      notify_on_complete: false,
+      created_at: '2026-06-05T10:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_linked_living_place_typed',
+        thread_id: 'thr_linked_living_place_typed',
+        author_id: VIEWER_PRINCIPAL.email,
+        author_key: await deriveUserActorKey(VIEWER_PRINCIPAL.email),
+        author_name: VIEWER_PRINCIPAL.display_name,
+        author_role: 'viewer',
+        body_md: 'Typed living place link.',
+        is_resolution: false,
+        created_at: '2026-06-05T10:00:00.000Z',
+      },
+    });
+    await ports.discussionStore.completeResearchRequest({
+      thread_id: 'thr_linked_living_place_typed',
+      resolution_summary: 'Linked typed living place.',
+      linked_sources: [{ id: 'plc_living_residence', title: 'Private Residence', kind: 'place' }],
+      resolution_comment: {
+        comment_id: 'cmt_linked_living_place_typed_res',
+        thread_id: 'thr_linked_living_place_typed',
+        author_id: EDITOR_PRINCIPAL.email,
+        author_key: await deriveUserActorKey(EDITOR_PRINCIPAL.email),
+        author_name: EDITOR_PRINCIPAL.display_name,
+        author_role: 'editor',
+        body_md: 'Linked typed living place.',
+        is_resolution: true,
+        created_at: '2026-06-05T10:01:00.000Z',
+      },
+      completed_at: '2026-06-05T10:01:00.000Z',
+    });
+
+    await ports.discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_linked_living_place_untyped',
+      entity_type: 'person',
+      entity_id: 'per_deceased',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'research_request',
+      author_id: VIEWER_PRINCIPAL.email,
+      author_key: await deriveUserActorKey(VIEWER_PRINCIPAL.email),
+      author_name: VIEWER_PRINCIPAL.display_name,
+      notify_on_complete: false,
+      created_at: '2026-06-05T10:02:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_linked_living_place_untyped',
+        thread_id: 'thr_linked_living_place_untyped',
+        author_id: VIEWER_PRINCIPAL.email,
+        author_key: await deriveUserActorKey(VIEWER_PRINCIPAL.email),
+        author_name: VIEWER_PRINCIPAL.display_name,
+        author_role: 'viewer',
+        body_md: 'Untyped living place link.',
+        is_resolution: false,
+        created_at: '2026-06-05T10:02:00.000Z',
+      },
+    });
+    await ports.discussionStore.completeResearchRequest({
+      thread_id: 'thr_linked_living_place_untyped',
+      resolution_summary: 'Linked untyped living place.',
+      linked_sources: [{ id: 'plc_living_alt', title: 'Private Birch Court' }],
+      resolution_comment: {
+        comment_id: 'cmt_linked_living_place_untyped_res',
+        thread_id: 'thr_linked_living_place_untyped',
+        author_id: EDITOR_PRINCIPAL.email,
+        author_key: await deriveUserActorKey(EDITOR_PRINCIPAL.email),
+        author_name: EDITOR_PRINCIPAL.display_name,
+        author_role: 'editor',
+        body_md: 'Linked untyped living place.',
+        is_resolution: true,
+        created_at: '2026-06-05T10:03:00.000Z',
+      },
+      completed_at: '2026-06-05T10:03:00.000Z',
+    });
+
+    const anonDeceased = await publicService.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: { kind: 'anonymous' },
+    });
+    expect(anonDeceased.threads.map((t) => t.thread_id)).not.toContain('thr_linked_living_place_typed');
+    expect(anonDeceased.threads.map((t) => t.thread_id)).not.toContain('thr_linked_living_place_untyped');
+
+    // listResearchRequests caches place living classification (at most 1 loadActiveEntitiesByTypes scan)
+    const loadByTypesSpy = vi.spyOn(ports.repository, 'loadActiveEntitiesByTypes');
+    const queue = await publicService.listResearchRequests({ principal: EDITOR_PRINCIPAL });
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    loadByTypesSpy.mockRestore();
+
+    const byEntityId = new Map(queue.items.map((item) => [item.entity_id, item]));
+    expect(byEntityId.get('plc_living_residence')?.is_living_linked).toBe(true);
+    expect(byEntityId.get('plc_living_narrative')?.is_living_linked).toBe(true);
+    expect(byEntityId.get('plc_living_named')?.is_living_linked).toBe(true);
+    expect(byEntityId.get('plc_mill')?.is_living_linked).toBe(false);
+
+    // Completing research request on living-only place sends generic redacted email with opaque entityId link
+    const livingComplete = await publicService.completeResearchRequest({
+      threadId: livingResThread.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: {
+        resolution_summary: 'MARKER_LIVING_PLACE_RESOLUTION',
+        linked_sources: [],
+        send_email: true,
+      },
+    });
+    expect(livingComplete.email_sent).toBe(true);
+    const redactedEmail = ports.emailSender.sentEmails[0]!;
+    expect(redactedEmail.subject).toBe(
+      'Your family archive research request has an answer — Alder Family Archive'
+    );
+    for (const secret of [
+      '1234 Private Maple Lane',
+      '1234-private-maple-lane',
+      'MARKER_LIVING_PLACE_QUOTE',
+      'MARKER_LIVING_PLACE_RESOLUTION',
+    ]) {
+      expect(redactedEmail.subject).not.toContain(secret);
+      expect(redactedEmail.html).not.toContain(secret);
+      expect(redactedEmail.text).not.toContain(secret);
+    }
+    expect(redactedEmail.text).toContain(
+      `${ORIGIN}/place/plc_living_residence?discussion=1&thread=${encodeURIComponent(livingResThread.thread_id)}`
+    );
+
+    // Completing research request on shared historical place sends normal non-redacted email
+    const millComplete = await publicService.completeResearchRequest({
+      threadId: sharedMillThread.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: {
+        resolution_summary: 'Expanded in 1912 according to county records.',
+        linked_sources: [],
+        send_email: true,
+      },
+    });
+    expect(millComplete.email_sent).toBe(true);
+    const publicEmail = ports.emailSender.sentEmails[1]!;
+    expect(publicEmail.subject).toContain('Cedar Creek Mill, Oregon');
+    expect(publicEmail.text).toContain('Expanded in 1912 according to county records.');
+    expect(publicEmail.text).toContain('/place/cedar-creek-mill?discussion=1&thread=');
+
+    // Fallback path when loadActiveEntitiesByTypes is unavailable (uses loadActiveSnapshot)
+    const fallbackRepo = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.repository)),
+      ports.repository,
+      { loadActiveEntitiesByTypes: undefined }
+    );
+    const fallbackService = new DiscussionService({
+      repository: fallbackRepo,
+      discussionStore: ports.discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+    expect(
+      await fallbackService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_living_residence' })
+    ).toBe(true);
+    expect(await fallbackService.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_mill' })).toBe(
+      false
+    );
+  });
+
+  it('blocks anonymous public HTTP reads and redacts completion emails for living-only places via createKinloomServer', async () => {
+    const { ports } = await seedFixtureArchive();
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-03T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_living_home',
+          expected_parent_revision_id: null,
+          summary: 'Seed schema-valid living-only home place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_living_home',
+            slug: '1234-private-maple-lane',
+            name: '1234 Private Maple Lane',
+            full_name: '1234 Private Maple Lane, Oregon',
+            place_type: 'address',
+            parent_id: null,
+            lat: 44.61,
+            lng: -123.11,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_living_home_res',
+          expected_parent_revision_id: null,
+          summary: 'Seed living residence event',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'evt_living_home_res',
+            title: 'Current Residence',
+            scope: 'family',
+            event_kind: 'point_event',
+            edtf_date: '2025-01-01',
+            place_id: 'plc_living_home',
+            summary: 'Maya residence.',
+            participants: [{ person_id: 'per_living', role: 'resident' }],
+          },
+        },
+      ],
+    });
+
+    const server = createKinloomServer({
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      ports,
+      mode: 'public',
+    });
+
+    const viewerToken = await signSessionToken({
+      secret: TEST_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: VIEWER_PRINCIPAL,
+    });
+    const editorToken = await signSessionToken({
+      secret: TEST_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: EDITOR_PRINCIPAL,
+    });
+
+    // 1. Authenticated viewer creates a research request thread on place/plc_living_home
+    const createRes = await server.fetch(
+      new Request(`${ORIGIN}/api/discussions/place/plc_living_home/threads`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          cookie: `__Host-kinloom_session=${viewerToken}`,
+        },
+        body: JSON.stringify({
+          thread_kind: 'research_request',
+          notify_on_complete: true,
+          anchor: {
+            kind: 'text_quote',
+            field: 'summary',
+            exact: 'MARKER_LIVING_PLACE_QUOTE',
+            prefix: '',
+            suffix: '',
+            revision_id: 1,
+          },
+          body_md: 'Please verify move-in year.',
+        }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const createdPayload = (await createRes.json()) as { thread: { thread_id: string } };
+    const threadId = createdPayload.thread.thread_id;
+
+    // 2. Unauthenticated public read MUST return 404 and never leak quote
+    const anonRes = await server.fetch(new Request(`${ORIGIN}/api/discussions/place/plc_living_home`));
+    expect(anonRes.status).toBe(404);
+    expect(await anonRes.text()).not.toContain('MARKER_LIVING_PLACE_QUOTE');
+
+    // 3. Complete research request and verify redacted completion email
+    const completeRes = await server.fetch(
+      new Request(`${ORIGIN}/api/research-requests/${threadId}/complete`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          cookie: `__Host-kinloom_session=${editorToken}`,
+        },
+        body: JSON.stringify({ resolution_summary: 'MARKER_LIVING_PLACE_RESOLUTION' }),
+      })
+    );
+    expect(completeRes.status).toBe(200);
+    expect(ports.emailSender.sentEmails).toHaveLength(1);
+    const sent = ports.emailSender.sentEmails[0]!;
+    for (const secret of [
+      '1234 Private Maple Lane',
+      '1234-private-maple-lane',
+      'MARKER_LIVING_PLACE_QUOTE',
+      'MARKER_LIVING_PLACE_RESOLUTION',
+    ]) {
+      expect(sent.subject).not.toContain(secret);
+      expect(sent.html).not.toContain(secret);
+      expect(sent.text).not.toContain(secret);
+    }
+    expect(sent.text).toContain(`/place/plc_living_home?discussion=1&thread=${encodeURIComponent(threadId)}`);
   });
 });
