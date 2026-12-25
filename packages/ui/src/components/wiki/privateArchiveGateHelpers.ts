@@ -189,7 +189,7 @@ const DESTINATION_KIND_LABELS: Readonly<Record<InvitePreviewDestinationKind, str
   book: 'Family Book',
   podcast: 'Family Podcast',
   time: 'Historical Snapshot',
-  evidence: 'Archival Document',
+  evidence: 'Archival Evidence',
   places: 'Family Places',
   media: 'Archival Artifact',
 };

@@ -145,15 +145,17 @@ export async function resolveInvitePreviewDestination(params: {
   readonly plugins: readonly KinloomServerPlugin[];
   readonly ports: KinloomServerPorts;
   readonly assetHandler?: AssetHandler | undefined;
+  readonly origin?: string | undefined;
 }): Promise<InvitePreviewDestination | null> {
-  const { nextPath, repository, clock, siteConfig, plugins, ports, assetHandler } = params;
+  const { nextPath, repository, clock, siteConfig, plugins, ports, assetHandler, origin } = params;
   if (!nextPath || nextPath === '/') {
     return null;
   }
 
+  const effectiveOrigin = origin?.trim() || 'https://kinloom.local';
   let parsedUrl: URL;
   try {
-    parsedUrl = new URL(nextPath, 'https://kinloom.local');
+    parsedUrl = new URL(nextPath, effectiveOrigin);
   } catch {
     return null;
   }
@@ -173,10 +175,11 @@ export async function resolveInvitePreviewDestination(params: {
       siteConfig,
       clock,
       assetHandler: effectiveAssetHandler,
-      origin: 'https://kinloom.local',
+      origin: parsedUrl.origin,
       plugins,
       ports,
       mode: 'private',
+      skipExpensiveEnrichment: true,
     });
 
     if (resolved.status === 'living') {

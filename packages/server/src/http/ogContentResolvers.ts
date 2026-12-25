@@ -302,7 +302,7 @@ export async function resolveSafeReadingDocumentForOg(params: {
 
     const mappedEventIds = new Set<string>();
     for (const [eventId, sourcePages] of Object.entries(readings.event_page_map)) {
-      if (sourcePages && Object.hasOwn(sourcePages, doc.source_id)) {
+      if (sourcePages && Object.prototype.hasOwnProperty.call(sourcePages, doc.source_id)) {
         mappedEventIds.add(eventId);
       }
     }

@@ -1241,5 +1241,47 @@ describe('resolveInvitePreviewDestination', () => {
       kind: 'book',
       title: 'Volume 2 — Family Book',
     });
+
+    // Kinship invite previews skip expensive full-table snapshot scans (skipExpensiveEnrichment: true)
+    let loadActiveSnapshotCalls = 0;
+    const kinshipRepo = {
+      ...repo,
+      async loadActiveSnapshot() {
+        loadActiveSnapshotCalls += 1;
+        return repo.loadActiveSnapshot();
+      },
+    };
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        repository: kinshipRepo,
+        nextPath: '/kinship?from=sidney-jones&to=clara-alder',
+      })
+    ).toEqual({
+      kind: 'kinship',
+      title: 'Sidney Jones & Clara Alder — Kinship',
+    });
+    expect(loadActiveSnapshotCalls).toBe(0);
+
+    // Request origin is forwarded to OG asset lookups instead of hardcoded https://kinloom.local
+    const seenAssetOrigins: string[] = [];
+    const trackingAssetHandler = {
+      fetch: async (request: Request): Promise<Response> => {
+        seenAssetOrigins.push(new URL(request.url).origin);
+        return assetHandler.fetch(request);
+      },
+    };
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        assetHandler: trackingAssetHandler,
+        origin: 'https://archive.example.org',
+        nextPath: '/evidence?read=census-1910&page=4',
+      })
+    ).toEqual({
+      kind: 'evidence',
+      title: '1910 Federal Census — Page 4',
+    });
+    expect(seenAssetOrigins).toEqual(['https://archive.example.org']);
   });
 });

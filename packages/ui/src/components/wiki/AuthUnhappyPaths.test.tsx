@@ -1529,7 +1529,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
         nextPath: '/evidence?read=census-1910&page=4',
         kind: 'evidence' as const,
         title: '1910 Federal Census — Page 4',
-        expectedKindLabel: 'Archival Document',
+        expectedKindLabel: 'Archival Evidence',
         expectedLeadCopy: 'A relative shared family sources and evidence with you.',
       },
       {
