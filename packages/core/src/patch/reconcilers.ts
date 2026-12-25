@@ -1,6 +1,7 @@
 import { EVENT_HERO_MEDIA_KINDS } from '../compileArchive.js';
 import {
   compileLivingNameRegex,
+  isLivingOnlyNarrative,
   redactSingleEvent,
   redactSingleNarrative,
   redactSingleSource,
@@ -15,7 +16,7 @@ import {
 } from '../residenceSpans.js';
 import type { ArchiveEvent, Place, ResidenceSpan } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
-import { arraysEqualStrings, type PatchWorkingState, updateUncitedKey } from './patchState.js';
+import { arraysEqualStrings, type PatchWorkingState, setTombstone, updateUncitedKey } from './patchState.js';
 
 const precomputedAnchorsByState = new WeakMap<PatchWorkingState, Map<string, ResidenceAnchor[]>>();
 
@@ -71,10 +72,20 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
       if (!hitsNewlyLiving && !unlinkedLivingPattern) {
         continue;
       }
+      if (isLivingOnlyNarrative(nar, living)) {
+        state.ensureNarrativesIndex(true).delete(nar.id);
+        setTombstone(state.ensureMutableNarratives(), i);
+        state.narrativesHasDeletions = true;
+        updateUncitedKey(state.uncitedKeys, 'narrative', nar.id, undefined, true, state);
+        continue;
+      }
       state.ensureMutableNarratives()[i] = redactSingleNarrative(nar, living, livingPattern, state.mode, {
         clone: true,
         unlinkedLivingPattern,
       });
+    }
+    if (state.narrativesHasDeletions) {
+      state.finalizeCollections();
     }
   }
 
