@@ -56,28 +56,36 @@ function persistSingleKeyShortcutsPreference(enabled: boolean): void {
   }
 }
 
-export interface ArchiveUiContextValue {
-  activeYear: number | null;
-  setActiveYear: (y: number | null) => void;
+export interface ArchiveUiStateValue {
   pivotTrail: PivotCrumb[];
-  pushPivot: (crumb: PivotCrumb) => void;
   sourceReader: SourceReaderRequest | null;
+  sourceInspector: SourceInspectorRequest | null;
+  searchOpen: boolean;
+  inviteBannerVisible: boolean;
+  singleKeyShortcutsEnabled: boolean;
+}
+
+export interface ArchiveUiActionsValue {
+  setActiveYear: (y: number | null) => void;
+  pushPivot: (crumb: PivotCrumb) => void;
   openSourceReader: (req: SourceReaderRequestInput) => void;
   updateSourceReader: (req: SourceReaderRequestInput) => void;
   closeSourceReader: () => void;
-  sourceInspector: SourceInspectorRequest | null;
   openSourceInspector: (req: SourceInspectorRequestInput) => void;
   closeSourceInspector: () => void;
-  searchOpen: boolean;
   openSearch: () => void;
   closeSearch: () => void;
-  inviteBannerVisible: boolean;
   setInviteBannerVisible: (visible: boolean) => void;
-  singleKeyShortcutsEnabled: boolean;
   setSingleKeyShortcutsEnabled: (enabled: boolean) => void;
 }
 
-const ArchiveUiContext = createContext<ArchiveUiContextValue | null>(null);
+export interface ArchiveUiContextValue extends ArchiveUiStateValue, ArchiveUiActionsValue {
+  activeYear: number | null;
+}
+
+const ArchiveUiActionsContext = createContext<ArchiveUiActionsValue | null>(null);
+const ArchiveUiStateContext = createContext<ArchiveUiStateValue | null>(null);
+const ArchiveActiveYearContext = createContext<number | null>(null);
 
 export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { ensureReadings } = useArchiveData();
@@ -194,58 +202,102 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
   }, []);
 
-  const value = useMemo<ArchiveUiContextValue>(
+  const actionsValue = useMemo<ArchiveUiActionsValue>(
     () => ({
-      activeYear,
       setActiveYear,
-      pivotTrail,
       pushPivot,
-      sourceReader,
       openSourceReader,
       updateSourceReader,
       closeSourceReader,
-      sourceInspector,
       openSourceInspector,
       closeSourceInspector,
-      searchOpen,
       openSearch,
       closeSearch,
-      inviteBannerVisible,
       setInviteBannerVisible,
-      singleKeyShortcutsEnabled,
       setSingleKeyShortcutsEnabled,
     }),
     [
-      activeYear,
-      pivotTrail,
       pushPivot,
-      sourceReader,
       openSourceReader,
       updateSourceReader,
       closeSourceReader,
-      sourceInspector,
       openSourceInspector,
       closeSourceInspector,
-      searchOpen,
       openSearch,
       closeSearch,
-      inviteBannerVisible,
-      singleKeyShortcutsEnabled,
       setSingleKeyShortcutsEnabled,
     ]
   );
 
-  return <ArchiveUiContext.Provider value={value}>{children}</ArchiveUiContext.Provider>;
+  const stateValue = useMemo<ArchiveUiStateValue>(
+    () => ({
+      pivotTrail,
+      sourceReader,
+      sourceInspector,
+      searchOpen,
+      inviteBannerVisible,
+      singleKeyShortcutsEnabled,
+    }),
+    [pivotTrail, sourceReader, sourceInspector, searchOpen, inviteBannerVisible, singleKeyShortcutsEnabled]
+  );
+
+  return (
+    <ArchiveUiActionsContext.Provider value={actionsValue}>
+      <ArchiveUiStateContext.Provider value={stateValue}>
+        <ArchiveActiveYearContext.Provider value={activeYear}>{children}</ArchiveActiveYearContext.Provider>
+      </ArchiveUiStateContext.Provider>
+    </ArchiveUiActionsContext.Provider>
+  );
 };
 
-export function useArchiveUi(): ArchiveUiContextValue {
-  const ctx = useContext(ArchiveUiContext);
+export function useArchiveUiActions(): ArchiveUiActionsValue {
+  const ctx = useContext(ArchiveUiActionsContext);
   if (!ctx) {
-    throw new Error('useArchiveUi must be used inside ArchiveUiProvider');
+    throw new Error('useArchiveUiActions must be used inside ArchiveUiProvider');
   }
   return ctx;
 }
 
+export function useOptionalArchiveUiActions(): ArchiveUiActionsValue | null {
+  return useContext(ArchiveUiActionsContext);
+}
+
+export function useArchiveUiState(): ArchiveUiStateValue {
+  const ctx = useContext(ArchiveUiStateContext);
+  if (!ctx) {
+    throw new Error('useArchiveUiState must be used inside ArchiveUiProvider');
+  }
+  return ctx;
+}
+
+export function useOptionalArchiveUiState(): ArchiveUiStateValue | null {
+  return useContext(ArchiveUiStateContext);
+}
+
+export function useArchiveActiveYear(): number | null {
+  return useContext(ArchiveActiveYearContext);
+}
+
 export function useOptionalArchiveUi(): ArchiveUiContextValue | null {
-  return useContext(ArchiveUiContext);
+  const state = useContext(ArchiveUiStateContext);
+  const actions = useContext(ArchiveUiActionsContext);
+  const activeYear = useContext(ArchiveActiveYearContext);
+  return useMemo(() => {
+    if (!state || !actions) {
+      return null;
+    }
+    return {
+      activeYear,
+      ...state,
+      ...actions,
+    };
+  }, [activeYear, state, actions]);
+}
+
+export function useArchiveUi(): ArchiveUiContextValue {
+  const ctx = useOptionalArchiveUi();
+  if (!ctx) {
+    throw new Error('useArchiveUi must be used inside ArchiveUiProvider');
+  }
+  return ctx;
 }

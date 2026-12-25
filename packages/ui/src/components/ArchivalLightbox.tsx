@@ -6,7 +6,7 @@ import {
 } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useId, useRef, useState } from 'react';
-import { useOptionalArchiveUi } from '../context/ArchiveUiContext.js';
+import { useOptionalArchiveUiState } from '../context/ArchiveUiContext.js';
 import { cx } from '../lib/cx.js';
 import {
   clampLightboxPan2D,
@@ -665,8 +665,8 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   drawerOpenSignal,
 }) => {
   const headingId = useId();
-  const archiveUi = useOptionalArchiveUi();
-  const singleKeyShortcutsEnabled = archiveUi?.singleKeyShortcutsEnabled ?? true;
+  const archiveUiState = useOptionalArchiveUiState();
+  const singleKeyShortcutsEnabled = archiveUiState?.singleKeyShortcutsEnabled ?? true;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);

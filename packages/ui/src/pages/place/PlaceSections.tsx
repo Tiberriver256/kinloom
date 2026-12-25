@@ -7,7 +7,7 @@ import { FolioMarginaliaRail, useMarginaliaPreference } from '../../components/F
 import { MediaPlayer } from '../../components/MediaPlayer.js';
 import milestoneStyles from '../../components/MilestoneStoryCard.module.css';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../../context/ArchiveUiContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { buildEventMarginaliaItems } from '../../lib/marginaliaModel.js';
 import { formatArchivalProse, formatYearSpan } from '../../lib/timeFormatting.js';
@@ -35,7 +35,7 @@ export const PlaceHistoricalProfileSection: React.FC<{
 }> = memo(({ place, placePhotoSrc, placePhotoMedia, sourcesById, baseUrl }) => {
   const [marginaliaEnabled] = useMarginaliaPreference();
   const archiveData = useOptionalArchiveData();
-  const { openSourceInspector, openSourceReader } = useArchiveUi();
+  const { openSourceInspector, openSourceReader } = useArchiveUiActions();
   const readableSourceIds = archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
 
   const marginaliaItems = useMemo(
@@ -230,7 +230,7 @@ export const PlaceLocalHistorySection: React.FC<{
   }) => {
     const [marginaliaEnabled] = useMarginaliaPreference();
     const archiveData = useOptionalArchiveData();
-    const { openSourceInspector, openSourceReader } = useArchiveUi();
+    const { openSourceInspector, openSourceReader } = useArchiveUiActions();
     const readableSourceIds = archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
 
     if (totalScopeRecordCount === 0) {

@@ -2,7 +2,7 @@ import type React from 'react';
 import { useCallback, useContext, useId, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useArchiveUiActions, useArchiveUiState } from '../../context/ArchiveUiContext.js';
 import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { useThemePreference } from '../../hooks/useThemePreference.js';
@@ -23,7 +23,8 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
   const { siteConfig, bundle, featuredDocumentId, capabilities, session, dataSource, signOut, signingOut } =
     useArchiveData();
   const hasShellSkipLink = useContext(ShellSkipLinkContext);
-  const ui = useArchiveUi();
+  const uiState = useArchiveUiState();
+  const uiActions = useArchiveUiActions();
   const discussions = useDiscussionsClient();
   const onboarding = useOptionalOnboarding();
   const theme = useThemePreference();
@@ -45,7 +46,7 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
 
   const menus = useTopBarMenuState(location.pathname, navOverflowKey, setHeaderFocused);
   const isCompactDesktop = useCompactDesktopViewport();
-  const isOverlayOrMenuOpen = hasActiveTopBarOverlay({ menus, ui, onboarding });
+  const isOverlayOrMenuOpen = hasActiveTopBarOverlay({ menus, ui: uiState, onboarding });
 
   const chrome = useTopBarChromeEffects({
     canvasChromeCollapsible,
@@ -70,7 +71,7 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
     dataSource,
     canonicalUrl: siteConfig.site.canonicalUrl,
     pathname: location.pathname,
-    inviteBannerVisible: ui.inviteBannerVisible,
+    inviteBannerVisible: uiState.inviteBannerVisible,
   });
 
   const actions = createTopBarActions({
@@ -80,7 +81,7 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
     setShareModalMode: menus.setShareModalMode,
     isShareableSubpage: sessionState.isShareableSubpage,
     featuredDocumentId,
-    openSourceReader: ui.openSourceReader,
+    openSourceReader: uiActions.openSourceReader,
     onboarding,
     location,
     navigate,
@@ -115,7 +116,8 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
     hasLogout: Boolean(dataSource.logout),
     signingOut,
     hasShellSkipLink,
-    ui,
+    uiState,
+    uiActions,
     discussions,
     onboarding,
     theme,

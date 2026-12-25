@@ -25,7 +25,7 @@ export interface ExplorerTopBarProps {
 
 export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeCollapsible = false }) => {
   const state = useExplorerTopBarState(canvasChromeCollapsible);
-  const { menus, ui, discussions, onboarding, theme, chrome, sessionState, actions } = state;
+  const { menus, uiState, uiActions, discussions, onboarding, theme, chrome, sessionState, actions } = state;
 
   const accountMenuNode = menus.accountOpen ? (
     <Suspense fallback={null}>
@@ -58,8 +58,8 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         preference={theme.preference}
         systemTheme={theme.systemTheme}
         setPreference={theme.setPreference}
-        singleKeyShortcutsEnabled={ui.singleKeyShortcutsEnabled}
-        setSingleKeyShortcutsEnabled={ui.setSingleKeyShortcutsEnabled}
+        singleKeyShortcutsEnabled={uiState.singleKeyShortcutsEnabled}
+        setSingleKeyShortcutsEnabled={uiActions.setSingleKeyShortcutsEnabled}
         onCloseAccount={menus.closeAccount}
         onOpenShareModal={menus.setShareModalMode}
         onOpenCalendarModal={
@@ -151,7 +151,6 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         />
 
         <TopBarCenterActions
-          activeYear={ui.activeYear}
           pathname={state.pathname}
           canShowTopBarShare={sessionState.canShowTopBarShare}
           topBarShareLabel={sessionState.isShareableSubpage ? 'Share this page' : 'Invite family'}
@@ -167,10 +166,10 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
           accountTriggerRef={menus.accountTriggerRef}
           accountMenuNode={accountMenuNode}
           guideMenuNode={guideMenuNode}
-          singleKeyShortcutsEnabled={ui.singleKeyShortcutsEnabled}
+          singleKeyShortcutsEnabled={uiState.singleKeyShortcutsEnabled}
           onOpenSearch={() => {
             menus.closeAllMenus();
-            ui.openSearch();
+            uiActions.openSearch();
           }}
           onTopBarShare={actions.handleTopBarShare}
           onToggleQuickTheme={theme.toggleQuickTheme}
@@ -178,7 +177,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
           onToggleAccount={state.handleToggleAccountWithPrefs}
         />
 
-        <PivotTrailStrip pivotTrail={ui.pivotTrail} pathname={state.pathname} />
+        <PivotTrailStrip pivotTrail={uiState.pivotTrail} pathname={state.pathname} />
       </header>
 
       <TopBarOverlaysAndModals
