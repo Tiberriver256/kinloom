@@ -248,6 +248,12 @@ describe('BookPublishingAdminPanel form validation accessibility', () => {
     expect(countryInput?.required).toBe(true);
     expect(phoneInput?.required).toBe(true);
     expect(prodCheckbox?.required).toBe(true);
+    const prodWarningId = prodCheckbox?.getAttribute('aria-describedby') ?? '';
+    expect(prodWarningId).toBeTruthy();
+    expect(prodWarningId.split(' ')).toHaveLength(1);
+    expect(container.querySelector(`#${CSS.escape(prodWarningId)}`)?.textContent).toContain(
+      'Production Mode Active'
+    );
 
     // Switch edition to private to verify conditional private confirmation checkbox
     const editionSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select')).find((sel) =>
@@ -263,6 +269,12 @@ describe('BookPublishingAdminPanel form validation accessibility', () => {
       '[data-testid="bp-confirm-private-checkbox"]'
     );
     expect(privateCheckbox?.required).toBe(true);
+    const privateWarningId = privateCheckbox?.getAttribute('aria-describedby') ?? '';
+    expect(privateWarningId).toBeTruthy();
+    expect(privateWarningId.split(' ')).toHaveLength(1);
+    expect(container.querySelector(`#${CSS.escape(privateWarningId)}`)?.textContent).toContain(
+      'Private Family Edition Warning'
+    );
 
     // Submit with everything incomplete
     const submitBtn = container.querySelector<HTMLButtonElement>('[data-testid="bp-submit-job-btn"]');
@@ -289,6 +301,21 @@ describe('BookPublishingAdminPanel form validation accessibility', () => {
       'Recipient name is required.'
     );
 
+    // Verify confirmation checkboxes preserve their warning ID alongside the validation error ID
+    const privateDescribedBy = (privateCheckbox?.getAttribute('aria-describedby') ?? '').split(' ');
+    expect(privateDescribedBy).toHaveLength(2);
+    expect(privateDescribedBy[0]).toBe(privateWarningId);
+    expect(container.querySelector(`#${CSS.escape(privateDescribedBy[1] ?? '')}`)?.textContent).toBe(
+      'Confirm the Private Family Edition notice before submitting.'
+    );
+
+    const prodDescribedBy = (prodCheckbox?.getAttribute('aria-describedby') ?? '').split(' ');
+    expect(prodDescribedBy).toHaveLength(2);
+    expect(prodDescribedBy[0]).toBe(prodWarningId);
+    expect(container.querySelector(`#${CSS.escape(prodDescribedBy[1] ?? '')}`)?.textContent).toBe(
+      'Confirm the paid production print order checkbox before submitting.'
+    );
+
     // Editing recipient clears only its own field error
     act(() => {
       if (recipientInput) {
@@ -305,6 +332,16 @@ describe('BookPublishingAdminPanel form validation accessibility', () => {
       await flushMicrotasksAndTimers();
     });
     expect(document.activeElement).toBe(streetInput);
+
+    // Checking each confirmation checkbox clears its error and reverts aria-describedby to only the warning ID
+    act(() => {
+      privateCheckbox?.click();
+      prodCheckbox?.click();
+    });
+    expect(privateCheckbox?.getAttribute('aria-invalid')).toBeNull();
+    expect(privateCheckbox?.getAttribute('aria-describedby')).toBe(privateWarningId);
+    expect(prodCheckbox?.getAttribute('aria-invalid')).toBeNull();
+    expect(prodCheckbox?.getAttribute('aria-describedby')).toBe(prodWarningId);
   });
 });
 

@@ -64,6 +64,7 @@ const RecipeDetailTopBar: React.FC<{
           </button>
         )}
         <SharePageButton
+          shareKind="recipe"
           pageTitle={state.detail.recipe.title}
           className={cx(recipeStyles, 'recipe-action-btn')}
         />

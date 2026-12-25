@@ -38,6 +38,7 @@ export interface TopBarAccountMenuProps {
   readonly isInviteViewer: boolean;
   readonly showInviteSignIn: boolean;
   readonly canShowTopBarShare: boolean;
+  readonly canInviteFamily?: boolean | undefined;
   readonly isShareableSubpage: boolean;
   readonly memberLabel: string;
   readonly session: ArchiveSession | null;
@@ -112,6 +113,7 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
         <AccountShareAndSignInItems
           isSignedInMember={isSignedInMember}
           canShowTopBarShare={props.canShowTopBarShare}
+          canInviteFamily={props.canInviteFamily}
           isShareableSubpage={props.isShareableSubpage}
           showInviteSignIn={props.showInviteSignIn}
           onCloseAccount={props.onCloseAccount}

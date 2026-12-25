@@ -161,6 +161,7 @@
   color: var(--text-primary);
   cursor: pointer;
   touch-action: manipulation;
+  flex-shrink: 0;
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
@@ -266,7 +267,6 @@
 @media (max-width: 420px) {
   .narrative-audio-bar-controls {
     gap: 5px;
-    flex-wrap: nowrap;
   }
 
   .narrative-audio-pill {

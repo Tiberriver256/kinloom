@@ -7,11 +7,12 @@ import { cx } from '../../lib/cx.js';
 import styles from '../ArchivalLightbox.module.css';
 import { SharePageButton } from '../SharePageButton.js';
 import { appendOgPreviewKey, buildPlainUrl, isOgPreviewablePath } from '../share/useShareInviteState.js';
-import { copyToClipboard } from '../shareHelpers.js';
+import { copyToClipboard, type ShareContentKind } from '../shareHelpers.js';
 
 export interface LightboxShareButtonProps {
   readonly itemId: string;
   readonly calloutKey?: string | null | undefined;
+  readonly shareKind?: ShareContentKind | undefined;
   readonly pageTitle?: string | undefined;
   readonly isLiving?: boolean | undefined;
   readonly className?: string | undefined;
@@ -21,6 +22,7 @@ export interface LightboxShareButtonProps {
 const LightboxShareButtonInner: React.FC<LightboxShareButtonProps> = ({
   itemId,
   calloutKey,
+  shareKind,
   pageTitle,
   isLiving = false,
   className,
@@ -30,6 +32,7 @@ const LightboxShareButtonInner: React.FC<LightboxShareButtonProps> = ({
   const targetPath = buildLightboxDeepLinkPath(location.pathname, location.search, itemId, calloutKey);
   return (
     <SharePageButton
+      shareKind={shareKind}
       targetPath={targetPath}
       pageTitle={pageTitle}
       isLiving={isLiving}
