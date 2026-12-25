@@ -15,7 +15,7 @@ import {
 } from '@kinloom/core';
 
 export const STATIC_BOOK_BACKEND_ID = 'kinloom-book-backend-static';
-export const STATIC_BOOK_BACKEND_VERSION = '0.185.2';
+export const STATIC_BOOK_BACKEND_VERSION = '0.186.0';
 
 export interface StaticBookBackendOptions {
   readonly outputDir?: string | undefined;
