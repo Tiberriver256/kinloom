@@ -340,6 +340,7 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       setTombstone(state.ensureMutableEvents(), existingIdx);
       state.eventsHasDeletions = true;
     }
+    state.dirtyOrderEventIds.delete(entity_id);
     updateUncitedKey(state.uncitedKeys, 'event', entity_id, undefined, true, state);
     return;
   }
@@ -370,6 +371,7 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       setTombstone(state.ensureMutableEvents(), existingIdx);
       state.eventsHasDeletions = true;
     }
+    state.dirtyOrderEventIds.delete(entity_id);
     updateUncitedKey(state.uncitedKeys, 'event', entity_id, undefined, true, state);
     return;
   }
@@ -424,12 +426,12 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
   if (existingIdx !== undefined && prevEvent) {
     mutableEvents[existingIdx] = redacted;
     if (sortOrderChanged) {
-      state.eventsOrderDirty = true;
+      state.dirtyOrderEventIds.add(redacted.id);
     }
   } else {
     state.ensureEventsIndex(true).set(redacted.id, mutableEvents.length);
     mutableEvents.push(redacted);
-    state.eventsOrderDirty = true;
+    state.dirtyOrderEventIds.add(redacted.id);
   }
   updateUncitedKey(state.uncitedKeys, 'event', entity_id, effectiveHasPrimary, false, state);
 }

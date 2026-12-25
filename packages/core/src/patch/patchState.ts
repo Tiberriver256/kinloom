@@ -151,7 +151,7 @@ export interface PatchWorkingState {
   mediaMutated: boolean;
   peopleHasDeletions: boolean;
   eventsHasDeletions: boolean;
-  eventsOrderDirty: boolean;
+  readonly dirtyOrderEventIds: Set<string>;
   placesHasDeletions: boolean;
   sourcesHasDeletions: boolean;
   kinshipHasDeletions: boolean;
@@ -409,7 +409,7 @@ export function createPatchWorkingState(
     mediaMutated: false,
     peopleHasDeletions: false,
     eventsHasDeletions: false,
-    eventsOrderDirty: false,
+    dirtyOrderEventIds: new Set<string>(),
     placesHasDeletions: false,
     sourcesHasDeletions: false,
     kinshipHasDeletions: false,
@@ -687,15 +687,143 @@ export function createPatchWorkingState(
         peopleIndexCloned = false;
         peopleStructurallyMutated = true;
       }
-      if (this.eventsHasDeletions) {
-        compactInPlace(events);
+      if (this.dirtyOrderEventIds.size > 0) {
+        const dirtyIds = this.dirtyOrderEventIds;
+        if (dirtyIds.size * 2 > events.length) {
+          if (this.eventsHasDeletions) {
+            compactInPlace(events);
+            this.eventsHasDeletions = false;
+          }
+          events.sort(compareArchiveEvents);
+          dirtyIds.clear();
+          if (eventsIdxById !== null) {
+            eventsStructurallyMutated = true;
+            if (!eventsIndexCloned) {
+              const nextIdx = new Map<string, number>();
+              for (let i = 0; i < events.length; i += 1) {
+                const ev = events[i];
+                if (ev !== undefined) {
+                  nextIdx.set(ev.id, i);
+                }
+              }
+              eventsIdxById = nextIdx;
+              eventsIndexCloned = true;
+            } else {
+              for (let i = 0; i < events.length; i += 1) {
+                const ev = events[i];
+                if (ev !== undefined) {
+                  eventsIdxById.set(ev.id, i);
+                }
+              }
+            }
+          }
+        } else {
+          const dirtyEvents: ArchiveEvent[] = [];
+          if (eventsIdxById !== null) {
+            for (const id of dirtyIds) {
+              const idx = eventsIdxById.get(id);
+              if (idx !== undefined) {
+                const ev = events[idx];
+                if (ev !== undefined) {
+                  dirtyEvents.push(ev);
+                  setTombstone(events, idx);
+                }
+              }
+            }
+          } else {
+            for (let i = 0; i < events.length; i += 1) {
+              const ev = events[i];
+              if (ev !== undefined && dirtyIds.has(ev.id)) {
+                dirtyEvents.push(ev);
+                setTombstone(events, i);
+              }
+            }
+          }
+          if (dirtyEvents.length > 1) {
+            dirtyEvents.sort(compareArchiveEvents);
+          }
+
+          let idxTarget: Map<string, number> | null = null;
+          let idxIsFresh = false;
+          if (eventsIdxById !== null) {
+            eventsStructurallyMutated = true;
+            if (!eventsIndexCloned) {
+              idxTarget = new Map<string, number>();
+              idxIsFresh = true;
+            } else {
+              idxTarget = eventsIdxById;
+            }
+          }
+
+          const merged = new Array<ArchiveEvent>(events.length);
+          let outIdx = 0;
+          let dIdx = 0;
+          const dLen = dirtyEvents.length;
+          let dirtyEv = dLen > 0 ? dirtyEvents[0] : undefined;
+
+          for (let cIdx = 0; cIdx < events.length; cIdx += 1) {
+            const cleanEv = events[cIdx];
+            if (cleanEv === undefined) {
+              continue;
+            }
+            while (dirtyEv !== undefined && compareArchiveEvents(dirtyEv, cleanEv) <= 0) {
+              merged[outIdx] = dirtyEv;
+              if (idxTarget !== null) {
+                idxTarget.set(dirtyEv.id, outIdx);
+              }
+              outIdx += 1;
+              dIdx += 1;
+              dirtyEv = dIdx < dLen ? dirtyEvents[dIdx] : undefined;
+            }
+            merged[outIdx] = cleanEv;
+            if (idxTarget !== null && (idxIsFresh || outIdx !== cIdx)) {
+              idxTarget.set(cleanEv.id, outIdx);
+            }
+            outIdx += 1;
+          }
+          while (dirtyEv !== undefined) {
+            merged[outIdx] = dirtyEv;
+            if (idxTarget !== null) {
+              idxTarget.set(dirtyEv.id, outIdx);
+            }
+            outIdx += 1;
+            dIdx += 1;
+            dirtyEv = dIdx < dLen ? dirtyEvents[dIdx] : undefined;
+          }
+          merged.length = outIdx;
+
+          events = merged;
+          eventsCloned = true;
+          this.eventsHasDeletions = false;
+          dirtyIds.clear();
+          if (idxTarget !== null) {
+            eventsIdxById = idxTarget;
+            eventsIndexCloned = true;
+          }
+        }
+      } else if (this.eventsHasDeletions) {
+        if (eventsIdxById !== null) {
+          eventsStructurallyMutated = true;
+          if (!eventsIndexCloned) {
+            eventsIdxById = new Map(eventsIdxById);
+            eventsIndexCloned = true;
+          }
+          let write = 0;
+          for (let read = 0; read < events.length; read += 1) {
+            const item = events[read];
+            if (item !== undefined) {
+              if (write !== read) {
+                events[write] = item;
+                eventsIdxById.set(item.id, write);
+              }
+              write += 1;
+            }
+          }
+          events.length = write;
+        } else {
+          compactInPlace(events);
+        }
         this.eventsHasDeletions = false;
-        this.invalidateEventsIndex();
-      }
-      if (this.eventsOrderDirty) {
-        events.sort(compareArchiveEvents);
-        this.eventsOrderDirty = false;
-        this.invalidateEventsIndex();
       }
       if (this.placesHasDeletions) {
         compactInPlace(places);
