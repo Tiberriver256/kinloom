@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
+import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -9,6 +9,7 @@ import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { ShareInviteModal } from '../ShareInviteModal.js';
 import { canNativeSharePngFiles, triggerNativeShare } from '../shareHelpers.js';
 import { buildOgCardAltText, buildOgCardDownloadFilename, resolveOgCardImagePath } from './ogCardHelpers.js';
+import { useShareCardPreview } from './useShareCardPreview.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -119,6 +120,8 @@ function mountShareModal(options: {
   readonly pageTitle?: string;
   readonly isLiving?: boolean;
   readonly baseUrl?: string;
+  readonly canCreateInvites?: boolean;
+  readonly mintOgPreviewKey?: ArchiveDataSource['mintOgPreviewKey'];
 }): void {
   const container = document.createElement('div');
   document.body.append(container);
@@ -138,6 +141,7 @@ function mountShareModal(options: {
           dataSource={{
             loadArchive: async () => ({ bundle: options.bundle, etag: '"r1"', notModified: false }),
             loadReadings: async () => null,
+            ...(options.mintOgPreviewKey ? { mintOgPreviewKey: options.mintOgPreviewKey } : {}),
           }}
           session={{
             authenticated: true,
@@ -150,7 +154,7 @@ function mountShareModal(options: {
             hasRevisionHistory: true,
             hasTalk: true,
             canManageSite: false,
-            canCreateInvites: false,
+            canCreateInvites: options.canCreateInvites ?? false,
           }}
         >
           <ShareInviteModal
@@ -165,6 +169,18 @@ function mountShareModal(options: {
       </MemoryRouter>
     );
   });
+}
+
+function ShareCardPreviewHookProbe({
+  open,
+  observed,
+}: {
+  readonly open: boolean;
+  readonly observed: Array<{ status: string; previewUrl: string | null }>;
+}) {
+  const state = useShareCardPreview({ open, ogImagePath: '/og/site.png' });
+  observed.push({ status: state.status, previewUrl: state.previewUrl });
+  return <div data-status={state.status} data-url={state.previewUrl ?? ''} />;
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -208,6 +224,9 @@ describe('ogCardHelpers', () => {
       resolveOgCardImagePath({ mode: 'page', targetPath: '/stories/harbor-crossing', dynamicOg: true })
     ).toBe('/og/story/harbor-crossing.png');
     expect(
+      resolveOgCardImagePath({ mode: 'page', targetPath: '/story/harbor-crossing', dynamicOg: true })
+    ).toBe('/og/story/harbor-crossing.png');
+    expect(
       resolveOgCardImagePath({ mode: 'page', targetPath: '/recipes/cardamom-rolls/', dynamicOg: true })
     ).toBe('/og/recipe/cardamom-rolls.png');
     expect(
@@ -220,6 +239,14 @@ describe('ogCardHelpers', () => {
         dynamicOg: true,
       })
     ).toBe('/og/media/m-letter-1892.png?callout=sig-top');
+    expect(
+      resolveOgCardImagePath({
+        mode: 'page',
+        targetPath: '/person/sidney-jones?item=m-letter-1892&callout=sig-top',
+        dynamicOg: true,
+        isLiving: true,
+      })
+    ).toBe('/og/site.png');
   });
 
   it('forwards allowlisted query parameters, respects baseUrl, and strips non-allowlisted params', () => {
@@ -383,13 +410,16 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
       targetPath: '/person/arthur-alder',
       pageTitle: 'Arthur Alder',
       isLiving: false,
+      mintOgPreviewKey: async () => ({ key: 'og_test_preview_key', query_param: 'og', ttl_seconds: 604800 }),
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/og/person/arthur-alder.png',
       expect.objectContaining({ credentials: 'same-origin' })
     );
-    expect(document.body.querySelector('[data-testid="share-card-loading"]')).not.toBeNull();
+    const loadingEl = document.body.querySelector('[data-testid="share-card-loading"]');
+    expect(loadingEl).not.toBeNull();
+    expect(loadingEl?.getAttribute('role')).toBeNull();
     expect(document.body.querySelector('[data-testid="share-save-card-btn"]')).toBeNull();
 
     resolveFetch?.(makePngResponse());
@@ -412,7 +442,8 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
     });
 
     expect(clickedDownloads).toEqual(['arthur-alder-card.png']);
-    expect(revokeObjectUrlMock).toHaveBeenCalled();
+    expect(createObjectUrlMock).toHaveBeenCalledTimes(1);
+    expect(revokeObjectUrlMock).not.toHaveBeenCalled();
     expect(document.body.querySelector('[role="status"]')?.textContent).toBe('Card image saved.');
   });
 
@@ -662,5 +693,136 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
     });
     expect(clickedDownloads).toEqual(['alder-family-archive-card.png']);
     expect(document.body.querySelector('[role="status"]')?.textContent).toContain('Card image saved');
+  });
+
+  it('previews /og/site.png for living ?item= routes and private plain links without an ?og= preview key', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const fetchMock = vi.fn(async () => makePngResponse());
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn(() => 'blob:https://archive.example.com/site-card'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+
+    // Living person with ?item= media param redacts to /og/site.png
+    mountShareModal({
+      siteConfig: dynamicOgSiteConfig,
+      bundle: privateBundle,
+      mode: 'page',
+      targetPath: '/person/sidney-jones?item=m-letter-1892',
+      pageTitle: 'Sidney Jones',
+      isLiving: true,
+    });
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenLastCalledWith('/og/site.png', expect.anything());
+
+    // Private non-previewable route (/podcast) without invite link previews /og/site.png
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+    fetchMock.mockClear();
+    mountShareModal({
+      siteConfig: dynamicOgSiteConfig,
+      bundle: privateBundle,
+      mode: 'page',
+      targetPath: '/podcast',
+      pageTitle: 'Family Podcast',
+      mintOgPreviewKey: async () => ({ key: 'unused', query_param: 'og', ttl_seconds: 604800 }),
+    });
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenLastCalledWith('/og/site.png', expect.anything());
+  });
+
+  it('rejects non-PNG image responses (e.g. image/svg+xml, image/webp) and clears stale record when open toggles without unmount', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: vi.fn(
+        async () =>
+          new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+            status: 200,
+            headers: { 'content-type': 'image/svg+xml' },
+          })
+      ),
+    });
+
+    mountShareModal({
+      siteConfig: dynamicOgSiteConfig,
+      bundle: publicBundle,
+      mode: 'page',
+      targetPath: '/tree',
+      pageTitle: 'Family Tree',
+    });
+    await flushMicrotasks();
+    expect(document.body.querySelector('[data-testid="share-card-preview"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="share-save-card-btn"]')).toBeNull();
+
+    // Toggling open false -> true without unmounting must not return a revoked blob URL
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+    let urlCounter = 0;
+    let resolveSecondFetch: ((res: Response) => void) | undefined;
+    const toggleFetchMock = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(makePngResponse())
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveSecondFetch = resolve;
+          })
+      );
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: toggleFetchMock });
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn(() => {
+        urlCounter += 1;
+        return `blob:https://archive.example.com/toggle-${urlCounter}`;
+      }),
+    });
+    const revokeMock = vi.fn();
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeMock });
+
+    const observed: Array<{ status: string; previewUrl: string | null }> = [];
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    act(() => {
+      root.render(<ShareCardPreviewHookProbe open={true} observed={observed} />);
+    });
+    await flushMicrotasks();
+    expect(container.firstElementChild?.getAttribute('data-status')).toBe('ready');
+    expect(container.firstElementChild?.getAttribute('data-url')).toBe(
+      'blob:https://archive.example.com/toggle-1'
+    );
+
+    act(() => {
+      root.render(<ShareCardPreviewHookProbe open={false} observed={observed} />);
+    });
+    expect(revokeMock).toHaveBeenCalledWith('blob:https://archive.example.com/toggle-1');
+
+    observed.length = 0;
+    act(() => {
+      root.render(<ShareCardPreviewHookProbe open={true} observed={observed} />);
+    });
+    // Must transition to loading (never returning the revoked toggle-1 URL)
+    expect(observed.every((entry) => entry.previewUrl !== 'blob:https://archive.example.com/toggle-1')).toBe(
+      true
+    );
+    expect(container.firstElementChild?.getAttribute('data-status')).toBe('loading');
+
+    resolveSecondFetch?.(makePngResponse());
+    await flushMicrotasks();
+    expect(container.firstElementChild?.getAttribute('data-status')).toBe('ready');
+    expect(container.firstElementChild?.getAttribute('data-url')).toBe(
+      'blob:https://archive.example.com/toggle-2'
+    );
   });
 });

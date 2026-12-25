@@ -30,18 +30,13 @@ export function canNativeSharePngFiles(): boolean {
   }
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string): void {
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    const link = document.createElement('a');
-    link.href = objectUrl;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
+export function triggerObjectUrlDownload(objectUrl: string, filename: string): void {
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
 }
 
 export function isCoarsePointerMobile(): boolean {

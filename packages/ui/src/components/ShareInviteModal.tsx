@@ -26,8 +26,8 @@ import {
   canUseNativeShare,
   isCoarsePointerMobile,
   middleTruncateUrl,
-  triggerBlobDownload,
   triggerNativeShare,
+  triggerObjectUrlDownload,
 } from './shareHelpers.js';
 
 export interface ShareInviteModalProps {
@@ -182,6 +182,23 @@ function deriveShareInviteCapabilities(params: {
   return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey };
 }
 
+function resolvePreviewCardMode(params: {
+  readonly mode: 'archive' | 'page';
+  readonly isPrivate: boolean;
+  readonly canMintInvite: boolean;
+  readonly plainLinkOnly: boolean;
+  readonly canMintOgPreviewKey: boolean;
+  readonly ogKeySettled: boolean;
+  readonly ogPreviewKey: string | null;
+}): 'archive' | 'page' {
+  const includeInvite = params.canMintInvite && !params.plainLinkOnly;
+  const recipientReceivesSiteCard =
+    params.isPrivate &&
+    !includeInvite &&
+    (!params.canMintOgPreviewKey || (params.ogKeySettled && !params.ogPreviewKey));
+  return recipientReceivesSiteCard ? 'archive' : params.mode;
+}
+
 const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
@@ -216,11 +233,21 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     dataSource,
   });
 
-  const ogImagePath = resolveOgCardImagePath({
+  const previewCardMode = resolvePreviewCardMode({
     mode,
+    isPrivate,
+    canMintInvite,
+    plainLinkOnly: state.plainLinkOnly,
+    canMintOgPreviewKey,
+    ogKeySettled: state.ogKeySettled,
+    ogPreviewKey: state.ogPreviewKey,
+  });
+  const ogImagePath = resolveOgCardImagePath({
+    mode: previewCardMode,
     targetPath: effectiveTargetPath,
     baseUrl,
     dynamicOg: siteConfig.brand?.dynamicOg,
+    isLiving,
   });
   const cardPreview = useShareCardPreview({ open, ogImagePath });
 
@@ -255,25 +282,26 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   });
 
   const cardDownloadFilename = buildOgCardDownloadFilename({
-    mode,
+    mode: previewCardMode,
     pageTitle,
     archiveTitle: siteConfig.site.title,
     isLiving,
   });
   const cardAltText = buildOgCardAltText({
-    mode,
+    mode: previewCardMode,
     pageTitle,
     archiveTitle: siteConfig.site.title,
     isLiving,
   });
-  const canSaveCardImage = cardPreview.status === 'ready' && cardPreview.blob !== null;
+  const canSaveCardImage =
+    cardPreview.status === 'ready' && cardPreview.previewUrl !== null && cardPreview.blob !== null;
   const canShareCardImage = canSaveCardImage && canNativeSharePngFiles();
 
   const handleSaveCardImage = (): void => {
-    if (!cardPreview.blob) {
+    if (!cardPreview.previewUrl) {
       return;
     }
-    triggerBlobDownload(cardPreview.blob, cardDownloadFilename);
+    triggerObjectUrlDownload(cardPreview.previewUrl, cardDownloadFilename);
     state.announceStatus('Card image saved.');
   };
 
@@ -291,8 +319,8 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
       .then((outcome) => {
         if (outcome === 'shared') {
           state.announceStatus('Card image shared.');
-        } else if (outcome === 'unsupported' && cardPreview.blob) {
-          triggerBlobDownload(cardPreview.blob, cardDownloadFilename);
+        } else if (outcome === 'unsupported' && cardPreview.previewUrl) {
+          triggerObjectUrlDownload(cardPreview.previewUrl, cardDownloadFilename);
           state.announceStatus('Card image saved — ready to attach in your app.');
         }
       })

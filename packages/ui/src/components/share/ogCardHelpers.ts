@@ -36,6 +36,7 @@ const ENTITY_PREFIX_TO_OG_KIND: Readonly<Record<string, 'person' | 'place' | 'st
   {
     person: 'person',
     place: 'place',
+    story: 'story',
     stories: 'story',
     recipes: 'recipe',
     media: 'media',
@@ -197,12 +198,13 @@ export function resolveOgCardImagePath(params: {
   readonly targetPath?: string | undefined;
   readonly baseUrl?: string | undefined;
   readonly dynamicOg?: boolean | undefined;
+  readonly isLiving?: boolean | undefined;
 }): string | null {
   if (!params.dynamicOg) {
     return null;
   }
   const baseUrl = params.baseUrl ?? '/';
-  if (params.mode === 'archive') {
+  if (params.mode === 'archive' || params.isLiving) {
     return joinPwaBasePath(baseUrl, '/og/site.png');
   }
 

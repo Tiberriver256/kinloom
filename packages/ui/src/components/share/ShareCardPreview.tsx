@@ -47,8 +47,7 @@ export const ShareCardPreview: React.FC<ShareCardPreviewProps> = ({
         ) : (
           <div
             className={cx(styles, 'share-card-skeleton')}
-            role="status"
-            aria-label="Loading link preview"
+            aria-hidden="true"
             data-testid="share-card-loading"
           />
         )}

@@ -42,11 +42,11 @@ export function useShareCardPreview(params: {
       try {
         const res = await fetch(ogImagePath, {
           credentials: 'same-origin',
-          headers: { accept: 'image/png,image/*;q=0.9' },
+          headers: { accept: 'image/png' },
           signal: controller.signal,
         });
-        const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
-        if (!res.ok || !contentType.startsWith('image/')) {
+        const contentType = (res.headers.get('content-type') ?? '').trim().toLowerCase();
+        if (!res.ok || !contentType.startsWith('image/png')) {
           if (!cancelled) {
             setRecord({ path: ogImagePath, status: 'error', previewUrl: null, blob: null });
           }
@@ -82,6 +82,7 @@ export function useShareCardPreview(params: {
       if (createdObjectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
         URL.revokeObjectURL(createdObjectUrl);
       }
+      setRecord(null);
     };
   }, [ogImagePath, open]);
 
