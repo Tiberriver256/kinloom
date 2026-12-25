@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import type { ArchiveBundle, KinloomSiteConfig, KinshipEdge, Person, Place } from '@kinloom/core';
 import { parseKinloomConfig } from '@kinloom/core';
-import { act, useLayoutEffect } from 'react';
+import { act, Profiler, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,8 +13,10 @@ import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import * as accessibleNameMod from '../lib/accessibleName.js';
 import { buildArchivalTreeModel, EMPTY_DIAGRAM_LAYOUT } from '../lib/archivalTreeModel.js';
+import * as personPortraitMod from '../lib/personPortrait.js';
 import * as diagramLayoutMod from '../lib/tree/diagramLayout.js';
 import { buildSynthetic145PersonArchive } from '../lib/tree/largeMultiBranchTree.test.js';
+import * as vocabularyMod from '../lib/vocabulary.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { TreePage } from './TreePage.js';
 import treePageStyles from './TreePage.module.css';
@@ -885,7 +887,13 @@ describe('TreePage', () => {
                 onResetAnchor={onResetAnchor}
               />
               <TreeZoomControls
-                zoomPercent={35}
+                getViewportSnapshot={() => ({
+                  pan: { x: 0, y: 0 },
+                  zoom: 0.35,
+                  viewportWidth: 1200,
+                  viewportHeight: 760,
+                })}
+                subscribeTransform={() => () => {}}
                 onZoomIn={() => {}}
                 onZoomOut={() => {}}
                 onFit={() => {}}
@@ -1714,6 +1722,208 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
       expect(nodeRectsAfter.at(-1)).toBe(nodeRectsBefore.at(-1));
     } finally {
       accessibleNameSpy.mockRestore();
+    }
+  });
+
+  it('triggers zero TreePage shell re-renders during multi-frame wheel zoom within one semanticZoom tier while updating zoom readout', () => {
+    const { bundle } = buildSynthetic145PersonArchive();
+    const pendingFrames = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId;
+      nextRafId += 1;
+      pendingFrames.set(id, cb);
+      return id;
+    });
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      pendingFrames.delete(id);
+    });
+    const shellRenderSpy = vi.spyOn(vocabularyMod, 'formatTreeLabelWithSuffix');
+    const drawerRenderSpy = vi.spyOn(personPortraitMod, 'resolvePersonPortraitUrl');
+    const zoomControlsRenderSpy = vi.spyOn(accessibleNameMod, 'buildAccessibleName');
+
+    const flushRaf = (now: number): void => {
+      const entries = [...pendingFrames.entries()];
+      pendingFrames.clear();
+      for (const [, cb] of entries) {
+        cb(now);
+      }
+    };
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeCleanup = () => {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+      document.documentElement.classList.remove('tree-viewport-lock');
+    };
+
+    let profilerCommits = 0;
+    try {
+      act(() => {
+        root.render(
+          <MemoryRouter initialEntries={['/tree']}>
+            <ArchiveProvider
+              siteConfig={TEST_SITE_CONFIG}
+              initialBundle={bundle}
+              initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+              session={null}
+            >
+              <Profiler
+                id="tree-page"
+                onRender={() => {
+                  profilerCommits += 1;
+                }}
+              >
+                <TreePage />
+              </Profiler>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+
+      const mainEl = container.querySelector<HTMLElement>('main.tree-page');
+      const readoutEl = container.querySelector<HTMLOutputElement>('output.tree-zoom-readout');
+      expect(mainEl).not.toBeNull();
+      expect(readoutEl).not.toBeNull();
+
+      // Open the focus drawer so TreeFocusDrawer is mounted during continuous zoom
+      const firstCard = container.querySelector<SVGGElement>('.tree-node-card');
+      expect(firstCard).not.toBeNull();
+      act(() => {
+        firstCard?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+      expect(container.querySelector('.tree-focus-drawer')).not.toBeNull();
+
+      const initialZoom = Number(mainEl?.getAttribute('data-zoom') ?? '0');
+      const initialPercent = Math.round(initialZoom * 100);
+      expect(initialZoom).toBeGreaterThanOrEqual(0.72);
+      expect(readoutEl?.textContent).toBe(`${initialPercent}%`);
+      expect(readoutEl?.getAttribute('aria-label')).toBe(`Zoom ${initialPercent}%`);
+
+      const countShellRenders = (): number =>
+        shellRenderSpy.mock.calls.filter(([, suffix]) => suffix === KINLOOM_VOCABULARY.tree.pageTitleSuffix)
+          .length;
+      const shellRendersBeforeZoom = countShellRenders();
+      const drawerRendersBeforeZoom = drawerRenderSpy.mock.calls.length;
+      const zoomControlsRendersBeforeZoom = zoomControlsRenderSpy.mock.calls.filter(
+        ([label, context]) => label === '1:1' && context === 'Reset zoom to 100%'
+      ).length;
+      expect(profilerCommits).toBeGreaterThan(0);
+
+      // Dispatch 15 continuous wheel-zoom frames staying within the 'detail' semanticZoom tier (>= 0.72)
+      for (let frame = 1; frame <= 15; frame += 1) {
+        act(() => {
+          mainEl?.dispatchEvent(
+            new window.WheelEvent('wheel', {
+              deltaY: -40,
+              clientX: 720,
+              clientY: 450,
+              bubbles: true,
+              cancelable: true,
+            })
+          );
+          flushRaf(frame * 16);
+        });
+      }
+
+      const finalZoom = Number(mainEl?.getAttribute('data-zoom') ?? '0');
+      const finalPercent = Math.round(finalZoom * 100);
+      expect(finalPercent).toBeGreaterThan(initialPercent + 10);
+      expect(readoutEl?.textContent).toBe(`${finalPercent}%`);
+      expect(readoutEl?.getAttribute('aria-label')).toBe(`Zoom ${finalPercent}%`);
+
+      // TreePage shell, TreeFocusDrawer, and TreeZoomControls must record zero re-renders during continuous zoom
+      expect(countShellRenders() - shellRendersBeforeZoom).toBe(0);
+      expect(drawerRenderSpy.mock.calls.length - drawerRendersBeforeZoom).toBe(0);
+      const zoomControlsRendersAfterZoom = zoomControlsRenderSpy.mock.calls.filter(
+        ([label, context]) => label === '1:1' && context === 'Reset zoom to 100%'
+      ).length;
+      expect(zoomControlsRendersAfterZoom - zoomControlsRendersBeforeZoom).toBe(0);
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+      shellRenderSpy.mockRestore();
+      drawerRenderSpy.mockRestore();
+      zoomControlsRenderSpy.mockRestore();
+    }
+  });
+
+  it('resets diagram zoom to 100% when switching back to Diagram while zoomed below KINSHIP_LOOM_ZOOM_THRESHOLD', () => {
+    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: query.includes('prefers-reduced-motion'),
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList
+    );
+
+    try {
+      const { container } = mountTreeAtWidth(1440, '/tree', buildTestBundle(), TEST_SITE_CONFIG, 900);
+      const mainEl = container.querySelector<HTMLElement>('main.tree-page');
+      const readoutEl = container.querySelector<HTMLOutputElement>('output.tree-zoom-readout');
+      expect(mainEl).not.toBeNull();
+      expect(readoutEl).not.toBeNull();
+
+      // Zoom out below KINSHIP_LOOM_ZOOM_THRESHOLD (45%) using the Zoom out button
+      const zoomOutBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom out"]');
+      expect(zoomOutBtn).not.toBeNull();
+      act(() => {
+        for (let i = 0; i < 6; i += 1) {
+          zoomOutBtn?.click();
+        }
+      });
+
+      const lowZoomPercent = Math.round(Number(mainEl?.getAttribute('data-zoom') ?? '1') * 100);
+      expect(lowZoomPercent).toBeLessThan(45);
+      expect(readoutEl?.textContent).toBe(`${lowZoomPercent}%`);
+
+      // Clicking Tree surface below KINSHIP_LOOM_ZOOM_THRESHOLD invokes handleDiagramResetZoom() -> 100%
+      const findSurfaceBtn = (label: string): HTMLButtonElement | undefined =>
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+          (b) => b.textContent?.trim() === label
+        );
+      act(() => {
+        findSurfaceBtn('Tree')?.click();
+      });
+      expect(mainEl?.getAttribute('data-surface')).toBe('diagram');
+      expect(Math.round(Number(mainEl?.getAttribute('data-zoom') ?? '0') * 100)).toBe(100);
+      expect(readoutEl?.textContent).toBe('100%');
+      expect(readoutEl?.getAttribute('aria-label')).toBe('Zoom 100%');
+
+      // Also verify round-trip: zoom below 45% -> switch to Fan -> switch back to Tree restores 100%
+      act(() => {
+        for (let i = 0; i < 6; i += 1) {
+          zoomOutBtn?.click();
+        }
+      });
+      expect(Math.round(Number(mainEl?.getAttribute('data-zoom') ?? '1') * 100)).toBeLessThan(45);
+      act(() => {
+        findSurfaceBtn('Fan')?.click();
+      });
+      expect(mainEl?.getAttribute('data-surface')).toBe('fan');
+      act(() => {
+        findSurfaceBtn('Tree')?.click();
+      });
+      expect(mainEl?.getAttribute('data-surface')).toBe('diagram');
+      expect(Math.round(Number(mainEl?.getAttribute('data-zoom') ?? '0') * 100)).toBe(100);
+      const restoredReadout = container.querySelector<HTMLOutputElement>('output.tree-zoom-readout');
+      expect(restoredReadout?.textContent).toBe('100%');
+      expect(restoredReadout?.getAttribute('aria-label')).toBe('Zoom 100%');
+    } finally {
+      matchMediaSpy.mockRestore();
     }
   });
 });
