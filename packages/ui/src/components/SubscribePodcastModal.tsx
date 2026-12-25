@@ -1,6 +1,6 @@
 import { PODCAST_EPISODE_KINDS, type PodcastEpisodeKind, type PodcastTokenResponse } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
@@ -15,9 +15,16 @@ import {
   useCopyFeedLink,
   useFeedToken,
 } from './FeedSubscriptionParts.js';
+import { ShareInviteModal } from './ShareInviteModal.js';
 import { StatusAnnouncer, useStatusAnnouncement } from './StatusAnnouncer.js';
 import styles from './SubscribePodcastModal.module.css';
-import { buildPodcastShowcaseUrl, shareOrCopyLink } from './shareHelpers.js';
+import { buildPlainUrl } from './share/useShareInviteState.js';
+import {
+  buildShareCopy,
+  canUseNativeShare,
+  isCoarsePointerMobile,
+  triggerNativeShare,
+} from './shareHelpers.js';
 
 export interface SubscribePodcastModalProps {
   readonly open: boolean;
@@ -103,7 +110,6 @@ const SubscribePodcastBody: React.FC<{
   copied: boolean;
   onCopy: () => void;
   onRotate: () => void;
-  pageShareFeedback: 'idle' | 'copied' | 'shared';
   onSharePodcastPage: () => void;
 }> = ({
   supportsPodcastFeeds,
@@ -126,7 +132,6 @@ const SubscribePodcastBody: React.FC<{
   copied,
   onCopy,
   onRotate,
-  pageShareFeedback,
   onSharePodcastPage,
 }) => {
   if (!supportsPodcastFeeds) {
@@ -212,11 +217,7 @@ const SubscribePodcastBody: React.FC<{
           data-testid="podcast-share-page-btn"
           onClick={onSharePodcastPage}
         >
-          {pageShareFeedback === 'copied'
-            ? 'Podcast Page Link Copied'
-            : pageShareFeedback === 'shared'
-              ? 'Podcast Page Shared'
-              : 'Share Podcast Page'}
+          Share Podcast Page
         </button>
       </div>
     </>
@@ -250,58 +251,6 @@ function derivePodcastModalAccess(params: {
   };
 }
 
-function usePodcastPageShare(params: {
-  readonly origin: string;
-  readonly baseUrl: string;
-  readonly siteTitle: string;
-  readonly setStatusMessage: (msg: string) => void;
-}) {
-  const { origin, baseUrl, siteTitle, setStatusMessage } = params;
-  const [pageShareFeedback, setPageShareFeedback] = useState<'idle' | 'copied' | 'shared'>('idle');
-  const shareTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (shareTimerRef.current !== null) {
-        window.clearTimeout(shareTimerRef.current);
-        shareTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleSharePodcastPage = async (): Promise<void> => {
-    const shareUrl = buildPodcastShowcaseUrl({ origin, baseUrl });
-    const archiveTitle = siteTitle.trim() || 'Family Archive';
-    const outcome = await shareOrCopyLink({
-      title: `${archiveTitle} — Family Podcast`,
-      text: `Browse and listen to the ${archiveTitle} family podcast.`,
-      url: shareUrl,
-    });
-    if (outcome === 'failed') {
-      setStatusMessage('Unable to copy the podcast page link automatically.');
-      return;
-    }
-    if (outcome !== 'copied' && outcome !== 'shared') {
-      return;
-    }
-    setPageShareFeedback(outcome);
-    setStatusMessage(
-      outcome === 'shared'
-        ? 'Shared the family podcast page link (without your personal subscription token).'
-        : 'Family podcast page link copied (without your personal subscription token).'
-    );
-    if (shareTimerRef.current !== null) {
-      window.clearTimeout(shareTimerRef.current);
-    }
-    shareTimerRef.current = window.setTimeout(() => {
-      shareTimerRef.current = null;
-      setPageShareFeedback('idle');
-    }, 1800);
-  };
-
-  return { pageShareFeedback, handleSharePodcastPage };
-}
-
 function resolvePodcastFallbackOrigin(): string {
   if (typeof window !== 'undefined' && window.location.origin) {
     return window.location.origin;
@@ -317,7 +266,8 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
   const { bundle, siteConfig, session, dataSource, baseUrl } = useArchiveData();
   const titleId = useId();
   const inputId = useId();
-  const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open: open && !shareModalOpen, onClose });
 
   const access = derivePodcastModalAccess({ dataSource, siteConfig, session, bundle });
   const [selectedKinds, setSelectedKinds] = useState<readonly PodcastEpisodeKind[]>(PODCAST_EPISODE_KINDS);
@@ -336,12 +286,27 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     });
 
   const fallbackOrigin = resolvePodcastFallbackOrigin();
-  const { pageShareFeedback, handleSharePodcastPage } = usePodcastPageShare({
-    origin: fallbackOrigin,
-    baseUrl,
-    siteTitle: siteConfig.site.title,
-    setStatusMessage: announceStatus,
-  });
+  const handleSharePodcastPage = (): void => {
+    if (!access.isPrivateArchive && canUseNativeShare() && isCoarsePointerMobile()) {
+      const url = buildPlainUrl('/podcast', baseUrl);
+      const copy = buildShareCopy({
+        archiveTitle: siteConfig.site.title,
+        mode: 'page',
+        pageTitle: 'Family Podcast',
+        isLiving: false,
+        isPrivate: false,
+        includeInvite: false,
+        url,
+      });
+      void triggerNativeShare({ title: copy.nativeTitle, url }).then((outcome) => {
+        if (outcome === 'unsupported') {
+          setShareModalOpen(true);
+        }
+      });
+      return;
+    }
+    setShareModalOpen(true);
+  };
 
   const baseFeedUrl =
     tokenInfo?.feed_url ?? access.staticPodcastUrl ?? `${fallbackOrigin}/api/podcast/feed.xml`;
@@ -368,6 +333,22 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     !access.requiresSignInForPrivate &&
     !loadingToken &&
     (!access.canFetchPersonalToken || Boolean(tokenInfo));
+
+  if (shareModalOpen) {
+    return (
+      <ShareInviteModal
+        open={true}
+        onClose={() => {
+          setShareModalOpen(false);
+          onClose();
+        }}
+        mode="page"
+        targetPath="/podcast"
+        pageTitle="Family Podcast"
+        isLiving={false}
+      />
+    );
+  }
 
   const modalContent = (
     <div className={cx(styles, 'podcast-backdrop')} data-testid="subscribe-podcast-backdrop">
@@ -434,10 +415,7 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
           onRotate={() => {
             void handleRotateToken();
           }}
-          pageShareFeedback={pageShareFeedback}
-          onSharePodcastPage={() => {
-            void handleSharePodcastPage();
-          }}
+          onSharePodcastPage={handleSharePodcastPage}
         />
 
         {statusMessage && (

@@ -188,19 +188,37 @@ describe('PodcastPage (/podcast)', () => {
       await waitForCondition(() => container.querySelector('[data-testid="narrative-audio-dock"]') !== null);
       expect(playBtn?.getAttribute('aria-pressed')).toBe('true');
 
-      // Share episode copies a deep-link containing ?audio= and ?t= without any ?token=
+      // Share episode opens ShareInviteModal with episode preview and copies deep-link without ?token=
       const shareEpisodeBtn = container.querySelector<HTMLButtonElement>(
         '[data-testid="podcast-share-clara-alder-biography"]'
       );
       await act(async () => {
         shareEpisodeBtn?.click();
       });
+      await waitForCondition(() => document.querySelector('[data-testid="share-invite-modal"]') !== null);
+      const episodeModal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      expect(episodeModal?.querySelector('[data-testid="share-audio-preview"]')?.textContent).toContain(
+        'Life of Clara Alder'
+      );
+      const copyEpisodeBtn = episodeModal?.querySelector<HTMLButtonElement>(
+        '[data-testid="share-copy-link-btn"]'
+      );
+      await act(async () => {
+        copyEpisodeBtn?.click();
+      });
       expect(writeText).toHaveBeenCalledTimes(1);
       const episodeUrl = String(writeText.mock.calls[0]?.[0] ?? '');
       expect(episodeUrl).toContain('/person/clara-alder');
       expect(episodeUrl).toContain('audio=clara-alder-biography');
-      expect(episodeUrl).toContain('t=0');
       expect(episodeUrl).not.toContain('token=');
+
+      const closeEpisodeModalBtn = episodeModal?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close share dialog"]'
+      );
+      await act(async () => {
+        closeEpisodeModalBtn?.click();
+      });
+      expect(document.querySelector('[data-testid="share-invite-modal"]')).toBeNull();
 
       // Duplicate page-level share button is omitted from the compact header
       expect(container.querySelector('[data-testid="podcast-page-share-btn"]')).toBeNull();

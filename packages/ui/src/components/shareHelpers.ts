@@ -312,6 +312,83 @@ export function buildShareCopy(params: {
 export type AudioShareOutcome = 'shared' | 'copied' | 'cancelled' | 'failed';
 
 /**
+ * Builds a clean, token-free relative target path (`<canonicalPath>?audio=<slugOrId>&t=<integerSeconds>`)
+ * suitable for passing to `ShareInviteModal` / `SharePageButton`.
+ * Strips any existing `?token=` or `?og=` parameters.
+ */
+export function buildNarrativeAudioTargetPath(params: {
+  readonly track: {
+    readonly narrativeSlug?: string | null;
+    readonly narrativeId: string;
+    readonly personSlug: string | null;
+  };
+  readonly currentTimeSeconds: number;
+  readonly pathname?: string | undefined;
+  readonly canonicalPath?: string | undefined;
+}): string {
+  const basePath = params.canonicalPath?.trim()
+    ? params.canonicalPath.trim()
+    : params.track.personSlug
+      ? `/person/${encodeURIComponent(params.track.personSlug)}`
+      : params.pathname?.trim() || '/';
+  const parsed = new URL(basePath, 'https://kinloom.local');
+  parsed.searchParams.delete('token');
+  parsed.searchParams.delete('og');
+  const audioId = params.track.narrativeSlug?.trim() || params.track.narrativeId;
+  const safeSeconds =
+    Number.isFinite(params.currentTimeSeconds) && params.currentTimeSeconds > 0
+      ? Math.floor(params.currentTimeSeconds)
+      : 0;
+  parsed.searchParams.set('audio', audioId);
+  parsed.searchParams.set('t', String(safeSeconds));
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
+/**
+ * Extracts `?audio=` presence and positive integer `?t=` seconds from a relative share target path.
+ */
+export function parseAudioTimestampFromPath(targetPath?: string): {
+  readonly hasAudio: boolean;
+  readonly timestampSeconds: number;
+} {
+  if (!targetPath) {
+    return { hasAudio: false, timestampSeconds: 0 };
+  }
+  try {
+    const parsed = new URL(targetPath, 'https://kinloom.local');
+    const audio = parsed.searchParams.get('audio')?.trim();
+    if (!audio) {
+      return { hasAudio: false, timestampSeconds: 0 };
+    }
+    const rawT = parsed.searchParams.get('t')?.trim();
+    const num = rawT ? Number(rawT) : 0;
+    const timestampSeconds = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+    return { hasAudio: true, timestampSeconds };
+  } catch {
+    return { hasAudio: false, timestampSeconds: 0 };
+  }
+}
+
+/**
+ * Returns `targetPath` with `?t=` preserved when `includeTimestamp` is true, or omitted when false.
+ */
+export function applyAudioTimestampToggle(
+  targetPath: string | undefined,
+  includeTimestamp: boolean
+): string | undefined {
+  if (!targetPath || includeTimestamp) {
+    return targetPath;
+  }
+  try {
+    const parsed = new URL(targetPath, 'https://kinloom.local');
+    parsed.searchParams.delete('t');
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return targetPath;
+  }
+}
+
+/**
  * Builds a clean, token-free share URL containing `?audio=<slugOrId>&t=<integerSeconds>`.
  * Never includes `?token=` or personal feed credentials.
  */

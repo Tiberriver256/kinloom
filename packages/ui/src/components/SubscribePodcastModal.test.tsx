@@ -723,6 +723,16 @@ describe('SubscribePodcastModal', () => {
         sharePageBtn?.click();
       });
 
+      const shareModal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      expect(shareModal).not.toBeNull();
+      expect(document.querySelector('[data-testid="subscribe-podcast-modal"]')).toBeNull();
+
+      const copyLinkBtn = shareModal?.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
+      expect(copyLinkBtn).not.toBeNull();
+      await act(async () => {
+        copyLinkBtn?.click();
+      });
+
       expect(writeText).toHaveBeenCalledTimes(1);
       const copiedUrl = String(writeText.mock.calls[0]?.[0] ?? '');
       expect(copiedUrl).toMatch(/\/podcast$/);
