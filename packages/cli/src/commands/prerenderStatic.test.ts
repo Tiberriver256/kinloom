@@ -2857,5 +2857,132 @@ describe('kinloom prerender-static command', () => {
       '<link rel="alternate" type="application/rss+xml" title="Alder Family Archive Podcast" href="https://archive.example.com/alder/podcast.xml" />'
     );
     expect(indexHtml).not.toContain('stale.example.com');
+
+    // Verify dist/podcast/index.html, dist/og/podcast.png, PodcastSeries JSON-LD, and /podcast in dist/sitemap.xml
+    const podcastHtml = await readFile(path.join(distDir, 'podcast', 'index.html'), 'utf8');
+    expect(podcastHtml).toContain(
+      'property="og:image" content="https://archive.example.com/alder/og/podcast.png"'
+    );
+    expect(podcastHtml).toContain('"@type":"PodcastSeries"');
+    expect(podcastHtml).toContain('"webFeed":"https://archive.example.com/alder/podcast.xml"');
+    expect(podcastHtml).toContain('Life of Arthur Alder');
+    expect(podcastHtml).not.toContain('Sidney Jones');
+
+    const podcastOgPng = await readFile(path.join(distDir, 'og', 'podcast.png'));
+    expect(podcastOgPng.subarray(0, 8)).toEqual(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    );
+
+    const sitemapXml = await readFile(path.join(distDir, 'sitemap.xml'), 'utf8');
+    expect(sitemapXml).toContain('<loc>https://archive.example.com/alder/podcast</loc>');
+    expect(sitemapXml.match(/<loc>https:\/\/archive\.example\.com\/alder\/podcast<\/loc>/g)).toHaveLength(1);
+  });
+
+  it('prerenders /podcast and /og/podcast.png without canonicalOrigin, and omits /podcast when only living or zero episodes exist', async () => {
+    const dir = await makeTempDir('kinloom-prerender-podcast-gate-');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+    const distDir = path.join(dir, 'dist');
+    await mkdir(path.join(distDir, 'media', 'audio'), { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    await writeFile(path.join(distDir, 'media', 'audio', 'arthur-bio.mp3'), Buffer.alloc(4096, 7));
+    await writeFile(path.join(distDir, 'media', 'audio', 'sidney-living.mp3'), Buffer.alloc(2048, 8));
+
+    // Config without canonicalUrl
+    const noOriginConfigPath = path.join(dir, 'kinloom.no-origin.config.yaml');
+    const rawConfigYaml = await readFile(configPath, 'utf8');
+    await writeFile(noOriginConfigPath, rawConfigYaml.replace(/^\s*canonicalUrl:.*$/m, ''), 'utf8');
+
+    // 1. Public episode without canonicalOrigin: emits dist/podcast/index.html & dist/og/podcast.png, omits podcast.xml/artwork.png
+    await writeFile(
+      path.join(dataDir, 'narratives.yaml'),
+      serializeNarrativesYaml([
+        {
+          id: 'nar_arthur_bio',
+          slug: 'arthur-alder-bio',
+          title: 'Life of Arthur Alder',
+          kind: 'biography',
+          subject_person_id: 'p_arthur_alder_1850',
+          summary: 'Biography of Arthur Alder.',
+          person_ids: ['p_arthur_alder_1850'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Arthur Alder lived in Springfield.',
+          extensions: {
+            narrative_audio: {
+              file: '/media/audio/arthur-bio.mp3',
+              duration_seconds: 95,
+            },
+          },
+        },
+      ]),
+      'utf8'
+    );
+
+    const noOriginResult = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath: noOriginConfigPath,
+      referenceYear: 2026,
+      rasterizeSvg: async () => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 4, 5, 6]),
+    });
+
+    expect(noOriginResult.canonicalOrigin).toBeNull();
+    expect(noOriginResult.podcastFeedWritten).toBe(false);
+    expect(noOriginResult.sitemapWritten).toBe(false);
+    expect(await exists(path.join(distDir, 'podcast', 'index.html'))).toBe(true);
+    expect(await exists(path.join(distDir, 'og', 'podcast.png'))).toBe(true);
+    expect(await exists(path.join(distDir, 'podcast.xml'))).toBe(false);
+    expect(await exists(path.join(distDir, 'podcast', 'artwork.png'))).toBe(false);
+
+    const noOriginPodcastHtml = await readFile(path.join(distDir, 'podcast', 'index.html'), 'utf8');
+    expect(noOriginPodcastHtml).toContain('property="og:image" content="/og/podcast.png"');
+    expect(noOriginPodcastHtml).toContain('"@type":"PodcastSeries"');
+    expect(noOriginPodcastHtml).not.toContain('"webFeed"');
+
+    // 2. Rebuild with ONLY living-person audio episode and canonicalOrigin: cleans up stale dist/podcast/ and omits /podcast from sitemap
+    await writeFile(
+      path.join(dataDir, 'narratives.yaml'),
+      serializeNarrativesYaml([
+        {
+          id: 'nar_sidney_living',
+          slug: 'sidney-jones-bio',
+          title: 'Life of Sidney Jones',
+          kind: 'biography',
+          subject_person_id: 'p_sidney_jones_living',
+          summary: 'Living person biography.',
+          person_ids: ['p_sidney_jones_living'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Sidney Jones private narrative.',
+          extensions: {
+            narrative_audio: {
+              file: '/media/audio/sidney-living.mp3',
+              duration_seconds: 45,
+            },
+          },
+        },
+      ]),
+      'utf8'
+    );
+
+    const livingOnlyResult = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      referenceYear: 2026,
+      rasterizeSvg: async () => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 4, 5, 6]),
+    });
+
+    expect(livingOnlyResult.podcastFeedWritten).toBe(false);
+    expect(livingOnlyResult.sitemapWritten).toBe(true);
+    expect(await exists(path.join(distDir, 'podcast', 'index.html'))).toBe(false);
+    expect(await exists(path.join(distDir, 'og', 'podcast.png'))).toBe(false);
+    expect(await exists(path.join(distDir, 'podcast.xml'))).toBe(false);
+    const livingOnlySitemap = await readFile(path.join(distDir, 'sitemap.xml'), 'utf8');
+    expect(livingOnlySitemap).not.toContain('/podcast</loc>');
   });
 });
