@@ -98,10 +98,6 @@
   color: var(--text-secondary);
 }
 
-.calendar-section {
-  margin-bottom: 20px;
-}
-
 .calendar-section-label {
   display: block;
   margin: 0 0 12px;
@@ -110,32 +106,6 @@
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-secondary);
-}
-
-.calendar-categories {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 24px;
-}
-
-.calendar-checkbox-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  font-size: 0.875rem;
-  color: var(--text-primary);
-  cursor: pointer;
-  user-select: none;
-}
-
-.calendar-checkbox {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--surface-header);
-  cursor: pointer;
 }
 
 .calendar-privacy-box {
@@ -361,6 +331,7 @@
 }
 
 .calendar-status {
+  display: block;
   margin: 12px 0 0;
   font-size: 0.8125rem;
   line-height: 1.45;
@@ -378,7 +349,6 @@
 }
 
 .calendar-close-btn:focus-visible,
-.calendar-checkbox:focus-visible,
 .calendar-link-input:focus-visible,
 .calendar-copy-btn:focus-visible,
 .calendar-primary-btn:focus-visible,
