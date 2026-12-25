@@ -2897,7 +2897,8 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       mode: 'public',
     });
 
-    // Cold request populates cache; warm request at same revision & year hits cache without rescanning entities.
+    // Cold request skips getHeadRevisionId() (1 loadActiveEntitiesByTypes call) and populates cache;
+    // warm request at same revision & year validates getHeadRevisionId() and hits cache without rescanning entities.
     const firstRes = await publicServer.fetch(new Request(`${origin}/podcast`));
     expect(firstRes.status).toBe(200);
     const firstHtml = await firstRes.text();
@@ -2907,7 +2908,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(firstHtml).not.toContain('Zhang Wei Memoir');
     expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
     expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'narrative']);
-    expect(getHeadRevSpy).toHaveBeenCalledTimes(1);
+    expect(getHeadRevSpy).toHaveBeenCalledTimes(0);
 
     const secondRes = await publicServer.fetch(new Request(`${origin}/podcast`));
     expect(secondRes.status).toBe(200);
@@ -2916,7 +2917,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(secondHtml).not.toContain('Sidney Jones');
     expect(secondHtml).not.toContain('Zhang Wei Memoir');
     expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
-    expect(getHeadRevSpy).toHaveBeenCalledTimes(2);
+    expect(getHeadRevSpy).toHaveBeenCalledTimes(1);
 
     // Archive revision bump invalidates cache and reloads new episode.
     await ports.repository.commitAtomicMutations({
@@ -2979,7 +2980,11 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(afterRolloverWarmRes.status).toBe(200);
     expect(loadByTypesSpy).toHaveBeenCalledTimes(3);
 
-    // Private mode stays redacted and does not invoke podcast SEO episode loading.
+    // Private mode stays redacted, does not construct a podcast SEO cache, and never touches an injected store.
+    const privateStoreSpy = {
+      get: vi.fn(() => null),
+      set: vi.fn(),
+    };
     const privateServer = createKinloomServer({
       siteConfig,
       ports: {
@@ -2988,6 +2993,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       },
       sessionSecret,
       mode: 'private',
+      podcastSeoEpisodeCacheStore: privateStoreSpy,
     });
     const privateRes = await privateServer.fetch(new Request(`${origin}/podcast`));
     expect(privateRes.status).toBe(200);
@@ -2995,6 +3001,26 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(privateHtml).not.toContain('PodcastSeries');
     expect(privateHtml).not.toContain('Arthur Alder Biography');
     expect(loadByTypesSpy).toHaveBeenCalledTimes(3);
+    expect(privateStoreSpy.get).not.toHaveBeenCalled();
+    expect(privateStoreSpy.set).not.toHaveBeenCalled();
+
+    // Empty archive (headRevisionId === 0) is never cached.
+    const emptyPorts = createInMemoryServerPorts(siteConfig, { initialIso: '2026-06-01T00:00:00Z' });
+    const emptyLoadSpy = vi.spyOn(emptyPorts.repository, 'loadActiveEntitiesByTypes');
+    const emptyHeadSpy = vi.spyOn(emptyPorts.repository, 'getHeadRevisionId');
+    const emptyPublicServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...emptyPorts,
+        assetHandler: createStubAssetHandler(),
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+    expect((await emptyPublicServer.fetch(new Request(`${origin}/podcast`))).status).toBe(200);
+    expect((await emptyPublicServer.fetch(new Request(`${origin}/podcast`))).status).toBe(200);
+    expect(emptyLoadSpy).toHaveBeenCalledTimes(2);
+    expect(emptyHeadSpy).toHaveBeenCalledTimes(0);
 
     // Direct resolveRouteHeadTagsBlock call without cache falls back cleanly.
     const uncachedTags = await resolveRouteHeadTagsBlock({

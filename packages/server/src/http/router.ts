@@ -24,6 +24,7 @@ import { requireMinRole, resolveCallerPrincipal } from './authMiddleware.js';
 import { compilePluginDocumentContributions } from './documentContributions.js';
 import type { HttpRequestContext, HttpRouteHandler } from './httpPrimitives.js';
 import { resolveInvitePreviewDestination } from './invitePreviewDestination.js';
+import type { PublicPodcastSeoEpisodeCacheStore } from './ogHeadRewrite.js';
 import { type KinloomServerPorts, type ServerRequestTelemetryTracker, timeSpan } from './pluginLifecycle.js';
 import {
   type CompiledPluginRoute,
@@ -83,6 +84,7 @@ export interface KinloomServerConfig {
   onPluginError?: (pluginId: string, error: unknown) => void;
   compiledPluginRoutes?: readonly CompiledPluginRoute[];
   diagnostics?: KinloomServerDiagnosticsConfig;
+  podcastSeoEpisodeCacheStore?: PublicPodcastSeoEpisodeCacheStore | undefined;
 }
 
 export interface KinloomServer {
@@ -486,6 +488,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       recentErrors,
       authService,
       onPluginError: config.onPluginError,
+      podcastSeoEpisodeCacheStore: config.podcastSeoEpisodeCacheStore,
       handleRequest,
     }),
   };
