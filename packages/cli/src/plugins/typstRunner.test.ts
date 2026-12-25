@@ -446,9 +446,9 @@ describe('host-wide slot semaphore acquisition and stale-slot recovery', () => {
     try {
       const [slot0, slot1] = buildTypstSlotPaths(2, lockDir);
       // Slot 0: dead PID -> should be recovered
-      await writeFile(slot0!, '99999999\n0\n', 'utf8');
+      await writeFile(slot0!, '99999999\n0\n', { encoding: 'utf8', mode: 0o600 });
       // Slot 1: live PID (current process) with >20 min mtime -> MUST NOT be stolen
-      await writeFile(slot1!, `${process.pid}\n0\nactive-owner-token\n`, 'utf8');
+      await writeFile(slot1!, `${process.pid}\n0\nactive-owner-token\n`, { encoding: 'utf8', mode: 0o600 });
       const oldDate = new Date(Date.now() - 20 * 60 * 1000);
       await utimes(slot1!, oldDate, oldDate);
 
@@ -461,14 +461,14 @@ describe('host-wide slot semaphore acquisition and stale-slot recovery', () => {
       expect(fs.readFileSync(slot1!, 'utf8')).toContain('active-owner-token');
 
       // Replace slot 1 with a corrupt (no valid PID) lock older than 10m -> should be recovered
-      await writeFile(slot1!, 'corrupt-lock-without-pid\n', 'utf8');
+      await writeFile(slot1!, 'corrupt-lock-without-pid\n', { encoding: 'utf8', mode: 0o600 });
       await utimes(slot1!, oldDate, oldDate);
       const relB = await acquireTypstSlotAsync({ lockDir, concurrency: 2 });
       expect(fs.existsSync(slot1!)).toBe(true);
 
       // Verify release() does not unlink if another owner replaced the lock file
       const replacementPayload = `${process.pid}\n${Date.now()}\nother-owner\n`;
-      await writeFile(slot0!, replacementPayload, 'utf8');
+      await writeFile(slot0!, replacementPayload, { encoding: 'utf8', mode: 0o600 });
       relA();
       expect(fs.existsSync(slot0!)).toBe(true);
       expect(fs.readFileSync(slot0!, 'utf8')).toBe(replacementPayload);

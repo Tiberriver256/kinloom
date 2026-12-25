@@ -2094,7 +2094,7 @@ export async function runBookPublishSubcommand(
               const destRel = printStagedRelativePath(safeRel, resized.ext, resized.formatNormalized);
               const destAbs = path.join(volDir, destRel);
               await mkdir(path.dirname(destAbs), { recursive: true });
-              await writeFile(destAbs, resized.bytes);
+              await writeFile(destAbs, resized.bytes, { mode: 0o600 });
               const typstRel = `/${path.relative(typstRootDir, destAbs).replaceAll(path.sep, '/')}`;
               builtOverrides.set(fileRef, typstRel);
               builtOverrides.set(cleanRef, typstRel);
@@ -2155,7 +2155,7 @@ export async function runBookPublishSubcommand(
             resolveMediaPath: resolveVolumeMediaPath,
             imageDimensionsByFile,
           });
-          await writeFile(typPath, pass1Source, 'utf8');
+          await writeFile(typPath, pass1Source, { encoding: 'utf8', mode: 0o600 });
 
           let pdfBytes: Buffer | undefined;
           let inspectedPages = 0;
@@ -2218,7 +2218,7 @@ export async function runBookPublishSubcommand(
                 openerBudgetScaleByPersonId,
                 openerRailBudgetScaleByPersonId,
               });
-              await writeFile(typPath, healedPass1Source, 'utf8');
+              await writeFile(typPath, healedPass1Source, { encoding: 'utf8', mode: 0o600 });
               if (!useTwoPassRealTypst) {
                 await typstCompile({
                   typstBin,
@@ -2280,7 +2280,7 @@ export async function runBookPublishSubcommand(
                 contBalancedTailStartIndexByPersonId,
                 contSplitLastParagraphByPersonId,
               });
-              await writeFile(typPath, balancedPass1Source, 'utf8');
+              await writeFile(typPath, balancedPass1Source, { encoding: 'utf8', mode: 0o600 });
               if (!useTwoPassRealTypst) {
                 await typstCompile({
                   typstBin,
@@ -2322,7 +2322,7 @@ export async function runBookPublishSubcommand(
               contBalancedTailStartIndexByPersonId,
               contSplitLastParagraphByPersonId,
             });
-            await writeFile(typPath, pass2Source, 'utf8');
+            await writeFile(typPath, pass2Source, { encoding: 'utf8', mode: 0o600 });
             await typstCompile({
               typstBin,
               inputPath: typPath,
@@ -2341,7 +2341,7 @@ export async function runBookPublishSubcommand(
                 { x0: 0, y0: 0, x1: fullW, y1: fullH },
                 { x0: bleedPt, y0: bleedPt, x1: fullW - bleedPt, y1: fullH - bleedPt }
               );
-              await writeFile(pdfPath, stampedBytes);
+              await writeFile(pdfPath, stampedBytes, { mode: 0o600 });
               pdfBytes = Buffer.from(stampedBytes.buffer, stampedBytes.byteOffset, stampedBytes.byteLength);
               const { pageCount, embeddedImageCount } = inspectPrepress(stampedBytes);
               finalPdfPrepressSummary = { pageCount, embeddedImageCount };
@@ -2416,7 +2416,7 @@ export async function runBookPublishSubcommand(
               paperStock: cliPaperStock,
               actualPageCount: finalPageCount,
             });
-            await writeFile(coverTypPath, coverSource, 'utf8');
+            await writeFile(coverTypPath, coverSource, { encoding: 'utf8', mode: 0o600 });
             await typstCompile({
               typstBin,
               inputPath: coverTypPath,
@@ -2443,7 +2443,7 @@ export async function runBookPublishSubcommand(
                   y1: cDims.totalHeightPt - wrapPt,
                 }
               );
-              await writeFile(coverPdfPath, stampedCover);
+              await writeFile(coverPdfPath, stampedCover, { mode: 0o600 });
               coverBytes = Buffer.from(stampedCover.buffer, stampedCover.byteOffset, stampedCover.byteLength);
             }
             const finalCoverBytes = new Uint8Array(
