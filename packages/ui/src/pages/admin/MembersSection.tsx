@@ -8,6 +8,7 @@ import { cx, joinClasses } from '../../lib/cx.js';
 import { formatUserRoleShortLabel, ROLE_DESCRIPTIONS } from '../../lib/discussionModel.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
+import { AdminConfirmStack, AdminTableRegion } from './AdminAccessPrimitives.js';
 import navStyles from './AdminNavShell.module.css';
 import { type AdminConfirmState, formatTabularIsoDate } from './adminHelpers.js';
 
@@ -119,162 +120,136 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
     {users.length === 0 ? (
       <p className={cx(controlStyles, 'empty-ring-note')}>No enrolled members found.</p>
     ) : (
-      <div
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
-        tabIndex={0}
-        role="region"
-        aria-labelledby="admin-members-heading"
-        className={cx(navStyles, 'admin-table-wrap')}
-      >
-        <table className={cx(navStyles, 'admin-table')}>
-          <thead>
-            <tr>
-              <th scope="col">Member</th>
-              <th scope="col">Role</th>
-              <th scope="col">Added</th>
-              <th scope="col" className={cx(navStyles, 'is-actions')}>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((user) => {
-              const isSelf = currentAdminEmail !== null && user.email.toLowerCase() === currentAdminEmail;
-              const demoteBlocked = user.role === 'admin' && (isSelf || adminCount <= 1);
-              const demoteBlockedReason = isSelf
-                ? 'You cannot demote your own admin account.'
-                : 'This archive requires at least one administrator.';
-              const confirmingDemote =
-                pendingConfirm?.kind === 'demote' && pendingConfirm.email === user.email;
-              const isRowBusy = busyKey === `role:${user.email}`;
+      <AdminTableRegion labelledBy="admin-members-heading">
+        <thead>
+          <tr>
+            <th scope="col">Member</th>
+            <th scope="col">Role</th>
+            <th scope="col">Added</th>
+            <th scope="col" className={cx(navStyles, 'is-actions')}>
+              Actions
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {users.map((user) => {
+            const isSelf = currentAdminEmail !== null && user.email.toLowerCase() === currentAdminEmail;
+            const demoteBlocked = user.role === 'admin' && (isSelf || adminCount <= 1);
+            const demoteBlockedReason = isSelf
+              ? 'You cannot demote your own admin account.'
+              : 'This archive requires at least one administrator.';
+            const confirmingDemote = pendingConfirm?.kind === 'demote' && pendingConfirm.email === user.email;
+            const isRowBusy = busyKey === `role:${user.email}`;
 
-              return (
-                <tr
-                  key={user.email}
-                  className={joinClasses(
-                    cx(wikiPanelStyles, 'wiki-admin-row'),
-                    cx(navStyles, 'admin-table-row')
+            return (
+              <tr
+                key={user.email}
+                className={joinClasses(
+                  cx(wikiPanelStyles, 'wiki-admin-row'),
+                  cx(navStyles, 'admin-table-row')
+                )}
+              >
+                <td className={cx(navStyles, 'admin-primary-cell')}>
+                  <span className={cx(navStyles, 'admin-primary-name')}>
+                    <span>{user.display_name}</span>
+                    {isSelf && <span className={cx(wikiChromeStyles, 'wiki-role-chip is-self')}>You</span>}
+                  </span>
+                  <span className={cx(navStyles, 'admin-cell-sub')} translate="no">
+                    {user.email}
+                  </span>
+                  {demoteBlocked && (
+                    <span className={cx(navStyles, 'admin-cell-guard')}>{demoteBlockedReason}</span>
                   )}
-                >
-                  <td className={cx(navStyles, 'admin-primary-cell')}>
-                    <span className={cx(navStyles, 'admin-primary-name')}>
-                      <span>{user.display_name}</span>
-                      {isSelf && <span className={cx(wikiChromeStyles, 'wiki-role-chip is-self')}>You</span>}
+                </td>
+                <td>
+                  {onUpdateRole && !demoteBlocked ? (
+                    <Select
+                      aria-label={`Role for ${user.display_name}`}
+                      disabled={busyKey !== null}
+                      value={user.role}
+                      onChange={(event) => {
+                        const nextRole = event.target.value as UserRole;
+                        if (user.role === 'admin' && nextRole !== 'admin') {
+                          onSetPendingConfirm({ kind: 'demote', email: user.email, targetRole: nextRole });
+                        } else {
+                          void onUpdateRole(user, nextRole);
+                        }
+                      }}
+                    >
+                      {ROLE_OPTIONS.map((roleOption) => (
+                        <option key={roleOption} value={roleOption}>
+                          {ROLE_DESCRIPTIONS[roleOption]}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <span
+                      className={joinClasses(
+                        cx(wikiChromeStyles, 'wiki-role-chip'),
+                        cx(navStyles, 'admin-nowrap-chip')
+                      )}
+                    >
+                      {formatUserRoleShortLabel(user.role)}
                     </span>
-                    <span className={cx(navStyles, 'admin-cell-sub')} translate="no">
-                      {user.email}
-                    </span>
-                    {demoteBlocked && (
-                      <span className={cx(navStyles, 'admin-cell-guard')}>{demoteBlockedReason}</span>
-                    )}
-                  </td>
-                  <td>
-                    {onUpdateRole && !demoteBlocked ? (
-                      <Select
-                        aria-label={`Role for ${user.display_name}`}
-                        disabled={busyKey !== null}
-                        value={user.role}
-                        onChange={(event) => {
-                          const nextRole = event.target.value as UserRole;
-                          if (user.role === 'admin' && nextRole !== 'admin') {
-                            onSetPendingConfirm({ kind: 'demote', email: user.email, targetRole: nextRole });
-                          } else {
-                            void onUpdateRole(user, nextRole);
-                          }
-                        }}
-                      >
-                        {ROLE_OPTIONS.map((roleOption) => (
-                          <option key={roleOption} value={roleOption}>
-                            {ROLE_DESCRIPTIONS[roleOption]}
-                          </option>
-                        ))}
-                      </Select>
-                    ) : (
-                      <span
-                        className={joinClasses(
-                          cx(wikiChromeStyles, 'wiki-role-chip'),
-                          cx(navStyles, 'admin-nowrap-chip')
-                        )}
-                      >
-                        {formatUserRoleShortLabel(user.role)}
-                      </span>
-                    )}
-                  </td>
-                  <td data-label="Added" className={cx(navStyles, 'admin-date-cell')} translate="no">
-                    <time dateTime={user.added_at} title={user.added_at}>
-                      {formatTabularIsoDate(user.added_at, false)}
-                    </time>
-                  </td>
-                  <td className={cx(navStyles, 'is-actions')}>
-                    {confirmingDemote ? (
-                      <div className={cx(navStyles, 'admin-confirm-stack')}>
-                        <span className={cx(navStyles, 'admin-confirm-consequence')}>
-                          {pendingConfirm?.kind === 'demote' && pendingConfirm.targetRole === 'viewer'
-                            ? 'Removes site administration and editing access; read, comment, and research request permissions remain.'
-                            : 'Removes site administration access; archive editing permissions remain.'}
-                        </span>
-                        <div className={cx(navStyles, 'admin-action-cluster')}>
-                          <button
-                            type="button"
-                            className={joinClasses(
-                              cx(controlStyles, 'pill-btn'),
-                              cx(wikiFormStyles, 'wiki-danger-btn')
-                            )}
-                            disabled={busyKey !== null}
-                            onClick={() => {
-                              const targetRole =
-                                pendingConfirm?.kind === 'demote' ? pendingConfirm.targetRole : undefined;
-                              if (onUpdateRole && targetRole) {
-                                void onUpdateRole(user, targetRole);
-                              } else {
-                                void onToggleRole(user);
-                              }
-                            }}
-                          >
-                            Confirm Demote
-                          </button>
-                          <button
-                            type="button"
-                            className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                            disabled={busyKey !== null}
-                            onClick={() => {
-                              onSetPendingConfirm(null);
-                            }}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                        disabled={busyKey !== null || demoteBlocked}
-                        title={demoteBlocked ? demoteBlockedReason : undefined}
-                        onClick={() => {
-                          if (user.role === 'admin') {
-                            onSetPendingConfirm({ kind: 'demote', email: user.email });
-                          } else {
-                            void onToggleRole(user);
-                          }
-                        }}
-                      >
-                        {isRowBusy
-                          ? 'Updating…'
-                          : user.role === 'admin'
-                            ? 'Demote to Editor'
-                            : user.role === 'viewer'
-                              ? 'Promote to Editor'
-                              : 'Promote to Admin'}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                  )}
+                </td>
+                <td data-label="Added" className={cx(navStyles, 'admin-date-cell')} translate="no">
+                  <time dateTime={user.added_at} title={user.added_at}>
+                    {formatTabularIsoDate(user.added_at, false)}
+                  </time>
+                </td>
+                <td className={cx(navStyles, 'is-actions')}>
+                  {confirmingDemote ? (
+                    <AdminConfirmStack
+                      consequence={
+                        pendingConfirm?.kind === 'demote' && pendingConfirm.targetRole === 'viewer'
+                          ? 'Removes site administration and editing access; read, comment, and research request permissions remain.'
+                          : 'Removes site administration access; archive editing permissions remain.'
+                      }
+                      confirmLabel="Confirm Demote"
+                      disabled={busyKey !== null}
+                      onConfirm={() => {
+                        const targetRole =
+                          pendingConfirm?.kind === 'demote' ? pendingConfirm.targetRole : undefined;
+                        if (onUpdateRole && targetRole) {
+                          void onUpdateRole(user, targetRole);
+                        } else {
+                          void onToggleRole(user);
+                        }
+                      }}
+                      onCancel={() => {
+                        onSetPendingConfirm(null);
+                      }}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+                      disabled={busyKey !== null || demoteBlocked}
+                      title={demoteBlocked ? demoteBlockedReason : undefined}
+                      onClick={() => {
+                        if (user.role === 'admin') {
+                          onSetPendingConfirm({ kind: 'demote', email: user.email });
+                        } else {
+                          void onToggleRole(user);
+                        }
+                      }}
+                    >
+                      {isRowBusy
+                        ? 'Updating…'
+                        : user.role === 'admin'
+                          ? 'Demote to Editor'
+                          : user.role === 'viewer'
+                            ? 'Promote to Editor'
+                            : 'Promote to Admin'}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </AdminTableRegion>
     )}
   </section>
 );

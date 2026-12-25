@@ -1939,7 +1939,7 @@ export async function runPrerenderStaticCommand(
   let podcastChaptersByEpisodeId = new Map<string, readonly PodcastChapterRecord[]>();
   let podcastTranscriptsByEpisodeId = new Map<string, PodcastTranscriptRecord>();
 
-  if (canonicalOrigin) {
+  {
     const documentaryStories: readonly DocumentaryStory[] = discoveredStories.filter(
       (story): story is DocumentaryStory =>
         story.format === 'documentary' &&
@@ -1953,7 +1953,9 @@ export async function runPrerenderStaticCommand(
       referenceYear,
     };
     const rawEpisodes = extractPodcastEpisodes(podcastExtractInput);
-    const extractedExtras = extractPodcastChaptersAndTranscripts(podcastExtractInput);
+    const extractedExtras = canonicalOrigin
+      ? extractPodcastChaptersAndTranscripts(podcastExtractInput)
+      : null;
 
     const isStaticKeyBlockedOrInvalid = (mediaKey: string): boolean => {
       const variants = normalizeStaticMediaKeyVariants(mediaKey);
@@ -1988,29 +1990,33 @@ export async function runPrerenderStaticCommand(
 
     const survivingIds = new Set(hydratedEpisodes.map((ep) => ep.narrativeId));
     const safeChaptersMap = new Map<string, readonly PodcastChapterRecord[]>();
-    for (const [episodeId, chapters] of extractedExtras.chaptersByEpisodeId) {
-      if (!survivingIds.has(episodeId)) {
-        continue;
-      }
-      const safeChapters: PodcastChapterRecord[] = [];
-      for (const chapter of chapters) {
-        if (
-          chapter.imgMediaKey &&
-          (isStaticKeyBlockedOrInvalid(chapter.imgMediaKey) ||
-            !(await isStaticRasterArtworkFile(chapter.imgMediaKey, mediaSearchDirs)))
-        ) {
-          safeChapters.push({ startTime: chapter.startTime, title: chapter.title });
-        } else {
-          safeChapters.push(chapter);
+    if (extractedExtras) {
+      for (const [episodeId, chapters] of extractedExtras.chaptersByEpisodeId) {
+        if (!survivingIds.has(episodeId)) {
+          continue;
         }
+        const safeChapters: PodcastChapterRecord[] = [];
+        for (const chapter of chapters) {
+          if (
+            chapter.imgMediaKey &&
+            (isStaticKeyBlockedOrInvalid(chapter.imgMediaKey) ||
+              !(await isStaticRasterArtworkFile(chapter.imgMediaKey, mediaSearchDirs)))
+          ) {
+            safeChapters.push({ startTime: chapter.startTime, title: chapter.title });
+          } else {
+            safeChapters.push(chapter);
+          }
+        }
+        safeChaptersMap.set(episodeId, safeChapters);
       }
-      safeChaptersMap.set(episodeId, safeChapters);
     }
 
     const safeTranscriptsMap = new Map<string, PodcastTranscriptRecord>();
-    for (const [episodeId, transcript] of extractedExtras.transcriptsByEpisodeId) {
-      if (survivingIds.has(episodeId)) {
-        safeTranscriptsMap.set(episodeId, transcript);
+    if (extractedExtras) {
+      for (const [episodeId, transcript] of extractedExtras.transcriptsByEpisodeId) {
+        if (survivingIds.has(episodeId)) {
+          safeTranscriptsMap.set(episodeId, transcript);
+        }
       }
     }
 
@@ -2021,6 +2027,29 @@ export async function runPrerenderStaticCommand(
     }));
     podcastChaptersByEpisodeId = safeChaptersMap;
     podcastTranscriptsByEpisodeId = safeTranscriptsMap;
+  }
+
+  if (podcastEpisodes.length > 0) {
+    const podcastRoute: SeoRouteDescriptor = { kind: 'podcast' };
+    const podcastMeta = resolveRouteOgMetadata({
+      siteConfig: effectiveSiteConfig,
+      route: podcastRoute,
+      referenceYear,
+    });
+    enqueueRouteHtml(path.join(distDir, 'podcast', 'index.html'), 'podcast', podcastRoute, podcastMeta);
+    secondaryRoutesWritten += 1;
+    enqueueOgJob(path.join(distDir, 'og', 'podcast.png'), async () => ({
+      svg: renderOgCardSvg({
+        kicker: spec.title,
+        title: 'Family Podcast',
+        subtitle: 'Narrated biographies and family stories',
+        metadataLine: spec.metadataLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      }),
+      fallbackSvg: null,
+    }));
   }
 
   const staticRssFeedLink: RssFeedDiscoveryLink | null =
@@ -2216,6 +2245,14 @@ export async function runPrerenderStaticCommand(
         recipe: job.recipe,
         story: job.story,
         book: job.book,
+        ...(job.route.kind === 'podcast' && podcastEpisodes.length > 0
+          ? {
+              podcastEpisodes,
+              ...(canonicalOrigin
+                ? { podcastWebFeedUrl: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, 'podcast.xml') }
+                : {}),
+            }
+          : {}),
         referenceYear,
         imageUrl: absoluteImageUrl,
       });
@@ -2248,11 +2285,13 @@ export async function runPrerenderStaticCommand(
   let calendarFeedWritten = false;
   let podcastFeedWritten = false;
   if (canonicalOrigin && staticSiteOrigin) {
+    const shouldIncludePodcast = podcastEpisodes.length > 0;
     const publicRoutes = [
       ...DEFAULT_PUBLIC_SITEMAP_ROUTES,
       '/stories',
       ...(shouldPrerenderBooks ? ['/books'] : []),
       ...(shouldPrerenderRecipes ? ['/recipes'] : []),
+      ...(shouldIncludePodcast ? ['/podcast'] : []),
       ...publicStorySlugs.map((slug) => `/stories/${encodeURIComponent(slug)}`),
       ...publicRecipeSlugs.map((slug) => `/recipes/${encodeURIComponent(slug)}`),
     ];
@@ -2261,6 +2300,7 @@ export async function runPrerenderStaticCommand(
       canonicalOrigin: staticSiteOrigin,
       publicRoutes,
       includeBooksRoute: shouldPrerenderBooks,
+      includePodcastRoute: shouldIncludePodcast,
       people: privacyPeople,
       places,
       events,
