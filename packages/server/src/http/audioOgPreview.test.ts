@@ -319,4 +319,65 @@ describe('audio episode OG previews and signed ?og= keys', () => {
     expect(livingFallbackCard.svg).toContain('Family Podcast');
     expect(livingFallbackCard.svg).not.toContain('Sidney Jones');
   });
+
+  it('uses targeted O(1) lookups without full table scans and scrubs unlinked living names', async () => {
+    const narrativeWithUnlinkedLivingName: Narrative = {
+      ...DECEASED_NARRATIVE,
+      id: 'nar_clara_scrub',
+      slug: 'clara-alder-letter',
+      title: 'Life of Clara Alder and Sidney Jones',
+      body_md: 'Clara Alder wrote letters later archived by Sidney Jones in Ohio.',
+    };
+    const rows: StoredEntityRow[] = [
+      makeStoredRow('person', DECEASED_PERSON.id, DECEASED_PERSON),
+      makeStoredRow('person', LIVING_PERSON.id, LIVING_PERSON),
+      makeStoredRow('narrative', narrativeWithUnlinkedLivingName.id, narrativeWithUnlinkedLivingName),
+    ];
+
+    let batchCalls = 0;
+    let scanCalls = 0;
+    const o1Store: OgEntityStore = {
+      getEntity: async (entityType, entityId) =>
+        rows.find((r) => r.entity_type === entityType && r.entity_id === entityId) ?? null,
+      getEntityBySlug: async (entityType, slug) =>
+        rows.find((r) => r.entity_type === entityType && r.slug === slug) ?? null,
+      getEntitiesBatch: async (keys) => {
+        batchCalls += 1;
+        const result = new Map<string, StoredEntityRow | null>();
+        for (const key of keys) {
+          const found =
+            rows.find((r) => r.entity_type === key.entityType && r.entity_id === key.entityId) ?? null;
+          result.set(`${key.entityType}:${key.entityId}`, found);
+        }
+        return result;
+      },
+      getLivingPersonIds: async () => new Set([LIVING_PERSON.id]),
+      loadActiveEntitiesByTypes: async () => {
+        scanCalls += 1;
+        throw new Error('loadActiveEntitiesByTypes must not be called for single-episode OG lookup');
+      },
+      loadActiveSnapshot: async () => {
+        scanCalls += 1;
+        throw new Error('loadActiveSnapshot must not be called for single-episode OG lookup');
+      },
+    };
+
+    const resolved = await resolveSafeAudioEpisodeForOg({
+      audioParam: 'clara-alder-letter',
+      tParam: '90',
+      entityStore: o1Store,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+
+    expect(scanCalls).toBe(0);
+    expect(batchCalls).toBeGreaterThanOrEqual(1);
+    expect(resolved.status).toBe('ok');
+    if (resolved.status === 'ok') {
+      expect(resolved.episode.title).toContain('Clara Alder');
+      expect(resolved.episode.title).not.toContain('Sidney Jones');
+      expect(resolved.episode.description).not.toContain('Sidney Jones');
+      expect(resolved.episode.startSeconds).toBe(90);
+    }
+  });
 });

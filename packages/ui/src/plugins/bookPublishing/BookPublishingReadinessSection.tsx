@@ -545,11 +545,11 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
               type="checkbox"
               required
               className={cx(styles, 'bp-checkbox-input')}
-              aria-describedby={privateWarningId}
               checked={specForm.confirmPrivateLiving}
               {...buildFieldAriaProps({
                 errorId: `${idPrefix}-confirm-private-error`,
                 hasError: Boolean(fieldErrors.confirmPrivateLiving),
+                describedBy: [privateWarningId],
               })}
               onChange={(e) => onUpdateSpec({ confirmPrivateLiving: e.target.checked })}
               data-testid="bp-confirm-private-checkbox"

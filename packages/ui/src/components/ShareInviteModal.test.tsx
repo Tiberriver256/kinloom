@@ -21,8 +21,10 @@ import {
   buildShareCopy,
   buildSmsUrl,
   copyToClipboard,
+  formatKinshipShareSubject,
   isCoarsePointerMobile,
   middleTruncateUrl,
+  type ShareContentKind,
   triggerNativeShare,
 } from './shareHelpers.js';
 
@@ -156,7 +158,9 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       includeInvite: false,
       url: 'https://alder.example.com/person/arthur-alder',
     });
-    expect(pagePublic.modalTitle).toBe('Share Arthur Alder');
+    expect(pagePublic.modalTitle).toBe('Share this page');
+    expect(pagePublic.modalSubtitle).toBe('Send a direct link so family can view this page.');
+    expect(pagePublic.modalSubject).toBe('Arthur Alder');
     expect(pagePublic.messageText).toContain('Thought you’d like');
 
     expect(middleTruncateUrl('https://alder.example/', 44)).toBe('https://alder.example/');
@@ -1534,7 +1538,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       includeInvite: false,
       url: 'https://archive.example.com/person/sidney-jones',
     });
-    expect(privatePagePlain.modalTitle).toBe('Share Sidney Jones');
+    expect(privatePagePlain.modalTitle).toBe('Share this page');
+    expect(privatePagePlain.modalSubject).toBe('Sidney Jones');
     expect(privatePagePlain.modalSubtitle).toContain('sign in with an existing family account');
     expect(privatePagePlain.messageText).toContain('sign in with your family account');
     expect(privatePagePlain.emailBody).toContain('sign in with an existing family account');
@@ -2042,5 +2047,241 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       });
       container.remove();
     }
+  });
+
+  it('builds kind-matched single-line headings and non-duplicating subtitles across every ShareContentKind', () => {
+    const cases: readonly {
+      readonly kind: ShareContentKind;
+      readonly expectedTitle: string;
+      readonly expectedPublicAction: string;
+      readonly allowReadingVerb: boolean;
+    }[] = [
+      {
+        kind: 'portrait',
+        expectedTitle: 'Share portrait',
+        expectedPublicAction: 'view this portrait',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'photo',
+        expectedTitle: 'Share photo',
+        expectedPublicAction: 'view this photo',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'document',
+        expectedTitle: 'Share document',
+        expectedPublicAction: 'inspect this document',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'kinship',
+        expectedTitle: 'Share kinship connection',
+        expectedPublicAction: 'view this relationship path',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'map',
+        expectedTitle: 'Share migration map',
+        expectedPublicAction: 'explore this map',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'tree',
+        expectedTitle: 'Share family tree',
+        expectedPublicAction: 'explore this family tree',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'book',
+        expectedTitle: 'Share family book',
+        expectedPublicAction: 'read this family book',
+        allowReadingVerb: true,
+      },
+      {
+        kind: 'person',
+        expectedTitle: 'Share profile',
+        expectedPublicAction: 'view this profile',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'place',
+        expectedTitle: 'Share place',
+        expectedPublicAction: 'explore this place',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'story',
+        expectedTitle: 'Share story',
+        expectedPublicAction: 'read this story',
+        allowReadingVerb: true,
+      },
+      {
+        kind: 'recipe',
+        expectedTitle: 'Share recipe',
+        expectedPublicAction: 'view this recipe',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'page',
+        expectedTitle: 'Share this page',
+        expectedPublicAction: 'view this page',
+        allowReadingVerb: false,
+      },
+    ];
+
+    const longSubject =
+      'Portrait of President Abraham Lincoln by Alexander Gardner, Washington, D.C., November 8, 1863 (Library of Congress, LC-DIG-ppmsca-19212)';
+
+    for (const entry of cases) {
+      const pub = buildShareCopy({
+        archiveTitle: 'Alder Family Archive',
+        mode: 'page',
+        kind: entry.kind,
+        pageTitle: longSubject,
+        isPrivate: false,
+        includeInvite: false,
+        url: 'https://alder.example.com/item',
+      });
+      expect(pub.modalTitle).toBe(entry.expectedTitle);
+      expect(pub.modalSubtitle).toBe(`Send a direct link so family can ${entry.expectedPublicAction}.`);
+      expect(pub.modalTitle).not.toContain(longSubject);
+      expect(pub.modalSubtitle).not.toContain(longSubject);
+      expect(pub.modalSubject).toBe(longSubject);
+      if (!entry.allowReadingVerb) {
+        expect(pub.modalSubtitle).not.toContain('read');
+      }
+
+      const privInvite = buildShareCopy({
+        archiveTitle: 'Alder Family Archive',
+        mode: 'page',
+        kind: entry.kind,
+        pageTitle: longSubject,
+        isPrivate: true,
+        includeInvite: true,
+        url: 'https://alder.example.com/invite/inv_1',
+      });
+      expect(privInvite.modalTitle).toBe(entry.expectedTitle);
+      expect(privInvite.modalSubtitle).not.toContain(longSubject);
+      expect(privInvite.modalSubtitle).toContain('open it right away without an account or password');
+      expect(privInvite.modalSubject).toBe(longSubject);
+
+      const privPlain = buildShareCopy({
+        archiveTitle: 'Alder Family Archive',
+        mode: 'page',
+        kind: entry.kind,
+        pageTitle: longSubject,
+        isPrivate: true,
+        includeInvite: false,
+        url: 'https://alder.example.com/item',
+      });
+      expect(privPlain.modalTitle).toBe(entry.expectedTitle);
+      expect(privPlain.modalSubtitle).not.toContain(longSubject);
+      expect(privPlain.modalSubtitle).toContain('sign in with an existing family account');
+      expect(privPlain.modalSubject).toBe(longSubject);
+
+      const living = buildShareCopy({
+        archiveTitle: 'Alder Family Archive',
+        mode: 'page',
+        kind: entry.kind,
+        pageTitle: 'Living Relative Name',
+        isLiving: true,
+        isPrivate: true,
+        includeInvite: true,
+        url: 'https://alder.example.com/invite/inv_living',
+      });
+      expect(living.modalTitle).toBe('Share this page');
+      expect(living.modalSubject).toBeNull();
+      expect(living.modalSubtitle).not.toContain('Living Relative Name');
+      expect(living.messageText).not.toContain('Living Relative Name');
+      expect(living.emailSubject).not.toContain('Living Relative Name');
+    }
+
+    expect(formatKinshipShareSubject('Abraham Lincoln (1744)', 'Abraham Lincoln', 'Grandparent of')).toBe(
+      'Abraham Lincoln (1744) & Abraham Lincoln (Grandparent)'
+    );
+    expect(formatKinshipShareSubject('Elias Alder', 'Clara Mercer', '1st cousins')).toBe(
+      'Elias Alder & Clara Mercer (1st cousins)'
+    );
+    expect(formatKinshipShareSubject('Elias Alder', 'Clara Mercer')).toBe('Elias Alder & Clara Mercer');
+  });
+
+  it('renders a long portrait caption once in ShareInviteModal and omits subject for living targets', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const longCaption =
+      'Portrait of President Abraham Lincoln by Alexander Gardner, Washington, D.C., November 8, 1863 (Library of Congress, LC-DIG-ppmsca-19212)';
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder?item=med_portrait']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={publicBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              shareKind="portrait"
+              targetPath="/person/arthur-alder?item=med_portrait"
+              pageTitle={longCaption}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    const modal = document.body.querySelector('[data-testid="share-invite-modal"]');
+    expect(modal?.querySelector('h2')?.textContent).toBe('Share portrait');
+    expect(modal?.textContent).toContain('Send a direct link so family can view this portrait.');
+    const subjectEl = modal?.querySelector<HTMLElement>('[data-testid="share-modal-subject"]');
+    expect(subjectEl?.textContent).toBe(longCaption);
+    expect(subjectEl?.getAttribute('title')).toBe(longCaption);
+    // Caption must appear only once in modal text (not duplicated across heading and subtitle)
+    expect(modal?.textContent?.split(longCaption).length).toBe(2);
+
+    // Living person target omits the subject element completely
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/living-relative']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={publicBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              shareKind="person"
+              targetPath="/person/living-relative"
+              pageTitle="Living Relative Name"
+              isLiving={true}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    expect(document.body.querySelector('[data-testid="share-modal-subject"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="share-invite-modal"] h2')?.textContent).toBe(
+      'Share this page'
+    );
+    expect(document.body.textContent).not.toContain('Living Relative Name');
   });
 });

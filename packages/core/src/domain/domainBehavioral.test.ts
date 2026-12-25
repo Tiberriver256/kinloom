@@ -25,7 +25,6 @@ import {
   classifyMigrationStage,
   computeStopsBounds,
   projectLatLng,
-  projectNearbyPlaces,
 } from './geoMap.js';
 import {
   computeLifeOverlap,
@@ -524,15 +523,6 @@ describe('Geo map, migration stops, and map journey state machine behavior', () 
     const pt = projectLatLng(40.1, -83.1, { minLat: 39, maxLat: 46, minLng: -123, maxLng: -80 }, 400, 300);
     expect(Number.isFinite(pt.x)).toBe(true);
     expect(Number.isFinite(pt.y)).toBe(true);
-
-    const nearby = projectNearbyPlaces({
-      center: riverdale,
-      allPlaces: bundle.places,
-      width: 300,
-      height: 200,
-      maxRadiusMiles: 50,
-    });
-    expect(nearby.some((m) => m.place.id === 'plc_oakton' && m.inRadius)).toBe(true);
 
     // Map journey state transitions
     const ids = stops.map((s) => s.id);

@@ -870,8 +870,9 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     const shareBtn = container.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]');
     expect(shareBtn).not.toBeNull();
     expect(shareBtn?.textContent).toContain('Share Discovery');
-    expect(shareBtn?.getAttribute('aria-label')).toContain('Share Discovery:');
-    expect(shareBtn?.getAttribute('aria-label')).toContain('Parent of Abraham Lincoln');
+    expect(shareBtn?.getAttribute('aria-label')).toBe(
+      'Share Discovery: Thomas Lincoln & Abraham Lincoln (Parent)'
+    );
 
     // Clicking Share Discovery opens ShareInviteModal with the synced ?from=...&to=... link
     act(() => {
@@ -879,6 +880,10 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     });
     const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain('Parent of Abraham Lincoln');
+    expect(dialog?.querySelector('h2')?.textContent).toBe('Share kinship connection');
+    expect(dialog?.textContent).toContain('view this relationship path');
+    expect(dialog?.querySelector('[data-testid="share-modal-subject"]')?.textContent).toBe(
+      'Thomas Lincoln & Abraham Lincoln (Parent)'
+    );
   });
 });

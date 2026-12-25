@@ -24,6 +24,7 @@ export interface UseAdminAccessDataOptions {
 const EMPTY_USERS: readonly UserRecord[] = [];
 const EMPTY_INVITES: readonly InviteRecord[] = [];
 const EMPTY_TOKENS: readonly PublicAgentTokenRecord[] = [];
+const COPIED_SECRET_KEY = 'agent_token_secret';
 
 interface AccessDataSnapshot {
   readonly ownerClient: AdminDataSource | null;
@@ -75,10 +76,9 @@ export function useAdminAccessData({
   const [tokenLabel, setTokenLabel] = useState('');
   const [tokenScope, setTokenScope] = useState<AgentTokenScope>('write_batch');
   const [revealedSecret, setRevealedSecret] = useState<CreatedAgentTokenResponse | null>(null);
-  const [copiedSecret, setCopiedSecret] = useState(false);
+  const copiedSecret = copiedKey === COPIED_SECRET_KEY;
 
   const copyTimerRef = useRef<number | null>(null);
-  const secretCopyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef<boolean>(true);
   const requestSeqRef = useRef<number>(0);
   const loadedKeyRef = useRef<{ client: AdminDataSource; canManageSite: boolean } | null>(null);
@@ -114,10 +114,6 @@ export function useAdminAccessData({
         if (copyTimerRef.current !== null) {
           window.clearTimeout(copyTimerRef.current);
           copyTimerRef.current = null;
-        }
-        if (secretCopyTimerRef.current !== null) {
-          window.clearTimeout(secretCopyTimerRef.current);
-          secretCopyTimerRef.current = null;
         }
       }
     };
@@ -228,30 +224,7 @@ export function useAdminAccessData({
     if (!revealedSecret) {
       return;
     }
-    void navigator.clipboard
-      ?.writeText(revealedSecret.plaintext_secret)
-      .then(() => {
-        if (!mountedRef.current) {
-          return;
-        }
-        setCopiedSecret(true);
-        if (typeof window !== 'undefined') {
-          if (secretCopyTimerRef.current !== null) {
-            window.clearTimeout(secretCopyTimerRef.current);
-          }
-          secretCopyTimerRef.current = window.setTimeout(() => {
-            secretCopyTimerRef.current = null;
-            if (mountedRef.current) {
-              setCopiedSecret(false);
-            }
-          }, 2200);
-        }
-      })
-      .catch(() => {
-        if (mountedRef.current) {
-          setCopiedSecret(false);
-        }
-      });
+    copyText(COPIED_SECRET_KEY, revealedSecret.plaintext_secret);
   };
 
   const handleUpdateRole = async (user: UserRecord, nextRole: UserRole): Promise<void> => {
@@ -375,7 +348,7 @@ export function useAdminAccessData({
         scope: tokenScope,
       });
       setRevealedSecret(created);
-      setCopiedSecret(false);
+      setCopiedKey((current) => (current === COPIED_SECRET_KEY ? null : current));
       setTokenLabel('');
       recordOnboardingSignal?.('admin_settings_or_token_saved');
       await loadAll();
