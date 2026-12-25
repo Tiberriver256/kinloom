@@ -2760,7 +2760,11 @@ describe('SourceReaderDrawer, SourceCitationTag, and LocalSurveyMap branch cover
 
     // 1. Without ResizeObserver, narrow viewport + radius15
     const origRO = globalThis.ResizeObserver;
-    Object.defineProperty(globalThis, 'ResizeObserver', { value: undefined, configurable: true });
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
     Object.defineProperty(window, 'innerWidth', { value: 400, configurable: true });
     const narrowMount = mountEl(
       <MemoryRouter>
@@ -2784,7 +2788,11 @@ describe('SourceReaderDrawer, SourceCitationTag, and LocalSurveyMap branch cover
       unobserve(): void {}
       disconnect(): void {}
     }
-    Object.defineProperty(globalThis, 'ResizeObserver', { value: FakeResizeObserver, configurable: true });
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: FakeResizeObserver,
+      configurable: true,
+      writable: true,
+    });
     Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
 
     const countyMount = mountEl(
@@ -2797,7 +2805,11 @@ describe('SourceReaderDrawer, SourceCitationTag, and LocalSurveyMap branch cover
     expect(countyMount.container.textContent).toContain('County corridor');
     expect(countyMount.container.textContent).toContain('Exact parcel/town');
 
-    Object.defineProperty(globalThis, 'ResizeObserver', { value: origRO, configurable: true });
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: origRO,
+      configurable: true,
+      writable: true,
+    });
   });
 });
 
