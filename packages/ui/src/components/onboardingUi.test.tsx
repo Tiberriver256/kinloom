@@ -439,10 +439,10 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       '[data-testid="frontispiece-guide-trigger"]'
     );
     expect(initialTrigger).toBeTruthy();
-    expect(initialTrigger?.textContent).toContain('Reader guide');
+    expect(initialTrigger?.textContent).toBe('Reader guide');
     expect(firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
-    expect(await waitForLazyText(firstMount.container, '0/6')).toBe(true);
-    expect(initialTrigger?.textContent).toBe('Reader guide · 0/6');
+    expect(await waitForLazyText(firstMount.container, 'Guide')).toBe(true);
+    expect(initialTrigger?.textContent).toBe('Reader guide');
     expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
     await act(async () => {
       initialTrigger?.click();
@@ -486,7 +486,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       '[data-testid="frontispiece-guide-trigger"]'
     );
     expect(triggerAfterCollapse).toBeTruthy();
-    expect(triggerAfterCollapse?.textContent).toBe('Reader guide · 1/6');
+    expect(triggerAfterCollapse?.textContent).toBe('Reader guide');
     expect(firstMount.container.textContent).not.toContain('Explore this family archive');
     expect(firstMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
       'Getting Started checklist collapsed.'

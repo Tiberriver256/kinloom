@@ -509,7 +509,6 @@
     padding: 6px 10px;
   }
 
-  :global(.person-pronunciation-row) :global(.pronunciation-play-btn),
   :global(.place-pronunciation-row) :global(.pronunciation-play-btn) {
     width: var(--control-height-touch);
     height: var(--control-height-touch);

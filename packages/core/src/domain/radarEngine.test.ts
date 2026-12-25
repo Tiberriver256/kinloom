@@ -1043,4 +1043,42 @@ describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
       computeCoPresenceForEvent(customBundle, farFutureEvent, 'per_focus', peopleById, placesById)
     ).toEqual([]);
   });
+
+  it('ignores non-finite NaN event and residence-span bounds so subtreeMax never poisons interval queries', () => {
+    const { bundle, peopleById, placesById } = buildFixture();
+    const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880');
+    if (!activeEvent) {
+      throw new Error('Expected evt_focus_1880 fixture');
+    }
+    const nanEvent: ArchiveEvent = {
+      ...activeEvent,
+      id: 'evt_nan_bounds',
+      time_min: Number.NaN,
+      time_max: Number.NaN,
+      participants: [{ person_id: 'per_sibling', role: 'witness' }],
+    };
+    const poisonBundle: ArchiveBundle = {
+      ...bundle,
+      events: [nanEvent, ...bundle.events],
+      residence_spans: [
+        {
+          id: 'span_nan_bounds',
+          person_id: 'per_sibling',
+          place_id: 'pl_town_a',
+          time_min: Number.NaN,
+          time_max: activeEvent.time_max!,
+          start_year: 1880,
+          end_year: 1880,
+          confidence_tier: 'Confirmed',
+          from_event_id: 'evt_focus_1880',
+          to_event_id: 'evt_focus_1880',
+        },
+        ...bundle.residence_spans,
+      ],
+    };
+    const baseline = computeCoPresenceForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
+    expect(baseline.length).toBeGreaterThan(0);
+    const results = computeCoPresenceForEvent(poisonBundle, activeEvent, 'per_focus', peopleById, placesById);
+    expect(results.map((c) => c.person.id)).toEqual(baseline.map((c) => c.person.id));
+  });
 });

@@ -69,7 +69,9 @@ function buildTemporalIntervalIndex<T>(
     return null;
   }
 
-  const entries = [...rawEntries].sort((a, b) => a.timeMin - b.timeMin || a.order - b.order);
+  const entries = [...rawEntries].sort((a, b) =>
+    a.timeMin < b.timeMin ? -1 : a.timeMin > b.timeMin ? 1 : a.order - b.order
+  );
 
   const buildNode = (lo: number, hi: number): IntervalTreeNode<T> | null => {
     if (lo > hi) {
@@ -188,7 +190,12 @@ function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
     if (!ev || (ev.scope !== 'personal' && ev.scope !== 'family')) {
       continue;
     }
-    if (ev.time_min === null || ev.time_max === null) {
+    if (
+      ev.time_min === null ||
+      ev.time_max === null ||
+      !Number.isFinite(ev.time_min) ||
+      !Number.isFinite(ev.time_max)
+    ) {
       continue;
     }
     const canonicalSet = ev.place_id ? ancestorSetByPlaceId.get(ev.place_id) : undefined;
@@ -211,7 +218,13 @@ function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
   const indexedSpans: IndexedIntervalEntry<ResidenceSpan>[] = [];
   for (let i = 0; i < bundle.residence_spans.length; i += 1) {
     const span = bundle.residence_spans[i];
-    if (!span || typeof span.time_min !== 'number' || typeof span.time_max !== 'number') {
+    if (
+      !span ||
+      typeof span.time_min !== 'number' ||
+      typeof span.time_max !== 'number' ||
+      !Number.isFinite(span.time_min) ||
+      !Number.isFinite(span.time_max)
+    ) {
       continue;
     }
     indexedSpans.push({

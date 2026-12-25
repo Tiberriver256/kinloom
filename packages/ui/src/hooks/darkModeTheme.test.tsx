@@ -236,7 +236,7 @@ describe('ExplorerTopBar theme toggle, persistence, OS tracking, and cross-tab s
     expect(meta?.content).toBe('light dark');
   });
 
-  it('exposes accessible 3-state radio controls in the Archive menu and syncs across tabs', () => {
+  it('exposes accessible 3-state radio controls in the Archive menu and syncs across tabs', async () => {
     installMatchMediaMock(true);
     const container = mountEl(
       <MemoryRouter initialEntries={['/']}>
@@ -251,9 +251,14 @@ describe('ExplorerTopBar theme toggle, persistence, OS tracking, and cross-tab s
       menuBtn?.click();
     });
 
-    const lightOption = container.querySelector<HTMLButtonElement>(
-      '[role="radio"][aria-label="Light theme"]'
-    );
+    // Wait for lazy-loaded TopBarAccountMenu chunk to resolve inside Suspense.
+    let lightOption: HTMLButtonElement | null = null;
+    for (let attempt = 0; attempt < 25 && !lightOption; attempt += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      lightOption = container.querySelector<HTMLButtonElement>('[role="radio"][aria-label="Light theme"]');
+    }
     const darkOption = container.querySelector<HTMLButtonElement>('[role="radio"][aria-label="Dark theme"]');
     const systemOption = container.querySelector<HTMLButtonElement>(
       '[role="radio"][aria-label="System (dark) theme"]'

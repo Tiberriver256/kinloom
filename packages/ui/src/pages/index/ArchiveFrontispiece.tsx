@@ -147,10 +147,8 @@ export const ArchiveFrontispiece: React.FC<ArchiveFrontispieceProps> = ({
       return null;
     }
     const shortLabel = FRONTISPIECE_GUIDE_SHORT_LABELS[onboarding.role];
-    const { completedCount, totalCount } = onboarding.checklist;
-    const label = totalCount > 0 ? `${shortLabel} · ${completedCount}/${totalCount}` : shortLabel;
     return {
-      label,
+      label: shortLabel,
       isOpen: onboarding.state.checklist_visibility === 'open',
       onOpen: () => {
         onboarding.setChecklistVisibility('open');

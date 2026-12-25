@@ -7294,10 +7294,18 @@ describe('Round-4 Full-Fleet Blockers (5 exact root causes)', () => {
           expect(totalHitKeys).toBeGreaterThanOrEqual(15_000);
           // Batching per-block arrays collapses 15,000+ logical hits into ~1,500 metadata elements
           expect(totalHitTags).toBeLessThan(2_500);
-          // Must use O(1) batched shared labels — ZERO per-hit <plhit-*> / <perhit-*> labels and ZERO #kin-endnote-link( calls
+          // Must use O(1) batched shared labels — ZERO per-hit <plhit-*> / <perhit-*> labels, ZERO #kin-endnote-link( calls,
+          // and a single shared <kin-pmeta> label for page headers/footers instead of 8 per-page query() scans
           expect(typSrc).not.toContain('<plhit-');
           expect(typSrc).not.toContain('<perhit-');
           expect(typSrc).not.toContain('#kin-endnote-link(');
+          expect(typSrc).toContain('<kin-pmeta>');
+          expect(typSrc).not.toContain('<kinloom-blind-page>');
+          expect(typSrc).not.toContain('<kinloom-drop-page>');
+          expect(typSrc).not.toContain('<kinloom-opener-page>');
+          expect(typSrc).not.toContain('<kinloom-cont-banner-start>');
+          expect(typSrc).not.toContain('<kinloom-reg-num>');
+          expect(typSrc).not.toContain('<kinloom-page-sec>');
 
           fs.writeFileSync(typPath, typSrc, 'utf8');
           runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, typPath, pdfPath]);

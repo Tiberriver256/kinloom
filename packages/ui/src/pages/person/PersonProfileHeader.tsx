@@ -276,6 +276,7 @@ interface DerivedPersonHeaderState {
   readonly isRedactedPerson: boolean;
   readonly effectivePortraitUrl: string | null;
   readonly effectivePronunciation: ReturnType<typeof resolvePersonPronunciation>;
+  readonly printPronunciationText: string | null;
   readonly hasFamily: boolean;
   readonly hasResidences: boolean;
   readonly showDisclosure: boolean;
@@ -294,12 +295,16 @@ function derivePersonHeaderState(props: PersonProfileHeaderProps): DerivedPerson
   const effectivePronunciation = isPronunciationEligible
     ? resolvePersonPronunciation(props.person, props.pronunciations)
     : null;
+  const printPronunciationText = effectivePronunciation
+    ? effectivePronunciation.phonetic || effectivePronunciation.ipa || null
+    : null;
   const hasFamily = hasFamilyStripContent(props.canEdit, props.immediateFamily);
   const hasResidences = hasResidenceStripContent(props.residenceSpans, props.placesById);
   return {
     isRedactedPerson,
     effectivePortraitUrl,
     effectivePronunciation,
+    printPronunciationText,
     hasFamily,
     hasResidences,
     showDisclosure: hasFamily || hasResidences,
@@ -308,6 +313,48 @@ function derivePersonHeaderState(props: PersonProfileHeaderProps): DerivedPerson
     showPronTrigger: isPronunciationEligible && (Boolean(effectivePronunciation) || props.canEdit),
   };
 }
+
+const PersonHeaderNameFlow: React.FC<{
+  readonly fullName: string;
+  readonly showPronTrigger: boolean;
+  readonly hasPronunciation: boolean;
+  readonly printPronunciationText: string | null;
+  readonly pronOpen: boolean;
+  readonly pronPanelId: string;
+  readonly pronTriggerRef: React.RefObject<HTMLButtonElement | null>;
+  readonly onTogglePron: () => void;
+}> = ({
+  fullName,
+  showPronTrigger,
+  hasPronunciation,
+  printPronunciationText,
+  pronOpen,
+  pronPanelId,
+  pronTriggerRef,
+  onTogglePron,
+}) => (
+  <div className={cx(personStyles, 'person-header-name-flow')}>
+    <h1 className={cx(personStyles, 'person-header-title')}>{fullName}</h1>
+    {showPronTrigger && (
+      <PersonSpeakerInlineButton
+        fullName={fullName}
+        hasPronunciation={hasPronunciation}
+        pronOpen={pronOpen}
+        pronPanelId={pronPanelId}
+        pronTriggerRef={pronTriggerRef}
+        onToggle={onTogglePron}
+      />
+    )}
+    {printPronunciationText && (
+      <span
+        className={cx(personStyles, 'person-print-pronunciation')}
+        data-testid="person-print-pronunciation"
+      >
+        ({printPronunciationText})
+      </span>
+    )}
+  </div>
+);
 
 export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = (props) => {
   const {
@@ -373,21 +420,18 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = (props) =
             baseUrl={baseUrl}
             onOpenPortraitLightbox={onOpenPortraitLightbox}
           />
-          <div className={cx(personStyles, 'person-header-name-flow')}>
-            <h1 className={cx(personStyles, 'person-header-title')}>{person.full_name}</h1>
-            {derived.showPronTrigger && (
-              <PersonSpeakerInlineButton
-                fullName={person.full_name}
-                hasPronunciation={Boolean(derived.effectivePronunciation)}
-                pronOpen={pronOpen}
-                pronPanelId={pronPanelId}
-                pronTriggerRef={pronTriggerRef}
-                onToggle={() => {
-                  setPronState({ personId: person.id, open: !pronOpen });
-                }}
-              />
-            )}
-          </div>
+          <PersonHeaderNameFlow
+            fullName={person.full_name}
+            showPronTrigger={derived.showPronTrigger}
+            hasPronunciation={Boolean(derived.effectivePronunciation)}
+            printPronunciationText={derived.printPronunciationText}
+            pronOpen={pronOpen}
+            pronPanelId={pronPanelId}
+            pronTriggerRef={pronTriggerRef}
+            onTogglePron={() => {
+              setPronState({ personId: person.id, open: !pronOpen });
+            }}
+          />
           {hasControls && (
             <div className={cx(personStyles, 'person-header-controls print-hide')}>
               <PersonHeaderActions

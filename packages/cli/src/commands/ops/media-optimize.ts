@@ -43,10 +43,10 @@ export type MediaOptimizeItemResult =
   | (MediaOptimizeItemBase & {
       readonly status: 'skipped_duplicate';
       readonly outputPath: null;
-      readonly bytesAfter: number | null;
-      readonly widthAfter: number | null;
-      readonly heightAfter: number | null;
-      readonly sha256After: string | null;
+      readonly bytesAfter: number;
+      readonly widthAfter: number;
+      readonly heightAfter: number;
+      readonly sha256After: string;
       readonly duplicateOf: string;
       readonly duplicateMatchKind: 'input_sha256' | 'output_sha256';
     });
@@ -165,6 +165,10 @@ export async function runMediaOptimizeCommand(
     resolvedInputs.push({ inputPath, outPath });
   }
 
+  if (typeof sharp.cache === 'function') {
+    sharp.cache(false);
+  }
+
   const items = await runWithConcurrency(
     resolvedInputs,
     concurrency,
@@ -172,28 +176,8 @@ export async function runMediaOptimizeCommand(
       const inputBuf = await fs.promises.readFile(inputPath);
       const sha256Before = createHash('sha256').update(inputBuf).digest('hex');
 
-      const inputMatch = dedupByHash?.get(sha256Before)?.[0];
-      if (inputMatch !== undefined) {
-        return {
-          inputPath,
-          bytesBefore: inputBuf.byteLength,
-          bytesAfter: null,
-          widthBefore: null,
-          heightBefore: null,
-          widthAfter: null,
-          heightAfter: null,
-          sha256Before,
-          sha256After: null,
-          exifStripped: false,
-          status: 'skipped_duplicate',
-          outputPath: null,
-          duplicateOf: inputMatch,
-          duplicateMatchKind: 'input_sha256',
-        };
-      }
-
-      const inputMeta = await sharp(inputBuf, { limitInputPixels: false }).metadata();
-      const { data: outputBuf, info: outInfo } = await sharp(inputBuf, { limitInputPixels: false })
+      const inputMeta = await sharp(inputBuf).metadata();
+      const { data: outputBuf, info: outInfo } = await sharp(inputBuf)
         .rotate()
         .resize({
           width: maxDim,
@@ -206,9 +190,11 @@ export async function runMediaOptimizeCommand(
         .toBuffer({ resolveWithObject: true });
 
       const sha256After = createHash('sha256').update(outputBuf).digest('hex');
+      const inputMatch = dedupByHash?.get(sha256Before)?.[0];
       const outputMatch = dedupByHash?.get(sha256After)?.[0];
+      const duplicateOf = inputMatch ?? outputMatch;
 
-      if (outputMatch !== undefined) {
+      if (duplicateOf !== undefined) {
         return {
           inputPath,
           bytesBefore: inputBuf.byteLength,
@@ -222,8 +208,8 @@ export async function runMediaOptimizeCommand(
           exifStripped: true,
           status: 'skipped_duplicate',
           outputPath: null,
-          duplicateOf: outputMatch,
-          duplicateMatchKind: 'output_sha256',
+          duplicateOf,
+          duplicateMatchKind: inputMatch !== undefined ? 'input_sha256' : 'output_sha256',
         };
       }
 

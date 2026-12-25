@@ -29,12 +29,18 @@ import { runCli } from '../cli.js';
 import { EXIT_OK, EXIT_USAGE } from '../errors.js';
 import { createBookPublishingCliPlugin } from './bookPublishing.js';
 import {
+  DEFAULT_LOCAL_MEDIA_STAGE_CONCURRENCY,
   type ImagePixelDimensions,
   PRINT_DPI_MAX_EDGE_PX,
+  PRINT_GAZETTEER_THUMB_MAX_EDGE_PX,
+  PRINT_INLINE_EXHIBIT_MAX_EDGE_PX,
+  PRINT_PORTRAIT_CAMEO_MAX_EDGE_PX,
+  planVolumeImagePixelBudget,
   runBookPublishSubcommand,
   stageLocalArchiveMedia,
   stageOptimizedEpubMediaBytes,
   stageOptimizedPrintMediaBytes,
+  TYPST_VOLUME_MAX_DECODED_PIXELS,
 } from './bookPublishingPublish.js';
 import {
   buildBoundedTypstCommand,
@@ -783,7 +789,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
         const start = src.indexOf('dossier-opener-start');
         const end = src.indexOf('dossier-opener-rail-end');
         const railSlice = start >= 0 && end > start ? src.slice(start, end) : '';
-        const m = /#kin-tight-art\("\/media\/portrait\.png",[^,]+,\s*([0-9.]+in)/.exec(railSlice);
+        const m = /#kin-tight-art\("\/media\/portrait\.png(?:\.jpg)?",[^,]+,\s*([0-9.]+in)/.exec(railSlice);
         return m?.[1] ?? null;
       });
       expect(portraitHeights[0]).toBe('2.02in');
@@ -1191,13 +1197,33 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
 
     const stagedPng = await stageOptimizedPrintMediaBytes(largePng, '.png');
     expect(stagedPng.downscaled).toBe(true);
+    expect(stagedPng.ext).toBe('.jpg');
+    expect(stagedPng.formatNormalized).toBe(true);
     const pngMeta = await sharp(Buffer.from(stagedPng.bytes)).metadata();
+    expect(pngMeta.format).toBe('jpeg');
     expect(pngMeta.height).toBe(PRINT_DPI_MAX_EDGE_PX);
     expect(pngMeta.width).toBeLessThanOrEqual(PRINT_DPI_MAX_EDGE_PX);
 
-    const stagedSmall = await stageOptimizedPrintMediaBytes(smallPng, '.png');
-    expect(stagedSmall.downscaled).toBe(false);
-    expect(stagedSmall.bytes).toBe(smallPng);
+    const stagedSmallPng = await stageOptimizedPrintMediaBytes(smallPng, '.png');
+    expect(stagedSmallPng.downscaled).toBe(false);
+    expect(stagedSmallPng.ext).toBe('.jpg');
+    expect(stagedSmallPng.formatNormalized).toBe(true);
+    const smallPngMeta = await sharp(Buffer.from(stagedSmallPng.bytes)).metadata();
+    expect(smallPngMeta.format).toBe('jpeg');
+    expect(smallPngMeta.width).toBe(320);
+    expect(smallPngMeta.height).toBe(240);
+
+    const smallJpegPass = new Uint8Array(
+      await sharp({
+        create: { width: 320, height: 240, channels: 3, background: { r: 200, g: 190, b: 170 } },
+      })
+        .jpeg({ quality: 84 })
+        .toBuffer()
+    );
+    const stagedSmallJpg = await stageOptimizedPrintMediaBytes(smallJpegPass, '.jpg');
+    expect(stagedSmallJpg.downscaled).toBe(false);
+    expect(stagedSmallJpg.formatNormalized).toBe(false);
+    expect(stagedSmallJpg.bytes).toBe(smallJpegPass);
 
     const stagedSvg = await stageOptimizedPrintMediaBytes(svgBytes, '.svg');
     expect(stagedSvg.downscaled).toBe(false);
@@ -2299,19 +2325,29 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
 
     const stagedPngAsJpg = await stageOptimizedPrintMediaBytes(smallPng, '.jpg');
     expect(stagedPngAsJpg.formatNormalized).toBe(true);
-    expect(stagedPngAsJpg.ext).toBe('.png');
+    expect(stagedPngAsJpg.ext).toBe('.jpg');
+    expect(stagedPngAsJpg.bytes[0]).toBe(0xff);
+    expect(stagedPngAsJpg.bytes[1]).toBe(0xd8);
 
     const stagedWebpAsPng = await stageOptimizedPrintMediaBytes(smallWebp, '.png');
     expect(stagedWebpAsPng.formatNormalized).toBe(true);
-    expect(stagedWebpAsPng.ext).toBe('.webp');
+    expect(stagedWebpAsPng.ext).toBe('.jpg');
+    expect(stagedWebpAsPng.bytes[0]).toBe(0xff);
+    expect(stagedWebpAsPng.bytes[1]).toBe(0xd8);
 
     const stagedGifAsPng = await stageOptimizedPrintMediaBytes(smallGif, '.png');
     expect(stagedGifAsPng.formatNormalized).toBe(true);
-    expect(stagedGifAsPng.ext).toBe('.gif');
+    expect(stagedGifAsPng.ext).toBe('.jpg');
+    expect(stagedGifAsPng.bytes[0]).toBe(0xff);
+    expect(stagedGifAsPng.bytes[1]).toBe(0xd8);
 
     const stagedNoSharp = await stageOptimizedPrintMediaBytes(smallJpeg, '.png', async () => null);
     expect(stagedNoSharp.formatNormalized).toBe(true);
     expect(stagedNoSharp.ext).toBe('.jpg');
+
+    const stagedPngNoSharp = await stageOptimizedPrintMediaBytes(smallPng, '.jpg', async () => null);
+    expect(stagedPngNoSharp.formatNormalized).toBe(true);
+    expect(stagedPngNoSharp.ext).toBe('.png');
 
     const epubJpgAsPng = await stageOptimizedEpubMediaBytes(smallJpeg, '.png');
     expect(epubJpgAsPng.skipped).toBe(false);
@@ -3433,5 +3469,223 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }
+  });
+
+  it('bounds local staging concurrency and calls sharp.cache(false) during print raster optimization', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-sharp-bound-'));
+    try {
+      const repoDir = path.join(workDir, 'repo');
+      const mediaDir = path.join(repoDir, 'public', 'media');
+      await mkdir(mediaDir, { recursive: true });
+      const jpegBuf = await sharp({
+        create: { width: 200, height: 150, channels: 3, background: { r: 210, g: 200, b: 185 } },
+      })
+        .jpeg({ quality: 80 })
+        .toBuffer();
+
+      const count = 8;
+      for (let i = 0; i < count; i += 1) {
+        await writeFile(path.join(mediaDir, `scan-${i}.jpg`), jpegBuf);
+      }
+
+      let active = 0;
+      let maxActive = 0;
+      let cacheDisabledCalls = 0;
+      const instrumentedSharp = Object.assign((...args: Parameters<typeof sharp>) => sharp(...args), sharp, {
+        cache: (options?: Parameters<typeof sharp.cache>[0]) => {
+          if (options === false) cacheDisabledCalls += 1;
+          return sharp.cache(options);
+        },
+      }) as typeof sharp;
+
+      const loader = async () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          return instrumentedSharp;
+        } finally {
+          active -= 1;
+        }
+      };
+
+      const bundle = {
+        schemaVersion: 1,
+        generatedAt: '2026-12-24T00:00:00Z',
+        people: [],
+        events: [],
+        places: [],
+        sources: [],
+        media: Array.from({ length: count }, (_, i) => ({
+          id: `m_${i}`,
+          kind: 'photo',
+          file: `/media/scan-${i}.jpg`,
+          caption: `Scan ${i}`,
+        })),
+        narratives: [],
+        kinship: [],
+        residence_spans: [],
+      } as unknown as Parameters<typeof stageLocalArchiveMedia>[0]['bundle'];
+
+      const summary = await stageLocalArchiveMedia({
+        bundle,
+        searchDirs: [path.join(repoDir, 'public')],
+        outDir: path.join(workDir, 'out'),
+        printMediaIndex: new Map(),
+        concurrency: 8,
+        sharpLoader: loader,
+      });
+
+      expect(summary.staged).toBe(count);
+      expect(maxActive).toBeGreaterThan(1);
+      expect(maxActive).toBeLessThanOrEqual(DEFAULT_LOCAL_MEDIA_STAGE_CONCURRENCY);
+      expect(DEFAULT_LOCAL_MEDIA_STAGE_CONCURRENCY).toBe(4);
+      expect(cacheDisabledCalls).toBeGreaterThanOrEqual(count);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('bounds per-volume Typst image pixel budgets by print role and scales down oversized volumes below the 360 MP ceiling', () => {
+    const dims: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
+    const gazetteer = Array.from({ length: 120 }, (_, i) => {
+      const file = `/media/gaz_${i}.jpg`;
+      dims[file] = { widthPx: 1400, heightPx: 1050 };
+      return {
+        id: `pl_${i}`,
+        name: `Township ${i}`,
+        fullName: `Township ${i}, Cedar County`,
+        linkedPeopleCount: 1,
+        thumbnailFile: file,
+      };
+    });
+    const people = Array.from({ length: 120 }, (_, i) => {
+      const portraitFile = `/media/por_${i}.jpg`;
+      const exPlain = `/media/ex_plain_${i}.jpg`;
+      const exCrop = `/media/ex_crop_${i}.jpg`;
+      const plate = `/media/plate_${i}.jpg`;
+      dims[portraitFile] = { widthPx: 1400, heightPx: 1050 };
+      dims[exPlain] = { widthPx: 1400, heightPx: 1050 };
+      dims[exCrop] = { widthPx: 1400, heightPx: 1050 };
+      dims[plate] = { widthPx: 1400, heightPx: 1050 };
+      return {
+        id: `p_${i}`,
+        dossierNumber: i + 1,
+        displayName: `Alex Mercer ${i}`,
+        sortName: `Mercer, Alex ${i}`,
+        birthYear: 1900,
+        deathYear: 1975,
+        lifespan: '1900–1975',
+        parentNames: [],
+        spouseNames: [],
+        childNames: [],
+        portraitFile,
+        biographyParagraphs: [],
+        inlineExhibits: [
+          {
+            figNum: 1,
+            mediaId: `m_ex_p_${i}`,
+            file: exPlain,
+            placement: 'opener-main' as const,
+            layout: 'landscape-card' as const,
+            aspectRatio: 1.33,
+            footnoteNums: [],
+            provenanceLine: '',
+            caption: '',
+          },
+          {
+            figNum: 2,
+            mediaId: `m_ex_c_${i}`,
+            file: exCrop,
+            placement: 'continuation' as const,
+            layout: 'panoramic-strip' as const,
+            aspectRatio: 1.33,
+            footnoteNums: [],
+            provenanceLine: '',
+            caption: '',
+            cropInsets: { top: 0.4, bottom: 0.45, left: 0.02, right: 0.02 },
+          },
+        ],
+        personExhibitionPlates: [
+          {
+            plateNumber: i + 1,
+            mediaId: `m_pl_${i}`,
+            file: plate,
+            title: `Plate ${i + 1}`,
+            context: '',
+            metaLine: '',
+            rightsLine: '',
+          },
+        ],
+        events: [],
+        media: [],
+        citationIndices: [],
+        estimatedLines: 80,
+      };
+    });
+
+    const baseVol = {
+      volumeNumber: 5,
+      totalVolumes: 5,
+      volumeTitle: 'Mercer Archive — Volume V of V',
+      yearSpan: '1900–1975',
+      personRangeLabel: 'Alex Mercer 0 – Alex Mercer 119',
+      chapters: [
+        {
+          id: 'ch_1',
+          number: 1,
+          romanNumeral: 'I',
+          title: 'Chapter I',
+          subtitle: 'Synthetic',
+          yearSpan: '1900–1975',
+          people: people.slice(0, 2),
+        },
+      ],
+      photoPlates: [],
+      galleryPlates: [],
+      estimatedPages: 120,
+      personCount: 2,
+    };
+
+    const smallPlan = planVolumeImagePixelBudget({
+      vol: baseVol,
+      gazetteer: gazetteer.slice(0, 2),
+      isFirstVolume: false,
+      isFinalVolume: true,
+      imageDimensionsByFile: dims,
+    });
+    expect(smallPlan.budgetScale).toBe(1);
+    expect(smallPlan.targetMaxEdgeByFile.get('/media/gaz_0.jpg')).toBe(PRINT_GAZETTEER_THUMB_MAX_EDGE_PX);
+    expect(smallPlan.targetMaxEdgeByFile.get('/media/por_0.jpg')).toBe(PRINT_PORTRAIT_CAMEO_MAX_EDGE_PX);
+    expect(smallPlan.targetMaxEdgeByFile.get('/media/ex_plain_0.jpg')).toBe(PRINT_INLINE_EXHIBIT_MAX_EDGE_PX);
+    expect(smallPlan.targetMaxEdgeByFile.has('/media/ex_crop_0.jpg')).toBe(false);
+    expect(smallPlan.targetMaxEdgeByFile.has('/media/plate_0.jpg')).toBe(false);
+
+    const nonFinalPlan = planVolumeImagePixelBudget({
+      vol: { ...baseVol, volumeNumber: 4 },
+      gazetteer: gazetteer.slice(0, 2),
+      isFirstVolume: false,
+      isFinalVolume: false,
+      imageDimensionsByFile: dims,
+    });
+    expect(nonFinalPlan.roleByFile.has('/media/gaz_0.jpg')).toBe(false);
+
+    const largeVol = {
+      ...baseVol,
+      chapters: [{ ...baseVol.chapters[0]!, people }],
+      personCount: people.length,
+    };
+    const largePlan = planVolumeImagePixelBudget({
+      vol: largeVol,
+      gazetteer,
+      isFirstVolume: false,
+      isFinalVolume: true,
+      imageDimensionsByFile: dims,
+    });
+    expect(largePlan.initialPixels).toBeGreaterThan(800_000_000);
+    expect(largePlan.budgetScale).toBeLessThan(1);
+    expect(largePlan.plannedPixels).toBeLessThanOrEqual(TYPST_VOLUME_MAX_DECODED_PIXELS * 1.02);
+    expect(largePlan.targetMaxEdgeByFile.get('/media/plate_0.jpg')).toBeLessThan(PRINT_DPI_MAX_EDGE_PX);
+    expect(largePlan.targetMaxEdgeByFile.get('/media/plate_0.jpg')).toBeGreaterThanOrEqual(480);
   });
 });

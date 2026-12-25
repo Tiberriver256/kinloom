@@ -1,9 +1,10 @@
 import type { ArchiveDataSource } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTransientFlag } from '../hooks/useTransientFlag.js';
 import { cx } from '../lib/cx.js';
 import { QrCodeDisclosure } from './QrCodeDisclosure.js';
+import { copyToClipboard } from './shareHelpers.js';
 
 export interface FeedTokenMessages {
   readonly loadError: string;
@@ -44,6 +45,19 @@ export function useFeedToken<T>({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const { loadError, rotateSuccess, rotateError } = messages;
+  const mountedRef = useRef(true);
+  const dataSourceRef = useRef(dataSource);
+
+  useEffect(() => {
+    dataSourceRef.current = dataSource;
+  }, [dataSource]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!open || !canFetchPersonalToken || !getToken) {
@@ -78,16 +92,23 @@ export function useFeedToken<T>({
     if (!rotateToken || rotating) {
       return;
     }
+    const activeDataSource = dataSource;
     setRotating(true);
     setErrorMessage(null);
     try {
-      const next = await rotateToken.call(dataSource);
-      setTokenInfo(next);
-      setStatusMessage(rotateSuccess);
+      const next = await rotateToken.call(activeDataSource);
+      if (mountedRef.current && dataSourceRef.current === activeDataSource) {
+        setTokenInfo(next);
+        setStatusMessage(rotateSuccess);
+      }
     } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : rotateError);
+      if (mountedRef.current && dataSourceRef.current === activeDataSource) {
+        setErrorMessage(err instanceof Error ? err.message : rotateError);
+      }
     } finally {
-      setRotating(false);
+      if (mountedRef.current && dataSourceRef.current === activeDataSource) {
+        setRotating(false);
+      }
     }
   };
 
@@ -115,13 +136,24 @@ export function useCopyFeedLink(
   setStatusMessage: React.Dispatch<React.SetStateAction<string>>
 ): UseCopyFeedLinkResult {
   const { active: copied, trigger: triggerCopied } = useTransientFlag(COPY_LINK_FEEDBACK_DURATION_MS);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleCopyLink = async (): Promise<void> => {
-    try {
-      await navigator.clipboard?.writeText(httpsUrl);
+    const ok = await copyToClipboard(httpsUrl);
+    if (!mountedRef.current) {
+      return;
+    }
+    if (ok) {
       triggerCopied();
       setStatusMessage(copiedStatusMessage);
-    } catch {
+    } else {
       setStatusMessage('Select the link field to copy your subscription URL.');
     }
   };

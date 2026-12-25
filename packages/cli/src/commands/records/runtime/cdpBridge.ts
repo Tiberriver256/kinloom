@@ -780,10 +780,14 @@ export async function ensureCdpBridgeRunning<TMeta extends BaseBridgeMetadata, T
           let daemonExited = false;
           let daemonExitCode: number | null = null;
           if (spawnResult.exited) {
-            void spawnResult.exited.then((code) => {
-              daemonExited = true;
-              daemonExitCode = code;
-            });
+            void spawnResult.exited
+              .then((code) => {
+                daemonExited = true;
+                daemonExitCode = code;
+              })
+              .catch(() => {
+                daemonExited = true;
+              });
           }
 
           while (Date.now() < deadline) {
@@ -1033,18 +1037,24 @@ export async function startCdpBridgeServer<
         return;
       }
       handled = true;
-      void handleRequestLine(line).then(({ response, shouldShutdown }) => {
-        const frame = `${JSON.stringify(response)}\n`;
-        if (!socket.destroyed) {
-          socket.end(frame, () => {
-            if (shouldShutdown) {
-              void stop();
-            }
-          });
-        } else if (shouldShutdown) {
-          void stop();
-        }
-      });
+      void handleRequestLine(line)
+        .then(({ response, shouldShutdown }) => {
+          const frame = `${JSON.stringify(response)}\n`;
+          if (!socket.destroyed) {
+            socket.end(frame, () => {
+              if (shouldShutdown) {
+                void stop();
+              }
+            });
+          } else if (shouldShutdown) {
+            void stop();
+          }
+        })
+        .catch((err: unknown) => {
+          if (!socket.destroyed) {
+            socket.end(`${JSON.stringify({ ok: false, error: options.serializeError(err) })}\n`);
+          }
+        });
     };
 
     socket.on('data', (chunk: Buffer) => {
@@ -1125,10 +1135,17 @@ export async function startCdpBridgeServer<
     removeFileIfExists(socketPath);
   }
 
+  let initialMetadata: TMeta;
   try {
     await new Promise<void>((resolve, reject) => {
-      server.once('error', (err) => reject(err));
-      server.listen(socketPath, () => resolve());
+      const onListenError = (err: Error): void => {
+        reject(err);
+      };
+      server.once('error', onListenError);
+      server.listen(socketPath, () => {
+        server.off('error', onListenError);
+        resolve();
+      });
     });
     if (platform !== 'win32') {
       try {
@@ -1137,17 +1154,34 @@ export async function startCdpBridgeServer<
         // Ignore chmod failure on non-POSIX filesystems.
       }
     }
+    initialMetadata = buildMetadata();
+    writeBridgeMetadataFile(metaPath, initialMetadata);
   } catch (err) {
+    for (const sock of activeSockets) {
+      sock.destroy();
+    }
+    activeSockets.clear();
+    await new Promise<void>((resolve) => {
+      if (!server.listening) {
+        resolve();
+        return;
+      }
+      server.close(() => resolve());
+    });
+    cleanupBridgeFilesForDir({
+      configDir,
+      pipePrefix,
+      expectedAuthToken: authToken,
+      platform,
+      readMetadata: options.readMetadataForCleanup,
+    });
     try {
       await browserHandle.close();
     } catch {
-      // Best-effort browser cleanup on bind failure.
+      // Best-effort browser cleanup on bind or metadata failure.
     }
     throw err;
   }
-
-  const initialMetadata = buildMetadata();
-  writeBridgeMetadataFile(metaPath, initialMetadata);
 
   browserHandle.onDisconnected?.(() => {
     void stop();

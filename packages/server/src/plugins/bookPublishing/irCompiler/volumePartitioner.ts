@@ -27,6 +27,8 @@ import {
 import type { BookIrCompileContext } from './context.js';
 import {
   areAdjacentSpouses,
+  countDossierUniqueImages,
+  DEFAULT_MAX_IMAGES_PER_VOLUME,
   DEFAULT_MAX_VOLUME_PAGES,
   DEFAULT_TARGET_VOLUME_PAGES,
   formatPersonRange,
@@ -316,6 +318,7 @@ export function assembleBookIrVolumesAndResult(
       readonly id: string;
       readonly clusterId: string;
       readonly estimatedLines: number;
+      readonly imageCount: number;
       readonly dossier: BookIrPersonDossier;
     }
 
@@ -329,10 +332,15 @@ export function assembleBookIrVolumesAndResult(
         id: d.id,
         clusterId: clusterIdByPersonId.get(d.id) ?? `single:${d.id}`,
         estimatedLines: d.estimatedLines,
+        imageCount: countDossierUniqueImages(d),
         dossier: d,
       })),
       ...(ch.errataEntries ? { errataEntries: ch.errataEntries } : {}),
     }));
+
+    const finalVolumeExtraBackMatterLines = Math.ceil(
+      gazetteer.length * 3.5 + endnotes.length * 0.8 + (livingLedger?.length ?? 0) * 0.8
+    );
 
     const packed = packSectionsIntoBalancedVolumes({
       sections: packableSections,
@@ -340,6 +348,8 @@ export function assembleBookIrVolumesAndResult(
       maxPagesPerVolume: maxVolPages,
       minTailPages: minTailVolPages,
       startingVolumeNumber: ngsqResult.nextVolumeNumberStart,
+      maxImagesPerVolume: DEFAULT_MAX_IMAGES_PER_VOLUME,
+      finalVolumeExtraBackMatterLines,
     });
 
     compiledLedger = finalizeBookLedgerWithVolumes({

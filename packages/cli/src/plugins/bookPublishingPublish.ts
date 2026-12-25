@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs, { existsSync } from 'node:fs';
-import { mkdir, open as openFile, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, open as openFile, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import {
@@ -163,6 +163,17 @@ function mimeForExtension(ext: string): string {
 export const PRINT_DPI_MAX_EDGE_PX = 1400;
 export const PRINT_DPI_JPEG_QUALITY = 84;
 export const PRINT_DPI_PNG_COMPRESSION = 8;
+export const PRINT_GAZETTEER_THUMB_MAX_EDGE_PX = 520;
+export const PRINT_PORTRAIT_CAMEO_MAX_EDGE_PX = 760;
+export const PRINT_INLINE_EXHIBIT_MAX_EDGE_PX = 1200;
+export const PRINT_ADAPTIVE_MIN_EDGE_PX = 480;
+export const PRINT_THUMB_MIN_EDGE_PX = 320;
+/**
+ * Upper bound on total decoded raster pixels per compiled Typst volume (~360 MP -> ~1.08 GiB
+ * uncompressed RGB pixel cache in Typst 0.15.1), keeping peak RSS well below CI cgroup limits.
+ */
+export const TYPST_VOLUME_MAX_DECODED_PIXELS = 360_000_000;
+export const DEFAULT_LOCAL_MEDIA_STAGE_CONCURRENCY = 4;
 
 export const EPUB_DEFAULT_IMAGE_MAX_EDGE_PX = 1000;
 export const EPUB_DEFAULT_IMAGE_QUALITY = 75;
@@ -178,7 +189,9 @@ async function loadDefaultSharp(): Promise<SharpModuleFn | null> {
   if (cachedSharpFn !== undefined) return cachedSharpFn;
   try {
     const mod = await import('sharp');
-    cachedSharpFn = mod.default;
+    const sharpFn = mod.default;
+    sharpFn.cache(false);
+    cachedSharpFn = sharpFn;
     return cachedSharpFn;
   } catch {
     cachedSharpFn = null;
@@ -453,56 +466,104 @@ export interface StagedPrintMediaResult {
   readonly formatNormalized: boolean;
 }
 
+export interface StageOptimizedPrintMediaOptions {
+  readonly maxEdgePx?: number | undefined;
+  readonly sharpLoader?: (() => Promise<SharpModuleFn | null>) | undefined;
+}
+
+const PRINT_RASTER_OPTIMIZABLE_EXTS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.avif',
+  '.tif',
+  '.tiff',
+]);
+
 /**
- * Downscales large raster images to print-DPI dimensions (<= 1400px longest side, auto-EXIF
- * oriented, JPEG quality 84 / PNG compression 8) before staging into the Typst workdir.
- * Sniffs magic bytes so misnamed images (for example JPEG bytes stored under a `.png` filename)
- * always report their true canonical extension and never reach Typst with a mismatched decoder.
+ * Normalizes archival raster images for Typst print compilation: downscales oversized images
+ * (<= maxEdgePx longest side, auto-EXIF oriented) and transcodes non-JPEG rasters (PNG, WebP,
+ * GIF, AVIF, TIFF) to baseline sRGB JPEG flattened onto `#FCF9F2` archival paper so Typst embeds
+ * native DCTDecode streams instead of decoding and re-deflating multi-megabyte RGB/RGBA buffers.
+ * Falls back to magic-byte canonical extension normalization when Sharp is unavailable.
  */
 export async function stageOptimizedPrintMediaBytes(
   rawBytes: Uint8Array,
   ext: string,
-  sharpLoader: () => Promise<SharpModuleFn | null> = loadDefaultSharp
+  sharpLoaderOrOptions:
+    | (() => Promise<SharpModuleFn | null>)
+    | StageOptimizedPrintMediaOptions = loadDefaultSharp
 ): Promise<StagedPrintMediaResult> {
+  const options: StageOptimizedPrintMediaOptions =
+    typeof sharpLoaderOrOptions === 'function' ? { sharpLoader: sharpLoaderOrOptions } : sharpLoaderOrOptions;
+  const maxEdgePx = Math.max(200, Math.round(options.maxEdgePx ?? PRINT_DPI_MAX_EDGE_PX));
+  const sharpLoader = options.sharpLoader ?? loadDefaultSharp;
+
   const normExt = ext.toLowerCase();
   const detectedFormat = detectRasterFormatFromMagicBytes(rawBytes);
   const declaredFormat = rasterFormatForExtension(normExt);
-  const formatNormalized = detectedFormat !== null && detectedFormat !== declaredFormat;
-  const effectiveExt = formatNormalized ? canonicalExtensionForRasterFormat(detectedFormat) : normExt;
+  const magicMismatch = detectedFormat !== null && detectedFormat !== declaredFormat;
+  const effectiveExt = magicMismatch ? canonicalExtensionForRasterFormat(detectedFormat) : normExt;
 
-  if (!['.jpg', '.jpeg', '.png', '.webp'].includes(effectiveExt)) {
-    return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized };
+  if (!PRINT_RASTER_OPTIMIZABLE_EXTS.has(effectiveExt) && detectedFormat === null) {
+    return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized: magicMismatch };
   }
   try {
     const sharpFn = await sharpLoader();
     if (!sharpFn) {
-      return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized };
+      return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized: magicMismatch };
+    }
+    if (typeof sharpFn.cache === 'function') {
+      sharpFn.cache(false);
     }
     const inputBuf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
     const meta = await sharpFn(inputBuf, { limitInputPixels: false }).metadata();
     const w = meta.width ?? 0;
     const h = meta.height ?? 0;
     const needsRotate = (meta.orientation ?? 1) > 1;
-    if (w > 0 && h > 0 && w <= PRINT_DPI_MAX_EDGE_PX && h <= PRINT_DPI_MAX_EDGE_PX && !needsRotate) {
-      return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized };
+    const needsResize = w > maxEdgePx || h > maxEdgePx;
+    const isAlreadyJpeg =
+      detectedFormat === 'jpeg' ||
+      (detectedFormat === null && (effectiveExt === '.jpg' || effectiveExt === '.jpeg'));
+
+    if (isAlreadyJpeg && w > 0 && h > 0 && !needsResize && !needsRotate) {
+      return {
+        bytes: rawBytes,
+        downscaled: false,
+        ext: effectiveExt,
+        formatNormalized: magicMismatch,
+      };
     }
-    let pipeline = sharpFn(inputBuf, { limitInputPixels: false }).rotate().resize({
-      width: PRINT_DPI_MAX_EDGE_PX,
-      height: PRINT_DPI_MAX_EDGE_PX,
-      fit: 'inside',
-      withoutEnlargement: true,
-    });
-    if (effectiveExt === '.png') {
-      pipeline = pipeline.png({ compressionLevel: PRINT_DPI_PNG_COMPRESSION });
-    } else if (effectiveExt === '.webp') {
-      pipeline = pipeline.webp({ quality: PRINT_DPI_JPEG_QUALITY });
-    } else {
-      pipeline = pipeline.jpeg({ quality: PRINT_DPI_JPEG_QUALITY });
-    }
-    const outBuf = await pipeline.toBuffer();
-    return { bytes: new Uint8Array(outBuf), downscaled: true, ext: effectiveExt, formatNormalized };
+
+    const outBuf = await sharpFn(inputBuf, { limitInputPixels: false })
+      .rotate()
+      .resize({
+        width: maxEdgePx,
+        height: maxEdgePx,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .flatten({ background: EPUB_PAPER_FLATTEN_BG })
+      .toColorspace('srgb')
+      .jpeg({
+        quality: PRINT_DPI_JPEG_QUALITY,
+        progressive: false,
+        chromaSubsampling: '4:2:0',
+        mozjpeg: false,
+      })
+      .toBuffer();
+    const outExt = '.jpg';
+    const formatNormalized = magicMismatch || (normExt !== '.jpg' && normExt !== '.jpeg');
+    return {
+      bytes: new Uint8Array(outBuf),
+      downscaled: needsResize || needsRotate,
+      ext: outExt,
+      formatNormalized,
+    };
   } catch {
-    return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized };
+    return { bytes: rawBytes, downscaled: false, ext: effectiveExt, formatNormalized: magicMismatch };
   }
 }
 
@@ -657,35 +718,172 @@ function collectBundleLivingMediaRefs(bundle: ArchiveBundle): ReadonlySet<string
   return refs;
 }
 
+export type VolumeImagePrintRole = 'gazetteer-thumb' | 'portrait' | 'exhibit' | 'plate-or-strip';
+
+const VOLUME_IMAGE_ROLE_PRIORITY: Readonly<Record<VolumeImagePrintRole, number>> = {
+  'gazetteer-thumb': 1,
+  portrait: 2,
+  exhibit: 3,
+  'plate-or-strip': 4,
+};
+
+const VOLUME_IMAGE_ROLE_MAX_EDGE_PX: Readonly<Record<VolumeImagePrintRole, number>> = {
+  'gazetteer-thumb': PRINT_GAZETTEER_THUMB_MAX_EDGE_PX,
+  portrait: PRINT_PORTRAIT_CAMEO_MAX_EDGE_PX,
+  exhibit: PRINT_INLINE_EXHIBIT_MAX_EDGE_PX,
+  'plate-or-strip': PRINT_DPI_MAX_EDGE_PX,
+};
+
+const VOLUME_IMAGE_ROLE_MIN_EDGE_PX: Readonly<Record<VolumeImagePrintRole, number>> = {
+  'gazetteer-thumb': PRINT_THUMB_MIN_EDGE_PX,
+  portrait: PRINT_ADAPTIVE_MIN_EDGE_PX,
+  exhibit: PRINT_ADAPTIVE_MIN_EDGE_PX,
+  'plate-or-strip': PRINT_ADAPTIVE_MIN_EDGE_PX,
+};
+
+export interface VolumeImageBudgetPlan {
+  readonly targetMaxEdgeByFile: ReadonlyMap<string, number>;
+  readonly roleByFile: ReadonlyMap<string, VolumeImagePrintRole>;
+  readonly initialPixels: number;
+  readonly plannedPixels: number;
+  readonly budgetScale: number;
+}
+
+function collectVolumeImageRoles(
+  vol: BookIrVolume,
+  gazetteer: readonly BookIrGazetteerEntry[],
+  isFirstVolume: boolean,
+  isFinalVolume: boolean,
+  rootFrontispiece?: BookIrFrontispiece
+): ReadonlyMap<string, VolumeImagePrintRole> {
+  const roleByFile = new Map<string, VolumeImagePrintRole>();
+  const record = (fileRef: string | undefined | null, role: VolumeImagePrintRole): void => {
+    if (!isSafeDownloadableImageRef(fileRef)) return;
+    const trimmed = fileRef.trim();
+    const prev = roleByFile.get(trimmed);
+    if (!prev || VOLUME_IMAGE_ROLE_PRIORITY[role] > VOLUME_IMAGE_ROLE_PRIORITY[prev]) {
+      roleByFile.set(trimmed, role);
+    }
+  };
+  if (isFirstVolume) {
+    record(rootFrontispiece?.file, 'plate-or-strip');
+  }
+  record(vol.frontispiece?.file, 'plate-or-strip');
+  for (const plate of vol.photoPlates) record(plate.file, 'plate-or-strip');
+  for (const card of vol.galleryPlates ?? []) record(card.file, 'plate-or-strip');
+  for (const ch of vol.chapters) {
+    for (const person of ch.people) {
+      record(person.portraitFile, 'portrait');
+      for (const ex of person.inlineExhibits ?? []) {
+        record(ex.file, ex.cropInsets ? 'plate-or-strip' : 'exhibit');
+      }
+      for (const card of person.personExhibitionPlates ?? []) {
+        record(card.file, 'plate-or-strip');
+      }
+    }
+  }
+  if (isFinalVolume) {
+    for (const place of gazetteer) {
+      record(place.thumbnailFile, 'gazetteer-thumb');
+    }
+  }
+  return roleByFile;
+}
+
+function computeFittedPixels(
+  dims: { readonly widthPx: number; readonly heightPx: number },
+  maxEdgePx: number
+): number {
+  const longest = Math.max(dims.widthPx, dims.heightPx);
+  if (longest <= 0) return 0;
+  const scale = longest > maxEdgePx ? maxEdgePx / longest : 1;
+  return Math.max(1, Math.round(dims.widthPx * scale)) * Math.max(1, Math.round(dims.heightPx * scale));
+}
+
+/**
+ * Computes per-file longest-edge caps for a single Typst volume so every image matches its
+ * print slot (gazetteer thumbnails <= 520px, portraits <= 760px, uncropped exhibits <= 1200px,
+ * plates/cropped strips <= 1400px) and total decoded pixels across the volume stay within
+ * `maxDecodedPixels` (default 360 MP, keeping Typst's in-memory decoded pixel cache <= ~1.1 GiB).
+ */
+export function planVolumeImagePixelBudget(params: {
+  readonly vol: BookIrVolume;
+  readonly gazetteer: readonly BookIrGazetteerEntry[];
+  readonly isFirstVolume: boolean;
+  readonly isFinalVolume: boolean;
+  readonly rootFrontispiece?: BookIrFrontispiece | undefined;
+  readonly imageDimensionsByFile: Readonly<
+    Record<string, { readonly widthPx: number; readonly heightPx: number }>
+  >;
+  readonly maxDecodedPixels?: number | undefined;
+}): VolumeImageBudgetPlan {
+  const roleByFile = collectVolumeImageRoles(
+    params.vol,
+    params.gazetteer,
+    params.isFirstVolume,
+    params.isFinalVolume,
+    params.rootFrontispiece
+  );
+  const maxDecodedPixels = Math.max(
+    50_000_000,
+    Math.round(params.maxDecodedPixels ?? TYPST_VOLUME_MAX_DECODED_PIXELS)
+  );
+  const defaultDims = { widthPx: PRINT_DPI_MAX_EDGE_PX, heightPx: Math.round(PRINT_DPI_MAX_EDGE_PX * 0.75) };
+
+  let initialPixels = 0;
+  let roleCappedPixels = 0;
+  const entries: Array<{
+    readonly fileRef: string;
+    readonly role: VolumeImagePrintRole;
+    readonly dims: { readonly widthPx: number; readonly heightPx: number };
+    readonly roleCapEdge: number;
+  }> = [];
+
+  for (const [fileRef, role] of roleByFile.entries()) {
+    if (!isRasterImageRef(fileRef)) continue;
+    const dims = params.imageDimensionsByFile[fileRef] ?? defaultDims;
+    initialPixels += Math.max(0, dims.widthPx * dims.heightPx);
+    const roleCapEdge = VOLUME_IMAGE_ROLE_MAX_EDGE_PX[role];
+    roleCappedPixels += computeFittedPixels(dims, roleCapEdge);
+    entries.push({ fileRef, role, dims, roleCapEdge });
+  }
+
+  const budgetScale =
+    roleCappedPixels > maxDecodedPixels ? Math.sqrt(maxDecodedPixels / roleCappedPixels) : 1;
+  const targetMaxEdgeByFile = new Map<string, number>();
+  let plannedPixels = 0;
+
+  for (const entry of entries) {
+    const longest = Math.max(entry.dims.widthPx, entry.dims.heightPx);
+    const desiredEdge =
+      budgetScale < 1
+        ? Math.max(VOLUME_IMAGE_ROLE_MIN_EDGE_PX[entry.role], Math.round(entry.roleCapEdge * budgetScale))
+        : entry.roleCapEdge;
+    plannedPixels += computeFittedPixels(entry.dims, desiredEdge);
+    if (longest > desiredEdge) {
+      targetMaxEdgeByFile.set(entry.fileRef, desiredEdge);
+    }
+  }
+
+  return {
+    targetMaxEdgeByFile,
+    roleByFile,
+    initialPixels,
+    plannedPixels,
+    budgetScale,
+  };
+}
+
 function collectVolumeReferencedImages(
   vol: BookIrVolume,
   gazetteer: readonly BookIrGazetteerEntry[],
   isFirstVolume: boolean,
   rootFrontispiece?: BookIrFrontispiece
 ): ReadonlySet<string> {
-  const refs = new Set<string>();
-  const add = (fileRef: string | undefined | null): void => {
-    if (isSafeDownloadableImageRef(fileRef)) {
-      refs.add(fileRef.trim());
-    }
-  };
-  if (isFirstVolume) {
-    add(rootFrontispiece?.file);
-  }
-  add(vol.frontispiece?.file);
-  for (const plate of vol.photoPlates) add(plate.file);
-  for (const card of vol.galleryPlates ?? []) add(card.file);
-  for (const ch of vol.chapters) {
-    for (const person of ch.people) {
-      add(person.portraitFile);
-      for (const ex of person.inlineExhibits ?? []) add(ex.file);
-      for (const card of person.personExhibitionPlates ?? []) add(card.file);
-    }
-  }
-  for (const place of gazetteer) {
-    add(place.thumbnailFile);
-  }
-  return refs;
+  const isFinalVolume = vol.volumeNumber === vol.totalVolumes;
+  return new Set(
+    collectVolumeImageRoles(vol, gazetteer, isFirstVolume, isFinalVolume, rootFrontispiece).keys()
+  );
 }
 
 function collectBookIrReferencedImages(ir: BookIntermediateRepresentation): ReadonlySet<string> {
@@ -852,7 +1050,8 @@ export async function stageLocalArchiveMedia(params: {
   }
 
   const workerResults: Array<LocalMediaStageResult | undefined> = new Array(tasks.length);
-  await runWithConcurrency(tasks, params.concurrency, async (task) => {
+  const localConcurrency = Math.min(DEFAULT_LOCAL_MEDIA_STAGE_CONCURRENCY, Math.max(1, params.concurrency));
+  await runWithConcurrency(tasks, localConcurrency, async (task) => {
     const ext = path.extname(task.srcAbs).toLowerCase();
     const rawBytes = new Uint8Array(await readFile(task.srcAbs));
     const staged = await stageOptimizedPrintMediaBytes(rawBytes, ext, params.sharpLoader);
@@ -1698,126 +1897,223 @@ export async function runBookPublishSubcommand(
     pdfTargets.push({ format: 'landscape-pdf', trimPreset: 'us-letter-landscape', slug: 'landscape' });
   }
 
-  for (const target of pdfTargets) {
-    for (const vol of ir.volumes) {
-      const base = `book-${target.slug}-v${vol.volumeNumber}`;
-      const typPath = path.join(outDir, `${base}.typ`);
-      const pdfPath = path.join(outDir, `${base}.pdf`);
+  const volumeMediaRootDir = path.join(outDir, '.typst-vol-media');
+  const volumeMediaOverridesByVolNumber = new Map<number, ReadonlyMap<string, string>>();
+  const volumeMediaConcurrency = Math.min(
+    DEFAULT_LOCAL_MEDIA_STAGE_CONCURRENCY,
+    Math.max(1, options.mediaFetchConcurrency ?? DEFAULT_MEDIA_FETCH_CONCURRENCY)
+  );
 
-      const cliBinding = 'hardcover-casewrap-glossy' as const;
-      const cliPaperStock = '80lb-coated-white-color' as const;
-      const pass1Source = emitTypstVolumeFromIr(ir, vol, {
-        trimPreset: target.trimPreset,
-        binding: cliBinding,
-        paperStock: cliPaperStock,
-        resolveMediaPath,
+  const getVolumeMediaResolver = async (vol: BookIrVolume): Promise<(mediaFile: string) => string | null> => {
+    let overrides = volumeMediaOverridesByVolNumber.get(vol.volumeNumber);
+    if (!overrides) {
+      const plan = planVolumeImagePixelBudget({
+        vol,
+        gazetteer: ir.gazetteer,
+        isFirstVolume: vol.volumeNumber === 1,
+        isFinalVolume: vol.volumeNumber === vol.totalVolumes,
+        rootFrontispiece: ir.frontispiece,
         imageDimensionsByFile,
       });
-      await writeFile(typPath, pass1Source, 'utf8');
-
-      let pdfBytes: Buffer | undefined;
-      let inspectedPages = 0;
-
-      if (!useTwoPassRealTypst) {
-        await typstCompile({
-          typstBin,
-          inputPath: typPath,
-          outputPath: pdfPath,
-          rootDir: typstRootDir,
-        });
-        pdfBytes = await readFile(pdfPath);
-        inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
-      }
-
-      if (
-        runTwoPassFlow &&
-        (useTwoPassRealTypst || inspectedPages > 0 || options.typstIntrospect !== undefined)
-      ) {
-        let introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
-        if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
-          inspectedPages = introspected.totalPages;
-        }
-        let spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
-        let openerBudgetScaleByPersonId: Record<string, number> | undefined;
-        let openerRailBudgetScaleByPersonId: Record<string, number> | undefined;
-
-        for (
-          let healAttempt = 0;
-          healAttempt < 2 && (spilledCols.mainSpilledIds.length > 0 || spilledCols.railSpilledIds.length > 0);
-          healAttempt += 1
-        ) {
-          if (spilledCols.mainSpilledIds.length > 0) {
-            openerBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
-              spilledCols.mainSpilledIds,
-              openerBudgetScaleByPersonId
-            );
-          }
-          if (spilledCols.railSpilledIds.length > 0) {
-            openerRailBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
-              spilledCols.railSpilledIds,
-              openerRailBudgetScaleByPersonId
-            );
-          }
-          const healedPass1Source = emitTypstVolumeFromIr(ir, vol, {
-            trimPreset: target.trimPreset,
-            binding: cliBinding,
-            paperStock: cliPaperStock,
-            resolveMediaPath,
-            imageDimensionsByFile,
-            openerBudgetScaleByPersonId,
-            openerRailBudgetScaleByPersonId,
+      const builtOverrides = new Map<string, string>();
+      if (plan.targetMaxEdgeByFile.size > 0) {
+        const volDir = path.join(volumeMediaRootDir, `v${vol.volumeNumber}`);
+        const entries = [...plan.targetMaxEdgeByFile.entries()];
+        await runWithConcurrency(entries, volumeMediaConcurrency, async ([fileRef, targetEdge]) => {
+          const srcAbs = resolveLocalFileAbs(fileRef);
+          if (!srcAbs) return;
+          const rawBytes = new Uint8Array(await readFile(srcAbs));
+          const resized = await stageOptimizedPrintMediaBytes(rawBytes, path.extname(srcAbs), {
+            maxEdgePx: targetEdge,
+            sharpLoader: options.sharpLoader,
           });
-          await writeFile(typPath, healedPass1Source, 'utf8');
-          if (!useTwoPassRealTypst) {
-            await typstCompile({
-              typstBin,
-              inputPath: typPath,
-              outputPath: pdfPath,
-              rootDir: typstRootDir,
-            });
-            pdfBytes = await readFile(pdfPath);
-            inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+          if (!resized.downscaled && !resized.formatNormalized) {
+            return;
           }
-          introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+          const cleanRef = stripQueryAndHash(fileRef);
+          const safeRel = cleanRef.replace(/^\/+/, '');
+          const destRel = printStagedRelativePath(safeRel, resized.ext, resized.formatNormalized);
+          const destAbs = path.join(volDir, destRel);
+          await mkdir(path.dirname(destAbs), { recursive: true });
+          await writeFile(destAbs, resized.bytes);
+          const typstRel = `/${path.relative(typstRootDir, destAbs).replaceAll(path.sep, '/')}`;
+          builtOverrides.set(fileRef, typstRel);
+          builtOverrides.set(cleanRef, typstRel);
+        });
+      }
+      overrides = builtOverrides;
+      volumeMediaOverridesByVolNumber.set(vol.volumeNumber, overrides);
+    }
+    if (overrides.size === 0) {
+      return resolveMediaPath;
+    }
+    return (mediaFile: string): string | null => {
+      const trimmed = mediaFile?.trim();
+      if (!trimmed) return null;
+      const hit = overrides.get(trimmed) ?? overrides.get(stripQueryAndHash(trimmed));
+      return hit ?? resolveMediaPath(mediaFile);
+    };
+  };
+
+  try {
+    for (const target of pdfTargets) {
+      for (const vol of ir.volumes) {
+        const base = `book-${target.slug}-v${vol.volumeNumber}`;
+        const typPath = path.join(outDir, `${base}.typ`);
+        const pdfPath = path.join(outDir, `${base}.pdf`);
+        const resolveVolumeMediaPath = await getVolumeMediaResolver(vol);
+
+        const cliBinding = 'hardcover-casewrap-glossy' as const;
+        const cliPaperStock = '80lb-coated-white-color' as const;
+        const pass1Source = emitTypstVolumeFromIr(ir, vol, {
+          trimPreset: target.trimPreset,
+          binding: cliBinding,
+          paperStock: cliPaperStock,
+          resolveMediaPath: resolveVolumeMediaPath,
+          imageDimensionsByFile,
+        });
+        await writeFile(typPath, pass1Source, 'utf8');
+
+        let pdfBytes: Buffer | undefined;
+        let inspectedPages = 0;
+
+        if (!useTwoPassRealTypst) {
+          await typstCompile({
+            typstBin,
+            inputPath: typPath,
+            outputPath: pdfPath,
+            rootDir: typstRootDir,
+          });
+          pdfBytes = await readFile(pdfPath);
+          inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+        }
+
+        if (
+          runTwoPassFlow &&
+          (useTwoPassRealTypst || inspectedPages > 0 || options.typstIntrospect !== undefined)
+        ) {
+          let introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
           if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
             inspectedPages = introspected.totalPages;
           }
-          spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
-        }
+          let spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
+          let openerBudgetScaleByPersonId: Record<string, number> | undefined;
+          let openerRailBudgetScaleByPersonId: Record<string, number> | undefined;
 
-        const tailAdj = computeContinuationTailAdjustments(
-          introspected.layoutReport,
-          target.trimPreset,
-          inspectedPages > 0 ? inspectedPages : vol.estimatedPages
-        );
-        const contColBreakIndexByPersonId =
-          Object.keys(tailAdj.contColBreakIndexByPersonId).length > 0
-            ? tailAdj.contColBreakIndexByPersonId
-            : undefined;
-        const promotedFullWidthExhibitFigNumsByPersonId =
-          Object.keys(tailAdj.promotedFullWidthExhibitFigNumsByPersonId).length > 0
-            ? tailAdj.promotedFullWidthExhibitFigNumsByPersonId
-            : undefined;
-        const contBalancedTailStartIndexByPersonId =
-          Object.keys(tailAdj.contBalancedTailStartIndexByPersonId).length > 0
-            ? tailAdj.contBalancedTailStartIndexByPersonId
-            : undefined;
-        const contSplitLastParagraphByPersonId =
-          Object.keys(tailAdj.contSplitLastParagraphByPersonId).length > 0
-            ? tailAdj.contSplitLastParagraphByPersonId
-            : undefined;
-        if (
-          contColBreakIndexByPersonId ||
-          promotedFullWidthExhibitFigNumsByPersonId ||
-          contBalancedTailStartIndexByPersonId ||
-          contSplitLastParagraphByPersonId
-        ) {
-          const balancedPass1Source = emitTypstVolumeFromIr(ir, vol, {
+          for (
+            let healAttempt = 0;
+            healAttempt < 2 &&
+            (spilledCols.mainSpilledIds.length > 0 || spilledCols.railSpilledIds.length > 0);
+            healAttempt += 1
+          ) {
+            if (spilledCols.mainSpilledIds.length > 0) {
+              openerBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
+                spilledCols.mainSpilledIds,
+                openerBudgetScaleByPersonId
+              );
+            }
+            if (spilledCols.railSpilledIds.length > 0) {
+              openerRailBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
+                spilledCols.railSpilledIds,
+                openerRailBudgetScaleByPersonId
+              );
+            }
+            const healedPass1Source = emitTypstVolumeFromIr(ir, vol, {
+              trimPreset: target.trimPreset,
+              binding: cliBinding,
+              paperStock: cliPaperStock,
+              resolveMediaPath: resolveVolumeMediaPath,
+              imageDimensionsByFile,
+              openerBudgetScaleByPersonId,
+              openerRailBudgetScaleByPersonId,
+            });
+            await writeFile(typPath, healedPass1Source, 'utf8');
+            if (!useTwoPassRealTypst) {
+              await typstCompile({
+                typstBin,
+                inputPath: typPath,
+                outputPath: pdfPath,
+                rootDir: typstRootDir,
+              });
+              pdfBytes = await readFile(pdfPath);
+              inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+            }
+            introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+            if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
+              inspectedPages = introspected.totalPages;
+            }
+            spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
+          }
+
+          const tailAdj = computeContinuationTailAdjustments(
+            introspected.layoutReport,
+            target.trimPreset,
+            inspectedPages > 0 ? inspectedPages : vol.estimatedPages
+          );
+          const contColBreakIndexByPersonId =
+            Object.keys(tailAdj.contColBreakIndexByPersonId).length > 0
+              ? tailAdj.contColBreakIndexByPersonId
+              : undefined;
+          const promotedFullWidthExhibitFigNumsByPersonId =
+            Object.keys(tailAdj.promotedFullWidthExhibitFigNumsByPersonId).length > 0
+              ? tailAdj.promotedFullWidthExhibitFigNumsByPersonId
+              : undefined;
+          const contBalancedTailStartIndexByPersonId =
+            Object.keys(tailAdj.contBalancedTailStartIndexByPersonId).length > 0
+              ? tailAdj.contBalancedTailStartIndexByPersonId
+              : undefined;
+          const contSplitLastParagraphByPersonId =
+            Object.keys(tailAdj.contSplitLastParagraphByPersonId).length > 0
+              ? tailAdj.contSplitLastParagraphByPersonId
+              : undefined;
+          if (
+            contColBreakIndexByPersonId ||
+            promotedFullWidthExhibitFigNumsByPersonId ||
+            contBalancedTailStartIndexByPersonId ||
+            contSplitLastParagraphByPersonId
+          ) {
+            const balancedPass1Source = emitTypstVolumeFromIr(ir, vol, {
+              trimPreset: target.trimPreset,
+              binding: cliBinding,
+              paperStock: cliPaperStock,
+              resolveMediaPath: resolveVolumeMediaPath,
+              imageDimensionsByFile,
+              openerBudgetScaleByPersonId,
+              openerRailBudgetScaleByPersonId,
+              contColBreakIndexByPersonId,
+              promotedFullWidthExhibitFigNumsByPersonId,
+              contBalancedTailStartIndexByPersonId,
+              contSplitLastParagraphByPersonId,
+            });
+            await writeFile(typPath, balancedPass1Source, 'utf8');
+            if (!useTwoPassRealTypst) {
+              await typstCompile({
+                typstBin,
+                inputPath: typPath,
+                outputPath: pdfPath,
+                rootDir: typstRootDir,
+              });
+              pdfBytes = await readFile(pdfPath);
+              inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+            }
+            introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+            if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
+              inspectedPages = introspected.totalPages;
+            }
+          }
+
+          const normalized = normalizeBookPageCount(inspectedPages > 0 ? inspectedPages : vol.estimatedPages);
+          const pass2Source = emitTypstVolumeFromIr(ir, vol, {
             trimPreset: target.trimPreset,
             binding: cliBinding,
             paperStock: cliPaperStock,
-            resolveMediaPath,
+            actualPageCount: normalized.finalPages,
+            resolveMediaPath: resolveVolumeMediaPath,
             imageDimensionsByFile,
+            resolvedChartFolios: introspected.chartFolios,
+            resolvedPersonPages: introspected.personPages,
+            padLedgerPages: normalized.ledgerPages,
+            padEvenVerso: normalized.versoPad,
             openerBudgetScaleByPersonId,
             openerRailBudgetScaleByPersonId,
             contColBreakIndexByPersonId,
@@ -1825,164 +2121,135 @@ export async function runBookPublishSubcommand(
             contBalancedTailStartIndexByPersonId,
             contSplitLastParagraphByPersonId,
           });
-          await writeFile(typPath, balancedPass1Source, 'utf8');
-          if (!useTwoPassRealTypst) {
-            await typstCompile({
-              typstBin,
-              inputPath: typPath,
-              outputPath: pdfPath,
-              rootDir: typstRootDir,
-            });
-            pdfBytes = await readFile(pdfPath);
-            inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+          await writeFile(typPath, pass2Source, 'utf8');
+          await typstCompile({
+            typstBin,
+            inputPath: typPath,
+            outputPath: pdfPath,
+            rootDir: typstRootDir,
+          });
+          const rawPass2Bytes = new Uint8Array(await readFile(pdfPath));
+          if (useTwoPassRealTypst) {
+            const spec = BOOK_TRIM_PRESETS[target.trimPreset];
+            const bleedPt = inchesToPoints(INTERIOR_BLEED_IN);
+            const fullW = inchesToPoints(spec.trimWidthIn + 2 * INTERIOR_BLEED_IN);
+            const fullH = inchesToPoints(spec.trimHeightIn + 2 * INTERIOR_BLEED_IN);
+            const stampedBytes = stampPdfPrepressBoxes(
+              rawPass2Bytes,
+              { x0: 0, y0: 0, x1: fullW, y1: fullH },
+              { x0: bleedPt, y0: bleedPt, x1: fullW - bleedPt, y1: fullH - bleedPt }
+            );
+            await writeFile(pdfPath, stampedBytes);
+            pdfBytes = Buffer.from(stampedBytes);
+            inspectedPages = inspectPdfPrepress(stampedBytes).pageCount;
+          } else {
+            pdfBytes = Buffer.from(rawPass2Bytes);
+            inspectedPages = inspectPdfPrepress(rawPass2Bytes).pageCount;
           }
-          introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
-          if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
-            inspectedPages = introspected.totalPages;
+        }
+        if (!pdfBytes) {
+          pdfBytes = await readFile(pdfPath);
+        }
+
+        const finalPageCount = inspectedPages > 0 ? inspectedPages : vol.estimatedPages;
+        const finalPdfBytes = new Uint8Array(pdfBytes.buffer, pdfBytes.byteOffset, pdfBytes.byteLength);
+
+        if (useTwoPassRealTypst) {
+          const volRefs = collectVolumeReferencedImages(
+            vol,
+            ir.gazetteer,
+            vol.volumeNumber === 1,
+            ir.frontispiece
+          );
+          const expectedRasterImages = [...volRefs].filter(
+            (ref) => isRasterImageRef(ref) && resolveMediaPath(ref) !== null
+          ).length;
+          if (expectedRasterImages > 0) {
+            const pdfPrepress = inspectPdfPrepress(finalPdfBytes);
+            if (pdfPrepress.embeddedImageCount === 0) {
+              throw new CliValidationError(
+                `Refusing to publish pictureless interior PDF '${base}.pdf': volume ${vol.volumeNumber} staged ${expectedRasterImages} raster image(s), but the compiled PDF contains 0 embedded images.`
+              );
+            }
           }
         }
 
-        const normalized = normalizeBookPageCount(inspectedPages > 0 ? inspectedPages : vol.estimatedPages);
-        const pass2Source = emitTypstVolumeFromIr(ir, vol, {
+        compiledArtifacts.push({
+          artifactId: `${target.slug}-v${vol.volumeNumber}-interior`,
+          format: target.format,
+          kind: 'interior',
+          volumeNumber: vol.volumeNumber,
+          totalVolumes: vol.totalVolumes,
+          volumeTitle: vol.volumeTitle,
+          filename: `${base}.pdf`,
+          contentType: 'application/pdf',
+          pageCount: finalPageCount,
+          filePath: pdfPath,
+          byteLength: finalPdfBytes.byteLength,
+          sha256Hex: sha256HexOfBytes(finalPdfBytes),
+        });
+
+        const coverBase = `${base}-cover`;
+        const coverTypPath = path.join(outDir, `${coverBase}.typ`);
+        const coverPdfPath = path.join(outDir, `${coverBase}.pdf`);
+        const coverSource = emitTypstCoverFromIr(ir, vol, {
           trimPreset: target.trimPreset,
           binding: cliBinding,
           paperStock: cliPaperStock,
-          actualPageCount: normalized.finalPages,
-          resolveMediaPath,
-          imageDimensionsByFile,
-          resolvedChartFolios: introspected.chartFolios,
-          resolvedPersonPages: introspected.personPages,
-          padLedgerPages: normalized.ledgerPages,
-          padEvenVerso: normalized.versoPad,
-          openerBudgetScaleByPersonId,
-          openerRailBudgetScaleByPersonId,
-          contColBreakIndexByPersonId,
-          promotedFullWidthExhibitFigNumsByPersonId,
-          contBalancedTailStartIndexByPersonId,
-          contSplitLastParagraphByPersonId,
+          actualPageCount: finalPageCount,
         });
-        await writeFile(typPath, pass2Source, 'utf8');
+        await writeFile(coverTypPath, coverSource, 'utf8');
         await typstCompile({
           typstBin,
-          inputPath: typPath,
-          outputPath: pdfPath,
+          inputPath: coverTypPath,
+          outputPath: coverPdfPath,
           rootDir: typstRootDir,
         });
-        const rawPass2Bytes = new Uint8Array(await readFile(pdfPath));
+        let coverBytes = await readFile(coverPdfPath);
         if (useTwoPassRealTypst) {
-          const spec = BOOK_TRIM_PRESETS[target.trimPreset];
-          const bleedPt = inchesToPoints(INTERIOR_BLEED_IN);
-          const fullW = inchesToPoints(spec.trimWidthIn + 2 * INTERIOR_BLEED_IN);
-          const fullH = inchesToPoints(spec.trimHeightIn + 2 * INTERIOR_BLEED_IN);
-          const stampedBytes = stampPdfPrepressBoxes(
-            rawPass2Bytes,
-            { x0: 0, y0: 0, x1: fullW, y1: fullH },
-            { x0: bleedPt, y0: bleedPt, x1: fullW - bleedPt, y1: fullH - bleedPt }
+          const cDims = computeCoverDimensionsOffline({
+            trimPreset: target.trimPreset,
+            binding: cliBinding,
+            paperStock: cliPaperStock,
+            interiorPageCount: Math.max(24, Math.min(800, finalPageCount)),
+          });
+          const wrapPt = inchesToPoints(cDims.wrapAllowanceIn);
+          const stampedCover = stampPdfPrepressBoxes(
+            new Uint8Array(coverBytes),
+            { x0: 0, y0: 0, x1: cDims.totalWidthPt, y1: cDims.totalHeightPt },
+            {
+              x0: wrapPt,
+              y0: wrapPt,
+              x1: cDims.totalWidthPt - wrapPt,
+              y1: cDims.totalHeightPt - wrapPt,
+            }
           );
-          await writeFile(pdfPath, stampedBytes);
-          pdfBytes = Buffer.from(stampedBytes);
-          inspectedPages = inspectPdfPrepress(stampedBytes).pageCount;
-        } else {
-          pdfBytes = Buffer.from(rawPass2Bytes);
-          inspectedPages = inspectPdfPrepress(rawPass2Bytes).pageCount;
+          await writeFile(coverPdfPath, stampedCover);
+          coverBytes = Buffer.from(stampedCover);
         }
-      }
-      if (!pdfBytes) {
-        pdfBytes = await readFile(pdfPath);
-      }
-
-      const finalPageCount = inspectedPages > 0 ? inspectedPages : vol.estimatedPages;
-      const finalPdfBytes = new Uint8Array(pdfBytes.buffer, pdfBytes.byteOffset, pdfBytes.byteLength);
-
-      if (useTwoPassRealTypst) {
-        const volRefs = collectVolumeReferencedImages(
-          vol,
-          ir.gazetteer,
-          vol.volumeNumber === 1,
-          ir.frontispiece
+        const finalCoverBytes = new Uint8Array(
+          coverBytes.buffer,
+          coverBytes.byteOffset,
+          coverBytes.byteLength
         );
-        const expectedRasterImages = [...volRefs].filter(
-          (ref) => isRasterImageRef(ref) && resolveMediaPath(ref) !== null
-        ).length;
-        if (expectedRasterImages > 0) {
-          const pdfPrepress = inspectPdfPrepress(finalPdfBytes);
-          if (pdfPrepress.embeddedImageCount === 0) {
-            throw new CliValidationError(
-              `Refusing to publish pictureless interior PDF '${base}.pdf': volume ${vol.volumeNumber} staged ${expectedRasterImages} raster image(s), but the compiled PDF contains 0 embedded images.`
-            );
-          }
-        }
-      }
-
-      compiledArtifacts.push({
-        artifactId: `${target.slug}-v${vol.volumeNumber}-interior`,
-        format: target.format,
-        kind: 'interior',
-        volumeNumber: vol.volumeNumber,
-        totalVolumes: vol.totalVolumes,
-        volumeTitle: vol.volumeTitle,
-        filename: `${base}.pdf`,
-        contentType: 'application/pdf',
-        pageCount: finalPageCount,
-        filePath: pdfPath,
-        byteLength: finalPdfBytes.byteLength,
-        sha256Hex: sha256HexOfBytes(finalPdfBytes),
-      });
-
-      const coverBase = `${base}-cover`;
-      const coverTypPath = path.join(outDir, `${coverBase}.typ`);
-      const coverPdfPath = path.join(outDir, `${coverBase}.pdf`);
-      const coverSource = emitTypstCoverFromIr(ir, vol, {
-        trimPreset: target.trimPreset,
-        binding: cliBinding,
-        paperStock: cliPaperStock,
-        actualPageCount: finalPageCount,
-      });
-      await writeFile(coverTypPath, coverSource, 'utf8');
-      await typstCompile({
-        typstBin,
-        inputPath: coverTypPath,
-        outputPath: coverPdfPath,
-        rootDir: typstRootDir,
-      });
-      let coverBytes = await readFile(coverPdfPath);
-      if (useTwoPassRealTypst) {
-        const cDims = computeCoverDimensionsOffline({
-          trimPreset: target.trimPreset,
-          binding: cliBinding,
-          paperStock: cliPaperStock,
-          interiorPageCount: Math.max(24, Math.min(800, finalPageCount)),
+        compiledArtifacts.push({
+          artifactId: `${target.slug}-v${vol.volumeNumber}-cover`,
+          format: target.format,
+          kind: 'cover',
+          volumeNumber: vol.volumeNumber,
+          totalVolumes: vol.totalVolumes,
+          volumeTitle: vol.volumeTitle,
+          filename: `${coverBase}.pdf`,
+          contentType: 'application/pdf',
+          pageCount: 1,
+          filePath: coverPdfPath,
+          byteLength: finalCoverBytes.byteLength,
+          sha256Hex: sha256HexOfBytes(finalCoverBytes),
         });
-        const wrapPt = inchesToPoints(cDims.wrapAllowanceIn);
-        const stampedCover = stampPdfPrepressBoxes(
-          new Uint8Array(coverBytes),
-          { x0: 0, y0: 0, x1: cDims.totalWidthPt, y1: cDims.totalHeightPt },
-          {
-            x0: wrapPt,
-            y0: wrapPt,
-            x1: cDims.totalWidthPt - wrapPt,
-            y1: cDims.totalHeightPt - wrapPt,
-          }
-        );
-        await writeFile(coverPdfPath, stampedCover);
-        coverBytes = Buffer.from(stampedCover);
       }
-      const finalCoverBytes = new Uint8Array(coverBytes.buffer, coverBytes.byteOffset, coverBytes.byteLength);
-      compiledArtifacts.push({
-        artifactId: `${target.slug}-v${vol.volumeNumber}-cover`,
-        format: target.format,
-        kind: 'cover',
-        volumeNumber: vol.volumeNumber,
-        totalVolumes: vol.totalVolumes,
-        volumeTitle: vol.volumeTitle,
-        filename: `${coverBase}.pdf`,
-        contentType: 'application/pdf',
-        pageCount: 1,
-        filePath: coverPdfPath,
-        byteLength: finalCoverBytes.byteLength,
-        sha256Hex: sha256HexOfBytes(finalCoverBytes),
-      });
     }
+  } finally {
+    await rm(volumeMediaRootDir, { recursive: true, force: true }).catch(() => undefined);
   }
 
   let epubTotalVolumes: number | undefined;

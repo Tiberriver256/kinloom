@@ -2,11 +2,13 @@ import type { BookIrChapter, BookIrPersonDossier, MediaItem } from '@kinloom/cor
 import { describe, expect, it } from 'vitest';
 import {
   attachFigCalloutToHtml,
+  countDossierUniqueImages,
+  DEFAULT_MAX_IMAGES_PER_VOLUME,
   parseHtmlInlineRuns,
   resolveBookDigitalArchive,
   selectFrontispieceFromMediaPool,
 } from './irHelpers.js';
-import { partitionChaptersIntoVolumes } from './volumePartitioner.js';
+import { assembleBookIrVolumesAndResult, partitionChaptersIntoVolumes } from './volumePartitioner.js';
 
 function makeStubDossier(
   id: string,
@@ -191,6 +193,165 @@ describe('irCompiler extracted stage modules', () => {
     for (const vol of volumes) {
       const nums = vol.chapters.flatMap((c) => c.people.map((p) => p.dossierNumber));
       expect(nums).toEqual(nums.map((_, idx) => idx + 1));
+    }
+  });
+
+  it('countDossierUniqueImages deduplicates image refs and assembleBookIrVolumesAndResult enforces NGSQ image cap and back-matter reservation', () => {
+    const sample = {
+      ...makeStubDossier('p-1', 'Sidney Jones', 120),
+      portraitFile: '/media/portrait.jpg',
+      inlineExhibits: [
+        {
+          figNum: 1,
+          mediaId: 'm-1',
+          file: '/media/portrait.jpg',
+          placement: 'opener-main' as const,
+          layout: 'landscape-card' as const,
+          aspectRatio: 1.33,
+          footnoteNums: [],
+          provenanceLine: '',
+          caption: '',
+        },
+        {
+          figNum: 2,
+          mediaId: 'm-2',
+          file: '/media/exhibit.jpg',
+          placement: 'continuation' as const,
+          layout: 'landscape-card' as const,
+          aspectRatio: 1.33,
+          footnoteNums: [],
+          provenanceLine: '',
+          caption: '',
+        },
+      ],
+      personExhibitionPlates: [
+        {
+          plateNumber: 1,
+          mediaId: 'm-3',
+          file: '/media/plate.jpg',
+          title: 'Plate 1',
+          context: '',
+          metaLine: '',
+          rightsLine: '',
+        },
+      ],
+    };
+    expect(countDossierUniqueImages(sample)).toBe(3);
+
+    // Create 4 dossiers whose unique image counts exceed DEFAULT_MAX_IMAGES_PER_VOLUME (450) when combined
+    const makeImageHeavyDossier = (id: string, name: string, count: number): BookIrPersonDossier => ({
+      ...makeStubDossier(id, name, 100),
+      personExhibitionPlates: Array.from({ length: count }, (_, idx) => ({
+        plateNumber: idx + 1,
+        mediaId: `m-${id}-${idx}`,
+        file: `/media/${id}-${idx}.jpg`,
+        title: `Plate ${idx + 1}`,
+        context: '',
+        metaLine: '',
+        rightsLine: '',
+      })),
+    });
+
+    const d1 = makeImageHeavyDossier('p-1', 'Sidney Jones', 200);
+    const d2 = makeImageHeavyDossier('p-2', 'Alex Garcia', 200);
+    const d3 = makeImageHeavyDossier('p-3', 'Zhang Wei', 200);
+    const chapters: BookIrChapter[] = [
+      {
+        id: 'ch-1',
+        number: 1,
+        romanNumeral: 'I',
+        title: 'Modern Generation',
+        subtitle: 'Synthetic photo-heavy NGSQ test',
+        sectionKind: 'descendant',
+        yearSpan: '1900–2000',
+        people: [d1, d2, d3],
+      },
+    ];
+    const emptyVisuals = {
+      timelineSvgByTrim: {},
+      pedigreePlatesByTrim: {},
+      migrationAtlasByTrim: {},
+      indexEntries: [],
+    };
+    const fakeCtx = {
+      siteConfig: {
+        site: { title: 'Synthetic Archive', familyName: 'Garcia' },
+        book: { volumes: { targetPagesPortrait: 320, maxPagesPortrait: 400 } },
+      },
+      opts: {},
+      edition: 'public',
+      digitalArchive: undefined,
+      generatedAt: '2026-12-24T00:00:00Z',
+      editionYear: 2026,
+      compiledDateLabel: 'December 24, 2026',
+      prepared: {
+        redacted: true,
+        familyName: 'Garcia',
+        title: 'Synthetic Archive',
+        subtitle: 'NGSQ test',
+        scopedPeople: [],
+        livingScopedPeople: [],
+        scopedPersonIds: new Set<string>(),
+        personById: new Map(),
+        scopedEvents: [],
+        scopedMedia: [],
+      },
+      contentHash: 'hash',
+      totalGenerations: 1,
+      parentsOf: new Map(),
+      spousesOf: new Map(),
+      spousePairs: new Set<string>(),
+      childrenOf: new Map(),
+      sequencingStrategy: 'ngsq-modern-v2',
+      numberingSystem: 'ngsq-v2',
+      ngsqResult: {
+        strategy: 'ngsq-modern-v2',
+        numberingSystem: 'ngsq-v2',
+        edition: 'public',
+        editionYear: 2026,
+        isContinuation: false,
+        nextVolumeNumberStart: 1,
+        focalAnchor: null,
+        sections: [],
+        listedMembers: [],
+        registerByPersonId: new Map(),
+        statusByPersonId: new Map(),
+        listedUnderByPersonId: new Map(),
+        generationByPersonId: new Map(),
+        spousePairs: new Set<string>(),
+        highestSpouseSuffixByPersonId: new Map(),
+        sequences: {},
+        aliases: {},
+        renumberedCount: 0,
+      },
+      gazetteerPlaces: [],
+      frontispiece: undefined,
+      selectVolumeFrontispiece: () => undefined,
+      allPhotoPlatesBackwardCompat: [],
+    } as unknown as Parameters<typeof assembleBookIrVolumesAndResult>[0];
+
+    const backMatter = {
+      galleryPlates: [],
+      endnotes: [],
+      validSourceCount: 0,
+      spanEarliest: 1900,
+      latestYear: 2000,
+      livingLedger: undefined,
+      buildVisualsForScope: () => emptyVisuals,
+      fullScopeVisuals: emptyVisuals,
+      overview: undefined,
+      preface: undefined,
+      gazetteer: [],
+    } as unknown as Parameters<typeof assembleBookIrVolumesAndResult>[3];
+
+    const ir = assembleBookIrVolumesAndResult(fakeCtx, chapters, new Map(), backMatter);
+    expect(DEFAULT_MAX_IMAGES_PER_VOLUME).toBe(450);
+    expect(ir.volumes.length).toBe(2);
+    for (const vol of ir.volumes) {
+      const volImages = vol.chapters
+        .flatMap((c) => c.people)
+        .reduce((sum, p) => sum + countDossierUniqueImages(p), 0);
+      expect(volImages).toBeLessThanOrEqual(DEFAULT_MAX_IMAGES_PER_VOLUME);
     }
   });
 });

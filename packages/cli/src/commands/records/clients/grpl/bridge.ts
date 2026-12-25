@@ -15,7 +15,6 @@ import {
   parseBridgePageState,
   probeCdpBridge,
   readBridgeMetadataFile,
-  resolveBridgeLockPathForDir,
   resolveBridgeMetadataPathForDir,
   resolveBridgeSocketPathForDir,
   resolveCdpBridgeCliEntry,
@@ -69,10 +68,6 @@ export function resolveGrplBridgeSocketPath(
 
 export function resolveGrplBridgeMetadataPath(env: NodeJS.ProcessEnv): string {
   return resolveBridgeMetadataPathForDir(resolveGrplConfigDir(env));
-}
-
-export function resolveGrplBridgeLockPath(env: NodeJS.ProcessEnv): string {
-  return resolveBridgeLockPathForDir(resolveGrplConfigDir(env));
 }
 
 export function isGrplBridgeDisabled(env: NodeJS.ProcessEnv): boolean {

@@ -1,8 +1,9 @@
 import type { Person } from '@kinloom/core';
-import type {
-  KinshipLoomLabelPlacement,
-  KinshipLoomNode,
-  KinshipLoomSpotlight,
+import {
+  type KinshipLoomLabelPlacement,
+  type KinshipLoomNode,
+  type KinshipLoomSpotlight,
+  spatialCellKey,
 } from '../../lib/tree/kinshipLoomModel.js';
 import type { ArchivalTreeModel } from '../../lib/tree/types.js';
 import {
@@ -32,10 +33,6 @@ const LOOM_DOT_GRID_CELL_SIZE = 48;
 const LOOM_BOX_GRID_CELL_WIDTH = 128;
 const LOOM_BOX_GRID_CELL_HEIGHT = 32;
 const LOOM_RECT_OVERLAP_PAD_Y = 2;
-const SMI_CELL_MIN = -16_384;
-const SMI_CELL_MAX = 16_383;
-const SPATIAL_GRID_KEY_OFFSET = 33_554_432;
-const SPATIAL_GRID_KEY_STRIDE = 67_108_864;
 
 const RESTING_DY_UP_FIRST: readonly number[] = [-22, 22, -44, 44, -66, 66, 0];
 const RESTING_DY_DOWN_FIRST: readonly number[] = [22, -22, 44, -44, 66, -66, 0];
@@ -60,18 +57,11 @@ interface LabelCandidate {
 
 export interface LoomDotSpatialIndex {
   readonly cellSize: number;
-  readonly cells: ReadonlyMap<number, readonly KinshipLoomNode[]>;
-}
-
-function spatialCellKey(cx: number, cy: number): number {
-  if (cx >= SMI_CELL_MIN && cx <= SMI_CELL_MAX && cy >= SMI_CELL_MIN && cy <= SMI_CELL_MAX) {
-    return ((cx - SMI_CELL_MIN) << 15) | (cy - SMI_CELL_MIN);
-  }
-  return (cx + SPATIAL_GRID_KEY_OFFSET) * SPATIAL_GRID_KEY_STRIDE + (cy + SPATIAL_GRID_KEY_OFFSET);
+  readonly cells: ReadonlyMap<number | string, readonly KinshipLoomNode[]>;
 }
 
 export function buildLoomDotSpatialIndex(nodes: readonly KinshipLoomNode[]): LoomDotSpatialIndex {
-  const cells = new Map<number, KinshipLoomNode[]>();
+  const cells = new Map<number | string, KinshipLoomNode[]>();
   for (const node of nodes) {
     const cx = Math.floor(node.x / LOOM_DOT_GRID_CELL_SIZE);
     const cy = Math.floor(node.y / LOOM_DOT_GRID_CELL_SIZE);
@@ -91,7 +81,7 @@ function rectsOverlapCoords(a: RectBox, x0: number, y0: number, x1: number, y1: 
 }
 
 class RectBoxSpatialGrid {
-  private readonly cells = new Map<number, RectBox[]>();
+  private readonly cells = new Map<number | string, RectBox[]>();
 
   insert(box: RectBox): void {
     const minCx = Math.floor(box.x0 / LOOM_BOX_GRID_CELL_WIDTH);

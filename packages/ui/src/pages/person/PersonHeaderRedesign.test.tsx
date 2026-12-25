@@ -644,6 +644,9 @@ describe('Round 2 A+C Hybrid PersonPage header sheets, action strip, jump bar, a
     expect(guestEl.querySelector('.person-pronunciation-row')).toBeNull();
     expect(guestEl.querySelector('.person-header .person-header-controls .person-action-strip')).toBeNull();
     expect(guestEl.querySelector('.person-branch-badge')?.textContent).toBe('Alder Line (1615–1985)');
+    expect(guestEl.querySelector('[data-testid="person-print-pronunciation"]')?.textContent).toContain(
+      'AWL-der'
+    );
 
     const speakerBtn = guestEl.querySelector<HTMLButtonElement>(
       'button[aria-label="Pronunciation for Alex Alder"]'

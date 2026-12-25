@@ -667,11 +667,11 @@ function emitTypstPreamble(
 #let cont-banner-state = state("kinloom-cont-banner", none)
 #let set-sec(title) = {
   sec-state.update(title)
-  [#metadata(title) <kinloom-page-sec>]
+  [#metadata(("sec", title)) <kin-pmeta>]
 }
 #let set-reg(reg) = {
   reg-state.update(reg)
-  [#metadata(reg) <kinloom-reg-num>]
+  [#metadata(("reg", reg)) <kin-pmeta>]
 }
 
 #let kin-middot = context { let tr = text.tracking; box(inset: (x: 0.14em + tr))[#text(style: "normal", tracking: 0pt)[·]] }
@@ -690,17 +690,75 @@ function emitTypstPreamble(
 ]
 
 #let recto-break() = {
-  [#metadata(none) <kinloom-pre-recto>]
+  [#metadata(("pre", none)) <kin-pmeta>]
   pagebreak(to: "odd")
-  [#metadata(none) <kinloom-post-recto>]
+  [#metadata(("post", none)) <kin-pmeta>]
 }
 
-#let is-auto-blank-verso(p) = {
-  if not calc.even(p) { return false }
-  let prev-marks = query(<kinloom-pre-recto>).filter(m => m.location().page() == p - 1)
-  if prev-marks.len() == 0 { return false }
-  let next-marks = query(<kinloom-post-recto>).filter(m => m.location().page() == p + 1)
-  next-marks.len() > 0
+#let kin-pmeta-scan(p, want-verso: true) = {
+  let all = query(<kin-pmeta>)
+  let n = all.len()
+  let check-verso = want-verso and calc.even(p)
+  let target-lo = if check-verso { p - 1 } else { p }
+  let target-hi = if check-verso { p + 1 } else { p }
+  let lo = 0
+  let hi = n
+  while lo < hi {
+    let mid = calc.quo(lo + hi, 2)
+    if all.at(mid).location().page() < target-lo {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  let blind = false
+  let drop = false
+  let opener = false
+  let pre-prev = false
+  let post-next = false
+  let cont-first = none
+  let reg-first = none
+  let reg-last = none
+  let sec-first = none
+  let i = lo
+  while i < n {
+    let el = all.at(i)
+    let pg = el.location().page()
+    if pg > target-hi { break }
+    let v = el.value
+    let k = v.at(0)
+    if pg == p {
+      if k == "blind" {
+        blind = true
+      } else if k == "drop" {
+        drop = true
+      } else if k == "opener" {
+        opener = true
+      } else if k == "cont" and cont-first == none {
+        cont-first = v.at(1)
+      } else if k == "reg" and v.at(1) != "" {
+        if reg-first == none { reg-first = v.at(1) }
+        reg-last = v.at(1)
+      } else if k == "sec" and sec-first == none {
+        sec-first = v.at(1)
+      }
+    } else if pg == p - 1 and k == "pre" {
+      pre-prev = true
+    } else if pg == p + 1 and k == "post" {
+      post-next = true
+    }
+    i += 1
+  }
+  (
+    auto-blank: check-verso and pre-prev and post-next,
+    blind: blind,
+    drop: drop,
+    opener: opener,
+    cont: cont-first,
+    reg-first: reg-first,
+    reg-last: reg-last,
+    sec: sec-first,
+  )
 }
 
 #let conf-pill(tier, lbl) = {
@@ -2082,28 +2140,22 @@ function emitTypstPreamble(
   footer-descent: 0.22in,
   header: context {
     let p = here().page()
-    if is-auto-blank-verso(p) { return }
-    let blind-here = query(<kinloom-blind-page>).filter(m => m.location().page() == p)
-    if blind-here.len() > 0 { return }
-    let drop-here = query(<kinloom-drop-page>).filter(m => m.location().page() == p)
-    if drop-here.len() > 0 { return }
+    let pm = kin-pmeta-scan(p)
+    if pm.auto-blank or pm.blind or pm.drop { return }
     let mode = mode-state.at(here())
     if mode == "blind" { return }
-    let is-opener = query(<kinloom-opener-page>).filter(m => m.location().page() == p).len() > 0
-    let cont-starts = query(<kinloom-cont-banner-start>).filter(m => m.location().page() == p)
-    let active-cont = if is-opener {
+    let active-cont = if pm.opener {
       none
-    } else if cont-starts.len() > 0 {
-      cont-starts.first().value
+    } else if pm.cont != none {
+      pm.cont
     } else {
       cont-banner-state.at(here())
     }
     let clean-reg(v) = v.trim("#", at: start)
-    let page-regs = query(<kinloom-reg-num>).filter(m => m.location().page() == p and m.value != "")
     let cur-reg = reg-state.at(here())
-    let reg-range = if page-regs.len() > 0 {
-      let r-first = clean-reg(page-regs.first().value)
-      let r-last = clean-reg(page-regs.last().value)
+    let reg-range = if pm.reg-first != none {
+      let r-first = clean-reg(pm.reg-first)
+      let r-last = clean-reg(pm.reg-last)
       if r-first == r-last { r-first } else { r-first + " – " + r-last }
     } else if cur-reg != "" and here().page-numbering() == "1" {
       clean-reg(cur-reg)
@@ -2140,8 +2192,7 @@ function emitTypstPreamble(
       ]
       return
     }
-    let here-marks = query(<kinloom-page-sec>).filter(m => m.location().page() == p)
-    let sec = if here-marks.len() > 0 { here-marks.first().value } else { sec-state.at(here()) }
+    let sec = if pm.sec != none { pm.sec } else { sec-state.at(here()) }
     set par(justify: false, first-line-indent: 0pt, leading: 0.36em)
     set text(font: serif-font, size: 7.4pt, fill: muted, tracking: 0.12em, hyphenate: false)
     align(bottom)[
@@ -2177,17 +2228,15 @@ function emitTypstPreamble(
   },
   footer: context {
     let p = here().page()
-    if is-auto-blank-verso(p) { return }
-    let blind-here = query(<kinloom-blind-page>).filter(m => m.location().page() == p)
-    if blind-here.len() > 0 { return }
+    let pm = kin-pmeta-scan(p)
+    if pm.auto-blank or pm.blind { return }
     let mode = mode-state.at(here())
     if mode == "blind" { return }
     let pg = counter(page).get().first()
     let fmt = here().page-numbering()
     let disp = if fmt != none { numbering(fmt, pg) } else { str(pg) }
-    let drop-here = query(<kinloom-drop-page>).filter(m => m.location().page() == p)
     set text(font: serif-font, size: 8.8pt, fill: muted)
-    if drop-here.len() > 0 {
+    if pm.drop {
       align(center)[#disp]
     } else if calc.odd(p) {
       align(right)[#disp]
@@ -2558,7 +2607,7 @@ function emitFrontMatter(
   const { mainTitle, volumeSubtitle } = resolveVolumeDisplayTitle(ir, volume);
 
   // p. i (Recto): Half-Title — blind folio, no running head
-  lines.push(`#metadata(none) <kinloom-blind-page>`);
+  lines.push(`#metadata(("blind", none)) <kin-pmeta>`);
   lines.push(`#pad(top: ${layout.isCompactHeight ? '1.35in' : '1.95in'})[`);
   lines.push(`  #align(center)[`);
   lines.push(
@@ -2581,7 +2630,7 @@ function emitFrontMatter(
   lines.push(`#pagebreak()`);
 
   // p. ii (Verso): Frontispiece (tight museum mat) or clean blind verso so Title Page lands on Recto p. iii
-  lines.push(`#metadata(none) <kinloom-blind-page>`);
+  lines.push(`#metadata(("blind", none)) <kin-pmeta>`);
   const fp = volume.frontispiece ?? ir.frontispiece;
   const resolvedFpPath = fp && options.resolveMediaPath ? options.resolveMediaPath(fp.file) : null;
   if (fp && resolvedFpPath) {
@@ -2642,7 +2691,7 @@ function emitFrontMatter(
   lines.push(`#pagebreak()`);
 
   // p. iii (Recto): Full Title Page — double mitered archival frame, 2-arg row alignment, blind folio
-  lines.push(`#metadata(none) <kinloom-blind-page>`);
+  lines.push(`#metadata(("blind", none)) <kin-pmeta>`);
   lines.push(`#box(width: 100%, height: 100%, stroke: 0.8pt + rule, inset: 5pt)[`);
   lines.push(
     `  #box(width: 100%, height: 100%, stroke: 0.5pt + gold, inset: (x: ${layout.isNarrowPortrait ? '0.38in' : '0.72in'}, y: ${layout.isCompactHeight ? '0.42in' : '0.64in'}))[`
@@ -2700,7 +2749,7 @@ function emitFrontMatter(
   lines.push(`#pagebreak()`);
 
   // p. iv (Verso): Copyright, Imprint & Privacy Notice — blind folio
-  lines.push(`#metadata(none) <kinloom-blind-page>`);
+  lines.push(`#metadata(("blind", none)) <kin-pmeta>`);
   lines.push(`#metadata((kind: "page-section", section: "copyright")) <kinloom-layout-probe>`);
   lines.push(`#align(left + bottom)[`);
   lines.push(`  #block(width: ${layout.isNarrowPortrait ? '100%' : '82%'}, below: 0.25in)[`);
@@ -2750,7 +2799,7 @@ function emitFrontMatter(
   // Optional p. v (Recto): Dedication — NO "Dedication" heading (CMOS 1.36), blind folio
   if (ir.dedication?.trim()) {
     lines.push(`#recto-break()`);
-    lines.push(`#metadata(none) <kinloom-blind-page>`);
+    lines.push(`#metadata(("blind", none)) <kin-pmeta>`);
     lines.push(`#align(center + horizon)[`);
     lines.push(`  #block(width: 72%)[`);
     lines.push(`    #orn-diamond-rule()`);
@@ -2766,7 +2815,7 @@ function emitFrontMatter(
 
   // Table of Contents (Recto, centered Roman drop folio)
   lines.push(`#recto-break()`);
-  lines.push(`#metadata(none) <kinloom-drop-page>`);
+  lines.push(`#metadata(("drop", none)) <kin-pmeta>`);
   lines.push(`#set-sec("Contents")`);
   lines.push(
     `#section-header([Table of Contents], subtitle-txt: [Chapters, ancestor charts, and archival reference matter], outlined: true)`
@@ -2877,7 +2926,7 @@ function emitFrontMatter(
   if (ir.preface) {
     const pf = ir.preface;
     lines.push(`#pagebreak()`);
-    lines.push(`#metadata(none) <kinloom-drop-page>`);
+    lines.push(`#metadata(("drop", none)) <kin-pmeta>`);
     lines.push(`#metadata(none) <sec-preface>`);
     lines.push(`#set-sec("Archival Preface")`);
     lines.push(`#section-header([${escapeTypst(pf.heading)}], subtitle-txt: [${escapeTypst(pf.subtitle)}])`);
@@ -2955,7 +3004,7 @@ function emitFrontMatter(
     const ov = ir.overview;
     const milestones = ov.milestonesByTrim[layout.preset] ?? [];
     lines.push(`#pagebreak()`);
-    lines.push(`#metadata(none) <kinloom-drop-page>`);
+    lines.push(`#metadata(("drop", none)) <kin-pmeta>`);
     lines.push(`#metadata(none) <sec-overview>`);
     lines.push(`#set-sec("Family Overview")`);
     const ovSubtitle =
@@ -3013,7 +3062,7 @@ function emitFrontMatter(
       const isOpener = idx === 0;
       lines.push(`#pagebreak()`);
       if (isOpener) {
-        lines.push(`#metadata(none) <kinloom-drop-page>`);
+        lines.push(`#metadata(("drop", none)) <kin-pmeta>`);
         lines.push(`#metadata(none) <sec-pedigree>`);
       }
       lines.push(`#set-sec("Ancestor Pedigree Charts")`);
@@ -3113,7 +3162,7 @@ function emitQuickFinderSpread(
 
   // Continuous 2-page flow (Recto -> Verso) with no artificial hard break after Parents/Focal Couple
   out.push(`#recto-break()`);
-  out.push(`#metadata(none) <kinloom-drop-page>`);
+  out.push(`#metadata(("drop", none)) <kin-pmeta>`);
   out.push(`#metadata(none) <sec-quick-finder>`);
   out.push(
     `#metadata((kind: "page-section", section: "quick-finder", id: "sec-quick-finder")) <kinloom-layout-probe>`
@@ -3478,7 +3527,7 @@ function emitExhibitionPlatesPagesTypst(
       `#metadata((kind: "page-section", section: "plates", id: "${escapeTypstString(anchorLabel ?? sectionTitle)}")) <kinloom-layout-probe>`
     );
     if (isFirst) {
-      lines.push(`#metadata(none) <kinloom-drop-page>`);
+      lines.push(`#metadata(("drop", none)) <kin-pmeta>`);
       if (anchorLabel) {
         lines.push(`#metadata(none) <${anchorLabel}>`);
       }
@@ -4878,7 +4927,7 @@ function emitPersonDossier(
 
   // Start dossier on its own archival page
   parts.push(`#pagebreak(weak: true)`);
-  parts.push(`#metadata(none) <kinloom-opener-page>`);
+  parts.push(`#metadata(("opener", none)) <kin-pmeta>`);
   parts.push(`#set-sec("${escapeTypstString(chapterTitle)}")`);
   if (displayReg) {
     parts.push(`#set-reg("${escapeTypstString(displayReg)}")`);
@@ -5434,7 +5483,7 @@ function emitPersonDossier(
     parts.push(`#pagebreak()`);
     parts.push(`#set-sec("${escapeTypstString(`${dossier.displayName} (continued)`)}")`);
     parts.push(`#cont-banner-state.update(${contBannerExpr})`);
-    parts.push(`#metadata(${contBannerExpr}) <kinloom-cont-banner-start>`);
+    parts.push(`#metadata(("cont", ${contBannerExpr})) <kin-pmeta>`);
 
     if (continuationBlocks.length > 0 || finalContExhibits.length > 0) {
       const isSingleFullWidthExhibitOnly = continuationBlocks.length === 0 && finalContExhibits.length === 1;
@@ -5965,7 +6014,7 @@ function emitChapter(
   } else {
     parts.push(`#recto-break()`);
   }
-  parts.push(`#metadata(none) <kinloom-blind-page>`);
+  parts.push(`#metadata(("blind", none)) <kin-pmeta>`);
   parts.push(`#metadata(none) <${chLbl}>`);
   parts.push(
     `#metadata((kind: "page-section", section: "chapter-opener", id: "${escapeTypstString(chLbl)}")) <kinloom-layout-probe>`
@@ -6417,7 +6466,7 @@ function emitBackMatter(
     parts.push(
       `#metadata((kind: "page-section", section: "gazetteer", cols: ${layout.gazetteerCols})) <kinloom-layout-probe>`
     );
-    parts.push(`#metadata(none) <kinloom-drop-page>`);
+    parts.push(`#metadata(("drop", none)) <kin-pmeta>`);
     parts.push(`#metadata(none) <sec-gazetteer>`);
     parts.push(`#set-sec("Place Gazetteer")`);
     parts.push(`#cont-banner-state.update((kind: "section", title: "Historical Place Gazetteer", meta: ""))`);
@@ -6439,7 +6488,7 @@ function emitBackMatter(
   if (isFinalVolume && atlas && atlas.stopCount > 0 && atlas.svg.length > 0) {
     parts.push(emitSectionPageStart());
     parts.push(`#metadata((kind: "page-section", section: "atlas")) <kinloom-layout-probe>`);
-    parts.push(`#metadata(none) <kinloom-drop-page>`);
+    parts.push(`#metadata(("drop", none)) <kin-pmeta>`);
     parts.push(`#metadata(none) <sec-atlas>`);
     parts.push(`#set-sec("Migration Atlas")`);
     const maxAtlasSvgHeightPt = Math.max(
@@ -6479,7 +6528,7 @@ function emitBackMatter(
     parts.push(
       `#metadata((kind: "page-section", section: "endnotes", cols: ${layout.endnoteCols})) <kinloom-layout-probe>`
     );
-    parts.push(`#metadata(none) <kinloom-drop-page>`);
+    parts.push(`#metadata(("drop", none)) <kin-pmeta>`);
     parts.push(`#metadata(none) <sec-endnotes>`);
     parts.push(`#set-sec("Source Endnotes")`);
     parts.push(
@@ -6556,7 +6605,7 @@ function emitBackMatter(
     parts.push(
       `#metadata((kind: "page-section", section: "living-ledger", cols: ${livingCols})) <kinloom-layout-probe>`
     );
-    parts.push(`#metadata(none) <kinloom-drop-page>`);
+    parts.push(`#metadata(("drop", none)) <kin-pmeta>`);
     parts.push(`#metadata(none) <sec-living-connections>`);
     parts.push(`#set-sec("Living Family Connections")`);
     parts.push(`#cont-banner-state.update((kind: "section", title: "Living Family Connections", meta: ""))`);
@@ -6693,7 +6742,7 @@ function emitBackMatter(
     parts.push(
       `#metadata((kind: "page-section", section: "index", cols: ${layout.indexCols})) <kinloom-layout-probe>`
     );
-    parts.push(`#metadata(none) <kinloom-drop-page>`);
+    parts.push(`#metadata(("drop", none)) <kin-pmeta>`);
     parts.push(`#metadata(none) <sec-index>`);
     parts.push(`#set-sec("Index")`);
     parts.push(`#cont-banner-state.update((kind: "section", title: "Surname & Place Index", meta: ""))`);
@@ -6755,7 +6804,7 @@ function emitBackMatter(
   } else if (!isFinalVolume && volume.totalVolumes > 1 && ir.endnotes.length > 0) {
     const finalVolRoman = formatVolumeRoman(volume.totalVolumes);
     parts.push(emitSectionPageStart());
-    parts.push(`#metadata(none) <kinloom-drop-page>`);
+    parts.push(`#metadata(("drop", none)) <kin-pmeta>`);
     parts.push(`#metadata(none) <sec-endnotes-ref>`);
     parts.push(`#set-sec("Source Endnotes")`);
     parts.push(
@@ -6777,7 +6826,7 @@ function emitBackMatter(
 
   parts.push(emitSectionPageStart());
   parts.push(`#metadata((kind: "page-section", section: "colophon")) <kinloom-layout-probe>`);
-  parts.push(`#metadata(none) <kinloom-blind-page>`);
+  parts.push(`#metadata(("blind", none)) <kin-pmeta>`);
   parts.push(`#metadata(none) <sec-colophon>`);
   parts.push(`#place(hide(heading(level: 1, outlined: true)[Colophon]))`);
   parts.push(
@@ -6862,7 +6911,7 @@ function emitBackMatter(
   parts.push(`  if calc.odd(end-p) [`);
   parts.push(`    #pagebreak()`);
   parts.push(`    #metadata((kind: "page-section", section: "verso-pad")) <kinloom-layout-probe>`);
-  parts.push(`    #metadata(none) <kinloom-blind-page>`);
+  parts.push(`    #metadata(("blind", none)) <kin-pmeta>`);
   parts.push(`    #v(1pt)`);
   parts.push(`  ]`);
   parts.push(`}`);

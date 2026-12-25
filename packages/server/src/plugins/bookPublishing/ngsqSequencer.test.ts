@@ -1880,4 +1880,59 @@ describe('NGSQ Multi-Volume Sequencer, Greedy Packer & 60-Year Continuation Engi
     });
     expect(led2.people['p-s-anchor']?.appearances).toHaveLength(1);
   });
+
+  it('splits volumes by maxImagesPerVolume and reserves finalVolumeExtraBackMatterLines so the final volume stays bounded', () => {
+    const imageHeavyEntries = Array.from({ length: 12 }, (_, i) => ({
+      id: `p-img-${i + 1}`,
+      clusterId: `c-img-${i + 1}`,
+      estimatedLines: 120,
+      imageCount: 50,
+    }));
+    const packedByImages = packSectionsIntoBalancedVolumes({
+      sections: [
+        {
+          id: 'modern-gen',
+          title: 'Modern Generation',
+          subtitle: 'Photo-rich dossiers',
+          sectionKind: 'descendant',
+          trackPrefix: '',
+          entries: imageHeavyEntries,
+        },
+      ],
+      targetPagesPerVolume: 320,
+      maxPagesPerVolume: 400,
+      maxImagesPerVolume: 250,
+    });
+    expect(packedByImages.length).toBe(3);
+    for (const vol of packedByImages) {
+      const volImages = vol.sections
+        .flatMap((s) => s.entries)
+        .reduce((sum, e) => sum + (e.imageCount ?? 0), 0);
+      expect(volImages).toBeLessThanOrEqual(250);
+    }
+
+    const backMatterEntries = Array.from({ length: 16 }, (_, i) => ({
+      id: `p-bm-${i + 1}`,
+      clusterId: `c-bm-${i + 1}`,
+      estimatedLines: 900,
+    }));
+    const packedWithBackMatter = packSectionsIntoBalancedVolumes({
+      sections: [
+        {
+          id: 'main-line',
+          title: 'Main Line',
+          subtitle: 'Biographies',
+          sectionKind: 'descendant',
+          trackPrefix: '',
+          entries: backMatterEntries,
+        },
+      ],
+      targetPagesPerVolume: 320,
+      maxPagesPerVolume: 360,
+      finalVolumeExtraBackMatterLines: 120 * 46,
+    });
+    expect(packedWithBackMatter.length).toBe(2);
+    const finalVol = packedWithBackMatter[packedWithBackMatter.length - 1]!;
+    expect(finalVol.estimatedLines + 120 * 46).toBeLessThanOrEqual(360 * 46);
+  });
 });

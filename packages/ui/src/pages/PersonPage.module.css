@@ -25,36 +25,6 @@
   align-items: center;
 }
 
-.person-header-utility-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 16px;
-  margin-bottom: 4px;
-}
-
-.person-breadcrumb {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
-.person-back-crumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.person-back-chevron {
-  display: none;
-  flex-shrink: 0;
-}
-
 .person-explore-trigger {
   display: none;
   align-items: center;
@@ -98,18 +68,6 @@
 .person-explore-trigger-cap svg {
   color: var(--text-primary);
   flex-shrink: 0;
-}
-
-.person-breadcrumb a {
-  color: var(--surface-header);
-  text-decoration: none;
-  border-bottom: var(--border-width-thin) solid transparent;
-  touch-action: manipulation;
-}
-
-.person-breadcrumb a:focus-visible {
-  outline: var(--border-width-emphasis) solid var(--action-focus);
-  outline-offset: 2px;
 }
 
 .person-header {
@@ -939,8 +897,12 @@
   align-self: flex-start;
 }
 
-.person-header-identity :global(.person-pronunciation-row) {
-  margin: 2px 0;
+.person-header-controls:empty {
+  display: none;
+}
+
+.person-print-pronunciation {
+  display: none;
 }
 
 .person-header-title {
@@ -1221,11 +1183,6 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .person-breadcrumb a:hover {
-    color: var(--radar-copresence);
-    border-bottom-color: var(--radar-copresence);
-  }
-
   .person-section-jump-link:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -1316,42 +1273,6 @@
     min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
-  }
-
-  .person-header-utility-row {
-    flex-wrap: nowrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-height: var(--control-height-touch);
-    margin-bottom: 0;
-  }
-
-  .person-breadcrumb {
-    min-width: 0;
-    max-width: 100%;
-    gap: 4px;
-  }
-
-  .person-breadcrumb-trail,
-  .person-breadcrumb-current {
-    display: none;
-  }
-
-  .person-back-chevron {
-    display: inline-block;
-  }
-
-  .person-breadcrumb a {
-    display: inline-flex;
-    align-items: center;
-    min-width: var(--control-height-touch);
-    min-height: var(--control-height-touch);
-    padding: 0 8px 0 0;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    white-space: nowrap;
   }
 
   .person-header-actions {
@@ -1748,13 +1669,19 @@
 
   .timeline-spine,
   .person-completeness-invite,
-  .person-header-utility-row,
   .person-header-controls,
   .person-header-actions,
   .person-action-strip,
   .person-section-jump-bar,
   .person-family-disclosure-toggle {
     display: none;
+  }
+
+  .person-print-pronunciation {
+    display: inline;
+    font-family: var(--font-ui);
+    font-size: 9pt;
+    color: var(--text-secondary);
   }
 
   .person-family-disclosure {

@@ -77,8 +77,6 @@ const LABEL_GRID_CELL_WIDTH = 128;
 const LABEL_GRID_CELL_HEIGHT = 32;
 const SMI_CELL_MIN = -16_384;
 const SMI_CELL_MAX = 16_383;
-const SPATIAL_GRID_KEY_OFFSET = 33_554_432;
-const SPATIAL_GRID_KEY_STRIDE = 67_108_864;
 
 // Candidate vertical offsets: 0, -17, +17, -34, +34, ...
 const LABEL_DY_OFFSETS: readonly number[] = (() => {
@@ -89,15 +87,15 @@ const LABEL_DY_OFFSETS: readonly number[] = (() => {
   return offsets;
 })();
 
-function spatialCellKey(cx: number, cy: number): number {
+export function spatialCellKey(cx: number, cy: number): number | string {
   if (cx >= SMI_CELL_MIN && cx <= SMI_CELL_MAX && cy >= SMI_CELL_MIN && cy <= SMI_CELL_MAX) {
     return ((cx - SMI_CELL_MIN) << 15) | (cy - SMI_CELL_MIN);
   }
-  return (cx + SPATIAL_GRID_KEY_OFFSET) * SPATIAL_GRID_KEY_STRIDE + (cy + SPATIAL_GRID_KEY_OFFSET);
+  return `${cx},${cy}`;
 }
 
 class LabelBoxSpatialGrid {
-  private readonly cells = new Map<number, LabelBox[]>();
+  private readonly cells = new Map<number | string, LabelBox[]>();
 
   insert(box: LabelBox): void {
     const minCx = Math.floor(box.x0 / LABEL_GRID_CELL_WIDTH);

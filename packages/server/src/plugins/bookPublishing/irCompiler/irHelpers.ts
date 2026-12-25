@@ -18,8 +18,21 @@ import type { BookEdition, BookTrimPresetId } from '../types.js';
 
 export const DEFAULT_TARGET_VOLUME_PAGES = 320;
 export const DEFAULT_MAX_VOLUME_PAGES = 400;
+export const DEFAULT_MAX_IMAGES_PER_VOLUME = 450;
 export const LINES_PER_PAGE_ESTIMATE = 42;
 export const CHARS_PER_LINE_ESTIMATE = 78;
+
+export function countDossierUniqueImages(dossier: BookIrPersonDossier): number {
+  const refs = new Set<string>();
+  if (dossier.portraitFile) refs.add(dossier.portraitFile);
+  for (const ex of dossier.inlineExhibits ?? []) {
+    if (ex.file) refs.add(ex.file);
+  }
+  for (const card of dossier.personExhibitionPlates ?? []) {
+    if (card.file) refs.add(card.file);
+  }
+  return refs.size;
+}
 
 export const ALL_BOOK_TRIM_PRESETS: readonly BookTrimPresetId[] = [
   'quarto-8.5x11',

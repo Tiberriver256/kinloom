@@ -364,10 +364,12 @@ describe('Phase B CLI Sharp e-reader optimizer, archive-media resolution, and mu
       );
       expect(code).toBe(EXIT_OK);
 
-      // Print-DPI staging stays at 1400px untouched in outDir/media/
+      // Print-DPI staging stays at 1400px in outDir/media/ (WebP transcoded to baseline JPEG for Typst DCTDecode)
       const printPortraitMeta = await sharp(path.join(outDir, 'media', 'sidney-portrait.jpg')).metadata();
       expect(printPortraitMeta.width).toBe(PRINT_DPI_MAX_EDGE_PX);
-      expect(fs.existsSync(path.join(outDir, 'media', 'census-1900.webp'))).toBe(true);
+      const printScanMeta = await sharp(path.join(outDir, 'media', 'census-1900.webp.jpg')).metadata();
+      expect(printScanMeta.format).toBe('jpeg');
+      expect(printScanMeta.width).toBe(PRINT_DPI_MAX_EDGE_PX);
 
       // Separate e-reader staging lives in outDir/epub-media/ at <= 1000px baseline JPEG (no WebP!)
       const epubPortraitMeta = await sharp(

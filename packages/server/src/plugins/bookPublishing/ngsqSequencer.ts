@@ -121,6 +121,7 @@ export interface PackableSectionEntry {
   readonly id: string;
   readonly clusterId: string;
   readonly estimatedLines: number;
+  readonly imageCount?: number | undefined;
 }
 
 export interface PackableSection<TEntry extends PackableSectionEntry> {
@@ -1778,6 +1779,7 @@ interface AtomicPackCluster<TEntry extends PackableSectionEntry> {
   readonly section: PackableSection<TEntry>;
   readonly entries: readonly TEntry[];
   readonly estimatedLines: number;
+  readonly imageCount: number;
   readonly isErrataOnly: boolean;
 }
 
@@ -1792,9 +1794,16 @@ export function packSectionsIntoBalancedVolumes<TEntry extends PackableSectionEn
   readonly minTailPages?: number | undefined;
   readonly startingVolumeNumber?: number | undefined;
   readonly linesPerPage?: number | undefined;
+  readonly maxImagesPerVolume?: number | undefined;
+  readonly finalVolumeExtraBackMatterLines?: number | undefined;
 }): readonly PackedBalancedVolume<TEntry>[] {
   const linesPerPage = params.linesPerPage ?? DEFAULT_LINES_PER_PAGE;
   const startingVolumeNumber = params.startingVolumeNumber ?? 1;
+  const maxImagesPerVolume =
+    params.maxImagesPerVolume !== undefined && params.maxImagesPerVolume > 0
+      ? Math.floor(params.maxImagesPerVolume)
+      : undefined;
+  const extraFinalBackMatterLines = Math.max(0, Math.round(params.finalVolumeExtraBackMatterLines ?? 0));
   const maxContentLines = Math.max(
     linesPerPage * 20,
     params.maxPagesPerVolume * linesPerPage - FRONT_AND_BACK_MATTER_LINES
@@ -1817,6 +1826,7 @@ export function packSectionsIntoBalancedVolumes<TEntry extends PackableSectionEn
         section,
         entries: [],
         estimatedLines: CHAPTER_HEADER_LINES + (section.errataEntries?.length ?? 0) * 8,
+        imageCount: 0,
         isErrataOnly: true,
       });
       continue;
@@ -1826,14 +1836,22 @@ export function packSectionsIntoBalancedVolumes<TEntry extends PackableSectionEn
       const first = section.entries[idx] as TEntry;
       const group: TEntry[] = [first];
       let lines = first.estimatedLines;
+      let images = first.imageCount ?? 0;
       let j = idx + 1;
       while (j < section.entries.length && section.entries[j]?.clusterId === first.clusterId) {
         const member = section.entries[j] as TEntry;
         group.push(member);
         lines += member.estimatedLines;
+        images += member.imageCount ?? 0;
         j += 1;
       }
-      allClusters.push({ section, entries: group, estimatedLines: lines, isErrataOnly: false });
+      allClusters.push({
+        section,
+        entries: group,
+        estimatedLines: lines,
+        imageCount: images,
+        isErrataOnly: false,
+      });
       idx = j;
     }
   }
@@ -1863,19 +1881,25 @@ export function packSectionsIntoBalancedVolumes<TEntry extends PackableSectionEn
     }
     return total;
   };
+  const measureBucketImages = (clusters: readonly AtomicPackCluster<TEntry>[]): number =>
+    clusters.reduce((sum, c) => sum + c.imageCount, 0);
 
   const buckets: AtomicPackCluster<TEntry>[][] = [];
   let current: AtomicPackCluster<TEntry>[] = [];
   let currentLines = 0;
+  let currentImages = 0;
   let currentLastSectionId: string | null = null;
 
   for (const cluster of allClusters) {
     const headerAdd =
       !cluster.isErrataOnly && cluster.section.id !== currentLastSectionId ? CHAPTER_HEADER_LINES : 0;
     const projected = currentLines + headerAdd + cluster.estimatedLines;
+    const projectedImages = currentImages + cluster.imageCount;
+    const exceedsImages = maxImagesPerVolume !== undefined && projectedImages > maxImagesPerVolume;
     const shouldBreak =
       current.length > 0 &&
       (projected > maxContentLines ||
+        exceedsImages ||
         (currentLines >= targetContentLines &&
           (cluster.section.id !== currentLastSectionId || projected > targetContentLines * 1.08)));
 
@@ -1883,14 +1907,46 @@ export function packSectionsIntoBalancedVolumes<TEntry extends PackableSectionEn
       buckets.push(current);
       current = [cluster];
       currentLines = (cluster.isErrataOnly ? 0 : CHAPTER_HEADER_LINES) + cluster.estimatedLines;
+      currentImages = cluster.imageCount;
       currentLastSectionId = cluster.section.id;
     } else {
       current.push(cluster);
       currentLines = projected;
+      currentImages = projectedImages;
       currentLastSectionId = cluster.section.id;
     }
   }
   buckets.push(current);
+
+  if (extraFinalBackMatterLines > 0) {
+    const lastIdx = buckets.length - 1;
+    const lastBucket = buckets[lastIdx] as AtomicPackCluster<TEntry>[];
+    const lastLines = measureBucketLines(lastBucket);
+    const finalMaxContentLines = Math.max(linesPerPage * 20, maxContentLines - extraFinalBackMatterLines);
+    if (lastLines > finalMaxContentLines && lastBucket.length >= 2) {
+      let bestSplit = Math.max(1, lastBucket.length - 1);
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (let split = 1; split < lastBucket.length; split += 1) {
+        const left = lastBucket.slice(0, split);
+        const right = lastBucket.slice(split);
+        const leftLines = measureBucketLines(left);
+        const rightLines = measureBucketLines(right);
+        if (leftLines > maxContentLines || rightLines > finalMaxContentLines) continue;
+        if (
+          maxImagesPerVolume !== undefined &&
+          (measureBucketImages(left) > maxImagesPerVolume || measureBucketImages(right) > maxImagesPerVolume)
+        ) {
+          continue;
+        }
+        const score = Math.abs(leftLines - (rightLines + extraFinalBackMatterLines));
+        if (score < bestScore) {
+          bestScore = score;
+          bestSplit = split;
+        }
+      }
+      buckets.splice(lastIdx, 1, lastBucket.slice(0, bestSplit), lastBucket.slice(bestSplit));
+    }
+  }
 
   // Rebalance pamphlet tail volume
   if (buckets.length >= 2) {
@@ -1900,18 +1956,33 @@ export function packSectionsIntoBalancedVolumes<TEntry extends PackableSectionEn
     const prevBucket = buckets[prevIdx] as AtomicPackCluster<TEntry>[];
     const lastLines = measureBucketLines(lastBucket);
     const prevLines = measureBucketLines(prevBucket);
-    if (lastLines < minTailContentLines) {
+    if (lastLines + extraFinalBackMatterLines < minTailContentLines) {
       const merged = [...prevBucket, ...lastBucket];
-      if (measureBucketLines(merged) <= maxContentLines) {
+      const mergedImages = measureBucketImages(merged);
+      if (
+        measureBucketLines(merged) + extraFinalBackMatterLines <= maxContentLines &&
+        (maxImagesPerVolume === undefined || mergedImages <= maxImagesPerVolume)
+      ) {
         buckets.splice(prevIdx, 2, merged);
       } else {
         let bestSplit = prevBucket.length;
-        let bestDiff = Math.abs(prevLines - lastLines);
+        let bestDiff = Math.abs(prevLines - (lastLines + extraFinalBackMatterLines));
         for (let split = 1; split < merged.length; split += 1) {
-          const leftLines = measureBucketLines(merged.slice(0, split));
-          const rightLines = measureBucketLines(merged.slice(split));
-          if (leftLines > maxContentLines || rightLines > maxContentLines) continue;
-          const diff = Math.abs(leftLines - rightLines);
+          const left = merged.slice(0, split);
+          const right = merged.slice(split);
+          const leftLines = measureBucketLines(left);
+          const rightLines = measureBucketLines(right);
+          if (leftLines > maxContentLines || rightLines + extraFinalBackMatterLines > maxContentLines) {
+            continue;
+          }
+          if (
+            maxImagesPerVolume !== undefined &&
+            (measureBucketImages(left) > maxImagesPerVolume ||
+              measureBucketImages(right) > maxImagesPerVolume)
+          ) {
+            continue;
+          }
+          const diff = Math.abs(leftLines - (rightLines + extraFinalBackMatterLines));
           if (diff < bestDiff) {
             bestDiff = diff;
             bestSplit = split;

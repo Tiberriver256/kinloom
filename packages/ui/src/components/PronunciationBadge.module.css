@@ -1,7 +1,6 @@
 /* ==========================================================================
    Pronunciation Badges, Inline Entity Mentions & Hover Popovers
    ========================================================================== */
-:global(.person-pronunciation-row),
 :global(.place-pronunciation-row) {
   display: flex;
   flex-wrap: wrap;
@@ -554,7 +553,6 @@
 /* Responsive overrides */
 
 @media (max-width: 768px) {
-  :global(.person-pronunciation-row),
   :global(.place-pronunciation-row) {
     gap: 4px 6px;
     margin: 2px 0 4px;

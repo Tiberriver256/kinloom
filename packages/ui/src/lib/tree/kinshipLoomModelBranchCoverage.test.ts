@@ -5,6 +5,7 @@ import {
   computeKinshipLoomLayout,
   computeKinshipLoomSpotlight,
   type KinshipLoomNode,
+  spatialCellKey,
 } from './kinshipLoomModel.js';
 import type { ArchivalTreeModel } from './types.js';
 
@@ -329,5 +330,16 @@ describe('kinshipLoomModel behavioral branch coverage', () => {
       );
       expect([...actual.entries()]).toEqual([...expected.entries()]);
     }
+  });
+
+  it('spatialCellKey avoids collisions at -2^25 and beyond safe-integer bounds', () => {
+    const fastKey = spatialCellKey(-16_384, -16_384);
+    const edgeKey = spatialCellKey(-33_554_432, -33_554_432);
+    const hugeA = spatialCellKey(100_000_000, 100_000_000);
+    const hugeB = spatialCellKey(100_000_000, 100_000_001);
+    expect(edgeKey).not.toBe(fastKey);
+    expect(hugeA).not.toBe(hugeB);
+    expect(edgeKey).toBe('-33554432,-33554432');
+    expect(hugeB).toBe('100000000,100000001');
   });
 });

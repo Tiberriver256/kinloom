@@ -473,7 +473,7 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
       '[[media:med_patent_drawing|Uncropped patent strip]]',
     ].join('\n');
 
-    // 1. Without resolveMediaUrl: prefers thumb_file for both cropped and uncropped strips, with loading="lazy"
+    // 1. Without resolveMediaUrl: keeps full media.file for cropped bbox strips and prefers thumb_file for uncropped strips, with loading="lazy"
     const thumbContainer = mount(
       <ArchivalMarkdown
         markdown={markdown}
@@ -484,7 +484,7 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
     );
     const thumbImgs = [...thumbContainer.querySelectorAll<HTMLImageElement>('img')];
     expect(thumbImgs).toHaveLength(2);
-    expect(thumbImgs[0]?.getAttribute('src')).toBe('/media/thumbs/census-1850-thumb.jpg');
+    expect(thumbImgs[0]?.getAttribute('src')).toBe('/media/census-1850.jpg');
     expect(thumbImgs[0]?.getAttribute('loading')).toBe('lazy');
     expect(thumbImgs[0]?.getAttribute('decoding')).toBe('async');
     expect(thumbImgs[1]?.getAttribute('src')).toBe('/media/thumbs/patent-drawing-thumb.jpg');
@@ -534,7 +534,7 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
       '/media/census-1850.jpg'
     );
 
-    // 5. Clicking a thumbnail-backed strip still opens PersonMediaLightbox with full-resolution media.file
+    // 5. Clicking a cropped strip keeps full-resolution media.file and opens PersonMediaLightbox with full-resolution media.file
     const lightboxContainer = mount(
       <StripToLightboxHarness
         markdown={'[[media:med_census_1850#lincoln-row|Census household]]'}
@@ -544,7 +544,7 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
     const stripImg = lightboxContainer.querySelector<HTMLImageElement>(
       '[data-testid="inline-media-strip"] img'
     );
-    expect(stripImg?.getAttribute('src')).toBe('/media/thumbs/census-1850-thumb.jpg');
+    expect(stripImg?.getAttribute('src')).toBe('/media/census-1850.jpg');
 
     const stripBtn = lightboxContainer.querySelector<HTMLButtonElement>(
       '[data-testid="inline-media-strip"] button'
@@ -612,5 +612,86 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
       directImg?.dispatchEvent(new Event('load'));
     });
     expect(directFindSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses fullSrc for bbox callout crops, switches loading to eager on beforeprint, and resets naturalRatio when src changes', () => {
+    const thumbMedia: MediaItem = {
+      ...CENSUS_SCAN,
+      id: 'med_crop_thumb',
+      file: '/media/census-full.jpg',
+      thumb_file: '/media/census-thumb.jpg',
+      callouts: [
+        {
+          id: 'row-1',
+          label: 'Census row 1',
+          bbox: [0.1, 0.2, 0.8, 0.09],
+        },
+      ],
+    };
+    const otherMedia: MediaItem = {
+      ...CENSUS_SCAN,
+      id: 'med_other_full',
+      file: '/media/other-full.jpg',
+      thumb_file: '/media/other-thumb.jpg',
+      callouts: [
+        {
+          id: 'row-2',
+          label: 'Census row 2',
+          bbox: [0.1, 0.2, 0.8, 0.09],
+        },
+      ],
+    };
+
+    const container = mount(
+      <InlineMediaStripFigure
+        strip={{
+          mediaId: 'med_crop_thumb',
+          crop: { kind: 'callout', calloutId: 'row-1' },
+          caption: 'Cropped strip',
+          raw: '[[media:med_crop_thumb#row-1|Cropped strip]]',
+        }}
+        mediaItems={[thumbMedia, otherMedia]}
+        peopleById={PEOPLE_BY_ID}
+        baseUrl=""
+      />
+    );
+    const img = container.querySelector<HTMLImageElement>('img');
+    expect(img?.getAttribute('src')).toBe('/media/census-full.jpg');
+    expect(img?.getAttribute('loading')).toBe('lazy');
+
+    // Simulate landscape load ratio (2.0) on first src
+    Object.defineProperty(img!, 'naturalWidth', { value: 2000, configurable: true });
+    Object.defineProperty(img!, 'naturalHeight', { value: 1000, configurable: true });
+    act(() => {
+      img?.dispatchEvent(new Event('load'));
+    });
+    const cropBeforeSwitch = container.querySelector<HTMLElement>('[data-testid="inline-media-strip-crop"]');
+    expect(Number.parseFloat(cropBeforeSwitch?.style.aspectRatio ?? '0')).toBe(12);
+
+    // beforeprint switches loading from lazy to eager
+    act(() => {
+      window.dispatchEvent(new Event('beforeprint'));
+    });
+    expect(container.querySelector('img')?.getAttribute('loading')).toBe('eager');
+
+    // Switching src resets naturalRatio back to default 0.78 instead of keeping stale 2.0
+    act(() => {
+      roots[roots.length - 1]!.root.render(
+        <InlineMediaStripFigure
+          strip={{
+            mediaId: 'med_other_full',
+            crop: { kind: 'callout', calloutId: 'row-2' },
+            caption: 'Other cropped strip',
+            raw: '[[media:med_other_full#row-2|Other cropped strip]]',
+          }}
+          mediaItems={[thumbMedia, otherMedia]}
+          peopleById={PEOPLE_BY_ID}
+          baseUrl=""
+        />
+      );
+    });
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/media/other-full.jpg');
+    const cropDefault = container.querySelector<HTMLElement>('[data-testid="inline-media-strip-crop"]');
+    expect(Number.parseFloat(cropDefault?.style.aspectRatio ?? '0')).toBeCloseTo((0.8 / 0.09) * 0.78, 3);
   });
 });

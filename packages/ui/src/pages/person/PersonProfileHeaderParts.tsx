@@ -1,9 +1,8 @@
-import type { Person, PersonCompletenessSummary, Place, Pronunciation, ResidenceSpan } from '@kinloom/core';
+import type { Person, PersonCompletenessSummary, Place, ResidenceSpan } from '@kinloom/core';
 import type React from 'react';
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PersonPortrait } from '../../components/Atoms.js';
-import { PronunciationBadge } from '../../components/PronunciationBadge.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
 import { CitationBadge } from '../../components/wiki/WikiBadges.js';
 import { cx } from '../../lib/cx.js';
@@ -128,61 +127,6 @@ export const PersonHeaderPortrait: React.FC<{
         decorative={false}
       />
     </button>
-  );
-};
-
-interface ResolvedPronunciation extends Pronunciation {
-  readonly coverage?: 'full' | 'partial' | 'surname';
-  readonly matchedPart?: string;
-}
-
-export const PersonHeaderPronunciation: React.FC<{
-  readonly person: Person;
-  readonly effectivePronunciation: ResolvedPronunciation | null;
-  readonly canEdit: boolean;
-  readonly baseUrl?: string | undefined;
-  readonly onEditPronunciation: () => void;
-}> = ({ person, effectivePronunciation, canEdit, baseUrl, onEditPronunciation }) => {
-  if (person.is_living || person.full_name === 'Living') {
-    return null;
-  }
-  if (!effectivePronunciation && !canEdit) {
-    return null;
-  }
-  const badgeLabel = effectivePronunciation
-    ? effectivePronunciation.coverage === 'full'
-      ? person.full_name
-      : effectivePronunciation.matchedPart || person.surname || person.full_name
-    : person.full_name;
-
-  return (
-    <div className={'person-pronunciation-row'}>
-      {effectivePronunciation ? (
-        <>
-          <PronunciationBadge
-            pronunciation={effectivePronunciation}
-            label={badgeLabel}
-            coverage={effectivePronunciation.coverage}
-            matchedPart={effectivePronunciation.matchedPart}
-            baseUrl={baseUrl}
-          />
-          {canEdit && (
-            <button
-              type="button"
-              className={'pronunciation-edit-link print-hide'}
-              onClick={onEditPronunciation}
-              aria-label={`Edit pronunciation for ${person.full_name}`}
-            >
-              {KINLOOM_VOCABULARY.person.editPronunciation}
-            </button>
-          )}
-        </>
-      ) : (
-        <button type="button" className={'pronunciation-edit-link print-hide'} onClick={onEditPronunciation}>
-          {KINLOOM_VOCABULARY.person.addPronunciation}
-        </button>
-      )}
-    </div>
   );
 };
 

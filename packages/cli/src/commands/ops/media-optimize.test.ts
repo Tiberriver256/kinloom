@@ -308,80 +308,61 @@ describe('kinloom media optimize', () => {
     }
   });
 
-  it('short-circuits input_sha256 duplicates before calling sharp and returns nullable transcode fields', async () => {
-    const tmp = await makeTempDir('kinloom-media-short-circuit-');
-    const srcDir = path.join(tmp, 'src');
+  it('rejects corrupt files even when their hash exists in --dedup-dir and populates non-null fields on valid input_sha256 duplicates', async () => {
+    const tmp = await makeTempDir('kinloom-media-dup-validate-');
+    const srcDir = path.join(tmp, 'incoming');
     const dedupDir = path.join(tmp, 'dedup');
     const outDir = path.join(tmp, 'out');
     await mkdir(srcDir, { recursive: true });
     await mkdir(dedupDir, { recursive: true });
 
-    // Non-image payload that would fail sharp decode if sharp were invoked
-    const rawNonImagePayload = Buffer.from('not-a-valid-image-payload-for-sharp-short-circuit');
-    const dupNonImagePath = path.join(srcDir, 'corrupt-dup.png');
-    const archivedNonImagePath = path.join(dedupDir, 'archived-corrupt.png');
-    await writeFile(dupNonImagePath, rawNonImagePayload);
-    await writeFile(archivedNonImagePath, rawNonImagePayload);
+    const rawNonImagePayload = Buffer.from('not-a-valid-image-payload');
+    const dupCorruptPath = path.join(srcDir, 'corrupt-dup.png');
+    const archivedCorruptPath = path.join(dedupDir, 'archived-corrupt.png');
+    await writeFile(dupCorruptPath, rawNonImagePayload);
+    await writeFile(archivedCorruptPath, rawNonImagePayload);
 
-    const uniquePng = await sharp({
+    await expect(
+      runMediaOptimizeCommand({
+        inputs: [dupCorruptPath],
+        outDir,
+        dedupDir,
+      })
+    ).rejects.toThrow();
+
+    const validPng = await sharp({
       create: { width: 120, height: 80, channels: 3, background: { r: 40, g: 120, b: 180 } },
     })
       .png()
       .toBuffer();
-    const uniquePath = path.join(srcDir, 'unique.png');
-    await writeFile(uniquePath, uniquePng);
+    const validDupPath = path.join(srcDir, 'valid-dup.png');
+    const archivedValidPath = path.join(dedupDir, 'archived-valid.png');
+    await writeFile(validDupPath, validPng);
+    await writeFile(archivedValidPath, validPng);
 
-    // Spy on sharp via isolated module reload to verify zero sharp calls for input_sha256 duplicates
-    const sharpSpy = vi.fn((...args: Parameters<typeof sharp>) => sharp(...args));
-    vi.resetModules();
-    vi.doMock('sharp', () => ({ default: sharpSpy }));
-    try {
-      const { runMediaOptimizeCommand: runIsolated } = await import('./media-optimize.js');
-      const result = await runIsolated({
-        inputs: [dupNonImagePath, uniquePath],
-        outDir,
-        dedupDir,
-      });
-
-      expect(result.optimizedCount).toBe(1);
-      expect(result.skippedDuplicateCount).toBe(1);
-      // Only the 1 unique image should invoke sharp (metadata + transcode = 2 calls; 0 for the duplicate)
-      expect(sharpSpy).toHaveBeenCalledTimes(2);
-
-      const dupItem = result.items[0];
-      expect(dupItem).toMatchObject({
-        inputPath: dupNonImagePath,
-        status: 'skipped_duplicate',
-        outputPath: null,
-        duplicateOf: archivedNonImagePath,
-        duplicateMatchKind: 'input_sha256',
-        bytesBefore: rawNonImagePayload.byteLength,
-        bytesAfter: null,
-        widthBefore: null,
-        heightBefore: null,
-        widthAfter: null,
-        heightAfter: null,
-        sha256Before: createHash('sha256').update(rawNonImagePayload).digest('hex'),
-        sha256After: null,
-        exifStripped: false,
-      });
-
-      const uniqueItem = result.items[1];
-      expect(uniqueItem?.status).toBe('optimized');
-      if (uniqueItem?.status === 'optimized') {
-        expect(uniqueItem.bytesAfter).toBeGreaterThan(0);
-        expect(uniqueItem.widthAfter).toBe(120);
-        expect(uniqueItem.heightAfter).toBe(80);
-        expect(uniqueItem.sha256After).toMatch(/^[0-9a-f]{64}$/);
-        expect(uniqueItem.exifStripped).toBe(true);
-      }
-
-      expect(result.totalBytesBefore).toBe(rawNonImagePayload.byteLength + uniquePng.byteLength);
-      expect(result.totalBytesAfter).toBe(uniqueItem?.status === 'optimized' ? uniqueItem.bytesAfter : -1);
-    } finally {
-      vi.doUnmock('sharp');
-      vi.resetModules();
-    }
+    const result = await runMediaOptimizeCommand({
+      inputs: [validDupPath],
+      outDir,
+      dedupDir,
+    });
+    expect(result.optimizedCount).toBe(0);
+    expect(result.skippedDuplicateCount).toBe(1);
+    const dupItem = result.items[0];
+    expect(dupItem).toMatchObject({
+      inputPath: validDupPath,
+      status: 'skipped_duplicate',
+      outputPath: null,
+      duplicateOf: archivedValidPath,
+      duplicateMatchKind: 'input_sha256',
+      bytesBefore: validPng.byteLength,
+      widthBefore: 120,
+      heightBefore: 80,
+      widthAfter: 120,
+      heightAfter: 80,
+      exifStripped: true,
+    });
+    expect(dupItem?.bytesAfter).toBeGreaterThan(0);
+    expect(dupItem?.sha256After).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('bounds active workers to --concurrency and preserves deterministic input order when later items finish first', async () => {
