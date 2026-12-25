@@ -205,6 +205,25 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(desktopSection).toMatch(/\.index-about-toggle\s*\{[^}]*display:\s*inline-flex;/);
     expect(desktopSection).toMatch(/\.index-banner-about\s*\{[^}]*display:\s*none;/);
 
+    const mobile768Start = indexCss.indexOf('@media (max-width: 768px)');
+    const mobile640Start = indexCss.indexOf('@media (max-width: 640px)');
+    expect(mobile768Start).toBeGreaterThan(-1);
+    expect(mobile640Start).toBeGreaterThan(mobile768Start);
+    const mobile768Block = indexCss.slice(mobile768Start, mobile640Start);
+    const mobile640Block = indexCss.slice(mobile640Start);
+
+    expect(mobile768Block).toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*[1-9]\d*px;/);
+    expect(mobile768Block).not.toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*-/);
+    expect(mobile768Block).toMatch(/\.index-banner\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
+    expect(mobile768Block).toMatch(/\.index-frontispiece\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
+    expect(mobile768Block).toContain('min-height: var(--control-height-touch);');
+
+    expect(mobile640Block).toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*[1-9]\d*px;/);
+    expect(mobile640Block).not.toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*-/);
+    expect(mobile640Block).toMatch(/\.index-banner\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
+    expect(mobile640Block).toMatch(/\.index-frontispiece\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
+    expect(mobile640Block).toContain('min-height: var(--control-height-touch);');
+
     const topBarCss = readFileSync(resolve(UI_SRC, 'components/ExplorerTopBar.module.css'), 'utf8');
     expect(topBarCss).toContain('inset: var(--topbar-height, 52px) 0 0 0;');
     expect(topBarCss).not.toContain('inset: 52px 0 0 0;');
