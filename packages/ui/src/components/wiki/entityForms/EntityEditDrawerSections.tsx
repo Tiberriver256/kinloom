@@ -1,6 +1,7 @@
 import type { EditorCitationMode } from '@kinloom/core';
 import type React from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useFocusTransition } from '../../../hooks/keyboardNav.js';
 import { cx } from '../../../lib/cx.js';
 import overlayStyles from '../../../styles/Overlays.module.css';
 import { Select } from '../../Select.js';
@@ -60,6 +61,10 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
   onChangeSourceId,
 }) => {
   const [expanded, setExpanded] = useState(false);
+  const fieldsetRef = useRef<HTMLFieldSetElement | null>(null);
+  const citedRadioRef = useRef<HTMLInputElement | null>(null);
+  const familyMemoryRadioRef = useRef<HTMLInputElement | null>(null);
+  const { requestFocus } = useFocusTransition();
   const isCollapsed =
     collapseMinorEdit && !expanded && citationMode === 'familyMemory' && sourceIds.length === 0;
 
@@ -75,6 +80,11 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
           aria-expanded={false}
           disabled={isBusy}
           onClick={() => {
+            requestFocus([
+              () => fieldsetRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked'),
+              familyMemoryRadioRef,
+              citedRadioRef,
+            ]);
             setExpanded(true);
           }}
         >
@@ -85,11 +95,12 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
   }
 
   return (
-    <fieldset className={cx(wikiFormStyles, 'wiki-citation-fieldset')}>
+    <fieldset ref={fieldsetRef} className={cx(wikiFormStyles, 'wiki-citation-fieldset')}>
       <legend className={cx(wikiFormStyles, 'wiki-field-label')}>Source Verification</legend>
       <div className={cx(wikiFormStyles, 'wiki-citation-options')}>
         <label className={cx(wikiFormStyles, 'wiki-radio-card')}>
           <input
+            ref={citedRadioRef}
             type="radio"
             name={`citation-mode-${entityId}`}
             checked={citationMode === 'cited'}
@@ -106,6 +117,7 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
 
         <label className={cx(wikiFormStyles, 'wiki-radio-card')}>
           <input
+            ref={familyMemoryRadioRef}
             type="radio"
             name={`citation-mode-${entityId}`}
             checked={citationMode === 'familyMemory'}
@@ -160,6 +172,8 @@ export interface EntityEditDrawerFooterProps {
   readonly revertError?: string | null | undefined;
   readonly doneBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
   readonly reopenBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+  readonly keepEditingBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+  readonly cancelBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
   readonly onStayEditing: () => void;
   readonly onConfirmLeave: () => void;
   readonly onCancelSave: () => void;
@@ -170,15 +184,21 @@ export interface EntityEditDrawerFooterProps {
 }
 
 const EntityEditDrawerConfirmLeaveFooter: React.FC<{
+  readonly keepEditingBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
   readonly onStayEditing: () => void;
   readonly onConfirmLeave: () => void;
-}> = ({ onStayEditing, onConfirmLeave }) => (
+}> = ({ keepEditingBtnRef, onStayEditing, onConfirmLeave }) => (
   <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
     <span className={cx(wikiFormStyles, 'wiki-drawer-footer-hint is-warning')} role="alert">
       Unsaved changes — discard your edits?
     </span>
     <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
-      <button type="button" className={cx(wikiFormStyles, 'wiki-btn-ghost')} onClick={onStayEditing}>
+      <button
+        ref={keepEditingBtnRef}
+        type="button"
+        className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+        onClick={onStayEditing}
+      >
         Keep Editing
       </button>
       <button type="button" className={cx(wikiFormStyles, 'wiki-danger-btn')} onClick={onConfirmLeave}>
@@ -291,6 +311,8 @@ export const EntityEditDrawerFooter: React.FC<EntityEditDrawerFooterProps> = ({
   revertError = null,
   doneBtnRef,
   reopenBtnRef,
+  keepEditingBtnRef,
+  cancelBtnRef,
   onStayEditing,
   onConfirmLeave,
   onCancelSave,
@@ -301,7 +323,11 @@ export const EntityEditDrawerFooter: React.FC<EntityEditDrawerFooterProps> = ({
 }) => {
   if (isConfirmingLeave) {
     return (
-      <EntityEditDrawerConfirmLeaveFooter onStayEditing={onStayEditing} onConfirmLeave={onConfirmLeave} />
+      <EntityEditDrawerConfirmLeaveFooter
+        keepEditingBtnRef={keepEditingBtnRef}
+        onStayEditing={onStayEditing}
+        onConfirmLeave={onConfirmLeave}
+      />
     );
   }
   if (isReverting) {
@@ -358,6 +384,7 @@ export const EntityEditDrawerFooter: React.FC<EntityEditDrawerFooterProps> = ({
       )}
       <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
         <button
+          ref={cancelBtnRef}
           type="button"
           className={cx(wikiFormStyles, 'wiki-btn-ghost')}
           onClick={isSaving ? onCancelSave : onCloseAttempt}

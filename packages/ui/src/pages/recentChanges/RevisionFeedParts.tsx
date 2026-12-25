@@ -3,9 +3,8 @@ import type React from 'react';
 import { Link } from 'react-router-dom';
 import { RevisionDiffView } from '../../components/wiki/RevisionDiffView.js';
 import { AuthorPill, CitationBadge, StewardReviewBadge } from '../../components/wiki/WikiBadges.js';
-import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
-import { cx, joinClasses } from '../../lib/cx.js';
+import { cx } from '../../lib/cx.js';
 import {
   formatArchivalTimestamp,
   formatExactTimestampTitle,
@@ -106,24 +105,22 @@ export const RevisionMainColumn: React.FC<RevisionMainColumnProps> = ({
 export interface RevisionFeedActionsProps {
   readonly rev: RevisionRecord;
   readonly isExpanded: boolean;
-  readonly canRevert: boolean;
   readonly canReview: boolean;
-  readonly confirmingRev: boolean;
   readonly busyKey: string | null;
+  readonly viewDiffBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+  readonly revertTrigger?: React.ReactNode | undefined;
   readonly onToggleExpand: (revisionId: number) => void;
-  readonly onRequestRevert: (rev: RevisionRecord) => void;
   readonly onMarkReviewed?: ((rev: RevisionRecord) => Promise<void>) | undefined;
 }
 
 export const RevisionFeedActions: React.FC<RevisionFeedActionsProps> = ({
   rev,
   isExpanded,
-  canRevert,
   canReview,
-  confirmingRev,
   busyKey,
+  viewDiffBtnRef,
+  revertTrigger,
   onToggleExpand,
-  onRequestRevert,
   onMarkReviewed,
 }) => (
   <div className={cx(wikiPanelStyles, 'wiki-revision-actions')}>
@@ -142,6 +139,7 @@ export const RevisionFeedActions: React.FC<RevisionFeedActionsProps> = ({
       </button>
     )}
     <button
+      ref={viewDiffBtnRef}
       type="button"
       className={cx(controlStyles, 'pill-btn')}
       aria-expanded={isExpanded}
@@ -151,60 +149,7 @@ export const RevisionFeedActions: React.FC<RevisionFeedActionsProps> = ({
     >
       {isExpanded ? 'Hide Diff' : 'View Diff'}
     </button>
-    {canRevert && !confirmingRev && (
-      <button
-        type="button"
-        className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
-        disabled={busyKey !== null}
-        onClick={() => {
-          onRequestRevert(rev);
-        }}
-      >
-        {busyKey === `rev:${rev.revision_id}` ? 'Reverting…' : 'Revert'}
-      </button>
-    )}
-  </div>
-);
-
-export interface RevisionConfirmRevertBannerProps {
-  readonly rev: RevisionRecord;
-  readonly headline: string;
-  readonly busyKey: string | null;
-  readonly onCancelRevert: () => void;
-  readonly onConfirmRevert: (rev: RevisionRecord) => Promise<void>;
-}
-
-export const RevisionConfirmRevertBanner: React.FC<RevisionConfirmRevertBannerProps> = ({
-  rev,
-  headline,
-  busyKey,
-  onCancelRevert,
-  onConfirmRevert,
-}) => (
-  <div className={cx(wikiPanelStyles, 'wiki-confirm-inline')} role="alert">
-    <p className={cx(wikiPanelStyles, 'wiki-confirm-inline-text')}>
-      Revert this change ({headline})? This appends a new revert revision without deleting history.
-    </p>
-    <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
-      <button
-        type="button"
-        className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
-        disabled={busyKey !== null}
-        onClick={() => {
-          void onConfirmRevert(rev);
-        }}
-      >
-        Confirm Revert
-      </button>
-      <button
-        type="button"
-        className={cx(controlStyles, 'pill-btn')}
-        disabled={busyKey !== null}
-        onClick={onCancelRevert}
-      >
-        Cancel
-      </button>
-    </div>
+    {revertTrigger}
   </div>
 );
 

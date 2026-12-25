@@ -1,11 +1,12 @@
 import type { Person, RevisionRecord, SourceRecord } from '@kinloom/core';
 import type { ChangeKind } from '@kinloom/core/changesets';
 import type React from 'react';
+import { useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { InlineConfirmAction } from '../../components/wiki/InlineConfirmAction.js';
 import { AuthorPill, StewardReviewBadge } from '../../components/wiki/WikiBadges.js';
-import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
-import { cx, joinClasses } from '../../lib/cx.js';
+import { cx } from '../../lib/cx.js';
 import {
   formatArchivalTimestamp,
   formatExactTimestampTitle,
@@ -111,35 +112,27 @@ const BatchHeaderMain: React.FC<{
 };
 
 const BatchActionsBar: React.FC<{
-  readonly groupKey: string;
   readonly groupBatchId: string;
   readonly loadedCount: number;
-  readonly totalRevisionCount: number;
-  readonly isReverted: boolean;
   readonly hasBatchReview: boolean;
   readonly batchExpanded: boolean;
   readonly canReviewBatch: boolean;
-  readonly canRevertBatch: boolean;
-  readonly confirmingBatch: boolean;
   readonly busyKey: string | null;
+  readonly toggleBtnRef: React.RefObject<HTMLButtonElement | null>;
+  readonly revertTrigger: React.ReactNode;
   readonly onMarkBatchReviewed: (batchId: string) => Promise<void>;
   readonly onToggleBatchExpanded: (batchId: string, currentlyExpanded: boolean) => void;
-  readonly onRequestRevertBatch: (batchId: string, count: number) => void;
 }> = ({
-  groupKey,
   groupBatchId,
   loadedCount,
-  totalRevisionCount,
-  isReverted,
   hasBatchReview,
   batchExpanded,
   canReviewBatch,
-  canRevertBatch,
-  confirmingBatch,
   busyKey,
+  toggleBtnRef,
+  revertTrigger,
   onMarkBatchReviewed,
   onToggleBatchExpanded,
-  onRequestRevertBatch,
 }) => {
   const revNoun = loadedCount === 1 ? 'change' : 'changes';
   const toggleLabel = batchExpanded
@@ -163,6 +156,7 @@ const BatchActionsBar: React.FC<{
         </button>
       )}
       <button
+        ref={toggleBtnRef}
         type="button"
         className={cx(controlStyles, 'pill-btn')}
         aria-expanded={batchExpanded}
@@ -172,56 +166,7 @@ const BatchActionsBar: React.FC<{
       >
         {toggleLabel}
       </button>
-      {canRevertBatch && !confirmingBatch && !isReverted && (
-        <button
-          type="button"
-          className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
-          disabled={busyKey !== null}
-          onClick={() => {
-            onRequestRevertBatch(groupBatchId, totalRevisionCount);
-          }}
-        >
-          {busyKey === groupKey ? 'Reverting Batch…' : 'Revert Entire Batch'}
-        </button>
-      )}
-    </div>
-  );
-};
-
-const BatchConfirmRevertBanner: React.FC<{
-  readonly groupBatchId: string;
-  readonly revisionCount: number;
-  readonly busyKey: string | null;
-  readonly onConfirmRevertBatch: (batchId: string) => Promise<void>;
-  readonly onCancelRevert: () => void;
-}> = ({ groupBatchId, revisionCount, busyKey, onConfirmRevertBatch, onCancelRevert }) => {
-  const revNoun = revisionCount === 1 ? 'change' : 'changes';
-  return (
-    <div className={cx(wikiPanelStyles, 'wiki-confirm-inline')} role="alert">
-      <p className={cx(wikiPanelStyles, 'wiki-confirm-inline-text')}>
-        Revert all <strong>{revisionCount}</strong> {revNoun} in this update? This appends new revert
-        revisions without deleting history.
-      </p>
-      <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
-        <button
-          type="button"
-          className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
-          disabled={busyKey !== null}
-          onClick={() => {
-            void onConfirmRevertBatch(groupBatchId);
-          }}
-        >
-          Confirm Batch Revert
-        </button>
-        <button
-          type="button"
-          className={cx(controlStyles, 'pill-btn')}
-          disabled={busyKey !== null}
-          onClick={onCancelRevert}
-        >
-          Cancel
-        </button>
-      </div>
+      {revertTrigger}
     </div>
   );
 };
@@ -242,6 +187,7 @@ export interface RevisionBatchGroupCardProps {
   readonly entityLinkByKey: ReadonlyMap<string, ResolvedEntityLink>;
   readonly peopleById?: ReadonlyMap<string, Person> | undefined;
   readonly sourcesById?: ReadonlyMap<string, SourceRecord> | undefined;
+  readonly statusBannerRef?: React.RefObject<HTMLElement | null> | undefined;
   readonly onToggleBatchExpanded: (batchId: string, currentlyExpanded: boolean) => void;
   readonly onToggleRevisionExpand: (revisionId: number) => void;
   readonly onRequestRevertBatch: (batchId: string, count: number) => void;
@@ -271,6 +217,7 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
   entityLinkByKey,
   peopleById,
   sourcesById,
+  statusBannerRef,
   onToggleBatchExpanded,
   onToggleRevisionExpand,
   onRequestRevertBatch,
@@ -283,6 +230,7 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
   onMarkRevisionReviewed,
   onClearRevisionReview,
 }) => {
+  const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const first = group.revisions[0];
   if (!first) {
     return null;
@@ -294,6 +242,7 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
   const totalRevisionCount = Math.max(group.totalRevisionCount, loadedCount);
   const revertedAt = group.batchMeta?.reverted_at ?? null;
   const confirmingBatch = pendingConfirm?.kind === 'batch' && pendingConfirm.batchId === groupBatchId;
+  const revNoun = totalRevisionCount === 1 ? 'change' : 'changes';
 
   return (
     <section
@@ -301,49 +250,63 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
       data-batch-group-id={group.batchGroupId ?? undefined}
       className={cx(layoutStyles, 'place-map-box wiki-batch-group')}
     >
-      <div className={cx(wikiPanelStyles, 'wiki-batch-header')}>
-        <BatchHeaderMain
-          first={first}
-          groupBatchId={groupBatchId}
-          headline={headline}
-          changeKind={group.changeKind}
-          loadedCount={loadedCount}
-          totalRevisionCount={totalRevisionCount}
-          revertedAt={revertedAt}
-          report={report}
-          canClearBatchReview={canClearBatchReview}
-          busyKey={busyKey}
-          onClearBatchReview={onClearBatchReview}
-        />
-        <BatchActionsBar
-          groupKey={group.key}
-          groupBatchId={groupBatchId}
-          loadedCount={loadedCount}
-          totalRevisionCount={totalRevisionCount}
-          isReverted={revertedAt !== null}
-          hasBatchReview={Boolean(report.batchReview)}
-          batchExpanded={batchExpanded}
-          canReviewBatch={canReviewBatch}
-          canRevertBatch={canRevertBatch}
-          confirmingBatch={confirmingBatch}
-          busyKey={busyKey}
-          onMarkBatchReviewed={onMarkBatchReviewed}
-          onToggleBatchExpanded={onToggleBatchExpanded}
-          onRequestRevertBatch={onRequestRevertBatch}
-        />
-      </div>
+      <InlineConfirmAction
+        open={confirmingBatch}
+        showTrigger={canRevertBatch && revertedAt === null}
+        triggerLabel={busyKey === group.key ? 'Reverting Batch…' : 'Revert Entire Batch'}
+        confirmLabel="Confirm Batch Revert"
+        triggerDisabled={busyKey !== null}
+        confirmDisabled={busyKey !== null}
+        cancelDisabled={busyKey !== null}
+        message={
+          <>
+            Revert all <strong>{totalRevisionCount}</strong> {revNoun} in this update? This appends new revert
+            revisions without deleting history.
+          </>
+        }
+        fallbackFocusTargets={statusBannerRef ? [statusBannerRef, toggleBtnRef] : [toggleBtnRef]}
+        onOpen={() => {
+          onRequestRevertBatch(groupBatchId, totalRevisionCount);
+        }}
+        onCancel={onCancelRevert}
+        onConfirm={() => onConfirmRevertBatch(groupBatchId)}
+      >
+        {({ trigger, banner }) => (
+          <>
+            <div className={cx(wikiPanelStyles, 'wiki-batch-header')}>
+              <BatchHeaderMain
+                first={first}
+                groupBatchId={groupBatchId}
+                headline={headline}
+                changeKind={group.changeKind}
+                loadedCount={loadedCount}
+                totalRevisionCount={totalRevisionCount}
+                revertedAt={revertedAt}
+                report={report}
+                canClearBatchReview={canClearBatchReview}
+                busyKey={busyKey}
+                onClearBatchReview={onClearBatchReview}
+              />
+              <BatchActionsBar
+                groupBatchId={groupBatchId}
+                loadedCount={loadedCount}
+                hasBatchReview={Boolean(report.batchReview)}
+                batchExpanded={batchExpanded}
+                canReviewBatch={canReviewBatch}
+                busyKey={busyKey}
+                toggleBtnRef={toggleBtnRef}
+                revertTrigger={trigger}
+                onMarkBatchReviewed={onMarkBatchReviewed}
+                onToggleBatchExpanded={onToggleBatchExpanded}
+              />
+            </div>
 
-      <DuplicateEventWarningList warnings={groupWarnings} />
+            <DuplicateEventWarningList warnings={groupWarnings} />
 
-      {confirmingBatch && (
-        <BatchConfirmRevertBanner
-          groupBatchId={groupBatchId}
-          revisionCount={totalRevisionCount}
-          busyKey={busyKey}
-          onConfirmRevertBatch={onConfirmRevertBatch}
-          onCancelRevert={onCancelRevert}
-        />
-      )}
+            {banner}
+          </>
+        )}
+      </InlineConfirmAction>
 
       {batchExpanded && (
         <>
@@ -364,6 +327,7 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
                 entityLinkByKey={entityLinkByKey}
                 peopleById={peopleById}
                 sourcesById={sourcesById}
+                statusBannerRef={statusBannerRef}
                 onToggleExpand={onToggleRevisionExpand}
                 onRequestRevert={onRequestRevertRevision}
                 onCancelRevert={onCancelRevert}

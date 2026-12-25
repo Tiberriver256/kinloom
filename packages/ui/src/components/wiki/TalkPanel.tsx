@@ -1,11 +1,13 @@
 import type { EntityType, TalkComment } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useFocusTransition } from '../../hooks/keyboardNav.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { formatArchivalTimestamp, formatExactTimestampTitle } from '../../lib/formatTimestamp.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { StatusAnnouncer, useStatusAnnouncement } from '../StatusAnnouncer.js';
 import { isTextareaSubmitShortcut } from './entityForms/fieldTypes.js';
 import wikiAuthStyles from './WikiAuth.module.css';
 import wikiChromeStyles from './WikiChrome.module.css';
@@ -32,6 +34,19 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const deleteBtnRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const { requestFocus } = useFocusTransition();
+  const { message: statusMessage, announce } = useStatusAnnouncement();
+
+  const canDeleteForComment = useCallback(
+    (comment: TalkComment): boolean =>
+      Boolean(dataSource.deleteTalkComment) &&
+      capabilities.canEdit &&
+      (session?.role === 'admin' || (Boolean(session?.email) && session?.email === comment.author_id)),
+    [capabilities.canEdit, dataSource.deleteTalkComment, session?.email, session?.role]
+  );
 
   const loadComments = useCallback(async (): Promise<void> => {
     if (!dataSource.listTalkComments) {
@@ -66,8 +81,11 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
     setError(null);
     try {
       const created = await dataSource.postTalkComment(entityType, entityId, trimmed);
+      const nextCount = comments.length + 1;
+      requestFocus([textareaRef, headingRef]);
       setComments((prev) => [...prev, created]);
       setBodyMd('');
+      announce(`Family note posted. ${nextCount} ${nextCount === 1 ? 'note' : 'notes'} total.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -84,11 +102,24 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
     if (!dataSource.deleteTalkComment) {
       return;
     }
+    const deletableIds = comments.filter(canDeleteForComment).map((c) => c.comment_id);
+    const currentIdx = deletableIds.indexOf(commentId);
+    const nextDeletableId = currentIdx >= 0 ? (deletableIds[currentIdx + 1] ?? null) : null;
+    const prevDeletableId = currentIdx > 0 ? (deletableIds[currentIdx - 1] ?? null) : null;
+
     setDeletingId(commentId);
     setError(null);
     try {
       await dataSource.deleteTalkComment(entityType, entityId, commentId);
+      const nextCount = Math.max(0, comments.length - 1);
+      requestFocus([
+        () => (nextDeletableId !== null ? deleteBtnRefs.current.get(nextDeletableId) : null),
+        () => (prevDeletableId !== null ? deleteBtnRefs.current.get(prevDeletableId) : null),
+        textareaRef,
+        headingRef,
+      ]);
       setComments((prev) => prev.filter((c) => c.comment_id !== commentId));
+      announce(`Family note deleted. ${nextCount} ${nextCount === 1 ? 'note' : 'notes'} remaining.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -98,8 +129,11 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
 
   return (
     <section className={cx(wikiPanelStyles, 'wiki-panel')} aria-label={KINLOOM_VOCABULARY.wiki.familyNotes}>
+      <StatusAnnouncer message={statusMessage} />
       <div className={cx(wikiPanelStyles, 'wiki-panel-header')}>
-        <h2>Family Notes{entityTitle ? ` · ${entityTitle}` : ''}</h2>
+        <h2 ref={headingRef} tabIndex={-1}>
+          Family Notes{entityTitle ? ` · ${entityTitle}` : ''}
+        </h2>
         <span className={cx(wikiPanelStyles, 'wiki-panel-meta')}>
           {comments.length} note{comments.length === 1 ? '' : 's'}
         </span>
@@ -120,10 +154,7 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
 
       <div className={cx(wikiPanelStyles, 'wiki-talk-list')}>
         {comments.map((comment) => {
-          const canDeleteComment =
-            Boolean(dataSource.deleteTalkComment) &&
-            capabilities.canEdit &&
-            (session?.role === 'admin' || (Boolean(session?.email) && session?.email === comment.author_id));
+          const canDeleteComment = canDeleteForComment(comment);
           return (
             <article key={comment.comment_id} className={cx(wikiPanelStyles, 'wiki-talk-item')}>
               <div className={cx(wikiPanelStyles, 'wiki-talk-meta')}>
@@ -135,6 +166,13 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
                 </div>
                 {canDeleteComment && (
                   <button
+                    ref={(el) => {
+                      if (el) {
+                        deleteBtnRefs.current.set(comment.comment_id, el);
+                      } else {
+                        deleteBtnRefs.current.delete(comment.comment_id);
+                      }
+                    }}
                     type="button"
                     className={joinClasses(
                       cx(controlStyles, 'pill-btn'),
@@ -166,6 +204,7 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
             Add a family note or question
           </label>
           <textarea
+            ref={textareaRef}
             id={`talk-input-${entityId}`}
             className={cx(wikiFormStyles, 'wiki-textarea')}
             rows={3}

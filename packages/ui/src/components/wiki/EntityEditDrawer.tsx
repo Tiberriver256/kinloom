@@ -4,6 +4,7 @@ import { useMachine } from '@xstate/react';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useFocusTransition } from '../../hooks/keyboardNav.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -77,6 +78,9 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const doneBtnRef = useRef<HTMLButtonElement | null>(null);
   const reopenBtnRef = useRef<HTMLButtonElement | null>(null);
+  const keepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const { requestFocus } = useFocusTransition();
   const closeHandlerRef = useRef<() => void>(onClose);
   const invalidFocusTimer = useManagedTimeout();
   const [summaryTouched, setSummaryTouched] = useState(false);
@@ -202,6 +206,7 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
   };
   const handleCloseAttempt = (): void => {
     if (snapshot.hasTag('dirty')) {
+      requestFocus([keepEditingBtnRef]);
       send({
         type: 'ENTITY_CHANGED',
         entityType,
@@ -326,7 +331,12 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
         revertError={ctx.revertError}
         doneBtnRef={doneBtnRef}
         reopenBtnRef={reopenBtnRef}
-        onStayEditing={() => send({ type: 'STAY_EDITING' })}
+        keepEditingBtnRef={keepEditingBtnRef}
+        cancelBtnRef={cancelBtnRef}
+        onStayEditing={() => {
+          requestFocus([cancelBtnRef]);
+          send({ type: 'STAY_EDITING' });
+        }}
         onConfirmLeave={() => {
           send({ type: 'CONFIRM_LEAVE' });
           onClose();

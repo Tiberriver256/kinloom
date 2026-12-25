@@ -85,11 +85,18 @@ export { useArchiveUi, useOptionalArchiveUi } from './context/ArchiveUiContext.j
 export type { OnboardingContextValue } from './context/OnboardingContext.js';
 export { useOptionalOnboarding } from './context/OnboardingContext.js';
 export type {
+  FocusTargetCandidate,
   RovingOrientation,
+  UseFocusTransitionResult,
   UseRovingTabIndexOptions,
   UseRovingTabIndexResult,
 } from './hooks/keyboardNav.js';
-export { focusTargetElement, useRovingTabIndex } from './hooks/keyboardNav.js';
+export {
+  focusFirstAvailableTarget,
+  focusTargetElement,
+  useFocusTransition,
+  useRovingTabIndex,
+} from './hooks/keyboardNav.js';
 export type { UseDialogFocusTrapOptions } from './hooks/useDialogFocusTrap.js';
 export {
   focusPrimaryDialogInput,

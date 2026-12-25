@@ -20,6 +20,35 @@ import type {
 import { RELATIVE_RELATION_SPECS } from './fieldTypes.js';
 import { PersonLivePreviewCard } from './PersonLivePreviewCard.js';
 
+export interface CreateEntityModalHeaderProps {
+  readonly title: string;
+  readonly closeBtnRef: React.RefObject<HTMLButtonElement | null>;
+  readonly onCloseAttempt: () => void;
+}
+
+export const CreateEntityModalHeader: React.FC<CreateEntityModalHeaderProps> = ({
+  title,
+  closeBtnRef,
+  onCloseAttempt,
+}) => (
+  <div className={cx(wikiFormStyles, 'wiki-modal-header')}>
+    <div>
+      <h2>{title}</h2>
+      <p className={cx(wikiFormStyles, 'wiki-drawer-subtitle')}>
+        You can update details or undo this addition at any time.
+      </p>
+    </div>
+    <button
+      ref={closeBtnRef}
+      type="button"
+      className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+      onClick={onCloseAttempt}
+    >
+      Close
+    </button>
+  </div>
+);
+
 export interface CreateEntityTabBarProps {
   readonly isRelativeMode: boolean;
   readonly relativeTab: RelativeModalTab;
@@ -358,6 +387,8 @@ export interface CreateEntityModalFooterProps {
   readonly readinessHint: string;
   readonly submitting: boolean;
   readonly submitLabel: string;
+  readonly keepEditingBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+  readonly cancelBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
   readonly onKeepEditing: () => void;
   readonly onDiscardAndClose: () => void;
   readonly onCancel: () => void;
@@ -368,6 +399,8 @@ export const CreateEntityModalFooter: React.FC<CreateEntityModalFooterProps> = (
   readinessHint,
   submitting,
   submitLabel,
+  keepEditingBtnRef,
+  cancelBtnRef,
   onKeepEditing,
   onDiscardAndClose,
   onCancel,
@@ -379,7 +412,12 @@ export const CreateEntityModalFooter: React.FC<CreateEntityModalFooterProps> = (
           Unsaved entry — discard what you typed?
         </span>
         <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
-          <button type="button" className={cx(wikiFormStyles, 'wiki-btn-ghost')} onClick={onKeepEditing}>
+          <button
+            ref={keepEditingBtnRef}
+            type="button"
+            className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+            onClick={onKeepEditing}
+          >
             Keep Editing
           </button>
           <button type="button" className={cx(wikiFormStyles, 'wiki-danger-btn')} onClick={onDiscardAndClose}>
@@ -403,7 +441,12 @@ export const CreateEntityModalFooter: React.FC<CreateEntityModalFooterProps> = (
         {readinessHint}
       </span>
       <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
-        <button type="button" className={cx(wikiFormStyles, 'wiki-btn-ghost')} onClick={onCancel}>
+        <button
+          ref={cancelBtnRef}
+          type="button"
+          className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+          onClick={onCancel}
+        >
           Cancel
         </button>
         <button type="submit" className={cx(wikiChromeStyles, 'wiki-btn-primary')} disabled={submitting}>

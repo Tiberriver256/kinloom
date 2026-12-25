@@ -3,6 +3,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
+import { useFocusTransition } from '../../hooks/keyboardNav.js';
 import { focusPrimaryDialogInput, useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx } from '../../lib/cx.js';
@@ -12,6 +13,7 @@ import overlayStyles from '../../styles/Overlays.module.css';
 import {
   CreateEntityCitationFieldset,
   CreateEntityModalFooter,
+  CreateEntityModalHeader,
   CreateEntityPrimaryFields,
   CreateEntitySummaryField,
   CreateEntityTabBar,
@@ -96,6 +98,9 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
   const pendingCreatedPersonRef = useRef<{ entityId: string; entity: EntityPayload } | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const keepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const { requestFocus } = useFocusTransition();
   const closeHandlerRef = useRef<() => void>(onClose);
   const invalidFocusTimer = useManagedTimeout();
 
@@ -125,12 +130,13 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
 
   const handleCloseAttempt = useCallback((): void => {
     if (isDirty && !submitting) {
+      requestFocus([keepEditingBtnRef]);
       setConfirmingDiscard(true);
       return;
     }
     setConfirmingDiscard(false);
     onClose();
-  }, [isDirty, submitting, onClose]);
+  }, [isDirty, submitting, onClose, requestFocus]);
 
   useEffect(() => {
     closeHandlerRef.current = handleCloseAttempt;
@@ -244,22 +250,11 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
         onClick={handleCloseAttempt}
       />
       <div className={cx(wikiFormStyles, 'wiki-modal-card')}>
-        <div className={cx(wikiFormStyles, 'wiki-modal-header')}>
-          <div>
-            <h2>{derived.modalTitle}</h2>
-            <p className={cx(wikiFormStyles, 'wiki-drawer-subtitle')}>
-              You can update details or undo this addition at any time.
-            </p>
-          </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            className={cx(wikiFormStyles, 'wiki-btn-ghost')}
-            onClick={handleCloseAttempt}
-          >
-            Close
-          </button>
-        </div>
+        <CreateEntityModalHeader
+          title={derived.modalTitle}
+          closeBtnRef={closeBtnRef}
+          onCloseAttempt={handleCloseAttempt}
+        />
 
         <form
           ref={formRef}
@@ -348,7 +343,12 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
             readinessHint={derived.readinessHint}
             submitting={submitting}
             submitLabel={derived.submitLabel}
-            onKeepEditing={() => setConfirmingDiscard(false)}
+            keepEditingBtnRef={keepEditingBtnRef}
+            cancelBtnRef={cancelBtnRef}
+            onKeepEditing={() => {
+              requestFocus([cancelBtnRef]);
+              setConfirmingDiscard(false);
+            }}
             onDiscardAndClose={() => {
               setConfirmingDiscard(false);
               onClose();

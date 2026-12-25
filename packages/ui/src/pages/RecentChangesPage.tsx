@@ -1,6 +1,6 @@
 import type { Person, RevisionBatchMeta, RevisionRecord, SourceRecord } from '@kinloom/core';
 import type React from 'react';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import wikiPanelStyles from '../components/wiki/WikiPanels.module.css';
@@ -39,6 +39,7 @@ const RecentChangesFeedBody: React.FC<{
   readonly peopleById: ReadonlyMap<string, Person>;
   readonly sourcesById: ReadonlyMap<string, SourceRecord>;
 }> = ({ feed, permissions, peopleById, sourcesById }) => {
+  const statusBannerRef = useRef<HTMLOutputElement | null>(null);
   const handleToggleRevisionExpand = (id: number): void => {
     feed.setExpandedId(feed.expandedId === id ? null : id);
   };
@@ -52,7 +53,12 @@ const RecentChangesFeedBody: React.FC<{
   return (
     <>
       {feed.statusMessage && (
-        <output className={cx(wikiPanelStyles, 'wiki-status-banner is-success')} aria-live="polite">
+        <output
+          ref={statusBannerRef}
+          tabIndex={-1}
+          className={cx(wikiPanelStyles, 'wiki-status-banner is-success')}
+          aria-live="polite"
+        >
           {feed.statusMessage}
         </output>
       )}
@@ -97,6 +103,7 @@ const RecentChangesFeedBody: React.FC<{
                 entityLinkByKey={feed.entityLinkByKey}
                 peopleById={peopleById}
                 sourcesById={sourcesById}
+                statusBannerRef={statusBannerRef}
                 onToggleBatchExpanded={feed.toggleBatchExpanded}
                 onToggleRevisionExpand={handleToggleRevisionExpand}
                 onRequestRevertBatch={(batchId, count) => {
@@ -132,6 +139,7 @@ const RecentChangesFeedBody: React.FC<{
               peopleById={peopleById}
               sourcesById={sourcesById}
               duplicateWarnings={groupWarnings}
+              statusBannerRef={statusBannerRef}
               onToggleExpand={handleToggleRevisionExpand}
               onRequestRevert={handleRequestRevertRevision}
               onCancelRevert={handleCancelRevert}

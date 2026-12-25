@@ -1,18 +1,18 @@
-import type { EntityType, RevisionRecord } from '@kinloom/core';
+import type { EntityType, Person, RevisionRecord, SourceRecord } from '@kinloom/core';
 import { asRevisionId } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
-import { cx, joinClasses } from '../../lib/cx.js';
+import { cx } from '../../lib/cx.js';
 import {
   formatArchivalTimestamp,
   formatExactTimestampTitle,
   middleTruncateId,
 } from '../../lib/formatTimestamp.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { InlineConfirmAction } from './InlineConfirmAction.js';
 import { RevisionDiffView } from './RevisionDiffView.js';
 import { AuthorPill, CitationBadge } from './WikiBadges.js';
-import wikiFormStyles from './WikiForms.module.css';
 import wikiPanelStyles from './WikiPanels.module.css';
 
 export interface RevisionHistoryPanelProps {
@@ -21,6 +21,126 @@ export interface RevisionHistoryPanelProps {
   initialRevisions?: readonly RevisionRecord[];
   onReverted?: () => void;
 }
+
+const RevisionHistoryRow: React.FC<{
+  readonly rev: RevisionRecord;
+  readonly isExpanded: boolean;
+  readonly canRevert: boolean;
+  readonly isConfirming: boolean;
+  readonly revertingId: number | null;
+  readonly statusBannerRef: React.RefObject<HTMLOutputElement | null>;
+  readonly peopleById: ReadonlyMap<string, Person>;
+  readonly sourcesById: ReadonlyMap<string, SourceRecord>;
+  readonly onToggleExpand: (revisionId: number) => void;
+  readonly onOpenConfirm: (revisionId: number) => void;
+  readonly onCancelConfirm: () => void;
+  readonly onRevert: (rev: RevisionRecord) => Promise<void>;
+}> = ({
+  rev,
+  isExpanded,
+  canRevert,
+  isConfirming,
+  revertingId,
+  statusBannerRef,
+  peopleById,
+  sourcesById,
+  onToggleExpand,
+  onOpenConfirm,
+  onCancelConfirm,
+  onRevert,
+}) => {
+  const viewDiffBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  return (
+    <article className={cx(wikiPanelStyles, 'wiki-revision-item')}>
+      <InlineConfirmAction
+        open={isConfirming}
+        showTrigger={canRevert}
+        triggerLabel={revertingId === rev.revision_id ? 'Reverting…' : 'Undo / Revert'}
+        confirmLabel="Confirm Revert"
+        triggerDisabled={revertingId !== null}
+        confirmDisabled={revertingId !== null}
+        cancelDisabled={revertingId !== null}
+        message={
+          <>
+            Revert revision <code translate="no">r{rev.revision_id}</code>? This appends a new revision
+            restoring the prior version.
+          </>
+        }
+        fallbackFocusTargets={[statusBannerRef, viewDiffBtnRef]}
+        onOpen={() => {
+          onOpenConfirm(rev.revision_id);
+        }}
+        onCancel={onCancelConfirm}
+        onConfirm={() => onRevert(rev)}
+      >
+        {({ trigger, banner }) => (
+          <>
+            <div className={cx(wikiPanelStyles, 'wiki-revision-row')}>
+              <div className={cx(wikiPanelStyles, 'wiki-revision-main')}>
+                <div className={cx(wikiPanelStyles, 'wiki-revision-topline')}>
+                  <code translate="no" className={cx(wikiPanelStyles, 'wiki-rev-id')}>
+                    r{rev.revision_id}
+                  </code>
+                  <span className={cx(wikiPanelStyles, `wiki-action-tag action-${rev.action}`)}>
+                    {rev.action}
+                  </span>
+                  <AuthorPill authorType={rev.author_type} authorName={rev.author_name} />
+                  <CitationBadge hasPrimarySource={rev.has_primary_source} />
+                  {rev.batch_id && (
+                    <code
+                      translate="no"
+                      title={`batch:${rev.batch_id}`}
+                      className={cx(wikiPanelStyles, 'wiki-batch-chip')}
+                    >
+                      batch:{middleTruncateId(rev.batch_id, 24)}
+                    </code>
+                  )}
+                </div>
+                <div className={cx(wikiPanelStyles, 'wiki-revision-summary')}>{rev.summary}</div>
+                <div className={cx(wikiPanelStyles, 'wiki-revision-time')}>
+                  <time dateTime={rev.created_at} title={formatExactTimestampTitle(rev.created_at)}>
+                    {formatArchivalTimestamp(rev.created_at)}
+                  </time>
+                </div>
+              </div>
+
+              <div className={cx(wikiPanelStyles, 'wiki-revision-actions')}>
+                <button
+                  ref={viewDiffBtnRef}
+                  type="button"
+                  className={cx(controlStyles, 'pill-btn')}
+                  aria-expanded={isExpanded}
+                  onClick={() => {
+                    onToggleExpand(rev.revision_id);
+                  }}
+                >
+                  {isExpanded ? 'Hide Diff' : 'View Diff'}
+                </button>
+                {trigger}
+              </div>
+            </div>
+
+            {banner}
+          </>
+        )}
+      </InlineConfirmAction>
+
+      {isExpanded && (
+        <div className={cx(wikiPanelStyles, 'wiki-revision-diff-body')}>
+          <RevisionDiffView
+            before={rev.before_json}
+            after={rev.after_json}
+            beforeLabel={rev.parent_revision_id ? `r${rev.parent_revision_id}` : 'Before'}
+            afterLabel={`r${rev.revision_id}`}
+            peopleById={peopleById}
+            sourcesById={sourcesById}
+          />
+        </div>
+      )}
+    </article>
+  );
+};
 
 export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
   entityType,
@@ -36,6 +156,7 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
   const [revertingId, setRevertingId] = useState<number | null>(null);
   const [confirmingRevertId, setConfirmingRevertId] = useState<number | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const statusBannerRef = useRef<HTMLOutputElement | null>(null);
 
   const loadRevisions = useCallback(async (): Promise<void> => {
     if (!dataSource.listRevisions) {
@@ -92,6 +213,8 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
     }
   };
 
+  const canRevert = Boolean(capabilities.canEdit && dataSource.revertRevision);
+
   return (
     <section className={cx(wikiPanelStyles, 'wiki-panel')} aria-label="Revision history">
       <div className={cx(wikiPanelStyles, 'wiki-panel-header')}>
@@ -102,7 +225,12 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
       </div>
 
       {statusMessage && (
-        <output className={cx(wikiPanelStyles, 'wiki-status-banner is-success')} aria-live="polite">
+        <output
+          ref={statusBannerRef}
+          tabIndex={-1}
+          className={cx(wikiPanelStyles, 'wiki-status-banner is-success')}
+          aria-live="polite"
+        >
           {statusMessage}
         </output>
       )}
@@ -119,119 +247,29 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
       )}
 
       <div className={cx(wikiPanelStyles, 'wiki-revision-list')}>
-        {revisions.map((rev) => {
-          const isExpanded = expandedId === rev.revision_id;
-          return (
-            <article key={rev.revision_id} className={cx(wikiPanelStyles, 'wiki-revision-item')}>
-              <div className={cx(wikiPanelStyles, 'wiki-revision-row')}>
-                <div className={cx(wikiPanelStyles, 'wiki-revision-main')}>
-                  <div className={cx(wikiPanelStyles, 'wiki-revision-topline')}>
-                    <code translate="no" className={cx(wikiPanelStyles, 'wiki-rev-id')}>
-                      r{rev.revision_id}
-                    </code>
-                    <span className={cx(wikiPanelStyles, `wiki-action-tag action-${rev.action}`)}>
-                      {rev.action}
-                    </span>
-                    <AuthorPill authorType={rev.author_type} authorName={rev.author_name} />
-                    <CitationBadge hasPrimarySource={rev.has_primary_source} />
-                    {rev.batch_id && (
-                      <code
-                        translate="no"
-                        title={`batch:${rev.batch_id}`}
-                        className={cx(wikiPanelStyles, 'wiki-batch-chip')}
-                      >
-                        batch:{middleTruncateId(rev.batch_id, 24)}
-                      </code>
-                    )}
-                  </div>
-                  <div className={cx(wikiPanelStyles, 'wiki-revision-summary')}>{rev.summary}</div>
-                  <div className={cx(wikiPanelStyles, 'wiki-revision-time')}>
-                    <time dateTime={rev.created_at} title={formatExactTimestampTitle(rev.created_at)}>
-                      {formatArchivalTimestamp(rev.created_at)}
-                    </time>
-                  </div>
-                </div>
-
-                <div className={cx(wikiPanelStyles, 'wiki-revision-actions')}>
-                  <button
-                    type="button"
-                    className={cx(controlStyles, 'pill-btn')}
-                    aria-expanded={isExpanded}
-                    onClick={() => {
-                      setExpandedId(isExpanded ? null : rev.revision_id);
-                    }}
-                  >
-                    {isExpanded ? 'Hide Diff' : 'View Diff'}
-                  </button>
-                  {capabilities.canEdit &&
-                    dataSource.revertRevision &&
-                    confirmingRevertId !== rev.revision_id && (
-                      <button
-                        type="button"
-                        className={joinClasses(
-                          cx(controlStyles, 'pill-btn'),
-                          cx(wikiFormStyles, 'wiki-danger-btn')
-                        )}
-                        disabled={revertingId !== null}
-                        onClick={() => {
-                          setConfirmingRevertId(rev.revision_id);
-                        }}
-                      >
-                        {revertingId === rev.revision_id ? 'Reverting…' : 'Undo / Revert'}
-                      </button>
-                    )}
-                </div>
-              </div>
-
-              {confirmingRevertId === rev.revision_id && (
-                <div className={cx(wikiPanelStyles, 'wiki-confirm-inline')} role="alert">
-                  <p className={cx(wikiPanelStyles, 'wiki-confirm-inline-text')}>
-                    Revert revision <code translate="no">r{rev.revision_id}</code>? This appends a new
-                    revision restoring the prior version.
-                  </p>
-                  <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
-                    <button
-                      type="button"
-                      className={joinClasses(
-                        cx(controlStyles, 'pill-btn'),
-                        cx(wikiFormStyles, 'wiki-danger-btn')
-                      )}
-                      disabled={revertingId !== null}
-                      onClick={() => {
-                        void handleRevert(rev);
-                      }}
-                    >
-                      Confirm Revert
-                    </button>
-                    <button
-                      type="button"
-                      className={cx(controlStyles, 'pill-btn')}
-                      disabled={revertingId !== null}
-                      onClick={() => {
-                        setConfirmingRevertId(null);
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {isExpanded && (
-                <div className={cx(wikiPanelStyles, 'wiki-revision-diff-body')}>
-                  <RevisionDiffView
-                    before={rev.before_json}
-                    after={rev.after_json}
-                    beforeLabel={rev.parent_revision_id ? `r${rev.parent_revision_id}` : 'Before'}
-                    afterLabel={`r${rev.revision_id}`}
-                    peopleById={peopleById}
-                    sourcesById={sourcesById}
-                  />
-                </div>
-              )}
-            </article>
-          );
-        })}
+        {revisions.map((rev) => (
+          <RevisionHistoryRow
+            key={rev.revision_id}
+            rev={rev}
+            isExpanded={expandedId === rev.revision_id}
+            canRevert={canRevert}
+            isConfirming={confirmingRevertId === rev.revision_id}
+            revertingId={revertingId}
+            statusBannerRef={statusBannerRef}
+            peopleById={peopleById}
+            sourcesById={sourcesById}
+            onToggleExpand={(revisionId) => {
+              setExpandedId(expandedId === revisionId ? null : revisionId);
+            }}
+            onOpenConfirm={(revisionId) => {
+              setConfirmingRevertId(revisionId);
+            }}
+            onCancelConfirm={() => {
+              setConfirmingRevertId(null);
+            }}
+            onRevert={handleRevert}
+          />
+        ))}
       </div>
     </section>
   );

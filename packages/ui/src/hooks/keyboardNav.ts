@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { prefersReducedMotion, scrollBehaviorForMotion } from '../browser/motion.js';
 
 export { prefersReducedMotion, scrollBehaviorForMotion };
@@ -17,6 +17,81 @@ export function focusTargetElement(element: HTMLElement | null | undefined): boo
     element.focus();
   }
   return true;
+}
+
+export type FocusTargetCandidate =
+  | HTMLElement
+  | null
+  | undefined
+  | React.RefObject<HTMLElement | null>
+  | (() => HTMLElement | null | undefined);
+
+export interface UseFocusTransitionResult {
+  readonly requestFocus: (targets: readonly FocusTargetCandidate[]) => void;
+  readonly clearPendingFocus: () => void;
+}
+
+function resolveFocusCandidate(candidate: FocusTargetCandidate): HTMLElement | null | undefined {
+  if (typeof candidate === 'function') {
+    return candidate();
+  }
+  if (candidate !== null && candidate !== undefined && 'current' in candidate) {
+    return candidate.current;
+  }
+  return candidate;
+}
+
+function isFocusableCandidate(element: HTMLElement | null | undefined): element is HTMLElement {
+  if (!element?.isConnected) {
+    return false;
+  }
+  if (element.hasAttribute('disabled') || element.getAttribute('aria-disabled') === 'true') {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Resolves the first connected, non-disabled element from an ordered candidate list
+ * and moves DOM focus to it via `focusTargetElement`.
+ */
+export function focusFirstAvailableTarget(targets: readonly FocusTargetCandidate[]): boolean {
+  for (const candidate of targets) {
+    const element = resolveFocusCandidate(candidate);
+    if (isFocusableCandidate(element) && focusTargetElement(element)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Defers a focus transition to the commit effect after a state change mounts or
+ * unmounts interactive controls, preventing focus from dropping to `document.body`.
+ * Stores the pending ordered candidate list in a ref and resolves the first
+ * connected, enabled element in a single `useEffect`.
+ */
+export function useFocusTransition(): UseFocusTransitionResult {
+  const pendingTargetsRef = useRef<readonly FocusTargetCandidate[] | null>(null);
+
+  const requestFocus = useCallback((targets: readonly FocusTargetCandidate[]): void => {
+    pendingTargetsRef.current = targets;
+  }, []);
+
+  const clearPendingFocus = useCallback((): void => {
+    pendingTargetsRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    const targets = pendingTargetsRef.current;
+    if (!targets) {
+      return;
+    }
+    pendingTargetsRef.current = null;
+    focusFirstAvailableTarget(targets);
+  });
+
+  return { requestFocus, clearPendingFocus };
 }
 
 export type RovingOrientation = 'horizontal' | 'vertical' | 'both';

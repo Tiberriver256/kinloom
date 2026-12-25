@@ -17,6 +17,20 @@ import type { CompiledKinloomTutorialChapter } from '../../plugins/validatePlugi
 import { TutorialMediaStage } from './TutorialMediaStage.js';
 import styles from './TutorialModal.module.css';
 
+export function formatTutorialStepAnnouncement(
+  chapter: CompiledKinloomTutorialChapter | null | undefined,
+  stepIndex: number
+): string | null {
+  if (!chapter) {
+    return null;
+  }
+  const step = chapter.steps[stepIndex];
+  if (!step) {
+    return null;
+  }
+  return `${chapter.title}: ${step.title} (${stepIndex + 1} of ${chapter.steps.length})`;
+}
+
 export function useTutorialModalSessionState(params: {
   readonly open: boolean;
   readonly activeTutorialChapterId: string | null | undefined;
@@ -83,8 +97,10 @@ export function handleTutorialDialogKeyDown(params: {
   readonly clampedStepIndex: number;
   readonly activeChapterStepsLength: number;
   readonly setStepIndex: React.Dispatch<React.SetStateAction<number>>;
+  readonly onStepChanged?: ((nextStepIndex: number) => void) | undefined;
 }): void {
-  const { event, dialog, shellEl, clampedStepIndex, activeChapterStepsLength, setStepIndex } = params;
+  const { event, dialog, shellEl, clampedStepIndex, activeChapterStepsLength, setStepIndex, onStepChanged } =
+    params;
 
   if (event.key === 'Tab' && event.shiftKey && document.activeElement === shellEl) {
     const focusables = getFocusableElements(dialog);
@@ -107,10 +123,14 @@ export function handleTutorialDialogKeyDown(params: {
   }
   if (event.key === 'ArrowRight' && clampedStepIndex < activeChapterStepsLength - 1) {
     event.preventDefault();
+    const nextIndex = Math.min(activeChapterStepsLength - 1, clampedStepIndex + 1);
     setStepIndex((prev) => Math.min(activeChapterStepsLength - 1, prev + 1));
+    onStepChanged?.(nextIndex);
   } else if (event.key === 'ArrowLeft' && clampedStepIndex > 0) {
     event.preventDefault();
+    const nextIndex = Math.max(0, clampedStepIndex - 1);
     setStepIndex((prev) => Math.max(0, prev - 1));
+    onStepChanged?.(nextIndex);
   }
 }
 
@@ -122,6 +142,7 @@ export function useTutorialDialogListeners(params: {
   readonly activeChapterStepsLength: number;
   readonly setStepIndex: React.Dispatch<React.SetStateAction<number>>;
   readonly handleCloseRef: React.RefObject<() => void>;
+  readonly onStepChangedRef?: React.RefObject<((nextStepIndex: number) => void) | null> | undefined;
 }): void {
   const {
     open,
@@ -131,6 +152,7 @@ export function useTutorialDialogListeners(params: {
     activeChapterStepsLength,
     setStepIndex,
     handleCloseRef,
+    onStepChangedRef,
   } = params;
 
   useEffect(() => {
@@ -146,6 +168,7 @@ export function useTutorialDialogListeners(params: {
         clampedStepIndex,
         activeChapterStepsLength,
         setStepIndex,
+        onStepChanged: onStepChangedRef?.current ?? undefined,
       });
     };
     const onDialogClick = (event: MouseEvent): void => {
@@ -159,7 +182,16 @@ export function useTutorialDialogListeners(params: {
       dialog.removeEventListener('keydown', onDialogKeyDown);
       dialog.removeEventListener('click', onDialogClick);
     };
-  }, [open, dialogRef, shellRef, clampedStepIndex, activeChapterStepsLength, setStepIndex, handleCloseRef]);
+  }, [
+    open,
+    dialogRef,
+    shellRef,
+    clampedStepIndex,
+    activeChapterStepsLength,
+    setStepIndex,
+    handleCloseRef,
+    onStepChangedRef,
+  ]);
 }
 
 export interface TutorialModalDerivedState {
@@ -483,6 +515,8 @@ export const TutorialChapterRail: React.FC<TutorialChapterRailProps> = ({
 
 export interface TutorialStepStageProps {
   readonly stageRef: React.RefObject<HTMLElement | null>;
+  readonly chapterHeadingRef?: React.RefObject<HTMLHeadingElement | null> | undefined;
+  readonly stepHeadingRef?: React.RefObject<HTMLHeadingElement | null> | undefined;
   readonly activeChapter: CompiledKinloomTutorialChapter;
   readonly activeStep: CompiledKinloomTutorialChapter['steps'][number];
   readonly clampedStepIndex: number;
@@ -497,6 +531,8 @@ export interface TutorialStepStageProps {
 
 export const TutorialStepStage: React.FC<TutorialStepStageProps> = ({
   stageRef,
+  chapterHeadingRef,
+  stepHeadingRef,
   activeChapter,
   activeStep,
   clampedStepIndex,
@@ -519,7 +555,9 @@ export const TutorialStepStage: React.FC<TutorialStepStageProps> = ({
         </span>
         {isChapterComplete && <span className={cx(styles, 'tutorial-done-badge')}>✓ Completed</span>}
       </div>
-      <h3 className={cx(styles, 'tutorial-chapter-heading')}>{activeChapter.title}</h3>
+      <h3 ref={chapterHeadingRef} tabIndex={-1} className={cx(styles, 'tutorial-chapter-heading')}>
+        {activeChapter.title}
+      </h3>
       <p className={cx(styles, 'tutorial-chapter-summary')}>{activeChapter.summary}</p>
     </div>
 
@@ -533,7 +571,9 @@ export const TutorialStepStage: React.FC<TutorialStepStageProps> = ({
 
     {effectiveMediaKind !== 'card-only' && (
       <>
-        <h4 className={cx(styles, 'tutorial-step-title')}>{activeStep.title}</h4>
+        <h4 ref={stepHeadingRef} tabIndex={-1} className={cx(styles, 'tutorial-step-title')}>
+          {activeStep.title}
+        </h4>
         <p className={cx(styles, 'tutorial-step-instructions')}>{activeStep.instructions}</p>
         {activeStep.highlights && activeStep.highlights.length > 0 && (
           <ul className={cx(styles, 'tutorial-highlights')}>
@@ -566,6 +606,7 @@ export interface TutorialModalFooterProps {
   readonly targetRouteLabel: string | undefined;
   readonly showFirstLoginControls: boolean;
   readonly suppressAutoOpenChecked: boolean;
+  readonly prevStepBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
   readonly onPrevStep: () => void;
   readonly onNextStep: () => void;
   readonly onTryItNow: () => void;
@@ -584,6 +625,7 @@ export const TutorialModalFooter: React.FC<TutorialModalFooterProps> = ({
   targetRouteLabel,
   showFirstLoginControls,
   suppressAutoOpenChecked,
+  prevStepBtnRef,
   onPrevStep,
   onNextStep,
   onTryItNow,
@@ -607,6 +649,7 @@ export const TutorialModalFooter: React.FC<TutorialModalFooterProps> = ({
       <div className={cx(styles, 'tutorial-footer-actions')}>
         <div className={cx(styles, 'tutorial-footer-group')}>
           <button
+            ref={prevStepBtnRef}
             type="button"
             className={cx(styles, 'tutorial-btn')}
             disabled={clampedStepIndex === 0}

@@ -1,13 +1,13 @@
 import type { Person, RevisionRecord, SourceRecord } from '@kinloom/core';
 import type React from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { InlineConfirmAction } from '../../components/wiki/InlineConfirmAction.js';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import layoutStyles from '../../styles/Layout.module.css';
 import { type DuplicateEventWarning, formatRevisionHeadline } from './fieldReportFormatter.js';
 import {
-  RevisionConfirmRevertBanner,
   RevisionDiffDrawer,
   RevisionFeedActions,
   RevisionMainColumn,
@@ -90,6 +90,7 @@ export const RevisionFeedItem: React.FC<{
   readonly peopleById?: ReadonlyMap<string, Person> | undefined;
   readonly sourcesById?: ReadonlyMap<string, SourceRecord> | undefined;
   readonly duplicateWarnings?: readonly DuplicateEventWarning[] | undefined;
+  readonly statusBannerRef?: React.RefObject<HTMLElement | null> | undefined;
   readonly onToggleExpand: (revisionId: number) => void;
   readonly onRequestRevert: (rev: RevisionRecord) => void;
   readonly onCancelRevert: () => void;
@@ -108,6 +109,7 @@ export const RevisionFeedItem: React.FC<{
   peopleById,
   sourcesById,
   duplicateWarnings = [],
+  statusBannerRef,
   onToggleExpand,
   onRequestRevert,
   onCancelRevert,
@@ -115,6 +117,7 @@ export const RevisionFeedItem: React.FC<{
   onMarkReviewed,
   onClearReview,
 }) => {
+  const viewDiffBtnRef = useRef<HTMLButtonElement | null>(null);
   const confirmingRev =
     pendingConfirm?.kind === 'revision' && pendingConfirm.rev.revision_id === rev.revision_id;
   const headlineHref = resolveRevisionHeadlineHref(rev, entityLinkByKey);
@@ -133,43 +136,55 @@ export const RevisionFeedItem: React.FC<{
         cx(wikiPanelStyles, 'wiki-revision-item')
       )}
     >
-      <div className={cx(wikiPanelStyles, 'wiki-revision-row')}>
-        <RevisionMainColumn
-          rev={rev}
-          standalone={standalone}
-          headline={headline}
-          headlineHref={headlineHref}
-          showReviewStamp={showReviewStamp}
-          canClearDirectReview={canClearDirectReview}
-          busyKey={busyKey}
-          onClearReview={onClearReview}
-        />
-        <RevisionFeedActions
-          rev={rev}
-          isExpanded={isExpanded}
-          canRevert={canRevert}
-          canReview={canReview}
-          confirmingRev={confirmingRev}
-          busyKey={busyKey}
-          onToggleExpand={onToggleExpand}
-          onRequestRevert={onRequestRevert}
-          onMarkReviewed={onMarkReviewed}
-        />
-      </div>
+      <InlineConfirmAction
+        open={confirmingRev}
+        showTrigger={canRevert}
+        triggerLabel={busyKey === `rev:${rev.revision_id}` ? 'Reverting…' : 'Revert'}
+        confirmLabel="Confirm Revert"
+        triggerDisabled={busyKey !== null}
+        confirmDisabled={busyKey !== null}
+        cancelDisabled={busyKey !== null}
+        message={`Revert this change (${headline})? This appends a new revert revision without deleting history.`}
+        fallbackFocusTargets={statusBannerRef ? [statusBannerRef, viewDiffBtnRef] : [viewDiffBtnRef]}
+        onOpen={() => {
+          onRequestRevert(rev);
+        }}
+        onCancel={onCancelRevert}
+        onConfirm={() => onConfirmRevert(rev)}
+      >
+        {({ trigger, banner }) => (
+          <>
+            <div className={cx(wikiPanelStyles, 'wiki-revision-row')}>
+              <RevisionMainColumn
+                rev={rev}
+                standalone={standalone}
+                headline={headline}
+                headlineHref={headlineHref}
+                showReviewStamp={showReviewStamp}
+                canClearDirectReview={canClearDirectReview}
+                busyKey={busyKey}
+                onClearReview={onClearReview}
+              />
+              <RevisionFeedActions
+                rev={rev}
+                isExpanded={isExpanded}
+                canReview={canReview}
+                busyKey={busyKey}
+                viewDiffBtnRef={viewDiffBtnRef}
+                revertTrigger={trigger}
+                onToggleExpand={onToggleExpand}
+                onMarkReviewed={onMarkReviewed}
+              />
+            </div>
 
-      {standalone && duplicateWarnings.length > 0 && (
-        <DuplicateEventWarningList warnings={duplicateWarnings} />
-      )}
+            {standalone && duplicateWarnings.length > 0 && (
+              <DuplicateEventWarningList warnings={duplicateWarnings} />
+            )}
 
-      {confirmingRev && (
-        <RevisionConfirmRevertBanner
-          rev={rev}
-          headline={headline}
-          busyKey={busyKey}
-          onCancelRevert={onCancelRevert}
-          onConfirmRevert={onConfirmRevert}
-        />
-      )}
+            {banner}
+          </>
+        )}
+      </InlineConfirmAction>
 
       {isExpanded && (
         <RevisionDiffDrawer
