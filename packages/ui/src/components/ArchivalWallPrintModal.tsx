@@ -8,7 +8,7 @@ import type {
 import { getArchivalWallPrintPresetMeta, preparePrintArchive, renderArchivalWallPrint } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useOptionalArchiveUi } from '../context/ArchiveUiContext.js';
+import { useOptionalArchiveUiState } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import overlayStyles from '../styles/Overlays.module.css';
@@ -226,7 +226,7 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   const [exportStatus, setExportStatus] = useState<string>('');
   const [exportingPng, setExportingPng] = useState<boolean>(false);
 
-  const singleKeyShortcutsEnabled = useOptionalArchiveUi()?.singleKeyShortcutsEnabled ?? true;
+  const singleKeyShortcutsEnabled = useOptionalArchiveUiState()?.singleKeyShortcutsEnabled ?? true;
 
   const announceViewportReset = useCallback((): void => {
     setExportStatus('Preview zoom and pan reset.');

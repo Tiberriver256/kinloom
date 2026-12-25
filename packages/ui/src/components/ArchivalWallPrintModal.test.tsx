@@ -6,7 +6,7 @@ import {
   type KinloomSiteConfig,
   parseKinloomConfig,
 } from '@kinloom/core';
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -186,7 +186,9 @@ function WallPrintShortcutHarness({
   readonly onReady: (setEnabled: (enabled: boolean) => void) => void;
 }) {
   const { setSingleKeyShortcutsEnabled } = useArchiveUi();
-  onReady(setSingleKeyShortcutsEnabled);
+  useEffect(() => {
+    onReady(setSingleKeyShortcutsEnabled);
+  }, [onReady, setSingleKeyShortcutsEnabled]);
   return <ArchivalWallPrintModal open bundle={bundle} familyName="Mercer" onClose={vi.fn()} />;
 }
 
