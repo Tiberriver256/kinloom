@@ -209,6 +209,7 @@ const SNAPSHOTS = [
   typeof navigator !== 'undefined' ? snapshotDescriptor(navigator, 'sendBeacon') : null,
   typeof window !== 'undefined' ? snapshotDescriptor(window, 'scrollTo') : null,
   typeof window !== 'undefined' ? snapshotDescriptor(window, 'matchMedia') : null,
+  snapshotDescriptor(globalThis, 'ResizeObserver'),
   typeof document !== 'undefined' ? snapshotDescriptor(document, 'execCommand') : null,
   typeof Element !== 'undefined' ? snapshotDescriptor(Element.prototype, 'scrollIntoView') : null,
   typeof URL !== 'undefined' ? snapshotDescriptor(URL, 'createObjectURL') : null,

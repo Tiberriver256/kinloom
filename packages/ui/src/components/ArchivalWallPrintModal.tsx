@@ -8,6 +8,7 @@ import type {
 import { getArchivalWallPrintPresetMeta, preparePrintArchive, renderArchivalWallPrint } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useOptionalArchiveUiState } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import overlayStyles from '../styles/Overlays.module.css';
@@ -60,7 +61,7 @@ function clampOffset(value: number, maxOffset: number): number {
   return Math.max(-maxOffset, Math.min(maxOffset, value));
 }
 
-function useWallPrintViewport(onResetAnnounce?: () => void) {
+function useWallPrintViewport(onResetAnnounce?: () => void, singleKeyShortcutsEnabled = true) {
   const dragOriginRef = useRef<{
     readonly pointerId: number;
     readonly startX: number;
@@ -112,23 +113,28 @@ function useWallPrintViewport(onResetAnnounce?: () => void) {
 
   const handleDialogKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDialogElement>): void => {
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
       if ((e.target as HTMLElement | null)?.closest('select, input, [role="radiogroup"]')) {
         return;
       }
-      if (e.key === '+' || e.key === '=') {
-        e.preventDefault();
-        handleZoomIn();
-        return;
-      }
-      if (e.key === '-' || e.key === '_') {
-        e.preventDefault();
-        handleZoomOut();
-        return;
-      }
-      if (e.key === '0') {
-        e.preventDefault();
-        handleResetZoom();
-        return;
+      if (singleKeyShortcutsEnabled) {
+        if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          handleZoomIn();
+          return;
+        }
+        if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          handleZoomOut();
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          handleResetZoom();
+          return;
+        }
       }
       const direction = zoom > 1 ? PAN_KEY_DIRECTION[e.key] : undefined;
       if (direction) {
@@ -136,7 +142,7 @@ function useWallPrintViewport(onResetAnnounce?: () => void) {
         handlePanStep(direction);
       }
     },
-    [zoom, handleZoomIn, handleZoomOut, handleResetZoom, handlePanStep]
+    [zoom, singleKeyShortcutsEnabled, handleZoomIn, handleZoomOut, handleResetZoom, handlePanStep]
   );
 
   const handlePointerDown = useCallback(
@@ -220,11 +226,13 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   const [exportStatus, setExportStatus] = useState<string>('');
   const [exportingPng, setExportingPng] = useState<boolean>(false);
 
+  const singleKeyShortcutsEnabled = useOptionalArchiveUiState()?.singleKeyShortcutsEnabled ?? true;
+
   const announceViewportReset = useCallback((): void => {
     setExportStatus('Preview zoom and pan reset.');
   }, []);
 
-  const viewport = useWallPrintViewport(announceViewportReset);
+  const viewport = useWallPrintViewport(announceViewportReset, singleKeyShortcutsEnabled);
   const dialogRef = useDialogFocusTrap({ open, onClose, initialFocusRef: closeBtnRef });
 
   const [prevOpen, setPrevOpen] = useState(open);
