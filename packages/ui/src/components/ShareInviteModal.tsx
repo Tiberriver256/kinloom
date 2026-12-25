@@ -1,12 +1,19 @@
 import type React from 'react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import styles from './ShareInviteModal.module.css';
+import {
+  buildOgCardAltText,
+  buildOgCardDownloadFilename,
+  resolveOgCardImagePath,
+} from './share/ogCardHelpers.js';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
 import { ShareActionsSection } from './share/ShareActionsSection.js';
+import { ShareCardPreview } from './share/ShareCardPreview.js';
+import { useShareCardPreview } from './share/useShareCardPreview.js';
 import {
   appendOgPreviewKey,
   buildPlainUrl,
@@ -15,9 +22,12 @@ import {
 } from './share/useShareInviteState.js';
 import {
   buildShareCopy,
+  canNativeSharePngFiles,
   canUseNativeShare,
   isCoarsePointerMobile,
   middleTruncateUrl,
+  triggerBlobDownload,
+  triggerNativeShare,
 } from './shareHelpers.js';
 
 export interface ShareInviteModalProps {
@@ -196,6 +206,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     });
 
   const sheetRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
+  const [isSharingCardImage, setIsSharingCardImage] = useState(false);
   const state = useShareInviteState({
     open,
     mode,
@@ -204,6 +215,14 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     canMintOgPreviewKey,
     dataSource,
   });
+
+  const ogImagePath = resolveOgCardImagePath({
+    mode,
+    targetPath: effectiveTargetPath,
+    baseUrl,
+    dynamicOg: siteConfig.brand?.dynamicOg,
+  });
+  const cardPreview = useShareCardPreview({ open, ogImagePath });
 
   if (!open) {
     return null;
@@ -234,6 +253,53 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     includeInvite: vm.includeInvite,
     url: vm.effectiveUrl,
   });
+
+  const cardDownloadFilename = buildOgCardDownloadFilename({
+    mode,
+    pageTitle,
+    archiveTitle: siteConfig.site.title,
+    isLiving,
+  });
+  const cardAltText = buildOgCardAltText({
+    mode,
+    pageTitle,
+    archiveTitle: siteConfig.site.title,
+    isLiving,
+  });
+  const canSaveCardImage = cardPreview.status === 'ready' && cardPreview.blob !== null;
+  const canShareCardImage = canSaveCardImage && canNativeSharePngFiles();
+
+  const handleSaveCardImage = (): void => {
+    if (!cardPreview.blob) {
+      return;
+    }
+    triggerBlobDownload(cardPreview.blob, cardDownloadFilename);
+    state.announceStatus('Card image saved.');
+  };
+
+  const handleShareCardImage = (): void => {
+    if (!cardPreview.blob || isSharingCardImage) {
+      return;
+    }
+    const pngFile = new File([cardPreview.blob], cardDownloadFilename, { type: 'image/png' });
+    setIsSharingCardImage(true);
+    state.announceStatus(null);
+    void triggerNativeShare({
+      title: copy.nativeTitle,
+      files: [pngFile],
+    })
+      .then((outcome) => {
+        if (outcome === 'shared') {
+          state.announceStatus('Card image shared.');
+        } else if (outcome === 'unsupported' && cardPreview.blob) {
+          triggerBlobDownload(cardPreview.blob, cardDownloadFilename);
+          state.announceStatus('Card image saved — ready to attach in your app.');
+        }
+      })
+      .finally(() => {
+        setIsSharingCardImage(false);
+      });
+  };
 
   const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
@@ -291,6 +357,14 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           <ShareAccessToggle plainLinkOnly={state.plainLinkOnly} onSelect={state.selectLinkAccess} />
         )}
 
+        <ShareCardPreview
+          status={cardPreview.status}
+          previewUrl={cardPreview.previewUrl}
+          altText={cardAltText}
+          isLiving={isLiving}
+          onImageError={cardPreview.markError}
+        />
+
         <ShareInviteLinkDetails
           hasInviteError={vm.hasInviteError}
           inviteError={state.inviteError}
@@ -315,6 +389,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           emailSubject={copy.emailSubject}
           emailBody={copy.emailBody}
           messageText={copy.messageText}
+          canSaveCardImage={canSaveCardImage}
+          canShareCardImage={canShareCardImage}
+          isSharingCardImage={isSharingCardImage}
           onRetry={() => {
             void state.loadPersonalInvite();
           }}
@@ -344,6 +421,8 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
               'message'
             );
           }}
+          onSaveCardImage={handleSaveCardImage}
+          onShareCardImage={handleShareCardImage}
         />
 
         {state.statusMessage && (

@@ -137,6 +137,7 @@ export interface UseShareInviteStateResult {
     label: string,
     target: 'link' | 'message'
   ) => Promise<void>;
+  readonly announceStatus: (message: string | null) => void;
 }
 
 export function useShareInviteState({
@@ -343,5 +344,6 @@ export function useShareInviteState({
     selectLinkAccess,
     handleNativeShare,
     handleCopy,
+    announceStatus: setStatusMessage,
   };
 }

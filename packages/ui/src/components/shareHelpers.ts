@@ -5,14 +5,43 @@ import { joinPwaBasePath } from '@kinloom/core';
 
 export interface SharePayload {
   readonly title: string;
-  readonly text?: string;
-  readonly url: string;
+  readonly text?: string | undefined;
+  readonly url?: string | undefined;
+  readonly files?: readonly File[] | undefined;
 }
 
 export type NativeShareOutcome = 'shared' | 'cancelled' | 'unsupported';
 
 export function canUseNativeShare(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+export function canNativeSharePngFiles(): boolean {
+  if (!canUseNativeShare() || typeof navigator.canShare !== 'function' || typeof File !== 'function') {
+    return false;
+  }
+  try {
+    const probe = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'kinloom-card.png', {
+      type: 'image/png',
+    });
+    return navigator.canShare({ files: [probe] });
+  } catch {
+    return false;
+  }
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function isCoarsePointerMobile(): boolean {
@@ -51,11 +80,17 @@ export async function triggerNativeShare(payload: SharePayload): Promise<NativeS
   if (!canUseNativeShare()) {
     return 'unsupported';
   }
+  const shareData: ShareData = {
+    title: payload.title,
+    ...(payload.text !== undefined ? { text: payload.text } : {}),
+    ...(payload.url !== undefined ? { url: payload.url } : {}),
+    ...(payload.files && payload.files.length > 0 ? { files: [...payload.files] } : {}),
+  };
   try {
-    if (typeof navigator.canShare === 'function' && !navigator.canShare(payload)) {
+    if (typeof navigator.canShare === 'function' && !navigator.canShare(shareData)) {
       return 'unsupported';
     }
-    await navigator.share(payload);
+    await navigator.share(shareData);
     return 'shared';
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
@@ -258,7 +293,9 @@ export function buildPodcastShowcaseUrl(params: {
 /**
  * Invokes the native Web Share API when supported and falls back to 3-tier clipboard copy.
  */
-export async function shareOrCopyLink(payload: SharePayload): Promise<AudioShareOutcome> {
+export async function shareOrCopyLink(
+  payload: SharePayload & { readonly url: string }
+): Promise<AudioShareOutcome> {
   const nativeOutcome = await triggerNativeShare(payload);
   if (nativeOutcome === 'shared' || nativeOutcome === 'cancelled') {
     return nativeOutcome;
