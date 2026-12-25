@@ -3479,6 +3479,280 @@ export function checkAdminConfigParity(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+const CLI_LIVE_UTILITY_SOURCE = 'packages/cli/src/cli/liveAndUtilityCommands.ts';
+const CLI_SYNTHETIC_PROBE_SOURCE = 'packages/cli/src/plugins/syntheticProbe.ts';
+const CLI_SCREENSHOTS_SOURCE = 'packages/cli/src/cli/screenshotsCommand.ts';
+const STARTER_AGENTS_DOC = 'templates/starter/AGENTS.md';
+const OBSERVABILITY_DOC = 'docs/observability.md';
+const UI_SCREENSHOTS_DOC = 'docs/ui-screenshots.md';
+
+function extractSafeParseArgsOptionKeys(source, functionName) {
+  const cleaned = stripJsComments(source);
+  const fnRe = new RegExp(`\\bfunction\\s+${functionName}\\s*\\(`);
+  const fnMatch = fnRe.exec(cleaned);
+  if (!fnMatch) {
+    return [];
+  }
+  const rest = cleaned.slice(fnMatch.index);
+  const nextFnRe = /\n(?:export\s+)?(?:async\s+)?function\s+/;
+  const nextFnMatch = nextFnRe.exec(rest.slice(fnMatch[0].length));
+  const fnSlice = nextFnMatch ? rest.slice(0, fnMatch[0].length + nextFnMatch.index) : rest;
+
+  const parseIdx = fnSlice.indexOf('safeParseArgs(');
+  if (parseIdx === -1) {
+    return [];
+  }
+  const openParen = parseIdx + 'safeParseArgs'.length;
+  const closeParen = findMatchingDelimiter(fnSlice, openParen, '(', ')');
+  if (closeParen === -1) {
+    return [];
+  }
+  const callBody = fnSlice.slice(openParen + 1, closeParen);
+  const optionsMatch = /\boptions\s*:\s*\{/.exec(callBody);
+  if (!optionsMatch) {
+    return [];
+  }
+  const openBrace = optionsMatch.index + optionsMatch[0].length - 1;
+  const closeBrace = findMatchingDelimiter(callBody, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+  const optionsBlock = callBody.slice(openBrace + 1, closeBrace);
+  const entries = splitTopLevelObjectEntries(optionsBlock);
+  const keys = [];
+  const seen = new Set();
+
+  for (const entry of entries) {
+    const keyMatch = /^(?:(['"])([A-Za-z0-9-]+)\1|([A-Za-z_$][A-Za-z0-9_$]*))\s*:/.exec(entry);
+    if (!keyMatch) {
+      continue;
+    }
+    const key = keyMatch[2] ?? keyMatch[3];
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      keys.push(key);
+    }
+  }
+
+  return keys;
+}
+
+export function collectCliFlagInventory(rootDir = DEFAULT_ROOT) {
+  const readFlags = (relSource, fnName) => {
+    const absPath = path.join(rootDir, relSource);
+    if (!fs.existsSync(absPath)) {
+      return [];
+    }
+    return extractSafeParseArgsOptionKeys(fs.readFileSync(absPath, 'utf8'), fnName);
+  };
+
+  return {
+    verifyLive: readFlags(CLI_LIVE_UTILITY_SOURCE, 'runVerifyLive'),
+    probe: readFlags(CLI_SYNTHETIC_PROBE_SOURCE, 'parseProbeCommandArgs'),
+    screenshots: readFlags(CLI_SCREENSHOTS_SOURCE, 'runScreenshots'),
+  };
+}
+
+function extractCommandFlagsFromSnippet(snippet, subcommand) {
+  const marker = `kinloom ${subcommand}`;
+  const flags = [];
+  let searchFrom = 0;
+
+  while (searchFrom < snippet.length) {
+    const idx = snippet.indexOf(marker, searchFrom);
+    if (idx === -1) {
+      break;
+    }
+    const afterStart = idx + marker.length;
+    if (afterStart < snippet.length && !/\s/.test(snippet[afterStart])) {
+      searchFrom = afterStart;
+      continue;
+    }
+    const tail = snippet.slice(afterStart);
+    const stopIdx = tail.search(/(?:&&|\|\||[;|])/);
+    const cmdArgs = stopIdx === -1 ? tail : tail.slice(0, stopIdx);
+    const flagRe = /(?:^|\s)--([a-z0-9][a-z0-9-]*)(?==|\s|$)/g;
+    let match = flagRe.exec(cmdArgs);
+    while (match !== null) {
+      flags.push(match[1]);
+      match = flagRe.exec(cmdArgs);
+    }
+    searchFrom = afterStart + (stopIdx === -1 ? tail.length : stopIdx);
+  }
+
+  return flags;
+}
+
+function extractMarkdownSectionTableFlags(content, sectionHeadingRe) {
+  const lines = content.split(/\r?\n/);
+  let fence = null;
+  let inSection = false;
+  let sectionLine = 1;
+  const flags = new Set();
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    if (fence) {
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fence = open;
+      continue;
+    }
+
+    if (!inSection) {
+      if (sectionHeadingRe.test(line)) {
+        inSection = true;
+        sectionLine = idx + 1;
+      }
+      continue;
+    }
+
+    if (/^#{1,6}\s+/.test(line)) {
+      break;
+    }
+
+    const cells = splitMarkdownTableCells(line);
+    if (!cells || cells.length < 2 || isMarkdownTableSeparator(cells)) {
+      continue;
+    }
+    const tokens = extractInlineBacktickTokens(cells[0]);
+    for (const token of tokens) {
+      const flagMatch = /^--([a-z0-9][a-z0-9-]*)(?:\s|$)/.exec(token.trim());
+      if (flagMatch) {
+        flags.add(flagMatch[1]);
+      }
+    }
+  }
+
+  return { sectionLine, flags };
+}
+
+export function checkCliFlagParity(rootDir = DEFAULT_ROOT) {
+  const inventory = collectCliFlagInventory(rootDir);
+  const violations = [];
+
+  if (inventory.verifyLive.length > 0) {
+    const validVerifyLiveFlags = new Set([...inventory.verifyLive, 'help']);
+    const starterAbsPath = path.join(rootDir, STARTER_AGENTS_DOC);
+    if (!fs.existsSync(starterAbsPath)) {
+      violations.push({
+        rule: 'missing-cli-flag-doc-file',
+        file: STARTER_AGENTS_DOC,
+        line: 1,
+        message: `Starter playbook '${STARTER_AGENTS_DOC}' is missing for CLI flag parity verification.`,
+      });
+    } else {
+      const lines = fs.readFileSync(starterAbsPath, 'utf8').split(/\r?\n/);
+      let fence = null;
+      let inVerifyLiveContinuation = false;
+
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const line = lines[idx];
+        if (fence) {
+          if (isFenceClose(line, fence)) {
+            fence = null;
+            inVerifyLiveContinuation = false;
+            continue;
+          }
+          const flags = inVerifyLiveContinuation
+            ? extractCommandFlagsFromSnippet(`kinloom verify-live ${line}`, 'verify-live')
+            : extractCommandFlagsFromSnippet(line, 'verify-live');
+          for (const flag of flags) {
+            if (!validVerifyLiveFlags.has(flag)) {
+              violations.push({
+                rule: 'unknown-cli-flag-doc',
+                file: STARTER_AGENTS_DOC,
+                line: idx + 1,
+                message: `Starter playbook '${STARTER_AGENTS_DOC}' passes unknown flag '--${flag}' to 'kinloom verify-live' (${CLI_LIVE_UTILITY_SOURCE}).`,
+              });
+            }
+          }
+          const startsVerifyLive = line.includes('kinloom verify-live');
+          inVerifyLiveContinuation =
+            (inVerifyLiveContinuation || startsVerifyLive) && line.trimEnd().endsWith('\\');
+          continue;
+        }
+        const open = parseFenceOpen(line);
+        if (open) {
+          fence = open;
+          inVerifyLiveContinuation = false;
+          continue;
+        }
+
+        const inlineSnippets = extractInlineBacktickTokens(line);
+        for (const snippet of inlineSnippets) {
+          const flags = extractCommandFlagsFromSnippet(snippet, 'verify-live');
+          for (const flag of flags) {
+            if (!validVerifyLiveFlags.has(flag)) {
+              violations.push({
+                rule: 'unknown-cli-flag-doc',
+                file: STARTER_AGENTS_DOC,
+                line: idx + 1,
+                message: `Starter playbook '${STARTER_AGENTS_DOC}' passes unknown flag '--${flag}' to 'kinloom verify-live' (${CLI_LIVE_UTILITY_SOURCE}).`,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const tableChecks = [
+    {
+      command: 'kinloom probe',
+      flags: inventory.probe,
+      source: CLI_SYNTHETIC_PROBE_SOURCE,
+      doc: OBSERVABILITY_DOC,
+      sectionHeadingRe: /^###\s+Synthetic probe options and CLI flags\b/i,
+    },
+    {
+      command: 'kinloom screenshots',
+      flags: inventory.screenshots,
+      source: CLI_SCREENSHOTS_SOURCE,
+      doc: UI_SCREENSHOTS_DOC,
+      sectionHeadingRe: /^##\s+CLI options\b/i,
+    },
+  ];
+
+  for (const spec of tableChecks) {
+    if (spec.flags.length === 0) {
+      continue;
+    }
+    const docAbsPath = path.join(rootDir, spec.doc);
+    if (!fs.existsSync(docAbsPath)) {
+      violations.push({
+        rule: 'missing-cli-flag-doc-file',
+        file: spec.doc,
+        line: 1,
+        message: `Guide '${spec.doc}' is missing for '${spec.command}' flag parity verification.`,
+      });
+      continue;
+    }
+    const content = fs.readFileSync(docAbsPath, 'utf8');
+    const { sectionLine, flags: documentedFlags } = extractMarkdownSectionTableFlags(
+      content,
+      spec.sectionHeadingRe
+    );
+    for (const flag of spec.flags) {
+      if (!documentedFlags.has(flag)) {
+        violations.push({
+          rule: 'missing-cli-flag-doc',
+          file: spec.doc,
+          line: sectionLine,
+          message: `Guide '${spec.doc}' does not document '${spec.command}' flag '--${flag}' (${spec.source}).`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
 const FEED_ACCESS_PRIVACY_DOC = 'docs/admin/access-and-privacy.md';
 const PODCAST_FEEDS_DOC = 'docs/podcast-feeds.md';
 const PRERENDER_STATIC_SOURCE = 'packages/cli/src/commands/prerenderStatic.ts';
@@ -3617,6 +3891,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const pluginRegistryViolations = checkPluginRegistryParity(rootDir);
   const serverPluginHookViolations = checkServerPluginHookParity(rootDir);
   const cliInventoryViolations = checkCliInventoryParity(rootDir);
+  const cliFlagViolations = checkCliFlagParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
   const securityAndAccessViolations = checkSecurityAndAccessDocsParity(rootDir);
@@ -3634,6 +3909,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...pluginRegistryViolations,
     ...serverPluginHookViolations,
     ...cliInventoryViolations,
+    ...cliFlagViolations,
     ...hubCoverageViolations,
     ...companionGuideViolations,
     ...securityAndAccessViolations,
