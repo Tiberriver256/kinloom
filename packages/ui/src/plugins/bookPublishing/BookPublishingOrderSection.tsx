@@ -287,11 +287,11 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
               type="checkbox"
               required
               className={cx(styles, 'bp-checkbox-input')}
-              aria-describedby={productionWarningId}
               checked={shippingForm.confirmProductionOrder}
               {...buildFieldAriaProps({
                 errorId: `${idPrefix}-confirm-production-error`,
                 hasError: Boolean(fieldErrors.confirmProductionOrder),
+                describedBy: [productionWarningId],
               })}
               onChange={(e) => onUpdateShipping({ confirmProductionOrder: e.target.checked })}
               data-testid="bp-confirm-production-checkbox"
