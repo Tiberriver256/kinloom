@@ -1335,4 +1335,531 @@ describe('living-person privacy enforcement on revision and media reads', () => 
     });
     expect(decScan.status).toBe(200);
   });
+
+  it('enforces public-mode living-person redaction across narrative, place, source, event, media, and revisions for invite_viewer', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const server = createKinloomServer({ siteConfig, ports, sessionSecret: SECRET, mode: 'public' });
+
+    const adminCookie = await createUserCookie(ports, {
+      email: 'steward@example.org',
+      display_name: 'Archive Steward',
+      role: 'admin',
+    });
+    const editorCookie = await createUserCookie(ports, {
+      email: 'alex@example.com',
+      display_name: 'Alex Garcia',
+      role: 'editor',
+    });
+    const viewerCookie = await createInviteViewerCookie(server, adminCookie);
+
+    const livingPerson: RawPerson = {
+      ...createSyntheticHistoricalPerson({
+        id: 'per_living_1',
+        slug: 'jordan-avery',
+        full_name: 'Jordan Avery',
+        given_name: 'Jordan',
+        surname: 'Avery',
+        birth_edtf: '1994-05-12',
+        death_edtf: '',
+        is_living: true,
+      }),
+    };
+    const deceasedPerson: RawPerson = {
+      ...createSyntheticHistoricalPerson({
+        id: 'per_dec_1',
+        slug: 'zhang-wei',
+        full_name: 'Zhang Wei',
+        given_name: 'Zhang',
+        surname: 'Wei',
+        birth_edtf: '1888-03-12',
+        death_edtf: '1964-11-02',
+        is_living: false,
+      }),
+    };
+
+    for (const [person, summary] of [
+      [livingPerson, 'Create living person Jordan Avery'],
+      [deceasedPerson, 'Create deceased ancestor Zhang Wei'],
+    ] as const) {
+      const res = await server.fetch(
+        new Request(`${ORIGIN}/api/entities/person`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: editorCookie },
+          body: JSON.stringify({
+            entity_id: person.id,
+            data: toEntityPayload(person),
+            summary,
+            has_primary_source: true,
+          }),
+        })
+      );
+      expect(res.status).toBe(201);
+    }
+
+    // Seed living-only narrative, mixed narrative, place, source, and events via batch so batch metadata is also tested
+    const batchRes = await server.fetch(
+      new Request(`${ORIGIN}/api/batches`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: adminCookie },
+        body: JSON.stringify({
+          batch_id: 'bat_public_living_1',
+          change_kind: 'addition',
+          title: 'Notes contributed by Jordan Avery',
+          notes: 'Oral history recorded with Jordan Avery in 2026.',
+          patches: [
+            {
+              entity_type: 'narrative',
+              entity_id: 'nar_living_1',
+              action: 'create',
+              summary: 'Add biography for Jordan Avery',
+              has_primary_source: true,
+              data: {
+                id: 'nar_living_1',
+                slug: 'jordan-avery-bio',
+                kind: 'biography',
+                subject_person_id: 'per_living_1',
+                title: 'Life of Jordan Avery',
+                summary: 'Biography about Jordan Avery.',
+                body_md: 'Jordan Avery grew up near the harbor.',
+                person_ids: ['per_living_1'],
+                place_ids: [],
+                event_ids: [],
+                source_ids: [],
+              },
+            },
+            {
+              entity_type: 'narrative',
+              entity_id: 'nar_mixed_1',
+              action: 'create',
+              summary: 'Add family story for Zhang Wei and Jordan Avery',
+              has_primary_source: true,
+              data: {
+                id: 'nar_mixed_1',
+                slug: 'zhang-wei-family-story',
+                kind: 'family_story',
+                subject_person_id: 'per_living_1',
+                title: 'Zhang Wei remembered by Jordan Avery',
+                summary: 'Jordan Avery recalls Zhang Wei.',
+                body_md: 'Zhang Wei built the workshop that Jordan Avery later visited.',
+                person_ids: ['per_living_1', 'per_dec_1'],
+                place_ids: [],
+                event_ids: [],
+                source_ids: [],
+              },
+            },
+            {
+              entity_type: 'place',
+              entity_id: 'plc_living_1',
+              action: 'create',
+              summary: 'Add homestead place noted by Jordan Avery',
+              has_primary_source: true,
+              data: {
+                id: 'plc_living_1',
+                slug: 'harbor-house',
+                name: 'Harbor House',
+                full_name: 'Harbor House, Rivertown',
+                place_type: 'homestead',
+                parent_id: null,
+                lat: 40.7128,
+                lng: -74.006,
+                summary: 'Historic home photographed by Jordan Avery.',
+                photo_caption: 'Porch steps visited by Jordan Avery in autumn.',
+              },
+            },
+            {
+              entity_type: 'source',
+              entity_id: 'src_living_1',
+              action: 'create',
+              summary: 'Add private letter held by Jordan Avery',
+              has_primary_source: true,
+              data: {
+                id: 'src_living_1',
+                citation: 'Family Bible in possession of Jordan Avery',
+                author: 'Jordan Avery',
+                publisher: 'Jordan Avery Private Press',
+                source_type: 'document',
+                repository: 'Collection of Jordan Avery',
+              },
+            },
+            {
+              entity_type: 'event',
+              entity_id: 'evt_living_title_1',
+              action: 'create',
+              summary: 'Add milestone for Jordan Avery',
+              has_primary_source: true,
+              data: toEntityPayload(
+                createSyntheticEvent({
+                  id: 'evt_living_title_1',
+                  title: 'Graduation of Jordan Avery',
+                  participants: [
+                    { person_id: 'per_living_1', role: 'principal' },
+                    { person_id: 'per_dec_1', role: 'witness' },
+                  ],
+                  summary: 'Celebrated with Jordan Avery.',
+                })
+              ),
+            },
+            {
+              entity_type: 'event',
+              entity_id: 'evt_dec_mention_1',
+              action: 'create',
+              summary: 'Add deceased event transcribed by Jordan Avery',
+              has_primary_source: true,
+              data: toEntityPayload(
+                createSyntheticEvent({
+                  id: 'evt_dec_mention_1',
+                  title: 'Workshop opening noted by Jordan Avery',
+                  participants: [{ person_id: 'per_dec_1', role: 'principal' }],
+                  summary: 'Zhang Wei opened the workshop (transcribed by Jordan Avery).',
+                })
+              ),
+            },
+          ],
+        }),
+      })
+    );
+    expect(batchRes.status).toBe(201);
+    const batchBody = (await batchRes.json()) as {
+      revisions: Array<{ revision_id: number; entity_type: string; entity_id: string }>;
+    };
+
+    // Upload a deceased-linked media item whose caption/provenance mention Jordan Avery
+    const uploadedDecMedia = await uploadMediaViaApi({
+      server,
+      cookie: editorCookie,
+      bytes: SECOND_PNG_BYTES,
+      metadata: {
+        id: 'med_dec_mention_1',
+        kind: 'portrait',
+        person_id: 'per_dec_1',
+        caption: 'Zhang Wei workshop donated by Jordan Avery',
+        provenance: 'Scanned by Jordan Avery in 2026',
+      },
+      summary: 'Upload workshop scan from Jordan Avery',
+    });
+
+    // 1. GET /api/entities/narrative/nar_living_1 -> 404 (living-only narrative fails closed)
+    const livingNarRes = await server.fetch(
+      new Request(`${ORIGIN}/api/entities/narrative/nar_living_1`, { headers: { cookie: viewerCookie } })
+    );
+    expect(livingNarRes.status).toBe(404);
+
+    // 2. GET /api/entities/narrative/nar_mixed_1 -> 200 without Jordan Avery or per_living_1
+    const mixedNarRes = await server.fetch(
+      new Request(`${ORIGIN}/api/entities/narrative/nar_mixed_1`, { headers: { cookie: viewerCookie } })
+    );
+    expect(mixedNarRes.status).toBe(200);
+    const mixedNarText = await mixedNarRes.text();
+    expect(mixedNarText).not.toContain('Jordan Avery');
+    expect(mixedNarText).not.toContain('"subject_person_id":"per_living_1"');
+    expect(mixedNarText).not.toContain('per_living_1');
+    const mixedNarJson = JSON.parse(mixedNarText) as {
+      entity: {
+        title: string;
+        summary: string;
+        body_md: string;
+        person_ids: string[];
+        subject_person_id?: string;
+        living_redacted?: boolean;
+      };
+    };
+    expect(mixedNarJson.entity.subject_person_id).toBeUndefined();
+    expect(mixedNarJson.entity.person_ids).toEqual(['per_dec_1']);
+    expect(mixedNarJson.entity.living_redacted).toBe(true);
+    expect(mixedNarJson.entity.title).toBe('Zhang Wei remembered by Living');
+    expect(mixedNarJson.entity.summary).toBe('Living recalls Zhang Wei.');
+    expect(mixedNarJson.entity.body_md).toBe('Zhang Wei built the workshop that Living later visited.');
+
+    // 3. GET /api/entities/place/plc_living_1 -> 200 with Jordan Avery replaced by Living
+    const placeRes = await server.fetch(
+      new Request(`${ORIGIN}/api/entities/place/plc_living_1`, { headers: { cookie: viewerCookie } })
+    );
+    expect(placeRes.status).toBe(200);
+    const placeText = await placeRes.text();
+    expect(placeText).not.toContain('Jordan Avery');
+    const placeJson = JSON.parse(placeText) as { entity: { summary: string; photo_caption: string } };
+    expect(placeJson.entity.summary).toBe('Historic home photographed by Living.');
+    expect(placeJson.entity.photo_caption).toBe('Porch steps visited by Living in autumn.');
+
+    // 4. GET /api/entities/source/src_living_1 -> 200 with Jordan Avery replaced by Living
+    const sourceRes = await server.fetch(
+      new Request(`${ORIGIN}/api/entities/source/src_living_1`, { headers: { cookie: viewerCookie } })
+    );
+    expect(sourceRes.status).toBe(200);
+    const sourceText = await sourceRes.text();
+    expect(sourceText).not.toContain('Jordan Avery');
+    const sourceJson = JSON.parse(sourceText) as {
+      entity: { citation: string; author: string; publisher: string; repository: string };
+    };
+    expect(sourceJson.entity.citation).toBe('Family Bible in possession of Living');
+    expect(sourceJson.entity.author).toBe('Living');
+    expect(sourceJson.entity.publisher).toBe('Living Private Press');
+    expect(sourceJson.entity.repository).toBe('Collection of Living');
+
+    // 5. GET /api/entities/event/:id & /api/entities/media/:id scrub living names in public mode
+    for (const eventId of ['evt_living_title_1', 'evt_dec_mention_1']) {
+      const evRes = await server.fetch(
+        new Request(`${ORIGIN}/api/entities/event/${eventId}`, { headers: { cookie: viewerCookie } })
+      );
+      expect(evRes.status).toBe(200);
+      const evText = await evRes.text();
+      expect(evText).not.toContain('Jordan Avery');
+      expect(evText).toContain('Living');
+    }
+
+    const mediaRes = await server.fetch(
+      new Request(`${ORIGIN}/api/entities/media/${uploadedDecMedia.mediaId}`, {
+        headers: { cookie: viewerCookie },
+      })
+    );
+    expect(mediaRes.status).toBe(200);
+    const mediaText = await mediaRes.text();
+    expect(mediaText).not.toContain('Jordan Avery');
+    const mediaJson = JSON.parse(mediaText) as { entity: { caption: string; provenance: string } };
+    expect(mediaJson.entity.caption).toBe('Zhang Wei workshop donated by Living');
+    expect(mediaJson.entity.provenance).toBe('Scanned by Living in 2026');
+
+    // 6. GET /api/revisions across narrative, person, place, source, event, media never leaks Jordan Avery or subject_person_id
+    for (const entityType of ['narrative', 'person', 'place', 'source', 'event', 'media'] as const) {
+      const revRes = await server.fetch(
+        new Request(`${ORIGIN}/api/revisions?entity_type=${entityType}`, {
+          headers: { cookie: viewerCookie },
+        })
+      );
+      expect(revRes.status).toBe(200);
+      const revText = await revRes.text();
+      expect(revText, `Expected no living name leak on entity_type=${entityType}`).not.toContain(
+        'Jordan Avery'
+      );
+      if (entityType === 'narrative') {
+        expect(revText).not.toContain('"subject_person_id":"per_living_1"');
+        expect(revText).not.toContain('per_living_1');
+        const parsed = JSON.parse(revText) as {
+          items: RevisionRecord[];
+          batches: Record<string, { title: string; notes: string | null }>;
+        };
+        const livingOnlyItem = parsed.items.find((r) => r.entity_id === 'nar_living_1');
+        expect(livingOnlyItem?.after_json).toMatchObject({
+          id: 'nar_living_1',
+          redacted: true,
+          living_redacted: true,
+        });
+        expect(livingOnlyItem?.summary).toBe('Add biography for Living');
+        expect(parsed.batches['bat_public_living_1']?.title).toBe('Notes contributed by Living');
+        expect(parsed.batches['bat_public_living_1']?.notes).toBe(
+          'Oral history recorded with Living in 2026.'
+        );
+      }
+    }
+
+    // 7. GET /api/revisions/:id fails closed for living-only narrative and scrubs place/source/mixed-narrative
+    const livingNarRev = batchBody.revisions.find((r) => r.entity_id === 'nar_living_1');
+    const placeRev = batchBody.revisions.find((r) => r.entity_id === 'plc_living_1');
+    const sourceRev = batchBody.revisions.find((r) => r.entity_id === 'src_living_1');
+    expect(livingNarRev).toBeDefined();
+    expect(placeRev).toBeDefined();
+    expect(sourceRev).toBeDefined();
+
+    const livingNarSnapRes = await server.fetch(
+      new Request(`${ORIGIN}/api/revisions/${livingNarRev!.revision_id}`, {
+        headers: { cookie: viewerCookie },
+      })
+    );
+    expect(livingNarSnapRes.status).toBe(404);
+
+    for (const rev of [placeRev!, sourceRev!]) {
+      const snapRes = await server.fetch(
+        new Request(`${ORIGIN}/api/revisions/${rev.revision_id}`, { headers: { cookie: viewerCookie } })
+      );
+      expect(snapRes.status).toBe(200);
+      const snapText = await snapRes.text();
+      expect(snapText).not.toContain('Jordan Avery');
+      expect(snapText).toContain('Living');
+    }
+  });
+
+  it('fails closed on malformed legacy narrative/place/source revisions and preserves deceased namesakes and private-mode behavior', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const clock = new FixedClock('2026-06-01T00:00:00.000Z');
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: clock.nowIso() });
+
+    // Seed a living person ("Jordan Avery"), a living namesake ("Alex Garcia"), and a deceased namesake ("Alex Garcia")
+    const livingUnique = createSyntheticHistoricalPerson({
+      id: 'p_liv_unique',
+      slug: 'jordan-avery',
+      full_name: 'Jordan Avery',
+      given_name: 'Jordan',
+      surname: 'Avery',
+      birth_edtf: '1994-05-12',
+      death_edtf: '',
+      is_living: true,
+    });
+    const livingNamesake = createSyntheticHistoricalPerson({
+      id: 'p_liv_namesake',
+      slug: 'alex-garcia-jr',
+      full_name: 'Alex Garcia',
+      given_name: 'Alex',
+      surname: 'Garcia',
+      birth_edtf: '1998-01-01',
+      death_edtf: '',
+      is_living: true,
+    });
+    const deceasedNamesake = createSyntheticHistoricalPerson({
+      id: 'p_dec_namesake',
+      slug: 'alex-garcia-sr',
+      full_name: 'Alex Garcia',
+      given_name: 'Alex',
+      surname: 'Garcia',
+      birth_edtf: '1880-01-01',
+      death_edtf: '1950-01-01',
+      is_living: false,
+    });
+
+    const malformedRevisions: RevisionRecord[] = [
+      {
+        revision_id: 1,
+        batch_id: null,
+        entity_type: 'narrative',
+        entity_id: 'nar_malformed',
+        parent_revision_id: null,
+        action: 'create',
+        reverted_revision_id: null,
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        author_type: 'human',
+        summary: 'Legacy narrative for Jordan Avery',
+        has_primary_source: true,
+        before_json: null,
+        after_json: {
+          id: 'nar_malformed',
+          subject_person_id: 'p_liv_unique',
+          person_ids: 'not-an-array',
+          title: 'Secret title for Jordan Avery',
+          summary: 'Secret summary for Jordan Avery',
+          body_md: 'Private body mentioning Jordan Avery',
+        },
+        created_at: clock.nowIso(),
+      },
+      {
+        revision_id: 2,
+        batch_id: null,
+        entity_type: 'place',
+        entity_id: 'plc_malformed',
+        parent_revision_id: null,
+        action: 'create',
+        reverted_revision_id: null,
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        author_type: 'human',
+        summary: 'Legacy place for Alex Garcia and Jordan Avery',
+        has_primary_source: true,
+        before_json: null,
+        after_json: {
+          id: 'plc_malformed',
+          lat: 'not-a-number',
+          summary: 'Homestead of Alex Garcia visited by Jordan Avery',
+          photo_caption: 'Photo by Jordan Avery of Alex Garcia barn',
+        },
+        created_at: clock.nowIso(),
+      },
+      {
+        revision_id: 3,
+        batch_id: null,
+        entity_type: 'source',
+        entity_id: 'src_malformed',
+        parent_revision_id: null,
+        action: 'create',
+        reverted_revision_id: null,
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        author_type: 'human',
+        summary: 'Legacy source by Jordan Avery',
+        has_primary_source: true,
+        before_json: null,
+        after_json: {
+          id: 'src_malformed',
+          citation: '1900 deed of Alex Garcia held by Jordan Avery',
+          author: 'Jordan Avery',
+          publisher: 12345,
+          repository: 'Jordan Avery attic',
+        },
+        created_at: clock.nowIso(),
+      },
+    ];
+
+    const customRepo: EntityReadStore & RevisionLogStore = {
+      getHeadRevisionId: async () => asRevisionId(3),
+      getEntity: async () => null,
+      getLivingPersonIds: async () => new Set(['p_liv_unique', 'p_liv_namesake']),
+      loadActiveSnapshot: async () => ({
+        head_revision_id: asRevisionId(3),
+        entities: [livingUnique, livingNamesake, deceasedNamesake].map((p) => ({
+          entity_type: 'person' as const,
+          entity_id: p.id,
+          slug: p.slug,
+          data: toEntityPayload(p),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        })),
+        kinship: [],
+      }),
+      listRevisions: async () => ({ items: malformedRevisions, next_cursor: null }),
+      getRevisionById: async () => null,
+      getRevisionsByBatch: async () => [],
+      upsertStewardReview: async () => {
+        throw new Error('not used');
+      },
+      deleteStewardReview: async () => false,
+    };
+
+    const publicReader = new BundleReadService({
+      repository: customRepo,
+      bundleCache: ports.bundleCache,
+      clock,
+      siteConfig,
+      mode: 'public',
+    });
+    const publicListed = await publicReader.listRevisions({ limit: 10 });
+    const serialized = JSON.stringify(publicListed.items);
+
+    // Malformed payloads fail closed without leaking Jordan Avery or subject_person_id
+    expect(serialized).not.toContain('Jordan Avery');
+    expect(serialized).not.toContain('p_liv_unique');
+    expect(publicListed.items[0]?.after_json).toMatchObject({
+      id: 'nar_malformed',
+      person_ids: [],
+      title: 'Secret title for Living',
+      body_md: '',
+      living_redacted: true,
+    });
+    expect(publicListed.items[0]?.after_json?.['subject_person_id']).toBeUndefined();
+    expect(publicListed.items[0]?.after_json?.['summary']).toBeUndefined();
+
+    // Deceased namesake ("Alex Garcia") is preserved in unlinked place prose; source uses sourceLivingPattern parity
+    expect(publicListed.items[1]?.after_json?.['summary']).toBe('Homestead of Alex Garcia visited by Living');
+    expect(publicListed.items[1]?.after_json?.['photo_caption']).toBe('Photo by Living of Alex Garcia barn');
+    expect(publicListed.items[1]?.summary).toBe('Legacy place for Alex Garcia and Living');
+    expect(publicListed.items[2]?.after_json?.['citation']).not.toContain('Jordan Avery');
+    expect(publicListed.items[2]?.after_json?.['author']).toBe('Living');
+    expect(publicListed.items[2]?.after_json?.['repository']).toBe('Living attic');
+    expect(publicListed.items[2]?.after_json?.['publisher']).toBeUndefined();
+
+    // Private mode keeps existing behavior for narrative/place/source revisions
+    const privateReader = new BundleReadService({
+      repository: customRepo,
+      bundleCache: ports.bundleCache,
+      clock,
+      siteConfig,
+      mode: 'private',
+    });
+    const privateListed = await privateReader.listRevisions({ limit: 10 });
+    expect(privateListed.items[0]?.summary).toBe('Legacy narrative for Jordan Avery');
+    expect(privateListed.items[0]?.after_json?.['subject_person_id']).toBe('p_liv_unique');
+    expect(privateListed.items[1]?.after_json?.['summary']).toBe(
+      'Homestead of Alex Garcia visited by Jordan Avery'
+    );
+  });
 });
