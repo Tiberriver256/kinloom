@@ -758,6 +758,7 @@ export async function resolveOgPreviewTargetForPath(params: {
     const resolvedRecipe = await resolvePluginOgContentForRoute({
       kind: 'recipe',
       slug,
+      entityStore,
       plugins: params.plugins,
       ports: params.ports,
       siteConfig,
