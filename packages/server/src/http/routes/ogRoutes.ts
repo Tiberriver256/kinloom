@@ -125,24 +125,35 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     let headRev: number | null = null;
     let initialCacheKey: string | null = null;
     if (canUseSharedCache && ogImageCache) {
-      headRev = repository.getHeadRevisionId ? await repository.getHeadRevisionId() : 0;
-      initialCacheKey = buildOgCacheKey({
-        parsed,
-        headRev,
-        siteConfig,
-        effectiveSearchParams,
-        referenceYear: effectiveRefYear,
-      });
-      const cached = await tryReadOgImageCache(ogImageCache, initialCacheKey, waitUntil);
-      cacheChecked = true;
-      if (cached) {
-        return buildPngResponse({
-          bytes: cached,
-          headOnly,
-          isSecure,
-          cacheControl,
-          cacheHeader: 'hit',
-        });
+      if (typeof repository.getHeadRevisionId === 'function') {
+        const resolvedHeadRev = await repository.getHeadRevisionId();
+        if (resolvedHeadRev > 0) {
+          headRev = resolvedHeadRev;
+          initialCacheKey = buildOgCacheKey({
+            parsed,
+            headRev,
+            siteConfig,
+            effectiveSearchParams,
+            referenceYear: effectiveRefYear,
+          });
+          const cached = await tryReadOgImageCache(ogImageCache, initialCacheKey, waitUntil);
+          cacheChecked = true;
+          if (cached) {
+            return buildPngResponse({
+              bytes: cached,
+              headOnly,
+              isSecure,
+              cacheControl,
+              cacheHeader: 'hit',
+            });
+          }
+        } else {
+          // Skip shared cache when revision tracking has no committed revisions yet.
+          canUseSharedCache = false;
+        }
+      } else {
+        // Skip shared cache on minimal OgEntityStore implementations without revision tracking.
+        canUseSharedCache = false;
       }
     }
 
@@ -170,7 +181,12 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       } else {
         effectiveSearchParams = undefined;
       }
-      if (canUseSharedCache && ogImageCache && headRev !== null) {
+      if (resolvedMedia.media.kind === 'recipe_photo') {
+        // Plugin recipe photos live outside core archive revision tracking; never write them
+        // into the headRev-keyed shared cache so deletes and living-person edits apply immediately.
+        canUseSharedCache = false;
+        cacheKey = null;
+      } else if (canUseSharedCache && ogImageCache && headRev !== null) {
         const canonicalCacheKey = buildOgCacheKey({
           parsed: cacheParsed,
           headRev,

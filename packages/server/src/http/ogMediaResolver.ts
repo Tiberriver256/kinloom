@@ -182,8 +182,12 @@ async function collectEffectiveLivingIdsForMedia(params: {
         return { ok: false };
       }
       const parsedPerson = safeParseEntityPayload('person', row.data);
-      // Fail closed when any referenced person ID is malformed or redacted.
-      if (!parsedPerson.success || isOgPersonRedacted(parsedPerson.data, siteConfig.privacy, refYear)) {
+      // Fail closed when any referenced person ID is malformed, living, or redacted.
+      if (
+        !parsedPerson.success ||
+        effectiveLivingIds.has(parsedPerson.data.id) ||
+        isOgPersonRedacted(parsedPerson.data, siteConfig.privacy, refYear)
+      ) {
         return { ok: false };
       }
     }
@@ -192,8 +196,12 @@ async function collectEffectiveLivingIdsForMedia(params: {
 
   for (const pid of nonLivingPersonIds) {
     const person = await lookupOgPersonEntity(entityStore, pid);
-    // Fail closed when any referenced person ID is missing, deleted, or redacted.
-    if (!person || isOgPersonRedacted(person, siteConfig.privacy, refYear)) {
+    // Fail closed when any referenced person ID is missing, deleted, living, or redacted.
+    if (
+      !person ||
+      effectiveLivingIds.has(person.id) ||
+      isOgPersonRedacted(person, siteConfig.privacy, refYear)
+    ) {
       return { ok: false };
     }
   }

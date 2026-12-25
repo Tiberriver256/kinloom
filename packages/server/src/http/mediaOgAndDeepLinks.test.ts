@@ -336,7 +336,17 @@ async function seedFixtureArchive(options: { authMode: 'public' | 'private' }) {
   });
   const authCookie = `${PROD_SESSION_COOKIE_NAME}=${sessionToken}`;
 
-  return { server, ports, siteConfig, recipesPlugin, ogImageCache, capturedSvgs, origin, authCookie };
+  return {
+    server,
+    ports,
+    siteConfig,
+    recipesRepo,
+    recipesPlugin,
+    ogImageCache,
+    capturedSvgs,
+    origin,
+    authCookie,
+  };
 }
 
 describe('media deep links, dynamic /og/media cards, ?og= keys, and invite previews', () => {
@@ -1047,5 +1057,238 @@ describe('media deep links, dynamic /og/media cards, ?og= keys, and invite previ
       mode: 'public',
     });
     expect(fallbackResolved.status).toBe('ok');
+  });
+
+  it('never caches plugin recipe photos in headRev-keyed ogImageCache so edits mentioning living people and deletes take effect immediately', async () => {
+    // 1. Editing a recipe to mention a living person immediately stops serving the recipe photo PNG without bumping headRev.
+    const editFixture = await seedFixtureArchive({ authMode: 'public' });
+    const headRevBeforeEdit = await editFixture.ports.repository.getHeadRevisionId();
+
+    const firstEditRes = await editFixture.server.fetch(
+      new Request(`${editFixture.origin}/og/media/rphoto-1.png`)
+    );
+    expect(firstEditRes.status).toBe(200);
+    expect(firstEditRes.headers.get('x-kinloom-og-cache')).toBe('bypass');
+    expect(editFixture.ogImageCache.size).toBe(0);
+    const firstEditSvg = editFixture.capturedSvgs.at(-1) ?? '';
+    expect(firstEditSvg).toContain('Front of 1912');
+    expect(firstEditSvg).toContain('handwritten recipe card');
+    expect(firstEditSvg).toContain('data:image/png;base64,');
+
+    const updateOutcome = await editFixture.recipesRepo.updateRecipe({
+      id: 'rec-1',
+      data: {
+        expected_version: 1,
+        slug: 'apple-galette',
+        title: 'Clara Alder Apple Galette',
+        summary: 'Shared by Jordan Alder at the reunion.',
+        story_md: '',
+        ingredients: [{ id: 'ing-1', quantity: '4', unit: '', item: 'apples', note: '', group: '' }],
+        steps: [{ id: 'step-1', instruction: 'Bake until golden.', note: '' }],
+        prep_minutes: null,
+        cook_minutes: null,
+        servings: '',
+        course: 'dessert',
+        tags: ['heirloom'],
+        provenance_note: '',
+        source_era: '1912',
+        attributed_person_id: 'p-clara',
+      },
+      actor: { id: 'editor@example.test', name: 'Sam Birch' },
+      nowIso: '2026-01-02T00:00:00Z',
+    });
+    expect(updateOutcome.kind).toBe('updated');
+    expect(await editFixture.ports.repository.getHeadRevisionId()).toBe(headRevBeforeEdit);
+
+    const afterLivingEditRes = await editFixture.server.fetch(
+      new Request(`${editFixture.origin}/og/media/rphoto-1.png`)
+    );
+    expect(afterLivingEditRes.status).toBe(200);
+    expect(afterLivingEditRes.headers.get('x-kinloom-og-cache')).toBe('bypass');
+    expect(editFixture.ogImageCache.size).toBe(0);
+    const afterLivingEditSvg = editFixture.capturedSvgs.at(-1) ?? '';
+    expect(afterLivingEditSvg).not.toContain('handwritten recipe card');
+    expect(afterLivingEditSvg).not.toContain('Jordan Alder');
+    expect(afterLivingEditSvg).not.toContain('data:image/');
+
+    // 2. Deleting a recipe photo immediately stops serving the recipe photo PNG without bumping headRev.
+    const deleteFixture = await seedFixtureArchive({ authMode: 'public' });
+    const headRevBeforeDelete = await deleteFixture.ports.repository.getHeadRevisionId();
+
+    const firstDeleteRes = await deleteFixture.server.fetch(
+      new Request(`${deleteFixture.origin}/og/media/rphoto-1.png`)
+    );
+    expect(firstDeleteRes.status).toBe(200);
+    expect(firstDeleteRes.headers.get('x-kinloom-og-cache')).toBe('bypass');
+    expect(deleteFixture.ogImageCache.size).toBe(0);
+    const firstDeleteSvg = deleteFixture.capturedSvgs.at(-1) ?? '';
+    expect(firstDeleteSvg).toContain('Front of 1912');
+    expect(firstDeleteSvg).toContain('handwritten recipe card');
+    expect(firstDeleteSvg).toContain('data:image/png;base64,');
+
+    const deleted = await deleteFixture.recipesRepo.softDeletePhoto(
+      'rec-1',
+      'rphoto-1',
+      '2026-01-02T00:00:00Z'
+    );
+    expect(deleted).not.toBeNull();
+    expect(await deleteFixture.ports.repository.getHeadRevisionId()).toBe(headRevBeforeDelete);
+
+    const afterDeleteRes = await deleteFixture.server.fetch(
+      new Request(`${deleteFixture.origin}/og/media/rphoto-1.png`)
+    );
+    expect(afterDeleteRes.status).toBe(200);
+    expect(afterDeleteRes.headers.get('x-kinloom-og-cache')).toBe('bypass');
+    expect(deleteFixture.ogImageCache.size).toBe(0);
+    const afterDeleteSvg = deleteFixture.capturedSvgs.at(-1) ?? '';
+    expect(afterDeleteSvg).not.toContain('handwritten recipe card');
+    expect(afterDeleteSvg).not.toContain('data:image/');
+  });
+
+  it('bypasses early media OG cache when repository lacks getHeadRevisionId or headRev is 0', async () => {
+    const { ports, siteConfig, origin } = await seedFixtureArchive({ authMode: 'public' });
+    const rasterizer = {
+      async rasterizeSvgToPng() {
+        return TINY_PNG_BYTES;
+      },
+    };
+
+    const storeWithoutRevision: OgEntityStore = {
+      getEntity: (type, id) => ports.repository.getEntity(type, id),
+      getLivingPersonIds: () => ports.repository.getLivingPersonIds(),
+    };
+    const noRevCache = new InMemoryOgImageCache();
+    const noRevRes1 = await handleDynamicOgRequest({
+      pathname: '/og/media/m-letter-1892.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin,
+      siteConfig,
+      repository: storeWithoutRevision,
+      ogImageCache: noRevCache,
+      ogImageRasterizer: rasterizer,
+      clock: ports.clock,
+    });
+    expect(noRevRes1?.headers.get('x-kinloom-og-cache')).toBe('bypass');
+    expect(noRevCache.size).toBe(0);
+
+    const zeroRevCache = new InMemoryOgImageCache();
+    const storeWithZeroRev: OgEntityStore = {
+      ...storeWithoutRevision,
+      getHeadRevisionId: async () => asRevisionId(0),
+    };
+    const zeroRevRes = await handleDynamicOgRequest({
+      pathname: '/og/media/m-letter-1892.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin,
+      siteConfig,
+      repository: storeWithZeroRev,
+      ogImageCache: zeroRevCache,
+      ogImageRasterizer: rasterizer,
+      clock: ports.clock,
+    });
+    expect(zeroRevRes?.headers.get('x-kinloom-og-cache')).toBe('bypass');
+    expect(zeroRevCache.size).toBe(0);
+  });
+
+  it('redacts media referencing a living person by slug via defense-in-depth effectiveLivingIds check', async () => {
+    const siteConfig = makeSiteConfig(true);
+    const slugReferencedMedia: MediaItem = {
+      id: 'm-slug-ref',
+      file: '/media/slug-ref.jpg',
+      kind: 'family_photo',
+      caption: 'Porch snapshot',
+      date_edtf: '1920',
+      person_id: 'jordan-alder-slug',
+    };
+    const mediaRow: StoredEntityRow = {
+      entity_type: 'media',
+      entity_id: slugReferencedMedia.id,
+      slug: null,
+      data: toEntityPayload(slugReferencedMedia),
+      current_revision_id: asRevisionId(1),
+      has_primary_source: true,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      deleted_at: null,
+    };
+    // Simulate a row whose payload fields would pass isOgPersonRedacted, while effectiveLivingIds
+    // marks its canonical entity ID as living.
+    const personRow: StoredEntityRow = {
+      entity_type: 'person',
+      entity_id: 'p-jordan',
+      slug: 'jordan-alder-slug',
+      data: toEntityPayload({
+        id: 'p-jordan',
+        slug: 'jordan-alder-slug',
+        full_name: 'Jordan Alder',
+        given_name: 'Jordan',
+        surname: 'Alder',
+        alt_names: [],
+        sex: 'U',
+        birth_edtf: '1850',
+        death_edtf: '1920',
+        is_living: false,
+        lineage_group: 'descendant',
+        branch: 'alder',
+        portrait_url: null,
+        has_primary_source: false,
+      }),
+      current_revision_id: asRevisionId(1),
+      has_primary_source: false,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      deleted_at: null,
+    };
+
+    const batchStore: OgEntityStore = {
+      async getEntity(entityType, entityId) {
+        if (entityType === 'media' && entityId === slugReferencedMedia.id) return mediaRow;
+        return null;
+      },
+      async getLivingPersonIds() {
+        return new Set<string>(['p-jordan']);
+      },
+      async getEntitiesBySlugsBatch(keys) {
+        const result = new Map<string, StoredEntityRow | null>();
+        for (const key of keys) {
+          const composite = entitySlugLookupCompositeKey(key.entityType, key.slugOrId);
+          result.set(composite, key.slugOrId === 'jordan-alder-slug' ? personRow : null);
+        }
+        return result;
+      },
+      async findMediaUrlsLinkedToLiving() {
+        return new Set<string>();
+      },
+    };
+    const batchResult = await resolveSafeMediaForOg({
+      itemId: slugReferencedMedia.id,
+      entityStore: batchStore,
+      siteConfig,
+      mode: 'public',
+    });
+    expect(batchResult.status).toBe('redacted');
+
+    const fallbackStore: OgEntityStore = {
+      async getEntity(entityType, entityId) {
+        if (entityType === 'media' && entityId === slugReferencedMedia.id) return mediaRow;
+        return null;
+      },
+      async getEntityBySlug(entityType, slug) {
+        if (entityType === 'person' && slug === 'jordan-alder-slug') return personRow;
+        return null;
+      },
+      async getLivingPersonIds() {
+        return new Set<string>(['p-jordan']);
+      },
+    };
+    const fallbackResult = await resolveSafeMediaForOg({
+      itemId: slugReferencedMedia.id,
+      entityStore: fallbackStore,
+      siteConfig,
+      mode: 'public',
+    });
+    expect(fallbackResult.status).toBe('redacted');
   });
 });
