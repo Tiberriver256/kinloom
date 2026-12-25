@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { canNativeSharePngFiles, triggerNativeShare, triggerObjectUrlDownload } from '../shareHelpers.js';
 
 export type ShareCardPreviewStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -106,5 +107,78 @@ export function useShareCardPreview(params: {
     previewUrl: record.previewUrl,
     blob: record.blob,
     markError,
+  };
+}
+
+export function useShareCardActions(params: {
+  readonly cardPreview: ShareCardPreviewState;
+  readonly filename: string;
+  readonly nativeTitle: string;
+  readonly announceStatus: (message: string | null) => void;
+}): {
+  readonly canSaveCardImage: boolean;
+  readonly canShareCardImage: boolean;
+  readonly isSharingCardImage: boolean;
+  readonly handleSaveCardImage: () => void;
+  readonly handleShareCardImage: () => void;
+} {
+  const { cardPreview, filename, nativeTitle, announceStatus } = params;
+  const isMountedRef = useRef(true);
+  const [isSharingCardImage, setIsSharingCardImage] = useState(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const canSaveCardImage =
+    cardPreview.status === 'ready' && cardPreview.previewUrl !== null && cardPreview.blob !== null;
+  const canShareCardImage = canSaveCardImage && canNativeSharePngFiles();
+
+  const handleSaveCardImage = useCallback((): void => {
+    if (!cardPreview.previewUrl) {
+      return;
+    }
+    triggerObjectUrlDownload(cardPreview.previewUrl, filename);
+    announceStatus('Card image saved.');
+  }, [announceStatus, cardPreview.previewUrl, filename]);
+
+  const handleShareCardImage = useCallback((): void => {
+    if (!cardPreview.blob || isSharingCardImage) {
+      return;
+    }
+    const pngFile = new File([cardPreview.blob], filename, { type: 'image/png' });
+    setIsSharingCardImage(true);
+    announceStatus(null);
+    void triggerNativeShare({
+      title: nativeTitle,
+      files: [pngFile],
+    })
+      .then((outcome) => {
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (outcome === 'shared') {
+          announceStatus('Card image shared.');
+        } else if (outcome === 'unsupported' && cardPreview.previewUrl) {
+          triggerObjectUrlDownload(cardPreview.previewUrl, filename);
+          announceStatus('Card image saved — ready to attach in your app.');
+        }
+      })
+      .finally(() => {
+        if (isMountedRef.current) {
+          setIsSharingCardImage(false);
+        }
+      });
+  }, [announceStatus, cardPreview.blob, cardPreview.previewUrl, filename, isSharingCardImage, nativeTitle]);
+
+  return {
+    canSaveCardImage,
+    canShareCardImage,
+    isSharingCardImage,
+    handleSaveCardImage,
+    handleShareCardImage,
   };
 }

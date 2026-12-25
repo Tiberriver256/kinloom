@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
@@ -12,8 +12,8 @@ import {
 } from './share/ogCardHelpers.js';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
 import { ShareActionsSection } from './share/ShareActionsSection.js';
-import { ShareCardPreview } from './share/ShareCardPreview.js';
-import { useShareCardPreview } from './share/useShareCardPreview.js';
+import { type ShareCardCaptionMode, ShareCardPreview } from './share/ShareCardPreview.js';
+import { useShareCardActions, useShareCardPreview } from './share/useShareCardPreview.js';
 import {
   appendOgPreviewKey,
   buildPlainUrl,
@@ -22,18 +22,17 @@ import {
 } from './share/useShareInviteState.js';
 import {
   buildShareCopy,
-  canNativeSharePngFiles,
   canUseNativeShare,
   isCoarsePointerMobile,
   middleTruncateUrl,
-  triggerNativeShare,
-  triggerObjectUrlDownload,
+  type ShareContentKind,
 } from './shareHelpers.js';
 
 export interface ShareInviteModalProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly mode: 'archive' | 'page';
+  readonly shareKind?: ShareContentKind | undefined;
   readonly targetPath?: string | undefined;
   readonly pageTitle?: string | undefined;
   readonly isLiving?: boolean | undefined;
@@ -199,10 +198,37 @@ function resolvePreviewCardMode(params: {
   return recipientReceivesSiteCard ? 'archive' : params.mode;
 }
 
+function resolvePreviewCaptionMode(params: {
+  readonly mode: 'archive' | 'page';
+  readonly isLiving: boolean;
+  readonly isPrivate: boolean;
+  readonly includeInvite: boolean;
+  readonly canMintOgPreviewKey: boolean;
+  readonly ogKeySettled: boolean;
+  readonly ogPreviewKey: string | null;
+}): ShareCardCaptionMode {
+  if (params.isLiving) {
+    return 'living';
+  }
+  if (params.isPrivate && params.includeInvite) {
+    return 'private-invite';
+  }
+  if (
+    params.isPrivate &&
+    !params.includeInvite &&
+    params.mode === 'page' &&
+    (!params.canMintOgPreviewKey || (params.ogKeySettled && !params.ogPreviewKey))
+  ) {
+    return 'private-generic';
+  }
+  return 'default';
+}
+
 const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
   mode,
+  shareKind,
   targetPath,
   pageTitle,
   isLiving = false,
@@ -223,7 +249,6 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     });
 
   const sheetRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
-  const [isSharingCardImage, setIsSharingCardImage] = useState(false);
   const state = useShareInviteState({
     open,
     mode,
@@ -251,10 +276,6 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   });
   const cardPreview = useShareCardPreview({ open, ogImagePath });
 
-  if (!open) {
-    return null;
-  }
-
   const vm = deriveShareModalFlags({
     isPrivate,
     isLiving,
@@ -274,6 +295,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   const copy = buildShareCopy({
     archiveTitle: siteConfig.site.title,
     mode,
+    kind: shareKind,
     pageTitle,
     isLiving,
     isPrivate,
@@ -293,41 +315,25 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     archiveTitle: siteConfig.site.title,
     isLiving,
   });
-  const canSaveCardImage =
-    cardPreview.status === 'ready' && cardPreview.previewUrl !== null && cardPreview.blob !== null;
-  const canShareCardImage = canSaveCardImage && canNativeSharePngFiles();
+  const cardActions = useShareCardActions({
+    cardPreview,
+    filename: cardDownloadFilename,
+    nativeTitle: copy.nativeTitle,
+    announceStatus: state.announceStatus,
+  });
 
-  const handleSaveCardImage = (): void => {
-    if (!cardPreview.previewUrl) {
-      return;
-    }
-    triggerObjectUrlDownload(cardPreview.previewUrl, cardDownloadFilename);
-    state.announceStatus('Card image saved.');
-  };
-
-  const handleShareCardImage = (): void => {
-    if (!cardPreview.blob || isSharingCardImage) {
-      return;
-    }
-    const pngFile = new File([cardPreview.blob], cardDownloadFilename, { type: 'image/png' });
-    setIsSharingCardImage(true);
-    state.announceStatus(null);
-    void triggerNativeShare({
-      title: copy.nativeTitle,
-      files: [pngFile],
-    })
-      .then((outcome) => {
-        if (outcome === 'shared') {
-          state.announceStatus('Card image shared.');
-        } else if (outcome === 'unsupported' && cardPreview.previewUrl) {
-          triggerObjectUrlDownload(cardPreview.previewUrl, cardDownloadFilename);
-          state.announceStatus('Card image saved — ready to attach in your app.');
-        }
-      })
-      .finally(() => {
-        setIsSharingCardImage(false);
-      });
-  };
+  if (!open) {
+    return null;
+  }
+  const cardCaptionMode = resolvePreviewCaptionMode({
+    mode,
+    isLiving,
+    isPrivate,
+    includeInvite: vm.includeInvite,
+    canMintOgPreviewKey,
+    ogKeySettled: state.ogKeySettled,
+    ogPreviewKey: state.ogPreviewKey,
+  });
 
   const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
@@ -363,6 +369,16 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
 
         <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>
 
+        {copy.modalSubject && (
+          <p
+            className={cx(styles, 'share-subject')}
+            data-testid="share-modal-subject"
+            title={copy.modalSubject}
+          >
+            {copy.modalSubject}
+          </p>
+        )}
+
         {vm.showAccountRequiredNotice && (
           <div
             className={cx(styles, 'share-account-notice')}
@@ -389,7 +405,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           status={cardPreview.status}
           previewUrl={cardPreview.previewUrl}
           altText={cardAltText}
-          isLiving={isLiving}
+          captionMode={cardCaptionMode}
           onImageError={cardPreview.markError}
         />
 
@@ -417,9 +433,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           emailSubject={copy.emailSubject}
           emailBody={copy.emailBody}
           messageText={copy.messageText}
-          canSaveCardImage={canSaveCardImage}
-          canShareCardImage={canShareCardImage}
-          isSharingCardImage={isSharingCardImage}
+          canSaveCardImage={cardActions.canSaveCardImage}
+          canShareCardImage={cardActions.canShareCardImage}
+          isSharingCardImage={cardActions.isSharingCardImage}
           onRetry={() => {
             void state.loadPersonalInvite();
           }}
@@ -449,8 +465,8 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
               'message'
             );
           }}
-          onSaveCardImage={handleSaveCardImage}
-          onShareCardImage={handleShareCardImage}
+          onSaveCardImage={cardActions.handleSaveCardImage}
+          onShareCardImage={cardActions.handleShareCardImage}
         />
 
         {state.statusMessage && (

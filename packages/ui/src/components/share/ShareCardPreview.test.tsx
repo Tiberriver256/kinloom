@@ -121,6 +121,7 @@ function mountShareModal(options: {
   readonly isLiving?: boolean;
   readonly baseUrl?: string;
   readonly canCreateInvites?: boolean;
+  readonly getOrCreatePersonalShareInvite?: ArchiveDataSource['getOrCreatePersonalShareInvite'];
   readonly mintOgPreviewKey?: ArchiveDataSource['mintOgPreviewKey'];
 }): void {
   const container = document.createElement('div');
@@ -141,6 +142,9 @@ function mountShareModal(options: {
           dataSource={{
             loadArchive: async () => ({ bundle: options.bundle, etag: '"r1"', notModified: false }),
             loadReadings: async () => null,
+            ...(options.getOrCreatePersonalShareInvite
+              ? { getOrCreatePersonalShareInvite: options.getOrCreatePersonalShareInvite }
+              : {}),
             ...(options.mintOgPreviewKey ? { mintOgPreviewKey: options.mintOgPreviewKey } : {}),
           }}
           session={{
@@ -718,6 +722,7 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
     expect(fetchMock).toHaveBeenLastCalledWith('/og/site.png', expect.anything());
 
     // Private non-previewable route (/podcast) without invite link previews /og/site.png
+    // and explains that private links to this page keep chat previews generic
     while (cleanups.length > 0) {
       cleanups.pop()?.();
     }
@@ -732,6 +737,94 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
     });
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenLastCalledWith('/og/site.png', expect.anything());
+    expect(document.body.querySelector('[data-testid="share-card-caption"]')?.textContent).toBe(
+      'Private links to this page keep chat previews generic. Save or share this image to attach it directly.'
+    );
+
+    // Private archive invite link keeps crawler previews generic and explains direct image attachment
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+    fetchMock.mockClear();
+    mountShareModal({
+      siteConfig: dynamicOgSiteConfig,
+      bundle: privateBundle,
+      mode: 'page',
+      targetPath: '/person/arthur-alder',
+      pageTitle: 'Arthur Alder',
+      canCreateInvites: true,
+      getOrCreatePersonalShareInvite: async () => ({
+        invite: {
+          token: 'inv_tok123',
+          label: 'Shared by Editor',
+          created_by: 'editor@example.com',
+          created_at: '2026-12-25T00:00:00Z',
+          expires_at: '2027-01-25T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+        },
+        invite_url: 'https://archive.example.com/invite/inv_tok123',
+        share_url: 'https://archive.example.com/invite/inv_tok123?next=%2Fperson%2Farthur-alder',
+        reused: false,
+      }),
+    });
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenLastCalledWith('/og/person/arthur-alder.png', expect.anything());
+    expect(document.body.querySelector('[data-testid="share-card-caption"]')?.textContent).toBe(
+      'Private invite links keep chat previews generic. Save or share this image to attach the card directly.'
+    );
+  });
+
+  it('guards async handleShareCardImage completion when modal unmounts while native share is pending', async () => {
+    let rejectShare: ((err: Error) => void) | undefined;
+    const shareMock = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectShare = reject;
+        })
+    );
+    Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: vi.fn(() => true) });
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: vi.fn(async () => makePngResponse()),
+    });
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn(() => 'blob:https://archive.example.com/unmount-guard'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+
+    const clickedDownloads: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clickedDownloads.push(this.download);
+    });
+
+    mountShareModal({
+      siteConfig: dynamicOgSiteConfig,
+      bundle: publicBundle,
+      mode: 'archive',
+    });
+    await flushMicrotasks();
+
+    const shareImgBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="share-card-image-btn"]'
+    );
+    expect(shareImgBtn).not.toBeNull();
+    act(() => {
+      shareImgBtn?.click();
+    });
+
+    // Unmount modal while navigator.share is still pending
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+
+    rejectShare?.(new Error('NotAllowedError'));
+    await flushMicrotasks();
+
+    expect(clickedDownloads).toEqual([]);
   });
 
   it('rejects non-PNG image responses (e.g. image/svg+xml, image/webp) and clears stale record when open toggles without unmount', async () => {

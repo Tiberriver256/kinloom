@@ -32,7 +32,7 @@ Start with the 55-page [Kinloom End-User Guide](https://tiberriver256.github.io/
 
 | Guide | Diátaxis quadrant | Topics covered |
 | --- | --- | --- |
-| [Kinloom plugin API reference](developers/plugin-api-reference.md) | Reference | Audience router, verified TypeScript API summary, five-field hook schema (`Previous hook`, `Next hook`, `When`, `Why`, `Options / Types`), all 13 UI slots, and living-person privacy warnings. |
+| [Kinloom plugin API reference](developers/plugin-api-reference.md) | Reference | Audience router, verified TypeScript API summary, five-field hook schema (`Previous hook`, `Next hook`, `When`, `Why`, `Options / Types`), all 14 UI slots, and living-person privacy warnings. |
 | [Build your first Kinloom plugin](developers/plugin-authoring.md) | Tutorial | Single-path 30-minute plugin tutorial across `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, and `@kinloom/cli`, plus EDTF AST and GEDCOM extension contracts. |
 | [Testing and publishing Kinloom plugins](developers/testing-and-publishing-plugins.md) | How-to and reference | Vitest fixtures, Miniflare D1/R2 parity suites (`runBackendAdapterContractTests`), RBAC/CSRF/SQL isolation tests, `>= 90%` V8 coverage, and npm subpath packaging. |
 | [Core SDK reference (`@kinloom/core`)](developers/core-sdk-reference.md) | Reference | Module-hierarchy API reference for EDTF intervals, living-person privacy redaction, GEDCOM parsing/export, archive compilation, and Zod schemas. |

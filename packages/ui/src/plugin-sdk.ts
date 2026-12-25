@@ -76,6 +76,7 @@ export type {
 export { StatusAnnouncer, useStatusAnnouncement } from './components/StatusAnnouncer.js';
 export type { SubscribePodcastModalProps } from './components/SubscribePodcastModal.js';
 export { SubscribePodcastModal } from './components/SubscribePodcastModal.js';
+export type { ShareContentKind } from './components/shareHelpers.js';
 export type { SignInModalProps } from './components/wiki/SignInModal.js';
 export { SignInModal } from './components/wiki/SignInModal.js';
 export type { ArchiveDataContextValue } from './context/ArchiveDataContext.js';

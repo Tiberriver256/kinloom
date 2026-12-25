@@ -155,6 +155,7 @@ const MapToolbarPrimaryRow: React.FC<MapToolbarPrimaryRowProps> = ({
     </button>
 
     <SharePageButton
+      shareKind="map"
       pageTitle={sharePageTitle}
       isLiving={shareIsLiving}
       className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-share-btn'), 'print-hide')}

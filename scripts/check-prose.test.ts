@@ -163,6 +163,19 @@ describe('scripts/check-prose.mjs', () => {
     ]);
   });
 
+  it('allows double-tap on gestures while still flagging standalone tap on', () => {
+    const md = [
+      '# Zoom a Scan',
+      'On single images, double-click (double-tap on phones) for 225%.',
+      'Do not tap on a button when select works everywhere.',
+    ].join('\n');
+
+    const violations = lintMarkdownProse(md, 'docs/guide/zoom.md');
+    expect(violations.map((v) => ({ rule: v.rule, line: v.line, match: v.match.toLowerCase() }))).toEqual([
+      { rule: 'kinloom/input-neutral-ui', line: 3, match: 'tap on' },
+    ]);
+  });
+
   it('flags singular and plural deprecated ubiquitous-language terms in Markdown prose', () => {
     const md = [
       '# Archive Navigation',
