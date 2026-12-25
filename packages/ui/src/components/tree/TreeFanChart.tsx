@@ -1,6 +1,7 @@
 import type { KinshipEdge, Person } from '@kinloom/core';
 import type React from 'react';
 import { useMemo, useState } from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import { buildFanChartModel, FAN_DEFAULT_GENERATIONS, type FanWedge } from '../../lib/tree/fanChartLayout.js';
 import { formatCardLifespan } from '../../lib/tree/types.js';
@@ -221,7 +222,7 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
             className={cx(fanStyles, 'fan-hub-group')}
             role="button"
             tabIndex={0}
-            aria-label={`Focal person: ${focalPerson.full_name}, ${hubDates}`}
+            aria-label={buildAccessibleName('Center', `Focal person: ${focalPerson.full_name}, ${hubDates}`)}
             onClick={() => {
               onSelectPerson(focalPerson, false);
             }}
