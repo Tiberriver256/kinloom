@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import {
   AntiBotChallengeError,
@@ -17,7 +20,7 @@ import {
   parseRetryAfterMs,
   SsrfBlockedError,
 } from './http.js';
-import { createRecordContext } from './types.js';
+import { createRecordContext, RecordRuntimeError } from './types.js';
 
 const instantSleep = async (): Promise<void> => {};
 
@@ -385,5 +388,187 @@ describe('records runtime http client', () => {
         urlPolicy: policy,
       })
     ).rejects.toThrow(AntiBotChallengeError);
+  });
+
+  it('blocks direct and bounce SSRF redirects in fetchWithCurl before curl connects to disallowed hosts', async () => {
+    let probeHits = 0;
+    let originPort = 0;
+    let probePort = 0;
+
+    const probeServer = http.createServer((req, res) => {
+      probeHits += 1;
+      if (req.url === '/bounce') {
+        res.writeHead(302, { Location: `http://127.0.0.1:${originPort}/done` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('probe-reached');
+    });
+
+    const originServer = http.createServer((req, res) => {
+      if (req.url === '/redirect-direct') {
+        res.writeHead(302, { Location: `http://localhost:${probePort}/ssrf-probe` });
+        res.end();
+        return;
+      }
+      if (req.url === '/redirect-bounce') {
+        res.writeHead(302, { Location: `http://localhost:${probePort}/bounce` });
+        res.end();
+        return;
+      }
+      if (req.url === '/hop-1') {
+        res.writeHead(302, { Location: '/hop-2', 'X-Hop-Only': 'stale-from-hop-1' });
+        res.end();
+        return;
+      }
+      if (req.url === '/hop-2') {
+        res.writeHead(307, { Location: `http://127.0.0.1:${originPort}/done` });
+        res.end();
+        return;
+      }
+      if (req.url === '/loop') {
+        res.writeHead(302, { Location: '/loop' });
+        res.end();
+        return;
+      }
+      if (req.url === '/done') {
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'X-Final': 'ok' });
+        res.end('redirect-ok');
+        return;
+      }
+      res.writeHead(404);
+      res.end('not found');
+    });
+
+    await new Promise<void>((resolve) => probeServer.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => originServer.listen(0, '127.0.0.1', resolve));
+    probePort = (probeServer.address() as AddressInfo).port;
+    originPort = (originServer.address() as AddressInfo).port;
+
+    const policy = {
+      allowedSchemes: ['http:'] as const,
+      allowedHosts: ['127.0.0.1'],
+      blockPrivateIps: false,
+    };
+
+    try {
+      // Direct 302 to disallowed host: must throw SsrfBlockedError with 0 probe hits.
+      await expect(
+        fetchWithCurl(`http://127.0.0.1:${originPort}/redirect-direct`, {
+          urlPolicy: policy,
+          sleepFn: instantSleep,
+          maxAttempts: 2,
+        })
+      ).rejects.toThrow(SsrfBlockedError);
+      expect(probeHits).toBe(0);
+
+      // Bounce 302 through disallowed host back to allowlisted host: must throw SsrfBlockedError with 0 probe hits.
+      await expect(
+        fetchWithCurl(`http://127.0.0.1:${originPort}/redirect-bounce`, {
+          urlPolicy: policy,
+          sleepFn: instantSleep,
+          maxAttempts: 2,
+        })
+      ).rejects.toThrow(SsrfBlockedError);
+      expect(probeHits).toBe(0);
+
+      // Valid multi-hop allowlisted redirect (relative + absolute) succeeds without leaking stale hop headers.
+      const okRes = await fetchWithCurl(`http://127.0.0.1:${originPort}/hop-1`, {
+        urlPolicy: policy,
+        sleepFn: instantSleep,
+        maxAttempts: 1,
+      });
+      expect(okRes.status).toBe(200);
+      expect(okRes.url).toBe(`http://127.0.0.1:${originPort}/done`);
+      expect(okRes.bytes.toString('utf8')).toBe('redirect-ok');
+      expect(okRes.headers.get('x-final')).toBe('ok');
+      expect(okRes.headers.get('x-hop-only')).toBeNull();
+
+      // Exceeding maxRedirects throws RecordRuntimeError.
+      await expect(
+        fetchWithCurl(`http://127.0.0.1:${originPort}/loop`, {
+          urlPolicy: policy,
+          sleepFn: instantSleep,
+          maxRedirects: 2,
+          maxAttempts: 2,
+        })
+      ).rejects.toThrow(RecordRuntimeError);
+      await expect(
+        fetchWithCurl(`http://127.0.0.1:${originPort}/loop`, {
+          urlPolicy: policy,
+          sleepFn: instantSleep,
+          maxRedirects: 2,
+          maxAttempts: 2,
+        })
+      ).rejects.toThrow(/Too many redirects \(2\)/);
+    } finally {
+      await new Promise<void>((resolve) => originServer.close(() => resolve()));
+      await new Promise<void>((resolve) => probeServer.close(() => resolve()));
+    }
+  });
+
+  it('passes -sS and --proto =http,https to curl and strips sensitive headers on cross-origin redirects', async () => {
+    const seenCalls: Array<{ args: readonly string[]; target: string }> = [];
+    const res = await fetchWithCurl('https://origin-a.example.org/start', {
+      urlPolicy: {
+        allowedSchemes: ['https:'],
+        allowedHosts: ['origin-a.example.org', 'origin-b.example.org'],
+      },
+      headers: {
+        Accept: 'application/octet-stream',
+        Authorization: 'Bearer secret-token',
+        Cookie: 'session=abc',
+      },
+      sleepFn: instantSleep,
+      maxAttempts: 1,
+      execFileImpl: async (_file, args) => {
+        const target = args.at(-1) ?? '';
+        seenCalls.push({ args, target });
+        const dIdx = args.indexOf('-D');
+        const hdrPath = dIdx !== -1 ? args[dIdx + 1] : '';
+        if (target === 'https://origin-a.example.org/start') {
+          if (hdrPath) {
+            fs.writeFileSync(
+              hdrPath,
+              'HTTP/1.1 302 Found\r\nLocation: https://origin-b.example.org/file.jpg\r\n\r\n'
+            );
+          }
+          return {
+            stdout: Buffer.from(`\n${CURL_META_MARKER}\n302\n${target}`),
+            stderr: Buffer.alloc(0),
+          };
+        }
+        if (hdrPath) {
+          fs.writeFileSync(hdrPath, 'HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n\r\n');
+        }
+        return {
+          stdout: Buffer.from(`jpeg-bytes\n${CURL_META_MARKER}\n200\n${target}`),
+          stderr: Buffer.alloc(0),
+        };
+      },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.url).toBe('https://origin-b.example.org/file.jpg');
+    expect(seenCalls).toHaveLength(2);
+
+    for (const call of seenCalls) {
+      expect(call.args).toContain('-sS');
+      expect(call.args).not.toContain('-sSL');
+      const protoIdx = call.args.indexOf('--proto');
+      expect(protoIdx).toBeGreaterThan(-1);
+      expect(call.args[protoIdx + 1]).toBe('=http,https');
+    }
+
+    // Hop 0 (same origin): includes Authorization, Cookie, and Accept.
+    expect(seenCalls[0]?.args).toContain('Authorization: Bearer secret-token');
+    expect(seenCalls[0]?.args).toContain('Cookie: session=abc');
+    expect(seenCalls[0]?.args).toContain('Accept: application/octet-stream');
+
+    // Hop 1 (cross origin): strips Authorization and Cookie, preserves Accept.
+    expect(seenCalls[1]?.args).not.toContain('Authorization: Bearer secret-token');
+    expect(seenCalls[1]?.args).not.toContain('Cookie: session=abc');
+    expect(seenCalls[1]?.args).toContain('Accept: application/octet-stream');
   });
 });

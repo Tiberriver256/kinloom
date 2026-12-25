@@ -1,6 +1,7 @@
 import type { AdminDiagnosticsReport } from '@kinloom/core';
 import type React from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import {
   type ClientEnvironmentSnapshot,
   formatBytesCompact,
@@ -161,6 +162,7 @@ const VersionsProvenanceCard: React.FC<{
   readonly onCopyCommitSha: (sha: string) => void;
 }> = ({ report, clientEnv, copiedSha, onCopyCommitSha }) => {
   const commitSha = report.versions.build_commit_sha;
+  const copyShaLabel = copiedSha ? 'Copied' : 'Copy';
   const buildTimestamp = report.versions.build_timestamp
     ? formatTabularIsoDate(report.versions.build_timestamp, false)
     : 'n/a';
@@ -193,12 +195,12 @@ const VersionsProvenanceCard: React.FC<{
               <button
                 type="button"
                 className={cx(diagStyles, 'diag-inline-copy')}
-                aria-label="Copy full build commit SHA"
+                aria-label={buildAccessibleName(copyShaLabel, 'full build commit SHA')}
                 onClick={() => {
                   onCopyCommitSha(commitSha);
                 }}
               >
-                {copiedSha ? 'Copied' : 'Copy'}
+                {copyShaLabel}
               </button>
             </span>
           ) : (

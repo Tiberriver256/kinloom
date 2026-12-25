@@ -112,6 +112,15 @@ const JOIN_MODIFIER_WORDS: ReadonlySet<string> = new Set([
 
 const SUBQUERY_HEAD_WORDS: ReadonlySet<string> = new Set(['SELECT', 'VALUES', 'WITH']);
 
+const WITH_MAIN_STATEMENT_HEADS: ReadonlySet<string> = new Set([
+  'SELECT',
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'REPLACE',
+  'VALUES',
+]);
+
 const CONFLICT_ACTIONS: ReadonlySet<string> = new Set(['ABORT', 'FAIL', 'IGNORE', 'REPLACE', 'ROLLBACK']);
 
 type SqlToken =
@@ -355,6 +364,10 @@ function isWord(token: SqlToken | undefined, expectedUpper: string): boolean {
   return token?.kind === 'word' && token.upper === expectedUpper;
 }
 
+function isPunct(token: SqlToken | undefined, expected: ';' | '.' | ',' | '(' | ')'): boolean {
+  return token?.kind === 'punct' && token.value === expected;
+}
+
 function readIdentValue(token: SqlToken | undefined): string | null {
   if (!token) {
     return null;
@@ -475,57 +488,116 @@ function checkForbiddenTokensAndDirectives(
   }
 }
 
-function collectCteNames(tokens: readonly SqlToken[]): Set<string> {
-  const ctes = new Set<string>();
+function collectCteNames(
+  tokens: readonly SqlToken[],
+  mode: 'registration' | 'runtime',
+  namespace: string,
+  outerCteNames: ReadonlySet<string> = new Set()
+): { readonly cteNames: Set<string>; readonly mainQueryStartIndex: number } {
+  const visibleCtes = new Set<string>(outerCteNames);
   if (!isWord(tokens[0], 'WITH')) {
-    return ctes;
+    return { cteNames: visibleCtes, mainQueryStartIndex: 0 };
   }
+
   let i = 1;
-  if (isWord(tokens[i], 'RECURSIVE')) {
+  const isRecursive = isWord(tokens[i], 'RECURSIVE');
+  if (isRecursive) {
     i += 1;
   }
-  let parenDepth = 0;
-  while (i < tokens.length) {
-    const token = tokens[i];
-    if (!token) {
-      break;
+
+  while (true) {
+    const cteName = readIdentValue(tokens[i]);
+    if (!cteName) {
+      failGuard(mode, `Plugin namespace '${namespace}' SQL has malformed WITH clause: expected CTE name.`);
     }
-    if (token.kind === 'punct' && token.value === '(') {
-      parenDepth += 1;
-      i += 1;
-      continue;
+
+    const lowerName = cteName.toLowerCase();
+    if (isForbiddenTableName(lowerName)) {
+      failGuard(
+        mode,
+        `Plugin namespace '${namespace}' SQL must not define CTE with forbidden core or system table name '${cteName}'.`
+      );
     }
-    if (token.kind === 'punct' && token.value === ')') {
-      parenDepth = Math.max(0, parenDepth - 1);
-      i += 1;
-      continue;
-    }
-    if (parenDepth === 0) {
-      const candidate = readIdentValue(token);
-      if (candidate) {
-        let lookahead = i + 1;
-        // Skip optional CTE column list `(col1, col2)`
-        const lookaheadToken = tokens[lookahead];
-        if (lookaheadToken?.kind === 'punct' && lookaheadToken.value === '(') {
-          let inner = 1;
-          lookahead += 1;
-          while (lookahead < tokens.length && inner > 0) {
-            const innerTok = tokens[lookahead];
-            if (innerTok?.kind === 'punct' && innerTok.value === '(') inner += 1;
-            else if (innerTok?.kind === 'punct' && innerTok.value === ')') inner -= 1;
-            lookahead += 1;
-          }
-        }
-        if (isWord(tokens[lookahead], 'AS')) {
-          ctes.add(candidate.toLowerCase());
-          i = lookahead + 1;
-          continue;
-        }
+    i += 1;
+
+    // Optional CTE column list: `(col1, col2, ...)`
+    if (isPunct(tokens[i], '(')) {
+      const closeColIdx = findMatchingParen(tokens, i, mode, namespace);
+      if (closeColIdx === i + 1) {
+        failGuard(mode, `Plugin namespace '${namespace}' SQL has empty column list in CTE '${cteName}'.`);
       }
+      i = closeColIdx + 1;
+    }
+
+    if (!isWord(tokens[i], 'AS')) {
+      failGuard(
+        mode,
+        `Plugin namespace '${namespace}' SQL has malformed WITH clause: expected AS after CTE '${cteName}'.`
+      );
     }
     i += 1;
+
+    // Optional `[NOT] MATERIALIZED` hint
+    if (isWord(tokens[i], 'NOT')) {
+      if (!isWord(tokens[i + 1], 'MATERIALIZED')) {
+        failGuard(
+          mode,
+          `Plugin namespace '${namespace}' SQL has malformed WITH clause: expected MATERIALIZED after NOT in CTE '${cteName}'.`
+        );
+      }
+      i += 2;
+    } else if (isWord(tokens[i], 'MATERIALIZED')) {
+      i += 1;
+    }
+
+    // Require parenthesized CTE body `(<cte_body>)`
+    if (!isPunct(tokens[i], '(')) {
+      failGuard(
+        mode,
+        `Plugin namespace '${namespace}' SQL has malformed WITH clause: expected '(' for CTE '${cteName}' body.`
+      );
+    }
+    const closeBodyIdx = findMatchingParen(tokens, i, mode, namespace);
+    const bodyTokens = tokens.slice(i + 1, closeBodyIdx);
+    if (bodyTokens.length === 0) {
+      failGuard(mode, `Plugin namespace '${namespace}' SQL has empty CTE '${cteName}' body.`);
+    }
+
+    // Validate the CTE body with only the CTEs visible in this scope so later CTEs never leak backward.
+    const bodyScope = isRecursive ? new Set([...visibleCtes, lowerName]) : new Set(visibleCtes);
+    validateQueryTokens(bodyTokens, mode, namespace, bodyScope);
+
+    visibleCtes.add(lowerName);
+    i = closeBodyIdx + 1;
+
+    // Repeat only while the token immediately after `)` is a comma `,`.
+    if (isPunct(tokens[i], ',')) {
+      i += 1;
+      continue;
+    }
+    break;
   }
-  return ctes;
+
+  const mainHead = tokens[i];
+  if (mainHead?.kind !== 'word' || !WITH_MAIN_STATEMENT_HEADS.has(mainHead.upper)) {
+    failGuard(
+      mode,
+      `Plugin namespace '${namespace}' SQL has malformed WITH clause: expected SELECT, INSERT, UPDATE, DELETE, REPLACE, or VALUES after CTE definitions.`
+    );
+  }
+
+  return { cteNames: visibleCtes, mainQueryStartIndex: i };
+}
+
+function validateQueryTokens(
+  tokens: readonly SqlToken[],
+  mode: 'registration' | 'runtime',
+  namespace: string,
+  outerCteNames: ReadonlySet<string> = new Set()
+): void {
+  const { cteNames, mainQueryStartIndex } = collectCteNames(tokens, mode, namespace, outerCteNames);
+  const mainTokens = mainQueryStartIndex > 0 ? tokens.slice(mainQueryStartIndex) : tokens;
+  validateTableReferencesInQueryTokens(mainTokens, mode, namespace, cteNames);
 }
 
 function findMatchingParen(
@@ -614,9 +686,7 @@ function validateFromTableOrSubquery(
       failGuard(mode, `Plugin namespace '${namespace}' SQL contains an empty '()' in FROM/JOIN clause.`);
     }
     if (innerHead.kind === 'word' && SUBQUERY_HEAD_WORDS.has(innerHead.upper)) {
-      const innerCtes =
-        innerHead.upper === 'WITH' ? new Set([...cteNames, ...collectCteNames(innerTokens)]) : cteNames;
-      validateTableReferencesInQueryTokens(innerTokens, mode, namespace, innerCtes);
+      validateQueryTokens(innerTokens, mode, namespace, cteNames);
     } else {
       const consumed = validateFromClause(innerTokens, 0, mode, namespace, cteNames);
       if (consumed < innerTokens.length) {
@@ -637,7 +707,7 @@ function validateFromTableOrSubquery(
   const maybeOpen = tokens[cursor];
   if (maybeOpen?.kind === 'punct' && maybeOpen.value === '(') {
     const closeIdx = findMatchingParen(tokens, cursor, mode, namespace);
-    validateTableReferencesInQueryTokens(tokens.slice(cursor + 1, closeIdx), mode, namespace, cteNames);
+    validateQueryTokens(tokens.slice(cursor + 1, closeIdx), mode, namespace, cteNames);
     cursor = closeIdx + 1;
   }
 
@@ -710,12 +780,7 @@ function validateFromClause(
           if (onTok.kind === 'punct') {
             if (onTok.value === '(') {
               const closeIdx = findMatchingParen(tokens, cursor, mode, namespace);
-              validateTableReferencesInQueryTokens(
-                tokens.slice(cursor + 1, closeIdx),
-                mode,
-                namespace,
-                cteNames
-              );
+              validateQueryTokens(tokens.slice(cursor + 1, closeIdx), mode, namespace, cteNames);
               cursor = closeIdx + 1;
               continue;
             }
@@ -836,8 +901,7 @@ function validateDdlStatement(tokens: readonly SqlToken[], namespace: string): v
             `Plugin namespace '${namespace}' CREATE TABLE ... AS must be followed by a SELECT, WITH, or VALUES query.`
           );
         }
-        const cteNames = collectCteNames(queryTokens);
-        validateTableReferencesInQueryTokens(queryTokens, 'registration', namespace, cteNames);
+        validateQueryTokens(queryTokens, 'registration', namespace);
         return;
       }
 
@@ -898,9 +962,23 @@ function validateDdlStatement(tokens: readonly SqlToken[], namespace: string): v
       }
       const viewTarget = readUnqualifiedTarget(tokens, cursor, 'registration', namespace, 'view');
       assertScopedTableName('registration', namespace, viewTarget.name);
-      const rest = tokens.slice(viewTarget.nextIndex);
-      const cteNames = collectCteNames(rest);
-      validateTableReferencesInQueryTokens(rest, 'registration', namespace, cteNames);
+      let viewCursor = viewTarget.nextIndex;
+      if (isPunct(tokens[viewCursor], '(')) {
+        viewCursor = findMatchingParen(tokens, viewCursor, 'registration', namespace) + 1;
+      }
+      if (!isWord(tokens[viewCursor], 'AS')) {
+        throw new RangeError(
+          `Plugin namespace '${namespace}' CREATE VIEW '${viewTarget.name}' must include AS <query>.`
+        );
+      }
+      const queryTokens = tokens.slice(viewCursor + 1);
+      const [queryHead] = queryTokens;
+      if (queryHead?.kind !== 'word' || !SUBQUERY_HEAD_WORDS.has(queryHead.upper)) {
+        throw new RangeError(
+          `Plugin namespace '${namespace}' CREATE VIEW ... AS must be followed by a SELECT, WITH, or VALUES query.`
+        );
+      }
+      validateQueryTokens(queryTokens, 'registration', namespace);
       return;
     }
 
@@ -1021,8 +1099,7 @@ export function assertScopedPluginSql(namespace: string, sql: string): string {
     );
   }
 
-  const cteNames = collectCteNames(tokens);
-  validateTableReferencesInQueryTokens(tokens, 'runtime', validNamespace, cteNames);
+  validateQueryTokens(tokens, 'runtime', validNamespace);
   return firstStatement;
 }
 

@@ -6,13 +6,9 @@ import atomStyles from '../../components/Atoms.module.css';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type { ResolvedArchiveFrontispiece } from '../../lib/peopleDirectoryModel.js';
+import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import layoutStyles from '../../styles/Layout.module.css';
 import indexStyles from '../IndexPage.module.css';
-
-const FRONTISPIECE_GUIDE_SHORT_LABELS = {
-  viewer: 'Reader guide',
-  editor: 'Contributor guide',
-} as const;
 
 export interface ArchiveFrontispieceProps {
   readonly frontispiece: ResolvedArchiveFrontispiece;
@@ -146,9 +142,8 @@ export const ArchiveFrontispiece: React.FC<ArchiveFrontispieceProps> = ({
     ) {
       return null;
     }
-    const shortLabel = FRONTISPIECE_GUIDE_SHORT_LABELS[onboarding.role];
     return {
-      label: shortLabel,
+      label: KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist,
       isOpen: onboarding.state.checklist_visibility === 'open',
       onOpen: () => {
         onboarding.setChecklistVisibility('open');

@@ -244,7 +244,9 @@ export function createFeedRevisionCache<TData, TContext = undefined, TExtra = un
       referenceYear: number,
       ...args: TContext extends undefined ? [] : [context: TContext]
     ): Promise<CachedFeedRevisionData<TData>> {
+      const canUseCache = Number.isFinite(headRevisionId) && headRevisionId > 0;
       if (
+        canUseCache &&
         cachedEntry !== null &&
         cachedEntry.headRevisionId === headRevisionId &&
         cachedEntry.referenceYear === referenceYear
@@ -274,7 +276,11 @@ export function createFeedRevisionCache<TData, TContext = undefined, TExtra = un
         referenceYear,
         data: await config.buildData({ entities: loaded.entities, referenceYear, extra }),
       };
-      if (cachedEntry === null || entry.headRevisionId >= cachedEntry.headRevisionId) {
+      if (
+        Number.isFinite(entry.headRevisionId) &&
+        entry.headRevisionId > 0 &&
+        (cachedEntry === null || entry.headRevisionId >= cachedEntry.headRevisionId)
+      ) {
         cachedEntry = entry;
       }
       return entry;

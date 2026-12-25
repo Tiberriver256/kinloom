@@ -8,7 +8,7 @@
  * 5. Checks docs/guide/*.md companion guides for stale UI labels and inverted blank-date privacy claims.
  * 6. Checks docs/admin/*.md runbooks for valid live `kinloom sync` changeset flags, `kinloom verify` invariant/strict-flag parity, and core D1 migration count/filename parity.
  * 7. With --typecheck-snippets, extracts `ts kinloom-check` / `tsx kinloom-check` fenced code blocks
- *    from docs/developers/*.md and verifies them with `tsc --noEmit` against workspace builds.
+ *    from docs/**\/*.md (excluding docs/plans/) and verifies them with `tsc --noEmit` against workspace builds.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -464,7 +464,11 @@ export function extractTypecheckSnippets(markdownText, relFile) {
 }
 
 export function typecheckDocSnippets(rootDir = DEFAULT_ROOT, relFiles) {
-  const targetFiles = relFiles ?? walkMarkdownFiles(rootDir, 'docs/developers').toSorted();
+  const targetFiles =
+    relFiles ??
+    walkMarkdownFiles(rootDir, 'docs')
+      .filter((relFile) => !relFile.startsWith('docs/plans/'))
+      .toSorted();
   const snippets = [];
 
   for (const relFile of targetFiles) {
@@ -482,7 +486,7 @@ export function typecheckDocSnippets(rootDir = DEFAULT_ROOT, relFiles) {
       violations: [
         {
           rule: 'no-typecheck-snippets',
-          file: targetFiles[0] ?? 'docs/developers',
+          file: targetFiles[0] ?? 'docs',
           line: 1,
           message: 'Expected at least one `ts kinloom-check` or `tsx kinloom-check` code block.',
         },
@@ -659,6 +663,7 @@ export const CLI_RECORD_REGISTRY_SOURCE = 'packages/cli/src/commands/records/reg
 export const CLI_EMBEDDED_GUIDES_SOURCE = 'packages/cli/src/guides/index.ts';
 export const CLI_BOOK_PUBLISHING_SOURCE = 'packages/cli/src/plugins/bookPublishing.ts';
 export const CLI_README_DOC = 'README.md';
+export const CLI_CONTRIBUTING_DOC = 'CONTRIBUTING.md';
 export const CLI_BOOK_PUBLISHING_DOC = 'docs/book-publishing.md';
 
 function formatPackageExportSpecifier(packageName, subpath) {
@@ -1892,9 +1897,105 @@ const README_EMBEDDED_GUIDES_RE = /\b(\d+)\s+embedded\s+guides?\b/i;
 const BOOK_SUBCOMMANDS_SUMMARY_RE =
   /`kinloom book`[^.\n]*?\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+subcommands?\s*:/i;
 
+function checkCliCountsInDoc(
+  rootDir,
+  docRelPath,
+  recordCommands,
+  embeddedGuides,
+  violations,
+  { required = true } = {}
+) {
+  const absDoc = path.join(rootDir, docRelPath);
+  if (!fs.existsSync(absDoc)) {
+    if (required) {
+      violations.push({
+        rule: 'missing-cli-inventory-doc',
+        file: docRelPath,
+        line: 1,
+        message: `Core doc '${docRelPath}' is missing for CLI inventory parity verification.`,
+      });
+    }
+    return;
+  }
+
+  const lines = fs.readFileSync(absDoc, 'utf8').split(/\r?\n/);
+  let activeFence = null;
+  let foundCommandCount = false;
+  let foundGuideCount = false;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    if (activeFence) {
+      if (isFenceClose(line, activeFence)) {
+        activeFence = null;
+      }
+      continue;
+    }
+    const openFence = parseFenceOpen(line);
+    if (openFence) {
+      activeFence = openFence;
+      continue;
+    }
+
+    if (recordCommands.length > 0) {
+      const cmdMatch = README_ARCHIVAL_COMMANDS_RE.exec(line);
+      if (cmdMatch) {
+        foundCommandCount = true;
+        const stated = Number.parseInt(cmdMatch[1], 10);
+        if (stated !== recordCommands.length) {
+          violations.push({
+            rule: 'stale-cli-command-count',
+            file: docRelPath,
+            line: idx + 1,
+            message: `Stated archival/OCR/audio command count in '${docRelPath}' is ${stated}, but '${CLI_RECORD_REGISTRY_SOURCE}' defines ${recordCommands.length} entries in RECORD_COMMAND_SPECS.`,
+          });
+        }
+      }
+    }
+
+    if (embeddedGuides.length > 0) {
+      const guideMatch = README_EMBEDDED_GUIDES_RE.exec(line);
+      if (guideMatch) {
+        foundGuideCount = true;
+        const stated = Number.parseInt(guideMatch[1], 10);
+        if (stated !== embeddedGuides.length) {
+          violations.push({
+            rule: 'stale-cli-guide-count',
+            file: docRelPath,
+            line: idx + 1,
+            message: `Stated embedded guide count in '${docRelPath}' is ${stated}, but '${CLI_EMBEDDED_GUIDES_SOURCE}' exports ${embeddedGuides.length} entries in EMBEDDED_GUIDES.`,
+          });
+        }
+      }
+    }
+  }
+
+  if (recordCommands.length > 0 && !foundCommandCount) {
+    violations.push({
+      rule: 'missing-cli-command-count',
+      file: docRelPath,
+      line: 1,
+      message: `Core doc '${docRelPath}' does not state the archival/OCR/audio command count (${recordCommands.length} defined in '${CLI_RECORD_REGISTRY_SOURCE}').`,
+    });
+  }
+
+  if (embeddedGuides.length > 0 && !foundGuideCount) {
+    violations.push({
+      rule: 'missing-cli-guide-count',
+      file: docRelPath,
+      line: 1,
+      message: `Core doc '${docRelPath}' does not state the embedded guide count (${embeddedGuides.length} exported in '${CLI_EMBEDDED_GUIDES_SOURCE}').`,
+    });
+  }
+}
+
 export function checkCliInventoryParity(
   rootDir = DEFAULT_ROOT,
-  { readmeDoc = CLI_README_DOC, bookPublishingDoc = CLI_BOOK_PUBLISHING_DOC } = {}
+  {
+    readmeDoc = CLI_README_DOC,
+    contributingDoc = CLI_CONTRIBUTING_DOC,
+    bookPublishingDoc = CLI_BOOK_PUBLISHING_DOC,
+  } = {}
 ) {
   const recordCommands = collectCliRecordCommands(rootDir);
   const embeddedGuides = collectCliEmbeddedGuides(rootDir);
@@ -1902,84 +2003,13 @@ export function checkCliInventoryParity(
   const violations = [];
 
   if (recordCommands.length > 0 || embeddedGuides.length > 0) {
-    const absReadme = path.join(rootDir, readmeDoc);
-    if (!fs.existsSync(absReadme)) {
-      violations.push({
-        rule: 'missing-cli-inventory-doc',
-        file: readmeDoc,
-        line: 1,
-        message: `Core doc '${readmeDoc}' is missing for CLI inventory parity verification.`,
+    checkCliCountsInDoc(rootDir, readmeDoc, recordCommands, embeddedGuides, violations, {
+      required: true,
+    });
+    if (contributingDoc) {
+      checkCliCountsInDoc(rootDir, contributingDoc, recordCommands, embeddedGuides, violations, {
+        required: false,
       });
-    } else {
-      const lines = fs.readFileSync(absReadme, 'utf8').split(/\r?\n/);
-      let activeFence = null;
-      let foundCommandCount = false;
-      let foundGuideCount = false;
-
-      for (let idx = 0; idx < lines.length; idx += 1) {
-        const line = lines[idx];
-        if (activeFence) {
-          if (isFenceClose(line, activeFence)) {
-            activeFence = null;
-          }
-          continue;
-        }
-        const openFence = parseFenceOpen(line);
-        if (openFence) {
-          activeFence = openFence;
-          continue;
-        }
-
-        if (recordCommands.length > 0) {
-          const cmdMatch = README_ARCHIVAL_COMMANDS_RE.exec(line);
-          if (cmdMatch) {
-            foundCommandCount = true;
-            const stated = Number.parseInt(cmdMatch[1], 10);
-            if (stated !== recordCommands.length) {
-              violations.push({
-                rule: 'stale-cli-command-count',
-                file: readmeDoc,
-                line: idx + 1,
-                message: `Stated archival/OCR/audio command count in '${readmeDoc}' is ${stated}, but '${CLI_RECORD_REGISTRY_SOURCE}' defines ${recordCommands.length} entries in RECORD_COMMAND_SPECS.`,
-              });
-            }
-          }
-        }
-
-        if (embeddedGuides.length > 0) {
-          const guideMatch = README_EMBEDDED_GUIDES_RE.exec(line);
-          if (guideMatch) {
-            foundGuideCount = true;
-            const stated = Number.parseInt(guideMatch[1], 10);
-            if (stated !== embeddedGuides.length) {
-              violations.push({
-                rule: 'stale-cli-guide-count',
-                file: readmeDoc,
-                line: idx + 1,
-                message: `Stated embedded guide count in '${readmeDoc}' is ${stated}, but '${CLI_EMBEDDED_GUIDES_SOURCE}' exports ${embeddedGuides.length} entries in EMBEDDED_GUIDES.`,
-              });
-            }
-          }
-        }
-      }
-
-      if (recordCommands.length > 0 && !foundCommandCount) {
-        violations.push({
-          rule: 'missing-cli-command-count',
-          file: readmeDoc,
-          line: 1,
-          message: `Core doc '${readmeDoc}' does not state the archival/OCR/audio command count (${recordCommands.length} defined in '${CLI_RECORD_REGISTRY_SOURCE}').`,
-        });
-      }
-
-      if (embeddedGuides.length > 0 && !foundGuideCount) {
-        violations.push({
-          rule: 'missing-cli-guide-count',
-          file: readmeDoc,
-          line: 1,
-          message: `Core doc '${readmeDoc}' does not state the embedded guide count (${embeddedGuides.length} exported in '${CLI_EMBEDDED_GUIDES_SOURCE}').`,
-        });
-      }
     }
   }
 

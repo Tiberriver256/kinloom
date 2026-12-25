@@ -156,7 +156,7 @@ function TreeMainContent({
   const handleSurfaceChange = (nextSurface: typeof state.surface) => {
     const patch = computeTreeSurfaceChangePatch({
       nextSurface,
-      zoomPercent: viewport.zoomPercent,
+      zoomPercent: Math.round(viewport.getViewportSnapshot().zoom * 100),
       resetDiagramZoom: viewport.handleDiagramResetZoom,
       selectedPerson: state.selectedPerson,
       activeAnchorPerson: state.activeAnchorPerson,

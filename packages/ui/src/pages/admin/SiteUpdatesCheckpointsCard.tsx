@@ -1,6 +1,7 @@
 import type { AdminSiteUpdatesResponse } from '@kinloom/core';
 import type React from 'react';
 import { Fragment } from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import { middleTruncateIdentifier } from './adminHelpers.js';
 import styles from './SiteUpdatesSection.module.css';
@@ -69,6 +70,7 @@ export const SiteUpdatesCheckpointsCard: React.FC<SiteUpdatesCheckpointsCardProp
               const isConfirming = pendingRollbackId === cp.checkpoint_id;
               const colCount = updates.supports_live_apply ? 5 : 4;
               const cpCopyKey = `cp:${cp.checkpoint_id}`;
+              const copyIdLabel = copiedIdKey === cpCopyKey ? 'Copied' : 'Copy ID';
               return (
                 <Fragment key={cp.checkpoint_id}>
                   <tr>
@@ -87,13 +89,13 @@ export const SiteUpdatesCheckpointsCard: React.FC<SiteUpdatesCheckpointsCardProp
                         <button
                           type="button"
                           className={cx(styles, 'updates-copy-chip')}
-                          aria-label={`Copy checkpoint ID ${cp.checkpoint_id}`}
+                          aria-label={buildAccessibleName(copyIdLabel, `checkpoint ${cp.checkpoint_id}`)}
                           title={cp.checkpoint_id}
                           onClick={() => {
                             onCopyIdentifier(cpCopyKey, cp.checkpoint_id);
                           }}
                         >
-                          {copiedIdKey === cpCopyKey ? 'Copied' : 'Copy ID'}
+                          {copyIdLabel}
                         </button>
                       </span>
                     </td>

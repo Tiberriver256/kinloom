@@ -1,8 +1,9 @@
 import type { ArchiveDataSource } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTransientFlag } from '../hooks/useTransientFlag.js';
 import { cx } from '../lib/cx.js';
+import partStyles from './FeedSubscriptionParts.module.css';
 import { QrCodeDisclosure } from './QrCodeDisclosure.js';
 import { copyToClipboard } from './shareHelpers.js';
 
@@ -19,6 +20,7 @@ export interface UseFeedTokenOptions<T> {
   readonly getToken: ((this: ArchiveDataSource) => Promise<T>) | undefined;
   readonly rotateToken: ((this: ArchiveDataSource) => Promise<T>) | undefined;
   readonly messages: FeedTokenMessages;
+  readonly onStatusMessage: (message: string) => void;
 }
 
 export interface FeedTokenState<T> {
@@ -26,8 +28,6 @@ export interface FeedTokenState<T> {
   readonly loadingToken: boolean;
   readonly rotating: boolean;
   readonly errorMessage: string | null;
-  readonly statusMessage: string;
-  readonly setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
   readonly handleRotateToken: () => Promise<void>;
 }
 
@@ -38,12 +38,12 @@ export function useFeedToken<T>({
   getToken,
   rotateToken,
   messages,
+  onStatusMessage,
 }: UseFeedTokenOptions<T>): FeedTokenState<T> {
   const [tokenInfo, setTokenInfo] = useState<T | null>(null);
   const [loadingToken, setLoadingToken] = useState<boolean>(false);
   const [rotating, setRotating] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string>('');
   const { loadError, rotateSuccess, rotateError } = messages;
   const mountedRef = useRef(true);
   const dataSourceRef = useRef(dataSource);
@@ -99,7 +99,7 @@ export function useFeedToken<T>({
       const next = await rotateToken.call(activeDataSource);
       if (mountedRef.current && dataSourceRef.current === activeDataSource) {
         setTokenInfo(next);
-        setStatusMessage(rotateSuccess);
+        onStatusMessage(rotateSuccess);
       }
     } catch (err: unknown) {
       if (mountedRef.current && dataSourceRef.current === activeDataSource) {
@@ -117,8 +117,6 @@ export function useFeedToken<T>({
     loadingToken,
     rotating,
     errorMessage,
-    statusMessage,
-    setStatusMessage,
     handleRotateToken,
   };
 }
@@ -133,7 +131,7 @@ export interface UseCopyFeedLinkResult {
 export function useCopyFeedLink(
   httpsUrl: string,
   copiedStatusMessage: string,
-  setStatusMessage: React.Dispatch<React.SetStateAction<string>>
+  onStatusMessage: (message: string) => void
 ): UseCopyFeedLinkResult {
   const { active: copied, trigger: triggerCopied } = useTransientFlag(COPY_LINK_FEEDBACK_DURATION_MS);
   const mountedRef = useRef(true);
@@ -152,9 +150,9 @@ export function useCopyFeedLink(
     }
     if (ok) {
       triggerCopied();
-      setStatusMessage(copiedStatusMessage);
+      onStatusMessage(copiedStatusMessage);
     } else {
-      setStatusMessage('Select the link field to copy your subscription URL.');
+      onStatusMessage('Select the link field to copy your subscription URL.');
     }
   };
 
@@ -166,41 +164,69 @@ export interface FeedCategoryOption<T extends string> {
   readonly label: string;
 }
 
-export function FeedCategorySection<T extends string>({
-  styles,
-  classPrefix,
-  label,
-  options,
-  selected,
-  onToggle,
-}: {
-  readonly styles: Readonly<Record<string, string>>;
-  readonly classPrefix: 'calendar' | 'podcast';
+export const CATEGORY_MIN_SELECTED_MESSAGE = 'At least one category must stay selected.';
+
+export interface FeedCategorySectionProps<T extends string> {
   readonly label: string;
+  readonly hint?: string | undefined;
   readonly options: readonly FeedCategoryOption<T>[];
   readonly selected: readonly T[];
+  readonly minSelected?: number | undefined;
   readonly onToggle: (id: T) => void;
-}): React.ReactElement {
+  readonly onBlockedToggle?: (() => void) | undefined;
+}
+
+export function FeedCategorySection<T extends string>({
+  label,
+  hint = 'Select at least one category.',
+  options,
+  selected,
+  minSelected = 1,
+  onToggle,
+  onBlockedToggle,
+}: FeedCategorySectionProps<T>): React.ReactElement {
+  const hintId = useId();
   const selectedSet = new Set(selected);
+  const hasHint = Boolean(hint && hint.trim().length > 0);
+  const isAtMinimum = selected.length <= minSelected;
+
   return (
-    <div className={cx(styles, `${classPrefix}-section`)}>
-      <span className={cx(styles, `${classPrefix}-section-label`)}>{label}</span>
-      <div className={cx(styles, `${classPrefix}-categories`)}>
-        {options.map((option) => (
-          <label key={option.id} className={cx(styles, `${classPrefix}-checkbox-label`)}>
-            <input
-              type="checkbox"
-              className={cx(styles, `${classPrefix}-checkbox`)}
-              checked={selectedSet.has(option.id)}
-              onChange={() => {
-                onToggle(option.id);
-              }}
-            />
-            <span>{option.label}</span>
-          </label>
-        ))}
+    <fieldset className={cx(partStyles, 'category-section')} aria-describedby={hasHint ? hintId : undefined}>
+      <legend className={cx(partStyles, 'category-legend')}>{label}</legend>
+      {hasHint && (
+        <p id={hintId} className={cx(partStyles, 'category-hint')}>
+          {hint}
+        </p>
+      )}
+      <div className={cx(partStyles, 'category-list')}>
+        {options.map((option) => {
+          const isChecked = selectedSet.has(option.id);
+          const isLocked = isChecked && isAtMinimum;
+          return (
+            <label
+              key={option.id}
+              className={cx(partStyles, 'checkbox-label')}
+              data-locked={isLocked ? 'true' : undefined}
+            >
+              <input
+                type="checkbox"
+                className={cx(partStyles, 'checkbox')}
+                checked={isChecked}
+                aria-disabled={isLocked ? 'true' : undefined}
+                onChange={() => {
+                  if (isLocked) {
+                    onBlockedToggle?.();
+                    return;
+                  }
+                  onToggle(option.id);
+                }}
+              />
+              <span>{option.label}</span>
+            </label>
+          );
+        })}
       </div>
-    </div>
+    </fieldset>
   );
 }
 
