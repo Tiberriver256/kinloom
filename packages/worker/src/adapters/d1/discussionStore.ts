@@ -1,5 +1,6 @@
 import {
   type ClaimCompletionEmailDispatchInput,
+  type ClaimDiscussionNotificationCooldownInput,
   type ClaimStoredResearchRequestInput,
   type CompleteStoredResearchRequestInput,
   type CreateStoredDiscussionThreadInput,
@@ -16,8 +17,10 @@ import {
   type DiscussionThreadStatus,
   DiscussionThreadStatusSchema,
   type InsertStoredDiscussionCommentInput,
+  type ListDiscussionThreadsInWindowInput,
   type RecordCompletionEmailSentInput,
   type ReleaseCompletionEmailClaimInput,
+  type ReleaseDiscussionNotificationCooldownInput,
   type ResearchQueueCounts,
   type SoftDeleteDiscussionCommentResult,
   type StoredDiscussionComment,
@@ -717,5 +720,60 @@ export class D1DiscussionStore implements DiscussionStore {
         .run()
     );
     return (res.meta.changes ?? 0) > 0;
+  }
+
+  async listThreadsInWindow(
+    input: ListDiscussionThreadsInWindowInput
+  ): Promise<readonly StoredDiscussionThreadWithComments[]> {
+    const limit = Math.max(1, Math.min(500, Math.trunc(input.limit ?? 200)));
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT ${THREAD_SELECT_COLUMNS}
+           FROM discussion_threads
+           WHERE deleted_at IS NULL
+             AND updated_at > ?
+             AND updated_at <= ?
+           ORDER BY updated_at DESC, thread_id ASC
+           LIMIT ?`
+      )
+        .bind(input.from, input.to, limit)
+        .all<unknown>()
+    );
+    const threads = res.results.map(mapThreadRow);
+    return this.hydrateThreads(threads);
+  }
+
+  async claimNotificationCooldown(input: ClaimDiscussionNotificationCooldownInput): Promise<boolean> {
+    const normalizedEmail = input.recipient_email.trim().toLowerCase();
+    const res = await withTransientD1Retry(
+      () =>
+        prepareD1Statement(
+          this.db,
+          `INSERT INTO discussion_notification_cooldowns (thread_id, recipient_email, last_sent_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(thread_id, recipient_email) DO UPDATE SET last_sent_at = excluded.last_sent_at
+           WHERE discussion_notification_cooldowns.last_sent_at <= ?`
+        )
+          .bind(input.thread_id, normalizedEmail, input.now_iso, input.cooldown_cutoff_iso)
+          .run(),
+      { retryTransportErrors: false }
+    );
+    return (res.meta.changes ?? 0) > 0;
+  }
+
+  async releaseNotificationCooldown(input: ReleaseDiscussionNotificationCooldownInput): Promise<void> {
+    const normalizedEmail = input.recipient_email.trim().toLowerCase();
+    await withTransientD1Retry(
+      () =>
+        prepareD1Statement(
+          this.db,
+          `DELETE FROM discussion_notification_cooldowns
+             WHERE thread_id = ? AND recipient_email = ? AND last_sent_at = ?`
+        )
+          .bind(input.thread_id, normalizedEmail, input.sent_at)
+          .run(),
+      { retryTransportErrors: false }
+    );
   }
 }

@@ -11,6 +11,12 @@
  */
 
 import { extractUpcomingMilestones, type UpcomingDigestMilestone } from '../calendar/extractMilestones.js';
+import type {
+  DiscussionEntityType,
+  DiscussionThreadKind,
+  DiscussionThreadStatus,
+} from '../discussions/schemas.js';
+import type { StoredDiscussionThreadWithComments } from '../discussions/store.js';
 import { fastLocaleCompare } from '../fastCompare.js';
 import {
   type CompiledLivingNameMatcher,
@@ -52,6 +58,7 @@ export type DigestSectionKind = (typeof DIGEST_SECTION_KINDS)[number];
 export const MAX_BULLETS_PER_SECTION = 5;
 export const MAX_TOTAL_BULLETS = 15;
 export const MAX_LINKED_RECORDS_PER_BULLET = 3;
+export const MAX_DIGEST_DISCUSSION_ITEMS = 5;
 
 export type DigestTriggerKind = 'scheduled' | 'manual' | 'manual_force';
 export type AgentBatchPolicy = 'require_review' | 'include_all';
@@ -118,6 +125,32 @@ export interface DigestSection {
   readonly overflowPath: string | null;
 }
 
+export interface DigestDiscussionItem {
+  readonly threadId: string;
+  readonly threadKind: DiscussionThreadKind;
+  readonly status: DiscussionThreadStatus;
+  readonly entityType: DiscussionEntityType;
+  readonly entityId: string;
+  readonly title: string;
+  readonly summary: string | null;
+  readonly attribution: string;
+  readonly replyCount: number;
+  readonly updatedAt: string;
+  readonly path: string;
+  readonly isLivingRedacted: boolean;
+}
+
+export interface DigestDiscussionSection {
+  readonly heading: string;
+  readonly items: readonly DigestDiscussionItem[];
+  readonly totalCount: number;
+  readonly openResearchCount: number;
+  readonly activeDiscussionCount: number;
+  readonly overflowCount: number;
+  readonly overflowLabel: string | null;
+  readonly overflowPath: string | null;
+}
+
 export interface DigestExcludedSummary {
   privacy: number;
   system_seed: number;
@@ -163,6 +196,8 @@ export interface CompileWeeklyDigestInput {
   readonly agentBatchPolicy?: AgentBatchPolicy | undefined;
   readonly livingGuard?: LivingTextGuard | undefined;
   readonly customSubject?: string | undefined;
+  /** Optional raw discussion threads updated in the digest window (privacy-filtered by `LivingTextGuard`). */
+  readonly discussionThreads?: readonly StoredDiscussionThreadWithComments[] | undefined;
 }
 
 export interface CompiledWeeklyDigest {
@@ -181,6 +216,7 @@ export interface CompiledWeeklyDigest {
   readonly held_unreviewed_batches: readonly HeldUnreviewedBatch[];
   readonly duplicate_event_warnings: readonly DuplicateEventWarning[];
   readonly upcomingMilestones?: readonly UpcomingDigestMilestone[];
+  readonly discussionActivity?: DigestDiscussionSection | undefined;
 }
 
 const FOLD_PUNCTUATION_RE = /['’‘`\-–—_/]+/g;
@@ -1559,7 +1595,198 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
     }
   }
 
-  const totalSubstantiveItems = clearedItems.length;
+  // 12. Compile privacy-filtered active discussions and open research requests
+  const buildDiscussionThreadPath = (
+    thread: StoredDiscussionThreadWithComments,
+    isLivingLinked: boolean
+  ): string => {
+    const qs = `?discussion=1&thread=${encodeURIComponent(thread.thread_id)}`;
+    const publicLink = publicLinkByKey.get(`${thread.entity_type}:${thread.entity_id}`);
+    switch (thread.entity_type) {
+      case 'person': {
+        if (isLivingLinked) {
+          return `/person/${encodeURIComponent(thread.entity_id)}${qs}`;
+        }
+        return publicLink
+          ? `${publicLink.path}${qs}`
+          : `/person/${encodeURIComponent(thread.entity_id)}${qs}`;
+      }
+      case 'place': {
+        return publicLink ? `${publicLink.path}${qs}` : `/place/${encodeURIComponent(thread.entity_id)}${qs}`;
+      }
+      case 'event':
+        return `/time${qs}`;
+      case 'source':
+      case 'media':
+        return `/evidence${qs}`;
+      case 'narrative': {
+        if (isLivingLinked) {
+          return `/${qs}`;
+        }
+        return publicLink ? `${publicLink.path}${qs}` : `/${qs}`;
+      }
+    }
+  };
+
+  const isDiscussionThreadLivingLinked = (thread: StoredDiscussionThreadWithComments): boolean => {
+    if (thread.entity_type === 'person') {
+      if (
+        effectiveLivingPersonIds.has(thread.entity_id) ||
+        !publicLinkByKey.has(`person:${thread.entity_id}`)
+      ) {
+        return true;
+      }
+    } else if (thread.entity_type === 'event') {
+      if (effectiveLivingEventIds.has(thread.entity_id)) {
+        return true;
+      }
+    } else if (thread.entity_type === 'narrative') {
+      if (effectiveLivingNarrativeIds.has(thread.entity_id)) {
+        return true;
+      }
+    } else if (thread.entity_type === 'media') {
+      if (effectiveLivingMediaIds.has(thread.entity_id)) {
+        return true;
+      }
+    }
+    if (thread.anchor.kind === 'media_region' && effectiveLivingMediaIds.has(thread.anchor.media_id)) {
+      return true;
+    }
+    for (const src of thread.linked_sources) {
+      if (
+        effectiveLivingPersonIds.has(src.id) ||
+        effectiveLivingMediaIds.has(src.id) ||
+        effectiveLivingEventIds.has(src.id) ||
+        effectiveLivingNarrativeIds.has(src.id)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const compiledDiscussionItems: DigestDiscussionItem[] = [];
+  let openResearchCount = 0;
+  let activeDiscussionCount = 0;
+
+  for (const thread of input.discussionThreads ?? []) {
+    if (thread.deleted_at !== null) {
+      continue;
+    }
+    if (thread.updated_at <= input.windowStart || thread.updated_at > input.windowEnd) {
+      continue;
+    }
+
+    const activeComments = thread.comments.filter((c) => c.deleted_at === null);
+    const replyCount = Math.max(0, activeComments.length - 1);
+    const isOpenResearch =
+      thread.thread_kind === 'research_request' &&
+      (thread.status === 'open' || thread.status === 'in_progress');
+    if (isOpenResearch) {
+      openResearchCount += 1;
+    } else {
+      activeDiscussionCount += 1;
+    }
+
+    const entityLivingLinked = isDiscussionThreadLivingLinked(thread);
+    const touchedDeceasedPersonIds =
+      thread.entity_type === 'person' && !entityLivingLinked
+        ? new Set<string>([thread.entity_id])
+        : undefined;
+    const matchOptions = touchedDeceasedPersonIds ? { touchedDeceasedPersonIds } : undefined;
+
+    const publicLink = publicLinkByKey.get(`${thread.entity_type}:${thread.entity_id}`);
+    const rawEntityLabel = publicLink?.label?.trim() ?? '';
+    const entityLabelLeaksLiving =
+      rawEntityLabel.length > 0 && livingGuard.matches(rawEntityLabel, matchOptions);
+
+    const isRedactedThread = entityLivingLinked || entityLabelLeaksLiving;
+
+    const latestComment = activeComments[activeComments.length - 1] ?? activeComments[0];
+    const rawAuthorName = (latestComment?.author_name ?? thread.author_name).trim() || 'Family Member';
+    const safeAttribution = livingGuard.matches(rawAuthorName, matchOptions)
+      ? 'Family Member'
+      : rawAuthorName;
+
+    let title: string;
+    let summary: string | null = null;
+    let isLivingRedacted = isRedactedThread;
+
+    if (isRedactedThread) {
+      title =
+        thread.thread_kind === 'research_request'
+          ? 'Open research request in the archive'
+          : 'Active discussion in the archive';
+      summary = null;
+    } else {
+      const entityLabel = rawEntityLabel || 'an archive record';
+      title =
+        thread.thread_kind === 'research_request'
+          ? `Research request on ${entityLabel}`
+          : `Discussion on ${entityLabel}`;
+
+      const rawPreview = (latestComment?.body_md ?? '').replace(/\s+/g, ' ').trim();
+      if (rawPreview.length > 0) {
+        const truncated = rawPreview.length > 160 ? `${rawPreview.slice(0, 157)}...` : rawPreview;
+        if (livingGuard.matches(rawPreview, matchOptions) || livingGuard.matches(truncated, matchOptions)) {
+          summary = null;
+          isLivingRedacted = true;
+        } else {
+          summary = truncated;
+        }
+      }
+    }
+
+    compiledDiscussionItems.push({
+      threadId: thread.thread_id,
+      threadKind: thread.thread_kind,
+      status: thread.status,
+      entityType: thread.entity_type,
+      entityId: thread.entity_id,
+      title,
+      summary,
+      attribution: safeAttribution,
+      replyCount,
+      updatedAt: thread.updated_at,
+      path: buildDiscussionThreadPath(thread, isRedactedThread),
+      isLivingRedacted,
+    });
+  }
+
+  compiledDiscussionItems.sort((a, b) => {
+    const aOpenResearch =
+      a.threadKind === 'research_request' && (a.status === 'open' || a.status === 'in_progress') ? 1 : 0;
+    const bOpenResearch =
+      b.threadKind === 'research_request' && (b.status === 'open' || b.status === 'in_progress') ? 1 : 0;
+    if (aOpenResearch !== bOpenResearch) {
+      return bOpenResearch - aOpenResearch;
+    }
+    if (a.updatedAt !== b.updatedAt) {
+      return b.updatedAt > a.updatedAt ? 1 : -1;
+    }
+    return fastLocaleCompare(a.threadId, b.threadId);
+  });
+
+  const visibleDiscussions = compiledDiscussionItems.slice(0, MAX_DIGEST_DISCUSSION_ITEMS);
+  const discussionOverflowCount = Math.max(0, compiledDiscussionItems.length - visibleDiscussions.length);
+  const discussionActivity: DigestDiscussionSection | undefined =
+    compiledDiscussionItems.length > 0
+      ? {
+          heading: 'Active Discussions & Open Research Requests',
+          items: visibleDiscussions,
+          totalCount: compiledDiscussionItems.length,
+          openResearchCount,
+          activeDiscussionCount,
+          overflowCount: discussionOverflowCount,
+          overflowLabel:
+            discussionOverflowCount > 0
+              ? `+${discussionOverflowCount} more active ${discussionOverflowCount === 1 ? 'discussion' : 'discussions'} in the archive`
+              : null,
+          overflowPath: discussionOverflowCount > 0 ? '/' : null,
+        }
+      : undefined;
+
+  const totalSubstantiveItems = clearedItems.length + compiledDiscussionItems.length;
 
   const parsedWindowEndMs = Date.parse(input.windowEnd);
   const upcomingMilestones = Number.isFinite(parsedWindowEndMs)
@@ -1589,5 +1816,6 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
     held_unreviewed_batches,
     duplicate_event_warnings,
     upcomingMilestones,
+    ...(discussionActivity ? { discussionActivity } : {}),
   };
 }

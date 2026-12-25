@@ -1,5 +1,6 @@
 import {
   type ClaimCompletionEmailDispatchInput,
+  type ClaimDiscussionNotificationCooldownInput,
   type ClaimStoredResearchRequestInput,
   type CompleteStoredResearchRequestInput,
   type CreateStoredDiscussionThreadInput,
@@ -8,8 +9,10 @@ import {
   DiscussionThreadNotFoundError,
   type DiscussionThreadStatus,
   type InsertStoredDiscussionCommentInput,
+  type ListDiscussionThreadsInWindowInput,
   type RecordCompletionEmailSentInput,
   type ReleaseCompletionEmailClaimInput,
+  type ReleaseDiscussionNotificationCooldownInput,
   type ResearchQueueCounts,
   type SoftDeleteDiscussionCommentResult,
   type StoredDiscussionComment,
@@ -63,6 +66,7 @@ export class InMemoryDiscussionStore implements DiscussionStore {
   readonly adapterKind = 'in-memory';
   private readonly threads = new Map<string, MutableStoredDiscussionThread>();
   private readonly comments = new Map<string, MutableStoredDiscussionComment>();
+  private readonly notificationCooldowns = new Map<string, string>();
 
   private activeCommentsForThread(threadId: string): StoredDiscussionComment[] {
     return [...this.comments.values()]
@@ -340,5 +344,33 @@ export class InMemoryDiscussionStore implements DiscussionStore {
     thread.completion_email_sent_at = input.sent_at;
     thread.completion_email_id = input.email_id;
     return true;
+  }
+
+  async listThreadsInWindow(
+    input: ListDiscussionThreadsInWindowInput
+  ): Promise<readonly StoredDiscussionThreadWithComments[]> {
+    const limit = Math.max(1, Math.min(500, Math.trunc(input.limit ?? 200)));
+    return [...this.threads.values()]
+      .filter((t) => t.deleted_at === null && t.updated_at > input.from && t.updated_at <= input.to)
+      .toSorted((a, b) => b.updated_at.localeCompare(a.updated_at) || a.thread_id.localeCompare(b.thread_id))
+      .slice(0, limit)
+      .map((t) => this.hydrateThread(t));
+  }
+
+  async claimNotificationCooldown(input: ClaimDiscussionNotificationCooldownInput): Promise<boolean> {
+    const key = `${input.thread_id}\0${input.recipient_email.trim().toLowerCase()}`;
+    const existing = this.notificationCooldowns.get(key);
+    if (existing !== undefined && existing > input.cooldown_cutoff_iso) {
+      return false;
+    }
+    this.notificationCooldowns.set(key, input.now_iso);
+    return true;
+  }
+
+  async releaseNotificationCooldown(input: ReleaseDiscussionNotificationCooldownInput): Promise<void> {
+    const key = `${input.thread_id}\0${input.recipient_email.trim().toLowerCase()}`;
+    if (this.notificationCooldowns.get(key) === input.sent_at) {
+      this.notificationCooldowns.delete(key);
+    }
   }
 }

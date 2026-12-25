@@ -78,7 +78,9 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     last_login_at TEXT,
     calendar_token_nonce INTEGER NOT NULL DEFAULT 1,
     podcast_token_nonce INTEGER NOT NULL DEFAULT 1,
-    research_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_email_opt_out IN (0, 1))
+    research_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_email_opt_out IN (0, 1)),
+    discussion_reply_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (discussion_reply_email_opt_out IN (0, 1)),
+    research_request_alert_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_request_alert_opt_out IN (0, 1))
   )`,
   `CREATE TABLE IF NOT EXISTS invites (
     token TEXT PRIMARY KEY,
@@ -425,6 +427,16 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0020_discussion_comments_author_created_index.sql
   `CREATE INDEX IF NOT EXISTS idx_discussion_comments_author_created
     ON discussion_comments (author_id, created_at)`,
+  // 0022_discussion_alerts_and_preferences.sql
+  `CREATE TABLE IF NOT EXISTS discussion_notification_cooldowns (
+    thread_id TEXT NOT NULL,
+    recipient_email TEXT NOT NULL,
+    last_sent_at TEXT NOT NULL,
+    PRIMARY KEY (thread_id, recipient_email)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_updated_at
+    ON discussion_threads (updated_at DESC)
+    WHERE deleted_at IS NULL`,
   // 0018_portrait_media_links.sql
   `CREATE TABLE IF NOT EXISTS portrait_media_links (
     person_id TEXT NOT NULL,
@@ -674,6 +686,16 @@ const MEDIA_URL_REFERENCES_DDL: readonly string[] = [
   // 0020_discussion_comments_author_created_index.sql
   `CREATE INDEX IF NOT EXISTS idx_discussion_comments_author_created
     ON discussion_comments (author_id, created_at)`,
+  // 0022_discussion_alerts_and_preferences.sql
+  `CREATE TABLE IF NOT EXISTS discussion_notification_cooldowns (
+    thread_id TEXT NOT NULL,
+    recipient_email TEXT NOT NULL,
+    last_sent_at TEXT NOT NULL,
+    PRIMARY KEY (thread_id, recipient_email)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_updated_at
+    ON discussion_threads (updated_at DESC)
+    WHERE deleted_at IS NULL`,
 ];
 
 async function ensureAdditiveColumns(
@@ -952,6 +974,15 @@ const DISCUSSIONS_DDL: readonly string[] = [
     WHERE deleted_at IS NULL`,
   `CREATE INDEX IF NOT EXISTS idx_discussion_comments_author_created
     ON discussion_comments (author_id, created_at)`,
+  `CREATE TABLE IF NOT EXISTS discussion_notification_cooldowns (
+    thread_id TEXT NOT NULL,
+    recipient_email TEXT NOT NULL,
+    last_sent_at TEXT NOT NULL,
+    PRIMARY KEY (thread_id, recipient_email)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_updated_at
+    ON discussion_threads (updated_at DESC)
+    WHERE deleted_at IS NULL`,
 ];
 
 /**
@@ -977,11 +1008,15 @@ export async function ensureDiscussionsAndViewerRoleSchema(db: D1Database): Prom
     );
     const hasViewerConstraint = /'viewer'/i.test(usersMeta.sql);
     const hasOptOutCol = colNames.has('research_email_opt_out');
+    const hasReplyOptOutCol = colNames.has('discussion_reply_email_opt_out');
+    const hasRequestAlertOptOutCol = colNames.has('research_request_alert_opt_out');
 
     if (!hasViewerConstraint || !hasOptOutCol) {
       const calendarExpr = colNames.has('calendar_token_nonce') ? 'calendar_token_nonce' : '1';
       const podcastExpr = colNames.has('podcast_token_nonce') ? 'podcast_token_nonce' : '1';
       const optOutExpr = hasOptOutCol ? 'research_email_opt_out' : '0';
+      const replyOptOutExpr = hasReplyOptOutCol ? 'discussion_reply_email_opt_out' : '0';
+      const requestAlertOptOutExpr = hasRequestAlertOptOutCol ? 'research_request_alert_opt_out' : '0';
 
       await db.batch([
         db.prepare('DROP TABLE IF EXISTS users_v0017'),
@@ -994,19 +1029,38 @@ export async function ensureDiscussionsAndViewerRoleSchema(db: D1Database): Prom
           last_login_at TEXT,
           calendar_token_nonce INTEGER NOT NULL DEFAULT 1,
           podcast_token_nonce INTEGER NOT NULL DEFAULT 1,
-          research_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_email_opt_out IN (0, 1))
+          research_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_email_opt_out IN (0, 1)),
+          discussion_reply_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (discussion_reply_email_opt_out IN (0, 1)),
+          research_request_alert_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_request_alert_opt_out IN (0, 1))
         )`),
         db.prepare(`INSERT INTO users_v0017 (
           email, display_name, role, added_by, added_at, last_login_at,
-          calendar_token_nonce, podcast_token_nonce, research_email_opt_out
+          calendar_token_nonce, podcast_token_nonce, research_email_opt_out,
+          discussion_reply_email_opt_out, research_request_alert_opt_out
         )
         SELECT
           email, display_name, role, added_by, added_at, last_login_at,
-          ${calendarExpr}, ${podcastExpr}, ${optOutExpr}
+          ${calendarExpr}, ${podcastExpr}, ${optOutExpr},
+          ${replyOptOutExpr}, ${requestAlertOptOutExpr}
         FROM users`),
         db.prepare('DROP TABLE users'),
         db.prepare('ALTER TABLE users_v0017 RENAME TO users'),
       ]);
+    } else {
+      if (!hasReplyOptOutCol) {
+        await db
+          .prepare(
+            'ALTER TABLE users ADD COLUMN discussion_reply_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (discussion_reply_email_opt_out IN (0, 1))'
+          )
+          .run();
+      }
+      if (!hasRequestAlertOptOutCol) {
+        await db
+          .prepare(
+            'ALTER TABLE users ADD COLUMN research_request_alert_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_request_alert_opt_out IN (0, 1))'
+          )
+          .run();
+      }
     }
 
     for (const ddl of DISCUSSIONS_DDL) {

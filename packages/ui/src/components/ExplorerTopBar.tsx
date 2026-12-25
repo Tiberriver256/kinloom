@@ -46,10 +46,20 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         openResearchCount={discussions.openResearchCount}
         discussionsAvailable={discussions.isAvailable}
         researchEmailOptOut={discussions.researchEmailOptOut}
+        discussionReplyEmailOptOut={discussions.discussionReplyEmailOptOut}
+        researchRequestAlertOptOut={discussions.researchRequestAlertOptOut}
         researchPreferencesLoading={discussions.preferencesLoading}
         onToggleResearchEmailNotifications={() => {
           const nextOptOut = !(discussions.researchEmailOptOut ?? false);
           void discussions.updateResearchEmailOptOut(nextOptOut);
+        }}
+        onToggleDiscussionReplyAlerts={() => {
+          const nextOptOut = !(discussions.discussionReplyEmailOptOut ?? false);
+          void discussions.updateDiscussionReplyEmailOptOut(nextOptOut);
+        }}
+        onToggleResearchRequestAlerts={() => {
+          const nextOptOut = !(discussions.researchRequestAlertOptOut ?? false);
+          void discussions.updateResearchRequestAlertOptOut(nextOptOut);
         }}
         hasLogout={state.hasLogout}
         signingOut={state.signingOut}

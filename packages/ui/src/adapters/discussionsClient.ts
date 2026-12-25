@@ -105,6 +105,8 @@ const CompleteResearchRequestResponseSchema = z.object({
 
 const DiscussionPreferencesResponseSchema = z.object({
   research_email_opt_out: z.boolean(),
+  discussion_reply_email_opt_out: z.boolean().optional().default(false),
+  research_request_alert_opt_out: z.boolean().optional().default(false),
 });
 
 function parseDiscussionEntityListResponse(raw: unknown): DiscussionEntityListResponse {
@@ -338,13 +340,27 @@ export function createHttpDiscussionsClient(options: HttpDiscussionsClientOption
     },
 
     async setPreferences(
-      input: { readonly research_email_opt_out: boolean },
+      input: {
+        readonly research_email_opt_out?: boolean | undefined;
+        readonly discussion_reply_email_opt_out?: boolean | undefined;
+        readonly research_request_alert_opt_out?: boolean | undefined;
+      },
       reqOptions?: DiscussionRequestOptions
     ): Promise<DiscussionPreferencesResponse> {
+      const payload: Record<string, boolean> = {};
+      if (input.research_email_opt_out !== undefined) {
+        payload['research_email_opt_out'] = Boolean(input.research_email_opt_out);
+      }
+      if (input.discussion_reply_email_opt_out !== undefined) {
+        payload['discussion_reply_email_opt_out'] = Boolean(input.discussion_reply_email_opt_out);
+      }
+      if (input.research_request_alert_opt_out !== undefined) {
+        payload['research_request_alert_opt_out'] = Boolean(input.research_request_alert_opt_out);
+      }
       return api.requestJson('/api/discussions/preferences', parseDiscussionPreferencesResponse, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ research_email_opt_out: Boolean(input.research_email_opt_out) }),
+        body: JSON.stringify(payload),
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
       });
     },

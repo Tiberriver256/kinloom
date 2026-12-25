@@ -49,6 +49,7 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
       BOOTSTRAP_UPGRADE_DB: 'test-discussions-bootstrap-upgrade',
       BATCH_PERF_DB: 'test-discussions-batch-perf',
       NARRATIVE_BATCH_DB: 'test-discussions-narrative-batch',
+      UPGRADE_0022_DB: 'test-discussions-upgrade-0022',
     },
   });
 
@@ -2043,5 +2044,140 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
     // Narrative query reads only lightweight metadata (< 10 KiB), never full 150-narrative body_md (> 600 KiB)
     expect(narrativeBytesWith2).toBeLessThan(10 * 1024);
     expect(narrativeBytesWith10).toBeLessThan(10 * 1024);
+  });
+
+  it('applies migration 0022, persists discussion alert preferences, lists windowed threads, and enforces atomic D1 cooldowns', async () => {
+    const db = (await mf.getD1Database('UPGRADE_0022_DB')) as unknown as D1Database;
+    await applyMigrationsThrough(db, 22);
+
+    const clock = {
+      now: () => new Date('2026-06-15T12:00:00.000Z'),
+      nowIso: () => '2026-06-15T12:00:00.000Z',
+      currentYear: () => 2026,
+    };
+    const repo = createD1ArchiveRepository(db, { clock });
+    const store = new D1DiscussionStore(db);
+
+    await repo.upsertUser({
+      email: 'editor@example.com',
+      display_name: 'Thomas Alder',
+      role: 'editor',
+      added_by: 'admin@example.com',
+      added_at: '2026-01-01T00:00:00.000Z',
+      last_login_at: '2026-06-01T00:00:00.000Z',
+    });
+
+    await repo.setUserDiscussionEmailPreferences?.('editor@example.com', {
+      discussion_reply_email_opt_out: true,
+      research_request_alert_opt_out: true,
+    });
+
+    const loadedUser = await repo.getUser('editor@example.com');
+    expect(loadedUser?.research_email_opt_out).toBe(false);
+    expect(loadedUser?.discussion_reply_email_opt_out).toBe(true);
+    expect(loadedUser?.research_request_alert_opt_out).toBe(true);
+
+    const listedUsers = await repo.listUsers();
+    const editorInList = listedUsers.find((u) => u.email === 'editor@example.com');
+    expect(editorInList?.discussion_reply_email_opt_out).toBe(true);
+    expect(editorInList?.research_request_alert_opt_out).toBe(true);
+
+    // Seed two threads: one inside window, one outside window
+    await store.createThreadWithOpeningComment({
+      thread_id: 'thr_win_in',
+      entity_type: 'person',
+      entity_id: 'per_arthur',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'research_request',
+      notify_on_complete: true,
+      author_id: 'clara@example.com',
+      author_key: 'act_clara',
+      author_name: 'Clara Alder',
+      created_at: '2026-06-14T10:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_win_in_1',
+        thread_id: 'thr_win_in',
+        author_id: 'clara@example.com',
+        author_key: 'act_clara',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Inside digest window',
+        is_resolution: false,
+        created_at: '2026-06-14T10:00:00.000Z',
+      },
+    });
+    await store.createThreadWithOpeningComment({
+      thread_id: 'thr_win_out',
+      entity_type: 'person',
+      entity_id: 'per_arthur',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'comment',
+      notify_on_complete: false,
+      author_id: 'clara@example.com',
+      author_key: 'act_clara',
+      author_name: 'Clara Alder',
+      created_at: '2026-05-01T10:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_win_out_1',
+        thread_id: 'thr_win_out',
+        author_id: 'clara@example.com',
+        author_key: 'act_clara',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Outside digest window',
+        is_resolution: false,
+        created_at: '2026-05-01T10:00:00.000Z',
+      },
+    });
+
+    const windowed = await store.listThreadsInWindow({
+      from: '2026-06-08T00:00:00.000Z',
+      to: '2026-06-15T23:59:59.000Z',
+      limit: 50,
+    });
+    expect(windowed.map((t) => t.thread_id)).toEqual(['thr_win_in']);
+    expect(windowed[0]?.comments).toHaveLength(1);
+
+    // Atomic cooldown claim, suppress inside window, release on error, and re-claim
+    const firstClaim = await store.claimNotificationCooldown({
+      thread_id: 'thr_win_in',
+      recipient_email: 'clara@example.com',
+      now_iso: '2026-06-15T12:00:00.000Z',
+      cooldown_cutoff_iso: '2026-06-15T11:45:00.000Z',
+    });
+    expect(firstClaim).toBe(true);
+
+    const suppressedClaim = await store.claimNotificationCooldown({
+      thread_id: 'thr_win_in',
+      recipient_email: 'clara@example.com',
+      now_iso: '2026-06-15T12:05:00.000Z',
+      cooldown_cutoff_iso: '2026-06-15T11:50:00.000Z',
+    });
+    expect(suppressedClaim).toBe(false);
+
+    // After cooldown expires -> allowed
+    const expiredClaim = await store.claimNotificationCooldown({
+      thread_id: 'thr_win_in',
+      recipient_email: 'clara@example.com',
+      now_iso: '2026-06-15T12:20:00.000Z',
+      cooldown_cutoff_iso: '2026-06-15T12:05:00.000Z',
+    });
+    expect(expiredClaim).toBe(true);
+
+    // Release on delivery failure allows immediate retry
+    await store.releaseNotificationCooldown({
+      thread_id: 'thr_win_in',
+      recipient_email: 'clara@example.com',
+      sent_at: '2026-06-15T12:20:00.000Z',
+    });
+    const retryClaim = await store.claimNotificationCooldown({
+      thread_id: 'thr_win_in',
+      recipient_email: 'clara@example.com',
+      now_iso: '2026-06-15T12:21:00.000Z',
+      cooldown_cutoff_iso: '2026-06-15T12:06:00.000Z',
+    });
+    expect(retryClaim).toBe(true);
   });
 });

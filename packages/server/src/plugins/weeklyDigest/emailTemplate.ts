@@ -2,10 +2,13 @@ import {
   type CompiledWeeklyDigest,
   DIGEST_SECTION_KINDS,
   type DigestBullet,
+  type DigestDiscussionItem,
+  type DigestDiscussionSection,
   type DigestLinkedRecord,
   type DigestSection,
   type DigestSectionKind,
   MAX_BULLETS_PER_SECTION,
+  MAX_DIGEST_DISCUSSION_ITEMS,
   MAX_TOTAL_BULLETS,
   type UpcomingDigestMilestone,
 } from '@kinloom/core';
@@ -27,6 +30,9 @@ export const DISPLAY_NAME_PLACEHOLDER = '{{DISPLAY_NAME}}';
 
 /** Default cap on visible upcoming milestones before folding remainder into an overflow summary. */
 export const MAX_VISIBLE_UPCOMING_MILESTONES = 10;
+
+/** Default cap on visible active discussions and open research requests before folding overflow into a summary count. */
+export const MAX_VISIBLE_DIGEST_DISCUSSIONS = MAX_DIGEST_DISCUSSION_ITEMS;
 
 export interface WeeklyDigestEmailRenderOptions {
   /** Canonical HTTPS archive origin (e.g. `https://archive.example.org`). */
@@ -423,6 +429,100 @@ interface MutableMilestonesBlock {
   overflowCount: number;
 }
 
+interface MutableDiscussionsBlock {
+  readonly heading: string;
+  items: DigestDiscussionItem[];
+  overflowCount: number;
+  overflowPath: string;
+}
+
+function normalizeDiscussions(section: DigestDiscussionSection | undefined): MutableDiscussionsBlock {
+  if (!section || (section.items.length === 0 && section.overflowCount === 0)) {
+    return {
+      heading: 'Active Discussions & Open Research Requests',
+      items: [],
+      overflowCount: 0,
+      overflowPath: '/',
+    };
+  }
+  const visible = section.items.slice(0, MAX_VISIBLE_DIGEST_DISCUSSIONS);
+  const extraTrimmed = Math.max(0, section.items.length - visible.length);
+  return {
+    heading: section.heading.trim() || 'Active Discussions & Open Research Requests',
+    items: [...visible],
+    overflowCount: Math.max(0, section.overflowCount) + extraTrimmed,
+    overflowPath: section.overflowPath ?? '/',
+  };
+}
+
+function formatDiscussionBadge(item: DigestDiscussionItem): string {
+  if (item.threadKind === 'research_request') {
+    if (item.status === 'answered') {
+      return 'Answered research request';
+    }
+    if (item.status === 'in_progress') {
+      return 'Research in progress';
+    }
+    return 'Open research request';
+  }
+  return item.replyCount === 1
+    ? '1 reply'
+    : item.replyCount > 1
+      ? `${item.replyCount} replies`
+      : 'New discussion';
+}
+
+function formatDiscussionOverflowLabel(overflowCount: number): string {
+  return `+${overflowCount} more active ${overflowCount === 1 ? 'discussion' : 'discussions'} in the archive`;
+}
+
+function renderDiscussionsHtml(block: MutableDiscussionsBlock, canonicalOrigin: string): string {
+  if (block.items.length === 0 && block.overflowCount === 0) {
+    return '';
+  }
+
+  const rowsHtml = block.items
+    .map((item) => {
+      const href = escapeHtml(resolveCanonicalPathUrl(canonicalOrigin, item.path));
+      const badge = formatDiscussionBadge(item);
+      const summaryHtml =
+        item.summary && item.summary.trim().length > 0
+          ? `<p class="kl-ink" style="margin:6px 0 0 0;font-size:16px;line-height:1.6;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(item.summary.trim())}</p>`
+          : '';
+      return [
+        `<tr data-digest-discussion="${escapeHtml(item.threadId)}">`,
+        '<td style="padding:0 0 16px 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">',
+        `<p class="kl-ink" style="margin:0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;font-weight:600;color:#23272E;"><a class="kl-link" href="${href}" style="color:#1D4E89;text-decoration:underline;font-weight:600;">${escapeHtml(item.title)}</a></p>`,
+        summaryHtml,
+        `<p class="kl-muted" style="margin:4px 0 0 0;font-size:15px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">${escapeHtml(badge)} &middot; ${escapeHtml(item.attribution)}</p>`,
+        '</td>',
+        '</tr>',
+      ].join('');
+    })
+    .join('');
+
+  const overflowHtml =
+    block.overflowCount > 0
+      ? `<tr><td style="padding:2px 0 8px 0;font-size:16px;line-height:1.65;mso-line-height-rule:exactly;"><a class="kl-link" href="${escapeHtml(resolveCanonicalPathUrl(canonicalOrigin, block.overflowPath))}" style="color:#1D4E89;text-decoration:underline;font-size:16px;line-height:1.65;mso-line-height-rule:exactly;">${escapeHtml(formatDiscussionOverflowLabel(block.overflowCount))}</a></td></tr>`
+      : '';
+
+  return [
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" data-digest-section="discussions" style="width:100%;border-collapse:collapse;margin:0 0 24px 0;">',
+    '<tr>',
+    '<td class="kl-divider" style="padding:0 0 10px 0;border-bottom:1px solid #EAE1CE;">',
+    `<h2 class="kl-heading" style="margin:0;font-family:Georgia,'Times New Roman',serif;font-size:21px;line-height:1.35;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">${escapeHtml(block.heading)}</h2>`,
+    '</td>',
+    '</tr>',
+    '<tr><td style="padding:14px 0 0 0;">',
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">',
+    rowsHtml,
+    overflowHtml,
+    '</table>',
+    '</td></tr>',
+    '</table>',
+  ].join('');
+}
+
 function normalizeUpcomingMilestones(
   milestones: readonly UpcomingDigestMilestone[] | undefined
 ): MutableMilestonesBlock {
@@ -483,6 +583,7 @@ function renderUpcomingMilestonesHtml(block: MutableMilestonesBlock, canonicalOr
 function renderEmailHtml(params: {
   readonly digest: CompiledWeeklyDigest;
   readonly sections: readonly MutableSection[];
+  readonly discussions: MutableDiscussionsBlock;
   readonly upcomingMilestones: MutableMilestonesBlock;
   readonly canonicalOrigin: string;
   readonly siteTitle: string;
@@ -493,6 +594,7 @@ function renderEmailHtml(params: {
   const {
     digest,
     sections,
+    discussions,
     upcomingMilestones,
     canonicalOrigin,
     siteTitle,
@@ -514,6 +616,7 @@ function renderEmailHtml(params: {
     : '';
 
   const sectionsHtml = sections.map((section) => renderSectionHtml(section, canonicalOrigin)).join('');
+  const discussionsHtml = renderDiscussionsHtml(discussions, canonicalOrigin);
   const milestonesHtml = renderUpcomingMilestonesHtml(upcomingMilestones, canonicalOrigin);
 
   const privateNoteHtml =
@@ -534,6 +637,7 @@ function renderEmailHtml(params: {
     `<p class="kl-muted" style="margin:0 0 22px 0;font-size:15px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">Weekly Family Updates &middot; ${escapeHtml(digest.dateRange)}</p>`,
     salutationHtml,
     sectionsHtml,
+    discussionsHtml,
     milestonesHtml,
     privateNoteHtml,
     renderArchivalCtaButtonHtml({
@@ -560,6 +664,7 @@ function renderEmailHtml(params: {
 function renderEmailText(params: {
   readonly digest: CompiledWeeklyDigest;
   readonly sections: readonly MutableSection[];
+  readonly discussions: MutableDiscussionsBlock;
   readonly upcomingMilestones: MutableMilestonesBlock;
   readonly canonicalOrigin: string;
   readonly siteTitle: string;
@@ -570,6 +675,7 @@ function renderEmailText(params: {
   const {
     digest,
     sections,
+    discussions,
     upcomingMilestones,
     canonicalOrigin,
     siteTitle,
@@ -613,6 +719,25 @@ function renderEmailText(params: {
     if (section.overflowCount > 0 && section.overflowLabel && section.overflowPath) {
       lines.push(section.overflowLabel);
       lines.push(resolveCanonicalPathUrl(canonicalOrigin, section.overflowPath));
+      lines.push('');
+    }
+  }
+
+  if (discussions.items.length > 0 || discussions.overflowCount > 0) {
+    lines.push(discussions.heading.toUpperCase());
+    lines.push('-'.repeat(Math.min(discussions.heading.length, 48)));
+    for (const item of discussions.items) {
+      const badge = formatDiscussionBadge(item);
+      lines.push(`* ${item.title} (${badge} — ${item.attribution})`);
+      if (item.summary && item.summary.trim().length > 0) {
+        lines.push(`  ${item.summary.trim()}`);
+      }
+      lines.push(`  ${resolveCanonicalPathUrl(canonicalOrigin, item.path)}`);
+      lines.push('');
+    }
+    if (discussions.overflowCount > 0) {
+      lines.push(formatDiscussionOverflowLabel(discussions.overflowCount));
+      lines.push(resolveCanonicalPathUrl(canonicalOrigin, discussions.overflowPath));
       lines.push('');
     }
   }
@@ -666,12 +791,17 @@ export function renderWeeklyDigestEmail(
   const maxHtmlBytes = options.maxHtmlBytes ?? WEEKLY_DIGEST_HTML_MAX_BYTES;
 
   const { sections, initialTrimmedCount } = normalizeSections(digest);
+  const discussions = normalizeDiscussions(digest.discussionActivity);
   const upcomingMilestones = normalizeUpcomingMilestones(digest.upcomingMilestones);
-  let trimmedCount = initialTrimmedCount + upcomingMilestones.overflowCount;
+  let trimmedCount =
+    initialTrimmedCount +
+    upcomingMilestones.overflowCount +
+    Math.max(0, (digest.discussionActivity?.items.length ?? 0) - discussions.items.length);
 
   let html = renderEmailHtml({
     digest,
     sections,
+    discussions,
     upcomingMilestones,
     canonicalOrigin,
     siteTitle,
@@ -690,6 +820,10 @@ export function renderWeeklyDigestEmail(
     } else if (upcomingMilestones.overflowCount > 0) {
       upcomingMilestones.overflowCount = 0;
       trimmed = true;
+    } else if (discussions.items.length > 0) {
+      discussions.items.pop();
+      discussions.overflowCount += 1;
+      trimmed = true;
     } else {
       trimmed = trimLowestRankedBullet(sections, digest.windowStart, digest.windowEnd);
     }
@@ -700,6 +834,7 @@ export function renderWeeklyDigestEmail(
     html = renderEmailHtml({
       digest,
       sections,
+      discussions,
       upcomingMilestones,
       canonicalOrigin,
       siteTitle,
@@ -713,6 +848,7 @@ export function renderWeeklyDigestEmail(
   const text = renderEmailText({
     digest,
     sections,
+    discussions,
     upcomingMilestones,
     canonicalOrigin,
     siteTitle,

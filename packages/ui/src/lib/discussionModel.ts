@@ -70,6 +70,14 @@ export interface CompleteResearchRequestResponse {
 
 export interface DiscussionPreferencesResponse {
   readonly research_email_opt_out: boolean;
+  readonly discussion_reply_email_opt_out: boolean;
+  readonly research_request_alert_opt_out: boolean;
+}
+
+export interface UpdateDiscussionPreferencesInput {
+  readonly research_email_opt_out?: boolean | undefined;
+  readonly discussion_reply_email_opt_out?: boolean | undefined;
+  readonly research_request_alert_opt_out?: boolean | undefined;
 }
 
 export interface DiscussionRequestOptions {
@@ -122,7 +130,7 @@ export interface DiscussionsClient {
   ): Promise<CompleteResearchRequestResponse>;
   getPreferences(options?: DiscussionRequestOptions): Promise<DiscussionPreferencesResponse | null>;
   setPreferences(
-    input: { readonly research_email_opt_out: boolean },
+    input: UpdateDiscussionPreferencesInput,
     options?: DiscussionRequestOptions
   ): Promise<DiscussionPreferencesResponse>;
 }

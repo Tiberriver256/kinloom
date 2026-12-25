@@ -140,6 +140,7 @@ async function setupHarness(
       emailSender,
       clock,
       pluginSettingsStore,
+      discussionStore: basePorts.discussionStore,
       plugins: [plugin],
     },
   });
@@ -213,6 +214,7 @@ async function setupHarness(
     emailSender,
     bundleCache,
     mediaStore,
+    discussionStore: basePorts.discussionStore!,
   };
 }
 
@@ -2427,5 +2429,165 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     );
     expect(secondPreview.status).toBe(200);
     expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('loads windowed discussions from discussionStore, renders them with thread deep links, and stays strictly under 80 KiB', async () => {
+    const h = await setupHarness({ withChanges: false });
+
+    // Seed a deceased person + living person via repository (no digest-included wiki batch)
+    await h.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: 'admin@archive.example.org',
+        author_name: 'Archive Admin',
+        author_type: 'human',
+      },
+      nowIso: '2026-11-15T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_arthur_d',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_arthur_d',
+            slug: 'arthur-jones',
+            full_name: 'Arthur Jones',
+            given_name: 'Arthur',
+            surname: 'Jones',
+            alt_names: [],
+            is_living: false,
+            birth_edtf: '1884-03-14',
+            death_edtf: '1962-11-02',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_living_d',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_living_d',
+            slug: 'maren-jones-living',
+            full_name: 'Maren Secret Jones',
+            given_name: 'Maren',
+            surname: 'Jones',
+            alt_names: [],
+            is_living: true,
+            birth_edtf: '1994-05-01',
+            death_edtf: '',
+          },
+        },
+      ],
+    });
+
+    // Seed one open research request inside window and one outside window
+    await h.discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_digest_open',
+      entity_type: 'person',
+      entity_id: 'per_arthur_d',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'research_request',
+      notify_on_complete: true,
+      author_id: 'member@archive.example.org',
+      author_key: 'act_member',
+      author_name: 'Alice Member',
+      created_at: '2026-12-05T12:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_digest_open_1',
+        thread_id: 'thr_digest_open',
+        author_id: 'member@archive.example.org',
+        author_key: 'act_member',
+        author_name: 'Alice Member',
+        author_role: 'editor',
+        body_md: 'Can anyone verify Arthur Jones in the 1910 census?',
+        is_resolution: false,
+        created_at: '2026-12-05T12:00:00.000Z',
+      },
+    });
+    await h.discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_digest_living',
+      entity_type: 'person',
+      entity_id: 'per_living_d',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'comment',
+      notify_on_complete: false,
+      author_id: 'member@archive.example.org',
+      author_key: 'act_member',
+      author_name: 'Alice Member',
+      created_at: '2026-12-05T13:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_digest_living_1',
+        thread_id: 'thr_digest_living',
+        author_id: 'member@archive.example.org',
+        author_key: 'act_member',
+        author_name: 'Alice Member',
+        author_role: 'editor',
+        body_md: 'Private comment about Maren Secret Jones.',
+        is_resolution: false,
+        created_at: '2026-12-05T13:00:00.000Z',
+      },
+    });
+    await h.discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_digest_old',
+      entity_type: 'person',
+      entity_id: 'per_arthur_d',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'comment',
+      notify_on_complete: false,
+      author_id: 'member@archive.example.org',
+      author_key: 'act_member',
+      author_name: 'Alice Member',
+      created_at: '2026-11-01T12:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_digest_old_1',
+        thread_id: 'thr_digest_old',
+        author_id: 'member@archive.example.org',
+        author_key: 'act_member',
+        author_name: 'Alice Member',
+        author_role: 'editor',
+        body_md: 'Old thread outside the weekly window.',
+        is_resolution: false,
+        created_at: '2026-11-01T12:00:00.000Z',
+      },
+    });
+
+    const previewRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, { headers: h.adminHeaders })
+    );
+    expect(previewRes.status).toBe(200);
+    const preview = (await previewRes.json()) as {
+      digest: {
+        isEmpty: boolean;
+        discussionActivity?: { openResearchCount: number; items: Array<{ threadId: string }> };
+      };
+      html: string;
+      text: string;
+      htmlBytes: number;
+    };
+
+    expect(preview.digest.isEmpty).toBe(false);
+    expect(preview.digest.discussionActivity?.openResearchCount).toBe(1);
+    expect(preview.digest.discussionActivity?.items.map((i) => i.threadId)).toEqual([
+      'thr_digest_open',
+      'thr_digest_living',
+    ]);
+    expect(preview.html).toContain('data-digest-section="discussions"');
+    expect(preview.html).toContain('/person/arthur-jones?discussion=1&amp;thread=thr_digest_open');
+    expect(preview.text).toContain('/person/arthur-jones?discussion=1&thread=thr_digest_open');
+    expect(preview.html).toContain('/person/per_living_d?discussion=1&amp;thread=thr_digest_living');
+    expect(preview.html).not.toContain('Maren Secret Jones');
+    expect(preview.html).not.toContain('maren-jones-living');
+    expect(preview.html).not.toContain('Old thread outside');
+    expect(Buffer.byteLength(preview.html, 'utf8')).toBeLessThan(80 * 1024);
   });
 });

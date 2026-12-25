@@ -456,8 +456,16 @@ function createFakeDiscussionsClient(initialThreads: DiscussionThread[]): {
     completeResearchRequest: async () => {
       throw new Error('unused');
     },
-    getPreferences: async () => ({ research_email_opt_out: false }),
-    setPreferences: async (input) => input,
+    getPreferences: async () => ({
+      research_email_opt_out: false,
+      discussion_reply_email_opt_out: false,
+      research_request_alert_opt_out: false,
+    }),
+    setPreferences: async (input) => ({
+      research_email_opt_out: input.research_email_opt_out ?? false,
+      discussion_reply_email_opt_out: input.discussion_reply_email_opt_out ?? false,
+      research_request_alert_opt_out: input.research_request_alert_opt_out ?? false,
+    }),
   };
 
   return { client, createThreadSpy, addReplySpy, deleteCommentSpy, getRevisionSpy };

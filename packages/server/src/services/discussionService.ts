@@ -31,13 +31,18 @@ import {
   type StoredDiscussionThreadWithComments,
   type StoredEntityRow,
   safeParseEntityPayload,
+  type UserEmailPreferencesPatch,
   validateMediaForPrivacy,
 } from '@kinloom/core';
 import { deriveUserActorKey } from '../actorKey.js';
 import { randomBase64Url } from '../crypto.js';
+import { isValidBareEmailAddress } from '../email/archivalEmailPrimitives.js';
 import { KinloomHttpError } from '../errors.js';
 import {
   buildDiscussionOptOutUrl,
+  type DiscussionEmailCategory,
+  renderDiscussionReplyEmail,
+  renderNewResearchRequestEmail,
   renderResearchCompletionEmail,
   signDiscussionOptOutToken,
   verifyDiscussionOptOutToken,
@@ -54,6 +59,7 @@ export interface DiscussionServiceDeps {
   readonly mode?: 'private' | 'public' | undefined;
   readonly writeRateLimitMaxPerWindow?: number | undefined;
   readonly writeRateLimitWindowMs?: number | undefined;
+  readonly replyAlertCooldownMs?: number | undefined;
 }
 
 export interface ListEntityDiscussionsResult {
@@ -79,10 +85,14 @@ export interface CompleteResearchRequestResult {
 
 export interface DiscussionUserPreferences {
   readonly research_email_opt_out: boolean;
+  readonly discussion_reply_email_opt_out: boolean;
+  readonly research_request_alert_opt_out: boolean;
 }
 
 const DEFAULT_WRITE_RATE_LIMIT_MAX = 30;
 const DEFAULT_WRITE_RATE_LIMIT_WINDOW_MS = 60_000;
+const DEFAULT_REPLY_ALERT_COOLDOWN_MS = 15 * 60_000;
+const DEFAULT_FALLBACK_ARCHIVE_ORIGIN = 'https://archive.example.org';
 const MAX_PREVIEW_LENGTH = 400;
 const UNTYPED_SOURCE_CANDIDATE_KINDS = ['person', 'media', 'place', 'source'] as const;
 
@@ -235,6 +245,8 @@ export class DiscussionService {
   private readonly mode: 'private' | 'public';
   private readonly writeRateLimitMax: number;
   private readonly writeRateLimitWindowMs: number;
+  private readonly replyAlertCooldownMs: number;
+  private readonly fallbackNotificationCooldowns = new Map<string, string>();
 
   constructor(deps: DiscussionServiceDeps) {
     this.repository = deps.repository;
@@ -247,6 +259,7 @@ export class DiscussionService {
     this.mode = deps.mode ?? 'private';
     this.writeRateLimitMax = deps.writeRateLimitMaxPerWindow ?? DEFAULT_WRITE_RATE_LIMIT_MAX;
     this.writeRateLimitWindowMs = deps.writeRateLimitWindowMs ?? DEFAULT_WRITE_RATE_LIMIT_WINDOW_MS;
+    this.replyAlertCooldownMs = deps.replyAlertCooldownMs ?? DEFAULT_REPLY_ALERT_COOLDOWN_MS;
   }
 
   private get stripLivingPortraits(): boolean {
@@ -1287,6 +1300,7 @@ export class DiscussionService {
     readonly entityId: string;
     readonly input: CreateDiscussionThreadInput;
     readonly principal: CallerPrincipal;
+    readonly requestOrigin?: string | undefined;
   }): Promise<DiscussionThread> {
     const user = requireSignedInUser(
       params.principal,
@@ -1376,6 +1390,14 @@ export class DiscussionService {
       },
     });
 
+    if (created.thread_kind === 'research_request') {
+      try {
+        await this.dispatchNewResearchRequestAlerts(created, params.requestOrigin);
+      } catch {
+        // Decouple thread persistence from email delivery errors.
+      }
+    }
+
     return toPublicThread(created);
   }
 
@@ -1387,6 +1409,7 @@ export class DiscussionService {
     readonly threadId: string;
     readonly input: CreateDiscussionReplyInput;
     readonly principal: CallerPrincipal;
+    readonly requestOrigin?: string | undefined;
   }): Promise<DiscussionComment> {
     const user = requireSignedInUser(
       params.principal,
@@ -1401,8 +1424,9 @@ export class DiscussionService {
     const authorKey = await deriveUserActorKey(authorEmail);
     const commentId = `cmt_${randomBase64Url(12)}`;
 
+    let inserted: StoredDiscussionComment;
     try {
-      const inserted = await this.discussionStore.insertComment({
+      inserted = await this.discussionStore.insertComment({
         comment_id: commentId,
         thread_id: params.threadId,
         author_id: authorEmail,
@@ -1413,14 +1437,20 @@ export class DiscussionService {
         is_resolution: false,
         created_at: nowIso,
       });
-
-      return toPublicComment(inserted);
     } catch (error) {
       if (error instanceof DiscussionThreadNotFoundError) {
         throw new KinloomHttpError(404, 'NOT_FOUND', `Discussion thread '${params.threadId}' was not found.`);
       }
       throw error;
     }
+
+    try {
+      await this.dispatchReplyAlerts(inserted, params.requestOrigin);
+    } catch {
+      // Decouple reply persistence from email delivery errors.
+    }
+
+    return toPublicComment(inserted);
   }
 
   /**
@@ -1936,13 +1966,14 @@ export class DiscussionService {
   }
 
   /**
-   * Verifies a signed HMAC-SHA256 one-click opt-out token and sets `users.research_email_opt_out = 1`.
+   * Verifies a signed HMAC-SHA256 one-click opt-out token and sets the matching email
+   * opt-out preference for the token's category.
    * Fails closed with HTTP 400 on malformed, tampered, wrong-origin, or expired tokens.
    */
   async applyEmailOptOutToken(params: {
     readonly token: string;
     readonly requestOrigin: string;
-  }): Promise<{ readonly opted_out: true }> {
+  }): Promise<{ readonly opted_out: true; readonly category: DiscussionEmailCategory }> {
     const canonicalOrigin = this.resolveCanonicalOrigin(params.requestOrigin);
     const verified = await verifyDiscussionOptOutToken({
       token: params.token,
@@ -1960,20 +1991,20 @@ export class DiscussionService {
       );
     }
 
-    if (this.repository.setUserResearchEmailOptOut) {
-      await this.repository.setUserResearchEmailOptOut(verified.claims.email, true);
-    } else {
-      const existing = await this.repository.getUser(verified.claims.email);
-      if (existing) {
-        await this.repository.upsertUser({ ...existing, research_email_opt_out: true });
-      }
-    }
+    const patch: UserEmailPreferencesPatch =
+      verified.claims.category === 'discussion_reply'
+        ? { discussion_reply_email_opt_out: true }
+        : verified.claims.category === 'research_request_alert'
+          ? { research_request_alert_opt_out: true }
+          : { research_email_opt_out: true };
 
-    return { opted_out: true };
+    await this.persistUserEmailPreferences(verified.claims.email, patch);
+
+    return { opted_out: true, category: verified.claims.category };
   }
 
   /**
-   * Reads the signed-in user's research email opt-out preference.
+   * Reads the signed-in user's discussion and research email opt-out preferences.
    */
   async getUserPreferences(principal: CallerPrincipal): Promise<DiscussionUserPreferences> {
     const user = requireSignedInUser(
@@ -1983,40 +2014,365 @@ export class DiscussionService {
     const stored = await this.repository.getUser(user.email);
     return {
       research_email_opt_out: Boolean(stored?.research_email_opt_out),
+      discussion_reply_email_opt_out: Boolean(stored?.discussion_reply_email_opt_out),
+      research_request_alert_opt_out: Boolean(stored?.research_request_alert_opt_out),
     };
   }
 
   /**
-   * Updates the signed-in user's own `research_email_opt_out` preference.
+   * Updates one or more of the signed-in user's discussion email opt-out preferences.
    */
   async updateUserPreferences(params: {
     readonly principal: CallerPrincipal;
-    readonly researchEmailOptOut: boolean;
+    readonly researchEmailOptOut?: boolean | undefined;
+    readonly discussionReplyEmailOptOut?: boolean | undefined;
+    readonly researchRequestAlertOptOut?: boolean | undefined;
   }): Promise<DiscussionUserPreferences> {
     const user = requireSignedInUser(
       params.principal,
       'Email notification preferences require a signed-in user account.'
     );
 
-    if (this.repository.setUserResearchEmailOptOut) {
-      await this.repository.setUserResearchEmailOptOut(user.email, params.researchEmailOptOut);
-    } else {
-      const existing = await this.repository.getUser(user.email);
-      if (existing) {
-        await this.repository.upsertUser({
-          ...existing,
-          research_email_opt_out: params.researchEmailOptOut,
-        });
-      }
-    }
+    const patch: UserEmailPreferencesPatch = {
+      ...(params.researchEmailOptOut !== undefined
+        ? { research_email_opt_out: params.researchEmailOptOut }
+        : {}),
+      ...(params.discussionReplyEmailOptOut !== undefined
+        ? { discussion_reply_email_opt_out: params.discussionReplyEmailOptOut }
+        : {}),
+      ...(params.researchRequestAlertOptOut !== undefined
+        ? { research_request_alert_opt_out: params.researchRequestAlertOptOut }
+        : {}),
+    };
+
+    await this.persistUserEmailPreferences(user.email, patch);
+    const stored = await this.repository.getUser(user.email);
 
     return {
-      research_email_opt_out: params.researchEmailOptOut,
+      research_email_opt_out:
+        params.researchEmailOptOut !== undefined
+          ? params.researchEmailOptOut
+          : Boolean(stored?.research_email_opt_out),
+      discussion_reply_email_opt_out:
+        params.discussionReplyEmailOptOut !== undefined
+          ? params.discussionReplyEmailOptOut
+          : Boolean(stored?.discussion_reply_email_opt_out),
+      research_request_alert_opt_out:
+        params.researchRequestAlertOptOut !== undefined
+          ? params.researchRequestAlertOptOut
+          : Boolean(stored?.research_request_alert_opt_out),
     };
   }
 
-  private resolveCanonicalOrigin(requestOrigin: string): string {
+  private async persistUserEmailPreferences(email: string, patch: UserEmailPreferencesPatch): Promise<void> {
+    if (this.repository.setUserDiscussionEmailPreferences) {
+      await this.repository.setUserDiscussionEmailPreferences(email, patch);
+      return;
+    }
+    if (
+      patch.research_email_opt_out !== undefined &&
+      patch.discussion_reply_email_opt_out === undefined &&
+      patch.research_request_alert_opt_out === undefined &&
+      this.repository.setUserResearchEmailOptOut
+    ) {
+      await this.repository.setUserResearchEmailOptOut(email, patch.research_email_opt_out);
+      return;
+    }
+    const existing = await this.repository.getUser(email);
+    if (existing) {
+      await this.repository.upsertUser({
+        ...existing,
+        ...(patch.research_email_opt_out !== undefined
+          ? { research_email_opt_out: patch.research_email_opt_out }
+          : {}),
+        ...(patch.discussion_reply_email_opt_out !== undefined
+          ? { discussion_reply_email_opt_out: patch.discussion_reply_email_opt_out }
+          : {}),
+        ...(patch.research_request_alert_opt_out !== undefined
+          ? { research_request_alert_opt_out: patch.research_request_alert_opt_out }
+          : {}),
+      });
+    }
+  }
+
+  private async claimReplyCooldown(
+    threadId: string,
+    recipientEmail: string,
+    nowIso: string,
+    cutoffIso: string
+  ): Promise<boolean> {
+    if (this.discussionStore.claimNotificationCooldown) {
+      return this.discussionStore.claimNotificationCooldown({
+        thread_id: threadId,
+        recipient_email: recipientEmail,
+        now_iso: nowIso,
+        cooldown_cutoff_iso: cutoffIso,
+      });
+    }
+    const key = `${threadId}\0${recipientEmail}`;
+    const existing = this.fallbackNotificationCooldowns.get(key);
+    if (existing !== undefined && existing > cutoffIso) {
+      return false;
+    }
+    this.fallbackNotificationCooldowns.set(key, nowIso);
+    return true;
+  }
+
+  private async releaseReplyCooldown(
+    threadId: string,
+    recipientEmail: string,
+    sentAt: string
+  ): Promise<void> {
+    if (this.discussionStore.releaseNotificationCooldown) {
+      await this.discussionStore.releaseNotificationCooldown({
+        thread_id: threadId,
+        recipient_email: recipientEmail,
+        sent_at: sentAt,
+      });
+      return;
+    }
+    const key = `${threadId}\0${recipientEmail}`;
+    if (this.fallbackNotificationCooldowns.get(key) === sentAt) {
+      this.fallbackNotificationCooldowns.delete(key);
+    }
+  }
+
+  private async dispatchNewResearchRequestAlerts(
+    thread: StoredDiscussionThreadWithComments,
+    requestOrigin?: string
+  ): Promise<void> {
+    if (!this.emailSender.sendEmail || this.emailSender.configured === false) {
+      return;
+    }
+
+    const users = await this.repository.listUsers();
+    const authorEmail = thread.author_id.trim().toLowerCase();
+    const seenRecipients = new Set<string>();
+    const eligibleRecipients: Array<{ readonly email: string; readonly displayName: string }> = [];
+
+    for (const user of users) {
+      if (user.role !== 'editor' && user.role !== 'admin') {
+        continue;
+      }
+      const normalizedEmail = user.email.trim().toLowerCase();
+      if (
+        normalizedEmail === authorEmail ||
+        seenRecipients.has(normalizedEmail) ||
+        !isValidBareEmailAddress(normalizedEmail)
+      ) {
+        continue;
+      }
+      seenRecipients.add(normalizedEmail);
+      if (user.research_request_alert_opt_out === true) {
+        continue;
+      }
+      eligibleRecipients.push({ email: normalizedEmail, displayName: user.display_name });
+    }
+
+    if (eligibleRecipients.length === 0) {
+      return;
+    }
+
+    const canonicalOrigin = this.resolveCanonicalOrigin(requestOrigin);
+    const entityRow = await this.loadActiveEntityRow(thread.entity_type, thread.entity_id);
+    const isLivingLinked = await this.isEntityLivingLinked({
+      entityType: thread.entity_type,
+      entityId: thread.entity_id,
+      entityRow,
+      anchor: thread.anchor,
+      linkedSources: thread.linked_sources,
+    });
+    const displayMeta = await this.resolveEntityDisplayMeta(
+      thread.entity_type,
+      thread.entity_id,
+      entityRow,
+      isLivingLinked
+    );
+
+    const createdMs = Date.parse(thread.created_at);
+    const issuedAtUnix = Number.isFinite(createdMs)
+      ? Math.floor(createdMs / 1000)
+      : Math.floor(this.clock.now().getTime() / 1000);
+    const openingBodyMd = thread.comments[0]?.body_md ?? '';
+
+    for (const recipient of eligibleRecipients) {
+      try {
+        const recipientKey = await deriveUserActorKey(recipient.email);
+        const optOutToken = await signDiscussionOptOutToken({
+          email: recipient.email,
+          canonicalOrigin,
+          issuedAtUnix,
+          sessionSecret: this.sessionSecret,
+          category: 'research_request_alert',
+        });
+        const unsubscribeUrl = buildDiscussionOptOutUrl(canonicalOrigin, optOutToken);
+        const rendered = renderNewResearchRequestEmail({
+          siteOrigin: canonicalOrigin,
+          siteTitle: this.siteConfig.site.title,
+          archiveMode: this.mode,
+          recipientName: recipient.displayName,
+          recipientKey,
+          requesterName: thread.author_name,
+          entityType: thread.entity_type,
+          entityId: thread.entity_id,
+          entitySlug: displayMeta.slug,
+          targetPersonId: displayMeta.targetPersonId,
+          entityTitle: displayMeta.title,
+          threadId: thread.thread_id,
+          anchor: thread.anchor,
+          openingBodyMd,
+          isLivingLinked,
+          unsubscribeUrl,
+        });
+
+        await this.emailSender.sendEmail({
+          to: recipient.email,
+          from: '',
+          fromName: this.siteConfig.site.title,
+          subject: rendered.subject,
+          html: rendered.html,
+          text: rendered.text,
+          headers: rendered.headers,
+          idempotencyKey: rendered.idempotencyKey,
+        });
+      } catch {
+        // Isolate per-recipient delivery failures so other recipients still receive alerts.
+      }
+    }
+  }
+
+  private async dispatchReplyAlerts(
+    insertedComment: StoredDiscussionComment,
+    requestOrigin?: string
+  ): Promise<void> {
+    if (!this.emailSender.sendEmail || this.emailSender.configured === false) {
+      return;
+    }
+
+    const thread = await this.discussionStore.getThreadById(insertedComment.thread_id);
+    if (!thread || thread.deleted_at !== null) {
+      return;
+    }
+
+    const replyAuthorEmail = insertedComment.author_id.trim().toLowerCase();
+    const candidateEmails = new Set<string>();
+    const starterEmail = thread.author_id.trim().toLowerCase();
+    if (starterEmail !== replyAuthorEmail && isValidBareEmailAddress(starterEmail)) {
+      candidateEmails.add(starterEmail);
+    }
+    for (const comment of thread.comments) {
+      if (comment.deleted_at !== null || comment.comment_id === insertedComment.comment_id) {
+        continue;
+      }
+      const participantEmail = comment.author_id.trim().toLowerCase();
+      if (participantEmail !== replyAuthorEmail && isValidBareEmailAddress(participantEmail)) {
+        candidateEmails.add(participantEmail);
+      }
+    }
+
+    if (candidateEmails.size === 0) {
+      return;
+    }
+
+    const eligibleRecipients: Array<{ readonly email: string; readonly displayName: string }> = [];
+    for (const email of candidateEmails) {
+      const user = await this.repository.getUser(email);
+      if (!user) {
+        continue;
+      }
+      if (user.discussion_reply_email_opt_out === true) {
+        continue;
+      }
+      eligibleRecipients.push({ email, displayName: user.display_name });
+    }
+
+    if (eligibleRecipients.length === 0) {
+      return;
+    }
+
+    const canonicalOrigin = this.resolveCanonicalOrigin(requestOrigin);
+    const entityRow = await this.loadActiveEntityRow(thread.entity_type, thread.entity_id);
+    const isLivingLinked = await this.isEntityLivingLinked({
+      entityType: thread.entity_type,
+      entityId: thread.entity_id,
+      entityRow,
+      anchor: thread.anchor,
+      linkedSources: thread.linked_sources,
+    });
+    const displayMeta = await this.resolveEntityDisplayMeta(
+      thread.entity_type,
+      thread.entity_id,
+      entityRow,
+      isLivingLinked
+    );
+
+    const nowDate = this.clock.now();
+    const nowIso = nowDate.toISOString();
+    const cutoffIso = new Date(nowDate.getTime() - this.replyAlertCooldownMs).toISOString();
+    const issuedAtUnix = Math.floor(nowDate.getTime() / 1000);
+
+    for (const recipient of eligibleRecipients) {
+      let claimed = false;
+      try {
+        claimed = await this.claimReplyCooldown(thread.thread_id, recipient.email, nowIso, cutoffIso);
+        if (!claimed) {
+          continue;
+        }
+
+        const recipientKey = await deriveUserActorKey(recipient.email);
+        const optOutToken = await signDiscussionOptOutToken({
+          email: recipient.email,
+          canonicalOrigin,
+          issuedAtUnix,
+          sessionSecret: this.sessionSecret,
+          category: 'discussion_reply',
+        });
+        const unsubscribeUrl = buildDiscussionOptOutUrl(canonicalOrigin, optOutToken);
+        const rendered = renderDiscussionReplyEmail({
+          siteOrigin: canonicalOrigin,
+          siteTitle: this.siteConfig.site.title,
+          archiveMode: this.mode,
+          recipientName: recipient.displayName,
+          recipientKey,
+          replyAuthorName: insertedComment.author_name,
+          entityType: thread.entity_type,
+          entityId: thread.entity_id,
+          entitySlug: displayMeta.slug,
+          targetPersonId: displayMeta.targetPersonId,
+          entityTitle: displayMeta.title,
+          threadId: thread.thread_id,
+          commentId: insertedComment.comment_id,
+          anchor: thread.anchor,
+          replyBodyMd: insertedComment.body_md,
+          isLivingLinked,
+          unsubscribeUrl,
+        });
+
+        await this.emailSender.sendEmail({
+          to: recipient.email,
+          from: '',
+          fromName: this.siteConfig.site.title,
+          subject: rendered.subject,
+          html: rendered.html,
+          text: rendered.text,
+          headers: rendered.headers,
+          idempotencyKey: rendered.idempotencyKey,
+        });
+      } catch {
+        if (claimed) {
+          try {
+            await this.releaseReplyCooldown(thread.thread_id, recipient.email, nowIso);
+          } catch {
+            // Best-effort cooldown release.
+          }
+        }
+      }
+    }
+  }
+
+  private resolveCanonicalOrigin(requestOrigin?: string): string {
+    const fallbackOrigin = requestOrigin?.trim() || DEFAULT_FALLBACK_ARCHIVE_ORIGIN;
     const canonicalUrl = resolveBrandSpec(this.siteConfig).canonicalUrl;
-    return resolveSeoCanonicalOrigin(canonicalUrl, requestOrigin) ?? requestOrigin;
+    return resolveSeoCanonicalOrigin(canonicalUrl, fallbackOrigin) ?? fallbackOrigin;
   }
 }

@@ -11,9 +11,13 @@ export interface DiscussionsClientContextValue {
   readonly refreshOpenResearchCount: () => Promise<void>;
   readonly setOpenResearchCount: (count: number | null) => void;
   readonly researchEmailOptOut: boolean | null;
+  readonly discussionReplyEmailOptOut: boolean | null;
+  readonly researchRequestAlertOptOut: boolean | null;
   readonly preferencesLoading: boolean;
   readonly refreshResearchPreferences: () => Promise<void>;
   readonly updateResearchEmailOptOut: (optOut: boolean) => Promise<void>;
+  readonly updateDiscussionReplyEmailOptOut: (optOut: boolean) => Promise<void>;
+  readonly updateResearchRequestAlertOptOut: (optOut: boolean) => Promise<void>;
 }
 
 function rejectUnavailable(): Promise<never> {
@@ -42,9 +46,13 @@ const DiscussionsClientContext = createContext<DiscussionsClientContextValue>({
   refreshOpenResearchCount: async () => {},
   setOpenResearchCount: () => {},
   researchEmailOptOut: null,
+  discussionReplyEmailOptOut: null,
+  researchRequestAlertOptOut: null,
   preferencesLoading: false,
   refreshResearchPreferences: async () => {},
   updateResearchEmailOptOut: async () => {},
+  updateDiscussionReplyEmailOptOut: async () => {},
+  updateResearchRequestAlertOptOut: async () => {},
 });
 
 function isDiscussionsClientCandidate(value: unknown): value is DiscussionsClient {
@@ -84,6 +92,8 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
 
   const [openResearchCount, setOpenResearchCount] = useState<number | null>(null);
   const [researchEmailOptOut, setResearchEmailOptOut] = useState<boolean | null>(null);
+  const [discussionReplyEmailOptOut, setDiscussionReplyEmailOptOut] = useState<boolean | null>(null);
+  const [researchRequestAlertOptOut, setResearchRequestAlertOptOut] = useState<boolean | null>(null);
   const [preferencesLoading, setPreferencesLoading] = useState(false);
   const openCountReqRef = useRef(0);
   const prefsReqRef = useRef(0);
@@ -120,6 +130,8 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
   const refreshResearchPreferences = useCallback(async (): Promise<void> => {
     if (!canManagePreferences) {
       setResearchEmailOptOut(null);
+      setDiscussionReplyEmailOptOut(null);
+      setResearchRequestAlertOptOut(null);
       return;
     }
     const reqId = ++prefsReqRef.current;
@@ -128,10 +140,14 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
       const prefs = await client.getPreferences();
       if (reqId === prefsReqRef.current) {
         setResearchEmailOptOut(prefs ? prefs.research_email_opt_out : null);
+        setDiscussionReplyEmailOptOut(prefs ? prefs.discussion_reply_email_opt_out : null);
+        setResearchRequestAlertOptOut(prefs ? prefs.research_request_alert_opt_out : null);
       }
     } catch {
       if (reqId === prefsReqRef.current) {
         setResearchEmailOptOut(null);
+        setDiscussionReplyEmailOptOut(null);
+        setResearchRequestAlertOptOut(null);
       }
     } finally {
       if (reqId === prefsReqRef.current) {
@@ -149,6 +165,44 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
       try {
         const updated = await client.setPreferences({ research_email_opt_out: optOut });
         setResearchEmailOptOut(updated.research_email_opt_out);
+        setDiscussionReplyEmailOptOut(updated.discussion_reply_email_opt_out);
+        setResearchRequestAlertOptOut(updated.research_request_alert_opt_out);
+      } finally {
+        setPreferencesLoading(false);
+      }
+    },
+    [canManagePreferences, client]
+  );
+
+  const updateDiscussionReplyEmailOptOut = useCallback(
+    async (optOut: boolean): Promise<void> => {
+      if (!canManagePreferences) {
+        return;
+      }
+      setPreferencesLoading(true);
+      try {
+        const updated = await client.setPreferences({ discussion_reply_email_opt_out: optOut });
+        setResearchEmailOptOut(updated.research_email_opt_out);
+        setDiscussionReplyEmailOptOut(updated.discussion_reply_email_opt_out);
+        setResearchRequestAlertOptOut(updated.research_request_alert_opt_out);
+      } finally {
+        setPreferencesLoading(false);
+      }
+    },
+    [canManagePreferences, client]
+  );
+
+  const updateResearchRequestAlertOptOut = useCallback(
+    async (optOut: boolean): Promise<void> => {
+      if (!canManagePreferences) {
+        return;
+      }
+      setPreferencesLoading(true);
+      try {
+        const updated = await client.setPreferences({ research_request_alert_opt_out: optOut });
+        setResearchEmailOptOut(updated.research_email_opt_out);
+        setDiscussionReplyEmailOptOut(updated.discussion_reply_email_opt_out);
+        setResearchRequestAlertOptOut(updated.research_request_alert_opt_out);
       } finally {
         setPreferencesLoading(false);
       }
@@ -164,9 +218,13 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
       refreshOpenResearchCount,
       setOpenResearchCount,
       researchEmailOptOut: canManagePreferences ? researchEmailOptOut : null,
+      discussionReplyEmailOptOut: canManagePreferences ? discussionReplyEmailOptOut : null,
+      researchRequestAlertOptOut: canManagePreferences ? researchRequestAlertOptOut : null,
       preferencesLoading,
       refreshResearchPreferences,
       updateResearchEmailOptOut,
+      updateDiscussionReplyEmailOptOut,
+      updateResearchRequestAlertOptOut,
     }),
     [
       client,
@@ -175,9 +233,13 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
       refreshOpenResearchCount,
       canManagePreferences,
       researchEmailOptOut,
+      discussionReplyEmailOptOut,
+      researchRequestAlertOptOut,
       preferencesLoading,
       refreshResearchPreferences,
       updateResearchEmailOptOut,
+      updateDiscussionReplyEmailOptOut,
+      updateResearchRequestAlertOptOut,
     ]
   );
 

@@ -7,6 +7,7 @@ import type {
   Sha256Hex,
   TalkComment,
   TalkCommentStore,
+  UserEmailPreferencesPatch,
   UserRecord,
   UserRole,
 } from '@kinloom/core';
@@ -44,7 +45,9 @@ function isMissingUserOptionalColumnError(error: unknown): boolean {
       (lower.includes('no such column') || lower.includes('has no column named')) &&
       (lower.includes('calendar_token_nonce') ||
         lower.includes('podcast_token_nonce') ||
-        lower.includes('research_email_opt_out'))
+        lower.includes('research_email_opt_out') ||
+        lower.includes('discussion_reply_email_opt_out') ||
+        lower.includes('research_request_alert_opt_out'))
     );
   });
 }
@@ -126,7 +129,8 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
         prepareD1Statement(
           this.db,
           `SELECT email, display_name, role, added_by, added_at, last_login_at,
-                  calendar_token_nonce, podcast_token_nonce, research_email_opt_out
+                  calendar_token_nonce, podcast_token_nonce, research_email_opt_out,
+                  discussion_reply_email_opt_out, research_request_alert_opt_out
              FROM users
              WHERE email = ?`
         )
@@ -142,41 +146,74 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
           prepareD1Statement(
             this.db,
             `SELECT email, display_name, role, added_by, added_at, last_login_at,
-                    calendar_token_nonce, podcast_token_nonce
+                    calendar_token_nonce, podcast_token_nonce, research_email_opt_out
                FROM users
                WHERE email = ?`
           )
             .bind(normalized)
             .first<unknown>()
         );
-      } catch (innerError) {
-        if (!isMissingUserOptionalColumnError(innerError)) {
-          throw innerError;
+      } catch (midError) {
+        if (!isMissingUserOptionalColumnError(midError)) {
+          throw midError;
         }
-        rawRow = await withTransientD1Retry(() =>
-          prepareD1Statement(
-            this.db,
-            `SELECT email, display_name, role, added_by, added_at, last_login_at
-               FROM users
-               WHERE email = ?`
-          )
-            .bind(normalized)
-            .first<unknown>()
-        );
+        try {
+          rawRow = await withTransientD1Retry(() =>
+            prepareD1Statement(
+              this.db,
+              `SELECT email, display_name, role, added_by, added_at, last_login_at,
+                      calendar_token_nonce, podcast_token_nonce
+                 FROM users
+                 WHERE email = ?`
+            )
+              .bind(normalized)
+              .first<unknown>()
+          );
+        } catch (innerError) {
+          if (!isMissingUserOptionalColumnError(innerError)) {
+            throw innerError;
+          }
+          rawRow = await withTransientD1Retry(() =>
+            prepareD1Statement(
+              this.db,
+              `SELECT email, display_name, role, added_by, added_at, last_login_at
+                 FROM users
+                 WHERE email = ?`
+            )
+              .bind(normalized)
+              .first<unknown>()
+          );
+        }
       }
     }
     return rawRow !== null ? mapUserRow(parseDbUserRow(rawRow)) : null;
   }
 
   async listUsers(): Promise<readonly UserRecord[]> {
-    const res = await withTransientD1Retry(() =>
-      prepareD1Statement(
-        this.db,
-        `SELECT email, display_name, role, added_by, added_at, last_login_at
-           FROM users
-           ORDER BY email ASC`
-      ).all<unknown>()
-    );
+    let res: { results: unknown[] };
+    try {
+      res = await withTransientD1Retry(() =>
+        prepareD1Statement(
+          this.db,
+          `SELECT email, display_name, role, added_by, added_at, last_login_at,
+                  research_email_opt_out, discussion_reply_email_opt_out, research_request_alert_opt_out
+             FROM users
+             ORDER BY email ASC`
+        ).all<unknown>()
+      );
+    } catch (error) {
+      if (!isMissingUserOptionalColumnError(error)) {
+        throw error;
+      }
+      res = await withTransientD1Retry(() =>
+        prepareD1Statement(
+          this.db,
+          `SELECT email, display_name, role, added_by, added_at, last_login_at
+             FROM users
+             ORDER BY email ASC`
+        ).all<unknown>()
+      );
+    }
     return res.results.map((rawRow) => mapUserRow(parseDbUserRow(rawRow)));
   }
 
@@ -286,6 +323,39 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
            WHERE email = ?`
       )
         .bind(optOut ? 1 : 0, normalized)
+        .run()
+    );
+    return (res.meta.changes ?? 0) > 0;
+  }
+
+  async setUserDiscussionEmailPreferences(email: string, patch: UserEmailPreferencesPatch): Promise<boolean> {
+    const assignments: string[] = [];
+    const values: (number | string)[] = [];
+    if (patch.research_email_opt_out !== undefined) {
+      assignments.push('research_email_opt_out = ?');
+      values.push(patch.research_email_opt_out ? 1 : 0);
+    }
+    if (patch.discussion_reply_email_opt_out !== undefined) {
+      assignments.push('discussion_reply_email_opt_out = ?');
+      values.push(patch.discussion_reply_email_opt_out ? 1 : 0);
+    }
+    if (patch.research_request_alert_opt_out !== undefined) {
+      assignments.push('research_request_alert_opt_out = ?');
+      values.push(patch.research_request_alert_opt_out ? 1 : 0);
+    }
+    if (assignments.length === 0) {
+      return false;
+    }
+    const normalized = email.trim().toLowerCase();
+    values.push(normalized);
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `UPDATE users
+           SET ${assignments.join(', ')}
+           WHERE email = ?`
+      )
+        .bind(...values)
         .run()
     );
     return (res.meta.changes ?? 0) > 0;

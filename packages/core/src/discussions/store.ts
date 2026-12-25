@@ -122,6 +122,25 @@ export interface SoftDeleteDiscussionCommentResult {
   readonly threadDeleted: boolean;
 }
 
+export interface ListDiscussionThreadsInWindowInput {
+  readonly from: string;
+  readonly to: string;
+  readonly limit?: number | undefined;
+}
+
+export interface ClaimDiscussionNotificationCooldownInput {
+  readonly thread_id: string;
+  readonly recipient_email: string;
+  readonly now_iso: string;
+  readonly cooldown_cutoff_iso: string;
+}
+
+export interface ReleaseDiscussionNotificationCooldownInput {
+  readonly thread_id: string;
+  readonly recipient_email: string;
+  readonly sent_at: string;
+}
+
 export interface ResearchQueueCounts {
   readonly all: number;
   readonly open: number;
@@ -182,4 +201,22 @@ export interface DiscussionStore {
   claimCompletionEmailDispatch(input: ClaimCompletionEmailDispatchInput): Promise<boolean>;
   releaseCompletionEmailClaim(input: ReleaseCompletionEmailClaimInput): Promise<boolean>;
   recordCompletionEmailSent(input: RecordCompletionEmailSentInput): Promise<boolean>;
+  /**
+   * Lists active (non-deleted) discussion threads and research requests updated within
+   * `(from, to]`, ordered deterministically by `updated_at DESC, thread_id ASC`.
+   * Raw store output (callers must enforce living-person privacy filtering).
+   */
+  listThreadsInWindow?(
+    input: ListDiscussionThreadsInWindowInput
+  ): Promise<readonly StoredDiscussionThreadWithComments[]>;
+  /**
+   * Atomically claims a per-recipient, per-thread notification cooldown slot if no alert
+   * has been recorded after `cooldown_cutoff_iso`. Returns `true` if claimed, `false` if suppressed.
+   */
+  claimNotificationCooldown?(input: ClaimDiscussionNotificationCooldownInput): Promise<boolean>;
+  /**
+   * Releases a previously claimed cooldown slot (e.g. when email delivery fails) if its
+   * recorded timestamp still matches `sent_at`.
+   */
+  releaseNotificationCooldown?(input: ReleaseDiscussionNotificationCooldownInput): Promise<void>;
 }

@@ -278,6 +278,12 @@ export interface TalkCommentStore {
   softDeleteTalkComment(commentId: number, deletedAt: string): Promise<boolean>;
 }
 
+export interface UserEmailPreferencesPatch {
+  readonly research_email_opt_out?: boolean | undefined;
+  readonly discussion_reply_email_opt_out?: boolean | undefined;
+  readonly research_request_alert_opt_out?: boolean | undefined;
+}
+
 export interface AccessControlStore {
   getUser(email: string): Promise<UserRecord | null>;
   listUsers(): Promise<readonly UserRecord[]>;
@@ -288,6 +294,7 @@ export interface AccessControlStore {
   bumpUserCalendarTokenNonce?(email: string): Promise<number | null>;
   bumpUserPodcastTokenNonce?(email: string): Promise<number | null>;
   setUserResearchEmailOptOut?(email: string, optOut: boolean): Promise<boolean>;
+  setUserDiscussionEmailPreferences?(email: string, patch: UserEmailPreferencesPatch): Promise<boolean>;
 
   getInvite(token: string): Promise<InviteRecord | null>;
   listInvites(): Promise<readonly InviteRecord[]>;

@@ -80,10 +80,22 @@ export class InMemoryAccessAndTalkStore implements AccessControlStore, TalkComme
       user.research_email_opt_out !== undefined
         ? user.research_email_opt_out
         : existing?.research_email_opt_out;
+    const preservedReplyOptOut =
+      user.discussion_reply_email_opt_out !== undefined
+        ? user.discussion_reply_email_opt_out
+        : existing?.discussion_reply_email_opt_out;
+    const preservedRequestAlertOptOut =
+      user.research_request_alert_opt_out !== undefined
+        ? user.research_request_alert_opt_out
+        : existing?.research_request_alert_opt_out;
     const normalized: UserRecord = {
       ...structuredClone(user),
       email: emailKey,
       ...(preservedOptOut !== undefined ? { research_email_opt_out: preservedOptOut } : {}),
+      ...(preservedReplyOptOut !== undefined ? { discussion_reply_email_opt_out: preservedReplyOptOut } : {}),
+      ...(preservedRequestAlertOptOut !== undefined
+        ? { research_request_alert_opt_out: preservedRequestAlertOptOut }
+        : {}),
     };
     this.users.set(normalized.email, normalized);
     return structuredClone(normalized);
@@ -136,6 +148,30 @@ export class InMemoryAccessAndTalkStore implements AccessControlStore, TalkComme
       return false;
     }
     existing.research_email_opt_out = optOut;
+    return true;
+  }
+
+  async setUserDiscussionEmailPreferences(
+    email: string,
+    patch: {
+      readonly research_email_opt_out?: boolean | undefined;
+      readonly discussion_reply_email_opt_out?: boolean | undefined;
+      readonly research_request_alert_opt_out?: boolean | undefined;
+    }
+  ): Promise<boolean> {
+    const existing = this.users.get(email.trim().toLowerCase());
+    if (!existing) {
+      return false;
+    }
+    if (patch.research_email_opt_out !== undefined) {
+      existing.research_email_opt_out = patch.research_email_opt_out;
+    }
+    if (patch.discussion_reply_email_opt_out !== undefined) {
+      existing.discussion_reply_email_opt_out = patch.discussion_reply_email_opt_out;
+    }
+    if (patch.research_request_alert_opt_out !== undefined) {
+      existing.research_request_alert_opt_out = patch.research_request_alert_opt_out;
+    }
     return true;
   }
 

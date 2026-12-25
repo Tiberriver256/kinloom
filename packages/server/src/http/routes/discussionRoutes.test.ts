@@ -368,7 +368,10 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
     };
     expect(completeJson.email_sent).toBe(true);
     expect(completeJson.thread.status).toBe('answered');
-    expect(ports.emailSender.sentEmails).toHaveLength(1);
+    const completionEmailsBeforeRetry = ports.emailSender.sentEmails.filter(
+      (e) => e.to === 'clara@example.com' && e.idempotencyKey?.startsWith('research-complete-')
+    );
+    expect(completionEmailsBeforeRetry).toHaveLength(1);
 
     // Retry complete does NOT send a second email
     const retryRes = await server.fetch(
@@ -387,10 +390,13 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       email_sent: false,
       email_skipped_reason: 'already_sent',
     });
-    expect(ports.emailSender.sentEmails).toHaveLength(1);
+    const completionEmailsAfterRetry = ports.emailSender.sentEmails.filter(
+      (e) => e.to === 'clara@example.com' && e.idempotencyKey?.startsWith('research-complete-')
+    );
+    expect(completionEmailsAfterRetry).toHaveLength(1);
 
     // 5. Extract signed opt-out link from email -> GET & POST work without CSRF, invalid token fails closed 400
-    const listUnsub = ports.emailSender.sentEmails[0]!.headers!['List-Unsubscribe']!;
+    const listUnsub = completionEmailsAfterRetry[0]!.headers!['List-Unsubscribe']!;
     const unsubUrl = listUnsub.replace(/^<|>$/g, '');
     const unsubPath = `${new URL(unsubUrl).pathname}${new URL(unsubUrl).search}`;
 
@@ -416,14 +422,21 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       })
     );
     expect(postOptOutRes.status).toBe(200);
-    expect(await postOptOutRes.json()).toEqual({ opted_out: true });
+    expect(await postOptOutRes.json()).toEqual({
+      opted_out: true,
+      category: 'research_completion',
+    });
 
     // Viewer can read and toggle preferences via authenticated endpoint
     const prefGetRes = await server.fetch(
       authedRequest('/api/discussions/preferences', { cookie: viewerCookie })
     );
     expect(prefGetRes.status).toBe(200);
-    expect(await prefGetRes.json()).toEqual({ research_email_opt_out: true });
+    expect(await prefGetRes.json()).toEqual({
+      research_email_opt_out: true,
+      discussion_reply_email_opt_out: false,
+      research_request_alert_opt_out: false,
+    });
 
     const prefSetRes = await server.fetch(
       authedRequest('/api/discussions/preferences', {
@@ -433,7 +446,11 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       })
     );
     expect(prefSetRes.status).toBe(200);
-    expect(await prefSetRes.json()).toEqual({ research_email_opt_out: false });
+    expect(await prefSetRes.json()).toEqual({
+      research_email_opt_out: false,
+      discussion_reply_email_opt_out: false,
+      research_request_alert_opt_out: false,
+    });
 
     // Admin can delete viewer's thread by deleting its remaining comment
     const createMediaRes = await server.fetch(
@@ -812,7 +829,10 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       })
     );
     expect(jsonBodyOptOut.status).toBe(200);
-    expect(await jsonBodyOptOut.json()).toEqual({ opted_out: true });
+    expect(await jsonBodyOptOut.json()).toEqual({
+      opted_out: true,
+      category: 'research_completion',
+    });
 
     // Viewer cannot be used as a RevisionAuthor
     expect(() =>
@@ -880,6 +900,90 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
     expect(publicEditorCounts.headers.get('cache-control')).toBe('private, no-store');
     expect(await publicEditorCounts.json()).toEqual({
       counts: { all: 0, open: 0, in_progress: 0, answered: 0 },
+    });
+  });
+
+  it('supports independent GET/POST /api/discussions/preferences toggles and category-scoped one-click opt-out links', async () => {
+    const { server, ports, viewerCookie, editorCookie } = await setupServer('private');
+
+    // Editor toggles only research_request_alert_opt_out -> other flags remain false
+    const setAlertPref = await server.fetch(
+      authedRequest('/api/discussions/preferences', {
+        method: 'POST',
+        cookie: editorCookie,
+        body: { research_request_alert_opt_out: true },
+      })
+    );
+    expect(setAlertPref.status).toBe(200);
+    expect(await setAlertPref.json()).toEqual({
+      research_email_opt_out: false,
+      discussion_reply_email_opt_out: false,
+      research_request_alert_opt_out: true,
+    });
+
+    // Empty body is rejected with 400
+    const emptyPref = await server.fetch(
+      authedRequest('/api/discussions/preferences', {
+        method: 'POST',
+        cookie: editorCookie,
+        body: {},
+      })
+    );
+    expect(emptyPref.status).toBe(400);
+
+    // Viewer starts a comment thread and Editor replies -> Viewer receives reply alert with discussion_reply opt-out link
+    const threadRes = await server.fetch(
+      authedRequest('/api/discussions/person/per_arthur/threads', {
+        method: 'POST',
+        cookie: viewerCookie,
+        body: {
+          anchor: { kind: 'whole_entity', revision_id: 1 },
+          thread_kind: 'comment',
+          body_md: 'Does anyone have Arthur birth certificate?',
+          notify_on_complete: false,
+        },
+      })
+    );
+    expect(threadRes.status).toBe(201);
+    const createdThread = ((await threadRes.json()) as { thread: DiscussionThread }).thread;
+
+    ports.emailSender.sentEmails.length = 0;
+    const replyRes = await server.fetch(
+      authedRequest(`/api/discussions/threads/${createdThread.thread_id}/replies`, {
+        method: 'POST',
+        cookie: editorCookie,
+        body: { body_md: 'Yes, uploaded to sources.' },
+      })
+    );
+    expect(replyRes.status).toBe(201);
+
+    const replyEmail = ports.emailSender.sentEmails.find((e) => e.to === 'clara@example.com');
+    expect(replyEmail).toBeDefined();
+    const listUnsub = replyEmail!.headers!['List-Unsubscribe']!;
+    const unsubUrl = listUnsub.replace(/^<|>$/g, '');
+    const unsubPath = `${new URL(unsubUrl).pathname}${new URL(unsubUrl).search}`;
+
+    const optOutRes = await server.fetch(
+      new Request(`${ORIGIN}${unsubPath}`, {
+        method: 'POST',
+        headers: { accept: 'application/json' },
+      })
+    );
+    expect(optOutRes.status).toBe(200);
+    expect(await optOutRes.json()).toEqual({
+      opted_out: true,
+      category: 'discussion_reply',
+    });
+
+    // Only discussion_reply_email_opt_out flipped for Clara; research_email_opt_out remains false
+    const claraPrefs = await server.fetch(
+      authedRequest('/api/discussions/preferences', { cookie: viewerCookie })
+    );
+    expect(claraPrefs.status).toBe(200);
+    expect(await claraPrefs.json()).toEqual({
+      research_email_opt_out: false,
+      discussion_reply_email_opt_out: true,
+      research_request_alert_opt_out: false,
     });
   });
 });

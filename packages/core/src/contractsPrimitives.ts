@@ -205,6 +205,8 @@ export interface UserRecord {
   calendar_token_nonce?: number;
   podcast_token_nonce?: number;
   research_email_opt_out?: boolean;
+  discussion_reply_email_opt_out?: boolean;
+  research_request_alert_opt_out?: boolean;
 }
 
 export interface InviteRecord {

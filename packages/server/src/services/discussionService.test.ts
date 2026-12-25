@@ -530,9 +530,12 @@ describe('DiscussionService and researchCompletionEmail', () => {
     expect(completed.thread.status).toBe('answered');
     expect(completed.thread.completion_email_sent_at).not.toBeNull();
     expect(completed.thread.comments.some((c) => c.is_resolution)).toBe(true);
-    expect(ports.emailSender.sentEmails).toHaveLength(1);
+    const completionEmails = ports.emailSender.sentEmails.filter(
+      (e) => e.idempotencyKey === buildResearchCompletionIdempotencyKey(req.thread_id)
+    );
+    expect(completionEmails).toHaveLength(1);
 
-    const sent = ports.emailSender.sentEmails[0]!;
+    const sent = completionEmails[0]!;
     expect(sent.to).toBe(VIEWER_PRINCIPAL.email);
     expect(sent.idempotencyKey).toBe(buildResearchCompletionIdempotencyKey(req.thread_id));
     expect(sent.subject).toContain('Arthur Alder');
@@ -561,7 +564,11 @@ describe('DiscussionService and researchCompletionEmail', () => {
     });
     expect(retry.email_sent).toBe(false);
     expect(retry.email_skipped_reason).toBe('already_sent');
-    expect(ports.emailSender.sentEmails).toHaveLength(1);
+    expect(
+      ports.emailSender.sentEmails.filter(
+        (e) => e.idempotencyKey === buildResearchCompletionIdempotencyKey(req.thread_id)
+      )
+    ).toHaveLength(1);
 
     // Claiming an answered request fails with 409
     await expect(
@@ -835,6 +842,7 @@ describe('DiscussionService and researchCompletionEmail', () => {
       ok: true,
       claims: {
         canonicalOrigin: ORIGIN,
+        category: 'research_completion',
         email: VIEWER_PRINCIPAL.email,
         issuedAtUnix: nowUnix,
       },
@@ -887,8 +895,12 @@ describe('DiscussionService and researchCompletionEmail', () => {
 
     // Apply opt-out via token -> suppresses future completion email
     const applied = await service.applyEmailOptOutToken({ token: rotatedToken, requestOrigin: ORIGIN });
-    expect(applied).toEqual({ opted_out: true });
-    expect(await service.getUserPreferences(VIEWER_PRINCIPAL)).toEqual({ research_email_opt_out: true });
+    expect(applied).toEqual({ opted_out: true, category: 'research_completion' });
+    expect(await service.getUserPreferences(VIEWER_PRINCIPAL)).toEqual({
+      research_email_opt_out: true,
+      discussion_reply_email_opt_out: false,
+      research_request_alert_opt_out: false,
+    });
 
     const req = await service.createThread({
       entityType: 'person',
@@ -909,14 +921,18 @@ describe('DiscussionService and researchCompletionEmail', () => {
     });
     expect(completed.email_sent).toBe(false);
     expect(completed.email_skipped_reason).toBe('user_opted_out');
-    expect(ports.emailSender.sentEmails).toHaveLength(0);
+    expect(ports.emailSender.sentEmails.filter((e) => e.to === VIEWER_PRINCIPAL.email)).toHaveLength(0);
 
     // Re-enable preferences via authenticated user preference toggle
     const toggled = await service.updateUserPreferences({
       principal: VIEWER_PRINCIPAL,
       researchEmailOptOut: false,
     });
-    expect(toggled).toEqual({ research_email_opt_out: false });
+    expect(toggled).toEqual({
+      research_email_opt_out: false,
+      discussion_reply_email_opt_out: false,
+      research_request_alert_opt_out: false,
+    });
 
     // Invalid token throws 400
     await expect(
@@ -2506,7 +2522,7 @@ describe('DiscussionService and researchCompletionEmail', () => {
     });
     expect(revokedComplete.email_sent).toBe(false);
     expect(revokedComplete.email_skipped_reason).toBe('requester_not_found');
-    expect(ports.emailSender.sentEmails).toHaveLength(0);
+    expect(ports.emailSender.sentEmails.filter((e) => e.to === VIEWER_PRINCIPAL.email)).toHaveLength(0);
 
     // Restore viewer user for remaining tests
     await ports.repository.upsertUser({
@@ -2663,7 +2679,10 @@ describe('DiscussionService and researchCompletionEmail', () => {
       input: { body_md: 'Direct reply without getThreadById' },
     });
     expect(directReply.body_md).toBe('Direct reply without getThreadById');
-    expect(getThreadByIdCalls).toBe(0);
+    // Post-insert reply alert dispatch loads thread once to identify recipients;
+    // failed inserts below must still make zero getThreadById calls.
+    expect(getThreadByIdCalls).toBe(1);
+    getThreadByIdCalls = 0;
 
     await expect(
       noPrecheckService.addReply({
@@ -2695,6 +2714,9 @@ describe('DiscussionService and researchCompletionEmail', () => {
       configured: true,
       async sendMagicLink() {},
       async sendEmail(msg: TransactionalEmailMessage) {
+        if (!msg.idempotencyKey?.startsWith('research-complete-')) {
+          return { messageId: 'alert_ignored' };
+        }
         capturedPayloads.push(msg);
         if (failFirstSend) {
           failFirstSend = false;

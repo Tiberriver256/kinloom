@@ -843,13 +843,22 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     }
   ) {
     const settings = await loadSettings(ports);
-    const listed = await ports.repository.listRevisions({
-      from: params.windowStart,
-      to: params.windowEnd,
-      limit: 500,
-    });
+    const [listed, discussionThreads] = await Promise.all([
+      ports.repository.listRevisions({
+        from: params.windowStart,
+        to: params.windowEnd,
+        limit: 500,
+      }),
+      ports.discussionStore?.listThreadsInWindow
+        ? ports.discussionStore.listThreadsInWindow({
+            from: params.windowStart,
+            to: params.windowEnd,
+            limit: 200,
+          })
+        : Promise.resolve([]),
+    ]);
 
-    if (listed.items.length === 0 && params.skipCompileWhenNoRevisions) {
+    if (listed.items.length === 0 && discussionThreads.length === 0 && params.skipCompileWhenNoRevisions) {
       const digest = buildEmptyWeeklyDigest(siteConfig, params.windowStart, params.windowEnd);
       return {
         digest,
@@ -867,7 +876,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     const referenceYear = resolveFeedReferenceYear(siteConfig, ports.clock);
     const siteOrigin = options.siteOrigin ?? 'https://archive.example.org';
 
-    if (listed.items.length === 0) {
+    if (listed.items.length === 0 && discussionThreads.length === 0) {
       const quietContext = await loadQuietWeekMilestoneContext(ports, siteConfig, referenceYear);
       const digest = buildQuietWeekDigest(
         siteConfig,
@@ -914,6 +923,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       triggerKind: params.triggerKind,
       agentBatchPolicy: settings.agentBatchPolicy,
       previouslyIncludedBatchIds,
+      discussionThreads,
     });
 
     const rendered = renderWeeklyDigestEmail(digest, {

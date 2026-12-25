@@ -46,8 +46,12 @@ export interface TopBarAccountMenuProps {
   readonly openResearchCount?: number | null | undefined;
   readonly discussionsAvailable?: boolean | undefined;
   readonly researchEmailOptOut?: boolean | null | undefined;
+  readonly discussionReplyEmailOptOut?: boolean | null | undefined;
+  readonly researchRequestAlertOptOut?: boolean | null | undefined;
   readonly researchPreferencesLoading?: boolean | undefined;
   readonly onToggleResearchEmailNotifications?: (() => void) | undefined;
+  readonly onToggleDiscussionReplyAlerts?: (() => void) | undefined;
+  readonly onToggleResearchRequestAlerts?: (() => void) | undefined;
   readonly hasLogout: boolean;
   readonly signingOut: boolean;
   readonly hasOnboarding: boolean;
@@ -82,6 +86,8 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
     openResearchCount = null,
     discussionsAvailable = false,
     researchEmailOptOut = null,
+    discussionReplyEmailOptOut = null,
+    researchRequestAlertOptOut = null,
     researchPreferencesLoading = false,
     calendarMenuLabel = 'Subscribe to Calendar',
   } = props;
@@ -155,9 +161,14 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
         <ResearchEmailPreferencesGroup
           isSignedInMember={isSignedInMember}
           discussionsAvailable={discussionsAvailable}
+          canManageResearchAlerts={canViewResearchQueue}
           researchEmailOptOut={researchEmailOptOut}
+          discussionReplyEmailOptOut={discussionReplyEmailOptOut}
+          researchRequestAlertOptOut={researchRequestAlertOptOut}
           loading={researchPreferencesLoading}
           onToggle={props.onToggleResearchEmailNotifications}
+          onToggleReplyAlerts={props.onToggleDiscussionReplyAlerts}
+          onToggleResearchRequestAlerts={props.onToggleResearchRequestAlerts}
         />
 
         {isSignedInMember && <PluginSlot name="topBarAccountPreferences" as="fragment" />}

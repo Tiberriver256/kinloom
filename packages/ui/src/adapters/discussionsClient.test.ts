@@ -199,10 +199,18 @@ describe('createHttpDiscussionsClient & createUnavailableDiscussionsClient', () 
     expect(completed.thread.status).toBe('answered');
 
     const prefs = await client.getPreferences();
-    expect(prefs).toEqual({ research_email_opt_out: false });
+    expect(prefs).toEqual({
+      research_email_opt_out: false,
+      discussion_reply_email_opt_out: false,
+      research_request_alert_opt_out: false,
+    });
 
     const updatedPrefs = await client.setPreferences({ research_email_opt_out: true });
-    expect(updatedPrefs).toEqual({ research_email_opt_out: true });
+    expect(updatedPrefs).toEqual({
+      research_email_opt_out: true,
+      discussion_reply_email_opt_out: false,
+      research_request_alert_opt_out: false,
+    });
 
     expect(calls.length).toBe(12);
   });

@@ -14,9 +14,19 @@ import { enforceCsrfOrigin, requireMinRole } from '../authMiddleware.js';
 import { decodeSegment, type HttpRouteHandler, jsonResponse, readJsonBody } from '../httpPrimitives.js';
 import { timeSpan } from '../pluginLifecycle.js';
 
-const DiscussionPreferencesBodySchema = z.object({
-  research_email_opt_out: z.boolean(),
-});
+const DiscussionPreferencesBodySchema = z
+  .object({
+    research_email_opt_out: z.boolean().optional(),
+    discussion_reply_email_opt_out: z.boolean().optional(),
+    research_request_alert_opt_out: z.boolean().optional(),
+  })
+  .refine(
+    (value) =>
+      value.research_email_opt_out !== undefined ||
+      value.discussion_reply_email_opt_out !== undefined ||
+      value.research_request_alert_opt_out !== undefined,
+    { message: 'At least one email preference must be provided.' }
+  );
 
 const OPT_OUT_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'cache-control': 'no-store',
@@ -112,11 +122,12 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
   return async (ctx) => {
     const { request, url, pathname, method, segments, auth, telemetry } = ctx;
 
-    // 1. Signed one-click research email opt-out (GET & POST, public, token-authenticated)
+    // 1. Signed one-click discussion/research email opt-out (GET & POST, public, token-authenticated)
     if ((method === 'GET' || method === 'POST') && pathname === '/api/discussions/email-opt-out') {
       const token = await extractOptOutToken(request, url);
+      let optOutResult: { readonly opted_out: true; readonly category: string };
       try {
-        await timeSpan(telemetry, 'd1', () =>
+        optOutResult = await timeSpan(telemetry, 'd1', () =>
           discussionService.applyEmailOptOutToken({
             token,
             requestOrigin: url.origin,
@@ -141,13 +152,15 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
       }
 
       if (prefersJson(request)) {
-        return jsonResponse({ opted_out: true }, 200, OPT_OUT_SECURITY_HEADERS);
+        return jsonResponse(optOutResult, 200, OPT_OUT_SECURITY_HEADERS);
       }
-      return renderOptOutHtml(
-        'Email notifications turned off',
-        'You will no longer receive research request completion emails from this archive. You can turn them back on anytime after signing in.',
-        200
-      );
+      const categoryMessage =
+        optOutResult.category === 'discussion_reply'
+          ? 'You will no longer receive discussion reply alert emails from this archive. You can turn them back on anytime after signing in.'
+          : optOutResult.category === 'research_request_alert'
+            ? 'You will no longer receive new research request alert emails from this archive. You can turn them back on anytime after signing in.'
+            : 'You will no longer receive research request completion emails from this archive. You can turn them back on anytime after signing in.';
+      return renderOptOutHtml('Email notifications turned off', categoryMessage, 200);
     }
 
     // 2. Signed-in user discussion email preferences
@@ -173,6 +186,8 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
           discussionService.updateUserPreferences({
             principal: auth.principal,
             researchEmailOptOut: body.research_email_opt_out,
+            discussionReplyEmailOptOut: body.discussion_reply_email_opt_out,
+            researchRequestAlertOptOut: body.research_request_alert_opt_out,
           })
         );
         return jsonResponse(prefs, 200, { 'cache-control': 'private, no-store' });
@@ -200,6 +215,7 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
             threadId,
             input: body,
             principal: auth.principal,
+            requestOrigin: url.origin,
           })
         );
         return jsonResponse({ comment }, 201);
@@ -259,6 +275,7 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
             entityId,
             input: body,
             principal: auth.principal,
+            requestOrigin: url.origin,
           })
         );
         return jsonResponse({ thread }, 201);

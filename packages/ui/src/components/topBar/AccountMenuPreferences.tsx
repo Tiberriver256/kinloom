@@ -122,10 +122,26 @@ export const KeyboardPreferencesGroup: React.FC<{
 export const ResearchEmailPreferencesGroup: React.FC<{
   readonly isSignedInMember: boolean;
   readonly discussionsAvailable: boolean;
+  readonly canManageResearchAlerts?: boolean | undefined;
   readonly researchEmailOptOut: boolean | null;
+  readonly discussionReplyEmailOptOut?: boolean | null | undefined;
+  readonly researchRequestAlertOptOut?: boolean | null | undefined;
   readonly loading: boolean;
   readonly onToggle: (() => void) | undefined;
-}> = ({ isSignedInMember, discussionsAvailable, researchEmailOptOut, loading, onToggle }) => {
+  readonly onToggleReplyAlerts?: (() => void) | undefined;
+  readonly onToggleResearchRequestAlerts?: (() => void) | undefined;
+}> = ({
+  isSignedInMember,
+  discussionsAvailable,
+  canManageResearchAlerts = false,
+  researchEmailOptOut,
+  discussionReplyEmailOptOut = null,
+  researchRequestAlertOptOut = null,
+  loading,
+  onToggle,
+  onToggleReplyAlerts,
+  onToggleResearchRequestAlerts,
+}) => {
   if (!isSignedInMember || !discussionsAvailable || !onToggle) {
     return null;
   }
@@ -133,8 +149,13 @@ export const ResearchEmailPreferencesGroup: React.FC<{
     <Suspense fallback={null}>
       <LazyTopBarResearchEmailSwitch
         researchEmailOptOut={researchEmailOptOut}
+        discussionReplyEmailOptOut={discussionReplyEmailOptOut}
+        researchRequestAlertOptOut={researchRequestAlertOptOut}
+        canManageResearchAlerts={canManageResearchAlerts}
         loading={loading}
         onToggle={onToggle}
+        onToggleReplyAlerts={onToggleReplyAlerts}
+        onToggleResearchRequestAlerts={onToggleResearchRequestAlerts}
       />
     </Suspense>
   );

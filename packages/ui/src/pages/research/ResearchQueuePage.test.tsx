@@ -286,10 +286,20 @@ function createMockDiscussionsClient(itemsRef: ResearchQueueItem[]): {
     }
   );
 
-  const setPrefsMock = vi.fn(async (input: { research_email_opt_out: boolean }) => {
-    optOut = input.research_email_opt_out;
-    return { research_email_opt_out: optOut };
-  });
+  const setPrefsMock = vi.fn(
+    async (input: {
+      research_email_opt_out?: boolean;
+      discussion_reply_email_opt_out?: boolean;
+      research_request_alert_opt_out?: boolean;
+    }) => {
+      optOut = input.research_email_opt_out ?? optOut;
+      return {
+        research_email_opt_out: optOut,
+        discussion_reply_email_opt_out: input.discussion_reply_email_opt_out ?? false,
+        research_request_alert_opt_out: input.research_request_alert_opt_out ?? false,
+      };
+    }
+  );
 
   const client: DiscussionsClient = {
     isAvailable: true,
@@ -329,7 +339,11 @@ function createMockDiscussionsClient(itemsRef: ResearchQueueItem[]): {
     },
     claimResearchRequest: claimMock,
     completeResearchRequest: completeMock,
-    getPreferences: async () => ({ research_email_opt_out: optOut }),
+    getPreferences: async () => ({
+      research_email_opt_out: optOut,
+      discussion_reply_email_opt_out: false,
+      research_request_alert_opt_out: false,
+    }),
     setPreferences: setPrefsMock,
   };
 
@@ -564,13 +578,25 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
   it('shows Research Queue link and Research email notifications switch in ExplorerTopBar for signed-in members', async () => {
     const items = makeQueueItems();
     const { client: baseClient } = createMockDiscussionsClient(items);
-    const prefsDeferred = createDeferred<{ research_email_opt_out: boolean }>();
+    const prefsDeferred = createDeferred<{
+      research_email_opt_out: boolean;
+      discussion_reply_email_opt_out: boolean;
+      research_request_alert_opt_out: boolean;
+    }>();
     const openCountDeferred = createDeferred<{
       counts: { all: number; open: number; in_progress: number; answered: number };
     }>();
-    const setPrefsDeferred = createDeferred<{ research_email_opt_out: boolean }>();
+    const setPrefsDeferred = createDeferred<{
+      research_email_opt_out: boolean;
+      discussion_reply_email_opt_out: boolean;
+      research_request_alert_opt_out: boolean;
+    }>();
     const setPrefsMock = vi.fn(
-      async (_input: { research_email_opt_out: boolean }) => setPrefsDeferred.promise
+      async (_input: {
+        research_email_opt_out?: boolean;
+        discussion_reply_email_opt_out?: boolean;
+        research_request_alert_opt_out?: boolean;
+      }) => setPrefsDeferred.promise
     );
     const getCountsMock = vi.fn(async () => openCountDeferred.promise);
     const listQueueMock = vi.fn(baseClient.listResearchRequests);
@@ -621,7 +647,11 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
       openCountDeferred.resolve({
         counts: { all: 3, open: 1, in_progress: 1, answered: 1 },
       });
-      prefsDeferred.resolve({ research_email_opt_out: false });
+      prefsDeferred.resolve({
+        research_email_opt_out: false,
+        discussion_reply_email_opt_out: false,
+        research_request_alert_opt_out: false,
+      });
       await Promise.resolve();
     });
     expect(getCountsMock).toHaveBeenCalledTimes(1);
@@ -649,12 +679,28 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     expect(notifSwitch.disabled).toBe(true);
 
     await act(async () => {
-      setPrefsDeferred.resolve({ research_email_opt_out: true });
+      setPrefsDeferred.resolve({
+        research_email_opt_out: true,
+        discussion_reply_email_opt_out: false,
+        research_request_alert_opt_out: false,
+      });
       await Promise.resolve();
     });
     await flushMicrotasks();
     expect(notifSwitch.disabled).toBe(false);
     expect(notifSwitch.getAttribute('aria-checked')).toBe('false');
+
+    const replySwitch = [...container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find(
+      (b) => b.textContent?.includes('Discussion reply alerts')
+    );
+    expect(replySwitch).toBeDefined();
+    expect(replySwitch?.getAttribute('aria-checked')).toBe('true');
+
+    const alertSwitch = [...container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find(
+      (b) => b.textContent?.includes('New research request alerts')
+    );
+    expect(alertSwitch).toBeDefined();
+    expect(alertSwitch?.getAttribute('aria-checked')).toBe('true');
   });
 
   it('allows admins to enroll a viewer member and change member roles with plain-English descriptions', async () => {

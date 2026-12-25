@@ -172,10 +172,18 @@ function makeFakeDiscussionsClient(threadCount: number): DiscussionsClient {
       throw new Error('unused');
     },
     async getPreferences() {
-      return { research_email_opt_out: false };
+      return {
+        research_email_opt_out: false,
+        discussion_reply_email_opt_out: false,
+        research_request_alert_opt_out: false,
+      };
     },
     async setPreferences(input) {
-      return input;
+      return {
+        research_email_opt_out: input.research_email_opt_out ?? false,
+        discussion_reply_email_opt_out: input.discussion_reply_email_opt_out ?? false,
+        research_request_alert_opt_out: input.research_request_alert_opt_out ?? false,
+      };
     },
   };
 }

@@ -147,6 +147,8 @@ export interface RawDbUserRow {
   calendar_token_nonce?: number | undefined;
   podcast_token_nonce?: number | undefined;
   research_email_opt_out?: number | undefined;
+  discussion_reply_email_opt_out?: number | undefined;
+  research_request_alert_opt_out?: number | undefined;
 }
 
 export interface RawDbInviteRow {
@@ -513,6 +515,16 @@ export function parseDbUserRow(raw: unknown): RawDbUserRow {
   const rawOptOut = raw['research_email_opt_out'];
   const researchEmailOptOut =
     typeof rawOptOut === 'number' && (rawOptOut === 0 || rawOptOut === 1) ? rawOptOut : undefined;
+  const rawReplyOptOut = raw['discussion_reply_email_opt_out'];
+  const discussionReplyEmailOptOut =
+    typeof rawReplyOptOut === 'number' && (rawReplyOptOut === 0 || rawReplyOptOut === 1)
+      ? rawReplyOptOut
+      : undefined;
+  const rawRequestAlertOptOut = raw['research_request_alert_opt_out'];
+  const researchRequestAlertOptOut =
+    typeof rawRequestAlertOptOut === 'number' && (rawRequestAlertOptOut === 0 || rawRequestAlertOptOut === 1)
+      ? rawRequestAlertOptOut
+      : undefined;
   return {
     email: expectString(raw, 'email'),
     display_name: expectString(raw, 'display_name'),
@@ -523,6 +535,12 @@ export function parseDbUserRow(raw: unknown): RawDbUserRow {
     ...(calendarTokenNonce !== undefined ? { calendar_token_nonce: calendarTokenNonce } : {}),
     ...(podcastTokenNonce !== undefined ? { podcast_token_nonce: podcastTokenNonce } : {}),
     ...(researchEmailOptOut !== undefined ? { research_email_opt_out: researchEmailOptOut } : {}),
+    ...(discussionReplyEmailOptOut !== undefined
+      ? { discussion_reply_email_opt_out: discussionReplyEmailOptOut }
+      : {}),
+    ...(researchRequestAlertOptOut !== undefined
+      ? { research_request_alert_opt_out: researchRequestAlertOptOut }
+      : {}),
   };
 }
 
@@ -761,6 +779,12 @@ export function mapUserRow(row: RawDbUserRow): UserRecord {
     ...(row.podcast_token_nonce !== undefined ? { podcast_token_nonce: row.podcast_token_nonce } : {}),
     ...(row.research_email_opt_out !== undefined
       ? { research_email_opt_out: row.research_email_opt_out !== 0 }
+      : {}),
+    ...(row.discussion_reply_email_opt_out !== undefined
+      ? { discussion_reply_email_opt_out: row.discussion_reply_email_opt_out !== 0 }
+      : {}),
+    ...(row.research_request_alert_opt_out !== undefined
+      ? { research_request_alert_opt_out: row.research_request_alert_opt_out !== 0 }
       : {}),
   };
 }
