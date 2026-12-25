@@ -354,6 +354,130 @@ describe('peopleDirectoryModel', () => {
     ]);
   });
 
+  it('sorts people A–Z by surname then given name inside every generation, Living relatives, and A–Z letter group', () => {
+    const people: Person[] = [
+      // Generation I (deliberately out of order; older ancestor)
+      makePerson({
+        id: 'g1_z',
+        full_name: 'Zora Cedar',
+        given_name: 'Zora',
+        surname: 'Cedar',
+        birth_year: 1850,
+        death_year: 1920,
+      }),
+      makePerson({
+        id: 'g1_b',
+        full_name: 'Bram Alder',
+        given_name: 'Bram',
+        surname: 'Alder',
+        birth_year: 1848,
+        death_year: 1915,
+      }),
+      makePerson({
+        id: 'g1_a',
+        full_name: 'Ada Alder',
+        given_name: 'Ada',
+        surname: 'Alder',
+        birth_year: 1852,
+        death_year: 1925,
+      }),
+      // Generation II (deliberately out of order; newer generation)
+      makePerson({
+        id: 'g2_m',
+        full_name: 'Mabel Birch',
+        given_name: 'Mabel',
+        surname: 'Birch',
+        birth_year: 1882,
+        death_year: 1955,
+      }),
+      makePerson({
+        id: 'g2_c',
+        full_name: 'Clara Birch',
+        given_name: 'Clara',
+        surname: 'Birch',
+        birth_year: 1885,
+        death_year: 1962,
+      }),
+      makePerson({
+        id: 'g2_h',
+        full_name: 'Henry Alder',
+        given_name: 'Henry',
+        surname: 'Alder',
+        birth_year: 1880,
+        death_year: 1950,
+      }),
+      // Living relatives (deliberately out of order)
+      makePerson({
+        id: 'liv_z',
+        full_name: 'Sam Rowan',
+        given_name: 'Sam',
+        surname: 'Rowan',
+        birth_year: 1985,
+        is_living: true,
+        event_count: 0,
+      }),
+      makePerson({
+        id: 'liv_n',
+        full_name: 'Nora Alder',
+        given_name: 'Nora',
+        surname: 'Alder',
+        birth_year: 1990,
+        is_living: true,
+        event_count: 0,
+      }),
+      makePerson({
+        id: 'liv_a',
+        full_name: 'Alex Alder',
+        given_name: 'Alex',
+        surname: 'Alder',
+        birth_year: 1995,
+        is_living: true,
+        event_count: 0,
+      }),
+    ];
+    const kinship: ArchiveBundle['kinship'] = [
+      { from: 'g1_a', to: 'g2_m', relation: 'parent' },
+      { from: 'g1_a', to: 'g2_c', relation: 'parent' },
+      { from: 'g1_b', to: 'g2_h', relation: 'parent' },
+    ];
+    const bundle = makeBundle(people, [], kinship);
+
+    const genModel = buildPeopleDirectoryModel({
+      bundle,
+      siteConfig: makeSiteConfig(),
+      placesById: new Map(),
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
+    });
+
+    expect(genModel.sections.map((s) => s.heading)).toEqual(['Generation II', 'Generation I']);
+    expect(genModel.sections[0]?.people.map((p) => p.full_name)).toEqual([
+      'Henry Alder',
+      'Clara Birch',
+      'Mabel Birch',
+    ]);
+    expect(genModel.sections[1]?.people.map((p) => p.full_name)).toEqual([
+      'Ada Alder',
+      'Bram Alder',
+      'Zora Cedar',
+    ]);
+    expect(genModel.livingPeople.map((p) => p.full_name)).toEqual(['Alex Alder', 'Nora Alder', 'Sam Rowan']);
+
+    const azModel = buildPeopleDirectoryModel({
+      bundle,
+      siteConfig: makeSiteConfig(),
+      placesById: new Map(),
+      filter: { view: 'az', branch: 'all', onlyWithPhotos: false, query: '' },
+    });
+    const aSection = azModel.sections.find((s) => s.kind === 'az' && s.letter === 'A');
+    expect(aSection?.people.map((p) => p.full_name)).toEqual([
+      'Ada Alder',
+      'Alex Alder',
+      'Bram Alder',
+      'Henry Alder',
+      'Nora Alder',
+    ]);
+  });
+
   it('filters by branch, photo availability, and search query across name, alt names, surname, and place', () => {
     const places = [makePlace('plc_hud', 'Hudsonville', 'Hudsonville, Ottawa County, Michigan')];
     const placesById = new Map(places.map((p) => [p.id, p]));
