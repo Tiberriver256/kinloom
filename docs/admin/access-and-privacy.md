@@ -161,11 +161,11 @@ Rotating `SESSION_SECRET` immediately invalidates every active browser session c
 
 Server-hosted Kinloom archives expose three built-in calendar routes under `/api/calendar/*`:
 
-- `GET /api/calendar/milestones.ics`: Serves an RFC 5545 `text/calendar; charset=utf-8` feed of deceased-only historical birthdays, anniversaries, and memorials with revision-aware `ETag` (`304 Not Modified`), `X-Robots-Tag: noindex, nofollow`, and `Referrer-Policy: no-referrer`. Living relatives and events naming living relatives are excluded in both `'public'` and `'private'` modes.
+- `GET /api/calendar/milestones.ics`: Serves an RFC 5545 `text/calendar; charset=utf-8` feed of deceased-only historical birthdays, anniversaries, and memorials with revision-aware `ETag` (`304 Not Modified`), `X-Robots-Tag: noindex, nofollow`, and `Referrer-Policy: no-referrer`. `serializeMilestonesToIcs` (`packages/core/src/calendar/serializeIcs.ts`) emits `X-WR-CALDESC` plus RFC 7986 refresh hints (`REFRESH-INTERVAL;VALUE=DURATION:P1D` and `X-PUBLISHED-TTL:PT24H`). Living relatives and events naming living relatives are excluded in both `'public'` and `'private'` modes.
 - `GET /api/calendar/token`: Issues a signed-in user's domain-bound, AES-256-GCM encrypted feed token (`v2.<base64url>`). Because the payload is authenticated-encrypted, long-lived `?token=` subscription URLs never expose plaintext email addresses in browser history, proxies, or external calendar server logs.
 - `POST /api/calendar/token/rotate`: Increments `users.calendar_token_nonce` (added in D1 migration `packages/worker/migrations/0013_user_calendar_token_nonce.sql`) and issues a fresh encrypted token, immediately revoking all previously issued links with HTTP `401`. Deleting a member account in `/admin` also revokes their calendar token immediately.
 
-Private-archive invite-only viewers (`invite_viewer`) cannot mint personal calendar tokens and must sign in with an enrolled member account to subscribe. Static site deployments do not expose `/api/calendar/*`; instead, they show **Export Calendar (.ics)** to generate a living-redacted `.ics` file locally in the browser.
+Private-archive invite-only viewers (`invite_viewer`) cannot mint personal calendar tokens and must sign in with an enrolled member account to subscribe. Static site deployments do not expose `/api/calendar/*`; when `site.canonicalUrl` is configured, `kinloom prerender-static` emits a canonical public `dist/calendar.ics` feed (`calendarFeedWritten: true`) so **Subscribe to Calendar** exposes a live `calendar.ics` subscription URL and relabels category checkboxes to **Download Categories (.ics file)** for filtered one-time downloads. When `site.canonicalUrl` is not configured, static deployments fall back to **Export Calendar (.ics)** to generate a living-redacted `.ics` file locally in the browser.
 
 ### Built-in podcast feeds and encrypted feed tokens
 
@@ -173,6 +173,7 @@ Server-hosted Kinloom archives expose eight built-in podcast routes under `/api/
 
 - **Encrypted token lifecycle:** Signed-in `user` accounts (`viewer`+) mint AES-256-GCM encrypted tokens (`v1.<base64url>`) at `GET /api/podcast/token` and revoke prior links immediately via `POST /api/podcast/token/rotate`, which increments `users.podcast_token_nonce` (D1 migration `packages/worker/migrations/0016_user_podcast_token_nonce.sql`). Temporary `invite_viewer` sessions receive HTTP `403`.
 - **Fail-closed living-person privacy:** In both `'public'` and `'private'` modes, narratives and documentaries linked to living people are excluded, generated titles, descriptions, chapter titles, and transcripts scrub living names, and `isMediaBlobLinkedToLiving` strips living-linked episode and chapter artwork. Spoken audio files are not automatically redubbed.
+- **Static podcast feeds:** When `site.canonicalUrl` is configured on a public static deployment, `kinloom prerender-static` emits canonical `dist/podcast.xml` (`podcastFeedWritten: true`), `dist/podcast/artwork.png`, `dist/podcast/chapters/`, and `dist/podcast/transcripts/` sidecars, and injects `<link rel="alternate" type="application/rss+xml">` autodiscovery tags into public HTML pages.
 
 See [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md) for the complete HTTP contract, caching headers, and R2 enclosure hydration rules.
 

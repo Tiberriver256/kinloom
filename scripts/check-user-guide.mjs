@@ -1553,6 +1553,66 @@ export function lintUserGuidePage({
     }
   });
 
+  // 9. Feed documentation parity checks (static feeds, /podcast route, and timestamped audio sharing)
+  const staleStaticFeedRe =
+    /\bstatic(?:\s+or\s+demo)?\s+(?:archives?|sites?|deployments?)\s+(?:have|has)\s+no\s+live\s+feeds?\b/i;
+  for (let idx = 0; idx < bodyLines.length; idx += 1) {
+    if (disabledBodyLines.has(idx + 1)) {
+      continue;
+    }
+    const plainLine = bodyLines[idx].replaceAll('**', '');
+    if (staleStaticFeedRe.test(plainLine)) {
+      add(
+        'error',
+        'user-guide/stale-static-feed-claim',
+        bodyLineOffset + idx + 1,
+        'Avoid claiming static archives have no live feeds; static archives with `site.canonicalUrl` publish live `calendar.ics` and `podcast.xml` feeds.'
+      );
+    }
+  }
+
+  const normalizedRelFile = normalizePosix(relFile);
+  if (normalizedRelFile.endsWith('/calendar-subscription.mdx')) {
+    for (const requiredText of ['calendar.ics', 'Download Categories (.ics file)']) {
+      if (!body.includes(requiredText)) {
+        add(
+          'error',
+          'user-guide/feed-parity-missing',
+          bodyLineOffset + 1,
+          `Calendar guide must document '${requiredText}' for static calendar feed parity.`
+        );
+      }
+    }
+  } else if (normalizedRelFile.endsWith('/podcast-subscription.mdx')) {
+    if (fm.route !== '/podcast') {
+      add(
+        'error',
+        'user-guide/podcast-route-missing',
+        1,
+        "Podcast guide frontmatter `route` must be '/podcast' to match the shipped Family Podcast showcase page."
+      );
+    }
+    for (const requiredText of ['/podcast', 'Share Podcast Page', 'podcast.xml']) {
+      if (!body.includes(requiredText)) {
+        add(
+          'error',
+          'user-guide/feed-parity-missing',
+          bodyLineOffset + 1,
+          `Podcast guide must document '${requiredText}' for showcase and static podcast feed parity.`
+        );
+      }
+    }
+  } else if (normalizedRelFile.endsWith('/spoken-biographies.mdx')) {
+    if (!body.includes('?audio=') || !body.includes('&t=')) {
+      add(
+        'error',
+        'user-guide/feed-parity-missing',
+        bodyLineOffset + 1,
+        "Spoken biographies guide must document timestamped audio sharing links ('?audio=...&t=...')."
+      );
+    }
+  }
+
   return issues;
 }
 

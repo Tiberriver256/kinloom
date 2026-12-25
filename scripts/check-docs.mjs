@@ -3479,6 +3479,135 @@ export function checkAdminConfigParity(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+const FEED_ACCESS_PRIVACY_DOC = 'docs/admin/access-and-privacy.md';
+const PODCAST_FEEDS_DOC = 'docs/podcast-feeds.md';
+const PRERENDER_STATIC_SOURCE = 'packages/cli/src/commands/prerenderStatic.ts';
+const PODCAST_PAGE_SOURCE = 'packages/ui/src/pages/PodcastPage.tsx';
+
+const STALE_STATIC_NO_LIVE_FEEDS_RE =
+  /\bstatic(?:\s+or\s+demo)?\s+(?:archives?|sites?|deployments?)\s+(?:have|has)\s+no\s+live\s+feeds?\b/i;
+const STALE_STATIC_EXPORT_ONLY_RE =
+  /\bstatic\s+site\s+deployments?\s+do\s+not\s+expose\s+`?\/api\/calendar\/\*`?;\s*instead,\s*they\s+show\s+\*\*Export Calendar \(\.ics\)\*\*/i;
+
+const REQUIRED_ACCESS_FEED_ARTIFACTS = [
+  'calendar.ics',
+  'podcast.xml',
+  'site.canonicalUrl',
+  'X-WR-CALDESC',
+  'REFRESH-INTERVAL;VALUE=DURATION:P1D',
+  'X-PUBLISHED-TTL:PT24H',
+  'Download Categories (.ics file)',
+];
+
+const REQUIRED_PODCAST_DOC_FEATURES = [
+  '/podcast',
+  '/og/podcast.png',
+  '/og/podcast.svg',
+  'PodcastSeries',
+  'dist/podcast.xml',
+  'dist/podcast/artwork.png',
+  'dist/podcast/chapters/',
+  'dist/podcast/transcripts/',
+  'application/rss+xml',
+];
+
+export function checkFeedDocsParity(rootDir = DEFAULT_ROOT) {
+  const hasPrerenderStatic = fs.existsSync(path.join(rootDir, PRERENDER_STATIC_SOURCE));
+  const hasPodcastPage = fs.existsSync(path.join(rootDir, PODCAST_PAGE_SOURCE));
+  if (!hasPrerenderStatic && !hasPodcastPage) {
+    return [];
+  }
+
+  const violations = [];
+
+  const accessDocPath = path.join(rootDir, FEED_ACCESS_PRIVACY_DOC);
+  if (hasPrerenderStatic && fs.existsSync(accessDocPath)) {
+    const content = fs.readFileSync(accessDocPath, 'utf8');
+    const lines = content.split(/\r?\n/);
+    let activeFence = null;
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+      const plainLine = line.replaceAll('**', '');
+      if (STALE_STATIC_NO_LIVE_FEEDS_RE.test(plainLine) || STALE_STATIC_EXPORT_ONLY_RE.test(line)) {
+        violations.push({
+          rule: 'stale-static-feed-claim',
+          file: FEED_ACCESS_PRIVACY_DOC,
+          line: idx + 1,
+          message:
+            "Stale static-feed contradiction in 'docs/admin/access-and-privacy.md'. Document canonical static calendar.ics and podcast.xml feeds when site.canonicalUrl is configured.",
+        });
+      }
+    }
+
+    for (const token of REQUIRED_ACCESS_FEED_ARTIFACTS) {
+      if (!content.includes(token)) {
+        violations.push({
+          rule: 'missing-feed-doc-artifact',
+          file: FEED_ACCESS_PRIVACY_DOC,
+          line: 1,
+          message: `Doc '${FEED_ACCESS_PRIVACY_DOC}' must document '${token}' for static/ICS feed parity.`,
+        });
+      }
+    }
+  }
+
+  const podcastDocPath = path.join(rootDir, PODCAST_FEEDS_DOC);
+  if (fs.existsSync(podcastDocPath)) {
+    const content = fs.readFileSync(podcastDocPath, 'utf8');
+    const lines = content.split(/\r?\n/);
+    let activeFence = null;
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+      if (STALE_STATIC_NO_LIVE_FEEDS_RE.test(line.replaceAll('**', ''))) {
+        violations.push({
+          rule: 'stale-static-feed-claim',
+          file: PODCAST_FEEDS_DOC,
+          line: idx + 1,
+          message:
+            "Stale static-feed contradiction in 'docs/podcast-feeds.md'. Static builds emit canonical dist/podcast.xml when site.canonicalUrl is configured.",
+        });
+      }
+    }
+
+    for (const feature of REQUIRED_PODCAST_DOC_FEATURES) {
+      if (!content.includes(feature)) {
+        violations.push({
+          rule: 'missing-podcast-doc-feature',
+          file: PODCAST_FEEDS_DOC,
+          line: 1,
+          message: `Doc '${PODCAST_FEEDS_DOC}' must document '${feature}' for podcast route and static feed parity.`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
@@ -3493,6 +3622,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const securityAndAccessViolations = checkSecurityAndAccessDocsParity(rootDir);
   const adminRunbookViolations = checkAdminRunbookParity(rootDir);
   const adminConfigViolations = checkAdminConfigParity(rootDir);
+  const feedDocsViolations = checkFeedDocsParity(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
     : { snippetCount: 0, violations: [] };
@@ -3509,6 +3639,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...securityAndAccessViolations,
     ...adminRunbookViolations,
     ...adminConfigViolations,
+    ...feedDocsViolations,
     ...snippetResult.violations,
   ];
   return {

@@ -9,6 +9,7 @@ import {
   checkCompanionGuideDrift,
   checkDocInventoryParity,
   checkDocsHubCoverage,
+  checkFeedDocsParity,
   checkMarkdownLinks,
   checkPluginRegistryParity,
   checkSecurityAndAccessDocsParity,
@@ -1661,5 +1662,72 @@ describe('scripts/check-docs.mjs', () => {
     expect(prerenderKeys).toContain('sitemapWritten');
     expect(prerenderKeys).toContain('robotsWritten');
     expect(checkDocInventoryParity(repoRoot)).toEqual([]);
+  });
+
+  it('passes feed docs parity when access-and-privacy.md and podcast-feeds.md document static feeds and /podcast', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/prerenderStatic.ts': 'export const prerenderStatic = true;\n',
+      'packages/ui/src/pages/PodcastPage.tsx': 'export const PodcastPage = () => null;\n',
+      'docs/admin/access-and-privacy.md': [
+        '# Access and privacy',
+        'Emits `X-WR-CALDESC`, `REFRESH-INTERVAL;VALUE=DURATION:P1D`, and `X-PUBLISHED-TTL:PT24H`.',
+        'When `site.canonicalUrl` is configured, static builds emit `calendar.ics` and `podcast.xml`, and relabel checkboxes to **Download Categories (.ics file)**.',
+      ].join('\n'),
+      'docs/podcast-feeds.md': [
+        '# Podcast feeds',
+        'Routes: `/podcast`, `/og/podcast.png`, `/og/podcast.svg`, `PodcastSeries`, `application/rss+xml`.',
+        'Static outputs: `dist/podcast.xml`, `dist/podcast/artwork.png`, `dist/podcast/chapters/`, `dist/podcast/transcripts/`.',
+      ].join('\n'),
+    });
+
+    expect(checkFeedDocsParity(repoDir)).toEqual([]);
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    expect(checkFeedDocsParity(repoRoot)).toEqual([]);
+  });
+
+  it('flags stale static-feed contradictions and missing /podcast or static feed artifacts in docs', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/prerenderStatic.ts': 'export const prerenderStatic = true;\n',
+      'packages/ui/src/pages/PodcastPage.tsx': 'export const PodcastPage = () => null;\n',
+      'docs/admin/access-and-privacy.md': [
+        '# Access and privacy',
+        'Static site deployments do not expose `/api/calendar/*`; instead, they show **Export Calendar (.ics)** to generate a file.',
+        'Static archives have no live feeds.',
+      ].join('\n'),
+      'docs/podcast-feeds.md': ['# Podcast feeds', 'Only `/api/podcast/*` endpoints exist.'].join('\n'),
+    });
+
+    const violations = checkFeedDocsParity(repoDir);
+    expect(violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: 'stale-static-feed-claim',
+          file: 'docs/admin/access-and-privacy.md',
+          line: 2,
+        }),
+        expect.objectContaining({
+          rule: 'stale-static-feed-claim',
+          file: 'docs/admin/access-and-privacy.md',
+          line: 3,
+        }),
+        expect.objectContaining({
+          rule: 'missing-feed-doc-artifact',
+          file: 'docs/admin/access-and-privacy.md',
+        }),
+        expect.objectContaining({
+          rule: 'missing-podcast-doc-feature',
+          file: 'docs/podcast-feeds.md',
+        }),
+      ])
+    );
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'stale-static-feed-claim' }),
+        expect.objectContaining({ rule: 'missing-podcast-doc-feature' }),
+      ])
+    );
   });
 });

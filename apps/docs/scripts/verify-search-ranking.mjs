@@ -54,6 +54,8 @@ const cases = [
   { query: 'Backup', expectedUrl: '/admin/updates-and-backups' },
   { query: 'Recipe', expectedUrl: '/optional-features/family-recipe-box' },
   { query: 'Poster', expectedUrl: '/exploring/wall-print' },
+  { query: '/podcast', expectedUrl: '/optional-features/podcast-subscription' },
+  { query: 'Podcast', expectedUrl: '/optional-features/podcast-subscription' },
 ];
 
 const indexedDocs = raw.internalDocumentIDStore?.internalIdToId?.length ?? 0;
