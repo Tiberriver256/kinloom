@@ -1022,9 +1022,14 @@ describe('useKinshipLoomViewport uncovered branches', () => {
 
     const latest: { current: KinshipLoomViewportState | null } = { current: null };
     try {
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: 1200,
+      });
       Object.defineProperty(globalThis, 'ResizeObserver', {
         configurable: true,
+        writable: true,
         value: MockResizeObserver,
       });
 
@@ -1110,9 +1115,14 @@ describe('useKinshipLoomViewport uncovered branches', () => {
       cleanups.pop()?.();
       expect(disconnectSpy).toHaveBeenCalled();
     } finally {
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
       Object.defineProperty(globalThis, 'ResizeObserver', {
         configurable: true,
+        writable: true,
         value: origResizeObserver,
       });
     }
@@ -1198,6 +1208,7 @@ describe('useKinshipLoomViewport uncovered branches', () => {
     try {
       Object.defineProperty(globalThis, 'ResizeObserver', {
         configurable: true,
+        writable: true,
         value: undefined,
       });
 
@@ -1272,6 +1283,7 @@ describe('useKinshipLoomViewport uncovered branches', () => {
     } finally {
       Object.defineProperty(globalThis, 'ResizeObserver', {
         configurable: true,
+        writable: true,
         value: origResizeObserver,
       });
     }
