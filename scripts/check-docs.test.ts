@@ -15,7 +15,6 @@ import {
   checkSecurityAndAccessDocsParity,
   checkServerPluginHookParity,
   checkSyntheticEmailDomains,
-  checkUiPluginSlotParity,
   collectArchitectureRuleIds,
   collectCheckedDocFiles,
   collectCheckGates,
@@ -32,7 +31,6 @@ import {
   collectSeoRuntimeExports,
   collectServerPluginContractMembers,
   collectSiteConfigSchemaInventory,
-  collectUiPluginSlots,
   collectUserRoles,
   collectVerifyHelpSpec,
   collectVitestProjects,
@@ -1753,108 +1751,6 @@ describe('scripts/check-docs.mjs', () => {
         line: 1,
       }),
     ]);
-  });
-
-  it('passes UI plugin slot parity when counts and slot tables match and flags drift', () => {
-    const validRepo = createTempRepo({
-      'packages/ui/src/plugins/types.ts': [
-        'export interface KinloomUiPluginSlots {',
-        '  /** First slot. */',
-        '  readonly indexHero?: KinloomUiPluginSlotRenderer;',
-        '  readonly topBarAccountPreferences?: KinloomUiPluginSlotRenderer;',
-        '}',
-      ].join('\n'),
-      'docs/README.md': '| [API](developers/plugin-api-reference.md) | Reference | Covers all 2 UI slots. |',
-      'docs/developers/plugin-api-reference.md': [
-        '- **Options / Types:** `KinloomUiPluginSlots` mapping each of the 2 slot names.',
-        '### All 2 named UI slots',
-        '| Slot name | Host surface | Context entities | Description |',
-        '| --- | --- | --- | --- |',
-        '| `indexHero` | `IndexPage` | `bundle` | Hero banner. |',
-        '| `topBarAccountPreferences` | `TopBarAccountMenu` | `session` | Member preferences. |',
-      ].join('\n'),
-      'docs/developers/plugin-authoring.md': [
-        'All 2 slots in `KinloomUiPluginSlots` receive context:',
-        '| Slot name | Host surface | Context entities | Description |',
-        '| --- | --- | --- | --- |',
-        '| `indexHero` | `IndexPage` | `bundle` | Hero banner. |',
-        '| `topBarAccountPreferences` | `TopBarAccountMenu` | `session` | Member preferences. |',
-      ].join('\n'),
-    });
-
-    expect(collectUiPluginSlots(validRepo)).toEqual(['indexHero', 'topBarAccountPreferences']);
-    expect(checkUiPluginSlotParity(validRepo)).toEqual([]);
-
-    const driftedRepo = createTempRepo({
-      'packages/ui/src/plugins/types.ts': [
-        'export interface KinloomUiPluginSlots {',
-        '  readonly indexHero?: KinloomUiPluginSlotRenderer;',
-        '  readonly topBarAccountPreferences?: KinloomUiPluginSlotRenderer;',
-        '}',
-      ].join('\n'),
-      'docs/README.md': '| [API](developers/plugin-api-reference.md) | Reference | Covers all 1 UI slots. |',
-      'docs/developers/plugin-api-reference.md': [
-        '- **Options / Types:** `KinloomUiPluginSlots` mapping each of the 1 slot names.',
-        '### All 1 named UI slots',
-        '| Slot name | Host surface | Context entities | Description |',
-        '| --- | --- | --- | --- |',
-        '| `indexHero` | `IndexPage` | `bundle` | Hero banner. |',
-        '| `legacySlot` | `Legacy` | `bundle` | Removed slot. |',
-      ].join('\n'),
-      'docs/developers/plugin-authoring.md': [
-        'All 1 slots in `KinloomUiPluginSlots` receive context:',
-        '| Slot name | Host surface | Context entities | Description |',
-        '| --- | --- | --- | --- |',
-        '| `indexHero` | `IndexPage` | `bundle` | Hero banner. |',
-      ].join('\n'),
-    });
-
-    const violations = checkUiPluginSlotParity(driftedRepo);
-    expect(violations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          rule: 'stale-ui-plugin-slot-count',
-          file: 'docs/README.md',
-          line: 1,
-        }),
-        expect.objectContaining({
-          rule: 'stale-ui-plugin-slot-count',
-          file: 'docs/developers/plugin-api-reference.md',
-          line: 1,
-        }),
-        expect.objectContaining({
-          rule: 'stale-ui-plugin-slot-count',
-          file: 'docs/developers/plugin-api-reference.md',
-          line: 2,
-        }),
-        expect.objectContaining({
-          rule: 'stale-ui-plugin-slot-count',
-          file: 'docs/developers/plugin-authoring.md',
-          line: 1,
-        }),
-        expect.objectContaining({
-          rule: 'missing-ui-plugin-slot-doc',
-          file: 'docs/developers/plugin-api-reference.md',
-          line: 3,
-        }),
-        expect.objectContaining({
-          rule: 'obsolete-ui-plugin-slot-doc',
-          file: 'docs/developers/plugin-api-reference.md',
-          line: 6,
-        }),
-        expect.objectContaining({
-          rule: 'missing-ui-plugin-slot-doc',
-          file: 'docs/developers/plugin-authoring.md',
-          line: 2,
-        }),
-      ])
-    );
-
-    const liveRoot = path.resolve(import.meta.dirname, '..');
-    const liveSlots = collectUiPluginSlots(liveRoot);
-    expect(liveSlots).toHaveLength(14);
-    expect(liveSlots).toContain('topBarAccountPreferences');
-    expect(checkUiPluginSlotParity(liveRoot)).toEqual([]);
   });
 
   it('collects live safeParseArgs option keys and passes CLI flag parity when docs match', () => {

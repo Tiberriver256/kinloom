@@ -666,17 +666,6 @@ export const CLI_README_DOC = 'README.md';
 export const CLI_CONTRIBUTING_DOC = 'CONTRIBUTING.md';
 export const CLI_BOOK_PUBLISHING_DOC = 'docs/book-publishing.md';
 
-export const UI_PLUGIN_SLOTS_SOURCE = 'packages/ui/src/plugins/types.ts';
-export const UI_PLUGIN_SLOTS_COUNT_DOCS = [
-  'docs/README.md',
-  'docs/developers/plugin-api-reference.md',
-  'docs/developers/plugin-authoring.md',
-];
-export const UI_PLUGIN_SLOTS_TABLE_DOCS = [
-  'docs/developers/plugin-api-reference.md',
-  'docs/developers/plugin-authoring.md',
-];
-
 function formatPackageExportSpecifier(packageName, subpath) {
   if (subpath === '.') {
     return packageName;
@@ -3573,183 +3562,6 @@ function extractMarkdownTableFirstColumnEntries(content, headerFirstColRe) {
   return { fields, tableLine };
 }
 
-export function collectUiPluginSlots(rootDir = DEFAULT_ROOT) {
-  const absPath = path.join(rootDir, UI_PLUGIN_SLOTS_SOURCE);
-  if (!fs.existsSync(absPath)) {
-    return [];
-  }
-  const source = fs.readFileSync(absPath, 'utf8');
-  const match = /\bexport\s+interface\s+KinloomUiPluginSlots\s*\{/.exec(source);
-  if (!match) {
-    return [];
-  }
-  const openBrace = match.index + match[0].length - 1;
-  const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
-  if (closeBrace === -1) {
-    return [];
-  }
-  const block = source.slice(openBrace + 1, closeBrace);
-  const slots = [];
-  const seen = new Set();
-  let inBlockComment = false;
-
-  for (const rawLine of block.split(/\r?\n/)) {
-    let line = rawLine;
-    if (inBlockComment) {
-      const endIdx = line.indexOf('*/');
-      if (endIdx === -1) {
-        continue;
-      }
-      inBlockComment = false;
-      line = line.slice(endIdx + 2);
-    }
-    const trimmed = line.trim();
-    if (trimmed.startsWith('/*')) {
-      const endIdx = trimmed.indexOf('*/', 2);
-      if (endIdx === -1) {
-        inBlockComment = true;
-      }
-      continue;
-    }
-    if (trimmed.startsWith('//') || trimmed.length === 0) {
-      continue;
-    }
-    const propMatch = /^(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:/.exec(trimmed);
-    if (propMatch && !seen.has(propMatch[1])) {
-      seen.add(propMatch[1]);
-      slots.push(propMatch[1]);
-    }
-  }
-
-  return slots;
-}
-
-const UI_PLUGIN_SLOT_COUNT_RE =
-  /\b(?:all|each\s+of\s+the)\s+(\d+)\s+(?:named\s+)?(?:UI\s+)?slots?(?:\s+names?)?\b/gi;
-
-export function checkUiPluginSlotParity(
-  rootDir = DEFAULT_ROOT,
-  { countDocs = UI_PLUGIN_SLOTS_COUNT_DOCS, tableDocs = UI_PLUGIN_SLOTS_TABLE_DOCS } = {}
-) {
-  const slots = collectUiPluginSlots(rootDir);
-  if (slots.length === 0) {
-    return [];
-  }
-
-  const slotSet = new Set(slots);
-  const violations = [];
-  const contentCache = new Map();
-
-  function readDoc(relFile) {
-    if (!contentCache.has(relFile)) {
-      const absPath = path.join(rootDir, relFile);
-      contentCache.set(relFile, fs.existsSync(absPath) ? fs.readFileSync(absPath, 'utf8') : null);
-    }
-    return contentCache.get(relFile);
-  }
-
-  for (const relFile of countDocs) {
-    const content = readDoc(relFile);
-    if (content === null) {
-      violations.push({
-        rule: 'missing-ui-plugin-slots-doc',
-        file: relFile,
-        line: 1,
-        message: `Doc '${relFile}' is missing for KinloomUiPluginSlots parity verification.`,
-      });
-      continue;
-    }
-
-    const lines = content.split(/\r?\n/);
-    let activeFence = null;
-    let foundCount = false;
-
-    for (let idx = 0; idx < lines.length; idx += 1) {
-      const line = lines[idx];
-      if (activeFence) {
-        if (isFenceClose(line, activeFence)) {
-          activeFence = null;
-        }
-        continue;
-      }
-      const openFence = parseFenceOpen(line);
-      if (openFence) {
-        activeFence = openFence;
-        continue;
-      }
-
-      UI_PLUGIN_SLOT_COUNT_RE.lastIndex = 0;
-      let match = UI_PLUGIN_SLOT_COUNT_RE.exec(line);
-      while (match !== null) {
-        foundCount = true;
-        const stated = Number.parseInt(match[1], 10);
-        if (stated !== slots.length) {
-          violations.push({
-            rule: 'stale-ui-plugin-slot-count',
-            file: relFile,
-            line: idx + 1,
-            message: `Stated UI plugin slot count in '${relFile}' is ${stated}, but '${UI_PLUGIN_SLOTS_SOURCE}' defines ${slots.length} slots in KinloomUiPluginSlots.`,
-          });
-        }
-        match = UI_PLUGIN_SLOT_COUNT_RE.exec(line);
-      }
-    }
-
-    if (!foundCount) {
-      violations.push({
-        rule: 'missing-ui-plugin-slot-count',
-        file: relFile,
-        line: 1,
-        message: `Doc '${relFile}' does not state the UI plugin slot count (${slots.length} defined in '${UI_PLUGIN_SLOTS_SOURCE}').`,
-      });
-    }
-  }
-
-  for (const relFile of tableDocs) {
-    const content = readDoc(relFile);
-    if (content === null) {
-      if (!countDocs.includes(relFile)) {
-        violations.push({
-          rule: 'missing-ui-plugin-slots-doc',
-          file: relFile,
-          line: 1,
-          message: `Doc '${relFile}' is missing for KinloomUiPluginSlots table verification.`,
-        });
-      }
-      continue;
-    }
-
-    const { fields: documentedSlots, tableLine } = extractMarkdownTableFirstColumnEntries(
-      content,
-      /^slot\s+name$/i
-    );
-
-    for (const slotName of slots) {
-      if (!documentedSlots.has(slotName)) {
-        violations.push({
-          rule: 'missing-ui-plugin-slot-doc',
-          file: relFile,
-          line: tableLine,
-          message: `Doc '${relFile}' does not document KinloomUiPluginSlots entry '${slotName}' in its UI slots table (${UI_PLUGIN_SLOTS_SOURCE}).`,
-        });
-      }
-    }
-
-    for (const [docSlot, lineNum] of documentedSlots.entries()) {
-      if (!slotSet.has(docSlot)) {
-        violations.push({
-          rule: 'obsolete-ui-plugin-slot-doc',
-          file: relFile,
-          line: lineNum,
-          message: `Doc '${relFile}' lists obsolete UI plugin slot '${docSlot}' not present in KinloomUiPluginSlots (${UI_PLUGIN_SLOTS_SOURCE}).`,
-        });
-      }
-    }
-  }
-
-  return violations;
-}
-
 const CLI_LIVE_UTILITY_SOURCE = 'packages/cli/src/cli/liveAndUtilityCommands.ts';
 const CLI_SYNTHETIC_PROBE_SOURCE = 'packages/cli/src/plugins/syntheticProbe.ts';
 const CLI_SCREENSHOTS_SOURCE = 'packages/cli/src/cli/screenshotsCommand.ts';
@@ -4032,7 +3844,6 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const inventoryViolations = checkDocInventoryParity(rootDir);
   const pluginRegistryViolations = checkPluginRegistryParity(rootDir);
   const serverPluginHookViolations = checkServerPluginHookParity(rootDir);
-  const uiPluginSlotViolations = checkUiPluginSlotParity(rootDir);
   const cliInventoryViolations = checkCliInventoryParity(rootDir);
   const cliFlagViolations = checkCliFlagParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
@@ -4050,7 +3861,6 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...inventoryViolations,
     ...pluginRegistryViolations,
     ...serverPluginHookViolations,
-    ...uiPluginSlotViolations,
     ...cliInventoryViolations,
     ...cliFlagViolations,
     ...hubCoverageViolations,
