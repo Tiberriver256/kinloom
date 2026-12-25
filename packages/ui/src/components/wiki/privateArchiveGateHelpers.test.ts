@@ -288,20 +288,29 @@ describe('privateArchiveGateHelpers', () => {
       imageUrl: '/og/story/harvest-summer.png?og=v1.sig123',
     });
 
-    expect(
-      resolveDestinationPreviewDisplay(true, {
-        status: 'active',
-        destination: {
-          kind: 'person',
-          title: 'Arthur Alder',
-          description: '   ',
-          imageUrl: 'https://cdn.example.com/og/person.png',
-        },
-      })
-    ).toEqual({
-      kindLabel: 'Family Member',
-      title: 'Arthur Alder',
-    });
+    for (const unsafeImageUrl of [
+      'https://cdn.example.com/og/person.png',
+      '/og/../api/auth/logout',
+      '/og/person/../../secret.png',
+      '/og/./person/per_arthur.png',
+      '/og/person\\..\\secret.png',
+      '/og//cdn.example.com/person.png',
+    ]) {
+      expect(
+        resolveDestinationPreviewDisplay(true, {
+          status: 'active',
+          destination: {
+            kind: 'person',
+            title: 'Arthur Alder',
+            description: '   ',
+            imageUrl: unsafeImageUrl,
+          },
+        })
+      ).toEqual({
+        kindLabel: 'Family Member',
+        title: 'Arthur Alder',
+      });
+    }
 
     expect(
       resolveDestinationPreviewDisplay(false, {

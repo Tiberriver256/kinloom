@@ -1,3 +1,4 @@
+import { joinPwaBasePath } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
@@ -27,6 +28,7 @@ export interface PrivateArchiveGateProps {
 
 interface PrivateArchiveGateBodyProps {
   inviteLoading: boolean;
+  baseUrl?: string | undefined;
   leadCopy: string;
   destinationPreview: GateDestinationPreviewDisplay | null;
   urlError: AuthUrlError | null;
@@ -43,11 +45,15 @@ interface PrivateArchiveGateBodyProps {
 const GateDestinationPreviewCard: React.FC<{
   destinationPreview: GateDestinationPreviewDisplay;
   leadCopy: string;
-}> = ({ destinationPreview, leadCopy }) => {
+  baseUrl?: string | undefined;
+}> = ({ destinationPreview, leadCopy, baseUrl }) => {
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const resolvedPreviewImageUrl = destinationPreview.imageUrl
+    ? joinPwaBasePath(baseUrl, destinationPreview.imageUrl)
+    : undefined;
   const previewImageUrl =
-    destinationPreview.imageUrl && failedImageUrl !== destinationPreview.imageUrl
-      ? destinationPreview.imageUrl
+    resolvedPreviewImageUrl && failedImageUrl !== resolvedPreviewImageUrl
+      ? resolvedPreviewImageUrl
       : undefined;
 
   return (
@@ -86,6 +92,7 @@ const GateDestinationPreviewCard: React.FC<{
 
 const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   inviteLoading,
+  baseUrl,
   leadCopy,
   destinationPreview,
   urlError,
@@ -110,7 +117,11 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
     return (
       <>
         {destinationPreview ? (
-          <GateDestinationPreviewCard destinationPreview={destinationPreview} leadCopy={leadCopy} />
+          <GateDestinationPreviewCard
+            destinationPreview={destinationPreview}
+            leadCopy={leadCopy}
+            baseUrl={baseUrl}
+          />
         ) : (
           <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>{leadCopy}</p>
         )}
@@ -196,7 +207,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   inviteNextPath,
   onStartGuestPreview = defaultStartGuestPreview,
 }) => {
-  const { siteConfig, authProviders, dataSource } = useArchiveData();
+  const { siteConfig, baseUrl, authProviders, dataSource } = useArchiveData();
   const [urlError, setUrlError] = useState<AuthUrlError | null>(null);
   const { resolvedInviteToken, resolvedNextPath } = resolveInviteRouteContext(inviteToken, inviteNextPath);
   const { invitePreview, invitePreviewError, inviteLoading, retryInvitePreview } = useInvitePreview(
@@ -301,6 +312,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
 
           <PrivateArchiveGateBody
             inviteLoading={inviteLoading}
+            baseUrl={baseUrl}
             leadCopy={display.leadCopy}
             destinationPreview={display.destinationPreview}
             urlError={urlError}

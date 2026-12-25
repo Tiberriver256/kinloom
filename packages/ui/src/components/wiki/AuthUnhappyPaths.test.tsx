@@ -1706,6 +1706,28 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(previewBox?.textContent).toContain('Fourteen relatives gathered at the stone farmhouse');
     rendered.unmount();
 
+    // Resolves signed /og/... preview image under a subpath baseUrl
+    const subpathRendered = renderIntoDom(
+      <ArchiveProvider
+        siteConfig={siteConfig}
+        dataSource={richDs}
+        baseUrl="/family-archive/"
+        initialBundle={null}
+      >
+        <PrivateArchiveGate inviteToken="tok_rich" inviteNextPath="/stories/harvest-summer" />
+      </ArchiveProvider>
+    );
+    await waitForCondition(() =>
+      Boolean(subpathRendered.container.querySelector('[class*="private-archive-gate-preview-image"]'))
+    );
+    const subpathImg = subpathRendered.container.querySelector<HTMLImageElement>(
+      '[class*="private-archive-gate-preview-image"]'
+    );
+    expect(subpathImg?.getAttribute('src')).toBe(
+      '/family-archive/og/story/harvest-summer.png?og=v1.signedkey123'
+    );
+    subpathRendered.unmount();
+
     // When imageUrl and description are omitted, renders no image and falls back to leadCopy
     const textOnlyDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: true }),

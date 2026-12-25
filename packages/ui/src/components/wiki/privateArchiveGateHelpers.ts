@@ -228,6 +228,18 @@ function formatInviterBadgeText(isActiveInvite: boolean, label?: string | null):
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function isSafeRelativeOgImageUrl(url: string): boolean {
+  if (!url.startsWith('/og/') || url.includes('\\')) {
+    return false;
+  }
+  const pathOnly = url.split(/[?#]/, 1)[0] ?? '';
+  if (pathOnly.includes('//')) {
+    return false;
+  }
+  const segments = pathOnly.slice(1).split('/');
+  return !segments.some((segment) => segment === '.' || segment === '..');
+}
+
 export function resolveDestinationPreviewDisplay(
   isActiveInvite: boolean,
   invitePreview: InvitePreviewResponse | null
@@ -241,7 +253,7 @@ export function resolveDestinationPreviewDisplay(
   }
   const description = invitePreview.destination.description?.trim() || undefined;
   const rawImageUrl = invitePreview.destination.imageUrl?.trim();
-  const imageUrl = rawImageUrl?.startsWith('/og/') ? rawImageUrl : undefined;
+  const imageUrl = rawImageUrl && isSafeRelativeOgImageUrl(rawImageUrl) ? rawImageUrl : undefined;
   return {
     kindLabel: DESTINATION_KIND_LABELS[invitePreview.destination.kind],
     title,

@@ -790,24 +790,34 @@ describe('HttpWikiDataSource', () => {
       imageUrl: '/og/story/harvest-summer.png?og=v1.abc123',
     });
 
-    const unsafeUrlDs = new HttpWikiDataSource({
-      fetchImpl: async () =>
-        jsonResponse({
-          status: 'active',
-          label: null,
-          expires_at: null,
-          destination: {
-            kind: 'person',
-            title: 'Arthur Alder',
-            description: '   ',
-            imageUrl: 'https://evil.example.com/og/person/per_arthur.png',
-          },
-        }),
-    });
-    const unsafePreview = await unsafeUrlDs.previewInvite('tok_valid', { next: '/person/arthur-alder' });
-    expect(unsafePreview.destination).toEqual({
-      kind: 'person',
-      title: 'Arthur Alder',
-    });
+    const unsafeUrls = [
+      'https://evil.example.com/og/person/per_arthur.png',
+      '/og/../api/auth/logout',
+      '/og/story/../../secret.png',
+      '/og/./story/test.png',
+      '/og/story\\..\\secret.png',
+      '/og//evil.example.com/card.png',
+    ];
+    for (const unsafeImageUrl of unsafeUrls) {
+      const unsafeUrlDs = new HttpWikiDataSource({
+        fetchImpl: async () =>
+          jsonResponse({
+            status: 'active',
+            label: null,
+            expires_at: null,
+            destination: {
+              kind: 'person',
+              title: 'Arthur Alder',
+              description: '   ',
+              imageUrl: unsafeImageUrl,
+            },
+          }),
+      });
+      const unsafePreview = await unsafeUrlDs.previewInvite('tok_valid', { next: '/person/arthur-alder' });
+      expect(unsafePreview.destination).toEqual({
+        kind: 'person',
+        title: 'Arthur Alder',
+      });
+    }
   });
 });
