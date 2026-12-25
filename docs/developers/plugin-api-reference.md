@@ -522,11 +522,11 @@ export const CitationSdkPrimitivesSample: React.FC = () => (
 - **Next hook:** Individual plugin slot renderers run sequentially in plugin registration order inside `<PluginSlot name="..." />`.
 - **When:** Rendered whenever the host surface mounts `<PluginSlot />`; returning `null`, `undefined`, or `false` adds zero wrapper DOM nodes.
 - **Why:** Inject focused UI panels into core archive surfaces without forking core pages. Style slot components with `@kinloom/tokens` CSS variables and semantic classes rather than hardcoded inline hex colors so light and dark contrast modes work reliably.
-- **Options / Types:** `KinloomUiPluginSlots` mapping each of the 13 slot names to `(ctx: KinloomUiPluginSlotContext) => React.ReactNode`, where `ctx` provides `bundle`, `siteConfig`, `baseUrl`, `session`, `capabilities`, and optional `person`, `place`, and `narrative`. **Added in:** `@kinloom/ui` `0.42.0` (`indexWidgets`, `personRelated`, `appShell`, `topBarNav`, `topBarMobileMenu`, `footer`, and `adminSettings` added through `0.62.0`).
+- **Options / Types:** `KinloomUiPluginSlots` mapping each of the 14 slot names to `(ctx: KinloomUiPluginSlotContext) => React.ReactNode`, where `ctx` provides `bundle`, `siteConfig`, `baseUrl`, `session`, `capabilities`, and optional `person`, `place`, and `narrative`. **Added in:** `@kinloom/ui` `0.42.0` (`indexWidgets`, `personRelated`, `appShell`, `topBarNav`, `topBarMobileMenu`, `topBarAccountPreferences`, `footer`, and `adminSettings` added through `0.62.0` and later releases).
 
 > **Warning:** Living-person privacy filter state. `ctx.bundle` in UI slots reflects the active viewer's session: it is pre-redacted for anonymous visitors on public archives, but contains full living-person fields for signed-in family members. For deceased-only features, check `!person.is_living && person.full_name !== 'Living'` or use `getDeceasedPersonById` and `searchDeceasedPeople` from `useKinloomPluginContext()`.
 
-### All 13 named UI slots
+### All 14 named UI slots
 
 | Slot name | Host surface | Context entities | Description |
 | --- | --- | --- | --- |
@@ -541,6 +541,7 @@ export const CitationSdkPrimitivesSample: React.FC = () => (
 | `appShell` | Root shell sibling to routes | `bundle`, `session`, `capabilities` | Persistent across navigation for audio bars or visit beacons. |
 | `topBarNav` | `ExplorerTopBar` desktop nav | `session`, `capabilities` | Inline navigation items rendered alongside core top-bar links. |
 | `topBarMobileMenu` | `ExplorerTopBar` mobile menu | `session`, `capabilities` | Matching mobile drawer menu items inside the Archive Menu. |
+| `topBarAccountPreferences` | `TopBarAccountMenu` dropdown | `session`, `capabilities` | Signed-in member preferences rendered inside the account menu dropdown. |
 | `footer` | `KinloomFooter` | `siteConfig` | Colophon or disclosure links inside the site footer. |
 | `adminSettings` | `AdminSettingsShell` | `session`, `capabilities` | Admin-only custom panels alongside automatic `settingsSchema` forms. |
 
