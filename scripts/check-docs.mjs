@@ -3909,6 +3909,101 @@ export function checkCliFlagParity(rootDir = DEFAULT_ROOT) {
   return violations;
 }
 
+const FEED_ACCESS_PRIVACY_DOC = 'docs/admin/access-and-privacy.md';
+const PODCAST_FEEDS_DOC = 'docs/podcast-feeds.md';
+const PRERENDER_STATIC_SOURCE = 'packages/cli/src/commands/prerenderStatic.ts';
+const KINLOOM_APP_SOURCE = 'packages/ui/src/KinloomApp.tsx';
+const CORE_SEO_SOURCE = 'packages/core/src/seo.ts';
+
+const STATIC_FEED_OUTPUT_RE = /path\.join\(\s*distDir\s*,\s*['"]([a-z0-9._-]+\.(?:ics|xml))['"]\s*\)/g;
+const EXPORTED_PODCAST_JSONLD_RE = /\bexport\s+function\s+buildPodcastSeriesJsonLd\b/;
+const PODCAST_ROUTE_DOC_RE = /(?:^|[^A-Za-z0-9_/.-])\/podcast(?=$|[^A-Za-z0-9_/-])/;
+
+function collectStaticFeedOutputs(rootDir) {
+  const sourcePath = path.join(rootDir, PRERENDER_STATIC_SOURCE);
+  if (!fs.existsSync(sourcePath)) {
+    return [];
+  }
+  const source = stripJsComments(fs.readFileSync(sourcePath, 'utf8'));
+  const outputs = new Set();
+  for (const match of source.matchAll(STATIC_FEED_OUTPUT_RE)) {
+    const filename = match[1];
+    if (filename && filename !== 'sitemap.xml') {
+      outputs.add(filename);
+    }
+  }
+  return [...outputs].sort();
+}
+
+export function checkFeedDocsParity(rootDir = DEFAULT_ROOT) {
+  const staticFeedOutputs = collectStaticFeedOutputs(rootDir);
+  const appPath = path.join(rootDir, KINLOOM_APP_SOURCE);
+  const hasPodcastRoute =
+    fs.existsSync(appPath) &&
+    (() => {
+      const appSource = stripJsComments(fs.readFileSync(appPath, 'utf8'));
+      return appSource.includes('path="/podcast"') || appSource.includes("path='/podcast'");
+    })();
+  const seoPath = path.join(rootDir, CORE_SEO_SOURCE);
+  const hasPodcastJsonLd =
+    fs.existsSync(seoPath) &&
+    EXPORTED_PODCAST_JSONLD_RE.test(stripJsComments(fs.readFileSync(seoPath, 'utf8')));
+
+  if (staticFeedOutputs.length === 0 && !hasPodcastRoute && !hasPodcastJsonLd) {
+    return [];
+  }
+
+  const violations = [];
+
+  const accessDocPath = path.join(rootDir, FEED_ACCESS_PRIVACY_DOC);
+  if (staticFeedOutputs.length > 0 && fs.existsSync(accessDocPath)) {
+    const content = fs.readFileSync(accessDocPath, 'utf8');
+    for (const filename of staticFeedOutputs) {
+      if (!content.includes(filename)) {
+        violations.push({
+          rule: 'missing-feed-doc-artifact',
+          file: FEED_ACCESS_PRIVACY_DOC,
+          line: 1,
+          message: `Doc '${FEED_ACCESS_PRIVACY_DOC}' does not document static feed output '${filename}' (${PRERENDER_STATIC_SOURCE}).`,
+        });
+      }
+    }
+  }
+
+  const podcastDocPath = path.join(rootDir, PODCAST_FEEDS_DOC);
+  if (fs.existsSync(podcastDocPath)) {
+    const content = fs.readFileSync(podcastDocPath, 'utf8');
+    for (const filename of staticFeedOutputs.filter((name) => name.endsWith('.xml'))) {
+      if (!content.includes(filename)) {
+        violations.push({
+          rule: 'missing-podcast-doc-feature',
+          file: PODCAST_FEEDS_DOC,
+          line: 1,
+          message: `Doc '${PODCAST_FEEDS_DOC}' does not document static podcast feed output '${filename}' (${PRERENDER_STATIC_SOURCE}).`,
+        });
+      }
+    }
+    if (hasPodcastRoute && !PODCAST_ROUTE_DOC_RE.test(content)) {
+      violations.push({
+        rule: 'missing-podcast-doc-feature',
+        file: PODCAST_FEEDS_DOC,
+        line: 1,
+        message: `Doc '${PODCAST_FEEDS_DOC}' does not document the '/podcast' route (${KINLOOM_APP_SOURCE}).`,
+      });
+    }
+    if (hasPodcastJsonLd && !content.includes('buildPodcastSeriesJsonLd')) {
+      violations.push({
+        rule: 'missing-podcast-doc-feature',
+        file: PODCAST_FEEDS_DOC,
+        line: 1,
+        message: `Doc '${PODCAST_FEEDS_DOC}' does not document 'buildPodcastSeriesJsonLd' (${CORE_SEO_SOURCE}).`,
+      });
+    }
+  }
+
+  return violations;
+}
+
 export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false } = {}) {
   const checkedFiles = collectCheckedDocFiles(rootDir);
   const docsOnlyFiles = checkedFiles.filter((file) => file.startsWith('docs/'));
@@ -3925,6 +4020,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const securityAndAccessViolations = checkSecurityAndAccessDocsParity(rootDir);
   const adminRunbookViolations = checkAdminRunbookParity(rootDir);
   const adminConfigViolations = checkAdminConfigParity(rootDir);
+  const feedDocsViolations = checkFeedDocsParity(rootDir);
   const snippetResult = typecheckSnippets
     ? typecheckDocSnippets(rootDir)
     : { snippetCount: 0, violations: [] };
@@ -3943,6 +4039,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...securityAndAccessViolations,
     ...adminRunbookViolations,
     ...adminConfigViolations,
+    ...feedDocsViolations,
     ...snippetResult.violations,
   ];
   return {
