@@ -6,6 +6,7 @@ import {
 } from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
+import { createD1ArchiveRepository } from '../d1Repository.js';
 import { D1EntityReadStore } from './entityReadStore.js';
 import { getD1SchemaCapability, setD1SchemaCapability } from './schemaCapabilities.js';
 
@@ -1398,5 +1399,123 @@ describe('D1EntityReadStore hardening and edge branches', () => {
     // Ensure unused-looking helper import is verified cleanly.
     expect(entityLookupCompositeKey('person', 'per-sidney')).toBe('person:per-sidney');
     throwMissingChangeset = false;
+  });
+
+  it('caches active kinship edges per D1Database across per-request repository wrappers and invalidates on kinship mutations or head_revision_id changes', async () => {
+    let headRev = 30;
+    let edgeRows = [
+      { from_person_id: 'per-sidney', to_person_id: 'per-alex', relation: 'parent' },
+      { from_person_id: 'per-zhang', to_person_id: 'per-sidney', relation: 'spouse' },
+    ];
+    let kinshipBatchCount = 0;
+
+    const { db } = makeMockD1({
+      first: (sql) => {
+        if (sql.includes('MAX(revision_id)')) {
+          return { head_revision_id: headRev };
+        }
+        return null;
+      },
+      batch: (stmts) =>
+        stmts.map((stmt) => {
+          if (stmt.sql.includes('FROM kinship_edges')) {
+            kinshipBatchCount += 1;
+            return { results: edgeRows };
+          }
+          if (stmt.sql.includes('MAX(revision_id)')) {
+            return { results: [{ head_revision_id: headRev }] };
+          }
+          return { results: [] };
+        }),
+    });
+
+    const repo1 = createD1ArchiveRepository(db, { clock: FIXED_CLOCK });
+    const repo2 = createD1ArchiveRepository(db, { clock: FIXED_CLOCK });
+    expect(repo1).not.toBe(repo2);
+    expect(repo1.getCacheIdentity?.()).toBe(db);
+    expect(repo2.getCacheIdentity?.()).toBe(db);
+
+    // Cold load on repo1 queries kinship_edges once and populates WeakMap<D1Database, ...> cache.
+    const first = await repo1.loadActiveKinshipEdges?.();
+    expect(first).toEqual({
+      head_revision_id: asRevisionId(30),
+      edges: [
+        { from: 'per-sidney', to: 'per-alex', relation: 'parent' },
+        { from: 'per-zhang', to: 'per-sidney', relation: 'spouse' },
+      ],
+    });
+    expect(kinshipBatchCount).toBe(1);
+
+    // Fresh per-request wrapper repo2 hits the D1Database WeakMap cache with 0 kinship_edges queries.
+    const second = await repo2.loadActiveKinshipEdges?.();
+    expect(second).toEqual(first);
+    expect(kinshipBatchCount).toBe(1);
+
+    // Non-kinship notifyCommittedMutations advances cached headRevisionId without invalidating.
+    const store = new D1EntityReadStore(db, undefined, FIXED_CLOCK);
+    headRev = 31;
+    store.notifyCommittedMutations(
+      [
+        {
+          entity_type: 'person',
+          entity_id: 'per-sidney',
+          slug: 'sidney',
+          action: 'update',
+          expected_parent_revision_id: asRevisionId(30),
+          summary: 'update bio',
+          has_primary_source: true,
+          before_json: {},
+          after_json: {},
+        },
+      ],
+      asRevisionId(31)
+    );
+    const afterPersonEdit = await createD1ArchiveRepository(db, {
+      clock: FIXED_CLOCK,
+    }).loadActiveKinshipEdges?.();
+    expect(afterPersonEdit?.head_revision_id).toBe(31);
+    expect(afterPersonEdit?.edges).toHaveLength(2);
+    expect(kinshipBatchCount).toBe(1);
+
+    // Kinship mutation via notifyCommittedMutations invalidates immediately.
+    headRev = 32;
+    edgeRows = [{ from_person_id: 'per-sidney', to_person_id: 'per-alex', relation: 'parent' }];
+    store.notifyCommittedMutations(
+      [
+        {
+          entity_type: 'kinship_edge',
+          entity_id: 'edge-1',
+          slug: null,
+          action: 'delete',
+          expected_parent_revision_id: asRevisionId(31),
+          summary: 'delete edge',
+          has_primary_source: true,
+          before_json: {},
+          after_json: null,
+          soft_delete: true,
+        },
+      ],
+      asRevisionId(32)
+    );
+    const afterKinshipDelete = await createD1ArchiveRepository(db, {
+      clock: FIXED_CLOCK,
+    }).loadActiveKinshipEdges?.();
+    expect(afterKinshipDelete).toEqual({
+      head_revision_id: asRevisionId(32),
+      edges: [{ from: 'per-sidney', to: 'per-alex', relation: 'parent' }],
+    });
+    expect(kinshipBatchCount).toBe(2);
+
+    // External/other-isolate head_revision_id advance invalidates cache on next read.
+    headRev = 40;
+    edgeRows = [];
+    const afterExternalAdvance = await createD1ArchiveRepository(db, {
+      clock: FIXED_CLOCK,
+    }).loadActiveKinshipEdges?.();
+    expect(afterExternalAdvance).toEqual({
+      head_revision_id: asRevisionId(40),
+      edges: [],
+    });
+    expect(kinshipBatchCount).toBe(3);
   });
 });

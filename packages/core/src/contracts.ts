@@ -143,6 +143,13 @@ export interface PrefetchedWriteContext {
 }
 
 export interface EntityReadStore {
+  /**
+   * Optional stable object identity for isolate-lifetime read caches (for example, the underlying
+   * `D1Database` binding when per-request repository wrappers are allocated). Callers caching
+   * revision-scoped derived structures in a `WeakMap` should key on this object when present and
+   * fall back to the store instance itself.
+   */
+  getCacheIdentity?(): object;
   getHeadRevisionId(): Promise<RevisionId>;
   getEntity(entityType: EntityType, entityId: string): Promise<StoredEntityRecord | null>;
   getEntityBySlug?(

@@ -44,6 +44,7 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
   Partial<
     Pick<
       EntityReadStore,
+      | 'getCacheIdentity'
       | 'getEntityBySlug'
       | 'getEntitiesBatch'
       | 'getHeadRevisionId'

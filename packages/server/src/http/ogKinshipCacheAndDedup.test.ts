@@ -600,4 +600,83 @@ describe('edge-only kinship OG loader, revision cache, and caller deduplication'
     // Graph cache was already warm at the same head_revision_id -> still 1 call!
     expect(loadEdgesSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('shares the compiled kinship graph cache across per-request store wrappers via getCacheIdentity()', async () => {
+    const parent = makePerson({
+      id: 'per_parent',
+      full_name: 'Sidney Jones',
+      birth_edtf: '1820',
+      death_edtf: '1890',
+    });
+    const childA = makePerson({
+      id: 'per_a',
+      full_name: 'Zhang Wei',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+    });
+    const childB = makePerson({
+      id: 'per_b',
+      full_name: 'Taylor Brown',
+      birth_edtf: '1852',
+      death_edtf: '1925',
+    });
+
+    const sharedDbIdentity = { kind: 'd1-binding-stub' };
+    let headRev = 42;
+    let edges: KinshipEdge[] = [
+      { from: childA.id, to: parent.id, relation: 'child' },
+      { from: parent.id, to: childB.id, relation: 'parent' },
+    ];
+    const loadEdgesSpy = vi.fn(async () => ({
+      head_revision_id: asRevisionId(headRev),
+      edges: [...edges],
+    }));
+
+    const makePerRequestWrapper = (): OgEntityStore => ({
+      getCacheIdentity: () => sharedDbIdentity,
+      getEntity: async (entityType, entityId) =>
+        entityType === 'person' && entityId === parent.id ? makeStoredPersonRow(parent, headRev) : null,
+      getHeadRevisionId: async () => asRevisionId(headRev),
+      getLivingPersonIds: async () => new Set(),
+      loadActiveKinshipEdges: loadEdgesSpy,
+    });
+
+    const wrapper1 = makePerRequestWrapper();
+    const wrapper2 = makePerRequestWrapper();
+    expect(wrapper1).not.toBe(wrapper2);
+
+    const r1 = await resolveKinshipOgSummary({
+      fromPerson: childA,
+      toPerson: childB,
+      entityStore: wrapper1,
+      siteConfig: SITE_CONFIG,
+      refYear: 2026,
+    });
+    const r2 = await resolveKinshipOgSummary({
+      fromPerson: childA,
+      toPerson: childB,
+      entityStore: wrapper2,
+      siteConfig: SITE_CONFIG,
+      refYear: 2026,
+    });
+
+    expect(r1).toEqual(r2);
+    expect(r1?.commonAncestorName).toBe('Sidney Jones');
+    // Distinct wrapper objects sharing getCacheIdentity() hit the same WeakMap cache entry.
+    expect(loadEdgesSpy).toHaveBeenCalledTimes(1);
+
+    // Advancing head_revision_id invalidates the shared cache entry on a third fresh wrapper.
+    headRev = 43;
+    edges = [];
+    const wrapper3 = makePerRequestWrapper();
+    const r3 = await resolveKinshipOgSummary({
+      fromPerson: childA,
+      toPerson: childB,
+      entityStore: wrapper3,
+      siteConfig: SITE_CONFIG,
+      refYear: 2026,
+    });
+    expect(r3?.connected).toBe(false);
+    expect(loadEdgesSpy).toHaveBeenCalledTimes(2);
+  });
 });

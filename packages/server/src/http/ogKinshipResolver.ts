@@ -28,6 +28,16 @@ interface KinshipEdgeGraphStoreCache {
 
 const kinshipEdgeGraphCaches = new WeakMap<object, KinshipEdgeGraphStoreCache>();
 
+function resolveKinshipCacheKey(entityStore: OgEntityStore): object {
+  if (typeof entityStore.getCacheIdentity === 'function') {
+    const identity = entityStore.getCacheIdentity();
+    if (typeof identity === 'object' && identity !== null) {
+      return identity;
+    }
+  }
+  return entityStore;
+}
+
 function rawPersonToKinshipPerson(raw: RawPerson): Person {
   return {
     ...raw,
@@ -86,9 +96,10 @@ async function resolveConnectorRawPerson(
  * the store cannot load active kinship edges or a snapshot, or active kinship edges exceed
  * bounded server limits (`MAX_KINSHIP_OG_EDGES`).
  *
- * Caches the compiled kinship adjacency graph per store instance in a `WeakMap` keyed by
- * positive `head_revision_id` whenever `getHeadRevisionId` is available, bypassing the cache
- * when `head_revision_id <= 0` or `getHeadRevisionId` is absent.
+ * Caches the compiled kinship adjacency graph in a `WeakMap` keyed by `entityStore.getCacheIdentity()`
+ * (falling back to `entityStore` when absent) and positive `head_revision_id` whenever
+ * `getHeadRevisionId` is available, bypassing the cache when `head_revision_id <= 0` or
+ * `getHeadRevisionId` is absent.
  */
 export async function resolveKinshipOgSummary(params: {
   readonly fromPerson: RawPerson;
@@ -131,11 +142,12 @@ export async function resolveKinshipOgSummary(params: {
     const headRevisionId = Number(rawHeadRev);
     const canUseCache = getHeadRevisionId !== null && Number.isFinite(headRevisionId) && headRevisionId > 0;
 
+    const cacheKey = resolveKinshipCacheKey(entityStore);
     let graph: CompiledKinshipEdgeGraph | null = null;
     let fallbackSnapshot: ArchiveRawSnapshot | null = null;
 
     if (canUseCache) {
-      const cached = kinshipEdgeGraphCaches.get(entityStore);
+      const cached = kinshipEdgeGraphCaches.get(cacheKey);
       if (cached && cached.headRevisionId === headRevisionId) {
         if (cached.exceededEdgeLimit || !cached.graph) {
           return null;
@@ -168,7 +180,7 @@ export async function resolveKinshipOgSummary(params: {
 
       if (activeEdges.length > MAX_KINSHIP_OG_EDGES) {
         if (cacheRevisionId > 0) {
-          kinshipEdgeGraphCaches.set(entityStore, {
+          kinshipEdgeGraphCaches.set(cacheKey, {
             headRevisionId: cacheRevisionId,
             exceededEdgeLimit: true,
             graph: null,
@@ -179,7 +191,7 @@ export async function resolveKinshipOgSummary(params: {
 
       graph = compileKinshipEdgeGraph(activeEdges);
       if (cacheRevisionId > 0) {
-        kinshipEdgeGraphCaches.set(entityStore, {
+        kinshipEdgeGraphCaches.set(cacheKey, {
           headRevisionId: cacheRevisionId,
           exceededEdgeLimit: false,
           graph,
