@@ -59,7 +59,11 @@ describe('readingRoute contract', () => {
   it('parses path-based reading routes including encoded IDs and rejects invalid segments', () => {
     expect(parseReadingDocumentPathSegment('/evidence/src_census_1850')).toBe('src_census_1850');
     expect(parseReadingDocumentPathSegment('/evidence/src_census_1850/')).toBe('src_census_1850');
-    expect(parseReadingDocumentPathSegment('/evidence/src_census_1850///')).toBe('src_census_1850');
+    expect(parseReadingDocumentPathSegment('/evidence/src_census_1850///')).toBeNull();
+    expect(parseReadingDocumentPathSegment('/evidence//src_census_1850')).toBeNull();
+    expect(parseReadingDocumentPathSegment('//evidence/src_census_1850')).toBeNull();
+    expect(parseReadingDocumentPathSegment('evidence/src_census_1850')).toBeNull();
+    expect(parseReadingDocumentPathSegment('/evidence\\src_census_1850')).toBeNull();
     expect(parseReadingDocumentPathSegment('/evidence/src%3Acensus%3A1850')).toBe('src:census:1850');
     expect(parseReadingDocumentPathSegment('/')).toBeNull();
     expect(parseReadingDocumentPathSegment('///')).toBeNull();

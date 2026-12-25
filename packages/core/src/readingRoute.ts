@@ -112,7 +112,12 @@ export function buildReadingDocumentPath(state: ReadingRouteState): string {
  * percent-encoding, or unsafe source IDs.
  */
 export function parseReadingDocumentPathSegment(pathname: string): string | null {
-  const segments = pathname.trim().split('/').filter(Boolean);
+  const trimmed = pathname.trim();
+  if (!trimmed.startsWith('/') || trimmed.includes('//') || trimmed.includes('\\')) {
+    return null;
+  }
+  const clean = trimmed.length > 1 && trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
+  const segments = clean.slice(1).split('/');
   if (segments.length !== 2 || segments[0] !== 'evidence' || !segments[1]) {
     return null;
   }
