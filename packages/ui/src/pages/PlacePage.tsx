@@ -9,7 +9,7 @@ import { LocalSurveyMap } from '../components/LocalSurveyMap.js';
 import type { EntityEditDrawerSection } from '../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../components/wiki/WikiActionBar.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { formatGeographicCoordinates } from '../lib/timeFormatting.js';
@@ -61,7 +61,7 @@ export const PlacePage: React.FC = () => {
     error,
     reloadArchive,
   } = useArchiveData();
-  const { openSearch } = useArchiveUi();
+  const { openSearch } = useArchiveUiActions();
 
   const { scope: scopeMode, decade: decadeFilter } = useMemo(
     () => parsePlaceDetailSearchParams(searchParams),

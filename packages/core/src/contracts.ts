@@ -1,6 +1,7 @@
 import type {
   ActiveEntitiesByTypesResult,
   ActiveEntityCountsResult,
+  ActiveKinshipEdgesResult,
   AgentTokenRecord,
   ArchiveRawSnapshot,
   AtomicMutationOp,
@@ -13,6 +14,7 @@ import type {
   LinkedNarrativeMetadataRow,
   MagicLinkRecord,
   NonKinshipEntityType,
+  ReadingSourceLinkedEntitiesResult,
   RevisionAuthor,
   RevisionBatchDigestMetadataPatch,
   RevisionBatchInput,
@@ -64,6 +66,7 @@ import type {
 export {
   type ActiveEntitiesByTypesResult,
   type ActiveEntityCountsResult,
+  type ActiveKinshipEdgesResult,
   type AgentTokenRecord,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
@@ -82,6 +85,7 @@ export {
   type MagicLinkRecord,
   type NonKinshipEntityType,
   type OptimisticConflictError,
+  type ReadingSourceLinkedEntitiesResult,
   type RevisionAuthor,
   type RevisionBatchDigestMetadataPatch,
   type RevisionBatchInput,
@@ -141,6 +145,13 @@ export interface PrefetchedWriteContext {
 }
 
 export interface EntityReadStore {
+  /**
+   * Optional stable object identity for isolate-lifetime read caches (for example, the underlying
+   * `D1Database` binding when per-request repository wrappers are allocated). Callers caching
+   * revision-scoped derived structures in a `WeakMap` should key on this object when present and
+   * fall back to the store instance itself.
+   */
+  getCacheIdentity?(): object;
   getHeadRevisionId(): Promise<RevisionId>;
   getEntity(entityType: EntityType, entityId: string): Promise<StoredEntityRecord | null>;
   getEntityBySlug?(
@@ -206,6 +217,17 @@ export interface EntityReadStore {
    */
   listLinkedNarrativesForPerson?(personId: string): Promise<readonly LinkedNarrativeMetadataRow[]>;
   /**
+   * Loads active (non-deleted) `event`, `media`, and `narrative` rows referencing `sourceId`
+   * (via `event.sources[].source_id`, `media.source_id`, or `narrative.source_ids[]`) or
+   * matching an event ID in `mappedEventIds`, alongside `has_malformed_active_event` so callers
+   * can enforce fail-closed living-person redaction without scanning all active entities.
+   * Raw store output (unfiltered for living-person privacy; callers must apply living-person redaction).
+   */
+  loadReadingSourceLinkedEntities?(
+    sourceId: string,
+    mappedEventIds?: readonly string[]
+  ): Promise<ReadingSourceLinkedEntitiesResult>;
+  /**
    * Loads active (non-deleted) entity rows for a subset of non-kinship entity types alongside the
    * current `head_revision_id`, sorted by `(entity_type, entity_id)`.
    * Raw store output (unfiltered for living-person privacy; callers must apply living-person redaction).
@@ -220,6 +242,16 @@ export interface EntityReadStore {
    * privacy rules, e.g., combining `person` with `getLivingPersonIds()`).
    */
   getActiveEntityCounts?(): Promise<ActiveEntityCountsResult>;
+  /**
+   * Loads up to `MAX_KINSHIP_OG_EDGES + 1` active (non-deleted) kinship edges
+   * `(from, to, relation)` alongside the current `head_revision_id`, sorted deterministically by
+   * `(from, to, relation)` without reading the `entities` table. Returning at most
+   * `MAX_KINSHIP_OG_EDGES + 1` rows prevents oversized graphs from materializing all rows before
+   * callers enforce `MAX_KINSHIP_OG_EDGES`.
+   * Raw store output (unfiltered for living-person privacy; callers must enforce living-person
+   * redaction on endpoints and any displayed connector people).
+   */
+  loadActiveKinshipEdges?(): Promise<ActiveKinshipEdgesResult>;
   loadActiveSnapshot(): Promise<ArchiveRawSnapshot>;
 }
 

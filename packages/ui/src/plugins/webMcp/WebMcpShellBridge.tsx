@@ -2,7 +2,7 @@ import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../../context/ArchiveUiContext.js';
 import {
   checkWebMcpRateLimit,
   type WebMcpRateLimitState,
@@ -25,7 +25,7 @@ export const WebMcpShellBridge: React.FC = () => {
   const setActiveTools = webMcp?.setActiveTools;
   const recordInvocation = webMcp?.recordInvocation;
   const { bundle, siteConfig, capabilities, readableSourceIds } = useArchiveData();
-  const { setActiveYear, openSourceReader } = useArchiveUi();
+  const { setActiveYear, openSourceReader } = useArchiveUiActions();
   const { plugins } = useKinloomPlugins();
   const location = useLocation();
   const navigate = useNavigate();

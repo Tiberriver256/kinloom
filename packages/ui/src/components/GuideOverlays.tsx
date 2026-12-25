@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useId, useRef } from 'react';
-import { useOptionalArchiveUi } from '../context/ArchiveUiContext.js';
+import { useOptionalArchiveUiActions, useOptionalArchiveUiState } from '../context/ArchiveUiContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { getFocusableElements, useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
@@ -34,12 +34,13 @@ function buildKeyboardShortcuts(singleKeyShortcutsEnabled: boolean): readonly Sh
 
 export const KeyboardShortcutsDialog: React.FC = () => {
   const onboarding = useOptionalOnboarding();
-  const archiveUi = useOptionalArchiveUi();
+  const archiveUiState = useOptionalArchiveUiState();
+  const archiveUiActions = useOptionalArchiveUiActions();
   const cardRef = useRef<HTMLDivElement | null>(null);
   const switchLabelId = useId();
   const switchDescId = useId();
   const open = Boolean(onboarding?.shortcutsDialogOpen);
-  const singleKeyShortcutsEnabled = archiveUi?.singleKeyShortcutsEnabled ?? true;
+  const singleKeyShortcutsEnabled = archiveUiState?.singleKeyShortcutsEnabled ?? true;
 
   const dialogRef = useDialogFocusTrap<HTMLDialogElement>({
     open,
@@ -117,7 +118,7 @@ export const KeyboardShortcutsDialog: React.FC = () => {
             aria-describedby={switchDescId}
             className={cx(styles, `guide-switch${singleKeyShortcutsEnabled ? ' is-checked' : ''}`)}
             onClick={() => {
-              archiveUi?.setSingleKeyShortcutsEnabled(!singleKeyShortcutsEnabled);
+              archiveUiActions?.setSingleKeyShortcutsEnabled(!singleKeyShortcutsEnabled);
             }}
           >
             <span className={cx(styles, 'guide-switch-track')} aria-hidden="true">

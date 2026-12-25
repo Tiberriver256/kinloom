@@ -1031,6 +1031,7 @@ export async function resolveRouteHeadTagsBlock(params: {
         plugins,
         ports,
         mode,
+        skipExpensiveEnrichment: true,
       });
       if (resolved.status === 'eligible') {
         const verified = await verifyOgPreviewKey({
@@ -1040,6 +1041,16 @@ export async function resolveRouteHeadTagsBlock(params: {
           previousSessionSecret,
         });
         if (verified) {
+          const kinship =
+            resolved.target.kind === 'kinship' && resolved.fromPerson && resolved.toPerson
+              ? await resolveKinshipOgSummary({
+                  fromPerson: resolved.fromPerson,
+                  toPerson: resolved.toPerson,
+                  entityStore,
+                  siteConfig,
+                  refYear,
+                })
+              : (resolved.kinship ?? null);
           const metadata = resolveRouteOgMetadata({
             siteConfig,
             route: resolved.target,
@@ -1048,7 +1059,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             focusPerson: resolved.focusPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
-            kinship: resolved.kinship ?? null,
+            kinship,
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             media: resolved.media ?? null,

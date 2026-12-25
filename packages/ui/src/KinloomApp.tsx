@@ -37,7 +37,7 @@ import type {
 } from './context/ArchiveDataContext.js';
 import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
-import { useArchiveUi } from './context/ArchiveUiContext.js';
+import { useArchiveUiActions, useArchiveUiState } from './context/ArchiveUiContext.js';
 import { ShellOnboardingDrawerContext, useOptionalOnboarding } from './context/OnboardingContext.js';
 import { useDocumentTitle } from './hooks/useDocumentTitle.js';
 import { useThemePreference } from './hooks/useThemePreference.js';
@@ -187,7 +187,7 @@ const RouteLoading: React.FC = () => (
 );
 
 const ShellOverlays: React.FC = () => {
-  const { searchOpen, sourceReader, sourceInspector } = useArchiveUi();
+  const { searchOpen, sourceReader, sourceInspector } = useArchiveUiState();
   const onboarding = useOptionalOnboarding();
   return (
     <Suspense fallback={null}>
@@ -318,7 +318,8 @@ function findAuthorizedTutorialChapter(
 function useSourceReaderUrlSync(): void {
   const location = useLocation();
   const navigate = useNavigate();
-  const { sourceReader, openSourceReader, closeSourceReader } = useArchiveUi();
+  const { sourceReader } = useArchiveUiState();
+  const { openSourceReader, closeSourceReader } = useArchiveUiActions();
   const lastWrittenLocationRef = useRef<string | null>(null);
   const prevSourceReaderRef = useRef(sourceReader);
   const locationRef = useRef(location);
@@ -517,7 +518,7 @@ const ArchiveRoutes: React.FC = () => {
 const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ siteTitle, baseUrl }) => {
   const location = useLocation();
   const { bundle, loading, session, authProviders, dataSource } = useArchiveData();
-  const { searchOpen } = useArchiveUi();
+  const { searchOpen } = useArchiveUiState();
 
   const supportsPrivateAuth = Boolean(
     dataSource.requestMagicLink || authProviders.google || authProviders.magicLink

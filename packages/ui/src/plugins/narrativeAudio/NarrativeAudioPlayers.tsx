@@ -1,5 +1,15 @@
 import type React from 'react';
-import { Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  Suspense,
+  use,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { lazyImport } from '../../components/lazyImport.js';
 import mediaTransportStyles from '../../components/mediaDownload.module.css';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
@@ -7,14 +17,19 @@ import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { resolvePodcastFeedSupport } from '../../lib/feedSupport.js';
 import { formatDurationSeconds } from '../../lib/formatDuration.js';
+import { buildNarrativeAudioDownload } from '../../lib/narrativeAudioDownload.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
-import { type ActiveNarrativeAudioTrack, useNarrativeAudio } from './audioContext.js';
+import {
+  type ActiveNarrativeAudioTrack,
+  NarrativeAudioTimeContext,
+  resolveNarrativeAudioLabels,
+  useNarrativeAudio,
+} from './audioContext.js';
 import localStyles from './NarrativeAudio.module.css';
 import {
-  computeDockTrackMetrics,
   computeMarginTrackMetrics,
+  DockLiveProgressScrubBar,
   DockPlaybackControls,
-  DockProgressScrubBar,
   DockTrackMeta,
   MarginBarControls,
   MarginScrubBar,
@@ -47,47 +62,50 @@ function useAudioShareFeedback(baseUrl: string | undefined): {
     };
   }, []);
 
-  const shareTrackAt = (track: ActiveNarrativeAudioTrack, currentSec: number): void => {
-    const origin =
-      typeof window !== 'undefined' && window.location.origin
-        ? window.location.origin
-        : 'https://archive.example.org';
-    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
-    const url = buildNarrativeAudioShareUrl({
-      track,
-      currentTimeSeconds: currentSec,
-      origin,
-      pathname,
-      baseUrl,
-    });
-    const timeLabel = formatDurationSeconds(currentSec) ?? '0:00';
-    const title = track.personName ? `${track.personName} — ${track.narrativeTitle}` : track.narrativeTitle;
+  const shareTrackAt = useCallback(
+    (track: ActiveNarrativeAudioTrack, currentSec: number): void => {
+      const origin =
+        typeof window !== 'undefined' && window.location.origin
+          ? window.location.origin
+          : 'https://archive.example.org';
+      const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+      const url = buildNarrativeAudioShareUrl({
+        track,
+        currentTimeSeconds: currentSec,
+        origin,
+        pathname,
+        baseUrl,
+      });
+      const timeLabel = formatDurationSeconds(currentSec) ?? '0:00';
+      const title = track.personName ? `${track.personName} — ${track.narrativeTitle}` : track.narrativeTitle;
 
-    void shareOrCopyLink({
-      title,
-      text: `Listen to ${title} at ${timeLabel}`,
-      url,
-    }).then((outcome) => {
-      if (outcome === 'cancelled') {
-        return;
-      }
-      if (outcome === 'shared' || outcome === 'copied') {
-        setShareFeedback(outcome);
-        setShareStatus(
-          outcome === 'shared' ? `Shared link at ${timeLabel}.` : `Link copied at ${timeLabel}.`
-        );
-        if (timerRef.current !== null) {
-          window.clearTimeout(timerRef.current);
+      void shareOrCopyLink({
+        title,
+        text: `Listen to ${title} at ${timeLabel}`,
+        url,
+      }).then((outcome) => {
+        if (outcome === 'cancelled') {
+          return;
         }
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          setShareFeedback('idle');
-        }, 1800);
-      } else {
-        setShareStatus('Unable to copy link automatically.');
-      }
-    });
-  };
+        if (outcome === 'shared' || outcome === 'copied') {
+          setShareFeedback(outcome);
+          setShareStatus(
+            outcome === 'shared' ? `Shared link at ${timeLabel}.` : `Link copied at ${timeLabel}.`
+          );
+          if (timerRef.current !== null) {
+            window.clearTimeout(timerRef.current);
+          }
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            setShareFeedback('idle');
+          }, 1800);
+        } else {
+          setShareStatus('Unable to copy link automatically.');
+        }
+      });
+    },
+    [baseUrl]
+  );
 
   return { shareFeedback, shareStatus, shareTrackAt };
 }
@@ -101,15 +119,21 @@ export const NarrativeAudioMarginBar: React.FC<{
   const archiveData = useContext(ArchiveDataContext);
   const [podcastModalOpen, setPodcastModalOpen] = useState(false);
   const { shareFeedback, shareStatus, shareTrackAt } = useAudioShareFeedback(archiveData?.baseUrl);
+
+  const supportsPodcastFeeds = useMemo(
+    () =>
+      resolvePodcastFeedSupport(archiveData?.dataSource, archiveData?.siteConfig.site.canonicalUrl)
+        .supportsPodcastFeeds,
+    [archiveData?.dataSource, archiveData?.siteConfig.site.canonicalUrl]
+  );
+
   if (!audio) {
     return null;
   }
 
-  const supportsPodcastFeeds = resolvePodcastFeedSupport(
-    archiveData?.dataSource,
-    archiveData?.siteConfig.site.canonicalUrl
-  ).supportsPodcastFeeds;
-  const metrics = computeMarginTrackMetrics(audio, track);
+  const isThisTrack = audio.activeTrack?.narrativeId === track.narrativeId;
+  const currentTime = isThisTrack ? use(NarrativeAudioTimeContext) : 0;
+  const metrics = computeMarginTrackMetrics(audio, track, currentTime);
   const modeClass = metrics.inNotes ? 'is-notes' : 'is-story';
 
   return (
@@ -197,7 +221,7 @@ export const NarrativeAudioMarginBar: React.FC<{
           audio.seekTrack(track, targetSec, true);
         }}
         onShare={() => {
-          shareTrackAt(track, metrics.currentSec);
+          shareTrackAt(track, isThisTrack ? audio.getCurrentTime() : 0);
         }}
         onOpenPodcast={
           supportsPodcastFeeds
@@ -275,15 +299,48 @@ export const NarrativeAudioDock: React.FC<{
   const { shareFeedback, shareStatus, shareTrackAt } = useAudioShareFeedback(archiveData?.baseUrl);
   const dockRef = useRef<HTMLElement | null>(null);
   const hasActiveTrack = Boolean(audio?.activeTrack);
-  const supportsPodcastFeeds = resolvePodcastFeedSupport(
-    archiveData?.dataSource,
-    archiveData?.siteConfig.site.canonicalUrl
-  ).supportsPodcastFeeds;
+  const supportsPodcastFeeds = useMemo(
+    () =>
+      resolvePodcastFeedSupport(archiveData?.dataSource, archiveData?.siteConfig.site.canonicalUrl)
+        .supportsPodcastFeeds,
+    [archiveData?.dataSource, archiveData?.siteConfig.site.canonicalUrl]
+  );
   const isCompactViewport = useSyncExternalStore(
     subscribeCompactDockViewport,
     getCompactDockViewportSnapshot,
     getCompactDockViewportServerSnapshot
   );
+
+  const activeTrack = audio?.activeTrack ?? null;
+  const labels = useMemo(
+    () => (activeTrack ? resolveNarrativeAudioLabels(activeTrack) : null),
+    [activeTrack]
+  );
+  const download = useMemo(
+    () => (activeTrack ? buildNarrativeAudioDownload(activeTrack) : null),
+    [activeTrack]
+  );
+
+  const handleOpenPodcast = useCallback(() => {
+    setPodcastModalOpen(true);
+  }, []);
+
+  const handleTogglePlayPause = useCallback(() => {
+    if (!audio) {
+      return;
+    }
+    if (!audio.isPlaying) {
+      onboarding?.completeStep(onboardingStepId);
+    }
+    audio.togglePlayPause();
+  }, [audio, onboarding, onboardingStepId]);
+
+  const handleShare = useCallback(() => {
+    if (!audio?.activeTrack) {
+      return;
+    }
+    shareTrackAt(audio.activeTrack, audio.getCurrentTime());
+  }, [audio, shareTrackAt]);
 
   useEffect(() => {
     if (!hasActiveTrack || typeof document === 'undefined') {
@@ -335,11 +392,9 @@ export const NarrativeAudioDock: React.FC<{
     };
   }, [hasActiveTrack]);
 
-  if (!audio?.activeTrack) {
+  if (!audio || !activeTrack || !labels || !download) {
     return null;
   }
-
-  const metrics = computeDockTrackMetrics(audio, audio.activeTrack);
 
   return (
     <>
@@ -353,15 +408,11 @@ export const NarrativeAudioDock: React.FC<{
         data-testid="narrative-audio-dock"
         aria-label="Persistent narrative audio player"
       >
-        <DockProgressScrubBar
-          trackTitle={metrics.activeTrack.narrativeTitle}
-          currentTime={metrics.currentTime}
-          duration={metrics.duration}
-          pct={metrics.pct}
-          inNotes={metrics.inNotes}
-          onSeek={(targetSec) => {
-            audio.seek(targetSec);
-          }}
+        <DockLiveProgressScrubBar
+          trackTitle={activeTrack.narrativeTitle}
+          duration={audio.duration}
+          notesStart={activeTrack.editorNotesStart}
+          onSeek={audio.seek}
         />
 
         <div
@@ -371,51 +422,28 @@ export const NarrativeAudioDock: React.FC<{
           )}
         >
           <DockTrackMeta
-            activeTrack={metrics.activeTrack}
-            inNotes={metrics.inNotes}
-            dockLabel={metrics.labels.dockLabel}
-            timeDisplay={metrics.timeDisplay}
-            playbackError={metrics.playbackError}
+            activeTrack={activeTrack}
+            dockLabel={labels.dockLabel}
+            duration={audio.duration}
+            notesStart={activeTrack.editorNotesStart}
+            playbackError={audio.playbackError}
           />
 
           <DockPlaybackControls
-            trackTitle={metrics.activeTrack.narrativeTitle}
-            currentSec={metrics.currentTime}
-            isPlaying={metrics.isPlaying}
-            playbackRate={metrics.playbackRate}
-            notesStart={metrics.notesStart}
-            inNotes={metrics.inNotes}
-            returnLabel={metrics.labels.returnLabel}
-            download={metrics.download}
+            trackTitle={activeTrack.narrativeTitle}
+            isPlaying={audio.isPlaying}
+            playbackRate={audio.playbackRate}
+            notesStart={activeTrack.editorNotesStart}
+            returnLabel={labels.returnLabel}
+            download={download}
             shareFeedback={shareFeedback}
-            onSkip={(delta) => {
-              audio.skip(delta);
-            }}
-            onTogglePlayPause={() => {
-              if (!metrics.isPlaying) {
-                onboarding?.completeStep(onboardingStepId);
-              }
-              audio.togglePlayPause();
-            }}
-            onCycleSpeed={() => {
-              audio.cycleSpeed();
-            }}
-            onSeek={(targetSec) => {
-              audio.seek(targetSec);
-            }}
-            onDismiss={() => {
-              audio.dismiss();
-            }}
-            onShare={() => {
-              shareTrackAt(metrics.activeTrack, metrics.currentTime);
-            }}
-            onOpenPodcast={
-              supportsPodcastFeeds && !isCompactViewport
-                ? () => {
-                    setPodcastModalOpen(true);
-                  }
-                : undefined
-            }
+            onSkip={audio.skip}
+            onTogglePlayPause={handleTogglePlayPause}
+            onCycleSpeed={audio.cycleSpeed}
+            onSeek={audio.seek}
+            onDismiss={audio.dismiss}
+            onShare={!isCompactViewport ? handleShare : undefined}
+            onOpenPodcast={supportsPodcastFeeds && !isCompactViewport ? handleOpenPodcast : undefined}
           />
           {shareStatus && (
             <output aria-live="polite" className={cx(localStyles, 'sr-only')}>

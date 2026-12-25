@@ -179,7 +179,6 @@ const DialogAndTopBarHarness: React.FC = () => {
         Open shortcuts
       </button>
       <TopBarCenterActions
-        activeYear={null}
         pathname="/"
         canShowTopBarShare={false}
         topBarShareLabel="Share"

@@ -3,7 +3,7 @@ import type React from 'react';
 import type { OpenMediaOptions } from '../../components/ArchivalMarkdown.js';
 import { FolioMarginaliaToggle, useMarginaliaPreference } from '../../components/FolioMarginalia.js';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../../context/ArchiveUiContext.js';
 import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import { getShowMoreNarrativesLabel, PersonNarrativeEntry } from './PersonNarrativeEntry.js';
@@ -54,7 +54,7 @@ export const PersonNarrativesSection: React.FC<PersonNarrativesSectionProps> = (
 }) => {
   const [marginaliaEnabled] = useMarginaliaPreference();
   const archiveData = useOptionalArchiveData();
-  const { openSourceReader } = useArchiveUi();
+  const { openSourceReader } = useArchiveUiActions();
   if (narratives.length === 0) {
     return null;
   }

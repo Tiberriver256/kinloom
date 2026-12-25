@@ -1,5 +1,5 @@
 import type { useArchiveData } from '../../context/ArchiveDataContext.js';
-import type { useArchiveUi } from '../../context/ArchiveUiContext.js';
+import type { ArchiveUiStateValue } from '../../context/ArchiveUiContext.js';
 import type { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { resolveCalendarFeedSupport, resolvePodcastFeedSupport } from '../../lib/feedSupport.js';
 import { isPluginNavRouteActive } from '../../lib/pluginNav.js';
@@ -73,7 +73,7 @@ export function resolveOverflowNavSection(
 
 export function hasActiveTopBarOverlay(params: {
   menus: ReturnType<typeof useTopBarMenuState>;
-  ui: ReturnType<typeof useArchiveUi>;
+  ui: Pick<ArchiveUiStateValue, 'searchOpen' | 'sourceReader' | 'sourceInspector'>;
   onboarding: ReturnType<typeof useOptionalOnboarding>;
 }): boolean {
   const { menus, ui, onboarding } = params;

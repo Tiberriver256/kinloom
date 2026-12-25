@@ -310,6 +310,23 @@ export function mapLinkedNarrativeRow(row: RawDbLinkedNarrativeRow): LinkedNarra
   };
 }
 
+export interface RawDbActiveKinshipEdgeRow {
+  from_person_id: string;
+  to_person_id: string;
+  relation: string;
+}
+
+export function parseDbActiveKinshipEdgeRow(raw: unknown): RawDbActiveKinshipEdgeRow {
+  if (!isRecord(raw)) {
+    throw new Error('Expected D1 active kinship edge row object.');
+  }
+  return {
+    from_person_id: expectString(raw, 'from_person_id'),
+    to_person_id: expectString(raw, 'to_person_id'),
+    relation: expectString(raw, 'relation'),
+  };
+}
+
 export function parseDbKinshipRow(raw: unknown): RawDbKinshipRow {
   if (!isRecord(raw)) {
     throw new Error('Expected D1 kinship row object.');
@@ -625,6 +642,23 @@ export function mapEntityRow(row: RawDbEntityRow): StoredEntityRow {
     has_primary_source: row.has_primary_source !== 0,
     deleted_at: row.deleted_at,
     updated_at: row.updated_at,
+  };
+}
+
+export function mapActiveKinshipEdgeRow(row: RawDbActiveKinshipEdgeRow): KinshipEdge {
+  if (
+    row.from_person_id.length === 0 ||
+    row.to_person_id.length === 0 ||
+    (row.relation !== 'parent' && row.relation !== 'child' && row.relation !== 'spouse')
+  ) {
+    throw new Error(
+      `Invalid active kinship edge row (${row.from_person_id}, ${row.to_person_id}, ${row.relation}).`
+    );
+  }
+  return {
+    from: row.from_person_id,
+    to: row.to_person_id,
+    relation: row.relation,
   };
 }
 
