@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
-import { useOptionalArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useOptionalArchiveUiActions } from '../../context/ArchiveUiContext.js';
 import {
   AuthRedirectNoticeBanner,
   InviteViewerBanner,
@@ -55,8 +55,8 @@ function deriveBannerVisibility(
  */
 export const AuthStatusBanner: React.FC = () => {
   const { session, authProviders } = useArchiveData();
-  const archiveUi = useOptionalArchiveUi();
-  const setInviteBannerVisible = archiveUi?.setInviteBannerVisible;
+  const archiveUiActions = useOptionalArchiveUiActions();
+  const setInviteBannerVisible = archiveUiActions?.setInviteBannerVisible;
   const [signInOpen, setSignInOpen] = useState(false);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [urlAuthError, setUrlAuthError] = useState<AuthUrlError | null>(null);
