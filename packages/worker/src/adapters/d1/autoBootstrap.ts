@@ -10,6 +10,11 @@ import {
   parsePortraitMediaLinksMetaRow,
 } from './portraitMediaLinks.js';
 import {
+  parseReadingSourceLinksMetaRow,
+  READING_SOURCE_LINKS_INIT_META_SQL,
+  READING_SOURCE_LINKS_META_SQL,
+} from './readingSourceLinks.js';
+import {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   SITE_RUNTIME_CONFIG_DDL,
 } from './runtimeConfigStore.js';
@@ -19,12 +24,13 @@ const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
 const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
 const verifiedMediaUrlReferencesSchemaDbs = new WeakSet<D1Database>();
 const verifiedPortraitMediaLinksSchemaDbs = new WeakSet<D1Database>();
+const verifiedReadingSourceLinksSchemaDbs = new WeakSet<D1Database>();
 const verifiedDiscussionsAndViewerRoleSchemaDbs = new WeakSet<D1Database>();
 
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0021_revisions_change_kind_index.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0022_reading_source_links.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -440,6 +446,23 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     updated_at TEXT NOT NULL,
     entity_cursor_id TEXT
   )`,
+  // 0022_reading_source_links.sql
+  `CREATE TABLE IF NOT EXISTS reading_source_links (
+    source_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('event', 'media', 'narrative')),
+    entity_id TEXT NOT NULL,
+    PRIMARY KEY (source_id, entity_type, entity_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_reading_source_links_entity
+    ON reading_source_links (entity_type, entity_id)`,
+  `CREATE TABLE IF NOT EXISTS reading_source_links_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL,
+    entity_cursor_type TEXT,
+    entity_cursor_id TEXT
+  )`,
 ];
 
 export interface AutoBootstrapResult {
@@ -556,6 +579,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     await ensureMediaUrlReferencesSchema(db);
     await ensureDiscussionsAndViewerRoleSchema(db);
     await ensurePortraitMediaLinksSchema(db);
+    await ensureReadingSourceLinksSchema(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
@@ -576,6 +600,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   await ensureMediaUrlReferencesSchema(db);
   await ensureDiscussionsAndViewerRoleSchema(db);
   await ensurePortraitMediaLinksSchema(db);
+  await ensureReadingSourceLinksSchema(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }
 
@@ -1078,6 +1103,63 @@ export async function ensurePortraitMediaLinksSchema(db: D1Database): Promise<bo
       setD1SchemaCapability(db, 'portraitMediaLinks', true);
     }
     verifiedPortraitMediaLinksSchemaDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const READING_SOURCE_LINKS_DDL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS reading_source_links (
+    source_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('event', 'media', 'narrative')),
+    entity_id TEXT NOT NULL,
+    PRIMARY KEY (source_id, entity_type, entity_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_reading_source_links_entity
+    ON reading_source_links (entity_type, entity_id)`,
+  `CREATE TABLE IF NOT EXISTS reading_source_links_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL,
+    entity_cursor_type TEXT,
+    entity_cursor_id TEXT
+  )`,
+];
+
+/**
+ * Idempotently ensures the `reading_source_links` tables, index, and initial meta watermark row
+ * exist for fresh bootstraps and pre-0022 upgrades.
+ */
+export async function ensureReadingSourceLinksSchema(db: D1Database): Promise<boolean> {
+  if (verifiedReadingSourceLinksSchemaDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'reading_source_links', 'reading_source_links_meta')"
+      )
+      .all<{ name?: unknown }>();
+    const names = new Set((Array.isArray(info.results) ? info.results : []).map((row) => String(row.name)));
+    if (!names.has('entities')) {
+      return false;
+    }
+    if (!names.has('reading_source_links') || !names.has('reading_source_links_meta')) {
+      for (const ddl of READING_SOURCE_LINKS_DDL) {
+        await db.prepare(ddl).run();
+      }
+    }
+    await db.prepare(READING_SOURCE_LINKS_INIT_META_SQL).bind(new Date().toISOString()).run();
+    setD1SchemaCapability(db, 'readingSourceLinksTable', true);
+    setD1SchemaCapability(db, 'readingSourceLinksMetaSeeded', true);
+    const metaRow = await db.prepare(READING_SOURCE_LINKS_META_SQL).first<unknown>();
+    const meta = parseReadingSourceLinksMetaRow(metaRow);
+    if (meta?.backfillComplete) {
+      setD1SchemaCapability(db, 'readingSourceLinks', true);
+    }
+    verifiedReadingSourceLinksSchemaDbs.add(db);
     return true;
   } catch {
     return false;

@@ -324,9 +324,10 @@ export function buildOgCacheKey(params: {
   headRev: number;
   siteConfig: KinloomSiteConfig;
   effectiveSearchParams?: URLSearchParams | undefined;
+  referenceYear?: number | undefined;
 }): string {
-  const { parsed, headRev, siteConfig, effectiveSearchParams } = params;
-  const brandHash = computeOgBrandConfigHash(siteConfig);
+  const { parsed, headRev, siteConfig, effectiveSearchParams, referenceYear } = params;
+  const brandHash = computeOgBrandConfigHash(siteConfig, referenceYear);
   const routeSegment =
     parsed.kind === 'person' || parsed.kind === 'place' || parsed.kind === 'media'
       ? `${parsed.kind}/${normalizeBoundedCacheSegment(parsed.id)}`

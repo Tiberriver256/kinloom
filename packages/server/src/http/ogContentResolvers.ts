@@ -53,6 +53,7 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
       | 'listPortraitMediaForPerson'
       | 'loadActiveEntitiesByTypes'
       | 'loadActiveSnapshot'
+      | 'loadReadingSourceLinkedEntities'
     >
   >;
 
@@ -204,8 +205,147 @@ export type ResolvedSafeStoryOg =
   | { readonly status: 'redacted' }
   | { readonly status: 'ok'; readonly story: OgStoryMetadataInput };
 
+interface CachedReadingsBundleEntry {
+  readonly bundle: ReadingsBundle;
+  readonly eventIdsBySourceId: ReadonlyMap<string, readonly string[]>;
+  readonly etag: string | null;
+  readonly lastModified: string | null;
+  readonly expiresAtMs: number | null;
+}
+
+const READINGS_BUNDLE_FALLBACK_TTL_MS = 30_000;
+const MAX_READINGS_BUNDLE_ORIGINS_PER_HANDLER = 16;
+
+// Synchronous isolate value cache keyed by AssetHandler identity and origin (never stores Promises).
+const readingsBundleOgCaches = new WeakMap<AssetHandler, Map<string, CachedReadingsBundleEntry>>();
+
+function buildEventIdsBySourceId(bundle: ReadingsBundle): ReadonlyMap<string, readonly string[]> {
+  const bySourceId = new Map<string, string[]>();
+  for (const [eventId, sourcePages] of Object.entries(bundle.event_page_map)) {
+    if (!sourcePages) {
+      continue;
+    }
+    for (const sourceId of Object.keys(sourcePages)) {
+      let eventIds = bySourceId.get(sourceId);
+      if (!eventIds) {
+        eventIds = [];
+        bySourceId.set(sourceId, eventIds);
+      }
+      eventIds.push(eventId);
+    }
+  }
+  return bySourceId;
+}
+
+function getReadingsBundleOriginMap(assetHandler: AssetHandler): Map<string, CachedReadingsBundleEntry> {
+  let originMap = readingsBundleOgCaches.get(assetHandler);
+  if (!originMap) {
+    originMap = new Map<string, CachedReadingsBundleEntry>();
+    readingsBundleOgCaches.set(assetHandler, originMap);
+  }
+  return originMap;
+}
+
+function setCachedReadingsBundleEntry(
+  assetHandler: AssetHandler,
+  origin: string,
+  entry: CachedReadingsBundleEntry
+): void {
+  const originMap = getReadingsBundleOriginMap(assetHandler);
+  if (!originMap.has(origin) && originMap.size >= MAX_READINGS_BUNDLE_ORIGINS_PER_HANDLER) {
+    const oldestKey = originMap.keys().next().value;
+    if (oldestKey !== undefined) {
+      originMap.delete(oldestKey);
+    }
+  }
+  originMap.set(origin, entry);
+}
+
+function deleteCachedReadingsBundleEntry(assetHandler: AssetHandler, origin: string): void {
+  readingsBundleOgCaches.get(assetHandler)?.delete(origin);
+}
+
+async function loadCachedReadingsBundleForOg(params: {
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly origin: string;
+}): Promise<{
+  readonly bundle: ReadingsBundle;
+  readonly eventIdsBySourceId: ReadonlyMap<string, readonly string[]>;
+} | null> {
+  const { assetHandler, origin } = params;
+  if (!assetHandler) {
+    return null;
+  }
+
+  const cached = readingsBundleOgCaches.get(assetHandler)?.get(origin);
+  if (cached) {
+    const hasValidator = cached.etag !== null || cached.lastModified !== null;
+    if (!hasValidator && cached.expiresAtMs !== null && Date.now() < cached.expiresAtMs) {
+      return { bundle: cached.bundle, eventIdsBySourceId: cached.eventIdsBySourceId };
+    }
+  }
+
+  try {
+    const readingsUrl = new URL('/data/readings.json', origin);
+    const headers = new Headers();
+    if (cached?.etag) {
+      headers.set('if-none-match', cached.etag);
+    } else if (cached?.lastModified) {
+      headers.set('if-modified-since', cached.lastModified);
+    }
+
+    const response = await assetHandler.fetch(
+      new Request(readingsUrl.toString(), { method: 'GET', headers })
+    );
+    if (response.status === 304 && cached) {
+      await response.body?.cancel().catch(() => undefined);
+      return { bundle: cached.bundle, eventIdsBySourceId: cached.eventIdsBySourceId };
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      deleteCachedReadingsBundleEntry(assetHandler, origin);
+      return null;
+    }
+
+    const responseEtag = response.headers.get('etag')?.trim() || null;
+    const responseLastModified = response.headers.get('last-modified')?.trim() || null;
+    if (
+      cached &&
+      ((responseEtag !== null && cached.etag === responseEtag) ||
+        (responseEtag === null &&
+          responseLastModified !== null &&
+          cached.lastModified === responseLastModified))
+    ) {
+      await response.body?.cancel().catch(() => undefined);
+      return { bundle: cached.bundle, eventIdsBySourceId: cached.eventIdsBySourceId };
+    }
+
+    const raw: unknown = await response.json();
+    const parsed = ReadingsBundleSchema.safeParse(raw);
+    if (!parsed.success) {
+      deleteCachedReadingsBundleEntry(assetHandler, origin);
+      return null;
+    }
+
+    const eventIdsBySourceId = buildEventIdsBySourceId(parsed.data);
+    const hasValidator = responseEtag !== null || responseLastModified !== null;
+    setCachedReadingsBundleEntry(assetHandler, origin, {
+      bundle: parsed.data,
+      eventIdsBySourceId,
+      etag: responseEtag,
+      lastModified: responseLastModified,
+      expiresAtMs: hasValidator ? null : Date.now() + READINGS_BUNDLE_FALLBACK_TTL_MS,
+    });
+    return { bundle: parsed.data, eventIdsBySourceId };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Loads the compiled `data/readings.json` bundle via `assetHandler`.
+ * Reuses a synchronous isolate value cache invalidated by `ETag`/`Last-Modified` validators or a
+ * short bounded TTL when validators are absent.
  * Returns raw reading documents; callers must enforce living-person privacy checks before
  * emitting any public Open Graph metadata or cards.
  */
@@ -213,23 +353,8 @@ export async function loadReadingsBundleForOg(params: {
   readonly assetHandler?: AssetHandler | undefined;
   readonly origin: string;
 }): Promise<ReadingsBundle | null> {
-  const { assetHandler, origin } = params;
-  if (!assetHandler) {
-    return null;
-  }
-  try {
-    const readingsUrl = new URL('/data/readings.json', origin);
-    const response = await assetHandler.fetch(new Request(readingsUrl.toString(), { method: 'GET' }));
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
-      return null;
-    }
-    const raw: unknown = await response.json();
-    const parsed = ReadingsBundleSchema.safeParse(raw);
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
+  const loaded = await loadCachedReadingsBundleForOg(params);
+  return loaded ? loaded.bundle : null;
 }
 
 export type ResolvedSafeReadingOg =
@@ -257,10 +382,11 @@ export async function resolveSafeReadingDocumentForOg(params: {
     return { status: 'missing' };
   }
 
-  const readings = await loadReadingsBundleForOg({ assetHandler, origin });
-  if (!readings) {
+  const loadedReadings = await loadCachedReadingsBundleForOg({ assetHandler, origin });
+  if (!loadedReadings) {
     return { status: 'missing' };
   }
+  const readings = loadedReadings.bundle;
 
   const doc = readings.documents[safeSourceId];
   if (!doc || doc.pages.length === 0) {
@@ -290,24 +416,37 @@ export async function resolveSafeReadingDocumentForOg(params: {
   const effectiveRefYear = referenceYear ?? siteConfig.privacy.referenceYear ?? 0;
 
   if (livingIds.size > 0) {
-    const loaded =
-      typeof entityStore.loadActiveEntitiesByTypes === 'function'
-        ? await entityStore.loadActiveEntitiesByTypes(['event', 'media', 'narrative'])
-        : typeof entityStore.loadActiveSnapshot === 'function'
-          ? await entityStore.loadActiveSnapshot()
-          : null;
-    if (!loaded) {
-      return { status: 'redacted' };
-    }
+    const mappedEventIdList = loadedReadings.eventIdsBySourceId.get(doc.source_id) ?? [];
+    const mappedEventIds = new Set<string>(mappedEventIdList);
 
-    const mappedEventIds = new Set<string>();
-    for (const [eventId, sourcePages] of Object.entries(readings.event_page_map)) {
-      if (sourcePages && Object.prototype.hasOwnProperty.call(sourcePages, doc.source_id)) {
-        mappedEventIds.add(eventId);
+    let candidateEntities: readonly {
+      readonly entity_type: string;
+      readonly entity_id: string;
+      readonly data: Record<string, unknown>;
+      readonly deleted_at: string | null;
+    }[];
+
+    if (typeof entityStore.loadReadingSourceLinkedEntities === 'function') {
+      const targeted = await entityStore.loadReadingSourceLinkedEntities(doc.source_id, mappedEventIdList);
+      if (targeted.has_malformed_active_event) {
+        // Fail closed on malformed active event rows when living people exist.
+        return { status: 'redacted' };
       }
+      candidateEntities = targeted.entities;
+    } else {
+      const loaded =
+        typeof entityStore.loadActiveEntitiesByTypes === 'function'
+          ? await entityStore.loadActiveEntitiesByTypes(['event', 'media', 'narrative'])
+          : typeof entityStore.loadActiveSnapshot === 'function'
+            ? await entityStore.loadActiveSnapshot()
+            : null;
+      if (!loaded) {
+        return { status: 'redacted' };
+      }
+      candidateEntities = loaded.entities;
     }
 
-    for (const row of loaded.entities) {
+    for (const row of candidateEntities) {
       if (row.deleted_at !== null) {
         continue;
       }

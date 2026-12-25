@@ -516,6 +516,11 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
           `UPDATE portrait_media_links_meta SET backfill_complete = 0, entity_cursor_id = NULL WHERE id = 1`
         )
         .run();
+      await db
+        .prepare(
+          `UPDATE reading_source_links_meta SET backfill_complete = 0, entity_cursor_type = NULL, entity_cursor_id = NULL WHERE id = 1`
+        )
+        .run();
 
       // Use a fresh wrapper object for D1Database so schema capabilities start fresh as on a new isolate deploy
       const isolateDb: D1Database = {
@@ -574,6 +579,21 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
         .first<{ backfill_complete: number; entity_cursor_id: string | null }>();
       expect(portraitMeta).toEqual({
         backfill_complete: 1,
+        entity_cursor_id: null,
+      });
+
+      const readingSourceMeta = await db
+        .prepare(
+          'SELECT backfill_complete, entity_cursor_type, entity_cursor_id FROM reading_source_links_meta WHERE id = 1'
+        )
+        .first<{
+          backfill_complete: number;
+          entity_cursor_type: string | null;
+          entity_cursor_id: string | null;
+        }>();
+      expect(readingSourceMeta).toEqual({
+        backfill_complete: 1,
+        entity_cursor_type: null,
         entity_cursor_id: null,
       });
 

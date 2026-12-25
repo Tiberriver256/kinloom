@@ -38,12 +38,19 @@ export function normalizeBoundedCacheSegment(raw: string): string {
   return `h-${fnv1aHex64(raw)}`;
 }
 
-export function computeOgBrandConfigHash(siteConfig: KinloomSiteConfig): string {
+export function computeOgBrandConfigHash(
+  siteConfig: KinloomSiteConfig,
+  referenceYear?: number | undefined
+): string {
+  const effectivePrivacy =
+    referenceYear !== undefined && referenceYear !== siteConfig.privacy.referenceYear
+      ? { ...siteConfig.privacy, referenceYear }
+      : siteConfig.privacy;
   const input = JSON.stringify({
     site: siteConfig.site,
     theme: siteConfig.theme,
     brand: siteConfig.brand,
-    privacy: siteConfig.privacy,
+    privacy: effectivePrivacy,
   });
   let hash = 0x811c9dc5;
   for (let i = 0; i < input.length; i += 1) {
