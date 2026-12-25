@@ -1139,4 +1139,257 @@ describe('layeredChannels behavioral branch coverage', () => {
     expect(resFallback.graph.layers[0]).toHaveLength(2);
     expect(resFallback.graph.layers[1]).toHaveLength(2);
   });
+
+  it('filters crossing-free nodes and uses bounded-window sifting on 25-to-80-item layers', () => {
+    const makeEdge = (
+      sourceId: string,
+      targetId: string,
+      sourceLayer: number,
+      targetLayer: number,
+      sourcePortNorm = 0,
+      targetPortNorm = 0
+    ) => ({
+      sourceId,
+      targetId,
+      sourceLayer,
+      targetLayer,
+      sourcePortOffsetX: 10,
+      targetPortOffsetX: 10,
+      sourcePortNorm,
+      targetPortNorm,
+      isInnerSegment: false,
+      isDirect: true,
+    });
+
+    const countGraphCrossingsRef = (graph: LayeredGraph): number => {
+      const posById = new Map<string, number>();
+      for (const layer of graph.layers) {
+        for (let r = 0; r < layer.length; r += 1) {
+          posById.set(layer[r]!.id, r);
+        }
+      }
+      let total = 0;
+      for (let l = 0; l < graph.layers.length - 1; l += 1) {
+        const bandEdges = graph.edges.filter((e) => e.sourceLayer === l && e.targetLayer === l + 1);
+        for (let i = 0; i < bandEdges.length; i += 1) {
+          const ea = bandEdges[i]!;
+          const sa = (posById.get(ea.sourceId) ?? 0) + ea.sourcePortNorm;
+          const ta = (posById.get(ea.targetId) ?? 0) + ea.targetPortNorm;
+          for (let j = i + 1; j < bandEdges.length; j += 1) {
+            const eb = bandEdges[j]!;
+            const sb = (posById.get(eb.sourceId) ?? 0) + eb.sourcePortNorm;
+            const tb = (posById.get(eb.targetId) ?? 0) + eb.targetPortNorm;
+            if ((sa < sb - 1e-6 && ta > tb + 1e-6) || (sb < sa - 1e-6 && tb > ta + 1e-6)) {
+              total += 1;
+            }
+          }
+        }
+      }
+      return total;
+    };
+
+    // Helper: builds a 2-layer graph of width `k` with an irreducible K_{3,3} block on indices 0..2
+    // and strictly monotonic crossing-free edges on indices 3..k-1.
+    const buildMixedWidthGraph = (k: number): LayeredGraph => {
+      const top = Array.from({ length: k }, (_, i) => makeDummyLayerItem(`t${k}_${i}`, 0));
+      const bot = Array.from({ length: k }, (_, i) => makeDummyLayerItem(`b${k}_${i}`, 1));
+      const edges = [];
+      for (let a = 0; a < 3; a += 1) {
+        for (let b = 0; b < 3; b += 1) {
+          edges.push(makeEdge(`t${k}_${a}`, `b${k}_${b}`, 0, 1));
+        }
+      }
+      for (let i = 3; i < k; i += 1) {
+        edges.push(makeEdge(`t${k}_${i}`, `b${k}_${i}`, 0, 1));
+      }
+      return {
+        layers: [top, bot],
+        edges,
+        dummyChainsByEdgeKey: new Map(),
+        portsByUnitId: new Map(),
+      };
+    };
+
+    // 1. Small layer (k = 24): uses full delta-matrix sifting (only for marked nodes), skips crossing-free nodes.
+    const g24 = buildMixedWidthGraph(24);
+    const res24 = minimizeLayeredCrossingsWithStats(g24);
+    const res24Repeat = minimizeLayeredCrossings(g24);
+    expect(res24.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
+      res24Repeat.layers.map((l) => l.map((i) => i.id))
+    );
+    expect(res24.stats.siftFullMatrixCalls).toBeGreaterThan(0);
+    expect(res24.stats.siftBoundedWindowCalls).toBe(0);
+    expect(res24.stats.siftNodesSkippedCrossingFree).toBeGreaterThan(0);
+    expect(countGraphCrossingsRef(res24.graph)).toBeLessThanOrEqual(countGraphCrossingsRef(g24));
+    // Verify crossing-free nodes 3..23 stay in monotonic order without unnecessary sifting moves.
+    const top24Ids = res24.graph.layers[0]!.map((i) => i.id);
+    for (let i = 3; i < 23; i += 1) {
+      expect(top24Ids.indexOf(`t24_${i}`)).toBeLessThan(top24Ids.indexOf(`t24_${i + 1}`));
+    }
+
+    // 2. Medium and wide layers (k = 25, 40, 60, 80, 84): MUST use bounded-window sifting, NEVER full quadratic matrix.
+    for (const k of [25, 40, 60, 80, 84]) {
+      const gk = buildMixedWidthGraph(k);
+      const resK = minimizeLayeredCrossingsWithStats(gk);
+      const resKRepeat = minimizeLayeredCrossings(gk);
+      expect(resK.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
+        resKRepeat.layers.map((l) => l.map((i) => i.id))
+      );
+      expect(resK.stats.siftBoundedWindowCalls).toBeGreaterThan(0);
+      expect(resK.stats.siftFullMatrixCalls).toBe(0);
+      expect(resK.stats.siftNodesSkippedCrossingFree).toBeGreaterThan(0);
+      expect(countGraphCrossingsRef(resK.graph)).toBeLessThanOrEqual(countGraphCrossingsRef(gk));
+      // Crossing-free tail nodes must remain ordered without unnecessary sifting moves.
+      const topIds = resK.graph.layers[0]!.map((i) => i.id);
+      for (let i = 3; i < k - 1; i += 1) {
+        expect(topIds.indexOf(`t${k}_${i}`)).toBeLessThan(topIds.indexOf(`t${k}_${i + 1}`));
+      }
+    }
+  });
+
+  it('polishes only affected layers locally across boundary layers, empty neighbors, and small vs large graphs', () => {
+    const footprint = (_m: ArchivalTreeModel, unit: TreeFamilyUnit) => ({
+      width: unit.orderedMemberIds.length * 196,
+      memberOffsetX: 0,
+    });
+
+    // 1. Large graph (totalItems = 150 > 120): 6 layers x 25 units, flip couple on layer 2.
+    //    Unaffected layers (0, 4, 5) must preserve exact order and membership.
+    const largeGens: { units: TreeFamilyUnit[] }[] = [];
+    const largeUnions: Array<{
+      id: string;
+      primaryPartnerId: string;
+      secondaryPartnerId?: string;
+      marriageOrder: number;
+      partnerIds: string[];
+      visibleChildIds: string[];
+      isDirect: boolean;
+    }> = [];
+    const largeUnitsById = new Map<string, TreeFamilyUnit>();
+
+    for (let g = 0; g < 6; g += 1) {
+      const units: TreeFamilyUnit[] = [];
+      for (let i = 0; i < 25; i += 1) {
+        const id = `lu_${g}_${i}`;
+        const isCouple = g === 2 && i === 0;
+        const members = isCouple ? ['lc_right', 'lc_left'] : [`lp_${g}_${i}`];
+        const unionId = `lun_${g}_${i}`;
+        const unit = {
+          id,
+          orderedMemberIds: members,
+          unionIds: g < 5 ? [unionId] : [],
+        } as unknown as TreeFamilyUnit;
+        units.push(unit);
+        largeUnitsById.set(id, unit);
+        if (g < 5) {
+          const children =
+            g === 1 && i === 0
+              ? ['lc_left']
+              : g === 1 && i === 1
+                ? ['lc_right']
+                : g === 1 && i === 2
+                  ? ['lp_2_2']
+                  : [`lp_${g + 1}_${i}`];
+          largeUnions.push({
+            id: unionId,
+            primaryPartnerId: members[0]!,
+            ...(members[1] ? { secondaryPartnerId: members[1] } : {}),
+            marriageOrder: 0,
+            partnerIds: members,
+            visibleChildIds: children,
+            isDirect: true,
+          });
+        }
+      }
+      largeGens.push({ units });
+    }
+    const largeModel = {
+      generations: largeGens,
+      unions: largeUnions,
+      directPersonIds: new Set<string>(),
+      unionsById: new Map(largeUnions.map((u) => [u.id, u])),
+      unitsById: largeUnitsById,
+    } as unknown as ArchivalTreeModel;
+
+    const largeRaw = buildLayeredGraphWithDummyChannels(largeModel, footprint);
+    const largeOriented = orientCouplesTowardParents(largeModel, largeRaw);
+    expect(largeOriented.flippedCount).toBe(1);
+    const largePolishedA = applyOrientedCouplesAndPolish(
+      largeOriented.model,
+      largeRaw,
+      largeOriented.flippedUnitIds,
+      footprint
+    );
+    const largePolishedB = applyOrientedCouplesAndPolish(
+      largeOriented.model,
+      largeRaw,
+      largeOriented.flippedUnitIds,
+      footprint
+    );
+    expect(largePolishedA.layers.map((l) => l.map((i) => i.id))).toEqual(
+      largePolishedB.layers.map((l) => l.map((i) => i.id))
+    );
+    // Unaffected layers 0, 4, 5 must keep exact original item IDs in exact order.
+    for (const unaffectedIdx of [0, 4, 5]) {
+      expect(largePolishedA.layers[unaffectedIdx]!.map((i) => i.id)).toEqual(
+        largeRaw.layers[unaffectedIdx]!.map((i) => i.id)
+      );
+    }
+    const flippedCouple = largePolishedA.layers[2]!.find((i) => i.id === 'lu_2_0');
+    expect(flippedCouple?.kind).toBe('unit');
+    if (flippedCouple?.kind === 'unit') {
+      expect(flippedCouple.unit.orderedMemberIds).toEqual(['lc_left', 'lc_right']);
+    }
+
+    // 2. Small graph (totalItems <= 120) with boundary affected layer (numLayers - 1) and an empty neighbor layer.
+    const pA = { id: 'bp_a', orderedMemberIds: ['bp_a'], unionIds: ['bu_a'] } as unknown as TreeFamilyUnit;
+    const pB = { id: 'bp_b', orderedMemberIds: ['bp_b'], unionIds: ['bu_b'] } as unknown as TreeFamilyUnit;
+    const botCouple = {
+      id: 'b_couple',
+      orderedMemberIds: ['bc_right', 'bc_left'],
+      unionIds: [],
+    } as unknown as TreeFamilyUnit;
+    const botOther = {
+      id: 'b_other',
+      orderedMemberIds: ['bo_1'],
+      unionIds: [],
+    } as unknown as TreeFamilyUnit;
+    const smallUnions = [
+      {
+        id: 'bu_a',
+        primaryPartnerId: 'bp_a',
+        marriageOrder: 0,
+        partnerIds: ['bp_a'],
+        visibleChildIds: ['bc_left', 'bo_1'],
+        isDirect: true,
+      },
+      {
+        id: 'bu_b',
+        primaryPartnerId: 'bp_b',
+        marriageOrder: 0,
+        partnerIds: ['bp_b'],
+        visibleChildIds: ['bc_right'],
+        isDirect: true,
+      },
+    ];
+    const smallModel = {
+      generations: [{ units: [] }, { units: [pA, pB] }, { units: [botOther, botCouple] }],
+      unions: smallUnions,
+      directPersonIds: new Set(['bc_left', 'bc_right']),
+      unionsById: new Map(smallUnions.map((u) => [u.id, u])),
+      unitsById: new Map([pA, pB, botCouple, botOther].map((u) => [u.id, u])),
+    } as unknown as ArchivalTreeModel;
+
+    const smallRaw = buildLayeredGraphWithDummyChannels(smallModel, footprint);
+    const smallOriented = orientCouplesTowardParents(smallModel, smallRaw);
+    expect(smallOriented.flippedCount).toBe(1);
+    const smallPolished = applyOrientedCouplesAndPolish(
+      smallOriented.model,
+      smallRaw,
+      smallOriented.flippedUnitIds,
+      footprint
+    );
+    expect(smallPolished.layers[0]).toHaveLength(0);
+    expect(smallPolished.layers[2]!.map((i) => i.id).toSorted()).toEqual(['b_couple', 'b_other']);
+  });
 });
