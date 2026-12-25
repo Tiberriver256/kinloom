@@ -1,6 +1,7 @@
 import {
   type AssetHandler,
   buildCanonicalRouteUrl,
+  buildReadingDocumentPath,
   buildRouteJsonLd,
   buildWebSiteJsonLd,
   type CallerPrincipal,
@@ -14,6 +15,7 @@ import {
   type KinloomSiteConfig,
   LIGHTBOX_CALLOUT_QUERY_PARAM,
   LIGHTBOX_ITEM_QUERY_PARAM,
+  type OgAudioEpisodeMetadataInput,
   type OgBookMetadataInput,
   type OgKinshipMetadataInput,
   type OgMediaMetadataInput,
@@ -23,7 +25,9 @@ import {
   type OgStoryMetadataInput,
   type Place,
   type PodcastEpisode,
+  parseReadingDocumentRoute,
   type RawPerson,
+  READING_ROUTE_PREFIX,
   type RevisionId,
   type RouteOgMetadata,
   renderJsonLdScriptTag,
@@ -31,6 +35,7 @@ import {
   resolveRouteOgMetadata,
   resolveSeoCanonicalOrigin,
   type SeoBookJsonLdInput,
+  type SeoReadingDocumentJsonLdInput,
   type SeoRecipeJsonLdInput,
   type SeoStoryJsonLdInput,
 } from '@kinloom/core';
@@ -41,8 +46,10 @@ import {
   lookupOgPlaceEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafeAudioEpisodeForOg,
   resolveSafeReadingDocumentForOg,
   resolveSafeStoryForOg,
+  sanitizeOgAudioTimestamp,
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
   sanitizeOgBranchValue,
@@ -453,25 +460,53 @@ export function parseOgHtmlRoute(
     };
   }
   if (clean === '/podcast') {
-    return { kind: 'podcast' };
+    const audio = sanitizeOgQueryValue(searchParams?.get('audio'));
+    const t = audio ? sanitizeOgAudioTimestamp(searchParams?.get('t')) : undefined;
+    return {
+      kind: 'podcast',
+      ...(audio ? { audio } : {}),
+      ...(t !== undefined ? { t } : {}),
+    };
   }
 
   const segments = clean.split('/').filter(Boolean);
+  if (segments.length === 2 && segments[0] === 'evidence' && segments[1]) {
+    const parsedReading = parseReadingDocumentRoute(clean, searchParams);
+    if (!parsedReading || parsedReading.source !== 'path') {
+      return null;
+    }
+    return {
+      kind: 'evidence',
+      read: parsedReading.sourceId,
+      ...(parsedReading.page !== undefined ? { page: parsedReading.page } : {}),
+    };
+  }
   if (segments.length === 2 && segments[0] === 'person' && segments[1]) {
     const item = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
     const callout = item ? sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM)) : undefined;
+    const audio = sanitizeOgQueryValue(searchParams?.get('audio'));
+    const t = audio ? sanitizeOgAudioTimestamp(searchParams?.get('t')) : undefined;
     return {
       kind: 'person',
       id: safeDecodeSegment(segments[1]),
       ...(item ? { item } : {}),
       ...(callout ? { callout } : {}),
+      ...(audio ? { audio } : {}),
+      ...(t !== undefined ? { t } : {}),
     };
   }
   if (segments.length === 2 && segments[0] === 'place' && segments[1]) {
     return { kind: 'place', id: safeDecodeSegment(segments[1]) };
   }
   if (segments.length === 2 && segments[0] === 'stories' && segments[1]) {
-    return { kind: 'story', slug: safeDecodeSegment(segments[1]) };
+    const audio = sanitizeOgQueryValue(searchParams?.get('audio'));
+    const t = audio ? sanitizeOgAudioTimestamp(searchParams?.get('t')) : undefined;
+    return {
+      kind: 'story',
+      slug: safeDecodeSegment(segments[1]),
+      ...(audio ? { audio } : {}),
+      ...(t !== undefined ? { t } : {}),
+    };
   }
   if (segments.length === 2 && segments[0] === 'recipes' && segments[1]) {
     const item = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
@@ -499,6 +534,7 @@ function buildCanonicalQueryString(
     readonly calloutResolved?: boolean;
     readonly evidenceTab?: string | undefined;
     readonly readingResolved?: boolean;
+    readonly audioResolved?: boolean;
   }
 ): string {
   const params = new URLSearchParams();
@@ -548,6 +584,19 @@ function buildCanonicalQueryString(
         params.set(LIGHTBOX_CALLOUT_QUERY_PARAM, route.callout);
       }
     }
+    if (!redacted && route.kind === 'person' && route.audio && resolvedFlags?.audioResolved !== false) {
+      params.set('audio', route.audio);
+      if (route.t !== undefined) {
+        params.set('t', String(route.t));
+      }
+    }
+  } else if (route.kind === 'podcast' || route.kind === 'story') {
+    if (!redacted && route.audio && resolvedFlags?.audioResolved !== false) {
+      params.set('audio', route.audio);
+      if (route.t !== undefined) {
+        params.set('t', String(route.t));
+      }
+    }
   } else if (route.kind === 'media') {
     if (resolvedFlags?.evidenceTab) {
       params.set('tab', resolvedFlags.evidenceTab);
@@ -564,6 +613,44 @@ function buildCanonicalQueryString(
   }
   const qs = params.toString();
   return qs ? `?${qs}` : '';
+}
+
+function buildCanonicalUrlForRoute(params: {
+  readonly canonicalOrigin: string;
+  readonly pathname: string;
+  readonly route: OgRouteDescriptor;
+  readonly redacted: boolean;
+  readonly resolvedFlags?: {
+    readonly focusResolved?: boolean;
+    readonly mapPersonResolved?: boolean;
+    readonly mapPlaceResolved?: boolean;
+    readonly kinshipResolved?: boolean;
+    readonly itemResolved?: boolean;
+    readonly calloutResolved?: boolean;
+    readonly evidenceTab?: string | undefined;
+    readonly readingResolved?: boolean;
+    readonly readingSourceId?: string | undefined;
+    readonly audioResolved?: boolean;
+  };
+}): string {
+  const { canonicalOrigin, pathname, route, redacted, resolvedFlags } = params;
+  if (route.kind === 'evidence' && route.read) {
+    if (!redacted && resolvedFlags?.readingResolved !== false) {
+      const sourceId = resolvedFlags?.readingSourceId ?? route.read;
+      const readingPath = buildReadingDocumentPath({
+        sourceId,
+        ...(route.page !== undefined ? { page: route.page } : {}),
+      });
+      const queryIndex = readingPath.indexOf('?');
+      const pathPart = queryIndex >= 0 ? readingPath.slice(0, queryIndex) : readingPath;
+      const queryPart = queryIndex >= 0 ? readingPath.slice(queryIndex) : '';
+      return `${buildCanonicalRouteUrl(canonicalOrigin, pathPart)}${queryPart}`;
+    }
+    const fallbackQuery = buildCanonicalQueryString(route, true, resolvedFlags);
+    return `${buildCanonicalRouteUrl(canonicalOrigin, READING_ROUTE_PREFIX)}${fallbackQuery}`;
+  }
+  const canonicalQuery = buildCanonicalQueryString(route, redacted, resolvedFlags);
+  return `${buildCanonicalRouteUrl(canonicalOrigin, pathname)}${canonicalQuery}`;
 }
 
 export interface RssFeedDiscoveryLink {
@@ -907,24 +994,32 @@ export async function resolveRouteHeadTagsBlock(params: {
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             media: resolved.media ?? null,
+            audioEpisode: resolved.audioEpisode ?? null,
             readingDocument: resolved.readingDocument ?? null,
             book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
             const ogKey = await signOgPreviewKey(resolved.target, sessionSecret);
-            const canonicalQuery = buildCanonicalQueryString(resolved.target, metadata.redacted, {
-              focusResolved: Boolean(resolved.focusPerson),
-              mapPersonResolved: Boolean(resolved.person),
-              mapPlaceResolved: Boolean(resolved.place),
-              kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
-              evidenceTab:
-                nextUrl.pathname === '/evidence'
-                  ? sanitizeOgEvidenceTab(nextUrl.searchParams.get('tab'))
-                  : undefined,
-              readingResolved: Boolean(resolved.readingDocument),
+            const canonicalBase = buildCanonicalUrlForRoute({
+              canonicalOrigin,
+              pathname: nextUrl.pathname,
+              route: resolved.target,
+              redacted: metadata.redacted,
+              resolvedFlags: {
+                focusResolved: Boolean(resolved.focusPerson),
+                mapPersonResolved: Boolean(resolved.person),
+                mapPlaceResolved: Boolean(resolved.place),
+                kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
+                evidenceTab:
+                  nextUrl.pathname === '/evidence'
+                    ? sanitizeOgEvidenceTab(nextUrl.searchParams.get('tab'))
+                    : undefined,
+                readingResolved: Boolean(resolved.readingDocument),
+                readingSourceId: resolved.readingDocument?.sourceId,
+                audioResolved: Boolean(resolved.audioEpisode),
+              },
             });
-            const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, nextUrl.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
               metadata,
               siteName: spec.siteName,
@@ -1005,21 +1100,29 @@ export async function resolveRouteHeadTagsBlock(params: {
             story: resolved.story ?? null,
             recipe: resolved.recipe ?? null,
             media: resolved.media ?? null,
+            audioEpisode: resolved.audioEpisode ?? null,
             readingDocument: resolved.readingDocument ?? null,
             book: resolved.book ?? null,
             ...(refYear !== undefined ? { referenceYear: refYear } : {}),
           });
           if (!metadata.redacted) {
-            const canonicalQuery = buildCanonicalQueryString(resolved.target, metadata.redacted, {
-              focusResolved: Boolean(resolved.focusPerson),
-              mapPersonResolved: Boolean(resolved.person),
-              mapPlaceResolved: Boolean(resolved.place),
-              kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
-              evidenceTab:
-                cleanPath === '/evidence' ? sanitizeOgEvidenceTab(url.searchParams.get('tab')) : undefined,
-              readingResolved: Boolean(resolved.readingDocument),
+            const canonicalBase = buildCanonicalUrlForRoute({
+              canonicalOrigin,
+              pathname: url.pathname,
+              route: resolved.target,
+              redacted: metadata.redacted,
+              resolvedFlags: {
+                focusResolved: Boolean(resolved.focusPerson),
+                mapPersonResolved: Boolean(resolved.person),
+                mapPlaceResolved: Boolean(resolved.place),
+                kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
+                evidenceTab:
+                  cleanPath === '/evidence' ? sanitizeOgEvidenceTab(url.searchParams.get('tab')) : undefined,
+                readingResolved: Boolean(resolved.readingDocument),
+                readingSourceId: resolved.readingDocument?.sourceId,
+                audioResolved: Boolean(resolved.audioEpisode),
+              },
             });
-            const canonicalBase = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
             return renderRouteOgHeadTags({
               metadata,
               siteName: spec.siteName,
@@ -1086,6 +1189,8 @@ export async function resolveRouteHeadTagsBlock(params: {
   let recipeJsonLd: SeoRecipeJsonLdInput | null = null;
   let media: OgMediaMetadataInput | null = null;
   let mediaRedacted = false;
+  let audioEpisode: OgAudioEpisodeMetadataInput | null = null;
+  let audioEpisodeRedacted = false;
   let resolvedCalloutKey: string | undefined;
   let readingDocument: OgReadingDocumentMetadataInput | null = null;
   let readingRedacted = false;
@@ -1286,6 +1391,27 @@ export async function resolveRouteHeadTagsBlock(params: {
     }
   }
 
+  if ((route.kind === 'podcast' || route.kind === 'person' || route.kind === 'story') && route.audio) {
+    const parentRedacted =
+      route.kind === 'person' && Boolean(person && isOgPersonRedacted(person, siteConfig.privacy, refYear));
+    if (parentRedacted) {
+      audioEpisodeRedacted = true;
+    } else {
+      const resolvedAudio = await resolveSafeAudioEpisodeForOg({
+        audioParam: route.audio,
+        tParam: route.t,
+        entityStore,
+        siteConfig,
+        referenceYear: refYear,
+      });
+      if (resolvedAudio.status === 'redacted') {
+        audioEpisodeRedacted = true;
+      } else if (resolvedAudio.status === 'ok') {
+        audioEpisode = resolvedAudio.episode;
+      }
+    }
+  }
+
   const normalizedRoute: OgRouteDescriptor =
     media &&
     (effectiveRoute.kind === 'person' ||
@@ -1296,7 +1422,18 @@ export async function resolveRouteHeadTagsBlock(params: {
           item: media.id,
           ...(resolvedCalloutKey ? { callout: resolvedCalloutKey } : { callout: undefined }),
         }
-      : effectiveRoute;
+      : audioEpisode &&
+          (effectiveRoute.kind === 'podcast' ||
+            effectiveRoute.kind === 'person' ||
+            effectiveRoute.kind === 'story')
+        ? {
+            ...effectiveRoute,
+            audio: audioEpisode.slug,
+            ...(typeof audioEpisode.startSeconds === 'number'
+              ? { t: audioEpisode.startSeconds }
+              : { t: undefined }),
+          }
+        : effectiveRoute;
 
   const metadata = resolveRouteOgMetadata({
     siteConfig,
@@ -1311,22 +1448,44 @@ export async function resolveRouteHeadTagsBlock(params: {
     recipe,
     media,
     mediaRedacted,
+    audioEpisode,
+    audioEpisodeRedacted,
     readingDocument,
     book,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
   });
 
-  const canonicalQuery = buildCanonicalQueryString(effectiveRoute, metadata.redacted || readingRedacted, {
-    focusResolved: Boolean(focusPerson),
-    mapPersonResolved: Boolean(person),
-    mapPlaceResolved: Boolean(place),
-    kinshipResolved: Boolean(fromPerson && toPerson),
-    itemResolved: Boolean(media) && !mediaRedacted,
-    calloutResolved: Boolean(resolvedCalloutKey) && !mediaRedacted,
-    readingResolved: Boolean(readingDocument),
+  const canonicalUrl = buildCanonicalUrlForRoute({
+    canonicalOrigin,
+    pathname: url.pathname,
+    route: normalizedRoute,
+    redacted: metadata.redacted || readingRedacted,
+    resolvedFlags: {
+      focusResolved: Boolean(focusPerson),
+      mapPersonResolved: Boolean(person),
+      mapPlaceResolved: Boolean(place),
+      kinshipResolved: Boolean(fromPerson && toPerson),
+      itemResolved: Boolean(media) && !mediaRedacted,
+      calloutResolved: Boolean(resolvedCalloutKey) && !mediaRedacted,
+      readingResolved: Boolean(readingDocument),
+      readingSourceId: readingDocument?.sourceId,
+      audioResolved: Boolean(audioEpisode) && !audioEpisodeRedacted,
+    },
   });
-  const canonicalUrl = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
   const absoluteImageUrl = toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath);
+  const readingJsonLd: SeoReadingDocumentJsonLdInput | null =
+    readingDocument && !readingRedacted
+      ? {
+          sourceId: readingDocument.sourceId,
+          title: readingDocument.title,
+          description: readingDocument.excerpt ?? readingDocument.provenance ?? null,
+          author: readingDocument.author ?? null,
+          provenance: readingDocument.provenance ?? null,
+          page: readingDocument.page ?? null,
+          pageLabel: readingDocument.pageLabel ?? null,
+          totalPages: readingDocument.totalPages ?? null,
+        }
+      : null;
   const jsonLd = buildRouteJsonLd({
     siteConfig,
     route: effectiveRoute,
@@ -1336,6 +1495,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     recipe: recipeJsonLd,
     story: storyJsonLd,
     book: bookJsonLd,
+    readingDocument: readingJsonLd,
     ...(podcastEpisodes ? { podcastEpisodes } : {}),
     ...(route.kind === 'podcast' && mode === 'public'
       ? { podcastWebFeedUrl: buildCanonicalRouteUrl(canonicalOrigin, '/api/podcast/feed.xml') }

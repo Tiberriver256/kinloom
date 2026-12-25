@@ -4,7 +4,7 @@ import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { triggerTextDownload } from '../../browser/download.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useArchiveUiActions, useArchiveUiState } from '../../context/ArchiveUiContext.js';
 import { readerNextPage, readerPrevPage, resolveReaderPageIndex } from '../../lib/sourceReaderNav.js';
 import { buildSourceReaderCanonicalPath } from '../../lib/sourceReaderUrl.js';
 import { resolveAssetUrl } from '../Atoms.js';
@@ -193,7 +193,8 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
     featuredDocumentId,
     baseUrl,
   } = useArchiveData();
-  const { sourceReader, updateSourceReader, closeSourceReader } = useArchiveUi();
+  const { sourceReader } = useArchiveUiState();
+  const { updateSourceReader, closeSourceReader } = useArchiveUiActions();
 
   const [activeDocId, setActiveDocId] = useState<string>(() => sourceReader?.sourceId ?? '');
   const [pageIdx, setPageIdx] = useState<number>(0);

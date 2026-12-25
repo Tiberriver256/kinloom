@@ -1,7 +1,7 @@
 import type { ArchiveEvent, Person } from '@kinloom/core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { useArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../../context/ArchiveUiContext.js';
 import {
   buildEventQueryUrl,
   pickActiveTimelineEventId,
@@ -29,7 +29,7 @@ export function usePersonTimelineSync(
   personEvents: readonly ArchiveEvent[]
 ): PersonTimelineSyncResult {
   const location = useLocation();
-  const { setActiveYear, pushPivot } = useArchiveUi();
+  const { setActiveYear, pushPivot } = useArchiveUiActions();
 
   const [selection, setSelection] = useState<{
     readonly search: string;

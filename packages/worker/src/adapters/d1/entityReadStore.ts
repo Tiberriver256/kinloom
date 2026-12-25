@@ -24,6 +24,7 @@ import {
   type PrefetchedWriteContext,
   type PrivacyConfig,
   type RawEvent,
+  type ReadingSourceLinkedEntitiesResult,
   type RevisionBatchDigestMetadataPatch,
   type RevisionBatchMeta,
   type RevisionId,
@@ -64,6 +65,13 @@ import {
   parsePortraitMediaLinksMetaRow,
 } from './portraitMediaLinks.js';
 import {
+  parseReadingSourceLinksMetaRow,
+  READING_SOURCE_LINKS_LOOKUP_SQL,
+  READING_SOURCE_LINKS_MALFORMED_EVENT_SQL,
+  READING_SOURCE_LINKS_MAPPED_EVENTS_SQL,
+  READING_SOURCE_LINKS_META_SQL,
+} from './readingSourceLinks.js';
+import {
   mapActiveKinshipEdgeRow,
   mapEntityRow,
   mapKinshipRow,
@@ -89,6 +97,7 @@ import {
   isMissingChangesetSchemaError,
   isMissingMediaUrlReferencesSchemaError,
   isMissingPortraitMediaLinksSchemaError,
+  isMissingReadingSourceLinksSchemaError,
   prepareD1Statement,
 } from './sqlHelpers.js';
 
@@ -117,6 +126,7 @@ const livingMediaUrlCaches = new WeakMap<D1Database, CachedLivingMediaUrlState>(
 const activeKinshipEdgesCaches = new WeakMap<D1Database, CachedActiveKinshipEdgesState>();
 const mediaRefsUnavailableUntilMs = new WeakMap<D1Database, number>();
 const portraitLinksUnavailableUntilMs = new WeakMap<D1Database, number>();
+const readingSourceLinksUnavailableUntilMs = new WeakMap<D1Database, number>();
 
 function buildLivingIdsCacheKey(livingPersonIds: ReadonlySet<string>): string {
   return [...livingPersonIds].toSorted().join('\0');
@@ -1484,6 +1494,154 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       .all<unknown>();
 
     return res.results.map((rawRow) => mapLinkedNarrativeRow(parseDbLinkedNarrativeRow(rawRow)));
+  }
+
+  async loadReadingSourceLinkedEntities(
+    sourceId: string,
+    mappedEventIds?: readonly string[]
+  ): Promise<ReadingSourceLinkedEntitiesResult> {
+    const uniqueMappedEventIds = mappedEventIds
+      ? [...new Set(mappedEventIds.filter((id) => id.length > 0))]
+      : [];
+    const readingLinksCap = getD1SchemaCapability(this.db, 'readingSourceLinks');
+
+    const mapBatchToResult = (
+      linkedRows: readonly unknown[],
+      malformedRows: readonly unknown[],
+      mappedRows: readonly unknown[],
+      headRaw: unknown
+    ): ReadingSourceLinkedEntitiesResult => {
+      const byKey = new Map<string, StoredEntityRow>();
+      for (const rawRow of linkedRows) {
+        const row = mapEntityRow(parseDbEntityRow(rawRow));
+        byKey.set(`${row.entity_type}:${row.entity_id}`, row);
+      }
+      for (const rawRow of mappedRows) {
+        const row = mapEntityRow(parseDbEntityRow(rawRow));
+        byKey.set(`${row.entity_type}:${row.entity_id}`, row);
+      }
+      const entities = [...byKey.values()].toSorted(
+        (a, b) =>
+          fastLocaleCompare(a.entity_type, b.entity_type) || fastLocaleCompare(a.entity_id, b.entity_id)
+      );
+      const headRow = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw) : undefined;
+      return {
+        head_revision_id: asRevisionId(headRow?.head_revision_id ?? 0),
+        entities,
+        has_malformed_active_event: malformedRows.length > 0,
+      };
+    };
+
+    const mappedEventIdChunks = uniqueMappedEventIds.length > 0 ? chunkJsonArray(uniqueMappedEventIds) : [];
+
+    const buildIndexedStatements = (includeMeta: boolean): D1PreparedStatement[] => {
+      const stmts: D1PreparedStatement[] = [
+        prepareD1Statement(this.db, READING_SOURCE_LINKS_LOOKUP_SQL).bind(sourceId),
+        prepareD1Statement(this.db, READING_SOURCE_LINKS_MALFORMED_EVENT_SQL),
+        prepareD1Statement(this.db, HEAD_REV_SQL),
+      ];
+      for (const chunkJson of mappedEventIdChunks) {
+        stmts.push(prepareD1Statement(this.db, READING_SOURCE_LINKS_MAPPED_EVENTS_SQL).bind(chunkJson));
+      }
+      if (includeMeta) {
+        stmts.push(prepareD1Statement(this.db, READING_SOURCE_LINKS_META_SQL));
+      }
+      return stmts;
+    };
+
+    const collectMappedRows = (results: readonly { readonly results: unknown[] }[]): unknown[] =>
+      results.slice(3, 3 + mappedEventIdChunks.length).flatMap((res) => res.results);
+
+    if (readingLinksCap === true) {
+      readingSourceLinksUnavailableUntilMs.delete(this.db);
+      const results = await this.db.batch(buildIndexedStatements(false));
+      return mapBatchToResult(
+        results[0]?.results ?? [],
+        results[1]?.results ?? [],
+        collectMappedRows(results),
+        results[2]?.results[0]
+      );
+    }
+
+    if ((readingSourceLinksUnavailableUntilMs.get(this.db) ?? 0) > Date.now()) {
+      return this.loadReadingSourceLinkedEntitiesLegacy(sourceId, uniqueMappedEventIds);
+    }
+
+    try {
+      const results = await this.db.batch(buildIndexedStatements(true));
+      const metaRes = results[3 + mappedEventIdChunks.length];
+      const meta = parseReadingSourceLinksMetaRow(metaRes?.results[0] ?? null);
+      if (meta?.backfillComplete) {
+        readingSourceLinksUnavailableUntilMs.delete(this.db);
+        setD1SchemaCapability(this.db, 'readingSourceLinks', true);
+        setD1SchemaCapability(this.db, 'readingSourceLinksTable', true);
+        setD1SchemaCapability(this.db, 'readingSourceLinksMetaSeeded', true);
+        return mapBatchToResult(
+          results[0]?.results ?? [],
+          results[1]?.results ?? [],
+          collectMappedRows(results),
+          results[2]?.results[0]
+        );
+      }
+      readingSourceLinksUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+      setD1SchemaCapability(this.db, 'readingSourceLinksTable', true);
+    } catch (error) {
+      if (!isMissingReadingSourceLinksSchemaError(error)) {
+        throw error;
+      }
+      readingSourceLinksUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+    }
+
+    return this.loadReadingSourceLinkedEntitiesLegacy(sourceId, uniqueMappedEventIds);
+  }
+
+  private async loadReadingSourceLinkedEntitiesLegacy(
+    sourceId: string,
+    mappedEventIds: readonly string[]
+  ): Promise<ReadingSourceLinkedEntitiesResult> {
+    const loaded = await this.loadActiveEntitiesByTypes(['event', 'media', 'narrative']);
+    const mappedSet = new Set(mappedEventIds);
+    const entities: StoredEntityRow[] = [];
+    let hasMalformedActiveEvent = false;
+
+    for (const row of loaded.entities) {
+      if (row.deleted_at !== null) {
+        continue;
+      }
+      if (row.entity_type === 'event') {
+        const parsed = safeParseEntityPayload('event', row.data);
+        if (!parsed.success) {
+          hasMalformedActiveEvent = true;
+          continue;
+        }
+        if (
+          mappedSet.has(parsed.data.id) ||
+          parsed.data.sources.some((citation) => citation.source_id === sourceId)
+        ) {
+          entities.push(row);
+        }
+        continue;
+      }
+      if (row.entity_type === 'media') {
+        const parsed = safeParseEntityPayload('media', row.data);
+        if (parsed.success && parsed.data.source_id === sourceId) {
+          entities.push(row);
+        }
+        continue;
+      }
+      if (row.entity_type === 'narrative') {
+        const parsed = safeParseEntityPayload('narrative', row.data);
+        if (parsed.success && parsed.data.source_ids.includes(sourceId)) {
+          entities.push(row);
+        }
+      }
+    }
+
+    return {
+      head_revision_id: loaded.head_revision_id,
+      entities,
+      has_malformed_active_event: hasMalformedActiveEvent,
+    };
   }
 
   async loadActiveEntitiesByTypes(

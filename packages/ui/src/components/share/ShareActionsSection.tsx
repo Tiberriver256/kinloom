@@ -20,6 +20,42 @@ const CheckIcon: React.FC = () => (
   </svg>
 );
 
+const DownloadIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.75"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M8 2.5v7.5" />
+    <path d="M5 7.5L8 10.5L11 7.5" />
+    <path d="M2.75 12.75h10.5" />
+  </svg>
+);
+
+const ShareImageIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.75"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M8 2.5v7.5" />
+    <path d="M5 5.5L8 2.5L11 5.5" />
+    <path d="M3 9.5v3A1.25 1.25 0 0 0 4.25 13.75h7.5A1.25 1.25 0 0 0 13 12.5v-3" />
+  </svg>
+);
+
 const CopyButtonContent: React.FC<{
   readonly isPreparing?: boolean;
   readonly isCopied: boolean;
@@ -53,10 +89,15 @@ export interface ShareActionsSectionProps {
   readonly emailSubject: string;
   readonly emailBody: string;
   readonly messageText: string;
+  readonly canSaveCardImage?: boolean | undefined;
+  readonly canShareCardImage?: boolean | undefined;
+  readonly isSharingCardImage?: boolean | undefined;
   readonly onRetry: () => void;
   readonly onNativeShare: () => void;
   readonly onCopyLink: () => void;
   readonly onCopyMessage: () => void;
+  readonly onSaveCardImage?: (() => void) | undefined;
+  readonly onShareCardImage?: (() => void) | undefined;
 }
 
 const NativeShareActions: React.FC<
@@ -68,8 +109,13 @@ const NativeShareActions: React.FC<
     | 'copiedTarget'
     | 'effectiveUrl'
     | 'includeInvite'
+    | 'canSaveCardImage'
+    | 'canShareCardImage'
+    | 'isSharingCardImage'
     | 'onNativeShare'
     | 'onCopyLink'
+    | 'onSaveCardImage'
+    | 'onShareCardImage'
   >
 > = ({
   linkReady,
@@ -78,8 +124,13 @@ const NativeShareActions: React.FC<
   copiedTarget,
   effectiveUrl,
   includeInvite,
+  canSaveCardImage = false,
+  canShareCardImage = false,
+  isSharingCardImage = false,
   onNativeShare,
   onCopyLink,
+  onSaveCardImage,
+  onShareCardImage,
 }) => (
   <div className={cx(styles, 'share-actions')}>
     <button
@@ -101,6 +152,31 @@ const NativeShareActions: React.FC<
     >
       <CopyButtonContent isCopied={copiedTarget === 'link'} copiedLabel="Link Copied" idleLabel="Copy Link" />
     </button>
+    {canSaveCardImage && onSaveCardImage && (
+      <div className={cx(styles, 'share-btn-row')}>
+        <button
+          type="button"
+          className={cx(styles, 'share-btn-secondary')}
+          data-testid="share-save-card-btn"
+          onClick={onSaveCardImage}
+        >
+          <DownloadIcon />
+          <span>Save Card Image</span>
+        </button>
+        {canShareCardImage && onShareCardImage && (
+          <button
+            type="button"
+            className={cx(styles, 'share-btn-secondary')}
+            disabled={isSharingCardImage}
+            data-testid="share-card-image-btn"
+            onClick={onShareCardImage}
+          >
+            <ShareImageIcon />
+            <span>Share Image</span>
+          </button>
+        )}
+      </div>
+    )}
     <QrCodeDisclosure
       url={effectiveUrl}
       disabled={!linkReady || isPreparing}
@@ -124,8 +200,10 @@ const DesktopShareActions: React.FC<
     | 'emailSubject'
     | 'emailBody'
     | 'messageText'
+    | 'canSaveCardImage'
     | 'onCopyLink'
     | 'onCopyMessage'
+    | 'onSaveCardImage'
   >
 > = ({
   showSmsFallback,
@@ -137,8 +215,10 @@ const DesktopShareActions: React.FC<
   emailSubject,
   emailBody,
   messageText,
+  canSaveCardImage = false,
   onCopyLink,
   onCopyMessage,
+  onSaveCardImage,
 }) => (
   <div className={cx(styles, 'share-actions')}>
     <button
@@ -157,6 +237,17 @@ const DesktopShareActions: React.FC<
       />
     </button>
     <div className={cx(styles, 'share-btn-row')}>
+      {canSaveCardImage && onSaveCardImage && (
+        <button
+          type="button"
+          className={cx(styles, 'share-btn-secondary')}
+          data-testid="share-save-card-btn"
+          onClick={onSaveCardImage}
+        >
+          <DownloadIcon />
+          <span>Save Card Image</span>
+        </button>
+      )}
       <button
         type="button"
         className={cx(styles, `share-btn-secondary ${copiedTarget === 'message' ? 'is-copied' : ''}`)}
@@ -222,8 +313,13 @@ export const ShareActionsSection: React.FC<ShareActionsSectionProps> = (props) =
         copiedTarget={props.copiedTarget}
         effectiveUrl={props.effectiveUrl}
         includeInvite={props.includeInvite}
+        canSaveCardImage={props.canSaveCardImage}
+        canShareCardImage={props.canShareCardImage}
+        isSharingCardImage={props.isSharingCardImage}
         onNativeShare={props.onNativeShare}
         onCopyLink={props.onCopyLink}
+        onSaveCardImage={props.onSaveCardImage}
+        onShareCardImage={props.onShareCardImage}
       />
     );
   }
@@ -239,8 +335,10 @@ export const ShareActionsSection: React.FC<ShareActionsSectionProps> = (props) =
       emailSubject={props.emailSubject}
       emailBody={props.emailBody}
       messageText={props.messageText}
+      canSaveCardImage={props.canSaveCardImage}
       onCopyLink={props.onCopyLink}
       onCopyMessage={props.onCopyMessage}
+      onSaveCardImage={props.onSaveCardImage}
     />
   );
 };

@@ -2765,7 +2765,7 @@ describe('SourceReaderDrawer, SourceCitationTag, and LocalSurveyMap branch cover
       configurable: true,
       writable: true,
     });
-    Object.defineProperty(window, 'innerWidth', { value: 400, configurable: true });
+    Object.defineProperty(window, 'innerWidth', { value: 400, configurable: true, writable: true });
     const narrowMount = mountEl(
       <MemoryRouter>
         <LocalSurveyMap center={center} allPlaces={nearby} scopeMode="radius15" />
@@ -2793,7 +2793,7 @@ describe('SourceReaderDrawer, SourceCitationTag, and LocalSurveyMap branch cover
       configurable: true,
       writable: true,
     });
-    Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
+    Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true, writable: true });
 
     const countyMount = mountEl(
       <MemoryRouter>

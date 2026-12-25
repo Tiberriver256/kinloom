@@ -33,6 +33,11 @@ import {
   PORTRAIT_MEDIA_LINKS_INIT_META_SQL,
 } from './portraitMediaLinks.js';
 import {
+  buildSyncReadingSourceLinksStatements,
+  isReadingSourceLinkEntityType,
+  READING_SOURCE_LINKS_INIT_META_SQL,
+} from './readingSourceLinks.js';
+import {
   parseDbAuthorNameRow,
   parseDbReturningRevisionIdRow,
   parseDbReturningRevisionPairRow,
@@ -46,6 +51,7 @@ import {
   isMissingChangesetSchemaError,
   isMissingMediaUrlReferencesSchemaError,
   isMissingPortraitMediaLinksSchemaError,
+  isMissingReadingSourceLinksSchemaError,
   isSqliteConstraintError,
   prepareD1Statement,
   resolveSlugForOp,
@@ -95,11 +101,13 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     const includeChangesetColumns = getD1SchemaCapability(this.db, 'changesetSchema') !== false;
     const includeMediaUrlReferences = getD1SchemaCapability(this.db, 'mediaUrlReferencesTable') !== false;
     const includePortraitMediaLinks = getD1SchemaCapability(this.db, 'portraitMediaLinksTable') !== false;
+    const includeReadingSourceLinks = getD1SchemaCapability(this.db, 'readingSourceLinksTable') !== false;
     return this.executeCommitBatch(
       params,
       includeChangesetColumns,
       includeMediaUrlReferences,
-      includePortraitMediaLinks
+      includePortraitMediaLinks,
+      includeReadingSourceLinks
     );
   }
 
@@ -107,7 +115,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     params: CommitAtomicMutationsParams,
     includeChangesetColumns: boolean,
     includeMediaUrlReferences: boolean,
-    includePortraitMediaLinks: boolean
+    includePortraitMediaLinks: boolean,
+    includeReadingSourceLinks: boolean
   ): Promise<CommitMutationsResult> {
     const statements: D1PreparedStatement[] = [];
     const revisionResultEntries: RevisionResultEntry[] = [];
@@ -120,6 +129,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       (op) => op.entity_type === 'person' || op.entity_type === 'media' || op.entity_type === 'event'
     );
     const hasMediaEntityOp = ops.some((op) => op.entity_type === 'media');
+    const hasReadingSourceLinkEntityOp = ops.some((op) => isReadingSourceLinkEntityType(op.entity_type));
 
     // Seed backfill watermark before inserting any new person/media/event rows so fresh archives
     // start with backfill_complete = 1 while pre-populated archives start with 0.
@@ -138,6 +148,14 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       getD1SchemaCapability(this.db, 'portraitMediaLinks') !== true
     ) {
       statements.push(prepareD1Statement(this.db, PORTRAIT_MEDIA_LINKS_INIT_META_SQL).bind(params.nowIso));
+    }
+    if (
+      includeReadingSourceLinks &&
+      hasReadingSourceLinkEntityOp &&
+      getD1SchemaCapability(this.db, 'readingSourceLinksMetaSeeded') !== true &&
+      getD1SchemaCapability(this.db, 'readingSourceLinks') !== true
+    ) {
+      statements.push(prepareD1Statement(this.db, READING_SOURCE_LINKS_INIT_META_SQL).bind(params.nowIso));
     }
 
     if (includeChangesetColumns && params.batch_id !== null && params.batchMetadata !== undefined) {
@@ -268,6 +286,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     if (includePortraitMediaLinks && hasMediaEntityOp) {
       statements.push(...buildSyncPortraitMediaLinksStatements(this.db, ops));
     }
+    if (includeReadingSourceLinks && hasReadingSourceLinkEntityOp) {
+      statements.push(...buildSyncReadingSourceLinksStatements(this.db, ops));
+    }
 
     try {
       const results = await withTransientD1Retry(() => this.db.batch(statements));
@@ -371,6 +392,10 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         setD1SchemaCapability(this.db, 'portraitMediaLinksTable', true);
         setD1SchemaCapability(this.db, 'portraitMediaLinksMetaSeeded', true);
       }
+      if (includeReadingSourceLinks && hasReadingSourceLinkEntityOp) {
+        setD1SchemaCapability(this.db, 'readingSourceLinksTable', true);
+        setD1SchemaCapability(this.db, 'readingSourceLinksMetaSeeded', true);
+      }
       const headRevisionId = asRevisionId(lastRevision.revision_id);
       this.readStore.notifyCommittedMutations?.(ops, headRevisionId);
       return {
@@ -381,19 +406,49 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     } catch (error) {
       if (includeChangesetColumns && isMissingChangesetSchemaError(error)) {
         setD1SchemaCapability(this.db, 'changesetSchema', false);
-        return this.executeCommitBatch(params, false, includeMediaUrlReferences, includePortraitMediaLinks);
+        return this.executeCommitBatch(
+          params,
+          false,
+          includeMediaUrlReferences,
+          includePortraitMediaLinks,
+          includeReadingSourceLinks
+        );
       }
       if (includeMediaUrlReferences && isMissingMediaUrlReferencesSchemaError(error)) {
         // Cache negative observation with the bounded 30s TTL so pre-0015 databases avoid repeated
         // batch retries while still detecting in-place migration 0015 without an isolate restart.
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', false);
-        return this.executeCommitBatch(params, includeChangesetColumns, false, includePortraitMediaLinks);
+        return this.executeCommitBatch(
+          params,
+          includeChangesetColumns,
+          false,
+          includePortraitMediaLinks,
+          includeReadingSourceLinks
+        );
       }
       if (includePortraitMediaLinks && isMissingPortraitMediaLinksSchemaError(error)) {
         // Cache negative observation with the bounded 30s TTL so pre-0018 databases avoid repeated
         // batch retries while still detecting in-place migration 0018 without an isolate restart.
         setD1SchemaCapability(this.db, 'portraitMediaLinksTable', false);
-        return this.executeCommitBatch(params, includeChangesetColumns, includeMediaUrlReferences, false);
+        return this.executeCommitBatch(
+          params,
+          includeChangesetColumns,
+          includeMediaUrlReferences,
+          false,
+          includeReadingSourceLinks
+        );
+      }
+      if (includeReadingSourceLinks && isMissingReadingSourceLinksSchemaError(error)) {
+        // Cache negative observation with the bounded 30s TTL so pre-0022 databases avoid repeated
+        // batch retries while still detecting in-place migration 0022 without an isolate restart.
+        setD1SchemaCapability(this.db, 'readingSourceLinksTable', false);
+        return this.executeCommitBatch(
+          params,
+          includeChangesetColumns,
+          includeMediaUrlReferences,
+          includePortraitMediaLinks,
+          false
+        );
       }
       if (isDuplicateRevisionBatchError(error)) {
         throw new KinloomHttpError(

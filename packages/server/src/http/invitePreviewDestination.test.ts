@@ -1284,4 +1284,160 @@ describe('resolveInvitePreviewDestination', () => {
     });
     expect(seenAssetOrigins).toEqual(['https://archive.example.org']);
   });
+
+  it('resolves audio episode titles for invite previews and fails closed for living-linked audio', async () => {
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    const repo = ports.repository;
+
+    await repo.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        author_type: 'human' as const,
+      },
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-clara',
+          slug: 'clara-alder',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-clara',
+            slug: 'clara-alder',
+            full_name: 'Clara Alder',
+            given_name: 'Clara',
+            surname: 'Alder',
+            is_living: false,
+            birth_edtf: '1884-02-10',
+            death_edtf: '1962-09-01',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'F',
+            portrait_url: null,
+          },
+          summary: 'Seed deceased ancestor',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-living',
+          slug: 'alex-garcia',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-living',
+            slug: 'alex-garcia',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            is_living: true,
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed living relative',
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar-clara-audio',
+          slug: 'clara-alder-biography',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar-clara-audio',
+            slug: 'clara-alder-biography',
+            title: 'Life of Clara Alder',
+            kind: 'biography',
+            body_md: 'Clara Alder grew up in Ohio and taught school for forty years.',
+            person_ids: ['p-clara'],
+            event_ids: [],
+            place_ids: [],
+            source_ids: [],
+            extensions: {
+              narrative_audio: {
+                file: 'audio/clara-alder-biography.mp3',
+                duration_seconds: 185,
+                file_size_bytes: 2_960_000,
+              },
+            },
+          },
+          summary: 'Seed deceased audio biography',
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar-living-audio',
+          slug: 'alex-garcia-interview',
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'nar-living-audio',
+            slug: 'alex-garcia-interview',
+            title: 'Interview with Alex Garcia',
+            kind: 'family_story',
+            body_md: 'Recorded interview with Alex Garcia.',
+            person_ids: ['p-living'],
+            event_ids: [],
+            place_ids: [],
+            source_ids: [],
+            extensions: {
+              narrative_audio: {
+                file: 'audio/alex-garcia-interview.mp3',
+                duration_seconds: 120,
+                file_size_bytes: 1_500_000,
+              },
+            },
+          },
+          summary: 'Seed living audio story',
+        },
+      ],
+    });
+
+    const baseArgs = {
+      repository: repo,
+      clock: CLOCK,
+      siteConfig: SITE_CONFIG,
+      plugins: [] as readonly KinloomServerPlugin[],
+      ports,
+    };
+
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        nextPath: '/podcast?audio=clara-alder-biography',
+      })
+    ).toEqual({
+      kind: 'podcast',
+      title: 'Life of Clara Alder — Family Podcast',
+    });
+
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        nextPath: '/person/clara-alder?audio=clara-alder-biography&t=134',
+      })
+    ).toEqual({
+      kind: 'podcast',
+      title: 'Life of Clara Alder (2:14) — Family Podcast',
+    });
+
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        nextPath: '/podcast?audio=alex-garcia-interview&t=30',
+      })
+    ).toBeNull();
+  });
 });

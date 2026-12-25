@@ -8,6 +8,7 @@ import {
   NarrativeAudioProvider,
   resolveNarrativeAudioLabels,
   useNarrativeAudio,
+  useNarrativeAudioTime,
 } from './audioContext.js';
 
 let host: HTMLDivElement | null = null;
@@ -47,12 +48,13 @@ const Harness: React.FC<{
   readonly trackB: ActiveNarrativeAudioTrack;
 }> = ({ trackA, trackB }) => {
   const ctx = useNarrativeAudio();
+  const currentTime = useNarrativeAudioTime();
   if (!ctx) return null;
   return (
     <div>
       <span data-testid="playing">{String(ctx.isPlaying)}</span>
       <span data-testid="rate">{String(ctx.playbackRate)}</span>
-      <span data-testid="time">{String(ctx.currentTime)}</span>
+      <span data-testid="time">{String(currentTime)}</span>
       <span data-testid="duration">{String(ctx.duration)}</span>
       <span data-testid="error">{ctx.playbackError ?? ''}</span>
       <button type="button" data-action="toggle-play" onClick={() => ctx.togglePlayPause()}>

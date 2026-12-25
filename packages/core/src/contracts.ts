@@ -14,6 +14,7 @@ import type {
   LinkedNarrativeMetadataRow,
   MagicLinkRecord,
   NonKinshipEntityType,
+  ReadingSourceLinkedEntitiesResult,
   RevisionAuthor,
   RevisionBatchDigestMetadataPatch,
   RevisionBatchInput,
@@ -84,6 +85,7 @@ export {
   type MagicLinkRecord,
   type NonKinshipEntityType,
   type OptimisticConflictError,
+  type ReadingSourceLinkedEntitiesResult,
   type RevisionAuthor,
   type RevisionBatchDigestMetadataPatch,
   type RevisionBatchInput,
@@ -214,6 +216,17 @@ export interface EntityReadStore {
    * Raw store output (unfiltered for living-person privacy; callers must apply living-person redaction).
    */
   listLinkedNarrativesForPerson?(personId: string): Promise<readonly LinkedNarrativeMetadataRow[]>;
+  /**
+   * Loads active (non-deleted) `event`, `media`, and `narrative` rows referencing `sourceId`
+   * (via `event.sources[].source_id`, `media.source_id`, or `narrative.source_ids[]`) or
+   * matching an event ID in `mappedEventIds`, alongside `has_malformed_active_event` so callers
+   * can enforce fail-closed living-person redaction without scanning all active entities.
+   * Raw store output (unfiltered for living-person privacy; callers must apply living-person redaction).
+   */
+  loadReadingSourceLinkedEntities?(
+    sourceId: string,
+    mappedEventIds?: readonly string[]
+  ): Promise<ReadingSourceLinkedEntitiesResult>;
   /**
    * Loads active (non-deleted) entity rows for a subset of non-kinship entity types alongside the
    * current `head_revision_id`, sorted by `(entity_type, entity_id)`.

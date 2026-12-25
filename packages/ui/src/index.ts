@@ -307,8 +307,22 @@ export {
 } from './context/ArchiveDataContext.js';
 export type { ArchiveProviderProps } from './context/ArchiveProvider.js';
 export { ArchiveProvider } from './context/ArchiveProvider.js';
-export type { ArchiveUiContextValue, PivotCrumb } from './context/ArchiveUiContext.js';
-export { ArchiveUiProvider, useArchiveUi } from './context/ArchiveUiContext.js';
+export type {
+  ArchiveUiActionsValue,
+  ArchiveUiContextValue,
+  ArchiveUiStateValue,
+  PivotCrumb,
+} from './context/ArchiveUiContext.js';
+export {
+  ArchiveUiProvider,
+  useArchiveActiveYear,
+  useArchiveUi,
+  useArchiveUiActions,
+  useArchiveUiState,
+  useOptionalArchiveUi,
+  useOptionalArchiveUiActions,
+  useOptionalArchiveUiState,
+} from './context/ArchiveUiContext.js';
 export type {
   DiscussionsClientContextValue,
   DiscussionsClientProviderProps,

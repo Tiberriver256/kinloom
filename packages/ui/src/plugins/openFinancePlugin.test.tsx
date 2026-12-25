@@ -93,6 +93,24 @@ async function flushUi(): Promise<void> {
   });
 }
 
+async function waitForLazySelector<T extends Element = Element>(
+  parent: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<T | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = parent.querySelector<T>(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  return parent.querySelector<T>(selector);
+}
+
 describe('createOpenFinancePlugin default-off and public/admin UI', () => {
   it('renders zero funding banners, zero donation links, and zero /support route by default when plugin is not registered', async () => {
     const container = document.createElement('div');
@@ -1081,9 +1099,13 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
     // Open mobile/account disclosure menu before enabling visibility -> mobile menu link is omitted
     const menuBtnBefore = container.querySelector<HTMLButtonElement>('button[aria-expanded][aria-controls]');
     expect(menuBtnBefore).not.toBeNull();
+    const disclosureMenuId = menuBtnBefore?.getAttribute('aria-controls');
     await act(async () => {
       menuBtnBefore?.click();
     });
+    if (disclosureMenuId) {
+      await waitForLazySelector(container, `[id="${disclosureMenuId}"]`);
+    }
     expect(container.querySelector('[data-testid="open-finance-mobile-nav-link"]')).toBeNull();
     await act(async () => {
       menuBtnBefore?.click();
@@ -1123,7 +1145,8 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
     await act(async () => {
       menuBtn?.click();
     });
-    const mobileLink = container.querySelector<HTMLAnchorElement>(
+    const mobileLink = await waitForLazySelector<HTMLAnchorElement>(
+      container,
       '[data-testid="open-finance-mobile-nav-link"]'
     );
     expect(mobileLink).not.toBeNull();

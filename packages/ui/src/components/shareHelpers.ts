@@ -5,14 +5,38 @@ import { joinPwaBasePath } from '@kinloom/core';
 
 export interface SharePayload {
   readonly title: string;
-  readonly text?: string;
-  readonly url: string;
+  readonly text?: string | undefined;
+  readonly url?: string | undefined;
+  readonly files?: readonly File[] | undefined;
 }
 
 export type NativeShareOutcome = 'shared' | 'cancelled' | 'unsupported';
 
 export function canUseNativeShare(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+export function canNativeSharePngFiles(): boolean {
+  if (!canUseNativeShare() || typeof navigator.canShare !== 'function' || typeof File !== 'function') {
+    return false;
+  }
+  try {
+    const probe = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'kinloom-card.png', {
+      type: 'image/png',
+    });
+    return navigator.canShare({ files: [probe] });
+  } catch {
+    return false;
+  }
+}
+
+export function triggerObjectUrlDownload(objectUrl: string, filename: string): void {
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
 }
 
 export function isCoarsePointerMobile(): boolean {
@@ -51,11 +75,17 @@ export async function triggerNativeShare(payload: SharePayload): Promise<NativeS
   if (!canUseNativeShare()) {
     return 'unsupported';
   }
+  const shareData: ShareData = {
+    title: payload.title,
+    ...(payload.text !== undefined ? { text: payload.text } : {}),
+    ...(payload.url !== undefined ? { url: payload.url } : {}),
+    ...(payload.files && payload.files.length > 0 ? { files: [...payload.files] } : {}),
+  };
   try {
-    if (typeof navigator.canShare === 'function' && !navigator.canShare(payload)) {
+    if (typeof navigator.canShare === 'function' && !navigator.canShare(shareData)) {
       return 'unsupported';
     }
-    await navigator.share(payload);
+    await navigator.share(shareData);
     return 'shared';
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
@@ -312,6 +342,83 @@ export function buildShareCopy(params: {
 export type AudioShareOutcome = 'shared' | 'copied' | 'cancelled' | 'failed';
 
 /**
+ * Builds a clean, token-free relative target path (`<canonicalPath>?audio=<slugOrId>&t=<integerSeconds>`)
+ * suitable for passing to `ShareInviteModal` / `SharePageButton`.
+ * Strips any existing `?token=` or `?og=` parameters.
+ */
+export function buildNarrativeAudioTargetPath(params: {
+  readonly track: {
+    readonly narrativeSlug?: string | null;
+    readonly narrativeId: string;
+    readonly personSlug: string | null;
+  };
+  readonly currentTimeSeconds: number;
+  readonly pathname?: string | undefined;
+  readonly canonicalPath?: string | undefined;
+}): string {
+  const basePath = params.canonicalPath?.trim()
+    ? params.canonicalPath.trim()
+    : params.track.personSlug
+      ? `/person/${encodeURIComponent(params.track.personSlug)}`
+      : params.pathname?.trim() || '/';
+  const parsed = new URL(basePath, 'https://kinloom.local');
+  parsed.searchParams.delete('token');
+  parsed.searchParams.delete('og');
+  const audioId = params.track.narrativeSlug?.trim() || params.track.narrativeId;
+  const safeSeconds =
+    Number.isFinite(params.currentTimeSeconds) && params.currentTimeSeconds > 0
+      ? Math.floor(params.currentTimeSeconds)
+      : 0;
+  parsed.searchParams.set('audio', audioId);
+  parsed.searchParams.set('t', String(safeSeconds));
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
+/**
+ * Extracts `?audio=` presence and positive integer `?t=` seconds from a relative share target path.
+ */
+export function parseAudioTimestampFromPath(targetPath?: string): {
+  readonly hasAudio: boolean;
+  readonly timestampSeconds: number;
+} {
+  if (!targetPath) {
+    return { hasAudio: false, timestampSeconds: 0 };
+  }
+  try {
+    const parsed = new URL(targetPath, 'https://kinloom.local');
+    const audio = parsed.searchParams.get('audio')?.trim();
+    if (!audio) {
+      return { hasAudio: false, timestampSeconds: 0 };
+    }
+    const rawT = parsed.searchParams.get('t')?.trim();
+    const num = rawT ? Number(rawT) : 0;
+    const timestampSeconds = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+    return { hasAudio: true, timestampSeconds };
+  } catch {
+    return { hasAudio: false, timestampSeconds: 0 };
+  }
+}
+
+/**
+ * Returns `targetPath` with `?t=` preserved when `includeTimestamp` is true, or omitted when false.
+ */
+export function applyAudioTimestampToggle(
+  targetPath: string | undefined,
+  includeTimestamp: boolean
+): string | undefined {
+  if (!targetPath || includeTimestamp) {
+    return targetPath;
+  }
+  try {
+    const parsed = new URL(targetPath, 'https://kinloom.local');
+    parsed.searchParams.delete('t');
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return targetPath;
+  }
+}
+
+/**
  * Builds a clean, token-free share URL containing `?audio=<slugOrId>&t=<integerSeconds>`.
  * Never includes `?token=` or personal feed credentials.
  */
@@ -360,7 +467,9 @@ export function buildPodcastShowcaseUrl(params: {
 /**
  * Invokes the native Web Share API when supported and falls back to 3-tier clipboard copy.
  */
-export async function shareOrCopyLink(payload: SharePayload): Promise<AudioShareOutcome> {
+export async function shareOrCopyLink(
+  payload: SharePayload & { readonly url: string }
+): Promise<AudioShareOutcome> {
   const nativeOutcome = await triggerNativeShare(payload);
   if (nativeOutcome === 'shared' || nativeOutcome === 'cancelled') {
     return nativeOutcome;

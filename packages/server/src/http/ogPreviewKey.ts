@@ -7,6 +7,7 @@ import {
   type KinloomSiteConfig,
   LIGHTBOX_CALLOUT_QUERY_PARAM,
   LIGHTBOX_ITEM_QUERY_PARAM,
+  type OgAudioEpisodeMetadataInput,
   type OgBookMetadataInput,
   type OgKinshipMetadataInput,
   type OgMediaMetadataInput,
@@ -15,6 +16,7 @@ import {
   type OgStoryMetadataInput,
   type Place,
   parseEntityPayload,
+  parseReadingDocumentPathSegment,
   type RawPerson,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
@@ -22,8 +24,10 @@ import { hmacSignBase64Url, hmacVerifyBase64Url } from '../crypto.js';
 import {
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafeAudioEpisodeForOg,
   resolveSafeReadingDocumentForOg,
   resolveSafeStoryForOg,
+  sanitizeOgAudioTimestamp,
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
   sanitizeOgBranchValue,
@@ -73,7 +77,11 @@ export type OgPreviewTarget =
       readonly format?: BookOgFormat | undefined;
       readonly volume?: number | undefined;
     }
-  | { readonly kind: 'podcast' }
+  | {
+      readonly kind: 'podcast';
+      readonly audio?: string | undefined;
+      readonly t?: number | undefined;
+    }
   | {
       readonly kind: 'time';
       readonly year?: string | undefined;
@@ -107,6 +115,7 @@ export type ResolvedOgPreviewTarget =
       readonly pluginRecipe?: ResolvedPluginOgContent;
       readonly media?: OgMediaMetadataInput;
       readonly mediaVignetteCandidates?: readonly string[];
+      readonly audioEpisode?: OgAudioEpisodeMetadataInput;
       readonly readingDocument?: OgReadingDocumentMetadataInput;
       readonly book?: OgBookMetadataInput;
       readonly pluginBook?: ResolvedPluginOgContent;
@@ -152,6 +161,11 @@ function extractCanonicalTargetQueryEntries(target: OgPreviewTarget): Array<read
     push('format', sanitizeOgBookFormat(target.format));
     const safeVolume = sanitizeOgBookVolume(target.volume);
     push('volume', safeVolume !== undefined ? String(safeVolume) : undefined);
+  } else if (target.kind === 'podcast') {
+    const safeAudio = sanitizeOgQueryValue(target.audio);
+    push('audio', safeAudio);
+    const safeT = safeAudio ? sanitizeOgAudioTimestamp(target.t) : undefined;
+    push('t', safeT !== undefined ? String(safeT) : undefined);
   }
 
   entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
@@ -367,6 +381,55 @@ export async function lookupActivePlaceForOg(
  * target and enforces fail-closed living-person refusal across entity routes, stories, recipes,
  * and person-referencing filter parameters (`focus`, `person`, `from`, `to`).
  */
+async function resolveEvidenceReadingPreviewTarget(params: {
+  readonly rawSourceId: string;
+  readonly searchParams?: URLSearchParams | undefined;
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly clock?: Clock | undefined;
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly origin?: string | undefined;
+}): Promise<ResolvedOgPreviewTarget> {
+  const readId = sanitizeOgReadingSourceId(params.rawSourceId);
+  if (!readId) {
+    return { status: 'ineligible' };
+  }
+  const rawPage = params.searchParams?.get('page');
+  const requestedPage =
+    rawPage !== null && rawPage !== undefined && rawPage.trim().length > 0
+      ? sanitizeOgReadingPage(rawPage)
+      : undefined;
+  if (rawPage !== null && rawPage !== undefined && rawPage.trim().length > 0 && requestedPage === undefined) {
+    return { status: 'ineligible' };
+  }
+  const refYear = params.siteConfig.privacy.referenceYear ?? params.clock?.currentYear();
+  const resolvedReading = await resolveSafeReadingDocumentForOg({
+    sourceId: readId,
+    page: requestedPage,
+    assetHandler: params.assetHandler,
+    origin: params.origin ?? 'https://kinloom.local',
+    entityStore: params.entityStore,
+    siteConfig: params.siteConfig,
+    referenceYear: refYear,
+  });
+  if (resolvedReading.status === 'redacted') {
+    return { status: 'living' };
+  }
+  if (resolvedReading.status !== 'ok') {
+    return { status: 'ineligible' };
+  }
+  const doc = resolvedReading.document;
+  return {
+    status: 'eligible',
+    target: {
+      kind: 'evidence',
+      read: doc.sourceId,
+      ...(requestedPage !== undefined && doc.page ? { page: doc.page } : {}),
+    },
+    readingDocument: doc,
+  };
+}
+
 export async function resolveOgPreviewTargetForPath(params: {
   readonly pathname: string;
   readonly searchParams?: URLSearchParams | undefined;
@@ -517,49 +580,15 @@ export async function resolveOgPreviewTargetForPath(params: {
     }
     const rawRead = searchParams?.get('read');
     if (rawRead !== null && rawRead !== undefined && rawRead.trim().length > 0) {
-      const readId = sanitizeOgReadingSourceId(rawRead);
-      if (!readId) {
-        return { status: 'ineligible' };
-      }
-      const rawPage = searchParams?.get('page');
-      const requestedPage =
-        rawPage !== null && rawPage !== undefined && rawPage.trim().length > 0
-          ? sanitizeOgReadingPage(rawPage)
-          : undefined;
-      if (
-        rawPage !== null &&
-        rawPage !== undefined &&
-        rawPage.trim().length > 0 &&
-        requestedPage === undefined
-      ) {
-        return { status: 'ineligible' };
-      }
-      const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
-      const resolvedReading = await resolveSafeReadingDocumentForOg({
-        sourceId: readId,
-        page: requestedPage,
-        assetHandler: params.assetHandler,
-        origin: params.origin ?? 'https://kinloom.local',
+      return resolveEvidenceReadingPreviewTarget({
+        rawSourceId: rawRead,
+        searchParams,
         entityStore,
         siteConfig,
-        referenceYear: refYear,
+        clock,
+        assetHandler: params.assetHandler,
+        origin: params.origin,
       });
-      if (resolvedReading.status === 'redacted') {
-        return { status: 'living' };
-      }
-      if (resolvedReading.status !== 'ok') {
-        return { status: 'ineligible' };
-      }
-      const doc = resolvedReading.document;
-      return {
-        status: 'eligible',
-        target: {
-          kind: 'evidence',
-          read: doc.sourceId,
-          ...(requestedPage !== undefined && doc.page ? { page: doc.page } : {}),
-        },
-        readingDocument: doc,
-      };
     }
 
     const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
@@ -619,6 +648,33 @@ export async function resolveOgPreviewTargetForPath(params: {
     };
   }
   if (clean === '/podcast') {
+    const audioParam = sanitizeOgQueryValue(searchParams?.get('audio'));
+    if (audioParam) {
+      const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+      const resolvedAudio = await resolveSafeAudioEpisodeForOg({
+        audioParam,
+        tParam: searchParams?.get('t'),
+        entityStore,
+        siteConfig,
+        referenceYear: refYear,
+      });
+      if (resolvedAudio.status === 'redacted') {
+        return { status: 'living' };
+      }
+      if (resolvedAudio.status === 'ok') {
+        return {
+          status: 'eligible',
+          target: {
+            kind: 'podcast',
+            audio: resolvedAudio.episode.slug,
+            ...(typeof resolvedAudio.episode.startSeconds === 'number'
+              ? { t: resolvedAudio.episode.startSeconds }
+              : {}),
+          },
+          audioEpisode: resolvedAudio.episode,
+        };
+      }
+    }
     return { status: 'eligible', target: { kind: 'podcast' } };
   }
   if (clean === '/places') {
@@ -626,6 +682,21 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
 
   const segments = clean.slice(1).split('/');
+  if (segments.length === 2 && segments[0] === 'evidence' && segments[1]) {
+    const sourceId = parseReadingDocumentPathSegment(clean);
+    if (!sourceId) {
+      return { status: 'ineligible' };
+    }
+    return resolveEvidenceReadingPreviewTarget({
+      rawSourceId: sourceId,
+      searchParams,
+      entityStore,
+      siteConfig,
+      clock,
+      assetHandler: params.assetHandler,
+      origin: params.origin,
+    });
+  }
   if (segments.length === 2 && segments[0] === 'media' && segments[1]) {
     const mediaId = safeDecodePathSegment(segments[1]);
     if (!mediaId) {
@@ -700,6 +771,34 @@ export async function resolveOgPreviewTargetForPath(params: {
         };
       }
     }
+    const audioParam = sanitizeOgQueryValue(searchParams?.get('audio'));
+    if (audioParam) {
+      const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+      const resolvedAudio = await resolveSafeAudioEpisodeForOg({
+        audioParam,
+        tParam: searchParams?.get('t'),
+        entityStore,
+        siteConfig,
+        referenceYear: refYear,
+      });
+      if (resolvedAudio.status === 'redacted') {
+        return { status: 'living' };
+      }
+      if (resolvedAudio.status === 'ok') {
+        return {
+          status: 'eligible',
+          target: {
+            kind: 'podcast',
+            audio: resolvedAudio.episode.slug,
+            ...(typeof resolvedAudio.episode.startSeconds === 'number'
+              ? { t: resolvedAudio.episode.startSeconds }
+              : {}),
+          },
+          person,
+          audioEpisode: resolvedAudio.episode,
+        };
+      }
+    }
     return {
       status: 'eligible',
       target: { kind: 'person', id: person.id },
@@ -742,6 +841,33 @@ export async function resolveOgPreviewTargetForPath(params: {
     }
     if (resolvedStory.status !== 'ok') {
       return { status: 'ineligible' };
+    }
+    const audioParam = sanitizeOgQueryValue(searchParams?.get('audio'));
+    if (audioParam) {
+      const resolvedAudio = await resolveSafeAudioEpisodeForOg({
+        audioParam,
+        tParam: searchParams?.get('t'),
+        entityStore,
+        siteConfig,
+        referenceYear: refYear,
+      });
+      if (resolvedAudio.status === 'redacted') {
+        return { status: 'living' };
+      }
+      if (resolvedAudio.status === 'ok') {
+        return {
+          status: 'eligible',
+          target: {
+            kind: 'podcast',
+            audio: resolvedAudio.episode.slug,
+            ...(typeof resolvedAudio.episode.startSeconds === 'number'
+              ? { t: resolvedAudio.episode.startSeconds }
+              : {}),
+          },
+          story: resolvedStory.story,
+          audioEpisode: resolvedAudio.episode,
+        };
+      }
     }
     return {
       status: 'eligible',

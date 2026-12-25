@@ -233,7 +233,7 @@ export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
         <NavPillLink
           to="/evidence"
           label={KINLOOM_VOCABULARY.nav.evidence}
-          active={pathname === '/evidence'}
+          active={pathname === '/evidence' || pathname.startsWith('/evidence/')}
           desktopOnly
         />
         <span className={cx(topBarStyles, 'nav-divider nav-pill-desktop-only')} aria-hidden="true" />

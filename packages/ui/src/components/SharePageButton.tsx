@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useInRouterContext, useLocation } from 'react-router-dom';
 import { useArchiveData, useOptionalArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
-import { ShareInviteModal } from './ShareInviteModal.js';
+import { type ShareAudioPreview, ShareInviteModal } from './ShareInviteModal.js';
 import styles from './ShareInviteModal.module.css';
 import { buildPlainUrl } from './share/useShareInviteState.js';
 import {
@@ -24,6 +24,7 @@ export interface SharePageButtonProps {
   readonly label?: string | undefined;
   readonly targetPathOverride?: string | undefined;
   readonly testId?: string | undefined;
+  readonly audioPreview?: ShareAudioPreview | undefined;
 }
 
 const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
@@ -36,10 +37,12 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
   label = 'Share',
   targetPathOverride,
   testId = 'share-page-btn',
+  audioPreview,
 }) => {
   const { siteConfig, baseUrl, bundle } = useArchiveData();
   const location = useLocation();
   const [modalOpen, setModalOpen] = useState(false);
+  const [lockedTargetPath, setLockedTargetPath] = useState<string | null>(null);
 
   const isPrivate = bundle?.meta.build_mode === 'private';
   const targetPath = explicitTargetPath ?? targetPathOverride ?? `${location.pathname}${location.search}`;
@@ -67,11 +70,13 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
       });
       void triggerNativeShare({ title: copy.nativeTitle, url }).then((outcome) => {
         if (outcome === 'unsupported') {
+          setLockedTargetPath(targetPath);
           setModalOpen(true);
         }
       });
       return;
     }
+    setLockedTargetPath(targetPath);
     setModalOpen(true);
   };
 
@@ -108,13 +113,15 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
         open={modalOpen}
         onClose={() => {
           setModalOpen(false);
+          setLockedTargetPath(null);
         }}
         mode="page"
         shareKind={shareKind}
-        targetPath={targetPath}
+        targetPath={lockedTargetPath ?? targetPath}
         pageTitle={pageTitle}
         isLiving={isLiving}
         portalToBody={portalToBody}
+        audioPreview={audioPreview}
       />
     </>
   );

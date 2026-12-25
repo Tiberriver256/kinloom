@@ -10,6 +10,7 @@ import {
   checkCompanionGuideDrift,
   checkDocInventoryParity,
   checkDocsHubCoverage,
+  checkFeedDocsParity,
   checkMarkdownLinks,
   checkPluginRegistryParity,
   checkSecurityAndAccessDocsParity,
@@ -1080,9 +1081,9 @@ describe('scripts/check-docs.mjs', () => {
   it('passes admin runbook parity on the live repository', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..');
     const migrations = collectCoreD1Migrations(repoRoot);
-    expect(migrations.length).toBeGreaterThanOrEqual(21);
+    expect(migrations.length).toBeGreaterThanOrEqual(22);
     expect(migrations[0]).toBe('0001_initial.sql');
-    expect(migrations[migrations.length - 1]).toBe('0021_revisions_change_kind_index.sql');
+    expect(migrations[migrations.length - 1]).toBe('0022_reading_source_links.sql');
 
     const verifySpec = collectVerifyHelpSpec(repoRoot);
     expect(verifySpec).not.toBeNull();
@@ -2101,5 +2102,80 @@ describe('scripts/check-docs.mjs', () => {
     expect(inventory.screenshots).toHaveLength(19);
     expect(inventory.screenshots).toEqual(expect.arrayContaining(['url', 'repo', 'with-temp-auth']));
     expect(checkCliFlagParity(repoRoot)).toEqual([]);
+  });
+
+  it('passes source-derived feed docs parity when access-and-privacy.md and podcast-feeds.md match source outputs and routes', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        "const sitemapPath = path.join(distDir, 'sitemap.xml');",
+        "const calendarPath = path.join(distDir, 'calendar.ics');",
+        "const podcastPath = path.join(distDir, 'podcast.xml');",
+      ].join('\n'),
+      'packages/ui/src/KinloomApp.tsx': '<Route path="/podcast" element={<PodcastPage />} />\n',
+      'packages/core/src/seo.ts': 'export function buildPodcastSeriesJsonLd() { return null; }\n',
+      'docs/admin/access-and-privacy.md': [
+        '# Access and privacy',
+        'Static builds emit `calendar.ics` and `podcast.xml`.',
+      ].join('\n'),
+      'docs/podcast-feeds.md': [
+        '# Podcast feeds',
+        'Documents `/podcast`, `buildPodcastSeriesJsonLd`, and `podcast.xml`.',
+      ].join('\n'),
+    });
+
+    expect(checkFeedDocsParity(repoDir)).toEqual([]);
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    expect(checkFeedDocsParity(repoRoot)).toEqual([]);
+  });
+
+  it('flags missing source-derived static feed outputs, /podcast route, or JSON-LD builder in docs', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        "const calendarPath = path.join(distDir, 'calendar.ics');",
+        "const podcastPath = path.join(distDir, 'podcast.xml');",
+      ].join('\n'),
+      'packages/ui/src/KinloomApp.tsx': '<Route path="/podcast" element={<PodcastPage />} />\n',
+      'packages/core/src/seo.ts': 'export function buildPodcastSeriesJsonLd() { return null; }\n',
+      'docs/admin/access-and-privacy.md': '# Access and privacy\nOnly mentions `/api/calendar/*`.\n',
+      'docs/podcast-feeds.md': '# Podcast feeds\nOnly mentions `/api/podcast/*`.\n',
+    });
+
+    const violations = checkFeedDocsParity(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'missing-feed-doc-artifact',
+        file: 'docs/admin/access-and-privacy.md',
+        message: expect.stringContaining('calendar.ics'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-feed-doc-artifact',
+        file: 'docs/admin/access-and-privacy.md',
+        message: expect.stringContaining('podcast.xml'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-podcast-doc-feature',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('podcast.xml'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-podcast-doc-feature',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('/podcast'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-podcast-doc-feature',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('buildPodcastSeriesJsonLd'),
+      }),
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'missing-feed-doc-artifact' }),
+        expect.objectContaining({ rule: 'missing-podcast-doc-feature' }),
+      ])
+    );
   });
 });

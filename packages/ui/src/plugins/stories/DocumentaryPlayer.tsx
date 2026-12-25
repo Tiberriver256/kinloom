@@ -2,7 +2,7 @@ import { type DocumentaryStory, resolveEffectiveLiving, type StoryCitation } fro
 import type React from 'react';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioScrubBar } from '../../components/AudioScrubBar.js';
-import { useOptionalArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useOptionalArchiveUiState } from '../../context/ArchiveUiContext.js';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import { buildSafeMediaSessionArtwork, useMediaSession } from '../../hooks/useMediaSession.js';
 import { cx } from '../../lib/cx.js';
@@ -73,8 +73,8 @@ export const DocumentaryPlayer: React.FC<{
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
   const archiveData = useContext(ArchiveDataContext);
-  const archiveUi = useOptionalArchiveUi();
-  const singleKeyShortcutsEnabled = archiveUi?.singleKeyShortcutsEnabled ?? true;
+  const archiveUiState = useOptionalArchiveUiState();
+  const singleKeyShortcutsEnabled = archiveUiState?.singleKeyShortcutsEnabled ?? true;
   const reducedMotion = usePrefersReducedMotion();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);

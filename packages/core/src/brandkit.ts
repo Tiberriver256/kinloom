@@ -22,6 +22,7 @@ import {
   renderPodcastArtworkSvg,
 } from './brandkitSvg.js';
 import { edtfYear } from './edtf.js';
+import type { PodcastEpisodeKind } from './podcast/extractEpisodes.js';
 import { isPersonLivingPublic, resolveEffectiveLiving } from './privacy.js';
 import { joinPwaBasePath, normalizePwaBaseUrl } from './pwa.js';
 import { DEFAULT_MIGRATION_ERAS, type KinloomSiteConfig, type PrivacyConfig } from './schemas/config.js';
@@ -193,6 +194,45 @@ export function formatBookOgFormatLabel(format?: BookOgFormat | string | null): 
   return safe ? BOOK_OG_FORMAT_LABELS[safe] : null;
 }
 
+const MAX_OG_AUDIO_TIMESTAMP_SECONDS = 86_400;
+
+/**
+ * Sanitizes an audio clip timestamp query parameter (`?t=<seconds>`).
+ * Returns a positive integer in `1..86400`, or `undefined` when missing, zero, or invalid.
+ */
+export function sanitizeOgAudioTimestamp(raw: string | number | null | undefined): number | undefined {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw <= 0) {
+      return undefined;
+    }
+    const floored = Math.floor(raw);
+    return floored >= 1 && floored <= MAX_OG_AUDIO_TIMESTAMP_SECONDS ? floored : undefined;
+  }
+  if (typeof raw !== 'string') {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d{1,5}$/.test(trimmed)) {
+    return undefined;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_OG_AUDIO_TIMESTAMP_SECONDS
+    ? parsed
+    : undefined;
+}
+
+/**
+ * Formats an integer number of seconds as `m:ss` or `h:mm:ss` for Open Graph titles and cards.
+ */
+export function formatOgAudioTimestamp(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const pad2 = (n: number): string => String(n).padStart(2, '0');
+  return hrs > 0 ? `${hrs}:${pad2(mins)}:${pad2(secs)}` : `${mins}:${pad2(secs)}`;
+}
+
 export type OgRouteDescriptor =
   | { readonly kind: 'site' }
   | {
@@ -200,6 +240,8 @@ export type OgRouteDescriptor =
       readonly id?: string | undefined;
       readonly item?: string | undefined;
       readonly callout?: string | undefined;
+      readonly audio?: string | undefined;
+      readonly t?: number | undefined;
     }
   | { readonly kind: 'place'; readonly id?: string | undefined }
   | { readonly kind: 'places' }
@@ -221,7 +263,12 @@ export type OgRouteDescriptor =
       readonly to?: string | undefined;
     }
   | { readonly kind: 'stories' }
-  | { readonly kind: 'story'; readonly slug?: string | undefined }
+  | {
+      readonly kind: 'story';
+      readonly slug?: string | undefined;
+      readonly audio?: string | undefined;
+      readonly t?: number | undefined;
+    }
   | { readonly kind: 'recipes' }
   | {
       readonly kind: 'recipe';
@@ -252,7 +299,32 @@ export type OgRouteDescriptor =
       readonly id?: string | undefined;
       readonly callout?: string | undefined;
     }
-  | { readonly kind: 'podcast' };
+  | {
+      readonly kind: 'podcast';
+      readonly audio?: string | undefined;
+      readonly t?: number | undefined;
+    };
+
+/**
+ * Pre-filtered podcast / narrative audio episode metadata for Open Graph tags and cards.
+ * Living-person privacy state: callers must verify that the narrative and every linked subject
+ * are non-living and scrub living relatives' names before constructing this object.
+ */
+export interface OgAudioEpisodeMetadataInput {
+  readonly slug: string;
+  readonly id: string;
+  readonly title: string;
+  readonly description?: string | null | undefined;
+  readonly kind?: PodcastEpisodeKind | undefined;
+  /** Pre-filtered deceased author/subject display name (omitted if living or group story). */
+  readonly author?: string | null | undefined;
+  readonly durationSeconds?: number | null | undefined;
+  /** Optional positive integer starting timestamp in seconds (`?t=`). */
+  readonly startSeconds?: number | null | undefined;
+  /** Pre-filtered safe artwork media key (verified non-living portrait or chapter artwork). */
+  readonly artworkMediaKey?: string | null | undefined;
+  readonly canonicalPath?: string | undefined;
+}
 
 export interface OgMediaMetadataInput {
   readonly id: string;
@@ -797,6 +869,37 @@ function buildMediaOgMetadata(media: OgMediaMetadataInput, spec: ResolvedBrandSp
   };
 }
 
+function buildAudioEpisodeOgMetadata(
+  episode: OgAudioEpisodeMetadataInput,
+  spec: ResolvedBrandSpec
+): RouteOgMetadata {
+  const episodeTitle = episode.title.trim() || 'Family Podcast Episode';
+  const startSeconds = sanitizeOgAudioTimestamp(episode.startSeconds);
+  const timeLabel = startSeconds !== undefined ? formatOgAudioTimestamp(startSeconds) : null;
+  const title = timeLabel
+    ? `${episodeTitle} (${timeLabel}) — Family Podcast | ${spec.title}`
+    : `${episodeTitle} — Family Podcast | ${spec.title}`;
+  const rawDescription = episode.description?.trim() || `Listen to ${episodeTitle} from ${spec.title}.`;
+  const description = timeLabel ? `Starts at ${timeLabel} · ${rawDescription}` : rawDescription;
+  const imagePath = spec.dynamicOg
+    ? appendOgQueryParams('/og/podcast.png', [
+        ['audio', episode.slug.trim() || episode.id.trim()],
+        ['t', startSeconds !== undefined ? String(startSeconds) : undefined],
+      ])
+    : spec.ogImagePath;
+  const imageAlt = timeLabel
+    ? `${episodeTitle} (${timeLabel}) — Family Podcast — ${spec.title}`
+    : `${episodeTitle} — Family Podcast — ${spec.title}`;
+  return {
+    title,
+    description,
+    imagePath,
+    imageAlt,
+    ogType: 'article',
+    redacted: false,
+  };
+}
+
 function normalizeOgRouteKind(
   route: OgRouteKind | OgRouteDescriptor | undefined,
   person: RawPerson | null | undefined,
@@ -851,6 +954,8 @@ export function resolveRouteOgMetadata(options: {
   recipe?: OgRecipeMetadataInput | null;
   media?: OgMediaMetadataInput | null;
   mediaRedacted?: boolean;
+  audioEpisode?: OgAudioEpisodeMetadataInput | null;
+  audioEpisodeRedacted?: boolean;
   readingDocument?: OgReadingDocumentMetadataInput | null;
   book?: OgBookMetadataInput | null;
   privacyConfig?: PrivacyConfig;
@@ -887,6 +992,17 @@ export function resolveRouteOgMetadata(options: {
       };
     }
     return buildMediaOgMetadata(options.media, spec);
+  }
+
+  if (options.audioEpisodeRedacted) {
+    return {
+      ...fallback,
+      redacted: true,
+    };
+  }
+
+  if (options.audioEpisode) {
+    return buildAudioEpisodeOgMetadata(options.audioEpisode, spec);
   }
 
   if (routeKind === 'site') {

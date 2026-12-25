@@ -43,12 +43,13 @@ const PREVIEWABLE_STATIC_OG_PATHS = new Set([
   '/stories',
   '/recipes',
   '/books',
+  '/podcast',
   '/time',
   '/evidence',
   '/places',
 ]);
 
-const PREVIEWABLE_SEGMENT_OG_PREFIXES = new Set(['person', 'place', 'stories', 'recipes']);
+const PREVIEWABLE_SEGMENT_OG_PREFIXES = new Set(['person', 'place', 'stories', 'recipes', 'evidence']);
 
 export function isOgPreviewablePath(targetPath?: string): boolean {
   if (!targetPath?.startsWith('/') || targetPath.startsWith('//') || targetPath.includes('\\')) {
@@ -137,6 +138,7 @@ export interface UseShareInviteStateResult {
     label: string,
     target: 'link' | 'message'
   ) => Promise<void>;
+  readonly announceStatus: (message: string | null) => void;
 }
 
 export function useShareInviteState({
@@ -343,5 +345,6 @@ export function useShareInviteState({
     selectLinkAccess,
     handleNativeShare,
     handleCopy,
+    announceStatus: setStatusMessage,
   };
 }

@@ -6,6 +6,7 @@ import {
   type KinloomSiteConfig,
   LIGHTBOX_CALLOUT_QUERY_PARAM,
   type MediaStore,
+  type OgAudioEpisodeMetadataInput,
   type OgKinshipMetadataInput,
   type OgMediaMetadataInput,
   type OgReadingDocumentMetadataInput,
@@ -20,6 +21,7 @@ import {
 } from '../../../services/ogImageHelpers.js';
 import {
   type OgEntityStore,
+  sanitizeOgAudioTimestamp,
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
   sanitizeOgBranchValue,
@@ -74,6 +76,7 @@ export type PrefetchedOgEntities = {
   readonly recipe?: ResolvedPluginOgContent | null | undefined;
   readonly media?: OgMediaMetadataInput | null | undefined;
   readonly mediaVignetteCandidates?: readonly string[] | undefined;
+  readonly audioEpisode?: OgAudioEpisodeMetadataInput | null | undefined;
   readonly readingDocument?: OgReadingDocumentMetadataInput | null | undefined;
   readonly book?: ResolvedPluginOgContent | null | undefined;
 };
@@ -311,6 +314,11 @@ export function computeNormalizedOgQueryHash(
     const volume = sanitizeOgBookVolume(searchParams.get('volume'));
     if (format) entries.push(['format', format]);
     if (volume !== undefined) entries.push(['volume', String(volume)]);
+  } else if (kind === 'podcast') {
+    const audio = sanitizeOgQueryValue(searchParams.get('audio'));
+    const t = audio ? sanitizeOgAudioTimestamp(searchParams.get('t')) : undefined;
+    if (audio) entries.push(['audio', audio]);
+    if (t !== undefined) entries.push(['t', String(t)]);
   }
 
   if (entries.length === 0) {
@@ -328,8 +336,10 @@ export function buildOgCacheKey(params: {
   headRev: number;
   siteConfig: KinloomSiteConfig;
   effectiveSearchParams?: URLSearchParams | undefined;
+  referenceYear?: number | undefined;
+  readingsVersion?: string | undefined;
 }): string {
-  const { parsed, headRev, siteConfig, effectiveSearchParams } = params;
+  const { parsed, headRev, siteConfig, effectiveSearchParams, referenceYear, readingsVersion } = params;
   const brandHash = computeOgBrandConfigHash(siteConfig);
   const routeSegment =
     parsed.kind === 'person' || parsed.kind === 'place' || parsed.kind === 'media'
@@ -337,9 +347,12 @@ export function buildOgCacheKey(params: {
       : parsed.kind === 'story' || parsed.kind === 'recipe'
         ? `${parsed.kind}/${normalizeBoundedCacheSegment(parsed.slug)}`
         : parsed.kind;
+  const yearSuffix =
+    siteConfig.privacy.referenceYear === undefined && referenceYear !== undefined ? `-y${referenceYear}` : '';
   const queryHash = computeNormalizedOgQueryHash(parsed.kind, siteConfig, effectiveSearchParams);
   const querySuffix = queryHash ? `-${queryHash}` : '';
-  return `og/v1/${routeSegment}/r${headRev}-${brandHash}${querySuffix}.png`;
+  const readingsSuffix = readingsVersion ? `-rv${normalizeBoundedCacheSegment(readingsVersion)}` : '';
+  return `og/v1/${routeSegment}/r${headRev}-${brandHash}${yearSuffix}${querySuffix}${readingsSuffix}.png`;
 }
 
 export async function tryReadOgImageCache(

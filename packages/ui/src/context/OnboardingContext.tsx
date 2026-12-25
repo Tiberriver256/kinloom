@@ -17,7 +17,7 @@ import {
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import type { KinloomOnboardingContext, KinloomTutorialContext } from '../plugins/types.js';
 import { useArchiveData } from './ArchiveDataContext.js';
-import { useOptionalArchiveUi } from './ArchiveUiContext.js';
+import { useOptionalArchiveUiState } from './ArchiveUiContext.js';
 import {
   type CloseTutorialOptions,
   type OpenTutorialOptions,
@@ -143,7 +143,7 @@ export const OnboardingProvider: React.FC<{
     onboardingSteps: staticPluginSteps,
     tutorialChapters: staticPluginChapters,
   } = useKinloomPlugins();
-  const sourceReader = useOptionalArchiveUi()?.sourceReader ?? null;
+  const sourceReader = useOptionalArchiveUiState()?.sourceReader ?? null;
 
   const role = useMemo(() => resolveOnboardingRole(session, capabilities), [session, capabilities]);
   const isAuthenticatedUser = session?.principal_kind === 'user';

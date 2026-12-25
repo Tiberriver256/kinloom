@@ -164,9 +164,9 @@ function makeAudioContext(overrides: Partial<NarrativeAudioContextValue> = {}): 
     activeTrack: null,
     isPlaying: false,
     playbackError: null,
-    currentTime: 0,
     duration: 0,
     playbackRate: 1,
+    getCurrentTime: () => 0,
     toggleTrack: vi.fn(),
     togglePlayPause: vi.fn(),
     seek: vi.fn(),
@@ -377,7 +377,7 @@ describe('PodcastPage uncovered branches', () => {
     const audioCtx = makeAudioContext({
       activeTrack,
       isPlaying: true,
-      currentTime: 42,
+      getCurrentTime: () => 42,
       toggleTrack,
     });
 
@@ -413,16 +413,29 @@ describe('PodcastPage uncovered branches', () => {
     });
   });
 
-  it('handles native share, clipboard copy feedback timeouts, cancelled share, and currentTime in episode share URL', async () => {
-    vi.useFakeTimers();
+  it('preserves 1-tap native share on coarse-pointer mobile and opens ShareInviteModal with timestamp toggle on desktop', async () => {
     const shareMock = vi.fn().mockResolvedValue(undefined);
     const origShare = navigator.share;
     const origCanShare = navigator.canShare;
     const origClipboard = navigator.clipboard;
+    const origMatchMedia = window.matchMedia;
 
     try {
       Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock });
       Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: (query: string) => ({
+          matches: query === '(pointer: coarse)',
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }),
+      });
 
       const bundle = makeBundle([
         makeNarrative({ id: 'n_sh', slug: 'share-ep', title: 'Share Episode', kind: 'biography' }),
@@ -446,14 +459,14 @@ describe('PodcastPage uncovered branches', () => {
           isLivingSubject: false,
         },
         isPlaying: false,
-        currentTime: 67.8,
+        getCurrentTime: () => 67.8,
       });
 
       const container = renderPodcastPage(makeArchiveContext({ bundle }), audioCtx);
 
       expect(container.querySelector('[data-testid="podcast-page-share-btn"]')).toBeNull();
 
-      // Native share for Episode includes current playback timestamp (?t=67)
+      // 1-tap native share on coarse-pointer mobile for Episode includes current playback timestamp (?t=67)
       const shareEpBtn = container.querySelector<HTMLButtonElement>('[data-testid="podcast-share-share-ep"]');
       await act(async () => {
         shareEpBtn?.click();
@@ -461,39 +474,55 @@ describe('PodcastPage uncovered branches', () => {
       });
       expect(shareMock).toHaveBeenCalledTimes(1);
       expect(String((shareMock.mock.calls[0]?.[0] as { url?: string })?.url ?? '')).toContain('t=67');
-      expect(shareEpBtn?.textContent).toContain('Shared');
-      expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
-        'Shared episode link for Share Episode.'
-      );
 
-      // Feedback clears after 1800ms
-      act(() => {
-        vi.advanceTimersByTime(1850);
+      // Desktop (fine pointer) opens ShareInviteModal with timestamp toggle & clipboard copy
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: (query: string) => ({
+          matches: false,
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }),
       });
-      expect(shareEpBtn?.textContent).toContain('Share');
-
-      // Fallback to clipboard copy when native share is unavailable
       Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
       await act(async () => {
         shareEpBtn?.click();
         await Promise.resolve();
       });
-      expect(writeText).toHaveBeenCalledTimes(1);
-      expect(shareEpBtn?.textContent).toContain('Copied');
-      expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
-        'Episode link copied for Share Episode.'
-      );
+      const modal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      expect(modal).not.toBeNull();
+      const tsToggle = modal?.querySelector<HTMLInputElement>('[data-testid="share-audio-timestamp-toggle"]');
+      expect(tsToggle?.checked).toBe(true);
+      expect(modal?.textContent).toContain('Start at current time (1:07)');
 
-      act(() => {
-        vi.advanceTimersByTime(1850);
+      // Unchecking timestamp toggle removes ?t=67 from copied URL
+      await act(async () => {
+        tsToggle?.click();
       });
-      expect(shareEpBtn?.textContent).toContain('Share');
+      expect(tsToggle?.checked).toBe(false);
+
+      const copyBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
+      await act(async () => {
+        copyBtn?.click();
+        await Promise.resolve();
+      });
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const copiedWithoutTs = String(writeText.mock.calls[0]?.[0] ?? '');
+      expect(copiedWithoutTs).toContain('audio=share-ep');
+      expect(copiedWithoutTs).not.toContain('t=67');
     } finally {
       Object.defineProperty(navigator, 'share', { configurable: true, value: origShare });
       Object.defineProperty(navigator, 'canShare', { configurable: true, value: origCanShare });
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: origClipboard });
+      Object.defineProperty(window, 'matchMedia', { configurable: true, value: origMatchMedia });
     }
   });
 

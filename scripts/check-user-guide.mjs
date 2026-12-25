@@ -1553,6 +1553,16 @@ export function lintUserGuidePage({
     }
   });
 
+  // 9. Structural route frontmatter check for the Family Podcast showcase guide
+  if (normalizePosix(relFile).endsWith('/podcast-subscription.mdx') && fm.route !== '/podcast') {
+    add(
+      'error',
+      'user-guide/podcast-route-missing',
+      1,
+      "Podcast guide frontmatter `route` must be '/podcast' to match the shipped Family Podcast showcase page."
+    );
+  }
+
   return issues;
 }
 

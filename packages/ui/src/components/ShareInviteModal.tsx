@@ -1,12 +1,20 @@
 import type React from 'react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
+import { formatDurationSeconds } from '../lib/formatDuration.js';
 import styles from './ShareInviteModal.module.css';
+import {
+  buildOgCardAltText,
+  buildOgCardDownloadFilename,
+  resolveOgCardImagePath,
+} from './share/ogCardHelpers.js';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
 import { ShareActionsSection } from './share/ShareActionsSection.js';
+import { type ShareCardCaptionMode, ShareCardPreview } from './share/ShareCardPreview.js';
+import { useShareCardActions, useShareCardPreview } from './share/useShareCardPreview.js';
 import {
   appendOgPreviewKey,
   buildPlainUrl,
@@ -14,12 +22,21 @@ import {
   useShareInviteState,
 } from './share/useShareInviteState.js';
 import {
+  applyAudioTimestampToggle,
   buildShareCopy,
   canUseNativeShare,
   isCoarsePointerMobile,
   middleTruncateUrl,
+  parseAudioTimestampFromPath,
   type ShareContentKind,
 } from './shareHelpers.js';
+
+export interface ShareAudioPreview {
+  readonly title: string;
+  readonly subtitle?: string | undefined;
+  readonly durationSeconds?: number | null | undefined;
+  readonly artworkUrl?: string | null | undefined;
+}
 
 export interface ShareInviteModalProps {
   readonly open: boolean;
@@ -30,6 +47,7 @@ export interface ShareInviteModalProps {
   readonly pageTitle?: string | undefined;
   readonly isLiving?: boolean | undefined;
   readonly portalToBody?: boolean | undefined;
+  readonly audioPreview?: ShareAudioPreview | undefined;
 }
 
 function deriveShareModalFlags(params: {
@@ -174,6 +192,147 @@ function deriveShareInviteCapabilities(params: {
   return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey };
 }
 
+function resolvePreviewCardMode(params: {
+  readonly mode: 'archive' | 'page';
+  readonly isPrivate: boolean;
+  readonly canMintInvite: boolean;
+  readonly plainLinkOnly: boolean;
+  readonly canMintOgPreviewKey: boolean;
+  readonly ogKeySettled: boolean;
+  readonly ogPreviewKey: string | null;
+}): 'archive' | 'page' {
+  const includeInvite = params.canMintInvite && !params.plainLinkOnly;
+  const recipientReceivesSiteCard =
+    params.isPrivate &&
+    !includeInvite &&
+    (!params.canMintOgPreviewKey || (params.ogKeySettled && !params.ogPreviewKey));
+  return recipientReceivesSiteCard ? 'archive' : params.mode;
+}
+
+function resolvePreviewCaptionMode(params: {
+  readonly mode: 'archive' | 'page';
+  readonly isLiving: boolean;
+  readonly isPrivate: boolean;
+  readonly includeInvite: boolean;
+  readonly canMintOgPreviewKey: boolean;
+  readonly ogKeySettled: boolean;
+  readonly ogPreviewKey: string | null;
+}): ShareCardCaptionMode {
+  if (params.isLiving) {
+    return 'living';
+  }
+  if (params.isPrivate && params.includeInvite) {
+    return 'private-invite';
+  }
+  if (
+    params.isPrivate &&
+    !params.includeInvite &&
+    params.mode === 'page' &&
+    (!params.canMintOgPreviewKey || (params.ogKeySettled && !params.ogPreviewKey))
+  ) {
+    return 'private-generic';
+  }
+  return 'default';
+}
+
+function resolveAudioTimestampTarget(
+  mode: 'archive' | 'page',
+  targetPath: string | undefined,
+  includeTimestamp: boolean
+): {
+  readonly showTimestampToggle: boolean;
+  readonly timestampSeconds: number;
+  readonly toggledTargetPath: string | undefined;
+} {
+  const rawTargetPath =
+    mode === 'page'
+      ? (targetPath ??
+        (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : undefined))
+      : undefined;
+  const audioTimestampInfo = parseAudioTimestampFromPath(rawTargetPath);
+  const showTimestampToggle =
+    mode === 'page' && audioTimestampInfo.hasAudio && audioTimestampInfo.timestampSeconds > 0;
+  const toggledTargetPath = showTimestampToggle
+    ? applyAudioTimestampToggle(rawTargetPath, includeTimestamp)
+    : rawTargetPath;
+  return {
+    showTimestampToggle,
+    timestampSeconds: audioTimestampInfo.timestampSeconds,
+    toggledTargetPath,
+  };
+}
+
+const ShareSubjectPreview: React.FC<{
+  readonly isLiving: boolean;
+  readonly audioPreview?: ShareAudioPreview | undefined;
+  readonly modalSubject?: string | null | undefined;
+}> = ({ isLiving, audioPreview, modalSubject }) => {
+  if (!isLiving && audioPreview) {
+    return (
+      <div className={cx(styles, 'share-audio-preview')} data-testid="share-audio-preview">
+        <div className={cx(styles, 'share-audio-preview-main')}>
+          {audioPreview.artworkUrl && (
+            <img
+              src={audioPreview.artworkUrl}
+              alt=""
+              aria-hidden="true"
+              className={cx(styles, 'share-audio-preview-art')}
+            />
+          )}
+          <div className={cx(styles, 'share-audio-preview-text')}>
+            <p className={cx(styles, 'share-audio-preview-title')}>{audioPreview.title}</p>
+            {audioPreview.subtitle && (
+              <p className={cx(styles, 'share-audio-preview-subtitle')}>{audioPreview.subtitle}</p>
+            )}
+          </div>
+        </div>
+        {audioPreview.durationSeconds != null && audioPreview.durationSeconds > 0 && (
+          <span className={cx(styles, 'share-audio-preview-duration')}>
+            {formatDurationSeconds(audioPreview.durationSeconds)}
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (!modalSubject) {
+    return null;
+  }
+  return (
+    <p className={cx(styles, 'share-subject')} data-testid="share-modal-subject" title={modalSubject}>
+      {modalSubject}
+    </p>
+  );
+};
+
+const ShareTimestampToggleRow: React.FC<{
+  readonly timestampSeconds: number;
+  readonly includeTimestamp: boolean;
+  readonly showPreviewCardHint: boolean;
+  readonly onToggle: (checked: boolean) => void;
+}> = ({ timestampSeconds, includeTimestamp, showPreviewCardHint, onToggle }) => {
+  const timestampToggleId = useId();
+  return (
+    <div className={cx(styles, 'share-timestamp-row')}>
+      <label htmlFor={timestampToggleId} className={cx(styles, 'share-timestamp-label')}>
+        <input
+          id={timestampToggleId}
+          type="checkbox"
+          checked={includeTimestamp}
+          data-testid="share-audio-timestamp-toggle"
+          className={cx(styles, 'share-timestamp-checkbox')}
+          onChange={(e) => {
+            onToggle(e.currentTarget.checked);
+          }}
+        />
+        <span>Start at current time ({formatDurationSeconds(timestampSeconds) ?? '0:00'})</span>
+      </label>
+      {showPreviewCardHint && (
+        <span className={cx(styles, 'share-preview-card-hint')}>Includes episode preview card</span>
+      )}
+    </div>
+  );
+};
+
 const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
@@ -183,13 +342,21 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   pageTitle,
   isLiving = false,
   portalToBody = true,
+  audioPreview,
 }) => {
   const { siteConfig, baseUrl, bundle, session, capabilities, dataSource } = useArchiveData();
   const titleId = useId();
+  const [includeTimestamp, setIncludeTimestamp] = useState(true);
+  const { showTimestampToggle, timestampSeconds, toggledTargetPath } = resolveAudioTimestampTarget(
+    mode,
+    targetPath,
+    includeTimestamp
+  );
+
   const { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey } =
     deriveShareInviteCapabilities({
       mode,
-      targetPath,
+      targetPath: toggledTargetPath,
       isLiving,
       buildMode: bundle?.meta.build_mode,
       session,
@@ -208,9 +375,23 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     dataSource,
   });
 
-  if (!open) {
-    return null;
-  }
+  const previewCardMode = resolvePreviewCardMode({
+    mode,
+    isPrivate,
+    canMintInvite,
+    plainLinkOnly: state.plainLinkOnly,
+    canMintOgPreviewKey,
+    ogKeySettled: state.ogKeySettled,
+    ogPreviewKey: state.ogPreviewKey,
+  });
+  const ogImagePath = resolveOgCardImagePath({
+    mode: previewCardMode,
+    targetPath: effectiveTargetPath,
+    baseUrl,
+    dynamicOg: siteConfig.brand?.dynamicOg,
+    isLiving,
+  });
+  const cardPreview = useShareCardPreview({ open, ogImagePath });
 
   const vm = deriveShareModalFlags({
     isPrivate,
@@ -238,6 +419,38 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     includeInvite: vm.includeInvite,
     url: vm.effectiveUrl,
   });
+
+  const cardDownloadFilename = buildOgCardDownloadFilename({
+    mode: previewCardMode,
+    pageTitle,
+    archiveTitle: siteConfig.site.title,
+    isLiving,
+  });
+  const cardAltText = buildOgCardAltText({
+    mode: previewCardMode,
+    pageTitle,
+    archiveTitle: siteConfig.site.title,
+    isLiving,
+  });
+  const cardActions = useShareCardActions({
+    cardPreview,
+    filename: cardDownloadFilename,
+    nativeTitle: copy.nativeTitle,
+    announceStatus: state.announceStatus,
+  });
+  const cardCaptionMode = resolvePreviewCaptionMode({
+    mode,
+    isLiving,
+    isPrivate,
+    includeInvite: vm.includeInvite,
+    canMintOgPreviewKey,
+    ogKeySettled: state.ogKeySettled,
+    ogPreviewKey: state.ogPreviewKey,
+  });
+  const copyMessageFeedback =
+    isPrivate && !vm.includeInvite
+      ? 'Message copied — paste into email or text.'
+      : 'Invite message copied — paste into email or text.';
 
   const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
@@ -273,14 +486,19 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
 
         <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>
 
-        {copy.modalSubject && (
-          <p
-            className={cx(styles, 'share-subject')}
-            data-testid="share-modal-subject"
-            title={copy.modalSubject}
-          >
-            {copy.modalSubject}
-          </p>
+        <ShareSubjectPreview
+          isLiving={isLiving}
+          audioPreview={audioPreview}
+          modalSubject={copy.modalSubject}
+        />
+
+        {showTimestampToggle && (
+          <ShareTimestampToggleRow
+            timestampSeconds={timestampSeconds}
+            includeTimestamp={includeTimestamp}
+            showPreviewCardHint={!isLiving && canMintOgPreviewKey}
+            onToggle={setIncludeTimestamp}
+          />
         )}
 
         {vm.showAccountRequiredNotice && (
@@ -304,6 +522,14 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
         {vm.showAccessToggle && (
           <ShareAccessToggle plainLinkOnly={state.plainLinkOnly} onSelect={state.selectLinkAccess} />
         )}
+
+        <ShareCardPreview
+          status={cardPreview.status}
+          previewUrl={cardPreview.previewUrl}
+          altText={cardAltText}
+          captionMode={cardCaptionMode}
+          onImageError={cardPreview.markError}
+        />
 
         <ShareInviteLinkDetails
           hasInviteError={vm.hasInviteError}
@@ -329,6 +555,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           emailSubject={copy.emailSubject}
           emailBody={copy.emailBody}
           messageText={copy.messageText}
+          canSaveCardImage={cardActions.canSaveCardImage}
+          canShareCardImage={cardActions.canShareCardImage}
+          isSharingCardImage={cardActions.isSharingCardImage}
           onRetry={() => {
             void state.loadPersonalInvite();
           }}
@@ -349,15 +578,10 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
             );
           }}
           onCopyMessage={() => {
-            void state.handleCopy(
-              vm.linkReady,
-              copy.messageText,
-              isPrivate && !vm.includeInvite
-                ? 'Message copied — paste into email or text.'
-                : 'Invite message copied — paste into email or text.',
-              'message'
-            );
+            void state.handleCopy(vm.linkReady, copy.messageText, copyMessageFeedback, 'message');
           }}
+          onSaveCardImage={cardActions.handleSaveCardImage}
+          onShareCardImage={cardActions.handleShareCardImage}
         />
 
         {state.statusMessage && (
