@@ -23,37 +23,26 @@ function isPidAlive(pid: number): boolean {
 }
 
 function tryClearStaleLock(): void {
-  let fd: number | null = null;
   try {
-    fd = fs.openSync(LOCK_PATH, 'r');
-    const stat = fs.fstatSync(fd);
-    const raw = fs.readFileSync(fd, 'utf8');
-    fs.closeSync(fd);
-    fd = null;
+    const raw = fs.readFileSync(LOCK_PATH, 'utf8');
     const holderPid = Number.parseInt(raw.split('\n')[0] ?? '', 10);
     const hasValidPid = Number.isFinite(holderPid) && holderPid > 0;
-    const isStale = hasValidPid ? !isPidAlive(holderPid) : Date.now() - stat.mtimeMs > STALE_LOCK_MS;
-    if (!isStale) {
-      return;
-    }
-    const currentStat = fs.lstatSync(LOCK_PATH);
-    if (stat.ino !== 0 && (currentStat.ino !== stat.ino || currentStat.dev !== stat.dev)) {
-      return;
-    }
-    if (fs.readFileSync(LOCK_PATH, 'utf8') !== raw) {
-      return;
+    if (hasValidPid) {
+      if (isPidAlive(holderPid)) {
+        return;
+      }
+      if (fs.readFileSync(LOCK_PATH, 'utf8') !== raw) {
+        return;
+      }
+    } else {
+      const stat = fs.lstatSync(LOCK_PATH);
+      if (Date.now() - stat.mtimeMs <= STALE_LOCK_MS) {
+        return;
+      }
     }
     fs.unlinkSync(LOCK_PATH);
   } catch {
     // Ignore race.
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // Ignore close error.
-      }
-    }
   }
 }
 

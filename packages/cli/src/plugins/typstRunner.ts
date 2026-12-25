@@ -130,44 +130,30 @@ function waitForPollInterval(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 function tryClearStaleLock(lockPath: string): boolean {
-  let fd: number | null = null;
   try {
-    fd = fs.openSync(lockPath, 'r');
-    const stat = fs.fstatSync(fd);
-    const raw = fs.readFileSync(fd, 'utf8');
-    fs.closeSync(fd);
-    fd = null;
-
+    const raw = fs.readFileSync(lockPath, 'utf8');
     const holderPid = Number.parseInt(raw.split('\n')[0] ?? '', 10);
     const hasValidPid = Number.isFinite(holderPid) && holderPid > 0;
     // Never steal a slot held by a live PID, even on compiles exceeding STALE_LOCK_MS.
     // Only clear locks owned by a dead PID, or corrupt/unparseable lock files older than STALE_LOCK_MS.
-    const isStale = hasValidPid ? !isPidAlive(holderPid) : Date.now() - stat.mtimeMs > STALE_LOCK_MS;
-    if (!isStale) {
-      return false;
-    }
-
-    // Re-verify inode and payload immediately before unlinking to minimize TOCTOU races.
-    const currentStat = fs.lstatSync(lockPath);
-    if (stat.ino !== 0 && (currentStat.ino !== stat.ino || currentStat.dev !== stat.dev)) {
-      return false;
-    }
-    const currentRaw = fs.readFileSync(lockPath, 'utf8');
-    if (currentRaw !== raw) {
-      return false;
+    if (hasValidPid) {
+      if (isPidAlive(holderPid)) {
+        return false;
+      }
+      // Re-verify payload immediately before unlinking so we do not remove a lock replaced by another process.
+      if (fs.readFileSync(lockPath, 'utf8') !== raw) {
+        return false;
+      }
+    } else {
+      const stat = fs.lstatSync(lockPath);
+      if (Date.now() - stat.mtimeMs <= STALE_LOCK_MS) {
+        return false;
+      }
     }
     fs.unlinkSync(lockPath);
     return true;
   } catch {
     // Lock disappeared or could not be read; caller will retry.
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // Ignore close error.
-      }
-    }
   }
   return false;
 }

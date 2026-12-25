@@ -453,7 +453,7 @@ describe('host-wide slot semaphore acquisition and stale-slot recovery', () => {
       await utimes(slot1!, oldDate, oldDate);
 
       const relA = acquireTypstSlotSync({ lockDir, concurrency: 2 });
-      expect(fs.existsSync(slot0!)).toBe(true);
+      expect(fs.readFileSync(slot0!, 'utf8')).toContain(`${process.pid}\n`);
       // Slot 1 is held by a live PID, so a second caller must NOT steal it even though mtime > 10m
       await expect(acquireTypstSlotAsync({ lockDir, concurrency: 2, timeoutMs: 120 })).rejects.toThrow(
         /Timed out waiting for Typst execution slot/
@@ -470,7 +470,6 @@ describe('host-wide slot semaphore acquisition and stale-slot recovery', () => {
       const replacementPayload = `${process.pid}\n${Date.now()}\nother-owner\n`;
       await writeFile(slot0!, replacementPayload, { encoding: 'utf8', mode: 0o600 });
       relA();
-      expect(fs.existsSync(slot0!)).toBe(true);
       expect(fs.readFileSync(slot0!, 'utf8')).toBe(replacementPayload);
 
       relB();
