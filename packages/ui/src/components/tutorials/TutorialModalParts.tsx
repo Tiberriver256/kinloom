@@ -5,6 +5,11 @@ import { prefersReducedMotion } from '../../browser/motion.js';
 import { getFocusableElements } from '../../hooks/useDialogFocusTrap.js';
 import { createManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
+import {
+  DEFAULT_TUTORIAL_VIEWPORT_CONTEXT,
+  resolveCoreTutorialStepForViewport,
+  type TutorialViewportContext,
+} from '../../lib/coreTutorialChapters.js';
 import { cx } from '../../lib/cx.js';
 import {
   formatTutorialDuration,
@@ -14,8 +19,68 @@ import {
   type TutorialMediaDisplayMode,
 } from '../../lib/tutorialModel.js';
 import type { CompiledKinloomTutorialChapter } from '../../plugins/validatePlugins.js';
+import {
+  COMPACT_DESKTOP_TOPBAR_MEDIA_QUERY,
+  MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH,
+} from '../topBar/useTopBarBehavior.js';
 import { TutorialMediaStage } from './TutorialMediaStage.js';
 import styles from './TutorialModal.module.css';
+
+const MOBILE_TOPBAR_MEDIA_QUERY = `(max-width: ${MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH}px)`;
+const COARSE_POINTER_MEDIA_QUERY = '(pointer: coarse)';
+
+export function readTutorialViewportContext(): TutorialViewportContext {
+  if (typeof window === 'undefined') {
+    return DEFAULT_TUTORIAL_VIEWPORT_CONTEXT;
+  }
+  const matchMediaFn = typeof window.matchMedia === 'function' ? window.matchMedia.bind(window) : null;
+  const isMobile =
+    window.innerWidth <= MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH ||
+    Boolean(matchMediaFn?.(MOBILE_TOPBAR_MEDIA_QUERY)?.matches);
+  const isCompactDesktop = !isMobile && Boolean(matchMediaFn?.(COMPACT_DESKTOP_TOPBAR_MEDIA_QUERY)?.matches);
+  const isCoarsePointer = Boolean(matchMediaFn?.(COARSE_POINTER_MEDIA_QUERY)?.matches);
+  return {
+    viewport: isMobile ? 'mobile' : isCompactDesktop ? 'compact-desktop' : 'desktop',
+    isCoarsePointer,
+  };
+}
+
+export function useTutorialViewportContext(): TutorialViewportContext {
+  const [context, setContext] = useState<TutorialViewportContext>(readTutorialViewportContext);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const sync = (): void => {
+      const next = readTutorialViewportContext();
+      setContext((prev) =>
+        prev.viewport === next.viewport && prev.isCoarsePointer === next.isCoarsePointer ? prev : next
+      );
+    };
+    sync();
+    window.addEventListener('resize', sync, { passive: true });
+    const matchMediaFn = typeof window.matchMedia === 'function' ? window.matchMedia.bind(window) : null;
+    const queries = matchMediaFn
+      ? [
+          matchMediaFn(MOBILE_TOPBAR_MEDIA_QUERY),
+          matchMediaFn(COMPACT_DESKTOP_TOPBAR_MEDIA_QUERY),
+          matchMediaFn(COARSE_POINTER_MEDIA_QUERY),
+        ].filter((mql): mql is MediaQueryList => Boolean(mql && typeof mql.addEventListener === 'function'))
+      : [];
+    for (const mql of queries) {
+      mql.addEventListener('change', sync);
+    }
+    return (): void => {
+      window.removeEventListener('resize', sync);
+      for (const mql of queries) {
+        mql.removeEventListener('change', sync);
+      }
+    };
+  }, []);
+
+  return context;
+}
 
 export function useTutorialModalSessionState(params: {
   readonly open: boolean;
@@ -182,6 +247,7 @@ export function resolveTutorialModalDerivedState(params: {
   readonly reducedMotionOverride: boolean | undefined;
   readonly mediaBaseUrl: string | undefined;
   readonly baseUrl: string;
+  readonly viewportContext?: TutorialViewportContext | undefined;
   readonly stageModeOverride: {
     readonly key: string;
     readonly kind: TutorialMediaDisplayMode['kind'];
@@ -195,13 +261,22 @@ export function resolveTutorialModalDerivedState(params: {
     reducedMotionOverride,
     mediaBaseUrl,
     baseUrl,
+    viewportContext,
     stageModeOverride,
   } = params;
 
   const activeChapter =
     catalog?.chapters.find((chapter) => chapter.id === selectedChapterId) ?? catalog?.chapters[0] ?? null;
   const clampedStepIndex = activeChapter ? Math.min(stepIndex, activeChapter.steps.length - 1) : 0;
-  const activeStep = activeChapter?.steps[clampedStepIndex] ?? null;
+  const rawActiveStep = activeChapter?.steps[clampedStepIndex] ?? null;
+  const activeStep =
+    activeChapter && rawActiveStep
+      ? resolveCoreTutorialStepForViewport(
+          activeChapter.id,
+          rawActiveStep,
+          viewportContext ?? DEFAULT_TUTORIAL_VIEWPORT_CONTEXT
+        )
+      : null;
   const activeStepKey = activeChapter && activeStep ? `${activeChapter.id}:${activeStep.id}` : '';
 
   if (!catalog || !activeChapter || !activeStep) {

@@ -1,6 +1,22 @@
-import type { ArchiveBundle, KinloomTutorialChapter } from '@kinloom/core';
+import type { ArchiveBundle, KinloomTutorialChapter, KinloomTutorialStep } from '@kinloom/core';
 import type { CompiledKinloomTutorialChapter } from '../plugins/validatePlugins.js';
 import { pickFeaturedDossierPerson } from './onboardingModel.js';
+import { KINLOOM_VOCABULARY } from './vocabulary.js';
+
+export type TutorialNavigationViewport = 'mobile' | 'compact-desktop' | 'desktop';
+
+export interface TutorialViewportContext {
+  readonly viewport: TutorialNavigationViewport;
+  readonly isCoarsePointer: boolean;
+}
+
+export const DEFAULT_TUTORIAL_VIEWPORT_CONTEXT: TutorialViewportContext = {
+  viewport: 'desktop',
+  isCoarsePointer: false,
+};
+
+const TREE_VIEW_LABEL = KINLOOM_VOCABULARY.tree.treeViewShort;
+const FAN_VIEW_LABEL = KINLOOM_VOCABULARY.tree.fanViewShort;
 
 const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
   {
@@ -15,30 +31,30 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         id: 'nav-top-bar-axes',
         title: 'Switch across primary archival views',
         instructions:
-          'Use the top navigation bar to switch between People, Places, Evidence, Time, Tree, and Map.',
+          'Use the top bar to switch between People, Places, Evidence, Time, Tree, Map, and Kinship.',
         transcript:
-          'The top navigation bar organizes your archive into core axes: People, Places, Evidence, Time, Family Tree, and Migration Map. You can switch views at any time without losing your place.',
+          'The top bar organizes your archive into seven views: People, Places, Evidence, Time, Tree, Map, and Kinship. You can switch views at any time without losing your place.',
         targetRoute: '/',
         targetRouteLabel: 'Browse People',
         highlights: [
           'People lists relatives by generation, surname, or family branch.',
           'Places groups towns, counties, and historic residences.',
-          'Evidence opens Evidence & Sources, where you can audit citations and launch the Source Reader drawer for original and derivative transcriptions.',
+          'Evidence opens Evidence & Sources to audit citations and launch the Source Reader drawer, and Kinship opens Kinship Finder.',
         ],
       },
       {
         id: 'nav-global-search',
         title: 'Find any record with Global Search',
         instructions:
-          'Press / or Cmd/Ctrl+K from anywhere in Kinloom to search people, places, dated events, and archival source pages.',
+          'Select the Search button or press / or Cmd/Ctrl+K from anywhere in Kinloom to search people, places, dated events, and archival source pages.',
         transcript:
-          'Press the slash key or Command K anywhere in the archive to open Global Search. Type a surname, town, year, or source phrase to jump straight to the matching Person Profile or record page.',
+          'Select the Search button or press the slash key or Command K anywhere in the archive to open Global Search. Enter a surname, town, year, or source phrase to open the matching Person Profile or record page.',
         targetAction: 'open-search',
         targetRouteLabel: 'Open Global Search',
         highlights: [
           'Matches alternate spellings and maiden names automatically.',
           'Searches both structured records and full-text source pages.',
-          'Press Escape at any time to close the search modal and return focus.',
+          'Select Close or press Escape at any time to close Global Search and return focus.',
         ],
       },
     ],
@@ -101,37 +117,34 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
   {
     id: 'core-tree-pedigree',
     title: 'Exploring the Family Tree',
-    summary: 'Switch between Chart View and List View, filter by branch, and spotlight direct lineage paths.',
+    summary: `Switch between ${TREE_VIEW_LABEL} and ${FAN_VIEW_LABEL} layouts, open Options to filter branches or find a relative, and inspect lineage details.`,
     minRole: 'viewer',
     order: 30,
     estimatedSeconds: 60,
     steps: [
       {
         id: 'tree-chart-and-list',
-        title: 'Switch between Chart View and List View',
-        instructions:
-          'Open Family Tree in the top bar and use the Chart and List buttons to move between the pan-and-zoom pedigree diagram and the generation card list.',
-        transcript:
-          'Open Family Tree in the top bar to view ancestors, marriages, and descendants across generations. Use the Chart and List buttons to switch between the pan-and-zoom diagram and a generation-by-generation card list.',
+        title: `Switch between ${TREE_VIEW_LABEL} and ${FAN_VIEW_LABEL} layouts`,
+        instructions: `Open Family Tree in the top bar and use the ${TREE_VIEW_LABEL} and ${FAN_VIEW_LABEL} buttons to switch between the pan-and-zoom pedigree diagram and the radial ancestor fan.`,
+        transcript: `Open Family Tree in the top bar to view ancestors, marriages, and descendants across generations. Use the ${TREE_VIEW_LABEL} and ${FAN_VIEW_LABEL} buttons to switch between the pan-and-zoom pedigree diagram and the radial ancestor fan.`,
         targetRoute: '/tree',
         targetRouteLabel: 'Open Family Tree',
         highlights: [
-          'Chart View supports pan, zoom, and keyboard navigation across generations.',
-          'List View provides a scannable, screen-reader-friendly generation roll.',
+          `${TREE_VIEW_LABEL} supports pan, zoom, and keyboard navigation across generations.`,
+          `${FAN_VIEW_LABEL} arranges ancestors in concentric rings around a focal person.`,
         ],
       },
       {
         id: 'tree-branches-and-spotlight',
-        title: 'Filter branches and open the Focus Drawer',
-        instructions:
-          'Filter by Family Branch, toggle Direct Line vs. Full Tree, expand Other Children, and select any person card to spotlight their lineage in the Focus Drawer.',
-        transcript:
-          'Narrow large trees with the Family Branch selector and toggle between Direct Line and Full Tree. Select any relative to highlight their lineage path and inspect vital dates in the Focus Drawer.',
+        title: 'Use Options and open the Focus Drawer',
+        instructions: `Open Options for Find person, branch filtering, focal person selection in ${FAN_VIEW_LABEL}, Share, and Wall Print, and select any person card to inspect their lineage in the Focus Drawer.`,
+        transcript: `Open Options in the Family Tree toolbar to use Find person, filter by family branch, pick a focal person in ${FAN_VIEW_LABEL}, or access Share and Wall Print. Select any person card to spotlight their lineage and inspect vital dates in the Focus Drawer.`,
         targetRoute: '/tree',
         targetRouteLabel: 'Explore Tree Controls',
         highlights: [
-          'Use Find person to jump directly to any relative on the canvas.',
-          'Expand Other Children chips to reveal sibling branches on demand.',
+          'Use Find person in Options to jump to any relative on the tree.',
+          `Filter by family branch in ${TREE_VIEW_LABEL} or change the focal person in ${FAN_VIEW_LABEL}.`,
+          'Access Share and Wall Print from Options, and select any person card for the Focus Drawer.',
         ],
       },
     ],
@@ -288,6 +301,65 @@ export const CORE_TUTORIAL_CHAPTERS: readonly CompiledKinloomTutorialChapter[] =
     ...chapter,
     source: 'core',
   }));
+
+export function resolveCoreTutorialStepForViewport(
+  chapterId: string,
+  step: KinloomTutorialStep,
+  context: TutorialViewportContext
+): KinloomTutorialStep {
+  if (chapterId !== 'core-navigation-search') {
+    return step;
+  }
+
+  if (step.id === 'nav-top-bar-axes') {
+    if (context.viewport === 'mobile') {
+      return {
+        ...step,
+        instructions:
+          'Use the top bar to switch between People, Places, Time, Tree, and Map. Open Archive menu for Evidence & Sources and Kinship Finder.',
+        transcript:
+          'The top bar gives you direct access to People, Places, Time, Tree, and Map. Open Archive menu to reach Evidence & Sources, Source Reader, and Kinship Finder.',
+        highlights: [
+          'People lists relatives by generation, surname, or family branch.',
+          'Places groups towns, counties, and historic residences.',
+          'Open Archive menu to reach Evidence & Sources, Source Reader, and Kinship Finder.',
+        ],
+      };
+    }
+    if (context.viewport === 'compact-desktop') {
+      return {
+        ...step,
+        instructions:
+          'Use the top bar to switch between People, Places, Evidence, Time, Tree, and Map. Open More to reach Kinship.',
+        transcript:
+          'The top bar shows People, Places, Evidence, Time, Tree, and Map, while Kinship appears under More. You can switch views at any time without losing your place.',
+        highlights: [
+          'People lists relatives by generation, surname, or family branch.',
+          'Places groups towns, counties, and historic residences.',
+          'Evidence opens Evidence & Sources and the Source Reader drawer; open More for Kinship Finder.',
+        ],
+      };
+    }
+    return step;
+  }
+
+  if (step.id === 'nav-global-search' && (context.viewport === 'mobile' || context.isCoarsePointer)) {
+    return {
+      ...step,
+      instructions:
+        'Tap the Search button in the top bar to search people, places, dated events, and archival source pages.',
+      transcript:
+        'Tap the Search button in the top bar anywhere in the archive to open Global Search. Enter a surname, town, year, or source phrase to open the matching Person Profile or record page, then tap Close when you are done.',
+      highlights: [
+        'Matches alternate spellings and maiden names automatically.',
+        'Searches both structured records and full-text source pages.',
+        'Tap Close at any time to leave Global Search and return to the page.',
+      ],
+    };
+  }
+
+  return step;
+}
 
 /**
  * Returns core tutorial chapters with dynamic profile deep-links hydrated to a real

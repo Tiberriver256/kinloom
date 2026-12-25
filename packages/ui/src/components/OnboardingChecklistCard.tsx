@@ -50,6 +50,10 @@ const CollapsedChecklistStrip: React.FC<{
       <span aria-hidden="true" className={cx(styles, 'onboarding-collapsed-sep')}>
         ·
       </span>
+      <span className={cx(styles, 'onboarding-collapsed-role')}>{copy.roleLabel}</span>
+      <span aria-hidden="true" className={cx(styles, 'onboarding-collapsed-sep')}>
+        ·
+      </span>
       <span className={cx(styles, 'onboarding-collapsed-count')}>
         {completedCount}/{totalCount}
       </span>

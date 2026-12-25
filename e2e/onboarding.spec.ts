@@ -27,7 +27,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     const guideTrigger = page.getByTestId('frontispiece-guide-trigger');
     const liveRegion = page.getByTestId('onboarding-live-region');
     await expect(guideTrigger).toBeVisible();
-    await expect(guideTrigger).toContainText('Reader guide');
+    await expect(guideTrigger).toContainText('Getting Started Checklist');
     await expect(card).toHaveCount(0);
 
     const mobileTriggerHeight = await guideTrigger.evaluate((el) =>
@@ -43,7 +43,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     // Open checklist drawer from the frontispiece trigger on mobile
     await guideTrigger.click();
     await expect(card).toBeVisible();
-    await expect(card).toContainText('Reader Guide');
+    await expect(card).toContainText('Getting Started Checklist · Reader');
     await expect(card).toContainText('Listen to a narrated story');
     await expect(liveRegion).toHaveText('Getting Started checklist expanded.');
 
@@ -56,7 +56,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[data-testid="onboarding-checklist-card"]')).toHaveCount(0);
     await expect(guideTrigger).toBeVisible();
-    await expect(guideTrigger).toContainText('Reader guide');
+    await expect(guideTrigger).toContainText('Getting Started Checklist');
 
     // Mobile Archive Menu contains Guide controls and opens real interactive TutorialModal
     await page.getByRole('button', { name: 'Archive menu' }).click();
@@ -91,7 +91,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.setViewportSize({ width: 390, height: 844 });
     await tutorialModal.getByRole('button', { name: /All chapters/i }).click();
     await tutorialModal.getByRole('button', { name: /Exploring the Family Tree/ }).click();
-    await expect(tutorialModal).toContainText('Switch between Chart View and List View');
+    await expect(tutorialModal).toContainText('Switch between Tree and Fan layouts');
     await tutorialModal.getByRole('button', { name: /Try it now:/ }).click();
     await expect(tutorialModal).toHaveCount(0);
     await expect(page).toHaveURL(/\/tree$/);
@@ -149,7 +149,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.getByRole('button', { name: 'Collapse' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
     await expect(guideTrigger).toBeVisible();
-    await expect(guideTrigger).toContainText('Reader guide');
+    await expect(guideTrigger).toContainText('Getting Started Checklist');
     await expect(liveRegion).toHaveText('Getting Started checklist collapsed.');
     await expect(guideBtn).toBeVisible();
     await guideTrigger.click();
@@ -158,7 +158,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     // Collapse drawer before opening Guide menu again to reset progress
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[data-testid="onboarding-checklist-card"]')).toHaveCount(0);
-    await expect(guideTrigger).toContainText('Reader guide');
+    await expect(guideTrigger).toContainText('Getting Started Checklist');
 
     await guideBtn.click();
     await page.getByRole('menuitem', { name: 'Reset Tutorial & Onboarding Progress' }).click();
@@ -194,7 +194,8 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.goto(`${wiki.baseUrl}/admin`, { waitUntil: 'networkidle' });
     const card = page.getByTestId('onboarding-checklist-card');
     await expect(card).toBeVisible();
-    await expect(card).toContainText('Admin setup');
+    await expect(card).toContainText('Getting Started Checklist');
+    await expect(card).toContainText('Admin');
     const adminCollapsedHeight = await card.evaluate((el) => Math.round(el.getBoundingClientRect().height));
     expect(adminCollapsedHeight).toBeLessThanOrEqual(48);
     const mobileCollapsedOverflow = await page.evaluate(
@@ -209,7 +210,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       .locator('#admin-panel-access')
       .evaluate((el) => Math.round(el.getBoundingClientRect().top));
 
-    await card.getByRole('button', { name: 'Open Admin setup' }).click();
+    await card.getByRole('button', { name: 'Open Getting Started Checklist' }).click();
     await expect(card).toContainText('Verify your Kinloom archive');
     await expect(card).toHaveRole('dialog');
     await expect(page.locator('dialog[data-testid="onboarding-checklist-card"]')).toBeVisible();
@@ -332,7 +333,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
         await page.mouse.click(8, Math.round(vp.height / 2));
       }
       await expect(drawer).toHaveCount(0);
-      await expect(frontispieceTrigger).toContainText('Reader guide');
+      await expect(frontispieceTrigger).toContainText('Getting Started Checklist');
 
       // Reopen via frontispiece trigger and verify Escape closes + restores focus to trigger
       await frontispieceTrigger.click();

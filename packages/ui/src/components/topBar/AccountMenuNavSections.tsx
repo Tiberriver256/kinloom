@@ -91,10 +91,10 @@ export const MobileGuideMenuSection: React.FC<{
         Guide
       </div>
       <button type="button" className={cx(wikiChromeStyles, 'topbar-account-item')} onClick={onOpenGuide}>
-        Archive Guide
+        {KINLOOM_VOCABULARY.onboarding.archiveGuide}
       </button>
       <button type="button" className={cx(wikiChromeStyles, 'topbar-account-item')} onClick={onOpenChecklist}>
-        Getting Started Checklist
+        {KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist}
       </button>
       <button
         type="button"

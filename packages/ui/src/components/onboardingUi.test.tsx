@@ -434,21 +434,22 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       />
     );
 
-    // Fresh landing on / renders the synchronous frontispiece Reader guide trigger without an inline strip
+    // Fresh landing on / renders the synchronous frontispiece Getting Started Checklist trigger without an inline strip
     const initialTrigger = firstMount.container.querySelector<HTMLButtonElement>(
       '[data-testid="frontispiece-guide-trigger"]'
     );
     expect(initialTrigger).toBeTruthy();
-    expect(initialTrigger?.textContent).toBe('Reader guide');
+    expect(initialTrigger?.textContent).toBe('Getting Started Checklist');
     expect(firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     expect(await waitForLazyText(firstMount.container, 'Guide')).toBe(true);
-    expect(initialTrigger?.textContent).toBe('Reader guide');
+    expect(initialTrigger?.textContent).toBe('Getting Started Checklist');
     expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
     await act(async () => {
       initialTrigger?.click();
     });
     expect(await waitForLazyText(firstMount.container, 'Explore this family archive')).toBe(true);
     const card = firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]');
+    expect(card?.textContent).toContain('Getting Started Checklist · Reader');
     expect(card?.textContent).toContain('Explore this family archive');
     expect(card?.textContent).toContain('0 of 6 steps completed');
     expect(firstMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
@@ -486,7 +487,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       '[data-testid="frontispiece-guide-trigger"]'
     );
     expect(triggerAfterCollapse).toBeTruthy();
-    expect(triggerAfterCollapse?.textContent).toBe('Reader guide');
+    expect(triggerAfterCollapse?.textContent).toBe('Getting Started Checklist');
     expect(firstMount.container.textContent).not.toContain('Explore this family archive');
     expect(firstMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
       'Getting Started checklist collapsed.'
@@ -561,7 +562,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       '[data-testid="frontispiece-guide-trigger"]'
     );
     expect(recollapsedTrigger).toBeTruthy();
-    expect(recollapsedTrigger?.textContent).toContain('Reader guide');
+    expect(recollapsedTrigger?.textContent).toBe('Getting Started Checklist');
     expect(secondMount.container.textContent).not.toContain('Explore this family archive');
     expect(secondMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
       'Getting Started checklist collapsed.'
@@ -678,7 +679,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       '[data-testid="frontispiece-guide-trigger"]'
     );
     expect(editorTrigger).toBeTruthy();
-    expect(editorTrigger?.textContent).toContain('Contributor guide');
+    expect(editorTrigger?.textContent).toBe('Getting Started Checklist');
     expect(mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain('Make your first archival contribution');
     await act(async () => {
@@ -686,8 +687,11 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       await Promise.resolve();
     });
     expect(await waitForLazyText(mounted.container, 'Make your first archival contribution')).toBe(true);
+    expect(
+      mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')?.textContent
+    ).toContain('Getting Started Checklist · Contributor');
 
-    // Topbar Guide stays visible while Contributor guide drawer is open
+    // Topbar Guide stays visible while Contributor checklist drawer is open
     expect(findButtonByText(mounted.container, 'Guide')).toBeTruthy();
     await act(async () => {
       findButtonByText(mounted.container, 'Guide')?.click();
@@ -697,7 +701,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     });
     expect(launcherSpy).toHaveBeenCalledTimes(1);
 
-    // Collapse closes the drawer while keeping the frontispiece Contributor guide trigger visible
+    // Collapse closes the drawer while keeping the frontispiece Getting Started Checklist trigger visible
     await act(async () => {
       findButtonByText(mounted.container, 'Collapse')?.click();
       await Promise.resolve();
@@ -705,7 +709,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     const editorRecollapsed = mounted.container.querySelector('[data-testid="frontispiece-guide-trigger"]');
     expect(editorRecollapsed).toBeTruthy();
-    expect(editorRecollapsed?.textContent).toContain('Contributor guide');
+    expect(editorRecollapsed?.textContent).toBe('Getting Started Checklist');
     expect(mounted.container.textContent).not.toContain('Make your first archival contribution');
     expect(mounted.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
       'Getting Started checklist collapsed.'
@@ -753,7 +757,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       '[data-testid="frontispiece-guide-trigger"]'
     );
     expect(trigger).toBeTruthy();
-    expect(trigger?.textContent).toContain('Reader guide');
+    expect(trigger?.textContent).toBe('Getting Started Checklist');
     expect(inviteMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
 
     await act(async () => {
@@ -815,7 +819,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       '[data-testid="frontispiece-guide-trigger"]'
     );
     expect(viewerTrigger).toBeTruthy();
-    expect(viewerTrigger?.textContent).toContain('Reader guide');
+    expect(viewerTrigger?.textContent).toBe('Getting Started Checklist');
     expect(viewerMount.container.textContent).not.toContain('Admin setup');
     expect(viewerMount.container.textContent).not.toContain('Verify your Kinloom archive');
 
@@ -1015,11 +1019,13 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
         </MemoryRouter>
       </ArchiveProvider>
     );
-    expect(adminMount.container.textContent).toContain('Admin setup');
+    expect(adminMount.container.textContent).toContain('Getting Started Checklist');
+    expect(adminMount.container.textContent).toContain('Admin');
     expect(findButtonByText(adminMount.container, 'Guide')).toBeTruthy();
     await act(async () => {
       findButtonByText(adminMount.container, 'Open')?.click();
     });
+    expect(adminMount.container.textContent).toContain('Getting Started Checklist · Admin');
     expect(adminMount.container.textContent).toContain('Verify your Kinloom archive');
     expect(findButtonByText(adminMount.container, 'Guide')).toBeTruthy();
     expect(adminMount.container.textContent).toContain('No family invite links yet');
@@ -1064,7 +1070,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       </ArchiveProvider>
     );
 
-    const openBtn = findButtonByText(mounted.container, 'Open Admin setup');
+    const openBtn = findButtonByText(mounted.container, 'Open Getting Started Checklist');
     expect(openBtn).toBeTruthy();
     openBtn?.focus();
 
@@ -1212,5 +1218,115 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(checklistCss).toMatch(
       /@media \(pointer:\s*coarse\)\s*\{[\s\S]*?\.onboarding-drawer-close-btn :global\(\.kl-kbd\)\s*\{\s*display:\s*none;\s*\}/
     );
+  });
+
+  it('renders unified chapters badge in TopBarGuideMenu and viewport-aware Chapter 1 copy in TutorialModal', async () => {
+    const originalWidth = window.innerWidth;
+    const originalMatchMedia = window.matchMedia;
+    let activeWidth = 390;
+    let coarsePointer = true;
+
+    const mockMatchMedia = (query: string): MediaQueryList => {
+      let matches = false;
+      if (query.includes('max-width: 1023px')) {
+        matches = activeWidth <= 1023;
+      } else if (query.includes('min-width: 1024px') && query.includes('max-width: 1279px')) {
+        matches = activeWidth >= 1024 && activeWidth <= 1279;
+      } else if (query.includes('pointer: coarse')) {
+        matches = coarsePointer;
+      }
+      return {
+        matches,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      };
+    };
+
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: activeWidth,
+    });
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: mockMatchMedia,
+    });
+
+    try {
+      // Mobile (390px + coarse pointer)
+      const mobileMount = await mountComponent(
+        <KinloomApp
+          siteConfig={SITE_CONFIG}
+          initialBundle={createSeededBundle(false)}
+          session={{ authenticated: false, principal_kind: 'anonymous' }}
+          initialEntries={['/']}
+        />
+      );
+      expect(await waitForLazyText(mobileMount.container, 'Guide')).toBe(true);
+      await act(async () => {
+        findButtonByText(mobileMount.container, 'Guide')?.click();
+      });
+      const guideMenu = mobileMount.container.querySelector('[role="menu"][aria-label="Guide and help"]');
+      expect(guideMenu?.textContent).toContain('0/4 chapters');
+      await act(async () => {
+        findButtonByText(mobileMount.container, 'Archive Guide')?.click();
+      });
+      expect(await waitForLazyText(mobileMount.container, 'Switch across primary archival views')).toBe(true);
+      expect(mobileMount.container.textContent).toContain(
+        'Use the top bar to switch between People, Places, Time, Tree, and Map. Open Archive menu for Evidence & Sources and Kinship Finder.'
+      );
+      await act(async () => {
+        findButtonByText(mobileMount.container, 'Next step')?.click();
+      });
+      expect(mobileMount.container.textContent).toContain('Tap the Search button in the top bar');
+      expect(mobileMount.container.textContent).toContain('Tap Close');
+      expect(mobileMount.container.textContent).not.toContain('Cmd/Ctrl+K');
+      await mobileMount.unmount();
+
+      // Compact desktop (1024px + fine pointer)
+      activeWidth = 1024;
+      coarsePointer = false;
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: activeWidth,
+      });
+      const compactMount = await mountComponent(
+        <KinloomApp
+          siteConfig={SITE_CONFIG}
+          initialBundle={createSeededBundle(false)}
+          session={{ authenticated: false, principal_kind: 'anonymous' }}
+          initialEntries={['/']}
+        />
+      );
+      await act(async () => {
+        findButtonByText(compactMount.container, 'Guide')?.click();
+      });
+      await act(async () => {
+        findButtonByText(compactMount.container, 'Archive Guide')?.click();
+      });
+      expect(await waitForLazyText(compactMount.container, 'Switch across primary archival views')).toBe(
+        true
+      );
+      expect(compactMount.container.textContent).toContain('Open More to reach Kinship.');
+      await compactMount.unmount();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });

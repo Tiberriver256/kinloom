@@ -19,6 +19,7 @@ import {
   TutorialStepStage,
   useTutorialDialogListeners,
   useTutorialModalSessionState,
+  useTutorialViewportContext,
 } from './TutorialModalParts.js';
 
 export interface TutorialModalProps {
@@ -74,6 +75,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   }, [open, selectedChapterId, stepIndex]);
 
   const mediaBaseUrl = siteConfig.tutorials?.mediaBaseUrl;
+  const viewportContext = useTutorialViewportContext();
   const derived = resolveTutorialModalDerivedState({
     catalog,
     selectedChapterId,
@@ -82,6 +84,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     reducedMotionOverride,
     mediaBaseUrl,
     baseUrl,
+    viewportContext,
     stageModeOverride,
   });
 
