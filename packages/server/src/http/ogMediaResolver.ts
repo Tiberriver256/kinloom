@@ -1,5 +1,6 @@
 import {
   type Clock,
+  entitySlugLookupCompositeKey,
   findMediaCalloutByKey,
   getMediaPersonIds,
   isOgPersonRedacted,
@@ -40,6 +41,10 @@ async function isAnyMediaUrlLinkedToLiving(
   if (urls.length === 0) {
     return false;
   }
+  if (typeof entityStore.findMediaUrlsLinkedToLiving === 'function') {
+    const linkedUrls = await entityStore.findMediaUrlsLinkedToLiving(urls, livingIds);
+    return linkedUrls.size > 0;
+  }
   const isLinkedToLiving = createLivingMediaUrlChecker(entityStore, livingIds);
   for (const url of urls) {
     if (await isLinkedToLiving(url)) {
@@ -55,13 +60,19 @@ async function collectEffectiveLivingIdsForMedia(params: {
   readonly entityStore: OgEntityStore;
   readonly siteConfig: KinloomSiteConfig;
   readonly refYear: number | undefined;
+  readonly preloadedLivingIds?: ReadonlySet<string> | undefined;
 }): Promise<{ readonly ok: true; readonly livingIds: Set<string> } | { readonly ok: false }> {
-  const { media, linkedEvent, entityStore, siteConfig, refYear } = params;
+  const { media, linkedEvent, entityStore, siteConfig, refYear, preloadedLivingIds } = params;
   // Fail closed when living-person state cannot be verified from the repository.
-  if (typeof entityStore.getLivingPersonIds !== 'function') {
-    return { ok: false };
+  let baseLivingIds: ReadonlySet<string>;
+  if (preloadedLivingIds !== undefined) {
+    baseLivingIds = preloadedLivingIds;
+  } else {
+    if (typeof entityStore.getLivingPersonIds !== 'function') {
+      return { ok: false };
+    }
+    baseLivingIds = await entityStore.getLivingPersonIds();
   }
-  const baseLivingIds = await entityStore.getLivingPersonIds();
   const effectiveLivingIds = new Set<string>(baseLivingIds);
 
   const referencedPersonIds = new Set<string>(getMediaPersonIds(media));
@@ -71,13 +82,48 @@ async function collectEffectiveLivingIdsForMedia(params: {
     }
   }
 
+  const nonLivingPersonIds: string[] = [];
   for (const pid of referencedPersonIds) {
     if (effectiveLivingIds.has(pid)) {
       return { ok: false };
     }
+    nonLivingPersonIds.push(pid);
+  }
+
+  if (nonLivingPersonIds.length === 0) {
+    return { ok: true, livingIds: effectiveLivingIds };
+  }
+
+  if (typeof entityStore.getEntitiesBySlugsBatch === 'function') {
+    const rowsByKey = await entityStore.getEntitiesBySlugsBatch(
+      nonLivingPersonIds.map((slugOrId) => ({ entityType: 'person' as const, slugOrId }))
+    );
+    for (const pid of nonLivingPersonIds) {
+      const row = rowsByKey.get(entitySlugLookupCompositeKey('person', pid));
+      if (!row || row.deleted_at) {
+        return { ok: false };
+      }
+      const parsedPerson = safeParseEntityPayload('person', row.data);
+      // Fail closed when any referenced person ID is malformed, living, or redacted.
+      if (
+        !parsedPerson.success ||
+        effectiveLivingIds.has(parsedPerson.data.id) ||
+        isOgPersonRedacted(parsedPerson.data, siteConfig.privacy, refYear)
+      ) {
+        return { ok: false };
+      }
+    }
+    return { ok: true, livingIds: effectiveLivingIds };
+  }
+
+  for (const pid of nonLivingPersonIds) {
     const person = await lookupOgPersonEntity(entityStore, pid);
-    // Fail closed when any referenced person ID is missing, deleted, or redacted.
-    if (!person || isOgPersonRedacted(person, siteConfig.privacy, refYear)) {
+    // Fail closed when any referenced person ID is missing, deleted, living, or redacted.
+    if (
+      !person ||
+      effectiveLivingIds.has(person.id) ||
+      isOgPersonRedacted(person, siteConfig.privacy, refYear)
+    ) {
       return { ok: false };
     }
   }
@@ -135,9 +181,19 @@ export async function resolveSafeMediaForOg(params: {
     }
     const media = parsedMedia.data;
 
+    // Fail closed when living-person state cannot be verified from the repository.
+    if (typeof entityStore.getLivingPersonIds !== 'function') {
+      return { status: 'redacted' };
+    }
+
     let linkedEvent: RawEvent | null = null;
+    let preloadedLivingIds: ReadonlySet<string>;
     if (media.event_id) {
-      const eventRecord = await entityStore.getEntity('event', media.event_id);
+      const [eventRecord, livingIds] = await Promise.all([
+        entityStore.getEntity('event', media.event_id),
+        entityStore.getLivingPersonIds(),
+      ]);
+      preloadedLivingIds = livingIds;
       if (!eventRecord || eventRecord.deleted_at) {
         return { status: 'redacted' };
       }
@@ -146,6 +202,8 @@ export async function resolveSafeMediaForOg(params: {
         return { status: 'redacted' };
       }
       linkedEvent = parsedEvent.data;
+    } else {
+      preloadedLivingIds = await entityStore.getLivingPersonIds();
     }
 
     const livingCheck = await collectEffectiveLivingIdsForMedia({
@@ -154,6 +212,7 @@ export async function resolveSafeMediaForOg(params: {
       entityStore,
       siteConfig,
       refYear,
+      preloadedLivingIds,
     });
     if (!livingCheck.ok) {
       return { status: 'redacted' };
@@ -171,19 +230,19 @@ export async function resolveSafeMediaForOg(params: {
     const mediaUrls = [media.thumb_file, media.file, media.poster_url].filter(
       (value): value is string => typeof value === 'string' && value.trim().length > 0
     );
-    if (await isAnyMediaUrlLinkedToLiving(mediaUrls, entityStore, effectiveLivingIds)) {
+    const matchedCallout = findMediaCalloutByKey(media.callouts, params.calloutParam);
+
+    const [urlLinkedToLiving, rawLivingPattern] = await Promise.all([
+      isAnyMediaUrlLinkedToLiving(mediaUrls, entityStore, effectiveLivingIds),
+      effectiveLivingIds.size > 0
+        ? compileLivingNamePatternFromStore(entityStore, siteConfig, refYear ?? 0, effectiveLivingIds)
+        : Promise.resolve(null),
+    ]);
+    if (urlLinkedToLiving) {
       return { status: 'redacted' };
     }
 
-    const matchedCallout = findMediaCalloutByKey(media.callouts, params.calloutParam);
-
-    if (effectiveLivingIds.size > 0) {
-      const rawLivingPattern = await compileLivingNamePatternFromStore(
-        entityStore,
-        siteConfig,
-        refYear ?? 0,
-        effectiveLivingIds
-      );
+    if (rawLivingPattern) {
       const livingPattern = toCaseInsensitiveLivingPattern(rawLivingPattern);
       if (
         containsLivingName(media.caption, livingPattern) ||

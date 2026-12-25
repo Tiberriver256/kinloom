@@ -3,7 +3,7 @@ import type React from 'react';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useOptionalArchiveData } from '../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
 import { cx } from '../lib/cx.js';
 import { buildEventMarginaliaItems } from '../lib/marginaliaModel.js';
 import marginaliaStyles from '../styles/FolioMarginalia.module.css';
@@ -65,7 +65,7 @@ export const MilestoneStoryCard: React.FC<{
     };
   }, []);
   const archiveData = useOptionalArchiveData();
-  const { openSourceInspector, openSourceReader } = useArchiveUi();
+  const { openSourceInspector, openSourceReader } = useArchiveUiActions();
   const readableSourceIds = archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
 
   const marginaliaItems = useMemo(

@@ -3,7 +3,7 @@ import { buildLibrarianCitation, findSourceUsages } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useArchiveUiActions, useArchiveUiState } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
@@ -76,7 +76,8 @@ function useTransientCopiedFlag(resetKey: SourceInspectorRequest | null): {
 
 export const SourceInspectorDrawer: React.FC = () => {
   const { bundle, sourcesById, eventsById, readableSourceIds, baseUrl } = useArchiveData();
-  const { sourceInspector, closeSourceInspector, openSourceReader } = useArchiveUi();
+  const { sourceInspector } = useArchiveUiState();
+  const { closeSourceInspector, openSourceReader } = useArchiveUiActions();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const [expandedForInspector, setExpandedForInspector] = useState<SourceInspectorRequest | null>(null);
   const scanFigureId = useId();

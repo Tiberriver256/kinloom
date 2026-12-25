@@ -17,7 +17,7 @@ import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
@@ -173,7 +173,7 @@ export const PersonPage: React.FC = () => {
     pronunciations,
     reloadArchive,
   } = useArchiveData();
-  const { openSourceInspector } = useArchiveUi();
+  const { openSourceInspector } = useArchiveUiActions();
 
   const person = resolvePersonBySlugOrId(slug, peopleBySlug, peopleById);
   useRecordPersonRecentlyViewed(person);
