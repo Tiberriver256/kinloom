@@ -430,7 +430,7 @@ export const NarrativeAudioDock: React.FC<{
             onCycleSpeed={audio.cycleSpeed}
             onSeek={audio.seek}
             onDismiss={audio.dismiss}
-            onShare={handleShare}
+            onShare={!isCompactViewport ? handleShare : undefined}
             onOpenPodcast={supportsPodcastFeeds && !isCompactViewport ? handleOpenPodcast : undefined}
           />
           {shareStatus && (

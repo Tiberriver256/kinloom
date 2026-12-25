@@ -202,17 +202,8 @@ describe('PodcastPage (/podcast)', () => {
       expect(episodeUrl).toContain('t=0');
       expect(episodeUrl).not.toContain('token=');
 
-      // Share Podcast Page copies /podcast without any ?token=
-      const sharePageBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="podcast-page-share-btn"]'
-      );
-      await act(async () => {
-        sharePageBtn?.click();
-      });
-      expect(writeText).toHaveBeenCalledTimes(2);
-      const podcastUrl = String(writeText.mock.calls[1]?.[0] ?? '');
-      expect(podcastUrl).toMatch(/\/podcast$/);
-      expect(podcastUrl).not.toContain('token=');
+      // Duplicate page-level share button is omitted from the header
+      expect(container.querySelector('[data-testid="podcast-page-share-btn"]')).toBeNull();
 
       // Subscribe to Podcast opens SubscribePodcastModal
       const subscribeBtn = container.querySelector<HTMLButtonElement>(

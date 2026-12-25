@@ -12,11 +12,7 @@ import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
-import {
-  buildNarrativeAudioShareUrl,
-  buildPodcastShowcaseUrl,
-  shareOrCopyLink,
-} from '../components/shareHelpers.js';
+import { buildNarrativeAudioShareUrl, shareOrCopyLink } from '../components/shareHelpers.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import {
   type ActiveNarrativeAudioTrack,
@@ -246,17 +242,13 @@ PodcastEpisodeCard.displayName = 'PodcastEpisodeCard';
 interface PodcastPageHeaderProps {
   readonly siteTitle: string;
   readonly episodeCount: number | null;
-  readonly pageShareLabel: string;
   readonly onOpenSubscribe: () => void;
-  readonly onSharePage: () => void;
 }
 
 const PodcastPageHeader: React.FC<PodcastPageHeaderProps> = ({
   siteTitle,
   episodeCount,
-  pageShareLabel,
   onOpenSubscribe,
-  onSharePage,
 }) => (
   <header
     className={joinClasses(cx(atomStyles, 'folio-header axis-page-header'), cx(styles, 'podcast-header'))}
@@ -281,15 +273,6 @@ const PodcastPageHeader: React.FC<PodcastPageHeaderProps> = ({
           <PodcastSubscribeIcon />
           <span>Subscribe to Podcast</span>
         </button>
-        <button
-          type="button"
-          className={cx(styles, 'podcast-secondary-action')}
-          data-testid="podcast-page-share-btn"
-          onClick={onSharePage}
-        >
-          <ShareLinkIcon />
-          <span>{pageShareLabel}</span>
-        </button>
       </div>
     </div>
   </header>
@@ -300,7 +283,6 @@ export const PodcastPage: React.FC = () => {
   const audio = useNarrativeAudio();
   const [selectedKind, setSelectedKind] = useState<'all' | PodcastEpisodeKind>('all');
   const [subscribeOpen, setSubscribeOpen] = useState(false);
-  const [pageShareFeedback, setPageShareFeedback] = useState<'idle' | 'copied' | 'shared'>('idle');
   const [episodeShareFeedback, setEpisodeShareFeedback] = useState<
     Readonly<Record<string, 'copied' | 'shared'>>
   >({});
@@ -368,30 +350,6 @@ export const PodcastPage: React.FC = () => {
     }, 1800);
   }, []);
 
-  const handleSharePodcastPage = (): void => {
-    const origin =
-      typeof window !== 'undefined' && window.location.origin
-        ? window.location.origin
-        : 'https://archive.example.org';
-    const url = buildPodcastShowcaseUrl({ origin, baseUrl });
-    const title = `${siteConfig.site.title} — Family Podcast`;
-    void shareOrCopyLink({
-      title,
-      text: `Listen to narrated biographies and family stories from ${siteConfig.site.title}.`,
-      url,
-    }).then((outcome) => {
-      if (outcome === 'copied' || outcome === 'shared') {
-        setPageShareFeedback(outcome);
-        setStatusMessage(
-          outcome === 'shared' ? 'Shared family podcast link.' : 'Family podcast link copied to clipboard.'
-        );
-        scheduleFeedbackClear(() => {
-          setPageShareFeedback('idle');
-        });
-      }
-    });
-  };
-
   const handlePlayEpisode = useCallback(
     (episode: PodcastEpisode): void => {
       const currentAudio = audioRef.current;
@@ -452,13 +410,6 @@ export const PodcastPage: React.FC = () => {
     [baseUrl, scheduleFeedbackClear, siteConfig.site.title]
   );
 
-  const pageShareLabel =
-    pageShareFeedback === 'copied'
-      ? 'Link Copied'
-      : pageShareFeedback === 'shared'
-        ? 'Shared'
-        : 'Share Podcast Page';
-
   return (
     <div>
       <ExplorerTopBar />
@@ -466,11 +417,9 @@ export const PodcastPage: React.FC = () => {
         <PodcastPageHeader
           siteTitle={siteConfig.site.title}
           episodeCount={bundle ? episodes.length : null}
-          pageShareLabel={pageShareLabel}
           onOpenSubscribe={() => {
             setSubscribeOpen(true);
           }}
-          onSharePage={handleSharePodcastPage}
         />
 
         {statusMessage && (

@@ -546,4 +546,57 @@ describe('narrativeAudio render isolation', () => {
     }
     expect(parseSpy).toHaveBeenCalledTimes(0);
   });
+
+  it('omits the dock share button on compact mobile viewports (<= 480px)', async () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: query === '(max-width: 480px)',
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const trackA = makeTrack();
+      const { container } = mount(
+        <MemoryRouter initialEntries={['/person/alex-garcia']}>
+          <NarrativeAudioProvider>
+            <StartPlaybackButton track={trackA} />
+            <NarrativeAudioDock />
+          </NarrativeAudioProvider>
+        </MemoryRouter>
+      );
+
+      const audioEl = container.querySelector<HTMLAudioElement>('audio');
+      expect(audioEl).not.toBeNull();
+      if (audioEl) {
+        vi.spyOn(audioEl, 'play').mockResolvedValue(undefined);
+        vi.spyOn(audioEl, 'pause').mockImplementation(() => {});
+      }
+
+      const startBtn = container.querySelector<HTMLButtonElement>('[data-testid="start-track-a"]');
+      await act(async () => {
+        startBtn?.click();
+      });
+
+      const dock = container.querySelector<HTMLElement>('[data-testid="narrative-audio-dock"]');
+      expect(dock).not.toBeNull();
+      expect(dock?.querySelector('[data-testid="narrative-audio-dock-share-btn"]')).toBeNull();
+      expect(dock?.querySelector('[data-testid="narrative-audio-dock-podcast-btn"]')).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
 });
