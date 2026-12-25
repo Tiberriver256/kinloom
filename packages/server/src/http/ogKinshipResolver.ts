@@ -1,23 +1,32 @@
 import {
-  type ArchiveBundle,
+  type ArchiveRawSnapshot,
+  type CompiledKinshipEdgeGraph,
+  compileKinshipEdgeGraph,
   edtfYear,
-  findKinshipPath,
+  findKinshipPathInEdgeGraph,
   formatKinshipHeadline,
   formatKinshipPresentation,
   isOgPersonRedacted,
   type KinloomSiteConfig,
+  type KinshipEdge,
   type OgKinshipMetadataInput,
   type Person,
-  type Place,
   partitionKinshipTopology,
   type RawPerson,
   safeParseEntityPayload,
+  storedRecordToEntityPayload,
 } from '@kinloom/core';
 import type { OgEntityStore } from './ogContentResolvers.js';
 
-const MAX_KINSHIP_OG_ENTITIES = 50_000;
 const MAX_KINSHIP_OG_EDGES = 100_000;
-const EMPTY_PLACES: ReadonlyMap<string, Place> = new Map();
+
+interface KinshipEdgeGraphStoreCache {
+  readonly headRevisionId: number;
+  readonly exceededEdgeLimit: boolean;
+  readonly graph: CompiledKinshipEdgeGraph | null;
+}
+
+const kinshipEdgeGraphCaches = new WeakMap<object, KinshipEdgeGraphStoreCache>();
 
 function rawPersonToKinshipPerson(raw: RawPerson): Person {
   return {
@@ -45,15 +54,41 @@ function computeCombinedLifespanSpan(fromPerson: RawPerson, toPerson: RawPerson)
   return minYear < maxYear ? `${minYear}–${maxYear}` : `${minYear}`;
 }
 
+async function resolveConnectorRawPerson(
+  entityStore: OgEntityStore,
+  personId: string,
+  fallbackSnapshot: ArchiveRawSnapshot | null
+): Promise<RawPerson | null> {
+  const record = await entityStore.getEntity('person', personId);
+  if (record && record.deleted_at === null) {
+    const parsed = safeParseEntityPayload('person', storedRecordToEntityPayload(record));
+    return parsed.success ? parsed.data : null;
+  }
+  if (fallbackSnapshot) {
+    for (const row of fallbackSnapshot.entities) {
+      if (row.entity_type === 'person' && row.entity_id === personId && row.deleted_at === null) {
+        const parsed = safeParseEntityPayload('person', row.data);
+        return parsed.success ? parsed.data : null;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Computes a bounded, living-safe kinship summary for public and signed Open Graph metadata
  * and `/og/kinship.png` cards.
  *
  * Privacy state: accepts raw endpoint person records, enforces fail-closed
- * {@link isOgPersonRedacted} on both endpoints and every intermediate/MRCA node along the
+ * {@link isOgPersonRedacted} on both endpoints and any displayed connector/MRCA node along the
  * shortest path (combined with `entityStore.getLivingPersonIds`), and returns only
  * pre-filtered deceased display names. Falls back to `null` when either endpoint is living,
- * the store cannot load a snapshot, or entity counts exceed bounded server limits.
+ * the store cannot load active kinship edges or a snapshot, or active kinship edges exceed
+ * bounded server limits (`MAX_KINSHIP_OG_EDGES`).
+ *
+ * Caches the compiled kinship adjacency graph per store instance in a `WeakMap` keyed by
+ * positive `head_revision_id` whenever `getHeadRevisionId` is available, bypassing the cache
+ * when `head_revision_id <= 0` or `getHeadRevisionId` is absent.
  */
 export async function resolveKinshipOgSummary(params: {
   readonly fromPerson: RawPerson;
@@ -75,87 +110,89 @@ export async function resolveKinshipOgSummary(params: {
     return null;
   }
 
-  if (typeof entityStore.loadActiveSnapshot !== 'function') {
+  const loadActiveKinshipEdges =
+    typeof entityStore.loadActiveKinshipEdges === 'function'
+      ? entityStore.loadActiveKinshipEdges.bind(entityStore)
+      : null;
+  const loadActiveSnapshot =
+    typeof entityStore.loadActiveSnapshot === 'function'
+      ? entityStore.loadActiveSnapshot.bind(entityStore)
+      : null;
+  if (!loadActiveKinshipEdges && !loadActiveSnapshot) {
     return null;
   }
 
   try {
-    const [snapshot, livingIds] = await Promise.all([
-      entityStore.loadActiveSnapshot(),
-      typeof entityStore.getLivingPersonIds === 'function'
-        ? entityStore.getLivingPersonIds()
-        : Promise.resolve(new Set<string>()),
-    ]);
+    const getHeadRevisionId =
+      typeof entityStore.getHeadRevisionId === 'function'
+        ? entityStore.getHeadRevisionId.bind(entityStore)
+        : null;
+    const rawHeadRev = getHeadRevisionId ? await getHeadRevisionId() : 0;
+    const headRevisionId = Number(rawHeadRev);
+    const canUseCache = getHeadRevisionId !== null && Number.isFinite(headRevisionId) && headRevisionId > 0;
 
-    if (
-      snapshot.entities.length > MAX_KINSHIP_OG_ENTITIES ||
-      snapshot.kinship.length > MAX_KINSHIP_OG_EDGES
-    ) {
-      return null;
-    }
+    let graph: CompiledKinshipEdgeGraph | null = null;
+    let fallbackSnapshot: ArchiveRawSnapshot | null = null;
 
-    const rawPeopleById = new Map<string, RawPerson>();
-    const people: Person[] = [];
-    const redactedIds = new Set<string>(livingIds);
-
-    for (const row of snapshot.entities) {
-      if (row.entity_type !== 'person' || row.deleted_at !== null) {
-        continue;
+    if (canUseCache) {
+      const cached = kinshipEdgeGraphCaches.get(entityStore);
+      if (cached && cached.headRevisionId === headRevisionId) {
+        if (cached.exceededEdgeLimit || !cached.graph) {
+          return null;
+        }
+        graph = cached.graph;
       }
-      const parsed = safeParseEntityPayload('person', row.data);
-      if (!parsed.success) {
-        continue;
+    }
+
+    if (!graph) {
+      let activeEdges: readonly KinshipEdge[];
+      let loadedHeadRevisionId = 0;
+
+      if (loadActiveKinshipEdges) {
+        const loaded = await loadActiveKinshipEdges();
+        activeEdges = loaded.edges;
+        loadedHeadRevisionId = Number(loaded.head_revision_id);
+      } else if (loadActiveSnapshot) {
+        const snapshot = await loadActiveSnapshot();
+        fallbackSnapshot = snapshot;
+        activeEdges = snapshot.kinship.filter((row) => row.deleted_at === null).map((row) => row.edge);
+        loadedHeadRevisionId = Number(snapshot.head_revision_id);
+      } else {
+        return null;
       }
-      const raw = parsed.data;
-      rawPeopleById.set(raw.id, raw);
-      if (isOgPersonRedacted(raw, siteConfig.privacy, refYear)) {
-        redactedIds.add(raw.id);
+
+      const cacheRevisionId =
+        getHeadRevisionId !== null && Number.isFinite(loadedHeadRevisionId) && loadedHeadRevisionId > 0
+          ? loadedHeadRevisionId
+          : 0;
+
+      if (activeEdges.length > MAX_KINSHIP_OG_EDGES) {
+        if (cacheRevisionId > 0) {
+          kinshipEdgeGraphCaches.set(entityStore, {
+            headRevisionId: cacheRevisionId,
+            exceededEdgeLimit: true,
+            graph: null,
+          });
+        }
+        return null;
       }
-      people.push(rawPersonToKinshipPerson(raw));
+
+      graph = compileKinshipEdgeGraph(activeEdges);
+      if (cacheRevisionId > 0) {
+        kinshipEdgeGraphCaches.set(entityStore, {
+          headRevisionId: cacheRevisionId,
+          exceededEdgeLimit: false,
+          graph,
+        });
+      }
     }
 
-    if (!rawPeopleById.has(fromPerson.id)) {
-      rawPeopleById.set(fromPerson.id, fromPerson);
-      people.push(rawPersonToKinshipPerson(fromPerson));
-    }
-    if (!rawPeopleById.has(toPerson.id)) {
-      rawPeopleById.set(toPerson.id, toPerson);
-      people.push(rawPersonToKinshipPerson(toPerson));
-    }
-
-    const activeKinship = snapshot.kinship.filter((row) => row.deleted_at === null).map((row) => row.edge);
-
-    const minimalBundle: ArchiveBundle = {
-      meta: {
-        generated_at: '',
-        build_mode: 'public',
-        counts: {
-          people: people.length,
-          living_redacted: redactedIds.size,
-          places: 0,
-          events: 0,
-          residence_spans: 0,
-          sources: 0,
-          media: 0,
-          narratives: 0,
-        },
-      },
-      people,
-      places: [],
-      events: [],
-      sources: [],
-      media: [],
-      narratives: [],
-      kinship: activeKinship,
-      residence_spans: [],
-      place_ancestors: {},
-    };
-
-    const result = findKinshipPath({
+    const result = findKinshipPathInEdgeGraph({
       fromId: fromPerson.id,
       toId: toPerson.id,
-      bundle: minimalBundle,
-      placesById: EMPTY_PLACES,
+      graph,
+      fromPerson: rawPersonToKinshipPerson(fromPerson),
+      toPerson: rawPersonToKinshipPerson(toPerson),
       referenceYear: refYear,
     });
 
@@ -182,32 +219,37 @@ export async function resolveKinshipOgSummary(params: {
     const headline = formatKinshipHeadline(presentation);
     const topology = partitionKinshipTopology(result.personIds, result.steps);
 
-    const resolveSafeDeceasedName = (personId: string | undefined): string | null => {
-      if (!personId || redactedIds.has(personId)) {
-        return null;
-      }
-      const raw = rawPeopleById.get(personId);
-      if (!raw || isOgPersonRedacted(raw, siteConfig.privacy, refYear)) {
-        return null;
-      }
-      const trimmed = raw.full_name.trim();
-      return trimmed || null;
-    };
+    let connectorPersonId: string | undefined;
+    let candidateConnectorKind: 'mrca' | 'via' | null = null;
+
+    if (topology.topology === 'v') {
+      connectorPersonId = topology.apex.personId;
+      candidateConnectorKind = 'mrca';
+    } else if (topology.topology === 'linear' && result.personIds.length === 3) {
+      connectorPersonId = result.personIds[1];
+      candidateConnectorKind = 'via';
+    }
 
     let commonAncestorName: string | null = null;
     let connectorKind: 'mrca' | 'via' | null = null;
 
-    if (topology.topology === 'v') {
-      const safeApexName = resolveSafeDeceasedName(topology.apex.personId);
-      if (safeApexName) {
-        commonAncestorName = safeApexName;
-        connectorKind = 'mrca';
-      }
-    } else if (topology.topology === 'linear' && result.personIds.length === 3) {
-      const safeMidName = resolveSafeDeceasedName(result.personIds[1]);
-      if (safeMidName) {
-        commonAncestorName = safeMidName;
-        connectorKind = 'via';
+    if (connectorPersonId && candidateConnectorKind) {
+      const [livingIds, connectorRaw] = await Promise.all([
+        typeof entityStore.getLivingPersonIds === 'function'
+          ? entityStore.getLivingPersonIds()
+          : Promise.resolve(new Set<string>()),
+        resolveConnectorRawPerson(entityStore, connectorPersonId, fallbackSnapshot),
+      ]);
+      if (
+        !livingIds.has(connectorPersonId) &&
+        connectorRaw &&
+        !isOgPersonRedacted(connectorRaw, siteConfig.privacy, refYear)
+      ) {
+        const trimmed = connectorRaw.full_name.trim();
+        if (trimmed) {
+          commonAncestorName = trimmed;
+          connectorKind = candidateConnectorKind;
+        }
       }
     }
 

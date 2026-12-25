@@ -1,6 +1,7 @@
 import type {
   ActiveEntitiesByTypesResult,
   ActiveEntityCountsResult,
+  ActiveKinshipEdgesResult,
   AgentTokenRecord,
   ArchiveRawSnapshot,
   AtomicMutationOp,
@@ -64,6 +65,7 @@ import type {
 export {
   type ActiveEntitiesByTypesResult,
   type ActiveEntityCountsResult,
+  type ActiveKinshipEdgesResult,
   type AgentTokenRecord,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
@@ -220,6 +222,14 @@ export interface EntityReadStore {
    * privacy rules, e.g., combining `person` with `getLivingPersonIds()`).
    */
   getActiveEntityCounts?(): Promise<ActiveEntityCountsResult>;
+  /**
+   * Loads active (non-deleted) kinship edges `(from, to, relation)` alongside the current
+   * `head_revision_id`, sorted deterministically by `(from, to, relation)` without reading the
+   * `entities` table.
+   * Raw store output (unfiltered for living-person privacy; callers must enforce living-person
+   * redaction on endpoints and any displayed connector people).
+   */
+  loadActiveKinshipEdges?(): Promise<ActiveKinshipEdgesResult>;
   loadActiveSnapshot(): Promise<ArchiveRawSnapshot>;
 }
 

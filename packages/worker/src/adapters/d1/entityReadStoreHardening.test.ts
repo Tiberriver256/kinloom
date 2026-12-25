@@ -1053,6 +1053,15 @@ describe('D1EntityReadStore hardening and edge branches', () => {
       narrative: 2,
     });
 
+    const activeEdges = await store.loadActiveKinshipEdges();
+    expect(activeEdges).toEqual({
+      head_revision_id: asRevisionId(21),
+      edges: [
+        { from: 'per-sidney', to: 'per-alex', relation: 'parent' },
+        { from: 'per-zhang', to: 'per-sidney', relation: 'spouse' },
+      ],
+    });
+
     const snapshot = await store.loadActiveSnapshot();
     expect(snapshot.head_revision_id).toBe(21);
     expect(snapshot.entities.map((e) => e.entity_id)).toEqual(['per-sidney']);
@@ -1062,6 +1071,7 @@ describe('D1EntityReadStore hardening and edge branches', () => {
     const { db: emptyDb } = makeMockD1({ batch: (stmts) => stmts.map(() => ({ results: [] })) });
     const emptyStore = new D1EntityReadStore(emptyDb, undefined, FIXED_CLOCK);
     expect((await emptyStore.getActiveEntityCounts()).head_revision_id).toBe(0);
+    expect((await emptyStore.loadActiveKinshipEdges()).head_revision_id).toBe(0);
     expect((await emptyStore.loadActiveSnapshot()).head_revision_id).toBe(0);
     expect((await emptyStore.loadActiveEntitiesByTypes(['place'])).head_revision_id).toBe(0);
   });

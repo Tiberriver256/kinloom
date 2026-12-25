@@ -1,6 +1,7 @@
 import {
   type ActiveEntitiesByTypesResult,
   type ActiveEntityCountsResult,
+  type ActiveKinshipEdgesResult,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
   asRevisionId,
@@ -61,12 +62,14 @@ import {
   parsePortraitMediaLinksMetaRow,
 } from './portraitMediaLinks.js';
 import {
+  mapActiveKinshipEdgeRow,
   mapEntityRow,
   mapKinshipRow,
   mapLinkedNarrativeRow,
   mapRevisionBatchRow,
   mapRevisionRow,
   type NonKinshipEntityType,
+  parseDbActiveKinshipEdgeRow,
   parseDbEntityRow,
   parseDbEntityTypeCountRow,
   parseDbHeadRevisionRow,
@@ -1550,6 +1553,30 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       source,
       media,
       narrative,
+    };
+  }
+
+  async loadActiveKinshipEdges(): Promise<ActiveKinshipEdgesResult> {
+    const [edgesRes, headRes] = await this.db.batch([
+      prepareD1Statement(
+        this.db,
+        `SELECT from_person_id, to_person_id, relation
+         FROM kinship_edges
+         WHERE deleted_at IS NULL
+         ORDER BY from_person_id, to_person_id, relation`
+      ),
+      prepareD1Statement(this.db, HEAD_REV_SQL),
+    ]);
+
+    const edges = (edgesRes?.results ?? []).map((rawRow) =>
+      mapActiveKinshipEdgeRow(parseDbActiveKinshipEdgeRow(rawRow))
+    );
+    const headRaw = headRes?.results[0];
+    const headRow = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw) : undefined;
+
+    return {
+      head_revision_id: asRevisionId(headRow?.head_revision_id ?? 0),
+      edges,
     };
   }
 

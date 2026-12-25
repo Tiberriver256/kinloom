@@ -6,6 +6,7 @@ import {
   type KinloomSiteConfig,
   LIGHTBOX_CALLOUT_QUERY_PARAM,
   type MediaStore,
+  type OgKinshipMetadataInput,
   type OgMediaMetadataInput,
   type OgReadingDocumentMetadataInput,
   type OgStoryMetadataInput,
@@ -66,6 +67,9 @@ export type ResolvedOgCardSvg = {
 export type PrefetchedOgEntities = {
   readonly person?: RawPerson | null | undefined;
   readonly place?: Place | null | undefined;
+  readonly fromPerson?: RawPerson | null | undefined;
+  readonly toPerson?: RawPerson | null | undefined;
+  readonly kinship?: OgKinshipMetadataInput | null | undefined;
   readonly story?: OgStoryMetadataInput | null | undefined;
   readonly recipe?: ResolvedPluginOgContent | null | undefined;
   readonly media?: OgMediaMetadataInput | null | undefined;

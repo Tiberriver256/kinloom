@@ -6,8 +6,10 @@ import {
   isOgPersonRedacted,
   type KinloomSiteConfig,
   type MediaStore,
+  type OgKinshipMetadataInput,
   type OgKinshipPortraitSlot,
   type OgReadingDocumentMetadataInput,
+  type RawPerson,
   renderOgCardSvg,
   resolveAllowedOgBranch,
   resolveAllowedOgEra,
@@ -212,16 +214,36 @@ export async function renderKinshipOgCardSvg(params: {
   repository: OgEntityStore;
   mediaStore?: MediaStore | undefined;
   effectiveSearchParams?: URLSearchParams | undefined;
+  prefetchedFromPerson?: RawPerson | null | undefined;
+  prefetchedToPerson?: RawPerson | null | undefined;
+  prefetchedKinship?: OgKinshipMetadataInput | null | undefined;
   refYear?: number | undefined;
 }): Promise<ResolvedOgCardSvg> {
-  const { siteConfig, repository, mediaStore, effectiveSearchParams, refYear } = params;
+  const {
+    siteConfig,
+    repository,
+    mediaStore,
+    effectiveSearchParams,
+    prefetchedFromPerson,
+    prefetchedToPerson,
+    prefetchedKinship,
+    refYear,
+  } = params;
   const spec = resolveBrandSpec(siteConfig);
   const defaultMetaLine = spec.metadataLine;
   const fromParam = sanitizeOgQueryValue(effectiveSearchParams?.get('from'));
   const toParam = sanitizeOgQueryValue(effectiveSearchParams?.get('to'));
   const [fromPerson, toPerson] = await Promise.all([
-    fromParam ? lookupOgPersonEntity(repository, fromParam) : Promise.resolve(null),
-    toParam ? lookupOgPersonEntity(repository, toParam) : Promise.resolve(null),
+    prefetchedFromPerson !== undefined
+      ? Promise.resolve(prefetchedFromPerson)
+      : fromParam
+        ? lookupOgPersonEntity(repository, fromParam)
+        : Promise.resolve(null),
+    prefetchedToPerson !== undefined
+      ? Promise.resolve(prefetchedToPerson)
+      : toParam
+        ? lookupOgPersonEntity(repository, toParam)
+        : Promise.resolve(null),
   ]);
   const anyRedacted = Boolean(
     (fromPerson && isOgPersonRedacted(fromPerson, siteConfig.privacy, refYear)) ||
@@ -231,13 +253,15 @@ export async function renderKinshipOgCardSvg(params: {
     const fromName = fromPerson.full_name.trim() || 'Historical Person';
     const toName = toPerson.full_name.trim() || 'Historical Person';
     const [kinship, fromPortraitUri, toPortraitUri] = await Promise.all([
-      resolveKinshipOgSummary({
-        fromPerson,
-        toPerson,
-        entityStore: repository,
-        siteConfig,
-        refYear,
-      }),
+      prefetchedKinship !== undefined
+        ? Promise.resolve(prefetchedKinship)
+        : resolveKinshipOgSummary({
+            fromPerson,
+            toPerson,
+            entityStore: repository,
+            siteConfig,
+            refYear,
+          }),
       resolvePersonPortraitVignetteDataUri(fromPerson, repository, mediaStore),
       resolvePersonPortraitVignetteDataUri(toPerson, repository, mediaStore),
     ]);
