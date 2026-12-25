@@ -1421,9 +1421,9 @@ export const SCREENSHOT_MANIFEST = [
     route: '/tree',
     waitForSelector: '[aria-label="Family tree view controls"]',
     prepare: async (page) => {
-      const chartBtn = page.getByRole('button', { name: 'Chart', exact: true });
-      if (await chartBtn.isVisible()) {
-        await chartBtn.click();
+      const treeBtn = page.getByRole('button', { name: 'Tree', exact: true });
+      if (await treeBtn.isVisible()) {
+        await treeBtn.click();
       }
       await page.waitForTimeout(350);
     },
@@ -1437,7 +1437,9 @@ export const SCREENSHOT_MANIFEST = [
     prepare: async (page) => {
       await page.getByRole('button', { name: 'Wall Print', exact: true }).click();
       await page.waitForSelector('button:has-text("Download SVG")', { state: 'visible', timeout: 15_000 });
-      await page.waitForSelector('text=Ready to export', { state: 'visible', timeout: 15_000 });
+      await page.waitForSelector('button:has-text("Print PNG")', { state: 'visible', timeout: 15_000 });
+      await page.waitForSelector('button:has-text("Print / PDF")', { state: 'visible', timeout: 15_000 });
+      await page.waitForSelector('output:has-text("px")', { state: 'visible', timeout: 15_000 });
       await waitForImagesLoaded(page);
       await page.waitForTimeout(350);
     },
@@ -1779,11 +1781,16 @@ export const SCREENSHOT_MANIFEST = [
     filename: 'pronunciations.png',
     mode: 'editor',
     route: '/person/abraham-lincoln-1809',
-    waitForSelector: 'button[aria-label*="Edit pronunciation"], button:has-text("+ Add pronunciation")',
+    waitForSelector: 'button[aria-label^="Pronunciation for "], button[aria-label^="Add pronunciation for "]',
     prepare: async (page) => {
-      const pronBtn = page
-        .locator('button[aria-label*="Edit pronunciation"], button:has-text("+ Add pronunciation")')
+      const speakerBtn = page
+        .locator('button[aria-label^="Pronunciation for "], button[aria-label^="Add pronunciation for "]')
         .first();
+      await speakerBtn.click();
+      const pronBtn = page
+        .locator('button:has-text("Edit Pronunciation"), button:has-text("Add Pronunciation")')
+        .first();
+      await pronBtn.waitFor({ state: 'visible', timeout: 10_000 });
       await pronBtn.click();
       const dialog = page.locator('dialog[open]');
       await dialog.waitFor({ state: 'visible', timeout: 10_000 });
