@@ -1140,7 +1140,7 @@ describe('layeredChannels behavioral branch coverage', () => {
     expect(resFallback.graph.layers[1]).toHaveLength(2);
   });
 
-  it('filters crossing-free nodes and uses bounded-window sifting on 25-to-80-item layers', () => {
+  it('filters crossing-free nodes, preserves full-layer sifting up to 80 items, and uses bounded-window sifting above 80', () => {
     const makeEdge = (
       sourceId: string,
       targetId: string,
@@ -1210,33 +1210,18 @@ describe('layeredChannels behavioral branch coverage', () => {
       };
     };
 
-    // 1. Small layer (k = 24): uses full delta-matrix sifting (only for marked nodes), skips crossing-free nodes.
-    const g24 = buildMixedWidthGraph(24);
-    const res24 = minimizeLayeredCrossingsWithStats(g24);
-    const res24Repeat = minimizeLayeredCrossings(g24);
-    expect(res24.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
-      res24Repeat.layers.map((l) => l.map((i) => i.id))
-    );
-    expect(res24.stats.siftFullMatrixCalls).toBeGreaterThan(0);
-    expect(res24.stats.siftBoundedWindowCalls).toBe(0);
-    expect(res24.stats.siftNodesSkippedCrossingFree).toBeGreaterThan(0);
-    expect(countGraphCrossingsRef(res24.graph)).toBeLessThanOrEqual(countGraphCrossingsRef(g24));
-    // Verify crossing-free nodes 3..23 stay in monotonic order without unnecessary sifting moves.
-    const top24Ids = res24.graph.layers[0]!.map((i) => i.id);
-    for (let i = 3; i < 23; i += 1) {
-      expect(top24Ids.indexOf(`t24_${i}`)).toBeLessThan(top24Ids.indexOf(`t24_${i + 1}`));
-    }
-
-    // 2. Medium and wide layers (k = 25, 40, 60, 80, 84): MUST use bounded-window sifting, NEVER full quadratic matrix.
-    for (const k of [25, 40, 60, 80, 84]) {
+    // 1. Small and medium layers (k = 24, 25, 40, 60, 80): use full-layer sifting (eager <= 24,
+    //    lazy symmetric rows 25..80), preserving full-layer search and span tie-breaking while
+    //    skipping crossing-free nodes.
+    for (const k of [24, 25, 40, 60, 80]) {
       const gk = buildMixedWidthGraph(k);
       const resK = minimizeLayeredCrossingsWithStats(gk);
       const resKRepeat = minimizeLayeredCrossings(gk);
       expect(resK.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
         resKRepeat.layers.map((l) => l.map((i) => i.id))
       );
-      expect(resK.stats.siftBoundedWindowCalls).toBeGreaterThan(0);
-      expect(resK.stats.siftFullMatrixCalls).toBe(0);
+      expect(resK.stats.siftFullMatrixCalls).toBeGreaterThan(0);
+      expect(resK.stats.siftBoundedWindowCalls).toBe(0);
       expect(resK.stats.siftNodesSkippedCrossingFree).toBeGreaterThan(0);
       expect(countGraphCrossingsRef(resK.graph)).toBeLessThanOrEqual(countGraphCrossingsRef(gk));
       // Crossing-free tail nodes must remain ordered without unnecessary sifting moves.
@@ -1245,6 +1230,85 @@ describe('layeredChannels behavioral branch coverage', () => {
         expect(topIds.indexOf(`t${k}_${i}`)).toBeLessThan(topIds.indexOf(`t${k}_${i + 1}`));
       }
     }
+
+    // 2. Wide layers (k = 84 > 80): use bounded-window sifting, never full quadratic matrix.
+    const g84 = buildMixedWidthGraph(84);
+    const res84 = minimizeLayeredCrossingsWithStats(g84);
+    const res84Repeat = minimizeLayeredCrossings(g84);
+    expect(res84.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
+      res84Repeat.layers.map((l) => l.map((i) => i.id))
+    );
+    expect(res84.stats.siftBoundedWindowCalls).toBeGreaterThan(0);
+    expect(res84.stats.siftFullMatrixCalls).toBe(0);
+    expect(res84.stats.siftNodesSkippedCrossingFree).toBeGreaterThan(0);
+    expect(countGraphCrossingsRef(res84.graph)).toBeLessThanOrEqual(countGraphCrossingsRef(g84));
+    const top84Ids = res84.graph.layers[0]!.map((i) => i.id);
+    for (let i = 3; i < 83; i += 1) {
+      expect(top84Ids.indexOf(`t84_${i}`)).toBeLessThan(top84Ids.indexOf(`t84_${i + 1}`));
+    }
+
+    // 3. Mid-pass crossing introduction counterexample:
+    //    Layer 0 [p0, p1], Layer 1 [v, u, w], Layer 2 [c0, c1], with edges
+    //    p0->v, p1->u, 2x (v->c1), 2x (w->c0). Initially u has 0 crossings (unmarked);
+    //    when v moves right past u to resolve its crossings against w, u gains a crossing
+    //    mid-pass and must be dynamically marked so it moves to resolve all crossings to 0.
+    //    Exercise across eager full-matrix (width 3), lazy full-matrix (width 30), and
+    //    bounded-window (width 84, totalItems > 200 so no reverse sift).
+    for (const padCount of [0, 27, 81]) {
+      const l0 = [
+        makeDummyLayerItem('p0', 0),
+        makeDummyLayerItem('p1', 0),
+        ...Array.from({ length: padCount }, (_, i) => makeDummyLayerItem(`pad0_${i}`, 0)),
+      ];
+      const l1 = [
+        makeDummyLayerItem('v', 1),
+        makeDummyLayerItem('u', 1),
+        makeDummyLayerItem('w', 1),
+        ...Array.from({ length: padCount }, (_, i) => makeDummyLayerItem(`pad1_${i}`, 1)),
+      ];
+      const l2 = [
+        makeDummyLayerItem('c0', 2),
+        makeDummyLayerItem('c1', 2),
+        ...Array.from({ length: padCount }, (_, i) => makeDummyLayerItem(`pad2_${i}`, 2)),
+      ];
+      const edges = [
+        makeEdge('p0', 'v', 0, 1),
+        makeEdge('p1', 'u', 0, 1),
+        makeEdge('v', 'c1', 1, 2, -0.1, -0.1),
+        makeEdge('v', 'c1', 1, 2, 0.1, 0.1),
+        makeEdge('w', 'c0', 1, 2, -0.1, -0.1),
+        makeEdge('w', 'c0', 1, 2, 0.1, 0.1),
+      ];
+      for (let i = 0; i < padCount; i += 1) {
+        edges.push(makeEdge(`pad0_${i}`, `pad1_${i}`, 0, 1));
+        edges.push(makeEdge(`pad1_${i}`, `pad2_${i}`, 1, 2));
+      }
+      const res = minimizeLayeredCrossings({
+        layers: [l0, l1, l2],
+        edges,
+        dummyChainsByEdgeKey: new Map(),
+        portsByUnitId: new Map(),
+      });
+      expect(countGraphCrossingsRef(res)).toBe(0);
+    }
+
+    // 4. Long-range (>8-slot) relocation parity on a 40-wide layer (25..80 range):
+    //    node at slot 0 connects to bottom slot 39 while slots 1..38 are monotonic.
+    //    Full-layer sifting up to width 80 resolves all crossings to 0.
+    const longTop = Array.from({ length: 40 }, (_, i) => makeDummyLayerItem(`lt_${i}`, 0));
+    const longBot = Array.from({ length: 40 }, (_, i) => makeDummyLayerItem(`lb_${i}`, 1));
+    const longEdges = [
+      makeEdge('lt_0', 'lb_39', 0, 1),
+      makeEdge('lt_39', 'lb_0', 0, 1),
+      ...Array.from({ length: 38 }, (_, i) => makeEdge(`lt_${i + 1}`, `lb_${i + 1}`, 0, 1)),
+    ];
+    const longRes = minimizeLayeredCrossingsWithStats({
+      layers: [longTop, longBot],
+      edges: longEdges,
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    });
+    expect(countGraphCrossingsRef(longRes.graph)).toBe(0);
   });
 
   it('polishes only affected layers locally across boundary layers, empty neighbors, and small vs large graphs', () => {
