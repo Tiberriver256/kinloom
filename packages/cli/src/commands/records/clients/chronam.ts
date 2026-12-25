@@ -10,11 +10,10 @@ import {
 } from '../runtime/args.js';
 import { cachedJsonCall } from '../runtime/cache.js';
 import {
-  AntiBotChallengeError,
-  detectAntiBotChallenge,
-  httpRequest,
-  looksLikeHtmlErrorPage,
+  asTrimmedString,
+  fetchJsonRecord,
   type UrlSecurityPolicy,
+  withAntiBotGuard,
 } from '../runtime/http.js';
 import { handleRecordCommandError, isPlainRecord } from '../runtime/primitives.js';
 import {
@@ -23,7 +22,6 @@ import {
   type RecordCommandContext,
   type RecordCommandOutcome,
   type RecordHandler,
-  RecordRuntimeError,
 } from '../runtime/types.js';
 import { runDownload, runGetPage, runSearch, runUrl } from './chronam/commands.js';
 import {
@@ -314,44 +312,6 @@ function renderLocSearchHelp(kind: LocSearchKind): string {
   });
 }
 
-function withLocAntiBotGuard(ctx: RecordCommandContext): RecordCommandContext {
-  const baseFetch = ctx.fetchImpl;
-  const guardedFetch: typeof fetch = async (input, init) => {
-    const response = await baseFetch(input, init);
-    const reqUrl = response.url || (typeof input === 'string' ? input : String(input));
-    const cfMitigated = (response.headers.get('cf-mitigated') ?? '').trim().toLowerCase();
-    if (cfMitigated === 'challenge') {
-      throw new AntiBotChallengeError('cloudflare', response.status, reqUrl, 'loc.gov');
-    }
-    const wafAction = (response.headers.get('x-amzn-waf-action') ?? '').trim().toLowerCase();
-    if (wafAction === 'challenge') {
-      throw new AntiBotChallengeError('waf', response.status, reqUrl, 'loc.gov');
-    }
-    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
-    if (response.status === 202 || response.status === 403 || contentType.includes('html')) {
-      const sampleBytes = new Uint8Array(await response.clone().arrayBuffer());
-      const challengeKind = detectAntiBotChallenge({
-        status: response.status,
-        headers: response.headers,
-        bytes: sampleBytes,
-      });
-      if (challengeKind !== null) {
-        throw new AntiBotChallengeError(challengeKind, response.status, reqUrl, 'loc.gov');
-      }
-    }
-    return response;
-  };
-  return { ...ctx, fetchImpl: guardedFetch };
-}
-
-function asTrimmedString(value: unknown): string | null {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
 function firstNonEmptyString(value: unknown): string | null {
   if (Array.isArray(value)) {
     for (const item of value) {
@@ -582,7 +542,8 @@ export async function fetchLocJsonWithBackoff(
   const maxAttempts = Math.max(1, options.maxAttempts ?? MAX_ATTEMPTS);
   const baseBackoffMs = Math.max(1, options.baseBackoffMs ?? LOC_BACKOFF_BASE_MS);
 
-  const response = await httpRequest(validatedUrl, {
+  return fetchJsonRecord(validatedUrl, {
+    label: 'loc.gov',
     method: 'GET',
     headers: HEADERS,
     userAgent: USER_AGENT,
@@ -592,29 +553,10 @@ export async function fetchLocJsonWithBackoff(
     maxRetryAfterMs: LOC_MAX_BACKOFF_MS,
     retryStatuses: RETRYABLE_STATUS_CODES,
     urlPolicy: LOC_URL_POLICY,
-    rejectAntiBotChallenge: true,
     fetchImpl: ctx.fetchImpl,
     sleepFn: ctx.sleepFn,
     nowMs: ctx.nowMs,
   });
-
-  if (looksLikeHtmlErrorPage(response.bytes)) {
-    throw new RecordRuntimeError(
-      `loc.gov returned an HTML page instead of JSON (HTTP ${response.status}) for ${response.url}.`
-    );
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(response.bytes.toString('utf8'));
-  } catch (err: unknown) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new RecordRuntimeError(`loc.gov returned truncated or invalid JSON for ${response.url}: ${detail}`);
-  }
-  if (!isPlainRecord(parsed)) {
-    throw new RecordRuntimeError(`loc.gov returned non-object JSON payload for ${response.url}.`);
-  }
-  return parsed;
 }
 
 function isLocSearchPayload(value: unknown): value is LocSearchPayload {
@@ -716,7 +658,7 @@ async function runLocSearch(
 }
 
 export const runChronamCommand: RecordHandler = async (args, ctx): Promise<RecordCommandOutcome> => {
-  const guardedCtx = withLocAntiBotGuard(ctx);
+  const guardedCtx = withAntiBotGuard(ctx, 'loc.gov');
   try {
     if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
       return { exitCode: 0, bytesOut: emitStdout(guardedCtx.io, renderChronamRootHelp()) };

@@ -2,7 +2,7 @@ import { type ExecFileOptions, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { detectBotChallengeHtml } from './primitives.js';
+import { detectBotChallengeHtml, isPlainRecord } from './primitives.js';
 import {
   type ExecFileFn,
   type ExecFileResult,
@@ -97,6 +97,44 @@ export function assertNotAntiBotChallenge(response: HttpResponseResult, label?: 
   if (challengeKind !== null) {
     throw new AntiBotChallengeError(challengeKind, response.status, response.url, label);
   }
+}
+
+export function withAntiBotGuard(ctx: RecordCommandContext, label?: string): RecordCommandContext {
+  const baseFetch = ctx.fetchImpl;
+  const guardedFetch: typeof fetch = async (input, init) => {
+    const response = await baseFetch(input, init);
+    const reqUrl = response.url || (typeof input === 'string' ? input : String(input));
+    const cfMitigated = (response.headers.get('cf-mitigated') ?? '').trim().toLowerCase();
+    if (cfMitigated === 'challenge') {
+      throw new AntiBotChallengeError('cloudflare', response.status, reqUrl, label);
+    }
+    const wafAction = (response.headers.get('x-amzn-waf-action') ?? '').trim().toLowerCase();
+    if (wafAction === 'challenge') {
+      throw new AntiBotChallengeError('waf', response.status, reqUrl, label);
+    }
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+    if (response.status === 202 || response.status === 403 || contentType.includes('html')) {
+      const sampleBytes = new Uint8Array(await response.clone().arrayBuffer());
+      const challengeKind = detectAntiBotChallenge({
+        status: response.status,
+        headers: response.headers,
+        bytes: sampleBytes,
+      });
+      if (challengeKind !== null) {
+        throw new AntiBotChallengeError(challengeKind, response.status, reqUrl, label);
+      }
+    }
+    return response;
+  };
+  return { ...ctx, fetchImpl: guardedFetch };
+}
+
+export function asTrimmedString(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 export interface HttpRequestOptions {
@@ -276,6 +314,41 @@ export async function httpGetJson(
     const message = err instanceof Error ? err.message : String(err);
     throw new RecordRuntimeError(`Invalid JSON from ${response.url}: ${message}`);
   }
+}
+
+export interface FetchJsonRecordOptions extends HttpRequestOptions {
+  readonly label: string;
+}
+
+export async function fetchJsonRecord(
+  rawUrl: string,
+  options: FetchJsonRecordOptions
+): Promise<Record<string, unknown>> {
+  const { label, rejectAntiBotChallenge = true, ...requestOptions } = options;
+  const response = await httpRequest(rawUrl, {
+    ...requestOptions,
+    rejectAntiBotChallenge,
+  });
+
+  if (looksLikeHtmlErrorPage(response.bytes)) {
+    throw new RecordRuntimeError(
+      `${label} returned an HTML page instead of JSON (HTTP ${response.status}) for ${response.url}.`
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(response.bytes.toString('utf8'));
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new RecordRuntimeError(
+      `${label} returned truncated or invalid JSON for ${response.url}: ${detail}`
+    );
+  }
+  if (!isPlainRecord(parsed)) {
+    throw new RecordRuntimeError(`${label} returned non-object JSON payload for ${response.url}.`);
+  }
+  return parsed;
 }
 
 export async function httpGetText(

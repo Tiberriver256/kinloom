@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   AntiBotChallengeError,
   assertSafeUrl,
+  asTrimmedString,
   CookieJar,
   CURL_META_MARKER,
   DEFAULT_USER_AGENT,
+  fetchJsonRecord,
   fetchRecordJson,
   fetchRecordText,
   fetchWithCurl,
@@ -16,6 +18,7 @@ import {
   looksLikeHtmlErrorPage,
   parseRetryAfterMs,
   SsrfBlockedError,
+  withAntiBotGuard,
 } from './http.js';
 import { createRecordContext } from './types.js';
 
@@ -385,5 +388,144 @@ describe('records runtime http client', () => {
         urlPolicy: policy,
       })
     ).rejects.toThrow(AntiBotChallengeError);
+  });
+
+  it('guards fetchImpl against header and HTML anti-bot challenges without cloning clean binary/JSON responses', async () => {
+    let cloneCalls = 0;
+    const baseCtx = createRecordContext({
+      sleepFn: instantSleep,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.endsWith('/cf-header')) {
+          return new Response('blocked', {
+            status: 403,
+            headers: { 'cf-mitigated': 'challenge' },
+          });
+        }
+        if (url.endsWith('/waf-header')) {
+          return new Response('', {
+            status: 202,
+            headers: { 'x-amzn-waf-action': 'challenge' },
+          });
+        }
+        if (url.endsWith('/waf-202-empty')) {
+          return new Response('', { status: 202 });
+        }
+        if (url.endsWith('/html-captcha')) {
+          return new Response('<html><body><div class="g-recaptcha"></div></body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          });
+        }
+        if (url.endsWith('/html-ok')) {
+          return new Response('<html><body>Normal page</body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          });
+        }
+        const res = new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+        const origClone = res.clone.bind(res);
+        res.clone = () => {
+          cloneCalls += 1;
+          return origClone();
+        };
+        return res;
+      },
+    });
+
+    const guardedCtx = withAntiBotGuard(baseCtx, 'example-archive');
+
+    await expect(guardedCtx.fetchImpl('https://archive.example.org/cf-header')).rejects.toThrow(
+      /example-archive returned a cloudflare anti-bot challenge \(HTTP 403\)/
+    );
+    await expect(guardedCtx.fetchImpl('https://archive.example.org/waf-header')).rejects.toThrow(
+      /example-archive returned a waf anti-bot challenge \(HTTP 202\)/
+    );
+    await expect(guardedCtx.fetchImpl('https://archive.example.org/waf-202-empty')).rejects.toThrow(
+      /example-archive returned a waf anti-bot challenge \(HTTP 202\)/
+    );
+    await expect(guardedCtx.fetchImpl('https://archive.example.org/html-captcha')).rejects.toThrow(
+      /example-archive returned a captcha anti-bot challenge \(HTTP 200\)/
+    );
+
+    const htmlRes = await guardedCtx.fetchImpl('https://archive.example.org/html-ok');
+    expect(await htmlRes.text()).toBe('<html><body>Normal page</body></html>');
+
+    const jsonRes = await guardedCtx.fetchImpl('https://archive.example.org/data.json');
+    expect(await jsonRes.json()).toEqual({ ok: true });
+    expect(cloneCalls).toBe(0);
+  });
+
+  it('fetches and validates JSON records with anti-bot, HTML, parse, and plain-object guards', async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/ok')) {
+        return new Response(JSON.stringify({ total: 2, items: ['a', 'b'] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/html')) {
+        return new Response('<!DOCTYPE html><html><body>Error</body></html>', { status: 200 });
+      }
+      if (url.endsWith('/invalid')) {
+        return new Response('{"broken":', { status: 200 });
+      }
+      if (url.endsWith('/array')) {
+        return new Response(JSON.stringify([1, 2, 3]), { status: 200 });
+      }
+      if (url.endsWith('/null')) {
+        return new Response('null', { status: 200 });
+      }
+      return new Response('<html><title>Just a moment...</title></html>', {
+        status: 403,
+        headers: { 'cf-mitigated': 'challenge' },
+      });
+    };
+
+    const baseOpts = {
+      label: 'ExampleAPI',
+      fetchImpl,
+      sleepFn: instantSleep,
+    };
+
+    await expect(fetchJsonRecord('https://archive.example.org/ok', baseOpts)).resolves.toEqual({
+      total: 2,
+      items: ['a', 'b'],
+    });
+
+    await expect(fetchJsonRecord('https://archive.example.org/html', baseOpts)).rejects.toThrow(
+      'ExampleAPI returned an HTML page instead of JSON (HTTP 200) for https://archive.example.org/html.'
+    );
+
+    await expect(fetchJsonRecord('https://archive.example.org/invalid', baseOpts)).rejects.toThrow(
+      /ExampleAPI returned truncated or invalid JSON for https:\/\/archive\.example\.org\/invalid:/
+    );
+
+    await expect(fetchJsonRecord('https://archive.example.org/array', baseOpts)).rejects.toThrow(
+      'ExampleAPI returned non-object JSON payload for https://archive.example.org/array.'
+    );
+
+    await expect(fetchJsonRecord('https://archive.example.org/null', baseOpts)).rejects.toThrow(
+      'ExampleAPI returned non-object JSON payload for https://archive.example.org/null.'
+    );
+
+    await expect(fetchJsonRecord('https://archive.example.org/challenge', baseOpts)).rejects.toThrow(
+      AntiBotChallengeError
+    );
+  });
+
+  it('trims non-empty strings and returns null for empty or non-string values', () => {
+    expect(asTrimmedString('  hello world  ')).toBe('hello world');
+    expect(asTrimmedString('value')).toBe('value');
+    expect(asTrimmedString('')).toBeNull();
+    expect(asTrimmedString('   \t\n  ')).toBeNull();
+    expect(asTrimmedString(null)).toBeNull();
+    expect(asTrimmedString(undefined)).toBeNull();
+    expect(asTrimmedString(42)).toBeNull();
+    expect(asTrimmedString(['a'])).toBeNull();
   });
 });

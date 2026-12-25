@@ -10,13 +10,12 @@ import {
 } from '../runtime/args.js';
 import { cachedJsonCall } from '../runtime/cache.js';
 import {
-  AntiBotChallengeError,
+  asTrimmedString,
   DEFAULT_RETRY_STATUSES,
   DEFAULT_USER_AGENT,
-  detectAntiBotChallenge,
-  httpRequest,
-  looksLikeHtmlErrorPage,
+  fetchJsonRecord,
   type UrlSecurityPolicy,
+  withAntiBotGuard,
 } from '../runtime/http.js';
 import { collapseWhitespace, loadHtml } from '../runtime/parse.js';
 import { handleRecordCommandError, isPlainRecord } from '../runtime/primitives.js';
@@ -26,7 +25,6 @@ import {
   type RecordCommandContext,
   type RecordCommandOutcome,
   type RecordHandler,
-  RecordRuntimeError,
 } from '../runtime/types.js';
 import { runDeath, runDetail, runDownload, runMdh, runPre1910 } from './moArchives/commands.js';
 import { getMoCacheDir, resolveMoTtl } from './moArchives/domain.js';
@@ -269,44 +267,6 @@ function renderResourceGuideHelp(topic: 'soldiers' | 'land'): string {
   });
 }
 
-function withMoAntiBotGuard(ctx: RecordCommandContext): RecordCommandContext {
-  const baseFetch = ctx.fetchImpl;
-  const guardedFetch: typeof fetch = async (input, init) => {
-    const response = await baseFetch(input, init);
-    const reqUrl = response.url || (typeof input === 'string' ? input : String(input));
-    const cfMitigated = (response.headers.get('cf-mitigated') ?? '').trim().toLowerCase();
-    if (cfMitigated === 'challenge') {
-      throw new AntiBotChallengeError('cloudflare', response.status, reqUrl, 'mo-archives');
-    }
-    const wafAction = (response.headers.get('x-amzn-waf-action') ?? '').trim().toLowerCase();
-    if (wafAction === 'challenge') {
-      throw new AntiBotChallengeError('waf', response.status, reqUrl, 'mo-archives');
-    }
-    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
-    if (response.status === 202 || response.status === 403 || contentType.includes('html')) {
-      const sampleBytes = new Uint8Array(await response.clone().arrayBuffer());
-      const challengeKind = detectAntiBotChallenge({
-        status: response.status,
-        headers: response.headers,
-        bytes: sampleBytes,
-      });
-      if (challengeKind !== null) {
-        throw new AntiBotChallengeError(challengeKind, response.status, reqUrl, 'mo-archives');
-      }
-    }
-    return response;
-  };
-  return { ...ctx, fetchImpl: guardedFetch };
-}
-
-function asTrimmedString(value: unknown): string | null {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
 export function cleanShsmoHtmlText(raw: unknown): string | null {
   const str = asTrimmedString(raw);
   if (str === null) {
@@ -470,7 +430,8 @@ export function parseShsmoSearchResponse(
 }
 
 async function fetchShsmoJson(ctx: RecordCommandContext, url: string): Promise<Record<string, unknown>> {
-  const response = await httpRequest(url, {
+  return fetchJsonRecord(url, {
+    label: 'SHSMO',
     method: 'GET',
     headers: { Accept: 'application/json' },
     userAgent: DEFAULT_USER_AGENT,
@@ -480,29 +441,10 @@ async function fetchShsmoJson(ctx: RecordCommandContext, url: string): Promise<R
     maxRetryAfterMs: SHSMO_MAX_RETRY_AFTER_MS,
     retryStatuses: DEFAULT_RETRY_STATUSES,
     urlPolicy: SHSMO_URL_POLICY,
-    rejectAntiBotChallenge: true,
     fetchImpl: ctx.fetchImpl,
     sleepFn: ctx.sleepFn,
     nowMs: ctx.nowMs,
   });
-
-  if (looksLikeHtmlErrorPage(response.bytes)) {
-    throw new RecordRuntimeError(
-      `SHSMO returned an HTML page instead of JSON (HTTP ${response.status}) for ${response.url}.`
-    );
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(response.bytes.toString('utf8'));
-  } catch (err: unknown) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new RecordRuntimeError(`SHSMO returned truncated or invalid JSON for ${response.url}: ${detail}`);
-  }
-  if (!isPlainRecord(parsed)) {
-    throw new RecordRuntimeError(`SHSMO returned non-object JSON payload for ${response.url}.`);
-  }
-  return parsed;
 }
 
 function isShsmoCollectionsPayload(value: unknown): value is ShsmoCollectionsPayload {
@@ -749,7 +691,7 @@ function runResourceGuide(
 }
 
 export const runMoArchivesCommand: RecordHandler = async (args, ctx): Promise<RecordCommandOutcome> => {
-  const guardedCtx = withMoAntiBotGuard(ctx);
+  const guardedCtx = withAntiBotGuard(ctx, 'mo-archives');
   try {
     if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
       return { exitCode: 0, bytesOut: emitStdout(guardedCtx.io, renderMoArchivesRootHelp()) };
