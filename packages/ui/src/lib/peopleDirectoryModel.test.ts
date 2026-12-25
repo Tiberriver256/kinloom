@@ -11,13 +11,9 @@ import {
   compareByBirthThenName,
   compareByDeathDescThenBirthDescThenName,
   compareBySurnameThenGiven,
-  computeDefaultOpenGroupIds,
   computeDirectoryBranchCounts,
   computeVisibleSectionPeople,
   countActiveDirectoryFilters,
-  DIRECTORY_DEFAULT_OPEN_MAX_GROUPS,
-  DIRECTORY_DEFAULT_OPEN_MIN_PEOPLE,
-  DIRECTORY_JUMP_STRIP_MIN_OPEN_GROUPS,
   DIRECTORY_JUMP_STRIP_THRESHOLD,
   DIRECTORY_SECTION_CAP_TRIGGER,
   DIRECTORY_SECTION_INITIAL_VISIBLE,
@@ -1466,76 +1462,5 @@ describe('peopleDirectoryModel', () => {
       expect(withBase.storyHooks).toBe(archiveBase.storyHooks);
       expect(withBase.publicPeople).toBe(archiveBase.publicPeople);
     }
-  });
-
-  it('computes defaultOpenGroupIds in display order until at least 4 people are visible, capped at 2 groups', () => {
-    expect(DIRECTORY_DEFAULT_OPEN_MIN_PEOPLE).toBe(4);
-    expect(DIRECTORY_DEFAULT_OPEN_MAX_GROUPS).toBe(2);
-    expect(DIRECTORY_JUMP_STRIP_MIN_OPEN_GROUPS).toBe(3);
-
-    expect(computeDefaultOpenGroupIds([])).toEqual([]);
-    expect(
-      computeDefaultOpenGroupIds([
-        { id: 'dir-sec-gen-10', count: 1 },
-        { id: 'dir-sec-gen-9', count: 3 },
-        { id: 'dir-sec-gen-8', count: 5 },
-      ])
-    ).toEqual(['dir-sec-gen-10', 'dir-sec-gen-9']);
-    expect(
-      computeDefaultOpenGroupIds([
-        { id: 'dir-sec-gen-10', count: 4 },
-        { id: 'dir-sec-gen-9', count: 3 },
-      ])
-    ).toEqual(['dir-sec-gen-10']);
-    expect(
-      computeDefaultOpenGroupIds([
-        { id: 'dir-sec-az-a', count: 1 },
-        { id: 'dir-sec-az-b', count: 1 },
-        { id: 'dir-sec-az-c', count: 10 },
-      ])
-    ).toEqual(['dir-sec-az-a', 'dir-sec-az-b']);
-    expect(
-      computeDefaultOpenGroupIds([
-        { id: 'dir-sec-empty', count: 0 },
-        { id: 'dir-sec-az-a', count: 2 },
-        { id: 'dir-sec-az-b', count: 2 },
-      ])
-    ).toEqual(['dir-sec-az-a', 'dir-sec-az-b']);
-
-    const siteConfig = makeSiteConfig();
-    const placesById = new Map<string, Place>();
-    const people: Person[] = [
-      makePerson({ id: 'g1_a', full_name: 'Alice Alder', birth_year: 1800, death_year: 1870 }),
-      makePerson({ id: 'g1_b', full_name: 'Arthur Alder', birth_year: 1802, death_year: 1872 }),
-      makePerson({ id: 'g2_a', full_name: 'Beatrice Birch', birth_year: 1830, death_year: 1900 }),
-      makePerson({ id: 'g2_b', full_name: 'Bram Birch', birth_year: 1832, death_year: 1902 }),
-      makePerson({ id: 'g2_c', full_name: 'Clara Cedar', birth_year: 1834, death_year: 1904 }),
-      makePerson({ id: 'g3_a', full_name: 'David Dale', birth_year: 1860, death_year: 1930 }),
-    ];
-    const kinship: ArchiveBundle['kinship'] = [
-      { from: 'g1_a', to: 'g2_a', relation: 'parent' },
-      { from: 'g1_a', to: 'g2_b', relation: 'parent' },
-      { from: 'g1_a', to: 'g2_c', relation: 'parent' },
-      { from: 'g2_a', to: 'g3_a', relation: 'parent' },
-    ];
-    const bundle = makeBundle(people, [], kinship);
-
-    const genModel = buildPeopleDirectoryModel({
-      bundle,
-      siteConfig,
-      placesById,
-      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
-    });
-    // Generation III (1 person) + Generation II (3 people) = 4 people -> stops before Generation I
-    expect(genModel.defaultOpenGroupIds).toEqual(['dir-sec-gen-3', 'dir-sec-gen-2']);
-
-    const azModel = buildPeopleDirectoryModel({
-      bundle,
-      siteConfig,
-      placesById,
-      filter: { view: 'az', branch: 'all', onlyWithPhotos: false, query: '' },
-    });
-    // A (2 people) + B (2 people) = 4 people -> stops before C and D
-    expect(azModel.defaultOpenGroupIds).toEqual(['dir-sec-az-a', 'dir-sec-az-b']);
   });
 });

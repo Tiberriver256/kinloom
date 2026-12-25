@@ -16,7 +16,6 @@ import type {
 import {
   buildDirectoryJumpTargetId,
   computeVisibleSectionPeople,
-  DIRECTORY_JUMP_STRIP_MIN_OPEN_GROUPS,
   formatLivingLifespan,
   formatNonBreakingCount,
   formatPersonDirectoryLifespan,
@@ -432,9 +431,12 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
 }) => {
   const accordionRef = useRef<HTMLElement | null>(null);
   const prevHasActiveQueryRef = useRef<boolean>(false);
-  const lastAppliedDefaultsKeyRef = useRef<string | null>(null);
-  const [openGroupCount, setOpenGroupCount] = useState<number>(() => model.defaultOpenGroupIds.length);
   const [allExpanded, setAllExpanded] = useState<boolean>(false);
+  const [prevView, setPrevView] = useState<PeopleDirectoryView>(view);
+  if (view !== prevView) {
+    setPrevView(view);
+    setAllExpanded(false);
+  }
 
   const groupIdsKey = useMemo(() => {
     const ids: string[] = [];
@@ -447,20 +449,13 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
     return ids.join('|');
   }, [view, model.livingPeople.length, model.sections]);
 
-  const defaultOpenGroupIdsKey = useMemo(
-    () => model.defaultOpenGroupIds.join('|'),
-    [model.defaultOpenGroupIds]
-  );
-
-  const syncGroupOpenState = useCallback((): void => {
+  const syncAllExpanded = useCallback((): void => {
     const container = accordionRef.current;
     if (!container) {
       return;
     }
-    const items = Array.from(container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]'));
-    const nextOpenCount = items.filter((item) => item.open).length;
-    setOpenGroupCount(nextOpenCount);
-    setAllExpanded(items.length > 0 && nextOpenCount === items.length);
+    const items = container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]');
+    setAllExpanded(items.length > 0 && Array.from(items).every((item) => item.open));
   }, []);
 
   const handleToggleAll = useCallback((): void => {
@@ -472,8 +467,8 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
     for (const item of container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')) {
       item.open = nextOpen;
     }
-    syncGroupOpenState();
-  }, [allExpanded, syncGroupOpenState]);
+    setAllExpanded(nextOpen);
+  }, [allExpanded]);
 
   const handleOpenJumpTarget = useCallback(
     (targetId: string): void => {
@@ -486,20 +481,16 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
       ).find((item) => item.id === targetId);
       if (target && !target.open) {
         target.open = true;
-        syncGroupOpenState();
+        syncAllExpanded();
       }
     },
-    [syncGroupOpenState]
+    [syncAllExpanded]
   );
 
-  // Open matching groups automatically while searching; otherwise apply default-open leading groups
-  // on initial mount, view switches, filter group changes, and when an active search query clears.
+  // Open matching groups automatically while searching; collapse back when the search query clears.
   useEffect(() => {
     const container = accordionRef.current;
     if (!container) {
-      if (hasActiveQuery) {
-        lastAppliedDefaultsKeyRef.current = null;
-      }
       prevHasActiveQueryRef.current = hasActiveQuery;
       return;
     }
@@ -511,21 +502,15 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
           item.open = true;
         }
       }
-      lastAppliedDefaultsKeyRef.current = null;
-      syncGroupOpenState();
-    } else {
-      const defaultsKey = `${view}::${defaultOpenGroupIdsKey}`;
-      if (prevHasActiveQueryRef.current || lastAppliedDefaultsKeyRef.current !== defaultsKey) {
-        const defaultOpenIds = new Set(defaultOpenGroupIdsKey ? defaultOpenGroupIdsKey.split('|') : []);
-        for (const item of items) {
-          item.open = defaultOpenIds.has(item.id);
-        }
-        lastAppliedDefaultsKeyRef.current = defaultsKey;
+      syncAllExpanded();
+    } else if (prevHasActiveQueryRef.current) {
+      for (const item of items) {
+        item.open = false;
       }
-      syncGroupOpenState();
+      syncAllExpanded();
     }
     prevHasActiveQueryRef.current = hasActiveQuery;
-  }, [hasActiveQuery, view, groupIdsKey, defaultOpenGroupIdsKey, syncGroupOpenState]);
+  }, [hasActiveQuery, groupIdsKey, syncAllExpanded]);
 
   // Expand collapsed groups before printing and restore them afterwards.
   useEffect(() => {
@@ -549,7 +534,7 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
         item.open = false;
       }
       openedForPrint.clear();
-      syncGroupOpenState();
+      syncAllExpanded();
     };
 
     window.addEventListener('beforeprint', handleBeforePrint);
@@ -558,7 +543,7 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
       window.removeEventListener('beforeprint', handleBeforePrint);
       window.removeEventListener('afterprint', handleAfterPrint);
     };
-  }, [syncGroupOpenState]);
+  }, [syncAllExpanded]);
 
   const hasVisibleResults = model.sections.length > 0 || model.livingPeople.length > 0;
 
@@ -596,11 +581,9 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
     );
   }
 
-  const showJumpStrip = model.showJumpStrip && openGroupCount >= DIRECTORY_JUMP_STRIP_MIN_OPEN_GROUPS;
-
   return (
     <div className={cx(indexStyles, 'index-directory-shell')}>
-      {showJumpStrip && (
+      {model.showJumpStrip && (
         <DirectoryJumpStrip
           ariaLabel={view === 'generation' ? 'Jump to generation' : 'Jump to surname letter'}
           compact={view === 'az'}
@@ -643,7 +626,7 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
               placesById={placesById}
               personThumbMap={personThumbMap}
               baseUrl={baseUrl}
-              onToggle={syncGroupOpenState}
+              onToggle={syncAllExpanded}
             />
           )}
 
@@ -658,7 +641,7 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
               storyHooks={model.storyHooks}
               baseUrl={baseUrl}
               onExpandSection={onExpandSection}
-              onToggle={syncGroupOpenState}
+              onToggle={syncAllExpanded}
             />
           ))}
         </div>

@@ -324,8 +324,6 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
   }
 
   // Dark-mode active DirectoryJumpStrip link uses bright amber ink (#f5cc8f -> rgb(245, 204, 143)) on transparent fill
-  // Expand all groups so DirectoryJumpStrip renders (>= 3 open groups)
-  await page.getByRole('button', { name: 'Expand all' }).click();
   const activeJump = page.locator('a[aria-current="location"]').first();
   await expect(activeJump).toBeVisible();
   const jumpStyle = await activeJump.evaluate((el) => {

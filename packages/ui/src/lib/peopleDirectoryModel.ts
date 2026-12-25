@@ -97,9 +97,6 @@ export const PEOPLE_DIRECTORY_ERA_BANDS: readonly EraBandDefinition[] = [
 ] as const;
 
 export const DIRECTORY_JUMP_STRIP_THRESHOLD = 25;
-export const DIRECTORY_JUMP_STRIP_MIN_OPEN_GROUPS = 3;
-export const DIRECTORY_DEFAULT_OPEN_MIN_PEOPLE = 4;
-export const DIRECTORY_DEFAULT_OPEN_MAX_GROUPS = 2;
 export const DIRECTORY_SECTION_CAP_TRIGGER = 24;
 export const DIRECTORY_SECTION_INITIAL_VISIBLE = 18;
 export const LIVING_AUTO_COLLAPSE_THRESHOLD = 12;
@@ -167,7 +164,6 @@ export interface PeopleDirectoryModel {
   readonly showJumpStrip: boolean;
   readonly autoCollapseLiving: boolean;
   readonly jumpItems: readonly DirectoryJumpItem[];
-  readonly defaultOpenGroupIds: readonly string[];
   readonly storyHooks: ReadonlyMap<string, string>;
 }
 
@@ -775,7 +771,6 @@ export function buildPeopleDirectoryModel(params: {
       showJumpStrip: filteredPeople.length > DIRECTORY_JUMP_STRIP_THRESHOLD,
       autoCollapseLiving: false,
       jumpItems,
-      defaultOpenGroupIds: computeDefaultOpenGroupIds(jumpItems),
       storyHooks,
     };
   }
@@ -852,30 +847,8 @@ export function buildPeopleDirectoryModel(params: {
     showJumpStrip: filteredPeople.length > DIRECTORY_JUMP_STRIP_THRESHOLD,
     autoCollapseLiving,
     jumpItems,
-    defaultOpenGroupIds: computeDefaultOpenGroupIds(jumpItems),
     storyHooks,
   };
-}
-
-export function computeDefaultOpenGroupIds(
-  groups: readonly Pick<DirectoryJumpItem, 'id' | 'count'>[]
-): readonly string[] {
-  const openIds: string[] = [];
-  let visiblePeople = 0;
-  for (const group of groups) {
-    if (group.count <= 0) {
-      continue;
-    }
-    openIds.push(group.id);
-    visiblePeople += group.count;
-    if (
-      visiblePeople >= DIRECTORY_DEFAULT_OPEN_MIN_PEOPLE ||
-      openIds.length >= DIRECTORY_DEFAULT_OPEN_MAX_GROUPS
-    ) {
-      break;
-    }
-  }
-  return openIds;
 }
 
 export function computeVisibleSectionPeople(params: {

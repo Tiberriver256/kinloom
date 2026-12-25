@@ -227,7 +227,7 @@ describe('IndexPage People Directory (#65)', () => {
     expect(utilityBar?.textContent).toContain('Showing 4 of 4 people');
     expect(utilityBar?.textContent).toContain('Export GEDCOM (4)');
 
-    // Accordion toolbar and newest-first <details> groups with leading groups open by default (capped at 2)
+    // Accordion toolbar and newest-first collapsed <details> groups (Living first, Generation I last)
     expect(container.querySelector('#directory-groups-heading')?.textContent).toBe('Browse by generation');
     const toggleAllBtn = container.querySelector<HTMLButtonElement>('.index-directory-toggle-all');
     expect(toggleAllBtn?.textContent).toBe('Expand all');
@@ -240,7 +240,7 @@ describe('IndexPage People Directory (#65)', () => {
       'dir-sec-gen-2',
       'dir-sec-gen-1',
     ]);
-    expect(groups.map((g) => g.open)).toEqual([true, true, false, false]);
+    expect(groups.every((g) => !g.open)).toBe(true);
     expect(groups.map((g) => g.querySelector('.index-group-title')?.textContent)).toEqual([
       'Living relatives',
       'Generation III',
@@ -301,7 +301,7 @@ describe('IndexPage People Directory (#65)', () => {
     expect(container.querySelector('#directory-groups-heading')?.textContent).toBe('Browse alphabetically');
     expect(container.querySelector('#dir-sec-living')).toBeNull();
     const rSection = container.querySelector<HTMLDetailsElement>('#dir-sec-az-r');
-    expect(rSection?.open).toBe(true);
+    expect(rSection?.open).toBe(false);
     expect(rSection?.textContent).toContain('Sam Rowan');
     expect(rSection?.textContent).toContain('b. 1991 · Living');
     expect(rSection?.textContent).not.toContain('Location unrecorded');
@@ -485,14 +485,11 @@ describe('IndexPage People Directory (#65)', () => {
     ].map((s) => s.textContent);
     expect(sectionLabels).toEqual(['C', 'R']);
     const groups = [...container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')];
-    expect(groups.map((g) => g.open)).toEqual([true, true]);
-    const toggleAllBtn = container.querySelector<HTMLButtonElement>('.index-directory-toggle-all');
-    expect(toggleAllBtn?.textContent).toBe('Collapse all');
-    expect(toggleAllBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(groups.every((g) => !g.open)).toBe(true);
   });
 
-  it('opens leading groups by default, gates Sticky Jump Strip on >= 3 open groups, opens targets on jump click, and enforces 18-card section growth guard (> 24)', async () => {
-    const gen1People: Person[] = Array.from({ length: 25 }, (_, idx) =>
+  it('starts Living and Generation groups collapsed, renders Sticky Jump Strip (> 25) with Living first, opens targets on jump click, and enforces 18-card section growth guard (> 24)', async () => {
+    const historical25: Person[] = Array.from({ length: 25 }, (_, idx) =>
       makePerson({
         id: `hist_${idx}`,
         full_name: `Ancestor ${String(idx + 1).padStart(2, '0')} Alder`,
@@ -500,20 +497,6 @@ describe('IndexPage People Directory (#65)', () => {
         death_year: 1920 + idx,
       })
     );
-    const gen2People: Person[] = [
-      makePerson({
-        id: 'gen2_0',
-        full_name: 'Descendant 01 Birch',
-        birth_year: 1900,
-        death_year: 1970,
-      }),
-      makePerson({
-        id: 'gen2_1',
-        full_name: 'Descendant 02 Birch',
-        birth_year: 1902,
-        death_year: 1972,
-      }),
-    ];
     const living14: Person[] = Array.from({ length: 14 }, (_, idx) =>
       makePerson({
         id: `liv_${idx}`,
@@ -523,11 +506,6 @@ describe('IndexPage People Directory (#65)', () => {
         event_count: 0,
       })
     );
-    const kinship: ArchiveBundle['kinship'] = gen2People.map((p) => ({
-      from: 'hist_0',
-      to: p.id,
-      relation: 'parent' as const,
-    }));
 
     const config = parseKinloomConfig({
       site: { title: 'Large Archive', familyName: 'Alder', gedcomSourceName: 'ALDER' },
@@ -535,82 +513,58 @@ describe('IndexPage People Directory (#65)', () => {
 
     const container = mountElement(
       <MemoryRouter initialEntries={['/']}>
-        <ArchiveProvider
-          siteConfig={config}
-          initialBundle={makeBundle([...gen1People, ...gen2People, ...living14], [], kinship)}
-        >
+        <ArchiveProvider siteConfig={config} initialBundle={makeBundle([...historical25, ...living14])}>
           <IndexPage />
         </ArchiveProvider>
       </MemoryRouter>
     );
 
-    const livingSection = container.querySelector<HTMLDetailsElement>('#dir-sec-living');
-    const gen2Section = container.querySelector<HTMLDetailsElement>('#dir-sec-gen-2');
-    const gen1Section = container.querySelector<HTMLDetailsElement>('#dir-sec-gen-1');
-    // Leading group (Living, 14 people >= 4) opens by default; later generations start closed
-    expect(livingSection?.open).toBe(true);
-    expect(gen2Section?.open).toBe(false);
-    expect(gen1Section?.open).toBe(false);
-    expect(gen1Section?.querySelectorAll('.person-card').length).toBe(18);
-    expect(livingSection?.querySelectorAll('li').length).toBe(14);
-    // Fewer than 3 open groups omits DirectoryJumpStrip even when filteredPeople.length > 25
-    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeNull();
-    expect(container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.textContent).toBe(
-      'Expand all'
-    );
-
-    // Opening a second group still keeps DirectoryJumpStrip hidden
-    await act(async () => {
-      gen2Section?.querySelector<HTMLElement>('summary')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(gen2Section?.open).toBe(true);
-    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeNull();
-
-    // Opening a third group reveals DirectoryJumpStrip with Living first and switches toggle to Collapse all
-    await act(async () => {
-      gen1Section?.querySelector<HTMLElement>('summary')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(gen1Section?.open).toBe(true);
     const jumpNav = container.querySelector('nav[aria-label="Jump to generation"]');
     expect(jumpNav).toBeTruthy();
     const jumpLinks = [...(jumpNav?.querySelectorAll<HTMLAnchorElement>('a') ?? [])];
     expect(jumpLinks[0]?.getAttribute('href')).toBe('#dir-sec-living');
-    expect(jumpLinks[1]?.getAttribute('href')).toBe('#dir-sec-gen-2');
-    expect(jumpLinks[2]?.getAttribute('href')).toBe('#dir-sec-gen-1');
-    expect(container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.textContent).toBe(
-      'Collapse all'
-    );
+    expect(jumpLinks[1]?.getAttribute('href')).toBe('#dir-sec-gen-1');
+    const livingJumpLink = jumpNav?.querySelector<HTMLAnchorElement>('a[href="#dir-sec-living"]');
+    const gen1JumpLink = jumpNav?.querySelector<HTMLAnchorElement>('a[href="#dir-sec-gen-1"]');
 
-    const showAllBtn = [...(gen1Section?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+    const eraSection = container.querySelector<HTMLDetailsElement>('#dir-sec-gen-1');
+    const livingSection = container.querySelector<HTMLDetailsElement>('#dir-sec-living');
+    expect(livingSection?.open).toBe(false);
+    expect(eraSection?.open).toBe(false);
+    expect(eraSection?.querySelectorAll('.person-card').length).toBe(18);
+    expect(livingSection?.querySelectorAll('li').length).toBe(14);
+
+    act(() => {
+      gen1JumpLink?.click();
+    });
+    expect(eraSection?.open).toBe(true);
+
+    const showAllBtn = [...(eraSection?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
       (b) => b.textContent?.trim() === 'Show all 25'
     );
     expect(showAllBtn).toBeTruthy();
     act(() => {
       showAllBtn?.click();
     });
-    expect(gen1Section?.querySelectorAll('.person-card').length).toBe(25);
+    expect(eraSection?.querySelectorAll('.person-card').length).toBe(25);
 
-    // Closing one group drops open count below 3, hiding DirectoryJumpStrip and updating toggle to Expand all
+    act(() => {
+      livingJumpLink?.click();
+    });
+    expect(livingSection?.open).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.textContent).toBe(
+      'Collapse all'
+    );
+
     await act(async () => {
       livingSection?.querySelector<HTMLElement>('summary')?.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(livingSection?.open).toBe(false);
-    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeNull();
     expect(container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.textContent).toBe(
       'Expand all'
     );
 
-    // Clicking Expand all opens all 3 groups and reveals DirectoryJumpStrip
-    act(() => {
-      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
-    });
-    expect(livingSection?.open).toBe(true);
-    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeTruthy();
-
-    // Switching to A-Z opens leading letter group (A: 25 >= 4) and hides DirectoryJumpStrip until Expand all
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent?.trim() === 'A-Z'
     );
@@ -620,22 +574,11 @@ describe('IndexPage People Directory (#65)', () => {
     act(() => {
       azBtn?.click();
     });
-    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-az-a')?.open).toBe(true);
-    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-az-b')?.open).toBe(false);
-    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-az-r')?.open).toBe(false);
-    expect(container.querySelector('nav[aria-label="Jump to surname letter"]')).toBeNull();
-    act(() => {
-      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
-    });
     expect(container.querySelector('nav[aria-label="Jump to surname letter"]')).toBeTruthy();
-
-    // Switching back to By Generation restores default-open leading group
     act(() => {
       eraBtn?.click();
     });
-    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-living')?.open).toBe(true);
-    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-gen-2')?.open).toBe(false);
-    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeNull();
+    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeTruthy();
 
     const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
     if (searchInput) {
@@ -646,12 +589,10 @@ describe('IndexPage People Directory (#65)', () => {
     expect(livingAfterSearch?.textContent).toContain('Cousin 03 Rowan');
     expect(livingAfterSearch?.textContent).toContain('b. 1982 · Living');
 
-    // Clearing the search query restores default-open leading groups
     if (searchInput) {
       setInputValue(searchInput, '');
     }
-    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-living')?.open).toBe(true);
-    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-gen-2')?.open).toBe(false);
+    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-living')?.open).toBe(false);
     expect(container.querySelector<HTMLDetailsElement>('#dir-sec-gen-1')?.open).toBe(false);
   });
 
@@ -871,10 +812,6 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(filtersToggle?.querySelector('.index-filters-badge')).toBeNull();
 
-    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeNull();
-    act(() => {
-      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
-    });
     const jumpLinks = [
       ...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Jump to generation"] a'),
     ];
@@ -1026,7 +963,7 @@ describe('IndexPage People Directory (#65)', () => {
     const groups = [...container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')];
     const toggleAllBtn = container.querySelector<HTMLButtonElement>('.index-directory-toggle-all');
     expect(groups.map((g) => g.id)).toEqual(['dir-sec-living', 'dir-sec-gen-2', 'dir-sec-gen-1']);
-    expect(groups.map((g) => g.open)).toEqual([true, true, false]);
+    expect(groups.every((g) => !g.open)).toBe(true);
     expect(toggleAllBtn?.textContent).toBe('Expand all');
     expect(toggleAllBtn?.getAttribute('aria-expanded')).toBe('false');
 
