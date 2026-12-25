@@ -10,6 +10,8 @@ import { DiscussionService } from './discussionService.js';
 import {
   buildDiscussionReplyIdempotencyKey,
   buildNewResearchRequestIdempotencyKey,
+  renderDiscussionReplyEmail,
+  renderNewResearchRequestEmail,
   signDiscussionOptOutToken,
   verifyDiscussionOptOutToken,
 } from './researchCompletionEmail.js';
@@ -70,6 +72,8 @@ async function seedFixture(options?: {
     sendEmail(msg: TransactionalEmailMessage): Promise<{ messageId: string }>;
   };
   readonly replyAlertCooldownMs?: number;
+  readonly researchRequestAlertCooldownMs?: number;
+  readonly maxAlertRecipientsPerEvent?: number;
 }) {
   const ports = createInMemoryServerPorts(SITE_CONFIG, {
     initialIso: '2026-06-15T12:00:00.000Z',
@@ -151,6 +155,8 @@ async function seedFixture(options?: {
     siteConfig: SITE_CONFIG,
     sessionSecret: SECRET,
     replyAlertCooldownMs: options?.replyAlertCooldownMs,
+    researchRequestAlertCooldownMs: options?.researchRequestAlertCooldownMs,
+    maxAlertRecipientsPerEvent: options?.maxAlertRecipientsPerEvent,
   });
 
   return {
@@ -164,7 +170,7 @@ async function seedFixture(options?: {
 
 describe('DiscussionService event-driven email alerts', () => {
   it('alerts active editors and admins on new research_request, excludes author, skips viewers and opted-out users', async () => {
-    const { service, repository, emailSender } = await seedFixture();
+    const { service, repository, emailSender, clock } = await seedFixture();
 
     await repository.setUserDiscussionEmailPreferences?.(SECOND_EDITOR.email, {
       research_request_alert_opt_out: true,
@@ -204,6 +210,9 @@ describe('DiscussionService event-driven email alerts', () => {
     }
 
     expect(buildNewResearchRequestIdempotencyKey('thr_1', 'abc')).toBe('research-request-new-thr_1-abc-v1');
+
+    // Advance past research request alert cooldown so admin is eligible again
+    clock.advanceMs(6 * 60 * 1000);
 
     // Editor opens a research request -> editor is excluded, only admin receives alert (Helen opted out)
     emailSender.sentEmails.length = 0;
@@ -519,5 +528,224 @@ describe('DiscussionService event-driven email alerts', () => {
       input: { body_md: 'Reply without email configured.' },
     });
     expect(unconfiguredSent).toHaveLength(0);
+  });
+
+  it('fails closed via LivingTextGuard when a research request or reply on a deceased ancestor mentions a living person', async () => {
+    const { service, emailSender, clock } = await seedFixture();
+
+    // Opening body on deceased Arthur mentions living person Maren Secret Alder
+    await service.createThread({
+      entityType: 'person',
+      entityId: 'per_arthur',
+      principal: VIEWER_USER,
+      requestOrigin: ORIGIN,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Maren Secret Alder mentioned she has Arthur’s birth certificate.',
+        notify_on_complete: true,
+      },
+    });
+
+    expect(emailSender.sentEmails.length).toBeGreaterThan(0);
+    for (const msg of emailSender.sentEmails) {
+      expect(msg.subject).toContain('New family archive research request');
+      expect(msg.subject).not.toContain('Arthur Alder');
+      expect(msg.html).not.toContain('Maren');
+      expect(msg.text).not.toContain('Maren');
+      expect(msg.html).not.toContain('birth certificate');
+      expect(msg.text).not.toContain('birth certificate');
+    }
+
+    // Text-quote anchor mentioning a living person also triggers fail-closed redaction
+    clock.advanceMs(6 * 60 * 1000);
+    emailSender.sentEmails.length = 0;
+    const thread = await service.createThread({
+      entityType: 'person',
+      entityId: 'per_arthur',
+      principal: VIEWER_USER,
+      requestOrigin: ORIGIN,
+      input: {
+        anchor: {
+          kind: 'text_quote',
+          revision_id: 1,
+          field: 'bio',
+          exact: 'Maren Secret Alder visited in 2024',
+          prefix: '',
+          suffix: '',
+        },
+        thread_kind: 'research_request',
+        body_md: 'Please verify this note.',
+        notify_on_complete: true,
+      },
+    });
+    expect(emailSender.sentEmails.length).toBeGreaterThan(0);
+    for (const msg of emailSender.sentEmails) {
+      expect(msg.html).not.toContain('Maren');
+      expect(msg.text).not.toContain('Maren');
+      expect(msg.html).not.toContain('Please verify this note');
+    }
+
+    // Reply mentioning a living person on a deceased ancestor also fails closed
+    emailSender.sentEmails.length = 0;
+    await service.addReply({
+      threadId: thread.thread_id,
+      principal: EDITOR_USER,
+      requestOrigin: ORIGIN,
+      input: {
+        body_md: 'I asked Maren Secret Alder and she confirmed the date.',
+      },
+    });
+    expect(emailSender.sentEmails).toHaveLength(1);
+    const replyMsg = emailSender.sentEmails[0]!;
+    expect(replyMsg.subject).toContain('New reply in a family archive discussion');
+    expect(replyMsg.html).not.toContain('Maren');
+    expect(replyMsg.text).not.toContain('Maren');
+    expect(replyMsg.html).not.toContain('confirmed the date');
+  });
+
+  it('schedules alert dispatch via waitUntil without blocking createThread or addReply', async () => {
+    let releaseSend!: () => void;
+    const sendGate = new Promise<void>((resolve) => {
+      releaseSend = resolve;
+    });
+    const delivered: TransactionalEmailMessage[] = [];
+    const { service } = await seedFixture({
+      emailSender: {
+        configured: true,
+        sentEmails: delivered,
+        async sendMagicLink() {},
+        async sendEmail(msg) {
+          await sendGate;
+          delivered.push(msg);
+          return { messageId: `msg_${delivered.length}` };
+        },
+      },
+    });
+
+    const pending: Promise<unknown>[] = [];
+    const thread = await service.createThread({
+      entityType: 'person',
+      entityId: 'per_arthur',
+      principal: VIEWER_USER,
+      requestOrigin: ORIGIN,
+      waitUntil: (promise) => {
+        pending.push(promise);
+      },
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Non-blocking research request.',
+        notify_on_complete: true,
+      },
+    });
+
+    // Returned immediately before sendGate resolved
+    expect(thread.thread_id).toBeTruthy();
+    expect(pending).toHaveLength(1);
+    expect(delivered).toHaveLength(0);
+
+    releaseSend();
+    await Promise.all(pending);
+    expect(delivered.length).toBeGreaterThan(0);
+  });
+
+  it('enforces per-recipient cooldown and fan-out cap on dispatchNewResearchRequestAlerts', async () => {
+    const { service, emailSender, clock } = await seedFixture({
+      researchRequestAlertCooldownMs: 5 * 60 * 1000,
+      maxAlertRecipientsPerEvent: 2,
+    });
+
+    // First request hits cap of 2 recipients (out of 3 eligible editors/admins)
+    await service.createThread({
+      entityType: 'person',
+      entityId: 'per_arthur',
+      principal: VIEWER_USER,
+      requestOrigin: ORIGIN,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'First burst request.',
+        notify_on_complete: true,
+      },
+    });
+    expect(emailSender.sentEmails).toHaveLength(2);
+    const firstBatchRecipients = new Set(emailSender.sentEmails.map((m) => m.to));
+
+    // Immediate second request suppresses already-alerted recipients within cooldown
+    emailSender.sentEmails.length = 0;
+    await service.createThread({
+      entityType: 'person',
+      entityId: 'per_arthur',
+      principal: VIEWER_USER,
+      requestOrigin: ORIGIN,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Second burst request inside cooldown.',
+        notify_on_complete: true,
+      },
+    });
+    for (const msg of emailSender.sentEmails) {
+      expect(firstBatchRecipients.has(msg.to)).toBe(false);
+    }
+
+    // After cooldown expires, recipients can receive alerts again
+    clock.advanceMs(6 * 60 * 1000);
+    emailSender.sentEmails.length = 0;
+    await service.createThread({
+      entityType: 'person',
+      entityId: 'per_arthur',
+      principal: VIEWER_USER,
+      requestOrigin: ORIGIN,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Third request after cooldown.',
+        notify_on_complete: true,
+      },
+    });
+    expect(emailSender.sentEmails).toHaveLength(2);
+  });
+
+  it('strips CR/LF and control characters from rendered alert email subjects', () => {
+    const reqEmail = renderNewResearchRequestEmail({
+      siteOrigin: ORIGIN,
+      siteTitle: 'Alder\r\nBcc: evil@example.com',
+      archiveMode: 'private',
+      recipientName: 'Eleanor',
+      recipientKey: 'usr_1',
+      requesterName: 'Clara',
+      entityType: 'person',
+      entityId: 'per_arthur',
+      entitySlug: 'arthur-alder',
+      entityTitle: 'Arthur\r\nInjected\x00Title',
+      threadId: 'thr_1',
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      openingBodyMd: 'Test body',
+      isLivingLinked: false,
+      unsubscribeUrl: `${ORIGIN}/api/discussions/email-opt-out?token=abc`,
+    });
+    expect(reqEmail.subject).not.toMatch(/\p{Cc}/u);
+
+    const replyEmail = renderDiscussionReplyEmail({
+      siteOrigin: ORIGIN,
+      siteTitle: 'Alder\nArchive',
+      archiveMode: 'private',
+      recipientName: 'Eleanor',
+      recipientKey: 'usr_1',
+      replyAuthorName: 'Clara',
+      entityType: 'person',
+      entityId: 'per_arthur',
+      entitySlug: 'arthur-alder',
+      entityTitle: 'Arthur\r\nAlder\x07',
+      threadId: 'thr_1',
+      commentId: 'cmt_1',
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      replyBodyMd: 'Reply body',
+      isLivingLinked: false,
+      unsubscribeUrl: `${ORIGIN}/api/discussions/email-opt-out?token=abc`,
+    });
+    expect(replyEmail.subject).not.toMatch(/\p{Cc}/u);
   });
 });

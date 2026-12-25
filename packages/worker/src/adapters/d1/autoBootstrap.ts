@@ -686,16 +686,6 @@ const MEDIA_URL_REFERENCES_DDL: readonly string[] = [
   // 0020_discussion_comments_author_created_index.sql
   `CREATE INDEX IF NOT EXISTS idx_discussion_comments_author_created
     ON discussion_comments (author_id, created_at)`,
-  // 0022_discussion_alerts_and_preferences.sql
-  `CREATE TABLE IF NOT EXISTS discussion_notification_cooldowns (
-    thread_id TEXT NOT NULL,
-    recipient_email TEXT NOT NULL,
-    last_sent_at TEXT NOT NULL,
-    PRIMARY KEY (thread_id, recipient_email)
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_updated_at
-    ON discussion_threads (updated_at DESC)
-    WHERE deleted_at IS NULL`,
 ];
 
 async function ensureAdditiveColumns(
@@ -1047,19 +1037,20 @@ export async function ensureDiscussionsAndViewerRoleSchema(db: D1Database): Prom
         db.prepare('ALTER TABLE users_v0017 RENAME TO users'),
       ]);
     } else {
-      if (!hasReplyOptOutCol) {
-        await db
-          .prepare(
-            'ALTER TABLE users ADD COLUMN discussion_reply_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (discussion_reply_email_opt_out IN (0, 1))'
-          )
-          .run();
-      }
-      if (!hasRequestAlertOptOutCol) {
-        await db
-          .prepare(
-            'ALTER TABLE users ADD COLUMN research_request_alert_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_request_alert_opt_out IN (0, 1))'
-          )
-          .run();
+      const added = await ensureAdditiveColumns(db, 'users', [
+        {
+          name: 'discussion_reply_email_opt_out',
+          alterSql:
+            'ALTER TABLE users ADD COLUMN discussion_reply_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (discussion_reply_email_opt_out IN (0, 1))',
+        },
+        {
+          name: 'research_request_alert_opt_out',
+          alterSql:
+            'ALTER TABLE users ADD COLUMN research_request_alert_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_request_alert_opt_out IN (0, 1))',
+        },
+      ]);
+      if (!added) {
+        return false;
       }
     }
 

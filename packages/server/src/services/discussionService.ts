@@ -1,5 +1,6 @@
 import {
   type AccessControlStore,
+  buildLivingTextGuard,
   type CallerPrincipal,
   type Clock,
   type CompleteResearchRequestInput,
@@ -19,8 +20,10 @@ import {
   type EmailSender,
   type EntityReadStore,
   entityLookupCompositeKey,
+  extractCollectionsFromEntityRows,
   type KinloomSiteConfig,
   type LinkedNarrativeMetadataRow,
+  type LivingTextGuard,
   type RawEvent,
   type ResearchQueueCounts,
   type ResearchQueueItem,
@@ -32,12 +35,14 @@ import {
   type StoredEntityRow,
   safeParseEntityPayload,
   type UserEmailPreferencesPatch,
+  type UserRecord,
   validateMediaForPrivacy,
 } from '@kinloom/core';
 import { deriveUserActorKey } from '../actorKey.js';
 import { randomBase64Url } from '../crypto.js';
 import { isValidBareEmailAddress } from '../email/archivalEmailPrimitives.js';
 import { KinloomHttpError } from '../errors.js';
+import { loadActiveFeedEntities, resolveFeedReferenceYear } from './feedHelpers.js';
 import {
   buildDiscussionOptOutUrl,
   type DiscussionEmailCategory,
@@ -60,6 +65,8 @@ export interface DiscussionServiceDeps {
   readonly writeRateLimitMaxPerWindow?: number | undefined;
   readonly writeRateLimitWindowMs?: number | undefined;
   readonly replyAlertCooldownMs?: number | undefined;
+  readonly researchRequestAlertCooldownMs?: number | undefined;
+  readonly maxAlertRecipientsPerEvent?: number | undefined;
 }
 
 export interface ListEntityDiscussionsResult {
@@ -92,6 +99,9 @@ export interface DiscussionUserPreferences {
 const DEFAULT_WRITE_RATE_LIMIT_MAX = 30;
 const DEFAULT_WRITE_RATE_LIMIT_WINDOW_MS = 60_000;
 const DEFAULT_REPLY_ALERT_COOLDOWN_MS = 15 * 60_000;
+const DEFAULT_RESEARCH_REQUEST_ALERT_COOLDOWN_MS = 5 * 60_000;
+const DEFAULT_MAX_ALERT_RECIPIENTS_PER_EVENT = 50;
+const RESEARCH_REQUEST_ALERT_COOLDOWN_KEY = 'alert:research_request_new';
 const DEFAULT_FALLBACK_ARCHIVE_ORIGIN = 'https://archive.example.org';
 const MAX_PREVIEW_LENGTH = 400;
 const UNTYPED_SOURCE_CANDIDATE_KINDS = ['person', 'media', 'place', 'source'] as const;
@@ -246,6 +256,8 @@ export class DiscussionService {
   private readonly writeRateLimitMax: number;
   private readonly writeRateLimitWindowMs: number;
   private readonly replyAlertCooldownMs: number;
+  private readonly researchRequestAlertCooldownMs: number;
+  private readonly maxAlertRecipientsPerEvent: number;
   private readonly fallbackNotificationCooldowns = new Map<string, string>();
 
   constructor(deps: DiscussionServiceDeps) {
@@ -260,6 +272,10 @@ export class DiscussionService {
     this.writeRateLimitMax = deps.writeRateLimitMaxPerWindow ?? DEFAULT_WRITE_RATE_LIMIT_MAX;
     this.writeRateLimitWindowMs = deps.writeRateLimitWindowMs ?? DEFAULT_WRITE_RATE_LIMIT_WINDOW_MS;
     this.replyAlertCooldownMs = deps.replyAlertCooldownMs ?? DEFAULT_REPLY_ALERT_COOLDOWN_MS;
+    this.researchRequestAlertCooldownMs =
+      deps.researchRequestAlertCooldownMs ?? DEFAULT_RESEARCH_REQUEST_ALERT_COOLDOWN_MS;
+    this.maxAlertRecipientsPerEvent =
+      deps.maxAlertRecipientsPerEvent ?? DEFAULT_MAX_ALERT_RECIPIENTS_PER_EVENT;
   }
 
   private get stripLivingPortraits(): boolean {
@@ -1301,6 +1317,7 @@ export class DiscussionService {
     readonly input: CreateDiscussionThreadInput;
     readonly principal: CallerPrincipal;
     readonly requestOrigin?: string | undefined;
+    readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
   }): Promise<DiscussionThread> {
     const user = requireSignedInUser(
       params.principal,
@@ -1391,11 +1408,10 @@ export class DiscussionService {
     });
 
     if (created.thread_kind === 'research_request') {
-      try {
-        await this.dispatchNewResearchRequestAlerts(created, params.requestOrigin);
-      } catch {
-        // Decouple thread persistence from email delivery errors.
-      }
+      await this.scheduleBackgroundAlert(
+        () => this.dispatchNewResearchRequestAlerts(created, params.requestOrigin),
+        params.waitUntil
+      );
     }
 
     return toPublicThread(created);
@@ -1410,6 +1426,7 @@ export class DiscussionService {
     readonly input: CreateDiscussionReplyInput;
     readonly principal: CallerPrincipal;
     readonly requestOrigin?: string | undefined;
+    readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
   }): Promise<DiscussionComment> {
     const user = requireSignedInUser(
       params.principal,
@@ -1444,11 +1461,10 @@ export class DiscussionService {
       throw error;
     }
 
-    try {
-      await this.dispatchReplyAlerts(inserted, params.requestOrigin);
-    } catch {
-      // Decouple reply persistence from email delivery errors.
-    }
+    await this.scheduleBackgroundAlert(
+      () => this.dispatchReplyAlerts(inserted, params.requestOrigin),
+      params.waitUntil
+    );
 
     return toPublicComment(inserted);
   }
@@ -2137,6 +2153,62 @@ export class DiscussionService {
     }
   }
 
+  private async scheduleBackgroundAlert(
+    task: () => Promise<void>,
+    waitUntil?: (promise: Promise<unknown>) => void
+  ): Promise<void> {
+    const run = (async () => {
+      try {
+        await task();
+      } catch {
+        // Decouple thread/reply persistence from email delivery errors.
+      }
+    })();
+    if (waitUntil) {
+      waitUntil(run);
+      return;
+    }
+    await run;
+  }
+
+  private async buildLivingTextGuardForAlerts(): Promise<LivingTextGuard> {
+    const loaded = await loadActiveFeedEntities(this.repository, ['person']);
+    const collections = extractCollectionsFromEntityRows(loaded.entities, ['person']);
+    const referenceYear = resolveFeedReferenceYear(this.siteConfig, this.clock);
+    return buildLivingTextGuard({
+      rawPeople: collections.people,
+      privacy: this.siteConfig.privacy,
+      referenceYear,
+    });
+  }
+
+  private async shouldRedactAlertForLivingText(params: {
+    readonly isLivingLinked: boolean;
+    readonly entityType: DiscussionEntityType;
+    readonly entityId: string;
+    readonly fields: readonly string[];
+  }): Promise<boolean> {
+    if (params.isLivingLinked) {
+      return true;
+    }
+    try {
+      const livingGuard = await this.buildLivingTextGuardForAlerts();
+      const matchOptions =
+        params.entityType === 'person'
+          ? { touchedDeceasedPersonIds: new Set<string>([params.entityId]) }
+          : undefined;
+      for (const field of params.fields) {
+        if (field.trim().length > 0 && livingGuard.matches(field, matchOptions)) {
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      // Fail closed if LivingTextGuard cannot be constructed.
+      return true;
+    }
+  }
+
   private async dispatchNewResearchRequestAlerts(
     thread: StoredDiscussionThreadWithComments,
     requestOrigin?: string
@@ -2167,6 +2239,9 @@ export class DiscussionService {
         continue;
       }
       eligibleRecipients.push({ email: normalizedEmail, displayName: user.display_name });
+      if (eligibleRecipients.length >= this.maxAlertRecipientsPerEvent) {
+        break;
+      }
     }
 
     if (eligibleRecipients.length === 0) {
@@ -2189,14 +2264,41 @@ export class DiscussionService {
       isLivingLinked
     );
 
+    const nowDate = this.clock.now();
+    const nowIso = nowDate.toISOString();
+    const cooldownCutoffIso = new Date(nowDate.getTime() - this.researchRequestAlertCooldownMs).toISOString();
     const createdMs = Date.parse(thread.created_at);
     const issuedAtUnix = Number.isFinite(createdMs)
       ? Math.floor(createdMs / 1000)
-      : Math.floor(this.clock.now().getTime() / 1000);
+      : Math.floor(nowDate.getTime() / 1000);
     const openingBodyMd = thread.comments[0]?.body_md ?? '';
+    const shouldRedactForLiving = await this.shouldRedactAlertForLivingText({
+      isLivingLinked,
+      entityType: thread.entity_type,
+      entityId: thread.entity_id,
+      fields: [
+        openingBodyMd,
+        thread.anchor.kind === 'text_quote' ? thread.anchor.exact : '',
+        displayMeta.title,
+        thread.author_name,
+      ],
+    });
 
     for (const recipient of eligibleRecipients) {
+      let claimed = false;
       try {
+        if (this.researchRequestAlertCooldownMs > 0) {
+          claimed = await this.claimReplyCooldown(
+            RESEARCH_REQUEST_ALERT_COOLDOWN_KEY,
+            recipient.email,
+            nowIso,
+            cooldownCutoffIso
+          );
+          if (!claimed) {
+            continue;
+          }
+        }
+
         const recipientKey = await deriveUserActorKey(recipient.email);
         const optOutToken = await signDiscussionOptOutToken({
           email: recipient.email,
@@ -2221,7 +2323,7 @@ export class DiscussionService {
           threadId: thread.thread_id,
           anchor: thread.anchor,
           openingBodyMd,
-          isLivingLinked,
+          isLivingLinked: shouldRedactForLiving,
           unsubscribeUrl,
         });
 
@@ -2236,6 +2338,13 @@ export class DiscussionService {
           idempotencyKey: rendered.idempotencyKey,
         });
       } catch {
+        if (claimed) {
+          try {
+            await this.releaseReplyCooldown(RESEARCH_REQUEST_ALERT_COOLDOWN_KEY, recipient.email, nowIso);
+          } catch {
+            // Best-effort cooldown release.
+          }
+        }
         // Isolate per-recipient delivery failures so other recipients still receive alerts.
       }
     }
@@ -2274,9 +2383,16 @@ export class DiscussionService {
       return;
     }
 
+    // Batch-load all active users once instead of N+1 sequential getUser() queries.
+    const users = await this.repository.listUsers();
+    const usersByEmail = new Map<string, UserRecord>();
+    for (const user of users) {
+      usersByEmail.set(user.email.trim().toLowerCase(), user);
+    }
+
     const eligibleRecipients: Array<{ readonly email: string; readonly displayName: string }> = [];
     for (const email of candidateEmails) {
-      const user = await this.repository.getUser(email);
+      const user = usersByEmail.get(email);
       if (!user) {
         continue;
       }
@@ -2284,6 +2400,9 @@ export class DiscussionService {
         continue;
       }
       eligibleRecipients.push({ email, displayName: user.display_name });
+      if (eligibleRecipients.length >= this.maxAlertRecipientsPerEvent) {
+        break;
+      }
     }
 
     if (eligibleRecipients.length === 0) {
@@ -2305,6 +2424,17 @@ export class DiscussionService {
       entityRow,
       isLivingLinked
     );
+    const shouldRedactForLiving = await this.shouldRedactAlertForLivingText({
+      isLivingLinked,
+      entityType: thread.entity_type,
+      entityId: thread.entity_id,
+      fields: [
+        insertedComment.body_md,
+        thread.anchor.kind === 'text_quote' ? thread.anchor.exact : '',
+        displayMeta.title,
+        insertedComment.author_name,
+      ],
+    });
 
     const nowDate = this.clock.now();
     const nowIso = nowDate.toISOString();
@@ -2344,7 +2474,7 @@ export class DiscussionService {
           commentId: insertedComment.comment_id,
           anchor: thread.anchor,
           replyBodyMd: insertedComment.body_md,
-          isLivingLinked,
+          isLivingLinked: shouldRedactForLiving,
           unsubscribeUrl,
         });
 

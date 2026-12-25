@@ -43,7 +43,15 @@ import {
   inferLegacyChangeKind,
 } from '../schemas/changeKind.js';
 import type { KinloomSiteConfig, PrivacyConfig } from '../schemas/config.js';
-import type { ArchiveBundle, MediaItem, Narrative, RawEvent, RawPerson } from '../schemas/entities.js';
+import type {
+  ArchiveBundle,
+  MediaItem,
+  Narrative,
+  Place,
+  RawEvent,
+  RawPerson,
+  SourceRecord,
+} from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
 import type {
   EntityPayload,
@@ -184,6 +192,8 @@ export interface CompileWeeklyDigestInput {
   readonly rawEvents?: readonly RawEvent[] | undefined;
   readonly rawNarratives?: readonly Narrative[] | undefined;
   readonly rawMedia?: readonly MediaItem[] | undefined;
+  readonly rawPlaces?: readonly Place[] | undefined;
+  readonly rawSources?: readonly SourceRecord[] | undefined;
   readonly siteConfig: Pick<KinloomSiteConfig, 'site' | 'privacy'>;
   readonly referenceYear: number;
   readonly windowStart: string;
@@ -814,6 +824,54 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
         const check = validateMediaForPrivacy(mediaSlice, effectiveLivingPersonIds, eventsById);
         if (!check.ok) {
           effectiveLivingMediaIds.add(rev.entity_id);
+        }
+      }
+    }
+  }
+
+  const effectiveLivingPlaceIds = new Set<string>();
+  const effectiveLivingSourceIds = new Set<string>();
+  const recordReferencesLivingPerson = (payload: Record<string, unknown> | null | undefined): boolean => {
+    if (!payload) {
+      return false;
+    }
+    const singlePersonId = payload['person_id'];
+    if (typeof singlePersonId === 'string' && effectiveLivingPersonIds.has(singlePersonId.trim())) {
+      return true;
+    }
+    const arrayPersonIds = extractStringArray(payload['person_ids']);
+    return arrayPersonIds.some((pid) => effectiveLivingPersonIds.has(pid.trim()));
+  };
+  for (const place of input.rawPlaces ?? []) {
+    if (recordReferencesLivingPerson(place as unknown as Record<string, unknown>)) {
+      effectiveLivingPlaceIds.add(place.id);
+    }
+  }
+  for (const place of input.publicBundle.places ?? []) {
+    if (recordReferencesLivingPerson(place as unknown as Record<string, unknown>)) {
+      effectiveLivingPlaceIds.add(place.id);
+    }
+  }
+  for (const source of input.rawSources ?? []) {
+    if (recordReferencesLivingPerson(source as unknown as Record<string, unknown>)) {
+      effectiveLivingSourceIds.add(source.id);
+    }
+  }
+  for (const source of input.publicBundle.sources ?? []) {
+    if (recordReferencesLivingPerson(source as unknown as Record<string, unknown>)) {
+      effectiveLivingSourceIds.add(source.id);
+    }
+  }
+  for (const rev of input.revisions) {
+    if (rev.entity_type !== 'place' && rev.entity_type !== 'source') {
+      continue;
+    }
+    for (const payload of [rev.after_json, rev.before_json]) {
+      if (recordReferencesLivingPerson(payload)) {
+        if (rev.entity_type === 'place') {
+          effectiveLivingPlaceIds.add(rev.entity_id);
+        } else {
+          effectiveLivingSourceIds.add(rev.entity_id);
         }
       }
     }
@@ -1612,7 +1670,9 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
           : `/person/${encodeURIComponent(thread.entity_id)}${qs}`;
       }
       case 'place': {
-        return publicLink ? `${publicLink.path}${qs}` : `/place/${encodeURIComponent(thread.entity_id)}${qs}`;
+        return publicLink
+          ? `${publicLink.path}${qs}`
+          : `/places/${encodeURIComponent(thread.entity_id)}${qs}`;
       }
       case 'event':
         return `/time${qs}`;
@@ -1648,6 +1708,14 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
       if (effectiveLivingMediaIds.has(thread.entity_id)) {
         return true;
       }
+    } else if (thread.entity_type === 'place') {
+      if (effectiveLivingPlaceIds.has(thread.entity_id)) {
+        return true;
+      }
+    } else if (thread.entity_type === 'source') {
+      if (effectiveLivingSourceIds.has(thread.entity_id)) {
+        return true;
+      }
     }
     if (thread.anchor.kind === 'media_region' && effectiveLivingMediaIds.has(thread.anchor.media_id)) {
       return true;
@@ -1657,7 +1725,9 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
         effectiveLivingPersonIds.has(src.id) ||
         effectiveLivingMediaIds.has(src.id) ||
         effectiveLivingEventIds.has(src.id) ||
-        effectiveLivingNarrativeIds.has(src.id)
+        effectiveLivingNarrativeIds.has(src.id) ||
+        effectiveLivingPlaceIds.has(src.id) ||
+        effectiveLivingSourceIds.has(src.id)
       ) {
         return true;
       }
@@ -1677,17 +1747,6 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
       continue;
     }
 
-    const activeComments = thread.comments.filter((c) => c.deleted_at === null);
-    const replyCount = Math.max(0, activeComments.length - 1);
-    const isOpenResearch =
-      thread.thread_kind === 'research_request' &&
-      (thread.status === 'open' || thread.status === 'in_progress');
-    if (isOpenResearch) {
-      openResearchCount += 1;
-    } else {
-      activeDiscussionCount += 1;
-    }
-
     const entityLivingLinked = isDiscussionThreadLivingLinked(thread);
     const touchedDeceasedPersonIds =
       thread.entity_type === 'person' && !entityLivingLinked
@@ -1700,7 +1759,24 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
     const entityLabelLeaksLiving =
       rawEntityLabel.length > 0 && livingGuard.matches(rawEntityLabel, matchOptions);
 
-    const isRedactedThread = entityLivingLinked || entityLabelLeaksLiving;
+    // Match wiki revision privacy policy: exclude living-linked threads completely so Weekly Digest
+    // never reveals living-person thread existence, never embeds opaque living person IDs, and
+    // never triggers a digest send on an otherwise quiet week.
+    if (entityLivingLinked || entityLabelLeaksLiving) {
+      excluded_summary.privacy += 1;
+      continue;
+    }
+
+    const activeComments = thread.comments.filter((c) => c.deleted_at === null);
+    const replyCount = Math.max(0, activeComments.length - 1);
+    const isOpenResearch =
+      thread.thread_kind === 'research_request' &&
+      (thread.status === 'open' || thread.status === 'in_progress');
+    if (isOpenResearch) {
+      openResearchCount += 1;
+    } else {
+      activeDiscussionCount += 1;
+    }
 
     const latestComment = activeComments[activeComments.length - 1] ?? activeComments[0];
     const rawAuthorName = (latestComment?.author_name ?? thread.author_name).trim() || 'Family Member';
@@ -1708,32 +1784,23 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
       ? 'Family Member'
       : rawAuthorName;
 
-    let title: string;
+    const entityLabel = rawEntityLabel || 'an archive record';
+    const title =
+      thread.thread_kind === 'research_request'
+        ? `Research request on ${entityLabel}`
+        : `Discussion on ${entityLabel}`;
+
     let summary: string | null = null;
-    let isLivingRedacted = isRedactedThread;
+    let isLivingRedacted = false;
 
-    if (isRedactedThread) {
-      title =
-        thread.thread_kind === 'research_request'
-          ? 'Open research request in the archive'
-          : 'Active discussion in the archive';
-      summary = null;
-    } else {
-      const entityLabel = rawEntityLabel || 'an archive record';
-      title =
-        thread.thread_kind === 'research_request'
-          ? `Research request on ${entityLabel}`
-          : `Discussion on ${entityLabel}`;
-
-      const rawPreview = (latestComment?.body_md ?? '').replace(/\s+/g, ' ').trim();
-      if (rawPreview.length > 0) {
-        const truncated = rawPreview.length > 160 ? `${rawPreview.slice(0, 157)}...` : rawPreview;
-        if (livingGuard.matches(rawPreview, matchOptions) || livingGuard.matches(truncated, matchOptions)) {
-          summary = null;
-          isLivingRedacted = true;
-        } else {
-          summary = truncated;
-        }
+    const rawPreview = (latestComment?.body_md ?? '').replace(/\s+/g, ' ').trim();
+    if (rawPreview.length > 0) {
+      const truncated = rawPreview.length > 160 ? `${rawPreview.slice(0, 157)}...` : rawPreview;
+      if (livingGuard.matches(rawPreview, matchOptions) || livingGuard.matches(truncated, matchOptions)) {
+        summary = null;
+        isLivingRedacted = true;
+      } else {
+        summary = truncated;
       }
     }
 
@@ -1748,7 +1815,7 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
       attribution: safeAttribution,
       replyCount,
       updatedAt: thread.updated_at,
-      path: buildDiscussionThreadPath(thread, isRedactedThread),
+      path: buildDiscussionThreadPath(thread, false),
       isLivingRedacted,
     });
   }

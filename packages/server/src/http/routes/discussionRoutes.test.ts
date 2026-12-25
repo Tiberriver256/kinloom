@@ -986,4 +986,36 @@ describe('Discussion Mode & Viewer Role HTTP Routes', () => {
       research_request_alert_opt_out: false,
     });
   });
+
+  it('rejects oversized POST /api/discussions/email-opt-out payloads (>8 KiB) with HTTP 413', async () => {
+    const { server } = await setupServer('private');
+    const oversizedPadding = 'a'.repeat(9 * 1024);
+
+    const jsonRes = await server.fetch(
+      new Request(`${ORIGIN}/api/discussions/email-opt-out`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify({ token: oversizedPadding }),
+      })
+    );
+    expect(jsonRes.status).toBe(413);
+    const jsonBody = (await jsonRes.json()) as { error: { code: string } };
+    expect(jsonBody.error.code).toBe('PAYLOAD_TOO_LARGE');
+
+    const formRes = await server.fetch(
+      new Request(`${ORIGIN}/api/discussions/email-opt-out`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          accept: 'text/html',
+        },
+        body: `token=${oversizedPadding}`,
+      })
+    );
+    expect(formRes.status).toBe(413);
+    expect(formRes.headers.get('content-type')).toContain('text/html');
+  });
 });

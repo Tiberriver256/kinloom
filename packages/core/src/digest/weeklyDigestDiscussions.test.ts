@@ -183,11 +183,36 @@ describe('compileWeeklyDigest discussion activity section', () => {
     );
   });
 
-  it('redacts living-linked threads and living-person names via LivingTextGuard fail-closed', () => {
+  it('excludes living-linked threads (incrementing excluded_summary.privacy) while redacting living mentions in comments on deceased ancestors', () => {
     const publicBundle = makePublicBundle();
     const digest = compileWeeklyDigest({
       publicBundle,
       rawPeople: RAW_PEOPLE,
+      rawPlaces: [
+        {
+          id: 'plc_living_home',
+          slug: 'living-home',
+          name: 'Living Home',
+          full_name: 'Living Home',
+          place_type: 'homestead',
+          parent_id: null,
+          lat: null,
+          lng: null,
+          person_id: 'per_living',
+        } as unknown as import('../index.js').Place,
+      ],
+      rawSources: [
+        {
+          id: 'src_living_doc',
+          slug: 'living-doc',
+          title: 'Living Document',
+          source_type: 'original',
+          repository: null,
+          url: null,
+          notes: '',
+          person_ids: ['per_living'],
+        } as unknown as import('../index.js').SourceRecord,
+      ],
       siteConfig: SITE_CONFIG,
       referenceYear: 2026,
       windowStart,
@@ -218,6 +243,18 @@ describe('compileWeeklyDigest discussion activity section', () => {
           ],
         }),
         makeThread({
+          thread_id: 'thr_living_place',
+          entity_type: 'place',
+          entity_id: 'plc_living_home',
+          thread_kind: 'comment',
+        }),
+        makeThread({
+          thread_id: 'thr_living_source',
+          entity_type: 'source',
+          entity_id: 'src_living_doc',
+          thread_kind: 'research_request',
+        }),
+        makeThread({
           thread_id: 'thr_living_mention',
           entity_type: 'person',
           entity_id: 'per_arthur',
@@ -242,18 +279,71 @@ describe('compileWeeklyDigest discussion activity section', () => {
     });
 
     const items = digest.discussionActivity!.items;
-    expect(items).toHaveLength(2);
-
-    const livingEntityItem = items.find((i) => i.threadId === 'thr_living_entity')!;
-    expect(livingEntityItem.isLivingRedacted).toBe(true);
-    expect(livingEntityItem.summary).toBeNull();
-    expect(livingEntityItem.path).toBe('/person/per_living?discussion=1&thread=thr_living_entity');
-    expect(JSON.stringify(livingEntityItem)).not.toContain('Maren');
-    expect(JSON.stringify(livingEntityItem)).not.toContain('maren-alder-living');
+    expect(items).toHaveLength(1);
+    expect(digest.excluded_summary.privacy).toBe(3);
+    expect(JSON.stringify(digest.discussionActivity)).not.toContain('per_living');
+    expect(JSON.stringify(digest.discussionActivity)).not.toContain('thr_living_entity');
+    expect(JSON.stringify(digest.discussionActivity)).not.toContain('plc_living_home');
+    expect(JSON.stringify(digest.discussionActivity)).not.toContain('src_living_doc');
 
     const livingMentionItem = items.find((i) => i.threadId === 'thr_living_mention')!;
-    expect(livingMentionItem.summary ?? '').not.toContain('Maren');
+    expect(livingMentionItem.isLivingRedacted).toBe(true);
+    expect(livingMentionItem.summary).toBeNull();
     expect(JSON.stringify(livingMentionItem)).not.toContain('Maren');
+  });
+
+  it('keeps the digest empty on a quiet week when only living-linked discussion threads exist', () => {
+    const publicBundle = makePublicBundle();
+    const digest = compileWeeklyDigest({
+      publicBundle,
+      rawPeople: RAW_PEOPLE,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+      windowStart,
+      windowEnd,
+      revisions: [],
+      batchesById: new Map(),
+      discussionThreads: [
+        makeThread({
+          thread_id: 'thr_living_only',
+          entity_type: 'person',
+          entity_id: 'per_living',
+          thread_kind: 'research_request',
+          status: 'open',
+        }),
+      ],
+    });
+
+    expect(digest.isEmpty).toBe(true);
+    expect(digest.totalSubstantiveItems).toBe(0);
+    expect(digest.discussionActivity).toBeUndefined();
+    expect(digest.excluded_summary.privacy).toBe(1);
+  });
+
+  it('uses /places/ fallback path when a place entity is absent from publicLinkByKey', () => {
+    const publicBundle = makePublicBundle();
+    const digest = compileWeeklyDigest({
+      publicBundle,
+      rawPeople: RAW_PEOPLE,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+      windowStart,
+      windowEnd,
+      revisions: [],
+      batchesById: new Map(),
+      discussionThreads: [
+        makeThread({
+          thread_id: 'thr_unlisted_place',
+          entity_type: 'place',
+          entity_id: 'plc_unlisted',
+          thread_kind: 'comment',
+        }),
+      ],
+    });
+
+    expect(digest.discussionActivity!.items[0]!.path).toBe(
+      '/places/plc_unlisted?discussion=1&thread=thr_unlisted_place'
+    );
   });
 
   it('caps rendered discussion items at MAX_DIGEST_DISCUSSION_ITEMS and tracks overflowCount', () => {

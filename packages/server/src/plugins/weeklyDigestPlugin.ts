@@ -26,12 +26,14 @@ import {
   type MediaItem,
   type Narrative,
   type NonKinshipEntityType,
+  type Place,
   type PluginDatabasePort,
   type PluginSettingsSchema,
   type RawEvent,
   type RawPerson,
   type RevisionBatchMeta,
   type RevisionId,
+  type SourceRecord,
 } from '@kinloom/core';
 import { loadActiveFeedEntities, resolveFeedReferenceYear } from '../services/feedHelpers.js';
 import {
@@ -395,6 +397,8 @@ interface CachedDigestArchiveContext {
   readonly rawEvents: readonly RawEvent[];
   readonly rawNarratives: readonly Narrative[];
   readonly rawMedia: readonly MediaItem[];
+  readonly rawPlaces: readonly Place[];
+  readonly rawSources: readonly SourceRecord[];
   readonly livingGuard: LivingTextGuard;
 }
 
@@ -774,6 +778,8 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       rawEvents: collections.events,
       rawNarratives: collections.narratives,
       rawMedia: collections.media,
+      rawPlaces: collections.places,
+      rawSources: collections.sources,
       livingGuard,
     };
 
@@ -913,6 +919,8 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       rawEvents: context.rawEvents,
       rawNarratives: context.rawNarratives,
       rawMedia: context.rawMedia,
+      rawPlaces: context.rawPlaces,
+      rawSources: context.rawSources,
       livingGuard: context.livingGuard,
       siteConfig,
       referenceYear,

@@ -9,6 +9,7 @@ import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
 import {
   CORE_BOOTSTRAP_STATEMENTS,
   ensureD1SchemaBootstrapped,
+  ensureDiscussionsAndViewerRoleSchema,
   ensureMagicLinksNextPathColumn,
   ensureMediaUrlReferencesSchema,
   ensurePortraitMediaLinksSchema,
@@ -32,6 +33,8 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       LEGACY_0017_DB: 'test-auto-bootstrap-legacy-0017',
       LEGACY_0018_DB: 'test-auto-bootstrap-legacy-0018',
       LEGACY_0020_DB: 'test-auto-bootstrap-legacy-0020',
+      LEGACY_0021_DB: 'test-auto-bootstrap-legacy-0021',
+      CONCURRENT_0022_DB: 'test-auto-bootstrap-concurrent-0022',
       CHANGE_KIND_BENCH_DB: 'test-auto-bootstrap-change-kind-bench',
       LEGACY_MAGIC_FALLBACK_DB: 'test-auto-bootstrap-legacy-magic-fallback',
       PARITY_DB: 'test-auto-bootstrap-schema-parity',
@@ -683,5 +686,103 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(unindexedRowsRead).toBeGreaterThanOrEqual(300);
     expect(indexedRowsRead).toBeLessThan(unindexedRowsRead / 10);
     expect(unindexedMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('upgrades a pre-0022 database idempotently and handles missing 0022 columns in setUserDiscussionEmailPreferences', async () => {
+    const db = (await mf.getD1Database('LEGACY_0021_DB')) as unknown as D1Database;
+
+    // Seed a pre-0022 (0017-era) users table with viewer role + research_email_opt_out, but no 0022 columns/tables
+    await db
+      .prepare(`CREATE TABLE users (
+        email TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'viewer')),
+        added_by TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        last_login_at TEXT,
+        calendar_token_nonce INTEGER NOT NULL DEFAULT 1,
+        podcast_token_nonce INTEGER NOT NULL DEFAULT 1,
+        research_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_email_opt_out IN (0, 1))
+      )`)
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO users (email, display_name, role, added_by, added_at)
+         VALUES ('editor@example.com', 'Editor', 'editor', 'admin@example.com', '2026-01-01T00:00:00.000Z')`
+      )
+      .run();
+
+    // Before 0022 upgrade, setUserDiscussionEmailPreferences degrades gracefully on missing columns
+    const store = new D1AccessAndTalkStore(db);
+    expect(
+      await store.setUserDiscussionEmailPreferences('editor@example.com', {
+        discussion_reply_email_opt_out: true,
+      })
+    ).toBe(false);
+    expect(
+      await store.setUserDiscussionEmailPreferences('editor@example.com', {
+        research_email_opt_out: true,
+        discussion_reply_email_opt_out: true,
+      })
+    ).toBe(true);
+    expect((await store.getUser('editor@example.com'))?.research_email_opt_out).toBe(true);
+
+    // Upgrade via ensureDiscussionsAndViewerRoleSchema
+    expect(await ensureDiscussionsAndViewerRoleSchema(db)).toBe(true);
+
+    const colsRes = await db.prepare('PRAGMA table_info(users)').all<{ name: string }>();
+    const colNames = new Set(colsRes.results.map((c) => c.name));
+    expect(colNames.has('discussion_reply_email_opt_out')).toBe(true);
+    expect(colNames.has('research_request_alert_opt_out')).toBe(true);
+
+    const objectsRes = await db
+      .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')")
+      .all<{ type: string; name: string }>();
+    const names = new Set(objectsRes.results.map((r) => r.name));
+    expect(names.has('discussion_notification_cooldowns')).toBe(true);
+    expect(names.has('idx_discussion_threads_updated_at')).toBe(true);
+
+    // After upgrade, all three preference columns update cleanly
+    expect(
+      await store.setUserDiscussionEmailPreferences('editor@example.com', {
+        discussion_reply_email_opt_out: true,
+        research_request_alert_opt_out: true,
+      })
+    ).toBe(true);
+    const updated = await store.getUser('editor@example.com');
+    expect(updated?.discussion_reply_email_opt_out).toBe(true);
+    expect(updated?.research_request_alert_opt_out).toBe(true);
+  });
+
+  it('survives concurrent ensureDiscussionsAndViewerRoleSchema calls racing on a pre-0022 database', async () => {
+    const db = (await mf.getD1Database('CONCURRENT_0022_DB')) as unknown as D1Database;
+    await db
+      .prepare(`CREATE TABLE users (
+        email TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'viewer')),
+        added_by TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        last_login_at TEXT,
+        calendar_token_nonce INTEGER NOT NULL DEFAULT 1,
+        podcast_token_nonce INTEGER NOT NULL DEFAULT 1,
+        research_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_email_opt_out IN (0, 1))
+      )`)
+      .run();
+
+    // Two concurrent cold-start calls racing on the same pre-0022 database must both return true
+    const [r1, r2] = await Promise.all([
+      ensureDiscussionsAndViewerRoleSchema(db),
+      ensureDiscussionsAndViewerRoleSchema(db),
+    ]);
+    expect(r1).toBe(true);
+    expect(r2).toBe(true);
+
+    const objectsRes = await db
+      .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')")
+      .all<{ type: string; name: string }>();
+    const names = new Set(objectsRes.results.map((r) => r.name));
+    expect(names.has('discussion_notification_cooldowns')).toBe(true);
+    expect(names.has('idx_discussion_threads_updated_at')).toBe(true);
   });
 });

@@ -348,17 +348,34 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
     }
     const normalized = email.trim().toLowerCase();
     values.push(normalized);
-    const res = await withTransientD1Retry(() =>
-      prepareD1Statement(
-        this.db,
-        `UPDATE users
-           SET ${assignments.join(', ')}
-           WHERE email = ?`
-      )
-        .bind(...values)
-        .run()
-    );
-    return (res.meta.changes ?? 0) > 0;
+    try {
+      const res = await withTransientD1Retry(() =>
+        prepareD1Statement(
+          this.db,
+          `UPDATE users
+             SET ${assignments.join(', ')}
+             WHERE email = ?`
+        )
+          .bind(...values)
+          .run()
+      );
+      return (res.meta.changes ?? 0) > 0;
+    } catch (error) {
+      if (!isMissingUserOptionalColumnError(error)) {
+        throw error;
+      }
+      if (patch.research_email_opt_out !== undefined) {
+        try {
+          return await this.setUserResearchEmailOptOut(normalized, patch.research_email_opt_out);
+        } catch (fallbackError) {
+          if (!isMissingUserOptionalColumnError(fallbackError)) {
+            throw fallbackError;
+          }
+          return false;
+        }
+      }
+      return false;
+    }
   }
 
   async getInvite(token: string): Promise<InviteRecord | null> {

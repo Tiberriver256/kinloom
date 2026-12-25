@@ -38,6 +38,14 @@ const GENERIC_LIVING_REPLY_BODY_NOTICE =
 
 const MAX_ALERT_PREVIEW_LENGTH = 280;
 
+function sanitizeEmailSubject(raw: string): string {
+  // Strip CR, LF, and Unicode/ASCII control characters so non-Worker/custom EmailSender adapters cannot suffer header injection.
+  return raw
+    .replace(/\p{Cc}+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function constantTimeEqualStrings(a: string, b: string): boolean {
   if (a.length !== b.length) {
     return false;
@@ -415,7 +423,7 @@ export function renderResearchCompletionEmail(
   const recipientName = input.recipientName?.trim() || null;
   const entityTitle = input.entityTitle.trim() || input.entityId;
   const researcherName = input.researcherName.trim() || 'Archive Researcher';
-  const subject = `Research answered: ${entityTitle} — ${siteTitle}`;
+  const subject = sanitizeEmailSubject(`Research answered: ${entityTitle} — ${siteTitle}`);
   const preheader = `${researcherName} answered your research request on ${entityTitle}.`;
 
   const salutationHtml = recipientName
@@ -604,7 +612,7 @@ export function renderNewResearchRequestEmail(
   const entityTitle = input.entityTitle.trim() || input.entityId;
   const requesterName = input.requesterName.trim() || 'Family Member';
   const preview = truncateAlertPreview(input.openingBodyMd);
-  const subject = `New research request: ${entityTitle} — ${siteTitle}`;
+  const subject = sanitizeEmailSubject(`New research request: ${entityTitle} — ${siteTitle}`);
   const preheader = `${requesterName} submitted a new research request on ${entityTitle}.`;
 
   const salutationHtml = recipientName
@@ -762,7 +770,7 @@ export function renderDiscussionReplyEmail(
   const entityTitle = input.entityTitle.trim() || input.entityId;
   const replyAuthorName = input.replyAuthorName.trim() || 'Family Member';
   const preview = truncateAlertPreview(input.replyBodyMd);
-  const subject = `New reply on ${entityTitle} — ${siteTitle}`;
+  const subject = sanitizeEmailSubject(`New reply on ${entityTitle} — ${siteTitle}`);
   const preheader = `${replyAuthorName} replied to a discussion on ${entityTitle}.`;
 
   const salutationHtml = recipientName

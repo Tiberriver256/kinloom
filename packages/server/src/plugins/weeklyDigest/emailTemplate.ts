@@ -824,6 +824,9 @@ export function renderWeeklyDigestEmail(
       discussions.items.pop();
       discussions.overflowCount += 1;
       trimmed = true;
+    } else if (discussions.overflowCount > 0) {
+      discussions.overflowCount = 0;
+      trimmed = true;
     } else {
       trimmed = trimLowestRankedBullet(sections, digest.windowStart, digest.windowEnd);
     }

@@ -2577,14 +2577,12 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
 
     expect(preview.digest.isEmpty).toBe(false);
     expect(preview.digest.discussionActivity?.openResearchCount).toBe(1);
-    expect(preview.digest.discussionActivity?.items.map((i) => i.threadId)).toEqual([
-      'thr_digest_open',
-      'thr_digest_living',
-    ]);
+    expect(preview.digest.discussionActivity?.items.map((i) => i.threadId)).toEqual(['thr_digest_open']);
     expect(preview.html).toContain('data-digest-section="discussions"');
     expect(preview.html).toContain('/person/arthur-jones?discussion=1&amp;thread=thr_digest_open');
     expect(preview.text).toContain('/person/arthur-jones?discussion=1&thread=thr_digest_open');
-    expect(preview.html).toContain('/person/per_living_d?discussion=1&amp;thread=thr_digest_living');
+    expect(preview.html).not.toContain('per_living_d');
+    expect(preview.html).not.toContain('thr_digest_living');
     expect(preview.html).not.toContain('Maren Secret Jones');
     expect(preview.html).not.toContain('maren-jones-living');
     expect(preview.html).not.toContain('Old thread outside');

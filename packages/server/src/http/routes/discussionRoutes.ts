@@ -34,6 +34,8 @@ const OPT_OUT_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'referrer-policy': 'no-referrer',
 };
 
+const MAX_PUBLIC_OPT_OUT_BODY_BYTES = 8 * 1024;
+
 export interface DiscussionRouteHandlerDeps {
   readonly discussionService: DiscussionService;
   readonly mode?: 'private' | 'public';
@@ -87,33 +89,85 @@ function renderOptOutHtml(title: string, message: string, status: number): Respo
   });
 }
 
-async function extractOptOutToken(request: Request, url: URL): Promise<string> {
+type ExtractOptOutTokenResult =
+  { readonly ok: true; readonly token: string } | { readonly ok: false; readonly status: 413 };
+
+async function readRequestBodyWithLimit(request: Request, maxBytes: number): Promise<string | null> {
+  const rawContentLength = request.headers.get('content-length')?.trim();
+  if (rawContentLength) {
+    const declared = Number.parseInt(rawContentLength, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return null;
+    }
+  }
+  if (!request.body) {
+    const text = await request.text();
+    return new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return null;
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8').decode(merged);
+}
+
+async function extractOptOutToken(request: Request, url: URL): Promise<ExtractOptOutTokenResult> {
   const queryToken = url.searchParams.get('token')?.trim();
   if (queryToken) {
-    return queryToken;
+    return { ok: true, token: queryToken };
   }
   if (request.method.toUpperCase() !== 'POST') {
-    return '';
+    return { ok: true, token: '' };
   }
   const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
   if (contentType.includes('application/json')) {
+    const text = await readRequestBodyWithLimit(request, MAX_PUBLIC_OPT_OUT_BODY_BYTES);
+    if (text === null) {
+      return { ok: false, status: 413 };
+    }
     try {
-      const body = (await request.json()) as { token?: unknown };
-      return typeof body.token === 'string' ? body.token.trim() : '';
+      const body = JSON.parse(text) as { token?: unknown };
+      return { ok: true, token: typeof body.token === 'string' ? body.token.trim() : '' };
     } catch {
-      return '';
+      return { ok: true, token: '' };
     }
   }
   if (contentType.includes('application/x-www-form-urlencoded')) {
+    const text = await readRequestBodyWithLimit(request, MAX_PUBLIC_OPT_OUT_BODY_BYTES);
+    if (text === null) {
+      return { ok: false, status: 413 };
+    }
     try {
-      const text = await request.text();
       const params = new URLSearchParams(text);
-      return params.get('token')?.trim() ?? '';
+      return { ok: true, token: params.get('token')?.trim() ?? '' };
     } catch {
-      return '';
+      return { ok: true, token: '' };
     }
   }
-  return '';
+  return { ok: true, token: '' };
 }
 
 export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): HttpRouteHandler {
@@ -124,7 +178,27 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
 
     // 1. Signed one-click discussion/research email opt-out (GET & POST, public, token-authenticated)
     if ((method === 'GET' || method === 'POST') && pathname === '/api/discussions/email-opt-out') {
-      const token = await extractOptOutToken(request, url);
+      const extracted = await extractOptOutToken(request, url);
+      if (!extracted.ok) {
+        if (prefersJson(request)) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'PAYLOAD_TOO_LARGE',
+                message: 'Request body exceeds the 8 KiB limit.',
+              },
+            },
+            413,
+            OPT_OUT_SECURITY_HEADERS
+          );
+        }
+        return renderOptOutHtml(
+          'Request too large',
+          'The request payload is too large. Please use the unsubscribe link directly from your email.',
+          413
+        );
+      }
+      const token = extracted.token;
       let optOutResult: { readonly opted_out: true; readonly category: string };
       try {
         optOutResult = await timeSpan(telemetry, 'd1', () =>
@@ -216,6 +290,7 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
             input: body,
             principal: auth.principal,
             requestOrigin: url.origin,
+            waitUntil: ctx.waitUntil,
           })
         );
         return jsonResponse({ comment }, 201);
@@ -276,6 +351,7 @@ export function createDiscussionRouteHandler(deps: DiscussionRouteHandlerDeps): 
             input: body,
             principal: auth.principal,
             requestOrigin: url.origin,
+            waitUntil: ctx.waitUntil,
           })
         );
         return jsonResponse({ thread }, 201);
