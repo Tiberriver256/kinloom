@@ -27,6 +27,8 @@ import { TutorialMediaStage } from './TutorialMediaStage.js';
 import styles from './TutorialModal.module.css';
 
 const MOBILE_TOPBAR_MEDIA_QUERY = `(max-width: ${MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH}px)`;
+const MOBILE_TREE_TOOLBAR_MAX_WIDTH = 639;
+const MOBILE_TREE_TOOLBAR_MEDIA_QUERY = `(max-width: ${MOBILE_TREE_TOOLBAR_MAX_WIDTH}px)`;
 const COARSE_POINTER_MEDIA_QUERY = '(pointer: coarse)';
 
 export function readTutorialViewportContext(): TutorialViewportContext {
@@ -38,10 +40,14 @@ export function readTutorialViewportContext(): TutorialViewportContext {
     window.innerWidth <= MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH ||
     Boolean(matchMediaFn?.(MOBILE_TOPBAR_MEDIA_QUERY)?.matches);
   const isCompactDesktop = !isMobile && Boolean(matchMediaFn?.(COMPACT_DESKTOP_TOPBAR_MEDIA_QUERY)?.matches);
+  const isCompactTreeToolbar =
+    window.innerWidth <= MOBILE_TREE_TOOLBAR_MAX_WIDTH ||
+    Boolean(matchMediaFn?.(MOBILE_TREE_TOOLBAR_MEDIA_QUERY)?.matches);
   const isCoarsePointer = Boolean(matchMediaFn?.(COARSE_POINTER_MEDIA_QUERY)?.matches);
   return {
     viewport: isMobile ? 'mobile' : isCompactDesktop ? 'compact-desktop' : 'desktop',
     isCoarsePointer,
+    isCompactTreeToolbar,
   };
 }
 
@@ -55,7 +61,11 @@ export function useTutorialViewportContext(): TutorialViewportContext {
     const sync = (): void => {
       const next = readTutorialViewportContext();
       setContext((prev) =>
-        prev.viewport === next.viewport && prev.isCoarsePointer === next.isCoarsePointer ? prev : next
+        prev.viewport === next.viewport &&
+        prev.isCoarsePointer === next.isCoarsePointer &&
+        prev.isCompactTreeToolbar === next.isCompactTreeToolbar
+          ? prev
+          : next
       );
     };
     sync();
@@ -65,6 +75,7 @@ export function useTutorialViewportContext(): TutorialViewportContext {
       ? [
           matchMediaFn(MOBILE_TOPBAR_MEDIA_QUERY),
           matchMediaFn(COMPACT_DESKTOP_TOPBAR_MEDIA_QUERY),
+          matchMediaFn(MOBILE_TREE_TOOLBAR_MEDIA_QUERY),
           matchMediaFn(COARSE_POINTER_MEDIA_QUERY),
         ].filter((mql): mql is MediaQueryList => Boolean(mql && typeof mql.addEventListener === 'function'))
       : [];

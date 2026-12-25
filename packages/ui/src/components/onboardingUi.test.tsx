@@ -820,7 +820,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     );
     expect(viewerTrigger).toBeTruthy();
     expect(viewerTrigger?.textContent).toBe('Getting Started Checklist');
-    expect(viewerMount.container.textContent).not.toContain('Admin setup');
+    expect(viewerMount.container.textContent).not.toContain('Getting Started Checklist · Admin');
     expect(viewerMount.container.textContent).not.toContain('Verify your Kinloom archive');
 
     await act(async () => {
@@ -879,7 +879,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(
       adminOnIndexMount.container.querySelector('[data-testid="frontispiece-guide-trigger"]')
     ).toBeNull();
-    expect(adminOnIndexMount.container.textContent).not.toContain('Admin setup');
+    expect(adminOnIndexMount.container.textContent).not.toContain('Getting Started Checklist');
     await adminOnIndexMount.unmount();
   });
 
@@ -1218,9 +1218,12 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(checklistCss).toMatch(
       /@media \(pointer:\s*coarse\)\s*\{[\s\S]*?\.onboarding-drawer-close-btn :global\(\.kl-kbd\)\s*\{\s*display:\s*none;\s*\}/
     );
+    expect(checklistCss).toMatch(
+      /@media \(max-width:\s*480px\)\s*\{[\s\S]*?\.onboarding-collapsed-role,\s*\.onboarding-collapsed-role-sep\s*\{\s*display:\s*none;\s*\}/
+    );
   });
 
-  it('renders unified chapters badge in TopBarGuideMenu and viewport-aware Chapter 1 copy in TutorialModal', async () => {
+  it('renders unified chapters badge in TopBarGuideMenu and viewport-aware Chapter 1 and Chapter 3 copy in TutorialModal', async () => {
     const originalWidth = window.innerWidth;
     const originalMatchMedia = window.matchMedia;
     let activeWidth = 390;
@@ -1228,7 +1231,9 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
 
     const mockMatchMedia = (query: string): MediaQueryList => {
       let matches = false;
-      if (query.includes('max-width: 1023px')) {
+      if (query.includes('max-width: 639px')) {
+        matches = activeWidth <= 639;
+      } else if (query.includes('max-width: 1023px')) {
         matches = activeWidth <= 1023;
       } else if (query.includes('min-width: 1024px') && query.includes('max-width: 1279px')) {
         matches = activeWidth >= 1024 && activeWidth <= 1279;
@@ -1287,7 +1292,46 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       expect(mobileMount.container.textContent).toContain('Tap the Search button in the top bar');
       expect(mobileMount.container.textContent).toContain('Tap Close');
       expect(mobileMount.container.textContent).not.toContain('Cmd/Ctrl+K');
+      // Chapter 3 on < 640px mobile references Options
+      await act(async () => {
+        [...mobileMount.container.querySelectorAll('button')]
+          .find((btn) => btn.textContent?.includes('Exploring the Family Tree'))
+          ?.click();
+      });
+      await act(async () => {
+        findButtonByText(mobileMount.container, 'Next step')?.click();
+      });
+      expect(mobileMount.container.textContent).toContain('Open Options for Find person');
       await mobileMount.unmount();
+
+      // Signed-in member on mobile (390px) sees Account menu instead of Archive menu
+      const signedInMobileMount = await mountComponent(
+        <KinloomApp
+          siteConfig={SITE_CONFIG}
+          initialBundle={createSeededBundle(false)}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'member@archive.example',
+            displayName: 'Archive Member',
+            role: 'editor',
+          }}
+          initialEntries={['/']}
+        />
+      );
+      expect(await waitForLazyText(signedInMobileMount.container, 'Guide')).toBe(true);
+      await act(async () => {
+        findButtonByText(signedInMobileMount.container, 'Guide')?.click();
+      });
+      await act(async () => {
+        findButtonByText(signedInMobileMount.container, 'Archive Guide')?.click();
+      });
+      expect(
+        await waitForLazyText(signedInMobileMount.container, 'Switch across primary archival views')
+      ).toBe(true);
+      expect(signedInMobileMount.container.textContent).toContain('Open Account menu for Evidence & Sources');
+      expect(signedInMobileMount.container.textContent).not.toContain('Open Archive menu');
+      await signedInMobileMount.unmount();
 
       // Compact desktop (1024px + fine pointer)
       activeWidth = 1024;
@@ -1315,6 +1359,17 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
         true
       );
       expect(compactMount.container.textContent).toContain('Open More to reach Kinship.');
+      // Chapter 3 on >= 640px desktop references inline Family Tree toolbar controls instead of Options
+      await act(async () => {
+        [...compactMount.container.querySelectorAll('button')]
+          .find((btn) => btn.textContent?.includes('Exploring the Family Tree'))
+          ?.click();
+      });
+      await act(async () => {
+        findButtonByText(compactMount.container, 'Next step')?.click();
+      });
+      expect(compactMount.container.textContent).toContain('directly in the Family Tree toolbar');
+      expect(compactMount.container.textContent).not.toContain('Open Options');
       await compactMount.unmount();
     } finally {
       Object.defineProperty(window, 'innerWidth', {

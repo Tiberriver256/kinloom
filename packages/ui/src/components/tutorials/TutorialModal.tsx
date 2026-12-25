@@ -75,7 +75,12 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   }, [open, selectedChapterId, stepIndex]);
 
   const mediaBaseUrl = siteConfig.tutorials?.mediaBaseUrl;
-  const viewportContext = useTutorialViewportContext();
+  const baseViewportContext = useTutorialViewportContext();
+  const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
+  const viewportContext = useMemo(
+    () => ({ ...baseViewportContext, isSignedInMember }),
+    [baseViewportContext, isSignedInMember]
+  );
   const derived = resolveTutorialModalDerivedState({
     catalog,
     selectedChapterId,

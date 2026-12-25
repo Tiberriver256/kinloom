@@ -60,10 +60,11 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
 
     // Mobile Archive Menu contains Guide controls and opens real interactive TutorialModal
     await page.getByRole('button', { name: 'Archive menu' }).click();
-    await expect(page.getByRole('button', { name: 'Archive Guide' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Getting Started Checklist' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Keyboard Shortcuts' })).toBeVisible();
-    await page.getByRole('button', { name: 'Archive Guide' }).click();
+    const mobileGuideGroup = page.getByRole('group', { name: 'Guide and help' });
+    await expect(mobileGuideGroup.getByRole('button', { name: 'Archive Guide' })).toBeVisible();
+    await expect(mobileGuideGroup.getByRole('button', { name: 'Getting Started Checklist' })).toBeVisible();
+    await expect(mobileGuideGroup.getByRole('button', { name: 'Keyboard Shortcuts' })).toBeVisible();
+    await mobileGuideGroup.getByRole('button', { name: 'Archive Guide' }).click();
 
     const tutorialModal = page.getByTestId('tutorial-modal');
     await expect(tutorialModal).toBeVisible();

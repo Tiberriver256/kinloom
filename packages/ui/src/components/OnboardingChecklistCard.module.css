@@ -580,6 +580,33 @@
   }
 }
 
+@media (max-width: 480px) {
+  .onboarding-collapsed-strip {
+    gap: 6px;
+  }
+
+  .onboarding-collapsed-label {
+    white-space: normal;
+    overflow: visible;
+  }
+
+  .onboarding-collapsed-title {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.2;
+  }
+
+  .onboarding-collapsed-role,
+  .onboarding-collapsed-role-sep {
+    display: none;
+  }
+
+  .onboarding-strip-btn {
+    padding: 6px 8px;
+  }
+}
+
 @media (pointer: coarse) {
   .onboarding-drawer-close-btn :global(.kl-kbd) {
     display: none;

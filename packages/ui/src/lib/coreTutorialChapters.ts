@@ -8,11 +8,15 @@ export type TutorialNavigationViewport = 'mobile' | 'compact-desktop' | 'desktop
 export interface TutorialViewportContext {
   readonly viewport: TutorialNavigationViewport;
   readonly isCoarsePointer: boolean;
+  readonly isCompactTreeToolbar?: boolean;
+  readonly isSignedInMember?: boolean;
 }
 
 export const DEFAULT_TUTORIAL_VIEWPORT_CONTEXT: TutorialViewportContext = {
   viewport: 'desktop',
   isCoarsePointer: false,
+  isCompactTreeToolbar: false,
+  isSignedInMember: false,
 };
 
 const TREE_VIEW_LABEL = KINLOOM_VOCABULARY.tree.treeViewShort;
@@ -31,15 +35,15 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         id: 'nav-top-bar-axes',
         title: 'Switch across primary archival views',
         instructions:
-          'Use the top bar to switch between People, Places, Evidence, Time, Tree, Map, and Kinship.',
+          'Use the top bar to switch between People, Places, Evidence, Time, Tree, Map, and Kinship (Kinship may appear under More when plugins are active).',
         transcript:
-          'The top bar organizes your archive into seven views: People, Places, Evidence, Time, Tree, Map, and Kinship. You can switch views at any time without losing your place.',
+          'The top bar organizes your archive into seven views: People, Places, Evidence, Time, Tree, Map, and Kinship. When optional plugins are active, Kinship moves into the More menu alongside plugin views. You can switch views at any time without losing your place.',
         targetRoute: '/',
         targetRouteLabel: 'Browse People',
         highlights: [
           'People lists relatives by generation, surname, or family branch.',
           'Places groups towns, counties, and historic residences.',
-          'Evidence opens Evidence & Sources to audit citations and launch the Source Reader drawer, and Kinship opens Kinship Finder.',
+          'Evidence opens Evidence & Sources to audit citations and launch the Source Reader drawer, and Kinship (or More when plugins are active) opens Kinship Finder.',
         ],
       },
       {
@@ -117,7 +121,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
   {
     id: 'core-tree-pedigree',
     title: 'Exploring the Family Tree',
-    summary: `Switch between ${TREE_VIEW_LABEL} and ${FAN_VIEW_LABEL} layouts, open Options to filter branches or find a relative, and inspect lineage details.`,
+    summary: `Switch between ${TREE_VIEW_LABEL} and ${FAN_VIEW_LABEL} layouts, find relatives or filter branches, and inspect lineage details.`,
     minRole: 'viewer',
     order: 30,
     estimatedSeconds: 60,
@@ -136,15 +140,15 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
       },
       {
         id: 'tree-branches-and-spotlight',
-        title: 'Use Options and open the Focus Drawer',
-        instructions: `Open Options for Find person, branch filtering, focal person selection in ${FAN_VIEW_LABEL}, Share, and Wall Print, and select any person card to inspect their lineage in the Focus Drawer.`,
-        transcript: `Open Options in the Family Tree toolbar to use Find person, filter by family branch, pick a focal person in ${FAN_VIEW_LABEL}, or access Share and Wall Print. Select any person card to spotlight their lineage and inspect vital dates in the Focus Drawer.`,
+        title: 'Use toolbar controls and open the Focus Drawer',
+        instructions: `Use Find person, branch filtering, focal person selection in ${FAN_VIEW_LABEL}, Share, and Wall Print directly in the Family Tree toolbar, and select any person card to inspect their lineage in the Focus Drawer.`,
+        transcript: `Use the Family Tree toolbar to search with Find person, filter by family branch, pick a focal person in ${FAN_VIEW_LABEL}, or open Share and Wall Print. Select any person card to spotlight their lineage and inspect vital dates in the Focus Drawer.`,
         targetRoute: '/tree',
         targetRouteLabel: 'Explore Tree Controls',
         highlights: [
-          'Use Find person in Options to jump to any relative on the tree.',
+          'Use Find person in the toolbar to jump to any relative on the tree.',
           `Filter by family branch in ${TREE_VIEW_LABEL} or change the focal person in ${FAN_VIEW_LABEL}.`,
-          'Access Share and Wall Print from Options, and select any person card for the Focus Drawer.',
+          'Open Share and Wall Print from the toolbar, and select any person card for the Focus Drawer.',
         ],
       },
     ],
@@ -307,22 +311,38 @@ export function resolveCoreTutorialStepForViewport(
   step: KinloomTutorialStep,
   context: TutorialViewportContext
 ): KinloomTutorialStep {
+  if (chapterId === 'core-tree-pedigree') {
+    if (step.id === 'tree-branches-and-spotlight' && context.isCompactTreeToolbar) {
+      return {
+        ...step,
+        title: 'Use Options and open the Focus Drawer',
+        instructions: `Open Options for Find person, branch filtering, focal person selection in ${FAN_VIEW_LABEL}, Share, and Wall Print, and select any person card to inspect their lineage in the Focus Drawer.`,
+        transcript: `Open Options in the Family Tree toolbar to use Find person, filter by family branch, pick a focal person in ${FAN_VIEW_LABEL}, or access Share and Wall Print. Select any person card to spotlight their lineage and inspect vital dates in the Focus Drawer.`,
+        highlights: [
+          'Use Find person in Options to jump to any relative on the tree.',
+          `Filter by family branch in ${TREE_VIEW_LABEL} or change the focal person in ${FAN_VIEW_LABEL}.`,
+          'Access Share and Wall Print from Options, and select any person card for the Focus Drawer.',
+        ],
+      };
+    }
+    return step;
+  }
+
   if (chapterId !== 'core-navigation-search') {
     return step;
   }
 
   if (step.id === 'nav-top-bar-axes') {
     if (context.viewport === 'mobile') {
+      const mobileMenuLabel = context.isSignedInMember ? 'Account menu' : 'Archive menu';
       return {
         ...step,
-        instructions:
-          'Use the top bar to switch between People, Places, Time, Tree, and Map. Open Archive menu for Evidence & Sources and Kinship Finder.',
-        transcript:
-          'The top bar gives you direct access to People, Places, Time, Tree, and Map. Open Archive menu to reach Evidence & Sources, Source Reader, and Kinship Finder.',
+        instructions: `Use the top bar to switch between People, Places, Time, Tree, and Map. Open ${mobileMenuLabel} for Evidence & Sources and Kinship Finder.`,
+        transcript: `The top bar gives you direct access to People, Places, Time, Tree, and Map. Open ${mobileMenuLabel} to reach Evidence & Sources, Source Reader, and Kinship Finder.`,
         highlights: [
           'People lists relatives by generation, surname, or family branch.',
           'Places groups towns, counties, and historic residences.',
-          'Open Archive menu to reach Evidence & Sources, Source Reader, and Kinship Finder.',
+          `Open ${mobileMenuLabel} to reach Evidence & Sources, Source Reader, and Kinship Finder.`,
         ],
       };
     }
