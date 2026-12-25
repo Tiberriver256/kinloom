@@ -240,7 +240,7 @@ export const PROSE_RULES = [
   ...PROSE_RULE_MANIFEST.inputNeutralUi.swaps.map((swap) => ({
     rule: PROSE_RULE_MANIFEST.inputNeutralUi.rule,
     severity: PROSE_RULE_MANIFEST.inputNeutralUi.severity,
-    pattern: new RegExp(`\\b(${spaceToRegexWhitespace(swap.pattern)})\\b`, 'gi'),
+    pattern: new RegExp(`(?<!double-)\\b(${spaceToRegexWhitespace(swap.pattern)})\\b`, 'gi'),
     formatMessage: swap.jsMessage,
   })),
   ...PROSE_RULE_MANIFEST.ubiquitousLanguage.swaps.map((swap) => ({

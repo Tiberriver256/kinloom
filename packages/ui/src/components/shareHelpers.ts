@@ -118,9 +118,111 @@ export function buildSmsUrl(body: string): string {
   return `sms:${sep}body=${encodeURIComponent(body)}`;
 }
 
+export type ShareContentKind =
+  | 'portrait'
+  | 'photo'
+  | 'document'
+  | 'kinship'
+  | 'map'
+  | 'tree'
+  | 'book'
+  | 'person'
+  | 'place'
+  | 'story'
+  | 'recipe'
+  | 'page';
+
+interface ShareKindCopySpec {
+  readonly modalTitle: string;
+  readonly objectPhrase: string;
+  readonly actionPhrase: string;
+}
+
+const SHARE_KIND_COPY: Readonly<Record<ShareContentKind, ShareKindCopySpec>> = {
+  portrait: {
+    modalTitle: 'Share portrait',
+    objectPhrase: 'this portrait',
+    actionPhrase: 'view this portrait',
+  },
+  photo: {
+    modalTitle: 'Share photo',
+    objectPhrase: 'this photo',
+    actionPhrase: 'view this photo',
+  },
+  document: {
+    modalTitle: 'Share document',
+    objectPhrase: 'this document',
+    actionPhrase: 'inspect this document',
+  },
+  kinship: {
+    modalTitle: 'Share kinship connection',
+    objectPhrase: 'this relationship path',
+    actionPhrase: 'view this relationship path',
+  },
+  map: {
+    modalTitle: 'Share migration map',
+    objectPhrase: 'this map',
+    actionPhrase: 'explore this map',
+  },
+  tree: {
+    modalTitle: 'Share family tree',
+    objectPhrase: 'this family tree',
+    actionPhrase: 'explore this family tree',
+  },
+  book: {
+    modalTitle: 'Share family book',
+    objectPhrase: 'this family book',
+    actionPhrase: 'read this family book',
+  },
+  person: {
+    modalTitle: 'Share profile',
+    objectPhrase: 'this profile',
+    actionPhrase: 'view this profile',
+  },
+  place: {
+    modalTitle: 'Share place',
+    objectPhrase: 'this place',
+    actionPhrase: 'explore this place',
+  },
+  story: {
+    modalTitle: 'Share story',
+    objectPhrase: 'this story',
+    actionPhrase: 'read this story',
+  },
+  recipe: {
+    modalTitle: 'Share recipe',
+    objectPhrase: 'this recipe',
+    actionPhrase: 'view this recipe',
+  },
+  page: {
+    modalTitle: 'Share this page',
+    objectPhrase: 'this page',
+    actionPhrase: 'view this page',
+  },
+};
+
+/**
+ * Formats a concise, grammatical noun phrase for sharing a kinship discovery
+ * (e.g. "Abraham Lincoln (1744) & Abraham Lincoln (Grandparent)").
+ */
+export function formatKinshipShareSubject(
+  personAName: string,
+  personBName: string,
+  relationshipLabel?: string | null
+): string {
+  const pair = `${personAName.trim()} & ${personBName.trim()}`;
+  const cleanRel =
+    relationshipLabel
+      ?.trim()
+      .replace(/\s+of$/i, '')
+      .trim() ?? '';
+  return cleanRel ? `${pair} (${cleanRel})` : pair;
+}
+
 export interface ShareCopyResult {
   readonly modalTitle: string;
   readonly modalSubtitle: string;
+  readonly modalSubject: string | null;
   readonly nativeTitle: string;
   readonly messageText: string;
   readonly emailSubject: string;
@@ -130,6 +232,7 @@ export interface ShareCopyResult {
 export function buildShareCopy(params: {
   readonly archiveTitle: string;
   readonly mode: 'archive' | 'page';
+  readonly kind?: ShareContentKind | undefined;
   readonly pageTitle?: string | undefined;
   readonly isLiving?: boolean | undefined;
   readonly isPrivate: boolean;
@@ -162,6 +265,7 @@ export function buildShareCopy(params: {
     return {
       modalTitle,
       modalSubtitle,
+      modalSubject: null,
       nativeTitle: archive,
       messageText: `${intro}\n${params.url}`,
       emailSubject: `Our ${archive}`,
@@ -169,19 +273,16 @@ export function buildShareCopy(params: {
     };
   }
 
-  const modalTitle = safePageTitle ? `Share ${safePageTitle}` : 'Share this page';
+  const effectiveKind: ShareContentKind = params.isLiving ? 'page' : (params.kind ?? 'page');
+  const spec = SHARE_KIND_COPY[effectiveKind];
+
+  const modalTitle = spec.modalTitle;
   const modalSubtitle =
     params.isPrivate && params.includeInvite
-      ? safePageTitle
-        ? `Sends a private guest link to ${safePageTitle} — they can open it right away without an account or password.`
-        : 'Sends a private guest link to this page — they can open it right away without an account or password.'
+      ? `Send a private guest link to ${spec.objectPhrase} — they can open it right away without an account or password.`
       : requiresAccountSignIn
-        ? safePageTitle
-          ? `Send a direct link to ${safePageTitle}. Recipients must sign in with an existing family account.`
-          : 'Send a direct link to this page. Recipients must sign in with an existing family account.'
-        : safePageTitle
-          ? `Send a direct link to ${safePageTitle} so family can read it.`
-          : 'Send a direct link to this page so family can read it.';
+        ? `Send a direct link to ${spec.objectPhrase}. Recipients must sign in with an existing family account.`
+        : `Send a direct link so family can ${spec.actionPhrase}.`;
 
   const intro = requiresAccountSignIn
     ? safePageTitle
@@ -200,6 +301,7 @@ export function buildShareCopy(params: {
   return {
     modalTitle,
     modalSubtitle,
+    modalSubject: safePageTitle,
     nativeTitle: safePageTitle ? `${safePageTitle} — ${archive}` : archive,
     messageText: `${intro}\n${params.url}`,
     emailSubject: safePageTitle ? `${safePageTitle} — ${archive}` : `A page from our ${archive}`,

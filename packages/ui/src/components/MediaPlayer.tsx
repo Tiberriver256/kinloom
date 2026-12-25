@@ -13,6 +13,7 @@ import { ArchivalImage, resolveAssetUrl } from './Atoms.js';
 import atomStyles from './Atoms.module.css';
 import { AudioScrubBar } from './AudioScrubBar.js';
 import mediaGalleryStyles from './MediaGallery.module.css';
+import { MediaDownloadIcon, MediaPlayPauseIcon } from './MediaTransportIcons.js';
 import { buildNarrativeAudioDownload } from './mediaDownload.js';
 import audioPluginStyles from './mediaDownload.module.css';
 
@@ -100,55 +101,6 @@ export function formatAudioTimecode(seconds: number | null | undefined): string 
   const secs = total % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
-
-/**
- * Optically centered Play / Pause SVG icon:
- * Play polygon `points="5,2.8 14,8 5,13.2"` shifts +16.67% rightward so centroid sits at `(8, 8)`.
- */
-const MediaPlayPauseIcon: React.FC<{ readonly playing: boolean; readonly size?: number }> = ({
-  playing,
-  size = 15,
-}) => (
-  <svg
-    className={cx(audioPluginStyles, 'narrative-audio-transport-icon')}
-    width={size}
-    height={size}
-    viewBox="0 0 16 16"
-    fill="currentColor"
-    aria-hidden="true"
-    focusable="false"
-    data-icon={playing ? 'pause' : 'play'}
-  >
-    {playing ? (
-      <>
-        <rect x="4.25" y="3" width="2.5" height="10" rx="0.75" />
-        <rect x="9.25" y="3" width="2.5" height="10" rx="0.75" />
-      </>
-    ) : (
-      <polygon points="5,2.8 14,8 5,13.2" />
-    )}
-  </svg>
-);
-
-const MediaDownloadIcon: React.FC = () => (
-  <svg
-    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
-    width="14"
-    height="14"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.75"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-    focusable="false"
-  >
-    <path d="M8 2.5v7.5" />
-    <path d="M4.75 7.25 8 10.5l3.25-3.25" />
-    <path d="M2.75 13h10.5" />
-  </svg>
-);
 
 const AudioTransportControls: React.FC<{
   readonly caption: string;

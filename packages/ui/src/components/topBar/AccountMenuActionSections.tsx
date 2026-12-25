@@ -35,6 +35,7 @@ export const AccountMenuHeader: React.FC<{
 export const AccountShareAndSignInItems: React.FC<{
   readonly isSignedInMember: boolean;
   readonly canShowTopBarShare: boolean;
+  readonly canInviteFamily?: boolean | undefined;
   readonly isShareableSubpage: boolean;
   readonly showInviteSignIn: boolean;
   readonly onCloseAccount: () => void;
@@ -44,6 +45,7 @@ export const AccountShareAndSignInItems: React.FC<{
 }> = ({
   isSignedInMember,
   canShowTopBarShare,
+  canInviteFamily = true,
   isShareableSubpage,
   showInviteSignIn,
   onCloseAccount,
@@ -64,7 +66,7 @@ export const AccountShareAndSignInItems: React.FC<{
           }}
         >
           <ShareIcon size={15} strokeWidth={1.6} />
-          <span>Invite Family</span>
+          <span>{canInviteFamily ? 'Invite Family' : 'Share Archive'}</span>
         </button>
       </li>
     )}

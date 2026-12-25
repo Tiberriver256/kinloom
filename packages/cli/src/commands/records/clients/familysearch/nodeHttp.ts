@@ -3,6 +3,7 @@ import {
   DEFAULT_RETRY_STATUSES,
   DEFAULT_USER_AGENT,
   httpRequest,
+  looksLikeHtmlErrorPage,
 } from '../../runtime/http.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
 import { buildDasFilmErrorHint } from './dasFilm.js';
@@ -228,4 +229,36 @@ export async function performFamilySearchNodeHttp(
     bytes: response.bytes,
     headers: response.headers,
   };
+}
+
+export async function fetchFamilySearchJson(options: {
+  readonly url: string;
+  readonly accept: string;
+  readonly accessToken?: string | undefined;
+  readonly ctx: RecordCommandContext;
+  readonly allowNoContent?: boolean | undefined;
+  readonly treatForbiddenAsImageRestricted?: boolean | undefined;
+  readonly resourceLabel?: string | undefined;
+  readonly random?: (() => number) | undefined;
+}): Promise<unknown> {
+  const res = await performFamilySearchNodeHttp(options);
+  if (res.status === 204 || res.bytes.length === 0) {
+    return {};
+  }
+  if (looksLikeHtmlErrorPage(res.bytes)) {
+    throw new FamilySearchError(
+      'TRANSPORT_ERROR',
+      `Expected JSON from ${res.url}, but received an HTML page (HTTP ${res.status}).`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
+    );
+  }
+  try {
+    return JSON.parse(res.bytes.toString('utf8')) as unknown;
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new FamilySearchError('TRANSPORT_ERROR', `Invalid JSON from ${res.url}: ${detail}`, {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+    });
+  }
 }

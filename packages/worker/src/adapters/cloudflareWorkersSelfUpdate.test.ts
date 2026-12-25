@@ -707,6 +707,16 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     const clock = new FixedClock(new Date('2026-11-29T03:30:00Z'));
     const bundleSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
     const migSha = await computeSha256Hex(ADDITIVE_MIGRATION_SQL);
+    const migManifestJson = JSON.stringify({
+      version: '0.97.1',
+      tag: 'v0.97.1',
+      migrations: [{ name: '0011_smoke_additive.sql', sha256: migSha, sql: ADDITIVE_MIGRATION_SQL }],
+    });
+    const migManifestSha = await computeSha256Hex(migManifestJson);
+    const happyProvenanceJsonl = `${VALID_PROVENANCE_JSONL}${await testSigstore.signBundle({
+      sha256: migManifestSha,
+      subjectName: 'kinloom-migrations-v0.97.1.json',
+    })}\n`;
 
     const apiCalls: Array<{ method: string; url: string; body?: unknown }> = [];
 
@@ -759,7 +769,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
             worker_bundle: { filename: 'kinloom-worker-v0.97.1.mjs', sha256: bundleSha },
             migrations_manifest: {
               filename: 'kinloom-migrations-v0.97.1.json',
-              sha256: migSha,
+              sha256: migManifestSha,
               names: ['0009_site_updates.sql', '0010_site_update_runtime.sql', '0011_smoke_additive.sql'],
             },
           }),
@@ -768,18 +778,14 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       }
 
       if (url.endsWith('kinloom-migrations-v0.97.1.json')) {
-        return new Response(
-          JSON.stringify({
-            version: '0.97.1',
-            tag: 'v0.97.1',
-            migrations: [{ name: '0011_smoke_additive.sql', sha256: migSha, sql: ADDITIVE_MIGRATION_SQL }],
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } }
-        );
+        return new Response(migManifestJson, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
       }
 
       if (url.endsWith('.intoto.jsonl')) {
-        return new Response(VALID_PROVENANCE_JSONL, { status: 200 });
+        return new Response(happyProvenanceJsonl, { status: 200 });
       }
 
       if (url.endsWith('kinloom-worker-v0.97.1.mjs')) {
@@ -1096,7 +1102,15 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
             },
             migrations_manifest: {
               filename: 'kinloom-migrations-v0.99.1.json',
-              sha256: mig0010Sha,
+              sha256: await computeSha256Hex(
+                JSON.stringify({
+                  version: '0.99.1',
+                  tag: 'v0.99.1',
+                  migrations: [
+                    { name: '0010_site_update_runtime.sql', sha256: mig0010Sha, sql: MIGRATION_0010 },
+                  ],
+                })
+              ),
               names: ['0009_site_updates.sql', '0010_site_update_runtime.sql'],
             },
           }),
@@ -1116,7 +1130,21 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       }
 
       if (url.endsWith('.intoto.jsonl')) {
-        return new Response(VALID_PROVENANCE_JSONL, { status: 200 });
+        const mig0010ManifestSha = await computeSha256Hex(
+          JSON.stringify({
+            version: '0.99.1',
+            tag: 'v0.99.1',
+            migrations: [{ name: '0010_site_update_runtime.sql', sha256: mig0010Sha, sql: MIGRATION_0010 }],
+          })
+        );
+        const combinedProv = `${VALID_PROVENANCE_JSONL}${await testSigstore.signBundle({
+          sha256: spaManifestSha,
+          subjectName: 'kinloom-spa-assets-v0.99.1.json',
+        })}\n${await testSigstore.signBundle({
+          sha256: mig0010ManifestSha,
+          subjectName: 'kinloom-migrations-v0.99.1.json',
+        })}\n`;
+        return new Response(combinedProv, { status: 200 });
       }
       if (url.endsWith('kinloom-worker-v0.99.1.mjs')) {
         return new Response(SAMPLE_WORKER_BUNDLE, { status: 200 });
@@ -1589,13 +1617,26 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     const validSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
     let uploadCalled = false;
 
+    const badSql = 'DROP TABLE entities;';
+    const badSha = await computeSha256Hex(badSql);
+    const badMigPayload = JSON.stringify({
+      version: '0.97.1',
+      tag: 'v0.97.1',
+      migrations: [{ name: '0010_bad.sql', sha256: badSha, sql: badSql }],
+    });
+    const badMigManifestSha = await computeSha256Hex(badMigPayload);
+    const tamperedTestProv = `${VALID_PROVENANCE_JSONL}${await testSigstore.signBundle({
+      sha256: badMigManifestSha,
+      subjectName: 'kinloom-migrations-v0.97.1.json',
+    })}\n`;
+
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
       if (url.endsWith('/versions')) {
         uploadCalled = true;
       }
       if (url.endsWith('.intoto.jsonl')) {
-        return new Response(VALID_PROVENANCE_JSONL, { status: 200 });
+        return new Response(tamperedTestProv, { status: 200 });
       }
       if (url.endsWith('kinloom-worker-v0.97.1.mjs')) {
         return new Response('export default { fetch() { return new Response("TAMPERED"); } };', {
@@ -1603,16 +1644,10 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         });
       }
       if (url.endsWith('kinloom-migrations-v0.97.1.json')) {
-        const badSql = 'DROP TABLE entities;';
-        const badSha = await computeSha256Hex(badSql);
-        return new Response(
-          JSON.stringify({
-            version: '0.97.1',
-            tag: 'v0.97.1',
-            migrations: [{ name: '0010_bad.sql', sha256: badSha, sql: badSql }],
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } }
-        );
+        return new Response(badMigPayload, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
       }
       return new Response('not found', { status: 404, statusText: String(init?.method ?? 'GET') });
     };
@@ -2043,6 +2078,12 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       files: [validIndex],
     });
     const validSpaSha = await computeSha256Hex(validSpaJson);
+    const signSpaProv = async (spaSha: string): Promise<string> =>
+      `${VALID_PROVENANCE_JSONL}${await testSigstore.signBundle({
+        sha256: spaSha,
+        subjectName: 'kinloom-spa-assets-v0.99.1.json',
+      })}\n`;
+    const validSpaProv = await signSpaProv(validSpaSha);
 
     const makeAdapter = (fetchImpl: typeof fetch) =>
       new CloudflareWorkersSelfUpdateAdapter({
@@ -2095,7 +2136,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(validSpaProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           return new Response('err', { status: 500 });
         }).applyRelease({ release: spaBaseRelease, checkpoint: null })
@@ -2107,7 +2148,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(validSpaProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           return new Response('{"tampered":true}');
         }).applyRelease({ release: spaBaseRelease, checkpoint: null })
@@ -2117,11 +2158,12 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     // 4) Malformed SPA JSON (matching sha256)
     const badJsonBytes = '{malformed';
     const badJsonSha = await computeSha256Hex(badJsonBytes);
+    const badJsonProv = await signSpaProv(badJsonSha);
     expect(
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(badJsonProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           return new Response(badJsonBytes);
         }).applyRelease({
@@ -2134,11 +2176,12 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     // 5) Empty SPA files array
     const emptyFilesText = JSON.stringify({ files: [] });
     const emptyFilesSha = await computeSha256Hex(emptyFilesText);
+    const emptyFilesProv = await signSpaProv(emptyFilesSha);
     expect(
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(emptyFilesProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           return new Response(emptyFilesText);
         }).applyRelease({
@@ -2151,11 +2194,12 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     // 6) Invalid SPA file entry & mismatched 32-hex Cloudflare asset hash
     const invalidEntryText = JSON.stringify({ files: [{ path: 'no-leading-slash', hash: 'abc', size: 1 }] });
     const invalidEntrySha = await computeSha256Hex(invalidEntryText);
+    const invalidEntryProv = await signSpaProv(invalidEntrySha);
     expect(
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(invalidEntryProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           return new Response(invalidEntryText);
         }).applyRelease({
@@ -2169,11 +2213,12 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       files: [{ ...validIndex, hash: '0'.repeat(32) }],
     });
     const mismatchedHashSha = await computeSha256Hex(mismatchedHashText);
+    const mismatchedHashProv = await signSpaProv(mismatchedHashSha);
     expect(
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(mismatchedHashProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           return new Response(mismatchedHashText);
         }).applyRelease({
@@ -2188,7 +2233,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(validSpaProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           if (u.endsWith('.json')) return new Response(validSpaJson);
           return new Response('bad gateway', { status: 502 });
@@ -2200,7 +2245,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(validSpaProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           if (u.endsWith('.json')) return new Response(validSpaJson);
           return new Response(
@@ -2214,7 +2259,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(validSpaProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           if (u.endsWith('.json')) return new Response(validSpaJson);
           if (u.endsWith('/assets-upload-session')) {
@@ -2231,7 +2276,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       (
         await makeAdapter(async (input) => {
           const u = String(input);
-          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.intoto.jsonl')) return new Response(validSpaProv);
           if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
           if (u.endsWith('.json')) return new Response(validSpaJson);
           if (u.endsWith('/assets-upload-session')) {
@@ -2553,16 +2598,21 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
 
     // Re-running additive migration with ALTER TABLE ADD COLUMN tolerates duplicate column name
     const migSha = await computeSha256Hex(ADDITIVE_MIGRATION_SQL);
-    const idempotentAdapter = makeAdapter(
-      async () =>
-        new Response(
-          JSON.stringify({
-            version: '0.97.1',
-            tag: 'v0.97.1',
-            migrations: [{ name: '0010.sql', sha256: migSha, sql: ADDITIVE_MIGRATION_SQL }],
-          })
-        )
-    );
+    const idempotentMigPayload = JSON.stringify({
+      version: '0.97.1',
+      tag: 'v0.97.1',
+      migrations: [{ name: '0010.sql', sha256: migSha, sql: ADDITIVE_MIGRATION_SQL }],
+    });
+    const idempotentMigProv = `${await testSigstore.signBundle({
+      sha256: await computeSha256Hex(idempotentMigPayload),
+      subjectName: 'kinloom-migrations-v0.97.1.json',
+    })}\n`;
+    const idempotentAdapter = makeAdapter(async (input) => {
+      if (String(input).endsWith('.intoto.jsonl')) {
+        return new Response(idempotentMigProv, { status: 200 });
+      }
+      return new Response(idempotentMigPayload);
+    });
     expect(
       (await idempotentAdapter.runMigrations({ migrations: ['0010.sql'], release: baseRelease })).ok
     ).toBe(true);
@@ -2710,16 +2760,21 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         'CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TEXT NOT NULL)'
       )
       .run();
-    const ledgerMigAdapter = makeAdapter(
-      async () =>
-        new Response(
-          JSON.stringify({
-            version: '0.97.1',
-            tag: 'v0.97.1',
-            migrations: [{ name: '0011_ledger_smoke.sql', sha256: migSha, sql: ADDITIVE_MIGRATION_SQL }],
-          })
-        )
-    );
+    const ledgerMigPayload = JSON.stringify({
+      version: '0.97.1',
+      tag: 'v0.97.1',
+      migrations: [{ name: '0011_ledger_smoke.sql', sha256: migSha, sql: ADDITIVE_MIGRATION_SQL }],
+    });
+    const ledgerMigProv = `${await testSigstore.signBundle({
+      sha256: await computeSha256Hex(ledgerMigPayload),
+      subjectName: 'kinloom-migrations-v0.97.1.json',
+    })}\n`;
+    const ledgerMigAdapter = makeAdapter(async (input) => {
+      if (String(input).endsWith('.intoto.jsonl')) {
+        return new Response(ledgerMigProv, { status: 200 });
+      }
+      return new Response(ledgerMigPayload);
+    });
     expect(
       (await ledgerMigAdapter.runMigrations({ migrations: ['0011_ledger_smoke.sql'], release: baseRelease }))
         .ok
@@ -3300,6 +3355,14 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       tag: 'v0.99.2',
       migrations: [{ name: '0011_probe.sql', sha256: migSha, sql: migSql }],
     });
+    const migManifestSha = await computeSha256Hex(migPayload);
+    const cdnProvenanceJsonl = `${VALID_PROVENANCE_JSONL}${await testSigstore.signBundle({
+      sha256: spaSha,
+      subjectName: 'kinloom-spa-assets-v0.99.2.json',
+    })}\n${await testSigstore.signBundle({
+      sha256: migManifestSha,
+      subjectName: 'kinloom-migrations-v0.99.2.json',
+    })}\n`;
 
     const withRedirectUrl = (res: Response, finalUrl: string): Response => {
       Object.defineProperty(res, 'url', { value: finalUrl });
@@ -3315,7 +3378,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         const method = (init?.method ?? 'GET').toUpperCase();
         if (url.endsWith('.intoto.jsonl')) {
           return withRedirectUrl(
-            new Response(VALID_PROVENANCE_JSONL, { status: 200 }),
+            new Response(cdnProvenanceJsonl, { status: 200 }),
             overrides.prov ?? 'https://release-assets.githubusercontent.com/r/kinloom-v0.99.2.intoto.jsonl'
           );
         }
@@ -4142,5 +4205,239 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     });
     expect(badWasmRes.ok).toBe(false);
     expect(badWasmRes.detail).toContain('dynamic-OG WASM SHA-256 checksum mismatch');
+  });
+
+  it('requires SLSA provenance attestation for SPA assets bundles and D1 migrations manifests before uploading or executing SQL', async () => {
+    const clock = new FixedClock(new Date('2026-11-29T03:30:00Z'));
+    const workerSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
+    const canaryIndex = await buildSampleSpaAssetEntry(
+      '/index.html',
+      '<!doctype html><title>Canary</title>',
+      'text/html; charset=utf-8'
+    );
+    const spaPayload = JSON.stringify({
+      schema_version: 1,
+      version: '0.99.4',
+      tag: 'v0.99.4',
+      files: [canaryIndex],
+    });
+    const spaSha = await computeSha256Hex(spaPayload);
+
+    const canarySql = 'CREATE TABLE IF NOT EXISTS slsa_canary_unattested (id INTEGER PRIMARY KEY);';
+    const canarySqlSha = await computeSha256Hex(canarySql);
+    const migrationsPayload = JSON.stringify({
+      version: '0.99.4',
+      tag: 'v0.99.4',
+      migrations: [{ name: '0099_canary_unattested.sql', sha256: canarySqlSha, sql: canarySql }],
+    });
+    const migrationsManifestSha = await computeSha256Hex(migrationsPayload);
+
+    // Proof condition: valid .intoto.jsonl attesting ONLY workerSha (omitting SPA and migrations digests)
+    const workerOnlyProv = `${await testSigstore.signBundle({
+      sha256: workerSha,
+      subjectName: 'kinloom-worker-v0.99.4.mjs',
+    })}\n`;
+    // Full .intoto.jsonl attesting Worker, SPA, and migrations digests
+    const fullProv = `${workerOnlyProv}${await testSigstore.signBundle({
+      sha256: spaSha,
+      subjectName: 'kinloom-spa-assets-v0.99.4.json',
+    })}\n${await testSigstore.signBundle({
+      sha256: migrationsManifestSha,
+      subjectName: 'kinloom-migrations-v0.99.4.json',
+    })}\n`;
+
+    let spaUploadCalled = false;
+    let versionUploadCalled = false;
+
+    const makeFetch = (opts: {
+      readonly provenanceBody: string;
+      readonly migrationsBody?: string;
+      readonly provRedirectUrl?: string;
+    }): typeof fetch => {
+      return async (input, init) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith('.intoto.jsonl')) {
+          const res = new Response(opts.provenanceBody, { status: 200 });
+          if (opts.provRedirectUrl) {
+            Object.defineProperty(res, 'url', { value: opts.provRedirectUrl });
+          }
+          return res;
+        }
+        if (url.endsWith('kinloom-migrations-v0.99.4.json')) {
+          return new Response(opts.migrationsBody ?? migrationsPayload, { status: 200 });
+        }
+        if (url.endsWith('kinloom-worker-v0.99.4.mjs')) {
+          return new Response(SAMPLE_WORKER_BUNDLE, { status: 200 });
+        }
+        if (url.endsWith('kinloom-spa-assets-v0.99.4.json')) {
+          return new Response(spaPayload, { status: 200 });
+        }
+        if (method === 'POST' && url.endsWith('/assets-upload-session')) {
+          spaUploadCalled = true;
+          return new Response(JSON.stringify({ success: true, result: { jwt: 'jwt_ok', buckets: [] } }), {
+            status: 200,
+          });
+        }
+        if (method === 'POST' && url.endsWith('/versions')) {
+          versionUploadCalled = true;
+          return new Response(JSON.stringify({ success: true, result: { id: 'ver_attested' } }), {
+            status: 200,
+          });
+        }
+        if (method === 'POST' && url.endsWith('/deployments')) {
+          return new Response(JSON.stringify({ success: true, result: { id: 'dep_attested' } }), {
+            status: 200,
+          });
+        }
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      };
+    };
+
+    const makeAdapter = (fetchImpl: typeof fetch) =>
+      new CloudflareWorkersSelfUpdateAdapter({
+        db,
+        bucket,
+        clock,
+        currentVersion: '0.99.3',
+        credentials: { accountId: 'acc_sec', scriptName: 'kinloom-sec', apiToken: 'tok_sec' },
+        healthCheckOrigin: 'https://archive.example.com',
+        fetchImpl,
+        provenanceTrustedRoot: testSigstore.trustedRoot,
+      });
+
+    const release: SiteUpdateReleaseInfo = {
+      version: '0.99.4',
+      tag: 'v0.99.4',
+      published_at: '2026-11-29T03:00:00Z',
+      bump_kind: 'patch',
+      summary: 'Provenance hardening test',
+      highlights: [],
+      sha256: workerSha,
+      provenance_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.4/kinloom-v0.99.4.intoto.jsonl',
+      release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.99.4',
+      bundle_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.4/kinloom-worker-v0.99.4.mjs',
+      spa_assets_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.4/kinloom-spa-assets-v0.99.4.json',
+      spa_assets_sha256: spaSha,
+      migrations_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.4/kinloom-migrations-v0.99.4.json',
+      migrations_sha256: migrationsManifestSha,
+      requires_migrations: ['0099_canary_unattested.sql'],
+      breaking_notes: null,
+    };
+
+    // 1) Worker-only .intoto.jsonl rejects unattested migrations manifest before executing any SQL
+    const unattestedMigRes = await makeAdapter(makeFetch({ provenanceBody: workerOnlyProv })).runMigrations({
+      migrations: ['0099_canary_unattested.sql'],
+      release,
+    });
+    expect(unattestedMigRes.ok).toBe(false);
+    expect(unattestedMigRes.detail).toContain('SLSA provenance');
+    const canaryTableAfterUnattested = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'slsa_canary_unattested'")
+      .first<{ name?: string }>();
+    expect(canaryTableAfterUnattested).toBeNull();
+
+    // 2) Worker-only .intoto.jsonl rejects unattested SPA assets bundle before uploading SPA assets or Worker
+    const unattestedApplyRes = await makeAdapter(makeFetch({ provenanceBody: workerOnlyProv })).applyRelease({
+      release,
+      checkpoint: null,
+    });
+    expect(unattestedApplyRes.ok).toBe(false);
+    expect(unattestedApplyRes.detail).toContain('SLSA provenance');
+    expect(spaUploadCalled).toBe(false);
+    expect(versionUploadCalled).toBe(false);
+
+    // 3) Migrations missing provenance_url, untrusted provenance_url, untrusted redirect, mismatched migrations_sha256, and malformed JSON fail closed
+    const missingProvMig = await makeAdapter(makeFetch({ provenanceBody: fullProv })).runMigrations({
+      migrations: ['0099_canary_unattested.sql'],
+      release: { ...release, provenance_url: null },
+    });
+    expect(missingProvMig.ok).toBe(false);
+    expect(missingProvMig.detail).toContain('missing a required SLSA provenance');
+
+    const untrustedProvMig = await makeAdapter(makeFetch({ provenanceBody: fullProv })).runMigrations({
+      migrations: ['0099_canary_unattested.sql'],
+      release: { ...release, provenance_url: 'https://evil.example.com/fake.intoto.jsonl' },
+    });
+    expect(untrustedProvMig.ok).toBe(false);
+    expect(untrustedProvMig.detail).toContain('Untrusted SLSA provenance URL');
+
+    const redirectedProvMig = await makeAdapter(
+      makeFetch({ provenanceBody: fullProv, provRedirectUrl: 'https://evil.example.com/p.jsonl' })
+    ).runMigrations({
+      migrations: ['0099_canary_unattested.sql'],
+      release,
+    });
+    expect(redirectedProvMig.ok).toBe(false);
+    expect(redirectedProvMig.detail).toContain('Untrusted redirected SLSA provenance URL');
+
+    const mismatchedMigSha = await makeAdapter(makeFetch({ provenanceBody: fullProv })).runMigrations({
+      migrations: ['0099_canary_unattested.sql'],
+      release: { ...release, migrations_sha256: '0'.repeat(64) },
+    });
+    expect(mismatchedMigSha.ok).toBe(false);
+    expect(mismatchedMigSha.detail).toContain('SHA-256 mismatch for bundled migrations manifest');
+
+    const badMigJson = '{not-valid-json';
+    const badMigJsonProv = `${await testSigstore.signBundle({
+      sha256: await computeSha256Hex(badMigJson),
+      subjectName: 'kinloom-migrations-v0.99.4.json',
+    })}\n`;
+    const malformedMigJsonRes = await makeAdapter(
+      makeFetch({ provenanceBody: badMigJsonProv, migrationsBody: badMigJson })
+    ).runMigrations({
+      migrations: ['0099_canary_unattested.sql'],
+      release: { ...release, migrations_sha256: null },
+    });
+    expect(malformedMigJsonRes.ok).toBe(false);
+    expect(malformedMigJsonRes.detail).toContain('malformed JSON');
+
+    // 4) Legacy release manifest without migrations_sha256 still enforces provenance and succeeds when attested
+    const legacyNoMigShaRes = await makeAdapter(makeFetch({ provenanceBody: fullProv })).runMigrations({
+      migrations: ['0099_canary_unattested.sql'],
+      release: { ...release, migrations_sha256: null },
+    });
+    expect(legacyNoMigShaRes.ok).toBe(true);
+    const canaryTableAfterAttested = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'slsa_canary_unattested'")
+      .first<{ name?: string }>();
+    expect(canaryTableAfterAttested?.name).toBe('slsa_canary_unattested');
+    await db.prepare('DROP TABLE IF EXISTS slsa_canary_unattested').run();
+
+    // 5) Release without SPA assets or migrations succeeds with worker-only provenance
+    const noMigRes = await makeAdapter(makeFetch({ provenanceBody: workerOnlyProv })).runMigrations({
+      migrations: [],
+      release: { ...release, provenance_url: null },
+    });
+    expect(noMigRes.ok).toBe(true);
+
+    const noSpaApplyRes = await makeAdapter(makeFetch({ provenanceBody: workerOnlyProv })).applyRelease({
+      release: { ...release, spa_assets_url: null, spa_assets_sha256: null },
+      checkpoint: null,
+    });
+    expect(noSpaApplyRes.ok).toBe(true);
+    expect(spaUploadCalled).toBe(false);
+    expect(versionUploadCalled).toBe(true);
+
+    // 6) Full release with attested Worker + SPA + migrations succeeds end-to-end
+    spaUploadCalled = false;
+    versionUploadCalled = false;
+    const fullMigRes = await makeAdapter(makeFetch({ provenanceBody: fullProv })).runMigrations({
+      migrations: ['0099_canary_unattested.sql'],
+      release,
+    });
+    expect(fullMigRes.ok).toBe(true);
+    const fullApplyRes = await makeAdapter(makeFetch({ provenanceBody: fullProv })).applyRelease({
+      release,
+      checkpoint: null,
+    });
+    expect(fullApplyRes.ok).toBe(true);
+    expect(spaUploadCalled).toBe(true);
+    expect(versionUploadCalled).toBe(true);
+    await db.prepare('DROP TABLE IF EXISTS slsa_canary_unattested').run();
   });
 });

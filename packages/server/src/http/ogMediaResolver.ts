@@ -1,6 +1,5 @@
 import {
   type Clock,
-  collectLivingEventMediaUrls,
   entitySlugLookupCompositeKey,
   findMediaCalloutByKey,
   getMediaPersonIds,
@@ -16,12 +15,12 @@ import {
   validateMediaForPrivacy,
 } from '@kinloom/core';
 import { compileLivingNamePatternFromStore } from '../services/livingPrivacy.js';
-import { normalizeVignetteCandidateKeys } from '../services/ogImageHelpers.js';
 import {
   lookupOgPersonEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
 } from './ogContentResolvers.js';
+import { createLivingMediaUrlChecker } from './ogLivingMediaPrivacy.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from './pluginLifecycle.js';
 
 export type ResolvedSafeMediaOg =
@@ -33,64 +32,6 @@ export type ResolvedSafeMediaOg =
       readonly vignetteCandidates: readonly string[];
       readonly calloutKey?: string | undefined;
     };
-
-async function loadLivingLinkedMediaKeys(
-  repository: OgEntityStore,
-  livingIds: ReadonlySet<string>
-): Promise<ReadonlySet<string>> {
-  if (livingIds.size === 0) {
-    return new Set<string>();
-  }
-  const loaded =
-    typeof repository.loadActiveEntitiesByTypes === 'function'
-      ? await repository.loadActiveEntitiesByTypes(['person', 'media', 'event'])
-      : typeof repository.loadActiveSnapshot === 'function'
-        ? await repository.loadActiveSnapshot()
-        : null;
-  if (!loaded) {
-    return new Set<string>();
-  }
-
-  const blocked = new Set<string>();
-  const addBlockedPaths = (rawPaths: readonly (string | null | undefined)[]): void => {
-    for (const rawPath of rawPaths) {
-      const keys = normalizeVignetteCandidateKeys(rawPath);
-      if (keys) {
-        for (const key of keys) {
-          blocked.add(key);
-        }
-      }
-    }
-  };
-
-  for (const row of loaded.entities) {
-    if (row.deleted_at !== null) {
-      continue;
-    }
-    if (row.entity_type === 'person' && livingIds.has(row.entity_id)) {
-      const portraitUrl = typeof row.data['portrait_url'] === 'string' ? row.data['portrait_url'] : null;
-      const thumbUrl = typeof row.data['thumb_url'] === 'string' ? row.data['thumb_url'] : null;
-      addBlockedPaths([portraitUrl, thumbUrl]);
-      continue;
-    }
-    if (row.entity_type === 'event') {
-      addBlockedPaths(collectLivingEventMediaUrls(row.data, livingIds));
-      continue;
-    }
-    if (row.entity_type !== 'media') {
-      continue;
-    }
-    const parsed = safeParseEntityPayload('media', row.data);
-    if (!parsed.success) {
-      continue;
-    }
-    if (!getMediaPersonIds(parsed.data).some((pid) => livingIds.has(pid))) {
-      continue;
-    }
-    addBlockedPaths([parsed.data.file, parsed.data.thumb_file, parsed.data.poster_url]);
-  }
-  return blocked;
-}
 
 async function isAnyMediaUrlLinkedToLiving(
   urls: readonly string[],
@@ -104,29 +45,10 @@ async function isAnyMediaUrlLinkedToLiving(
     const linkedUrls = await entityStore.findMediaUrlsLinkedToLiving(urls, livingIds);
     return linkedUrls.size > 0;
   }
-  if (typeof entityStore.isMediaUrlLinkedToLiving === 'function') {
-    for (const url of urls) {
-      if (await entityStore.isMediaUrlLinkedToLiving(url)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  if (typeof entityStore.isMediaUrlLinkedToLivingPerson === 'function' && livingIds.size > 0) {
-    for (const url of urls) {
-      if (await entityStore.isMediaUrlLinkedToLivingPerson(url, livingIds)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  if (livingIds.size > 0) {
-    const blockedKeys = await loadLivingLinkedMediaKeys(entityStore, livingIds);
-    for (const url of urls) {
-      const keys = normalizeVignetteCandidateKeys(url);
-      if (keys?.some((key) => blockedKeys.has(key))) {
-        return true;
-      }
+  const isLinkedToLiving = createLivingMediaUrlChecker(entityStore, livingIds);
+  for (const url of urls) {
+    if (await isLinkedToLiving(url)) {
+      return true;
     }
   }
   return false;

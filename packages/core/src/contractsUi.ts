@@ -184,7 +184,22 @@ export interface AdminDataSource {
 
 export type InvitePreviewStatus = 'active' | 'expired' | 'revoked' | 'not_found';
 
-export type InvitePreviewDestinationKind = 'person' | 'story' | 'place' | 'recipe' | 'book' | 'media';
+export type InvitePreviewDestinationKind =
+  | 'person'
+  | 'place'
+  | 'tree'
+  | 'map'
+  | 'kinship'
+  | 'stories'
+  | 'story'
+  | 'recipes'
+  | 'recipe'
+  | 'book'
+  | 'podcast'
+  | 'time'
+  | 'evidence'
+  | 'places'
+  | 'media';
 
 export interface InvitePreviewDestination {
   readonly kind: InvitePreviewDestinationKind;
