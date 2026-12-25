@@ -15,4 +15,4 @@ When the user asks you to **"set this up for me"** (or any variation of first-ti
    ```
    - **NEVER** echo, log, or write `SESSION_SECRET`, API keys, or tokens into chat or git-tracked files.
    - **NEVER** hand-edit D1 or R2 UUIDs in `wrangler.jsonc`; `kinloom setup` manages them idempotently.
-6. **Verify live deployment:** For Cloudflare mode, run `npx kinloom verify-live --site <deployed_url>` and hand back the live archive URL and first sign-in link.
+6. **Verify live deployment:** For Cloudflare mode, run `npx kinloom verify-live --url <deployed_url>` and hand back the live archive URL and first sign-in link.

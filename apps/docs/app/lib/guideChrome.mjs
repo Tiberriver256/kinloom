@@ -96,6 +96,12 @@ export const BANNED_LEGACY_CAPABILITY_RULES = Object.freeze([
     pattern: /\bturn\s+optional\s+features?\s+on\b/i,
     reason: 'Optional features are installed outside Kinloom by a hosting helper.',
   }),
+  Object.freeze({
+    id: 'site-host',
+    pattern: /\bsite\s+hosts?\b/i,
+    reason:
+      'Use the canonical term "hosting helper" instead of "site host" when referring to the person who hosts or installs optional features.',
+  }),
 ]);
 
 /**
