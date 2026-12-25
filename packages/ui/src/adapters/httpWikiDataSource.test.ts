@@ -710,4 +710,60 @@ describe('HttpWikiDataSource', () => {
     expect(result.bundle.meta.max_revision_id).toBe(22);
     expect(seenHeaders).toEqual(['"r22"', undefined]);
   });
+
+  it('parses all 15 InvitePreviewDestinationKind values in previewInvite and drops invalid payloads', async () => {
+    const allKinds = [
+      'person',
+      'place',
+      'tree',
+      'map',
+      'kinship',
+      'stories',
+      'story',
+      'recipes',
+      'recipe',
+      'book',
+      'podcast',
+      'time',
+      'evidence',
+      'places',
+      'media',
+    ] as const;
+
+    for (const kind of allKinds) {
+      const ds = new HttpWikiDataSource({
+        fetchImpl: async () =>
+          jsonResponse({
+            status: 'active',
+            label: 'Shared by Clara Alder',
+            expires_at: '2026-12-31T00:00:00Z',
+            destination: { kind, title: `Preview for ${kind}` },
+          }),
+      });
+      const preview = await ds.previewInvite('tok_valid', { next: `/${kind}` });
+      expect(preview.destination).toEqual({ kind, title: `Preview for ${kind}` });
+    }
+
+    const unknownKindDs = new HttpWikiDataSource({
+      fetchImpl: async () =>
+        jsonResponse({
+          status: 'active',
+          label: null,
+          expires_at: null,
+          destination: { kind: 'unknown_kind', title: 'Should drop' },
+        }),
+    });
+    expect((await unknownKindDs.previewInvite('tok_valid')).destination).toBeNull();
+
+    const blankTitleDs = new HttpWikiDataSource({
+      fetchImpl: async () =>
+        jsonResponse({
+          status: 'active',
+          label: null,
+          expires_at: null,
+          destination: { kind: 'evidence', title: '   ' },
+        }),
+    });
+    expect((await blankTitleDs.previewInvite('tok_valid')).destination).toBeNull();
+  });
 });

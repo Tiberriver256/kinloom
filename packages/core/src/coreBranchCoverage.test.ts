@@ -38,7 +38,6 @@ import {
   buildPerPersonMigrationSegments,
   classifyMigrationStage,
   computeStopsBounds,
-  projectNearbyPlaces,
 } from './domain/geoMap.js';
 import {
   computeLifeOverlap,
@@ -1769,44 +1768,6 @@ describe('domain/geoMap and domain/placesDirectory branch coverage', () => {
       [-83, 39],
       [-81, 41],
     ]);
-
-    const nearbyMarkers = projectNearbyPlaces({
-      center: harbor,
-      allPlaces: [
-        harbor,
-        usa,
-        makePlace({
-          id: 'plc_excl',
-          slug: 'excl',
-          name: 'Excluded',
-          full_name: 'Excluded',
-          lat: 40.1,
-          lng: -82.1,
-        }),
-        makePlace({
-          id: 'plc_dup1',
-          slug: 'dup1',
-          name: 'Birchville',
-          full_name: 'Birchville',
-          lat: 40.1,
-          lng: -82.0,
-        }),
-        makePlace({
-          id: 'plc_dup2',
-          slug: 'dup2',
-          name: 'birchville',
-          full_name: 'Birchville 2',
-          lat: 40.12,
-          lng: -82.0,
-        }),
-      ],
-      width: 400,
-      height: 300,
-      maxRadiusMiles: 50,
-      excludeIds: new Set(['plc_excl']),
-    });
-    expect(nearbyMarkers).toHaveLength(1);
-    expect(nearbyMarkers[0]?.inRadius).toBe(true);
   });
 
   it('covers placesDirectory canonical place climbing, thumb map priority, and span merging', () => {

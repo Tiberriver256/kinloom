@@ -259,7 +259,7 @@ export interface AuthRouteHandlerDeps {
   readonly siteTitle?: string | undefined;
   readonly assetHandler?: AssetHandler | undefined;
   readonly resolveInviteDestination?:
-    | ((nextPath: string) => Promise<InvitePreviewDestination | null>)
+    | ((nextPath: string, origin?: string) => Promise<InvitePreviewDestination | null>)
     | undefined;
   readonly resolveMcpCapability?: (origin: string) => Promise<{
     hasMcp: boolean;
@@ -583,7 +583,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
       const nextPath = sanitizeNextPath(url.searchParams.get('next'));
       const destination =
         nextPath !== '/' && resolveInviteDestination
-          ? await resolveInviteDestination(nextPath).catch(() => null)
+          ? await resolveInviteDestination(nextPath, url.origin).catch(() => null)
           : null;
       return jsonResponse(
         {
