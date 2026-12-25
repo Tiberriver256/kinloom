@@ -259,7 +259,9 @@ describe('Compact archive headers and top bar disclosures', () => {
       container.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')
     ).find((el) => el.textContent?.includes('Archive Guide'));
     expect(tutorialsItem).toBeDefined();
-    expect(tutorialsItem?.querySelector('.topbar-guide-badge')?.textContent?.trim()).toMatch(/^\d+\/\d+$/);
+    expect(tutorialsItem?.querySelector('.topbar-guide-badge')?.textContent?.trim()).toMatch(
+      /^\d+\/\d+ chapters?$/
+    );
   });
 
   it('supports mobile filter sheet interactions, focus/Escape/backdrop dismiss, and active filter count on /places', () => {

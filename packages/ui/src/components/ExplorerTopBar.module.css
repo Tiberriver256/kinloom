@@ -293,8 +293,14 @@
   }
 }
 
+.topbar-disclosure-panel.topbar-guide-menu-panel {
+  min-width: 264px;
+}
+
 .topbar-guide-badge {
   margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 1px 6px;
   border-radius: var(--radius-control);
   border: var(--border-width-thin) solid color-mix(in srgb, var(--badge-cited-fg) 36%, transparent);

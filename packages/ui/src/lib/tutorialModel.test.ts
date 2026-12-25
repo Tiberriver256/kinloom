@@ -1,7 +1,11 @@
 import { type ArchiveBundle, compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import type { CompiledKinloomTutorialChapter } from '../plugins/validatePlugins.js';
-import { buildCoreTutorialChapters, CORE_TUTORIAL_CHAPTERS } from './coreTutorialChapters.js';
+import {
+  buildCoreTutorialChapters,
+  CORE_TUTORIAL_CHAPTERS,
+  resolveCoreTutorialStepForViewport,
+} from './coreTutorialChapters.js';
 import {
   CORE_TUTORIAL_CHAPTER_META,
   createLightweightTutorialCatalog,
@@ -15,6 +19,7 @@ import {
   resolveTutorialMediaMode,
   stripTutorialQueryParam,
 } from './tutorialModel.js';
+import { KINLOOM_VOCABULARY } from './vocabulary.js';
 
 function must<T>(val: T | undefined, label = 'value'): T {
   if (val === undefined) throw new Error(`Expected ${label}`);
@@ -327,6 +332,149 @@ describe('coreTutorialChapters and tutorialModel pure logic', () => {
     expect(stripTutorialQueryParam('?view=az&tutorial=core-tree-pedigree&branch=lincoln')).toBe(
       '?view=az&branch=lincoln'
     );
+  });
+
+  it('adapts Chapter 1 navigation and search steps by viewport and coarse pointer', () => {
+    const navChapter = must(
+      CORE_TUTORIAL_CHAPTERS.find((c) => c.id === 'core-navigation-search'),
+      'core-navigation-search'
+    );
+    const navStep = must(
+      navChapter.steps.find((s) => s.id === 'nav-top-bar-axes'),
+      'nav-top-bar-axes'
+    );
+    const searchStep = must(
+      navChapter.steps.find((s) => s.id === 'nav-global-search'),
+      'nav-global-search'
+    );
+
+    // Desktop (>= 1280px)
+    const desktopNav = resolveCoreTutorialStepForViewport(navChapter.id, navStep, {
+      viewport: 'desktop',
+      isCoarsePointer: false,
+    });
+    expect(desktopNav.instructions).toContain('People, Places, Evidence, Time, Tree, Map, and Kinship');
+    expect(desktopNav.instructions).toContain('Kinship may appear under More when plugins are active');
+    const desktopSearch = resolveCoreTutorialStepForViewport(navChapter.id, searchStep, {
+      viewport: 'desktop',
+      isCoarsePointer: false,
+    });
+    expect(desktopSearch.instructions).toContain('Search button');
+    expect(desktopSearch.instructions).toContain('/ or Cmd/Ctrl+K');
+
+    // Compact desktop (1024px-1279px)
+    const compactNav = resolveCoreTutorialStepForViewport(navChapter.id, navStep, {
+      viewport: 'compact-desktop',
+      isCoarsePointer: false,
+    });
+    expect(compactNav.instructions).toContain('People, Places, Evidence, Time, Tree, and Map');
+    expect(compactNav.instructions).toContain('More');
+    expect(compactNav.instructions).toContain('Kinship');
+
+    // Mobile (<= 1023px) guest sees Archive menu; signed-in member sees Account menu
+    const mobileNav = resolveCoreTutorialStepForViewport(navChapter.id, navStep, {
+      viewport: 'mobile',
+      isCoarsePointer: false,
+      isSignedInMember: false,
+    });
+    expect(mobileNav.instructions).toContain('People, Places, Time, Tree, and Map');
+    expect(mobileNav.instructions).toContain('Archive menu');
+    expect(mobileNav.instructions).toContain('Evidence & Sources');
+    expect(mobileNav.instructions).toContain('Kinship Finder');
+
+    const signedInMobileNav = resolveCoreTutorialStepForViewport(navChapter.id, navStep, {
+      viewport: 'mobile',
+      isCoarsePointer: false,
+      isSignedInMember: true,
+    });
+    expect(signedInMobileNav.instructions).toContain('Account menu');
+    expect(signedInMobileNav.instructions).not.toContain('Archive menu');
+    expect(signedInMobileNav.highlights?.join(' ')).toContain('Account menu');
+
+    const mobileSearch = resolveCoreTutorialStepForViewport(navChapter.id, searchStep, {
+      viewport: 'mobile',
+      isCoarsePointer: false,
+    });
+    expect(mobileSearch.instructions).toContain('Tap the Search button');
+    expect(mobileSearch.instructions).not.toContain('Cmd/Ctrl+K');
+    expect(mobileSearch.instructions).not.toContain(' / ');
+    expect(mobileSearch.highlights?.join(' ')).toContain('Tap Close');
+    expect(mobileSearch.highlights?.join(' ')).not.toContain('Escape');
+
+    // Coarse pointer on desktop width still uses tap instructions without keyboard shortcuts
+    const coarseSearch = resolveCoreTutorialStepForViewport(navChapter.id, searchStep, {
+      viewport: 'desktop',
+      isCoarsePointer: true,
+    });
+    expect(coarseSearch.instructions).toContain('Tap the Search button');
+    expect(coarseSearch.instructions).not.toContain('Cmd/Ctrl+K');
+
+    // Non-adapted steps (e.g. Chapter 2) are returned unchanged
+    const dossierChapter = must(
+      CORE_TUTORIAL_CHAPTERS.find((c) => c.id === 'core-person-dossier'),
+      'core-person-dossier'
+    );
+    const dossierStep = must(dossierChapter.steps[0], 'dossierStep');
+    expect(
+      resolveCoreTutorialStepForViewport(dossierChapter.id, dossierStep, {
+        viewport: 'mobile',
+        isCoarsePointer: true,
+        isCompactTreeToolbar: true,
+      })
+    ).toBe(dossierStep);
+  });
+
+  it('keeps Chapter 3 aligned with live KINLOOM_VOCABULARY.tree labels and reserves Options for < 640px mobile', () => {
+    const treeChapter = must(
+      CORE_TUTORIAL_CHAPTERS.find((c) => c.id === 'core-tree-pedigree'),
+      'core-tree-pedigree'
+    );
+    const controlsStep = must(
+      treeChapter.steps.find((s) => s.id === 'tree-branches-and-spotlight'),
+      'tree-branches-and-spotlight'
+    );
+
+    const desktopTreeText = [
+      treeChapter.summary,
+      ...treeChapter.steps.flatMap((step) => {
+        const resolved = resolveCoreTutorialStepForViewport(treeChapter.id, step, {
+          viewport: 'desktop',
+          isCoarsePointer: false,
+          isCompactTreeToolbar: false,
+        });
+        return [resolved.title, resolved.instructions, resolved.transcript, ...(resolved.highlights ?? [])];
+      }),
+    ].join('\n');
+
+    expect(desktopTreeText).toContain(KINLOOM_VOCABULARY.tree.treeViewShort);
+    expect(desktopTreeText).toContain(KINLOOM_VOCABULARY.tree.fanViewShort);
+    expect(desktopTreeText).toContain('Find person');
+    expect(desktopTreeText).toContain('Share');
+    expect(desktopTreeText).toContain('Wall Print');
+    expect(desktopTreeText).toContain('Focus Drawer');
+    expect(desktopTreeText).toContain('Family Tree toolbar');
+    expect(desktopTreeText).not.toContain('Options');
+    expect(desktopTreeText).not.toMatch(/\bChart\b/);
+    expect(desktopTreeText).not.toMatch(/\bList\b/);
+    expect(desktopTreeText).not.toContain('Direct Line');
+
+    // Tablet (640px-1023px: mobile top bar, inline tree toolbar) also avoids Options
+    const tabletControls = resolveCoreTutorialStepForViewport(treeChapter.id, controlsStep, {
+      viewport: 'mobile',
+      isCoarsePointer: true,
+      isCompactTreeToolbar: false,
+    });
+    expect(tabletControls.instructions).not.toContain('Options');
+
+    // Narrow mobile (< 640px) directs visitors to Options
+    const mobileControls = resolveCoreTutorialStepForViewport(treeChapter.id, controlsStep, {
+      viewport: 'mobile',
+      isCoarsePointer: true,
+      isCompactTreeToolbar: true,
+    });
+    expect(mobileControls.title).toContain('Options');
+    expect(mobileControls.instructions).toContain('Open Options');
+    expect(mobileControls.highlights?.join(' ')).toContain('Options');
   });
 });
 
