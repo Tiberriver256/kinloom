@@ -1927,6 +1927,189 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     container.remove();
   });
 
+  it('supports /podcast OG previews, episode preview strip, timestamp toggling, and fail-closed living gating', async () => {
+    expect(isOgPreviewablePath('/podcast')).toBe(true);
+    expect(isOgPreviewablePath('/podcast?audio=clara-alder-biography&t=134')).toBe(true);
+    expect(isOgPreviewablePath('/person/clara-alder?audio=clara-alder-biography&t=134')).toBe(true);
+
+    const mintOgPreviewKey = vi.fn(async (input: { path: string }) => ({
+      key: input.path.includes('t=134') ? 'og_with_ts' : 'og_no_ts',
+      query_param: 'og' as const,
+      expires_at: '2026-12-31T00:00:00Z',
+    }));
+    const getOrCreatePersonalShareInvite = vi.fn(async (input?: { next?: string }) => {
+      const nextParam = input?.next ? `?next=${encodeURIComponent(input.next)}` : '';
+      return {
+        invite: {
+          token: 'inv_audio_30d',
+          label: 'Shared by Editor',
+          created_by: 'editor@example.com',
+          created_at: '2026-12-01T00:00:00Z',
+          expires_at: '2026-12-31T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+        },
+        invite_url: 'https://alder.example.com/invite/inv_audio_30d',
+        share_url: `https://alder.example.com/invite/inv_audio_30d${nextParam}`,
+        reused: false,
+      };
+    });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/podcast']}>
+            <ArchiveProvider
+              siteConfig={siteConfig}
+              initialBundle={privateBundle}
+              session={{
+                authenticated: true,
+                principal_kind: 'user',
+                role: 'editor',
+                email: 'editor@example.com',
+              }}
+              capabilities={{
+                canEdit: true,
+                canUploadMedia: true,
+                hasRevisionHistory: true,
+                hasTalk: true,
+                canManageSite: false,
+              }}
+              dataSource={{
+                loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+                loadReadings: async () => null,
+                getOrCreatePersonalShareInvite,
+                mintOgPreviewKey,
+              }}
+            >
+              <ShareInviteModal
+                open={true}
+                onClose={() => {}}
+                mode="page"
+                targetPath="/person/clara-alder?audio=clara-alder-biography&t=134"
+                pageTitle="Life of Clara Alder"
+                isLiving={false}
+                audioPreview={{
+                  title: 'Life of Clara Alder',
+                  subtitle: 'Alder Family Archive Podcast',
+                  durationSeconds: 185,
+                }}
+              />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const modal = document.body.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      expect(modal).not.toBeNull();
+      expect(modal?.querySelector('[data-testid="share-audio-preview"]')?.textContent).toContain(
+        'Life of Clara Alder'
+      );
+      expect(modal?.querySelector('[data-testid="share-audio-preview"]')?.textContent).toContain('3:05');
+      expect(modal?.textContent).toContain('Start at current time (2:14)');
+      expect(modal?.textContent).toContain('Includes episode preview card');
+
+      expect(getOrCreatePersonalShareInvite).toHaveBeenCalledTimes(1);
+      expect(mintOgPreviewKey).toHaveBeenCalledWith(
+        { path: '/person/clara-alder?audio=clara-alder-biography&t=134' },
+        expect.anything()
+      );
+
+      const linkPreviewWithTs =
+        modal?.querySelector<HTMLElement>('.share-link-text')?.getAttribute('title') ?? '';
+      expect(linkPreviewWithTs).toContain('inv_audio_30d');
+      expect(linkPreviewWithTs).toContain('t%3D134');
+
+      // Uncheck timestamp toggle: removes ?t=134 and re-mints preview key for base episode URL
+      const toggle = modal?.querySelector<HTMLInputElement>('[data-testid="share-audio-timestamp-toggle"]');
+      expect(toggle?.checked).toBe(true);
+      await act(async () => {
+        toggle?.click();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(toggle?.checked).toBe(false);
+      expect(mintOgPreviewKey).toHaveBeenLastCalledWith(
+        { path: '/person/clara-alder?audio=clara-alder-biography' },
+        expect.anything()
+      );
+
+      const linkPreviewWithoutTs =
+        modal?.querySelector<HTMLElement>('.share-link-text')?.getAttribute('title') ?? '';
+      expect(linkPreviewWithoutTs).not.toContain('t%3D134');
+
+      // Switch to Existing members only (plain link) to verify signed ?og= preview key is attached
+      const radios = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+      await act(async () => {
+        radios[1]?.click();
+      });
+      const directPreviewUrl =
+        modal?.querySelector<HTMLElement>('.share-link-text')?.getAttribute('title') ?? '';
+      expect(directPreviewUrl).toContain('audio=clara-alder-biography');
+      expect(directPreviewUrl).toContain('og=og_no_ts');
+
+      // Living subject fails closed: hides episode preview and skips mintOgPreviewKey
+      mintOgPreviewKey.mockClear();
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/person/jordan-alder']}>
+            <ArchiveProvider
+              siteConfig={siteConfig}
+              initialBundle={privateBundle}
+              session={{
+                authenticated: true,
+                principal_kind: 'user',
+                role: 'editor',
+                email: 'editor@example.com',
+              }}
+              dataSource={{
+                loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+                loadReadings: async () => null,
+                getOrCreatePersonalShareInvite,
+                mintOgPreviewKey,
+              }}
+            >
+              <ShareInviteModal
+                open={true}
+                onClose={() => {}}
+                mode="page"
+                targetPath="/person/jordan-alder?audio=jordan-story&t=45"
+                pageTitle="Jordan Alder"
+                isLiving={true}
+                audioPreview={{
+                  title: 'Jordan Alder Story',
+                  subtitle: 'Alder Family Archive Podcast',
+                  durationSeconds: 90,
+                }}
+              />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(document.body.querySelector('[data-testid="share-audio-preview"]')).toBeNull();
+      expect(document.body.textContent).not.toContain('Includes episode preview card');
+      expect(mintOgPreviewKey).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
   it('builds kind-matched single-line headings and non-duplicating subtitles across every ShareContentKind', () => {
     const cases: readonly {
       readonly kind: ShareContentKind;

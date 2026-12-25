@@ -1,8 +1,31 @@
 # Built-in podcast feeds and Podcasting 2.0 reference
 
-Server-hosted Kinloom archives expose a built-in, privacy-safe podcast feed under `/api/podcast/*` backed by `packages/server/src/http/routes/podcastRoutes.ts` and `packages/server/src/services/podcastService.ts`. Narrated **Biographies**, **Family Stories**, **Memoirs**, and **Documentary** stories compile into an RSS 2.0, iTunes, and Podcast Index feed with Podcasting 2.0 JSON Chapters, synced WebVTT or plain-text transcripts, per-episode artwork, and fail-closed living-person redaction.
+Kinloom exposes built-in, privacy-safe podcast feeds on both server-hosted archives (`/api/podcast/*` backed by `packages/server/src/http/routes/podcastRoutes.ts` and `packages/server/src/services/podcastService.ts`) and static builds (`dist/podcast.xml` emitted by `packages/cli/src/commands/prerenderStatic.ts`). Narrated **Biographies**, **Family Stories**, **Memoirs**, and **Documentary** stories compile into an RSS 2.0, iTunes, and Podcast Index feed with Podcasting 2.0 JSON Chapters, synced WebVTT or plain-text transcripts, per-episode artwork, and fail-closed living-person redaction.
 
-For end-user subscription steps in Apple Podcasts, Pocket Casts, or Overcast, read [Follow spoken stories in a podcast app](https://tiberriver256.github.io/kinloom/optional-features/podcast-subscription) (source: [`apps/docs/content/docs/optional-features/podcast-subscription.mdx`](../apps/docs/content/docs/optional-features/podcast-subscription.mdx)).
+For end-user browsing and subscription steps on `/podcast` or in Apple Podcasts, Pocket Casts, or Overcast, read [Follow spoken stories in a podcast app](https://tiberriver256.github.io/kinloom/optional-features/podcast-subscription) (source: [`apps/docs/content/docs/optional-features/podcast-subscription.mdx`](../apps/docs/content/docs/optional-features/podcast-subscription.mdx)).
+
+## `/podcast` showcase page, Open Graph cards, and JSON-LD
+
+Every Kinloom archive registers the `/podcast` route (`PodcastPage` in `packages/ui/src/pages/PodcastPage.tsx`, mounted in `packages/ui/src/KinloomApp.tsx`) as a browsable **Family Podcast** directory:
+
+- **Episode browsing and playback:** Lists all eligible deceased-only episodes extracted via `extractPodcastEpisodes`, with category filters (**All**, **Biographies**, **Family Stories**, **Memoirs**, **Documentaries**) and in-page playback integrated with `NarrativeAudioContext`.
+- **Token-free sharing:** Each episode card includes a **Share** button that builds a token-free `?audio=...&t=...` deep link (`buildNarrativeAudioShareUrl` in `packages/ui/src/components/shareHelpers.ts`). `SubscribePodcastModal` exposes **Share Podcast Page** (`buildPodcastShowcaseUrl`), copying or sharing the clean `/podcast` URL without personal `?token=` credentials. The `/podcast` header uses the top-bar **Share** button.
+- **Open Graph preview cards:** `handleDynamicOgRequest` (`packages/server/src/http/routes/ogRoutes.ts`) serves `/og/podcast.png` (canonical `1200×630` PNG social card) for `/podcast`. Legacy `/og/podcast.svg` requests never serve SVG; `buildLegacySvgOgResponse` (`packages/server/src/http/routes/og/ogRasterizeResponse.ts`) returns a `301` redirect to `/og/podcast.png` in `public` mode and `404` in `private` mode.
+- **Schema.org `PodcastSeries` JSON-LD:** `buildPodcastSeriesJsonLd` (`packages/core/src/seo.ts`) emits a `PodcastSeries` JSON-LD block containing `PodcastEpisode` items (`name`, `description`, `url`, `datePublished`, `timeRequired`) and a public `webFeed` URL (rejecting any URL containing `?token=`) when eligible episodes exist.
+- **HTML RSS autodiscovery:** `renderRouteOgHeadTags` (`packages/server/src/http/ogHeadRewrite.ts`) injects `<link rel="alternate" type="application/rss+xml" title="..." href="..." />` into non-redacted public HTML pages, pointing to `/api/podcast/feed.xml` on server-hosted public archives or canonical `podcast.xml` on static builds. Private or redacted pages omit the autodiscovery tag.
+
+## Static archive podcast outputs (`kinloom prerender-static`)
+
+When `site.canonicalUrl` is configured with a valid `http(s)` origin and at least one eligible deceased-only episode exists, `packages/cli/src/commands/prerenderStatic.ts` generates canonical static podcast artifacts (`podcastFeedWritten: true` in `--json` output):
+
+| Output path | Content type / format | Description |
+| --- | --- | --- |
+| `dist/podcast.xml` | `application/rss+xml` | Canonical RSS 2.0 + iTunes + Podcast Index feed pointing enclosures and episode artwork to canonical `media/...` URLs. |
+| `dist/podcast/artwork.png` | `image/png` (`1400×1400`) | Rasterized square show cover generated from archive branding. |
+| `dist/podcast/chapters/<episodeId>.json` | `application/json+chapters` | Podcasting 2.0 JSON Chapters v1.2.0 sidecar files for eligible documentary episodes. |
+| `dist/podcast/transcripts/<episodeId>.(vtt\|txt)` | `text/vtt` or `text/plain` | Synced WebVTT captions (`.vtt`) for documentaries or plain-text transcripts (`.txt`) for narratives. |
+
+In the UI, `resolvePodcastFeedSupport` (`packages/ui/src/lib/feedSupport.ts`) resolves the static `podcast.xml` URL, while `derivePodcastModalAccess` (`packages/ui/src/components/SubscribePodcastModal.tsx`) suppresses static feed URLs on private builds and hides **Episode Categories** on static feeds.
 
 ## HTTP endpoints under `/api/podcast/*`
 

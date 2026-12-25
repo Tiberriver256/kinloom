@@ -176,6 +176,7 @@ export async function authorizePrivateDynamicOgRequest(params: {
       recipe: resolved.pluginRecipe,
       media: resolved.media,
       mediaVignetteCandidates: resolved.mediaVignetteCandidates,
+      audioEpisode: resolved.audioEpisode,
       readingDocument: resolved.readingDocument,
       book: resolved.pluginBook,
     },
