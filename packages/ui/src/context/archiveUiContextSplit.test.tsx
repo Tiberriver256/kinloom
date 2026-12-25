@@ -2,7 +2,7 @@
 import type { ArchiveBundle, KinloomSiteConfig, ReadingsBundle } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
-import { act, Profiler } from 'react';
+import { act, Profiler, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ import { SourceCitationTag } from '../components/atoms/SourceCitationTag.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { MilestoneStoryCard } from '../components/MilestoneStoryCard.js';
 import * as useExplorerTopBarStateModule from '../components/topBar/useExplorerTopBarState.js';
+import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PersonPage } from '../pages/PersonPage.js';
 import * as usePersonTimelineSyncModule from '../pages/person/usePersonTimelineSync.js';
 import { ArchiveDataProvider } from './ArchiveDataContext.js';
@@ -106,35 +107,47 @@ const EMPTY_READINGS: ReadingsBundle = {
   event_page_map: {},
 };
 
-const ShellStateObserver: React.FC<{ readonly onRender: () => void }> = ({ onRender }) => {
+const ShellStateObserver: React.FC<{ readonly countRef: { current: number } }> = ({ countRef }) => {
   const state = useArchiveUiState();
-  onRender();
+  useEffect(() => {
+    countRef.current += 1;
+  });
   return <span data-testid="shell-search-open">{String(state.searchOpen)}</span>;
 };
 
-const OnboardingStateObserver: React.FC<{ readonly onRender: () => void }> = ({ onRender }) => {
+const OnboardingStateObserver: React.FC<{ readonly countRef: { current: number } }> = ({ countRef }) => {
   const state = useOptionalArchiveUiState();
-  onRender();
+  useEffect(() => {
+    countRef.current += 1;
+  });
   return <span data-testid="onboarding-reader">{state?.sourceReader?.sourceId ?? 'none'}</span>;
 };
 
 const ActionsObserver: React.FC<{
-  readonly onCapture: (actions: ArchiveUiActionsValue) => void;
-}> = ({ onCapture }) => {
+  readonly captureRef: { current: ArchiveUiActionsValue | null };
+  readonly countRef: { current: number };
+}> = ({ captureRef, countRef }) => {
   const actions = useArchiveUiActions();
-  onCapture(actions);
+  useEffect(() => {
+    captureRef.current = actions;
+    countRef.current += 1;
+  });
   return null;
 };
 
-const ActiveYearObserver: React.FC<{ readonly onRender: () => void }> = ({ onRender }) => {
+const ActiveYearObserver: React.FC<{ readonly countRef: { current: number } }> = ({ countRef }) => {
   const activeYear = useArchiveActiveYear();
-  onRender();
+  useEffect(() => {
+    countRef.current += 1;
+  });
   return <span data-testid="observed-year">{activeYear ?? 'none'}</span>;
 };
 
-const StateSummaryObserver: React.FC<{ readonly onRender: () => void }> = ({ onRender }) => {
+const StateSummaryObserver: React.FC<{ readonly countRef: { current: number } }> = ({ countRef }) => {
   const state = useArchiveUiState();
-  onRender();
+  useEffect(() => {
+    countRef.current += 1;
+  });
   return (
     <span data-testid="state-summary">
       {`${state.searchOpen}:${state.sourceReader?.sourceId ?? 'none'}:${state.sourceInspector?.sourceId ?? 'none'}:${state.pivotTrail.length}`}
@@ -150,13 +163,15 @@ interface OutsideHookSnapshot {
 }
 
 const OutsideObserver: React.FC<{
-  readonly onSnapshot: (snapshot: OutsideHookSnapshot) => void;
-}> = ({ onSnapshot }) => {
+  readonly snapshotRef: { current: OutsideHookSnapshot | null };
+}> = ({ snapshotRef }) => {
   const optionalUi = useOptionalArchiveUi();
   const optionalState = useOptionalArchiveUiState();
   const optionalActions = useOptionalArchiveUiActions();
   const activeYear = useArchiveActiveYear();
-  onSnapshot({ optionalUi, optionalState, optionalActions, activeYear });
+  useEffect(() => {
+    snapshotRef.current = { optionalUi, optionalState, optionalActions, activeYear };
+  }, [optionalUi, optionalState, optionalActions, activeYear, snapshotRef]);
   return null;
 };
 
@@ -176,19 +191,25 @@ const ThrowActionsConsumer: React.FC = () => {
 };
 
 const CompatConsumer: React.FC<{
-  readonly onCapture: (ui: ArchiveUiContextValue) => void;
-}> = ({ onCapture }) => {
+  readonly captureRef: { current: ArchiveUiContextValue | null };
+}> = ({ captureRef }) => {
   const compatUi = useArchiveUi();
-  onCapture(compatUi);
+  useEffect(() => {
+    captureRef.current = compatUi;
+  }, [compatUi, captureRef]);
   return <span data-testid="compat-year">{compatUi.activeYear ?? 'none'}</span>;
 };
 
 const IsolatedTreeProbe: React.FC<{
   readonly testId: string;
-  readonly onCaptureActions?: (actions: ArchiveUiActionsValue) => void;
-}> = ({ testId, onCaptureActions }) => {
+  readonly actionsRef?: { current: ArchiveUiActionsValue | null };
+}> = ({ testId, actionsRef }) => {
   const actions = useArchiveUiActions();
-  onCaptureActions?.(actions);
+  useEffect(() => {
+    if (actionsRef) {
+      actionsRef.current = actions;
+    }
+  }, [actions, actionsRef]);
   const year = useArchiveActiveYear();
   const { searchOpen } = useArchiveUiState();
   return <span data-testid={testId}>{`${year ?? 'none'}:${searchOpen}`}</span>;
@@ -229,15 +250,15 @@ describe('ArchiveUiContext split', () => {
     const timelineSyncSpy = vi.spyOn(usePersonTimelineSyncModule, 'usePersonTimelineSync');
 
     const renders = {
-      shellObserver: 0,
-      onboardingObserver: 0,
-      actionsObserver: 0,
+      shellObserver: { current: 0 },
+      onboardingObserver: { current: 0 },
+      actionsObserver: { current: 0 },
       milestoneCard: 0,
       citationTag: 0,
-      activeYearObserver: 0,
+      activeYearObserver: { current: 0 },
     };
 
-    let actionsRef: ArchiveUiActionsValue | null = null;
+    const actionsRef: { current: ArchiveUiActionsValue | null } = { current: null };
     const sourcesById = new Map(TEST_BUNDLE.sources.map((s) => [s.id, s]));
     const place = TEST_BUNDLE.places[0];
     const firstEvent = TEST_BUNDLE.events[0];
@@ -253,28 +274,11 @@ describe('ArchiveUiContext split', () => {
           }}
         >
           <ArchiveUiProvider>
-            <ActionsObserver
-              onCapture={(actions) => {
-                actionsRef = actions;
-                renders.actionsObserver += 1;
-              }}
-            />
-            <ShellStateObserver
-              onRender={() => {
-                renders.shellObserver += 1;
-              }}
-            />
-            <ActiveYearObserver
-              onRender={() => {
-                renders.activeYearObserver += 1;
-              }}
-            />
+            <ActionsObserver captureRef={actionsRef} countRef={renders.actionsObserver} />
+            <ShellStateObserver countRef={renders.shellObserver} />
+            <ActiveYearObserver countRef={renders.activeYearObserver} />
             <OnboardingProvider>
-              <OnboardingStateObserver
-                onRender={() => {
-                  renders.onboardingObserver += 1;
-                }}
-              />
+              <OnboardingStateObserver countRef={renders.onboardingObserver} />
               <ExplorerTopBar />
               <Routes>
                 <Route path="/person/:slug" element={<PersonPage />} />
@@ -318,17 +322,17 @@ describe('ArchiveUiContext split', () => {
     // Reset counts after initial mount and hydration
     topBarStateSpy.mockClear();
     timelineSyncSpy.mockClear();
-    renders.shellObserver = 0;
-    renders.onboardingObserver = 0;
-    renders.actionsObserver = 0;
+    renders.shellObserver.current = 0;
+    renders.onboardingObserver.current = 0;
+    renders.actionsObserver.current = 0;
     renders.milestoneCard = 0;
     renders.citationTag = 0;
-    renders.activeYearObserver = 0;
+    renders.activeYearObserver.current = 0;
 
     // Simulate 5 scroll-driven activeYear transitions
     for (const year of [1885, 1890, 1895, 1900, 1905]) {
       await act(async () => {
-        actionsRef?.setActiveYear(year);
+        actionsRef.current?.setActiveYear(year);
       });
     }
 
@@ -344,25 +348,25 @@ describe('ArchiveUiContext split', () => {
 
     // Only active-year subscribers re-rendered; ExplorerTopBar, PersonPage, shell, onboarding,
     // MilestoneStoryCard, and SourceCitationTag all had 0 re-renders across all 5 transitions.
-    expect(renders.activeYearObserver).toBe(5);
+    expect(renders.activeYearObserver.current).toBe(5);
     expect(topBarStateSpy).toHaveBeenCalledTimes(0);
     expect(timelineSyncSpy).toHaveBeenCalledTimes(0);
-    expect(renders.shellObserver).toBe(0);
-    expect(renders.onboardingObserver).toBe(0);
-    expect(renders.actionsObserver).toBe(0);
+    expect(renders.shellObserver.current).toBe(0);
+    expect(renders.onboardingObserver.current).toBe(0);
+    expect(renders.actionsObserver.current).toBe(0);
     expect(renders.milestoneCard).toBe(0);
     expect(renders.citationTag).toBe(0);
   });
 
   it('triggers zero re-renders in action-only consumers and keeps actions referentially stable when drawer, search, or pivot state changes', async () => {
     const renders = {
-      actionsObserver: 0,
+      actionsObserver: { current: 0 },
       milestoneCard: 0,
       citationTag: 0,
-      stateObserver: 0,
+      stateObserver: { current: 0 },
     };
 
-    const capturedActions: ArchiveUiActionsValue[] = [];
+    const actionsRef: { current: ArchiveUiActionsValue | null } = { current: null };
     const sourcesById = new Map(TEST_BUNDLE.sources.map((s) => [s.id, s]));
     const place = TEST_BUNDLE.places[0];
     const firstEvent = TEST_BUNDLE.events[0];
@@ -378,17 +382,8 @@ describe('ArchiveUiContext split', () => {
           }}
         >
           <ArchiveUiProvider>
-            <ActionsObserver
-              onCapture={(actions) => {
-                capturedActions.push(actions);
-                renders.actionsObserver += 1;
-              }}
-            />
-            <StateSummaryObserver
-              onRender={() => {
-                renders.stateObserver += 1;
-              }}
-            />
+            <ActionsObserver captureRef={actionsRef} countRef={renders.actionsObserver} />
+            <StateSummaryObserver countRef={renders.stateObserver} />
             {firstEvent && (
               <>
                 <Profiler
@@ -424,13 +419,14 @@ describe('ArchiveUiContext split', () => {
       </MemoryRouter>
     );
 
-    const initialActions = capturedActions[capturedActions.length - 1];
+    const initialActions = actionsRef.current;
     expect(initialActions).toBeDefined();
+    expect(initialActions).not.toBeNull();
 
-    renders.actionsObserver = 0;
+    renders.actionsObserver.current = 0;
     renders.milestoneCard = 0;
     renders.citationTag = 0;
-    renders.stateObserver = 0;
+    renders.stateObserver.current = 0;
 
     await act(async () => {
       initialActions?.openSearch();
@@ -454,22 +450,16 @@ describe('ArchiveUiContext split', () => {
       initialActions?.pushPivot({ slug: 'sidney-jones', name: 'Sidney Jones', year: 1890 });
     });
 
-    expect(renders.stateObserver).toBe(7);
-    expect(renders.actionsObserver).toBe(0);
+    expect(renders.stateObserver.current).toBe(7);
+    expect(renders.actionsObserver.current).toBe(0);
     expect(renders.milestoneCard).toBe(0);
     expect(renders.citationTag).toBe(0);
   });
 
   it('preserves backward-compatible useArchiveUi and useOptionalArchiveUi hooks and enforces provider boundaries', async () => {
-    let snapshot: OutsideHookSnapshot | null = null;
-    await mountTree(
-      <OutsideObserver
-        onSnapshot={(next) => {
-          snapshot = next;
-        }}
-      />
-    );
-    expect(snapshot).toEqual({
+    const snapshotRef: { current: OutsideHookSnapshot | null } = { current: null };
+    await mountTree(<OutsideObserver snapshotRef={snapshotRef} />);
+    expect(snapshotRef.current).toEqual({
       optionalUi: null,
       optionalState: null,
       optionalActions: null,
@@ -496,11 +486,7 @@ describe('ArchiveUiContext split', () => {
         }}
       >
         <ArchiveUiProvider>
-          <CompatConsumer
-            onCapture={(ui) => {
-              compatUiBox.current = ui;
-            }}
-          />
+          <CompatConsumer captureRef={compatUiBox} />
         </ArchiveUiProvider>
       </ArchiveDataProvider>
     );
@@ -515,7 +501,7 @@ describe('ArchiveUiContext split', () => {
   });
 
   it('isolates state across parallel ArchiveUiProvider trees', async () => {
-    let actionsA: ArchiveUiActionsValue | null = null;
+    const actionsARef: { current: ArchiveUiActionsValue | null } = { current: null };
     const { container } = await mountTree(
       <ArchiveDataProvider
         siteConfig={SITE_CONFIG}
@@ -525,12 +511,7 @@ describe('ArchiveUiContext split', () => {
         }}
       >
         <ArchiveUiProvider>
-          <IsolatedTreeProbe
-            testId="tree-a"
-            onCaptureActions={(actions) => {
-              actionsA = actions;
-            }}
-          />
+          <IsolatedTreeProbe testId="tree-a" actionsRef={actionsARef} />
         </ArchiveUiProvider>
         <ArchiveUiProvider>
           <IsolatedTreeProbe testId="tree-b" />
@@ -539,11 +520,74 @@ describe('ArchiveUiContext split', () => {
     );
 
     await act(async () => {
-      actionsA?.setActiveYear(1920);
-      actionsA?.openSearch();
+      actionsARef.current?.setActiveYear(1920);
+      actionsARef.current?.openSearch();
     });
 
     expect(container.querySelector('[data-testid="tree-a"]')?.textContent).toBe('1920:true');
     expect(container.querySelector('[data-testid="tree-b"]')?.textContent).toBe('none:false');
+  });
+
+  it('conditionally mounts RecordScanLightbox in SourceCitationTag and returns focus to the trigger button on close', async () => {
+    const sourcesById = new Map(TEST_BUNDLE.sources.map((s) => [s.id, s]));
+    const scanSources = [
+      {
+        source_id: 'src_census',
+        confidence: 'high' as const,
+        scan_url: '/scans/1900-synthetic-census.jpg',
+        scan_title: '1900 Synthetic Census Page 12',
+      },
+    ];
+
+    const { container } = await mountTree(
+      <ArchiveDataProvider
+        siteConfig={SITE_CONFIG}
+        loader={{
+          loadArchive: async () => TEST_BUNDLE,
+          loadReadings: async () => EMPTY_READINGS,
+        }}
+      >
+        <ArchiveUiProvider>
+          <SourceCitationTag sources={scanSources} sourcesById={sourcesById} eventId="evt_0" />
+        </ArchiveUiProvider>
+      </ArchiveDataProvider>
+    );
+
+    // Lightbox is not mounted before the user opens a scan
+    expect(container.querySelector('dialog')).toBeNull();
+
+    const scanButton = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === KINLOOM_VOCABULARY.sources.viewRecordScanCta
+    );
+    expect(scanButton).toBeDefined();
+
+    // Focus and activate the trigger button
+    scanButton?.focus();
+    expect(document.activeElement).toBe(scanButton);
+
+    await act(async () => {
+      scanButton?.click();
+    });
+
+    const dialog = container.querySelector<HTMLDialogElement>('dialog[aria-label="Record scan lightbox"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.hasAttribute('open')).toBe(true);
+    expect(dialog?.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(scanButton);
+
+    const closeButton = Array.from(dialog?.querySelectorAll('button') ?? []).find(
+      (btn) => btn.textContent?.trim() === 'Close'
+    );
+    expect(closeButton).toBeDefined();
+    expect(document.activeElement).toBe(closeButton);
+
+    await act(async () => {
+      closeButton?.click();
+    });
+
+    // Lightbox unmounts on close and focus returns to the trigger button
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(document.body.style.overflow).toBe('');
+    expect(document.activeElement).toBe(scanButton);
   });
 });
