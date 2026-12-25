@@ -103,6 +103,11 @@ export interface ActiveEntitiesByTypesResult {
   entities: readonly StoredEntityRow[];
 }
 
+export interface ActiveKinshipEdgesResult {
+  head_revision_id: RevisionId;
+  edges: readonly KinshipEdge[];
+}
+
 /**
  * Lightweight projection of an active (non-deleted) `narrative` row linked to a person,
  * omitting `body_md` prose while retaining metadata required for privacy checks and revision tracking.

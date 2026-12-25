@@ -58,6 +58,10 @@ export const KINLOOM_VOCABULARY = {
     archiveMenu: 'Archive menu',
     accountOptions: 'Account options',
   },
+  onboarding: {
+    archiveGuide: 'Archive Guide',
+    gettingStartedChecklist: 'Getting Started Checklist',
+  },
   tree: {
     pageTitleSuffix: 'Family Tree',
     loading: 'Loading family tree…',

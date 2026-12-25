@@ -109,9 +109,12 @@ export {
   resolveCallerPrincipal,
 } from './http/authMiddleware.js';
 export {
+  type CachedPublicPodcastSeoEpisodes,
   type CompiledHtmlHeadRewriter,
   compileHtmlHeadOgRewriter,
   hasPrivateArchiveViewerAccess,
+  type PublicPodcastSeoEpisodeCache,
+  type PublicPodcastSeoEpisodeCacheStore,
   parseOgHtmlRoute,
   type RssFeedDiscoveryLink,
   renderRouteOgHeadTags,

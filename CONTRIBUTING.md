@@ -80,7 +80,7 @@ Kinloom uses npm workspaces with nine published packages, one public-domain demo
 | `packages/server` | `@kinloom/server` | Zero-Cloudflare Web-Fetch HTTP router, auth, RBAC, CSRF protection, optimistic concurrency, revision ledger, media byte-range streaming, and `InMemory` test adapters. |
 | `packages/worker` | `@kinloom/worker` | Thin Cloudflare Workers adapter binding `@kinloom/server` to D1 SQLite and R2 object storage. |
 | `packages/ui` | `@kinloom/ui` | React 19 archival explorer, Family Tree, Migration Map, Kinship Finder, Evidence & Sources browser, and inline wiki editors. |
-| `packages/cli` | `@kinloom/cli` | Pure-TypeScript CLI for archive lifecycle, 49 archival/OCR/audio commands, and 56 embedded guides. Do not add Python files, `uv` scripts, or a `skills/` directory under `packages/cli/`. |
+| `packages/cli` | `@kinloom/cli` | Pure-TypeScript CLI for archive lifecycle, 50 archival/OCR/audio commands, and 57 embedded guides. Do not add Python files, `uv` scripts, or a `skills/` directory under `packages/cli/`. |
 | `examples/demo` | `@kinloom/demo` | Public-domain Lincoln and Todd historical archive built as a static SPA. |
 | `apps/docs` | `@kinloom/docs` | End-user documentation guide and printable Family and Administrator PDF manuals built with React Router and Fumadocs. |
 
@@ -125,7 +125,7 @@ Fast local and CI checks intercept formatting, architecture, privacy, and docume
 | `npm run check:user-guide` | `apps/docs/content/docs/` | Validates end-user guide MDX frontmatter, title jargon rules, screenshots, procedure structure, internal routes, and privacy rules. |
 | `npm run docs:verify:search` | `apps/docs` | Verifies the built User Guide search index covers every guide page. |
 
-Run `npm run format` to format modified source files with Biome. After running `npm run build`, typecheck all `ts kinloom-check` plugin code blocks in developer docs:
+Run `npm run format` to format modified source files with Biome. After running `npm run build`, typecheck all `ts kinloom-check` and `tsx kinloom-check` code blocks across `docs/`:
 
 ```bash
 node scripts/check-docs.mjs --typecheck-snippets

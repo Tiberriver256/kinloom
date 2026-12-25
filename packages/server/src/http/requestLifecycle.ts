@@ -3,7 +3,12 @@ import { toErrorResponseData } from '../errors.js';
 import type { AuthService } from '../services/authService.js';
 import { type CompiledDocumentContributions, finalizeServerResponse } from './documentContributions.js';
 import { jsonResponse } from './httpPrimitives.js';
-import { resolveRouteHeadTagsBlock, rewriteHtmlHeadWithOgTags } from './ogHeadRewrite.js';
+import {
+  createPublicPodcastSeoEpisodeCache,
+  type PublicPodcastSeoEpisodeCacheStore,
+  resolveRouteHeadTagsBlock,
+  rewriteHtmlHeadWithOgTags,
+} from './ogHeadRewrite.js';
 import {
   createRequestTelemetryTracker,
   hasRequestLifecyclePlugins,
@@ -42,6 +47,7 @@ export interface ServerFetchLifecycleDeps {
   readonly recentErrors: RecentErrorRingBuffer;
   readonly authService: Pick<AuthService, 'previewInvite'>;
   readonly onPluginError?: ((pluginId: string, error: unknown) => void) | undefined;
+  readonly podcastSeoEpisodeCacheStore?: PublicPodcastSeoEpisodeCacheStore | undefined;
   readonly handleRequest: ServerRequestHandler;
 }
 
@@ -74,6 +80,7 @@ export function createServerFetchHandler(
     recentErrors,
     authService,
     onPluginError,
+    podcastSeoEpisodeCacheStore,
     handleRequest,
   } = deps;
 
@@ -82,6 +89,14 @@ export function createServerFetchHandler(
   const securityPlugins = hasSecurityPlugins
     ? plugins.filter((plugin) => typeof plugin.onSecurityEvent === 'function')
     : [];
+  const podcastEpisodesCache =
+    mode === 'public'
+      ? createPublicPodcastSeoEpisodeCache({
+          repository: ports.repository,
+          siteConfig,
+          store: podcastSeoEpisodeCacheStore,
+        })
+      : undefined;
 
   return async (request: Request, fetchOptions?: KinloomServerFetchOptions): Promise<Response> => {
     const url = new URL(request.url);
@@ -102,6 +117,7 @@ export function createServerFetchHandler(
         sessionSecret,
         previousSessionSecret,
         previewInvite: (token) => authService.previewInvite(token),
+        podcastEpisodesCache,
       });
       return tagsBlock ? rewriteHtmlHeadWithOgTags(html, tagsBlock) : html;
     };

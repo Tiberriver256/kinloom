@@ -9,6 +9,7 @@ import { buildKeyedVariants } from './pronunciationBadgeHelpers.js';
 export interface PronunciationDetailsPanelProps {
   readonly detailsId: string;
   readonly detailsOpen: boolean;
+  readonly primaryGuide?: string | undefined;
   readonly secondaryIpa: string;
   readonly note: string;
   readonly sourceLabel: string;
@@ -22,6 +23,7 @@ export interface PronunciationDetailsPanelProps {
 export const PronunciationDetailsPanel: React.FC<PronunciationDetailsPanelProps> = ({
   detailsId,
   detailsOpen,
+  primaryGuide,
   secondaryIpa,
   note,
   sourceLabel,
@@ -39,6 +41,11 @@ export const PronunciationDetailsPanel: React.FC<PronunciationDetailsPanelProps>
       data-open={detailsOpen ? 'true' : 'false'}
       className={cx(pronunciationBadgeStyles, `pronunciation-details-panel${detailsOpen ? ' is-open' : ''}`)}
     >
+      {detailsOpen && primaryGuide && (
+        <span className={cx(pronunciationBadgeStyles, 'pronunciation-details-guide')} translate="no">
+          {primaryGuide}
+        </span>
+      )}
       {secondaryIpa && (
         <span
           className={cx(pronunciationBadgeStyles, 'pronunciation-ipa')}

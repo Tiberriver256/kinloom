@@ -45,6 +45,7 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
     Pick<
       EntityReadStore,
       | 'findMediaUrlsLinkedToLiving'
+      | 'getCacheIdentity'
       | 'getEntitiesBatch'
       | 'getEntitiesBySlugsBatch'
       | 'getEntityBySlug'
@@ -54,6 +55,7 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
       | 'isMediaUrlLinkedToLivingPerson'
       | 'listPortraitMediaForPerson'
       | 'loadActiveEntitiesByTypes'
+      | 'loadActiveKinshipEdges'
       | 'loadActiveSnapshot'
     >
   >;

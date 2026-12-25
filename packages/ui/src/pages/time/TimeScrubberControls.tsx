@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { ArchivalToggleButton } from '../../components/ArchivalPrimitives.js';
 import { Select } from '../../components/Select.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { useStickySubbarOffset } from '../../hooks/useStickySubbarOffset.js';
 import { cx } from '../../lib/cx.js';
 import type { RidgelineGeometry, TimeCategoryFilter } from '../../lib/timeFormatting.js';
 import { TimeChevronIcon as ChevronIcon } from './TimeEntryCards.js';
@@ -473,6 +474,7 @@ export const TimeScrubberControls: React.FC<TimeScrubberControlsProps> = ({
       }),
     []
   );
+  useStickySubbarOffset(scrubberWrapRef);
 
   const { primaryAnchors, overflowAnchors } = useMemo(
     () => partitionDesktopAnchors(suggestedYears, activeYear),

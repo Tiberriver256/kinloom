@@ -1,6 +1,7 @@
 import type React from 'react';
 import type { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
 
@@ -42,6 +43,7 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
   const { totalCount, completedCount, chapters } = onboarding.tutorialCatalog;
   const hasIncompleteBadge = totalCount > 0 && completedCount < totalCount;
   const progressDescriptionId = `${guideMenuId}-tutorials-progress`;
+  const chaptersUnit = totalCount === 1 ? 'chapter' : 'chapters';
 
   return (
     <div
@@ -65,7 +67,7 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
       </button>
       {totalCount > 0 && (
         <span id={progressDescriptionId} className="visually-hidden">
-          {`${completedCount} of ${totalCount} chapters completed`}
+          {`${completedCount} of ${totalCount} ${chaptersUnit} completed`}
         </span>
       )}
       {guideOpen && (
@@ -76,7 +78,7 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
           aria-label="Guide and help"
           className={joinClasses(
             cx(wikiChromeStyles, 'topbar-account-menu'),
-            cx(topBarStyles, 'topbar-disclosure-panel')
+            cx(topBarStyles, 'topbar-disclosure-panel topbar-guide-menu-panel')
           )}
         >
           <button
@@ -88,10 +90,10 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
               onOpenGuideDialog();
             }}
           >
-            <span>Archive Guide</span>
+            <span>{KINLOOM_VOCABULARY.onboarding.archiveGuide}</span>
             {totalCount > 0 && (
               <span className={cx(topBarStyles, 'topbar-guide-badge')} aria-hidden="true">
-                {completedCount}/{totalCount}
+                {completedCount}/{totalCount} {chaptersUnit}
               </span>
             )}
           </button>
@@ -144,7 +146,7 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
             className={cx(wikiChromeStyles, 'topbar-account-item')}
             onClick={onOpenChecklist}
           >
-            Getting Started Checklist
+            {KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist}
           </button>
           <button
             type="button"

@@ -31,6 +31,10 @@
   max-width: 56ch;
 }
 
+.page-compact {
+  padding-top: 10px;
+}
+
 .wire-banner {
   border: none;
   border-bottom: 1px solid var(--border-decorative);
@@ -60,6 +64,23 @@
   font-size: var(--text-base);
   max-width: 56ch;
   text-wrap: pretty;
+}
+
+.wire-banner-compact {
+  padding: 0 0 10px;
+  margin-bottom: 12px;
+  gap: 10px 20px;
+}
+
+.wire-banner-compact h1 {
+  font-size: var(--text-2xl);
+  margin: 0 0 4px;
+}
+
+.wire-banner-compact p {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  max-width: 64ch;
 }
 
 .place-map-box {
@@ -99,10 +120,20 @@
     padding: 12px 16px 36px;
   }
 
+  .page-compact {
+    padding: 8px 16px 36px;
+  }
+
   .wire-banner {
     padding: 0 0 12px;
     margin-bottom: 14px;
     gap: 8px 14px;
+  }
+
+  .wire-banner-compact {
+    padding: 0 0 8px;
+    margin-bottom: 10px;
+    gap: 8px 12px;
   }
 
   .wire-banner h1 {

@@ -42,7 +42,10 @@
   text-decoration: none;
   letter-spacing: -0.01em;
   color: var(--surface-header);
-  white-space: nowrap;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: break-word;
+  line-height: 1.25;
   border-radius: var(--radius-sm);
   touch-action: manipulation;
 }
@@ -290,8 +293,14 @@
   }
 }
 
+.topbar-disclosure-panel.topbar-guide-menu-panel {
+  min-width: 264px;
+}
+
 .topbar-guide-badge {
   margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 1px 6px;
   border-radius: var(--radius-control);
   border: var(--border-width-thin) solid color-mix(in srgb, var(--badge-cited-fg) 36%, transparent);
@@ -406,8 +415,10 @@
   .brand-link {
     font-size: var(--text-base);
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: break-word;
+    line-height: 1.25;
   }
 
   .nav-links {
@@ -542,11 +553,16 @@
     order: 1;
     flex: 1 1 0%;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    padding: 2px 0;
+    box-sizing: border-box;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: break-word;
     font-size: var(--text-sm);
-    line-height: 44px;
-    white-space: nowrap;
+    line-height: 1.25;
   }
 
   .topbar-center {
