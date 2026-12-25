@@ -23,6 +23,88 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+
+      - name: Remind to refresh User Guide screenshots when UI changes
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify "origin/${BASE_REF}" >/dev/null 2>&1; then
+            CHANGED_FILES=$(git diff --name-only "origin/${BASE_REF}...HEAD" || true)
+          elif git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            CHANGED_FILES=$(git diff --name-only HEAD^1 HEAD || true)
+          else
+            CHANGED_FILES=""
+          fi
+
+          if [ -z "$CHANGED_FILES" ]; then
+            exit 0
+          fi
+
+          if echo "$CHANGED_FILES" | grep -q '^apps/docs/public/images/'; then
+            exit 0
+          fi
+
+          UI_CHANGES=$(echo "$CHANGED_FILES" | grep -E '^packages/ui/src/(pages|components|plugins|styles)/' | grep -Ev '(\.test\.|\.spec\.|/__tests__/)' || true)
+          if [ -z "$UI_CHANGES" ]; then
+            exit 0
+          fi
+
+          SUGGESTED_IDS=""
+          add_ids() {
+            for id in $1; do
+              case ",${SUGGESTED_IDS}," in
+                *,"${id}",*) ;;
+                *) SUGGESTED_IDS="${SUGGESTED_IDS:+${SUGGESTED_IDS},}${id}" ;;
+              esac
+            done
+          }
+
+          while IFS= read -r file; do
+            case "$file" in
+              packages/ui/src/pages/index/*|packages/ui/src/pages/IndexPage*)
+                add_ids "people-directory interactive-tutorials mobile-navigation-and-menu" ;;
+              packages/ui/src/components/ExplorerTopBar*|packages/ui/src/components/TopBar*)
+                add_ids "mobile-navigation-and-menu interactive-tutorials people-directory" ;;
+              packages/ui/src/pages/person/*|packages/ui/src/pages/PersonPage*)
+                add_ids "person-profile family-notes spoken-biographies podcast-subscription" ;;
+              packages/ui/src/components/SubscribePodcastModal*)
+                add_ids "podcast-subscription" ;;
+              packages/ui/src/pages/evidence/*|packages/ui/src/pages/EvidencePage*)
+                add_ids "evidence-and-sources" ;;
+              packages/ui/src/pages/kinship/*|packages/ui/src/pages/KinshipPage*)
+                add_ids "kinship-finder" ;;
+              packages/ui/src/components/ArchivalLightbox*|packages/ui/src/components/LightboxShare*)
+                add_ids "photo-and-scan-viewer" ;;
+              packages/ui/src/components/sourceReader/*)
+                add_ids "source-reader" ;;
+              packages/ui/src/plugins/bookPublishing/*)
+                add_ids "family-book" ;;
+            esac
+          done <<< "$UI_CHANGES"
+
+          if [ -n "$SUGGESTED_IDS" ]; then
+            CMD="npm run docs:screenshots -- --only=${SUGGESTED_IDS}"
+          else
+            CMD="npm run docs:screenshots"
+          fi
+
+          echo "::notice title=User Guide screenshots may be stale::This PR modifies UI component paths without updating apps/docs/public/images/. If visible screens changed, run \`${CMD}\` and \`npm run docs:build\`."
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### User Guide screenshot reminder (non-blocking)"
+              echo ""
+              echo "This pull request modifies UI component paths without updating \`apps/docs/public/images/\`. If visible screens changed, refresh the affected User Guide screenshots:"
+              echo ""
+              echo "\`\`\`bash"
+              echo "$CMD"
+              echo "npm run docs:build"
+              echo "\`\`\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
