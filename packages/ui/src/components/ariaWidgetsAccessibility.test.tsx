@@ -32,10 +32,13 @@ import {
   getArchivalTabId,
   getArchivalTabPanelId,
 } from './ArchivalPrimitives.js';
+import { GlobalSearchModal } from './GlobalSearchModal.js';
 import { MilestoneStoryCard } from './MilestoneStoryCard.js';
 import { SourceInspectorDrawer } from './SourceInspectorDrawer.js';
 import { SearchResultsSplitPane } from './search/SearchResultsView.js';
 import { TopBarGuideMenu } from './topBar/TopBarGuideMenu.js';
+import { TreeAnchorPicker } from './tree/TreeAnchorPicker.js';
+import { TreePersonSearch } from './tree/TreePersonSearch.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -214,6 +217,63 @@ const InspectorOpenTrigger: React.FC = () => {
     >
       Open Inspector
     </button>
+  );
+};
+
+const TreeSearchHarness: React.FC<{
+  readonly candidates: React.ComponentProps<typeof TreePersonSearch>['candidates'];
+  readonly onSelect: React.ComponentProps<typeof TreePersonSearch>['onSelectCandidate'];
+}> = ({ candidates, onSelect }) => {
+  const [query, setQuery] = useState('');
+  const [mobileOpen, setMobileOpen] = useState(false);
+  return (
+    <div>
+      <TreePersonSearch
+        query={query}
+        onQueryChange={setQuery}
+        candidates={candidates}
+        onSelectCandidate={onSelect}
+        mobileOpen={mobileOpen}
+        onMobileOpenChange={setMobileOpen}
+      />
+      <button type="button" data-testid="next-toolbar-btn">
+        Next control
+      </button>
+    </div>
+  );
+};
+
+const AnchorHarness: React.FC<{
+  readonly candidates: React.ComponentProps<typeof TreeAnchorPicker>['candidates'];
+  readonly onSelectAnchor: React.ComponentProps<typeof TreeAnchorPicker>['onSelectAnchor'];
+  readonly onMaxGenerationsChange: NonNullable<
+    React.ComponentProps<typeof TreeAnchorPicker>['onMaxGenerationsChange']
+  >;
+}> = ({ candidates, onSelectAnchor, onMaxGenerationsChange }) => {
+  const [query, setQuery] = useState('');
+  return (
+    <TreeAnchorPicker
+      activeAnchor={null}
+      query={query}
+      onQueryChange={setQuery}
+      candidates={candidates}
+      onSelectAnchor={onSelectAnchor}
+      onResetAnchor={vi.fn()}
+      maxGenerations={null}
+      onMaxGenerationsChange={onMaxGenerationsChange}
+    />
+  );
+};
+
+const OpenGlobalSearchHarness: React.FC = () => {
+  const { openSearch } = useArchiveUi();
+  return (
+    <>
+      <button type="button" data-testid="open-global-search" onClick={openSearch}>
+        Open Search
+      </button>
+      <GlobalSearchModal />
+    </>
   );
 };
 
@@ -898,6 +958,209 @@ describe('ArchivalPrimitives and ARIA widget accessibility fixes', () => {
       });
       expect(pins[0]?.hasAttribute('aria-current')).toBe(false);
       expect(pins[1]?.getAttribute('aria-current')).toBe('step');
+    } finally {
+      unmount();
+    }
+  });
+
+  it('enforces tabIndex=-1, conditional aria-controls, synchronous Tab dismissal, and click selection in TreePersonSearch', () => {
+    const bundle = buildTestArchive();
+    const sidney = bundle.people[0];
+    expect(sidney).toBeDefined();
+    if (!sidney) {
+      return;
+    }
+    const candidates = [
+      {
+        person: sidney,
+        lifespanLabel: '1850–1920',
+        genLabel: 'Gen 1',
+        isOutsideCurrentBranch: false,
+        branchId: 'root',
+        branchLabel: null,
+        isCollapsed: false,
+        isOutsideCurrentMode: false,
+        searchHaystack: 'sidney jones 1850 1920',
+      },
+    ];
+    const onSelect = vi.fn();
+
+    const { container, unmount } = mount(<TreeSearchHarness candidates={candidates} onSelect={onSelect} />);
+    try {
+      const desktopInput = container.querySelector<HTMLInputElement>('input[role="combobox"]');
+      const nextToolbarBtn = container.querySelector<HTMLButtonElement>('[data-testid="next-toolbar-btn"]');
+      expect(desktopInput).not.toBeNull();
+      expect(desktopInput?.getAttribute('aria-expanded')).toBe('false');
+      expect(desktopInput?.hasAttribute('aria-controls')).toBe(false);
+
+      // Focus opens dropdown and wires aria-controls to mounted listbox
+      act(() => {
+        desktopInput?.focus();
+      });
+      expect(desktopInput?.getAttribute('aria-expanded')).toBe('true');
+      const listboxId = desktopInput?.getAttribute('aria-controls');
+      expect(listboxId).toBeTruthy();
+      expect(listboxId ? document.getElementById(listboxId)?.getAttribute('role') : null).toBe('listbox');
+
+      // Every option has tabIndex=-1
+      const options = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+      expect(options).toHaveLength(1);
+      for (const opt of options) {
+        expect(opt.tabIndex).toBe(-1);
+      }
+
+      // Pressing Tab closes dropdown synchronously without preventDefault and lets focus move to next control
+      const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      act(() => {
+        desktopInput?.dispatchEvent(tabEvent);
+        nextToolbarBtn?.focus();
+      });
+      expect(tabEvent.defaultPrevented).toBe(false);
+      expect(desktopInput?.getAttribute('aria-expanded')).toBe('false');
+      expect(desktopInput?.hasAttribute('aria-controls')).toBe(false);
+      expect(document.activeElement).toBe(nextToolbarBtn);
+
+      // Reopen and click option: mousedown prevents blur and click commits selection
+      act(() => {
+        desktopInput?.focus();
+      });
+      const optionAfterReopen = container.querySelector<HTMLButtonElement>('[role="option"]');
+      const md = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      act(() => {
+        optionAfterReopen?.dispatchEvent(md);
+        optionAfterReopen?.click();
+      });
+      expect(md.defaultPrevented).toBe(true);
+      expect(onSelect).toHaveBeenCalledWith(sidney);
+
+      // Mobile search options also have tabIndex=-1
+      const mobileToggle = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Find person in tree"]'
+      );
+      act(() => {
+        mobileToggle?.click();
+      });
+      const mobileOptions = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+      expect(mobileOptions).toHaveLength(1);
+      for (const opt of mobileOptions) {
+        expect(opt.tabIndex).toBe(-1);
+      }
+    } finally {
+      unmount();
+    }
+  });
+
+  it('enforces tabIndex=-1 and keeps depth controls reachable in TreeAnchorPicker', () => {
+    const bundle = buildTestArchive();
+    const sidney = bundle.people[0];
+    expect(sidney).toBeDefined();
+    if (!sidney) {
+      return;
+    }
+    const candidates = [
+      {
+        person: sidney,
+        lifespanLabel: '1850–1920',
+        genLabel: 'Gen 1',
+        isOutsideCurrentBranch: false,
+        branchId: 'root',
+        branchLabel: null,
+        isCollapsed: false,
+        isOutsideCurrentMode: false,
+        searchHaystack: 'sidney jones 1850 1920',
+      },
+    ];
+    const onSelectAnchor = vi.fn();
+    const onMaxGenerationsChange = vi.fn();
+
+    const { container, unmount } = mount(
+      <AnchorHarness
+        candidates={candidates}
+        onSelectAnchor={onSelectAnchor}
+        onMaxGenerationsChange={onMaxGenerationsChange}
+      />
+    );
+    try {
+      const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+      act(() => {
+        trigger?.click();
+      });
+
+      const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');
+      expect(input?.getAttribute('aria-expanded')).toBe('true');
+      const listboxId = input?.getAttribute('aria-controls');
+      expect(listboxId ? document.getElementById(listboxId)?.getAttribute('role') : null).toBe('listbox');
+
+      const options = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+      expect(options).toHaveLength(1);
+      for (const opt of options) {
+        expect(opt.tabIndex).toBe(-1);
+      }
+
+      // Tab does not close anchor picker popover so user can tab to generation depth buttons
+      act(() => {
+        input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      });
+      expect(container.querySelector('dialog')).not.toBeNull();
+
+      // Enter selects active candidate
+      act(() => {
+        input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      expect(onSelectAnchor).toHaveBeenCalledWith(sidney);
+    } finally {
+      unmount();
+    }
+  });
+
+  it('omits aria-controls on empty/no-result GlobalSearchModal and sets tabIndex=-1 on all options', () => {
+    const { container, unmount } = mount(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={buildTestArchive()}>
+          <OpenGlobalSearchHarness />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      const openBtn = container.querySelector<HTMLButtonElement>('[data-testid="open-global-search"]');
+      act(() => {
+        openBtn?.click();
+      });
+
+      const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');
+      expect(input).not.toBeNull();
+      expect(input?.getAttribute('aria-expanded')).toBe('false');
+      expect(input?.hasAttribute('aria-controls')).toBe(false);
+
+      // Type a query with matching results
+      const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      act(() => {
+        if (input) {
+          setNativeValue?.call(input, 'Sidney');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+
+      expect(input?.getAttribute('aria-expanded')).toBe('true');
+      const listboxId = input?.getAttribute('aria-controls');
+      expect(listboxId).toBeTruthy();
+      expect(listboxId ? document.getElementById(listboxId)?.getAttribute('role') : null).toBe('listbox');
+
+      const options = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+      expect(options.length).toBeGreaterThan(0);
+      for (const opt of options) {
+        expect(opt.tabIndex).toBe(-1);
+      }
+
+      // Type a query with 0 results: aria-controls must be omitted again
+      act(() => {
+        if (input) {
+          setNativeValue?.call(input, 'zzzznomatch');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+      expect(input?.getAttribute('aria-expanded')).toBe('false');
+      expect(input?.hasAttribute('aria-controls')).toBe(false);
     } finally {
       unmount();
     }

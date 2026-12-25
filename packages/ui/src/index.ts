@@ -150,6 +150,7 @@ export {
 export type {
   ArchivalImageProps,
   ArchivalImageStatus,
+  ComboboxOptionProps,
   PersonPortraitProps,
   PersonPortraitSize,
   PersonPortraitVariant,
@@ -157,9 +158,11 @@ export type {
 export {
   ArchivalImage,
   ArchivalPhotoFrame,
+  ComboboxOption,
   CoordinatePill,
   DateStamp,
   initialsOf,
+  isFinePointerHover,
   PersonPortrait,
   RelativeAvatarChip,
   resolveAssetUrl,
@@ -330,6 +333,14 @@ export type {
   UseRovingTabIndexResult,
 } from './hooks/keyboardNav.js';
 export { useRovingTabIndex } from './hooks/keyboardNav.js';
+export type {
+  ComboboxInputProps,
+  ComboboxListboxProps,
+  ComboboxOptionBindingProps,
+  UseComboboxListboxOptions,
+  UseComboboxListboxResult,
+} from './hooks/useComboboxListbox.js';
+export { useComboboxListbox } from './hooks/useComboboxListbox.js';
 export type { UseDocumentTitleOptions } from './hooks/useDocumentTitle.js';
 export { formatDocumentTitle, useDocumentTitle } from './hooks/useDocumentTitle.js';
 export type {

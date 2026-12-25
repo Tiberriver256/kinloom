@@ -15,10 +15,11 @@ import { useNavigate } from 'react-router-dom';
 import { type RecentlyViewedItem, readRecentlyViewed } from '../browser/recentlyViewed.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useComboboxListbox } from '../hooks/useComboboxListbox.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { buildAccessibleName } from '../lib/accessibleName.js';
 import { cx, joinClasses } from '../lib/cx.js';
-import { isSearchableQuery, searchNavNext, searchNavPrev, searchNavReset } from '../lib/searchNavigation.js';
+import { isSearchableQuery } from '../lib/searchNavigation.js';
 import {
   buildSearchPreviewSlip,
   findPreviewShortcutAction,
@@ -38,6 +39,9 @@ import {
   RESULT_GROUP_ORDER,
 } from './search/searchModalHelpers.js';
 
+const getGlobalSearchOptionId = (_item: ArchiveSearchResult, index: number, listboxId: string): string =>
+  `${listboxId}-option-${index}`;
+
 function useSearchKeyboardNavigation(params: {
   searchOpen: boolean;
   singleKeyShortcutsEnabled: boolean;
@@ -45,8 +49,8 @@ function useSearchKeyboardNavigation(params: {
   activeIdx: number;
   previewSlip: SearchPreviewSlip | null;
   inputRef: React.RefObject<HTMLInputElement | null>;
-  keyboardNavPendingRef: React.RefObject<boolean>;
-  setActiveIdx: React.Dispatch<React.SetStateAction<number>>;
+  moveNext: () => void;
+  movePrev: () => void;
   activateResult: (item: ArchiveSearchResult) => void;
   activateShortcutAction: (action: SearchShortcutAction) => void;
 }): void {
@@ -57,23 +61,24 @@ function useSearchKeyboardNavigation(params: {
     activeIdx,
     previewSlip,
     inputRef,
-    keyboardNavPendingRef,
-    setActiveIdx,
+    moveNext,
+    movePrev,
     activateResult,
     activateShortcutAction,
   } = params;
 
   const handleWindowKeyDown = useEffectEvent((e: KeyboardEvent): void => {
+    if (e.defaultPrevented) {
+      return;
+    }
     if (e.key === 'ArrowDown' && results.length > 0) {
       e.preventDefault();
-      keyboardNavPendingRef.current = true;
-      setActiveIdx((i) => searchNavNext(i, results.length));
+      moveNext();
       return;
     }
     if (e.key === 'ArrowUp' && results.length > 0) {
       e.preventDefault();
-      keyboardNavPendingRef.current = true;
-      setActiveIdx((i) => searchNavPrev(i));
+      movePrev();
       return;
     }
     if (e.key === 'Enter' && document.activeElement === inputRef.current && results[activeIdx]) {
@@ -117,14 +122,8 @@ export const GlobalSearchModal: React.FC = () => {
   const keyboardNavPendingRef = useRef(false);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  const [activeIdx, setActiveIdx] = useState(0);
 
   const searchKey = `${searchOpen}:${deferredQuery}`;
-  const [prevSearchKey, setPrevSearchKey] = useState(searchKey);
-  if (searchKey !== prevSearchKey) {
-    setPrevSearchKey(searchKey);
-    setActiveIdx(searchNavReset());
-  }
 
   const dialogRef = useDialogFocusTrap({ open: searchOpen, onClose: closeSearch, initialFocusRef: inputRef });
 
@@ -159,14 +158,7 @@ export const GlobalSearchModal: React.FC = () => {
 
   const results = useMemo(() => grouped.flatMap((g) => g.items), [grouped]);
   const searchable = isSearchableQuery(deferredQuery);
-
-  const previewSlip = useMemo(
-    () =>
-      searchable && results.length > 0
-        ? buildSearchPreviewSlip({ item: results[activeIdx], bundle, peopleById, placesById, eventsById })
-        : null,
-    [searchable, results, activeIdx, bundle, peopleById, placesById, eventsById]
-  );
+  const isListboxMounted = searchable && results.length > 0;
 
   const navigateAndClose = useCallback(
     (route: string) => {
@@ -194,8 +186,34 @@ export const GlobalSearchModal: React.FC = () => {
     [closeSearch, openSourceReader, navigate]
   );
 
+  const handleKeyboardNavigate = useCallback((): void => {
+    keyboardNavPendingRef.current = true;
+  }, []);
+
+  const combobox = useComboboxListbox({
+    items: results,
+    listboxId,
+    isOpen: isListboxMounted,
+    resetKey: searchKey,
+    getOptionId: getGlobalSearchOptionId,
+    onSelect: activateTarget,
+    onKeyboardNavigate: handleKeyboardNavigate,
+    closeOnTab: false,
+    closeOnBlur: false,
+  });
+
+  const activeIdx = combobox.activeIndex;
+
+  const previewSlip = useMemo(
+    () =>
+      isListboxMounted
+        ? buildSearchPreviewSlip({ item: results[activeIdx], bundle, peopleById, placesById, eventsById })
+        : null,
+    [isListboxMounted, results, activeIdx, bundle, peopleById, placesById, eventsById]
+  );
+
   useEffect(() => {
-    if (!searchOpen || !searchable || results.length === 0 || !keyboardNavPendingRef.current) {
+    if (!searchOpen || !isListboxMounted || !keyboardNavPendingRef.current) {
       return;
     }
     keyboardNavPendingRef.current = false;
@@ -203,7 +221,7 @@ export const GlobalSearchModal: React.FC = () => {
       `#${CSS.escape(`${listboxId}-option-${activeIdx}`)}`
     );
     activeEl?.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
-  }, [searchOpen, searchable, results.length, activeIdx, listboxId, dialogRef]);
+  }, [searchOpen, isListboxMounted, activeIdx, listboxId, dialogRef]);
 
   useSearchKeyboardNavigation({
     searchOpen,
@@ -212,8 +230,8 @@ export const GlobalSearchModal: React.FC = () => {
     activeIdx,
     previewSlip,
     inputRef,
-    keyboardNavPendingRef,
-    setActiveIdx,
+    moveNext: combobox.moveNext,
+    movePrev: combobox.movePrev,
     activateResult: activateTarget,
     activateShortcutAction: activateTarget,
   });
@@ -223,7 +241,6 @@ export const GlobalSearchModal: React.FC = () => {
   }
 
   const trimmedQuery = deferredQuery.trim();
-  const activeOptionId = searchable && results[activeIdx] ? `${listboxId}-option-${activeIdx}` : undefined;
   const selectQueryAndFocus = (nextQuery: string): void => {
     setQuery(nextQuery);
     inputRef.current?.focus();
@@ -248,23 +265,20 @@ export const GlobalSearchModal: React.FC = () => {
         <div className={cx(searchModalStyles, 'global-search-header')}>
           <input
             ref={inputRef}
-            type="search"
-            role="combobox"
-            spellCheck={false}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
-            aria-expanded={searchable && results.length > 0}
-            aria-autocomplete="list"
-            aria-controls={listboxId}
-            aria-activedescendant={activeOptionId}
-            className={cx(searchModalStyles, 'global-search-input')}
-            placeholder={KINLOOM_VOCABULARY.search.placeholder}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-            }}
-            aria-label={KINLOOM_VOCABULARY.search.inputAria}
+            {...combobox.getInputProps({
+              type: 'search',
+              spellCheck: false,
+              autoComplete: 'off',
+              autoCorrect: 'off',
+              autoCapitalize: 'none',
+              className: cx(searchModalStyles, 'global-search-input'),
+              placeholder: KINLOOM_VOCABULARY.search.placeholder,
+              value: query,
+              onChange: (e) => {
+                setQuery(e.target.value);
+              },
+              'aria-label': KINLOOM_VOCABULARY.search.inputAria,
+            })}
           />
           {query.length > 0 && (
             <button
@@ -323,7 +337,9 @@ export const GlobalSearchModal: React.FC = () => {
                 previewSlip={previewSlip}
                 baseUrl={baseUrl}
                 singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
-                onHoverIndex={setActiveIdx}
+                getListboxProps={combobox.getListboxProps}
+                getOptionProps={combobox.getOptionProps}
+                onHoverIndex={combobox.setActiveIndex}
                 onActivateResult={activateTarget}
                 onActivateAction={activateTarget}
               />

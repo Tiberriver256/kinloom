@@ -8,6 +8,8 @@ export {
   RelativeAvatarChip,
   ScopeGlyph,
 } from './atoms/ArchivalPrimitives.js';
+export type { ComboboxOptionProps } from './atoms/ComboboxOption.js';
+export { ComboboxOption, isFinePointerHover } from './atoms/ComboboxOption.js';
 export { initialsOf, resolveAssetUrl } from './atoms/formatters.js';
 export type {
   PersonPortraitProps,

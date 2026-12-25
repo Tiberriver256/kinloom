@@ -1,11 +1,11 @@
-import type { Person } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
-import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
+import type { UseComboboxListboxResult } from '../../hooks/useComboboxListbox.js';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { ComboboxOption } from '../atoms/ComboboxOption.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../StatusAnnouncer.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
 
@@ -65,36 +65,31 @@ function buildSearchCandidateMeta(candidate: TreeSearchCandidate): string {
   return metaBits.join(' · ');
 }
 
-function isFinePointerHover(): boolean {
-  return (
-    typeof window === 'undefined' ||
-    typeof window.matchMedia !== 'function' ||
-    window.matchMedia('(hover: hover) and (pointer: fine)').matches
-  );
-}
+type TreeSearchComboboxBindings = Pick<
+  UseComboboxListboxResult<TreeSearchCandidate>,
+  'getInputProps' | 'getListboxProps' | 'getOptionProps'
+>;
 
 export interface TreePersonSearchListboxProps {
-  readonly listboxId: string;
   readonly query: string;
   readonly candidates: readonly TreeSearchCandidate[];
-  readonly clampedActiveIdx: number;
-  readonly onSetActiveIdx: (idx: number) => void;
-  readonly onSelectCandidate: (person: Person) => void;
+  readonly activeIndex: number;
+  readonly getListboxProps: TreeSearchComboboxBindings['getListboxProps'];
+  readonly getOptionProps: TreeSearchComboboxBindings['getOptionProps'];
 }
 
 export const TreePersonSearchListbox: React.FC<TreePersonSearchListboxProps> = ({
-  listboxId,
   query,
   candidates,
-  clampedActiveIdx,
-  onSetActiveIdx,
-  onSelectCandidate,
+  activeIndex,
+  getListboxProps,
+  getOptionProps,
 }) => (
   <div
-    id={listboxId}
-    role="listbox"
-    aria-label="Matching people in family tree"
-    className={cx(treeToolbarStyles, 'tree-search-listbox')}
+    {...getListboxProps({
+      'aria-label': 'Matching people in family tree',
+      className: cx(treeToolbarStyles, 'tree-search-listbox'),
+    })}
   >
     {candidates.length === 0 ? (
       <div className={cx(treeToolbarStyles, 'tree-search-empty')}>
@@ -102,28 +97,13 @@ export const TreePersonSearchListbox: React.FC<TreePersonSearchListboxProps> = (
       </div>
     ) : (
       candidates.map((candidate, idx) => {
-        const isActive = idx === clampedActiveIdx;
+        const isActive = idx === activeIndex;
         return (
-          <button
+          <ComboboxOption
             key={candidate.person.id}
-            id={`${listboxId}-opt-${candidate.person.id}`}
-            type="button"
-            role="option"
-            aria-selected={isActive}
-            className={cx(treeToolbarStyles, `tree-search-option${isActive ? ' is-active' : ''}`)}
-            onPointerEnter={(e) => {
-              if (e.pointerType === 'mouse') {
-                onSetActiveIdx(idx);
-              }
-            }}
-            onMouseEnter={() => {
-              if (isFinePointerHover()) {
-                onSetActiveIdx(idx);
-              }
-            }}
-            onClick={() => {
-              onSelectCandidate(candidate.person);
-            }}
+            {...getOptionProps(candidate, idx, {
+              className: cx(treeToolbarStyles, `tree-search-option${isActive ? ' is-active' : ''}`),
+            })}
           >
             <span className={cx(treeToolbarStyles, 'tree-search-option-name')}>
               {candidate.person.full_name}
@@ -131,49 +111,43 @@ export const TreePersonSearchListbox: React.FC<TreePersonSearchListboxProps> = (
             <span className={cx(treeToolbarStyles, 'tree-search-option-meta')}>
               {buildSearchCandidateMeta(candidate)}
             </span>
-          </button>
+          </ComboboxOption>
         );
       })
     )}
   </div>
 );
 
-export interface TreePersonSearchDesktopProps {
+export interface TreePersonSearchDesktopProps extends TreeSearchComboboxBindings {
   readonly inputId: string;
-  readonly listboxId: string;
+  readonly desktopContainerRef: React.RefObject<HTMLDivElement | null>;
   readonly desktopInputRef: React.RefObject<HTMLInputElement | null>;
   readonly query: string;
   readonly showDesktopDropdown: boolean;
-  readonly activeOptionId: string | undefined;
   readonly candidates: readonly TreeSearchCandidate[];
-  readonly clampedActiveIdx: number;
+  readonly activeIndex: number;
   readonly onQueryChange: (nextQuery: string) => void;
   readonly onDesktopOpenChange: (nextOpen: boolean) => void;
-  readonly onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
-  readonly onSetActiveIdx: (idx: number) => void;
-  readonly onCommitSelection: (person: Person) => void;
 }
 
 export const TreePersonSearchDesktop: React.FC<TreePersonSearchDesktopProps> = ({
   inputId,
-  listboxId,
+  desktopContainerRef,
   desktopInputRef,
   query,
   showDesktopDropdown,
-  activeOptionId,
   candidates,
-  clampedActiveIdx,
+  activeIndex,
+  getInputProps,
+  getListboxProps,
+  getOptionProps,
   onQueryChange,
   onDesktopOpenChange,
-  onKeyDown,
-  onSetActiveIdx,
-  onCommitSelection,
 }) => {
-  const blurCloseTimer = useManagedTimeout();
   const statusAnnouncement = useTreeSearchAnnouncement(showDesktopDropdown, query, candidates.length);
 
   return (
-    <div className={cx(treeToolbarStyles, 'tree-search-desktop')}>
+    <div ref={desktopContainerRef} className={cx(treeToolbarStyles, 'tree-search-desktop')}>
       <StatusAnnouncer message={statusAnnouncement} />
       <label htmlFor={inputId} className={'visually-hidden'}>
         Find person in family tree
@@ -186,32 +160,22 @@ export const TreePersonSearchDesktop: React.FC<TreePersonSearchDesktopProps> = (
       </span>
       <input
         ref={desktopInputRef}
-        id={inputId}
-        type="search"
-        role="combobox"
-        className={cx(treeToolbarStyles, 'tree-search-input')}
-        placeholder="Find person…"
-        value={query}
-        spellCheck={false}
-        autoComplete="off"
-        aria-autocomplete="list"
-        aria-expanded={showDesktopDropdown}
-        aria-controls={listboxId}
-        aria-activedescendant={showDesktopDropdown ? activeOptionId : undefined}
-        onFocus={() => {
-          blurCloseTimer.cancel();
-          onDesktopOpenChange(true);
-        }}
-        onBlur={() => {
-          blurCloseTimer.schedule(() => {
-            onDesktopOpenChange(false);
-          }, 140);
-        }}
-        onChange={(e) => {
-          onQueryChange(e.target.value);
-          onDesktopOpenChange(true);
-        }}
-        onKeyDown={onKeyDown}
+        {...getInputProps({
+          id: inputId,
+          type: 'search',
+          className: cx(treeToolbarStyles, 'tree-search-input'),
+          placeholder: 'Find person…',
+          value: query,
+          spellCheck: false,
+          autoComplete: 'off',
+          onFocus: () => {
+            onDesktopOpenChange(true);
+          },
+          onChange: (e) => {
+            onQueryChange(e.target.value);
+            onDesktopOpenChange(true);
+          },
+        })}
       />
       {query.length > 0 && (
         <button
@@ -238,12 +202,11 @@ export const TreePersonSearchDesktop: React.FC<TreePersonSearchDesktopProps> = (
           }}
         >
           <TreePersonSearchListbox
-            listboxId={listboxId}
             query={query}
             candidates={candidates}
-            clampedActiveIdx={clampedActiveIdx}
-            onSetActiveIdx={onSetActiveIdx}
-            onSelectCandidate={onCommitSelection}
+            activeIndex={activeIndex}
+            getListboxProps={getListboxProps}
+            getOptionProps={getOptionProps}
           />
         </div>
       )}
@@ -251,22 +214,18 @@ export const TreePersonSearchDesktop: React.FC<TreePersonSearchDesktopProps> = (
   );
 };
 
-export interface TreePersonSearchMobileProps {
+export interface TreePersonSearchMobileProps extends TreeSearchComboboxBindings {
   readonly inputId: string;
   readonly listboxId: string;
   readonly mobileOpen: boolean;
   readonly mobileInputRef: React.RefObject<HTMLInputElement | null>;
   readonly mobilePopoverRef: React.RefObject<HTMLDivElement | null>;
   readonly query: string;
-  readonly activeOptionId: string | undefined;
   readonly candidates: readonly TreeSearchCandidate[];
-  readonly clampedActiveIdx: number;
+  readonly activeIndex: number;
   readonly onToggleMobileOpen: () => void;
   readonly onCloseMobile: () => void;
   readonly onQueryChange: (nextQuery: string) => void;
-  readonly onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
-  readonly onSetActiveIdx: (idx: number) => void;
-  readonly onCommitSelection: (person: Person) => void;
 }
 
 export const TreePersonSearchMobile: React.FC<TreePersonSearchMobileProps> = ({
@@ -276,15 +235,14 @@ export const TreePersonSearchMobile: React.FC<TreePersonSearchMobileProps> = ({
   mobileInputRef,
   mobilePopoverRef,
   query,
-  activeOptionId,
   candidates,
-  clampedActiveIdx,
+  activeIndex,
+  getInputProps,
+  getListboxProps,
+  getOptionProps,
   onToggleMobileOpen,
   onCloseMobile,
   onQueryChange,
-  onKeyDown,
-  onSetActiveIdx,
-  onCommitSelection,
 }) => {
   const statusAnnouncement = useTreeSearchAnnouncement(mobileOpen, query, candidates.length);
 
@@ -318,22 +276,18 @@ export const TreePersonSearchMobile: React.FC<TreePersonSearchMobileProps> = ({
             </label>
             <input
               ref={mobileInputRef}
-              id={`${inputId}-mobile`}
-              type="search"
-              role="combobox"
-              className={cx(treeToolbarStyles, 'tree-search-mobile-input')}
-              placeholder="Find person by name or year…"
-              value={query}
-              spellCheck={false}
-              autoComplete="off"
-              aria-autocomplete="list"
-              aria-expanded={true}
-              aria-controls={listboxId}
-              aria-activedescendant={activeOptionId}
-              onChange={(e) => {
-                onQueryChange(e.target.value);
-              }}
-              onKeyDown={onKeyDown}
+              {...getInputProps({
+                id: `${inputId}-mobile`,
+                type: 'search',
+                className: cx(treeToolbarStyles, 'tree-search-mobile-input'),
+                placeholder: 'Find person by name or year…',
+                value: query,
+                spellCheck: false,
+                autoComplete: 'off',
+                onChange: (e) => {
+                  onQueryChange(e.target.value);
+                },
+              })}
             />
             <button
               type="button"
@@ -347,12 +301,11 @@ export const TreePersonSearchMobile: React.FC<TreePersonSearchMobileProps> = ({
             </button>
           </div>
           <TreePersonSearchListbox
-            listboxId={listboxId}
             query={query}
             candidates={candidates}
-            clampedActiveIdx={clampedActiveIdx}
-            onSetActiveIdx={onSetActiveIdx}
-            onSelectCandidate={onCommitSelection}
+            activeIndex={activeIndex}
+            getListboxProps={getListboxProps}
+            getOptionProps={getOptionProps}
           />
         </div>
       )}

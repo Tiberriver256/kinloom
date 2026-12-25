@@ -1,9 +1,9 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
+import { useComboboxListbox } from '../../hooks/useComboboxListbox.js';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
-import { searchNavNext, searchNavPrev, searchNavReset } from '../../lib/searchNavigation.js';
 import {
   buildAnchorDisplayLabels,
   buildDepthOptions,
@@ -23,45 +23,8 @@ export interface TreeAnchorPickerProps {
   readonly onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
-function handleAnchorPickerKeyDown(params: {
-  readonly e: React.KeyboardEvent<HTMLInputElement>;
-  readonly candidatesCount: number;
-  readonly activeCandidate: TreeSearchCandidate | undefined;
-  readonly query: string;
-  readonly setActiveIdx: React.Dispatch<React.SetStateAction<number>>;
-  readonly commitAnchor: (person: Person) => void;
-  readonly onQueryChange: (nextQuery: string) => void;
-  readonly onCloseToTrigger: () => void;
-}): void {
-  const {
-    e,
-    candidatesCount,
-    activeCandidate,
-    query,
-    setActiveIdx,
-    commitAnchor,
-    onQueryChange,
-    onCloseToTrigger,
-  } = params;
-  if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    setActiveIdx((i) => searchNavNext(i, candidatesCount));
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    setActiveIdx((i) => searchNavPrev(i));
-  } else if (e.key === 'Enter' && activeCandidate) {
-    e.preventDefault();
-    commitAnchor(activeCandidate.person);
-  } else if (e.key === 'Escape') {
-    e.preventDefault();
-    e.stopPropagation();
-    if (query.length > 0) {
-      onQueryChange('');
-    } else {
-      onCloseToTrigger();
-    }
-  }
-}
+const getAnchorOptionId = (candidate: TreeSearchCandidate, _index: number, listboxId: string): string =>
+  `${listboxId}-opt-${candidate.person.id}`;
 
 export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   activeAnchor,
@@ -79,17 +42,10 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   const inputId = useId();
   const listboxId = useId();
   const [isOpen, setIsOpen] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [prevQuery, setPrevQuery] = useState(query);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-
-  if (query !== prevQuery) {
-    setPrevQuery(query);
-    setActiveIdx(searchNavReset());
-  }
 
   const setOpenState = useCallback(
     (nextOpen: boolean): void => {
@@ -98,13 +54,6 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
     },
     [onOpenChange]
   );
-
-  const clampedActiveIdx = useMemo(() => {
-    if (candidates.length === 0) {
-      return -1;
-    }
-    return Math.max(0, Math.min(activeIdx, candidates.length - 1));
-  }, [activeIdx, candidates.length]);
 
   const closeFromEffect = useEffectEvent((): void => {
     setOpenState(false);
@@ -140,38 +89,55 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
     };
   }, [isOpen]);
 
-  const activeCandidate = clampedActiveIdx >= 0 ? candidates[clampedActiveIdx] : undefined;
-  const activeOptionId = activeCandidate ? `${listboxId}-opt-${activeCandidate.person.id}` : undefined;
+  const commitAnchor = useCallback(
+    (person: Person): void => {
+      onSelectAnchor(person);
+      onQueryChange('');
+      setOpenState(false);
+      triggerRef.current?.focus();
+    },
+    [onQueryChange, onSelectAnchor, setOpenState]
+  );
 
-  const commitAnchor = (person: Person): void => {
-    onSelectAnchor(person);
-    onQueryChange('');
-    setOpenState(false);
-    triggerRef.current?.focus();
-  };
-
-  const commitReset = (): void => {
+  const commitReset = useCallback((): void => {
     onResetAnchor();
     onQueryChange('');
     setOpenState(false);
     triggerRef.current?.focus();
-  };
+  }, [onQueryChange, onResetAnchor, setOpenState]);
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
-    handleAnchorPickerKeyDown({
-      e,
-      candidatesCount: candidates.length,
-      activeCandidate,
-      query,
-      setActiveIdx,
-      commitAnchor,
-      onQueryChange,
-      onCloseToTrigger: () => {
+  const handleSelectCandidate = useCallback(
+    (candidate: TreeSearchCandidate): void => {
+      commitAnchor(candidate.person);
+    },
+    [commitAnchor]
+  );
+
+  const handleEscape = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>): void => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (query.length > 0) {
+        onQueryChange('');
+      } else {
         setOpenState(false);
         triggerRef.current?.focus();
-      },
-    });
-  };
+      }
+    },
+    [onQueryChange, query.length, setOpenState]
+  );
+
+  const combobox = useComboboxListbox({
+    items: candidates,
+    listboxId,
+    isOpen,
+    resetKey: query,
+    getOptionId: getAnchorOptionId,
+    onSelect: handleSelectCandidate,
+    onEscape: handleEscape,
+    closeOnTab: false,
+    closeOnBlur: false,
+  });
 
   const { hasCustomState, displayAnchorLabel, triggerAriaLabel } = buildAnchorDisplayLabels(
     activeAnchor,
@@ -230,20 +196,18 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
         <TreeAnchorPickerPopover
           popoverId={popoverId}
           inputId={inputId}
-          listboxId={listboxId}
           inputRef={inputRef}
           activeAnchor={activeAnchor}
           query={query}
           onQueryChange={onQueryChange}
-          onInputKeyDown={handleInputKeyDown}
-          activeOptionId={activeOptionId}
           maxGenerations={maxGenerations}
           depthOptions={depthOptions}
           onMaxGenerationsChange={onMaxGenerationsChange}
           candidates={candidates}
-          clampedActiveIdx={clampedActiveIdx}
-          onSetActiveIdx={setActiveIdx}
-          onCommitAnchor={commitAnchor}
+          activeIndex={combobox.activeIndex}
+          getInputProps={combobox.getInputProps}
+          getListboxProps={combobox.getListboxProps}
+          getOptionProps={combobox.getOptionProps}
           onCommitReset={commitReset}
         />
       )}

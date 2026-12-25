@@ -1,11 +1,13 @@
 import type { ArchiveSearchResult, SearchResultKind } from '@kinloom/core';
 import type React from 'react';
+import type { UseComboboxListboxResult } from '../../hooks/useComboboxListbox.js';
 import { cx } from '../../lib/cx.js';
 import type {
   SearchPreviewSlip as SearchPreviewSlipData,
   SearchShortcutAction,
 } from '../../lib/searchPreview.js';
 import { KINLOOM_VOCABULARY, SEARCH_KIND_LABELS } from '../../lib/vocabulary.js';
+import { ComboboxOption } from '../atoms/ComboboxOption.js';
 import { PersonPortrait } from '../atoms/PersonPortrait.js';
 import searchModalStyles from '../GlobalSearchModal.module.css';
 import { normalizeEllipsis, renderHighlightedText } from './searchModalHelpers.js';
@@ -143,6 +145,8 @@ export const SearchResultsSplitPane: React.FC<{
   readonly previewSlip: SearchPreviewSlipData | null;
   readonly baseUrl: string;
   readonly singleKeyShortcutsEnabled?: boolean;
+  readonly getListboxProps?: UseComboboxListboxResult<ArchiveSearchResult>['getListboxProps'] | undefined;
+  readonly getOptionProps?: UseComboboxListboxResult<ArchiveSearchResult>['getOptionProps'] | undefined;
   readonly onHoverIndex: (idx: number) => void;
   readonly onActivateResult: (item: ArchiveSearchResult) => void;
   readonly onActivateAction: (action: SearchShortcutAction) => void;
@@ -155,19 +159,27 @@ export const SearchResultsSplitPane: React.FC<{
   previewSlip,
   baseUrl,
   singleKeyShortcutsEnabled = true,
+  getListboxProps,
+  getOptionProps,
   onHoverIndex,
   onActivateResult,
   onActivateAction,
 }) => {
   const markClass = cx(searchModalStyles, 'global-search-mark');
+  const listboxProps = getListboxProps
+    ? getListboxProps({
+        'aria-label': 'Search results',
+        className: cx(searchModalStyles, 'global-search-groups'),
+      })
+    : {
+        id: listboxId,
+        role: 'listbox' as const,
+        'aria-label': 'Search results',
+        className: cx(searchModalStyles, 'global-search-groups'),
+      };
   return (
     <div className={cx(searchModalStyles, 'global-search-split')}>
-      <div
-        id={listboxId}
-        role="listbox"
-        aria-label="Search results"
-        className={cx(searchModalStyles, 'global-search-groups')}
-      >
+      <div {...listboxProps}>
         {grouped.map((group) => {
           const groupTitleId = `${listboxId}-group-${group.kind}`;
           return (
@@ -187,21 +199,25 @@ export const SearchResultsSplitPane: React.FC<{
               {group.items.map((item) => {
                 const flatIdx = results.indexOf(item);
                 const isActive = flatIdx === activeIdx;
+                const optionClassName = cx(
+                  searchModalStyles,
+                  `global-search-item ${isActive ? 'active' : ''}`
+                );
+                const optionProps = getOptionProps
+                  ? getOptionProps(item, flatIdx, { className: optionClassName })
+                  : {
+                      id: `${listboxId}-option-${flatIdx}`,
+                      isActive,
+                      className: optionClassName,
+                      onActivate: () => {
+                        onHoverIndex(flatIdx);
+                      },
+                      onSelect: () => {
+                        onActivateResult(item);
+                      },
+                    };
                 return (
-                  <button
-                    key={item.id}
-                    id={`${listboxId}-option-${flatIdx}`}
-                    role="option"
-                    aria-selected={isActive}
-                    type="button"
-                    className={cx(searchModalStyles, `global-search-item ${isActive ? 'active' : ''}`)}
-                    onMouseEnter={() => {
-                      onHoverIndex(flatIdx);
-                    }}
-                    onClick={() => {
-                      onActivateResult(item);
-                    }}
-                  >
+                  <ComboboxOption key={item.id} {...optionProps}>
                     <div className={cx(searchModalStyles, 'global-search-item-title')}>
                       {renderHighlightedText(item.title, query, markClass)}
                     </div>
@@ -213,7 +229,7 @@ export const SearchResultsSplitPane: React.FC<{
                         {renderHighlightedText(item.snippet, query, markClass)}
                       </div>
                     )}
-                  </button>
+                  </ComboboxOption>
                 );
               })}
             </div>

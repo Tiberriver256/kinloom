@@ -1,10 +1,12 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
+import type { UseComboboxListboxResult } from '../../hooks/useComboboxListbox.js';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { formatTreeCardName } from '../../lib/treeNodeDisplay.js';
 import { TREE_GENERATION_DEPTH_OPTIONS } from '../../pages/tree/treePageHelpers.js';
+import { ComboboxOption } from '../atoms/ComboboxOption.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../StatusAnnouncer.js';
 import { formatTreeSearchStatusMessage } from './TreePersonSearchParts.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
@@ -55,13 +57,10 @@ export function buildAnchorCandidateMeta(candidate: TreeSearchCandidate, isCurre
   return metaBits.join(' · ');
 }
 
-function isFinePointerHover(): boolean {
-  return (
-    typeof window === 'undefined' ||
-    typeof window.matchMedia !== 'function' ||
-    window.matchMedia('(hover: hover) and (pointer: fine)').matches
-  );
-}
+type AnchorComboboxBindings = Pick<
+  UseComboboxListboxResult<TreeSearchCandidate>,
+  'getInputProps' | 'getListboxProps' | 'getOptionProps'
+>;
 
 interface TreeAnchorDepthRowProps {
   readonly maxGenerations: number | null;
@@ -111,89 +110,63 @@ const TreeAnchorDepthRow: React.FC<TreeAnchorDepthRowProps> = ({
 interface TreeAnchorCandidateOptionProps {
   readonly candidate: TreeSearchCandidate;
   readonly idx: number;
-  readonly listboxId: string;
   readonly isActive: boolean;
   readonly isCurrentAnchor: boolean;
-  readonly onSetActiveIdx: (idx: number) => void;
-  readonly onSelect: (person: Person) => void;
+  readonly getOptionProps: AnchorComboboxBindings['getOptionProps'];
 }
 
 const TreeAnchorCandidateOption: React.FC<TreeAnchorCandidateOptionProps> = ({
   candidate,
   idx,
-  listboxId,
   isActive,
   isCurrentAnchor,
-  onSetActiveIdx,
-  onSelect,
+  getOptionProps,
 }) => {
   const metaText = buildAnchorCandidateMeta(candidate, isCurrentAnchor);
   const optionClass = `tree-search-option${isActive ? ' is-active' : ''}${isCurrentAnchor ? ' is-current-anchor' : ''}`;
 
   return (
-    <button
-      id={`${listboxId}-opt-${candidate.person.id}`}
-      type="button"
-      role="option"
-      aria-selected={isActive}
-      className={cx(treeToolbarStyles, optionClass)}
-      onPointerEnter={(e) => {
-        if (e.pointerType === 'mouse') {
-          onSetActiveIdx(idx);
-        }
-      }}
-      onMouseEnter={() => {
-        if (isFinePointerHover()) {
-          onSetActiveIdx(idx);
-        }
-      }}
-      onClick={() => {
-        onSelect(candidate.person);
-      }}
+    <ComboboxOption
+      {...getOptionProps(candidate, idx, {
+        className: cx(treeToolbarStyles, optionClass),
+      })}
     >
       <span className={cx(treeToolbarStyles, 'tree-search-option-name')}>{candidate.person.full_name}</span>
       <span className={cx(treeToolbarStyles, 'tree-search-option-meta')}>{metaText}</span>
-    </button>
+    </ComboboxOption>
   );
 };
 
-export interface TreeAnchorPickerPopoverProps {
+export interface TreeAnchorPickerPopoverProps extends AnchorComboboxBindings {
   readonly popoverId: string;
   readonly inputId: string;
-  readonly listboxId: string;
   readonly inputRef: React.RefObject<HTMLInputElement | null>;
   readonly activeAnchor: Person | null;
   readonly query: string;
   readonly onQueryChange: (nextQuery: string) => void;
-  readonly onInputKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
-  readonly activeOptionId: string | undefined;
   readonly maxGenerations: number | null;
   readonly depthOptions: readonly number[];
   readonly onMaxGenerationsChange?: ((nextDepth: number | null) => void) | undefined;
   readonly candidates: readonly TreeSearchCandidate[];
-  readonly clampedActiveIdx: number;
-  readonly onSetActiveIdx: (idx: number) => void;
-  readonly onCommitAnchor: (person: Person) => void;
+  readonly activeIndex: number;
   readonly onCommitReset: () => void;
 }
 
 export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = ({
   popoverId,
   inputId,
-  listboxId,
   inputRef,
   activeAnchor,
   query,
   onQueryChange,
-  onInputKeyDown,
-  activeOptionId,
   maxGenerations,
   depthOptions,
   onMaxGenerationsChange,
   candidates,
-  clampedActiveIdx,
-  onSetActiveIdx,
-  onCommitAnchor,
+  activeIndex,
+  getInputProps,
+  getListboxProps,
+  getOptionProps,
   onCommitReset,
 }) => {
   const {
@@ -236,22 +209,18 @@ export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = (
         </label>
         <input
           ref={inputRef}
-          id={inputId}
-          type="search"
-          role="combobox"
-          className={cx(treeToolbarStyles, 'tree-anchor-search-input')}
-          placeholder="Center fan chart on…"
-          value={query}
-          spellCheck={false}
-          autoComplete="off"
-          aria-autocomplete="list"
-          aria-expanded={true}
-          aria-controls={listboxId}
-          aria-activedescendant={activeOptionId}
-          onChange={(e) => {
-            onQueryChange(e.target.value);
-          }}
-          onKeyDown={onInputKeyDown}
+          {...getInputProps({
+            id: inputId,
+            type: 'search',
+            className: cx(treeToolbarStyles, 'tree-anchor-search-input'),
+            placeholder: 'Center fan chart on…',
+            value: query,
+            spellCheck: false,
+            autoComplete: 'off',
+            onChange: (e) => {
+              onQueryChange(e.target.value);
+            },
+          })}
         />
 
         {onMaxGenerationsChange && (
@@ -274,10 +243,10 @@ export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = (
       </div>
 
       <div
-        id={listboxId}
-        role="listbox"
-        aria-label="Focal person candidates"
-        className={cx(treeToolbarStyles, 'tree-search-listbox')}
+        {...getListboxProps({
+          'aria-label': 'Focal person candidates',
+          className: cx(treeToolbarStyles, 'tree-search-listbox'),
+        })}
       >
         {candidates.length === 0 ? (
           <div className={cx(treeToolbarStyles, 'tree-search-empty')}>
@@ -289,11 +258,9 @@ export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = (
               key={candidate.person.id}
               candidate={candidate}
               idx={idx}
-              listboxId={listboxId}
-              isActive={idx === clampedActiveIdx}
+              isActive={idx === activeIndex}
               isCurrentAnchor={activeAnchor?.id === candidate.person.id}
-              onSetActiveIdx={onSetActiveIdx}
-              onSelect={onCommitAnchor}
+              getOptionProps={getOptionProps}
             />
           ))
         )}

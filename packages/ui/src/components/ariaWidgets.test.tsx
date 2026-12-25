@@ -1756,25 +1756,53 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
   it('stays silent on initial mount and announces debounced tree search, anchor search, and KinshipLoomHeaderBar updates after interaction', async () => {
     vi.useFakeTimers();
     try {
+      const containerRef = createRef<HTMLDivElement>();
       const inputRef = createRef<HTMLInputElement>();
       const person = makeSyntheticPerson('p_sidney', 'Sidney Jones', 1862, 1938);
+      const stubCombobox = {
+        getInputProps: (overrides?: React.InputHTMLAttributes<HTMLInputElement>) => ({
+          ...overrides,
+          role: 'combobox' as const,
+          'aria-autocomplete': 'list' as const,
+          'aria-expanded': true,
+          'aria-controls': 'tree-search-lb',
+          'aria-activedescendant': undefined,
+          onKeyDown: vi.fn(),
+          onBlur: vi.fn(),
+        }),
+        getListboxProps: (overrides?: React.HTMLAttributes<HTMLDivElement>) => ({
+          ...overrides,
+          id: 'tree-search-lb',
+          role: 'listbox' as const,
+        }),
+        getOptionProps: (
+          item: { readonly person: { readonly id: string } },
+          _idx: number,
+          overrides?: React.ButtonHTMLAttributes<HTMLButtonElement>
+        ) => ({
+          ...overrides,
+          id: `tree-search-lb-opt-${item.person.id}`,
+          isActive: false,
+          onActivate: vi.fn(),
+          onSelect: vi.fn(),
+        }),
+      };
 
       // Mounting with a pre-populated query must stay silent even after debounce elapses
       const searchMount = await mount(
         <TreePersonSearchDesktop
           inputId="tree-search-in"
-          listboxId="tree-search-lb"
+          desktopContainerRef={containerRef}
           desktopInputRef={inputRef}
           query="initial"
           showDesktopDropdown={true}
-          activeOptionId={undefined}
           candidates={[]}
-          clampedActiveIdx={-1}
+          activeIndex={-1}
+          getInputProps={stubCombobox.getInputProps}
+          getListboxProps={stubCombobox.getListboxProps}
+          getOptionProps={stubCombobox.getOptionProps}
           onQueryChange={vi.fn()}
           onDesktopOpenChange={vi.fn()}
-          onKeyDown={vi.fn()}
-          onSetActiveIdx={vi.fn()}
-          onCommitSelection={vi.fn()}
         />
       );
 
@@ -1794,18 +1822,17 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
         await searchMount.rerender(
           <TreePersonSearchDesktop
             inputId="tree-search-in"
-            listboxId="tree-search-lb"
+            desktopContainerRef={containerRef}
             desktopInputRef={inputRef}
             query={nextQuery}
             showDesktopDropdown={true}
-            activeOptionId={undefined}
             candidates={[]}
-            clampedActiveIdx={-1}
+            activeIndex={-1}
+            getInputProps={stubCombobox.getInputProps}
+            getListboxProps={stubCombobox.getListboxProps}
+            getOptionProps={stubCombobox.getOptionProps}
             onQueryChange={vi.fn()}
             onDesktopOpenChange={vi.fn()}
-            onKeyDown={vi.fn()}
-            onSetActiveIdx={vi.fn()}
-            onCommitSelection={vi.fn()}
           />
         );
         await act(async () => {
@@ -1825,19 +1852,17 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
         <TreeAnchorPickerPopover
           popoverId="anchor-pop"
           inputId="anchor-in"
-          listboxId="anchor-lb"
           inputRef={anchorInputRef}
           activeAnchor={null}
           query="prefilled"
           onQueryChange={vi.fn()}
-          onInputKeyDown={vi.fn()}
-          activeOptionId={undefined}
           maxGenerations={null}
           depthOptions={[2, 3]}
           candidates={[]}
-          clampedActiveIdx={-1}
-          onSetActiveIdx={vi.fn()}
-          onCommitAnchor={vi.fn()}
+          activeIndex={-1}
+          getInputProps={stubCombobox.getInputProps}
+          getListboxProps={stubCombobox.getListboxProps}
+          getOptionProps={stubCombobox.getOptionProps}
           onCommitReset={vi.fn()}
         />
       );
@@ -1856,19 +1881,17 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
         <TreeAnchorPickerPopover
           popoverId="anchor-pop"
           inputId="anchor-in"
-          listboxId="anchor-lb"
           inputRef={anchorInputRef}
           activeAnchor={null}
           query="nobody"
           onQueryChange={vi.fn()}
-          onInputKeyDown={vi.fn()}
-          activeOptionId={undefined}
           maxGenerations={null}
           depthOptions={[2, 3]}
           candidates={[]}
-          clampedActiveIdx={-1}
-          onSetActiveIdx={vi.fn()}
-          onCommitAnchor={vi.fn()}
+          activeIndex={-1}
+          getInputProps={stubCombobox.getInputProps}
+          getListboxProps={stubCombobox.getListboxProps}
+          getOptionProps={stubCombobox.getOptionProps}
           onCommitReset={vi.fn()}
         />
       );

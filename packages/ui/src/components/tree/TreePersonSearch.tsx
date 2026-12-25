@@ -1,8 +1,8 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useComboboxListbox } from '../../hooks/useComboboxListbox.js';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
-import { searchNavNext, searchNavPrev, searchNavReset } from '../../lib/searchNavigation.js';
 import { TreePersonSearchDesktop, TreePersonSearchMobile } from './TreePersonSearchParts.js';
 
 export interface TreePersonSearchProps {
@@ -15,60 +15,8 @@ export interface TreePersonSearchProps {
   readonly onDesktopOpenChange?: ((open: boolean) => void) | undefined;
 }
 
-function handlePersonSearchKeyDown(params: {
-  readonly e: React.KeyboardEvent<HTMLInputElement>;
-  readonly isOpen: boolean;
-  readonly mobileOpen: boolean;
-  readonly candidatesCount: number;
-  readonly activeCandidate: TreeSearchCandidate | undefined;
-  readonly query: string;
-  readonly updateDesktopOpen: (nextOpen: boolean) => void;
-  readonly onMobileOpenChange: (open: boolean) => void;
-  readonly setActiveIdx: React.Dispatch<React.SetStateAction<number>>;
-  readonly commitSelection: (person: Person) => void;
-  readonly onQueryChange: (nextQuery: string) => void;
-}): void {
-  const {
-    e,
-    isOpen,
-    mobileOpen,
-    candidatesCount,
-    activeCandidate,
-    query,
-    updateDesktopOpen,
-    onMobileOpenChange,
-    setActiveIdx,
-    commitSelection,
-    onQueryChange,
-  } = params;
-
-  if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    if (!isOpen && !mobileOpen) {
-      updateDesktopOpen(true);
-    }
-    setActiveIdx((i) => searchNavNext(i, candidatesCount));
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    if (!isOpen && !mobileOpen) {
-      updateDesktopOpen(true);
-    }
-    setActiveIdx((i) => searchNavPrev(i));
-  } else if (e.key === 'Enter' && activeCandidate) {
-    e.preventDefault();
-    commitSelection(activeCandidate.person);
-  } else if (e.key === 'Escape') {
-    e.preventDefault();
-    e.stopPropagation();
-    if (query.length > 0) {
-      onQueryChange('');
-    } else {
-      updateDesktopOpen(false);
-      onMobileOpenChange(false);
-      e.currentTarget.blur();
-    }
-  }
-}
+const getTreeSearchOptionId = (candidate: TreeSearchCandidate, _index: number, listboxId: string): string =>
+  `${listboxId}-opt-${candidate.person.id}`;
 
 export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
   query,
@@ -82,23 +30,10 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
   const inputId = useId();
   const listboxId = useId();
   const [isOpen, setIsOpen] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [prevQuery, setPrevQuery] = useState(query);
+  const desktopContainerRef = useRef<HTMLDivElement | null>(null);
   const desktopInputRef = useRef<HTMLInputElement | null>(null);
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
   const mobilePopoverRef = useRef<HTMLDivElement | null>(null);
-
-  if (query !== prevQuery) {
-    setPrevQuery(query);
-    setActiveIdx(searchNavReset());
-  }
-
-  const clampedActiveIdx = useMemo(() => {
-    if (candidates.length === 0) {
-      return -1;
-    }
-    return Math.max(0, Math.min(activeIdx, candidates.length - 1));
-  }, [activeIdx, candidates.length]);
 
   useEffect(() => {
     if (!mobileOpen) {
@@ -122,55 +57,91 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
 
   const showDesktopDropdown = isOpen && !mobileOpen;
 
-  const updateDesktopOpen = (nextOpen: boolean): void => {
-    setIsOpen(nextOpen);
-    onDesktopOpenChange?.(nextOpen && !mobileOpen);
-  };
+  const updateDesktopOpen = useCallback(
+    (nextOpen: boolean): void => {
+      setIsOpen(nextOpen);
+      onDesktopOpenChange?.(nextOpen && !mobileOpen);
+    },
+    [mobileOpen, onDesktopOpenChange]
+  );
 
-  const activeCandidate = clampedActiveIdx >= 0 ? candidates[clampedActiveIdx] : undefined;
-  const activeOptionId = activeCandidate ? `${listboxId}-opt-${activeCandidate.person.id}` : undefined;
+  const commitSelection = useCallback(
+    (person: Person): void => {
+      onSelectCandidate(person);
+      onQueryChange('');
+      updateDesktopOpen(false);
+      onMobileOpenChange(false);
+      desktopInputRef.current?.blur();
+      mobileInputRef.current?.blur();
+    },
+    [onMobileOpenChange, onQueryChange, onSelectCandidate, updateDesktopOpen]
+  );
 
-  const commitSelection = (person: Person): void => {
-    onSelectCandidate(person);
-    onQueryChange('');
-    updateDesktopOpen(false);
-    onMobileOpenChange(false);
-    desktopInputRef.current?.blur();
-    mobileInputRef.current?.blur();
-  };
+  const handleSelectCandidate = useCallback(
+    (candidate: TreeSearchCandidate): void => {
+      commitSelection(candidate.person);
+    },
+    [commitSelection]
+  );
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
-    handlePersonSearchKeyDown({
-      e,
-      isOpen,
-      mobileOpen,
-      candidatesCount: candidates.length,
-      activeCandidate,
-      query,
-      updateDesktopOpen,
-      onMobileOpenChange,
-      setActiveIdx,
-      commitSelection,
-      onQueryChange,
-    });
-  };
+  const handleEscape = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>): void => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (query.length > 0) {
+        onQueryChange('');
+      } else {
+        updateDesktopOpen(false);
+        onMobileOpenChange(false);
+        e.currentTarget.blur();
+      }
+    },
+    [onMobileOpenChange, onQueryChange, query.length, updateDesktopOpen]
+  );
+
+  const desktopCombobox = useComboboxListbox({
+    items: candidates,
+    listboxId,
+    isOpen: showDesktopDropdown,
+    resetKey: query,
+    getOptionId: getTreeSearchOptionId,
+    onSelect: handleSelectCandidate,
+    onOpenChange: updateDesktopOpen,
+    onEscape: handleEscape,
+    closeOnTab: true,
+    openOnArrowKey: true,
+    closeOnBlur: true,
+    containerRef: desktopContainerRef,
+  });
+
+  const mobileCombobox = useComboboxListbox({
+    items: candidates,
+    listboxId,
+    isOpen: mobileOpen,
+    resetKey: query,
+    getOptionId: getTreeSearchOptionId,
+    onSelect: handleSelectCandidate,
+    onEscape: handleEscape,
+    closeOnTab: false,
+    openOnArrowKey: false,
+    closeOnBlur: false,
+  });
 
   return (
     <>
       <TreePersonSearchDesktop
         inputId={inputId}
-        listboxId={listboxId}
+        desktopContainerRef={desktopContainerRef}
         desktopInputRef={desktopInputRef}
         query={query}
         showDesktopDropdown={showDesktopDropdown}
-        activeOptionId={activeOptionId}
         candidates={candidates}
-        clampedActiveIdx={clampedActiveIdx}
+        activeIndex={desktopCombobox.activeIndex}
+        getInputProps={desktopCombobox.getInputProps}
+        getListboxProps={desktopCombobox.getListboxProps}
+        getOptionProps={desktopCombobox.getOptionProps}
         onQueryChange={onQueryChange}
         onDesktopOpenChange={updateDesktopOpen}
-        onKeyDown={handleKeyDown}
-        onSetActiveIdx={setActiveIdx}
-        onCommitSelection={commitSelection}
       />
       <TreePersonSearchMobile
         inputId={inputId}
@@ -179,9 +150,11 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
         mobileInputRef={mobileInputRef}
         mobilePopoverRef={mobilePopoverRef}
         query={query}
-        activeOptionId={activeOptionId}
         candidates={candidates}
-        clampedActiveIdx={clampedActiveIdx}
+        activeIndex={mobileCombobox.activeIndex}
+        getInputProps={mobileCombobox.getInputProps}
+        getListboxProps={mobileCombobox.getListboxProps}
+        getOptionProps={mobileCombobox.getOptionProps}
         onToggleMobileOpen={() => {
           const nextMobileOpen = !mobileOpen;
           if (nextMobileOpen && isOpen) {
@@ -195,9 +168,6 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
           onQueryChange('');
         }}
         onQueryChange={onQueryChange}
-        onKeyDown={handleKeyDown}
-        onSetActiveIdx={setActiveIdx}
-        onCommitSelection={commitSelection}
       />
     </>
   );

@@ -214,7 +214,7 @@ describe('Issue #67: A11y hardening, keycaps, pedigree roll focus, and sticky fo
 
     const input = container.querySelector('input[role="combobox"]') as HTMLInputElement | null;
     expect(input).not.toBeNull();
-    expect(input?.getAttribute('aria-controls')).toBeTruthy();
+    expect(input?.getAttribute('aria-controls')).toBeNull();
     expect(container.querySelector('kbd')?.textContent).toBe('Esc');
 
     // Type a query and verify listbox, option, activedescendant, live region, and <mark> highlighting
