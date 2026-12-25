@@ -185,6 +185,104 @@ function deriveShareInviteCapabilities(params: {
   return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey };
 }
 
+function resolveAudioTimestampTarget(
+  mode: 'archive' | 'page',
+  targetPath: string | undefined,
+  includeTimestamp: boolean
+): {
+  readonly showTimestampToggle: boolean;
+  readonly timestampSeconds: number;
+  readonly toggledTargetPath: string | undefined;
+} {
+  const rawTargetPath =
+    mode === 'page'
+      ? (targetPath ??
+        (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : undefined))
+      : undefined;
+  const audioTimestampInfo = parseAudioTimestampFromPath(rawTargetPath);
+  const showTimestampToggle =
+    mode === 'page' && audioTimestampInfo.hasAudio && audioTimestampInfo.timestampSeconds > 0;
+  const toggledTargetPath = showTimestampToggle
+    ? applyAudioTimestampToggle(rawTargetPath, includeTimestamp)
+    : rawTargetPath;
+  return {
+    showTimestampToggle,
+    timestampSeconds: audioTimestampInfo.timestampSeconds,
+    toggledTargetPath,
+  };
+}
+
+const ShareSubjectPreview: React.FC<{
+  readonly isLiving: boolean;
+  readonly audioPreview?: ShareAudioPreview | undefined;
+  readonly modalSubject?: string | null | undefined;
+}> = ({ isLiving, audioPreview, modalSubject }) => {
+  if (!isLiving && audioPreview) {
+    return (
+      <div className={cx(styles, 'share-audio-preview')} data-testid="share-audio-preview">
+        <div className={cx(styles, 'share-audio-preview-main')}>
+          {audioPreview.artworkUrl && (
+            <img
+              src={audioPreview.artworkUrl}
+              alt=""
+              aria-hidden="true"
+              className={cx(styles, 'share-audio-preview-art')}
+            />
+          )}
+          <div className={cx(styles, 'share-audio-preview-text')}>
+            <p className={cx(styles, 'share-audio-preview-title')}>{audioPreview.title}</p>
+            {audioPreview.subtitle && (
+              <p className={cx(styles, 'share-audio-preview-subtitle')}>{audioPreview.subtitle}</p>
+            )}
+          </div>
+        </div>
+        {audioPreview.durationSeconds != null && audioPreview.durationSeconds > 0 && (
+          <span className={cx(styles, 'share-audio-preview-duration')}>
+            {formatDurationSeconds(audioPreview.durationSeconds)}
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (!modalSubject) {
+    return null;
+  }
+  return (
+    <p className={cx(styles, 'share-subject')} data-testid="share-modal-subject" title={modalSubject}>
+      {modalSubject}
+    </p>
+  );
+};
+
+const ShareTimestampToggleRow: React.FC<{
+  readonly timestampSeconds: number;
+  readonly includeTimestamp: boolean;
+  readonly showPreviewCardHint: boolean;
+  readonly onToggle: (checked: boolean) => void;
+}> = ({ timestampSeconds, includeTimestamp, showPreviewCardHint, onToggle }) => {
+  const timestampToggleId = useId();
+  return (
+    <div className={cx(styles, 'share-timestamp-row')}>
+      <label htmlFor={timestampToggleId} className={cx(styles, 'share-timestamp-label')}>
+        <input
+          id={timestampToggleId}
+          type="checkbox"
+          checked={includeTimestamp}
+          data-testid="share-audio-timestamp-toggle"
+          className={cx(styles, 'share-timestamp-checkbox')}
+          onChange={(e) => {
+            onToggle(e.currentTarget.checked);
+          }}
+        />
+        <span>Start at current time ({formatDurationSeconds(timestampSeconds) ?? '0:00'})</span>
+      </label>
+      {showPreviewCardHint && (
+        <span className={cx(styles, 'share-preview-card-hint')}>Includes episode preview card</span>
+      )}
+    </div>
+  );
+};
+
 const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
@@ -198,19 +296,12 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
 }) => {
   const { siteConfig, baseUrl, bundle, session, capabilities, dataSource } = useArchiveData();
   const titleId = useId();
-  const timestampToggleId = useId();
   const [includeTimestamp, setIncludeTimestamp] = useState(true);
-  const rawTargetPath =
-    mode === 'page'
-      ? (targetPath ??
-        (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : undefined))
-      : undefined;
-  const audioTimestampInfo = parseAudioTimestampFromPath(rawTargetPath);
-  const showTimestampToggle =
-    mode === 'page' && audioTimestampInfo.hasAudio && audioTimestampInfo.timestampSeconds > 0;
-  const toggledTargetPath = showTimestampToggle
-    ? applyAudioTimestampToggle(rawTargetPath, includeTimestamp)
-    : rawTargetPath;
+  const { showTimestampToggle, timestampSeconds, toggledTargetPath } = resolveAudioTimestampTarget(
+    mode,
+    targetPath,
+    includeTimestamp
+  );
 
   const { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey } =
     deriveShareInviteCapabilities({
@@ -265,6 +356,11 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     url: vm.effectiveUrl,
   });
 
+  const copyMessageFeedback =
+    isPrivate && !vm.includeInvite
+      ? 'Message copied — paste into email or text.'
+      : 'Invite message copied — paste into email or text.';
+
   const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
       <button
@@ -299,63 +395,19 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
 
         <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>
 
-        {!isLiving && audioPreview ? (
-          <div className={cx(styles, 'share-audio-preview')} data-testid="share-audio-preview">
-            <div className={cx(styles, 'share-audio-preview-main')}>
-              {audioPreview.artworkUrl && (
-                <img
-                  src={audioPreview.artworkUrl}
-                  alt=""
-                  aria-hidden="true"
-                  className={cx(styles, 'share-audio-preview-art')}
-                />
-              )}
-              <div className={cx(styles, 'share-audio-preview-text')}>
-                <p className={cx(styles, 'share-audio-preview-title')}>{audioPreview.title}</p>
-                {audioPreview.subtitle && (
-                  <p className={cx(styles, 'share-audio-preview-subtitle')}>{audioPreview.subtitle}</p>
-                )}
-              </div>
-            </div>
-            {audioPreview.durationSeconds != null && audioPreview.durationSeconds > 0 && (
-              <span className={cx(styles, 'share-audio-preview-duration')}>
-                {formatDurationSeconds(audioPreview.durationSeconds)}
-              </span>
-            )}
-          </div>
-        ) : (
-          copy.modalSubject && (
-            <p
-              className={cx(styles, 'share-subject')}
-              data-testid="share-modal-subject"
-              title={copy.modalSubject}
-            >
-              {copy.modalSubject}
-            </p>
-          )
-        )}
+        <ShareSubjectPreview
+          isLiving={isLiving}
+          audioPreview={audioPreview}
+          modalSubject={copy.modalSubject}
+        />
 
         {showTimestampToggle && (
-          <div className={cx(styles, 'share-timestamp-row')}>
-            <label htmlFor={timestampToggleId} className={cx(styles, 'share-timestamp-label')}>
-              <input
-                id={timestampToggleId}
-                type="checkbox"
-                checked={includeTimestamp}
-                data-testid="share-audio-timestamp-toggle"
-                className={cx(styles, 'share-timestamp-checkbox')}
-                onChange={(e) => {
-                  setIncludeTimestamp(e.currentTarget.checked);
-                }}
-              />
-              <span>
-                Start at current time ({formatDurationSeconds(audioTimestampInfo.timestampSeconds) ?? '0:00'})
-              </span>
-            </label>
-            {!isLiving && canMintOgPreviewKey && (
-              <span className={cx(styles, 'share-preview-card-hint')}>Includes episode preview card</span>
-            )}
-          </div>
+          <ShareTimestampToggleRow
+            timestampSeconds={timestampSeconds}
+            includeTimestamp={includeTimestamp}
+            showPreviewCardHint={!isLiving && canMintOgPreviewKey}
+            onToggle={setIncludeTimestamp}
+          />
         )}
 
         {vm.showAccountRequiredNotice && (
@@ -424,14 +476,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
             );
           }}
           onCopyMessage={() => {
-            void state.handleCopy(
-              vm.linkReady,
-              copy.messageText,
-              isPrivate && !vm.includeInvite
-                ? 'Message copied — paste into email or text.'
-                : 'Invite message copied — paste into email or text.',
-              'message'
-            );
+            void state.handleCopy(vm.linkReady, copy.messageText, copyMessageFeedback, 'message');
           }}
         />
 
