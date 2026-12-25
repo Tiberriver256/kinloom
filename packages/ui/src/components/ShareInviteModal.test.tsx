@@ -1492,10 +1492,15 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(isOgPreviewablePath('/time?year=1920')).toBe(true);
     expect(isOgPreviewablePath('/evidence')).toBe(true);
     expect(isOgPreviewablePath('/evidence?tab=photos')).toBe(true);
+    expect(isOgPreviewablePath('/evidence/src_census_1850')).toBe(true);
+    expect(isOgPreviewablePath('/evidence/src_census_1850?page=2')).toBe(true);
+    expect(isOgPreviewablePath('/evidence/src%3Acensus%3A1850/?page=3&q=alder')).toBe(true);
     expect(isOgPreviewablePath('/places')).toBe(true);
     expect(isOgPreviewablePath('/')).toBe(false);
     expect(isOgPreviewablePath('/unknown')).toBe(false);
     expect(isOgPreviewablePath('/person/a/b')).toBe(false);
+    expect(isOgPreviewablePath('/evidence/a/b')).toBe(false);
+    expect(isOgPreviewablePath('/evidence/..')).toBe(false);
     expect(isOgPreviewablePath('//person/arthur-alder')).toBe(false);
     expect(isOgPreviewablePath('/person//arthur-alder')).toBe(false);
     expect(isOgPreviewablePath('/recipes/..')).toBe(false);
@@ -1508,6 +1513,62 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       `/person/arthur-alder?og=${signedOgKey}`
     );
     expect(appendOgPreviewKey('/person/arthur-alder', null)).toBe('/person/arthur-alder');
+
+    // 6. Private-archive reading document /evidence/<sourceId>?page=2 mints a signed ?og= preview key
+    const readingOgMint = vi.fn(async () => ({ key: signedOgKey, query_param: 'og' as const }));
+    clipboardSpy.mockClear();
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/evidence/src_census_1850?page=2']}>
+          <ArchiveProvider
+            key="private-evidence-reading-og"
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              mintOgPreviewKey: readingOgMint,
+            }}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'alex@example.com',
+              displayName: 'Alex Garcia',
+              role: 'viewer',
+            }}
+            capabilities={{
+              canEdit: false,
+              canUploadMedia: false,
+              hasRevisionHistory: false,
+              hasTalk: false,
+              canManageSite: false,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/evidence/src_census_1850?page=2"
+              pageTitle="1850 U.S. Federal Census"
+              isLiving={false}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(readingOgMint).toHaveBeenCalledWith(
+      { path: '/evidence/src_census_1850?page=2' },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]')?.click();
+      expect(clipboardSpy).toHaveBeenCalledWith(
+        `${origin}/evidence/src_census_1850?page=2&og=${signedOgKey}`
+      );
+      await Promise.resolve();
+    });
   });
 
   it('returns honest account-required copy when private without an invite and preserves living-person redaction', () => {

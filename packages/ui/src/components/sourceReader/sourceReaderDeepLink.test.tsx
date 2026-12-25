@@ -290,6 +290,11 @@ describe('SourceReaderDrawer URL deep links and toolbar share actions', () => {
     const dialog = await waitForSelector<HTMLDialogElement>(container, 'dialog[open]');
     expect(dialog).not.toBeNull();
     expect(container.textContent).not.toContain('Page not found');
+    expect(document.title).toContain('Evidence');
+    const primaryEvidenceLink = container.querySelector<HTMLAnchorElement>(
+      'nav[aria-label="Primary"] a[href="/evidence"]'
+    );
+    expect(primaryEvidenceLink?.getAttribute('aria-current')).toBe('page');
     expect(dialog?.textContent).toContain('1850 U.S. Federal Census — Springfield');
     expect(dialog?.textContent).toContain('Enumerator notes mentioning');
 

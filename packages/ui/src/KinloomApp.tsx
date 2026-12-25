@@ -217,6 +217,7 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
   { path: '/map', pageTitle: KINLOOM_VOCABULARY.map.title },
   { path: '/kinship', pageTitle: KINLOOM_VOCABULARY.kinship.heading },
   { path: '/evidence', pageTitle: KINLOOM_VOCABULARY.evidence.heading },
+  { path: '/evidence/:sourceId', pageTitle: KINLOOM_VOCABULARY.evidence.heading },
   { path: '/changes', pageTitle: KINLOOM_VOCABULARY.nav.recentChanges },
   { path: '/research', pageTitle: KINLOOM_VOCABULARY.nav.researchQueue },
   { path: '/admin', pageTitle: KINLOOM_VOCABULARY.nav.siteSettings },

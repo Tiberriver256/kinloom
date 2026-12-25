@@ -393,6 +393,11 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       label: 'Evidence',
       inDesktopAccountMenu: false,
     });
+    expect(resolveOverflowNavSection('/evidence/src_census_1850', pluginRoutes)).toEqual({
+      id: 'evidence',
+      label: 'Evidence',
+      inDesktopAccountMenu: false,
+    });
     expect(resolveOverflowNavSection('/kinship', pluginRoutes)).toEqual({
       id: 'kinship',
       label: 'Kinship',
@@ -632,6 +637,34 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       expect(moreMenu?.textContent).not.toContain('Evidence');
       expect(moreMenu?.textContent).toContain('Kinship');
       unmount();
+
+      // Reading-document subpath /evidence/:sourceId also keeps Evidence active in desktop nav and mobile menu
+      const subRouteView = renderIntoDom(
+        <MemoryRouter initialEntries={['/evidence/src_census_1850']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <ExplorerTopBar />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      const subDirectLinks = [
+        ...subRouteView.container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Primary"] > a'),
+      ];
+      const subEvidenceLink = subDirectLinks.find((a) => a.textContent?.trim() === 'Evidence');
+      expect(subEvidenceLink?.getAttribute('aria-current')).toBe('page');
+
+      const accountTrigger = subRouteView.container.querySelector<HTMLButtonElement>(
+        'button[aria-label*="menu"], button[aria-label*="Menu"], button[aria-label*="Archive"]'
+      );
+      if (accountTrigger) {
+        act(() => {
+          accountTrigger.click();
+        });
+        const mobileEvidenceLink = subRouteView.container.querySelector<HTMLAnchorElement>(
+          '.topbar-account-item-mobile-only a[href="/evidence"]'
+        );
+        expect(mobileEvidenceLink?.getAttribute('aria-current')).toBe('page');
+      }
+      subRouteView.unmount();
     } finally {
       Object.defineProperty(window, 'matchMedia', {
         configurable: true,

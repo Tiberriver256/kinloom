@@ -48,7 +48,7 @@ const PREVIEWABLE_STATIC_OG_PATHS = new Set([
   '/places',
 ]);
 
-const PREVIEWABLE_SEGMENT_OG_PREFIXES = new Set(['person', 'place', 'stories', 'recipes']);
+const PREVIEWABLE_SEGMENT_OG_PREFIXES = new Set(['person', 'place', 'stories', 'recipes', 'evidence']);
 
 export function isOgPreviewablePath(targetPath?: string): boolean {
   if (!targetPath?.startsWith('/') || targetPath.startsWith('//') || targetPath.includes('\\')) {
