@@ -297,10 +297,15 @@ If you want to keep the file registered as an inert no-op plugin, pass `enabled:
 | --- | --- | --- |
 | `enabled` | `true` | Returns an inert plugin with zero commands and zero verify checks when `false`. |
 | `attachVerifyCheck` | `false` | Adds the `synthetic-probe` check to `kinloom verify` only when `true`. |
-| `targetUrl` / `--url` | `KINLOOM_PROBE_URL` | Base URL of the archive to probe. |
+| `targetUrl` / `--url` | `KINLOOM_PROBE_URL` (or Wrangler `routes[0]` with `--with-temp-auth`) | Base URL of the archive to probe. Derived from Wrangler `routes[0]` when `--with-temp-auth` is set and no explicit URL is provided. |
+| `--repo` | Current working directory | Archive repository root for `--with-temp-auth` Wrangler config lookup. |
+| `--with-temp-auth` | `false` | Mints and auto-revokes a temporary D1 `read_backup` token via Wrangler (cannot be combined with `--token`). |
 | `mediaPath` / `--media-path` | First media item in `/api/bundle` | Explicit same-origin media path for the `206` byte-range probe. |
 | `mediaRangeBytes` / `--media-range-bytes` | `1024` | Number of leading bytes requested in the `Range` header. |
-| `token` / `--token` | `undefined` | Optional bearer token for private archive probes (never written to reports). |
+| `token` / `--token` | `KINLOOM_PROBE_TOKEN`, `KINLOOM_TOKEN`, or `KINLOOM_AGENT_TOKEN` | Optional bearer token for private archive probes (never written to reports). Falls back to `KINLOOM_PROBE_TOKEN`, `KINLOOM_TOKEN`, then `KINLOOM_AGENT_TOKEN` when omitted. |
+| `checkPlugins` / `--plugins` | `false` | Runs live plugin health checks and private-archive leak verification. |
+| `expectPlugins` / `--expect-plugins` | `[]` | Comma-separated server plugin IDs required to be active (implies `--plugins`). |
+| `timeoutMs` / `--timeout-ms` | `15000` | Per-request timeout in milliseconds. |
 | `budgets.maxHtmlTtfbMs` / `--max-html-ttfb-ms` | `800` | Maximum allowed root HTML TTFB in milliseconds. |
 | `budgets.maxBundleColdMs` / `--max-bundle-cold-ms` | `1500` | Maximum allowed cold `/api/bundle` latency in milliseconds. |
 | `budgets.maxBundleWarmMs` / `--max-bundle-warm-ms` | `400` | Maximum allowed conditional `304` `/api/bundle` latency in milliseconds. |
@@ -308,6 +313,7 @@ If you want to keep the file registered as an inert no-op plugin, pass `enabled:
 | `budgets.require304` / `--no-require-304` | `true` | Fails when `/api/bundle` omits `ETag` or does not return `304`. |
 | `budgets.require206` / `--no-require-206` | `true` | Fails when the media probe does not return `206` with `Content-Range` and `Accept-Ranges: bytes`. |
 | `budgets.requireSecurityHeaders` / `--no-require-security-headers` | `true` | Fails when required security headers are missing on `/`. |
+| `--json` | `false` | Emits a machine-readable JSON report to stdout. |
 
 ### Run the opt-in Core Web Vitals budget suite
 

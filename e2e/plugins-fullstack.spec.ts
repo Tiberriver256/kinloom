@@ -561,6 +561,67 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     await expect(page.getByTestId('narrative-audio-error')).toBeVisible();
   });
 
+  test('Narrative Audio: mobile viewports (375x667 and 390x844) wrap controls and title row without overflow', async ({
+    page,
+  }) => {
+    await harness.signInAs(page, 'admin');
+
+    for (const viewport of [
+      { width: 375, height: 667 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto(`${harness.baseUrl}/person/abraham-lincoln-1809`);
+
+      const bars = page.getByTestId('narrative-audio-margin-bar');
+      await expect(bars).toHaveCount(3);
+
+      const overflowReport = await page.evaluate(() => {
+        const marginBars = Array.from(
+          document.querySelectorAll('[data-testid="narrative-audio-margin-bar"]')
+        );
+        const issues: string[] = [];
+        let checkedLabels = 0;
+        let checkedPills = 0;
+
+        for (const [barIndex, bar] of marginBars.entries()) {
+          const barRect = bar.getBoundingClientRect();
+          const label = bar.querySelector('.narrative-audio-voice-label');
+          if (label) {
+            checkedLabels += 1;
+            if (label.scrollWidth > label.clientWidth + 1) {
+              issues.push(
+                `bar[${barIndex}] label "${label.textContent?.trim()}" overflow: scrollWidth=${label.scrollWidth} > clientWidth=${label.clientWidth}`
+              );
+            }
+          }
+
+          const pills = Array.from(bar.querySelectorAll('.narrative-audio-pill'));
+          for (const [pillIndex, pill] of pills.entries()) {
+            checkedPills += 1;
+            const pillRect = pill.getBoundingClientRect();
+            if (pill.scrollWidth > pill.clientWidth + 1) {
+              issues.push(
+                `bar[${barIndex}] pill[${pillIndex}] "${pill.textContent?.trim()}" text overflow: scrollWidth=${pill.scrollWidth} > clientWidth=${pill.clientWidth}`
+              );
+            }
+            if (pillRect.right > barRect.right + 1) {
+              issues.push(
+                `bar[${barIndex}] pill[${pillIndex}] "${pill.textContent?.trim()}" exceeds bar right edge: ${pillRect.right.toFixed(1)} > ${barRect.right.toFixed(1)}`
+              );
+            }
+          }
+        }
+
+        return { checkedLabels, checkedPills, issues };
+      });
+
+      expect(overflowReport.checkedLabels).toBe(3);
+      expect(overflowReport.checkedPills).toBeGreaterThanOrEqual(6);
+      expect(overflowReport.issues, `viewport ${viewport.width}x${viewport.height}`).toEqual([]);
+    }
+  });
+
   test('CLI extension discovery (no circular deadlock) and kinloom probe --plugins live against Miniflare', async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), 'kinloom-e2e-cli-probe-'));
     try {
