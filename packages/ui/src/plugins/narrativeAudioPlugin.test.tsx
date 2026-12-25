@@ -877,27 +877,27 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     const pluginsDir = dirname(fileURLToPath(import.meta.url));
     const cssPath = resolve(pluginsDir, 'narrativeAudioPlugin.module.css');
     const css = readFileSync(cssPath, 'utf8');
+    const mediaCss = readFileSync(resolve(pluginsDir, '../components/mediaDownload.module.css'), 'utf8');
     expect(css).toContain('flex-wrap: wrap;');
-    expect(css).toContain('@media (pointer: coarse), (max-width: 768px)');
+    expect(mediaCss).toContain('@media (pointer: coarse), (max-width: 768px)');
     expect(css).toContain('.narrative-audio-dock-download');
     expect(css).toMatch(/\.narrative-audio-bar-top\s*\{[^}]*flex-wrap:\s*wrap;/);
-    expect(css).toMatch(/\.narrative-audio-pill\s*\{[^}]*flex-shrink:\s*0;/);
+    expect(mediaCss).toMatch(/\.narrative-audio-pill\s*\{[^}]*flex-shrink:\s*0;/);
 
     const max480Start = css.indexOf('@media (max-width: 480px)');
     const max420Start = css.indexOf('@media (max-width: 420px)');
-    const coarseStart = css.indexOf('@media (pointer: coarse)');
+    const reducedMotionStart = css.indexOf('@media (prefers-reduced-motion: reduce)');
     expect(max480Start).toBeGreaterThan(-1);
     expect(max420Start).toBeGreaterThan(max480Start);
-    expect(coarseStart).toBeGreaterThan(max420Start);
+    expect(reducedMotionStart).toBeGreaterThan(max420Start);
 
     const max480Block = css.slice(max480Start, max420Start);
     expect(max480Block).toContain('.narrative-audio-voice-label');
     expect(max480Block).toContain('white-space: normal;');
 
-    const max420Block = css.slice(max420Start, coarseStart);
+    const max420Block = css.slice(max420Start, reducedMotionStart);
     expect(max420Block).not.toContain('flex-wrap: nowrap');
 
-    const mediaCss = readFileSync(resolve(pluginsDir, '../components/mediaDownload.module.css'), 'utf8');
     const mediaMax420Start = mediaCss.indexOf('@media (max-width: 420px)');
     const mediaCoarseStart = mediaCss.indexOf('@media (pointer: coarse)');
     expect(mediaMax420Start).toBeGreaterThan(-1);

@@ -36,6 +36,8 @@ export type { FieldErrorProps, RequiredMarkProps } from './components/FormValida
 export { FieldError, RequiredMark } from './components/FormValidationPrimitives.js';
 export { KinloomFooter } from './components/KinloomFooter.js';
 export { lazyImport } from './components/lazyImport.js';
+export type { MediaPlayPauseIconProps } from './components/MediaTransportIcons.js';
+export { MediaDownloadIcon, MediaPlayPauseIcon } from './components/MediaTransportIcons.js';
 export {
   buildMediaDownloadHref,
   buildNarrativeAudioDownload,
