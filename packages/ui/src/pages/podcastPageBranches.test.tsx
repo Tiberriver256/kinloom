@@ -451,18 +451,7 @@ describe('PodcastPage uncovered branches', () => {
 
       const container = renderPodcastPage(makeArchiveContext({ bundle }), audioCtx);
 
-      // Native share for Podcast page
-      const sharePageBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="podcast-page-share-btn"]'
-      );
-      await act(async () => {
-        sharePageBtn?.click();
-        await Promise.resolve();
-      });
-      expect(sharePageBtn?.textContent).toContain('Shared');
-      expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
-        'Shared family podcast link.'
-      );
+      expect(container.querySelector('[data-testid="podcast-page-share-btn"]')).toBeNull();
 
       // Native share for Episode includes current playback timestamp (?t=67)
       const shareEpBtn = container.querySelector<HTMLButtonElement>('[data-testid="podcast-share-share-ep"]');
@@ -470,9 +459,12 @@ describe('PodcastPage uncovered branches', () => {
         shareEpBtn?.click();
         await Promise.resolve();
       });
-      expect(shareMock).toHaveBeenCalledTimes(2);
-      expect(String((shareMock.mock.calls[1]?.[0] as { url?: string })?.url ?? '')).toContain('t=67');
+      expect(shareMock).toHaveBeenCalledTimes(1);
+      expect(String((shareMock.mock.calls[0]?.[0] as { url?: string })?.url ?? '')).toContain('t=67');
       expect(shareEpBtn?.textContent).toContain('Shared');
+      expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
+        'Shared episode link for Share Episode.'
+      );
 
       // Feedback clears after 1800ms
       act(() => {
@@ -485,18 +477,19 @@ describe('PodcastPage uncovered branches', () => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
       await act(async () => {
-        sharePageBtn?.click();
+        shareEpBtn?.click();
         await Promise.resolve();
       });
-      expect(sharePageBtn?.textContent).toContain('Link Copied');
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(shareEpBtn?.textContent).toContain('Copied');
       expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
-        'copied to clipboard'
+        'Episode link copied for Share Episode.'
       );
 
       act(() => {
         vi.advanceTimersByTime(1850);
       });
-      expect(sharePageBtn?.textContent).toContain('Share Podcast Page');
+      expect(shareEpBtn?.textContent).toContain('Share');
     } finally {
       Object.defineProperty(navigator, 'share', { configurable: true, value: origShare });
       Object.defineProperty(navigator, 'canShare', { configurable: true, value: origCanShare });

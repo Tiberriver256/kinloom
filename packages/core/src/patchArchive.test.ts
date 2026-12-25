@@ -1,6 +1,9 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileArchive } from './compileArchive.js';
+import { applyPatchMutation } from './patch/entityMutators.js';
+import { createPatchWorkingState } from './patch/patchState.js';
+import { reconcileAffectedMedia, reconcilePersonAndEventDerivedStats } from './patch/reconcilers.js';
 import { type BundlePatchMutation, patchCompiledBundle } from './patchArchive.js';
 import { parseKinloomConfig } from './schemas/config.js';
 import type {
@@ -1658,5 +1661,312 @@ describe('patchCompiledBundle differential equivalence', () => {
 
       expect(patched).toEqual(expected);
     }
+  });
+
+  it('maintains compileArchive parity and valid eventsIdxById across mixed inserts, date edits, deletes, multi-mutations, and fallback batches', () => {
+    const base = buildBaseState();
+    for (let i = 0; i < 20; i += 1) {
+      base.events.push({
+        id: `evt_mix_${String(i).padStart(2, '0')}`,
+        title: `Mixed event ${i}`,
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: `${1860 + i}-05-10`,
+        place_id: 'plc_riverdale',
+        summary: `Mixed summary ${i}`,
+        severity_rank: (i % 4) + 1,
+        participants: [{ person_id: 'per_arthur', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      });
+    }
+
+    const assertValidWarmEventsIndex = (bundle: ReturnType<typeof compileState>) => {
+      const memo = createPatchWorkingState(bundle, TEST_CONFIG, bundle.meta.build_mode, {
+        generatedAt: FIXED_GENERATED_AT,
+      }).buildDerivedMemo();
+      expect(memo.eventsIdxById).not.toBeNull();
+      const idxMap = memo.eventsIdxById!;
+      expect(idxMap.size).toBe(bundle.events.length);
+      for (let i = 0; i < bundle.events.length; i += 1) {
+        expect(idxMap.get(bundle.events[i]!.id)).toBe(i);
+      }
+    };
+
+    for (const mode of ['private', 'public'] as const) {
+      const initial = compileState(base, mode, 700);
+      // Warm up initial bundle's eventsIdxById memo and snapshot its entries
+      const initialWarmState = createPatchWorkingState(initial, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+      });
+      const initialEventsIdx = initialWarmState.ensureEventsIndex(false);
+      const initialEventIdsSnapshot = initial.events.map((ev) => ev.id);
+      const initialIdxSnapshot = new Map(initialEventsIdx);
+
+      const ev0 = base.events.find((e) => e.id === 'evt_mix_00')!;
+      const ev1 = base.events.find((e) => e.id === 'evt_mix_01')!;
+      const ev2 = base.events.find((e) => e.id === 'evt_mix_02')!;
+      const ev3 = base.events.find((e) => e.id === 'evt_mix_03')!;
+      const ev4 = base.events.find((e) => e.id === 'evt_mix_04')!;
+
+      const insertedEvent: RawEvent = {
+        id: 'evt_mix_new_01',
+        title: 'Newly inserted event',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1855-01-01',
+        place_id: 'plc_oakton',
+        summary: 'Initial inserted summary',
+        severity_rank: 5,
+        participants: [{ person_id: 'per_arthur', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      };
+
+      const mutations: BundlePatchMutation[] = [
+        // 1. Insert then update (date + summary)
+        {
+          revision_id: 701,
+          entity_type: 'event',
+          entity_id: insertedEvent.id,
+          action: 'create',
+          after_json: insertedEvent as unknown as EntityPayload,
+        },
+        {
+          revision_id: 702,
+          entity_type: 'event',
+          entity_id: insertedEvent.id,
+          action: 'update',
+          after_json: {
+            ...insertedEvent,
+            edtf_date: '1875-06-15',
+            summary: 'Updated after insert',
+          } as unknown as EntityPayload,
+        },
+        // 2. Update date then delete
+        {
+          revision_id: 703,
+          entity_type: 'event',
+          entity_id: ev0.id,
+          action: 'update',
+          after_json: { ...ev0, edtf_date: '1910-01-01' } as unknown as EntityPayload,
+        },
+        {
+          revision_id: 704,
+          entity_type: 'event',
+          entity_id: ev0.id,
+          action: 'delete',
+          after_json: null,
+        },
+        // 3. Delete then re-insert with new date
+        {
+          revision_id: 705,
+          entity_type: 'event',
+          entity_id: ev1.id,
+          action: 'delete',
+          after_json: null,
+        },
+        {
+          revision_id: 706,
+          entity_type: 'event',
+          entity_id: ev1.id,
+          action: 'create',
+          after_json: {
+            ...ev1,
+            edtf_date: '1848-02-02',
+            title: 'Re-inserted ev1',
+          } as unknown as EntityPayload,
+        },
+        // 4. Update date then update summary-only (must remain dirty and merge properly)
+        {
+          revision_id: 707,
+          entity_type: 'event',
+          entity_id: ev2.id,
+          action: 'update',
+          after_json: { ...ev2, edtf_date: '' } as unknown as EntityPayload,
+        },
+        {
+          revision_id: 708,
+          entity_type: 'event',
+          entity_id: ev2.id,
+          action: 'update',
+          after_json: {
+            ...ev2,
+            edtf_date: '',
+            summary: 'Undated summary update',
+          } as unknown as EntityPayload,
+        },
+        // 5. Update date then redact to null in public mode (assign to living person per_elena)
+        {
+          revision_id: 709,
+          entity_type: 'event',
+          entity_id: ev3.id,
+          action: 'update',
+          after_json: { ...ev3, edtf_date: '1899-12-31' } as unknown as EntityPayload,
+        },
+        {
+          revision_id: 710,
+          entity_type: 'event',
+          entity_id: ev3.id,
+          action: 'update',
+          after_json: {
+            ...ev3,
+            edtf_date: '1990-04-01',
+            participants: [{ person_id: 'per_elena', role: 'subject' }],
+          } as unknown as EntityPayload,
+        },
+        // 6. Severity rank change at same date
+        {
+          revision_id: 711,
+          entity_type: 'event',
+          entity_id: ev4.id,
+          action: 'update',
+          after_json: { ...ev4, severity_rank: 10 } as unknown as EntityPayload,
+        },
+      ];
+
+      const patched = patchCompiledBundle(initial, mutations, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+        ...(mode === 'public' ? { livingNames: ['Elena Alder'] } : {}),
+      });
+
+      let expectedState = base;
+      for (const m of mutations) {
+        expectedState = applyMutationToRawState(expectedState, m);
+      }
+      const expected = compileState(expectedState, mode, 711);
+
+      expect(patched).toEqual(expected);
+      assertValidWarmEventsIndex(patched);
+
+      // Verify previousBundle and its cached eventsIdxById memo were never mutated
+      expect(initial.events.map((ev) => ev.id)).toEqual(initialEventIdsSnapshot);
+      expect(initialEventsIdx).toEqual(initialIdxSnapshot);
+
+      // Pure deletion batch keeps eventsIdxById warm and accurate
+      const pureDeleteMutation: BundlePatchMutation[] = [
+        {
+          revision_id: 712,
+          entity_type: 'event',
+          entity_id: 'evt_mix_05',
+          action: 'delete',
+          after_json: null,
+        },
+      ];
+      const afterDelete = patchCompiledBundle(patched, pureDeleteMutation, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+        ...(mode === 'public' ? { livingNames: ['Elena Alder'] } : {}),
+      });
+      expectedState = applyMutationToRawState(expectedState, pureDeleteMutation[0]!);
+      expect(afterDelete).toEqual(compileState(expectedState, mode, 712));
+      assertValidWarmEventsIndex(afterDelete);
+
+      // Fallback (>50% dirty) batch also preserves parity and warm eventsIdxById
+      const fallbackMutations: BundlePatchMutation[] = [];
+      let revId = 713;
+      for (const ev of expectedState.events) {
+        fallbackMutations.push({
+          revision_id: revId,
+          entity_type: 'event',
+          entity_id: ev.id,
+          action: 'update',
+          after_json: {
+            ...ev,
+            edtf_date: `${1820 + ((revId * 3) % 90)}-09-09`,
+          } as unknown as EntityPayload,
+        });
+        revId += 1;
+      }
+      const afterFallback = patchCompiledBundle(afterDelete, fallbackMutations, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+        ...(mode === 'public' ? { livingNames: ['Elena Alder'] } : {}),
+      });
+      for (const m of fallbackMutations) {
+        expectedState = applyMutationToRawState(expectedState, m);
+      }
+      expect(afterFallback).toEqual(compileState(expectedState, mode, revId - 1));
+      assertValidWarmEventsIndex(afterFallback);
+    }
+  });
+
+  it('keeps eventsIdxById warm after reordering edits so reconcileAffectedMedia and reconcileEventHeroPhotos do not rebuild it', () => {
+    const base = buildBaseState();
+    for (let i = 0; i < 12; i += 1) {
+      base.events.push({
+        id: `evt_warm_${String(i).padStart(2, '0')}`,
+        title: `Warm index event ${i}`,
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: `${1870 + i}-04-01`,
+        place_id: 'plc_riverdale',
+        summary: `Warm summary ${i}`,
+        severity_rank: 3,
+        participants: [{ person_id: 'per_arthur', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      });
+    }
+
+    const initial = compileState(base, 'private', 800);
+    // Warm up previousBundle's memo so we can also assert it is cloned, not mutated in place
+    const prevWarmState = createPatchWorkingState(initial, TEST_CONFIG, 'private', {
+      generatedAt: FIXED_GENERATED_AT,
+    });
+    const prevIdxMap = prevWarmState.ensureEventsIndex(false);
+    const prevIdxSnapshot = new Map(prevIdxMap);
+
+    const targetEvent = base.events.find((e) => e.id === 'evt_warm_08')!;
+    const arthur = base.people.find((p) => p.id === 'per_arthur')!;
+
+    const state = createPatchWorkingState(initial, TEST_CONFIG, 'private', {
+      generatedAt: FIXED_GENERATED_AT,
+    });
+    // Trigger reordering event edit, person rename (for reconcileAffectedMedia), and media update (for reconcileEventHeroPhotos)
+    state.mediaMutated = true;
+    applyPatchMutation(state, {
+      revision_id: 801,
+      entity_type: 'event',
+      entity_id: targetEvent.id,
+      action: 'update',
+      after_json: {
+        ...targetEvent,
+        edtf_date: '1851-01-01',
+      } as unknown as EntityPayload,
+    });
+    applyPatchMutation(state, {
+      revision_id: 802,
+      entity_type: 'person',
+      entity_id: arthur.id,
+      action: 'update',
+      after_json: {
+        ...arthur,
+        full_name: 'Arthur J. Alder',
+      } as unknown as EntityPayload,
+    });
+
+    expect(state.dirtyOrderEventIds.has(targetEvent.id)).toBe(true);
+    expect(state.affectedMediaEventIds.has(targetEvent.id)).toBe(true);
+    expect(state.renamedPersonIds.has(arthur.id)).toBe(true);
+
+    state.finalizeCollections();
+    expect(state.dirtyOrderEventIds.size).toBe(0);
+
+    const memoAfterFinalize = state.buildDerivedMemo();
+    expect(memoAfterFinalize.eventsIdxById).not.toBeNull();
+    expect(memoAfterFinalize.eventsIdxById).not.toBe(prevIdxMap);
+    expect(prevIdxMap).toEqual(prevIdxSnapshot);
+
+    const warmIdxMap = memoAfterFinalize.eventsIdxById!;
+    expect(warmIdxMap.size).toBe(state.events.length);
+    for (let i = 0; i < state.events.length; i += 1) {
+      expect(warmIdxMap.get(state.events[i]!.id)).toBe(i);
+    }
+
+    // Downstream reconcilers must reuse the exact same Map instance without rebuilding
+    reconcileAffectedMedia(state);
+    expect(state.buildDerivedMemo().eventsIdxById).toBe(warmIdxMap);
+
+    reconcilePersonAndEventDerivedStats(state);
+    expect(state.buildDerivedMemo().eventsIdxById).toBe(warmIdxMap);
   });
 });

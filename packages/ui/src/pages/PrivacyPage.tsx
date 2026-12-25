@@ -1,5 +1,6 @@
 import type React from 'react';
 import { Link } from 'react-router-dom';
+import { ArchivalPageShell } from '../components/ArchivalLayout.js';
 import { ExplorerTopBar, SkipToContentLink } from '../components/ExplorerTopBar.js';
 import { KinloomFooter, KinloomMark } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
@@ -63,10 +64,9 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ gated = false }) => {
       ) : (
         <ExplorerTopBar />
       )}
-      <main id="main-content" tabIndex={-1} className={cx(privacyStyles, 'privacy-page')}>
+      <ArchivalPageShell density="compact" className={cx(privacyStyles, 'privacy-page')}>
         <article className={cx(privacyStyles, 'privacy-card')}>
           <header className={cx(privacyStyles, 'privacy-header')}>
-            <p className={cx(privacyStyles, 'privacy-kicker')}>{siteTitle}</p>
             <h1 className={cx(privacyStyles, 'privacy-title')}>Privacy Policy</h1>
             <p className={cx(privacyStyles, 'privacy-lead')}>{leadParagraph}</p>
           </header>
@@ -142,7 +142,7 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ gated = false }) => {
             </Link>
           </div>
         </article>
-      </main>
+      </ArchivalPageShell>
       <KinloomFooter hideNav={isGatedView} isPrivacyPage />
     </div>
   );

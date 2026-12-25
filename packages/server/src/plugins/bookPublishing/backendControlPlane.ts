@@ -111,6 +111,24 @@ function expectedDownloadExtensionForEntry(
   return '.pdf';
 }
 
+/**
+ * Living-person privacy gate for prebuilt book manifests:
+ * - `private` archives (already gated behind member authentication) may serve
+ *   both `private` and `public` manifests, as well as legacy untagged manifests.
+ * - Non-private (`public`) archives fail closed and only expose manifests
+ *   explicitly tagged with `edition === 'public'`, withholding `private` and
+ *   untagged legacy manifests until a public-edition book is published.
+ */
+function isManifestAllowedForSiteMode(
+  manifest: BookPublishedManifest | null | undefined,
+  mode: KinloomServerPluginContext['mode']
+): boolean {
+  if (mode === 'private') {
+    return true;
+  }
+  return manifest?.edition === 'public';
+}
+
 function parseOptionalSha256Header(rawHeader: string | null): ReturnType<typeof asSha256Hex> | undefined {
   if (!rawHeader) return undefined;
   const trimmed = rawHeader.trim();
@@ -1104,6 +1122,13 @@ export function createBookBackendControlPlaneRoutes(
             requestedVolume = parsedVol;
           }
           const state = await deps.resolveStateStore(ctx).getState();
+          if (!isManifestAllowedForSiteMode(state?.manifest ?? null, ctx.mode)) {
+            throw new KinloomHttpError(
+              404,
+              'PREBUILT_ARTIFACT_NOT_FOUND',
+              'Requested book edition was not found.'
+            );
+          }
           const artifacts = state?.manifest?.artifacts ?? [];
           let entry = artifacts.find((a) => a.artifactId === artifactId);
           if (requestedVolume !== undefined) {
@@ -1159,16 +1184,19 @@ export function createBookBackendControlPlaneRoutes(
         }
         const backendCtx = await buildBookBackendContext(ctx, deps);
         const state = await deps.resolveStateStore(ctx).getState();
+        const manifestAllowed = isManifestAllowedForSiteMode(state?.manifest ?? null, ctx.mode);
+        const publishedContentHash = manifestAllowed ? backendCtx.publishedContentHash : null;
         return jsonResponse({
           edition: ctx.mode === 'private' ? 'private' : 'public',
           currentContentHash: backendCtx.currentContentHash,
-          publishedContentHash: backendCtx.publishedContentHash,
+          publishedContentHash,
           isUpToDate:
-            backendCtx.publishedContentHash !== null &&
-            backendCtx.publishedContentHash === backendCtx.currentContentHash,
+            manifestAllowed &&
+            publishedContentHash !== null &&
+            publishedContentHash === backendCtx.currentContentHash,
           lastBuildAt: state?.lastBuildAt ?? null,
           lastBuildStatus: state?.lastBuildStatus ?? 'idle',
-          manifest: state?.manifest ?? null,
+          manifest: manifestAllowed ? (state?.manifest ?? null) : null,
         });
       },
     },

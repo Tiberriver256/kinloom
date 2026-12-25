@@ -6,6 +6,7 @@ import { EmptyStateNotice } from '../../components/Atoms.js';
 import { EvidenceLegend } from '../../components/EvidenceLegend.js';
 import { MilestoneStoryCard } from '../../components/MilestoneStoryCard.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
+import { useStickySubbarOffset } from '../../hooks/useStickySubbarOffset.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -50,6 +51,7 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
   const scrubberListRef = useRef<HTMLDivElement | null>(null);
   const tickRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const [isSpineStuck, setIsSpineStuck] = useState(false);
+  useStickySubbarOffset(spineRef, hasSpine);
   const activeDecade =
     activeEvent?.year !== null && activeEvent?.year !== undefined
       ? Math.floor(activeEvent.year / 10) * 10

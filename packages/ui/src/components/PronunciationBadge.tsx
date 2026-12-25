@@ -83,9 +83,8 @@ const PronunciationInlineMeta: React.FC<{
   readonly effectivePrefix: string | undefined;
   readonly prefixTitle: string | undefined;
   readonly primaryGuide: string;
-  readonly secondaryIpa: string;
   readonly language: string;
-}> = ({ effectivePrefix, prefixTitle, primaryGuide, secondaryIpa, language }) => (
+}> = ({ effectivePrefix, prefixTitle, primaryGuide, language }) => (
   <>
     {effectivePrefix && (
       <span className={cx(pronunciationBadgeStyles, 'pronunciation-prefix')} title={prefixTitle}>
@@ -93,11 +92,7 @@ const PronunciationInlineMeta: React.FC<{
       </span>
     )}
     {primaryGuide && (
-      <span
-        className={cx(pronunciationBadgeStyles, 'pronunciation-guide')}
-        translate="no"
-        title={secondaryIpa ? `IPA: ${secondaryIpa}` : undefined}
-      >
+      <span className={cx(pronunciationBadgeStyles, 'pronunciation-guide')} translate="no">
         {primaryGuide}
       </span>
     )}
@@ -192,7 +187,6 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
             effectivePrefix={vm.effectivePrefix}
             prefixTitle={vm.prefixTitle}
             primaryGuide={vm.primaryGuide}
-            secondaryIpa={vm.secondaryIpa}
             language={vm.language}
           />
         )}
@@ -237,6 +231,7 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
         <PronunciationDetailsPanel
           detailsId={detailsId}
           detailsOpen={detailsOpen}
+          primaryGuide={vm.primaryGuide}
           secondaryIpa={vm.secondaryIpa}
           note={vm.note}
           sourceLabel={vm.sourceLabel}

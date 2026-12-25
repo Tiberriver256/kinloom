@@ -15,6 +15,7 @@ import {
   checkSecurityAndAccessDocsParity,
   checkServerPluginHookParity,
   checkSyntheticEmailDomains,
+  checkUiPluginSlotParity,
   collectArchitectureRuleIds,
   collectCheckedDocFiles,
   collectCheckGates,
@@ -31,6 +32,7 @@ import {
   collectSeoRuntimeExports,
   collectServerPluginContractMembers,
   collectSiteConfigSchemaInventory,
+  collectUiPluginSlotNames,
   collectUserRoles,
   collectVerifyHelpSpec,
   collectVitestProjects,
@@ -1576,8 +1578,15 @@ describe('scripts/check-docs.mjs', () => {
       ].join('\n'),
       'docs/developers/core-sdk-reference.md':
         'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`, `resolveSeoCanonicalOrigin`.',
-      'docs/admin/operations.md':
-        'JSON fields: `htmlFilesWritten`, `storyRoutesWritten`, `recipeRoutesWritten`, `sitemapWritten`, `robotsWritten`.',
+      'docs/admin/operations.md': [
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `htmlFilesWritten` | `number` | Total HTML shells. |',
+        '| `storyRoutesWritten` | `number` | Story routes. |',
+        '| `recipeRoutesWritten` | `number` | Recipe routes. |',
+        '| `sitemapWritten` | `boolean` | Sitemap written. |',
+        '| `robotsWritten` | `boolean` | Robots written. |',
+      ].join('\n'),
     });
 
     expect(collectSeoRuntimeExports(repoDir)).toEqual([
@@ -1595,7 +1604,7 @@ describe('scripts/check-docs.mjs', () => {
     expect(checkDocInventoryParity(repoDir)).toEqual([]);
   });
 
-  it('flags missing SEO runtime exports and omitted prerender-static --json counters', () => {
+  it('flags missing SEO runtime exports and omitted prerender-static --json table rows (even if mentioned in prose)', () => {
     const repoDir = createTempRepo({
       'packages/core/src/seo.ts': [
         'export const DEFAULT_PUBLIC_SITEMAP_ROUTES = ["/"];',
@@ -1611,7 +1620,14 @@ describe('scripts/check-docs.mjs', () => {
         '}',
       ].join('\n'),
       'docs/developers/core-sdk-reference.md': 'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`.',
-      'docs/admin/operations.md': 'JSON fields: `storyRoutesWritten`, `sitemapWritten`.',
+      'docs/admin/operations.md': [
+        'Prose mentions `recipeRoutesWritten` and `robotsWritten`, but the table omits them.',
+        '',
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `storyRoutesWritten` | `number` | Story routes. |',
+        '| `sitemapWritten` | `boolean` | Sitemap written. |',
+      ].join('\n'),
     });
 
     const violations = checkDocInventoryParity(repoDir);
@@ -1628,14 +1644,14 @@ describe('scripts/check-docs.mjs', () => {
         file: 'docs/admin/operations.md',
         line: 1,
         message:
-          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' in its result table (packages/cli/src/commands/prerenderStatic.ts).",
       },
       {
         rule: 'missing-prerender-json-key-doc',
         file: 'docs/admin/operations.md',
         line: 1,
         message:
-          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' in its result table (packages/cli/src/commands/prerenderStatic.ts).",
       },
     ]);
 
@@ -1657,12 +1673,145 @@ describe('scripts/check-docs.mjs', () => {
     expect(seoExports).toContain('DEFAULT_PUBLIC_SITEMAP_ROUTES');
     expect(seoExports).toContain('buildRouteJsonLd');
     expect(seoExports).toContain('buildArticleJsonLd');
-    expect(prerenderKeys.length).toBeGreaterThanOrEqual(15);
+    expect(prerenderKeys.length).toBeGreaterThanOrEqual(17);
     expect(prerenderKeys).toContain('storyRoutesWritten');
     expect(prerenderKeys).toContain('recipeRoutesWritten');
+    expect(prerenderKeys).toContain('readingRoutesWritten');
     expect(prerenderKeys).toContain('sitemapWritten');
     expect(prerenderKeys).toContain('robotsWritten');
+    expect(prerenderKeys).toContain('calendarFeedWritten');
+    expect(prerenderKeys).toContain('podcastFeedWritten');
     expect(checkDocInventoryParity(repoRoot)).toEqual([]);
+  });
+
+  it('collects KinloomUiPluginSlots members and passes when docs and slot counts match', () => {
+    const repoDir = createTempRepo({
+      'packages/ui/src/plugins/types.ts': [
+        'export interface KinloomUiPluginSlots {',
+        '  readonly indexHero?: KinloomUiPluginSlotRenderer;',
+        '  readonly topBarAccountPreferences?: KinloomUiPluginSlotRenderer;',
+        '  readonly adminSettings?: KinloomUiPluginSlotRenderer;',
+        '}',
+      ].join('\n'),
+      'docs/README.md':
+        '| [API](developers/plugin-api-reference.md) | Reference | Covers all 3 UI slots. |\n',
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Maps each of the 3 slot names:',
+        '### All 3 named UI slots',
+        '`indexHero`, `topBarAccountPreferences`, `adminSettings`.',
+      ].join('\n'),
+      'docs/developers/plugin-authoring.md': [
+        '# Plugin authoring',
+        'All 3 slots in `KinloomUiPluginSlots`: `indexHero`, `topBarAccountPreferences`, `adminSettings`.',
+        'A sample plugin wires 2 UI slots and uses 1 plugin slot.',
+        '````md',
+        '```ts',
+        '// Example snippet inside a 4-backtick fence',
+        '```',
+        'All 99 UI slots inside a nested 4-backtick fence should be ignored.',
+        '````',
+      ].join('\n'),
+    });
+
+    expect(collectUiPluginSlotNames(repoDir)).toEqual([
+      'indexHero',
+      'topBarAccountPreferences',
+      'adminSettings',
+    ]);
+    expect(checkUiPluginSlotParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags missing KinloomUiPluginSlots members and stale UI slot counts across developer docs', () => {
+    const repoDir = createTempRepo({
+      'packages/ui/src/plugins/types.ts': [
+        'export interface KinloomUiPluginSlots {',
+        '  readonly indexHero?: KinloomUiPluginSlotRenderer;',
+        '  readonly topBarAccountPreferences?: KinloomUiPluginSlotRenderer;',
+        '  readonly adminSettings?: KinloomUiPluginSlotRenderer;',
+        '}',
+      ].join('\n'),
+      'docs/README.md':
+        '| [API](developers/plugin-api-reference.md) | Reference | Covers all 2 UI slots. |\n',
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Maps each of the 2 slot names:',
+        '### All 2 named UI slots',
+        '`indexHero`, `adminSettings`.',
+      ].join('\n'),
+      'docs/developers/plugin-authoring.md': [
+        '# Plugin authoring',
+        'All 2 slots in `KinloomUiPluginSlots`: `indexHero`, `adminSettings`.',
+      ].join('\n'),
+    });
+
+    const violations = checkUiPluginSlotParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-ui-plugin-slot-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin doc 'docs/developers/plugin-api-reference.md' does not document 'KinloomUiPluginSlots.topBarAccountPreferences' (defined in packages/ui/src/plugins/types.ts).",
+      },
+      {
+        rule: 'missing-ui-plugin-slot-member',
+        file: 'docs/developers/plugin-authoring.md',
+        line: 1,
+        message:
+          "Canonical plugin doc 'docs/developers/plugin-authoring.md' does not document 'KinloomUiPluginSlots.topBarAccountPreferences' (defined in packages/ui/src/plugins/types.ts).",
+      },
+      {
+        rule: 'stale-ui-plugin-slot-count',
+        file: 'docs/README.md',
+        line: 1,
+        message:
+          "Stated UI plugin slot count in 'docs/README.md' is 2, but 'packages/ui/src/plugins/types.ts' defines 3 slots in KinloomUiPluginSlots.",
+      },
+      {
+        rule: 'stale-ui-plugin-slot-count',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 2,
+        message:
+          "Stated UI plugin slot count in 'docs/developers/plugin-api-reference.md' is 2, but 'packages/ui/src/plugins/types.ts' defines 3 slots in KinloomUiPluginSlots.",
+      },
+      {
+        rule: 'stale-ui-plugin-slot-count',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 3,
+        message:
+          "Stated UI plugin slot count in 'docs/developers/plugin-api-reference.md' is 2, but 'packages/ui/src/plugins/types.ts' defines 3 slots in KinloomUiPluginSlots.",
+      },
+      {
+        rule: 'stale-ui-plugin-slot-count',
+        file: 'docs/developers/plugin-authoring.md',
+        line: 2,
+        message:
+          "Stated UI plugin slot count in 'docs/developers/plugin-authoring.md' is 2, but 'packages/ui/src/plugins/types.ts' defines 3 slots in KinloomUiPluginSlots.",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'missing-ui-plugin-slot-member' }),
+        expect.objectContaining({ rule: 'stale-ui-plugin-slot-count' }),
+      ])
+    );
+  });
+
+  it('extracts live KinloomUiPluginSlots members from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const slotNames = collectUiPluginSlotNames(repoRoot);
+    expect(slotNames).toHaveLength(14);
+    expect(slotNames).toContain('topBarAccountPreferences');
+    expect(slotNames).toContain('adminSettings');
+    expect(slotNames).toContain('indexWidgets');
+    expect(checkUiPluginSlotParity(repoRoot)).toEqual([]);
   });
 
   it('collects live safeParseArgs option keys and passes CLI flag parity when docs match', () => {

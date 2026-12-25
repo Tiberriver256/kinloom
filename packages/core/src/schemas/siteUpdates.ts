@@ -51,6 +51,11 @@ export const SiteUpdateReleaseInfoSchema = z.object({
     .nullable()
     .optional(),
   migrations_url: HttpOrHttpsUrlSchema.nullable().optional(),
+  migrations_sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable()
+    .optional(),
   dynamic_og_bundle_url: HttpOrHttpsUrlSchema.nullable().optional(),
   dynamic_og_sha256: z
     .string()
@@ -267,6 +272,7 @@ export interface ReleaseSafetyVerificationInput {
   readonly allowedOrigins?: readonly string[];
   readonly expectedSha256?: string | null;
   readonly expectedSpaAssetsSha256?: string | null;
+  readonly expectedMigrationsSha256?: string | null;
   readonly expectedDynamicOgSha256?: string | null;
   readonly expectedDynamicOgWasmSha256?: string | null;
 }
@@ -350,6 +356,18 @@ export function verifyReleaseSafety(input: ReleaseSafetyVerificationInput): Rele
     spaSha256.toLowerCase() !== input.expectedSpaAssetsSha256.toLowerCase()
   ) {
     reasons.push('Release SPA assets SHA-256 checksum mismatch.');
+  }
+
+  const migrationsSha256 = input.release.migrations_sha256 ?? null;
+  if (migrationsSha256 !== null && !/^[a-f0-9]{64}$/.test(migrationsSha256)) {
+    reasons.push('Release migrations manifest SHA-256 digest is malformed.');
+  }
+  if (
+    input.expectedMigrationsSha256 &&
+    migrationsSha256 &&
+    migrationsSha256.toLowerCase() !== input.expectedMigrationsSha256.toLowerCase()
+  ) {
+    reasons.push('Release migrations manifest SHA-256 checksum mismatch.');
   }
 
   const dynamicOgSha256 = input.release.dynamic_og_sha256 ?? null;

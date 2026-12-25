@@ -391,6 +391,7 @@ export const StoryPlayerPage: React.FC = () => {
               {hasSavedLocalDraft && <span className={cx(styles, 'story-draft-badge')}>Draft</span>}
               <span className={cx(styles, 'story-format-badge')}>{formatStoryFormatLabel(story.format)}</span>
               <SharePageButton
+                shareKind="story"
                 pageTitle={story.title}
                 className={joinClasses(cx(styles, 'player-btn'), 'print-hide')}
               />

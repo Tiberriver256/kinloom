@@ -1068,6 +1068,32 @@ export function collectPrerenderStaticJsonKeys(rootDir = DEFAULT_ROOT) {
   return [...keys].toSorted();
 }
 
+function extractMarkdownTableFirstColumnKeys(content) {
+  const keys = new Set();
+  let fence = null;
+  for (const line of content.split(/\r?\n/)) {
+    if (fence) {
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fence = open;
+      continue;
+    }
+    const cells = splitMarkdownTableCells(line);
+    if (!cells || cells.length < 2 || isMarkdownTableSeparator(cells)) {
+      continue;
+    }
+    for (const token of extractInlineBacktickTokens(cells[0])) {
+      keys.add(token);
+    }
+  }
+  return keys;
+}
+
 export function checkDocInventoryParity(
   rootDir = DEFAULT_ROOT,
   {
@@ -1237,13 +1263,14 @@ export function checkDocInventoryParity(
         });
         continue;
       }
+      const tableKeys = extractMarkdownTableFirstColumnKeys(content);
       for (const fieldName of prerenderJsonKeys) {
-        if (!mentionsToken(content, fieldName)) {
+        if (!tableKeys.has(fieldName)) {
           violations.push({
             rule: 'missing-prerender-json-key-doc',
             file: relFile,
             line: 1,
-            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' (packages/cli/src/commands/prerenderStatic.ts).`,
+            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' in its result table (packages/cli/src/commands/prerenderStatic.ts).`,
           });
         }
       }
@@ -2937,6 +2964,105 @@ export function checkServerPluginHookParity(
   return violations;
 }
 
+const UI_PLUGIN_SLOTS_SOURCE = 'packages/ui/src/plugins/types.ts';
+const UI_PLUGIN_SLOTS_INTERFACE = 'KinloomUiPluginSlots';
+const UI_PLUGIN_SLOTS_PARITY_DOCS = [
+  'docs/developers/plugin-api-reference.md',
+  'docs/developers/plugin-authoring.md',
+];
+const UI_PLUGIN_SLOTS_COUNT_DOCS = [
+  'docs/README.md',
+  'docs/developers/plugin-api-reference.md',
+  'docs/developers/plugin-authoring.md',
+];
+const UI_PLUGIN_SLOT_COUNT_RE =
+  /\b(?:all|each\s+of\s+the)\s+(\d+)\s+(?:named\s+)?(?:UI\s+)?(?:plugin\s+)?slots?(?:\s+names?)?\b/gi;
+
+export function collectUiPluginSlotNames(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, UI_PLUGIN_SLOTS_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  return extractExportedInterfaceMembers(source, UI_PLUGIN_SLOTS_INTERFACE);
+}
+
+export function checkUiPluginSlotParity(
+  rootDir = DEFAULT_ROOT,
+  { slotDocs = UI_PLUGIN_SLOTS_PARITY_DOCS, countDocs = UI_PLUGIN_SLOTS_COUNT_DOCS } = {}
+) {
+  const slotNames = collectUiPluginSlotNames(rootDir);
+  if (slotNames.length === 0) {
+    return [];
+  }
+
+  const violations = [];
+
+  for (const docPath of slotDocs) {
+    const absDocPath = path.join(rootDir, docPath);
+    if (!fs.existsSync(absDocPath)) {
+      violations.push({
+        rule: 'missing-ui-plugin-slot-doc',
+        file: docPath,
+        line: 1,
+        message: `Canonical plugin doc '${docPath}' is missing for UI plugin slot parity verification.`,
+      });
+      continue;
+    }
+
+    const docContent = fs.readFileSync(absDocPath, 'utf8');
+    for (const slotName of slotNames) {
+      if (!mentionsIdentifier(docContent, slotName)) {
+        violations.push({
+          rule: 'missing-ui-plugin-slot-member',
+          file: docPath,
+          line: 1,
+          message: `Canonical plugin doc '${docPath}' does not document '${UI_PLUGIN_SLOTS_INTERFACE}.${slotName}' (defined in ${UI_PLUGIN_SLOTS_SOURCE}).`,
+        });
+      }
+    }
+  }
+
+  for (const docPath of countDocs) {
+    const absDocPath = path.join(rootDir, docPath);
+    if (!fs.existsSync(absDocPath)) {
+      continue;
+    }
+
+    const lines = fs.readFileSync(absDocPath, 'utf8').split(/\r?\n/);
+    let activeFence = null;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+
+      UI_PLUGIN_SLOT_COUNT_RE.lastIndex = 0;
+      for (const match of line.matchAll(UI_PLUGIN_SLOT_COUNT_RE)) {
+        const statedCount = Number.parseInt(match[1], 10);
+        if (statedCount !== slotNames.length) {
+          violations.push({
+            rule: 'stale-ui-plugin-slot-count',
+            file: docPath,
+            line: i + 1,
+            message: `Stated UI plugin slot count in '${docPath}' is ${statedCount}, but '${UI_PLUGIN_SLOTS_SOURCE}' defines ${slotNames.length} slots in ${UI_PLUGIN_SLOTS_INTERFACE}.`,
+          });
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
 const USER_ROLE_SCHEMA_SOURCE = 'packages/core/src/schemas/revisions.ts';
 const SECURITY_HEADERS_SOURCE = 'packages/server/src/http/securityHeaders.ts';
 const USER_ROLE_PARITY_DOCS = ['docs/admin/access-and-privacy.md', 'SECURITY.md'];
@@ -3761,6 +3887,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const inventoryViolations = checkDocInventoryParity(rootDir);
   const pluginRegistryViolations = checkPluginRegistryParity(rootDir);
   const serverPluginHookViolations = checkServerPluginHookParity(rootDir);
+  const uiPluginSlotViolations = checkUiPluginSlotParity(rootDir);
   const cliInventoryViolations = checkCliInventoryParity(rootDir);
   const cliFlagViolations = checkCliFlagParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
@@ -3778,6 +3905,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...inventoryViolations,
     ...pluginRegistryViolations,
     ...serverPluginHookViolations,
+    ...uiPluginSlotViolations,
     ...cliInventoryViolations,
     ...cliFlagViolations,
     ...hubCoverageViolations,

@@ -243,6 +243,7 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
     )}
 
     <SharePageButton
+      shareKind="tree"
       pageTitle={sharePageTitle}
       isLiving={shareIsLiving}
       className={joinClasses(

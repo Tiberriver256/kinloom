@@ -62,6 +62,7 @@ export interface BuildSitemapXmlOptions {
   readonly canonicalOrigin: string;
   readonly publicRoutes?: readonly string[] | undefined;
   readonly includeBooksRoute?: boolean | undefined;
+  readonly includePodcastRoute?: boolean | undefined;
   readonly people?: readonly RawPerson[] | undefined;
   readonly places?: readonly Place[] | undefined;
   readonly events?: readonly RawEvent[] | undefined;
@@ -500,6 +501,7 @@ export function buildSitemapXml(options: BuildSitemapXmlOptions): string {
     options.includeBooksRoute === true ||
     Boolean(options.siteConfig?.book) ||
     Boolean(options.siteConfig?.plugins?.includes(BOOK_PUBLISHING_PLUGIN_ID));
+  const shouldIncludePodcast = options.includePodcastRoute === true;
   const routes =
     options.publicRoutes ??
     (shouldIncludeBooks ? [...DEFAULT_PUBLIC_SITEMAP_ROUTES, '/books'] : DEFAULT_PUBLIC_SITEMAP_ROUTES);
@@ -520,6 +522,9 @@ export function buildSitemapXml(options: BuildSitemapXmlOptions): string {
     if (route.trim().length > 0) {
       pushUrl(route);
     }
+  }
+  if (shouldIncludePodcast) {
+    pushUrl('/podcast');
   }
 
   const livingPersonIds = new Set<string>();

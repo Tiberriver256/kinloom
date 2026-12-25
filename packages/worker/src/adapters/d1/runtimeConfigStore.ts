@@ -1,6 +1,6 @@
 import { type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
 import type { D1Database } from '../../types.js';
-import { withTransientD1Retry } from './sqlHelpers.js';
+import { ensureCachedAdditiveColumns, withTransientD1Retry } from './sqlHelpers.js';
 
 export const SITE_RUNTIME_CONFIG_DDL = `CREATE TABLE IF NOT EXISTS site_runtime_config (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -109,31 +109,12 @@ function parseWorkerRuntimeOptions(rawJson: string): PersistedWorkerRuntimeOptio
  * before `worker_version_id` was added.
  */
 export async function ensureSiteUpdateCheckpointsWorkerVersionColumn(db: D1Database): Promise<boolean> {
-  if (verifiedCheckpointColumnDbs.has(db)) {
-    return true;
-  }
-  try {
-    const info = await db.prepare('PRAGMA table_info(site_update_checkpoints)').all<{ name?: unknown }>();
-    const rows = Array.isArray(info.results) ? info.results : [];
-    if (rows.length === 0) {
-      return false;
-    }
-    const hasWorkerVersionId = rows.some((col) => col.name === 'worker_version_id');
-    if (!hasWorkerVersionId) {
-      try {
-        await db.prepare('ALTER TABLE site_update_checkpoints ADD COLUMN worker_version_id TEXT').run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    verifiedCheckpointColumnDbs.add(db);
-    return true;
-  } catch {
-    return false;
-  }
+  return ensureCachedAdditiveColumns(db, verifiedCheckpointColumnDbs, 'site_update_checkpoints', [
+    {
+      name: 'worker_version_id',
+      alterSql: 'ALTER TABLE site_update_checkpoints ADD COLUMN worker_version_id TEXT',
+    },
+  ]);
 }
 
 /**

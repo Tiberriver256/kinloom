@@ -202,6 +202,7 @@ function restoreDescriptor(entry) {
 installJsdomQuietStubs();
 
 const SNAPSHOTS = [
+  snapshotDescriptor(globalThis, 'ResizeObserver'),
   typeof navigator !== 'undefined' ? snapshotDescriptor(navigator, 'clipboard') : null,
   typeof navigator !== 'undefined' ? snapshotDescriptor(navigator, 'share') : null,
   typeof navigator !== 'undefined' ? snapshotDescriptor(navigator, 'canShare') : null,

@@ -2,6 +2,7 @@ import type React from 'react';
 import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import { SharePageButton } from '../SharePageButton.js';
+import type { ShareContentKind } from '../shareHelpers.js';
 import wikiChromeStyles from './WikiChrome.module.css';
 
 export type WikiEntityTab = 'read' | 'edit' | 'history' | 'talk';
@@ -130,6 +131,7 @@ export interface WikiActionBarSecondaryProps {
   talkCount?: number | null | undefined;
   revisionCount?: number | null | undefined;
   entityLabel: string;
+  shareKind?: ShareContentKind | undefined;
   isLiving: boolean;
 }
 
@@ -141,10 +143,12 @@ export const WikiActionBarSecondary: React.FC<WikiActionBarSecondaryProps> = ({
   talkCount,
   revisionCount,
   entityLabel,
+  shareKind,
   isLiving,
 }) => (
   <div className={cx(wikiChromeStyles, 'wiki-action-secondary')}>
     <SharePageButton
+      shareKind={shareKind}
       pageTitle={entityLabel !== 'page' ? entityLabel : undefined}
       isLiving={isLiving}
       className={cx(controlStyles, 'pill-btn')}

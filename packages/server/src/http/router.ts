@@ -313,9 +313,10 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       oauthCookieTtlSeconds,
       magicLinkTtlMinutes: config.magicLinkTtlMinutes,
       siteTitle: config.siteConfig.site.title,
-      resolveInviteDestination: (nextPath) =>
+      resolveInviteDestination: (nextPath, origin) =>
         resolveInvitePreviewDestination({
           nextPath,
+          origin,
           repository: config.ports.repository,
           clock: config.ports.clock,
           siteConfig: config.siteConfig,

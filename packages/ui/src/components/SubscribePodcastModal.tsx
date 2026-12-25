@@ -7,6 +7,7 @@ import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import { resolvePodcastFeedSupport } from '../lib/feedSupport.js';
 import {
+  CATEGORY_MIN_SELECTED_MESSAGE,
   FeedActionFooter,
   FeedCategorySection,
   FeedLinkSection,
@@ -14,6 +15,7 @@ import {
   useCopyFeedLink,
   useFeedToken,
 } from './FeedSubscriptionParts.js';
+import { StatusAnnouncer, useStatusAnnouncement } from './StatusAnnouncer.js';
 import styles from './SubscribePodcastModal.module.css';
 import { buildPodcastShowcaseUrl, shareOrCopyLink } from './shareHelpers.js';
 
@@ -88,6 +90,7 @@ const SubscribePodcastBody: React.FC<{
   errorMessage: string | null;
   selectedKinds: readonly PodcastEpisodeKind[];
   onToggleKind: (kind: PodcastEpisodeKind) => void;
+  onBlockedKindToggle: () => void;
   privacyNoticeText: string;
   inputId: string;
   canFetchPersonalToken: boolean;
@@ -110,6 +113,7 @@ const SubscribePodcastBody: React.FC<{
   errorMessage,
   selectedKinds,
   onToggleKind,
+  onBlockedKindToggle,
   privacyNoticeText,
   inputId,
   canFetchPersonalToken,
@@ -164,12 +168,12 @@ const SubscribePodcastBody: React.FC<{
 
       {showKindFilters && (
         <FeedCategorySection
-          styles={styles}
-          classPrefix="podcast"
           label="Episode Categories"
+          hint="Select at least one category."
           options={EPISODE_KIND_OPTIONS}
           selected={selectedKinds}
           onToggle={onToggleKind}
+          onBlockedToggle={onBlockedKindToggle}
         />
       )}
 
@@ -318,29 +322,25 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
   const access = derivePodcastModalAccess({ dataSource, siteConfig, session, bundle });
   const [selectedKinds, setSelectedKinds] = useState<readonly PodcastEpisodeKind[]>(PODCAST_EPISODE_KINDS);
 
-  const {
-    tokenInfo,
-    loadingToken,
-    rotating,
-    errorMessage,
-    statusMessage,
-    setStatusMessage,
-    handleRotateToken,
-  } = useFeedToken<PodcastTokenResponse>({
-    open,
-    canFetchPersonalToken: access.canFetchPersonalToken,
-    dataSource,
-    getToken: dataSource.getPodcastToken,
-    rotateToken: dataSource.rotatePodcastToken,
-    messages: PODCAST_TOKEN_MESSAGES,
-  });
+  const { message: statusMessage, announce: announceStatus } = useStatusAnnouncement();
+
+  const { tokenInfo, loadingToken, rotating, errorMessage, handleRotateToken } =
+    useFeedToken<PodcastTokenResponse>({
+      open,
+      canFetchPersonalToken: access.canFetchPersonalToken,
+      dataSource,
+      getToken: dataSource.getPodcastToken,
+      rotateToken: dataSource.rotatePodcastToken,
+      messages: PODCAST_TOKEN_MESSAGES,
+      onStatusMessage: announceStatus,
+    });
 
   const fallbackOrigin = resolvePodcastFallbackOrigin();
   const { pageShareFeedback, handleSharePodcastPage } = usePodcastPageShare({
     origin: fallbackOrigin,
     baseUrl,
     siteTitle: siteConfig.site.title,
-    setStatusMessage,
+    setStatusMessage: announceStatus,
   });
 
   const baseFeedUrl =
@@ -359,7 +359,7 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
   const { copied, handleCopyLink } = useCopyFeedLink(
     httpsUrl,
     'Podcast subscription link copied to clipboard.',
-    setStatusMessage
+    announceStatus
   );
 
   const privacyNoticeText = computePrivacyNoticeText(effectivePrivate);
@@ -415,6 +415,9 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
           onToggleKind={(kind) => {
             setSelectedKinds((prev) => toggleKindSelection(prev, kind));
           }}
+          onBlockedKindToggle={() => {
+            announceStatus(CATEGORY_MIN_SELECTED_MESSAGE);
+          }}
           privacyNoticeText={privacyNoticeText}
           inputId={inputId}
           canFetchPersonalToken={access.canFetchPersonalToken}
@@ -438,10 +441,11 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
         />
 
         {statusMessage && (
-          <output aria-live="polite" className={cx(styles, 'podcast-status')}>
+          <output aria-hidden="true" className={cx(styles, 'podcast-status')}>
             {statusMessage}
           </output>
         )}
+        <StatusAnnouncer message={statusMessage} />
       </div>
     </div>
   );

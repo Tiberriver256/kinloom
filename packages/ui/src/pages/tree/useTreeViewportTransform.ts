@@ -29,7 +29,6 @@ export const MIN_MOBILE_INITIAL_ZOOM = 0.64;
 export const MOBILE_ZOOM_CONTROLS_COLUMN_PX = 58;
 export const MIN_FIT_ZOOM = 0.02;
 const INITIAL_SEMANTIC_ZOOM: SemanticZoomLevel = resolveSemanticZoomLevel(INITIAL_TREE_TRANSFORM.zoom);
-const INITIAL_ZOOM_PERCENT: number = Math.round(INITIAL_TREE_TRANSFORM.zoom * 100);
 
 export interface ContainerOffsetRect {
   readonly left: number;
@@ -63,7 +62,6 @@ export interface InitialViewportRequest {
 
 export interface TreeViewportTransformEngine {
   readonly semanticZoom: SemanticZoomLevel;
-  readonly zoomPercent: number;
   readonly transformRef: React.RefObject<CanvasTransform>;
   readonly animationTargetRef: React.RefObject<CanvasTransform | null>;
   readonly inertiaSpeedRef: React.RefObject<number>;
@@ -171,10 +169,8 @@ export function useTreeViewportTransform(params: {
 }): TreeViewportTransformEngine {
   const { diagramLayout, containerRef, stageRef, toolbarRef, controlsRef, minimapRef } = params;
   const [semanticZoom, setSemanticZoom] = useState<SemanticZoomLevel>(INITIAL_SEMANTIC_ZOOM);
-  const [zoomPercent, setZoomPercent] = useState<number>(INITIAL_ZOOM_PERCENT);
 
   const semanticZoomRef = useRef<SemanticZoomLevel>(semanticZoom);
-  const zoomPercentRef = useRef<number>(zoomPercent);
   const transformRef = useRef<CanvasTransform>(INITIAL_TREE_TRANSFORM);
   const animationTargetRef = useRef<CanvasTransform | null>(null);
   const pendingTransformRef = useRef<CanvasTransform | null>(null);
@@ -286,11 +282,6 @@ export function useTreeViewportTransform(params: {
         container.dataset['panY'] = String(next.pan.y);
       }
       syncSemanticZoom(next.zoom);
-      const nextPercent = Math.round(next.zoom * 100);
-      if (nextPercent !== zoomPercentRef.current) {
-        zoomPercentRef.current = nextPercent;
-        setZoomPercent(nextPercent);
-      }
       notifySubscribers(next);
     },
     [containerRef, notifySubscribers, stageRef, syncSemanticZoom]
@@ -892,7 +883,6 @@ export function useTreeViewportTransform(params: {
 
   return {
     semanticZoom,
-    zoomPercent,
     transformRef,
     animationTargetRef,
     inertiaSpeedRef,

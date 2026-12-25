@@ -4,6 +4,7 @@ import {
   compileArchive,
   compileArchiveDual,
   compileLivingNamePattern,
+  filterNarrativesForPrivacy,
   type Narrative,
   NarrativeKindSchema,
   NarrativeSchema,
@@ -597,7 +598,7 @@ describe('Narrative schema, validation, privacy redaction, and person partitioni
       title: 'Interview with Sidney Jones',
       summary: 'Sidney Jones shared memories.',
       body_md: 'Sidney Jones spoke with Alex Garcia.',
-      person_ids: ['p_liv_namesake'],
+      person_ids: ['p_liv_namesake', 'p_dec'],
       place_ids: [],
       event_ids: [],
       source_ids: [],
@@ -622,7 +623,7 @@ describe('Narrative schema, validation, privacy redaction, and person partitioni
 
     const pubLinked = compiledPublic.bundle.narratives?.find((n) => n.id === 'n_living_linked');
     expect(pubLinked?.subject_person_id).toBeUndefined();
-    expect(pubLinked?.person_ids).toEqual([]);
+    expect(pubLinked?.person_ids).toEqual(['p_dec']);
     expect(pubLinked?.title).toBe('Interview with Living');
     expect(pubLinked?.summary).toBe('Living shared memories.');
     expect(pubLinked?.body_md).toBe('Living spoke with Living.');
@@ -710,5 +711,407 @@ describe('Narrative schema, validation, privacy redaction, and person partitioni
     expect(transitionedBio?.title).toBe('Biography of Sidney Jones');
     expect(transitionedBio?.summary).toBe('Life of Sidney Jones (1840-1912).');
     expect(transitionedBio?.body_md).toBe('Sidney Jones built the mill in 1872.');
+  });
+
+  it('omits living-only narratives in public mode across filterNarrativesForPrivacy, compileArchive, and patchCompiledBundle while retaining mixed and unlinked narratives', () => {
+    const deceasedA: RawPerson = {
+      id: 'p_dec_a',
+      slug: 'arthur-example',
+      full_name: 'Arthur Example',
+      given_name: 'Arthur',
+      surname: 'Example',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      portrait_url: null,
+    };
+    const deceasedB: RawPerson = {
+      id: 'p_dec_b',
+      slug: 'clara-example',
+      full_name: 'Clara Example',
+      given_name: 'Clara',
+      surname: 'Example',
+      alt_names: [],
+      sex: 'F',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1880',
+      death_edtf: '1950',
+      portrait_url: null,
+    };
+    const livingOne: RawPerson = {
+      id: 'p_liv_1',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      given_name: 'Alex',
+      surname: 'Garcia',
+      alt_names: [],
+      sex: 'F',
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '1992',
+      death_edtf: '',
+      portrait_url: null,
+    };
+
+    const livingSubjectOnly: Narrative = {
+      id: 'n_living_subject',
+      slug: 'living-subject-bio',
+      kind: 'biography',
+      subject_person_id: 'p_liv_1',
+      title: 'Alex Garcia Biography',
+      summary: 'Private biography of Alex Garcia.',
+      body_md: 'Alex Garcia lives in Portland.',
+      person_ids: ['p_liv_1'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+      has_primary_source: false,
+    };
+    const livingPersonIdsOnly: Narrative = {
+      id: 'n_living_pids',
+      slug: 'living-pids-note',
+      kind: 'research_note',
+      title: 'Note on Alex Garcia',
+      summary: 'Private note.',
+      body_md: 'Alex Garcia shared photos.',
+      person_ids: ['p_liv_1'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+      has_primary_source: false,
+    };
+    const mixedNarrative: Narrative = {
+      id: 'n_mixed',
+      slug: 'mixed-story',
+      kind: 'family_story',
+      subject_person_id: 'p_liv_1',
+      title: 'Alex Garcia remembers Arthur Example',
+      summary: 'Alex Garcia recalls Arthur Example.',
+      body_md: 'Alex Garcia spoke about Arthur Example.',
+      person_ids: ['p_liv_1', 'p_dec_a'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+      has_primary_source: false,
+    };
+    const unlinkedNarrative: Narrative = {
+      id: 'n_unlinked',
+      slug: 'unlinked-story',
+      kind: 'family_story',
+      title: 'Homestead story shared by Alex Garcia',
+      summary: 'Recollection from Alex Garcia.',
+      body_md: 'Alex Garcia found the old homestead map.',
+      person_ids: [],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+      has_primary_source: false,
+    };
+
+    const allNarratives = [livingSubjectOnly, livingPersonIdsOnly, mixedNarrative, unlinkedNarrative];
+    const livingIds = new Set(['p_liv_1']);
+    const livingPattern = compileLivingNamePattern(['Alex Garcia']);
+
+    // 1. Direct filterNarrativesForPrivacy check
+    const filteredPublic = filterNarrativesForPrivacy(allNarratives, livingIds, livingPattern, 'public');
+    expect(filteredPublic.map((n) => n.id)).toEqual(['n_mixed', 'n_unlinked']);
+    expect(filteredPublic[0]?.subject_person_id).toBeUndefined();
+    expect(filteredPublic[0]?.person_ids).toEqual(['p_dec_a']);
+    expect(filteredPublic[0]?.title).toBe('Living remembers Arthur Example');
+    expect(filteredPublic[1]?.title).toBe('Homestead story shared by Living');
+
+    const filteredPrivate = filterNarrativesForPrivacy(allNarratives, livingIds, livingPattern, 'private');
+    expect(filteredPrivate.map((n) => n.id)).toEqual([
+      'n_living_subject',
+      'n_living_pids',
+      'n_mixed',
+      'n_unlinked',
+    ]);
+
+    // 2. Full compileArchive check (public vs private)
+    const compiledPublic = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'public',
+      people: [deceasedA, deceasedB, livingOne],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: allNarratives,
+      referenceYear: 2026,
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    }).bundle;
+    expect(compiledPublic.narratives?.map((n) => n.id)).toEqual(['n_mixed', 'n_unlinked']);
+    expect(compiledPublic.meta.counts.narratives).toBe(compiledPublic.narratives?.length);
+    expect(compiledPublic.meta.uncited_entity_keys).not.toContain('narrative:n_living_subject');
+    expect(compiledPublic.meta.uncited_entity_keys).not.toContain('narrative:n_living_pids');
+    expect(compiledPublic.meta.uncited_entity_keys).toContain('narrative:n_mixed');
+    expect(compiledPublic.meta.uncited_entity_keys).toContain('narrative:n_unlinked');
+
+    const compiledPrivate = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'private',
+      people: [deceasedA, deceasedB, livingOne],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: allNarratives,
+      referenceYear: 2026,
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    }).bundle;
+    expect(compiledPrivate.narratives?.map((n) => n.id)).toEqual([
+      'n_living_subject',
+      'n_living_pids',
+      'n_mixed',
+      'n_unlinked',
+    ]);
+    expect(compiledPrivate.meta.counts.narratives).toBe(allNarratives.length);
+
+    // 3. Incremental patchCompiledBundle: create living-only narrative is omitted in public mode
+    const basePublic = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'public',
+      people: [deceasedA, deceasedB, livingOne],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [mixedNarrative, unlinkedNarrative],
+      referenceYear: 2026,
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    }).bundle;
+
+    const afterCreateLivingOnly = patchCompiledBundle(
+      basePublic,
+      [
+        {
+          revision_id: 2,
+          entity_type: 'narrative',
+          entity_id: livingSubjectOnly.id,
+          action: 'create',
+          after_json: livingSubjectOnly,
+          has_primary_source: false,
+        },
+        {
+          revision_id: 3,
+          entity_type: 'narrative',
+          entity_id: livingPersonIdsOnly.id,
+          action: 'create',
+          after_json: livingPersonIdsOnly,
+          has_primary_source: false,
+        },
+      ],
+      TEST_CONFIG,
+      'public',
+      {
+        referenceYear: 2026,
+        generatedAt: '2026-01-01T00:00:00.000Z',
+        livingNames: collectLivingNames([deceasedA, deceasedB, livingOne]),
+      }
+    );
+    expect(afterCreateLivingOnly.narratives).toEqual(compiledPublic.narratives);
+    expect(afterCreateLivingOnly.meta.counts.narratives).toBe(compiledPublic.meta.counts.narratives);
+    expect(afterCreateLivingOnly.meta.uncited_entity_keys).toEqual(compiledPublic.meta.uncited_entity_keys);
+
+    // 4. Incremental patchCompiledBundle: updating an existing public narrative to become living-only removes it
+    const updatedMixedToLivingOnly: Narrative = {
+      ...mixedNarrative,
+      person_ids: ['p_liv_1'],
+    };
+    const afterUpdateToLivingOnly = patchCompiledBundle(
+      basePublic,
+      [
+        {
+          revision_id: 4,
+          entity_type: 'narrative',
+          entity_id: mixedNarrative.id,
+          action: 'update',
+          after_json: updatedMixedToLivingOnly,
+          has_primary_source: false,
+        },
+      ],
+      TEST_CONFIG,
+      'public',
+      {
+        referenceYear: 2026,
+        generatedAt: '2026-01-01T00:00:00.000Z',
+        livingNames: collectLivingNames([deceasedA, deceasedB, livingOne]),
+      }
+    );
+    const expectedAfterUpdate = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'public',
+      people: [deceasedA, deceasedB, livingOne],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [updatedMixedToLivingOnly, unlinkedNarrative],
+      referenceYear: 2026,
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    }).bundle;
+    expect(afterUpdateToLivingOnly.narratives).toEqual(expectedAfterUpdate.narratives);
+    expect(afterUpdateToLivingOnly.meta.counts.narratives).toBe(expectedAfterUpdate.meta.counts.narratives);
+    expect(afterUpdateToLivingOnly.meta.uncited_entity_keys).not.toContain('narrative:n_mixed');
+    expect(afterUpdateToLivingOnly.meta.uncited_entity_keys).toEqual(
+      expectedAfterUpdate.meta.uncited_entity_keys
+    );
+
+    // 5. Incremental patchCompiledBundle: person transitions from deceased -> living omits newly living-only narratives
+    const decBOnlyNarrative: Narrative = {
+      id: 'n_dec_b_only',
+      slug: 'clara-bio',
+      kind: 'biography',
+      subject_person_id: 'p_dec_b',
+      title: 'Biography of Clara Example',
+      summary: 'Life of Clara Example.',
+      body_md: 'Clara Example lived near the river.',
+      person_ids: ['p_dec_b'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+      has_primary_source: false,
+    };
+    const mixedWithLivingAndDecB: Narrative = {
+      id: 'n_living_and_dec_b',
+      slug: 'alex-and-clara',
+      kind: 'family_story',
+      title: 'Alex Garcia and Clara Example',
+      summary: 'Shared memories.',
+      body_md: 'Alex Garcia visited Clara Example.',
+      person_ids: ['p_liv_1', 'p_dec_b'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+      has_primary_source: false,
+    };
+    const mixedWithBothDeceased: Narrative = {
+      id: 'n_dec_a_and_b',
+      slug: 'arthur-and-clara',
+      kind: 'family_story',
+      subject_person_id: 'p_dec_b',
+      title: 'Arthur Example and Clara Example',
+      summary: 'Clara Example met Arthur Example.',
+      body_md: 'Clara Example wrote to Arthur Example.',
+      person_ids: ['p_dec_a', 'p_dec_b'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+      has_primary_source: false,
+    };
+
+    const preTransitionNarratives = [
+      decBOnlyNarrative,
+      mixedWithLivingAndDecB,
+      mixedWithBothDeceased,
+      unlinkedNarrative,
+    ];
+    const baseBeforePersonTransition = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'public',
+      people: [deceasedA, deceasedB, livingOne],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: preTransitionNarratives,
+      referenceYear: 2026,
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    }).bundle;
+    expect(baseBeforePersonTransition.meta.counts.narratives).toBe(preTransitionNarratives.length);
+
+    const nowLivingB: RawPerson = {
+      ...deceasedB,
+      is_living: true,
+      birth_edtf: '1994',
+      death_edtf: '',
+    };
+    const afterPersonBecomesLiving = patchCompiledBundle(
+      baseBeforePersonTransition,
+      [
+        {
+          revision_id: 5,
+          entity_type: 'person',
+          entity_id: deceasedB.id,
+          action: 'update',
+          after_json: nowLivingB,
+        },
+      ],
+      TEST_CONFIG,
+      'public',
+      {
+        referenceYear: 2026,
+        generatedAt: '2026-01-01T00:00:00.000Z',
+        livingNames: collectLivingNames([deceasedA, nowLivingB, livingOne]),
+      }
+    );
+    const expectedAfterPersonBecomesLiving = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'public',
+      people: [deceasedA, nowLivingB, livingOne],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: preTransitionNarratives,
+      referenceYear: 2026,
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    }).bundle;
+
+    expect(afterPersonBecomesLiving.narratives?.map((n) => n.id)).toEqual(['n_dec_a_and_b', 'n_unlinked']);
+    expect(afterPersonBecomesLiving.narratives).toEqual(expectedAfterPersonBecomesLiving.narratives);
+    expect(afterPersonBecomesLiving.meta.counts.narratives).toBe(
+      expectedAfterPersonBecomesLiving.meta.counts.narratives
+    );
+    expect(afterPersonBecomesLiving.meta.counts.narratives).toBe(afterPersonBecomesLiving.narratives?.length);
+    expect(afterPersonBecomesLiving.meta.uncited_entity_keys).not.toContain('narrative:n_dec_b_only');
+    expect(afterPersonBecomesLiving.meta.uncited_entity_keys).not.toContain('narrative:n_living_and_dec_b');
+    expect(afterPersonBecomesLiving.meta.uncited_entity_keys).toEqual(
+      expectedAfterPersonBecomesLiving.meta.uncited_entity_keys
+    );
+
+    // 6. Private mode retains living-only narratives across patch mutations and person transitions
+    const basePrivate = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'private',
+      people: [deceasedA, deceasedB, livingOne],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [decBOnlyNarrative],
+      referenceYear: 2026,
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    }).bundle;
+    const patchedPrivate = patchCompiledBundle(
+      basePrivate,
+      [
+        {
+          revision_id: 6,
+          entity_type: 'narrative',
+          entity_id: livingSubjectOnly.id,
+          action: 'create',
+          after_json: livingSubjectOnly,
+          has_primary_source: false,
+        },
+        {
+          revision_id: 7,
+          entity_type: 'person',
+          entity_id: deceasedB.id,
+          action: 'update',
+          after_json: nowLivingB,
+        },
+      ],
+      TEST_CONFIG,
+      'private',
+      { referenceYear: 2026, generatedAt: '2026-01-01T00:00:00.000Z' }
+    );
+    expect(patchedPrivate.narratives?.map((n) => n.id)).toEqual(['n_dec_b_only', 'n_living_subject']);
+    expect(patchedPrivate.meta.counts.narratives).toBe(patchedPrivate.narratives?.length);
   });
 });
