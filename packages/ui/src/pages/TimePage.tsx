@@ -130,17 +130,6 @@ export const TimePage: React.FC = () => {
     [bundle, placesById, siteConfig.anchorYears]
   );
 
-  useEffect(() => {
-    if (typeof document === 'undefined') {
-      return undefined;
-    }
-    const prevPadding = document.documentElement.style.scrollPaddingTop;
-    document.documentElement.style.scrollPaddingTop = 'calc(var(--topbar-height) + 64px)';
-    return (): void => {
-      document.documentElement.style.scrollPaddingTop = prevPadding;
-    };
-  }, []);
-
   const suggestedYears = useMemo(
     () => (bundle ? getSuggestedSnapshotYears(bundle, placesById, siteConfig.anchorYears) : []),
     [bundle, placesById, siteConfig.anchorYears]

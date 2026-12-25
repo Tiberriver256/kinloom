@@ -1,4 +1,5 @@
 import type React from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import {
   moveDraftListItem,
@@ -52,7 +53,7 @@ export const RecipeIngredientsFieldset: React.FC<RecipeIngredientsFieldsetProps>
                   <button
                     type="button"
                     disabled={idx === 0}
-                    aria-label={`Move ingredient ${idx + 1} up`}
+                    aria-label={buildAccessibleName('Move Up', `ingredient ${idx + 1}`)}
                     className={cx(recipeStyles, 'recipe-photo-mini-btn')}
                     onClick={() =>
                       onUpdateDraft((prev) => ({
@@ -66,7 +67,7 @@ export const RecipeIngredientsFieldset: React.FC<RecipeIngredientsFieldsetProps>
                   <button
                     type="button"
                     disabled={idx === ingredients.length - 1}
-                    aria-label={`Move ingredient ${idx + 1} down`}
+                    aria-label={buildAccessibleName('Move Down', `ingredient ${idx + 1}`)}
                     className={cx(recipeStyles, 'recipe-photo-mini-btn')}
                     onClick={() =>
                       onUpdateDraft((prev) => ({
@@ -234,7 +235,7 @@ export const RecipeStepsFieldset: React.FC<RecipeStepsFieldsetProps> = ({
                   <button
                     type="button"
                     disabled={idx === 0}
-                    aria-label={`Move step ${idx + 1} up`}
+                    aria-label={buildAccessibleName('Move Up', `step ${idx + 1}`)}
                     className={cx(recipeStyles, 'recipe-photo-mini-btn')}
                     onClick={() =>
                       onUpdateDraft((prev) => ({
@@ -248,7 +249,7 @@ export const RecipeStepsFieldset: React.FC<RecipeStepsFieldsetProps> = ({
                   <button
                     type="button"
                     disabled={idx === steps.length - 1}
-                    aria-label={`Move step ${idx + 1} down`}
+                    aria-label={buildAccessibleName('Move Down', `step ${idx + 1}`)}
                     className={cx(recipeStyles, 'recipe-photo-mini-btn')}
                     onClick={() =>
                       onUpdateDraft((prev) => ({

@@ -24,7 +24,9 @@ import { normalizeAncestryResponse, normalizeSourcesResponse } from './familysea
 import { normalizePlaceText } from './familysearch/normalizerResultHelpers.js';
 import { assertAllowedFamilySearchUrl, buildRecordRequestUrl, extractForwardedPersonPid, normalizeDgsNumber, parseArkOrUrl, parseRecordTarget, scrubSsnText, stripHtmlTags, validatePid } from './familysearch/identifiers.js';
 import { extractCatalogOnlineUrls, extractMarcTitleAuthor, normalizeCatalogItemResponse, normalizeCatalogResponse, parseCatalogIdTarget, resolveFilmNoteOnlineAvailability, stripLeadingCatalogArticle, suggestPluralCatalogKeyword } from './familysearch/marcCatalog.js';
-import { buildAuthorizationUrl, buildCatalogItemRequestUrl, buildCatalogRequestUrl, createOAuthTransport, defaultOpenSystemBrowser, deriveCodeChallenge, startLoopbackCallbackServer, verifyOAuthState } from './familysearch/oauth.js';
+import { buildAuthorizationUrl, defaultOpenSystemBrowser, deriveCodeChallenge, startLoopbackCallbackServer, verifyOAuthState } from './familysearch/oauth.js';
+import { createOAuthTransport } from './familysearch/oauthTransport.js';
+import { buildCatalogItemRequestUrl, buildCatalogRequestUrl } from './familysearch/publicCatalog.js';
 import { assertValidBinaryDownloadResponse, checkDownloadExtensionMismatch, computeRateLimitDelayMs, detectFamilySearchChallenge, detectFamilySearchLoginRedirect, FAMILYSEARCH_RATE_LIMIT_MAX_DELAY_MS, FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES } from './familysearch/rateLimitAndBinary.js';
 import { assertValidRecordsSearchParams, buildCatalogSearchQuery, buildCatalogWebUrl, buildGedcomXSearchQuery, buildSearchQueryParams, buildSearchWebUrl, extractSourceMemoryId, isPlausiblePersonalNameQuery, normalizeCatalogFilmNumber, normalizeSearchDgs, normalizeSearchEventType, parseYearOrRange, resolveCatalogFilmNumbers, resolveSearchFilmFilters, splitCombinedName, validateCollectionId } from './familysearch/searchQuery.js';
 import { isOAuthSessionExpired, loadSession, redactFamilySearchSecrets, resolveBrowserProfileDir, resolveConfigDir, resolveFamilySearchEnv, saveSession } from './familysearch/session.js';

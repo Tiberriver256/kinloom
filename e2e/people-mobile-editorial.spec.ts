@@ -19,7 +19,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
 
         const guideTrigger = page.getByTestId('frontispiece-guide-trigger');
         await expect(guideTrigger).toBeVisible();
-        await expect(guideTrigger).toContainText('Reader guide');
+        await expect(guideTrigger).toContainText('Getting Started Checklist');
         await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
 
         const metrics = await page.evaluate(() => {

@@ -1,0 +1,124 @@
+import type React from 'react';
+import { useEffect, useLayoutEffect } from 'react';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+const STICKY_SUBBAR_CSS_VAR = '--sticky-subbar-height';
+
+const activeSubbarHeights = new Map<symbol, number>();
+
+export function syncStickySubbarHeightVar(): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  const rootEl = document.documentElement;
+  if (!rootEl) {
+    return;
+  }
+  let maxHeight = 0;
+  for (const height of activeSubbarHeights.values()) {
+    if (height > maxHeight) {
+      maxHeight = height;
+    }
+  }
+  if (maxHeight > 0) {
+    rootEl.style.setProperty(STICKY_SUBBAR_CSS_VAR, `${maxHeight}px`);
+  } else {
+    rootEl.style.removeProperty(STICKY_SUBBAR_CSS_VAR);
+  }
+}
+
+export function measureStickySubbarHeight(
+  el: HTMLElement | null,
+  observedBorderBoxHeight?: number,
+  observedContentHeight?: number
+): number {
+  if (!el || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return 0;
+  }
+  const computed = window.getComputedStyle(el);
+  if (computed.position !== 'sticky' || computed.display === 'none' || computed.visibility === 'hidden') {
+    return 0;
+  }
+  if (
+    typeof observedBorderBoxHeight === 'number' &&
+    Number.isFinite(observedBorderBoxHeight) &&
+    observedBorderBoxHeight > 0
+  ) {
+    return Math.ceil(observedBorderBoxHeight);
+  }
+  const rectHeight = el.getBoundingClientRect().height;
+  if (Number.isFinite(rectHeight) && rectHeight > 0) {
+    return Math.ceil(rectHeight);
+  }
+  if (
+    typeof observedContentHeight === 'number' &&
+    Number.isFinite(observedContentHeight) &&
+    observedContentHeight > 0
+  ) {
+    return Math.ceil(observedContentHeight);
+  }
+  return 0;
+}
+
+/**
+ * Measures an active `position: sticky` subbar element and synchronizes the largest
+ * active sticky subbar height to `--sticky-subbar-height` on `document.documentElement`.
+ *
+ * Non-sticky elements (for example `.timeline-spine` on desktop viewports) contribute `0px`,
+ * and unmounting removes the entry and clears `--sticky-subbar-height` when no sticky
+ * subbars remain active.
+ */
+export function useStickySubbarOffset(elementRef: React.RefObject<HTMLElement | null>, active = true): void {
+  useIsomorphicLayoutEffect(() => {
+    if (!active || typeof window === 'undefined' || typeof document === 'undefined') {
+      return undefined;
+    }
+    const el = elementRef.current;
+    if (!el) {
+      return undefined;
+    }
+
+    const entryKey = Symbol('sticky-subbar');
+    let cancelled = false;
+
+    const publishHeight = (observedBorderBoxHeight?: number, observedContentHeight?: number): void => {
+      if (cancelled) {
+        return;
+      }
+      const nextHeight = measureStickySubbarHeight(el, observedBorderBoxHeight, observedContentHeight);
+      if (activeSubbarHeights.get(entryKey) === nextHeight) {
+        return;
+      }
+      activeSubbarHeights.set(entryKey, nextHeight);
+      syncStickySubbarHeightVar();
+    };
+
+    const handleResize = (): void => {
+      publishHeight();
+    };
+
+    publishHeight();
+    void document.fonts?.ready?.then(handleResize);
+    window.addEventListener('resize', handleResize, { passive: true });
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const borderBoxHeight = entry?.borderBoxSize?.[0]?.blockSize;
+        const contentHeight = entry?.contentRect?.height;
+        publishHeight(borderBoxHeight, contentHeight);
+      });
+      observer.observe(el);
+    }
+
+    return (): void => {
+      cancelled = true;
+      observer?.disconnect();
+      window.removeEventListener('resize', handleResize);
+      activeSubbarHeights.delete(entryKey);
+      syncStickySubbarHeightVar();
+    };
+  }, [elementRef, active]);
+}

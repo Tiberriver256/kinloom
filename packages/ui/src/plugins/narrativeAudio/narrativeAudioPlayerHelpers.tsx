@@ -1,6 +1,8 @@
 import type React from 'react';
 import { Link } from 'react-router-dom';
 import { AudioScrubBar } from '../../components/AudioScrubBar.js';
+import { MediaDownloadIcon, MediaPlayPauseIcon } from '../../components/MediaTransportIcons.js';
+import mediaTransportStyles from '../../components/mediaDownload.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { formatDurationSeconds } from '../../lib/formatDuration.js';
 import {
@@ -16,57 +18,15 @@ import {
 } from './audioContext.js';
 import localStyles from './NarrativeAudio.module.css';
 
-/**
- * Optically centered Play / Pause SVG icon:
- * - Play polygon (`points="5,2.8 14,8 5,13.2"` in `0 0 16 16`) shifts +1.5 units (+16.67% of width 9)
- *   rightward from its rectangular bounding box (`3.5..12.5`) so its centroid `(8, 8)` sits dead-center.
- * - Pause bars (`x=4.25` and `x=9.25`, width `2.5`) sit geometrically centered at `8.0`.
- */
 export const TransportPlayPauseIcon: React.FC<{ readonly playing: boolean }> = ({ playing }) => (
-  <svg
-    className={cx(audioPluginStyles, 'narrative-audio-transport-icon')}
-    width="15"
-    height="15"
-    viewBox="0 0 16 16"
-    fill="currentColor"
-    aria-hidden="true"
-    focusable="false"
-    data-icon={playing ? 'pause' : 'play'}
-  >
-    {playing ? (
-      <>
-        <rect x="4.25" y="3" width="2.5" height="10" rx="0.75" />
-        <rect x="9.25" y="3" width="2.5" height="10" rx="0.75" />
-      </>
-    ) : (
-      <polygon points="5,2.8 14,8 5,13.2" />
-    )}
-  </svg>
+  <MediaPlayPauseIcon playing={playing} />
 );
 
-export const DownloadIcon: React.FC = () => (
-  <svg
-    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
-    width="14"
-    height="14"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.75"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-    focusable="false"
-  >
-    <path d="M8 2.5v7.5" />
-    <path d="M4.75 7.25 8 10.5l3.25-3.25" />
-    <path d="M2.75 13h10.5" />
-  </svg>
-);
+export const DownloadIcon: React.FC = () => <MediaDownloadIcon />;
 
 export const PodcastSubscribeIcon: React.FC = () => (
   <svg
-    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
+    className={cx(mediaTransportStyles, 'narrative-audio-download-icon')}
     width="14"
     height="14"
     viewBox="0 0 16 16"
@@ -86,7 +46,7 @@ export const PodcastSubscribeIcon: React.FC = () => (
 
 export const ShareLinkIcon: React.FC = () => (
   <svg
-    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
+    className={cx(mediaTransportStyles, 'narrative-audio-download-icon')}
     width="14"
     height="14"
     viewBox="0 0 16 16"
@@ -231,14 +191,14 @@ export const MarginScrubBar: React.FC<MarginScrubBarProps> = ({
       unit="seconds"
       sectionContext={inNotes ? "Editor's notes" : undefined}
       className={cx(
-        audioPluginStyles,
+        mediaTransportStyles,
         totalSec <= 0 ? 'narrative-audio-scrub-wrap is-disabled' : 'narrative-audio-scrub-wrap'
       )}
-      inputClassName={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+      inputClassName={cx(mediaTransportStyles, 'narrative-audio-scrub-input')}
       track={
-        <div className={cx(audioPluginStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
+        <div className={cx(mediaTransportStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
           <div
-            className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-story')}
+            className={cx(mediaTransportStyles, 'narrative-audio-scrub-bg-story')}
             style={{ width: `${splitPct}%` }}
           />
           {hasNotesSegment && (
@@ -251,7 +211,7 @@ export const MarginScrubBar: React.FC<MarginScrubBarProps> = ({
             />
           )}
           <div
-            className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-story')}
+            className={cx(mediaTransportStyles, 'narrative-audio-scrub-fill-story')}
             style={{ width: `${Math.min(pct, splitPct)}%` }}
           />
           {notesStart !== null && pct > splitPct && (
@@ -319,11 +279,11 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
   onShare,
   onOpenPodcast,
 }) => (
-  <div className={cx(audioPluginStyles, 'narrative-audio-bar-controls')}>
+  <div className={cx(mediaTransportStyles, 'narrative-audio-bar-controls')}>
     <button
       type="button"
       className={joinClasses(
-        cx(audioPluginStyles, 'narrative-audio-pill'),
+        cx(mediaTransportStyles, 'narrative-audio-pill'),
         cx(localStyles, 'pill-control tactile-btn')
       )}
       onClick={onCycleSpeed}
@@ -336,10 +296,8 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
       <button
         type="button"
         className={joinClasses(
-          cx(
-            audioPluginStyles,
-            `narrative-audio-pill narrative-audio-jump-btn ${inNotes ? 'is-return' : 'is-notes'}`
-          ),
+          cx(mediaTransportStyles, 'narrative-audio-pill'),
+          cx(audioPluginStyles, `narrative-audio-jump-btn ${inNotes ? 'is-return' : 'is-notes'}`),
           cx(localStyles, 'pill-control tactile-btn')
         )}
         onClick={() => {
@@ -363,7 +321,7 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
         href={download.href}
         download={download.filename}
         className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+          cx(mediaTransportStyles, 'narrative-audio-pill narrative-audio-download-btn'),
           cx(localStyles, 'pill-control tactile-btn')
         )}
         data-testid="narrative-audio-download-link"
@@ -381,7 +339,7 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
       <button
         type="button"
         className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+          cx(mediaTransportStyles, 'narrative-audio-pill narrative-audio-download-btn'),
           cx(localStyles, 'pill-control tactile-btn')
         )}
         data-testid="narrative-audio-share-btn"
@@ -397,7 +355,7 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
       <button
         type="button"
         className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+          cx(mediaTransportStyles, 'narrative-audio-pill narrative-audio-download-btn'),
           cx(localStyles, 'pill-control tactile-btn')
         )}
         data-testid="narrative-audio-podcast-btn"
@@ -438,7 +396,10 @@ export const DockProgressScrubBar: React.FC<DockProgressScrubBarProps> = ({
       cx(audioPluginStyles, 'narrative-audio-dock-progress-wrap'),
       cx(localStyles, 'dock-progress-compact')
     )}
-    inputClassName={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+    inputClassName={joinClasses(
+      cx(mediaTransportStyles, 'narrative-audio-scrub-input'),
+      cx(audioPluginStyles, 'narrative-audio-scrub-input')
+    )}
     track={
       <div className={cx(audioPluginStyles, 'narrative-audio-dock-progress')} aria-hidden="true">
         <div

@@ -2,10 +2,10 @@
    Archival Privacy Policy Page (/privacy)
    ========================================================================== */
 .privacy-gated-header {
-  max-width: 1120px;
+  max-width: 1100px;
   width: 100%;
   margin: 0 auto;
-  padding: 20px 26px 0;
+  padding: 12px 26px 0;
 }
 
 .privacy-brand-link {
@@ -27,12 +27,6 @@
   outline-offset: 2px;
 }
 
-.privacy-page {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 48px 26px 72px;
-}
-
 .privacy-page:focus:not(:focus-visible) {
   outline: none;
 }
@@ -40,7 +34,7 @@
 .privacy-card {
   max-width: 720px;
   margin: 0 auto;
-  padding: 40px 44px;
+  padding: 20px 36px 32px;
   background: var(--surface-card);
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-md);
@@ -48,26 +42,13 @@
 }
 
 .privacy-header {
-  margin-bottom: 28px;
-}
-
-.privacy-kicker {
-  margin: 0 0 10px;
-  font-family: var(--font-ui);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-  font-feature-settings:
-    "case" 1,
-    "cpsp" 1;
+  margin-bottom: 16px;
 }
 
 .privacy-title {
-  margin: 0 0 12px;
+  margin: 0 0 6px;
   font-family: var(--font-serif);
-  font-size: var(--text-3xl);
+  font-size: var(--text-2xl);
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: -0.015em;
@@ -78,8 +59,8 @@
 .privacy-lead {
   margin: 0;
   font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 1.62;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--text-secondary);
   text-wrap: pretty;
 }
@@ -111,6 +92,11 @@
   font-size: var(--text-sm);
   line-height: 1.65;
   color: var(--text-primary);
+}
+
+.privacy-card .privacy-lead,
+.privacy-card .privacy-copy {
+  max-width: none;
 }
 
 .privacy-copy:last-child {
@@ -164,19 +150,36 @@
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 768px) {
   .privacy-gated-header {
-    padding: 16px 16px 0;
-  }
-
-  .privacy-page {
-    padding: 28px 16px 56px;
+    padding: 10px 16px 0;
   }
 
   .privacy-card {
-    padding: 28px 20px;
+    padding: 12px 16px 24px;
   }
 
+  .privacy-header {
+    margin-bottom: 10px;
+  }
+
+  .privacy-title {
+    font-size: var(--text-xl);
+    margin: 0 0 4px;
+  }
+
+  .privacy-lead {
+    line-height: 1.4;
+  }
+
+  .privacy-brand-link,
+  .privacy-return-link {
+    min-height: var(--control-height-touch);
+  }
+}
+
+@media (pointer: coarse) {
+  .privacy-brand-link,
   .privacy-return-link {
     min-height: var(--control-height-touch);
   }

@@ -5,13 +5,18 @@ import atomStyles from './Atoms.module.css';
 import mediaGalleryStyles from './MediaGallery.module.css';
 import milestoneStyles from './MilestoneStoryCard.module.css';
 
+export type ArchivalDensity = 'default' | 'compact';
+
 export interface ArchivalPageShellProps extends React.HTMLAttributes<HTMLElement> {
   /** Use `'wide'` for 1180px folio/index pages and `'standard'` (default) for 1100px reading pages. */
   readonly variant?: 'standard' | 'wide';
+  /** Use `'compact'` for secondary and plugin entry pages to match `/places` and `/changes` header rhythm. */
+  readonly density?: ArchivalDensity;
 }
 
 export const ArchivalPageShell: React.FC<ArchivalPageShellProps> = ({
   variant = 'standard',
+  density = 'default',
   id = 'main-content',
   tabIndex = -1,
   className,
@@ -21,17 +26,38 @@ export const ArchivalPageShell: React.FC<ArchivalPageShellProps> = ({
   <main
     id={id}
     tabIndex={tabIndex}
-    className={joinClasses(cx(layoutStyles, variant === 'wide' ? 'index-page' : 'place-page'), className)}
+    className={joinClasses(
+      cx(
+        layoutStyles,
+        variant === 'wide' ? 'index-page' : 'place-page',
+        density === 'compact' && 'page-compact'
+      ),
+      className
+    )}
     {...rest}
   >
     {children}
   </main>
 );
 
-export type ArchivalBannerProps = React.HTMLAttributes<HTMLElement>;
+export interface ArchivalBannerProps extends React.HTMLAttributes<HTMLElement> {
+  /** Use `'compact'` to tighten vertical spacing and heading scale for entry routes. */
+  readonly density?: ArchivalDensity;
+}
 
-export const ArchivalBanner: React.FC<ArchivalBannerProps> = ({ className, children, ...rest }) => (
-  <section className={joinClasses(cx(layoutStyles, 'wire-banner'), className)} {...rest}>
+export const ArchivalBanner: React.FC<ArchivalBannerProps> = ({
+  density = 'default',
+  className,
+  children,
+  ...rest
+}) => (
+  <section
+    className={joinClasses(
+      cx(layoutStyles, 'wire-banner', density === 'compact' && 'wire-banner-compact'),
+      className
+    )}
+    {...rest}
+  >
     {children}
   </section>
 );

@@ -273,7 +273,6 @@ const TreeHarness: React.FC<{
   const containerRectRef = useRef({ left: 0, top: 0, width: 800, height: 600, ts: 0 });
   const viewport: TreeViewportTransformEngine = {
     semanticZoom: 'detail',
-    zoomPercent: 100,
     transformRef,
     animationTargetRef,
     inertiaSpeedRef,

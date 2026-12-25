@@ -47,6 +47,13 @@ const CollapsedChecklistStrip: React.FC<{
   <div className={cx(styles, 'onboarding-collapsed-strip')}>
     <span id={headingId} className={cx(styles, 'onboarding-collapsed-label')}>
       <span className={cx(styles, 'onboarding-collapsed-title')}>{copy.shortLabel}</span>
+      <span
+        aria-hidden="true"
+        className={cx(styles, 'onboarding-collapsed-sep onboarding-collapsed-role-sep')}
+      >
+        ·
+      </span>
+      <span className={cx(styles, 'onboarding-collapsed-role')}>{copy.roleLabel}</span>
       <span aria-hidden="true" className={cx(styles, 'onboarding-collapsed-sep')}>
         ·
       </span>

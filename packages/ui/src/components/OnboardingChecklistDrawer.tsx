@@ -6,6 +6,7 @@ import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { useNativeModalDialog } from '../hooks/useNativeModalDialog.js';
 import { cx } from '../lib/cx.js';
 import type { OnboardingChecklistViewModel, ResolvedOnboardingStep } from '../lib/onboardingModel.js';
+import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { lazyImport } from './lazyImport.js';
 import styles from './OnboardingChecklistCard.module.css';
 
@@ -23,20 +24,23 @@ type OnboardingContextValue = NonNullable<ReturnType<typeof useOptionalOnboardin
 
 export const ONBOARDING_ROLE_COPY = {
   viewer: {
-    shortLabel: 'Reader guide',
-    eyebrow: 'Getting Started · Reader Guide',
+    shortLabel: KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist,
+    roleLabel: 'Reader',
+    eyebrow: `${KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist} · Reader`,
     heading: 'Explore this family archive',
     summary: 'Follow these steps to trace relatives, read cited stories, and map migrations.',
   },
   editor: {
-    shortLabel: 'Contributor guide',
-    eyebrow: 'Getting Started · Contributor Guide',
+    shortLabel: KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist,
+    roleLabel: 'Contributor',
+    eyebrow: `${KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist} · Contributor`,
     heading: 'Make your first archival contribution',
     summary: 'Add records, verify source citations, upload scans, and inspect revision history.',
   },
   admin: {
-    shortLabel: 'Admin setup',
-    eyebrow: 'Getting Started · Admin Setup',
+    shortLabel: KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist,
+    roleLabel: 'Admin',
+    eyebrow: `${KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist} · Admin`,
     heading: 'Verify your Kinloom archive',
     summary: 'Check diagnostics, confirm initial records, create a family invite, and review plugins.',
   },

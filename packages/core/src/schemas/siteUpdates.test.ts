@@ -59,10 +59,14 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
           spa_assets_url:
             'https://github.com/Tiberriver256/kinloom/releases/download/v0.92.0/kinloom-spa-assets-v0.92.0.json',
           spa_assets_sha256: 'b'.repeat(64),
+          migrations_url:
+            'https://github.com/Tiberriver256/kinloom/releases/download/v0.92.0/kinloom-migrations-v0.92.0.json',
+          migrations_sha256: 'f'.repeat(64),
         },
         nowIso: '2026-11-29T12:00:00Z',
         expectedSha256: validRelease.sha256,
         expectedSpaAssetsSha256: 'b'.repeat(64),
+        expectedMigrationsSha256: 'f'.repeat(64),
       })
     ).toEqual({ ok: true, reasons: [] });
 
@@ -140,26 +144,34 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(malformedUrlCheck.ok).toBe(false);
     expect(malformedUrlCheck.reasons).toContain('Malformed release URL.');
 
-    // Malformed SHA-256 & mismatch (Worker bundle + SPA assets bundle)
+    // Malformed SHA-256 & mismatch (Worker bundle + SPA assets bundle + migrations manifest)
     const badShaFormat = verifyReleaseSafety({
       currentVersion: '0.91.0',
-      release: { ...validRelease, sha256: 'short-hash', spa_assets_sha256: 'bad-spa-hash' },
+      release: {
+        ...validRelease,
+        sha256: 'short-hash',
+        spa_assets_sha256: 'bad-spa-hash',
+        migrations_sha256: 'bad-migrations-hash',
+      },
       nowIso: '2026-11-29T12:00:00Z',
     });
     expect(badShaFormat.ok).toBe(false);
     expect(badShaFormat.reasons).toContain('Release SHA-256 digest is malformed.');
     expect(badShaFormat.reasons).toContain('Release SPA assets SHA-256 digest is malformed.');
+    expect(badShaFormat.reasons).toContain('Release migrations manifest SHA-256 digest is malformed.');
 
     const hashCheck = verifyReleaseSafety({
       currentVersion: '0.91.0',
-      release: { ...validRelease, spa_assets_sha256: 'b'.repeat(64) },
+      release: { ...validRelease, spa_assets_sha256: 'b'.repeat(64), migrations_sha256: 'd'.repeat(64) },
       nowIso: '2026-11-29T12:00:00Z',
       expectedSha256: '0'.repeat(64),
       expectedSpaAssetsSha256: 'c'.repeat(64),
+      expectedMigrationsSha256: 'e'.repeat(64),
     });
     expect(hashCheck.ok).toBe(false);
     expect(hashCheck.reasons).toContain('Release SHA-256 checksum mismatch.');
     expect(hashCheck.reasons).toContain('Release SPA assets SHA-256 checksum mismatch.');
+    expect(hashCheck.reasons).toContain('Release migrations manifest SHA-256 checksum mismatch.');
 
     const dynamicOgUnsafe = verifyReleaseSafety({
       currentVersion: '0.91.0',
@@ -287,6 +299,18 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
 
   it('enforces http(s) URL protocols in SiteUpdateReleaseInfoSchema while rejecting unsafe schemes', () => {
     expect(SiteUpdateReleaseInfoSchema.safeParse(validRelease).success).toBe(true);
+    expect(
+      SiteUpdateReleaseInfoSchema.safeParse({
+        ...validRelease,
+        migrations_sha256: 'a'.repeat(64),
+      }).success
+    ).toBe(true);
+    expect(
+      SiteUpdateReleaseInfoSchema.safeParse({
+        ...validRelease,
+        migrations_sha256: 'not-a-sha256',
+      }).success
+    ).toBe(false);
     expect(
       SiteUpdateReleaseInfoSchema.safeParse({
         ...validRelease,

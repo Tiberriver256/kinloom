@@ -512,7 +512,16 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
     ).toBeUndefined();
   });
 
-  it('uses checkboxes (not immediate switches) inside Automatic Update Policy card, shows Unsaved changes badge, and copies SHA-256 & checkpoint IDs', () => {
+  it('uses checkboxes (not immediate switches) inside Automatic Update Policy card, shows Unsaved changes badge, and copies SHA-256 & checkpoint IDs', async () => {
+    const copiedValues: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          copiedValues.push(text);
+        },
+      },
+    });
     const noop = async () => {};
     const rejectFn = async (): Promise<SiteUpdateMutationResponse> => {
       throw new Error('unused');
@@ -551,5 +560,22 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
     );
     expect(copyShaBtn).toBeDefined();
     expect(copyIdBtn).toBeDefined();
+    expect(copyShaBtn?.getAttribute('aria-label')).toBe('Copy SHA-256 — release SHA-256 digest');
+    expect(copyIdBtn?.getAttribute('aria-label')).toBe('Copy ID — checkpoint chk_0001');
+
+    await act(async () => {
+      copyShaBtn?.click();
+      await Promise.resolve();
+    });
+    expect(copyShaBtn?.textContent).toBe('Copied');
+    expect(copyShaBtn?.getAttribute('aria-label')).toBe('Copied — release SHA-256 digest');
+
+    await act(async () => {
+      copyIdBtn?.click();
+      await Promise.resolve();
+    });
+    expect(copyIdBtn?.textContent).toBe('Copied');
+    expect(copyIdBtn?.getAttribute('aria-label')).toBe('Copied — checkpoint chk_0001');
+    expect(copiedValues).toEqual([SAMPLE_UPDATES.available_release?.sha256, 'chk_0001']);
   });
 });
