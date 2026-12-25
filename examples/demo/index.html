@@ -12,7 +12,7 @@
     <meta name="theme-color" content="#F5EFE2" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#171614" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#F5EFE2" />
-    <script>try{var t=localStorage.getItem('kinloom-theme');if(t==='light'||t==='dark'){document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}}catch(e){}</script>
+    <script>try{var t=localStorage.getItem('kinloom-theme');if(t==='light'||t==='dark'){document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;var c=t==='dark'?'#171614':'#F5EFE2';var ts=document.querySelectorAll('meta[name="theme-color"]');for(var i=0;i<ts.length;i++)ts[i].content=c;}}catch(e){}</script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />

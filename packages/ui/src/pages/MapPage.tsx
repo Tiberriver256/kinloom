@@ -9,6 +9,7 @@ import { StatusAnnouncer, useStatusAnnouncement } from '../components/StatusAnno
 import { cx, joinClasses } from '../lib/cx.js';
 import { formatCountWithUnit, formatYearSpan } from '../lib/timeFormatting.js';
 import { KINLOOM_VOCABULARY, normalizeFamilyPrefix } from '../lib/vocabulary.js';
+import controlStyles from '../styles/Controls.module.css';
 import mapStyles from './MapPage.module.css';
 import { MapEmptyCanvasOverlay, MapErrorShell, MapLoadingShell } from './map/MapStatusShells.js';
 import { MapStopDrawerAndDock, MapZoomControls } from './map/MapStopDrawerAndDock.js';
@@ -226,10 +227,22 @@ export const MapPage: React.FC = () => {
           ref={controller.mapHostRef}
           className={'map-canvas'}
           data-basemap-mode={
-            controller.historicalMap.kind === 'failed' ? 'offline' : controller.historicalMap.kind
+            controller.historicalMap.kind === 'failed' || controller.historicalMap.kind === 'retrying'
+              ? 'offline'
+              : controller.historicalMap.kind
           }
           style={{ position: 'absolute', inset: 0 }}
         />
+
+        {controller.historicalMap.kind === 'failed' && (
+          <button
+            type="button"
+            className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-retry-basemap-btn'))}
+            onClick={controller.retryHistoricalMap}
+          >
+            Retry historical map
+          </button>
+        )}
 
         {state.allStopsForPerson.length === 0 && state.selectedPersonId === 'all' && (
           <MapEmptyCanvasOverlay canEdit={capabilities.canEdit} onboarding={onboarding} />

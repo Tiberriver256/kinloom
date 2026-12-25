@@ -7,7 +7,11 @@ export const PAPER_LAND_LAYER_ID = 'kinloom-paper-land';
 export const OVERVIEW_REFERENCE_YEAR = '1900';
 
 const MAP_MAX_ZOOM = 12;
-const DEFAULT_OHM_STYLE_TIMEOUT_MS = 4000;
+export const DEFAULT_OHM_STYLE_TIMEOUT_MS = 12_000;
+
+function defaultOhmFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  return globalThis.fetch(input, init);
+}
 
 const ARCHIVAL_SOURCE_LAYERS = new Set([
   'land',
@@ -221,14 +225,20 @@ export function resetCachedOhmStyle(): void {
 }
 
 async function fetchOhmStyleWithTimeout(fetchFn: typeof fetch, timeoutMs: number): Promise<Response> {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       reject(new Error(`Timed out after ${timeoutMs}ms loading ${OHM_STYLE_URL}`));
+      controller?.abort();
     }, timeoutMs);
   });
+  const fetchPromise = controller
+    ? fetchFn(OHM_STYLE_URL, { signal: controller.signal })
+    : fetchFn(OHM_STYLE_URL);
+  void fetchPromise.catch(() => {});
   try {
-    return await Promise.race([fetchFn(OHM_STYLE_URL), timeoutPromise]);
+    return await Promise.race([fetchPromise, timeoutPromise]);
   } finally {
     if (timer !== null) {
       clearTimeout(timer);
@@ -238,7 +248,7 @@ async function fetchOhmStyleWithTimeout(fetchFn: typeof fetch, timeoutMs: number
 
 export async function loadArchivalOhmStyle(
   initialYear = OVERVIEW_REFERENCE_YEAR,
-  fetchFn: typeof fetch = fetch,
+  fetchFn: typeof fetch = defaultOhmFetch,
   isDark = false,
   timeoutMs = DEFAULT_OHM_STYLE_TIMEOUT_MS
 ): Promise<StyleSpecification> {

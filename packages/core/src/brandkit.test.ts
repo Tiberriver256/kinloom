@@ -257,6 +257,8 @@ describe('brandkit core primitives', () => {
     expect(renderThemeInitScript()).toBe('<script src="/theme-init.js"></script>');
     expect(renderThemeInitScript('/kinloom/')).toBe('<script src="/kinloom/theme-init.js"></script>');
     expect(renderThemeInitScriptSource()).toContain("localStorage.getItem('kinloom-theme')");
+    expect(renderThemeInitScriptSource()).toContain('meta[name="theme-color"]');
+    expect(tags.indexOf('name="theme-color"')).toBeLessThan(tags.indexOf('/theme-init.js'));
     expect(tags.match(/<script\b/g)).toHaveLength(1);
     expect(tags).toContain('name="theme-color" content="#171614" media="(prefers-color-scheme: dark)"');
     expect(tags).toContain('<meta name="mobile-web-app-capable" content="yes" />');

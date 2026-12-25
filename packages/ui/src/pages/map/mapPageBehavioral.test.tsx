@@ -147,8 +147,8 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
   return { FakeMap, mapInstances };
 });
 
-vi.mock('maplibre-gl/dist/maplibre-gl-worker.mjs?url', () => ({
-  default: 'mock-maplibre-worker.mjs',
+vi.mock('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url', () => ({
+  default: 'mock-maplibre-worker.js',
 }));
 
 vi.mock('maplibre-gl', () => ({
@@ -159,10 +159,21 @@ vi.mock('maplibre-gl', () => ({
   setMaxParallelImageRequests: vi.fn(),
 }));
 
-vi.mock('@openhistoricalmap/maplibre-gl-dates', () => ({
-  filterByDate: vi.fn(),
-}));
+vi.mock('@openhistoricalmap/maplibre-gl-dates', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@openhistoricalmap/maplibre-gl-dates')>();
+  return {
+    ...actual,
+    filterByDate: vi.fn(),
+  };
+});
 
+import {
+  DEFAULT_OHM_STYLE_TIMEOUT_MS,
+  loadArchivalOhmStyle,
+  OHM_STYLE_URL,
+  OVERVIEW_REFERENCE_YEAR,
+  resetCachedOhmStyle,
+} from '../../browser/ohmStyle.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import { OFFLINE_BASEMAP_LAYER_IDS } from '../../lib/mapOfflineBasemap.js';
@@ -1605,5 +1616,218 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
     expect(eyebrow?.style.color.toLowerCase()).not.toContain(
       KINLOOM_COLOR_TOKENS.archivalIndigo.toLowerCase()
     );
+  });
+
+  it('recovers OHM basemap automatically on retry 2 after transient failures without flashing retry UI', async () => {
+    resetCachedOhmStyle();
+    vi.useFakeTimers();
+    try {
+      const validStyle = { version: 8, sources: {}, layers: [] };
+      let ohmAttempts = 0;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async function (
+        this: unknown,
+        input: RequestInfo | URL
+      ) {
+        if (this !== globalThis) {
+          throw new TypeError('Illegal invocation');
+        }
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url !== OHM_STYLE_URL) {
+          return new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        ohmAttempts += 1;
+        if (ohmAttempts < 3) {
+          throw new Error(`transient failure ${ohmAttempts}`);
+        }
+        return new Response(JSON.stringify(validStyle), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/map']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+            <MapPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      // Mount rAF + initial attempt (fails -> enters retrying state)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(ohmAttempts).toBe(1);
+      expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('offline');
+      expect(container.textContent).not.toContain('Retry historical map');
+
+      // Retry 1 after 1500ms (still fails -> schedules retry 2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(ohmAttempts).toBe(2);
+      expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('offline');
+      expect(container.textContent).not.toContain('Retry historical map');
+
+      // Retry 2 after 4000ms (succeeds -> transitions to ready)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(ohmAttempts).toBe(3);
+      expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('ready');
+      expect(container.textContent).not.toContain('Retry historical map');
+    } finally {
+      vi.useRealTimers();
+      resetCachedOhmStyle();
+    }
+  });
+
+  it('shows Retry historical map button after retries exhaust and recovers via manual click and online event', async () => {
+    resetCachedOhmStyle();
+    vi.useFakeTimers();
+    try {
+      const validStyle = { version: 8, sources: {}, layers: [] };
+      let shouldFail = true;
+      let ohmAttempts = 0;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async function (
+        this: unknown,
+        input: RequestInfo | URL
+      ) {
+        if (this !== globalThis) {
+          throw new TypeError('Illegal invocation');
+        }
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url !== OHM_STYLE_URL) {
+          return new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        ohmAttempts += 1;
+        if (shouldFail) {
+          throw new Error('offline');
+        }
+        return new Response(JSON.stringify(validStyle), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/map']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+            <MapPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      // Exhaust initial attempt + 2 backoff retries (1500ms + 4000ms)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(ohmAttempts).toBe(3);
+      expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('offline');
+      expect(container.textContent).not.toContain('Showing offline paper basemap');
+      const retryBtn = Array.from(container.querySelectorAll('button')).find(
+        (btn) => btn.textContent?.trim() === 'Retry historical map'
+      );
+      expect(retryBtn).toBeDefined();
+
+      // Recover via manual retry button click
+      shouldFail = false;
+      act(() => {
+        retryBtn?.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(ohmAttempts).toBe(4);
+      expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('ready');
+      expect(container.textContent).not.toContain('Retry historical map');
+
+      // Also verify window 'online' event recovers a failed map instance
+      resetCachedOhmStyle();
+      shouldFail = true;
+      const onlineContainer = mountEl(
+        <MemoryRouter initialEntries={['/map']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+            <MapPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(onlineContainer.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('offline');
+      expect(onlineContainer.textContent).toContain('Retry historical map');
+
+      shouldFail = false;
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(onlineContainer.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('ready');
+      expect(onlineContainer.textContent).not.toContain('Retry historical map');
+    } finally {
+      vi.useRealTimers();
+      resetCachedOhmStyle();
+    }
+  });
+
+  it('binds default fetch to globalThis, raises default timeout to 12s, and aborts via AbortController on timeout', async () => {
+    expect(DEFAULT_OHM_STYLE_TIMEOUT_MS).toBe(12_000);
+
+    // Default fetch must preserve globalThis receiver (prevents strict-mode WebKit Illegal invocation)
+    resetCachedOhmStyle();
+    let seenReceiver: unknown = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async function (this: unknown) {
+      seenReceiver = this;
+      if (this !== globalThis) {
+        throw new TypeError('Illegal invocation');
+      }
+      return new Response(JSON.stringify({ version: 8, sources: {}, layers: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    const style = await loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR);
+    expect(seenReceiver).toBe(globalThis);
+    expect(style.version).toBe(8);
+
+    // Timeout aborts the AbortController signal cleanly without unhandled rejections
+    resetCachedOhmStyle();
+    let capturedSignal: AbortSignal | undefined;
+    const abortableFetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        capturedSignal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    }) as typeof fetch;
+
+    await expect(loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, abortableFetch, false, 15)).rejects.toThrow(
+      /Timed out after 15ms/
+    );
+    expect(capturedSignal?.aborted).toBe(true);
+
+    // Gracefully handles environments where AbortController is unavailable
+    resetCachedOhmStyle();
+    const originalAbortController = globalThis.AbortController;
+    vi.stubGlobal('AbortController', undefined);
+    try {
+      const noAbortFetch = (() => new Promise<Response>(() => {})) as typeof fetch;
+      await expect(loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, noAbortFetch, false, 15)).rejects.toThrow(
+        /Timed out after 15ms/
+      );
+    } finally {
+      vi.stubGlobal('AbortController', originalAbortController);
+      resetCachedOhmStyle();
+    }
   });
 });

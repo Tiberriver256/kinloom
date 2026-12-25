@@ -44,6 +44,8 @@ export interface UseMigrationMapControllerParams {
   readonly onCanvasSelectStop?: ((stopId: string | null) => void) | undefined;
 }
 
+export const OHM_STYLE_RETRY_DELAYS_MS = [1500, 4000] as const;
+
 export interface MigrationMapController {
   readonly mapHostRef: React.RefObject<(HTMLDivElement & { kinloomMigrationMap?: MapLibreMap }) | null>;
   readonly toolbarRef: React.RefObject<HTMLDivElement | null>;
@@ -55,6 +57,7 @@ export interface MigrationMapController {
   readonly handleZoomIn: () => void;
   readonly handleZoomOut: () => void;
   readonly handleFitClick: () => void;
+  readonly retryHistoricalMap: () => void;
 }
 
 function startJourneyPlaybackLoop(options: {
@@ -191,6 +194,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
   const prevFilterKeyRef = useRef(`${selectedPersonId}:${selectedEraId}`);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
+  const retryTriggerRef = useRef<(() => void) | null>(null);
 
   const [historicalMap, setHistoricalMap] = useState<HistoricalMapStatus>({ kind: 'pending' });
   const [cardSide, setCardSide] = useState<'left' | 'right'>('right');
@@ -366,9 +370,13 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     let activeAttribution: AttributionControl | null = null;
     let errorFallbackTimer: number | undefined;
     let pendingMoveTimer: number | undefined;
+    let retryTimer: number | undefined;
+    let loadGeneration = 0;
     let rafId: number | null = null;
     let mountedMap: MapLibreMap | null = null;
     let detachMapListeners: (() => void) | null = null;
+
+    const boundFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
     const buildAttributionControl = (offline: boolean): AttributionControl =>
       new AttributionControl({
@@ -399,6 +407,82 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         applyMapThemeToLayers(map, isDark);
       }
     });
+
+    const startOhmLoad = (mapInstance: MapLibreMap, retryIndex: number, generation: number): void => {
+      if (cancelled || mapRef.current !== mapInstance || generation !== loadGeneration) {
+        return;
+      }
+      const darkAtStart = readResolvedDarkMode();
+      void loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, boundFetch, darkAtStart)
+        .then(async (archivalStyle) => {
+          if (cancelled || mapRef.current !== mapInstance || generation !== loadGeneration) {
+            return;
+          }
+          const darkNow = readResolvedDarkMode();
+          const resolvedStyle =
+            darkNow === darkAtStart
+              ? archivalStyle
+              : await loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, boundFetch, darkNow);
+          if (cancelled || mapRef.current !== mapInstance || generation !== loadGeneration) {
+            return;
+          }
+          usingOhmStyleRef.current = true;
+          historicalFailedRef.current = false;
+          styleLoadedRef.current = false;
+          replaceAttribution(mapInstance, false);
+          mapInstance.setStyle(resolvedStyle);
+        })
+        .catch(() => {
+          if (cancelled || mapRef.current !== mapInstance || generation !== loadGeneration) {
+            return;
+          }
+          usingOhmStyleRef.current = false;
+          const nextDelay = OHM_STYLE_RETRY_DELAYS_MS[retryIndex];
+          if (nextDelay !== undefined) {
+            historicalFailedRef.current = false;
+            setHistoricalMap({ kind: 'retrying' });
+            retryTimer = scheduleDeferredTimeout(
+              retryTimer,
+              () => {
+                retryTimer = undefined;
+                startOhmLoad(mapInstance, retryIndex + 1, generation);
+              },
+              nextDelay
+            );
+            return;
+          }
+          historicalFailedRef.current = true;
+          setHistoricalMap({ kind: 'failed' });
+        });
+    };
+
+    const triggerFreshOhmLoad = (mapInstance: MapLibreMap): void => {
+      if (cancelled || mapRef.current !== mapInstance) {
+        return;
+      }
+      window.clearTimeout(retryTimer);
+      retryTimer = undefined;
+      loadGeneration += 1;
+      historicalFailedRef.current = false;
+      setHistoricalMap({ kind: 'pending' });
+      startOhmLoad(mapInstance, 0, loadGeneration);
+    };
+
+    retryTriggerRef.current = () => {
+      if (mountedMap) {
+        triggerFreshOhmLoad(mountedMap);
+      }
+    };
+
+    const onOnline = (): void => {
+      if (cancelled || !mountedMap || usingOhmStyleRef.current) {
+        return;
+      }
+      if (historicalFailedRef.current || retryTimer !== undefined) {
+        triggerFreshOhmLoad(mountedMap);
+      }
+    };
+    window.addEventListener('online', onOnline);
 
     const mountMap = (): void => {
       if (cancelled) {
@@ -518,33 +602,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         );
       }
 
-      void loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, fetch, initialIsDark)
-        .then(async (archivalStyle) => {
-          if (cancelled || mapRef.current !== mapInstance) {
-            return;
-          }
-          const darkNow = readResolvedDarkMode();
-          const resolvedStyle =
-            darkNow === initialIsDark
-              ? archivalStyle
-              : await loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, fetch, darkNow);
-          if (cancelled || mapRef.current !== mapInstance) {
-            return;
-          }
-          usingOhmStyleRef.current = true;
-          historicalFailedRef.current = false;
-          styleLoadedRef.current = false;
-          replaceAttribution(mapInstance, false);
-          mapInstance.setStyle(resolvedStyle);
-        })
-        .catch(() => {
-          if (cancelled || mapRef.current !== mapInstance) {
-            return;
-          }
-          usingOhmStyleRef.current = false;
-          historicalFailedRef.current = true;
-          setHistoricalMap({ kind: 'failed' });
-        });
+      startOhmLoad(mapInstance, 0, loadGeneration);
     };
 
     if (typeof window.requestAnimationFrame === 'function') {
@@ -558,12 +616,15 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
 
     return (): void => {
       cancelled = true;
+      retryTriggerRef.current = null;
+      window.removeEventListener('online', onOnline);
       if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(rafId);
       }
       unsubscribeTheme();
       window.clearTimeout(errorFallbackTimer);
       window.clearTimeout(pendingMoveTimer);
+      window.clearTimeout(retryTimer);
       detachMapListeners?.();
       styleLoadedRef.current = false;
       usingOhmStyleRef.current = false;
@@ -859,6 +920,10 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     fitCameraBounds(bounds, selectedStopId !== null);
   }, [stops, siteConfig.mapDefaults, defaultBounds, fitCameraBounds, selectedStopId]);
 
+  const retryHistoricalMap = useCallback(() => {
+    retryTriggerRef.current?.();
+  }, []);
+
   return {
     mapHostRef,
     toolbarRef,
@@ -870,5 +935,6 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     handleZoomIn,
     handleZoomOut,
     handleFitClick,
+    retryHistoricalMap,
   };
 }

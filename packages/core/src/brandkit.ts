@@ -583,7 +583,7 @@ export function buildWebManifest(
 export const THEME_INIT_SCRIPT_PATH = '/theme-init.js';
 
 export function renderThemeInitScriptSource(): string {
-  return `try{var t=localStorage.getItem('kinloom-theme');if(t==='light'||t==='dark'){document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}}catch(e){}\n`;
+  return `try{var t=localStorage.getItem('kinloom-theme');if(t==='light'||t==='dark'){document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;var c=t==='dark'?'#171614':'#F5EFE2';var ts=document.querySelectorAll('meta[name="theme-color"]');for(var i=0;i<ts.length;i++)ts[i].content=c;}}catch(e){}\n`;
 }
 
 export function renderThemeInitScript(baseUrl?: string): string {
@@ -647,9 +647,9 @@ export function renderBrandkitHeadTags(
   const tags = [
     `<meta name="description" content="${description}" />`,
     `<meta name="color-scheme" content="light dark" />`,
-    renderThemeInitScript(baseUrl),
     `<meta name="theme-color" content="${spec.themeColorLight}" media="(prefers-color-scheme: light)" />`,
     `<meta name="theme-color" content="${spec.themeColorDark}" media="(prefers-color-scheme: dark)" />`,
+    renderThemeInitScript(baseUrl),
     `<meta name="mobile-web-app-capable" content="yes" />`,
     `<meta name="apple-mobile-web-app-capable" content="yes" />`,
     `<meta name="apple-mobile-web-app-status-bar-style" content="default" />`,

@@ -807,8 +807,9 @@ test.describe('Wave 50B UX regression suite', () => {
 
     await page.keyboard.press('Escape');
     await expect(searchDialog).toHaveCount(0);
-    const searchRestored = await page.evaluate(() => document.activeElement?.textContent?.includes('Search'));
-    expect(searchRestored).toBe(true);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.textContent?.includes('Search') ?? false))
+      .toBe(true);
 
     // SourceReaderDrawer: aria-modal, Tab trap, tablist ArrowRight without turning pages, Escape restore
     await page.goto('/evidence');
@@ -842,10 +843,11 @@ test.describe('Wave 50B UX regression suite', () => {
 
     await page.keyboard.press('Escape');
     await expect(readerDialog).toHaveCount(0);
-    const sourcesRestored = await page.evaluate(() =>
-      document.activeElement?.textContent?.includes('Open Source Reader')
-    );
-    expect(sourcesRestored).toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.activeElement?.textContent?.includes('Open Source Reader') ?? false)
+      )
+      .toBe(true);
 
     // EvidencePage tablist keyboard navigation (ArrowRight/ArrowLeft/Home/End)
     const evTabs = page.locator('.evidence-tabs[role="tablist"] [role="tab"]');

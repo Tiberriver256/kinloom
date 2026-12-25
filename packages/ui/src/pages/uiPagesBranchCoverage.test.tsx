@@ -1023,7 +1023,7 @@ describe('useMigrationMapController branch coverage', () => {
     );
     await flushUi();
     expect(mapState.instances).toHaveLength(1);
-    expect(ctrlHolder.current?.historicalMap.kind).toBe('failed');
+    expect(ctrlHolder.current?.historicalMap.kind).toBe('retrying');
     expect(setSelectedStopId).toHaveBeenCalledWith('stop-1');
 
     // 3. Constructor throwing sets failed status cleanly
