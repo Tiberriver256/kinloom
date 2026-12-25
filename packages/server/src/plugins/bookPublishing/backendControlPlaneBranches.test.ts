@@ -1184,6 +1184,7 @@ describe('backendControlPlane branch coverage', () => {
         contentHash: SAMPLE_HASH,
         engineVersion: '2.0.0',
         irSchemaVersion: '2.0.0',
+        edition: 'public',
         publishedAt: ports.clock.nowIso(),
         publishedBy: 'legacy',
         backendKind: 'github-actions',
