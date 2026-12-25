@@ -1084,6 +1084,9 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
     await act(async () => {
       menuBtnBefore?.click();
     });
+    await vi.waitFor(() => {
+      expect(container.querySelector('.topbar-account-menu')).not.toBeNull();
+    });
     expect(container.querySelector('[data-testid="open-finance-mobile-nav-link"]')).toBeNull();
     await act(async () => {
       menuBtnBefore?.click();
@@ -1122,6 +1125,9 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
     expect(menuBtn).not.toBeNull();
     await act(async () => {
       menuBtn?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.querySelector('.topbar-account-menu')).not.toBeNull();
     });
     const mobileLink = container.querySelector<HTMLAnchorElement>(
       '[data-testid="open-finance-mobile-nav-link"]'
