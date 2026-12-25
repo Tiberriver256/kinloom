@@ -1,10 +1,16 @@
-.page {
+main.page {
   max-width: 48rem;
   color: var(--text-primary);
 }
 
-.banner {
+.page .banner {
   grid-template-columns: 1fr;
+}
+
+.page .guideSummary,
+.page .note,
+.page .disabledText {
+  max-width: none;
 }
 
 .title {
@@ -23,6 +29,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: var(--control-height-min-pointer);
   padding: 2px 0;
   border: none;
   border-radius: var(--radius-sm);
@@ -239,7 +246,6 @@
 @media (max-width: 768px) {
   .privacyDisclosure {
     margin-top: 0;
-    margin-bottom: -6px;
   }
 
   .privacyToggle,

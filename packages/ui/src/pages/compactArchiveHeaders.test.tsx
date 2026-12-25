@@ -715,9 +715,18 @@ describe('Compact archive headers and top bar disclosures', () => {
     const aiCoarseStart = aiCss.indexOf('@media (pointer: coarse)');
     expect(aiMobileStart).toBeGreaterThan(-1);
     expect(aiCoarseStart).toBeGreaterThan(aiMobileStart);
+    const aiDesktopBlock = aiCss.slice(0, aiMobileStart);
+    expect(aiDesktopBlock).toMatch(/main\.page\s*\{[^}]*max-width:\s*48rem;/);
+    expect(aiDesktopBlock).toMatch(/\.page \.banner\s*\{[^}]*grid-template-columns:\s*1fr;/);
+    expect(aiDesktopBlock).toMatch(
+      /\.privacyToggle\s*\{[^}]*min-height:\s*var\(--control-height-(?:min-pointer|sm)\);/
+    );
+    expect(aiDesktopBlock).toContain('.page .guideSummary');
+    expect(aiDesktopBlock).toContain('max-width: none;');
     const aiMobileBlock = aiCss.slice(aiMobileStart, aiCoarseStart);
     expect(aiMobileBlock).toContain('.privacyToggle');
     expect(aiMobileBlock).toContain('min-height: var(--control-height-touch);');
+    expect(aiMobileBlock).not.toMatch(/margin-bottom:\s*-/);
     const aiCoarseBlock = aiCss.slice(aiCoarseStart);
     expect(aiCoarseBlock).toContain('.privacyToggle');
     expect(aiCoarseBlock).toContain('min-height: var(--control-height-touch);');
@@ -751,6 +760,9 @@ describe('Compact archive headers and top bar disclosures', () => {
     const privacyCss = readFileSync(resolve(UI_SRC, 'pages/PrivacyPage.module.css'), 'utf8');
     expect(privacyCss).not.toContain('.privacy-kicker');
     expect(privacyCss).toMatch(/\.privacy-card\s*\{[^}]*padding:\s*20px\s+36px\s+32px;/);
+    expect(privacyCss).toMatch(
+      /\.privacy-card \.privacy-lead,\s*\.privacy-card \.privacy-copy\s*\{[^}]*max-width:\s*none;/
+    );
     const privacyMobileStart = privacyCss.indexOf('@media (max-width: 768px)');
     const privacyCoarseStart = privacyCss.indexOf('@media (pointer: coarse)');
     expect(privacyMobileStart).toBeGreaterThan(-1);
@@ -805,6 +817,6 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(banner?.querySelector('[data-testid="share-page-btn"]')).not.toBeNull();
 
     const bookCss = readFileSync(resolve(UI_SRC, 'plugins/bookPublishing/BookPublishing.module.css'), 'utf8');
-    expect(bookCss).not.toMatch(/\.bp-banner-row\s*\{[^}]*@media/);
+    expect(bookCss).not.toContain('.bp-banner-row');
   });
 });

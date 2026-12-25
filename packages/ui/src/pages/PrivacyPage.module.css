@@ -94,6 +94,11 @@
   color: var(--text-primary);
 }
 
+.privacy-card .privacy-lead,
+.privacy-card .privacy-copy {
+  max-width: none;
+}
+
 .privacy-copy:last-child {
   margin-bottom: 0;
 }
