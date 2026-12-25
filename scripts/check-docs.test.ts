@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkAdminConfigParity,
   checkAdminRunbookParity,
+  checkCliFlagParity,
   checkCliInventoryParity,
   checkCompanionGuideDrift,
   checkDocInventoryParity,
@@ -19,6 +20,7 @@ import {
   collectCheckGates,
   collectCliBookSubcommands,
   collectCliEmbeddedGuides,
+  collectCliFlagInventory,
   collectCliRecordCommands,
   collectCoreD1Migrations,
   collectCorePackageExports,
@@ -1661,5 +1663,222 @@ describe('scripts/check-docs.mjs', () => {
     expect(prerenderKeys).toContain('sitemapWritten');
     expect(prerenderKeys).toContain('robotsWritten');
     expect(checkDocInventoryParity(repoRoot)).toEqual([]);
+  });
+
+  it('collects live safeParseArgs option keys and passes CLI flag parity when docs match', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/cli/liveAndUtilityCommands.ts': [
+        'export async function runVerifyLive(rest: readonly string[]) {',
+        '  const { values } = safeParseArgs({',
+        '    args: rest,',
+        '    allowPositionals: false,',
+        '    options: {',
+        "      url: { type: 'string' },",
+        "      'with-temp-auth': { type: 'boolean', default: false },",
+        "      json: { type: 'boolean', default: false },",
+        '    },',
+        '  });',
+        '  return values;',
+        '}',
+      ].join('\n'),
+      'packages/cli/src/plugins/syntheticProbe.ts': [
+        'function parseProbeCommandArgs(args: readonly string[]): { readonly url: string } {',
+        '  const { values } = safeParseArgs({',
+        '    args,',
+        '    allowPositionals: false,',
+        '    options: {',
+        "      url: { type: 'string' },",
+        "      repo: { type: 'string' },",
+        "      'with-temp-auth': { type: 'boolean', default: false },",
+        "      json: { type: 'boolean', default: false },",
+        '    },',
+        '  });',
+        '  return { url: values.url ?? "" };',
+        '}',
+      ].join('\n'),
+      'packages/cli/src/cli/screenshotsCommand.ts': [
+        'export async function runScreenshots(rest: readonly string[]) {',
+        '  const { values } = safeParseArgs({',
+        '    args: rest,',
+        '    allowPositionals: false,',
+        '    options: {',
+        "      url: { type: 'string' },",
+        "      repo: { type: 'string' },",
+        "      'with-temp-auth': { type: 'boolean', default: false },",
+        "      'full-page': { type: 'boolean', default: false },",
+        "      'no-full-page': { type: 'boolean', default: false },",
+        '    },',
+        '  });',
+        '  return values;',
+        '}',
+      ].join('\n'),
+      'templates/starter/AGENTS.md': [
+        '# Starter Playbook',
+        '6. Run `npx kinloom verify-live --url <deployed_url> --json`.',
+      ].join('\n'),
+      'docs/observability.md': [
+        '# Observability',
+        '### Synthetic probe options and CLI flags',
+        '| Option / CLI flag | Default | Description |',
+        '| --- | --- | --- |',
+        '| `targetUrl` / `--url` | `KINLOOM_PROBE_URL` | Base URL. |',
+        '| `--repo` | cwd | Repo root. |',
+        '| `--with-temp-auth` | `false` | Temp auth. |',
+        '| `--json` | `false` | JSON output. |',
+      ].join('\n'),
+      'docs/ui-screenshots.md': [
+        '# UI Screenshots',
+        '## CLI options',
+        '| Option | Default | Purpose |',
+        '| --- | --- | --- |',
+        '| `--url <baseUrl>` | Required unless `--with-temp-auth` is set | Target URL. |',
+        '| `--repo <dir>` | cwd | Repo root. |',
+        '| `--with-temp-auth` | `false` | Temp auth. |',
+        '| `--full-page` / `--no-full-page` | `--full-page` | Full page toggle. |',
+      ].join('\n'),
+    });
+
+    expect(collectCliFlagInventory(repoDir)).toEqual({
+      verifyLive: ['url', 'with-temp-auth', 'json'],
+      probe: ['url', 'repo', 'with-temp-auth', 'json'],
+      screenshots: ['url', 'repo', 'with-temp-auth', 'full-page', 'no-full-page'],
+    });
+    expect(checkCliFlagParity(repoDir)).toEqual([]);
+  });
+
+  it('flags unknown starter verify-live flags and missing probe or screenshots table flags', () => {
+    const repoDir = createTempRepo({
+      'packages/cli/src/cli/liveAndUtilityCommands.ts': [
+        'export async function runVerifyLive(rest: readonly string[]) {',
+        '  const { values } = safeParseArgs({',
+        '    args: rest,',
+        '    allowPositionals: false,',
+        '    options: {',
+        "      url: { type: 'string' },",
+        "      json: { type: 'boolean', default: false },",
+        '    },',
+        '  });',
+        '  return values;',
+        '}',
+      ].join('\n'),
+      'packages/cli/src/plugins/syntheticProbe.ts': [
+        'function parseProbeCommandArgs(args: readonly string[]): { readonly url: string } {',
+        '  const { values } = safeParseArgs({',
+        '    args,',
+        '    allowPositionals: false,',
+        '    options: {',
+        "      url: { type: 'string' },",
+        "      repo: { type: 'string' },",
+        "      'timeout-ms': { type: 'string' },",
+        '    },',
+        '  });',
+        '  return { url: values.url ?? "" };',
+        '}',
+      ].join('\n'),
+      'packages/cli/src/cli/screenshotsCommand.ts': [
+        'export async function runScreenshots(rest: readonly string[]) {',
+        '  const { values } = safeParseArgs({',
+        '    args: rest,',
+        '    allowPositionals: false,',
+        '    options: {',
+        "      url: { type: 'string' },",
+        "      repo: { type: 'string' },",
+        "      'with-temp-auth': { type: 'boolean', default: false },",
+        '    },',
+        '  });',
+        '  return values;',
+        '}',
+      ].join('\n'),
+      'templates/starter/AGENTS.md': [
+        '# Starter Playbook',
+        '6. Run `npx kinloom verify-live --site <deployed_url>`.',
+      ].join('\n'),
+      'docs/observability.md': [
+        '# Observability',
+        '### Synthetic probe options and CLI flags',
+        '| Option / CLI flag | Default | Description |',
+        '| --- | --- | --- |',
+        '| `targetUrl` / `--url` | `KINLOOM_PROBE_URL` | Base URL. |',
+      ].join('\n'),
+      'docs/ui-screenshots.md': [
+        '# UI Screenshots',
+        '## CLI options',
+        '| Option | Default | Purpose |',
+        '| --- | --- | --- |',
+        '| `--url <baseUrl>` | Required | Target URL. |',
+      ].join('\n'),
+    });
+
+    const violations = checkCliFlagParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'unknown-cli-flag-doc',
+        file: 'templates/starter/AGENTS.md',
+        line: 2,
+        message:
+          "Starter playbook 'templates/starter/AGENTS.md' passes unknown flag '--site' to 'kinloom verify-live' (packages/cli/src/cli/liveAndUtilityCommands.ts).",
+      },
+      {
+        rule: 'missing-cli-flag-doc',
+        file: 'docs/observability.md',
+        line: 2,
+        message:
+          "Guide 'docs/observability.md' does not document 'kinloom probe' flag '--repo' (packages/cli/src/plugins/syntheticProbe.ts).",
+      },
+      {
+        rule: 'missing-cli-flag-doc',
+        file: 'docs/observability.md',
+        line: 2,
+        message:
+          "Guide 'docs/observability.md' does not document 'kinloom probe' flag '--timeout-ms' (packages/cli/src/plugins/syntheticProbe.ts).",
+      },
+      {
+        rule: 'missing-cli-flag-doc',
+        file: 'docs/ui-screenshots.md',
+        line: 2,
+        message:
+          "Guide 'docs/ui-screenshots.md' does not document 'kinloom screenshots' flag '--repo' (packages/cli/src/cli/screenshotsCommand.ts).",
+      },
+      {
+        rule: 'missing-cli-flag-doc',
+        file: 'docs/ui-screenshots.md',
+        line: 2,
+        message:
+          "Guide 'docs/ui-screenshots.md' does not document 'kinloom screenshots' flag '--with-temp-auth' (packages/cli/src/cli/screenshotsCommand.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'unknown-cli-flag-doc', file: 'templates/starter/AGENTS.md' }),
+        expect.objectContaining({ rule: 'missing-cli-flag-doc', file: 'docs/observability.md' }),
+        expect.objectContaining({ rule: 'missing-cli-flag-doc', file: 'docs/ui-screenshots.md' }),
+      ])
+    );
+  });
+
+  it('verifies live CLI flag parity across starter playbook, observability probe table, and screenshots table', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const inventory = collectCliFlagInventory(repoRoot);
+    expect(inventory.verifyLive).toEqual([
+      'repo',
+      'url',
+      'token',
+      'with-temp-auth',
+      'expect-plugins',
+      'browser',
+      'check-pwa',
+      'timeout-ms',
+      'json',
+    ]);
+    expect(inventory.probe).toHaveLength(17);
+    expect(inventory.probe).toEqual(
+      expect.arrayContaining(['repo', 'with-temp-auth', 'plugins', 'expect-plugins', 'timeout-ms', 'json'])
+    );
+    expect(inventory.screenshots).toHaveLength(19);
+    expect(inventory.screenshots).toEqual(expect.arrayContaining(['url', 'repo', 'with-temp-auth']));
+    expect(checkCliFlagParity(repoRoot)).toEqual([]);
   });
 });
