@@ -1,6 +1,7 @@
 import {
   type AtomicMutationOp,
   extractRawEventMediaUrls,
+  extractRawPlaceMediaUrls,
   getMediaPersonIds,
   normalizeMediaReferencePath,
   type RawEvent,
@@ -12,7 +13,14 @@ import { setD1SchemaCapability } from './schemaCapabilities.js';
 import { chunkJsonArray, extractErrorMessages, prepareD1Statement } from './sqlHelpers.js';
 
 export type MediaUrlReferenceSourceKind =
-  'person_portrait' | 'media_person' | 'media_event' | 'media_malformed' | 'event_person' | 'event_malformed';
+  | 'person_portrait'
+  | 'media_person'
+  | 'media_event'
+  | 'media_malformed'
+  | 'event_person'
+  | 'event_malformed'
+  | 'place_photo'
+  | 'place_malformed';
 
 export interface MediaUrlReferenceRow {
   readonly media_url: string;
@@ -40,6 +48,8 @@ export interface BackfillMediaUrlReferencesEntityCursor {
 export interface MediaUrlReferencesMetaRow {
   readonly backfilledRevisionId: number;
   readonly backfillComplete: boolean;
+  readonly baseBackfillComplete: boolean;
+  readonly placeBackfillComplete: boolean;
   readonly entityCursor?: BackfillMediaUrlReferencesEntityCursor;
 }
 
@@ -65,62 +75,92 @@ export interface BackfillMediaUrlReferencesResult {
 
 /**
  * Indexed single-URL lookup joining `event` rows (including soft-deleted rows) for `media_event`
- * references. Omitting `deleted_at IS NULL` ensures soft-deleted living-participant events never
- * leak their media blobs. Uses `idx_media_url_references_url` and the `entities` primary key.
+ * references and unioning `place_media_url_references` for `place_photo` / `place_malformed`.
+ * Omitting `deleted_at IS NULL` ensures soft-deleted living-participant events never leak their
+ * media blobs. Uses `idx_media_url_references_url`, `idx_place_media_url_references_url`, and
+ * the `entities` primary key.
  */
 export const MEDIA_URL_REFERENCES_LOOKUP_SQL = `SELECT r.source_kind,
-        r.entity_id,
-        r.linked_person_id,
-        r.linked_event_id,
-        r.is_malformed,
-        e.data_json AS event_data_json
-   FROM media_url_references AS r
-   LEFT JOIN entities AS e
-     ON r.linked_event_id IS NOT NULL
-    AND e.entity_type = 'event'
-    AND e.entity_id = r.linked_event_id
-  WHERE r.media_url = ?`;
+       r.entity_id,
+       r.linked_person_id,
+       r.linked_event_id,
+       r.is_malformed,
+       e.data_json AS event_data_json
+  FROM media_url_references AS r
+  LEFT JOIN entities AS e
+    ON r.linked_event_id IS NOT NULL
+   AND e.entity_type = 'event'
+   AND e.entity_id = r.linked_event_id
+ WHERE r.media_url = ?
+UNION ALL
+SELECT p.source_kind,
+       p.entity_id,
+       NULL AS linked_person_id,
+       NULL AS linked_event_id,
+       p.is_malformed,
+       NULL AS event_data_json
+  FROM place_media_url_references AS p
+ WHERE p.media_url = ?1`;
 
 /**
  * Indexed batch lookup joining a JSON array of canonical media URLs via `json_each(?)` against
- * `media_url_references` (`idx_media_url_references_url`) and `entities` (including soft-deleted
- * events) so callers can evaluate many candidate URLs in a single D1 statement.
+ * `media_url_references` (`idx_media_url_references_url`), `place_media_url_references`
+ * (`idx_place_media_url_references_url`), and `entities` (including soft-deleted events) so
+ * callers can evaluate many candidate URLs in a single D1 statement.
  */
 export const MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL = `SELECT r.media_url,
-        r.source_kind,
-        r.entity_id,
-        r.linked_person_id,
-        r.linked_event_id,
-        r.is_malformed,
-        e.data_json AS event_data_json
-   FROM json_each(?) AS u
-   JOIN media_url_references AS r
-     ON r.media_url = u.value
-   LEFT JOIN entities AS e
-     ON r.linked_event_id IS NOT NULL
-    AND e.entity_type = 'event'
-    AND e.entity_id = r.linked_event_id`;
+       r.source_kind,
+       r.entity_id,
+       r.linked_person_id,
+       r.linked_event_id,
+       r.is_malformed,
+       e.data_json AS event_data_json
+  FROM json_each(?) AS u
+  JOIN media_url_references AS r
+    ON r.media_url = u.value
+  LEFT JOIN entities AS e
+    ON r.linked_event_id IS NOT NULL
+   AND e.entity_type = 'event'
+   AND e.entity_id = r.linked_event_id
+UNION ALL
+SELECT p.media_url,
+       p.source_kind,
+       p.entity_id,
+       NULL AS linked_person_id,
+       NULL AS linked_event_id,
+       p.is_malformed,
+       NULL AS event_data_json
+  FROM json_each(?1) AS u
+  JOIN place_media_url_references AS p
+    ON p.media_url = u.value`;
 
 export const MEDIA_URL_REFERENCES_META_SQL =
-  'SELECT backfilled_revision_id, backfill_complete FROM media_url_references_meta WHERE id = 1';
+  'SELECT backfilled_revision_id, backfill_complete, place_backfill_complete FROM media_url_references_meta WHERE id = 1';
 
 const MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL =
-  'SELECT backfilled_revision_id, backfill_complete, entity_cursor_type, entity_cursor_id FROM media_url_references_meta WHERE id = 1';
+  'SELECT backfilled_revision_id, backfill_complete, place_backfill_complete, entity_cursor_type, entity_cursor_id FROM media_url_references_meta WHERE id = 1';
 
 /**
  * Seeds `media_url_references_meta` once on bootstrap or before the first atomic mutation:
- * - Fresh databases (no pre-existing `person`, `media`, or `event` rows) start with `backfill_complete = 1`.
- * - Pre-populated databases upgraded via migration 0015 start with `backfill_complete = 0` until
+ * - Fresh databases (no pre-existing `person`, `media`, `event`, or `place` rows) start with
+ *   `backfill_complete = 1` and `place_backfill_complete = 1`.
+ * - Pre-populated databases upgraded via migration 0015/0022 start with `0` until
  *   `backfillMediaUrlReferences` completes.
  */
 export const MEDIA_URL_REFERENCES_INIT_META_SQL = `INSERT OR IGNORE INTO media_url_references_meta (
-   id, backfilled_revision_id, backfill_complete, updated_at
+   id, backfilled_revision_id, backfill_complete, place_backfill_complete, updated_at
  )
  SELECT 1,
         0,
         CASE
-          WHEN EXISTS (SELECT 1 FROM entities WHERE entity_type IN ('person', 'media', 'event') LIMIT 1)
-            OR EXISTS (SELECT 1 FROM revisions WHERE entity_type IN ('person', 'media', 'event') LIMIT 1)
+          WHEN EXISTS (SELECT 1 FROM entities WHERE entity_type IN ('person', 'media', 'event', 'place') LIMIT 1)
+            OR EXISTS (SELECT 1 FROM revisions WHERE entity_type IN ('person', 'media', 'event', 'place') LIMIT 1)
+          THEN 0
+          ELSE 1
+        END,
+        CASE
+          WHEN EXISTS (SELECT 1 FROM entities WHERE entity_type IN ('person', 'media', 'event', 'place') LIMIT 1)
+            OR EXISTS (SELECT 1 FROM revisions WHERE entity_type IN ('person', 'media', 'event', 'place') LIMIT 1)
           THEN 0
           ELSE 1
         END,
@@ -138,9 +178,19 @@ const INSERT_MEDIA_URL_REFERENCES_SQL = `INSERT OR IGNORE INTO media_url_referen
    json_extract(j.value, '$.is_malformed')
  FROM json_each(?) AS j`;
 
+const INSERT_PLACE_MEDIA_URL_REFERENCES_SQL = `INSERT OR IGNORE INTO place_media_url_references (
+   media_url, source_kind, entity_id, is_malformed
+ )
+ SELECT
+   json_extract(j.value, '$.media_url'),
+   json_extract(j.value, '$.source_kind'),
+   json_extract(j.value, '$.entity_id'),
+   json_extract(j.value, '$.is_malformed')
+ FROM json_each(?) AS j`;
+
 const UPSERT_MEDIA_URL_REFERENCES_META_SQL = `INSERT INTO media_url_references_meta (
-   id, backfilled_revision_id, backfill_complete, updated_at
- ) VALUES (1, ?, ?, ?)
+   id, backfilled_revision_id, backfill_complete, place_backfill_complete, updated_at
+ ) VALUES (1, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    backfilled_revision_id = CASE
      WHEN excluded.backfilled_revision_id > media_url_references_meta.backfilled_revision_id
@@ -149,14 +199,19 @@ const UPSERT_MEDIA_URL_REFERENCES_META_SQL = `INSERT INTO media_url_references_m
    END,
    backfill_complete = CASE
      WHEN media_url_references_meta.backfill_complete = 1 OR excluded.backfill_complete = 1
+       THEN 1
+     ELSE 0
+   END,
+   place_backfill_complete = CASE
+     WHEN media_url_references_meta.place_backfill_complete = 1 OR excluded.place_backfill_complete = 1
        THEN 1
      ELSE 0
    END,
    updated_at = excluded.updated_at`;
 
 const UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL = `INSERT INTO media_url_references_meta (
-   id, backfilled_revision_id, backfill_complete, updated_at, entity_cursor_type, entity_cursor_id
- ) VALUES (1, ?, ?, ?, ?, ?)
+   id, backfilled_revision_id, backfill_complete, place_backfill_complete, updated_at, entity_cursor_type, entity_cursor_id
+ ) VALUES (1, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    backfilled_revision_id = CASE
      WHEN excluded.backfilled_revision_id > media_url_references_meta.backfilled_revision_id
@@ -168,9 +223,15 @@ const UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL = `INSERT INTO media_url_
        THEN 1
      ELSE 0
    END,
+   place_backfill_complete = CASE
+     WHEN media_url_references_meta.place_backfill_complete = 1 OR excluded.place_backfill_complete = 1
+       THEN 1
+     ELSE 0
+   END,
    updated_at = excluded.updated_at,
    entity_cursor_type = CASE
-     WHEN media_url_references_meta.backfill_complete = 1 OR excluded.backfill_complete = 1
+     WHEN (media_url_references_meta.backfill_complete = 1 OR excluded.backfill_complete = 1)
+       AND (media_url_references_meta.place_backfill_complete = 1 OR excluded.place_backfill_complete = 1)
        THEN NULL
      WHEN excluded.entity_cursor_type IS NOT NULL
        AND (
@@ -185,7 +246,8 @@ const UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL = `INSERT INTO media_url_
      ELSE media_url_references_meta.entity_cursor_type
    END,
    entity_cursor_id = CASE
-     WHEN media_url_references_meta.backfill_complete = 1 OR excluded.backfill_complete = 1
+     WHEN (media_url_references_meta.backfill_complete = 1 OR excluded.backfill_complete = 1)
+       AND (media_url_references_meta.place_backfill_complete = 1 OR excluded.place_backfill_complete = 1)
        THEN NULL
      WHEN excluded.entity_cursor_type IS NOT NULL
        AND (
@@ -222,7 +284,8 @@ function collectNormalizedUrls(values: readonly unknown[]): string[] {
 }
 
 /**
- * Extracts append-only `media_url_references` rows from a raw `person`, `media`, or `event` payload.
+ * Extracts append-only `media_url_references` / `place_media_url_references` rows from a raw
+ * `person`, `media`, `event`, or `place` payload.
  *
  * Privacy invariant (raw payload input):
  * - Person payloads record `portrait_url` and `thumb_url` as `person_portrait`.
@@ -230,11 +293,13 @@ function collectNormalizedUrls(values: readonly unknown[]): string[] {
  *   against every linked person (`media_person`) and linked event (`media_event`).
  * - Valid event payloads record `photo_url`, local `source_url`, and `sources[].scan_url`
  *   against every participant (`event_person`).
- * - Malformed media or event payloads fail closed by recording `media_malformed` / `event_malformed`
- *   (`is_malformed = 1`) for every referenced URL so downloads return `404 NOT_FOUND`.
+ * - Valid place payloads record `photo_url` and `sources[].scan_url` as `place_photo`.
+ * - Malformed media, event, or place payloads fail closed by recording `media_malformed` /
+ *   `event_malformed` / `place_malformed` (`is_malformed = 1`) for every referenced URL so
+ *   downloads return `404 NOT_FOUND`.
  */
 export function extractMediaUrlReferenceRows(
-  entityType: 'person' | 'media' | 'event',
+  entityType: 'person' | 'media' | 'event' | 'place',
   entityId: string,
   payload: Record<string, unknown>
 ): MediaUrlReferenceRow[] {
@@ -245,6 +310,32 @@ export function extractMediaUrlReferenceRows(
       source_kind: 'person_portrait',
       entity_id: entityId,
       linked_person_id: entityId,
+      linked_event_id: null,
+      is_malformed: 0,
+    }));
+  }
+
+  if (entityType === 'place') {
+    const urls = extractRawPlaceMediaUrls(payload);
+    if (urls.length === 0) {
+      return [];
+    }
+    const parsedPlace = safeParseEntityPayload('place', payload);
+    if (!parsedPlace.success) {
+      return urls.map((media_url) => ({
+        media_url,
+        source_kind: 'place_malformed',
+        entity_id: entityId,
+        linked_person_id: null,
+        linked_event_id: null,
+        is_malformed: 1,
+      }));
+    }
+    return urls.map((media_url) => ({
+      media_url,
+      source_kind: 'place_photo',
+      entity_id: entityId,
+      linked_person_id: null,
       linked_event_id: null,
       is_malformed: 0,
     }));
@@ -355,7 +446,12 @@ export function extractMediaUrlReferencesFromOperations(
 ): MediaUrlReferenceRow[] {
   const rows: MediaUrlReferenceRow[] = [];
   for (const op of operations) {
-    if (op.entity_type !== 'person' && op.entity_type !== 'media' && op.entity_type !== 'event') {
+    if (
+      op.entity_type !== 'person' &&
+      op.entity_type !== 'media' &&
+      op.entity_type !== 'event' &&
+      op.entity_type !== 'place'
+    ) {
       continue;
     }
     if (op.before_json !== null) {
@@ -375,9 +471,27 @@ export function buildInsertMediaUrlReferenceStatements(
   if (rows.length === 0) {
     return [];
   }
-  return chunkJsonArray(rows).map((chunkJson) =>
-    prepareD1Statement(db, INSERT_MEDIA_URL_REFERENCES_SQL).bind(chunkJson)
-  );
+  const coreRows: MediaUrlReferenceRow[] = [];
+  const placeRows: MediaUrlReferenceRow[] = [];
+  for (const row of rows) {
+    if (row.source_kind === 'place_photo' || row.source_kind === 'place_malformed') {
+      placeRows.push(row);
+    } else {
+      coreRows.push(row);
+    }
+  }
+  const statements: D1PreparedStatement[] = [];
+  if (coreRows.length > 0) {
+    for (const chunkJson of chunkJsonArray(coreRows)) {
+      statements.push(prepareD1Statement(db, INSERT_MEDIA_URL_REFERENCES_SQL).bind(chunkJson));
+    }
+  }
+  if (placeRows.length > 0) {
+    for (const chunkJson of chunkJsonArray(placeRows)) {
+      statements.push(prepareD1Statement(db, INSERT_PLACE_MEDIA_URL_REFERENCES_SQL).bind(chunkJson));
+    }
+  }
+  return statements;
 }
 
 export function parseMediaUrlReferenceMetaRow(raw: unknown): MediaUrlReferencesMetaRow | null {
@@ -386,7 +500,9 @@ export function parseMediaUrlReferenceMetaRow(raw: unknown): MediaUrlReferencesM
   }
   const rec = raw as Record<string, unknown>;
   const rev = Number(rec['backfilled_revision_id'] ?? 0);
-  const complete = Number(rec['backfill_complete'] ?? 0) === 1;
+  const baseComplete = Number(rec['backfill_complete'] ?? 0) === 1;
+  const placeComplete =
+    'place_backfill_complete' in rec ? Number(rec['place_backfill_complete'] ?? 0) === 1 : baseComplete;
   const cursorType = rec['entity_cursor_type'];
   const cursorId = rec['entity_cursor_id'];
   const entityCursor =
@@ -398,7 +514,9 @@ export function parseMediaUrlReferenceMetaRow(raw: unknown): MediaUrlReferencesM
       : undefined;
   return {
     backfilledRevisionId: Number.isFinite(rev) ? rev : 0,
-    backfillComplete: complete,
+    backfillComplete: baseComplete && placeComplete,
+    baseBackfillComplete: baseComplete,
+    placeBackfillComplete: placeComplete,
     ...(entityCursor !== undefined ? { entityCursor } : {}),
   };
 }
@@ -427,16 +545,37 @@ function parseMediaUrlReferenceLookupRow(raw: unknown): MediaUrlReferenceLookupR
   };
 }
 
+/**
+ * Returns true if any row returned by `MEDIA_URL_REFERENCES_LOOKUP_SQL` or
+ * `MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL` is a non-malformed `place_photo` reference that
+ * requires `livingOnlyPlaceIds` to determine whether the place is living-only.
+ */
+export function hasPlacePhotoReferenceRow(rawRows: readonly unknown[]): boolean {
+  for (const rawRow of rawRows) {
+    const row = parseMediaUrlReferenceLookupRow(rawRow);
+    if (row && row.source_kind === 'place_photo' && row.is_malformed !== 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isMediaUrlReferenceRowLivingLinked(
   row: MediaUrlReferenceLookupRow,
-  livingPersonIds: ReadonlySet<string>
+  livingPersonIds: ReadonlySet<string>,
+  livingOnlyPlaceIds?: ReadonlySet<string>
 ): boolean {
   if (
     row.is_malformed === 1 ||
     row.source_kind === 'media_malformed' ||
-    row.source_kind === 'event_malformed'
+    row.source_kind === 'event_malformed' ||
+    row.source_kind === 'place_malformed'
   ) {
     return true;
+  }
+  if (row.source_kind === 'place_photo') {
+    // Fail closed when livingOnlyPlaceIds is not provided by the caller.
+    return livingOnlyPlaceIds === undefined ? true : livingOnlyPlaceIds.has(row.entity_id);
   }
   if (
     (row.source_kind === 'person_portrait' ||
@@ -485,12 +624,14 @@ function isMediaUrlReferenceRowLivingLinked(
 
 /**
  * Evaluates rows returned by `MEDIA_URL_REFERENCES_LOOKUP_SQL` against the current set of
- * effective living person IDs using `validateMediaForPrivacy` for event-linked media and
- * failing closed on any malformed reference or unparseable linked event payload.
+ * effective living person IDs (and optional `livingOnlyPlaceIds` for `place_photo` rows) using
+ * `validateMediaForPrivacy` for event-linked media and failing closed on any malformed reference
+ * or unparseable linked event payload.
  */
 export function evaluateMediaUrlReferenceRows(
   rawRows: readonly unknown[],
-  livingPersonIds: ReadonlySet<string>
+  livingPersonIds: ReadonlySet<string>,
+  livingOnlyPlaceIds?: ReadonlySet<string>
 ): boolean {
   if (livingPersonIds.size === 0) {
     return false;
@@ -498,7 +639,7 @@ export function evaluateMediaUrlReferenceRows(
 
   for (const rawRow of rawRows) {
     const row = parseMediaUrlReferenceLookupRow(rawRow);
-    if (row && isMediaUrlReferenceRowLivingLinked(row, livingPersonIds)) {
+    if (row && isMediaUrlReferenceRowLivingLinked(row, livingPersonIds, livingOnlyPlaceIds)) {
       return true;
     }
   }
@@ -508,12 +649,14 @@ export function evaluateMediaUrlReferenceRows(
 
 /**
  * Evaluates rows returned by `MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL` against the current set of
- * effective living person IDs, returning the set of normalized `media_url` values that are
- * linked to a living person or fail closed on malformed media/event payloads.
+ * effective living person IDs (and optional `livingOnlyPlaceIds` for `place_photo` rows),
+ * returning the set of normalized `media_url` values that are linked to a living person or fail
+ * closed on malformed media/event/place payloads.
  */
 export function evaluateMediaUrlReferenceRowsByUrl(
   rawRows: readonly unknown[],
-  livingPersonIds: ReadonlySet<string>
+  livingPersonIds: ReadonlySet<string>,
+  livingOnlyPlaceIds?: ReadonlySet<string>
 ): Set<string> {
   const linkedUrls = new Set<string>();
   if (livingPersonIds.size === 0) {
@@ -529,7 +672,7 @@ export function evaluateMediaUrlReferenceRowsByUrl(
       continue;
     }
     const row = parseMediaUrlReferenceLookupRow(rawRow);
-    if (row && isMediaUrlReferenceRowLivingLinked(row, livingPersonIds)) {
+    if (row && isMediaUrlReferenceRowLivingLinked(row, livingPersonIds, livingOnlyPlaceIds)) {
       linkedUrls.add(mediaUrl);
     }
   }
@@ -599,12 +742,232 @@ export async function backfillMediaUrlReferences(
     };
   }
 
+  const placeOnlyBackfill = meta?.baseBackfillComplete === true && meta.placeBackfillComplete === false;
   let watermarkRevId = meta?.backfilledRevisionId ?? 0;
   let revisionsScanned = 0;
   let entitiesScanned = 0;
   let referencesInserted = 0;
   let batchesRun = 0;
   const initialEntityCursor = options?.entityCursor ?? meta?.entityCursor;
+
+  if (placeOnlyBackfill) {
+    // Existing database already completed 0015 backfill and was upgraded with migration 0022.
+    // Scan only `place` revisions and `place` entities, persisting resumable progress in the
+    // existing entity_cursor columns (`place_0_rev` -> `place_1_entity`, lexicographically monotonic).
+    let placeRevWatermark =
+      initialEntityCursor?.entityType === 'place_0_rev'
+        ? Math.max(0, Number(initialEntityCursor.entityId) || 0)
+        : 0;
+    let finishedPlaceRevisions = initialEntityCursor?.entityType === 'place_1_entity';
+
+    while (!finishedPlaceRevisions && batchesRun < maxBatches) {
+      const revRes = await prepareD1Statement(
+        db,
+        `SELECT revision_id, entity_id, before_json, after_json
+           FROM revisions
+          WHERE revision_id > ?
+            AND entity_type = 'place'
+          ORDER BY revision_id ASC
+          LIMIT ?`
+      )
+        .bind(placeRevWatermark, batchSize)
+        .all<unknown>();
+
+      const revRows = revRes.results;
+      if (revRows.length === 0) {
+        finishedPlaceRevisions = true;
+        break;
+      }
+
+      const extracted: MediaUrlReferenceRow[] = [];
+      for (const rawRow of revRows) {
+        if (rawRow === null || typeof rawRow !== 'object') {
+          continue;
+        }
+        const rec = rawRow as Record<string, unknown>;
+        const revId = Number(rec['revision_id'] ?? 0);
+        const entityId = rec['entity_id'];
+        if (Number.isFinite(revId) && revId > placeRevWatermark) {
+          placeRevWatermark = revId;
+        }
+        if (typeof entityId !== 'string') {
+          continue;
+        }
+        const beforeObj = parseJsonObject(rec['before_json']);
+        if (beforeObj !== null) {
+          extracted.push(...extractMediaUrlReferenceRows('place', entityId, beforeObj));
+        }
+        const afterObj = parseJsonObject(rec['after_json']);
+        if (afterObj !== null) {
+          extracted.push(...extractMediaUrlReferenceRows('place', entityId, afterObj));
+        }
+      }
+
+      const deduped = dedupeMediaUrlReferenceRows(extracted);
+      const statements = buildInsertMediaUrlReferenceStatements(db, deduped);
+      const paddedRevCursor = String(placeRevWatermark).padStart(12, '0');
+      if (hasEntityCursorColumns) {
+        statements.push(
+          prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL).bind(
+            Math.max(watermarkRevId, placeRevWatermark),
+            1,
+            0,
+            nowIso,
+            'place_0_rev',
+            paddedRevCursor
+          )
+        );
+      } else {
+        statements.push(
+          prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_SQL).bind(
+            Math.max(watermarkRevId, placeRevWatermark),
+            1,
+            0,
+            nowIso
+          )
+        );
+      }
+      await db.batch(statements);
+
+      revisionsScanned += revRows.length;
+      referencesInserted += deduped.length;
+      batchesRun += 1;
+
+      if (revRows.length < batchSize) {
+        finishedPlaceRevisions = true;
+        break;
+      }
+    }
+
+    if (!finishedPlaceRevisions) {
+      return {
+        complete: false,
+        backfilledRevisionId: Math.max(watermarkRevId, placeRevWatermark),
+        revisionsScanned,
+        entitiesScanned,
+        referencesInserted,
+        nextEntityCursor: {
+          entityType: 'place_0_rev',
+          entityId: String(placeRevWatermark).padStart(12, '0'),
+        },
+      };
+    }
+
+    let lastPlaceId =
+      initialEntityCursor?.entityType === 'place_1_entity' ? initialEntityCursor.entityId : '';
+    let finishedPlaceEntities = false;
+
+    while (batchesRun < maxBatches) {
+      const entRes = await prepareD1Statement(
+        db,
+        `SELECT entity_id, data_json
+           FROM entities
+          WHERE entity_type = 'place'
+            AND entity_id > ?
+          ORDER BY entity_id ASC
+          LIMIT ?`
+      )
+        .bind(lastPlaceId, batchSize)
+        .all<unknown>();
+
+      const entRows = entRes.results;
+      if (entRows.length === 0) {
+        finishedPlaceEntities = true;
+        break;
+      }
+
+      const extracted: MediaUrlReferenceRow[] = [];
+      for (const rawRow of entRows) {
+        if (rawRow === null || typeof rawRow !== 'object') {
+          continue;
+        }
+        const rec = rawRow as Record<string, unknown>;
+        const entityId = rec['entity_id'];
+        if (typeof entityId !== 'string') {
+          continue;
+        }
+        lastPlaceId = entityId;
+        const dataObj = parseJsonObject(rec['data_json']);
+        if (dataObj !== null) {
+          extracted.push(...extractMediaUrlReferenceRows('place', entityId, dataObj));
+        }
+      }
+
+      const deduped = dedupeMediaUrlReferenceRows(extracted);
+      const statements = buildInsertMediaUrlReferenceStatements(db, deduped);
+      if (hasEntityCursorColumns && lastPlaceId.length > 0) {
+        statements.push(
+          prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL).bind(
+            watermarkRevId,
+            1,
+            0,
+            nowIso,
+            'place_1_entity',
+            lastPlaceId
+          )
+        );
+      }
+      if (statements.length > 0) {
+        await db.batch(statements);
+      }
+      referencesInserted += deduped.length;
+      entitiesScanned += entRows.length;
+      batchesRun += 1;
+
+      if (entRows.length < batchSize) {
+        finishedPlaceEntities = true;
+        break;
+      }
+    }
+
+    if (!finishedPlaceEntities) {
+      return {
+        complete: false,
+        backfilledRevisionId: watermarkRevId,
+        revisionsScanned,
+        entitiesScanned,
+        referencesInserted,
+        nextEntityCursor: { entityType: 'place_1_entity', entityId: lastPlaceId },
+      };
+    }
+
+    const headRaw = await prepareD1Statement(
+      db,
+      'SELECT COALESCE(MAX(revision_id), 0) AS head_revision_id FROM revisions'
+    ).first<unknown>();
+    const headRev =
+      headRaw !== null && typeof headRaw === 'object'
+        ? Number((headRaw as Record<string, unknown>)['head_revision_id'] ?? 0)
+        : 0;
+    const finalWatermark = Math.max(
+      watermarkRevId,
+      placeRevWatermark,
+      Number.isFinite(headRev) ? headRev : 0
+    );
+
+    if (hasEntityCursorColumns) {
+      await prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL)
+        .bind(finalWatermark, 1, 1, nowIso, null, null)
+        .run();
+    } else {
+      await prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_SQL)
+        .bind(finalWatermark, 1, 1, nowIso)
+        .run();
+    }
+
+    setD1SchemaCapability(db, 'mediaUrlReferences', true);
+    setD1SchemaCapability(db, 'mediaUrlReferencesTable', true);
+    setD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded', true);
+
+    return {
+      complete: true,
+      backfilledRevisionId: finalWatermark,
+      revisionsScanned,
+      entitiesScanned,
+      referencesInserted,
+    };
+  }
+
   let finishedRevisions = initialEntityCursor !== undefined;
 
   while (!finishedRevisions && batchesRun < maxBatches) {
@@ -613,7 +976,7 @@ export async function backfillMediaUrlReferences(
       `SELECT revision_id, entity_type, entity_id, before_json, after_json
          FROM revisions
         WHERE revision_id > ?
-          AND entity_type IN ('person', 'media', 'event')
+          AND entity_type IN ('person', 'media', 'event', 'place')
         ORDER BY revision_id ASC
         LIMIT ?`
     )
@@ -639,7 +1002,10 @@ export async function backfillMediaUrlReferences(
         watermarkRevId = revId;
       }
       if (
-        (entityType !== 'person' && entityType !== 'media' && entityType !== 'event') ||
+        (entityType !== 'person' &&
+          entityType !== 'media' &&
+          entityType !== 'event' &&
+          entityType !== 'place') ||
         typeof entityId !== 'string'
       ) {
         continue;
@@ -657,7 +1023,7 @@ export async function backfillMediaUrlReferences(
     const deduped = dedupeMediaUrlReferenceRows(extracted);
     const statements = buildInsertMediaUrlReferenceStatements(db, deduped);
     statements.push(
-      prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_SQL).bind(watermarkRevId, 0, nowIso)
+      prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_SQL).bind(watermarkRevId, 0, 0, nowIso)
     );
     await db.batch(statements);
 
@@ -691,7 +1057,7 @@ export async function backfillMediaUrlReferences(
       db,
       `SELECT entity_type, entity_id, data_json
          FROM entities
-        WHERE entity_type IN ('person', 'media', 'event')
+        WHERE entity_type IN ('person', 'media', 'event', 'place')
           AND (entity_type > ? OR (entity_type = ? AND entity_id > ?))
         ORDER BY entity_type ASC, entity_id ASC
         LIMIT ?`
@@ -714,7 +1080,10 @@ export async function backfillMediaUrlReferences(
       const entityType = rec['entity_type'];
       const entityId = rec['entity_id'];
       if (
-        (entityType !== 'person' && entityType !== 'media' && entityType !== 'event') ||
+        (entityType !== 'person' &&
+          entityType !== 'media' &&
+          entityType !== 'event' &&
+          entityType !== 'place') ||
         typeof entityId !== 'string'
       ) {
         continue;
@@ -733,6 +1102,7 @@ export async function backfillMediaUrlReferences(
       statements.push(
         prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL).bind(
           watermarkRevId,
+          0,
           0,
           nowIso,
           lastEntityType,
@@ -776,10 +1146,12 @@ export async function backfillMediaUrlReferences(
 
   if (hasEntityCursorColumns) {
     await prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL)
-      .bind(finalWatermark, 1, nowIso, null, null)
+      .bind(finalWatermark, 1, 1, nowIso, null, null)
       .run();
   } else {
-    await prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_SQL).bind(finalWatermark, 1, nowIso).run();
+    await prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_SQL)
+      .bind(finalWatermark, 1, 1, nowIso)
+      .run();
   }
 
   setD1SchemaCapability(db, 'mediaUrlReferences', true);

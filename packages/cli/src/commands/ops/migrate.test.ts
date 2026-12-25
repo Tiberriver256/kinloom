@@ -209,6 +209,7 @@ function createFullyMigratedCoreState(): MockD1State {
       'revision_batches',
       'media_url_references',
       'media_url_references_meta',
+      'place_media_url_references',
       'discussion_threads',
       'discussion_comments',
       'portrait_media_links',
@@ -231,6 +232,8 @@ function createFullyMigratedCoreState(): MockD1State {
       'idx_revisions_type_rev_entity',
       'idx_media_url_references_dedupe',
       'idx_media_url_references_url',
+      'idx_place_media_url_references_dedupe',
+      'idx_place_media_url_references_url',
       'idx_discussion_threads_entity',
       'idx_discussion_threads_research_queue',
       'idx_discussion_comments_thread',
@@ -243,7 +246,10 @@ function createFullyMigratedCoreState(): MockD1State {
       ['revisions', new Set(['change_kind', 'include_in_digest'])],
       ['magic_links', new Set(['next_path'])],
       ['users', new Set(['calendar_token_nonce', 'podcast_token_nonce'])],
-      ['media_url_references_meta', new Set(['entity_cursor_type', 'entity_cursor_id'])],
+      [
+        'media_url_references_meta',
+        new Set(['entity_cursor_type', 'entity_cursor_id', 'place_backfill_complete']),
+      ],
       ['portrait_media_links_meta', new Set(['entity_cursor_id'])],
     ]),
     trackedMigrations: new Set(),
@@ -279,6 +285,7 @@ describe('kinloom migrate', () => {
       '0019_backfill_entity_cursors.sql',
       '0020_discussion_comments_author_created_index.sql',
       '0021_revisions_change_kind_index.sql',
+      '0022_place_media_url_references.sql',
     ]);
     expect(migrations[0]!.requirements.isInitialSchema).toBe(true);
     expect(migrations[0]!.requirements.createdTables).toContain('revisions');
@@ -383,6 +390,7 @@ database_name = "example-toml-db" # archive database
       '0019_backfill_entity_cursors.sql',
       '0020_discussion_comments_author_created_index.sql',
       '0021_revisions_change_kind_index.sql',
+      '0022_place_media_url_references.sql',
     ]);
     expect(calls.every((c) => !c.args.includes('--file'))).toBe(true);
     expect(calls.every((c) => c.args.includes('--remote'))).toBe(true);
@@ -445,6 +453,7 @@ database_name = "example-toml-db" # archive database
       '0019_backfill_entity_cursors.sql',
       '0020_discussion_comments_author_created_index.sql',
       '0021_revisions_change_kind_index.sql',
+      '0022_place_media_url_references.sql',
     ]);
     expect(first.applied.map((m) => [m.id, m.satisfiedBy])).toEqual([
       ['0001_initial.sql', 'schema'],
@@ -468,10 +477,11 @@ database_name = "example-toml-db" # archive database
       ['0019_backfill_entity_cursors.sql', 'applied_now'],
       ['0020_discussion_comments_author_created_index.sql', 'applied_now'],
       ['0021_revisions_change_kind_index.sql', 'applied_now'],
+      ['0022_place_media_url_references.sql', 'applied_now'],
     ]);
 
     const fileExecs = calls.filter((c) => c.args.includes('--file'));
-    expect(fileExecs).toHaveLength(20);
+    expect(fileExecs).toHaveLength(21);
     expect(path.basename(fileExecs[0]!.args[fileExecs[0]!.args.indexOf('--file') + 1]!)).toBe(
       '0002_pronunciations.sql'
     );
@@ -506,7 +516,7 @@ database_name = "example-toml-db" # archive database
     expect(second.verified).toBe(true);
     expect(second.executed).toEqual([]);
     expect(second.pending).toEqual([]);
-    expect(second.applied).toHaveLength(21);
+    expect(second.applied).toHaveLength(22);
     const secondCalls = calls.slice(callCountBeforeSecond);
     expect(secondCalls.every((c) => !c.args.includes('--file'))).toBe(true);
   });
@@ -539,6 +549,7 @@ database_name = "example-toml-db" # archive database
         'revision_batches',
         'media_url_references',
         'media_url_references_meta',
+        'place_media_url_references',
         'discussion_threads',
         'discussion_comments',
         'portrait_media_links',
@@ -561,6 +572,8 @@ database_name = "example-toml-db" # archive database
         'idx_revisions_type_rev_entity',
         'idx_media_url_references_dedupe',
         'idx_media_url_references_url',
+        'idx_place_media_url_references_dedupe',
+        'idx_place_media_url_references_url',
         'idx_discussion_threads_entity',
         'idx_discussion_threads_research_queue',
         'idx_discussion_comments_thread',
@@ -573,7 +586,10 @@ database_name = "example-toml-db" # archive database
         ['revisions', new Set(['change_kind', 'include_in_digest'])],
         ['magic_links', new Set(['next_path'])],
         ['users', new Set(['calendar_token_nonce', 'podcast_token_nonce'])],
-        ['media_url_references_meta', new Set(['entity_cursor_type', 'entity_cursor_id'])],
+        [
+          'media_url_references_meta',
+          new Set(['entity_cursor_type', 'entity_cursor_id', 'place_backfill_complete']),
+        ],
         ['portrait_media_links_meta', new Set(['entity_cursor_id'])],
       ]),
       trackedMigrations: new Set(),
@@ -719,6 +735,7 @@ database_name = "example-toml-db" # archive database
         'revision_batches',
         'media_url_references',
         'media_url_references_meta',
+        'place_media_url_references',
         'discussion_threads',
         'discussion_comments',
         'portrait_media_links',
@@ -740,6 +757,8 @@ database_name = "example-toml-db" # archive database
         'idx_revisions_type_rev_entity',
         'idx_media_url_references_dedupe',
         'idx_media_url_references_url',
+        'idx_place_media_url_references_dedupe',
+        'idx_place_media_url_references_url',
         'idx_discussion_threads_entity',
         'idx_discussion_threads_research_queue',
         'idx_discussion_comments_thread',
@@ -752,7 +771,10 @@ database_name = "example-toml-db" # archive database
         ['revisions', new Set(['change_kind', 'include_in_digest'])],
         ['magic_links', new Set(['next_path'])],
         ['users', new Set(['calendar_token_nonce', 'podcast_token_nonce'])],
-        ['media_url_references_meta', new Set(['entity_cursor_type', 'entity_cursor_id'])],
+        [
+          'media_url_references_meta',
+          new Set(['entity_cursor_type', 'entity_cursor_id', 'place_backfill_complete']),
+        ],
         ['portrait_media_links_meta', new Set(['entity_cursor_id'])],
       ]),
       trackedMigrations: new Set(),
@@ -1220,7 +1242,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       });
       expect(first.ok).toBe(true);
       expect(first.verified).toBe(true);
-      expect(first.executed).toHaveLength(21);
+      expect(first.executed).toHaveLength(22);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
         'book_publishing/0002_book_publishing_state',

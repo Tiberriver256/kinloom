@@ -1335,4 +1335,423 @@ describe('living-person privacy enforcement on revision and media reads', () => 
     });
     expect(decScan.status).toBe(200);
   });
+
+  it('blocks active, soft-deleted, revision-only, and malformed living-only place photos and source scans in public and stripLivingPortraits modes while serving historical, shared, and gazetteer places', async () => {
+    const clock = new FixedClock('2026-06-01T12:00:00.000Z');
+    const baseSiteConfig = createSyntheticSiteConfig();
+    const siteConfig = {
+      ...baseSiteConfig,
+      privacy: {
+        ...baseSiteConfig.privacy,
+        stripLivingPortraits: true,
+      },
+    };
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: clock.nowIso() });
+    const author = {
+      author_id: 'steward@example.org',
+      author_name: 'Steward Admin',
+      author_type: 'human' as const,
+    };
+
+    const livingPerson = createSyntheticHistoricalPerson({
+      id: 'p_living',
+      slug: 'riley-living',
+      full_name: 'Riley Jones',
+      birth_edtf: '1992-04-10',
+      death_edtf: '',
+      is_living: true,
+      portrait_url: '/media/living-portrait.png',
+    });
+    const livingPersonPayload = {
+      ...toEntityPayload(livingPerson),
+      primary_place_id: 'pl_living_home',
+    };
+    const deceasedPerson = createSyntheticHistoricalPerson({
+      id: 'p_deceased',
+      slug: 'arthur-deceased',
+      full_name: 'Arthur Jones',
+      birth_edtf: '1880-01-01',
+      death_edtf: '1950-01-01',
+      is_living: false,
+    });
+
+    const countyPlace = {
+      id: 'pl_county',
+      slug: 'oak-county',
+      name: 'Oak County',
+      full_name: 'Oak County, Oregon',
+      place_type: 'county',
+      parent_id: null,
+      lat: 45.5,
+      lng: -122.6,
+      photo_url: '/media/county-ancestor.png',
+    };
+    const livingOnlyPlace = {
+      id: 'pl_living_home',
+      slug: 'living-home',
+      name: 'Living Home',
+      full_name: 'Living Home, Oak County, Oregon',
+      place_type: 'homestead',
+      parent_id: 'pl_county',
+      lat: 45.52,
+      lng: -122.67,
+      photo_url: '/media/living-home-photo.png',
+      sources: [
+        { source_id: 'src_home_deed', confidence: 'high', scan_url: '/sources/living-home-deed.pdf' },
+      ],
+    };
+    const livingSoftDeletedPlace = {
+      id: 'pl_living_deleted',
+      slug: 'living-deleted',
+      name: 'Living Deleted Home',
+      full_name: 'Living Deleted Home, Oregon',
+      place_type: 'homestead',
+      parent_id: null,
+      lat: 45.53,
+      lng: -122.68,
+      photo_url: '/media/living-deleted-place.png',
+      sources: [
+        { source_id: 'src_del_deed', confidence: 'high', scan_url: '/sources/living-deleted-deed.pdf' },
+      ],
+    };
+    const livingRevOnlyPlace = {
+      id: 'pl_living_rev',
+      slug: 'living-rev',
+      name: 'Living Rev Home',
+      full_name: 'Living Rev Home, Oregon',
+      place_type: 'homestead',
+      parent_id: null,
+      lat: 45.54,
+      lng: -122.69,
+      photo_url: '/media/living-rev-place.png',
+      sources: [{ source_id: 'src_rev_deed', confidence: 'high', scan_url: '/sources/living-rev-deed.pdf' }],
+    };
+    const historicalPlace = {
+      id: 'pl_historical_mill',
+      slug: 'historical-mill',
+      name: 'Historical Mill',
+      full_name: 'Historical Mill, Oak County, Oregon',
+      place_type: 'homestead',
+      parent_id: 'pl_county',
+      lat: 45.51,
+      lng: -122.66,
+      photo_url: '/media/historical-mill.png',
+      sources: [
+        { source_id: 'src_mill_deed', confidence: 'high', scan_url: '/sources/historical-mill-deed.pdf' },
+      ],
+    };
+    const sharedPlace = {
+      id: 'pl_shared_town',
+      slug: 'shared-town',
+      name: 'Shared Town',
+      full_name: 'Shared Town, Oregon',
+      place_type: 'town',
+      parent_id: null,
+      lat: 45.55,
+      lng: -122.65,
+      photo_url: '/media/shared-town.png',
+    };
+    const gazetteerPlace = {
+      id: 'pl_gazetteer',
+      slug: 'standalone-gazetteer',
+      name: 'Standalone Gazetteer',
+      full_name: 'Standalone Gazetteer, Oregon',
+      place_type: 'town',
+      parent_id: null,
+      lat: 45.56,
+      lng: -122.64,
+      photo_url: '/media/gazetteer-city.png',
+    };
+    const malformedPlace = {
+      id: 'pl_malformed',
+      // Missing required slug/name/lat/lng -> fails PlaceSchema validation -> must fail closed
+      photo_url: '/media/malformed-place.png',
+      sources: [{ scan_url: '/sources/malformed-place-scan.pdf' }],
+    };
+
+    const livingResidenceEvent = createSyntheticEvent({
+      id: 'evt_living_res',
+      title: 'Living residence',
+      place_id: 'pl_living_home',
+      participants: [{ person_id: 'p_living', role: 'principal' }],
+    });
+    const livingDeletedPlaceEvent = createSyntheticEvent({
+      id: 'evt_living_del_place',
+      title: 'Living deleted residence',
+      place_id: 'pl_living_deleted',
+      participants: [{ person_id: 'p_living', role: 'principal' }],
+    });
+    const livingRevPlaceEvent = createSyntheticEvent({
+      id: 'evt_living_rev_place',
+      title: 'Living rev residence',
+      place_id: 'pl_living_rev',
+      participants: [{ person_id: 'p_living', role: 'principal' }],
+    });
+    const historicalMillEvent = createSyntheticEvent({
+      id: 'evt_hist_mill',
+      title: 'Historical mill work',
+      place_id: 'pl_historical_mill',
+      participants: [{ person_id: 'p_deceased', role: 'principal' }],
+    });
+    const sharedLivingEvent = createSyntheticEvent({
+      id: 'evt_shared_liv',
+      title: 'Shared town living visit',
+      place_id: 'pl_shared_town',
+      participants: [{ person_id: 'p_living', role: 'principal' }],
+    });
+    const sharedDeceasedEvent = createSyntheticEvent({
+      id: 'evt_shared_dec',
+      title: 'Shared town historical event',
+      place_id: 'pl_shared_town',
+      participants: [{ person_id: 'p_deceased', role: 'principal' }],
+    });
+
+    const commit1 = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author,
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: livingPerson.id,
+          slug: livingPerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: livingPersonPayload,
+        },
+        {
+          entity_type: 'person',
+          entity_id: deceasedPerson.id,
+          slug: deceasedPerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(deceasedPerson),
+        },
+        ...[
+          countyPlace,
+          livingOnlyPlace,
+          livingSoftDeletedPlace,
+          livingRevOnlyPlace,
+          historicalPlace,
+          sharedPlace,
+          gazetteerPlace,
+        ].map((pl) => ({
+          entity_type: 'place' as const,
+          entity_id: pl.id,
+          slug: pl.slug,
+          action: 'create' as const,
+          expected_parent_revision_id: null,
+          summary: `Seed ${pl.id}`,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(pl),
+        })),
+        {
+          entity_type: 'place',
+          entity_id: malformedPlace.id,
+          slug: 'malformed-place',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed malformed place payload',
+          has_primary_source: true,
+          before_json: null,
+          after_json: malformedPlace,
+        },
+        ...[
+          livingResidenceEvent,
+          livingDeletedPlaceEvent,
+          livingRevPlaceEvent,
+          historicalMillEvent,
+          sharedLivingEvent,
+          sharedDeceasedEvent,
+        ].map((ev) => ({
+          entity_type: 'event' as const,
+          entity_id: ev.id,
+          slug: null,
+          action: 'create' as const,
+          expected_parent_revision_id: null,
+          summary: `Seed ${ev.id}`,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(ev),
+        })),
+      ],
+    });
+    expect(commit1.kind).toBe('committed');
+    if (commit1.kind !== 'committed') {
+      throw new Error('Expected committed');
+    }
+    const delPlaceRev = commit1.revisions.find((r) => r.entity_id === 'pl_living_deleted')!;
+    const revOnlyPlaceRev = commit1.revisions.find((r) => r.entity_id === 'pl_living_rev')!;
+
+    // Soft-delete pl_living_deleted and clear photo_url/sources on pl_living_rev
+    const commit2 = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author,
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'place',
+          entity_id: 'pl_living_deleted',
+          slug: 'living-deleted',
+          action: 'delete',
+          expected_parent_revision_id: asRevisionId(delPlaceRev.revision_id),
+          summary: 'Soft-delete living-only place',
+          has_primary_source: true,
+          before_json: toEntityPayload(livingSoftDeletedPlace),
+          after_json: null,
+        },
+        {
+          entity_type: 'place',
+          entity_id: 'pl_living_rev',
+          slug: 'living-rev',
+          action: 'update',
+          expected_parent_revision_id: asRevisionId(revOnlyPlaceRev.revision_id),
+          summary: 'Clear living-only place media fields',
+          has_primary_source: true,
+          before_json: toEntityPayload(livingRevOnlyPlace),
+          after_json: toEntityPayload({ ...livingRevOnlyPlace, photo_url: null, sources: [] }),
+        },
+      ],
+    });
+    expect(commit2.kind).toBe('committed');
+
+    for (const [key, shaChar] of [
+      ['media/living-portrait.png', '1'],
+      ['media/living-home-photo.png', '2'],
+      ['sources/living-home-deed.pdf', '3'],
+      ['media/living-deleted-place.png', '4'],
+      ['sources/living-deleted-deed.pdf', '5'],
+      ['media/living-rev-place.png', '6'],
+      ['sources/living-rev-deed.pdf', '7'],
+      ['media/malformed-place.png', '8'],
+      ['sources/malformed-place-scan.pdf', '9'],
+      ['media/historical-mill.png', 'a'],
+      ['sources/historical-mill-deed.pdf', 'b'],
+      ['media/shared-town.png', 'c'],
+      ['media/county-ancestor.png', 'd'],
+      ['media/gazetteer-city.png', 'e'],
+    ] as const) {
+      await ports.mediaStore.put({
+        key,
+        body: new Uint8Array(VALID_PNG_BYTES).buffer,
+        contentType: key.endsWith('.pdf') ? 'application/pdf' : 'image/png',
+        sha256: asSha256Hex(shaChar.repeat(64)),
+      });
+    }
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret: SECRET,
+      mode: 'public',
+    });
+
+    // Living-only, soft-deleted, revision-only, and malformed place blobs must return 404 on GET and HEAD
+    for (const blockedPath of [
+      '/media/living-portrait.png',
+      '/media/living-home-photo.png',
+      '/sources/living-home-deed.pdf',
+      '/media/living-deleted-place.png',
+      '/sources/living-deleted-deed.pdf',
+      '/media/living-rev-place.png',
+      '/sources/living-rev-deed.pdf',
+      '/media/malformed-place.png',
+      '/sources/malformed-place-scan.pdf',
+    ]) {
+      const getRes = await publicServer.fetch(new Request(`${ORIGIN}${blockedPath}`));
+      expect(getRes.status, `GET ${blockedPath} should be 404`).toBe(404);
+      const headRes = await publicServer.fetch(new Request(`${ORIGIN}${blockedPath}`, { method: 'HEAD' }));
+      expect(headRes.status, `HEAD ${blockedPath} should be 404`).toBe(404);
+    }
+
+    // Historical, shared, ancestor-retained, and standalone gazetteer place blobs must return 200
+    for (const allowedPath of [
+      '/media/historical-mill.png',
+      '/sources/historical-mill-deed.pdf',
+      '/media/shared-town.png',
+      '/media/county-ancestor.png',
+      '/media/gazetteer-city.png',
+    ]) {
+      const getRes = await publicServer.fetch(new Request(`${ORIGIN}${allowedPath}`));
+      expect(getRes.status, `GET ${allowedPath} should be 200`).toBe(200);
+      const headRes = await publicServer.fetch(new Request(`${ORIGIN}${allowedPath}`, { method: 'HEAD' }));
+      expect(headRes.status, `HEAD ${allowedPath} should be 200`).toBe(200);
+    }
+
+    // Private mode with stripLivingPortraits: true also blocks living-only place blobs for authenticated viewer
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret: SECRET,
+      mode: 'private',
+    });
+    const adminCookie = await createUserCookie(ports, {
+      email: 'steward@example.org',
+      display_name: 'Steward Admin',
+      role: 'admin',
+    });
+    const viewerCookie = await createInviteViewerCookie(privateServer, adminCookie);
+    const strippedPhotoRes = await privateServer.fetch(
+      new Request(`${ORIGIN}/media/living-home-photo.png`, { headers: { cookie: viewerCookie } })
+    );
+    expect(strippedPhotoRes.status).toBe(404);
+    const strippedScanRes = await privateServer.fetch(
+      new Request(`${ORIGIN}/sources/living-home-deed.pdf`, { headers: { cookie: viewerCookie } })
+    );
+    expect(strippedScanRes.status).toBe(404);
+    const strippedHistRes = await privateServer.fetch(
+      new Request(`${ORIGIN}/media/historical-mill.png`, { headers: { cookie: viewerCookie } })
+    );
+    expect(strippedHistRes.status).toBe(200);
+
+    // MediaService snapshot fallback (minimal EntityReadStore without isMediaUrlLinkedToLivingPerson)
+    const activeSnapshot = await ports.repository.loadActiveSnapshot();
+    const fallbackRepo: EntityReadStore = {
+      getHeadRevisionId: () => ports.repository.getHeadRevisionId(),
+      getEntity: (t, id) => ports.repository.getEntity(t, id),
+      getLivingPersonIds: () => ports.repository.getLivingPersonIds(),
+      loadActiveSnapshot: async () => activeSnapshot,
+    };
+    const wikiWriteService = new WikiWriteService({
+      repository: ports.repository,
+      bundleCache: ports.bundleCache,
+      clock,
+      siteConfig,
+    });
+    const fallbackMediaService = new MediaService({
+      repository: fallbackRepo,
+      mediaStore: ports.mediaStore,
+      wikiWriteService,
+      siteConfig,
+      mode: 'public',
+    });
+    await expect(
+      fallbackMediaService.getMedia({ prefix: 'media', key: 'living-home-photo.png', rangeHeader: null })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(
+      fallbackMediaService.getMedia({ prefix: 'sources', key: 'living-home-deed.pdf', rangeHeader: null })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(
+      fallbackMediaService.getMedia({ prefix: 'media', key: 'malformed-place.png', rangeHeader: null })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    const fbHist = await fallbackMediaService.getMedia({
+      prefix: 'media',
+      key: 'historical-mill.png',
+      rangeHeader: null,
+    });
+    expect(fbHist.status).toBe(200);
+    const fbShared = await fallbackMediaService.getMedia({
+      prefix: 'media',
+      key: 'shared-town.png',
+      rangeHeader: null,
+    });
+    expect(fbShared.status).toBe(200);
+  });
 });

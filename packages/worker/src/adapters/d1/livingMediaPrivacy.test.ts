@@ -32,6 +32,8 @@ import {
   dedupeMediaUrlReferenceRows,
   evaluateMediaUrlReferenceRows,
   extractMediaUrlReferenceRows,
+  extractMediaUrlReferencesFromOperations,
+  hasPlacePhotoReferenceRow,
 } from './mediaUrlReferences.js';
 import { D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS, getD1SchemaCapability } from './schemaCapabilities.js';
 
@@ -55,6 +57,10 @@ const PORTRAIT_MEDIA_LINKS_MIGRATION_SQL = readFileSync(
 );
 const BACKFILL_ENTITY_CURSORS_MIGRATION_SQL = readFileSync(
   resolve(THIS_DIR, '../../../migrations/0019_backfill_entity_cursors.sql'),
+  'utf8'
+);
+const PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL = readFileSync(
+  resolve(THIS_DIR, '../../../migrations/0022_place_media_url_references.sql'),
   'utf8'
 );
 
@@ -644,6 +650,7 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       await applySqlScript(db, STEWARD_REVIEWS_MIGRATION_SQL);
       await applySqlScript(db, REVISION_BATCHES_MIGRATION_SQL);
       await applySqlScript(db, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+      await applySqlScript(db, PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL);
 
       const clock = new FixedClock('2026-06-01T12:00:00.000Z');
       const repo = createD1ArchiveRepository(db, { clock });
@@ -1064,6 +1071,7 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       await applySqlScript(db, STEWARD_REVIEWS_MIGRATION_SQL);
       await applySqlScript(db, REVISION_BATCHES_MIGRATION_SQL);
       await applySqlScript(db, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+      await applySqlScript(db, PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL);
 
       const clock = new FixedClock('2026-06-01T12:00:00.000Z');
       const repo = createD1ArchiveRepository(db, { clock });
@@ -1319,8 +1327,9 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
         )
       ).toBeUndefined();
 
-      // Step 2: Apply 0015 migration on the SAME db handle (backfill not yet run)
+      // Step 2: Apply 0015 + 0022 migrations on the SAME db handle (backfill not yet run)
       await applySqlScript(db, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+      await applySqlScript(db, PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL);
 
       // Before backfill completes, reads fall back safely and still do NOT cache `false`
       expect(await repo.isMediaUrlLinkedToLiving!('/media/bf-portrait.png')).toBe(true);
@@ -1410,6 +1419,7 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
         .run();
 
       await applySqlScript(rawDb, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+      await applySqlScript(rawDb, PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL);
 
       const batchSqls: string[] = [];
       const stmtSqlMap = new WeakMap<object, string>();
@@ -1541,6 +1551,7 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       await applySqlScript(db, MEDIA_URL_REFERENCES_MIGRATION_SQL);
       await applySqlScript(db, PORTRAIT_MEDIA_LINKS_MIGRATION_SQL);
       await applySqlScript(db, BACKFILL_ENTITY_CURSORS_MIGRATION_SQL);
+      await applySqlScript(db, PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL);
 
       const clock = new FixedClock(new Date('2026-12-10T14:00:00.000Z'));
       const repo = createD1ArchiveRepository(db, {
@@ -1755,6 +1766,80 @@ describe('mediaUrlReferences pure helpers', () => {
       },
     ]);
 
+    const placeRows = extractMediaUrlReferenceRows('place', 'pl_living_home', {
+      id: 'pl_living_home',
+      slug: 'living-home',
+      name: 'Living Home',
+      full_name: 'Living Home, Oregon',
+      place_type: 'homestead',
+      parent_id: null,
+      lat: 45.5,
+      lng: -122.6,
+      photo_url: '/media/living-home-photo.png',
+      sources: [{ source_id: 'src_deed', confidence: 'high', scan_url: 'sources/living-home-deed.pdf' }],
+    });
+    expect(placeRows).toEqual([
+      {
+        media_url: '/media/living-home-photo.png',
+        source_kind: 'place_photo',
+        entity_id: 'pl_living_home',
+        linked_person_id: null,
+        linked_event_id: null,
+        is_malformed: 0,
+      },
+      {
+        media_url: '/sources/living-home-deed.pdf',
+        source_kind: 'place_photo',
+        entity_id: 'pl_living_home',
+        linked_person_id: null,
+        linked_event_id: null,
+        is_malformed: 0,
+      },
+    ]);
+    expect(hasPlacePhotoReferenceRow(placeRows)).toBe(true);
+    expect(evaluateMediaUrlReferenceRows(placeRows, new Set(['p_liv']), new Set(['pl_living_home']))).toBe(
+      true
+    );
+    expect(evaluateMediaUrlReferenceRows(placeRows, new Set(['p_liv']), new Set())).toBe(false);
+    // Fails closed if livingOnlyPlaceIds is omitted
+    expect(evaluateMediaUrlReferenceRows(placeRows, new Set(['p_liv']))).toBe(true);
+
+    const malformedPlaceRows = extractMediaUrlReferenceRows('place', 'pl_bad', {
+      id: '',
+      photo_url: '/media/malformed-place.png',
+      sources: [{ scan_url: '/sources/malformed-place-deed.pdf' }],
+    });
+    expect(malformedPlaceRows.every((r) => r.source_kind === 'place_malformed' && r.is_malformed === 1)).toBe(
+      true
+    );
+    expect(evaluateMediaUrlReferenceRows(malformedPlaceRows, new Set(['p_liv']), new Set())).toBe(true);
+
+    const opPlaceRows = extractMediaUrlReferencesFromOperations([
+      {
+        entity_type: 'place',
+        entity_id: 'pl_living_home',
+        slug: 'living-home',
+        action: 'create',
+        expected_parent_revision_id: null,
+        summary: 'Create living place',
+        has_primary_source: true,
+        before_json: null,
+        after_json: {
+          id: 'pl_living_home',
+          slug: 'living-home',
+          name: 'Living Home',
+          full_name: 'Living Home, Oregon',
+          place_type: 'homestead',
+          parent_id: null,
+          lat: 45.5,
+          lng: -122.6,
+          photo_url: '/media/living-home-photo.png',
+        },
+      },
+    ]);
+    expect(opPlaceRows).toHaveLength(1);
+    expect(opPlaceRows[0]?.source_kind).toBe('place_photo');
+
     expect(evaluateMediaUrlReferenceRows(malformedRows, new Set(['p_any']))).toBe(true);
     expect(evaluateMediaUrlReferenceRows(malformedRows, new Set())).toBe(false);
     expect(evaluateMediaUrlReferenceRows(personRows, new Set(['p_1']))).toBe(true);
@@ -1780,6 +1865,7 @@ describe('D1EntityReadStore batched living-media checks and independent cold loa
       await applySqlScript(rawDb, STEWARD_REVIEWS_MIGRATION_SQL);
       await applySqlScript(rawDb, REVISION_BATCHES_MIGRATION_SQL);
       await applySqlScript(rawDb, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+      await applySqlScript(rawDb, PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL);
 
       const clock = new FixedClock('2026-06-01T12:00:00.000Z');
       const seedRepo = createD1ArchiveRepository(rawDb, { clock });
@@ -1916,6 +2002,7 @@ describe('D1EntityReadStore batched living-media checks and independent cold loa
         await applySqlScript(rawDb, REVISION_BATCHES_MIGRATION_SQL);
         if (mode === 'indexed') {
           await applySqlScript(rawDb, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+          await applySqlScript(rawDb, PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL);
         }
 
         const clock = new FixedClock('2026-06-01T12:00:00.000Z');
@@ -2383,5 +2470,423 @@ describe('D1EntityReadStore batched living-media checks and independent cold loa
 
     await runScenario('indexed');
     await runScenario('legacy');
+  });
+
+  it('enforces living-only place media blocking across pre-0022 legacy scan, 0015+0019->0022 upgrade backfill, and post-0022 indexed lookups', async () => {
+    const additiveValidation = validateAdditiveMigrationSql(PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL);
+    expect(additiveValidation.ok).toBe(true);
+
+    const mf = createMiniflareWorker({
+      d1Databases: { DB: 'living-place-media-d1-test' },
+    });
+
+    try {
+      const db = (await mf.getD1Database('DB')) as unknown as D1Database;
+
+      // Simulate an existing production database that has already completed 0015 + 0019 backfill
+      // BEFORE migration 0022 is applied.
+      await applySqlScript(db, INITIAL_MIGRATION_SQL);
+      await applySqlScript(db, STEWARD_REVIEWS_MIGRATION_SQL);
+      await applySqlScript(db, REVISION_BATCHES_MIGRATION_SQL);
+      await applySqlScript(db, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+      await applySqlScript(db, PORTRAIT_MEDIA_LINKS_MIGRATION_SQL);
+      await applySqlScript(db, BACKFILL_ENTITY_CURSORS_MIGRATION_SQL);
+
+      const now = '2026-01-15T12:00:00.000Z';
+      let nextRevId = 1;
+      const insertEntity = async (
+        entityType: string,
+        entityId: string,
+        dataJson: string,
+        deletedAt: string | null = null
+      ): Promise<void> => {
+        const revId = nextRevId++;
+        await db
+          .prepare(
+            `INSERT INTO entities (
+               entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+          )
+          .bind(entityType, entityId, entityId, dataJson, revId, deletedAt, now)
+          .run();
+      };
+
+      const makePlace = (id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+        id,
+        slug: id,
+        name: id,
+        full_name: `${id}, Oregon`,
+        place_type: 'homestead',
+        parent_id: null,
+        lat: 45.5,
+        lng: -122.6,
+        ...overrides,
+      });
+
+      // Living person + deceased person
+      const livingPerson = createSyntheticHistoricalPerson({
+        id: 'p-living',
+        slug: 'riley-jones',
+        full_name: 'Riley Jones',
+        given_name: 'Riley',
+        surname: 'Jones',
+        birth_edtf: '1992-04-10',
+        death_edtf: '',
+        is_living: true,
+        portrait_url: '/media/riley-portrait.jpg',
+      });
+      await insertEntity(
+        'person',
+        'p-living',
+        JSON.stringify({ ...livingPerson, primary_place_id: 'pl-living-primary' })
+      );
+      const deceasedPerson = createSyntheticHistoricalPerson({
+        id: 'p-deceased',
+        slug: 'arthur-jones',
+        full_name: 'Arthur Jones',
+        given_name: 'Arthur',
+        surname: 'Jones',
+        birth_edtf: '1880-01-01',
+        death_edtf: '1950-06-01',
+        is_living: false,
+      });
+      await insertEntity(
+        'person',
+        'p-deceased',
+        JSON.stringify({ ...deceasedPerson, primary_place_id: 'pl-historical' })
+      );
+
+      // Places:
+      // 1. Living-only active place (referenced via living person's primary_place_id)
+      await insertEntity(
+        'place',
+        'pl-living-primary',
+        JSON.stringify(
+          makePlace('pl-living-primary', {
+            name: 'Riley Home',
+            photo_url: '/media/place-living-primary.jpg',
+            sources: [
+              { source_id: 'src-deed', confidence: 'high', scan_url: '/sources/place-living-deed.pdf' },
+            ],
+          })
+        )
+      );
+      // 2. Living-only soft-deleted place (referenced via living residence event)
+      await insertEntity(
+        'place',
+        'pl-living-soft-deleted',
+        JSON.stringify(
+          makePlace('pl-living-soft-deleted', {
+            name: 'Riley Former Home',
+            photo_url: '/media/place-living-soft-deleted.jpg',
+          })
+        ),
+        now
+      );
+      await insertEntity(
+        'event',
+        'ev-living-soft-deleted-place',
+        JSON.stringify(
+          createSyntheticEvent({
+            id: 'ev-living-soft-deleted-place',
+            title: 'Living former residence',
+            place_id: 'pl-living-soft-deleted',
+            participants: [{ person_id: 'p-living', role: 'resident' }],
+          })
+        )
+      );
+      // 3. Living-only place whose current row cleared photo_url, but historical revision holds it
+      const revPlaceCurrent = makePlace('pl-living-rev', { name: 'Riley Event Venue' });
+      const revPlaceBefore = makePlace('pl-living-rev', {
+        name: 'Riley Event Venue',
+        photo_url: '/media/place-living-rev-only.jpg',
+      });
+      await insertEntity('place', 'pl-living-rev', JSON.stringify(revPlaceCurrent));
+      await db
+        .prepare(
+          `INSERT INTO revisions (
+             entity_type, entity_id, parent_revision_id, action,
+             author_id, author_name, author_type, summary, has_primary_source,
+             before_json, after_json, created_at
+           ) VALUES ('place', 'pl-living-rev', NULL, 'create', 'steward@example.org', 'Steward', 'human', 'seed rev place', 1, NULL, ?, ?)`
+        )
+        .bind(JSON.stringify(revPlaceBefore), now)
+        .run();
+      await db
+        .prepare(
+          `INSERT INTO revisions (
+             entity_type, entity_id, parent_revision_id, action,
+             author_id, author_name, author_type, summary, has_primary_source,
+             before_json, after_json, created_at
+           ) VALUES ('place', 'pl-living-rev', 1, 'update', 'steward@example.org', 'Steward', 'human', 'clear photo', 1, ?, ?, ?)`
+        )
+        .bind(JSON.stringify(revPlaceBefore), JSON.stringify(revPlaceCurrent), now)
+        .run();
+      await insertEntity(
+        'event',
+        'ev-living-place',
+        JSON.stringify(
+          createSyntheticEvent({
+            id: 'ev-living-place',
+            title: 'Living residence event',
+            place_id: 'pl-living-rev',
+            participants: [{ person_id: 'p-living', role: 'resident' }],
+          })
+        )
+      );
+      // 4. Malformed place payload (valid JSON failing PlaceSchema -> fail closed)
+      await insertEntity(
+        'place',
+        'pl-malformed',
+        JSON.stringify({
+          id: 'pl-malformed',
+          photo_url: '/media/place-malformed.jpg',
+          sources: [{ scan_url: '/sources/place-malformed.pdf' }],
+        })
+      );
+      // 5. Historical deceased-only place (public)
+      await insertEntity(
+        'place',
+        'pl-historical',
+        JSON.stringify(
+          makePlace('pl-historical', {
+            name: 'Old Homestead',
+            photo_url: '/media/place-historical.jpg',
+            sources: [
+              {
+                source_id: 'src-census',
+                confidence: 'high',
+                scan_url: '/sources/place-historical-census.pdf',
+              },
+            ],
+          })
+        )
+      );
+      // 6. Shared place (referenced by both living and deceased narratives) -> public
+      await insertEntity(
+        'place',
+        'pl-shared',
+        JSON.stringify(
+          makePlace('pl-shared', {
+            name: 'Shared Town',
+            place_type: 'town',
+            photo_url: '/media/place-shared.jpg',
+          })
+        )
+      );
+      await insertEntity(
+        'narrative',
+        'nar-living',
+        JSON.stringify({
+          id: 'nar-living',
+          slug: 'living-note',
+          title: 'Living Note',
+          kind: 'family_story',
+          body_md: 'Living story',
+          person_ids: ['p-living'],
+          place_ids: ['pl-shared'],
+          event_ids: [],
+          sources: [],
+        })
+      );
+      await insertEntity(
+        'narrative',
+        'nar-deceased',
+        JSON.stringify({
+          id: 'nar-deceased',
+          slug: 'historical-note',
+          title: 'Historical Note',
+          kind: 'family_story',
+          body_md: 'Historical story',
+          person_ids: ['p-deceased'],
+          place_ids: ['pl-shared'],
+          event_ids: [],
+          sources: [],
+        })
+      );
+      // 7. Ancestor place retained via deceased child place -> public
+      await insertEntity(
+        'place',
+        'pl-ancestor',
+        JSON.stringify(
+          makePlace('pl-ancestor', {
+            name: 'Ancestor County',
+            place_type: 'county',
+            photo_url: '/media/place-ancestor.jpg',
+          })
+        )
+      );
+      await insertEntity(
+        'place',
+        'pl-child-historical',
+        JSON.stringify(
+          makePlace('pl-child-historical', {
+            name: 'Child Parish',
+            place_type: 'town',
+            parent_id: 'pl-ancestor',
+          })
+        )
+      );
+      await insertEntity(
+        'event',
+        'ev-living-ancestor',
+        JSON.stringify(
+          createSyntheticEvent({
+            id: 'ev-living-ancestor',
+            title: 'Living ancestor county visit',
+            place_id: 'pl-ancestor',
+            participants: [{ person_id: 'p-living', role: 'resident' }],
+          })
+        )
+      );
+      await insertEntity(
+        'event',
+        'ev-deceased-child',
+        JSON.stringify(
+          createSyntheticEvent({
+            id: 'ev-deceased-child',
+            title: 'Deceased birth in child parish',
+            place_id: 'pl-child-historical',
+            participants: [{ person_id: 'p-deceased', role: 'subject' }],
+          })
+        )
+      );
+      // 8. Standalone gazetteer place (no references) -> public
+      await insertEntity(
+        'place',
+        'pl-standalone',
+        JSON.stringify(
+          makePlace('pl-standalone', {
+            name: 'Gazetteer Region',
+            place_type: 'town',
+            photo_url: '/media/place-standalone.jpg',
+          })
+        )
+      );
+
+      // Mark pre-0022 backfill as complete with only non-place reference rows populated.
+      await db
+        .prepare(
+          `INSERT INTO media_url_references (media_url, source_kind, entity_id, linked_person_id, linked_event_id, is_malformed)
+           VALUES (?, 'person_portrait', 'p-living', 'p-living', NULL, 0)`
+        )
+        .bind('/media/riley-portrait.jpg')
+        .run();
+      await db
+        .prepare(
+          `INSERT INTO media_url_references_meta (id, backfilled_revision_id, backfill_complete, updated_at)
+           VALUES (1, 2, 1, ?)`
+        )
+        .bind(now)
+        .run();
+
+      const blockedUrls = [
+        '/media/riley-portrait.jpg',
+        '/media/place-living-primary.jpg',
+        '/sources/place-living-deed.pdf',
+        '/media/place-living-soft-deleted.jpg',
+        '/media/place-living-rev-only.jpg',
+        '/media/place-malformed.jpg',
+        '/sources/place-malformed.pdf',
+      ];
+      const allowedUrls = [
+        '/media/place-historical.jpg',
+        '/sources/place-historical-census.pdf',
+        '/media/place-shared.jpg',
+        '/media/place-ancestor.jpg',
+        '/media/place-standalone.jpg',
+      ];
+
+      // Phase 1: Pre-0022 database falls back cleanly to the legacy scan (detecting missing 0022 schema).
+      const pre0022Repo = createD1ArchiveRepository(db);
+      const livingIds = await pre0022Repo.getLivingPersonIds();
+      expect([...livingIds]).toEqual(['p-living']);
+      for (const url of blockedUrls) {
+        expect(
+          await pre0022Repo.isMediaUrlLinkedToLivingPerson!(url, livingIds),
+          `pre-0022 should block ${url}`
+        ).toBe(true);
+      }
+      for (const url of allowedUrls) {
+        expect(
+          await pre0022Repo.isMediaUrlLinkedToLivingPerson!(url, livingIds),
+          `pre-0022 should allow ${url}`
+        ).toBe(false);
+      }
+      const pre0022Batch = await pre0022Repo.findMediaUrlsLinkedToLiving!([...blockedUrls, ...allowedUrls]);
+      expect([...pre0022Batch].sort()).toEqual([...blockedUrls].sort());
+
+      // Phase 2: Apply additive migration 0022 on top of the already-backfilled 0015+0019 database.
+      await applySqlScript(db, PLACE_MEDIA_URL_REFERENCES_MIGRATION_SQL);
+      const metaBeforePlaceBackfill = await db
+        .prepare(
+          `SELECT backfill_complete, place_backfill_complete FROM media_url_references_meta WHERE id = 1`
+        )
+        .first<{ backfill_complete: number; place_backfill_complete: number }>();
+      expect(metaBeforePlaceBackfill).toEqual({ backfill_complete: 1, place_backfill_complete: 0 });
+
+      // Run resumable place-only backfill across bounded calls (should converge and preserve existing rows).
+      let backfillResult = await backfillMediaUrlReferences(db, {
+        batchSize: 2,
+        maxBatches: 1,
+        nowIso: now,
+      });
+      let backfillCalls = 1;
+      while (!backfillResult.complete && backfillCalls < 20) {
+        backfillResult = await backfillMediaUrlReferences(db, {
+          batchSize: 2,
+          maxBatches: 1,
+          nowIso: now,
+        });
+        backfillCalls += 1;
+      }
+      expect(backfillResult.complete).toBe(true);
+      expect(backfillCalls).toBeGreaterThan(1);
+
+      const metaAfterPlaceBackfill = await db
+        .prepare(
+          `SELECT backfill_complete, place_backfill_complete FROM media_url_references_meta WHERE id = 1`
+        )
+        .first<{ backfill_complete: number; place_backfill_complete: number }>();
+      expect(metaAfterPlaceBackfill).toEqual({ backfill_complete: 1, place_backfill_complete: 1 });
+
+      // Phase 3: Post-0022 indexed lookups enforce identical living-only place media privacy.
+      let batchCalls = 0;
+      const countingDb = new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop === 'batch') {
+            return (statements: Parameters<D1Database['batch']>[0]) => {
+              batchCalls += 1;
+              return target.batch(statements);
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      const post0022Repo = createD1ArchiveRepository(countingDb);
+
+      // Hot-path check: looking up a non-place URL uses a single D1 batch and does NOT load livingOnlyPlaceIds.
+      batchCalls = 0;
+      expect(await post0022Repo.isMediaUrlLinkedToLiving!('/media/riley-portrait.jpg')).toBe(true);
+      expect(batchCalls).toBe(1);
+
+      for (const url of blockedUrls) {
+        expect(
+          await post0022Repo.isMediaUrlLinkedToLivingPerson!(url, livingIds),
+          `post-0022 should block ${url}`
+        ).toBe(true);
+      }
+      for (const url of allowedUrls) {
+        expect(
+          await post0022Repo.isMediaUrlLinkedToLivingPerson!(url, livingIds),
+          `post-0022 should allow ${url}`
+        ).toBe(false);
+      }
+      const post0022Batch = await post0022Repo.findMediaUrlsLinkedToLiving!([...blockedUrls, ...allowedUrls]);
+      expect([...post0022Batch].sort()).toEqual([...blockedUrls].sort());
+    } finally {
+      await mf.dispose();
+    }
   });
 });

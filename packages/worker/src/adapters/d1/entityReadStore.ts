@@ -7,6 +7,8 @@ import {
   type BatchId,
   type Clock,
   collectLivingEventMediaUrls,
+  collectLivingOnlyPlaceIds,
+  collectLivingPlaceMediaUrls,
   type EntityLookupKey,
   type EntityReadStore,
   type EntitySlugLookupKey,
@@ -16,6 +18,9 @@ import {
   fastLocaleCompare,
   getMediaPersonIds,
   type LinkedNarrativeMetadataRow,
+  type LivingOnlyPlaceEventRef,
+  type LivingOnlyPlaceNarrativeRef,
+  type LivingOnlyPlacePersonRef,
   type MediaItem,
   normalizeMediaReferencePath,
   type PrefetchedWriteContext,
@@ -50,6 +55,7 @@ import type { D1Database, D1PreparedStatement } from '../../types.js';
 import {
   evaluateMediaUrlReferenceRows,
   evaluateMediaUrlReferenceRowsByUrl,
+  hasPlacePhotoReferenceRow,
   MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL,
   MEDIA_URL_REFERENCES_LOOKUP_SQL,
   MEDIA_URL_REFERENCES_META_SQL,
@@ -100,10 +106,17 @@ interface CachedLivingMediaUrlState {
   livingMediaUrls: Set<string>;
 }
 
+interface CachedLivingOnlyPlaceState {
+  headRevisionId: number;
+  livingIdsKey: string;
+  livingOnlyPlaceIds: Set<string>;
+}
+
 const MAX_INCREMENTAL_LIVING_REVISIONS = 500;
 const MEDIA_REFS_NEGATIVE_RECHECK_MS = 15_000;
 const livingPeopleCaches = new WeakMap<D1Database, CachedLivingPeopleState>();
 const livingMediaUrlCaches = new WeakMap<D1Database, CachedLivingMediaUrlState>();
+const livingOnlyPlaceCaches = new WeakMap<D1Database, CachedLivingOnlyPlaceState>();
 const mediaRefsUnavailableUntilMs = new WeakMap<D1Database, number>();
 const portraitLinksUnavailableUntilMs = new WeakMap<D1Database, number>();
 
@@ -836,7 +849,10 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     }
 
     const refRows = batchResults[2]?.results ?? [];
-    return evaluateMediaUrlReferenceRows(refRows, livingPersonIds);
+    const livingOnlyPlaceIds = hasPlacePhotoReferenceRow(refRows)
+      ? await this.loadLivingOnlyPlaceIds(livingPersonIds, headRevNum)
+      : undefined;
+    return evaluateMediaUrlReferenceRows(refRows, livingPersonIds, livingOnlyPlaceIds);
   }
 
   async findMediaUrlsLinkedToLiving(
@@ -968,7 +984,10 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         refRows.push(...rows);
       }
     }
-    return evaluateMediaUrlReferenceRowsByUrl(refRows, livingPersonIds);
+    const livingOnlyPlaceIds = hasPlacePhotoReferenceRow(refRows)
+      ? await this.loadLivingOnlyPlaceIds(livingPersonIds, headRevNum)
+      : undefined;
+    return evaluateMediaUrlReferenceRowsByUrl(refRows, livingPersonIds, livingOnlyPlaceIds);
   }
 
   private async findMediaUrlsLinkedToLivingWithIds(
@@ -992,7 +1011,10 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         const lookupRes = await prepareD1Statement(this.db, MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL)
           .bind(chunkJson)
           .all<unknown>();
-        return evaluateMediaUrlReferenceRowsByUrl(lookupRes.results, livingPersonIds);
+        const livingOnlyPlaceIds = hasPlacePhotoReferenceRow(lookupRes.results)
+          ? await this.loadLivingOnlyPlaceIds(livingPersonIds)
+          : undefined;
+        return evaluateMediaUrlReferenceRowsByUrl(lookupRes.results, livingPersonIds, livingOnlyPlaceIds);
       }
       const batchResults = await this.db.batch(
         urlChunks.map((chunkJson) =>
@@ -1005,7 +1027,10 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
           refRows.push(...res.results);
         }
       }
-      return evaluateMediaUrlReferenceRowsByUrl(refRows, livingPersonIds);
+      const livingOnlyPlaceIds = hasPlacePhotoReferenceRow(refRows)
+        ? await this.loadLivingOnlyPlaceIds(livingPersonIds)
+        : undefined;
+      return evaluateMediaUrlReferenceRowsByUrl(refRows, livingPersonIds, livingOnlyPlaceIds);
     }
 
     if ((mediaRefsUnavailableUntilMs.get(this.db) ?? 0) > Date.now()) {
@@ -1032,7 +1057,10 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
             refRows.push(...rows);
           }
         }
-        return evaluateMediaUrlReferenceRowsByUrl(refRows, livingPersonIds);
+        const livingOnlyPlaceIds = hasPlacePhotoReferenceRow(refRows)
+          ? await this.loadLivingOnlyPlaceIds(livingPersonIds)
+          : undefined;
+        return evaluateMediaUrlReferenceRowsByUrl(refRows, livingPersonIds, livingOnlyPlaceIds);
       }
       mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
       setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
@@ -1064,7 +1092,10 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       const lookupRes = await prepareD1Statement(this.db, MEDIA_URL_REFERENCES_LOOKUP_SQL)
         .bind(canonicalUrl)
         .all<unknown>();
-      return evaluateMediaUrlReferenceRows(lookupRes.results, livingPersonIds);
+      const livingOnlyPlaceIds = hasPlacePhotoReferenceRow(lookupRes.results)
+        ? await this.loadLivingOnlyPlaceIds(livingPersonIds)
+        : undefined;
+      return evaluateMediaUrlReferenceRows(lookupRes.results, livingPersonIds, livingOnlyPlaceIds);
     }
 
     if ((mediaRefsUnavailableUntilMs.get(this.db) ?? 0) > Date.now()) {
@@ -1081,7 +1112,11 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         mediaRefsUnavailableUntilMs.delete(this.db);
         setD1SchemaCapability(this.db, 'mediaUrlReferences', true);
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
-        return evaluateMediaUrlReferenceRows(lookupRes?.results ?? [], livingPersonIds);
+        const refRows = lookupRes?.results ?? [];
+        const livingOnlyPlaceIds = hasPlacePhotoReferenceRow(refRows)
+          ? await this.loadLivingOnlyPlaceIds(livingPersonIds)
+          : undefined;
+        return evaluateMediaUrlReferenceRows(refRows, livingPersonIds, livingOnlyPlaceIds);
       }
       mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
       setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
@@ -1093,6 +1128,135 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     }
 
     return this.isMediaUrlLinkedToLivingPersonLegacy(canonicalUrl, livingPersonIds);
+  }
+
+  private async loadLivingOnlyPlaceIds(
+    livingPersonIds: ReadonlySet<string>,
+    knownHeadRev?: number
+  ): Promise<ReadonlySet<string>> {
+    if (livingPersonIds.size === 0) {
+      return new Set<string>();
+    }
+    const livingIdsKey = buildLivingIdsCacheKey(livingPersonIds);
+    const headRev = knownHeadRev ?? (await this.getHeadRevisionId());
+    const cached = livingOnlyPlaceCaches.get(this.db);
+    if (cached && headRev > 0 && cached.headRevisionId === headRev && cached.livingIdsKey === livingIdsKey) {
+      return cached.livingOnlyPlaceIds;
+    }
+
+    const batchResults = await this.db.batch([
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_id, json_extract(data_json, '$.parent_id') AS parent_id
+           FROM entities
+          WHERE entity_type = 'place'`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_id, deleted_at, json_extract(data_json, '$.primary_place_id') AS primary_place_id
+           FROM entities
+          WHERE entity_type = 'person'
+            AND json_extract(data_json, '$.primary_place_id') IS NOT NULL`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT deleted_at, data_json
+           FROM entities
+          WHERE entity_type = 'event'`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT deleted_at, data_json
+           FROM entities
+          WHERE entity_type = 'narrative'`
+      ),
+    ]);
+
+    const places: Array<{ readonly id: string; readonly parent_id: string | null }> = [];
+    for (const rawRow of batchResults[0]?.results ?? []) {
+      if (typeof rawRow === 'object' && rawRow !== null) {
+        const rec = rawRow as { entity_id?: unknown; parent_id?: unknown };
+        if (typeof rec.entity_id === 'string') {
+          places.push({
+            id: rec.entity_id,
+            parent_id: typeof rec.parent_id === 'string' && rec.parent_id.length > 0 ? rec.parent_id : null,
+          });
+        }
+      }
+    }
+
+    const people: LivingOnlyPlacePersonRef[] = [];
+    for (const rawRow of batchResults[1]?.results ?? []) {
+      if (typeof rawRow === 'object' && rawRow !== null) {
+        const rec = rawRow as { entity_id?: unknown; deleted_at?: unknown; primary_place_id?: unknown };
+        if (
+          typeof rec.entity_id === 'string' &&
+          typeof rec.primary_place_id === 'string' &&
+          rec.primary_place_id.length > 0
+        ) {
+          people.push({
+            id: rec.entity_id,
+            primary_place_id: rec.primary_place_id,
+            isDeleted: rec.deleted_at !== null && rec.deleted_at !== undefined,
+          });
+        }
+      }
+    }
+
+    const events: LivingOnlyPlaceEventRef[] = [];
+    for (const rawRow of batchResults[2]?.results ?? []) {
+      if (typeof rawRow === 'object' && rawRow !== null) {
+        const rec = rawRow as { deleted_at?: unknown; data_json?: unknown };
+        const parsed = parseJsonRecord(rec.data_json);
+        if (parsed !== null) {
+          const parsedEv = safeParseEntityPayload('event', parsed);
+          if (parsedEv.success) {
+            events.push({
+              place_id: parsedEv.data.place_id,
+              alternate_places: parsedEv.data.alternate_places,
+              participants: parsedEv.data.participants,
+              isDeleted: rec.deleted_at !== null && rec.deleted_at !== undefined,
+            });
+          }
+        }
+      }
+    }
+
+    const narratives: LivingOnlyPlaceNarrativeRef[] = [];
+    for (const rawRow of batchResults[3]?.results ?? []) {
+      if (typeof rawRow === 'object' && rawRow !== null) {
+        const rec = rawRow as { deleted_at?: unknown; data_json?: unknown };
+        const parsed = parseJsonRecord(rec.data_json);
+        if (parsed !== null) {
+          const parsedNar = safeParseEntityPayload('narrative', parsed);
+          if (parsedNar.success) {
+            narratives.push({
+              subject_person_id: parsedNar.data.subject_person_id,
+              person_ids: parsedNar.data.person_ids,
+              place_ids: parsedNar.data.place_ids,
+              living_redacted: parsedNar.data.living_redacted,
+              isDeleted: rec.deleted_at !== null && rec.deleted_at !== undefined,
+            });
+          }
+        }
+      }
+    }
+
+    const livingOnlyPlaceIds = collectLivingOnlyPlaceIds({
+      livingPersonIds,
+      places,
+      people,
+      events,
+      narratives,
+    });
+    if (headRev > 0) {
+      livingOnlyPlaceCaches.set(this.db, {
+        headRevisionId: headRev,
+        livingIdsKey,
+        livingOnlyPlaceIds,
+      });
+    }
+    return livingOnlyPlaceIds;
   }
 
   private async isMediaUrlLinkedToLivingPersonLegacy(
@@ -1143,7 +1307,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       ),
       prepareD1Statement(
         this.db,
-        `SELECT data_json
+        `SELECT deleted_at, data_json
            FROM entities
           WHERE entity_type = 'event'`
       ),
@@ -1152,6 +1316,31 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         `SELECT before_json, after_json
            FROM revisions
           WHERE entity_type = 'event'`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_id, data_json
+           FROM entities
+          WHERE entity_type = 'place'`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_id, before_json, after_json
+           FROM revisions
+          WHERE entity_type = 'place'`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_id, deleted_at, json_extract(data_json, '$.primary_place_id') AS primary_place_id
+           FROM entities
+          WHERE entity_type = 'person'
+            AND json_extract(data_json, '$.primary_place_id') IS NOT NULL`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT deleted_at, data_json
+           FROM entities
+          WHERE entity_type = 'narrative'`
       ),
     ];
 
@@ -1208,15 +1397,25 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       }
     }
 
+    const placeEvents: LivingOnlyPlaceEventRef[] = [];
     for (const rawRow of batchResults[2]?.results ?? []) {
-      const dataJson =
-        typeof rawRow === 'object' && rawRow !== null
-          ? (rawRow as { data_json?: unknown }).data_json
-          : undefined;
-      const parsed = parseJsonRecord(dataJson);
+      if (typeof rawRow !== 'object' || rawRow === null) {
+        continue;
+      }
+      const rec = rawRow as { deleted_at?: unknown; data_json?: unknown };
+      const parsed = parseJsonRecord(rec.data_json);
       if (parsed !== null) {
         for (const url of collectLivingEventMediaUrls(parsed, livingPersonIds)) {
           livingMediaUrls.add(url);
+        }
+        const parsedEv = safeParseEntityPayload('event', parsed);
+        if (parsedEv.success) {
+          placeEvents.push({
+            place_id: parsedEv.data.place_id,
+            alternate_places: parsedEv.data.alternate_places,
+            participants: parsedEv.data.participants,
+            isDeleted: rec.deleted_at !== null && rec.deleted_at !== undefined,
+          });
         }
       }
     }
@@ -1236,7 +1435,94 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       }
     }
 
-    for (let idx = 4; idx < batchResults.length; idx += 2) {
+    const placePayloads: Array<{ readonly entityId: string; readonly payload: Record<string, unknown> }> = [];
+    const placesForLivingCheck: Array<{ readonly id: string; readonly parent_id: string | null }> = [];
+    for (const rawRow of batchResults[4]?.results ?? []) {
+      if (typeof rawRow !== 'object' || rawRow === null) {
+        continue;
+      }
+      const rec = rawRow as { entity_id?: unknown; data_json?: unknown };
+      const parsed = parseJsonRecord(rec.data_json);
+      if (typeof rec.entity_id === 'string' && parsed !== null) {
+        placePayloads.push({ entityId: rec.entity_id, payload: parsed });
+        const parentRaw = parsed['parent_id'];
+        placesForLivingCheck.push({
+          id: rec.entity_id,
+          parent_id: typeof parentRaw === 'string' && parentRaw.length > 0 ? parentRaw : null,
+        });
+      }
+    }
+
+    for (const rawRow of batchResults[5]?.results ?? []) {
+      if (typeof rawRow !== 'object' || rawRow === null) {
+        continue;
+      }
+      const rec = rawRow as { entity_id?: unknown; before_json?: unknown; after_json?: unknown };
+      if (typeof rec.entity_id !== 'string') {
+        continue;
+      }
+      for (const rawJson of [rec.before_json, rec.after_json]) {
+        const parsed = parseJsonRecord(rawJson);
+        if (parsed !== null) {
+          placePayloads.push({ entityId: rec.entity_id, payload: parsed });
+        }
+      }
+    }
+
+    const placePeople: LivingOnlyPlacePersonRef[] = [];
+    for (const rawRow of batchResults[6]?.results ?? []) {
+      if (typeof rawRow === 'object' && rawRow !== null) {
+        const rec = rawRow as { entity_id?: unknown; deleted_at?: unknown; primary_place_id?: unknown };
+        if (
+          typeof rec.entity_id === 'string' &&
+          typeof rec.primary_place_id === 'string' &&
+          rec.primary_place_id.length > 0
+        ) {
+          placePeople.push({
+            id: rec.entity_id,
+            primary_place_id: rec.primary_place_id,
+            isDeleted: rec.deleted_at !== null && rec.deleted_at !== undefined,
+          });
+        }
+      }
+    }
+
+    const placeNarratives: LivingOnlyPlaceNarrativeRef[] = [];
+    for (const rawRow of batchResults[7]?.results ?? []) {
+      if (typeof rawRow === 'object' && rawRow !== null) {
+        const rec = rawRow as { deleted_at?: unknown; data_json?: unknown };
+        const parsed = parseJsonRecord(rec.data_json);
+        if (parsed !== null) {
+          const parsedNar = safeParseEntityPayload('narrative', parsed);
+          if (parsedNar.success) {
+            placeNarratives.push({
+              subject_person_id: parsedNar.data.subject_person_id,
+              person_ids: parsedNar.data.person_ids,
+              place_ids: parsedNar.data.place_ids,
+              living_redacted: parsedNar.data.living_redacted,
+              isDeleted: rec.deleted_at !== null && rec.deleted_at !== undefined,
+            });
+          }
+        }
+      }
+    }
+
+    if (placePayloads.length > 0) {
+      const livingOnlyPlaceIds = collectLivingOnlyPlaceIds({
+        livingPersonIds,
+        places: placesForLivingCheck,
+        people: placePeople,
+        events: placeEvents,
+        narratives: placeNarratives,
+      });
+      for (const entry of placePayloads) {
+        for (const url of collectLivingPlaceMediaUrls(entry.payload, livingOnlyPlaceIds, entry.entityId)) {
+          livingMediaUrls.add(url);
+        }
+      }
+    }
+
+    for (let idx = 8; idx < batchResults.length; idx += 2) {
       for (const rawRow of batchResults[idx]?.results ?? []) {
         if (typeof rawRow === 'object' && rawRow !== null) {
           const rec = rawRow as { portrait_url?: unknown; thumb_url?: unknown };

@@ -634,6 +634,201 @@ export function collectLivingEventMediaUrls(
 }
 
 /**
+ * Extracts deduplicated canonical `/media/...` and `/sources/...` paths from a raw `place`
+ * payload (`photo_url` and `sources[].scan_url`).
+ */
+export function extractRawPlaceMediaUrls(payload: Record<string, unknown>): string[] {
+  const urls = new Set<string>();
+  const photoUrl = normalizeMediaReferencePath(payload['photo_url']);
+  if (photoUrl !== null) {
+    urls.add(photoUrl);
+  }
+  const rawSources = payload['sources'];
+  if (Array.isArray(rawSources)) {
+    for (const sourceEntry of rawSources) {
+      if (typeof sourceEntry !== 'object' || sourceEntry === null || Array.isArray(sourceEntry)) {
+        continue;
+      }
+      const scanUrl = normalizeMediaReferencePath((sourceEntry as Record<string, unknown>)['scan_url']);
+      if (scanUrl !== null) {
+        urls.add(scanUrl);
+      }
+    }
+  }
+  return [...urls];
+}
+
+export interface LivingOnlyPlacePersonRef {
+  readonly id: string;
+  readonly primary_place_id?: string | null | undefined;
+  readonly isDeleted?: boolean | undefined;
+}
+
+export interface LivingOnlyPlaceEventRef {
+  readonly place_id?: string | null | undefined;
+  readonly alternate_places?: readonly { readonly place_id?: string | null | undefined }[] | undefined;
+  readonly participants?: readonly { readonly person_id: string }[] | undefined;
+  readonly isDeleted?: boolean | undefined;
+}
+
+export interface LivingOnlyPlaceResidenceSpanRef {
+  readonly person_id: string;
+  readonly place_id?: string | null | undefined;
+  readonly isDeleted?: boolean | undefined;
+}
+
+export interface LivingOnlyPlaceNarrativeRef {
+  readonly subject_person_id?: string | null | undefined;
+  readonly person_ids?: readonly string[] | undefined;
+  readonly place_ids?: readonly string[] | undefined;
+  readonly living_redacted?: boolean | undefined;
+  readonly isDeleted?: boolean | undefined;
+}
+
+export interface LivingOnlyPlaceIdsInput {
+  readonly livingPersonIds: ReadonlySet<string>;
+  readonly places?:
+    | readonly { readonly id: string; readonly parent_id?: string | null | undefined }[]
+    | undefined;
+  readonly people?: readonly LivingOnlyPlacePersonRef[] | undefined;
+  readonly events?: readonly LivingOnlyPlaceEventRef[] | undefined;
+  readonly residenceSpans?: readonly LivingOnlyPlaceResidenceSpanRef[] | undefined;
+  readonly narratives?: readonly LivingOnlyPlaceNarrativeRef[] | undefined;
+}
+
+/**
+ * Determines which place IDs are living-only: referenced by at least one living person's
+ * `primary_place_id`, living-participant event (`place_id` or `alternate_places[].place_id`),
+ * living residence span, or living narrative (`place_ids`), and NOT referenced (directly or as
+ * an ancestor via `parent_id`) by any active non-living person, event, residence span, or narrative.
+ *
+ * Standalone gazetteer places (zero living references) and historical/shared places are NOT
+ * included in the returned set.
+ */
+export function collectLivingOnlyPlaceIds(input: LivingOnlyPlaceIdsInput): Set<string> {
+  const { livingPersonIds, places, people, events, residenceSpans, narratives } = input;
+  if (livingPersonIds.size === 0) {
+    return new Set<string>();
+  }
+
+  const placeParentById = new Map<string, string | null>();
+  if (places) {
+    for (const place of places) {
+      placeParentById.set(place.id, place.parent_id ?? null);
+    }
+  }
+
+  const livingReferencedPlaceIds = new Set<string>();
+  const retainedPlaceIds = new Set<string>();
+
+  const markRetainedWithAncestors = (placeId: string | null | undefined): void => {
+    let cur = typeof placeId === 'string' && placeId.length > 0 ? placeId : null;
+    const visited = new Set<string>();
+    while (cur && !visited.has(cur)) {
+      visited.add(cur);
+      retainedPlaceIds.add(cur);
+      cur = placeParentById.get(cur) ?? null;
+    }
+  };
+
+  const recordPlaceRef = (
+    placeId: string | null | undefined,
+    touchesLiving: boolean,
+    isDeleted: boolean | undefined
+  ): void => {
+    if (typeof placeId !== 'string' || placeId.length === 0) {
+      return;
+    }
+    if (touchesLiving) {
+      livingReferencedPlaceIds.add(placeId);
+    } else if (!isDeleted) {
+      markRetainedWithAncestors(placeId);
+    }
+  };
+
+  if (people) {
+    for (const person of people) {
+      if (person.primary_place_id) {
+        recordPlaceRef(person.primary_place_id, livingPersonIds.has(person.id), person.isDeleted);
+      }
+    }
+  }
+
+  if (events) {
+    for (const ev of events) {
+      const touchesLiving = (ev.participants ?? []).some((p) => livingPersonIds.has(p.person_id));
+      recordPlaceRef(ev.place_id, touchesLiving, ev.isDeleted);
+      if (ev.alternate_places) {
+        for (const alt of ev.alternate_places) {
+          recordPlaceRef(alt.place_id, touchesLiving, ev.isDeleted);
+        }
+      }
+    }
+  }
+
+  if (residenceSpans) {
+    for (const span of residenceSpans) {
+      recordPlaceRef(span.place_id, livingPersonIds.has(span.person_id), span.isDeleted);
+    }
+  }
+
+  if (narratives) {
+    for (const narrative of narratives) {
+      const touchesLiving =
+        Boolean(narrative.living_redacted) ||
+        Boolean(narrative.subject_person_id && livingPersonIds.has(narrative.subject_person_id)) ||
+        (narrative.person_ids ?? []).some((pid) => livingPersonIds.has(pid));
+      for (const placeId of narrative.place_ids ?? []) {
+        recordPlaceRef(placeId, touchesLiving, narrative.isDeleted);
+      }
+    }
+  }
+
+  const livingOnly = new Set<string>();
+  for (const placeId of livingReferencedPlaceIds) {
+    if (!retainedPlaceIds.has(placeId)) {
+      livingOnly.add(placeId);
+    }
+  }
+  return livingOnly;
+}
+
+/**
+ * Inspects a raw (unfiltered) `place` payload and returns all normalized local media/source URLs
+ * (`photo_url` and `sources[].scan_url`) that must be blocked for living-person privacy.
+ *
+ * Fails closed on malformed or schema-invalid `place` payloads by returning every normalized
+ * `photo_url` and `sources[].scan_url` present on the raw object.
+ */
+export function collectLivingPlaceMediaUrls(
+  rawPayload: unknown,
+  livingOnlyPlaceIds: ReadonlySet<string>,
+  fallbackPlaceId?: string
+): string[] {
+  if (typeof rawPayload !== 'object' || rawPayload === null || Array.isArray(rawPayload)) {
+    return [];
+  }
+
+  const candidateUrls = extractRawPlaceMediaUrls(rawPayload as Record<string, unknown>);
+  if (candidateUrls.length === 0) {
+    return [];
+  }
+
+  const parsed = safeParseEntityPayload('place', rawPayload);
+  if (!parsed.success) {
+    return candidateUrls;
+  }
+
+  if (
+    livingOnlyPlaceIds.has(parsed.data.id) ||
+    (fallbackPlaceId !== undefined && livingOnlyPlaceIds.has(fallbackPlaceId))
+  ) {
+    return candidateUrls;
+  }
+  return [];
+}
+
+/**
  * Asserts that a media record does not reference any living person directly or via an event.
  *
  * @param media - Media item slice to validate.

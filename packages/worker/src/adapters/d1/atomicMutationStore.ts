@@ -117,7 +117,11 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     const defaultIncludeInDigest = params.batchMetadata?.include_in_digest ?? null;
 
     const hasTrackedMediaEntityOp = ops.some(
-      (op) => op.entity_type === 'person' || op.entity_type === 'media' || op.entity_type === 'event'
+      (op) =>
+        op.entity_type === 'person' ||
+        op.entity_type === 'media' ||
+        op.entity_type === 'event' ||
+        op.entity_type === 'place'
     );
     const hasMediaEntityOp = ops.some((op) => op.entity_type === 'media');
 

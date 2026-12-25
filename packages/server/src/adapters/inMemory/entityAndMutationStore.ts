@@ -9,6 +9,8 @@ import {
   type Clock,
   type CommitMutationsResult,
   collectLivingEventMediaUrls,
+  collectLivingOnlyPlaceIds,
+  collectLivingPlaceMediaUrls,
   computeEntityDiff,
   type EntityLookupKey,
   type EntityPayload,
@@ -17,11 +19,15 @@ import {
   type EntityType,
   entityLookupCompositeKey,
   entitySlugLookupCompositeKey,
+  extractRawPlaceMediaUrls,
   fastLocaleCompare,
   getMediaPersonIds,
   isChangeKind,
   type KinshipEdge,
   type LinkedNarrativeMetadataRow,
+  type LivingOnlyPlaceEventRef,
+  type LivingOnlyPlaceNarrativeRef,
+  type LivingOnlyPlacePersonRef,
   type MediaItem,
   type NonKinshipEntityType,
   normalizeMediaReferencePath,
@@ -338,6 +344,62 @@ export class InMemoryEntityAndMutationStore
     return !validateMediaForPrivacy(parsedMedia.data, livingPersonIds, eventsById).ok;
   }
 
+  private computeLivingOnlyPlaceIds(livingPersonIds: ReadonlySet<string>): Set<string> {
+    const places: Array<{ readonly id: string; readonly parent_id: string | null }> = [];
+    const people: LivingOnlyPlacePersonRef[] = [];
+    const events: LivingOnlyPlaceEventRef[] = [];
+    const narratives: LivingOnlyPlaceNarrativeRef[] = [];
+
+    for (const row of this.entities.values()) {
+      const isDeleted = row.deleted_at !== null;
+      if (row.entity_type === 'place') {
+        const parentRaw = row.data['parent_id'];
+        places.push({
+          id: row.entity_id,
+          parent_id: typeof parentRaw === 'string' && parentRaw.length > 0 ? parentRaw : null,
+        });
+      } else if (row.entity_type === 'person') {
+        const primaryPlaceRaw = row.data['primary_place_id'];
+        if (typeof primaryPlaceRaw === 'string' && primaryPlaceRaw.length > 0) {
+          people.push({
+            id: row.entity_id,
+            primary_place_id: primaryPlaceRaw,
+            isDeleted,
+          });
+        }
+      } else if (row.entity_type === 'event') {
+        const parsedEv = safeParseEntityPayload('event', row.data);
+        if (parsedEv.success) {
+          events.push({
+            place_id: parsedEv.data.place_id,
+            alternate_places: parsedEv.data.alternate_places,
+            participants: parsedEv.data.participants,
+            isDeleted,
+          });
+        }
+      } else if (row.entity_type === 'narrative') {
+        const parsedNar = safeParseEntityPayload('narrative', row.data);
+        if (parsedNar.success) {
+          narratives.push({
+            subject_person_id: parsedNar.data.subject_person_id,
+            person_ids: parsedNar.data.person_ids,
+            place_ids: parsedNar.data.place_ids,
+            living_redacted: parsedNar.data.living_redacted,
+            isDeleted,
+          });
+        }
+      }
+    }
+
+    return collectLivingOnlyPlaceIds({
+      livingPersonIds,
+      places,
+      people,
+      events,
+      narratives,
+    });
+  }
+
   async isMediaUrlLinkedToLivingPerson(
     mediaUrl: string,
     livingPersonIds: ReadonlySet<string>
@@ -350,6 +412,15 @@ export class InMemoryEntityAndMutationStore
       return false;
     }
 
+    let livingOnlyPlaceIds: Set<string> | null = null;
+    const isPlacePayloadLinkedToLiving = (payload: EntityPayload | null, placeId: string): boolean => {
+      if (payload === null || !extractRawPlaceMediaUrls(payload).includes(canonicalUrl)) {
+        return false;
+      }
+      livingOnlyPlaceIds ??= this.computeLivingOnlyPlaceIds(livingPersonIds);
+      return collectLivingPlaceMediaUrls(payload, livingOnlyPlaceIds, placeId).includes(canonicalUrl);
+    };
+
     for (const row of this.entities.values()) {
       if (row.entity_type === 'person') {
         if (livingPersonIds.has(row.entity_id) && personPayloadReferencesUrl(row.data, canonicalUrl)) {
@@ -361,6 +432,10 @@ export class InMemoryEntityAndMutationStore
         }
       } else if (row.entity_type === 'event') {
         if (collectLivingEventMediaUrls(row.data, livingPersonIds).includes(canonicalUrl)) {
+          return true;
+        }
+      } else if (row.entity_type === 'place') {
+        if (isPlacePayloadLinkedToLiving(row.data, row.entity_id)) {
           return true;
         }
       }
@@ -395,6 +470,13 @@ export class InMemoryEntityAndMutationStore
             collectLivingEventMediaUrls(rev.before_json, livingPersonIds).includes(canonicalUrl)) ||
           (rev.after_json !== null &&
             collectLivingEventMediaUrls(rev.after_json, livingPersonIds).includes(canonicalUrl))
+        ) {
+          return true;
+        }
+      } else if (rev.entity_type === 'place') {
+        if (
+          isPlacePayloadLinkedToLiving(rev.before_json, rev.entity_id) ||
+          isPlacePayloadLinkedToLiving(rev.after_json, rev.entity_id)
         ) {
           return true;
         }

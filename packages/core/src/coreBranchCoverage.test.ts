@@ -94,6 +94,9 @@ import {
   assertMediaAllowedForPrivacy,
   collectLivingEventMediaUrls,
   collectLivingNames,
+  collectLivingOnlyPlaceIds,
+  collectLivingPlaceMediaUrls,
+  extractRawPlaceMediaUrls,
   isPersonLivingPublic,
   PrivacyViolationError,
   redactCompiledPerson,
@@ -2333,6 +2336,97 @@ describe('privacy policy, redaction, and livingNameMatcher branch coverage', () 
         livingSet
       )
     ).toEqual(['/media/malformed-photo.png', '/sources/malformed-scan.png']);
+
+    expect(
+      extractRawPlaceMediaUrls({
+        photo_url: 'media/place-home.png?v=1',
+        sources: [
+          null,
+          'invalid',
+          { scan_url: 'sources/place-deed.pdf#p=1' },
+          { scan_url: '/media/place-home.png' },
+        ],
+      })
+    ).toEqual(['/media/place-home.png', '/sources/place-deed.pdf']);
+
+    const livingOnlyPlaces = collectLivingOnlyPlaceIds({
+      livingPersonIds: livingSet,
+      places: [
+        { id: 'pl_county', parent_id: null },
+        { id: 'pl_living_home', parent_id: 'pl_county' },
+        { id: 'pl_hist_mill', parent_id: 'pl_county' },
+        { id: 'pl_shared', parent_id: null },
+        { id: 'pl_living_span', parent_id: null },
+        { id: 'pl_living_nar', parent_id: null },
+        { id: 'pl_gazetteer', parent_id: null },
+      ],
+      people: [
+        { id: 'p_liv', primary_place_id: 'pl_living_home' },
+        { id: 'p_dec', primary_place_id: 'pl_hist_mill' },
+      ],
+      events: [
+        {
+          place_id: 'pl_shared',
+          alternate_places: [{ place_id: 'pl_county' }],
+          participants: [{ person_id: 'p_liv' }],
+        },
+        {
+          place_id: 'pl_shared',
+          participants: [{ person_id: 'p_dec' }],
+        },
+      ],
+      residenceSpans: [{ person_id: 'p_liv', place_id: 'pl_living_span' }],
+      narratives: [{ subject_person_id: 'p_liv', place_ids: ['pl_living_nar'] }],
+    });
+    expect([...livingOnlyPlaces].sort()).toEqual(['pl_living_home', 'pl_living_nar', 'pl_living_span']);
+    expect(collectLivingOnlyPlaceIds({ livingPersonIds: new Set() }).size).toBe(0);
+
+    expect(collectLivingPlaceMediaUrls(null, livingOnlyPlaces)).toEqual([]);
+    expect(collectLivingPlaceMediaUrls([], livingOnlyPlaces)).toEqual([]);
+    expect(
+      collectLivingPlaceMediaUrls(
+        {
+          id: 'pl_living_home',
+          slug: 'living-home',
+          name: 'Living Home',
+          full_name: 'Living Home, Example County',
+          place_type: 'house',
+          parent_id: 'pl_county',
+          lat: 45.5,
+          lng: -122.6,
+          photo_url: '/media/living-home.png',
+          sources: [{ source_id: 'src_1', confidence: 'high', scan_url: '/sources/living-deed.pdf' }],
+        },
+        livingOnlyPlaces
+      )
+    ).toEqual(['/media/living-home.png', '/sources/living-deed.pdf']);
+    expect(
+      collectLivingPlaceMediaUrls(
+        {
+          id: 'pl_shared',
+          slug: 'shared-town',
+          name: 'Shared Town',
+          full_name: 'Shared Town',
+          place_type: 'town',
+          parent_id: null,
+          lat: 45.5,
+          lng: -122.6,
+          photo_url: '/media/shared-town.png',
+        },
+        livingOnlyPlaces
+      )
+    ).toEqual([]);
+    // Malformed place payload fails closed
+    expect(
+      collectLivingPlaceMediaUrls(
+        {
+          id: '',
+          photo_url: 'malformed-place.png',
+          sources: [{ scan_url: 'sources/malformed-place-deed.pdf' }],
+        },
+        new Set()
+      )
+    ).toEqual(['/media/malformed-place.png', '/sources/malformed-place-deed.pdf']);
 
     const filteredMedia = filterMediaForPrivacy(
       [{ id: 'm_ok', kind: 'portrait', file: '/ok.jpg', caption: 'Ok', person_id: 'p_dec' }],
