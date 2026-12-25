@@ -6,8 +6,15 @@ import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import { formatDurationSeconds } from '../lib/formatDuration.js';
 import styles from './ShareInviteModal.module.css';
+import {
+  buildOgCardAltText,
+  buildOgCardDownloadFilename,
+  resolveOgCardImagePath,
+} from './share/ogCardHelpers.js';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
 import { ShareActionsSection } from './share/ShareActionsSection.js';
+import { type ShareCardCaptionMode, ShareCardPreview } from './share/ShareCardPreview.js';
+import { useShareCardActions, useShareCardPreview } from './share/useShareCardPreview.js';
 import {
   appendOgPreviewKey,
   buildPlainUrl,
@@ -185,6 +192,49 @@ function deriveShareInviteCapabilities(params: {
   return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey };
 }
 
+function resolvePreviewCardMode(params: {
+  readonly mode: 'archive' | 'page';
+  readonly isPrivate: boolean;
+  readonly canMintInvite: boolean;
+  readonly plainLinkOnly: boolean;
+  readonly canMintOgPreviewKey: boolean;
+  readonly ogKeySettled: boolean;
+  readonly ogPreviewKey: string | null;
+}): 'archive' | 'page' {
+  const includeInvite = params.canMintInvite && !params.plainLinkOnly;
+  const recipientReceivesSiteCard =
+    params.isPrivate &&
+    !includeInvite &&
+    (!params.canMintOgPreviewKey || (params.ogKeySettled && !params.ogPreviewKey));
+  return recipientReceivesSiteCard ? 'archive' : params.mode;
+}
+
+function resolvePreviewCaptionMode(params: {
+  readonly mode: 'archive' | 'page';
+  readonly isLiving: boolean;
+  readonly isPrivate: boolean;
+  readonly includeInvite: boolean;
+  readonly canMintOgPreviewKey: boolean;
+  readonly ogKeySettled: boolean;
+  readonly ogPreviewKey: string | null;
+}): ShareCardCaptionMode {
+  if (params.isLiving) {
+    return 'living';
+  }
+  if (params.isPrivate && params.includeInvite) {
+    return 'private-invite';
+  }
+  if (
+    params.isPrivate &&
+    !params.includeInvite &&
+    params.mode === 'page' &&
+    (!params.canMintOgPreviewKey || (params.ogKeySettled && !params.ogPreviewKey))
+  ) {
+    return 'private-generic';
+  }
+  return 'default';
+}
+
 function resolveAudioTimestampTarget(
   mode: 'archive' | 'page',
   targetPath: string | undefined,
@@ -325,9 +375,23 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     dataSource,
   });
 
-  if (!open) {
-    return null;
-  }
+  const previewCardMode = resolvePreviewCardMode({
+    mode,
+    isPrivate,
+    canMintInvite,
+    plainLinkOnly: state.plainLinkOnly,
+    canMintOgPreviewKey,
+    ogKeySettled: state.ogKeySettled,
+    ogPreviewKey: state.ogPreviewKey,
+  });
+  const ogImagePath = resolveOgCardImagePath({
+    mode: previewCardMode,
+    targetPath: effectiveTargetPath,
+    baseUrl,
+    dynamicOg: siteConfig.brand?.dynamicOg,
+    isLiving,
+  });
+  const cardPreview = useShareCardPreview({ open, ogImagePath });
 
   const vm = deriveShareModalFlags({
     isPrivate,
@@ -356,6 +420,33 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     url: vm.effectiveUrl,
   });
 
+  const cardDownloadFilename = buildOgCardDownloadFilename({
+    mode: previewCardMode,
+    pageTitle,
+    archiveTitle: siteConfig.site.title,
+    isLiving,
+  });
+  const cardAltText = buildOgCardAltText({
+    mode: previewCardMode,
+    pageTitle,
+    archiveTitle: siteConfig.site.title,
+    isLiving,
+  });
+  const cardActions = useShareCardActions({
+    cardPreview,
+    filename: cardDownloadFilename,
+    nativeTitle: copy.nativeTitle,
+    announceStatus: state.announceStatus,
+  });
+  const cardCaptionMode = resolvePreviewCaptionMode({
+    mode,
+    isLiving,
+    isPrivate,
+    includeInvite: vm.includeInvite,
+    canMintOgPreviewKey,
+    ogKeySettled: state.ogKeySettled,
+    ogPreviewKey: state.ogPreviewKey,
+  });
   const copyMessageFeedback =
     isPrivate && !vm.includeInvite
       ? 'Message copied — paste into email or text.'
@@ -432,6 +523,14 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           <ShareAccessToggle plainLinkOnly={state.plainLinkOnly} onSelect={state.selectLinkAccess} />
         )}
 
+        <ShareCardPreview
+          status={cardPreview.status}
+          previewUrl={cardPreview.previewUrl}
+          altText={cardAltText}
+          captionMode={cardCaptionMode}
+          onImageError={cardPreview.markError}
+        />
+
         <ShareInviteLinkDetails
           hasInviteError={vm.hasInviteError}
           inviteError={state.inviteError}
@@ -456,6 +555,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           emailSubject={copy.emailSubject}
           emailBody={copy.emailBody}
           messageText={copy.messageText}
+          canSaveCardImage={cardActions.canSaveCardImage}
+          canShareCardImage={cardActions.canShareCardImage}
+          isSharingCardImage={cardActions.isSharingCardImage}
           onRetry={() => {
             void state.loadPersonalInvite();
           }}
@@ -478,6 +580,8 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           onCopyMessage={() => {
             void state.handleCopy(vm.linkReady, copy.messageText, copyMessageFeedback, 'message');
           }}
+          onSaveCardImage={cardActions.handleSaveCardImage}
+          onShareCardImage={cardActions.handleShareCardImage}
         />
 
         {state.statusMessage && (
