@@ -1113,7 +1113,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     const dialog = container.querySelector('dialog');
     const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
     const resetZoomBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Reset preview zoom"]'
+      'button[aria-label="Fit — Reset preview zoom"]'
     );
     const previewFrame = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-frame"]');
 
@@ -1199,7 +1199,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
     const zoomOutBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom out preview"]');
     const resetZoomBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Reset preview zoom"]'
+      'button[aria-label="Fit — Reset preview zoom"]'
     );
     const previewFrame = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-frame"]');
 
