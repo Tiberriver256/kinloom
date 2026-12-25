@@ -1,13 +1,20 @@
 import fs from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  acquireTypstSlotAsync,
+  acquireTypstSlotSync,
   buildBoundedTypstCommand,
+  buildTypstSlotPaths,
   enrichTypstExecError,
   formatTypstCgroupOomHint,
+  parseSystemdMemoryBytes,
+  resolveTypstConcurrency,
+  resolveTypstJobs,
   resolveTypstMemoryMax,
+  resolveTypstSlotMemoryMax,
   runTypstAsync,
   runTypstSync,
   supportsSystemdMemoryScope,
@@ -263,6 +270,182 @@ describe('runTypstSync and runTypstAsync cgroup OOM diagnostics', () => {
         }
         expect(scopedCompileErr).toBeInstanceOf(Error);
         expect((scopedCompileErr as Error).message).not.toContain('KINLOOM_TYPST_MEMORY_MAX');
+      }
+    } finally {
+      fs.rmSync(lockDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('resolveTypstConcurrency, resolveTypstSlotMemoryMax, and resolveTypstJobs', () => {
+  it('clamps concurrency to 1 on low-memory hosts and scales with memory and CPU cores', () => {
+    // Low-memory hosts (< 6 GiB budget -> floor(budget / 3) === 1)
+    expect(resolveTypstConcurrency({}, 2 * GIB, 8)).toBe(1);
+    expect(resolveTypstConcurrency({}, 4 * GIB, 8)).toBe(1);
+    expect(resolveTypstConcurrency({}, 6 * GIB, 8)).toBe(1);
+    expect(resolveTypstConcurrency({}, 7 * GIB, 8)).toBe(1);
+    expect(resolveTypstConcurrency({}, 0, 8)).toBe(1);
+    expect(resolveTypstConcurrency({}, Number.NaN, 8)).toBe(1);
+
+    // 8 GiB host -> 6 GiB budget -> 2 slots (bounded by CPU count)
+    expect(resolveTypstConcurrency({}, 8 * GIB, 4)).toBe(2);
+    expect(resolveTypstConcurrency({}, 8 * GIB, 1)).toBe(1);
+
+    // 16 GiB host -> 12 GiB budget -> up to 4 slots (bounded by CPU count)
+    expect(resolveTypstConcurrency({ GITHUB_ACTIONS: 'true' }, 16 * GIB, 4)).toBe(4);
+    expect(resolveTypstConcurrency({ GITHUB_ACTIONS: 'true' }, 16 * GIB, 2)).toBe(2);
+    expect(resolveTypstConcurrency({}, 32 * GIB, 8)).toBe(4);
+
+    // Respects KINLOOM_TYPST_MEMORY_MAX budget when auto-computing slots
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_MEMORY_MAX: '3G' }, 16 * GIB, 8)).toBe(1);
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_MEMORY_MAX: '6G' }, 16 * GIB, 8)).toBe(2);
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_MEMORY_MAX: '12G' }, 16 * GIB, 8)).toBe(4);
+  });
+
+  it('honors positive integer KINLOOM_TYPST_CONCURRENCY overrides and ignores invalid values', () => {
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_CONCURRENCY: '1' }, 32 * GIB, 8)).toBe(1);
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_CONCURRENCY: '3' }, 4 * GIB, 2)).toBe(3);
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_CONCURRENCY: '  2  ' }, 4 * GIB, 1)).toBe(2);
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_CONCURRENCY: '0' }, 16 * GIB, 4)).toBe(4);
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_CONCURRENCY: '-2' }, 16 * GIB, 4)).toBe(4);
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_CONCURRENCY: 'abc' }, 16 * GIB, 4)).toBe(4);
+    expect(resolveTypstConcurrency({ KINLOOM_TYPST_CONCURRENCY: '2.5' }, 16 * GIB, 4)).toBe(4);
+  });
+
+  it('parses systemd memory strings and computes per-slot MemoryMax without exceeding host cap', () => {
+    expect(parseSystemdMemoryBytes('3G')).toBe(3 * GIB);
+    expect(parseSystemdMemoryBytes('1536M')).toBe(1536 * 1024 ** 2);
+    expect(parseSystemdMemoryBytes('2.5GiB')).toBe(Math.floor(2.5 * GIB));
+    expect(parseSystemdMemoryBytes('1024K')).toBe(1024 * 1024);
+    expect(parseSystemdMemoryBytes('1T')).toBe(1024 ** 4);
+    expect(parseSystemdMemoryBytes('50%')).toBeNull();
+    expect(parseSystemdMemoryBytes('0G')).toBeNull();
+
+    // Single slot keeps exact resolveTypstMemoryMax behavior
+    expect(resolveTypstSlotMemoryMax({}, 16 * GIB, 1)).toBe('3G');
+    expect(resolveTypstSlotMemoryMax({ GITHUB_ACTIONS: 'true' }, 16 * GIB, 1)).toBe('12G');
+    expect(resolveTypstSlotMemoryMax({ KINLOOM_TYPST_MEMORY_MAX: '8G' }, 16 * GIB, 1)).toBe('8G');
+
+    // Multi-slot divides CI and explicit budgets and caps local workstation per-slot at 3G
+    expect(resolveTypstSlotMemoryMax({ GITHUB_ACTIONS: 'true' }, 16 * GIB, 4)).toBe('3G');
+    expect(resolveTypstSlotMemoryMax({ GITHUB_ACTIONS: 'true' }, 16 * GIB, 2)).toBe('6G');
+    expect(resolveTypstSlotMemoryMax({ GITHUB_ACTIONS: 'true' }, 8 * GIB, 2)).toBe('3G');
+    expect(resolveTypstSlotMemoryMax({ GITHUB_ACTIONS: 'true' }, 8 * GIB, 4)).toBe('1536M');
+    expect(resolveTypstSlotMemoryMax({}, 16 * GIB, 2)).toBe('3G');
+    expect(resolveTypstSlotMemoryMax({}, 4 * GIB, 2)).toBe('1536M');
+    expect(resolveTypstSlotMemoryMax({ KINLOOM_TYPST_MEMORY_MAX: '10G' }, 16 * GIB, 2)).toBe('5G');
+    expect(resolveTypstSlotMemoryMax({ KINLOOM_TYPST_MEMORY_MAX: 'infinity' }, 16 * GIB, 2)).toBe('infinity');
+  });
+
+  it('adjusts per-process -j thread counts so concurrent slots do not oversubscribe CPU cores', () => {
+    expect(resolveTypstJobs({}, 1, 4)).toBe('2');
+    expect(resolveTypstJobs({ KINLOOM_TYPST_JOBS: '4' }, 1, 4)).toBe('4');
+    expect(resolveTypstJobs({ KINLOOM_TYPST_JOBS: '2' }, 4, 4)).toBe('1');
+    expect(resolveTypstJobs({ KINLOOM_TYPST_JOBS: '2' }, 2, 4)).toBe('2');
+    expect(resolveTypstJobs({}, 2, 2)).toBe('1');
+    expect(resolveTypstJobs({}, 4, 8)).toBe('2');
+
+    const cmd = buildBoundedTypstCommand('typst', ['compile', 'in.typ', 'out.pdf'], {
+      useSystemdScope: true,
+      env: { GITHUB_ACTIONS: 'true', KINLOOM_TYPST_JOBS: '2' },
+      totalMemBytes: 16 * GIB,
+      cpuCount: 4,
+      concurrency: 4,
+    });
+    expect(cmd.cmd).toBe('systemd-run');
+    expect(cmd.args).toContain('MemoryMax=3G');
+    expect(cmd.args).toContain('-j');
+    const jIdx = cmd.args.indexOf('-j');
+    expect(cmd.args[jIdx + 1]).toBe('1');
+  });
+});
+
+describe('host-wide slot semaphore acquisition and stale-slot recovery', () => {
+  it('allows up to concurrency slots simultaneously, blocks additional callers until release, and cleans up slot files', async () => {
+    const lockDir = await mkdtemp(path.join(tmpdir(), 'kinloom-slot-pool-test-'));
+    try {
+      const expectedPaths = buildTypstSlotPaths(2, lockDir);
+      expect(expectedPaths).toEqual([
+        path.join(lockDir, 'kinloom-typst-slot-0.lock'),
+        path.join(lockDir, 'kinloom-typst-slot-1.lock'),
+      ]);
+
+      const release0 = acquireTypstSlotSync({ lockDir, concurrency: 2 });
+      const release1 = await acquireTypstSlotAsync({ lockDir, concurrency: 2 });
+      expect(fs.existsSync(expectedPaths[0]!)).toBe(true);
+      expect(fs.existsSync(expectedPaths[1]!)).toBe(true);
+
+      // A third caller must time out when all 2 slots are held by a live PID
+      await expect(acquireTypstSlotAsync({ lockDir, concurrency: 2, timeoutMs: 80 })).rejects.toThrow(
+        /Timed out waiting for Typst execution slot/
+      );
+
+      // Release slot 0 asynchronously while a third caller waits
+      let acquiredThird = false;
+      const waiter = acquireTypstSlotAsync({ lockDir, concurrency: 2, timeoutMs: 2000 }).then((rel) => {
+        acquiredThird = true;
+        return rel;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(acquiredThird).toBe(false);
+      release0();
+      const release2 = await waiter;
+      expect(acquiredThird).toBe(true);
+
+      release1();
+      release2();
+      expect(fs.existsSync(expectedPaths[0]!)).toBe(false);
+      expect(fs.existsSync(expectedPaths[1]!)).toBe(false);
+    } finally {
+      fs.rmSync(lockDir, { recursive: true, force: true });
+    }
+  });
+
+  it('recovers stale dead-PID and stale-mtime slots per slot', async () => {
+    const lockDir = await mkdtemp(path.join(tmpdir(), 'kinloom-slot-stale-test-'));
+    try {
+      const [slot0, slot1] = buildTypstSlotPaths(2, lockDir);
+      // Slot 0: dead PID
+      await writeFile(slot0!, '99999999\n0\n', 'utf8');
+      // Slot 1: live PID (current process) but stale mtime (> 10 minutes old)
+      await writeFile(slot1!, `${process.pid}\n0\n`, 'utf8');
+      const oldDate = new Date(Date.now() - 20 * 60 * 1000);
+      await utimes(slot1!, oldDate, oldDate);
+
+      const relA = acquireTypstSlotSync({ lockDir, concurrency: 2 });
+      const relB = await acquireTypstSlotAsync({ lockDir, concurrency: 2 });
+      expect(fs.existsSync(slot0!)).toBe(true);
+      expect(fs.existsSync(slot1!)).toBe(true);
+
+      relA();
+      relB();
+      expect(fs.existsSync(slot0!)).toBe(false);
+      expect(fs.existsSync(slot1!)).toBe(false);
+    } finally {
+      fs.rmSync(lockDir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs multiple runTypstAsync invocations concurrently across distinct slots', async () => {
+    const lockDir = await mkdtemp(path.join(tmpdir(), 'kinloom-slot-run-async-'));
+    try {
+      const script = 'setTimeout(() => process.stdout.write("done"), 60)';
+      const [r1, r2] = await Promise.all([
+        runTypstAsync(process.execPath, ['-e', script], {
+          lockDir,
+          concurrency: 2,
+          useSystemdScope: false,
+        }),
+        runTypstAsync(process.execPath, ['-e', script], {
+          lockDir,
+          concurrency: 2,
+          useSystemdScope: false,
+        }),
+      ]);
+      expect(r1.stdout).toBe('done');
+      expect(r2.stdout).toBe('done');
+      for (const p of buildTypstSlotPaths(2, lockDir)) {
+        expect(fs.existsSync(p)).toBe(false);
       }
     } finally {
       fs.rmSync(lockDir, { recursive: true, force: true });

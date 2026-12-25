@@ -3688,4 +3688,315 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
     expect(largePlan.targetMaxEdgeByFile.get('/media/plate_0.jpg')).toBeLessThan(PRINT_DPI_MAX_EDGE_PX);
     expect(largePlan.targetMaxEdgeByFile.get('/media/plate_0.jpg')).toBeGreaterThanOrEqual(480);
   });
+
+  it('overlaps independent (target, volume) pipelines and cover compiles when typstConcurrency > 1, preserves deterministic artifact order, and calls inspectPdfPrepress once per final interior PDF', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-concurrency-'));
+    const repoDir = path.join(workDir, 'repo');
+    const dataDir = path.join(repoDir, 'data');
+    const mediaDir = path.join(repoDir, 'public', 'media');
+    const outDir = path.join(workDir, 'out');
+    try {
+      await mkdir(dataDir, { recursive: true });
+      await mkdir(mediaDir, { recursive: true });
+      await writeFile(path.join(mediaDir, 'portrait.png'), TINY_PNG_BYTES);
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: "Concurrency Verification Archive"',
+          '  familyName: "Mercer"',
+          '  description: "Synthetic test archive"',
+          '  gedcomSourceName: "KINLOOM_ARCHIVE"',
+          'branches: []',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'people.yaml'),
+        [
+          '- id: p_alex',
+          '  slug: alex-mercer',
+          '  full_name: Alex Mercer',
+          '  given_name: Alex',
+          '  surname: Mercer',
+          '  is_living: false',
+          '  birth_edtf: "1900"',
+          '  death_edtf: "1975"',
+          '  portrait_url: /media/portrait.png',
+          '  bio_summary: "Synthetic ancestor for concurrency verification."',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+
+      const publishedArtifactIds: string[] = [];
+
+      const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              needsRebuild: true,
+              reason: 'stale',
+              currentContentHash: 'sha256:concurrencytest1234',
+              publishedContentHash: null,
+              engineVersion: '2.0.0',
+              edition: 'public',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+            readonly artifacts?: ReadonlyArray<{ readonly artifactId: string }>;
+          };
+          for (const a of parsed.artifacts ?? []) {
+            publishedArtifactIds.push(a.artifactId);
+          }
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      // Track active overlapping calls and force portrait to finish AFTER landscape so
+      // deterministic compiledArtifacts ordering is verified under out-of-order completion.
+      let activeIntrospectOrCompile = 0;
+      let maxObservedOverlap = 0;
+      let coverOverlappedWithOtherWork = false;
+      let activeNonCover = 0;
+      let portraitStartedResolve: (() => void) | undefined;
+      let landscapeStartedResolve: (() => void) | undefined;
+      const portraitStarted = new Promise<void>((resolve) => {
+        portraitStartedResolve = resolve;
+      });
+      const landscapeStarted = new Promise<void>((resolve) => {
+        landscapeStartedResolve = resolve;
+      });
+
+      const fakePdfBytes = Buffer.from(
+        '%PDF-1.4\n1 0 obj\n<< /Type /Page /Subtype /Image >>\nendobj\n%%EOF\n',
+        'utf8'
+      );
+
+      const inspectSpy = vi.fn((bytes: Uint8Array) => inspectPdfPrepress(bytes));
+
+      const typstIntrospect = vi.fn(async ({ typPath }: { readonly typPath: string }) => {
+        activeIntrospectOrCompile += 1;
+        activeNonCover += 1;
+        maxObservedOverlap = Math.max(maxObservedOverlap, activeIntrospectOrCompile);
+        try {
+          if (typPath.includes('book-portrait-v1')) {
+            portraitStartedResolve?.();
+            // Wait until landscape has also started; if execution were serialized, this would time out.
+            await Promise.race([
+              landscapeStarted,
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('Expected portrait and landscape to overlap')), 2000)
+              ),
+            ]);
+            // Delay portrait slightly so landscape finishes first.
+            await new Promise((resolve) => setTimeout(resolve, 60));
+          } else if (typPath.includes('book-landscape-v1')) {
+            landscapeStartedResolve?.();
+            await Promise.race([
+              portraitStarted,
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('Expected landscape and portrait to overlap')), 2000)
+              ),
+            ]);
+          }
+          return {
+            chartFolios: {},
+            personPages: { p_alex: 1 },
+            layoutReport: [],
+            totalPages: 24,
+          };
+        } finally {
+          activeNonCover -= 1;
+          activeIntrospectOrCompile -= 1;
+        }
+      });
+
+      const typstCompile = vi.fn(async ({ outputPath }: { readonly outputPath: string }) => {
+        const isCover = outputPath.endsWith('-cover.pdf');
+        activeIntrospectOrCompile += 1;
+        if (!isCover) {
+          activeNonCover += 1;
+        } else if (activeNonCover > 0) {
+          coverOverlappedWithOtherWork = true;
+        }
+        maxObservedOverlap = Math.max(maxObservedOverlap, activeIntrospectOrCompile);
+        try {
+          if (!isCover && outputPath.includes('book-portrait-v1')) {
+            // Keep portrait interior active long enough for landscape cover to overlap with it.
+            await new Promise((resolve) => setTimeout(resolve, 80));
+          } else {
+            await new Promise((resolve) => setTimeout(resolve, 15));
+          }
+          await writeFile(outputPath, fakePdfBytes);
+        } finally {
+          if (!isCover) {
+            activeNonCover -= 1;
+          }
+          activeIntrospectOrCompile -= 1;
+        }
+      });
+
+      const stdout: string[] = [];
+      const code = await runBookPublishSubcommand(
+        [
+          '--repo',
+          repoDir,
+          '--out',
+          outDir,
+          '--formats',
+          'portrait-pdf,landscape-pdf',
+          '--site-url',
+          'https://archive.example.com',
+          '--token',
+          'test-token',
+          '--json',
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: (line) => stdout.push(line), stderr: () => {} },
+          fetchImpl,
+        },
+        {
+          typstConcurrency: 2,
+          typstCompile,
+          typstIntrospect,
+          inspectPdfPrepress: inspectSpy,
+        }
+      );
+
+      expect(code).toBe(EXIT_OK);
+      // Regression guard: fails if (target, volume) execution reverts to strict serialization.
+      expect(maxObservedOverlap).toBeGreaterThanOrEqual(2);
+      // Cover compilation overlaps with another target's interior work as soon as finalPageCount is known.
+      expect(coverOverlappedWithOtherWork).toBe(true);
+      // Deterministic (target, volume) interior-then-cover ordering even though landscape finished first.
+      expect(publishedArtifactIds).toEqual([
+        'portrait-v1-interior',
+        'portrait-v1-cover',
+        'landscape-v1-interior',
+        'landscape-v1-cover',
+      ]);
+      // Each of the 2 targets runs pass-1 (mock non-twoPassRealTypst) + pass-2 = 2 calls per target;
+      // verify no duplicate post-pass2 call on the same buffer.
+      expect(inspectSpy).toHaveBeenCalledTimes(4);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('calls inspectPdfPrepress exactly once per final interior PDF in the two-pass real Typst path', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-prepress-once-'));
+    const repoDir = path.join(workDir, 'repo');
+    const dataDir = path.join(repoDir, 'data');
+    const mediaDir = path.join(repoDir, 'public', 'media');
+    const outDir = path.join(workDir, 'out');
+    const fakeTypstPath = path.join(workDir, 'fake-typst.mjs');
+    try {
+      await mkdir(dataDir, { recursive: true });
+      await mkdir(mediaDir, { recursive: true });
+      await writeFile(path.join(mediaDir, 'portrait.png'), TINY_PNG_BYTES);
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: "Prepress Single Inspect Archive"',
+          '  familyName: "Mercer"',
+          '  description: "Synthetic test archive"',
+          '  gedcomSourceName: "KINLOOM_ARCHIVE"',
+          'branches: []',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'people.yaml'),
+        [
+          '- id: p_alex',
+          '  slug: alex-mercer',
+          '  full_name: Alex Mercer',
+          '  given_name: Alex',
+          '  surname: Mercer',
+          '  is_living: false',
+          '  birth_edtf: "1900"',
+          '  death_edtf: "1975"',
+          '  portrait_url: /media/portrait.png',
+          '  bio_summary: "Synthetic ancestor for single prepress inspection regression test."',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // Fake Typst CLI executable so useTwoPassRealTypst === true without requiring a real Typst binary.
+      await writeFile(
+        fakeTypstPath,
+        [
+          '#!/usr/bin/env node',
+          'import fs from "node:fs";',
+          'const args = process.argv.slice(2);',
+          'const sub = args[0];',
+          'if (sub === "eval") {',
+          '  process.stdout.write(JSON.stringify({ pageMap: [], layoutReport: [], totalPages: 24 }));',
+          '  process.exit(0);',
+          '}',
+          'if (sub === "compile") {',
+          '  const outPath = args[args.length - 1];',
+          '  const pdf = "%PDF-1.4\\n1 0 obj\\n<< /Type /Page /MediaBox [0 0 612 792] /Subtype /Image >>\\nendobj\\n%%EOF\\n";',
+          '  fs.writeFileSync(outPath, pdf, "utf8");',
+          '  process.exit(0);',
+          '}',
+          'process.exit(0);',
+        ].join('\n'),
+        { encoding: 'utf8', mode: 0o755 }
+      );
+
+      const inspectSpy = vi.fn((bytes: Uint8Array) => inspectPdfPrepress(bytes));
+      const code = await runBookPublishSubcommand(
+        [
+          '--repo',
+          repoDir,
+          '--out',
+          outDir,
+          '--typst-bin',
+          fakeTypstPath,
+          '--formats',
+          'portrait-pdf,landscape-pdf',
+          '--json',
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: () => {}, stderr: () => {} },
+        },
+        {
+          env: {
+            KINLOOM_TYPST_DISABLE_CGROUP: '1',
+            KINLOOM_TYPST_CONCURRENCY: '2',
+          },
+          inspectPdfPrepress: inspectSpy,
+        }
+      );
+
+      expect(code).toBe(EXIT_OK);
+      // Regression guard: exactly 1 inspectPdfPrepress call per final interior PDF (portrait + landscape = 2).
+      // Reintroducing the duplicate inspectPdfPrepress(finalPdfBytes) call makes this 4 and fails.
+      expect(inspectSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
 });
