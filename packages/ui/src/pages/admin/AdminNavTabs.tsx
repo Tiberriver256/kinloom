@@ -5,6 +5,7 @@ import atomStyles from '../../components/Atoms.module.css';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { lazyImport } from '../../components/lazyImport.js';
+import { useStickySubbarOffset } from '../../hooks/useStickySubbarOffset.js';
 import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
@@ -134,57 +135,61 @@ export const AdminNavTabs: React.FC<AdminNavTabsProps> = ({
   pluginCount,
   onSelectTab,
   onTabKeyDown,
-}) => (
-  <>
-    <div
-      ref={navSentinelRef}
-      className={cx(navStyles, 'admin-nav-sentinel')}
-      data-sticky-subbar-sentinel="true"
-      aria-hidden="true"
-    />
-    <div
-      ref={navBarRef}
-      className={cx(navStyles, 'admin-nav-bar')}
-      role="tablist"
-      aria-label="Site administration sections"
-      data-testid="admin-nav-tabs"
-      data-stuck={isNavStuck ? 'true' : 'false'}
-    >
-      {ADMIN_TABS.map((tab, idx) => {
-        const selected = activeTab === tab.id;
-        const badge = getTabBadge(tab.id, userCount, availableReleaseVersion, pluginCount);
-        return (
-          <button
-            key={tab.id}
-            id={`admin-tab-${tab.id}`}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            aria-controls={`admin-panel-${tab.id}`}
-            tabIndex={selected ? 0 : -1}
-            className={cx(navStyles, selected ? 'admin-nav-tab is-active' : 'admin-nav-tab')}
-            onClick={() => {
-              onSelectTab(tab.id);
-            }}
-            onKeyDown={(e) => {
-              onTabKeyDown(e, idx);
-            }}
-          >
-            <span>{tab.label}</span>
-            {badge && (
-              <span
-                translate="no"
-                className={cx(
-                  navStyles,
-                  tab.id === 'updates' ? 'admin-nav-badge is-highlight' : 'admin-nav-badge'
-                )}
-              >
-                {badge}
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </div>
-  </>
-);
+}) => {
+  useStickySubbarOffset(navBarRef);
+
+  return (
+    <>
+      <div
+        ref={navSentinelRef}
+        className={cx(navStyles, 'admin-nav-sentinel')}
+        data-sticky-subbar-sentinel="true"
+        aria-hidden="true"
+      />
+      <div
+        ref={navBarRef}
+        className={cx(navStyles, 'admin-nav-bar')}
+        role="tablist"
+        aria-label="Site administration sections"
+        data-testid="admin-nav-tabs"
+        data-stuck={isNavStuck ? 'true' : 'false'}
+      >
+        {ADMIN_TABS.map((tab, idx) => {
+          const selected = activeTab === tab.id;
+          const badge = getTabBadge(tab.id, userCount, availableReleaseVersion, pluginCount);
+          return (
+            <button
+              key={tab.id}
+              id={`admin-tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={`admin-panel-${tab.id}`}
+              tabIndex={selected ? 0 : -1}
+              className={cx(navStyles, selected ? 'admin-nav-tab is-active' : 'admin-nav-tab')}
+              onClick={() => {
+                onSelectTab(tab.id);
+              }}
+              onKeyDown={(e) => {
+                onTabKeyDown(e, idx);
+              }}
+            >
+              <span>{tab.label}</span>
+              {badge && (
+                <span
+                  translate="no"
+                  className={cx(
+                    navStyles,
+                    tab.id === 'updates' ? 'admin-nav-badge is-highlight' : 'admin-nav-badge'
+                  )}
+                >
+                  {badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+};

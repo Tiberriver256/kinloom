@@ -797,4 +797,107 @@ describe('SubscribePodcastModal', () => {
       root.unmount();
     });
   });
+
+  it('groups Episode Categories in a semantic fieldset with hint, locks the final checked category, and announces blocked toggles via StatusAnnouncer', async () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('public'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getPodcastToken: vi.fn(),
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={dataSource}
+            initialBundle={makeBundle('public')}
+          >
+            <SubscribePodcastModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      const modal = document.querySelector('[data-testid="subscribe-podcast-modal"]')!;
+      const fieldset = modal.querySelector('fieldset');
+      expect(fieldset).not.toBeNull();
+      expect(fieldset?.querySelector('legend')?.textContent).toBe('Episode Categories');
+
+      const describedById = fieldset?.getAttribute('aria-describedby');
+      expect(describedById).toBeTruthy();
+      const hintEl = describedById ? document.getElementById(describedById) : null;
+      expect(hintEl?.textContent).toBe('Select at least one category.');
+
+      // StatusAnnouncer is persistently mounted before any interaction
+      const statusRegion = modal.querySelector('[role="status"][aria-live="polite"][aria-atomic="true"]');
+      expect(statusRegion).not.toBeNull();
+      expect(statusRegion?.textContent).toBe('');
+
+      const checkboxes = Array.from(fieldset!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+      expect(checkboxes).toHaveLength(4);
+
+      // Uncheck 3 of 4 so only Biographies remains checked
+      await act(async () => {
+        checkboxes[1]!.click();
+        checkboxes[2]!.click();
+        checkboxes[3]!.click();
+      });
+
+      expect(checkboxes[0]!.checked).toBe(true);
+      expect(checkboxes[0]!.disabled).toBe(false);
+      expect(checkboxes[0]!.getAttribute('aria-disabled')).toBe('true');
+      expect(checkboxes[0]!.closest('label')?.getAttribute('data-locked')).toBe('true');
+      expect(checkboxes[1]!.getAttribute('aria-disabled')).toBeNull();
+      expect(checkboxes[1]!.closest('label')?.getAttribute('data-locked')).toBeNull();
+
+      // First blocked click keeps checkbox checked and announces via live region + visible output
+      await act(async () => {
+        checkboxes[0]!.click();
+      });
+      expect(checkboxes[0]!.checked).toBe(true);
+      expect(statusRegion?.textContent).toBe('At least one category must stay selected.');
+      expect(modal.querySelector('output')?.textContent).toBe('At least one category must stay selected.');
+
+      // Repeated blocked click flushes and re-announces on next animation frame
+      await act(async () => {
+        checkboxes[0]!.click();
+      });
+      expect(statusRegion?.textContent).toBe('');
+      expect(rafCallbacks.length).toBeGreaterThan(0);
+
+      await act(async () => {
+        const nextCb = rafCallbacks.shift();
+        nextCb?.(16);
+      });
+      expect(statusRegion?.textContent).toBe('At least one category must stay selected.');
+      expect(modal.querySelector('output')?.textContent).toBe('At least one category must stay selected.');
+
+      // Checking a second category unlocks the first checkbox
+      await act(async () => {
+        checkboxes[1]!.click();
+      });
+      expect(checkboxes[0]!.getAttribute('aria-disabled')).toBeNull();
+      expect(checkboxes[0]!.closest('label')?.getAttribute('data-locked')).toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
 });

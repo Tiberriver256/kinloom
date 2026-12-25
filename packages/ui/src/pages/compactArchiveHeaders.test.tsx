@@ -12,12 +12,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
+import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { ArchiveUiProvider } from '../context/ArchiveUiContext.js';
 import { OnboardingProvider } from '../context/OnboardingContext.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
+import { BookDownloadPage } from '../plugins/bookPublishing/BookDownloadPage.js';
+import { BookPublishingProvider } from '../plugins/bookPublishing/BookPublishingContext.js';
+import { AiAssistantsPage } from './AiAssistantsPage.js';
 import { EvidencePage } from './EvidencePage.js';
 import { KinshipPage } from './KinshipPage.js';
 import { PlacesIndexPage } from './PlacesIndexPage.js';
+import { PrivacyPage } from './PrivacyPage.js';
 import { TimePage } from './TimePage.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -253,7 +259,9 @@ describe('Compact archive headers and top bar disclosures', () => {
       container.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')
     ).find((el) => el.textContent?.includes('Archive Guide'));
     expect(tutorialsItem).toBeDefined();
-    expect(tutorialsItem?.querySelector('.topbar-guide-badge')?.textContent?.trim()).toMatch(/^\d+\/\d+$/);
+    expect(tutorialsItem?.querySelector('.topbar-guide-badge')?.textContent?.trim()).toMatch(
+      /^\d+\/\d+ chapters?$/
+    );
   });
 
   it('supports mobile filter sheet interactions, focus/Escape/backdrop dismiss, and active filter count on /places', () => {
@@ -663,5 +671,194 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(podcastMobileBlock).toContain('.podcast-primary-action');
     expect(podcastMobileBlock).toContain('.podcast-filter-btn');
     expect(podcastMobileBlock).toContain('min-height: var(--control-height-touch);');
+  });
+
+  it('defines shared compact shell and banner rhythm in Layout.module.css', () => {
+    const layoutCss = readFileSync(resolve(UI_SRC, 'styles/Layout.module.css'), 'utf8');
+    const mobileStart = layoutCss.indexOf('@media (max-width: 768px)');
+    expect(mobileStart).toBeGreaterThan(-1);
+
+    const desktopCss = layoutCss.slice(0, mobileStart);
+    expect(desktopCss).toMatch(/\.page-compact\s*\{[^}]*padding-top:\s*10px;/);
+    expect(desktopCss).toMatch(/\.wire-banner-compact\s*\{[^}]*padding:\s*0\s+0\s+10px;/);
+    expect(desktopCss).toMatch(/\.wire-banner-compact h1\s*\{[^}]*font-size:\s*var\(--text-2xl\);/);
+
+    const mobileCss = layoutCss.slice(mobileStart);
+    expect(mobileCss).toMatch(/\.page-compact\s*\{[^}]*padding:\s*(8|10|12)px\s+16px\s+36px;/);
+    expect(mobileCss).toMatch(/\.wire-banner-compact\s*\{[^}]*padding:\s*0\s+0\s+8px;/);
+  });
+
+  it('uses compact header, concise lead, inline privacy disclosure, and 44px touch targets on /ai-assistants', () => {
+    const { siteConfig, bundle } = createFixture();
+
+    const renderPath = (hasMcp: boolean): HTMLDivElement =>
+      mountEl(
+        <MemoryRouter initialEntries={['/ai-assistants']}>
+          <ArchiveDataProvider
+            siteConfig={siteConfig}
+            initialBundle={bundle}
+            session={{ authenticated: true, principal_kind: 'user', role: 'viewer' }}
+            capabilities={{
+              canEdit: false,
+              canUploadMedia: false,
+              hasRevisionHistory: false,
+              hasTalk: false,
+              canManageSite: false,
+              canReadArchive: true,
+              hasMcp,
+              ...(hasMcp ? { mcpAuthMode: 'oauth' as const } : {}),
+            }}
+          >
+            <ArchiveUiProvider>
+              <AiAssistantsPage />
+            </ArchiveUiProvider>
+          </ArchiveDataProvider>
+        </MemoryRouter>
+      );
+
+    for (const hasMcp of [false, true]) {
+      const container = renderPath(hasMcp);
+      const main = container.querySelector('main#main-content');
+      expect(main?.className).toContain('page-compact');
+      const banner = main?.querySelector('section.wire-banner-compact');
+      expect(banner).not.toBeNull();
+
+      const lead = banner?.querySelector('p');
+      expect(lead?.textContent).toBeTruthy();
+      expect(lead?.textContent).not.toContain('ChatGPT');
+      expect(lead?.textContent).not.toContain('Meta Muse');
+
+      const toggle = banner?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      expect(toggle).not.toBeNull();
+      expect(toggle?.textContent?.trim()).toBe('Privacy guarantee');
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      const panelId = toggle?.getAttribute('aria-controls');
+      expect(panelId).toBeTruthy();
+      const panel = panelId ? document.getElementById(panelId) : null;
+      expect(panel).not.toBeNull();
+      expect(panel?.hidden).toBe(true);
+
+      act(() => {
+        toggle?.click();
+      });
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(panel?.hidden).toBe(false);
+      expect(panel?.textContent).toContain('Only deceased historical records are shared.');
+
+      act(() => {
+        toggle?.click();
+      });
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      expect(panel?.hidden).toBe(true);
+    }
+
+    const aiCss = readFileSync(resolve(UI_SRC, 'pages/AiAssistantsPage.module.css'), 'utf8');
+    const aiMobileStart = aiCss.indexOf('@media (max-width: 768px)');
+    const aiCoarseStart = aiCss.indexOf('@media (pointer: coarse)');
+    expect(aiMobileStart).toBeGreaterThan(-1);
+    expect(aiCoarseStart).toBeGreaterThan(aiMobileStart);
+    const aiDesktopBlock = aiCss.slice(0, aiMobileStart);
+    expect(aiDesktopBlock).toMatch(/main\.page\s*\{[^}]*max-width:\s*48rem;/);
+    expect(aiDesktopBlock).toMatch(/\.page \.banner\s*\{[^}]*grid-template-columns:\s*1fr;/);
+    expect(aiDesktopBlock).toMatch(
+      /\.privacyToggle\s*\{[^}]*min-height:\s*var\(--control-height-(?:min-pointer|sm)\);/
+    );
+    expect(aiDesktopBlock).toContain('.page .guideSummary');
+    expect(aiDesktopBlock).toContain('max-width: none;');
+    const aiMobileBlock = aiCss.slice(aiMobileStart, aiCoarseStart);
+    expect(aiMobileBlock).toContain('.privacyToggle');
+    expect(aiMobileBlock).toContain('min-height: var(--control-height-touch);');
+    expect(aiMobileBlock).not.toMatch(/margin-bottom:\s*-/);
+    const aiCoarseBlock = aiCss.slice(aiCoarseStart);
+    expect(aiCoarseBlock).toContain('.privacyToggle');
+    expect(aiCoarseBlock).toContain('min-height: var(--control-height-touch);');
+  });
+
+  it('uses compact shell, omits duplicate site title kicker, and preserves touch targets on /privacy', () => {
+    const { siteConfig, bundle } = createFixture();
+    const title = siteConfig.site.title;
+
+    for (const gated of [false, true]) {
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/privacy']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={gated ? null : bundle}>
+            <PrivacyPage gated={gated} />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const main = container.querySelector('main#main-content');
+      expect(main?.className).toContain('page-compact');
+      expect(container.querySelector('.privacy-kicker')).toBeNull();
+
+      const h1 = main?.querySelector('h1');
+      expect(h1?.textContent).toBe('Privacy Policy');
+      const cardHeader = main?.querySelector('.privacy-header');
+      const textBeforeHeading = cardHeader?.textContent?.split('Privacy Policy')[0] ?? '';
+      expect(textBeforeHeading).not.toContain(title);
+      expect(container.querySelector('header')?.textContent).toContain(title);
+    }
+
+    const privacyCss = readFileSync(resolve(UI_SRC, 'pages/PrivacyPage.module.css'), 'utf8');
+    expect(privacyCss).not.toContain('.privacy-kicker');
+    expect(privacyCss).toMatch(/\.privacy-card\s*\{[^}]*padding:\s*20px\s+36px\s+32px;/);
+    expect(privacyCss).toMatch(
+      /\.privacy-card \.privacy-lead,\s*\.privacy-card \.privacy-copy\s*\{[^}]*max-width:\s*none;/
+    );
+    const privacyMobileStart = privacyCss.indexOf('@media (max-width: 768px)');
+    const privacyCoarseStart = privacyCss.indexOf('@media (pointer: coarse)');
+    expect(privacyMobileStart).toBeGreaterThan(-1);
+    expect(privacyCoarseStart).toBeGreaterThan(privacyMobileStart);
+    expect(privacyCss.slice(privacyMobileStart, privacyCoarseStart)).toContain(
+      'min-height: var(--control-height-touch);'
+    );
+    expect(privacyCss.slice(privacyCoarseStart)).toContain('min-height: var(--control-height-touch);');
+  });
+
+  it('uses shared compact shell and banner with single-sentence lead and aligned share button on /books', () => {
+    const { siteConfig, bundle } = createFixture();
+    const bookClient = {
+      getStatus: async () => null,
+      compileBook: async () => {
+        throw new Error('unused');
+      },
+      estimateCost: async () => {
+        throw new Error('unused');
+      },
+      submitPrintJob: async () => {
+        throw new Error('unused');
+      },
+      getJobStatus: async () => {
+        throw new Error('unused');
+      },
+      getMemberStatus: async () => null,
+      compileMemberBook: async () => {
+        throw new Error('unused');
+      },
+    };
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/books']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <BookPublishingProvider client={bookClient}>
+            <BookDownloadPage />
+          </BookPublishingProvider>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const main = container.querySelector('main[data-testid="member-book-download-page"]');
+    expect(main?.className).toContain('page-compact');
+    const banner = main?.querySelector('section.wire-banner-compact');
+    expect(banner).not.toBeNull();
+    expect(banner?.querySelector('h1')?.textContent).toBe('Family Book');
+
+    const leadText = banner?.querySelector('p')?.textContent?.trim() ?? '';
+    expect(leadText.length).toBeGreaterThan(0);
+    // Single-sentence lead (ends with one period, no multi-sentence split).
+    expect(leadText.match(/\.\s+/g)).toBeNull();
+    expect(banner?.querySelector('[data-testid="share-page-btn"]')).not.toBeNull();
+
+    const bookCss = readFileSync(resolve(UI_SRC, 'plugins/bookPublishing/BookPublishing.module.css'), 'utf8');
+    expect(bookCss).not.toContain('.bp-banner-row');
   });
 });

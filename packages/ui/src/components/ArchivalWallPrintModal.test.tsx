@@ -381,12 +381,13 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
     const zoomOutBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom out preview"]');
     const resetZoomBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Reset preview zoom"]'
+      'button[aria-label="Fit — Reset preview zoom"]'
     );
     const previewWrap = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-wrap"]');
     const previewFrame = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-frame"]');
 
     expect(resetZoomBtn?.textContent).toBe('Fit');
+    expect(resetZoomBtn?.getAttribute('aria-label')).toBe('Fit — Reset preview zoom');
     expect(zoomOutBtn?.disabled).toBe(true);
 
     // Pointer down at 1x does not pan
@@ -401,6 +402,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       zoomInBtn?.click();
     });
     expect(resetZoomBtn?.textContent).toBe('150%');
+    expect(resetZoomBtn?.getAttribute('aria-label')).toBe('150% — Reset preview zoom');
     expect(previewFrame?.style.transform).toContain('scale(1.5)');
 
     // Pointer drag-to-pan when zoomed
@@ -1007,7 +1009,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
 
     const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
     const resetZoomBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Reset preview zoom"]'
+      'button[aria-label="Fit — Reset preview zoom"]'
     );
     const previewWrap = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-wrap"]');
     const previewFrame = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-frame"]');
@@ -1015,6 +1017,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     act(() => {
       zoomInBtn?.click();
     });
+    expect(resetZoomBtn?.getAttribute('aria-label')).toBe('150% — Reset preview zoom');
 
     const panGroup = container.querySelector<HTMLDivElement>(
       '[role="group"][aria-label="Wall print pan controls"]'
