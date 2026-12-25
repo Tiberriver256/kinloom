@@ -242,6 +242,7 @@ describe('pluginMigrations static DDL guard, runtime SQL scope guard, and runner
     const invalidCtas: string[] = [
       'CREATE TABLE plugin_recipes_copy AS SELECT id, label FROM users;',
       'CREATE TABLE plugin_recipes_copy AS WITH c AS (SELECT * FROM users) SELECT * FROM c;',
+      'CREATE TABLE plugin_recipes_copy AS WITH _ AS (SELECT 1) SELECT email FROM users AS u;',
       'CREATE TEMP TABLE plugin_recipes_copy AS SELECT id FROM users;',
       'CREATE TEMPORARY TABLE IF NOT EXISTS plugin_recipes_copy AS SELECT id FROM agent_tokens;',
       'CREATE TABLE plugin_recipes_copy AS SELECT id FROM plugin_other_items;',
@@ -251,6 +252,91 @@ describe('pluginMigrations static DDL guard, runtime SQL scope guard, and runner
       'CREATE TABLE plugin_recipes_copy INVALID;',
     ];
     for (const badSql of invalidCtas) {
+      expect(
+        () => validatePluginMigrationSql('recipes', badSql),
+        `expected RangeError for: ${badSql}`
+      ).toThrow(RangeError);
+    }
+  });
+
+  it('strictly parses SQLite WITH headers and blocks CTE alias-confusion bypasses in runtime and DDL SQL', () => {
+    // Valid multi-CTE queries with MATERIALIZED / NOT MATERIALIZED, column lists, RECURSIVE, and aliased plugin tables
+    const validRuntimeCtes: string[] = [
+      `WITH
+        first_cte (id, title) AS MATERIALIZED (
+          SELECT id, title FROM plugin_recipes_items AS i
+        ),
+        second_cte AS NOT MATERIALIZED (
+          SELECT f.id, s.actor_key
+          FROM first_cte AS f
+          JOIN plugin_recipes_stars AS s ON s.recipe_id = f.id
+        )
+       SELECT s.id, s.actor_key FROM second_cte AS s`,
+      `WITH RECURSIVE tree (id, parent_id) AS (
+        SELECT id, parent_id FROM plugin_recipes_items AS i WHERE parent_id IS NULL
+        UNION ALL
+        SELECT c.id, c.parent_id FROM plugin_recipes_items AS c JOIN tree AS t ON c.parent_id = t.id
+      )
+      SELECT id FROM tree AS t`,
+      `WITH seed AS (SELECT id FROM plugin_recipes_items AS i)
+       SELECT id FROM (WITH nested AS (SELECT id FROM seed) SELECT id FROM nested) AS sub`,
+    ];
+    for (const sql of validRuntimeCtes) {
+      expect(assertScopedPluginSql('recipes', sql), `expected valid runtime CTE: ${sql}`).toBe(sql);
+    }
+
+    // Valid CREATE VIEW with WITH CTE and optional view column list
+    const validViewDdl: string[] = [
+      'CREATE VIEW plugin_recipes_v AS WITH c AS (SELECT id FROM plugin_recipes_items AS i) SELECT id FROM c;',
+      'CREATE VIEW plugin_recipes_v (id) AS WITH c (id) AS MATERIALIZED (SELECT id FROM plugin_recipes_items) SELECT id FROM c;',
+    ];
+    for (const sql of validViewDdl) {
+      expect(validatePluginMigrationSql('recipes', sql), `expected valid view DDL: ${sql}`).toHaveLength(1);
+    }
+
+    // Runtime bypass and malformed WITH queries must fail with KinloomHttpError(500, PLUGIN_SQL_SCOPE_VIOLATION)
+    const invalidRuntimeCtes: string[] = [
+      'WITH _ AS (SELECT 1) SELECT email FROM users AS u',
+      "WITH _ AS (SELECT 1) UPDATE users AS u SET role = 'admin'",
+      'WITH _ AS (SELECT 1) DELETE FROM users AS u',
+      'WITH _ AS (SELECT 1) SELECT email FROM (WITH __ AS (SELECT 1) SELECT email FROM users AS u) AS sub',
+      'WITH users AS (SELECT 1) SELECT * FROM users',
+      'WITH "users" AS (SELECT 1) SELECT * FROM "users"',
+      'WITH a AS (SELECT * FROM b), b AS (SELECT id FROM plugin_recipes_items) SELECT * FROM a',
+      'WITH a AS (SELECT * FROM a) SELECT * FROM a',
+      'WITH AS (SELECT 1) SELECT 1',
+      'WITH () AS (SELECT 1) SELECT 1',
+      'WITH a () AS (SELECT 1) SELECT 1 FROM a',
+      'WITH a SELECT 1',
+      'WITH a AS NOT (SELECT 1) SELECT 1 FROM a',
+      'WITH a AS SELECT 1',
+      'WITH a AS () SELECT 1 FROM a',
+      'WITH a AS (SELECT 1)',
+      'WITH a AS (SELECT 1), SELECT 1 FROM a',
+      'WITH a AS (SELECT 1) DROP TABLE plugin_recipes_items',
+    ];
+    for (const badSql of invalidRuntimeCtes) {
+      let caught: unknown;
+      try {
+        assertScopedPluginSql('recipes', badSql);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught, `expected KinloomHttpError for: ${badSql}`).toBeInstanceOf(KinloomHttpError);
+      const httpErr = caught as KinloomHttpError;
+      expect(httpErr.status).toBe(500);
+      expect(httpErr.code).toBe('PLUGIN_SQL_SCOPE_VIOLATION');
+    }
+
+    // Migration DDL bypass and malformed CREATE VIEW queries must fail with RangeError
+    const invalidDdlCtes: string[] = [
+      'CREATE VIEW plugin_recipes_v AS SELECT * FROM (WITH _ AS (SELECT 1) SELECT email FROM users AS u)',
+      'CREATE VIEW plugin_recipes_v AS WITH _ AS (SELECT 1) SELECT email FROM users AS u',
+      'CREATE TABLE plugin_recipes_copy AS WITH _ AS (SELECT 1) SELECT email FROM users AS u',
+      'CREATE VIEW plugin_recipes_v SELECT id FROM plugin_recipes_items',
+      'CREATE VIEW plugin_recipes_v AS DROP TABLE plugin_recipes_items',
+    ];
+    for (const badSql of invalidDdlCtes) {
       expect(
         () => validatePluginMigrationSql('recipes', badSql),
         `expected RangeError for: ${badSql}`
