@@ -2,6 +2,7 @@ import {
   type ArchiveRawSnapshot,
   asRevisionId,
   type BundleCache,
+  buildCompiledPrivacyContext,
   type CachedBundleObject,
   type Clock,
   type EntityLookupKey,
@@ -12,7 +13,10 @@ import {
   entityLookupCompositeKey,
   extractCollectionsFromSnapshot,
   filterMediaForPrivacy,
+  isLivingOnlyNarrative,
   type KinloomSiteConfig,
+  type MediaItem,
+  type Place,
   parseEntityPayload,
   type RawEvent,
   type RawPerson,
@@ -21,11 +25,14 @@ import {
   type RevisionLogStore,
   type RevisionQuery,
   type RevisionRecord,
+  redactSingleNarrative,
   redactSingleRawPerson,
+  redactSingleSource,
   resolveEffectiveLiving,
   type StoredEntityRow,
   safeParseEntityPayload,
   sanitizeRawEventForWrite,
+  scrubLivingNames,
   serializeEventsYaml,
   serializeKinshipYaml,
   serializeMediaYaml,
@@ -104,6 +111,80 @@ async function timeServiceSpan<T>(
   }
 }
 
+interface LivingPrivacyContext {
+  readonly livingIds: ReadonlySet<string>;
+  readonly livingPattern: RegExp | null;
+  readonly unlinkedTextPattern: RegExp | null;
+  readonly sourceLivingPattern: RegExp | null;
+}
+
+function scrubPlaceLivingNames(place: Place, pattern: RegExp | null): Place {
+  const copy = structuredClone(place);
+  if (!pattern) {
+    return copy;
+  }
+  if (copy.summary) {
+    copy.summary = scrubLivingNames(copy.summary, pattern);
+  }
+  if (copy.photo_caption) {
+    copy.photo_caption = scrubLivingNames(copy.photo_caption, pattern);
+  }
+  return copy;
+}
+
+function scrubMediaLivingNames(media: MediaItem, pattern: RegExp | null): MediaItem {
+  if (!pattern) {
+    return media;
+  }
+  const copy = structuredClone(media);
+  if (copy.caption) {
+    copy.caption = scrubLivingNames(copy.caption, pattern);
+  }
+  if (copy.provenance) {
+    copy.provenance = scrubLivingNames(copy.provenance, pattern);
+  }
+  if (copy.transcription) {
+    copy.transcription = scrubLivingNames(copy.transcription, pattern);
+  }
+  if (copy.translation) {
+    copy.translation = scrubLivingNames(copy.translation, pattern);
+  }
+  if (copy.callouts) {
+    for (const callout of copy.callouts) {
+      callout.label = scrubLivingNames(callout.label, pattern);
+      if (callout.note) {
+        callout.note = scrubLivingNames(callout.note, pattern);
+      }
+    }
+  }
+  return copy;
+}
+
+function payloadLinksLivingNarrative(payload: EntityPayload | null, livingIds: ReadonlySet<string>): boolean {
+  if (payload === null) {
+    return false;
+  }
+  const parsed = safeParseEntityPayload('narrative', payload);
+  if (!parsed.success) {
+    return true;
+  }
+  if (parsed.data.subject_person_id && livingIds.has(parsed.data.subject_person_id)) {
+    return true;
+  }
+  return parsed.data.person_ids.some((pid) => livingIds.has(pid));
+}
+
+function payloadLinksLivingEvent(payload: EntityPayload | null, livingIds: ReadonlySet<string>): boolean {
+  if (payload === null) {
+    return false;
+  }
+  const parsed = safeParseEntityPayload('event', payload);
+  if (!parsed.success) {
+    return true;
+  }
+  return parsed.data.participants.some((pt) => livingIds.has(pt.person_id));
+}
+
 export class BundleReadService {
   private readonly repository: EntityReadStore & RevisionLogStore;
   private readonly bundleCache: BundleCache;
@@ -121,6 +202,111 @@ export class BundleReadService {
 
   private get stripLivingPortraits(): boolean {
     return this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits;
+  }
+
+  private async loadLivingPrivacyContext(): Promise<LivingPrivacyContext> {
+    if (this.mode !== 'public') {
+      return {
+        livingIds: await this.repository.getLivingPersonIds(),
+        livingPattern: null,
+        unlinkedTextPattern: null,
+        sourceLivingPattern: null,
+      };
+    }
+
+    const [repoLivingIds, loaded] = await Promise.all([
+      this.repository.getLivingPersonIds(),
+      typeof this.repository.loadActiveEntitiesByTypes === 'function'
+        ? this.repository.loadActiveEntitiesByTypes(['person'])
+        : this.repository.loadActiveSnapshot(),
+    ]);
+
+    const people: RawPerson[] = [];
+    for (const row of loaded.entities) {
+      if (row.entity_type !== 'person') {
+        continue;
+      }
+      const parsed = safeParseEntityPayload('person', row.data);
+      if (parsed.success) {
+        people.push(parsed.data);
+      }
+    }
+
+    const compiled = buildCompiledPrivacyContext(people, 'public', {
+      privacy: this.siteConfig.privacy,
+      referenceYear: this.clock.currentYear(),
+    });
+
+    let livingIds: ReadonlySet<string> = repoLivingIds;
+    if (compiled.livingIds.size > 0) {
+      const merged = new Set<string>(repoLivingIds);
+      for (const id of compiled.livingIds) {
+        merged.add(id);
+      }
+      livingIds = merged;
+    }
+
+    return {
+      livingIds,
+      livingPattern: compiled.livingPattern,
+      unlinkedTextPattern: compiled.unlinkedEventTextPattern,
+      sourceLivingPattern: compiled.sourceLivingPattern,
+    };
+  }
+
+  private redactEventForRead(event: RawEvent, privacyCtx: LivingPrivacyContext): RawEvent {
+    const sanitized = sanitizeRawEventForWrite(event, privacyCtx.livingIds, this.siteConfig.privacy);
+    if (this.mode !== 'public') {
+      return sanitized;
+    }
+
+    const hasLivingParticipant = sanitized.participants.some((pt) => privacyCtx.livingIds.has(pt.person_id));
+    const textPattern = hasLivingParticipant ? privacyCtx.livingPattern : privacyCtx.unlinkedTextPattern;
+
+    if (textPattern) {
+      if (sanitized.title) {
+        sanitized.title = scrubLivingNames(sanitized.title, textPattern);
+      }
+      if (!hasLivingParticipant && sanitized.summary) {
+        sanitized.summary = scrubLivingNames(sanitized.summary, textPattern);
+      }
+      if (hasLivingParticipant) {
+        if (sanitized.alternate_dates) {
+          for (const alt of sanitized.alternate_dates) {
+            if (alt.note) {
+              alt.note = scrubLivingNames(alt.note, textPattern);
+            }
+          }
+        }
+        if (sanitized.alternate_places) {
+          for (const alt of sanitized.alternate_places) {
+            if (alt.note) {
+              alt.note = scrubLivingNames(alt.note, textPattern);
+            }
+          }
+        }
+        if (sanitized.fact_conflicts) {
+          for (const alt of sanitized.fact_conflicts) {
+            if (alt.note) {
+              alt.note = scrubLivingNames(alt.note, textPattern);
+            }
+          }
+        }
+      }
+    }
+
+    if (!hasLivingParticipant && privacyCtx.sourceLivingPattern) {
+      for (const src of sanitized.sources) {
+        if (src.citation_detail) {
+          src.citation_detail = scrubLivingNames(src.citation_detail, privacyCtx.sourceLivingPattern);
+        }
+        if (src.scan_title) {
+          src.scan_title = scrubLivingNames(src.scan_title, privacyCtx.sourceLivingPattern);
+        }
+      }
+    }
+
+    return sanitized;
   }
 
   async getBundle(params: {
@@ -181,7 +367,9 @@ export class BundleReadService {
   /**
    * Reads a single entity record with living-person privacy pre-filtering applied against current
    * effective living status using `this.mode` (`'private'` or `'public'`). Living-linked `media`
-   * entities fail closed with `404 NOT_FOUND` when portrait stripping is enabled.
+   * entities fail closed with `404 NOT_FOUND` when portrait stripping is enabled, and living-only
+   * `narrative` entities fail closed with `404 NOT_FOUND` in `'public'` mode. In `'public'` mode,
+   * `narrative`, `place`, `source`, `event`, and `media` text fields are also scrubbed of living names.
    */
   async getEntity(params: { entityType: EntityType; entityId: string }): Promise<{
     entity: EntityPayload;
@@ -220,9 +408,11 @@ export class BundleReadService {
   }
 
   /**
-   * Lists revision records with `person`, `event`, and `media` `before_json`/`after_json` payloads
-   * pre-filtered against current effective living status using `this.mode` (`'private'` or
-   * `'public'`). Malformed legacy payloads fail closed by stripping sensitive fields.
+   * Lists revision records with `before_json`/`after_json` payloads pre-filtered against current
+   * effective living status using `this.mode` (`'private'` or `'public'`). In `'private'` mode,
+   * `person`, `event`, and `media` payloads are redacted. In `'public'` mode, `narrative`, `place`,
+   * and `source` payloads plus revision and batch summaries are also redacted/scrubbed. Malformed
+   * legacy payloads fail closed by stripping or scrubbing sensitive fields.
    */
   async listRevisions(query: RevisionQuery): Promise<{
     items: readonly RevisionRecord[];
@@ -244,7 +434,12 @@ export class BundleReadService {
         seen.add(item.batch_id);
         batchIds.push(item.batch_id);
       }
-      if (item.entity_type === 'person' || item.entity_type === 'event' || item.entity_type === 'media') {
+      if (
+        this.mode === 'public' ||
+        item.entity_type === 'person' ||
+        item.entity_type === 'event' ||
+        item.entity_type === 'media'
+      ) {
         needsLivingRedaction = true;
         if (item.entity_type === 'media') {
           for (const payload of [item.before_json, item.after_json]) {
@@ -257,11 +452,11 @@ export class BundleReadService {
       }
     }
 
-    const [metaMap, livingIds, mediaEventsById] = await Promise.all([
+    const [metaMap, privacyCtx, mediaEventsById] = await Promise.all([
       batchIds.length > 0 && this.repository.listRevisionBatchesByIds
         ? this.repository.listRevisionBatchesByIds(batchIds)
         : Promise.resolve(null),
-      needsLivingRedaction ? this.repository.getLivingPersonIds() : Promise.resolve(null),
+      needsLivingRedaction ? this.loadLivingPrivacyContext() : Promise.resolve(null),
       mediaEventIds.length > 0 && this.stripLivingPortraits
         ? this.loadEventsForMediaIds(mediaEventIds)
         : Promise.resolve(new Map<string, Pick<RawEvent, 'id' | 'participants'>>()),
@@ -269,14 +464,24 @@ export class BundleReadService {
 
     const batches: Record<string, RevisionBatchMeta> = {};
     if (metaMap) {
+      const batchPattern = this.mode === 'public' ? (privacyCtx?.unlinkedTextPattern ?? null) : null;
       for (const [batchId, meta] of metaMap.entries()) {
-        batches[batchId] = meta;
+        if (batchPattern) {
+          const nextTitle = scrubLivingNames(meta.title, batchPattern);
+          const nextNotes = meta.notes !== null ? scrubLivingNames(meta.notes, batchPattern) : null;
+          batches[batchId] =
+            nextTitle === meta.title && nextNotes === meta.notes
+              ? meta
+              : { ...meta, title: nextTitle, notes: nextNotes };
+        } else {
+          batches[batchId] = meta;
+        }
       }
     }
 
     const items =
-      needsLivingRedaction && livingIds
-        ? this.redactRevisionItems(listed.items, livingIds, mediaEventsById)
+      needsLivingRedaction && privacyCtx
+        ? this.redactRevisionItems(listed.items, privacyCtx, mediaEventsById)
         : listed.items;
 
     return {
@@ -290,7 +495,8 @@ export class BundleReadService {
    * Reads a single historical revision snapshot (`after_json`) with living-person privacy
    * redaction applied against current effective living status using `this.mode`.
    * Fails closed with `404 NOT_FOUND` when the revision is missing, has no `after_json`,
-   * or is a living-linked `media` snapshot under portrait stripping.
+   * is a living-linked `media` snapshot under portrait stripping, or is a living-only
+   * `narrative` snapshot in `'public'` mode.
    */
   async getRevisionSnapshot(revisionId: RevisionId): Promise<{
     readonly revision_id: RevisionId;
@@ -306,7 +512,14 @@ export class BundleReadService {
     }
 
     let data: EntityPayload = rev.after_json;
-    if (rev.entity_type === 'person' || rev.entity_type === 'event' || rev.entity_type === 'media') {
+    let summary = rev.summary;
+    const needsRedaction =
+      this.mode === 'public' ||
+      rev.entity_type === 'person' ||
+      rev.entity_type === 'event' ||
+      rev.entity_type === 'media';
+
+    if (needsRedaction) {
       const eventIds: string[] = [];
       if (rev.entity_type === 'media') {
         const eventId = rev.after_json['event_id'];
@@ -314,25 +527,40 @@ export class BundleReadService {
           eventIds.push(eventId);
         }
       }
-      const [livingIds, mediaEventsById] = await Promise.all([
-        this.repository.getLivingPersonIds(),
+      const [privacyCtx, mediaEventsById] = await Promise.all([
+        this.loadLivingPrivacyContext(),
         eventIds.length > 0 && this.stripLivingPortraits
           ? this.loadEventsForMediaIds(eventIds)
           : Promise.resolve(new Map<string, Pick<RawEvent, 'id' | 'participants'>>()),
       ]);
 
-      const redacted = this.redactRevisionPayload(
-        rev.entity_type,
-        rev.entity_id,
-        rev.after_json,
-        livingIds,
-        mediaEventsById,
-        this.clock.currentYear()
-      );
-      if (redacted === null || (rev.entity_type === 'media' && redacted['redacted'] === true)) {
-        throw new KinloomHttpError(404, 'NOT_FOUND', `Revision ${revisionId} was not found.`);
+      if (rev.entity_type !== 'kinship_edge') {
+        const redacted = this.redactRevisionPayload(
+          rev.entity_type,
+          rev.entity_id,
+          rev.after_json,
+          privacyCtx,
+          mediaEventsById,
+          this.clock.currentYear()
+        );
+        if (
+          redacted === null ||
+          ((rev.entity_type === 'media' || rev.entity_type === 'narrative') && redacted['redacted'] === true)
+        ) {
+          throw new KinloomHttpError(404, 'NOT_FOUND', `Revision ${revisionId} was not found.`);
+        }
+        data = redacted;
       }
-      data = redacted;
+
+      if (this.mode === 'public') {
+        const isLivingLinked =
+          (rev.entity_type === 'person' && privacyCtx.livingIds.has(rev.entity_id)) ||
+          (rev.entity_type === 'event' && payloadLinksLivingEvent(rev.after_json, privacyCtx.livingIds)) ||
+          (rev.entity_type === 'narrative' &&
+            payloadLinksLivingNarrative(rev.after_json, privacyCtx.livingIds));
+        const summaryPattern = isLivingLinked ? privacyCtx.livingPattern : privacyCtx.unlinkedTextPattern;
+        summary = scrubLivingNames(rev.summary, summaryPattern);
+      }
     }
 
     return {
@@ -340,7 +568,7 @@ export class BundleReadService {
       entity_type: rev.entity_type,
       entity_id: rev.entity_id,
       created_at: rev.created_at,
-      summary: rev.summary,
+      summary,
       data,
     };
   }
@@ -592,35 +820,65 @@ export class BundleReadService {
 
   private redactRevisionItems(
     items: readonly RevisionRecord[],
-    livingIds: ReadonlySet<string>,
+    privacyCtx: LivingPrivacyContext,
     mediaEventsById: ReadonlyMap<string, Pick<RawEvent, 'id' | 'participants'>>
   ): RevisionRecord[] {
     const referenceYear = this.clock.currentYear();
     return items.map((item) => {
-      if (item.entity_type !== 'person' && item.entity_type !== 'event' && item.entity_type !== 'media') {
-        return item;
+      const shouldRedactPayload =
+        item.entity_type === 'person' ||
+        item.entity_type === 'event' ||
+        item.entity_type === 'media' ||
+        (this.mode === 'public' &&
+          (item.entity_type === 'narrative' ||
+            item.entity_type === 'place' ||
+            item.entity_type === 'source'));
+
+      const nextBefore =
+        shouldRedactPayload && item.entity_type !== 'kinship_edge'
+          ? this.redactRevisionPayload(
+              item.entity_type,
+              item.entity_id,
+              item.before_json,
+              privacyCtx,
+              mediaEventsById,
+              referenceYear
+            )
+          : item.before_json;
+      const nextAfter =
+        shouldRedactPayload && item.entity_type !== 'kinship_edge'
+          ? this.redactRevisionPayload(
+              item.entity_type,
+              item.entity_id,
+              item.after_json,
+              privacyCtx,
+              mediaEventsById,
+              referenceYear
+            )
+          : item.after_json;
+
+      let nextSummary = item.summary;
+      if (this.mode === 'public') {
+        const isLivingLinked =
+          (item.entity_type === 'person' && privacyCtx.livingIds.has(item.entity_id)) ||
+          (item.entity_type === 'event' &&
+            (payloadLinksLivingEvent(item.before_json, privacyCtx.livingIds) ||
+              payloadLinksLivingEvent(item.after_json, privacyCtx.livingIds))) ||
+          (item.entity_type === 'narrative' &&
+            (payloadLinksLivingNarrative(item.before_json, privacyCtx.livingIds) ||
+              payloadLinksLivingNarrative(item.after_json, privacyCtx.livingIds))) ||
+          (item.entity_type === 'media' &&
+            (nextBefore?.['redacted'] === true || nextAfter?.['redacted'] === true));
+        const summaryPattern = isLivingLinked ? privacyCtx.livingPattern : privacyCtx.unlinkedTextPattern;
+        nextSummary = scrubLivingNames(item.summary, summaryPattern);
       }
-      const nextBefore = this.redactRevisionPayload(
-        item.entity_type,
-        item.entity_id,
-        item.before_json,
-        livingIds,
-        mediaEventsById,
-        referenceYear
-      );
-      const nextAfter = this.redactRevisionPayload(
-        item.entity_type,
-        item.entity_id,
-        item.after_json,
-        livingIds,
-        mediaEventsById,
-        referenceYear
-      );
-      if (nextBefore === item.before_json && nextAfter === item.after_json) {
+
+      if (nextBefore === item.before_json && nextAfter === item.after_json && nextSummary === item.summary) {
         return item;
       }
       return {
         ...item,
+        summary: nextSummary,
         before_json: nextBefore,
         after_json: nextAfter,
       };
@@ -628,16 +886,18 @@ export class BundleReadService {
   }
 
   private redactRevisionPayload(
-    entityType: 'person' | 'event' | 'media',
+    entityType: Exclude<EntityType, 'kinship_edge'>,
     entityId: string,
     payload: EntityPayload | null,
-    livingIds: ReadonlySet<string>,
+    privacyCtx: LivingPrivacyContext,
     mediaEventsById: ReadonlyMap<string, Pick<RawEvent, 'id' | 'participants'>>,
     referenceYear: number
   ): EntityPayload | null {
     if (payload === null) {
       return null;
     }
+
+    const { livingIds, livingPattern, unlinkedTextPattern, sourceLivingPattern } = privacyCtx;
 
     if (entityType === 'person') {
       const parsed = safeParseEntityPayload('person', payload);
@@ -670,11 +930,13 @@ export class BundleReadService {
     if (entityType === 'event') {
       const parsed = safeParseEntityPayload('event', payload);
       if (parsed.success) {
-        const sanitized = sanitizeRawEventForWrite(parsed.data, livingIds, this.siteConfig.privacy);
-        return toEntityPayload(sanitized);
+        return toEntityPayload(this.redactEventForRead(parsed.data, privacyCtx));
       }
       // Fail closed on malformed legacy event payloads by omitting sensitive fields.
       const safeCopy: EntityPayload = structuredClone(payload);
+      if (this.mode === 'public' && typeof safeCopy['title'] === 'string') {
+        safeCopy['title'] = scrubLivingNames(safeCopy['title'], livingPattern);
+      }
       safeCopy['edtf_date'] = '';
       safeCopy['place_id'] = null;
       safeCopy['summary'] = 'Living relative record (location and exact date omitted).';
@@ -686,25 +948,108 @@ export class BundleReadService {
       return safeCopy;
     }
 
-    if (!this.stripLivingPortraits) {
-      return payload;
-    }
-    const parsed = safeParseEntityPayload('media', payload);
-    if (parsed.success) {
-      const check = validateMediaForPrivacy(parsed.data, livingIds, mediaEventsById);
-      if (check.ok) {
+    if (entityType === 'media') {
+      if (!this.stripLivingPortraits) {
         return payload;
       }
+      const parsed = safeParseEntityPayload('media', payload);
+      if (parsed.success) {
+        const check = validateMediaForPrivacy(parsed.data, livingIds, mediaEventsById);
+        if (check.ok) {
+          if (this.mode === 'public' && unlinkedTextPattern) {
+            return toEntityPayload(scrubMediaLivingNames(parsed.data, unlinkedTextPattern));
+          }
+          return payload;
+        }
+      }
+      // Fail closed for living-linked or malformed media revision payloads.
+      const redactedMedia: EntityPayload = { redacted: true };
+      if (typeof payload['id'] === 'string') {
+        redactedMedia['id'] = payload['id'];
+      }
+      if (typeof payload['kind'] === 'string') {
+        redactedMedia['kind'] = payload['kind'];
+      }
+      return redactedMedia;
     }
-    // Fail closed for living-linked or malformed media revision payloads.
-    const redactedMedia: EntityPayload = { redacted: true };
-    if (typeof payload['id'] === 'string') {
-      redactedMedia['id'] = payload['id'];
+
+    if (this.mode !== 'public') {
+      return payload;
     }
-    if (typeof payload['kind'] === 'string') {
-      redactedMedia['kind'] = payload['kind'];
+
+    if (entityType === 'narrative') {
+      const parsed = safeParseEntityPayload('narrative', payload);
+      if (parsed.success) {
+        if (isLivingOnlyNarrative(parsed.data, livingIds)) {
+          const redactedNarrative: EntityPayload = { redacted: true, living_redacted: true };
+          if (typeof payload['id'] === 'string') {
+            redactedNarrative['id'] = payload['id'];
+          }
+          if (typeof payload['kind'] === 'string') {
+            redactedNarrative['kind'] = payload['kind'];
+          }
+          return redactedNarrative;
+        }
+        const redacted = redactSingleNarrative(parsed.data, livingIds, livingPattern, 'public', {
+          clone: true,
+          unlinkedLivingPattern: unlinkedTextPattern,
+        });
+        return toEntityPayload(redacted);
+      }
+      // Fail closed on malformed legacy narrative payloads in public mode.
+      const safeCopy: EntityPayload = structuredClone(payload);
+      delete safeCopy['subject_person_id'];
+      safeCopy['person_ids'] = Array.isArray(safeCopy['person_ids'])
+        ? safeCopy['person_ids'].filter(
+            (pid): pid is string => typeof pid === 'string' && !livingIds.has(pid)
+          )
+        : [];
+      safeCopy['title'] =
+        typeof safeCopy['title'] === 'string' ? scrubLivingNames(safeCopy['title'], livingPattern) : 'Living';
+      delete safeCopy['summary'];
+      safeCopy['body_md'] = '';
+      safeCopy['living_redacted'] = true;
+      return safeCopy;
     }
-    return redactedMedia;
+
+    if (entityType === 'place') {
+      const parsed = safeParseEntityPayload('place', payload);
+      if (parsed.success) {
+        return toEntityPayload(scrubPlaceLivingNames(parsed.data, unlinkedTextPattern));
+      }
+      // Fail closed on malformed legacy place payloads in public mode.
+      const safeCopy: EntityPayload = structuredClone(payload);
+      const placePattern = unlinkedTextPattern ?? livingPattern;
+      if (typeof safeCopy['summary'] === 'string') {
+        safeCopy['summary'] = scrubLivingNames(safeCopy['summary'], placePattern);
+      } else if (safeCopy['summary'] !== undefined) {
+        delete safeCopy['summary'];
+      }
+      if (typeof safeCopy['photo_caption'] === 'string') {
+        safeCopy['photo_caption'] = scrubLivingNames(safeCopy['photo_caption'], placePattern);
+      } else if (safeCopy['photo_caption'] !== undefined) {
+        delete safeCopy['photo_caption'];
+      }
+      return safeCopy;
+    }
+
+    // entityType === 'source'
+    const parsed = safeParseEntityPayload('source', payload);
+    if (parsed.success) {
+      const redacted = redactSingleSource(parsed.data, sourceLivingPattern, 'public', { clone: true });
+      return toEntityPayload(redacted);
+    }
+    // Fail closed on malformed legacy source payloads in public mode.
+    const safeCopy: EntityPayload = structuredClone(payload);
+    const sourcePattern = sourceLivingPattern ?? livingPattern;
+    for (const field of ['citation', 'author', 'publisher', 'repository'] as const) {
+      if (typeof safeCopy[field] === 'string') {
+        safeCopy[field] = scrubLivingNames(safeCopy[field], sourcePattern);
+      } else if (safeCopy[field] !== undefined && safeCopy[field] !== null) {
+        delete safeCopy[field];
+      }
+    }
+    return safeCopy;
   }
 
   private async redactEntityForRead(
@@ -721,23 +1066,55 @@ export class BundleReadService {
     }
     if (entityType === 'event') {
       const parsed = parseEntityPayload('event', rawData);
-      const livingIds = await this.repository.getLivingPersonIds();
-      const sanitized = sanitizeRawEventForWrite(parsed, livingIds, this.siteConfig.privacy);
-      return toEntityPayload(sanitized);
+      const privacyCtx = await this.loadLivingPrivacyContext();
+      return toEntityPayload(this.redactEventForRead(parsed, privacyCtx));
     }
     if (entityType === 'media') {
       const parsed = parseEntityPayload('media', rawData);
+      let privacyCtx: LivingPrivacyContext | null = null;
       if (this.stripLivingPortraits) {
-        const livingIds = await this.repository.getLivingPersonIds();
+        privacyCtx = await this.loadLivingPrivacyContext();
         const eventsById = parsed.event_id ? await this.loadEventsForMediaIds([parsed.event_id]) : undefined;
-        const check = validateMediaForPrivacy(parsed, livingIds, eventsById);
+        const check = validateMediaForPrivacy(parsed, privacyCtx.livingIds, eventsById);
         if (!check.ok) {
           throw new KinloomHttpError(404, 'NOT_FOUND', `Entity media/${parsed.id} was not found.`);
         }
       }
+      if (this.mode === 'public') {
+        const ctx = privacyCtx ?? (await this.loadLivingPrivacyContext());
+        return toEntityPayload(scrubMediaLivingNames(parsed, ctx.unlinkedTextPattern));
+      }
       return toEntityPayload(parsed);
     }
-    return structuredClone(rawData);
+    if (this.mode !== 'public') {
+      return structuredClone(rawData);
+    }
+    const privacyCtx = await this.loadLivingPrivacyContext();
+    if (entityType === 'narrative') {
+      const parsed = parseEntityPayload('narrative', rawData);
+      if (isLivingOnlyNarrative(parsed, privacyCtx.livingIds)) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', `Entity narrative/${parsed.id} was not found.`);
+      }
+      const redacted = redactSingleNarrative(
+        parsed,
+        privacyCtx.livingIds,
+        privacyCtx.livingPattern,
+        'public',
+        {
+          clone: true,
+          unlinkedLivingPattern: privacyCtx.unlinkedTextPattern,
+        }
+      );
+      return toEntityPayload(redacted);
+    }
+    if (entityType === 'place') {
+      const parsed = parseEntityPayload('place', rawData);
+      return toEntityPayload(scrubPlaceLivingNames(parsed, privacyCtx.unlinkedTextPattern));
+    }
+    // entityType === 'source'
+    const parsed = parseEntityPayload('source', rawData);
+    const redacted = redactSingleSource(parsed, privacyCtx.sourceLivingPattern, 'public', { clone: true });
+    return toEntityPayload(redacted);
   }
 
   private applyExportPrivacy(

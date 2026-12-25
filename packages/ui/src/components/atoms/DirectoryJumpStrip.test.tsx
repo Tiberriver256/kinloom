@@ -439,7 +439,11 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
 
     const originalRO = globalThis.ResizeObserver;
     const originalCss = globalThis.CSS;
-    globalThis.ResizeObserver = MockResizeObserver;
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      configurable: true,
+      writable: true,
+      value: MockResizeObserver,
+    });
     Object.defineProperty(globalThis, 'CSS', {
       configurable: true,
       writable: true,

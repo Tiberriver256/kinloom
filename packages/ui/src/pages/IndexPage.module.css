@@ -1076,12 +1076,12 @@
 
   .index-banner {
     padding: 0 0 4px;
-    margin-bottom: 4px;
+    margin-bottom: 6px;
   }
 
   .index-frontispiece {
     padding: 0 0 4px;
-    margin-bottom: 4px;
+    margin-bottom: 6px;
   }
 
   .index-banner h1 {
@@ -1107,7 +1107,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0 16px;
-    margin-top: -4px;
+    margin-top: 6px;
   }
 
   .index-guide-trigger,
@@ -1250,14 +1250,14 @@
 
   .index-banner {
     padding: 0;
-    margin-bottom: 0;
+    margin-bottom: 8px;
     gap: 0;
   }
 
   .index-frontispiece {
     border-bottom: none;
     padding: 0;
-    margin-bottom: 0;
+    margin-bottom: 8px;
   }
 
   .index-banner-head {
@@ -1287,7 +1287,7 @@
 
   .index-banner-actions {
     gap: 0 16px;
-    margin-top: -4px;
+    margin-top: 6px;
   }
 
   .index-guide-trigger,

@@ -205,6 +205,25 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(desktopSection).toMatch(/\.index-about-toggle\s*\{[^}]*display:\s*inline-flex;/);
     expect(desktopSection).toMatch(/\.index-banner-about\s*\{[^}]*display:\s*none;/);
 
+    const mobile768Start = indexCss.indexOf('@media (max-width: 768px)');
+    const mobile640Start = indexCss.indexOf('@media (max-width: 640px)');
+    expect(mobile768Start).toBeGreaterThan(-1);
+    expect(mobile640Start).toBeGreaterThan(mobile768Start);
+    const mobile768Block = indexCss.slice(mobile768Start, mobile640Start);
+    const mobile640Block = indexCss.slice(mobile640Start);
+
+    expect(mobile768Block).toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*[1-9]\d*px;/);
+    expect(mobile768Block).not.toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*-/);
+    expect(mobile768Block).toMatch(/\.index-banner\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
+    expect(mobile768Block).toMatch(/\.index-frontispiece\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
+    expect(mobile768Block).toContain('min-height: var(--control-height-touch);');
+
+    expect(mobile640Block).toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*[1-9]\d*px;/);
+    expect(mobile640Block).not.toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*-/);
+    expect(mobile640Block).toMatch(/\.index-banner\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
+    expect(mobile640Block).toMatch(/\.index-frontispiece\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
+    expect(mobile640Block).toContain('min-height: var(--control-height-touch);');
+
     const topBarCss = readFileSync(resolve(UI_SRC, 'components/ExplorerTopBar.module.css'), 'utf8');
     expect(topBarCss).toContain('inset: var(--topbar-height, 52px) 0 0 0;');
     expect(topBarCss).not.toContain('inset: 52px 0 0 0;');
@@ -623,5 +642,26 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(changesMobileBlock).toContain('.changes-kind-select');
     expect(changesMobileBlock).toContain('.changes-maintenance-toggle');
     expect(changesMobileBlock).toContain('min-height: var(--control-height-touch);');
+
+    const podcastCss = readFileSync(resolve(UI_SRC, 'pages/PodcastPage.module.css'), 'utf8');
+    expect(podcastCss).toMatch(/\.podcast-page\s*\{[^}]*padding:\s*10px\s+20px\s+48px;/);
+    expect(podcastCss).not.toMatch(/\.podcast-header\s*\{/);
+    expect(podcastCss).toMatch(/\.podcast-header-top\s*\{[^}]*align-items:\s*center;/);
+    expect(podcastCss).toMatch(/\.podcast-header-copy\s*\{[^}]*flex:\s*1\s+1\s+280px;[^}]*min-width:\s*0;/);
+    expect(podcastCss).toMatch(/\.podcast-primary-action\s*\{[^}]*min-height:\s*var\(--control-height-sm\);/);
+    expect(podcastCss).toMatch(/\.podcast-filters\s*\{[^}]*margin-bottom:\s*10px;/);
+    expect(podcastCss).toMatch(/\.podcast-filter-btn\s*\{[^}]*min-height:\s*var\(--control-height-sm\);/);
+    const podcastCoarseStart = podcastCss.indexOf('@media (pointer: coarse)');
+    const podcastMobileStart = podcastCss.indexOf('@media (max-width: 768px)');
+    expect(podcastCoarseStart).toBeGreaterThan(-1);
+    expect(podcastMobileStart).toBeGreaterThan(podcastCoarseStart);
+    const podcastCoarseBlock = podcastCss.slice(podcastCoarseStart, podcastMobileStart);
+    expect(podcastCoarseBlock).toContain('.podcast-primary-action');
+    expect(podcastCoarseBlock).toContain('.podcast-filter-btn');
+    expect(podcastCoarseBlock).toContain('min-height: var(--control-height-touch);');
+    const podcastMobileBlock = podcastCss.slice(podcastMobileStart);
+    expect(podcastMobileBlock).toContain('.podcast-primary-action');
+    expect(podcastMobileBlock).toContain('.podcast-filter-btn');
+    expect(podcastMobileBlock).toContain('min-height: var(--control-height-touch);');
   });
 });

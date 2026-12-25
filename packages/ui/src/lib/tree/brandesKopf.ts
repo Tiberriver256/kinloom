@@ -528,6 +528,7 @@ function runVerticalAlignmentAndCompaction(
 
 const PAVA_MAX_SWEEPS = 25;
 const PAVA_CONVERGENCE_EPSILON_PX = 0.5;
+const PAVA_SOR_OMEGA = 1.18;
 const PAVA_UNIT_UP_WEIGHT = 1.0;
 const PAVA_UNIT_DOWN_WEIGHT = 1.6;
 const PAVA_DUMMY_INNER_WEIGHT = 12.0;
@@ -742,6 +743,7 @@ function assignBrandesKopfXCore(
   const relaxDownWeight = new Float64Array(totalItems);
   const relaxAnchorTerm = new Float64Array(totalItems);
   const relaxTotalWeight = new Float64Array(totalItems);
+  let hasDummies = false;
 
   for (let idx = 0; idx < totalItems; idx += 1) {
     const item = leftItems[idx] as LayerItem;
@@ -749,6 +751,7 @@ function assignBrandesKopfXCore(
     const downs = lowerNeighbors[idx] as readonly IndexedNeighbor[];
 
     if (item.kind === 'dummy') {
+      hasDummies = true;
       let wUp = 0;
       if (ups.length > 0) {
         let hasInnerUp = false;
@@ -842,7 +845,7 @@ function assignBrandesKopfXCore(
     }
   }
 
-  const relaxLayerPava = (layerIdx: number): number => {
+  const relaxLayerPava = (layerIdx: number, omega: number): number => {
     const row = prepared.layers[layerIdx] as readonly number[];
     const k = row.length;
     if (k === 0) return 0;
@@ -854,13 +857,17 @@ function assignBrandesKopfXCore(
       const wUp = relaxUpWeight[idx] as number;
       const wDown = relaxDownWeight[idx] as number;
       const weight = relaxTotalWeight[idx] as number;
-      let desired = finalX[idx] as number;
+      const prevX = finalX[idx] as number;
+      let desired = prevX;
 
       if (wUp > 0 || wDown > 0) {
         const upTarget = wUp > 0 ? spanMidpointTarget(relaxUpNbrs[idx] as readonly IndexedNeighbor[]) : 0;
         const downTarget =
           wDown > 0 ? spanMidpointTarget(relaxDownNbrs[idx] as readonly IndexedNeighbor[]) : 0;
         desired = (upTarget * wUp + downTarget * wDown + (relaxAnchorTerm[idx] as number)) / weight;
+        if (omega !== 1) {
+          desired = prevX + omega * (desired - prevX);
+        }
       }
 
       let curVal = desired - (pavaPrefixes[prefixBase + r] as number);
@@ -904,17 +911,21 @@ function assignBrandesKopfXCore(
     let converged = false;
     let finalMaxDelta = 0;
     let sweepsRun = 0;
+    let omega = PAVA_SOR_OMEGA;
+    let prevUpDelta = Number.POSITIVE_INFINITY;
+    let prevDownDelta = Number.POSITIVE_INFINITY;
 
     for (let sweep = 0; sweep < PAVA_MAX_SWEEPS; sweep += 1) {
       let sweepMaxDelta = 0;
-      if (sweep % 2 === 0) {
+      const isUpSweep = sweep % 2 === 0;
+      if (isUpSweep) {
         for (let l = numLayers - 2; l >= 0; l -= 1) {
-          const d = relaxLayerPava(l);
+          const d = relaxLayerPava(l, omega);
           if (d > sweepMaxDelta) sweepMaxDelta = d;
         }
       } else {
         for (let l = 1; l < numLayers; l += 1) {
-          const d = relaxLayerPava(l);
+          const d = relaxLayerPava(l, omega);
           if (d > sweepMaxDelta) sweepMaxDelta = d;
         }
       }
@@ -929,6 +940,17 @@ function assignBrandesKopfXCore(
       if (sweep >= 1 && sweepMaxDelta < PAVA_CONVERGENCE_EPSILON_PX) {
         converged = true;
         break;
+      }
+
+      // Adaptively damp back to Gauss-Seidel (omega = 1.0) if same-direction delta fails to decrease.
+      const prevDirDelta = isUpSweep ? prevUpDelta : prevDownDelta;
+      if (sweep >= 2 && omega > 1 && sweepMaxDelta >= prevDirDelta) {
+        omega = 1;
+      }
+      if (isUpSweep) {
+        prevUpDelta = sweepMaxDelta;
+      } else {
+        prevDownDelta = sweepMaxDelta;
       }
     }
 
@@ -976,8 +998,10 @@ function assignBrandesKopfXCore(
       : (finalX[row[r] as number] as number);
   };
 
+  const visitedDummy = hasDummies ? new Uint8Array(totalItems) : undefined;
   for (let round = 0; round < 3; round += 1) {
     const bounds = computeGlobalBounds();
+    let roundMaxDelta = 0;
 
     // Leaf centering under parents (top-down).
     for (let l = 1; l < numLayers; l += 1) {
@@ -988,90 +1012,104 @@ function assignBrandesKopfXCore(
         if (item.kind === 'dummy' || (lowerNeighbors[idx] as readonly IndexedNeighbor[]).length > 0) continue;
         const ups = upperNeighbors[idx] as readonly IndexedNeighbor[];
         if (ups.length === 0) continue;
-        finalX[idx] = clampInRow(row, r, item, spanMidpointTarget(ups), bounds.minX, bounds.maxRight);
+        const nextX = clampInRow(row, r, item, spanMidpointTarget(ups), bounds.minX, bounds.maxRight);
+        const delta = Math.abs(nextX - (finalX[idx] as number));
+        if (delta > roundMaxDelta) roundMaxDelta = delta;
+        finalX[idx] = nextX;
       }
     }
 
     // Align multi-rank dummy corridor chains as vertical shafts over their target child port.
-    const visitedDummy = new Uint8Array(totalItems);
-    for (let l = 1; l < numLayers - 1; l += 1) {
-      const row = prepared.layers[l] as readonly number[];
-      for (let r = 0; r < row.length; r += 1) {
-        const startIdx = row[r] as number;
-        if (visitedDummy[startIdx] === 1) continue;
-        const startItem = leftItems[startIdx] as LayerItem;
-        if (startItem.kind !== 'dummy') continue;
-        const startUps = upperNeighbors[startIdx] as readonly IndexedNeighbor[];
-        if (startUps.some((u) => (leftItems[u.neighborIdx] as LayerItem).kind === 'dummy')) continue;
+    if (visitedDummy) {
+      if (round > 0) {
+        visitedDummy.fill(0);
+      }
+      for (let l = 1; l < numLayers - 1; l += 1) {
+        const row = prepared.layers[l] as readonly number[];
+        for (let r = 0; r < row.length; r += 1) {
+          const startIdx = row[r] as number;
+          if (visitedDummy[startIdx] === 1) continue;
+          const startItem = leftItems[startIdx] as LayerItem;
+          if (startItem.kind !== 'dummy') continue;
+          const startUps = upperNeighbors[startIdx] as readonly IndexedNeighbor[];
+          if (startUps.some((u) => (leftItems[u.neighborIdx] as LayerItem).kind === 'dummy')) continue;
 
-        const chain: { readonly idx: number; readonly layerIdx: number; readonly rowPos: number }[] = [];
-        let curIdx: number | undefined = startIdx;
-        let curLayer = l;
-        while (curIdx !== undefined && visitedDummy[curIdx] === 0) {
-          visitedDummy[curIdx] = 1;
-          chain.push({
-            idx: curIdx,
-            layerIdx: curLayer,
-            rowPos: prepared.posInLayer[curIdx] as number,
-          });
-          const downs = lowerNeighbors[curIdx] as readonly IndexedNeighbor[];
-          const nextDummy: IndexedNeighbor | undefined = downs.find(
-            (d) => (leftItems[d.neighborIdx] as LayerItem).kind === 'dummy'
-          );
-          curIdx = nextDummy?.neighborIdx;
-          curLayer += 1;
-        }
-
-        const lastEntry = chain[chain.length - 1] as { idx: number; layerIdx: number; rowPos: number };
-        const firstEntry = chain[0] as { idx: number; layerIdx: number; rowPos: number };
-        const tailDowns = lowerNeighbors[lastEntry.idx] as readonly IndexedNeighbor[];
-        const headUps = upperNeighbors[firstEntry.idx] as readonly IndexedNeighbor[];
-        if (tailDowns.length === 0 && headUps.length === 0) continue;
-        const desiredX = tailDowns.length > 0 ? spanMidpointTarget(tailDowns) : spanMidpointTarget(headUps);
-
-        let chainMin = bounds.minX;
-        let chainMax = bounds.maxRight - startItem.width;
-        for (const entry of chain) {
-          const cRow = prepared.layers[entry.layerIdx] as readonly number[];
-          const cItem = leftItems[entry.idx] as LayerItem;
-          const minB =
-            entry.rowPos > 0
-              ? (finalX[cRow[entry.rowPos - 1] as number] as number) +
-                (leftItems[cRow[entry.rowPos - 1] as number] as LayerItem).width +
-                minItemSeparation(leftItems[cRow[entry.rowPos - 1] as number] as LayerItem, cItem)
-              : bounds.minX;
-          const maxB =
-            entry.rowPos < cRow.length - 1
-              ? (finalX[cRow[entry.rowPos + 1] as number] as number) -
-                minItemSeparation(cItem, leftItems[cRow[entry.rowPos + 1] as number] as LayerItem) -
-                cItem.width
-              : bounds.maxRight - cItem.width;
-          if (minB > chainMin) chainMin = minB;
-          if (maxB < chainMax) chainMax = maxB;
-        }
-
-        if (chainMin <= chainMax) {
-          const snappedX = Math.max(chainMin, Math.min(chainMax, desiredX));
-          for (const entry of chain) {
-            finalX[entry.idx] = snappedX;
+          const chain: { readonly idx: number; readonly layerIdx: number; readonly rowPos: number }[] = [];
+          let curIdx: number | undefined = startIdx;
+          let curLayer = l;
+          while (curIdx !== undefined && visitedDummy[curIdx] === 0) {
+            visitedDummy[curIdx] = 1;
+            chain.push({
+              idx: curIdx,
+              layerIdx: curLayer,
+              rowPos: prepared.posInLayer[curIdx] as number,
+            });
+            const downs = lowerNeighbors[curIdx] as readonly IndexedNeighbor[];
+            const nextDummy: IndexedNeighbor | undefined = downs.find(
+              (d) => (leftItems[d.neighborIdx] as LayerItem).kind === 'dummy'
+            );
+            curIdx = nextDummy?.neighborIdx;
+            curLayer += 1;
           }
-        } else {
-          // Open right-side neighbors just enough to keep multi-rank inner dummy shafts strictly vertical.
-          const targetX = chainMin;
+
+          const lastEntry = chain[chain.length - 1] as { idx: number; layerIdx: number; rowPos: number };
+          const firstEntry = chain[0] as { idx: number; layerIdx: number; rowPos: number };
+          const tailDowns = lowerNeighbors[lastEntry.idx] as readonly IndexedNeighbor[];
+          const headUps = upperNeighbors[firstEntry.idx] as readonly IndexedNeighbor[];
+          if (tailDowns.length === 0 && headUps.length === 0) continue;
+          const desiredX = tailDowns.length > 0 ? spanMidpointTarget(tailDowns) : spanMidpointTarget(headUps);
+
+          let chainMin = bounds.minX;
+          let chainMax = bounds.maxRight - startItem.width;
           for (const entry of chain) {
             const cRow = prepared.layers[entry.layerIdx] as readonly number[];
-            finalX[entry.idx] = targetX;
-            for (let k = entry.rowPos + 1; k < cRow.length; k += 1) {
-              const prevK = cRow[k - 1] as number;
-              const curK = cRow[k] as number;
-              const prevItem = leftItems[prevK] as LayerItem;
-              const curItem = leftItems[curK] as LayerItem;
-              const minAllowed =
-                (finalX[prevK] as number) + prevItem.width + minItemSeparation(prevItem, curItem);
-              if ((finalX[curK] as number) < minAllowed) {
-                finalX[curK] = minAllowed;
-              } else {
-                break;
+            const cItem = leftItems[entry.idx] as LayerItem;
+            const minB =
+              entry.rowPos > 0
+                ? (finalX[cRow[entry.rowPos - 1] as number] as number) +
+                  (leftItems[cRow[entry.rowPos - 1] as number] as LayerItem).width +
+                  minItemSeparation(leftItems[cRow[entry.rowPos - 1] as number] as LayerItem, cItem)
+                : bounds.minX;
+            const maxB =
+              entry.rowPos < cRow.length - 1
+                ? (finalX[cRow[entry.rowPos + 1] as number] as number) -
+                  minItemSeparation(cItem, leftItems[cRow[entry.rowPos + 1] as number] as LayerItem) -
+                  cItem.width
+                : bounds.maxRight - cItem.width;
+            if (minB > chainMin) chainMin = minB;
+            if (maxB < chainMax) chainMax = maxB;
+          }
+
+          if (chainMin <= chainMax) {
+            const snappedX = Math.max(chainMin, Math.min(chainMax, desiredX));
+            for (const entry of chain) {
+              const delta = Math.abs(snappedX - (finalX[entry.idx] as number));
+              if (delta > roundMaxDelta) roundMaxDelta = delta;
+              finalX[entry.idx] = snappedX;
+            }
+          } else {
+            // Open right-side neighbors just enough to keep multi-rank inner dummy shafts strictly vertical.
+            const targetX = chainMin;
+            for (const entry of chain) {
+              const cRow = prepared.layers[entry.layerIdx] as readonly number[];
+              const chainDelta = Math.abs(targetX - (finalX[entry.idx] as number));
+              if (chainDelta > roundMaxDelta) roundMaxDelta = chainDelta;
+              finalX[entry.idx] = targetX;
+              for (let k = entry.rowPos + 1; k < cRow.length; k += 1) {
+                const prevK = cRow[k - 1] as number;
+                const curK = cRow[k] as number;
+                const prevItem = leftItems[prevK] as LayerItem;
+                const curItem = leftItems[curK] as LayerItem;
+                const minAllowed =
+                  (finalX[prevK] as number) + prevItem.width + minItemSeparation(prevItem, curItem);
+                const curX = finalX[curK] as number;
+                if (curX < minAllowed) {
+                  const shiftDelta = minAllowed - curX;
+                  if (shiftDelta > roundMaxDelta) roundMaxDelta = shiftDelta;
+                  finalX[curK] = minAllowed;
+                } else {
+                  break;
+                }
               }
             }
           }
@@ -1088,8 +1126,15 @@ function assignBrandesKopfXCore(
         if (item.kind === 'dummy') continue;
         const downs = lowerNeighbors[idx] as readonly IndexedNeighbor[];
         if (downs.length === 0) continue;
-        finalX[idx] = clampInRow(row, r, item, spanMidpointTarget(downs), bounds.minX, bounds.maxRight);
+        const nextX = clampInRow(row, r, item, spanMidpointTarget(downs), bounds.minX, bounds.maxRight);
+        const delta = Math.abs(nextX - (finalX[idx] as number));
+        if (delta > roundMaxDelta) roundMaxDelta = delta;
+        finalX[idx] = nextX;
       }
+    }
+
+    if (roundMaxDelta < PAVA_CONVERGENCE_EPSILON_PX) {
+      break;
     }
   }
 

@@ -554,6 +554,18 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     if (!params.release) {
       return { ok: false, detail: 'Cannot apply bundled migrations without release metadata.' };
     }
+    if (!params.release.provenance_url) {
+      return {
+        ok: false,
+        detail: `Release v${params.release.version} is missing a required SLSA provenance attestation URL for bundled migrations.`,
+      };
+    }
+    if (!isAllowedReleaseUrl(params.release.provenance_url, this.allowedReleaseOrigins)) {
+      return {
+        ok: false,
+        detail: `Untrusted SLSA provenance URL: ${params.release.provenance_url}`,
+      };
+    }
 
     const migrationsUrl =
       params.release.migrations_url ??
@@ -580,7 +592,33 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       };
     }
 
-    const manifest = (await res.json()) as Partial<ReleaseMigrationsManifest>;
+    const migrationsRawBytes = new Uint8Array(await res.arrayBuffer());
+    const actualMigrationsSha256 = await computeSha256Hex(migrationsRawBytes);
+    if (
+      params.release.migrations_sha256 &&
+      params.release.migrations_sha256.toLowerCase() !== actualMigrationsSha256.toLowerCase()
+    ) {
+      return {
+        ok: false,
+        detail: `SHA-256 mismatch for bundled migrations manifest (expected ${params.release.migrations_sha256}, got ${actualMigrationsSha256}).`,
+      };
+    }
+
+    const provenanceCheck = await this.verifyProvenanceAttestation(params.release.provenance_url, [
+      actualMigrationsSha256,
+    ]);
+    if (!provenanceCheck.ok) {
+      return provenanceCheck;
+    }
+
+    let manifest: Partial<ReleaseMigrationsManifest>;
+    try {
+      manifest = JSON.parse(
+        new TextDecoder().decode(migrationsRawBytes)
+      ) as Partial<ReleaseMigrationsManifest>;
+    } catch {
+      return { ok: false, detail: 'Bundled migrations manifest contains malformed JSON.' };
+    }
     const entries = Array.isArray(manifest.migrations) ? manifest.migrations : [];
     const byName = new Map(entries.map((entry) => [entry.name, entry]));
 
@@ -698,12 +736,6 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     { readonly ok: true; readonly completionJwt: string } | { readonly ok: false; readonly detail: string }
   > {
     const { releaseWithUrls, spaAssetsUrl } = params;
-    if (!releaseWithUrls.spa_assets_sha256) {
-      return {
-        ok: false,
-        detail: `Release v${releaseWithUrls.version} is missing a required SPA assets SHA-256 checksum.`,
-      };
-    }
 
     const fetchFn = this.fetchImpl;
     const spaRes = await fetchFn(spaAssetsUrl, {
@@ -967,6 +999,13 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
         `https://github.com/${this.releaseRepo}/releases/download/${release.tag}/kinloom-spa-assets-${release.tag}.json`)
       : null;
 
+    if (spaAssetsUrl && !release.spa_assets_sha256) {
+      return {
+        ok: false,
+        detail: `Release v${release.version} is missing a required SPA assets SHA-256 checksum.`,
+      };
+    }
+
     const releaseWithUrls: SiteUpdateReleaseInfo = {
       ...release,
       ...(requiresDynamicOg
@@ -993,6 +1032,9 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     const expectedProvenanceDigests = requiresDynamicOg
       ? [release.dynamic_og_sha256 as string, release.dynamic_og_wasm_sha256 as string]
       : [release.sha256 as string];
+    if (spaAssetsUrl && release.spa_assets_sha256) {
+      expectedProvenanceDigests.push(release.spa_assets_sha256);
+    }
     const provenanceCheck = await this.verifyProvenanceAttestation(
       release.provenance_url,
       expectedProvenanceDigests

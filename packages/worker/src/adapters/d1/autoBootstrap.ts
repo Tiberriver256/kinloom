@@ -14,6 +14,7 @@ import {
   SITE_RUNTIME_CONFIG_DDL,
 } from './runtimeConfigStore.js';
 import { setD1SchemaCapability } from './schemaCapabilities.js';
+import { ensureAdditiveColumns, ensureCachedAdditiveColumns } from './sqlHelpers.js';
 
 const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
 const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
@@ -452,52 +453,28 @@ export interface AutoBootstrapResult {
  * for sites upgrading from pre-`0011_revision_batches.sql` schemas.
  */
 export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<boolean> {
-  if (verifiedRevisionsChangesetColumnsDbs.has(db)) {
-    setD1SchemaCapability(db, 'changesetSchema', true);
-    return true;
-  }
-  try {
-    const info = await db.prepare('PRAGMA table_info(revisions)').all<{ name?: unknown }>();
-    const rows = Array.isArray(info.results) ? info.results : [];
-    if (rows.length === 0) {
-      return false;
+  return ensureCachedAdditiveColumns(
+    db,
+    verifiedRevisionsChangesetColumnsDbs,
+    'revisions',
+    [
+      {
+        name: 'change_kind',
+        alterSql:
+          "ALTER TABLE revisions ADD COLUMN change_kind TEXT CHECK (change_kind IS NULL OR change_kind IN ('addition', 'story', 'research', 'fix', 'chore'))",
+      },
+      {
+        name: 'include_in_digest',
+        alterSql:
+          'ALTER TABLE revisions ADD COLUMN include_in_digest INTEGER CHECK (include_in_digest IS NULL OR include_in_digest IN (0, 1))',
+      },
+    ],
+    {
+      onVerified: (verifiedDb) => {
+        setD1SchemaCapability(verifiedDb, 'changesetSchema', true);
+      },
     }
-    const hasChangeKind = rows.some((col) => col.name === 'change_kind');
-    const hasIncludeInDigest = rows.some((col) => col.name === 'include_in_digest');
-    if (!hasChangeKind) {
-      try {
-        await db
-          .prepare(
-            "ALTER TABLE revisions ADD COLUMN change_kind TEXT CHECK (change_kind IS NULL OR change_kind IN ('addition', 'story', 'research', 'fix', 'chore'))"
-          )
-          .run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    if (!hasIncludeInDigest) {
-      try {
-        await db
-          .prepare(
-            'ALTER TABLE revisions ADD COLUMN include_in_digest INTEGER CHECK (include_in_digest IS NULL OR include_in_digest IN (0, 1))'
-          )
-          .run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    verifiedRevisionsChangesetColumnsDbs.add(db);
-    setD1SchemaCapability(db, 'changesetSchema', true);
-    return true;
-  } catch {
-    return false;
-  }
+  );
 }
 
 /**
@@ -505,33 +482,22 @@ export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<b
  * for sites upgrading from pre-`0012_magic_link_next_path.sql` schemas.
  */
 export async function ensureMagicLinksNextPathColumn(db: D1Database): Promise<boolean> {
-  if (verifiedMagicLinksNextPathColumnDbs.has(db)) {
-    setD1SchemaCapability(db, 'magicLinksNextPath', true);
-    return true;
-  }
-  try {
-    const info = await db.prepare('PRAGMA table_info(magic_links)').all<{ name?: unknown }>();
-    const rows = Array.isArray(info.results) ? info.results : [];
-    if (rows.length === 0) {
-      return false;
+  return ensureCachedAdditiveColumns(
+    db,
+    verifiedMagicLinksNextPathColumnDbs,
+    'magic_links',
+    [
+      {
+        name: 'next_path',
+        alterSql: 'ALTER TABLE magic_links ADD COLUMN next_path TEXT',
+      },
+    ],
+    {
+      onVerified: (verifiedDb) => {
+        setD1SchemaCapability(verifiedDb, 'magicLinksNextPath', true);
+      },
     }
-    const hasNextPath = rows.some((col) => col.name === 'next_path');
-    if (!hasNextPath) {
-      try {
-        await db.prepare('ALTER TABLE magic_links ADD COLUMN next_path TEXT').run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    verifiedMagicLinksNextPathColumnDbs.add(db);
-    setD1SchemaCapability(db, 'magicLinksNextPath', true);
-    return true;
-  } catch {
-    return false;
-  }
+  );
 }
 
 /**
@@ -676,32 +642,6 @@ const MEDIA_URL_REFERENCES_DDL: readonly string[] = [
     ON discussion_comments (author_id, created_at)`,
 ];
 
-async function ensureAdditiveColumns(
-  db: D1Database,
-  tableName: string,
-  columns: readonly { readonly name: string; readonly alterSql: string }[]
-): Promise<boolean> {
-  const info = await db.prepare(`PRAGMA table_info(${tableName})`).all<{ name?: unknown }>();
-  const rows = Array.isArray(info.results) ? info.results : [];
-  if (rows.length === 0) {
-    return false;
-  }
-  const existingNames = new Set(rows.map((col) => String(col.name)));
-  for (const col of columns) {
-    if (!existingNames.has(col.name)) {
-      try {
-        await db.prepare(col.alterSql).run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-  }
-  return true;
-}
-
 /**
  * Idempotently ensures the `media_url_references` tables, indexes, 0019 cursor columns,
  * and initial meta watermark row exist for fresh bootstraps and pre-0015/pre-0019 upgrades.
@@ -832,33 +772,12 @@ export async function ensureRevisionsChangeKindIndex(db: D1Database): Promise<bo
  * for sites upgrading from pre-`0013_user_calendar_token_nonce.sql` schemas.
  */
 export async function ensureUsersCalendarTokenNonceColumn(db: D1Database): Promise<boolean> {
-  if (verifiedUsersCalendarTokenNonceColumnDbs.has(db)) {
-    return true;
-  }
-  try {
-    const info = await db.prepare('PRAGMA table_info(users)').all<{ name?: unknown }>();
-    const rows = Array.isArray(info.results) ? info.results : [];
-    if (rows.length === 0) {
-      return false;
-    }
-    const hasNonce = rows.some((col) => col.name === 'calendar_token_nonce');
-    if (!hasNonce) {
-      try {
-        await db
-          .prepare('ALTER TABLE users ADD COLUMN calendar_token_nonce INTEGER NOT NULL DEFAULT 1')
-          .run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    verifiedUsersCalendarTokenNonceColumnDbs.add(db);
-    return true;
-  } catch {
-    return false;
-  }
+  return ensureCachedAdditiveColumns(db, verifiedUsersCalendarTokenNonceColumnDbs, 'users', [
+    {
+      name: 'calendar_token_nonce',
+      alterSql: 'ALTER TABLE users ADD COLUMN calendar_token_nonce INTEGER NOT NULL DEFAULT 1',
+    },
+  ]);
 }
 
 const verifiedUsersPodcastTokenNonceColumnDbs = new WeakSet<D1Database>();
@@ -868,31 +787,12 @@ const verifiedUsersPodcastTokenNonceColumnDbs = new WeakSet<D1Database>();
  * for sites upgrading from pre-`0016_user_podcast_token_nonce.sql` schemas.
  */
 export async function ensureUsersPodcastTokenNonceColumn(db: D1Database): Promise<boolean> {
-  if (verifiedUsersPodcastTokenNonceColumnDbs.has(db)) {
-    return true;
-  }
-  try {
-    const info = await db.prepare('PRAGMA table_info(users)').all<{ name?: unknown }>();
-    const rows = Array.isArray(info.results) ? info.results : [];
-    if (rows.length === 0) {
-      return false;
-    }
-    const hasNonce = rows.some((col) => col.name === 'podcast_token_nonce');
-    if (!hasNonce) {
-      try {
-        await db.prepare('ALTER TABLE users ADD COLUMN podcast_token_nonce INTEGER NOT NULL DEFAULT 1').run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    verifiedUsersPodcastTokenNonceColumnDbs.add(db);
-    return true;
-  } catch {
-    return false;
-  }
+  return ensureCachedAdditiveColumns(db, verifiedUsersPodcastTokenNonceColumnDbs, 'users', [
+    {
+      name: 'podcast_token_nonce',
+      alterSql: 'ALTER TABLE users ADD COLUMN podcast_token_nonce INTEGER NOT NULL DEFAULT 1',
+    },
+  ]);
 }
 
 const DISCUSSIONS_DDL: readonly string[] = [

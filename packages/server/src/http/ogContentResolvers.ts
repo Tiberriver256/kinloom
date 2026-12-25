@@ -581,13 +581,15 @@ export async function resolvePluginOgContentForRoute(params: {
   readonly format?: BookOgFormat | undefined;
   readonly volume?: number | undefined;
   readonly canonicalUrl?: string | undefined;
+  readonly entityStore?: OgEntityStore | undefined;
   readonly plugins?: readonly KinloomServerPlugin[] | undefined;
   readonly ports?: KinloomServerPorts | undefined;
   readonly siteConfig: KinloomSiteConfig;
   readonly mode: 'private' | 'public';
   readonly clock?: Clock | undefined;
 }): Promise<ResolvedPluginOgContent | null> {
-  const { kind, slug, format, volume, canonicalUrl, plugins, ports, siteConfig, mode, clock } = params;
+  const { kind, slug, format, volume, canonicalUrl, entityStore, plugins, ports, siteConfig, mode, clock } =
+    params;
   if (!plugins || plugins.length === 0 || !ports || (kind !== 'books' && !slug.trim())) {
     return null;
   }
@@ -599,19 +601,18 @@ export async function resolvePluginOgContentForRoute(params: {
 
   const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
   const effectiveRefYear = refYear ?? 0;
+  const privacyStore =
+    entityStore && typeof entityStore.getLivingPersonIds === 'function'
+      ? (entityStore as OgEntityStore & Pick<EntityReadStore, 'getLivingPersonIds'>)
+      : ports.repository;
 
-  let sharedLivingIds: ReadonlySet<string> | undefined;
-  let sharedLivingPattern: RegExp | null | undefined;
+  let sharedLivingIds: ReadonlySet<string>;
+  let sharedLivingPattern: RegExp | null;
   try {
-    sharedLivingIds = await ports.repository.getLivingPersonIds();
+    sharedLivingIds = await privacyStore.getLivingPersonIds();
     sharedLivingPattern =
       sharedLivingIds.size > 0
-        ? await compileLivingNamePatternFromStore(
-            ports.repository,
-            siteConfig,
-            effectiveRefYear,
-            sharedLivingIds
-          )
+        ? await compileLivingNamePatternFromStore(privacyStore, siteConfig, effectiveRefYear, sharedLivingIds)
         : null;
   } catch {
     return null;

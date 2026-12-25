@@ -1,9 +1,9 @@
 import { clampMediaRegion, type DiscussionThread, type NormalizedRect } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
+import { useContainedImageBounds } from '../../hooks/useContainedImageBounds.js';
 import { cx } from '../../lib/cx.js';
 import { formatDiscussionAuthorRoleLabel, formatDiscussionStatusLabel } from '../../lib/discussionModel.js';
-import { measureContainedImageBounds, type OverlayBoundsPx } from '../../lib/lightboxModel.js';
 import { CopyThreadLinkButton } from './CopyThreadLinkButton.js';
 import { DiscussionComposerForm } from './DiscussionComposerForm.js';
 import {
@@ -118,63 +118,9 @@ export const LightboxRegionAnnotator: React.FC<LightboxRegionAnnotatorProps> = (
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const dragOriginRef = useRef<PointerDragOrigin | null>(null);
   const [liveDragRect, setLiveDragRect] = useState<NormalizedRect | null>(null);
-  const [imageBounds, setImageBounds] = useState<OverlayBoundsPx | null>(null);
 
   const isOverlayVisible = Boolean(discussion && discussion.isAvailable && discussion.isDiscussionMode);
-
-  useEffect(() => {
-    if (!isOverlayVisible) {
-      setImageBounds(null);
-      return undefined;
-    }
-    const overlay = overlayRef.current;
-    const wrapper = overlay?.parentElement ?? null;
-    if (!wrapper) {
-      return undefined;
-    }
-
-    const syncBounds = (): void => {
-      const img = wrapper.querySelector<HTMLImageElement>('img');
-      if (!img) {
-        setImageBounds(null);
-        return;
-      }
-      const next = measureContainedImageBounds(wrapper, img);
-      setImageBounds((prev) => {
-        if (
-          prev &&
-          next &&
-          Math.abs(prev.left - next.left) < 0.5 &&
-          Math.abs(prev.top - next.top) < 0.5 &&
-          Math.abs(prev.width - next.width) < 0.5 &&
-          Math.abs(prev.height - next.height) < 0.5
-        ) {
-          return prev;
-        }
-        return next;
-      });
-    };
-
-    syncBounds();
-    const img = wrapper.querySelector<HTMLImageElement>('img');
-    img?.addEventListener('load', syncBounds);
-    window.addEventListener('resize', syncBounds);
-
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(syncBounds);
-      observer.observe(wrapper);
-      if (img) {
-        observer.observe(img);
-      }
-    }
-
-    return () => {
-      img?.removeEventListener('load', syncBounds);
-      window.removeEventListener('resize', syncBounds);
-      observer?.disconnect();
-    };
-  }, [isOverlayVisible, mediaId]);
+  const imageBounds = useContainedImageBounds(overlayRef, mediaId, isOverlayVisible);
 
   if (!discussion || !discussion.isAvailable || !discussion.isDiscussionMode) {
     return null;

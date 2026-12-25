@@ -12,11 +12,7 @@ import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
-import {
-  buildNarrativeAudioShareUrl,
-  buildPodcastShowcaseUrl,
-  shareOrCopyLink,
-} from '../components/shareHelpers.js';
+import { buildNarrativeAudioShareUrl, shareOrCopyLink } from '../components/shareHelpers.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import {
   type ActiveNarrativeAudioTrack,
@@ -248,7 +244,6 @@ export const PodcastPage: React.FC = () => {
   const audio = useNarrativeAudio();
   const [selectedKind, setSelectedKind] = useState<'all' | PodcastEpisodeKind>('all');
   const [subscribeOpen, setSubscribeOpen] = useState(false);
-  const [pageShareFeedback, setPageShareFeedback] = useState<'idle' | 'copied' | 'shared'>('idle');
   const [episodeShareFeedback, setEpisodeShareFeedback] = useState<
     Readonly<Record<string, 'copied' | 'shared'>>
   >({});
@@ -311,30 +306,6 @@ export const PodcastPage: React.FC = () => {
     }, 1800);
   };
 
-  const handleSharePodcastPage = (): void => {
-    const origin =
-      typeof window !== 'undefined' && window.location.origin
-        ? window.location.origin
-        : 'https://archive.example.org';
-    const url = buildPodcastShowcaseUrl({ origin, baseUrl });
-    const title = `${siteConfig.site.title} — Family Podcast`;
-    void shareOrCopyLink({
-      title,
-      text: `Listen to narrated biographies and family stories from ${siteConfig.site.title}.`,
-      url,
-    }).then((outcome) => {
-      if (outcome === 'copied' || outcome === 'shared') {
-        setPageShareFeedback(outcome);
-        setStatusMessage(
-          outcome === 'shared' ? 'Shared family podcast link.' : 'Family podcast link copied to clipboard.'
-        );
-        scheduleFeedbackClear(() => {
-          setPageShareFeedback('idle');
-        });
-      }
-    });
-  };
-
   const handlePlayEpisode = (episode: PodcastEpisode): void => {
     if (!audio) {
       setFallbackEpisodeId((prev) => (prev === episode.narrativeId ? null : episode.narrativeId));
@@ -387,25 +358,13 @@ export const PodcastPage: React.FC = () => {
     });
   };
 
-  const pageShareLabel =
-    pageShareFeedback === 'copied'
-      ? 'Link Copied'
-      : pageShareFeedback === 'shared'
-        ? 'Shared'
-        : 'Share Podcast Page';
-
   return (
     <div>
       <ExplorerTopBar />
       <main id="main-content" className={cx(styles, 'podcast-page')}>
-        <header
-          className={joinClasses(
-            cx(atomStyles, 'folio-header axis-page-header'),
-            cx(styles, 'podcast-header')
-          )}
-        >
+        <header className={cx(atomStyles, 'folio-header axis-page-header')}>
           <div className={cx(styles, 'podcast-header-top')}>
-            <div>
+            <div className={cx(styles, 'podcast-header-copy')}>
               <h1 className={cx(atomStyles, 'folio-title')}>Family Podcast</h1>
               <p className={cx(atomStyles, 'folio-lead')}>
                 Narrated biographies and family stories from {siteConfig.site.title}.
@@ -419,21 +378,13 @@ export const PodcastPage: React.FC = () => {
                 type="button"
                 className={cx(styles, 'podcast-primary-action')}
                 data-testid="podcast-page-subscribe-btn"
+                aria-label="Subscribe to Podcast"
                 onClick={() => {
                   setSubscribeOpen(true);
                 }}
               >
                 <PodcastSubscribeIcon />
-                <span>Subscribe to Podcast</span>
-              </button>
-              <button
-                type="button"
-                className={cx(styles, 'podcast-secondary-action')}
-                data-testid="podcast-page-share-btn"
-                onClick={handleSharePodcastPage}
-              >
-                <ShareLinkIcon />
-                <span>{pageShareLabel}</span>
+                <span>Subscribe</span>
               </button>
             </div>
           </div>

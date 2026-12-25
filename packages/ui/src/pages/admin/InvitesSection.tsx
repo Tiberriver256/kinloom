@@ -8,6 +8,12 @@ import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
+import {
+  AdminConfirmStack,
+  AdminTableRegion,
+  CopyStateIcon,
+  RevocableStatusBadge,
+} from './AdminAccessPrimitives.js';
 import navStyles from './AdminNavShell.module.css';
 import {
   type AdminConfirmState,
@@ -32,32 +38,6 @@ export interface InvitesSectionProps {
   readonly onSetPendingConfirm: (next: AdminConfirmState | null) => void;
   readonly onRevokeInvite: (token: string) => Promise<void>;
 }
-
-const CopyStateIcon: React.FC<{ readonly copied: boolean }> = ({ copied }) =>
-  copied ? (
-    <svg
-      className={cx(navStyles, 'admin-copy-icon')}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      aria-hidden="true"
-    >
-      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  ) : (
-    <svg
-      className={cx(navStyles, 'admin-copy-icon')}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      aria-hidden="true"
-    >
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-      <path d="M10.5 5.5V3.5A1 1 0 0 0 9.5 2.5h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
-    </svg>
-  );
 
 export const InvitesSection: React.FC<InvitesSectionProps> = ({
   invites,
@@ -168,165 +148,120 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
         />
       </div>
     ) : (
-      <div
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
-        tabIndex={0}
-        role="region"
-        aria-labelledby="admin-invites-heading"
-        className={cx(navStyles, 'admin-table-wrap')}
-      >
-        <table className={cx(navStyles, 'admin-table')}>
-          <thead>
-            <tr>
-              <th scope="col">Invite</th>
-              <th scope="col">Status</th>
-              <th scope="col" className={cx(navStyles, 'is-num')}>
-                Uses
-              </th>
-              <th scope="col">Expires</th>
-              <th scope="col" className={cx(navStyles, 'is-actions')}>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {invites.map((inv) => {
-              const confirmingRevoke =
-                pendingConfirm?.kind === 'revoke_invite' && pendingConfirm.token === inv.token;
-              const isRowBusy = busyKey === `revoke_invite:${inv.token}`;
-              const copyId = `invite:${inv.token}`;
-              const isCopied = copiedKey === copyId;
-              return (
-                <tr
-                  key={inv.token}
-                  className={joinClasses(
-                    cx(wikiPanelStyles, 'wiki-admin-row'),
-                    cx(navStyles, 'admin-table-row')
+      <AdminTableRegion labelledBy="admin-invites-heading">
+        <thead>
+          <tr>
+            <th scope="col">Invite</th>
+            <th scope="col">Status</th>
+            <th scope="col" className={cx(navStyles, 'is-num')}>
+              Uses
+            </th>
+            <th scope="col">Expires</th>
+            <th scope="col" className={cx(navStyles, 'is-actions')}>
+              Actions
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {invites.map((inv) => {
+            const confirmingRevoke =
+              pendingConfirm?.kind === 'revoke_invite' && pendingConfirm.token === inv.token;
+            const isRowBusy = busyKey === `revoke_invite:${inv.token}`;
+            const copyId = `invite:${inv.token}`;
+            const isCopied = copiedKey === copyId;
+            return (
+              <tr
+                key={inv.token}
+                className={joinClasses(
+                  cx(wikiPanelStyles, 'wiki-admin-row'),
+                  cx(navStyles, 'admin-table-row')
+                )}
+              >
+                <td className={cx(navStyles, 'admin-primary-cell')}>
+                  <span className={cx(navStyles, 'admin-primary-name')}>{inv.label}</span>
+                  <span className={cx(navStyles, 'admin-cell-sub')} translate="no" title={inv.token}>
+                    {middleTruncateIdentifier(inv.token, 10, 6)}
+                  </span>
+                </td>
+                <td>
+                  <RevocableStatusBadge revoked={Boolean(inv.revoked_at)} />
+                </td>
+                <td data-label="Uses" className={cx(navStyles, 'is-num')} translate="no">
+                  {inv.uses.toLocaleString('en-US')}
+                </td>
+                <td data-label="Expires" className={cx(navStyles, 'admin-date-cell')} translate="no">
+                  {inv.expires_at ? (
+                    <time dateTime={inv.expires_at} title={inv.expires_at}>
+                      {formatTabularIsoDate(inv.expires_at, false)}
+                    </time>
+                  ) : (
+                    'No expiry'
                   )}
-                >
-                  <td className={cx(navStyles, 'admin-primary-cell')}>
-                    <span className={cx(navStyles, 'admin-primary-name')}>{inv.label}</span>
-                    <span className={cx(navStyles, 'admin-cell-sub')} translate="no" title={inv.token}>
-                      {middleTruncateIdentifier(inv.token, 10, 6)}
-                    </span>
-                  </td>
-                  <td>
-                    {inv.revoked_at ? (
-                      <span
-                        className={joinClasses(
-                          cx(wikiChromeStyles, 'wiki-badge wiki-badge-conflict'),
-                          cx(navStyles, 'admin-nowrap-chip')
-                        )}
-                      >
-                        Revoked
-                      </span>
+                </td>
+                <td className={cx(navStyles, 'is-actions')}>
+                  {!inv.revoked_at &&
+                    (confirmingRevoke ? (
+                      <AdminConfirmStack
+                        consequence="Immediately blocks archive access for anyone using this invite link."
+                        confirmLabel="Confirm Revoke"
+                        disabled={busyKey !== null}
+                        onConfirm={() => {
+                          void onRevokeInvite(inv.token);
+                        }}
+                        onCancel={() => {
+                          onSetPendingConfirm(null);
+                        }}
+                      />
                     ) : (
-                      <span
-                        className={joinClasses(
-                          cx(wikiChromeStyles, 'wiki-badge wiki-badge-cited'),
-                          cx(navStyles, 'admin-nowrap-chip')
+                      <div className={cx(navStyles, 'admin-action-cluster')}>
+                        {canUseNativeShare() && (
+                          <button
+                            type="button"
+                            className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
+                            onClick={() => {
+                              void triggerNativeShare({
+                                title: inv.label,
+                                url: buildInviteUrl(inv.token),
+                              });
+                            }}
+                          >
+                            Share
+                          </button>
                         )}
-                      >
-                        Active
-                      </span>
-                    )}
-                  </td>
-                  <td data-label="Uses" className={cx(navStyles, 'is-num')} translate="no">
-                    {inv.uses.toLocaleString('en-US')}
-                  </td>
-                  <td data-label="Expires" className={cx(navStyles, 'admin-date-cell')} translate="no">
-                    {inv.expires_at ? (
-                      <time dateTime={inv.expires_at} title={inv.expires_at}>
-                        {formatTabularIsoDate(inv.expires_at, false)}
-                      </time>
-                    ) : (
-                      'No expiry'
-                    )}
-                  </td>
-                  <td className={cx(navStyles, 'is-actions')}>
-                    {!inv.revoked_at &&
-                      (confirmingRevoke ? (
-                        <div className={cx(navStyles, 'admin-confirm-stack')}>
-                          <span className={cx(navStyles, 'admin-confirm-consequence')}>
-                            Immediately blocks archive access for anyone using this invite link.
-                          </span>
-                          <div className={cx(navStyles, 'admin-action-cluster')}>
-                            <button
-                              type="button"
-                              className={joinClasses(
-                                cx(controlStyles, 'pill-btn'),
-                                cx(wikiFormStyles, 'wiki-danger-btn')
-                              )}
-                              disabled={busyKey !== null}
-                              onClick={() => {
-                                void onRevokeInvite(inv.token);
-                              }}
-                            >
-                              Confirm Revoke
-                            </button>
-                            <button
-                              type="button"
-                              className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                              disabled={busyKey !== null}
-                              onClick={() => {
-                                onSetPendingConfirm(null);
-                              }}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className={cx(navStyles, 'admin-action-cluster')}>
-                          {canUseNativeShare() && (
-                            <button
-                              type="button"
-                              className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
-                              onClick={() => {
-                                void triggerNativeShare({
-                                  title: inv.label,
-                                  url: buildInviteUrl(inv.token),
-                                });
-                              }}
-                            >
-                              Share
-                            </button>
+                        <button
+                          type="button"
+                          className={joinClasses(
+                            cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm'),
+                            cx(navStyles, 'admin-copy-btn')
                           )}
-                          <button
-                            type="button"
-                            className={joinClasses(
-                              cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm'),
-                              cx(navStyles, 'admin-copy-btn')
-                            )}
-                            onClick={() => {
-                              onCopyText(copyId, buildInviteUrl(inv.token));
-                            }}
-                          >
-                            <CopyStateIcon copied={isCopied} />
-                            <span>{isCopied ? 'Copied' : 'Copy Link'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className={joinClasses(
-                              cx(controlStyles, 'pill-btn'),
-                              cx(wikiFormStyles, 'wiki-danger-btn')
-                            )}
-                            disabled={busyKey !== null}
-                            onClick={() => {
-                              onSetPendingConfirm({ kind: 'revoke_invite', token: inv.token });
-                            }}
-                          >
-                            {isRowBusy ? 'Revoking…' : 'Revoke'}
-                          </button>
-                        </div>
-                      ))}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                          onClick={() => {
+                            onCopyText(copyId, buildInviteUrl(inv.token));
+                          }}
+                        >
+                          <CopyStateIcon copied={isCopied} />
+                          <span>{isCopied ? 'Copied' : 'Copy Link'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={joinClasses(
+                            cx(controlStyles, 'pill-btn'),
+                            cx(wikiFormStyles, 'wiki-danger-btn')
+                          )}
+                          disabled={busyKey !== null}
+                          onClick={() => {
+                            onSetPendingConfirm({ kind: 'revoke_invite', token: inv.token });
+                          }}
+                        >
+                          {isRowBusy ? 'Revoking…' : 'Revoke'}
+                        </button>
+                      </div>
+                    ))}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </AdminTableRegion>
     )}
   </section>
 );
