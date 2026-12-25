@@ -9,6 +9,7 @@ import {
 import type { ServerPrivacyDisclosure } from '../documentContributions.js';
 import type { HttpRouteHandler } from '../httpPrimitives.js';
 import {
+  loadCachedReadingsBundleForOg,
   type OgEntityStore,
   resolveSafeReadingDocumentForOg,
   sanitizeOgReadingPage,
@@ -116,11 +117,13 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
 
   const cacheControl = isPrivateModeNonSite ? PRIVATE_OG_CACHE_CONTROL : PUBLIC_OG_CACHE_CONTROL;
   let canUseSharedCache = !isPrivateModeNonSite && Boolean(ogImageCache);
-  const effectiveRefYear = siteConfig.privacy.referenceYear ?? options.clock?.currentYear();
+  const effectiveRefYear =
+    siteConfig.privacy.referenceYear ?? options.clock?.currentYear() ?? new Date().getUTCFullYear();
 
   let cacheKey: string | null = null;
   let cacheParsed: ParsedDynamicOgPath = parsed;
   let checkedSharedCache = false;
+  let readingsVersion: string | undefined;
   if (parsed.kind === 'media' && prefetched.media === undefined) {
     const resolvedMedia = await resolveSafeMediaForOg({
       itemId: parsed.id,
@@ -158,35 +161,57 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       const readId = sanitizeOgReadingSourceId(rawRead);
       const readPage = readId ? sanitizeOgReadingPage(effectiveSearchParams?.get('page')) : undefined;
 
-      // Cache-first read for versioned stores (`headRev > 0`): avoids fetching readings.json or
-      // querying D1 entity tables on warm public OG card hits while privacy-scoping the key by
-      // `headRev`, `siteConfig.privacy`, and `effectiveRefYear`.
-      if (readId && canUseSharedCache && ogImageCache && repository.getHeadRevisionId) {
-        const headRev = await repository.getHeadRevisionId();
-        if (headRev > 0) {
-          cacheKey = buildOgCacheKey({
-            parsed: cacheParsed,
-            headRev,
-            siteConfig,
-            effectiveSearchParams,
-            referenceYear: effectiveRefYear,
-          });
-          checkedSharedCache = true;
-          const cached = await tryReadOgImageCache(ogImageCache, cacheKey, waitUntil);
-          if (cached) {
-            return buildPngResponse({
-              bytes: cached,
-              headOnly,
-              isSecure,
-              cacheControl,
-              cacheHeader: 'hit',
-            });
-          }
-        }
-      }
+      if (!readId) {
+        prefetched = { ...prefetched, readingDocument: null };
+        canUseSharedCache = false;
+      } else {
+        // Load/revalidate the isolate-cached readings.json bundle before reading R2 so static
+        // readings.json takedowns or updates immediately bust R2 even when D1 headRev is unchanged,
+        // while keeping zero D1 entity queries and zero JSON/Zod re-parsing on warm hits.
+        const loadedReadings = await loadCachedReadingsBundleForOg({ assetHandler, origin });
+        const rawDoc = loadedReadings?.bundle.documents[readId];
+        const rawPage =
+          rawDoc && rawDoc.pages.length > 0
+            ? readPage !== undefined
+              ? (rawDoc.pages.find((entry) => entry.page === readPage) ?? null)
+              : (rawDoc.pages[0] ?? null)
+            : null;
 
-      const resolvedReading = readId
-        ? await resolveSafeReadingDocumentForOg({
+        if (!loadedReadings || !rawDoc || !rawPage) {
+          prefetched = { ...prefetched, readingDocument: null };
+          canUseSharedCache = false;
+        } else {
+          readingsVersion = loadedReadings.versionHash;
+
+          // Cache-first read for versioned stores (`headRev > 0`): avoids D1 entity queries on
+          // warm public OG card hits while privacy-scoping the key by `headRev`, `readingsVersion`,
+          // `siteConfig.privacy`, and `effectiveRefYear`.
+          if (canUseSharedCache && ogImageCache && repository.getHeadRevisionId) {
+            const headRev = await repository.getHeadRevisionId();
+            if (headRev > 0) {
+              cacheKey = buildOgCacheKey({
+                parsed: cacheParsed,
+                headRev,
+                siteConfig,
+                effectiveSearchParams,
+                referenceYear: effectiveRefYear,
+                readingsVersion,
+              });
+              checkedSharedCache = true;
+              const cached = await tryReadOgImageCache(ogImageCache, cacheKey, waitUntil);
+              if (cached) {
+                return buildPngResponse({
+                  bytes: cached,
+                  headOnly,
+                  isSecure,
+                  cacheControl,
+                  cacheHeader: 'hit',
+                });
+              }
+            }
+          }
+
+          const resolvedReading = await resolveSafeReadingDocumentForOg({
             sourceId: readId,
             page: readPage,
             assetHandler,
@@ -194,14 +219,16 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
             entityStore: repository,
             siteConfig,
             referenceYear: effectiveRefYear,
-          })
-        : { status: 'missing' as const };
-      if (resolvedReading.status === 'ok') {
-        prefetched = { ...prefetched, readingDocument: resolvedReading.document };
-      } else {
-        // Skip shared cache writes when a requested `?read=` ID is missing or redacted.
-        prefetched = { ...prefetched, readingDocument: null };
-        canUseSharedCache = false;
+            preloadedReadings: loadedReadings,
+          });
+          if (resolvedReading.status === 'ok') {
+            prefetched = { ...prefetched, readingDocument: resolvedReading.document };
+          } else {
+            // Skip shared cache writes when a requested `?read=` ID is missing or redacted.
+            prefetched = { ...prefetched, readingDocument: null };
+            canUseSharedCache = false;
+          }
+        }
       }
     }
   }
@@ -213,6 +240,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       siteConfig,
       effectiveSearchParams,
       referenceYear: effectiveRefYear,
+      readingsVersion,
     });
     const cached = await tryReadOgImageCache(ogImageCache, cacheKey, waitUntil);
     if (cached) {

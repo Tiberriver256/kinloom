@@ -1507,18 +1507,16 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       };
     };
 
+    const mappedEventIdChunks = uniqueMappedEventIds.length > 0 ? chunkJsonArray(uniqueMappedEventIds) : [];
+
     const buildIndexedStatements = (includeMeta: boolean): D1PreparedStatement[] => {
       const stmts: D1PreparedStatement[] = [
         prepareD1Statement(this.db, READING_SOURCE_LINKS_LOOKUP_SQL).bind(sourceId),
         prepareD1Statement(this.db, READING_SOURCE_LINKS_MALFORMED_EVENT_SQL),
         prepareD1Statement(this.db, HEAD_REV_SQL),
       ];
-      if (uniqueMappedEventIds.length > 0) {
-        stmts.push(
-          prepareD1Statement(this.db, READING_SOURCE_LINKS_MAPPED_EVENTS_SQL).bind(
-            JSON.stringify(uniqueMappedEventIds)
-          )
-        );
+      for (const chunkJson of mappedEventIdChunks) {
+        stmts.push(prepareD1Statement(this.db, READING_SOURCE_LINKS_MAPPED_EVENTS_SQL).bind(chunkJson));
       }
       if (includeMeta) {
         stmts.push(prepareD1Statement(this.db, READING_SOURCE_LINKS_META_SQL));
@@ -1526,14 +1524,16 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       return stmts;
     };
 
+    const collectMappedRows = (results: readonly { readonly results: unknown[] }[]): unknown[] =>
+      results.slice(3, 3 + mappedEventIdChunks.length).flatMap((res) => res.results);
+
     if (readingLinksCap === true) {
       readingSourceLinksUnavailableUntilMs.delete(this.db);
       const results = await this.db.batch(buildIndexedStatements(false));
-      const mappedRes = uniqueMappedEventIds.length > 0 ? results[3] : undefined;
       return mapBatchToResult(
         results[0]?.results ?? [],
         results[1]?.results ?? [],
-        mappedRes?.results ?? [],
+        collectMappedRows(results),
         results[2]?.results[0]
       );
     }
@@ -1544,8 +1544,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
 
     try {
       const results = await this.db.batch(buildIndexedStatements(true));
-      const mappedRes = uniqueMappedEventIds.length > 0 ? results[3] : undefined;
-      const metaRes = uniqueMappedEventIds.length > 0 ? results[4] : results[3];
+      const metaRes = results[3 + mappedEventIdChunks.length];
       const meta = parseReadingSourceLinksMetaRow(metaRes?.results[0] ?? null);
       if (meta?.backfillComplete) {
         readingSourceLinksUnavailableUntilMs.delete(this.db);
@@ -1555,7 +1554,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         return mapBatchToResult(
           results[0]?.results ?? [],
           results[1]?.results ?? [],
-          mappedRes?.results ?? [],
+          collectMappedRows(results),
           results[2]?.results[0]
         );
       }

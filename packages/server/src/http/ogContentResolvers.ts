@@ -30,6 +30,7 @@ import {
   storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { compileLivingNamePatternFromStore } from '../services/livingPrivacy.js';
+import { fnv1aHex64 } from '../services/ogImageHelpers.js';
 import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent } from './pluginLifecycle.js';
 
 const MAX_OG_QUERY_PARAM_LENGTH = 128;
@@ -205,9 +206,13 @@ export type ResolvedSafeStoryOg =
   | { readonly status: 'redacted' }
   | { readonly status: 'ok'; readonly story: OgStoryMetadataInput };
 
-interface CachedReadingsBundleEntry {
+export interface LoadedReadingsBundleForOg {
   readonly bundle: ReadingsBundle;
   readonly eventIdsBySourceId: ReadonlyMap<string, readonly string[]>;
+  readonly versionHash: string;
+}
+
+interface CachedReadingsBundleEntry extends LoadedReadingsBundleForOg {
   readonly etag: string | null;
   readonly lastModified: string | null;
   readonly expiresAtMs: number | null;
@@ -265,13 +270,10 @@ function deleteCachedReadingsBundleEntry(assetHandler: AssetHandler, origin: str
   readingsBundleOgCaches.get(assetHandler)?.delete(origin);
 }
 
-async function loadCachedReadingsBundleForOg(params: {
+export async function loadCachedReadingsBundleForOg(params: {
   readonly assetHandler?: AssetHandler | undefined;
   readonly origin: string;
-}): Promise<{
-  readonly bundle: ReadingsBundle;
-  readonly eventIdsBySourceId: ReadonlyMap<string, readonly string[]>;
-} | null> {
+}): Promise<LoadedReadingsBundleForOg | null> {
   const { assetHandler, origin } = params;
   if (!assetHandler) {
     return null;
@@ -281,7 +283,11 @@ async function loadCachedReadingsBundleForOg(params: {
   if (cached) {
     const hasValidator = cached.etag !== null || cached.lastModified !== null;
     if (!hasValidator && cached.expiresAtMs !== null && Date.now() < cached.expiresAtMs) {
-      return { bundle: cached.bundle, eventIdsBySourceId: cached.eventIdsBySourceId };
+      return {
+        bundle: cached.bundle,
+        eventIdsBySourceId: cached.eventIdsBySourceId,
+        versionHash: cached.versionHash,
+      };
     }
   }
 
@@ -299,7 +305,11 @@ async function loadCachedReadingsBundleForOg(params: {
     );
     if (response.status === 304 && cached) {
       await response.body?.cancel().catch(() => undefined);
-      return { bundle: cached.bundle, eventIdsBySourceId: cached.eventIdsBySourceId };
+      return {
+        bundle: cached.bundle,
+        eventIdsBySourceId: cached.eventIdsBySourceId,
+        versionHash: cached.versionHash,
+      };
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
@@ -317,10 +327,15 @@ async function loadCachedReadingsBundleForOg(params: {
           cached.lastModified === responseLastModified))
     ) {
       await response.body?.cancel().catch(() => undefined);
-      return { bundle: cached.bundle, eventIdsBySourceId: cached.eventIdsBySourceId };
+      return {
+        bundle: cached.bundle,
+        eventIdsBySourceId: cached.eventIdsBySourceId,
+        versionHash: cached.versionHash,
+      };
     }
 
-    const raw: unknown = await response.json();
+    const rawText = await response.text();
+    const raw: unknown = JSON.parse(rawText);
     const parsed = ReadingsBundleSchema.safeParse(raw);
     if (!parsed.success) {
       deleteCachedReadingsBundleEntry(assetHandler, origin);
@@ -328,15 +343,17 @@ async function loadCachedReadingsBundleForOg(params: {
     }
 
     const eventIdsBySourceId = buildEventIdsBySourceId(parsed.data);
+    const versionHash = fnv1aHex64(rawText);
     const hasValidator = responseEtag !== null || responseLastModified !== null;
     setCachedReadingsBundleEntry(assetHandler, origin, {
       bundle: parsed.data,
       eventIdsBySourceId,
+      versionHash,
       etag: responseEtag,
       lastModified: responseLastModified,
       expiresAtMs: hasValidator ? null : Date.now() + READINGS_BUNDLE_FALLBACK_TTL_MS,
     });
-    return { bundle: parsed.data, eventIdsBySourceId };
+    return { bundle: parsed.data, eventIdsBySourceId, versionHash };
   } catch {
     return null;
   }
@@ -375,14 +392,16 @@ export async function resolveSafeReadingDocumentForOg(params: {
   readonly entityStore: OgEntityStore;
   readonly siteConfig: KinloomSiteConfig;
   readonly referenceYear?: number | undefined;
+  readonly preloadedReadings?: LoadedReadingsBundleForOg | undefined;
 }): Promise<ResolvedSafeReadingOg> {
-  const { sourceId, page, assetHandler, origin, entityStore, siteConfig, referenceYear } = params;
+  const { sourceId, page, assetHandler, origin, entityStore, siteConfig, referenceYear, preloadedReadings } =
+    params;
   const safeSourceId = sanitizeOgReadingSourceId(sourceId);
   if (!safeSourceId) {
     return { status: 'missing' };
   }
 
-  const loadedReadings = await loadCachedReadingsBundleForOg({ assetHandler, origin });
+  const loadedReadings = preloadedReadings ?? (await loadCachedReadingsBundleForOg({ assetHandler, origin }));
   if (!loadedReadings) {
     return { status: 'missing' };
   }

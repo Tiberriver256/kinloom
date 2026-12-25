@@ -931,4 +931,246 @@ privacy:
     });
     expect(result.status).toBe('redacted');
   });
+
+  it('busts R2 OG cache on readings.json takedowns or living-event mapping updates without bumping D1 headRev', async () => {
+    const cacheStore = new Map<string, Uint8Array>();
+    const cacheGet = vi.fn(async (key: string) => cacheStore.get(key) ?? null);
+    const cachePut = vi.fn(async (key: string, bytes: Uint8Array) => {
+      cacheStore.set(key, bytes);
+    });
+    const ogImageCache = { get: cacheGet, put: cachePut };
+
+    let currentEtag = '"readings-deploy-1"';
+    let currentBundle: ReadingsBundle = SAMPLE_READINGS;
+    const assetFetch = vi.fn(async (request: Request) => {
+      const url = new URL(request.url);
+      if (url.pathname === '/data/readings.json') {
+        if (request.headers.get('if-none-match') === currentEtag) {
+          return new Response(null, { status: 304, headers: { etag: currentEtag } });
+        }
+        return new Response(JSON.stringify(currentBundle), {
+          status: 200,
+          headers: { 'content-type': 'application/json', etag: currentEtag },
+        });
+      }
+      if (url.pathname.startsWith('/media/scan-')) {
+        return new Response(TINY_PNG_BYTES, {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+    const assetHandler = { fetch: assetFetch };
+
+    const baseStore = createMockEntityStore();
+    const getLivingSpy = vi.fn(() => baseStore.getLivingPersonIds!());
+    const loadTargetedSpy = vi.fn(async (_sourceId: string, mappedEventIds?: readonly string[]) => {
+      if (mappedEventIds?.includes('evt_living_birth')) {
+        return {
+          head_revision_id: asRevisionId(7),
+          entities: [
+            {
+              entity_type: 'event' as const,
+              entity_id: 'evt_living_birth',
+              slug: null,
+              deleted_at: null,
+              current_revision_id: asRevisionId(1),
+              has_primary_source: false,
+              updated_at: '2026-01-01T00:00:00Z',
+              data: {
+                id: 'evt_living_birth',
+                title: 'Birth',
+                scope: 'family',
+                event_kind: 'point_event',
+                edtf_date: '1995-05-01',
+                place_id: null,
+                summary: '',
+                participants: [{ person_id: 'person_living', role: 'subject' }],
+                sources: [{ source_id: 'src_living_linked', confidence: 'high' }],
+              },
+            },
+          ],
+          has_malformed_active_event: false,
+        };
+      }
+      return {
+        head_revision_id: asRevisionId(7),
+        entities: [],
+        has_malformed_active_event: false,
+      };
+    });
+    const versionedStore: OgEntityStore = {
+      ...baseStore,
+      // headRev stays constant at 7 across all static readings.json redeploys
+      getHeadRevisionId: async () => asRevisionId(7),
+      getLivingPersonIds: getLivingSpy,
+      loadReadingSourceLinkedEntities: loadTargetedSpy,
+    };
+
+    const capturedSvgs: string[] = [];
+    const rasterizeSpy = vi.fn(async (svg: string) => {
+      capturedSvgs.push(svg);
+      return TINY_PNG_BYTES;
+    });
+    const rasterizer = { rasterizeSvgToPng: rasterizeSpy };
+
+    const safeParseSpy = vi.spyOn(ReadingsBundleSchema, 'safeParse');
+    try {
+      // 1. Cold miss populates R2 cache for deploy 1
+      const missRes = await handleDynamicOgRequest({
+        pathname: '/og/evidence.png',
+        searchParams: new URLSearchParams('read=src_census_1850&page=1'),
+        headOnly: false,
+        isSecure: true,
+        mode: 'public',
+        origin: 'https://archive.example.com',
+        siteConfig: TEST_SITE_CONFIG,
+        repository: versionedStore,
+        assetHandler,
+        ogImageCache,
+        ogImageRasterizer: rasterizer,
+      });
+      expect(missRes?.status).toBe(200);
+      expect(missRes?.headers.get('x-kinloom-og-cache')).toBe('miss');
+      expect(cachePut).toHaveBeenCalledTimes(1);
+      expect(safeParseSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Warm hit with matching ETag (304): zero safeParse, zero D1 entity queries, zero rasterization
+      getLivingSpy.mockClear();
+      loadTargetedSpy.mockClear();
+      rasterizeSpy.mockClear();
+      safeParseSpy.mockClear();
+      const warmHitRes = await handleDynamicOgRequest({
+        pathname: '/og/evidence.png',
+        searchParams: new URLSearchParams('read=src_census_1850&page=1'),
+        headOnly: false,
+        isSecure: true,
+        mode: 'public',
+        origin: 'https://archive.example.com',
+        siteConfig: TEST_SITE_CONFIG,
+        repository: versionedStore,
+        assetHandler,
+        ogImageCache,
+        ogImageRasterizer: rasterizer,
+      });
+      expect(warmHitRes?.status).toBe(200);
+      expect(warmHitRes?.headers.get('x-kinloom-og-cache')).toBe('hit');
+      expect(safeParseSpy).not.toHaveBeenCalled();
+      expect(getLivingSpy).not.toHaveBeenCalled();
+      expect(loadTargetedSpy).not.toHaveBeenCalled();
+      expect(rasterizeSpy).not.toHaveBeenCalled();
+
+      // 3. Redeploy readings.json mapping a living person's event to src_census_1850 (same headRev = 7)
+      currentEtag = '"readings-deploy-2"';
+      currentBundle = {
+        ...SAMPLE_READINGS,
+        event_page_map: {
+          ...SAMPLE_READINGS.event_page_map,
+          evt_living_birth: {
+            src_living_linked: 1,
+            src_census_1850: 1,
+          },
+        },
+      };
+      cachePut.mockClear();
+      capturedSvgs.length = 0;
+      const livingMappedRes = await handleDynamicOgRequest({
+        pathname: '/og/evidence.png',
+        searchParams: new URLSearchParams('read=src_census_1850&page=1'),
+        headOnly: false,
+        isSecure: true,
+        mode: 'public',
+        origin: 'https://archive.example.com',
+        siteConfig: TEST_SITE_CONFIG,
+        repository: versionedStore,
+        assetHandler,
+        ogImageCache,
+        ogImageRasterizer: rasterizer,
+      });
+      expect(livingMappedRes?.status).toBe(200);
+      expect(livingMappedRes?.headers.get('x-kinloom-og-cache')).toBe('bypass');
+      expect(cachePut).not.toHaveBeenCalled();
+      expect(capturedSvgs[0]).not.toContain('1850 U.S. Federal');
+
+      // 4. Redeploy readings.json removing src_census_1850 completely (privacy takedown, same headRev = 7)
+      currentEtag = '"readings-deploy-3"';
+      const { src_census_1850: _removed, ...remainingDocs } = SAMPLE_READINGS.documents;
+      currentBundle = {
+        ...SAMPLE_READINGS,
+        documents: remainingDocs,
+      };
+      cacheGet.mockClear();
+      cachePut.mockClear();
+      capturedSvgs.length = 0;
+      const takedownRes = await handleDynamicOgRequest({
+        pathname: '/og/evidence.png',
+        searchParams: new URLSearchParams('read=src_census_1850&page=1'),
+        headOnly: false,
+        isSecure: true,
+        mode: 'public',
+        origin: 'https://archive.example.com',
+        siteConfig: TEST_SITE_CONFIG,
+        repository: versionedStore,
+        assetHandler,
+        ogImageCache,
+        ogImageRasterizer: rasterizer,
+      });
+      expect(takedownRes?.status).toBe(200);
+      expect(takedownRes?.headers.get('x-kinloom-og-cache')).toBe('bypass');
+      expect(cacheGet).not.toHaveBeenCalled();
+      expect(cachePut).not.toHaveBeenCalled();
+      expect(capturedSvgs[0]).not.toContain('1850 U.S. Federal');
+    } finally {
+      safeParseSpy.mockRestore();
+    }
+  });
+
+  it('defaults effectiveRefYear to current UTC year when both privacy.referenceYear and clock are omitted', async () => {
+    const configWithoutRefYear: KinloomSiteConfig = parseKinloomConfigYaml(`site:
+  title: Jones Family Archive
+  familyName: Jones
+  gedcomSourceName: JONES_ARCHIVE
+  canonicalUrl: https://archive.example.com
+brand:
+  dynamicOg: true
+privacy:
+  livingCutoffYears: 100
+`);
+    const capturedKeys: string[] = [];
+    const ogImageCache = {
+      async get(key: string) {
+        capturedKeys.push(key);
+        return null;
+      },
+      async put() {},
+    };
+    const baseStore = createMockEntityStore({ livingIds: [] });
+    const res = await handleDynamicOgRequest({
+      pathname: '/og/evidence.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      origin: 'https://archive.example.com',
+      siteConfig: configWithoutRefYear,
+      repository: {
+        ...baseStore,
+        getHeadRevisionId: async () => asRevisionId(3),
+      },
+      ogImageCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(res?.status).toBe(200);
+    const expectedKey = buildOgCacheKey({
+      parsed: { kind: 'evidence', ext: 'png' },
+      headRev: 3,
+      siteConfig: configWithoutRefYear,
+      referenceYear: new Date().getUTCFullYear(),
+    });
+    expect(capturedKeys[0]).toBe(expectedKey);
+  });
 });
