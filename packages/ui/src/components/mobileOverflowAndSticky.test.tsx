@@ -470,5 +470,45 @@ describe('WCAG 2.2 AA mobile touch targets, WCAG 1.4.12 text-spacing, and horizo
 
     const pronCss = readFileSync(resolve(UI_SRC, 'components/PronunciationBadge.module.css'), 'utf8');
     expect(pronCss).toContain('.pronunciation-badge:global(.is-compact) .pronunciation-play-btn');
+    const pronMobile = pronCss.slice(pronCss.lastIndexOf('@media (max-width: 768px)'));
+    const pronPrimaryRow = readCssBlock(pronMobile, '.pronunciation-primary-row {');
+    expect(pronPrimaryRow).toContain('flex-wrap: wrap;');
+    expect(pronPrimaryRow).not.toContain('flex-wrap: nowrap;');
+    const pronMobileGuide = readCssBlock(pronMobile, '.pronunciation-guide {');
+    expect(pronMobileGuide).toContain('white-space: normal;');
+    expect(pronMobileGuide).toContain('overflow: visible;');
+    expect(pronMobileGuide).toContain('overflow-wrap: break-word;');
+    expect(pronMobileGuide).not.toContain('text-overflow: ellipsis');
+    expect(pronMobileGuide).not.toContain('overflow: hidden');
+
+    const topBarCss = readFileSync(resolve(UI_SRC, 'components/ExplorerTopBar.module.css'), 'utf8');
+    const baseBrandLink = readCssBlock(topBarCss, '.brand-link {');
+    expect(baseBrandLink).toContain('white-space: normal;');
+    expect(baseBrandLink).toContain('overflow: visible;');
+    expect(baseBrandLink).toContain('overflow-wrap: break-word;');
+    expect(baseBrandLink).not.toContain('white-space: nowrap');
+
+    const compactDesktopTopBar = topBarCss.slice(
+      topBarCss.indexOf('@media (min-width: 1024px) and (max-width: 1380px)')
+    );
+    const compactBrandLink = readCssBlock(compactDesktopTopBar, '.brand-link {');
+    expect(compactBrandLink).toContain('overflow: visible;');
+    expect(compactBrandLink).toContain('white-space: normal;');
+    expect(compactBrandLink).not.toContain('text-overflow: ellipsis');
+    expect(compactBrandLink).not.toContain('overflow: hidden');
+
+    const mobileTopBar = topBarCss.slice(topBarCss.indexOf('@media (max-width: 1023px)'));
+    const mobileBrandLink = readCssBlock(mobileTopBar, '.brand-link {');
+    expect(mobileBrandLink).toContain('white-space: normal;');
+    expect(mobileBrandLink).toContain('overflow: visible;');
+    expect(mobileBrandLink).toContain('overflow-wrap: break-word;');
+    expect(mobileBrandLink).toContain('min-height: var(--control-height-touch);');
+    expect(mobileBrandLink).toContain('line-height: 1.25;');
+    expect(mobileBrandLink).not.toContain('line-height: 44px');
+    expect(mobileBrandLink).not.toContain('text-overflow: ellipsis');
+    expect(mobileBrandLink).not.toContain('overflow: hidden');
+
+    const topBarNavTsx = readFileSync(resolve(UI_SRC, 'components/topBar/TopBarPrimaryNav.tsx'), 'utf8');
+    expect(topBarNavTsx).not.toContain('title={siteTitle}');
   });
 });
