@@ -188,28 +188,526 @@ function findMatchingCloseTag(source, tagName, openTagEnd) {
   return -1;
 }
 
-function extractStaticAttr(attrsText, attrName) {
-  const doubleRe = new RegExp(`\\b${attrName}\\s*=\\s*"([^"]*)"`);
-  const mDouble = doubleRe.exec(attrsText);
-  if (mDouble) {
-    return mDouble[1];
+function stripOuterParens(text) {
+  let s = text.trim();
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let quote = null;
+    let wrapsEntire = true;
+    for (let i = 0; i < s.length; i += 1) {
+      const ch = s[i];
+      if (quote) {
+        if (ch === '\\') {
+          i += 1;
+          continue;
+        }
+        if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        quote = ch;
+        continue;
+      }
+      if (ch === '(') {
+        depth += 1;
+      } else if (ch === ')') {
+        depth -= 1;
+        if (depth === 0 && i < s.length - 1) {
+          wrapsEntire = false;
+          break;
+        }
+      }
+    }
+    if (!wrapsEntire || depth !== 0) {
+      break;
+    }
+    s = s.slice(1, -1).trim();
   }
-  const singleRe = new RegExp(`\\b${attrName}\\s*=\\s*'([^']*)'`);
-  const mSingle = singleRe.exec(attrsText);
-  if (mSingle) {
-    return mSingle[1];
-  }
-  const exprDoubleRe = new RegExp(`\\b${attrName}\\s*=\\s*\\{\\s*"([^"]*)"\\s*\\}`);
-  const mExprDouble = exprDoubleRe.exec(attrsText);
-  if (mExprDouble) {
-    return mExprDouble[1];
-  }
-  const exprSingleRe = new RegExp(`\\b${attrName}\\s*=\\s*\\{\\s*'([^']*)'\\s*\\}`);
-  const mExprSingle = exprSingleRe.exec(attrsText);
-  if (mExprSingle) {
-    return mExprSingle[1];
+  return s;
+}
+
+function decodeUnicodeEscape(raw, index) {
+  if (raw[index] === 'u' && index + 4 < raw.length) {
+    const hex = raw.slice(index + 1, index + 5);
+    if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+      return { char: String.fromCharCode(Number.parseInt(hex, 16)), advance: 5 };
+    }
   }
   return null;
+}
+
+function unescapeQuotedLiteral(raw, quote) {
+  let out = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === '\\' && i + 1 < raw.length) {
+      const unicode = decodeUnicodeEscape(raw, i + 1);
+      if (unicode) {
+        out += unicode.char;
+        i += unicode.advance;
+        continue;
+      }
+      const next = raw[i + 1];
+      if (next === 'n') {
+        out += '\n';
+      } else if (next === 'r') {
+        out += '\r';
+      } else if (next === 't') {
+        out += '\t';
+      } else if (next === quote || next === '\\') {
+        out += next;
+      } else {
+        out += next;
+      }
+      i += 1;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function extractSimpleQuotedLiteral(expr) {
+  const s = stripOuterParens(expr);
+  if (s.length < 2) {
+    return null;
+  }
+  const quote = s[0];
+  if ((quote !== '"' && quote !== "'") || s[s.length - 1] !== quote) {
+    return null;
+  }
+  for (let i = 1; i < s.length - 1; i += 1) {
+    const ch = s[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === quote) {
+      return null;
+    }
+  }
+  return unescapeQuotedLiteral(s.slice(1, -1), quote);
+}
+
+/**
+ * Splits a top-level ternary expression `cond ? consequent : alternate`
+ * while respecting nested quotes, template literals, parens, brackets, and braces.
+ */
+function splitTopLevelTernary(expr) {
+  const s = stripOuterParens(expr);
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let quote = null;
+  let questionIdx = -1;
+  let ternaryDepth = 0;
+
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (quote === '`' && ch === '$' && s[i + 1] === '{') {
+        // Advance past template interpolation `${ ... }`
+        let tplDepth = 1;
+        let innerQuote = null;
+        i += 2;
+        while (i < s.length && tplDepth > 0) {
+          const c = s[i];
+          if (innerQuote) {
+            if (c === '\\') {
+              i += 1;
+            } else if (c === innerQuote) {
+              innerQuote = null;
+            }
+          } else if (c === '"' || c === "'" || c === '`') {
+            innerQuote = c;
+          } else if (c === '{') {
+            tplDepth += 1;
+          } else if (c === '}') {
+            tplDepth -= 1;
+          }
+          i += 1;
+        }
+        i -= 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+      continue;
+    }
+    if (ch === '[') {
+      bracketDepth += 1;
+      continue;
+    }
+    if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+      continue;
+    }
+    if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+      continue;
+    }
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      if (ch === '?' && s[i + 1] !== '.' && s[i + 1] !== '?' && s[i - 1] !== '?') {
+        if (questionIdx === -1) {
+          questionIdx = i;
+        }
+        ternaryDepth += 1;
+      } else if (ch === ':' && questionIdx !== -1) {
+        ternaryDepth -= 1;
+        if (ternaryDepth === 0) {
+          return {
+            consequent: s.slice(questionIdx + 1, i).trim(),
+            alternate: s.slice(i + 1).trim(),
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+const MAX_BRANCH_COMBINATIONS = 16;
+
+function combineBranchLists(existing, addition) {
+  const out = [];
+  for (const a of existing) {
+    for (const b of addition) {
+      out.push(`${a}${b}`);
+      if (out.length >= MAX_BRANCH_COMBINATIONS) {
+        return out;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Extracts static text segments (and nested static/ternary interpolations)
+ * from a JS template literal `` `...` ``.
+ */
+function extractTemplateLiteralBranches(expr) {
+  const s = stripOuterParens(expr);
+  if (s.length < 2 || s[0] !== '`' || s[s.length - 1] !== '`') {
+    return null;
+  }
+
+  let branches = [''];
+  let i = 1;
+  const end = s.length - 1;
+
+  while (i < end) {
+    const ch = s[i];
+    if (ch === '\\' && i + 1 < end) {
+      const unicode = decodeUnicodeEscape(s, i + 1);
+      if (unicode) {
+        branches = branches.map((b) => `${b}${unicode.char}`);
+        i += unicode.advance + 1;
+        continue;
+      }
+      const next = s[i + 1];
+      const decoded = next === 'n' ? '\n' : next === 'r' ? '\r' : next === 't' ? '\t' : next;
+      branches = branches.map((b) => `${b}${decoded}`);
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      // Unescaped backtick before the end means this is not a single template literal
+      return null;
+    }
+    if (ch === '$' && s[i + 1] === '{') {
+      let depth = 1;
+      let innerQuote = null;
+      const exprStart = i + 2;
+      i += 2;
+      while (i < end && depth > 0) {
+        const c = s[i];
+        if (innerQuote) {
+          if (c === '\\') {
+            i += 2;
+            continue;
+          }
+          if (c === innerQuote) {
+            innerQuote = null;
+          }
+          i += 1;
+          continue;
+        }
+        if (c === '"' || c === "'" || c === '`') {
+          innerQuote = c;
+        } else if (c === '{') {
+          depth += 1;
+        } else if (c === '}') {
+          depth -= 1;
+        }
+        i += 1;
+      }
+      if (depth !== 0) {
+        return null;
+      }
+      const innerExpr = s.slice(exprStart, i - 1).trim();
+      const innerBranches = extractExpressionStringBranches(innerExpr);
+      if (innerBranches && innerBranches.length > 0) {
+        branches = combineBranchLists(branches, innerBranches);
+      } else {
+        // Dynamic interpolation: separate adjacent static segments with a space
+        branches = branches.map((b) => `${b} `);
+      }
+      continue;
+    }
+    branches = branches.map((b) => `${b}${ch}`);
+    i += 1;
+  }
+
+  return branches.map((b) => collapseWhitespace(b));
+}
+
+function splitTopLevelArgs(argsText) {
+  const args = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let quote = null;
+  let start = 0;
+
+  for (let i = 0; i < argsText.length; i += 1) {
+    const ch = argsText[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    } else if (ch === '[') {
+      bracketDepth += 1;
+    } else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+    } else if (ch === '{') {
+      braceDepth += 1;
+    } else if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+    } else if (ch === ',' && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      args.push(argsText.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = argsText.slice(start).trim();
+  if (tail.length > 0) {
+    args.push(tail);
+  }
+  return args;
+}
+
+/**
+ * Recognizes `buildAccessibleName(visible, context?, options?)` calls and
+ * extracts candidate accessible names when the first argument has static or
+ * ternary string branches. Returns `{ matched: true, branches }` where
+ * `branches` is `null` when the first argument is a dynamic identifier.
+ */
+function parseBuildAccessibleNameCall(expr) {
+  const s = stripOuterParens(expr);
+  if (!s.startsWith('buildAccessibleName(') || !s.endsWith(')')) {
+    return null;
+  }
+  const inner = s.slice('buildAccessibleName('.length, -1);
+  // Confirm the opening `(` of buildAccessibleName matches the final `)`
+  let depth = 1;
+  let quote = null;
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+    } else if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        return null;
+      }
+    }
+  }
+  if (depth !== 1) {
+    return null;
+  }
+
+  const args = splitTopLevelArgs(inner);
+  if (args.length === 0) {
+    return { matched: true, branches: null };
+  }
+  return { matched: true, branches: null };
+}
+
+function extractExpressionStringBranches(expr, { allowJsx = false, skipTags = new Set() } = {}) {
+  const s = stripOuterParens(expr);
+  if (s.length === 0) {
+    return null;
+  }
+
+  const buildCall = parseBuildAccessibleNameCall(s);
+  if (buildCall) {
+    return buildCall.branches;
+  }
+
+  const simpleQuoted = extractSimpleQuotedLiteral(s);
+  if (simpleQuoted !== null) {
+    return [simpleQuoted];
+  }
+
+  const templateBranches = extractTemplateLiteralBranches(s);
+  if (templateBranches !== null) {
+    return templateBranches;
+  }
+
+  const ternary = splitTopLevelTernary(s);
+  if (ternary) {
+    const left = extractExpressionStringBranches(ternary.consequent, { allowJsx, skipTags });
+    const right = extractExpressionStringBranches(ternary.alternate, { allowJsx, skipTags });
+    const merged = [];
+    if (left) {
+      merged.push(...left);
+    }
+    if (right) {
+      merged.push(...right);
+    }
+    return merged.length > 0 ? merged.slice(0, MAX_BRANCH_COMBINATIONS) : null;
+  }
+
+  if (allowJsx && s.startsWith('<')) {
+    const jsxBranches = extractVisibleTextCandidates(s, { skipTags });
+    return jsxBranches.length > 0 ? jsxBranches : null;
+  }
+
+  return null;
+}
+
+/**
+ * Finds the raw attribute value expression for `attrName` in a JSX opening tag's
+ * attributes text, handling `"..."`, `'...'`, and balanced `{ ... }`.
+ */
+function findAttrValue(attrsText, attrName) {
+  const attrRe = new RegExp(`(?:^|[\\s])${attrName}\\s*=\\s*`, 'g');
+  const match = attrRe.exec(attrsText);
+  if (!match) {
+    return null;
+  }
+  const valueStart = match.index + match[0].length;
+  if (valueStart >= attrsText.length) {
+    return null;
+  }
+  const first = attrsText[valueStart];
+  if (first === '"' || first === "'") {
+    let i = valueStart + 1;
+    while (i < attrsText.length) {
+      if (attrsText[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (attrsText[i] === first) {
+        return { kind: 'string', value: unescapeQuotedLiteral(attrsText.slice(valueStart + 1, i), first) };
+      }
+      i += 1;
+    }
+    return null;
+  }
+  if (first === '{') {
+    let depth = 1;
+    let quote = null;
+    let i = valueStart + 1;
+    while (i < attrsText.length && depth > 0) {
+      const ch = attrsText[i];
+      if (quote) {
+        if (ch === '\\') {
+          i += 2;
+          continue;
+        }
+        if (ch === quote) {
+          quote = null;
+        }
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        quote = ch;
+      } else if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+      }
+      i += 1;
+    }
+    if (depth !== 0) {
+      return null;
+    }
+    return { kind: 'expr', value: attrsText.slice(valueStart + 1, i - 1).trim() };
+  }
+  return null;
+}
+
+function extractStaticAttr(attrsText, attrName) {
+  const found = findAttrValue(attrsText, attrName);
+  if (!found) {
+    return null;
+  }
+  if (found.kind === 'string') {
+    return found.value;
+  }
+  const branches = extractExpressionStringBranches(found.value);
+  if (!branches || branches.length === 0) {
+    return null;
+  }
+  return branches.length === 1 ? branches[0] : branches;
+}
+
+function extractAttrBranches(attrsText, attrName) {
+  const result = extractStaticAttr(attrsText, attrName);
+  if (result === null) {
+    return null;
+  }
+  return Array.isArray(result) ? result : [result];
 }
 
 function isHiddenByAttributes(attrsText) {
@@ -220,21 +718,22 @@ function isHiddenByAttributes(attrsText) {
 }
 
 /**
- * Extracts static visible text inside a JSX fragment, skipping subtrees marked
- * `aria-hidden="true"` or `visually-hidden`, as well as `<select>`/`<option>`
+ * Extracts static visible text candidates inside a JSX fragment, including
+ * string/template branches from ternary JSX expressions, while skipping subtrees
+ * marked `aria-hidden="true"` or `visually-hidden`, as well as `<select>`/`<option>`
  * internals when inspecting a wrapping `<label>`.
  */
-function extractStaticVisibleText(innerJsx, { skipTags = new Set() } = {}) {
-  const parts = [];
+function extractVisibleTextCandidates(innerJsx, { skipTags = new Set() } = {}) {
+  let candidates = [''];
   let i = 0;
   const n = innerJsx.length;
 
   while (i < n) {
     const ch = innerJsx[i];
     if (ch === '{') {
-      // Skip JSX expressions; only static text is checked deterministically
       let depth = 1;
       let quote = null;
+      const exprStart = i + 1;
       i += 1;
       while (i < n && depth > 0) {
         const c = innerJsx[i];
@@ -257,6 +756,15 @@ function extractStaticVisibleText(innerJsx, { skipTags = new Set() } = {}) {
           depth -= 1;
         }
         i += 1;
+      }
+      const exprText = innerJsx.slice(exprStart, Math.max(exprStart, i - 1)).trim();
+      const exprBranches = extractExpressionStringBranches(exprText, { allowJsx: true, skipTags });
+      if (exprBranches && exprBranches.length > 0) {
+        const normalizedBranches = exprBranches.map((b) => normalizeText(b));
+        candidates = combineBranchLists(
+          candidates,
+          normalizedBranches.map((b) => (b.length > 0 ? ` ${b}` : ''))
+        );
       }
       continue;
     }
@@ -310,11 +818,69 @@ function extractStaticVisibleText(innerJsx, { skipTags = new Set() } = {}) {
     }
     const chunk = normalizeText(innerJsx.slice(start, i));
     if (chunk.length > 0) {
-      parts.push(chunk);
+      candidates = candidates.map((c) => (c.length > 0 ? `${c} ${chunk}` : chunk));
     }
   }
 
-  return collapseWhitespace(parts.join(' '));
+  const deduped = [];
+  const seen = new Set();
+  for (const c of candidates) {
+    const normalized = collapseWhitespace(c);
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      deduped.push(normalized);
+    }
+  }
+  return deduped;
+}
+
+function extractStaticVisibleText(innerJsx, options = {}) {
+  const candidates = extractVisibleTextCandidates(innerJsx, options);
+  return candidates.length <= 1 ? (candidates[0] ?? '') : candidates;
+}
+
+function findLabelMismatches(visibleCandidates, ariaCandidates) {
+  const mismatches = [];
+  const normalizedAria = ariaCandidates.map((a) => ({ raw: a, norm: normalizeText(a) }));
+
+  if (normalizedAria.length === 1) {
+    const aria = normalizedAria[0];
+    for (const visible of visibleCandidates) {
+      if (!compareNormalizedLabels(visible, aria.norm)) {
+        mismatches.push({ visibleText: visible, ariaLabel: aria.raw });
+      }
+    }
+    return mismatches;
+  }
+
+  if (visibleCandidates.length === 1) {
+    const visible = visibleCandidates[0];
+    for (const aria of normalizedAria) {
+      if (!compareNormalizedLabels(visible, aria.norm)) {
+        mismatches.push({ visibleText: visible, ariaLabel: aria.raw });
+      }
+    }
+    return mismatches;
+  }
+
+  if (visibleCandidates.length === normalizedAria.length) {
+    for (let idx = 0; idx < visibleCandidates.length; idx += 1) {
+      const visible = visibleCandidates[idx];
+      const aria = normalizedAria[idx];
+      if (!compareNormalizedLabels(visible, aria.norm)) {
+        mismatches.push({ visibleText: visible, ariaLabel: aria.raw });
+      }
+    }
+    return mismatches;
+  }
+
+  for (const visible of visibleCandidates) {
+    const matchedAny = normalizedAria.some((aria) => compareNormalizedLabels(visible, aria.norm));
+    if (!matchedAny) {
+      mismatches.push({ visibleText: visible, ariaLabel: normalizedAria[0].raw });
+    }
+  }
+  return mismatches;
 }
 
 export function scanSourceForLabelInNameViolations(source, filePath = '<input>') {
@@ -332,40 +898,44 @@ export function scanSourceForLabelInNameViolations(source, filePath = '<input>')
     const selfClosing = source[tagEnd - 1] === '/';
     const attrs = source.slice(startIndex + 1 + tagName.length, selfClosing ? tagEnd - 1 : tagEnd);
 
-    // Check 1: Interactive control with static aria-label and static visible text children
+    // Check 1: Interactive control with static/template/ternary aria-label and visible text children
     const roleAttr = extractStaticAttr(attrs, 'role');
     const isInteractive =
-      INTERACTIVE_TAGS.has(tagName) || (roleAttr !== null && INTERACTIVE_ROLES.has(roleAttr));
+      INTERACTIVE_TAGS.has(tagName) || (typeof roleAttr === 'string' && INTERACTIVE_ROLES.has(roleAttr));
     if (isInteractive && !selfClosing) {
-      const ariaLabel = extractStaticAttr(attrs, 'aria-label');
-      if (ariaLabel !== null) {
+      const ariaLabelCandidates = extractAttrBranches(attrs, 'aria-label');
+      if (ariaLabelCandidates !== null) {
         const closeStart = findMatchingCloseTag(source, tagName, tagEnd);
         if (closeStart !== -1) {
           const inner = source.slice(tagEnd + 1, closeStart);
-          const visibleText = extractStaticVisibleText(inner);
-          if (!compareNormalizedLabels(visibleText, normalizeText(ariaLabel))) {
+          const visibleResult = extractStaticVisibleText(inner);
+          const visibleCandidates = Array.isArray(visibleResult) ? visibleResult : [visibleResult];
+          for (const mismatch of findLabelMismatches(visibleCandidates, ariaLabelCandidates)) {
             violations.push({
               file: filePath,
               line: lineNumberAt(source, startIndex),
               kind: 'interactive-aria-label-mismatch',
               tag: tagName,
-              visibleText,
-              ariaLabel,
+              visibleText: mismatch.visibleText,
+              ariaLabel: mismatch.ariaLabel,
             });
           }
         }
       }
     }
 
-    // Check 2: Wrapping <label> containing a form control with a mismatched static aria-label
+    // Check 2: Wrapping <label> containing a form control with a mismatched aria-label
     if (tagName === 'label' && !selfClosing) {
       const closeStart = findMatchingCloseTag(source, 'label', tagEnd);
       if (closeStart !== -1) {
         const inner = source.slice(tagEnd + 1, closeStart);
-        const labelVisibleText = extractStaticVisibleText(inner, {
+        const labelVisibleResult = extractStaticVisibleText(inner, {
           skipTags: FORM_CONTROL_TAGS,
         });
-        if (hasMeaningfulVisibleWords(labelVisibleText)) {
+        const labelVisibleCandidates = Array.isArray(labelVisibleResult)
+          ? labelVisibleResult
+          : [labelVisibleResult];
+        if (labelVisibleCandidates.some((v) => hasMeaningfulVisibleWords(v))) {
           const controlRe = /<(input|select|textarea)(?=[\s/>])/g;
           let ctrlMatch;
           while ((ctrlMatch = controlRe.exec(inner)) !== null) {
@@ -379,19 +949,18 @@ export function scanSourceForLabelInNameViolations(source, filePath = '<input>')
               ctrlMatch.index + 1 + ctrlTag.length,
               ctrlSelfClosing ? ctrlEnd - 1 : ctrlEnd
             );
-            const ctrlAriaLabel = extractStaticAttr(ctrlAttrs, 'aria-label');
-            if (
-              ctrlAriaLabel !== null &&
-              !compareNormalizedLabels(labelVisibleText, normalizeText(ctrlAriaLabel))
-            ) {
-              violations.push({
-                file: filePath,
-                line: lineNumberAt(source, tagEnd + 1 + ctrlMatch.index),
-                kind: 'labeled-control-aria-label-mismatch',
-                tag: ctrlTag,
-                visibleText: labelVisibleText,
-                ariaLabel: ctrlAriaLabel,
-              });
+            const ctrlAriaCandidates = extractAttrBranches(ctrlAttrs, 'aria-label');
+            if (ctrlAriaCandidates !== null) {
+              for (const mismatch of findLabelMismatches(labelVisibleCandidates, ctrlAriaCandidates)) {
+                violations.push({
+                  file: filePath,
+                  line: lineNumberAt(source, tagEnd + 1 + ctrlMatch.index),
+                  kind: 'labeled-control-aria-label-mismatch',
+                  tag: ctrlTag,
+                  visibleText: mismatch.visibleText,
+                  ariaLabel: mismatch.ariaLabel,
+                });
+              }
             }
           }
         }
