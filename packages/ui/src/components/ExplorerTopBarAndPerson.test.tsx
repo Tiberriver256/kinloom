@@ -2054,6 +2054,62 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     expect(connectedLiving.isLiving).toBe(true);
     expect(connectedLiving.pageTitle).toBe(KINLOOM_VOCABULARY.kinship.heading);
     expect(connectedLiving.pageTitle).not.toContain('Sidney');
+
+    // /tree Fan Chart share context: deceased anchor, legacy view=fan, and living anchor/focus guards
+    const deceasedFan = resolveSharePageContext(
+      'page',
+      '/tree',
+      '?surface=fan&anchor=elias-alder',
+      connectedBySlug,
+      placesBySlug,
+      connectedById,
+      connectedBundle
+    );
+    expect(deceasedFan).toEqual({
+      targetPath: '/tree?surface=fan&anchor=elias-alder',
+      pageTitle: 'Elias Alder - Ancestor Fan Chart',
+      shareKind: 'tree',
+      isLiving: false,
+    });
+
+    const legacyFan = resolveSharePageContext(
+      'page',
+      '/tree',
+      '?view=fan&anchor=elias-alder',
+      connectedBySlug,
+      placesBySlug,
+      connectedById,
+      connectedBundle
+    );
+    expect(legacyFan.isLiving).toBe(false);
+    expect(legacyFan.pageTitle).toBe('Elias Alder - Ancestor Fan Chart');
+
+    const livingFan = resolveSharePageContext(
+      'page',
+      '/tree',
+      '?surface=fan&anchor=sidney-jones',
+      connectedBySlug,
+      placesBySlug,
+      connectedById,
+      connectedBundle
+    );
+    expect(livingFan.isLiving).toBe(true);
+    expect(livingFan.shareKind).toBe('tree');
+    expect(livingFan.pageTitle).toBe(KINLOOM_VOCABULARY.tree.fanPageTitleSuffix);
+    expect(livingFan.pageTitle).not.toContain('Sidney');
+
+    const livingFocusTree = resolveSharePageContext(
+      'page',
+      '/tree',
+      '?focus=sidney-jones',
+      connectedBySlug,
+      placesBySlug,
+      connectedById,
+      connectedBundle
+    );
+    expect(livingFocusTree.isLiving).toBe(true);
+    expect(livingFocusTree.shareKind).toBe('tree');
+    expect(livingFocusTree.pageTitle).toBeUndefined();
   });
 
   it('derives ExplorerTopBar share button label from archive privacy and invite capability', async () => {

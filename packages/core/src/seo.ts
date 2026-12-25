@@ -29,7 +29,13 @@ export type SeoRouteDescriptor =
   | { readonly kind: 'person'; readonly id?: string | undefined }
   | { readonly kind: 'place'; readonly id?: string | undefined }
   | { readonly kind: 'places' }
-  | { readonly kind: 'tree'; readonly focus?: string | undefined; readonly branch?: string | undefined }
+  | {
+      readonly kind: 'tree';
+      readonly surface?: 'fan' | undefined;
+      readonly anchor?: string | undefined;
+      readonly focus?: string | undefined;
+      readonly branch?: string | undefined;
+    }
   | {
       readonly kind: 'map';
       readonly person?: string | undefined;

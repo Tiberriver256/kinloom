@@ -18,7 +18,7 @@ import * as diagramLayoutMod from '../lib/tree/diagramLayout.js';
 import { buildSynthetic145PersonArchive } from '../lib/tree/largeMultiBranchTree.test.js';
 import * as vocabularyMod from '../lib/vocabulary.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
-import { TreePage } from './TreePage.js';
+import { resolveTreeShareMetadata, TreePage } from './TreePage.js';
 import treePageStyles from './TreePage.module.css';
 import { TreeZoomControls } from './tree/TreeZoomControls.js';
 import {
@@ -1925,5 +1925,73 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
     } finally {
       matchMediaSpy.mockRestore();
     }
+  });
+
+  it('computes Fan Chart share title and living-person guards in resolveTreeShareMetadata', () => {
+    const deceased = makePerson({
+      id: 'p_thomas',
+      slug: 'thomas-hale',
+      full_name: 'Thomas Hale',
+      is_living: false,
+      birth_year: 1790,
+      death_year: 1862,
+    });
+    const living = makePerson({
+      id: 'p_sidney',
+      slug: 'sidney-hale',
+      full_name: 'Sidney Hale',
+      is_living: true,
+      birth_year: 1990,
+      death_year: null,
+    });
+
+    expect(
+      resolveTreeShareMetadata({
+        surface: 'fan',
+        selectedPerson: null,
+        activeAnchorPerson: deceased,
+        fanFocalPerson: deceased,
+        activeBranchLabel: 'Hale',
+      })
+    ).toEqual({
+      isLiving: false,
+      pageTitle: 'Thomas Hale - Ancestor Fan Chart',
+    });
+
+    const livingAnchorMeta = resolveTreeShareMetadata({
+      surface: 'fan',
+      selectedPerson: null,
+      activeAnchorPerson: living,
+      fanFocalPerson: living,
+      activeBranchLabel: 'Hale',
+    });
+    expect(livingAnchorMeta.isLiving).toBe(true);
+    expect(livingAnchorMeta.pageTitle).toBe('Hale Ancestor Fan Chart');
+    expect(livingAnchorMeta.pageTitle).not.toContain('Sidney');
+
+    // Falls back to fanFocalPerson when activeAnchorPerson is null and still enforces living guard
+    const livingFocalMeta = resolveTreeShareMetadata({
+      surface: 'fan',
+      selectedPerson: null,
+      activeAnchorPerson: null,
+      fanFocalPerson: living,
+      activeBranchLabel: 'Hale',
+    });
+    expect(livingFocalMeta.isLiving).toBe(true);
+    expect(livingFocalMeta.pageTitle).not.toContain('Sidney');
+
+    // Standard diagram surface preserves Family Tree title
+    expect(
+      resolveTreeShareMetadata({
+        surface: 'diagram',
+        selectedPerson: deceased,
+        activeAnchorPerson: null,
+        fanFocalPerson: deceased,
+        activeBranchLabel: 'Hale',
+      })
+    ).toEqual({
+      isLiving: false,
+      pageTitle: 'Thomas Hale - Family Tree',
+    });
   });
 });

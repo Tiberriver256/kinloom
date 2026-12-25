@@ -36,6 +36,7 @@ import {
   sanitizeOgQueryValue,
   sanitizeOgReadingPage,
   sanitizeOgReadingSourceId,
+  sanitizeOgTreeSurface,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
 import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
@@ -53,6 +54,8 @@ export type OgPreviewTarget =
   | { readonly kind: 'place'; readonly id: string }
   | {
       readonly kind: 'tree';
+      readonly surface?: 'fan' | undefined;
+      readonly anchor?: string | undefined;
       readonly focus?: string | undefined;
       readonly branch?: string | undefined;
     }
@@ -107,6 +110,7 @@ export type ResolvedOgPreviewTarget =
       readonly person?: RawPerson;
       readonly place?: Place;
       readonly focusPerson?: RawPerson;
+      readonly anchorPerson?: RawPerson;
       readonly fromPerson?: RawPerson;
       readonly toPerson?: RawPerson;
       readonly kinship?: OgKinshipMetadataInput;
@@ -136,8 +140,10 @@ function extractCanonicalTargetQueryEntries(target: OgPreviewTarget): Array<read
   };
 
   if (target.kind === 'tree') {
+    push('anchor', sanitizeOgQueryValue(target.anchor));
     push('branch', sanitizeOgQueryValue(target.branch));
     push('focus', sanitizeOgQueryValue(target.focus));
+    push('surface', target.surface === 'fan' ? 'fan' : undefined);
   } else if (target.kind === 'map') {
     push('era', sanitizeOgQueryValue(target.era));
     push('person', sanitizeOgQueryValue(target.person));
@@ -450,26 +456,33 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
 
   if (clean === '/tree') {
+    const surface = sanitizeOgTreeSurface(searchParams?.get('surface'), searchParams?.get('view'));
+    const anchorParam = sanitizeOgQueryValue(searchParams?.get('anchor'));
     const focusParam = sanitizeOgQueryValue(searchParams?.get('focus'));
     const branch = sanitizeOgBranchValue(searchParams?.get('branch'), siteConfig);
-    let focusPerson: RawPerson | undefined;
-    if (focusParam) {
-      const lookedUp = await lookupActivePersonForOg(entityStore, focusParam);
-      if (lookedUp) {
-        if (isPersonLivingForOg(lookedUp, siteConfig, clock)) {
-          return { status: 'living' };
-        }
-        focusPerson = lookedUp;
-      }
+    const [lookedUpFocus, lookedUpAnchor] = await Promise.all([
+      focusParam ? lookupActivePersonForOg(entityStore, focusParam) : Promise.resolve(null),
+      anchorParam ? lookupActivePersonForOg(entityStore, anchorParam) : Promise.resolve(null),
+    ]);
+    if (
+      (lookedUpFocus && isPersonLivingForOg(lookedUpFocus, siteConfig, clock)) ||
+      (lookedUpAnchor && isPersonLivingForOg(lookedUpAnchor, siteConfig, clock))
+    ) {
+      return { status: 'living' };
     }
+    const focusPerson = lookedUpFocus ?? undefined;
+    const anchorPerson = lookedUpAnchor ?? undefined;
     return {
       status: 'eligible',
       target: {
         kind: 'tree',
+        ...(surface ? { surface } : {}),
+        ...(anchorPerson ? { anchor: anchorPerson.id } : {}),
         ...(focusPerson ? { focus: focusPerson.id } : {}),
         ...(branch ? { branch } : {}),
       },
       ...(focusPerson ? { focusPerson } : {}),
+      ...(anchorPerson ? { anchorPerson } : {}),
     };
   }
 

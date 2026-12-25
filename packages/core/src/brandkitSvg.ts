@@ -910,6 +910,120 @@ export interface OgKinshipPortraitSlot {
   readonly portraitDataUri?: string | undefined;
 }
 
+export interface OgFanChartPanelOptions {
+  readonly initials?: string | undefined;
+  readonly portraitDataUri?: string | undefined;
+}
+
+function buildFanSectorPath(
+  cx: number,
+  cy: number,
+  rInner: number,
+  rOuter: number,
+  startDeg: number,
+  endDeg: number
+): string {
+  const startRad = (startDeg * Math.PI) / 180;
+  const endRad = (endDeg * Math.PI) / 180;
+  const largeArc = endDeg - startDeg > 180 ? 1 : 0;
+  const ox1 = cx + rOuter * Math.cos(startRad);
+  const oy1 = cy + rOuter * Math.sin(startRad);
+  const ox2 = cx + rOuter * Math.cos(endRad);
+  const oy2 = cy + rOuter * Math.sin(endRad);
+  const ix1 = cx + rInner * Math.cos(endRad);
+  const iy1 = cy + rInner * Math.sin(endRad);
+  const ix2 = cx + rInner * Math.cos(startRad);
+  const iy2 = cy + rInner * Math.sin(startRad);
+  return `M ${ox1.toFixed(1)} ${oy1.toFixed(1)} A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${ox2.toFixed(1)} ${oy2.toFixed(1)} L ${ix1.toFixed(1)} ${iy1.toFixed(1)} A ${rInner} ${rInner} 0 ${largeArc} 0 ${ix2.toFixed(1)} ${iy2.toFixed(1)} Z`;
+}
+
+function renderFanChartPanel(params: {
+  readonly fanChart: OgFanChartPanelOptions;
+  readonly isNavy: boolean;
+  readonly panelBg: string;
+  readonly cardBg: string;
+  readonly ruleColor: string;
+  readonly innerRuleColor: string;
+  readonly accent: string;
+  readonly treeInk: string;
+  readonly serifBoldFont: string;
+}): { readonly defs: string; readonly panel: string } {
+  const { fanChart, isNavy, panelBg, cardBg, ruleColor, innerRuleColor, accent, treeInk, serifBoldFont } =
+    params;
+  const effectiveAccent = isNavy ? deriveDarkModeFaviconAccent(accent, cardBg) : accent;
+  const medallionBg = isNavy ? '#22344F' : KINLOOM_BRAND_PALETTE.linen;
+  const sectorAltFill = isNavy ? '#253956' : KINLOOM_BRAND_PALETTE.linen;
+  const cx = OG_RIGHT_PANEL_X + 155;
+  const cy = 358;
+  const startSweepDeg = -195;
+  const totalSweepDeg = 210;
+
+  const rings: ReadonlyArray<{
+    readonly rInner: number;
+    readonly rOuter: number;
+    readonly count: number;
+    readonly gapDeg: number;
+    readonly highlightIndex: number;
+    readonly strokeOpacity: number;
+  }> = [
+    { rInner: 54, rOuter: 80, count: 2, gapDeg: 2.4, highlightIndex: 0, strokeOpacity: 0.72 },
+    { rInner: 84, rOuter: 107, count: 4, gapDeg: 1.8, highlightIndex: 1, strokeOpacity: 0.56 },
+    { rInner: 111, rOuter: 132, count: 8, gapDeg: 1.3, highlightIndex: 2, strokeOpacity: 0.42 },
+  ];
+
+  const sectorPaths: string[] = [];
+  for (const ring of rings) {
+    const step = totalSweepDeg / ring.count;
+    for (let i = 0; i < ring.count; i += 1) {
+      const segStart = startSweepDeg + i * step + ring.gapDeg / 2;
+      const segEnd = startSweepDeg + (i + 1) * step - ring.gapDeg / 2;
+      const d = buildFanSectorPath(cx, cy, ring.rInner, ring.rOuter, segStart, segEnd);
+      const isHighlighted = i === ring.highlightIndex;
+      const fill = isHighlighted ? effectiveAccent : i % 2 === 0 ? cardBg : sectorAltFill;
+      const fillOpacity = isHighlighted ? (isNavy ? '0.26' : '0.18') : '0.92';
+      const stroke = isHighlighted ? effectiveAccent : ruleColor;
+      const strokeWidth = isHighlighted ? '1.6' : '1.2';
+      sectorPaths.push(
+        `    <path d="${d}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${stroke}" stroke-opacity="${ring.strokeOpacity}" stroke-width="${strokeWidth}"/>`
+      );
+    }
+  }
+
+  const r = 44;
+  const clipR = 42;
+  const defs = fanChart.portraitDataUri
+    ? `  <defs>
+    <clipPath id="kl-fan-focal-clip">
+      <circle cx="${cx}" cy="${cy}" r="${clipR}"/>
+    </clipPath>
+  </defs>`
+    : '';
+
+  const initials = fanChart.initials?.trim().slice(0, 3).toUpperCase();
+  let focalMedallion: string;
+  if (fanChart.portraitDataUri) {
+    focalMedallion = `    <circle cx="${cx}" cy="${cy}" r="${r}" fill="${medallionBg}"/>
+    <image href="${escapeXml(fanChart.portraitDataUri)}" x="${cx - clipR}" y="${cy - clipR}" width="${clipR * 2}" height="${clipR * 2}" preserveAspectRatio="xMidYMin slice" clip-path="url(#kl-fan-focal-clip)"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${effectiveAccent}" stroke-width="3.5"/>`;
+  } else if (initials) {
+    focalMedallion = `    <circle cx="${cx}" cy="${cy}" r="${r}" fill="${medallionBg}" stroke="${effectiveAccent}" stroke-width="3.5"/>
+    <text x="${cx}" y="${cy + 11}" text-anchor="middle" fill="${effectiveAccent}" font-family="${serifBoldFont}" font-size="30" font-weight="700" letter-spacing="1.4">${escapeXml(initials)}</text>`;
+  } else {
+    focalMedallion = `    <circle cx="${cx}" cy="${cy}" r="${r}" fill="${medallionBg}" stroke="${effectiveAccent}" stroke-width="3"/>
+    <circle cx="${cx}" cy="${cy}" r="18" fill="none" stroke="${treeInk}" stroke-opacity="0.35" stroke-width="2"/>
+    <circle cx="${cx}" cy="${cy}" r="7" fill="${effectiveAccent}"/>`;
+  }
+
+  const panel = `  <rect x="${OG_RIGHT_PANEL_X}" y="92" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
+  <rect x="${OG_RIGHT_PANEL_X + 14}" y="106" width="282" height="418" rx="2" fill="none" stroke="${innerRuleColor}" stroke-width="1"/>
+  <g data-og-visual="fan-chart">
+${sectorPaths.join('\n')}
+${focalMedallion}
+  </g>`;
+
+  return { defs, panel };
+}
+
 function renderKinshipDualPortraitPanel(params: {
   readonly slots: readonly [OgKinshipPortraitSlot, OgKinshipPortraitSlot];
   readonly isNavy: boolean;
@@ -984,6 +1098,7 @@ export function renderOgCardSvg(options: {
   vignetteDataUri?: string;
   vignetteAlign?: 'top' | 'center';
   kinshipPortraits?: readonly [OgKinshipPortraitSlot, OgKinshipPortraitSlot];
+  fanChart?: OgFanChartPanelOptions;
 }): string {
   const { width, height } = KINLOOM_OG_DIMENSIONS;
   const surface: BrandSurface = options.surface ?? 'parchment';
@@ -1079,24 +1194,43 @@ export function renderOgCardSvg(options: {
       })
     : null;
 
+  const fanChartPanel =
+    !kinshipPanel && options.fanChart
+      ? renderFanChartPanel({
+          fanChart: options.fanChart,
+          isNavy,
+          panelBg,
+          cardBg,
+          ruleColor,
+          innerRuleColor,
+          accent,
+          treeInk,
+          serifBoldFont,
+        })
+      : null;
+
   const rightPanelDefs = kinshipPanel
     ? kinshipPanel.defs
-    : options.vignetteDataUri
-      ? `  <defs>
+    : fanChartPanel
+      ? fanChartPanel.defs
+      : options.vignetteDataUri
+        ? `  <defs>
     <clipPath id="kl-vignette-clip">
       <rect x="816" y="100" width="294" height="430" rx="2"/>
     </clipPath>
   </defs>`
-      : '';
+        : '';
 
   const vignetteAspectRatio = options.vignetteAlign === 'center' ? 'xMidYMid slice' : 'xMidYMin slice';
 
   const rightPanelSvg = kinshipPanel
     ? kinshipPanel.panel
-    : options.vignetteDataUri
-      ? `  <rect x="${OG_RIGHT_PANEL_X}" y="92" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
+    : fanChartPanel
+      ? fanChartPanel.panel
+      : options.vignetteDataUri
+        ? `  <rect x="${OG_RIGHT_PANEL_X}" y="92" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
   <image href="${escapeXml(options.vignetteDataUri)}" x="816" y="100" width="294" height="430" preserveAspectRatio="${vignetteAspectRatio}" clip-path="url(#kl-vignette-clip)"/>`
-      : `  <g transform="translate(${OG_RIGHT_PANEL_X}, 92)">
+        : `  <g transform="translate(${OG_RIGHT_PANEL_X}, 92)">
     <rect x="0" y="0" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
     <path d="M155 376 V300 M85 300 H225 M85 300 V220 M225 300 V220 M45 220 H125 M185 220 H265 M45 220 V140 M125 220 V140 M185 220 V140 M265 220 V140 M45 140 V82 M125 140 V82 M185 140 V82 M265 140 V82" stroke="${treeInk}" stroke-width="3" stroke-linecap="round" opacity="0.28"/>
     <path d="M155 376 V300 H85 V220 H125 V140" stroke="${accent}" stroke-width="4" stroke-linecap="round" opacity="0.88"/>

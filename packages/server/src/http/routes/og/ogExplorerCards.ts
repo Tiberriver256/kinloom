@@ -24,6 +24,7 @@ import {
   sanitizeOgQueryValue,
   sanitizeOgReadingPage,
   sanitizeOgReadingSourceId,
+  sanitizeOgTreeSurface,
   sanitizeOgYearValue,
 } from '../../ogContentResolvers.js';
 import { resolveKinshipOgSummary } from '../../ogKinshipResolver.js';
@@ -82,52 +83,161 @@ function formatOgBranchCardTitle(label: string): string {
 export async function renderTreeOgCardSvg(params: {
   siteConfig: KinloomSiteConfig;
   repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
   effectiveSearchParams?: URLSearchParams | undefined;
+  prefetchedFocusPerson?: RawPerson | null | undefined;
+  prefetchedAnchorPerson?: RawPerson | null | undefined;
   refYear?: number | undefined;
-}): Promise<string> {
-  const { siteConfig, repository, effectiveSearchParams, refYear } = params;
+}): Promise<ResolvedOgCardSvg> {
+  const {
+    siteConfig,
+    repository,
+    mediaStore,
+    effectiveSearchParams,
+    prefetchedFocusPerson,
+    prefetchedAnchorPerson,
+    refYear,
+  } = params;
   const spec = resolveBrandSpec(siteConfig);
   const defaultMetaLine = spec.metadataLine;
+  const surface = sanitizeOgTreeSurface(
+    effectiveSearchParams?.get('surface'),
+    effectiveSearchParams?.get('view')
+  );
+  const anchorParam = sanitizeOgQueryValue(effectiveSearchParams?.get('anchor'));
   const focusParam = sanitizeOgQueryValue(effectiveSearchParams?.get('focus'));
   const allowedBranch = resolveAllowedOgBranch(effectiveSearchParams?.get('branch'), siteConfig);
-  const focusPerson = focusParam ? await lookupOgPersonEntity(repository, focusParam) : null;
+  const [focusPerson, anchorPerson] = await Promise.all([
+    prefetchedFocusPerson !== undefined
+      ? Promise.resolve(prefetchedFocusPerson)
+      : focusParam
+        ? lookupOgPersonEntity(repository, focusParam)
+        : Promise.resolve(null),
+    prefetchedAnchorPerson !== undefined
+      ? Promise.resolve(prefetchedAnchorPerson)
+      : anchorParam
+        ? lookupOgPersonEntity(repository, anchorParam)
+        : Promise.resolve(null),
+  ]);
   const focusRedacted = Boolean(focusPerson && isOgPersonRedacted(focusPerson, siteConfig.privacy, refYear));
-  if (focusPerson && !focusRedacted) {
+  const anchorRedacted = Boolean(
+    anchorPerson && isOgPersonRedacted(anchorPerson, siteConfig.privacy, refYear)
+  );
+  const anyRedacted = focusRedacted || anchorRedacted;
+
+  if (surface === 'fan') {
+    const fanPerson = !anyRedacted ? (anchorPerson ?? focusPerson) : null;
+    if (fanPerson) {
+      const displayName = fanPerson.full_name.trim() || 'Historical Person';
+      const lifespan = formatDeceasedLifespan(fanPerson);
+      const subtitle = allowedBranch
+        ? `${lifespan} · ${allowedBranch.label} branch`
+        : `${lifespan} · Ancestor Fan Chart`;
+      const portraitDataUri = await resolvePersonPortraitVignetteDataUri(fanPerson, repository, mediaStore);
+      const initials = extractPersonMonogramInitials(displayName);
+      const baseCardOptions = {
+        kicker: `${spec.title} · Ancestor Fan Chart`,
+        title: displayName,
+        subtitle,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      };
+      return {
+        svg: renderOgCardSvg({
+          ...baseCardOptions,
+          fanChart: {
+            initials,
+            ...(portraitDataUri ? { portraitDataUri } : {}),
+          },
+        }),
+        renderSvgWithoutVignette: portraitDataUri
+          ? () =>
+              renderOgCardSvg({
+                ...baseCardOptions,
+                fanChart: { initials },
+              })
+          : null,
+      };
+    }
+
+    if (allowedBranch && !anyRedacted) {
+      return {
+        svg: renderOgCardSvg({
+          kicker: `${spec.title} · Ancestor Fan Chart`,
+          title: formatOgBranchCardTitle(allowedBranch.label),
+          subtitle: 'Concentric ancestral lineage and family pedigree',
+          metadataLine: defaultMetaLine,
+          footerCredit: spec.footerCredit,
+          surface: spec.surface,
+          accent: spec.accent,
+          fanChart: {},
+        }),
+        renderSvgWithoutVignette: null,
+      };
+    }
+
+    return {
+      svg: renderOgCardSvg({
+        kicker: spec.title,
+        title: 'Ancestor Fan Chart',
+        subtitle: 'Concentric ancestral lineage and family pedigree',
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+        fanChart: {},
+      }),
+      renderSvgWithoutVignette: null,
+    };
+  }
+
+  if (focusPerson && !anyRedacted) {
     const displayName = focusPerson.full_name.trim() || 'Historical Person';
     const lifespan = formatDeceasedLifespan(focusPerson);
     const subtitle = allowedBranch
       ? `${lifespan} · ${allowedBranch.label} branch`
       : `${lifespan} · Interactive family pedigree`;
-    return renderOgCardSvg({
-      kicker: `${spec.title} · Family Tree`,
-      title: displayName,
-      subtitle,
-      metadataLine: defaultMetaLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
-    });
+    return {
+      svg: renderOgCardSvg({
+        kicker: `${spec.title} · Family Tree`,
+        title: displayName,
+        subtitle,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      }),
+      renderSvgWithoutVignette: null,
+    };
   }
-  if (allowedBranch && !focusRedacted) {
-    return renderOgCardSvg({
+  if (allowedBranch && !anyRedacted) {
+    return {
+      svg: renderOgCardSvg({
+        kicker: spec.title,
+        title: formatOgBranchCardTitle(allowedBranch.label),
+        subtitle: 'Interactive pedigree and lineage explorer',
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      }),
+      renderSvgWithoutVignette: null,
+    };
+  }
+  return {
+    svg: renderOgCardSvg({
       kicker: spec.title,
-      title: formatOgBranchCardTitle(allowedBranch.label),
+      title: 'Family Tree',
       subtitle: 'Interactive pedigree and lineage explorer',
       metadataLine: defaultMetaLine,
       footerCredit: spec.footerCredit,
       surface: spec.surface,
       accent: spec.accent,
-    });
-  }
-  return renderOgCardSvg({
-    kicker: spec.title,
-    title: 'Family Tree',
-    subtitle: 'Interactive pedigree and lineage explorer',
-    metadataLine: defaultMetaLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-  });
+    }),
+    renderSvgWithoutVignette: null,
+  };
 }
 
 export async function renderMapOgCardSvg(params: {

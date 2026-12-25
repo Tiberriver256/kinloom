@@ -169,6 +169,8 @@ export async function authorizePrivateDynamicOgRequest(params: {
     prefetched: {
       person: resolved.person,
       place: resolved.place,
+      focusPerson: resolved.focusPerson,
+      anchorPerson: resolved.anchorPerson,
       fromPerson: resolved.fromPerson,
       toPerson: resolved.toPerson,
       kinship: resolved.kinship,

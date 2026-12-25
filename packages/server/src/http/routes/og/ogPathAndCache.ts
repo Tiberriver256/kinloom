@@ -30,6 +30,7 @@ import {
   sanitizeOgQueryValue,
   sanitizeOgReadingPage,
   sanitizeOgReadingSourceId,
+  sanitizeOgTreeSurface,
   sanitizeOgYearValue,
 } from '../../ogContentResolvers.js';
 import type {
@@ -69,6 +70,8 @@ export type ResolvedOgCardSvg = {
 export type PrefetchedOgEntities = {
   readonly person?: RawPerson | null | undefined;
   readonly place?: Place | null | undefined;
+  readonly focusPerson?: RawPerson | null | undefined;
+  readonly anchorPerson?: RawPerson | null | undefined;
   readonly fromPerson?: RawPerson | null | undefined;
   readonly toPerson?: RawPerson | null | undefined;
   readonly kinship?: OgKinshipMetadataInput | null | undefined;
@@ -276,10 +279,14 @@ export function computeNormalizedOgQueryHash(
   }
   const entries: Array<readonly [string, string]> = [];
   if (kind === 'tree') {
+    const anchor = sanitizeOgQueryValue(searchParams.get('anchor'));
     const branch = sanitizeOgBranchValue(searchParams.get('branch'), siteConfig);
     const focus = sanitizeOgQueryValue(searchParams.get('focus'));
+    const surface = sanitizeOgTreeSurface(searchParams.get('surface'), searchParams.get('view'));
+    if (anchor) entries.push(['anchor', anchor]);
     if (branch) entries.push(['branch', branch]);
     if (focus) entries.push(['focus', focus]);
+    if (surface) entries.push(['surface', surface]);
   } else if (kind === 'map') {
     const era = sanitizeOgEraValue(searchParams.get('era'), siteConfig);
     const person = sanitizeOgQueryValue(searchParams.get('person'));

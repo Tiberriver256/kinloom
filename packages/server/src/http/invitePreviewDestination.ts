@@ -209,6 +209,7 @@ export async function resolveInvitePreviewDestination(params: {
       person: resolved.person ?? null,
       place: resolved.place ?? null,
       focusPerson: resolved.focusPerson ?? null,
+      anchorPerson: resolved.anchorPerson ?? null,
       fromPerson: resolved.fromPerson ?? null,
       toPerson: resolved.toPerson ?? null,
       kinship: resolved.kinship ?? null,

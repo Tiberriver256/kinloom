@@ -58,6 +58,7 @@ import {
   sanitizeOgQueryValue,
   sanitizeOgReadingPage,
   sanitizeOgReadingSourceId,
+  sanitizeOgTreeSurface,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
 import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
@@ -381,12 +382,16 @@ export function parseOgHtmlRoute(
     return { kind: 'site' };
   }
   if (clean === '/tree') {
+    const surface = sanitizeOgTreeSurface(searchParams?.get('surface'), searchParams?.get('view'));
+    const anchor = sanitizeOgQueryValue(searchParams?.get('anchor'));
     const focus = sanitizeOgQueryValue(searchParams?.get('focus'));
     const branch = siteConfig
       ? sanitizeOgBranchValue(searchParams?.get('branch'), siteConfig)
       : sanitizeOgQueryValue(searchParams?.get('branch'));
     return {
       kind: 'tree',
+      ...(surface ? { surface } : {}),
+      ...(anchor ? { anchor } : {}),
       ...(focus ? { focus } : {}),
       ...(branch ? { branch } : {}),
     };
@@ -522,11 +527,12 @@ export function parseOgHtmlRoute(
   return null;
 }
 
-function buildCanonicalQueryString(
+export function buildCanonicalQueryString(
   route: OgRouteDescriptor,
   redacted: boolean,
   resolvedFlags?: {
     readonly focusResolved?: boolean;
+    readonly anchorResolved?: boolean;
     readonly mapPersonResolved?: boolean;
     readonly mapPlaceResolved?: boolean;
     readonly kinshipResolved?: boolean;
@@ -544,6 +550,12 @@ function buildCanonicalQueryString(
       if (route.to) params.set('to', route.to);
     }
   } else if (route.kind === 'tree') {
+    if (route.surface === 'fan') {
+      params.set('surface', 'fan');
+    }
+    if (!redacted && route.anchor && resolvedFlags?.anchorResolved !== false) {
+      params.set('anchor', route.anchor);
+    }
     if (!redacted && route.focus && resolvedFlags?.focusResolved !== false) {
       params.set('focus', route.focus);
     }
@@ -622,6 +634,7 @@ function buildCanonicalUrlForRoute(params: {
   readonly redacted: boolean;
   readonly resolvedFlags?: {
     readonly focusResolved?: boolean;
+    readonly anchorResolved?: boolean;
     readonly mapPersonResolved?: boolean;
     readonly mapPlaceResolved?: boolean;
     readonly kinshipResolved?: boolean;
@@ -988,6 +1001,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             person: resolved.person ?? null,
             place: resolved.place ?? null,
             focusPerson: resolved.focusPerson ?? null,
+            anchorPerson: resolved.anchorPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
             kinship: resolved.kinship ?? null,
@@ -1008,6 +1022,7 @@ export async function resolveRouteHeadTagsBlock(params: {
               redacted: metadata.redacted,
               resolvedFlags: {
                 focusResolved: Boolean(resolved.focusPerson),
+                anchorResolved: Boolean(resolved.anchorPerson),
                 mapPersonResolved: Boolean(resolved.person),
                 mapPlaceResolved: Boolean(resolved.place),
                 kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
@@ -1094,6 +1109,7 @@ export async function resolveRouteHeadTagsBlock(params: {
             person: resolved.person ?? null,
             place: resolved.place ?? null,
             focusPerson: resolved.focusPerson ?? null,
+            anchorPerson: resolved.anchorPerson ?? null,
             fromPerson: resolved.fromPerson ?? null,
             toPerson: resolved.toPerson ?? null,
             kinship,
@@ -1113,6 +1129,7 @@ export async function resolveRouteHeadTagsBlock(params: {
               redacted: metadata.redacted,
               resolvedFlags: {
                 focusResolved: Boolean(resolved.focusPerson),
+                anchorResolved: Boolean(resolved.anchorPerson),
                 mapPersonResolved: Boolean(resolved.person),
                 mapPlaceResolved: Boolean(resolved.place),
                 kinshipResolved: Boolean(resolved.fromPerson && resolved.toPerson),
@@ -1180,6 +1197,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   let person: RawPerson | null = null;
   let place: Place | null = null;
   let focusPerson: RawPerson | null = null;
+  let anchorPerson: RawPerson | null = null;
   let fromPerson: RawPerson | null = null;
   let toPerson: RawPerson | null = null;
   let kinship: OgKinshipMetadataInput | null = null;
@@ -1203,8 +1221,11 @@ export async function resolveRouteHeadTagsBlock(params: {
     person = await lookupOgPersonEntity(entityStore, route.id);
   } else if (route.kind === 'place' && route.id) {
     place = await lookupOgPlaceEntity(entityStore, route.id);
-  } else if (route.kind === 'tree' && route.focus) {
-    focusPerson = await lookupOgPersonEntity(entityStore, route.focus);
+  } else if (route.kind === 'tree') {
+    [focusPerson, anchorPerson] = await Promise.all([
+      route.focus ? lookupOgPersonEntity(entityStore, route.focus) : Promise.resolve(null),
+      route.anchor ? lookupOgPersonEntity(entityStore, route.anchor) : Promise.resolve(null),
+    ]);
   } else if (route.kind === 'kinship') {
     [fromPerson, toPerson] = await Promise.all([
       route.from ? lookupOgPersonEntity(entityStore, route.from) : Promise.resolve(null),
@@ -1441,6 +1462,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     person,
     place,
     focusPerson,
+    anchorPerson,
     fromPerson,
     toPerson,
     kinship,
@@ -1462,6 +1484,7 @@ export async function resolveRouteHeadTagsBlock(params: {
     redacted: metadata.redacted || readingRedacted,
     resolvedFlags: {
       focusResolved: Boolean(focusPerson),
+      anchorResolved: Boolean(anchorPerson),
       mapPersonResolved: Boolean(person),
       mapPlaceResolved: Boolean(place),
       kinshipResolved: Boolean(fromPerson && toPerson),
