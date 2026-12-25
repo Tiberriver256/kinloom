@@ -3,13 +3,16 @@ import {
   type Clock,
   formatBookOgFormatLabel,
   formatDeceasedLifespan,
+  formatOgAudioTimestamp,
   isOgPersonRedacted,
   type KinloomSiteConfig,
   LIGHTBOX_CALLOUT_QUERY_PARAM,
   type MediaStore,
+  type OgAudioEpisodeMetadataInput,
   type OgMediaMetadataInput,
   type OgStoryMetadataInput,
   type Place,
+  type PodcastEpisodeKind,
   type RawPerson,
   renderOgCardSvg,
   resolveBrandSpec,
@@ -26,9 +29,11 @@ import {
   lookupOgPlaceEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafeAudioEpisodeForOg,
   resolveSafeStoryForOg,
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
+  sanitizeOgQueryValue,
 } from '../../ogContentResolvers.js';
 import { resolveSafeMediaForOg } from '../../ogMediaResolver.js';
 import type {
@@ -550,6 +555,119 @@ async function renderBooksOgCardSvg(params: {
   };
 }
 
+const PODCAST_OG_KIND_LABELS: Readonly<Record<PodcastEpisodeKind, string>> = {
+  biography: 'Biography',
+  family_story: 'Family Story',
+  memoir: 'Memoir',
+  documentary: 'Documentary',
+};
+
+async function renderPodcastOgCardSvg(params: {
+  prefetchedAudioEpisode?: OgAudioEpisodeMetadataInput | null | undefined;
+  effectiveSearchParams?: URLSearchParams | undefined;
+  siteConfig: KinloomSiteConfig;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+  refYear?: number | undefined;
+}): Promise<ResolvedOgCardSvg> {
+  const { prefetchedAudioEpisode, effectiveSearchParams, siteConfig, repository, mediaStore, refYear } =
+    params;
+  const audioParam = sanitizeOgQueryValue(effectiveSearchParams?.get('audio'));
+
+  let episode: OgAudioEpisodeMetadataInput | null = prefetchedAudioEpisode ?? null;
+  if (prefetchedAudioEpisode === undefined && audioParam) {
+    const resolved = await resolveSafeAudioEpisodeForOg({
+      audioParam,
+      tParam: effectiveSearchParams?.get('t'),
+      entityStore: repository,
+      siteConfig,
+      referenceYear: refYear,
+    });
+    if (resolved.status === 'ok') {
+      episode = resolved.episode;
+    }
+  }
+
+  if (!episode) {
+    return {
+      svg: renderStaticSectionCardSvg(
+        siteConfig,
+        'Family Podcast',
+        'Narrated biographies and family stories'
+      ),
+      renderSvgWithoutVignette: null,
+    };
+  }
+
+  const spec = resolveBrandSpec(siteConfig);
+  const kindLabel = episode.kind ? PODCAST_OG_KIND_LABELS[episode.kind] : 'Episode';
+  const startLabel =
+    episode.startSeconds !== null && episode.startSeconds !== undefined && episode.startSeconds > 0
+      ? `Starts at ${formatOgAudioTimestamp(episode.startSeconds)}`
+      : null;
+  const durationLabel =
+    episode.durationSeconds !== null && episode.durationSeconds !== undefined && episode.durationSeconds > 0
+      ? formatOgAudioTimestamp(episode.durationSeconds)
+      : null;
+  const metaParts = [kindLabel, episode.author?.trim() || null, startLabel, durationLabel].filter(Boolean);
+  const metadataLine = metaParts.length > 0 ? metaParts.join(' · ') : spec.metadataLine;
+  const subtitle = episode.description?.trim() || `Narrated ${kindLabel.toLowerCase()} from ${spec.title}`;
+
+  let vignetteDataUri: string | undefined;
+  if (episode.artworkMediaKey && mediaStore) {
+    const candidatePath = `/media/${episode.artworkMediaKey}`;
+    const normalizedKeys = normalizeVignetteCandidateKeys(episode.artworkMediaKey);
+    if (normalizedKeys && normalizedKeys.length > 0) {
+      let isLinkedToLiving = false;
+      if (typeof repository.isMediaUrlLinkedToLiving === 'function') {
+        isLinkedToLiving = await repository.isMediaUrlLinkedToLiving(candidatePath);
+      } else if (typeof repository.getLivingPersonIds === 'function') {
+        const livingIds = await repository.getLivingPersonIds();
+        if (livingIds.size > 0) {
+          if (typeof repository.isMediaUrlLinkedToLivingPerson === 'function') {
+            isLinkedToLiving = await repository.isMediaUrlLinkedToLivingPerson(candidatePath, livingIds);
+          } else {
+            // Fail closed when living people exist and we cannot verify media safety
+            isLinkedToLiving = true;
+          }
+        }
+      } else {
+        // Fail closed when living-person registry is unavailable
+        isLinkedToLiving = true;
+      }
+      if (!isLinkedToLiving) {
+        const resolvedVignette = await resolveFirstValidVignetteFromCandidates(
+          [normalizedKeys],
+          mediaStore,
+          MAX_OG_VIGNETTE_BYTES
+        );
+        if (resolvedVignette) {
+          vignetteDataUri = resolvedVignette;
+        }
+      }
+    }
+  }
+
+  const baseCardOptions = {
+    kicker: `${spec.title} · Family Podcast`,
+    title: episode.title.trim() || 'Family Podcast Episode',
+    subtitle,
+    metadataLine,
+    footerCredit: spec.footerCredit,
+    surface: spec.surface,
+    accent: spec.accent,
+    vignetteAlign: 'center' as const,
+  };
+
+  return {
+    svg: renderOgCardSvg({
+      ...baseCardOptions,
+      ...(vignetteDataUri ? { vignetteDataUri } : {}),
+    }),
+    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+  };
+}
+
 export async function resolveDynamicOgCardSvg(params: {
   parsed: ParsedDynamicOgPath;
   options: DynamicOgRequestOptions;
@@ -641,14 +759,14 @@ export async function resolveDynamicOgCardSvg(params: {
         clock,
       });
     case 'podcast':
-      return {
-        svg: renderStaticSectionCardSvg(
-          siteConfig,
-          'Family Podcast',
-          'Narrated biographies and family stories'
-        ),
-        renderSvgWithoutVignette: null,
-      };
+      return renderPodcastOgCardSvg({
+        prefetchedAudioEpisode: prefetched?.audioEpisode,
+        effectiveSearchParams,
+        siteConfig,
+        repository,
+        mediaStore,
+        refYear,
+      });
     case 'recipe':
       return renderRecipeOgCardSvg({
         slug: parsed.slug,

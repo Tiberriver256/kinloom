@@ -1,7 +1,16 @@
 import type React from 'react';
 import { Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { lazyImport } from '../../components/lazyImport.js';
-import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
+import { type ShareAudioPreview, ShareInviteModal } from '../../components/ShareInviteModal.js';
+import { buildPlainUrl } from '../../components/share/useShareInviteState.js';
+import {
+  buildNarrativeAudioTargetPath,
+  buildShareCopy,
+  canUseNativeShare,
+  isCoarsePointerMobile,
+  triggerNativeShare,
+} from '../../components/shareHelpers.js';
+import { ArchiveDataContext, type ArchiveDataContextValue } from '../../context/archiveDataContextCore.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { resolvePodcastFeedSupport } from '../../lib/feedSupport.js';
@@ -28,13 +37,79 @@ const LazySubscribePodcastModal = lazyImport(async () => {
 
 const DEFAULT_LISTEN_STEP_ID = 'kinloom-narrative-audio:listen-biography';
 
-function useAudioShareFeedback(baseUrl: string | undefined): {
+interface AudioShareModalRequest {
+  readonly targetPath: string;
+  readonly pageTitle: string | undefined;
+  readonly isLiving: boolean;
+  readonly audioPreview: ShareAudioPreview | undefined;
+}
+
+function stripBaseUrlPrefix(pathname: string, baseUrl: string | undefined): string {
+  const trimmed = baseUrl?.trim();
+  if (!trimmed || trimmed === '/') {
+    return pathname || '/';
+  }
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const prefix = normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
+  if (prefix && (pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+    return pathname.slice(prefix.length) || '/';
+  }
+  return pathname || '/';
+}
+
+/**
+ * Resolves privacy-safe share metadata for an audio track.
+ * Living-person privacy state: strictly gates all person/episode titles and artwork on
+ * `track.isLivingSubject === false` so living or indeterminate subjects fail closed.
+ */
+function buildAudioShareRequest(params: {
+  readonly track: ActiveNarrativeAudioTrack;
+  readonly currentSec: number;
+  readonly baseUrl: string | undefined;
+  readonly archiveTitle: string;
+}): AudioShareModalRequest {
+  const { track, currentSec, baseUrl, archiveTitle } = params;
+  const isVerifiedNonLiving = track.isLivingSubject === false;
+  const isLiving = !isVerifiedNonLiving;
+  const rawPathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+  const pathname = stripBaseUrlPrefix(rawPathname, baseUrl);
+  const targetPath = buildNarrativeAudioTargetPath({
+    track,
+    currentTimeSeconds: currentSec,
+    pathname,
+  });
+  const safeTitle = isVerifiedNonLiving
+    ? track.personName
+      ? `${track.personName} — ${track.narrativeTitle}`
+      : track.narrativeTitle
+    : undefined;
+  const audioPreview: ShareAudioPreview | undefined =
+    isVerifiedNonLiving && safeTitle
+      ? {
+          title: safeTitle,
+          subtitle: `${archiveTitle} Podcast`,
+          durationSeconds: track.duration,
+          artworkUrl: track.artworkUrl,
+        }
+      : undefined;
+  return {
+    targetPath,
+    pageTitle: safeTitle,
+    isLiving,
+    audioPreview,
+  };
+}
+
+function useAudioShareModal(archiveData: ArchiveDataContextValue | null): {
   readonly shareFeedback: 'idle' | 'copied' | 'shared';
   readonly shareStatus: string;
+  readonly shareRequest: AudioShareModalRequest | null;
+  readonly closeShareModal: () => void;
   readonly shareTrackAt: (track: ActiveNarrativeAudioTrack, currentSec: number) => void;
 } {
   const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied' | 'shared'>('idle');
   const [shareStatus, setShareStatus] = useState<string>('');
+  const [shareRequest, setShareRequest] = useState<AudioShareModalRequest | null>(null);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -46,7 +121,54 @@ function useAudioShareFeedback(baseUrl: string | undefined): {
     };
   }, []);
 
+  const scheduleFeedbackClear = (): void => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setShareFeedback('idle');
+    }, 1800);
+  };
+
   const shareTrackAt = (track: ActiveNarrativeAudioTrack, currentSec: number): void => {
+    const archiveTitle = archiveData?.siteConfig.site.title || 'Family Archive';
+    const request = buildAudioShareRequest({
+      track,
+      currentSec,
+      baseUrl: archiveData?.baseUrl,
+      archiveTitle,
+    });
+    const isPrivate = archiveData?.bundle?.meta.build_mode === 'private';
+
+    if (archiveData) {
+      if (!isPrivate && canUseNativeShare() && isCoarsePointerMobile()) {
+        const url = buildPlainUrl(request.targetPath, archiveData.baseUrl);
+        const copy = buildShareCopy({
+          archiveTitle,
+          mode: 'page',
+          pageTitle: request.pageTitle,
+          isLiving: request.isLiving,
+          isPrivate: false,
+          includeInvite: false,
+          url,
+        });
+        void triggerNativeShare({ title: copy.nativeTitle, url }).then((outcome) => {
+          if (outcome === 'shared') {
+            setShareFeedback('shared');
+            setShareStatus('Shared audio link.');
+            scheduleFeedbackClear();
+          } else if (outcome === 'unsupported') {
+            setShareRequest(request);
+          }
+        });
+        return;
+      }
+      setShareRequest(request);
+      return;
+    }
+
+    // Fallback when rendered in isolation without ArchiveDataProvider: fail-closed copy without living names.
     const origin =
       typeof window !== 'undefined' && window.location.origin
         ? window.location.origin
@@ -57,38 +179,37 @@ function useAudioShareFeedback(baseUrl: string | undefined): {
       currentTimeSeconds: currentSec,
       origin,
       pathname,
-      baseUrl,
     });
     const timeLabel = formatDurationSeconds(currentSec) ?? '0:00';
-    const title = track.personName ? `${track.personName} — ${track.narrativeTitle}` : track.narrativeTitle;
-
+    const safeTitle = request.pageTitle ?? archiveTitle;
     void shareOrCopyLink({
-      title,
-      text: `Listen to ${title} at ${timeLabel}`,
+      title: safeTitle,
+      text: request.pageTitle
+        ? `Listen to ${request.pageTitle} at ${timeLabel}`
+        : `Listen to an audio recording from ${archiveTitle} at ${timeLabel}`,
       url,
     }).then((outcome) => {
-      if (outcome === 'cancelled') {
-        return;
-      }
       if (outcome === 'shared' || outcome === 'copied') {
         setShareFeedback(outcome);
         setShareStatus(
           outcome === 'shared' ? `Shared link at ${timeLabel}.` : `Link copied at ${timeLabel}.`
         );
-        if (timerRef.current !== null) {
-          window.clearTimeout(timerRef.current);
-        }
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          setShareFeedback('idle');
-        }, 1800);
-      } else {
+        scheduleFeedbackClear();
+      } else if (outcome === 'failed') {
         setShareStatus('Unable to copy link automatically.');
       }
     });
   };
 
-  return { shareFeedback, shareStatus, shareTrackAt };
+  return {
+    shareFeedback,
+    shareStatus,
+    shareRequest,
+    closeShareModal: () => {
+      setShareRequest(null);
+    },
+    shareTrackAt,
+  };
 }
 
 export const NarrativeAudioMarginBar: React.FC<{
@@ -99,7 +220,8 @@ export const NarrativeAudioMarginBar: React.FC<{
   const onboarding = useOptionalOnboarding();
   const archiveData = useContext(ArchiveDataContext);
   const [podcastModalOpen, setPodcastModalOpen] = useState(false);
-  const { shareFeedback, shareStatus, shareTrackAt } = useAudioShareFeedback(archiveData?.baseUrl);
+  const { shareFeedback, shareStatus, shareRequest, closeShareModal, shareTrackAt } =
+    useAudioShareModal(archiveData);
   if (!audio) {
     return null;
   }
@@ -213,6 +335,18 @@ export const NarrativeAudioMarginBar: React.FC<{
         </Suspense>
       )}
 
+      {shareRequest && archiveData && (
+        <ShareInviteModal
+          open={true}
+          onClose={closeShareModal}
+          mode="page"
+          targetPath={shareRequest.targetPath}
+          pageTitle={shareRequest.pageTitle}
+          isLiving={shareRequest.isLiving}
+          audioPreview={shareRequest.audioPreview}
+        />
+      )}
+
       {metrics.trackError && (
         <div
           className={cx(audioPluginStyles, 'narrative-audio-error')}
@@ -260,7 +394,8 @@ export const NarrativeAudioDock: React.FC<{
   const onboarding = useOptionalOnboarding();
   const archiveData = useContext(ArchiveDataContext);
   const [podcastModalOpen, setPodcastModalOpen] = useState(false);
-  const { shareFeedback, shareStatus, shareTrackAt } = useAudioShareFeedback(archiveData?.baseUrl);
+  const { shareFeedback, shareStatus, shareRequest, closeShareModal, shareTrackAt } =
+    useAudioShareModal(archiveData);
   const dockRef = useRef<HTMLElement | null>(null);
   const hasActiveTrack = Boolean(audio?.activeTrack);
   const supportsPodcastFeeds = resolvePodcastFeedSupport(
@@ -421,6 +556,17 @@ export const NarrativeAudioDock: React.FC<{
             }}
           />
         </Suspense>
+      )}
+      {shareRequest && archiveData && (
+        <ShareInviteModal
+          open={true}
+          onClose={closeShareModal}
+          mode="page"
+          targetPath={shareRequest.targetPath}
+          pageTitle={shareRequest.pageTitle}
+          isLiving={shareRequest.isLiving}
+          audioPreview={shareRequest.audioPreview}
+        />
       )}
     </>
   );

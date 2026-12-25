@@ -1073,7 +1073,7 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       const dockPlayBtn = dockEl?.querySelector<HTMLButtonElement>('.narrative-audio-dock-play');
       expect(dockPlayBtn?.getAttribute('aria-pressed')).toBe('false');
 
-      // 2. Clicking share in MarginBarControls copies URL with ?audio=thomas-mercer-biography&t=135
+      // 2. Clicking share in MarginBarControls opens ShareInviteModal with ?audio=thomas-mercer-biography&t=135
       const marginShareBtn = container.querySelector<HTMLButtonElement>(
         '[data-testid="narrative-audio-share-btn"]'
       );
@@ -1081,13 +1081,28 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       await act(async () => {
         marginShareBtn?.click();
       });
+      await waitForCondition(() => document.querySelector('[data-testid="share-invite-modal"]') !== null);
+      const marginModal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      expect(marginModal?.querySelector('[data-testid="share-audio-preview"]')).not.toBeNull();
+      expect(
+        marginModal?.querySelector<HTMLInputElement>('[data-testid="share-audio-timestamp-toggle"]')?.checked
+      ).toBe(true);
+      const marginCopyBtn = marginModal?.querySelector<HTMLButtonElement>(
+        '[data-testid="share-copy-link-btn"]'
+      );
+      await act(async () => {
+        marginCopyBtn?.click();
+      });
       expect(writeText).toHaveBeenCalledTimes(1);
       const marginUrl = String(writeText.mock.calls[0]?.[0] ?? '');
       expect(marginUrl).toContain('audio=thomas-mercer-biography');
       expect(marginUrl).toContain('t=135');
       expect(marginUrl).not.toContain('token=');
+      await act(async () => {
+        marginModal?.querySelector<HTMLButtonElement>('button[aria-label="Close share dialog"]')?.click();
+      });
 
-      // 3. Clicking share in DockPlaybackControls copies URL with ?audio=thomas-mercer-biography&t=135
+      // 3. Clicking share in DockPlaybackControls opens ShareInviteModal with ?audio=thomas-mercer-biography&t=135
       const dockShareBtn = container.querySelector<HTMLButtonElement>(
         '[data-testid="narrative-audio-dock-share-btn"]'
       );
@@ -1095,11 +1110,20 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       await act(async () => {
         dockShareBtn?.click();
       });
+      await waitForCondition(() => document.querySelector('[data-testid="share-invite-modal"]') !== null);
+      const dockModal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      const dockCopyBtn = dockModal?.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
+      await act(async () => {
+        dockCopyBtn?.click();
+      });
       expect(writeText).toHaveBeenCalledTimes(2);
       const dockUrl = String(writeText.mock.calls[1]?.[0] ?? '');
       expect(dockUrl).toContain('audio=thomas-mercer-biography');
       expect(dockUrl).toContain('t=135');
       expect(dockUrl).not.toContain('token=');
+      await act(async () => {
+        dockModal?.querySelector<HTMLButtonElement>('button[aria-label="Close share dialog"]')?.click();
+      });
 
       // 4. NotAllowedError from audio.play() resets playing state cleanly without showing playback error
       const audioEl = container.querySelector<HTMLAudioElement>('audio');

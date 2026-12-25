@@ -3,6 +3,7 @@ import {
   buildWebManifest,
   contrastRatio,
   deriveDarkModeFaviconAccent,
+  formatOgAudioTimestamp,
   KINLOOM_BRAND_PALETTE,
   KINLOOM_OG_DIMENSIONS,
   relativeLuminance,
@@ -17,6 +18,7 @@ import {
   renderThemeInitScriptSource,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  sanitizeOgAudioTimestamp,
 } from './brandkit.js';
 import { parseKinloomConfig } from './schemas/config.js';
 import type { RawPerson } from './schemas/entities.js';
@@ -1246,5 +1248,77 @@ describe('brandkit core primitives', () => {
     expect(monogramOnlySvg).not.toContain('<image ');
     expect(monogramOnlySvg).toContain('>AA<');
     expect(monogramOnlySvg).toContain('>CA<');
+  });
+
+  it('sanitizes and formats audio OG timestamps and resolves episode-specific OG metadata fail-closed', () => {
+    expect(sanitizeOgAudioTimestamp(undefined)).toBeUndefined();
+    expect(sanitizeOgAudioTimestamp(null)).toBeUndefined();
+    expect(sanitizeOgAudioTimestamp('')).toBeUndefined();
+    expect(sanitizeOgAudioTimestamp('0')).toBeUndefined();
+    expect(sanitizeOgAudioTimestamp(-5)).toBeUndefined();
+    expect(sanitizeOgAudioTimestamp('notanumber')).toBeUndefined();
+    expect(sanitizeOgAudioTimestamp('86401')).toBeUndefined();
+    expect(sanitizeOgAudioTimestamp('134.9')).toBeUndefined();
+    expect(sanitizeOgAudioTimestamp('134')).toBe(134);
+    expect(sanitizeOgAudioTimestamp(134.9)).toBe(134);
+    expect(sanitizeOgAudioTimestamp(86400)).toBe(86400);
+
+    expect(formatOgAudioTimestamp(134)).toBe('2:14');
+    expect(formatOgAudioTimestamp(3665)).toBe('1:01:05');
+
+    const config = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        description: 'Five generations of the Alder family.',
+      },
+      brand: { dynamicOg: true },
+      branches: [{ id: 'alder', label: 'Alder' }],
+    });
+
+    const episodeOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'podcast', audio: 'clara-alder-biography', t: 134 },
+      audioEpisode: {
+        id: 'nar_clara',
+        slug: 'clara-alder-biography',
+        title: 'Life of Clara Alder',
+        description: 'A narrated biography of Clara Alder.',
+        kind: 'biography',
+        durationSeconds: 185,
+        startSeconds: 134,
+      },
+    });
+    expect(episodeOg.title).toContain('Life of Clara Alder');
+    expect(episodeOg.description).toContain('Starts at 2:14');
+    expect(episodeOg.imagePath).toBe('/og/podcast.png?audio=clara-alder-biography&t=134');
+    expect(episodeOg.redacted).toBe(false);
+
+    const personEpisodeOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'person', id: 'clara-alder', audio: 'clara-alder-biography', t: 134 },
+      audioEpisode: {
+        id: 'nar_clara',
+        slug: 'clara-alder-biography',
+        title: 'Life of Clara Alder',
+        description: 'A narrated biography of Clara Alder.',
+        kind: 'biography',
+        durationSeconds: 185,
+        startSeconds: 134,
+      },
+    });
+    expect(personEpisodeOg.imagePath).toBe('/og/podcast.png?audio=clara-alder-biography&t=134');
+    expect(personEpisodeOg.title).toContain('Life of Clara Alder');
+
+    const redactedOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'podcast', audio: 'living-person-episode', t: 45 },
+      audioEpisodeRedacted: true,
+    });
+    expect(redactedOg.redacted).toBe(true);
+    expect(redactedOg.imagePath).toBe('/og/site.png');
+    expect(redactedOg.title).not.toContain('living-person-episode');
   });
 });

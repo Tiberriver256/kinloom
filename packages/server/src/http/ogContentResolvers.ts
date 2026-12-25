@@ -3,12 +3,16 @@ import {
   type BookOgFormat,
   type Clock,
   type EntityReadStore,
+  extractCollectionsFromEntityRows,
+  extractPodcastEpisodes,
   extractReadingExcerpt,
   formatEvidenceTabLabel,
   isLivingOnlyNarrative,
   isOgPersonRedacted,
   isSafeSameOriginRelativePath,
   type KinloomSiteConfig,
+  type Narrative,
+  type OgAudioEpisodeMetadataInput,
   type OgReadingDocumentMetadataInput,
   type OgStoryMetadataInput,
   type Place,
@@ -16,6 +20,7 @@ import {
   type RawPerson,
   type ReadingsBundle,
   ReadingsBundleSchema,
+  readPodcastAudioMeta,
   resolveAllowedOgBranch,
   resolveAllowedOgEra,
   type SeoRecipeIngredientInput,
@@ -24,6 +29,7 @@ import {
   type SpecialtyStory,
   SpecialtyStorySchema,
   safeParseEntityPayload,
+  sanitizeOgAudioTimestamp,
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
   scrubLivingNames,
@@ -56,7 +62,7 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
     >
   >;
 
-export { sanitizeOgBookFormat, sanitizeOgBookVolume };
+export { sanitizeOgAudioTimestamp, sanitizeOgBookFormat, sanitizeOgBookVolume };
 
 export function sanitizeOgQueryValue(raw: string | null | undefined): string | undefined {
   if (!raw) {
@@ -785,4 +791,122 @@ export async function resolvePluginOgContentForRoute(params: {
   }
 
   return null;
+}
+
+export type ResolvedSafeAudioEpisodeOg =
+  | { readonly status: 'missing' }
+  | { readonly status: 'redacted' }
+  | { readonly status: 'ok'; readonly episode: OgAudioEpisodeMetadataInput };
+
+/**
+ * Resolves a podcast / narrated-audio episode by narrative slug or id for Open Graph metadata,
+ * signed `?og=` preview keys, and OG SVG cards.
+ *
+ * Living-person privacy state: inspects raw active `person` and `narrative` entities from
+ * `entityStore`, fails closed (`status: 'redacted'`) if `subject_person_id` or any entry in
+ * `narrative.person_ids` is missing or living under `isOgPersonRedacted`, and runs
+ * `extractPodcastEpisodes` to scrub living relatives' names from title and description.
+ */
+export async function resolveSafeAudioEpisodeForOg(params: {
+  readonly audioParam: string | null | undefined;
+  readonly tParam?: string | number | null | undefined;
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear?: number | undefined;
+}): Promise<ResolvedSafeAudioEpisodeOg> {
+  const cleanedAudio = sanitizeOgQueryValue(params.audioParam);
+  if (!cleanedAudio) {
+    return { status: 'missing' };
+  }
+  const startSeconds = sanitizeOgAudioTimestamp(params.tParam);
+  const { entityStore, siteConfig } = params;
+  const effectiveRefYear =
+    params.referenceYear ?? siteConfig.privacy.referenceYear ?? new Date().getUTCFullYear();
+
+  let people: RawPerson[] = [];
+  let targetNarrative: Narrative | null = null;
+
+  const entityTypes = ['person', 'narrative'] as const;
+  const rows =
+    typeof entityStore.loadActiveEntitiesByTypes === 'function'
+      ? (await entityStore.loadActiveEntitiesByTypes(entityTypes)).entities
+      : typeof entityStore.loadActiveSnapshot === 'function'
+        ? (await entityStore.loadActiveSnapshot()).entities
+        : null;
+
+  if (rows) {
+    const collections = extractCollectionsFromEntityRows(rows, entityTypes);
+    people = [...collections.people];
+    targetNarrative =
+      collections.narratives.find((n) => n.slug === cleanedAudio || n.id === cleanedAudio) ?? null;
+  } else {
+    let rawNarrative: Narrative | null = null;
+    if (entityStore.getEntityBySlug) {
+      const bySlug = await entityStore.getEntityBySlug('narrative', cleanedAudio);
+      if (bySlug && !bySlug.deleted_at) {
+        rawNarrative = parseEntityPayload('narrative', bySlug.data);
+      }
+    }
+    if (!rawNarrative) {
+      const byId = await entityStore.getEntity('narrative', cleanedAudio);
+      if (byId && !byId.deleted_at) {
+        rawNarrative = parseEntityPayload('narrative', storedRecordToEntityPayload(byId));
+      }
+    }
+    targetNarrative = rawNarrative;
+    if (targetNarrative) {
+      const personIds = new Set<string>(targetNarrative.person_ids);
+      if (targetNarrative.subject_person_id) {
+        personIds.add(targetNarrative.subject_person_id);
+      }
+      const loaded = await Promise.all([...personIds].map((id) => lookupOgPersonEntity(entityStore, id)));
+      people = loaded.filter((p): p is RawPerson => p !== null);
+    }
+  }
+
+  if (!targetNarrative || targetNarrative.kind === 'research_note') {
+    return { status: 'missing' };
+  }
+  if (!readPodcastAudioMeta(targetNarrative)) {
+    return { status: 'missing' };
+  }
+
+  const peopleById = new Map(people.map((person) => [person.id, person]));
+  const referencedIds = new Set<string>(targetNarrative.person_ids);
+  if (targetNarrative.subject_person_id) {
+    referencedIds.add(targetNarrative.subject_person_id);
+  }
+  for (const personId of referencedIds) {
+    const person = peopleById.get(personId);
+    if (!person || isOgPersonRedacted(person, siteConfig.privacy, effectiveRefYear)) {
+      return { status: 'redacted' };
+    }
+  }
+
+  const episodes = extractPodcastEpisodes({
+    people,
+    narratives: [targetNarrative],
+    privacy: siteConfig.privacy,
+    referenceYear: effectiveRefYear,
+  });
+  const episode = episodes[0];
+  if (!episode) {
+    return { status: 'redacted' };
+  }
+
+  return {
+    status: 'ok',
+    episode: {
+      slug: episode.narrativeSlug,
+      id: episode.narrativeId,
+      title: episode.title,
+      description: episode.description || null,
+      kind: episode.kind,
+      author: episode.author,
+      durationSeconds: episode.durationSeconds,
+      ...(startSeconds !== undefined ? { startSeconds } : {}),
+      artworkMediaKey: episode.artworkMediaKey ?? null,
+      canonicalPath: episode.canonicalPath,
+    },
+  };
 }
