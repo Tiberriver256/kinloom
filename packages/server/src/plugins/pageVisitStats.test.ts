@@ -1,4 +1,4 @@
-import type { ArchiveRepository, Narrative, Place } from '@kinloom/core';
+import type { ArchiveRepository, Narrative, Place, RawEvent } from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
 import type { FixedClock } from '../adapters/systemClock.js';
@@ -1035,7 +1035,7 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
     expect(await publicStore.getPageTotalViews('/narrative/living-subject-only-story')).toBe(0);
   });
 
-  it('never calls loadActiveSnapshot on GET /api/admin/observability/stats, skips getLivingPersonIds for route/place-only stats, and falls back cleanly', async () => {
+  it('never calls loadActiveSnapshot on GET /api/admin/observability/stats, skips getLivingPersonIds for route-only stats, enforces place privacy, and falls back cleanly', async () => {
     const siteConfig = createSyntheticSiteConfig();
     const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-11-27T12:00:00.000Z' });
     const clock = ports.clock;
@@ -1254,7 +1254,35 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
     expect(getLivingSpy1).not.toHaveBeenCalled();
     expect(getBatchSpy1).not.toHaveBeenCalled();
 
-    // 2. Static routes and places only: calls getEntitiesBySlugsBatch for places, skips getLivingPersonIds and loadActiveSnapshot.
+    // 2a. Static routes only: skips getEntitiesBySlugsBatch, getLivingPersonIds, and loadActiveSnapshot.
+    const routeOnlyStore = new InMemoryPageVisitStatsStore();
+    await routeOnlyStore.incrementVisit({
+      routeKey: '/',
+      entityKind: 'route',
+      entitySlug: null,
+      dayUtc: '2026-11-27',
+      delta: 5,
+    });
+    const getLivingSpyRouteOnly = vi.fn(() => ports.repository.getLivingPersonIds());
+    const getBatchSpyRouteOnly = vi.fn(
+      (keys: Parameters<NonNullable<ArchiveRepository['getEntitiesBySlugsBatch']>>[0]) =>
+        ports.repository.getEntitiesBySlugsBatch!(keys)
+    );
+    const routeOnlyStats = await fetchAdminStats(
+      {
+        ...ports.repository,
+        loadActiveSnapshot: loadActiveSnapshotFail,
+        getLivingPersonIds: getLivingSpyRouteOnly,
+        getEntitiesBySlugsBatch: getBatchSpyRouteOnly,
+      },
+      routeOnlyStore
+    );
+    expect(loadActiveSnapshotFail).not.toHaveBeenCalled();
+    expect(getLivingSpyRouteOnly).not.toHaveBeenCalled();
+    expect(getBatchSpyRouteOnly).not.toHaveBeenCalled();
+    expect(routeOnlyStats.top_pages.map((p) => p.route_key)).toEqual(['/']);
+
+    // 2b. Static routes and places only: calls getEntitiesBySlugsBatch and getLivingPersonIds for living-place filtering, never calls loadActiveSnapshot.
     const routePlaceStore = new InMemoryPageVisitStatsStore();
     await routePlaceStore.incrementVisit({
       routeKey: '/',
@@ -1285,7 +1313,7 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
       routePlaceStore
     );
     expect(loadActiveSnapshotFail).not.toHaveBeenCalled();
-    expect(getLivingSpy2).not.toHaveBeenCalled();
+    expect(getLivingSpy2).toHaveBeenCalledTimes(1);
     expect(getBatchSpy2).toHaveBeenCalledTimes(1);
     expect(routePlaceStats.top_pages.map((p) => p.route_key)).toEqual(['/', `/place/${place.slug}`]);
     expect(routePlaceStats.top_by_kind.places.map((p) => p.entity_slug)).toEqual([place.slug]);
@@ -1394,7 +1422,7 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
     expect(singleSlugSpy).toHaveBeenCalled();
     expect(singleSlugPayload).toEqual(batchPayload);
 
-    // 3b-ii. Single-slug fallback with route/place only skips getLivingPersonIds
+    // 3b-ii. Single-slug fallback with route/place checks getLivingPersonIds for place privacy and never calls loadActiveSnapshot
     const getLivingSpySinglePlace = vi.fn(() => ports.repository.getLivingPersonIds());
     const singlePlacePayload = await fetchAdminStats(
       {
@@ -1404,7 +1432,8 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
       },
       routePlaceStore
     );
-    expect(getLivingSpySinglePlace).not.toHaveBeenCalled();
+    expect(loadActiveSnapshotFail).not.toHaveBeenCalled();
+    expect(getLivingSpySinglePlace).toHaveBeenCalledTimes(1);
     expect(singlePlacePayload).toEqual(routePlaceStats);
 
     // 3c. Legacy snapshot fallback path (neither getEntitiesBySlugsBatch nor getEntityBySlug): calls loadActiveSnapshot
@@ -1419,5 +1448,454 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
     );
     expect(loadSnapshotSpy).toHaveBeenCalledTimes(1);
     expect(legacyPayload).toEqual(batchPayload);
+  });
+
+  it('excludes living-only and living-named places across public count, beacon, onResponse, and admin stats while preserving historical, shared, standalone, and deceased-referenced ancestor places', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-11-27T12:00:00.000Z' });
+    const clock = ports.clock;
+
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await createUserCookie(clock, 'admin', 'admin@archive.example');
+
+    const deceased = createSyntheticHistoricalPerson({
+      id: 'per_sidney',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+    });
+    const living = createSyntheticLivingPerson({
+      id: 'per_alex',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      given_name: 'Alex',
+      surname: 'Garcia',
+    });
+
+    const ancestorRegion: Place = {
+      id: 'plc_oregon',
+      slug: 'oregon-usa',
+      name: 'Oregon',
+      full_name: 'Oregon, USA',
+      place_type: 'state',
+      lat: 44.0,
+      lng: -120.5,
+      parent_id: null,
+    };
+    const livingOnlyHome: Place = {
+      id: 'plc_living_home',
+      slug: 'living-home-address',
+      name: 'Cedar Lane Residence',
+      full_name: 'Cedar Lane Residence, Oregon, USA',
+      place_type: 'town',
+      lat: 45.5,
+      lng: -122.6,
+      parent_id: ancestorRegion.id,
+    };
+    const livingOnlyCounty: Place = {
+      id: 'plc_living_county',
+      slug: 'living-only-county',
+      name: 'Private County',
+      full_name: 'Private County, USA',
+      place_type: 'county',
+      lat: 45.4,
+      lng: -122.5,
+      parent_id: null,
+    };
+    const livingOnlyChild: Place = {
+      id: 'plc_living_child',
+      slug: 'living-only-child-spot',
+      name: 'Private Neighborhood',
+      full_name: 'Private Neighborhood, Private County, USA',
+      place_type: 'town',
+      lat: 45.41,
+      lng: -122.51,
+      parent_id: livingOnlyCounty.id,
+    };
+    const livingNamedPlace: Place = {
+      id: 'plc_living_named',
+      slug: 'alex-garcia-house',
+      name: "Alex Garcia's House",
+      full_name: 'Alex Garcia House, Oregon, USA',
+      place_type: 'town',
+      lat: 45.52,
+      lng: -122.67,
+      parent_id: null,
+    };
+    const livingNarrativePlace: Place = {
+      id: 'plc_living_narrative_spot',
+      slug: 'living-narrative-spot',
+      name: 'Maple Street Studio',
+      full_name: 'Maple Street Studio, USA',
+      place_type: 'town',
+      lat: 45.53,
+      lng: -122.68,
+      parent_id: null,
+    };
+    const historicalPlace: Place = {
+      id: 'plc_historical_town',
+      slug: 'historical-town',
+      name: 'Historical Town',
+      full_name: 'Historical Town, Oregon, USA',
+      place_type: 'town',
+      lat: 44.9,
+      lng: -123.0,
+      parent_id: ancestorRegion.id,
+    };
+    const sharedPlace: Place = {
+      id: 'plc_shared_town',
+      slug: 'shared-town',
+      name: 'Shared Town',
+      full_name: 'Shared Town, USA',
+      place_type: 'town',
+      lat: 43.1,
+      lng: -121.2,
+      parent_id: null,
+    };
+    const standalonePlace: Place = {
+      id: 'plc_standalone_valley',
+      slug: 'standalone-valley',
+      name: 'Standalone Valley',
+      full_name: 'Standalone Valley, USA',
+      place_type: 'town',
+      lat: 42.5,
+      lng: -120.1,
+      parent_id: null,
+    };
+
+    const deceasedEvent: RawEvent = {
+      id: 'evt_sidney_birth',
+      title: 'Birth of Sidney Jones',
+      scope: 'family',
+      event_kind: 'point_event',
+      edtf_date: '1855',
+      place_id: historicalPlace.id,
+      summary: '',
+      participants: [{ person_id: deceased.id, role: 'primary' }],
+      sources: [],
+    };
+    const deceasedSharedEvent: RawEvent = {
+      id: 'evt_sidney_shared',
+      title: 'Sidney Residence in Shared Town',
+      scope: 'family',
+      event_kind: 'residence_anchor',
+      edtf_date: '1880',
+      place_id: sharedPlace.id,
+      summary: '',
+      participants: [{ person_id: deceased.id, role: 'primary' }],
+      sources: [],
+    };
+    const livingHomeEvent: RawEvent = {
+      id: 'evt_alex_home',
+      title: 'Alex Residence at Cedar Lane',
+      scope: 'family',
+      event_kind: 'residence_anchor',
+      edtf_date: '2020',
+      place_id: livingOnlyHome.id,
+      summary: '',
+      participants: [{ person_id: living.id, role: 'primary' }],
+      sources: [],
+    };
+    const livingChildEvent: RawEvent = {
+      id: 'evt_alex_child_spot',
+      title: 'Alex Residence in Private Neighborhood',
+      scope: 'family',
+      event_kind: 'residence_anchor',
+      edtf_date: '2021',
+      place_id: livingOnlyChild.id,
+      summary: '',
+      participants: [{ person_id: living.id, role: 'primary' }],
+      sources: [],
+    };
+    const livingSharedEvent: RawEvent = {
+      id: 'evt_alex_shared',
+      title: 'Alex Residence in Shared Town',
+      scope: 'family',
+      event_kind: 'residence_anchor',
+      edtf_date: '2022',
+      place_id: sharedPlace.id,
+      summary: '',
+      participants: [{ person_id: living.id, role: 'primary' }],
+      sources: [],
+    };
+    const livingNarrative = createSyntheticNarrative({
+      id: 'nar_alex_story',
+      slug: 'alex-story',
+      title: 'Studio Notes',
+      subject_person_id: living.id,
+      person_ids: [living.id],
+      place_ids: [livingNarrativePlace.id],
+    });
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'system:seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: clock.nowIso(),
+      operations: [
+        ...[deceased, living].map((person) => ({
+          entity_type: 'person' as const,
+          entity_id: person.id,
+          slug: person.slug,
+          action: 'create' as const,
+          expected_parent_revision_id: null,
+          summary: `Seed ${person.id}`,
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...person },
+        })),
+        ...[
+          ancestorRegion,
+          livingOnlyHome,
+          livingOnlyCounty,
+          livingOnlyChild,
+          livingNamedPlace,
+          livingNarrativePlace,
+          historicalPlace,
+          sharedPlace,
+          standalonePlace,
+        ].map((place) => ({
+          entity_type: 'place' as const,
+          entity_id: place.id,
+          slug: place.slug,
+          action: 'create' as const,
+          expected_parent_revision_id: null,
+          summary: `Seed ${place.id}`,
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...place },
+        })),
+        ...[deceasedEvent, deceasedSharedEvent, livingHomeEvent, livingChildEvent, livingSharedEvent].map(
+          (ev) => ({
+            entity_type: 'event' as const,
+            entity_id: ev.id,
+            slug: ev.id,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: `Seed ${ev.id}`,
+            has_primary_source: true,
+            before_json: null,
+            after_json: { ...ev },
+          })
+        ),
+        {
+          entity_type: 'narrative' as const,
+          entity_id: livingNarrative.id,
+          slug: livingNarrative.slug,
+          action: 'create' as const,
+          expected_parent_revision_id: null,
+          summary: 'Seed living narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...livingNarrative },
+        },
+      ],
+    });
+
+    const store = new InMemoryPageVisitStatsStore();
+    const loadByTypesSpy = vi.spyOn(ports.repository, 'loadActiveEntitiesByTypes');
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      ports: {
+        ...ports,
+        assetHandler: createHtmlAssetHandler(),
+        plugins: [createPageVisitStatsPlugin({ store, clock, publicVisitBadges: true })],
+      },
+      sessionSecret: SECRET,
+    });
+
+    // 1. Beacon POSTs for living-only and living-named places must not persist any views.
+    for (const blockedPath of [
+      `/place/${livingOnlyHome.slug}`,
+      `/place/${livingOnlyHome.id}`,
+      `/place/${livingOnlyCounty.slug}`,
+      `/place/${livingOnlyChild.slug}`,
+      `/place/${livingNamedPlace.slug}`,
+      `/place/${livingNamedPlace.id}`,
+      `/place/${livingNarrativePlace.slug}`,
+    ]) {
+      const beaconRes = await server.fetch(
+        new Request(`${ORIGIN}${PAGE_VISIT_STATS_BEACON_ROUTE}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: ORIGIN,
+            'user-agent': 'Mozilla/5.0',
+          },
+          body: JSON.stringify({ path: blockedPath }),
+        })
+      );
+      expect(beaconRes.status).toBe(204);
+    }
+
+    // 2. Direct HTML GET (onResponse) for living-only and living-named places must not persist any views.
+    for (const blockedPath of [`/place/${livingOnlyHome.slug}`, `/place/${livingNamedPlace.slug}`]) {
+      const pageRes = await server.fetch(
+        new Request(`${ORIGIN}${blockedPath}`, {
+          headers: { 'user-agent': 'Mozilla/5.0' },
+        })
+      );
+      expect(pageRes.status).toBe(200);
+    }
+
+    expect(await store.getTotalViews()).toBe(0);
+    // Revision-keyed cache ensures loadActiveEntitiesByTypes was only called once for all lookups at this head revision.
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+
+    // 3. GET /api/observability/page-visits must return 404 for living-only (by slug and ID) and living-named places.
+    for (const blockedSlug of [
+      livingOnlyHome.slug,
+      livingOnlyHome.id,
+      livingOnlyCounty.slug,
+      livingOnlyChild.slug,
+      livingNamedPlace.slug,
+      livingNamedPlace.id,
+      livingNarrativePlace.slug,
+    ]) {
+      const countRes = await server.fetch(
+        new Request(`${ORIGIN}${PAGE_VISIT_STATS_PUBLIC_COUNT_ROUTE}?kind=place&slug=${blockedSlug}`)
+      );
+      expect(countRes.status).toBe(404);
+    }
+
+    // 4. Historical, shared, standalone, and deceased-referenced ancestor places continue to track and return 200.
+    for (const allowedPlace of [historicalPlace, sharedPlace, standalonePlace, ancestorRegion]) {
+      const beaconRes = await server.fetch(
+        new Request(`${ORIGIN}${PAGE_VISIT_STATS_BEACON_ROUTE}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: ORIGIN,
+            'user-agent': 'Mozilla/5.0',
+          },
+          body: JSON.stringify({ path: `/place/${allowedPlace.slug}` }),
+        })
+      );
+      expect(beaconRes.status).toBe(204);
+
+      const countRes = await server.fetch(
+        new Request(`${ORIGIN}${PAGE_VISIT_STATS_PUBLIC_COUNT_ROUTE}?kind=place&slug=${allowedPlace.slug}`)
+      );
+      expect(countRes.status).toBe(200);
+      const countPayload = PublicPageVisitCountResponseSchema.parse(await countRes.json());
+      expect(countPayload).toEqual({
+        route_key: `/place/${allowedPlace.slug}`,
+        entity_kind: 'place',
+        entity_slug: allowedPlace.slug,
+        total_views: 1,
+      });
+    }
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+
+    // 5. Even if views were pre-seeded directly in the store for blocked places, GET /api/admin/observability/stats
+    //    must exclude them across batch, single-slug, and legacy snapshot paths.
+    const adminStore = new InMemoryPageVisitStatsStore();
+    for (const place of [
+      livingOnlyHome,
+      livingOnlyCounty,
+      livingOnlyChild,
+      livingNamedPlace,
+      livingNarrativePlace,
+      historicalPlace,
+      sharedPlace,
+      standalonePlace,
+      ancestorRegion,
+    ]) {
+      await adminStore.incrementVisit({
+        routeKey: `/place/${place.slug}`,
+        entityKind: 'place',
+        entitySlug: place.slug,
+        dayUtc: '2026-11-27',
+        delta: 5,
+      });
+    }
+
+    const fetchAdminPlaces = async (repo: ArchiveRepository) => {
+      const adminServer = createKinloomServer({
+        siteConfig,
+        mode: 'public',
+        ports: {
+          ...ports,
+          repository: repo,
+          assetHandler: createHtmlAssetHandler(),
+          plugins: [createPageVisitStatsPlugin({ store: adminStore, clock, publicVisitBadges: true })],
+        },
+        sessionSecret: SECRET,
+      });
+      const res = await adminServer.fetch(
+        new Request(`${ORIGIN}${PAGE_VISIT_STATS_ADMIN_ROUTE}?window=30d`, {
+          headers: { cookie: adminCookie },
+        })
+      );
+      expect(res.status).toBe(200);
+      const parsed = AdminObservabilityStatsResponseSchema.parse(await res.json());
+      return parsed.top_by_kind.places.map((p) => p.entity_slug).sort();
+    };
+
+    const expectedAllowedSlugs = [
+      ancestorRegion.slug,
+      historicalPlace.slug,
+      sharedPlace.slug,
+      standalonePlace.slug,
+    ].sort();
+
+    // Batch path reuses the revision-keyed cache populated above
+    expect(await fetchAdminPlaces(ports.repository)).toEqual(expectedAllowedSlugs);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+
+    // Single-slug fallback path (fresh wrapper object, own WeakMap slot)
+    const { getEntitiesBySlugsBatch: _omitBatch, ...repoNoBatch } = ports.repository;
+    expect(await fetchAdminPlaces(repoNoBatch)).toEqual(expectedAllowedSlugs);
+
+    // Legacy snapshot fallback path
+    const { getEntityBySlug: _omitSingle, ...repoLegacy } = repoNoBatch;
+    expect(await fetchAdminPlaces(repoLegacy)).toEqual(expectedAllowedSlugs);
+
+    // 6. Cache invalidation on head_revision_id change: once a deceased person's event references
+    //    livingOnlyHome, it becomes a shared place and is allowed after the revision increments.
+    loadByTypesSpy.mockClear();
+    const newDeceasedEvent: RawEvent = {
+      id: 'evt_sidney_later_visit',
+      title: 'Sidney Later Visit',
+      scope: 'family',
+      event_kind: 'residence_anchor',
+      edtf_date: '1890',
+      place_id: livingOnlyHome.id,
+      summary: '',
+      participants: [{ person_id: deceased.id, role: 'primary' }],
+      sources: [],
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'system:seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'event',
+          entity_id: newDeceasedEvent.id,
+          slug: newDeceasedEvent.id,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Link deceased event to previously living-only place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...newDeceasedEvent },
+        },
+      ],
+    });
+
+    const nowAllowedRes = await server.fetch(
+      new Request(`${ORIGIN}${PAGE_VISIT_STATS_PUBLIC_COUNT_ROUTE}?kind=place&slug=${livingOnlyHome.slug}`)
+    );
+    expect(nowAllowedRes.status).toBe(200);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
   });
 });
