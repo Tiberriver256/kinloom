@@ -51,8 +51,8 @@ import {
   parseCatalogIdTarget,
 } from './marcCatalog.js';
 import { performFamilySearchNodeHttp } from './nodeHttp.js';
-import { buildCatalogItemRequestUrl, buildCatalogRequestUrl } from './oauth.js';
 import { defaultHeadedBrowserFactory, isReusableFamilySearchPageUrl } from './playwrightLifecycle.js';
+import { buildCatalogItemRequestUrl, buildCatalogRequestUrl } from './publicCatalog.js';
 import {
   assertValidBinaryDownloadResponse,
   detectFamilySearchChallenge,

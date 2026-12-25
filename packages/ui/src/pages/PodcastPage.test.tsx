@@ -220,37 +220,15 @@ describe('PodcastPage (/podcast)', () => {
       });
       expect(document.querySelector('[data-testid="share-invite-modal"]')).toBeNull();
 
-      // Share Podcast Page opens ShareInviteModal for /podcast without any ?token=
-      const sharePageBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="podcast-page-share-btn"]'
-      );
-      await act(async () => {
-        sharePageBtn?.click();
-      });
-      await waitForCondition(() => document.querySelector('[data-testid="share-invite-modal"]') !== null);
-      const podcastModal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
-      const copyPodcastBtn = podcastModal?.querySelector<HTMLButtonElement>(
-        '[data-testid="share-copy-link-btn"]'
-      );
-      await act(async () => {
-        copyPodcastBtn?.click();
-      });
-      expect(writeText).toHaveBeenCalledTimes(2);
-      const podcastUrl = String(writeText.mock.calls[1]?.[0] ?? '');
-      expect(podcastUrl).toMatch(/\/podcast$/);
-      expect(podcastUrl).not.toContain('token=');
+      // Duplicate page-level share button is omitted from the compact header
+      expect(container.querySelector('[data-testid="podcast-page-share-btn"]')).toBeNull();
 
-      const closePodcastModalBtn = podcastModal?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Close share dialog"]'
-      );
-      await act(async () => {
-        closePodcastModalBtn?.click();
-      });
-
-      // Subscribe to Podcast opens SubscribePodcastModal
+      // Subscribe button keeps compact visible text with accessible label and opens SubscribePodcastModal
       const subscribeBtn = container.querySelector<HTMLButtonElement>(
         '[data-testid="podcast-page-subscribe-btn"]'
       );
+      expect(subscribeBtn?.textContent?.trim()).toBe('Subscribe');
+      expect(subscribeBtn?.getAttribute('aria-label')).toBe('Subscribe to Podcast');
       await act(async () => {
         subscribeBtn?.click();
       });

@@ -464,16 +464,7 @@ describe('PodcastPage uncovered branches', () => {
 
       const container = renderPodcastPage(makeArchiveContext({ bundle }), audioCtx);
 
-      // 1-tap native share on coarse-pointer mobile for Podcast page
-      const sharePageBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="podcast-page-share-btn"]'
-      );
-      await act(async () => {
-        sharePageBtn?.click();
-        await Promise.resolve();
-      });
-      expect(shareMock).toHaveBeenCalledTimes(1);
-      expect(String((shareMock.mock.calls[0]?.[0] as { url?: string })?.url ?? '')).toMatch(/\/podcast$/);
+      expect(container.querySelector('[data-testid="podcast-page-share-btn"]')).toBeNull();
 
       // 1-tap native share on coarse-pointer mobile for Episode includes current playback timestamp (?t=67)
       const shareEpBtn = container.querySelector<HTMLButtonElement>('[data-testid="podcast-share-share-ep"]');
@@ -481,8 +472,8 @@ describe('PodcastPage uncovered branches', () => {
         shareEpBtn?.click();
         await Promise.resolve();
       });
-      expect(shareMock).toHaveBeenCalledTimes(2);
-      expect(String((shareMock.mock.calls[1]?.[0] as { url?: string })?.url ?? '')).toContain('t=67');
+      expect(shareMock).toHaveBeenCalledTimes(1);
+      expect(String((shareMock.mock.calls[0]?.[0] as { url?: string })?.url ?? '')).toContain('t=67');
 
       // Desktop (fine pointer) opens ShareInviteModal with timestamp toggle & clipboard copy
       Object.defineProperty(window, 'matchMedia', {

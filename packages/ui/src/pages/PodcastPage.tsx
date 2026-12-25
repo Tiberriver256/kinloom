@@ -288,14 +288,9 @@ export const PodcastPage: React.FC = () => {
     <div>
       <ExplorerTopBar />
       <main id="main-content" className={cx(styles, 'podcast-page')}>
-        <header
-          className={joinClasses(
-            cx(atomStyles, 'folio-header axis-page-header'),
-            cx(styles, 'podcast-header')
-          )}
-        >
+        <header className={cx(atomStyles, 'folio-header axis-page-header')}>
           <div className={cx(styles, 'podcast-header-top')}>
-            <div>
+            <div className={cx(styles, 'podcast-header-copy')}>
               <h1 className={cx(atomStyles, 'folio-title')}>Family Podcast</h1>
               <p className={cx(atomStyles, 'folio-lead')}>
                 Narrated biographies and family stories from {siteConfig.site.title}.
@@ -309,21 +304,14 @@ export const PodcastPage: React.FC = () => {
                 type="button"
                 className={cx(styles, 'podcast-primary-action')}
                 data-testid="podcast-page-subscribe-btn"
+                aria-label="Subscribe to Podcast"
                 onClick={() => {
                   setSubscribeOpen(true);
                 }}
               >
                 <PodcastSubscribeIcon />
-                <span>Subscribe to Podcast</span>
+                <span>Subscribe</span>
               </button>
-              <SharePageButton
-                className={cx(styles, 'podcast-secondary-action')}
-                label="Share Podcast Page"
-                pageTitle="Family Podcast"
-                targetPath="/podcast"
-                isLiving={false}
-                testId="podcast-page-share-btn"
-              />
             </div>
           </div>
         </header>
