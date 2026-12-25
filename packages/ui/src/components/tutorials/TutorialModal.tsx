@@ -2,7 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
-import { useOptionalArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useOptionalArchiveUiActions } from '../../context/ArchiveUiContext.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
@@ -19,6 +19,7 @@ import {
   TutorialStepStage,
   useTutorialDialogListeners,
   useTutorialModalSessionState,
+  useTutorialViewportContext,
 } from './TutorialModalParts.js';
 
 export interface TutorialModalProps {
@@ -27,7 +28,7 @@ export interface TutorialModalProps {
 
 export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverride }) => {
   const onboarding = useOptionalOnboarding();
-  const archiveUi = useOptionalArchiveUi();
+  const archiveUi = useOptionalArchiveUiActions();
   const { siteConfig, baseUrl, session } = useArchiveData();
   const navigate = useNavigate();
 
@@ -74,6 +75,12 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   }, [open, selectedChapterId, stepIndex]);
 
   const mediaBaseUrl = siteConfig.tutorials?.mediaBaseUrl;
+  const baseViewportContext = useTutorialViewportContext();
+  const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
+  const viewportContext = useMemo(
+    () => ({ ...baseViewportContext, isSignedInMember }),
+    [baseViewportContext, isSignedInMember]
+  );
   const derived = resolveTutorialModalDerivedState({
     catalog,
     selectedChapterId,
@@ -82,6 +89,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     reducedMotionOverride,
     mediaBaseUrl,
     baseUrl,
+    viewportContext,
     stageModeOverride,
   });
 

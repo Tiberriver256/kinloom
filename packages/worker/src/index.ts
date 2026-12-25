@@ -1,4 +1,5 @@
 import {
+  type AssetHandler,
   type AuthProvider,
   type Clock,
   type DiscussionStore,
@@ -13,6 +14,7 @@ import {
 } from '@kinloom/core';
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
+  type CachedPublicPodcastSeoEpisodes,
   createKinloomServer,
   createPluginSigningKeyDeriver,
   GoogleOAuthProvider,
@@ -27,6 +29,7 @@ import {
   PAGE_VISIT_STATS_PLUGIN_ID,
   type PageVisitStatsStore,
   PRONUNCIATION_PLUGIN_ID,
+  type PublicPodcastSeoEpisodeCacheStore,
   RECIPES_PLUGIN_ID,
   RecentErrorRingBuffer,
   runPluginScheduledHooks,
@@ -51,6 +54,7 @@ import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
 import { D1DiscussionStore } from './adapters/d1/discussionStore.js';
 import { backfillMediaUrlReferences } from './adapters/d1/mediaUrlReferences.js';
 import { backfillPortraitMediaLinks } from './adapters/d1/portraitMediaLinks.js';
+import { backfillReadingSourceLinks } from './adapters/d1/readingSourceLinks.js';
 import {
   loadSiteRuntimeConfig,
   type PersistedWorkerRuntimeOptions,
@@ -76,7 +80,7 @@ import type {
   ScheduledController,
 } from './types.js';
 
-export const KINLOOM_WORKER_VERSION = '0.183.3';
+export const KINLOOM_WORKER_VERSION = '0.184.0';
 
 export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -350,6 +354,11 @@ export {
   backfillPortraitMediaLinks,
 } from './adapters/d1/portraitMediaLinks.js';
 export {
+  type BackfillReadingSourceLinksOptions,
+  type BackfillReadingSourceLinksResult,
+  backfillReadingSourceLinks,
+} from './adapters/d1/readingSourceLinks.js';
+export {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   loadSiteRuntimeConfig,
   type PersistedSiteRuntimeRecord,
@@ -518,10 +527,37 @@ function resolveHealthCheckOrigin(
 }
 
 const d1PluginSettingsStoreByDb = new WeakMap<D1Database, D1PluginSettingsStore>();
+const assetHandlerByBinding = new WeakMap<
+  object,
+  { readonly siteConfig: KinloomSiteConfig; readonly handler: AssetHandler }
+>();
+const MAX_PUBLIC_PODCAST_SEO_CACHE_ENTRIES_PER_DB = 16;
+const publicPodcastSeoEpisodesByDb = new WeakMap<D1Database, Map<string, CachedPublicPodcastSeoEpisodes>>();
 const BACKGROUND_BACKFILL_BATCH_SIZE = 500;
 const BACKGROUND_BACKFILL_MAX_BATCHES = 20;
 const mediaUrlRefsCatchupScheduledDbs = new WeakSet<D1Database>();
 const portraitMediaLinksCatchupScheduledDbs = new WeakSet<D1Database>();
+const readingSourceLinksCatchupScheduledDbs = new WeakSet<D1Database>();
+
+function getOrCreateCloudflareAssetHandler(
+  assets: KinloomWorkerEnv['ASSETS'],
+  siteConfig: KinloomSiteConfig
+): AssetHandler {
+  if (
+    assets !== undefined &&
+    assets !== null &&
+    (typeof assets === 'object' || typeof assets === 'function')
+  ) {
+    const cached = assetHandlerByBinding.get(assets);
+    if (cached && cached.siteConfig === siteConfig) {
+      return cached.handler;
+    }
+    const handler = createCloudflareAssetHandler(assets, { siteConfig });
+    assetHandlerByBinding.set(assets, { siteConfig, handler });
+    return handler;
+  }
+  return createCloudflareAssetHandler(assets, { siteConfig });
+}
 
 function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: ExecutionContext): void {
   if (!ctx || db === null || (typeof db !== 'object' && typeof db !== 'function')) {
@@ -535,7 +571,11 @@ function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: Exe
     !portraitMediaLinksCatchupScheduledDbs.has(db) &&
     getD1SchemaCapability(db, 'portraitMediaLinksTable') === true &&
     getD1SchemaCapability(db, 'portraitMediaLinks') !== true;
-  if (!runMediaRefs && !runPortraitLinks) {
+  const runReadingSourceLinks =
+    !readingSourceLinksCatchupScheduledDbs.has(db) &&
+    getD1SchemaCapability(db, 'readingSourceLinksTable') === true &&
+    getD1SchemaCapability(db, 'readingSourceLinks') !== true;
+  if (!runMediaRefs && !runPortraitLinks && !runReadingSourceLinks) {
     return;
   }
   if (runMediaRefs) {
@@ -543,6 +583,9 @@ function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: Exe
   }
   if (runPortraitLinks) {
     portraitMediaLinksCatchupScheduledDbs.add(db);
+  }
+  if (runReadingSourceLinks) {
+    readingSourceLinksCatchupScheduledDbs.add(db);
   }
   const nowIso = clock.nowIso();
   ctx.waitUntil(
@@ -569,6 +612,17 @@ function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: Exe
           // Non-fatal: pre-0018 schemas or transient D1 errors fall back safely to legacy lookup.
         }
       }
+      if (runReadingSourceLinks) {
+        try {
+          await backfillReadingSourceLinks(db, {
+            batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+            maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
+            nowIso,
+          });
+        } catch {
+          // Non-fatal: pre-0022 schemas or transient D1 errors fall back safely to legacy lookup.
+        }
+      }
     })()
   );
 }
@@ -588,6 +642,59 @@ export function getOrCreateD1PluginSettingsStore(db: D1Database): D1PluginSettin
     d1PluginSettingsStoreByDb.set(db, store);
   }
   return store;
+}
+
+/**
+ * Returns a bounded per-`D1Database` isolate cache store for public `/podcast` HTML SEO episodes.
+ * Stores only plain resolved `PodcastEpisode[]` arrays (never Promises or I/O handles, preventing
+ * Cloudflare Error 1101), keyed by `(privacyFingerprint, referenceYear)`, and requires
+ * `headRevisionId > 0`. Callers must only wire this store when `mode === 'public'`.
+ */
+function createD1PublicPodcastSeoEpisodeCacheStore(
+  db: D1Database,
+  privacyConfig: KinloomSiteConfig['privacy']
+): PublicPodcastSeoEpisodeCacheStore | undefined {
+  if (db === null || (typeof db !== 'object' && typeof db !== 'function')) {
+    return undefined;
+  }
+  const privacyKey = JSON.stringify(privacyConfig ?? null);
+  const toKey = (referenceYear: number): string => `${privacyKey}\0${referenceYear}`;
+
+  return {
+    get(referenceYear: number): CachedPublicPodcastSeoEpisodes | null {
+      const cached = publicPodcastSeoEpisodesByDb.get(db)?.get(toKey(referenceYear));
+      return cached && Number.isFinite(cached.headRevisionId) && cached.headRevisionId > 0 ? cached : null;
+    },
+    set(entry: CachedPublicPodcastSeoEpisodes): void {
+      if (!Number.isFinite(entry.headRevisionId) || entry.headRevisionId <= 0) {
+        return;
+      }
+      let perDb = publicPodcastSeoEpisodesByDb.get(db);
+      if (!perDb) {
+        perDb = new Map();
+        publicPodcastSeoEpisodesByDb.set(db, perDb);
+      }
+      const key = toKey(entry.referenceYear);
+      const existing = perDb.get(key);
+      if (existing && entry.headRevisionId < existing.headRevisionId) {
+        return;
+      }
+      if (!existing && perDb.size >= MAX_PUBLIC_PODCAST_SEO_CACHE_ENTRIES_PER_DB) {
+        const oldestKey = perDb.keys().next().value;
+        if (oldestKey !== undefined) {
+          perDb.delete(oldestKey);
+        }
+      }
+      perDb.set(key, {
+        headRevisionId: entry.headRevisionId,
+        referenceYear: entry.referenceYear,
+        episodes: entry.episodes,
+      });
+    },
+    delete(referenceYear: number): void {
+      publicPodcastSeoEpisodesByDb.get(db)?.delete(toKey(referenceYear));
+    },
+  };
 }
 
 export function resolveDefaultEmailSender(
@@ -812,9 +919,7 @@ export function createCloudflareWorker(
               clientSecret: env.GOOGLE_CLIENT_SECRET,
             })
           : undefined);
-      const assetHandler = createCloudflareAssetHandler(env.ASSETS, {
-        siteConfig: options.siteConfig,
-      });
+      const assetHandler = getOrCreateCloudflareAssetHandler(env.ASSETS, options.siteConfig);
       const pronunciationGenerator = options.pronunciationGenerator;
       const pronunciationEnv =
         env.GEMINI_API_KEY ||
@@ -867,10 +972,16 @@ export function createCloudflareWorker(
         requestUrl: request.url,
       });
 
+      const podcastSeoEpisodeCacheStore =
+        mode === 'public'
+          ? createD1PublicPodcastSeoEpisodeCacheStore(env.DB, options.siteConfig.privacy)
+          : undefined;
+
       const server = createKinloomServer({
         siteConfig: options.siteConfig,
         mode,
         sessionSecret: env.SESSION_SECRET,
+        ...(podcastSeoEpisodeCacheStore !== undefined ? { podcastSeoEpisodeCacheStore } : {}),
         ...(env.SESSION_SECRET_PREVIOUS !== undefined
           ? { previousSessionSecret: env.SESSION_SECRET_PREVIOUS }
           : {}),
@@ -948,6 +1059,15 @@ export function createCloudflareWorker(
         });
       } catch {
         // Non-fatal: pre-0018 schemas without portrait_media_links fall back safely to legacy lookup.
+      }
+      try {
+        await backfillReadingSourceLinks(env.DB, {
+          batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+          maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
+          nowIso: clock.nowIso(),
+        });
+      } catch {
+        // Non-fatal: pre-0022 schemas without reading_source_links fall back safely to legacy lookup.
       }
       await ensureRuntimeConfigSavedOnce(env, clock);
       const persistedRuntime =
@@ -1125,9 +1245,7 @@ export function createCloudflareWorker(
         });
         const mediaStore = new R2MediaStore(env.MEDIA_BUCKET);
         const emailSender = resolveDefaultEmailSender(options, env, clock);
-        const assetHandler = createCloudflareAssetHandler(env.ASSETS, {
-          siteConfig: options.siteConfig,
-        });
+        const assetHandler = getOrCreateCloudflareAssetHandler(env.ASSETS, options.siteConfig);
         const pluginDatabaseFactory = options.pluginDatabaseFactory ?? new D1PluginDatabaseFactory(env.DB);
         const pronunciationLexiconStore =
           options.pronunciationLexiconStore ?? new D1PronunciationLexiconStore(env.DB);

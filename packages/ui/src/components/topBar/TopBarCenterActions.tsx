@@ -1,5 +1,6 @@
 import type React from 'react';
 import { Link } from 'react-router-dom';
+import { useArchiveActiveYear } from '../../context/ArchiveUiContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
@@ -9,7 +10,6 @@ import { SearchIcon, ShareIcon, ThemeToggleIcon } from './TopBarIcons.js';
 import type { ActiveOverflowNavSection } from './topBarRouteContext.js';
 
 export interface TopBarCenterActionsProps {
-  readonly activeYear: number | null;
   readonly pathname: string;
   readonly canShowTopBarShare: boolean;
   readonly topBarShareLabel: string;
@@ -33,8 +33,27 @@ export interface TopBarCenterActionsProps {
   readonly onToggleAccount: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
+const TopBarActiveYearReadout: React.FC<{
+  readonly pathname: string;
+}> = ({ pathname }) => {
+  const activeYear = useArchiveActiveYear();
+  if (activeYear === null || !pathname.startsWith('/person/')) {
+    return null;
+  }
+  return (
+    <Link
+      to={`/time?year=${activeYear}`}
+      className={cx(topBarStyles, 'year-readout')}
+      aria-live="polite"
+      title={`Active timeline year ${activeYear} — see where everyone was in ${activeYear}`}
+      aria-label={`Timeline year ${activeYear} — see where everyone was in ${activeYear}`}
+    >
+      {activeYear}
+    </Link>
+  );
+};
+
 export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
-  activeYear,
   pathname,
   canShowTopBarShare,
   topBarShareLabel,
@@ -58,17 +77,7 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
   onToggleAccount,
 }) => (
   <div className={cx(topBarStyles, 'topbar-center')}>
-    {activeYear !== null && pathname.startsWith('/person/') && (
-      <Link
-        to={`/time?year=${activeYear}`}
-        className={cx(topBarStyles, 'year-readout')}
-        aria-live="polite"
-        title={`Active timeline year ${activeYear} — see where everyone was in ${activeYear}`}
-        aria-label={`Timeline year ${activeYear} — see where everyone was in ${activeYear}`}
-      >
-        {activeYear}
-      </Link>
-    )}
+    <TopBarActiveYearReadout pathname={pathname} />
 
     <button
       type="button"

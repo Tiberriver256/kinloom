@@ -94,4 +94,50 @@ describe('PronunciationBadge optical play icon, translate="no" guards & playback
     expect(playBtn?.getAttribute('aria-pressed')).toBe('false');
     expect(playBtn?.querySelector('polygon')?.getAttribute('points')).toBe('8 5 20 12 8 19');
   });
+
+  it('omits hover-only title fallback on .pronunciation-guide and echoes primaryGuide at the top of expanded PronunciationDetailsPanel', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push({ root, container });
+
+    act(() => {
+      root.render(
+        <PronunciationBadge
+          pronunciation={{
+            phonetic: 'AY-bruh-ham LING-kun',
+            ipa: '/ˈeɪ.bɹə.hæm ˈlɪŋ.kən/',
+            language: 'en-US',
+            source_label: 'Wiktionary (English IPA)',
+            source_url: 'https://en.wiktionary.org/wiki/Abraham_Lincoln',
+          }}
+          label="Abraham Lincoln"
+        />
+      );
+    });
+
+    const inlineGuide = container.querySelector<HTMLElement>('.pronunciation-guide');
+    expect(inlineGuide?.textContent).toBe('AY-bruh-ham LING-kun');
+    expect(inlineGuide?.getAttribute('title')).toBeNull();
+    expect(container.querySelector('.pronunciation-details-guide')).toBeNull();
+
+    const detailsToggle = container.querySelector<HTMLButtonElement>('.pronunciation-details-toggle');
+    expect(detailsToggle).not.toBeNull();
+
+    act(() => {
+      detailsToggle?.click();
+    });
+
+    const detailsPanel = container.querySelector<HTMLElement>('.pronunciation-details-panel');
+    expect(detailsPanel?.getAttribute('data-open')).toBe('true');
+
+    const echoedGuide = detailsPanel?.querySelector<HTMLElement>('.pronunciation-details-guide');
+    expect(echoedGuide?.textContent).toBe('AY-bruh-ham LING-kun');
+    expect(echoedGuide?.getAttribute('translate')).toBe('no');
+    expect(detailsPanel?.firstElementChild).toBe(echoedGuide);
+    expect(detailsPanel?.querySelector('.pronunciation-ipa')?.textContent).toBe('/ˈeɪ.bɹə.hæm ˈlɪŋ.kən/');
+    expect(detailsPanel?.querySelector('a.pronunciation-source-link')?.textContent).toBe(
+      'Wiktionary (English IPA)'
+    );
+  });
 });

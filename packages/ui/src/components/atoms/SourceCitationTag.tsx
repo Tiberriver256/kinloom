@@ -9,7 +9,7 @@ import { formatPublicCitation, summarizeEventCitations } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../../context/ArchiveUiContext.js';
 import { cx } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import citationStyles from '../../styles/Citations.module.css';
@@ -105,7 +105,7 @@ export const SourceCitationTag: React.FC<{
   const [expanded, setExpanded] = useState(false);
   const [activeScan, setActiveScan] = useState<ActiveScanPreview | null>(null);
   const { copiedKey, copyCitation } = useTransientCopyKey();
-  const { openSourceReader, openSourceInspector } = useArchiveUi();
+  const { openSourceReader, openSourceInspector } = useArchiveUiActions();
 
   const hasContent =
     sources.length > 0 || alternateDates.length > 0 || alternatePlaces.length > 0 || factConflicts.length > 0;
@@ -210,12 +210,14 @@ export const SourceCitationTag: React.FC<{
         </div>
       )}
 
-      <RecordScanLightbox
-        activeScan={activeScan}
-        onClose={() => {
-          setActiveScan(null);
-        }}
-      />
+      {activeScan && (
+        <RecordScanLightbox
+          activeScan={activeScan}
+          onClose={() => {
+            setActiveScan(null);
+          }}
+        />
+      )}
     </div>
   );
 };

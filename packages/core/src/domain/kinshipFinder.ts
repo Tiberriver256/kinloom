@@ -1,5 +1,8 @@
 import { getCurrentReferenceYear } from '../clock.js';
-import type { ArchiveBundle, Person, Place } from '../schemas/entities.js';
+import type { ArchiveBundle, KinshipEdge, Person, Place } from '../schemas/entities.js';
+
+/** Maximum active kinship edges materialized for server-side OG kinship resolution. */
+export const MAX_KINSHIP_OG_EDGES = 100_000;
 
 export interface KinshipStep {
   fromId: string;
@@ -28,14 +31,10 @@ interface KinshipNeighborIdx {
   readonly relation: KinshipStep['relation'];
 }
 
-interface CompiledKinshipGraph {
-  readonly peopleRef: ArchiveBundle['people'];
-  readonly eventsRef: ArchiveBundle['events'];
-  readonly kinshipRef: ArchiveBundle['kinship'];
+export interface CompiledKinshipEdgeGraph {
+  readonly edgeCount: number;
   readonly idxById: ReadonlyMap<string, number>;
   readonly idByIdx: readonly string[];
-  readonly personByIdx: readonly (Person | undefined)[];
-  readonly placesByIdx: readonly (ReadonlySet<string> | undefined)[];
   readonly adjByIdx: readonly (readonly KinshipNeighborIdx[])[];
   readonly visitedStamp: Int32Array;
   readonly prevFromIdx: Int32Array;
@@ -44,7 +43,51 @@ interface CompiledKinshipGraph {
   stamp: number;
 }
 
+interface CompiledKinshipGraph extends CompiledKinshipEdgeGraph {
+  readonly peopleRef: ArchiveBundle['people'];
+  readonly eventsRef: ArchiveBundle['events'];
+  readonly kinshipRef: ArchiveBundle['kinship'];
+  readonly personByIdx: readonly (Person | undefined)[];
+  readonly placesByIdx: readonly (ReadonlySet<string> | undefined)[];
+}
+
 const kinshipGraphCache = new WeakMap<ArchiveBundle, CompiledKinshipGraph>();
+
+export function compileKinshipEdgeGraph(edges: readonly KinshipEdge[]): CompiledKinshipEdgeGraph {
+  const idxById = new Map<string, number>();
+  const idByIdx: string[] = [];
+  const adjByIdx: KinshipNeighborIdx[][] = [];
+
+  const ensureNode = (id: string): number => {
+    let idx = idxById.get(id);
+    if (idx === undefined) {
+      idx = idByIdx.length;
+      idxById.set(id, idx);
+      idByIdx.push(id);
+      adjByIdx.push([]);
+    }
+    return idx;
+  };
+
+  for (const edge of edges) {
+    const u = ensureNode(edge.from);
+    const v = ensureNode(edge.to);
+    (adjByIdx[u] as KinshipNeighborIdx[]).push({ toIdx: v, relation: edge.relation });
+  }
+
+  const nodeCount = idByIdx.length;
+  return {
+    edgeCount: edges.length,
+    idxById,
+    idByIdx,
+    adjByIdx,
+    visitedStamp: new Int32Array(nodeCount),
+    prevFromIdx: new Int32Array(nodeCount),
+    prevRelByIdx: new Array<KinshipStep['relation']>(nodeCount),
+    queue: new Int32Array(Math.max(1, nodeCount)),
+    stamp: 0,
+  };
+}
 
 function buildKinshipGraph(bundle: ArchiveBundle): CompiledKinshipGraph {
   const idxById = new Map<string, number>();
@@ -96,6 +139,7 @@ function buildKinshipGraph(bundle: ArchiveBundle): CompiledKinshipGraph {
   }
 
   return {
+    edgeCount: bundle.kinship.length,
     peopleRef: bundle.people,
     eventsRef: bundle.events,
     kinshipRef: bundle.kinship,
@@ -295,37 +339,14 @@ export function computeLifeOverlap(
   return { start, end, durationYears: Math.max(1, end - start) };
 }
 
-export function findKinshipPath(params: {
+function runKinshipBfs(params: {
+  graph: CompiledKinshipEdgeGraph;
   fromId: string;
   toId: string;
-  bundle: ArchiveBundle;
-  placesById: ReadonlyMap<string, Place>;
-  referenceYear?: number | undefined;
+  overlapYears: KinshipPathResult['overlapYears'];
+  sharedPlaces: KinshipPathResult['sharedPlaces'];
 }): KinshipPathResult {
-  const { fromId, toId, bundle, placesById, referenceYear = getCurrentReferenceYear() } = params;
-  const graph = getOrBuildKinshipGraph(bundle);
-  const fromIdx = graph.idxById.get(fromId);
-  const toIdx = graph.idxById.get(toId);
-
-  const personA = fromIdx !== undefined ? graph.personByIdx[fromIdx] : undefined;
-  const personB = toIdx !== undefined ? graph.personByIdx[toIdx] : undefined;
-  const overlapYears = personA && personB ? computeLifeOverlap(personA, personB, referenceYear) : null;
-
-  const placesA = fromIdx !== undefined ? graph.placesByIdx[fromIdx] : undefined;
-  const placesB = toIdx !== undefined ? graph.placesByIdx[toIdx] : undefined;
-  const sharedPlaces: { place: Place; distanceMiles: number }[] = [];
-  if (placesA && placesB) {
-    const [smaller, larger] = placesA.size <= placesB.size ? [placesA, placesB] : [placesB, placesA];
-    for (const pid of smaller) {
-      if (larger.has(pid)) {
-        const pl = placesById.get(pid);
-        if (pl && pl.place_type !== 'country' && pl.place_type !== 'state') {
-          sharedPlaces.push({ place: pl, distanceMiles: 0 });
-        }
-      }
-    }
-  }
-
+  const { graph, fromId, toId, overlapYears, sharedPlaces } = params;
   if (fromId === toId) {
     return {
       connected: true,
@@ -337,6 +358,8 @@ export function findKinshipPath(params: {
     };
   }
 
+  const fromIdx = graph.idxById.get(fromId);
+  const toIdx = graph.idxById.get(toId);
   if (fromIdx === undefined || toIdx === undefined) {
     return {
       connected: false,
@@ -425,4 +448,64 @@ export function findKinshipPath(params: {
     overlapYears,
     sharedPlaces,
   };
+}
+
+export function findKinshipPathInEdgeGraph(params: {
+  fromId: string;
+  toId: string;
+  graph: CompiledKinshipEdgeGraph;
+  fromPerson?: Person | undefined;
+  toPerson?: Person | undefined;
+  referenceYear?: number | undefined;
+}): KinshipPathResult {
+  const { fromId, toId, graph, fromPerson, toPerson, referenceYear = getCurrentReferenceYear() } = params;
+  const overlapYears =
+    fromPerson && toPerson ? computeLifeOverlap(fromPerson, toPerson, referenceYear) : null;
+  return runKinshipBfs({
+    graph,
+    fromId,
+    toId,
+    overlapYears,
+    sharedPlaces: [],
+  });
+}
+
+export function findKinshipPath(params: {
+  fromId: string;
+  toId: string;
+  bundle: ArchiveBundle;
+  placesById: ReadonlyMap<string, Place>;
+  referenceYear?: number | undefined;
+}): KinshipPathResult {
+  const { fromId, toId, bundle, placesById, referenceYear = getCurrentReferenceYear() } = params;
+  const graph = getOrBuildKinshipGraph(bundle);
+  const fromIdx = graph.idxById.get(fromId);
+  const toIdx = graph.idxById.get(toId);
+
+  const personA = fromIdx !== undefined ? graph.personByIdx[fromIdx] : undefined;
+  const personB = toIdx !== undefined ? graph.personByIdx[toIdx] : undefined;
+  const overlapYears = personA && personB ? computeLifeOverlap(personA, personB, referenceYear) : null;
+
+  const placesA = fromIdx !== undefined ? graph.placesByIdx[fromIdx] : undefined;
+  const placesB = toIdx !== undefined ? graph.placesByIdx[toIdx] : undefined;
+  const sharedPlaces: { place: Place; distanceMiles: number }[] = [];
+  if (placesA && placesB) {
+    const [smaller, larger] = placesA.size <= placesB.size ? [placesA, placesB] : [placesB, placesA];
+    for (const pid of smaller) {
+      if (larger.has(pid)) {
+        const pl = placesById.get(pid);
+        if (pl && pl.place_type !== 'country' && pl.place_type !== 'state') {
+          sharedPlaces.push({ place: pl, distanceMiles: 0 });
+        }
+      }
+    }
+  }
+
+  return runKinshipBfs({
+    graph,
+    fromId,
+    toId,
+    overlapYears,
+    sharedPlaces,
+  });
 }

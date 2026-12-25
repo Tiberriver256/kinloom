@@ -581,6 +581,9 @@ export async function resolveDynamicOgCardSvg(params: {
         repository,
         mediaStore,
         effectiveSearchParams,
+        prefetchedFromPerson: prefetched.fromPerson,
+        prefetchedToPerson: prefetched.toPerson,
+        prefetchedKinship: prefetched.kinship,
         refYear,
       });
     case 'time':

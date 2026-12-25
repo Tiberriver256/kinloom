@@ -32,7 +32,7 @@ import {
 import { parseFilmTarget } from './dasFilm.js';
 import { parseArkOrUrl, parseRecordTarget } from './identifiers.js';
 import { parseCatalogIdTarget } from './marcCatalog.js';
-import { runPublicCatalogFetch, runPublicCatalogItemFetch } from './oauth.js';
+import { runPublicCatalogFetch, runPublicCatalogItemFetch } from './publicCatalog.js';
 import {
   assertValidRecordsSearchParams,
   normalizeCatalogFilmNumber,

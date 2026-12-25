@@ -386,5 +386,22 @@ describe('Admin Settings & SystemDiagnosticsSection behavioral flows', () => {
       await Promise.resolve();
     });
     expect(container.querySelector('[role="status"]')?.textContent).toBe('Copy failed');
+
+    const copyCommitBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Copy — full build commit SHA"]'
+    );
+    expect(copyCommitBtn?.textContent).toBe('Copy');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async () => {},
+      },
+    });
+    await act(async () => {
+      copyCommitBtn?.click();
+      await Promise.resolve();
+    });
+    expect(copyCommitBtn?.textContent).toBe('Copied');
+    expect(copyCommitBtn?.getAttribute('aria-label')).toBe('Copied — full build commit SHA');
   });
 });

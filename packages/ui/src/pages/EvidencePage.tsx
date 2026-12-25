@@ -4,7 +4,7 @@ import { EvidenceLegendPanel, EvidenceLegendTrigger } from '../components/Eviden
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { useIsMobileViewport } from '../hooks/useIsMobileViewport.js';
 import { cx, joinClasses } from '../lib/cx.js';
@@ -31,7 +31,7 @@ export const EvidencePage: React.FC = () => {
     loadMediaChecklist,
     loading,
   } = useArchiveData();
-  const { openSourceReader, openSourceInspector } = useArchiveUi();
+  const { openSourceReader, openSourceInspector } = useArchiveUiActions();
   const tabBaseId = useId();
   const legendPanelId = useId();
   const [legendOpen, setLegendOpen] = useState(false);

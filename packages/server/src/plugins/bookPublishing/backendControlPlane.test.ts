@@ -20,6 +20,7 @@ import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { InMemorySiteUpdateAdapter } from '../../services/siteUpdateService.js';
 import { createSyntheticHistoricalPerson } from '../../testing/contract/harness.js';
 import { BOOK_PUBLISHING_PLUGIN_ID, createBookPublishingServerPlugin } from '../bookPublishing.js';
+import { loadArchiveBundleForBook } from './archiveReadiness.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
   BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE,
@@ -1215,6 +1216,7 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
         contentHash: validHash,
         engineVersion: '2.0.0',
         irSchemaVersion: '2.0.0',
+        edition: 'public',
         publishedAt: ports.clock.nowIso(),
         publishedBy: 'legacy-ci',
         backendKind: 'github-actions',
@@ -2934,5 +2936,276 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
         )
       ).status
     ).toBe(501);
+  });
+
+  it('withholds private-edition manifests and artifacts when an archive switches from private to public mode over shared storage', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const sharedStateStore = new InMemoryBookPublishingStateStore();
+    const backend = createFakeLiveBackend();
+
+    await ports.repository.upsertUser({
+      email: 'member@example.com',
+      role: 'editor',
+      display_name: 'Family Member',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const memberCookie = await makeSessionCookie('member@example.com', 'editor', ports.clock);
+
+    const makeServer = (mode: 'private' | 'public') =>
+      createKinloomServer({
+        siteConfig,
+        mode,
+        sessionSecret: SESSION_SECRET,
+        ports: {
+          ...ports,
+          plugins: [
+            {
+              id: 'book-publishing-edition-gate-test',
+              name: 'Book Publishing Edition Gate Test',
+              version: '0.142.0',
+              routes: createBookBackendControlPlaneRoutes({
+                pluginVersion: '0.142.0',
+                loadArchiveBundle: () => loadArchiveBundleForBook(ports, siteConfig),
+                resolveBackend: async () => backend,
+                resolveStateStore: () => sharedStateStore,
+                resolveCiPublishToken: async () => CI_TOKEN,
+              }),
+            },
+          ],
+        },
+      });
+
+    const privateServer = makeServer('private');
+    const contentHash = `sha256:${'c'.repeat(64)}`;
+    const privatePdfBytes = Buffer.from('%PDF-1.7\n%PRIVATE-LIVING-CANARY\n');
+    const privateEpubBytes = Buffer.from('PK\x03\x04PRIVATE-EPUB-CANARY');
+
+    const publishRes = await privateServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash,
+          edition: 'private',
+          totalPeople: 4,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'private-v1-interior',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Private Family Edition',
+              filename: 'alder-private-v1.pdf',
+              contentType: 'application/pdf',
+              chapterSummaries: [{ title: 'Living Relatives Chapter', startPage: 1 }],
+              contentBase64: privatePdfBytes.toString('base64'),
+            },
+            {
+              artifactId: 'private-v1-epub',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Private Family EPUB',
+              filename: 'alder-private-v1.epub',
+              contentType: 'application/epub+zip',
+              contentBase64: privateEpubBytes.toString('base64'),
+            },
+          ],
+        }),
+      })
+    );
+    expect(publishRes.status).toBe(201);
+
+    // Authenticated member in private mode can still read the private manifest and download artifacts
+    const privateManifestRes = await privateServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`, {
+        headers: { cookie: memberCookie },
+      })
+    );
+    expect(privateManifestRes.status).toBe(200);
+    const privateManifestBody = (await privateManifestRes.json()) as {
+      edition: string;
+      publishedContentHash: string | null;
+      manifest: { edition?: string; artifacts: Array<{ artifactId: string }> } | null;
+    };
+    expect(privateManifestBody.edition).toBe('private');
+    expect(privateManifestBody.publishedContentHash).toBe(contentHash);
+    expect(privateManifestBody.manifest?.edition).toBe('private');
+    expect(privateManifestBody.manifest?.artifacts).toHaveLength(2);
+
+    const privateDownloadRes = await privateServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/private-v1-interior`, {
+        headers: { cookie: memberCookie },
+      })
+    );
+    expect(privateDownloadRes.status).toBe(200);
+    expect(await privateDownloadRes.text()).toContain('PRIVATE-LIVING-CANARY');
+
+    // Switch ARCHIVE_MODE to 'public' over the same shared ports and state store
+    const publicServer = makeServer('public');
+    const publicManifestRes = await publicServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`)
+    );
+    expect(publicManifestRes.status).toBe(200);
+    const publicManifestBody = (await publicManifestRes.json()) as {
+      edition: string;
+      publishedContentHash: string | null;
+      isUpToDate: boolean;
+      manifest: unknown;
+    };
+    expect(publicManifestBody.edition).toBe('public');
+    expect(publicManifestBody.manifest).toBeNull();
+    expect(publicManifestBody.publishedContentHash).toBeNull();
+    expect(publicManifestBody.isUpToDate).toBe(false);
+
+    // Direct artifact ID and EPUB alias downloads must fail closed with 404
+    for (const path of [
+      `${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/private-v1-interior`,
+      `${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/private-v1-epub`,
+      `${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/epub`,
+    ]) {
+      const downloadRes = await publicServer.fetch(new Request(`https://archive.example${path}`));
+      expect(downloadRes.status, `public GET ${path} must return 404`).toBe(404);
+      const errBody = (await downloadRes.json()) as { error: { code: string } };
+      expect(errBody.error.code).toBe('PREBUILT_ARTIFACT_NOT_FOUND');
+    }
+  });
+
+  it('withholds untagged legacy manifests (edition: undefined) on public archives while allowing authenticated access on private archives', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const sharedStateStore = new InMemoryBookPublishingStateStore();
+    const backend = createFakeLiveBackend();
+
+    await ports.repository.upsertUser({
+      email: 'member@example.com',
+      role: 'editor',
+      display_name: 'Family Member',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const memberCookie = await makeSessionCookie('member@example.com', 'editor', ports.clock);
+
+    const legacyHash = `sha256:${'d'.repeat(64)}`;
+    const legacyKey = 'books/dddddddddddddddd/legacy-untagged.pdf';
+    await ports.mediaStore.put({
+      key: legacyKey,
+      body: new TextEncoder().encode('%PDF-1.7\n%LEGACY-UNTAGGED-BOOK\n').buffer,
+      contentType: 'application/pdf',
+      sha256: asSha256Hex('d'.repeat(64)),
+    });
+    await sharedStateStore.saveState({
+      publishedContentHash: legacyHash,
+      publishedEngineVersion: '2.0.0',
+      lastBuildStatus: 'succeeded',
+      lastBuildAt: ports.clock.nowIso(),
+      updatedAt: ports.clock.nowIso(),
+      manifest: {
+        contentHash: legacyHash,
+        engineVersion: '2.0.0',
+        irSchemaVersion: '2.0.0',
+        publishedAt: ports.clock.nowIso(),
+        publishedBy: 'legacy-ci',
+        backendKind: 'github-actions',
+        totalPeople: 3,
+        totalVolumes: 1,
+        artifacts: [
+          {
+            artifactId: 'legacy-untagged-pdf',
+            format: 'portrait-pdf',
+            kind: 'interior',
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'Legacy Untagged Volume',
+            filename: 'legacy-untagged.pdf',
+            contentType: 'application/pdf',
+            byteLength: 31,
+            sha256: legacyHash,
+            r2Key: legacyKey,
+          },
+        ],
+      },
+    });
+
+    const makeServer = (mode: 'private' | 'public') =>
+      createKinloomServer({
+        siteConfig,
+        mode,
+        sessionSecret: SESSION_SECRET,
+        ports: {
+          ...ports,
+          plugins: [
+            {
+              id: 'book-publishing-legacy-edition-gate-test',
+              name: 'Book Publishing Legacy Edition Gate Test',
+              version: '0.142.0',
+              routes: createBookBackendControlPlaneRoutes({
+                pluginVersion: '0.142.0',
+                loadArchiveBundle: () => loadArchiveBundleForBook(ports, siteConfig),
+                resolveBackend: async () => backend,
+                resolveStateStore: () => sharedStateStore,
+                resolveCiPublishToken: async () => CI_TOKEN,
+              }),
+            },
+          ],
+        },
+      });
+
+    // Public archive fails closed for untagged legacy manifest
+    const publicServer = makeServer('public');
+    const publicManifestRes = await publicServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`)
+    );
+    expect(publicManifestRes.status).toBe(200);
+    const publicManifestBody = (await publicManifestRes.json()) as {
+      manifest: unknown;
+      publishedContentHash: string | null;
+      isUpToDate: boolean;
+    };
+    expect(publicManifestBody.manifest).toBeNull();
+    expect(publicManifestBody.publishedContentHash).toBeNull();
+    expect(publicManifestBody.isUpToDate).toBe(false);
+
+    const publicDownloadRes = await publicServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/legacy-untagged-pdf`)
+    );
+    expect(publicDownloadRes.status).toBe(404);
+    expect(((await publicDownloadRes.json()) as { error: { code: string } }).error.code).toBe(
+      'PREBUILT_ARTIFACT_NOT_FOUND'
+    );
+
+    // Private archive still serves the untagged legacy manifest to authenticated members
+    const privateServer = makeServer('private');
+    const privateManifestRes = await privateServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`, {
+        headers: { cookie: memberCookie },
+      })
+    );
+    expect(privateManifestRes.status).toBe(200);
+    const privateManifestBody = (await privateManifestRes.json()) as {
+      publishedContentHash: string | null;
+      manifest: { edition?: string; artifacts: Array<{ artifactId: string }> } | null;
+    };
+    expect(privateManifestBody.publishedContentHash).toBe(legacyHash);
+    expect(privateManifestBody.manifest?.edition).toBeUndefined();
+    expect(privateManifestBody.manifest?.artifacts[0]?.artifactId).toBe('legacy-untagged-pdf');
+
+    const privateDownloadRes = await privateServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/legacy-untagged-pdf`, {
+        headers: { cookie: memberCookie },
+      })
+    );
+    expect(privateDownloadRes.status).toBe(200);
+    expect(await privateDownloadRes.text()).toContain('LEGACY-UNTAGGED-BOOK');
   });
 });

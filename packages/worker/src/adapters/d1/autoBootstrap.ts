@@ -10,21 +10,28 @@ import {
   parsePortraitMediaLinksMetaRow,
 } from './portraitMediaLinks.js';
 import {
+  parseReadingSourceLinksMetaRow,
+  READING_SOURCE_LINKS_INIT_META_SQL,
+  READING_SOURCE_LINKS_META_SQL,
+} from './readingSourceLinks.js';
+import {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   SITE_RUNTIME_CONFIG_DDL,
 } from './runtimeConfigStore.js';
 import { setD1SchemaCapability } from './schemaCapabilities.js';
+import { ensureAdditiveColumns, ensureCachedAdditiveColumns } from './sqlHelpers.js';
 
 const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
 const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
 const verifiedMediaUrlReferencesSchemaDbs = new WeakSet<D1Database>();
 const verifiedPortraitMediaLinksSchemaDbs = new WeakSet<D1Database>();
+const verifiedReadingSourceLinksSchemaDbs = new WeakSet<D1Database>();
 const verifiedDiscussionsAndViewerRoleSchemaDbs = new WeakSet<D1Database>();
 
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0021_revisions_change_kind_index.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0022_reading_source_links.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -440,6 +447,23 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     updated_at TEXT NOT NULL,
     entity_cursor_id TEXT
   )`,
+  // 0022_reading_source_links.sql
+  `CREATE TABLE IF NOT EXISTS reading_source_links (
+    source_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('event', 'media', 'narrative')),
+    entity_id TEXT NOT NULL,
+    PRIMARY KEY (source_id, entity_type, entity_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_reading_source_links_entity
+    ON reading_source_links (entity_type, entity_id)`,
+  `CREATE TABLE IF NOT EXISTS reading_source_links_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL,
+    entity_cursor_type TEXT,
+    entity_cursor_id TEXT
+  )`,
 ];
 
 export interface AutoBootstrapResult {
@@ -452,52 +476,28 @@ export interface AutoBootstrapResult {
  * for sites upgrading from pre-`0011_revision_batches.sql` schemas.
  */
 export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<boolean> {
-  if (verifiedRevisionsChangesetColumnsDbs.has(db)) {
-    setD1SchemaCapability(db, 'changesetSchema', true);
-    return true;
-  }
-  try {
-    const info = await db.prepare('PRAGMA table_info(revisions)').all<{ name?: unknown }>();
-    const rows = Array.isArray(info.results) ? info.results : [];
-    if (rows.length === 0) {
-      return false;
+  return ensureCachedAdditiveColumns(
+    db,
+    verifiedRevisionsChangesetColumnsDbs,
+    'revisions',
+    [
+      {
+        name: 'change_kind',
+        alterSql:
+          "ALTER TABLE revisions ADD COLUMN change_kind TEXT CHECK (change_kind IS NULL OR change_kind IN ('addition', 'story', 'research', 'fix', 'chore'))",
+      },
+      {
+        name: 'include_in_digest',
+        alterSql:
+          'ALTER TABLE revisions ADD COLUMN include_in_digest INTEGER CHECK (include_in_digest IS NULL OR include_in_digest IN (0, 1))',
+      },
+    ],
+    {
+      onVerified: (verifiedDb) => {
+        setD1SchemaCapability(verifiedDb, 'changesetSchema', true);
+      },
     }
-    const hasChangeKind = rows.some((col) => col.name === 'change_kind');
-    const hasIncludeInDigest = rows.some((col) => col.name === 'include_in_digest');
-    if (!hasChangeKind) {
-      try {
-        await db
-          .prepare(
-            "ALTER TABLE revisions ADD COLUMN change_kind TEXT CHECK (change_kind IS NULL OR change_kind IN ('addition', 'story', 'research', 'fix', 'chore'))"
-          )
-          .run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    if (!hasIncludeInDigest) {
-      try {
-        await db
-          .prepare(
-            'ALTER TABLE revisions ADD COLUMN include_in_digest INTEGER CHECK (include_in_digest IS NULL OR include_in_digest IN (0, 1))'
-          )
-          .run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    verifiedRevisionsChangesetColumnsDbs.add(db);
-    setD1SchemaCapability(db, 'changesetSchema', true);
-    return true;
-  } catch {
-    return false;
-  }
+  );
 }
 
 /**
@@ -505,33 +505,22 @@ export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<b
  * for sites upgrading from pre-`0012_magic_link_next_path.sql` schemas.
  */
 export async function ensureMagicLinksNextPathColumn(db: D1Database): Promise<boolean> {
-  if (verifiedMagicLinksNextPathColumnDbs.has(db)) {
-    setD1SchemaCapability(db, 'magicLinksNextPath', true);
-    return true;
-  }
-  try {
-    const info = await db.prepare('PRAGMA table_info(magic_links)').all<{ name?: unknown }>();
-    const rows = Array.isArray(info.results) ? info.results : [];
-    if (rows.length === 0) {
-      return false;
+  return ensureCachedAdditiveColumns(
+    db,
+    verifiedMagicLinksNextPathColumnDbs,
+    'magic_links',
+    [
+      {
+        name: 'next_path',
+        alterSql: 'ALTER TABLE magic_links ADD COLUMN next_path TEXT',
+      },
+    ],
+    {
+      onVerified: (verifiedDb) => {
+        setD1SchemaCapability(verifiedDb, 'magicLinksNextPath', true);
+      },
     }
-    const hasNextPath = rows.some((col) => col.name === 'next_path');
-    if (!hasNextPath) {
-      try {
-        await db.prepare('ALTER TABLE magic_links ADD COLUMN next_path TEXT').run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    verifiedMagicLinksNextPathColumnDbs.add(db);
-    setD1SchemaCapability(db, 'magicLinksNextPath', true);
-    return true;
-  } catch {
-    return false;
-  }
+  );
 }
 
 /**
@@ -556,6 +545,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     await ensureMediaUrlReferencesSchema(db);
     await ensureDiscussionsAndViewerRoleSchema(db);
     await ensurePortraitMediaLinksSchema(db);
+    await ensureReadingSourceLinksSchema(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
@@ -576,6 +566,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   await ensureMediaUrlReferencesSchema(db);
   await ensureDiscussionsAndViewerRoleSchema(db);
   await ensurePortraitMediaLinksSchema(db);
+  await ensureReadingSourceLinksSchema(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }
 
@@ -675,32 +666,6 @@ const MEDIA_URL_REFERENCES_DDL: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_discussion_comments_author_created
     ON discussion_comments (author_id, created_at)`,
 ];
-
-async function ensureAdditiveColumns(
-  db: D1Database,
-  tableName: string,
-  columns: readonly { readonly name: string; readonly alterSql: string }[]
-): Promise<boolean> {
-  const info = await db.prepare(`PRAGMA table_info(${tableName})`).all<{ name?: unknown }>();
-  const rows = Array.isArray(info.results) ? info.results : [];
-  if (rows.length === 0) {
-    return false;
-  }
-  const existingNames = new Set(rows.map((col) => String(col.name)));
-  for (const col of columns) {
-    if (!existingNames.has(col.name)) {
-      try {
-        await db.prepare(col.alterSql).run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-  }
-  return true;
-}
 
 /**
  * Idempotently ensures the `media_url_references` tables, indexes, 0019 cursor columns,
@@ -832,33 +797,12 @@ export async function ensureRevisionsChangeKindIndex(db: D1Database): Promise<bo
  * for sites upgrading from pre-`0013_user_calendar_token_nonce.sql` schemas.
  */
 export async function ensureUsersCalendarTokenNonceColumn(db: D1Database): Promise<boolean> {
-  if (verifiedUsersCalendarTokenNonceColumnDbs.has(db)) {
-    return true;
-  }
-  try {
-    const info = await db.prepare('PRAGMA table_info(users)').all<{ name?: unknown }>();
-    const rows = Array.isArray(info.results) ? info.results : [];
-    if (rows.length === 0) {
-      return false;
-    }
-    const hasNonce = rows.some((col) => col.name === 'calendar_token_nonce');
-    if (!hasNonce) {
-      try {
-        await db
-          .prepare('ALTER TABLE users ADD COLUMN calendar_token_nonce INTEGER NOT NULL DEFAULT 1')
-          .run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    verifiedUsersCalendarTokenNonceColumnDbs.add(db);
-    return true;
-  } catch {
-    return false;
-  }
+  return ensureCachedAdditiveColumns(db, verifiedUsersCalendarTokenNonceColumnDbs, 'users', [
+    {
+      name: 'calendar_token_nonce',
+      alterSql: 'ALTER TABLE users ADD COLUMN calendar_token_nonce INTEGER NOT NULL DEFAULT 1',
+    },
+  ]);
 }
 
 const verifiedUsersPodcastTokenNonceColumnDbs = new WeakSet<D1Database>();
@@ -868,31 +812,12 @@ const verifiedUsersPodcastTokenNonceColumnDbs = new WeakSet<D1Database>();
  * for sites upgrading from pre-`0016_user_podcast_token_nonce.sql` schemas.
  */
 export async function ensureUsersPodcastTokenNonceColumn(db: D1Database): Promise<boolean> {
-  if (verifiedUsersPodcastTokenNonceColumnDbs.has(db)) {
-    return true;
-  }
-  try {
-    const info = await db.prepare('PRAGMA table_info(users)').all<{ name?: unknown }>();
-    const rows = Array.isArray(info.results) ? info.results : [];
-    if (rows.length === 0) {
-      return false;
-    }
-    const hasNonce = rows.some((col) => col.name === 'podcast_token_nonce');
-    if (!hasNonce) {
-      try {
-        await db.prepare('ALTER TABLE users ADD COLUMN podcast_token_nonce INTEGER NOT NULL DEFAULT 1').run();
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (!msg.toLowerCase().includes('duplicate column name')) {
-          return false;
-        }
-      }
-    }
-    verifiedUsersPodcastTokenNonceColumnDbs.add(db);
-    return true;
-  } catch {
-    return false;
-  }
+  return ensureCachedAdditiveColumns(db, verifiedUsersPodcastTokenNonceColumnDbs, 'users', [
+    {
+      name: 'podcast_token_nonce',
+      alterSql: 'ALTER TABLE users ADD COLUMN podcast_token_nonce INTEGER NOT NULL DEFAULT 1',
+    },
+  ]);
 }
 
 const DISCUSSIONS_DDL: readonly string[] = [
@@ -1078,6 +1003,63 @@ export async function ensurePortraitMediaLinksSchema(db: D1Database): Promise<bo
       setD1SchemaCapability(db, 'portraitMediaLinks', true);
     }
     verifiedPortraitMediaLinksSchemaDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const READING_SOURCE_LINKS_DDL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS reading_source_links (
+    source_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('event', 'media', 'narrative')),
+    entity_id TEXT NOT NULL,
+    PRIMARY KEY (source_id, entity_type, entity_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_reading_source_links_entity
+    ON reading_source_links (entity_type, entity_id)`,
+  `CREATE TABLE IF NOT EXISTS reading_source_links_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL,
+    entity_cursor_type TEXT,
+    entity_cursor_id TEXT
+  )`,
+];
+
+/**
+ * Idempotently ensures the `reading_source_links` tables, index, and initial meta watermark row
+ * exist for fresh bootstraps and pre-0022 upgrades.
+ */
+export async function ensureReadingSourceLinksSchema(db: D1Database): Promise<boolean> {
+  if (verifiedReadingSourceLinksSchemaDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'reading_source_links', 'reading_source_links_meta')"
+      )
+      .all<{ name?: unknown }>();
+    const names = new Set((Array.isArray(info.results) ? info.results : []).map((row) => String(row.name)));
+    if (!names.has('entities')) {
+      return false;
+    }
+    if (!names.has('reading_source_links') || !names.has('reading_source_links_meta')) {
+      for (const ddl of READING_SOURCE_LINKS_DDL) {
+        await db.prepare(ddl).run();
+      }
+    }
+    await db.prepare(READING_SOURCE_LINKS_INIT_META_SQL).bind(new Date().toISOString()).run();
+    setD1SchemaCapability(db, 'readingSourceLinksTable', true);
+    setD1SchemaCapability(db, 'readingSourceLinksMetaSeeded', true);
+    const metaRow = await db.prepare(READING_SOURCE_LINKS_META_SQL).first<unknown>();
+    const meta = parseReadingSourceLinksMetaRow(metaRow);
+    if (meta?.backfillComplete) {
+      setD1SchemaCapability(db, 'readingSourceLinks', true);
+    }
+    verifiedReadingSourceLinksSchemaDbs.add(db);
     return true;
   } catch {
     return false;

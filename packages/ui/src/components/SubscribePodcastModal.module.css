@@ -98,10 +98,6 @@
   color: var(--text-secondary);
 }
 
-.podcast-section {
-  margin-bottom: 20px;
-}
-
 .podcast-section-label {
   display: block;
   margin: 0 0 12px;
@@ -110,32 +106,6 @@
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-secondary);
-}
-
-.podcast-categories {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 24px;
-}
-
-.podcast-checkbox-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  font-size: 0.875rem;
-  color: var(--text-primary);
-  cursor: pointer;
-  user-select: none;
-}
-
-.podcast-checkbox {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--surface-header);
-  cursor: pointer;
 }
 
 .podcast-privacy-box {
@@ -298,7 +268,6 @@
 }
 
 .podcast-close-btn:focus-visible,
-.podcast-checkbox:focus-visible,
 .podcast-link-input:focus-visible,
 .podcast-copy-btn:focus-visible,
 .podcast-primary-btn:focus-visible,

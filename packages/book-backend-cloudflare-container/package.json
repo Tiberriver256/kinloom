@@ -1,6 +1,6 @@
 {
   "name": "@kinloom/book-backend-cloudflare-container",
-  "version": "0.183.3",
+  "version": "0.184.0",
   "type": "module",
   "sideEffects": false,
   "license": "MIT",
@@ -30,6 +30,6 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@kinloom/core": "^0.183.3"
+    "@kinloom/core": "^0.184.0"
   }
 }

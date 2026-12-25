@@ -258,7 +258,7 @@ describe('AiAssistantsPage model-based UI Hegel tests', () => {
         expect(container.querySelectorAll('header')).toHaveLength(1);
         expect(container.querySelector('nav')).not.toBeNull();
         expect(container.querySelectorAll('footer')).toHaveLength(1);
-        expect(container.textContent).toContain('Privacy guarantee:');
+        expect(container.textContent).toContain('Privacy guarantee');
 
         if (!hasMcp) {
           expect(container.textContent).toContain('not currently enabled');

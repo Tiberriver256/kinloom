@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const LOCK_PATH = path.join(os.tmpdir(), 'kinloom-typst-exec.lock');
+const LOCK_PATH = path.join(os.tmpdir(), 'kinloom-typst-slot-0.lock');
 const STALE_LOCK_MS = 10 * 60 * 1000;
 const LOCK_WAIT_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_MEMORY_MAX = '3G';
@@ -23,12 +24,23 @@ function isPidAlive(pid: number): boolean {
 
 function tryClearStaleLock(): void {
   try {
-    const stat = fs.statSync(LOCK_PATH);
     const raw = fs.readFileSync(LOCK_PATH, 'utf8');
     const holderPid = Number.parseInt(raw.split('\n')[0] ?? '', 10);
-    if ((Number.isFinite(holderPid) && !isPidAlive(holderPid)) || Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
-      fs.unlinkSync(LOCK_PATH);
+    const hasValidPid = Number.isFinite(holderPid) && holderPid > 0;
+    if (hasValidPid) {
+      if (isPidAlive(holderPid)) {
+        return;
+      }
+      if (fs.readFileSync(LOCK_PATH, 'utf8') !== raw) {
+        return;
+      }
+    } else {
+      const stat = fs.lstatSync(LOCK_PATH);
+      if (Date.now() - stat.mtimeMs <= STALE_LOCK_MS) {
+        return;
+      }
     }
+    fs.unlinkSync(LOCK_PATH);
   } catch {
     // Ignore race.
   }
@@ -39,12 +51,18 @@ function acquireLock(): () => void {
   const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
   while (true) {
     try {
-      const fd = fs.openSync(LOCK_PATH, 'wx');
-      fs.writeFileSync(fd, `${process.pid}\n${Date.now()}\n`, 'utf8');
-      fs.closeSync(fd);
+      const lockPayload = `${process.pid}\n${Date.now()}\n${randomUUID()}\n`;
+      const fd = fs.openSync(LOCK_PATH, 'wx', 0o600);
+      try {
+        fs.writeFileSync(fd, lockPayload, 'utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
       return () => {
         try {
-          fs.unlinkSync(LOCK_PATH);
+          if (fs.readFileSync(LOCK_PATH, 'utf8') === lockPayload) {
+            fs.unlinkSync(LOCK_PATH);
+          }
         } catch {
           // Ignore race.
         }

@@ -529,6 +529,14 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
           expect(d1Slice?.entities).toEqual(memSlice?.entities);
         }
 
+        // Compare targeted loadActiveKinshipEdges parity between InMemory and D1
+        const memEdges = await memPorts.repository.loadActiveKinshipEdges?.();
+        const d1Edges = await d1Repo.loadActiveKinshipEdges?.();
+        expect(memEdges).toBeDefined();
+        expect(d1Edges).toBeDefined();
+        expect(d1Edges?.head_revision_id).toBe(memEdges?.head_revision_id);
+        expect(d1Edges?.edges).toEqual(memEdges?.edges);
+
         // Verify identical Steward Review Stamp resolution (batch inheritance + direct override) on both backends
         const seedBatchId = `seed_${runCounter}`;
         await memPorts.repository.upsertStewardReview({

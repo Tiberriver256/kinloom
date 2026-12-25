@@ -1,6 +1,9 @@
 import type React from 'react';
+import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { AudioScrubBar } from '../../components/AudioScrubBar.js';
+import { MediaDownloadIcon, MediaPlayPauseIcon } from '../../components/MediaTransportIcons.js';
+import mediaTransportStyles from '../../components/mediaDownload.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { formatDurationSeconds } from '../../lib/formatDuration.js';
 import {
@@ -13,60 +16,19 @@ import {
   type NarrativeAudioContextValue,
   type NarrativeAudioLabels,
   resolveNarrativeAudioLabels,
+  useNarrativeAudioTime,
 } from './audioContext.js';
 import localStyles from './NarrativeAudio.module.css';
 
-/**
- * Optically centered Play / Pause SVG icon:
- * - Play polygon (`points="5,2.8 14,8 5,13.2"` in `0 0 16 16`) shifts +1.5 units (+16.67% of width 9)
- *   rightward from its rectangular bounding box (`3.5..12.5`) so its centroid `(8, 8)` sits dead-center.
- * - Pause bars (`x=4.25` and `x=9.25`, width `2.5`) sit geometrically centered at `8.0`.
- */
 export const TransportPlayPauseIcon: React.FC<{ readonly playing: boolean }> = ({ playing }) => (
-  <svg
-    className={cx(audioPluginStyles, 'narrative-audio-transport-icon')}
-    width="15"
-    height="15"
-    viewBox="0 0 16 16"
-    fill="currentColor"
-    aria-hidden="true"
-    focusable="false"
-    data-icon={playing ? 'pause' : 'play'}
-  >
-    {playing ? (
-      <>
-        <rect x="4.25" y="3" width="2.5" height="10" rx="0.75" />
-        <rect x="9.25" y="3" width="2.5" height="10" rx="0.75" />
-      </>
-    ) : (
-      <polygon points="5,2.8 14,8 5,13.2" />
-    )}
-  </svg>
+  <MediaPlayPauseIcon playing={playing} />
 );
 
-export const DownloadIcon: React.FC = () => (
-  <svg
-    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
-    width="14"
-    height="14"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.75"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-    focusable="false"
-  >
-    <path d="M8 2.5v7.5" />
-    <path d="M4.75 7.25 8 10.5l3.25-3.25" />
-    <path d="M2.75 13h10.5" />
-  </svg>
-);
+export const DownloadIcon: React.FC = () => <MediaDownloadIcon />;
 
 export const PodcastSubscribeIcon: React.FC = () => (
   <svg
-    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
+    className={cx(mediaTransportStyles, 'narrative-audio-download-icon')}
     width="14"
     height="14"
     viewBox="0 0 16 16"
@@ -86,7 +48,7 @@ export const PodcastSubscribeIcon: React.FC = () => (
 
 export const ShareLinkIcon: React.FC = () => (
   <svg
-    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
+    className={cx(mediaTransportStyles, 'narrative-audio-download-icon')}
     width="14"
     height="14"
     viewBox="0 0 16 16"
@@ -122,13 +84,14 @@ export interface MarginTrackMetrics {
 
 export function computeMarginTrackMetrics(
   audio: NarrativeAudioContextValue,
-  track: ActiveNarrativeAudioTrack
+  track: ActiveNarrativeAudioTrack,
+  currentTime: number
 ): MarginTrackMetrics {
   const isThisTrack = audio.activeTrack?.narrativeId === track.narrativeId;
   const isPlayingThis = isThisTrack && audio.isPlaying;
   const trackError = isThisTrack ? audio.playbackError : null;
   const labels = resolveNarrativeAudioLabels(track);
-  const currentSec = isThisTrack ? audio.currentTime : 0;
+  const currentSec = isThisTrack ? currentTime : 0;
   const totalSec = (isThisTrack ? audio.duration : track.duration) ?? 0;
   const notesStart = track.editorNotesStart;
   const inNotes = notesStart !== null && currentSec >= notesStart;
@@ -152,51 +115,6 @@ export function computeMarginTrackMetrics(
     splitPct,
     timeDisplay,
     notesStartLabel,
-    download,
-  };
-}
-
-export interface DockTrackMetrics {
-  readonly activeTrack: ActiveNarrativeAudioTrack;
-  readonly isPlaying: boolean;
-  readonly playbackError: string | null;
-  readonly currentTime: number;
-  readonly duration: number;
-  readonly playbackRate: number;
-  readonly labels: NarrativeAudioLabels;
-  readonly notesStart: number | null;
-  readonly inNotes: boolean;
-  readonly pct: number;
-  readonly timeDisplay: string;
-  readonly download: NarrativeAudioDownloadDescriptor;
-}
-
-export function computeDockTrackMetrics(
-  audio: NarrativeAudioContextValue,
-  activeTrack: ActiveNarrativeAudioTrack
-): DockTrackMetrics {
-  const { isPlaying, playbackError, currentTime, duration, playbackRate } = audio;
-  const labels = resolveNarrativeAudioLabels(activeTrack);
-  const notesStart = activeTrack.editorNotesStart;
-  const inNotes = notesStart !== null && currentTime >= notesStart;
-  const pct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
-  const currentLabel = formatDurationSeconds(currentTime) ?? '0:00';
-  const totalLabel = duration > 0 ? formatDurationSeconds(duration) : null;
-  const timeDisplay = totalLabel ? `${currentLabel}\u00A0/\u00A0${totalLabel}` : currentLabel;
-  const download = buildNarrativeAudioDownload(activeTrack);
-
-  return {
-    activeTrack,
-    isPlaying,
-    playbackError,
-    currentTime,
-    duration,
-    playbackRate,
-    labels,
-    notesStart,
-    inNotes,
-    pct,
-    timeDisplay,
     download,
   };
 }
@@ -231,14 +149,14 @@ export const MarginScrubBar: React.FC<MarginScrubBarProps> = ({
       unit="seconds"
       sectionContext={inNotes ? "Editor's notes" : undefined}
       className={cx(
-        audioPluginStyles,
+        mediaTransportStyles,
         totalSec <= 0 ? 'narrative-audio-scrub-wrap is-disabled' : 'narrative-audio-scrub-wrap'
       )}
-      inputClassName={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+      inputClassName={cx(mediaTransportStyles, 'narrative-audio-scrub-input')}
       track={
-        <div className={cx(audioPluginStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
+        <div className={cx(mediaTransportStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
           <div
-            className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-story')}
+            className={cx(mediaTransportStyles, 'narrative-audio-scrub-bg-story')}
             style={{ width: `${splitPct}%` }}
           />
           {hasNotesSegment && (
@@ -251,7 +169,7 @@ export const MarginScrubBar: React.FC<MarginScrubBarProps> = ({
             />
           )}
           <div
-            className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-story')}
+            className={cx(mediaTransportStyles, 'narrative-audio-scrub-fill-story')}
             style={{ width: `${Math.min(pct, splitPct)}%` }}
           />
           {notesStart !== null && pct > splitPct && (
@@ -319,11 +237,11 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
   onShare,
   onOpenPodcast,
 }) => (
-  <div className={cx(audioPluginStyles, 'narrative-audio-bar-controls')}>
+  <div className={cx(mediaTransportStyles, 'narrative-audio-bar-controls')}>
     <button
       type="button"
       className={joinClasses(
-        cx(audioPluginStyles, 'narrative-audio-pill'),
+        cx(mediaTransportStyles, 'narrative-audio-pill'),
         cx(localStyles, 'pill-control tactile-btn')
       )}
       onClick={onCycleSpeed}
@@ -336,10 +254,8 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
       <button
         type="button"
         className={joinClasses(
-          cx(
-            audioPluginStyles,
-            `narrative-audio-pill narrative-audio-jump-btn ${inNotes ? 'is-return' : 'is-notes'}`
-          ),
+          cx(mediaTransportStyles, 'narrative-audio-pill'),
+          cx(audioPluginStyles, `narrative-audio-jump-btn ${inNotes ? 'is-return' : 'is-notes'}`),
           cx(localStyles, 'pill-control tactile-btn')
         )}
         onClick={() => {
@@ -363,7 +279,7 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
         href={download.href}
         download={download.filename}
         className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+          cx(mediaTransportStyles, 'narrative-audio-pill narrative-audio-download-btn'),
           cx(localStyles, 'pill-control tactile-btn')
         )}
         data-testid="narrative-audio-download-link"
@@ -381,7 +297,7 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
       <button
         type="button"
         className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+          cx(mediaTransportStyles, 'narrative-audio-pill narrative-audio-download-btn'),
           cx(localStyles, 'pill-control tactile-btn')
         )}
         data-testid="narrative-audio-share-btn"
@@ -397,7 +313,7 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
       <button
         type="button"
         className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+          cx(mediaTransportStyles, 'narrative-audio-pill narrative-audio-download-btn'),
           cx(localStyles, 'pill-control tactile-btn')
         )}
         data-testid="narrative-audio-podcast-btn"
@@ -438,7 +354,10 @@ export const DockProgressScrubBar: React.FC<DockProgressScrubBarProps> = ({
       cx(audioPluginStyles, 'narrative-audio-dock-progress-wrap'),
       cx(localStyles, 'dock-progress-compact')
     )}
-    inputClassName={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+    inputClassName={joinClasses(
+      cx(mediaTransportStyles, 'narrative-audio-scrub-input'),
+      cx(audioPluginStyles, 'narrative-audio-scrub-input')
+    )}
     track={
       <div className={cx(audioPluginStyles, 'narrative-audio-dock-progress')} aria-hidden="true">
         <div
@@ -454,68 +373,178 @@ export const DockProgressScrubBar: React.FC<DockProgressScrubBarProps> = ({
   />
 );
 
-interface DockTrackMetaProps {
-  readonly activeTrack: ActiveNarrativeAudioTrack;
-  readonly inNotes: boolean;
-  readonly dockLabel: string;
-  readonly timeDisplay: string;
-  readonly playbackError: string | null;
+interface DockLiveProgressScrubBarProps {
+  readonly trackTitle: string;
+  readonly duration: number;
+  readonly notesStart: number | null;
+  readonly onSeek: (targetSec: number) => void;
 }
 
-export const DockTrackMeta: React.FC<DockTrackMetaProps> = ({
-  activeTrack,
-  inNotes,
-  dockLabel,
-  timeDisplay,
-  playbackError,
-}) => (
-  <div className={cx(audioPluginStyles, 'narrative-audio-dock-meta')}>
+export const DockLiveProgressScrubBar: React.FC<DockLiveProgressScrubBarProps> = ({
+  trackTitle,
+  duration,
+  notesStart,
+  onSeek,
+}) => {
+  const currentTime = useNarrativeAudioTime();
+  const inNotes = notesStart !== null && currentTime >= notesStart;
+  const pct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  return (
+    <DockProgressScrubBar
+      trackTitle={trackTitle}
+      currentTime={currentTime}
+      duration={duration}
+      pct={pct}
+      inNotes={inNotes}
+      onSeek={onSeek}
+    />
+  );
+};
+
+const DockTrackBadgeLive: React.FC<{
+  readonly initials: string;
+  readonly notesStart: number;
+}> = ({ initials, notesStart }) => {
+  const currentTime = useNarrativeAudioTime();
+  const inNotes = currentTime >= notesStart;
+  return (
     <span
       className={cx(audioPluginStyles, `narrative-audio-dock-badge ${inNotes ? 'is-notes' : 'is-story'}`)}
       aria-hidden="true"
     >
-      {activeTrack.personInitials}
+      {initials}
     </span>
-    <div className={cx(audioPluginStyles, 'narrative-audio-dock-titles')}>
-      <div className={cx(audioPluginStyles, 'narrative-audio-dock-title')}>
-        {activeTrack.personSlug && activeTrack.personName ? (
-          <Link
-            to={`/person/${activeTrack.personSlug}`}
-            className={cx(audioPluginStyles, 'narrative-audio-dock-link')}
-          >
-            {activeTrack.personName}
-          </Link>
-        ) : null}
-        {activeTrack.personName ? (
-          <span className={cx(audioPluginStyles, 'narrative-audio-dock-sep')}> · </span>
-        ) : null}
-        <span>{activeTrack.narrativeTitle}</span>
-      </div>
-      <div className={cx(audioPluginStyles, 'narrative-audio-dock-sub')}>
-        {inNotes ? "Editor's Notes" : dockLabel}
-        {' · '}
-        <span>{timeDisplay}</span>
-      </div>
-      {playbackError && (
-        <div
-          className={cx(audioPluginStyles, 'narrative-audio-dock-error')}
-          role="alert"
-          data-testid="narrative-audio-dock-error"
-        >
-          {playbackError}
-        </div>
-      )}
+  );
+};
+
+const DockTrackBadge: React.FC<{
+  readonly initials: string;
+  readonly notesStart: number | null;
+}> = ({ initials, notesStart }) => {
+  if (notesStart !== null) {
+    return <DockTrackBadgeLive initials={initials} notesStart={notesStart} />;
+  }
+  return (
+    <span className={cx(audioPluginStyles, 'narrative-audio-dock-badge is-story')} aria-hidden="true">
+      {initials}
+    </span>
+  );
+};
+
+const DockTimeReadout: React.FC<{
+  readonly dockLabel: string;
+  readonly duration: number;
+  readonly notesStart: number | null;
+}> = ({ dockLabel, duration, notesStart }) => {
+  const currentTime = useNarrativeAudioTime();
+  const inNotes = notesStart !== null && currentTime >= notesStart;
+  const currentLabel = formatDurationSeconds(currentTime) ?? '0:00';
+  const totalLabel = duration > 0 ? formatDurationSeconds(duration) : null;
+  const timeDisplay = totalLabel ? `${currentLabel}\u00A0/\u00A0${totalLabel}` : currentLabel;
+  return (
+    <div className={cx(audioPluginStyles, 'narrative-audio-dock-sub')}>
+      {inNotes ? "Editor's Notes" : dockLabel}
+      {' · '}
+      <span>{timeDisplay}</span>
     </div>
-  </div>
+  );
+};
+
+interface DockTrackMetaProps {
+  readonly activeTrack: ActiveNarrativeAudioTrack;
+  readonly dockLabel: string;
+  readonly duration: number;
+  readonly notesStart: number | null;
+  readonly playbackError: string | null;
+}
+
+export const DockTrackMeta: React.FC<DockTrackMetaProps> = memo(
+  ({ activeTrack, dockLabel, duration, notesStart, playbackError }) => (
+    <div className={cx(audioPluginStyles, 'narrative-audio-dock-meta')}>
+      <DockTrackBadge initials={activeTrack.personInitials} notesStart={notesStart} />
+      <div className={cx(audioPluginStyles, 'narrative-audio-dock-titles')}>
+        <div className={cx(audioPluginStyles, 'narrative-audio-dock-title')}>
+          {activeTrack.personSlug && activeTrack.personName ? (
+            <Link
+              to={`/person/${activeTrack.personSlug}`}
+              className={cx(audioPluginStyles, 'narrative-audio-dock-link')}
+            >
+              {activeTrack.personName}
+            </Link>
+          ) : null}
+          {activeTrack.personName ? (
+            <span className={cx(audioPluginStyles, 'narrative-audio-dock-sep')}> · </span>
+          ) : null}
+          <span>{activeTrack.narrativeTitle}</span>
+        </div>
+        <DockTimeReadout dockLabel={dockLabel} duration={duration} notesStart={notesStart} />
+        {playbackError && (
+          <div
+            className={cx(audioPluginStyles, 'narrative-audio-dock-error')}
+            role="alert"
+            data-testid="narrative-audio-dock-error"
+          >
+            {playbackError}
+          </div>
+        )}
+      </div>
+    </div>
+  )
 );
+DockTrackMeta.displayName = 'DockTrackMeta';
+
+const DockNotesToggleButton: React.FC<{
+  readonly notesStart: number;
+  readonly returnLabel: string;
+  readonly onSeek: (targetSec: number) => void;
+}> = ({ notesStart, returnLabel, onSeek }) => {
+  const currentTime = useNarrativeAudioTime();
+  const inNotes = currentTime >= notesStart;
+  return (
+    <button
+      type="button"
+      className={joinClasses(
+        cx(audioPluginStyles, 'narrative-audio-dock-btn'),
+        cx(localStyles, 'dock-btn-control tactile-btn')
+      )}
+      onClick={() => {
+        onSeek(inNotes ? 0 : notesStart);
+      }}
+    >
+      {inNotes ? returnLabel : 'Notes'}
+    </button>
+  );
+};
+
+const DockShareButton: React.FC<{
+  readonly trackTitle: string;
+  readonly shareFeedback?: 'idle' | 'copied' | 'shared' | undefined;
+  readonly onShare: () => void;
+}> = ({ trackTitle, shareFeedback, onShare }) => {
+  const currentSec = useNarrativeAudioTime();
+  const label = buildShareButtonAriaLabel(trackTitle, currentSec, shareFeedback);
+  return (
+    <button
+      type="button"
+      className={joinClasses(
+        cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
+        cx(localStyles, 'dock-btn-control tactile-btn')
+      )}
+      data-testid="narrative-audio-dock-share-btn"
+      aria-label={label}
+      title={label}
+      onClick={onShare}
+    >
+      <ShareLinkIcon />
+    </button>
+  );
+};
 
 interface DockPlaybackControlsProps {
   readonly trackTitle: string;
-  readonly currentSec?: number | undefined;
   readonly isPlaying: boolean;
   readonly playbackRate: number;
   readonly notesStart: number | null;
-  readonly inNotes: boolean;
   readonly returnLabel: string;
   readonly download: NarrativeAudioDownloadDescriptor;
   readonly shareFeedback?: 'idle' | 'copied' | 'shared' | undefined;
@@ -528,144 +557,120 @@ interface DockPlaybackControlsProps {
   readonly onOpenPodcast?: (() => void) | undefined;
 }
 
-export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
-  trackTitle,
-  currentSec,
-  isPlaying,
-  playbackRate,
-  notesStart,
-  inNotes,
-  returnLabel,
-  download,
-  shareFeedback,
-  onSkip,
-  onTogglePlayPause,
-  onCycleSpeed,
-  onSeek,
-  onDismiss,
-  onShare,
-  onOpenPodcast,
-}) => (
-  <div className={cx(audioPluginStyles, 'narrative-audio-dock-controls')}>
-    <button
-      type="button"
-      className={joinClasses(
-        cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn'),
-        cx(localStyles, 'dock-btn-control tactile-btn')
-      )}
-      onClick={() => {
-        onSkip(-15);
-      }}
-      aria-label="-15s — Rewind 15 seconds"
-    >
-      -15s
-    </button>
-    <button
-      type="button"
-      className={joinClasses(
-        cx(audioPluginStyles, 'narrative-audio-dock-play'),
-        cx(localStyles, 'tactile-btn')
-      )}
-      onClick={onTogglePlayPause}
-      aria-label={isPlaying ? 'Pause narration' : 'Resume narration'}
-      aria-pressed={isPlaying}
-    >
-      <TransportPlayPauseIcon playing={isPlaying} />
-    </button>
-    <button
-      type="button"
-      className={joinClasses(
-        cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn'),
-        cx(localStyles, 'dock-btn-control tactile-btn')
-      )}
-      onClick={() => {
-        onSkip(15);
-      }}
-      aria-label="+15s — Forward 15 seconds"
-    >
-      +15s
-    </button>
-    <button
-      type="button"
-      className={joinClasses(
-        cx(audioPluginStyles, 'narrative-audio-dock-btn'),
-        cx(localStyles, 'dock-btn-control tactile-btn')
-      )}
-      onClick={onCycleSpeed}
-      aria-label={`Playback speed ${playbackRate}×`}
-    >
-      {playbackRate}×
-    </button>
-    {notesStart !== null && (
+export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = memo(
+  ({
+    trackTitle,
+    isPlaying,
+    playbackRate,
+    notesStart,
+    returnLabel,
+    download,
+    shareFeedback,
+    onSkip,
+    onTogglePlayPause,
+    onCycleSpeed,
+    onSeek,
+    onDismiss,
+    onShare,
+    onOpenPodcast,
+  }) => (
+    <div className={cx(audioPluginStyles, 'narrative-audio-dock-controls')}>
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn'),
+          cx(localStyles, 'dock-btn-control tactile-btn')
+        )}
+        onClick={() => {
+          onSkip(-15);
+        }}
+        aria-label="-15s — Rewind 15 seconds"
+      >
+        -15s
+      </button>
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-dock-play'),
+          cx(localStyles, 'tactile-btn')
+        )}
+        onClick={onTogglePlayPause}
+        aria-label={isPlaying ? 'Pause narration' : 'Resume narration'}
+        aria-pressed={isPlaying}
+      >
+        <TransportPlayPauseIcon playing={isPlaying} />
+      </button>
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn'),
+          cx(localStyles, 'dock-btn-control tactile-btn')
+        )}
+        onClick={() => {
+          onSkip(15);
+        }}
+        aria-label="+15s — Forward 15 seconds"
+      >
+        +15s
+      </button>
       <button
         type="button"
         className={joinClasses(
           cx(audioPluginStyles, 'narrative-audio-dock-btn'),
           cx(localStyles, 'dock-btn-control tactile-btn')
         )}
-        onClick={() => {
-          onSeek(inNotes ? 0 : notesStart);
-        }}
+        onClick={onCycleSpeed}
+        aria-label={`Playback speed ${playbackRate}×`}
       >
-        {inNotes ? returnLabel : 'Notes'}
+        {playbackRate}×
       </button>
-    )}
-    {download.href && (
-      <a
-        href={download.href}
-        download={download.filename}
-        className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
-          cx(localStyles, 'dock-btn-control tactile-btn')
-        )}
-        data-testid="narrative-audio-dock-download-link"
-        aria-label={`Download ${download.formatLabel} for ${trackTitle}`}
-        title={`Download ${download.formatLabel}`}
-      >
-        <DownloadIcon />
-      </a>
-    )}
-    {onShare && (
-      <button
-        type="button"
-        className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
-          cx(localStyles, 'dock-btn-control tactile-btn')
-        )}
-        data-testid="narrative-audio-dock-share-btn"
-        aria-label={buildShareButtonAriaLabel(trackTitle, currentSec, shareFeedback)}
-        title={buildShareButtonAriaLabel(trackTitle, currentSec, shareFeedback)}
-        onClick={onShare}
-      >
-        <ShareLinkIcon />
-      </button>
-    )}
-    {onOpenPodcast && (
-      <button
-        type="button"
-        className={joinClasses(
-          cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
-          cx(localStyles, 'dock-btn-control tactile-btn')
-        )}
-        data-testid="narrative-audio-dock-podcast-btn"
-        aria-label="Subscribe to family podcast"
-        title="Subscribe to family podcast"
-        onClick={onOpenPodcast}
-      >
-        <PodcastSubscribeIcon />
-      </button>
-    )}
-    <button
-      type="button"
-      className={joinClasses(
-        cx(audioPluginStyles, 'narrative-audio-dock-dismiss'),
-        cx(localStyles, 'dock-btn-control tactile-btn')
+      {notesStart !== null && (
+        <DockNotesToggleButton notesStart={notesStart} returnLabel={returnLabel} onSeek={onSeek} />
       )}
-      onClick={onDismiss}
-      aria-label="Close audio player"
-      title="Close audio player"
-    >
-      ×
-    </button>
-  </div>
+      {download.href && (
+        <a
+          href={download.href}
+          download={download.filename}
+          className={joinClasses(
+            cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
+            cx(localStyles, 'dock-btn-control tactile-btn')
+          )}
+          data-testid="narrative-audio-dock-download-link"
+          aria-label={`Download ${download.formatLabel} for ${trackTitle}`}
+          title={`Download ${download.formatLabel}`}
+        >
+          <DownloadIcon />
+        </a>
+      )}
+      {onShare && <DockShareButton trackTitle={trackTitle} shareFeedback={shareFeedback} onShare={onShare} />}
+      {onOpenPodcast && (
+        <button
+          type="button"
+          className={joinClasses(
+            cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
+            cx(localStyles, 'dock-btn-control tactile-btn')
+          )}
+          data-testid="narrative-audio-dock-podcast-btn"
+          aria-label="Subscribe to family podcast"
+          title="Subscribe to family podcast"
+          onClick={onOpenPodcast}
+        >
+          <PodcastSubscribeIcon />
+        </button>
+      )}
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-dock-dismiss'),
+          cx(localStyles, 'dock-btn-control tactile-btn')
+        )}
+        onClick={onDismiss}
+        aria-label="Close audio player"
+        title="Close audio player"
+      >
+        ×
+      </button>
+    </div>
+  )
 );
+DockPlaybackControls.displayName = 'DockPlaybackControls';

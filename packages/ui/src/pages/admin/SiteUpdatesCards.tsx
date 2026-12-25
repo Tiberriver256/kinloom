@@ -1,5 +1,6 @@
 import type { AdminSiteUpdatesResponse, AutoUpdateMode, SiteUpdateRunRecord } from '@kinloom/core';
 import type React from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import { formatTabularIsoDate, middleTruncateIdentifier } from './adminHelpers.js';
 import styles from './SiteUpdatesSection.module.css';
@@ -100,6 +101,7 @@ const ReleaseDetailsBlock: React.FC<{
   readonly onCopyIdentifier: (key: string, value: string) => void;
 }> = ({ release, copiedIdKey, onCopyIdentifier }) => {
   const releaseSha = release.sha256 ?? null;
+  const copyShaLabel = copiedIdKey === 'release-sha' ? 'Copied' : 'Copy SHA-256';
   return (
     <>
       <p className={cx(styles, 'updates-summary')}>{release.summary}</p>
@@ -129,13 +131,13 @@ const ReleaseDetailsBlock: React.FC<{
             <button
               type="button"
               className={cx(styles, 'updates-copy-chip')}
-              aria-label="Copy release SHA-256 digest"
+              aria-label={buildAccessibleName(copyShaLabel, 'release SHA-256 digest')}
               title={releaseSha}
               onClick={() => {
                 onCopyIdentifier('release-sha', releaseSha);
               }}
             >
-              {copiedIdKey === 'release-sha' ? 'Copied' : 'Copy SHA-256'}
+              {copyShaLabel}
             </button>
           </span>
         )}

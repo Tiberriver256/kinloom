@@ -1022,7 +1022,11 @@ describe('useKinshipLoomViewport uncovered branches', () => {
 
     const latest: { current: KinshipLoomViewportState | null } = { current: null };
     try {
-      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1200 });
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: 1200,
+      });
       Object.defineProperty(globalThis, 'ResizeObserver', {
         configurable: true,
         writable: true,

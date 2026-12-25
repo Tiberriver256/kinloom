@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef } from 'react';
-import { useOptionalArchiveUi } from '../../context/ArchiveUiContext.js';
+import { useOptionalArchiveUiState } from '../../context/ArchiveUiContext.js';
 import type { TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import type { Point2D } from '../../lib/treeGestures.js';
 import {
@@ -34,8 +34,8 @@ export function useTreeCanvasInteractions({
   containerRef,
   viewport,
 }: UseTreeCanvasInteractionsParams): TreeCanvasInteractions {
-  const archiveUi = useOptionalArchiveUi();
-  const singleKeyShortcutsEnabled = archiveUi?.singleKeyShortcutsEnabled ?? true;
+  const archiveUiState = useOptionalArchiveUiState();
+  const singleKeyShortcutsEnabled = archiveUiState?.singleKeyShortcutsEnabled ?? true;
   const {
     transformRef,
     animationTargetRef,

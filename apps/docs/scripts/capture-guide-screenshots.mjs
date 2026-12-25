@@ -606,6 +606,7 @@ export const SCREENSHOT_MANIFEST = [
           browser.newContext({
             viewport: { width: 390, height: 700 },
             deviceScaleFactor: 2,
+            hasTouch: true,
             colorScheme: 'light',
             reducedMotion: 'reduce',
           }),
@@ -1354,7 +1355,7 @@ export const SCREENSHOT_MANIFEST = [
         timeout: 10_000,
       });
       await waitForImagesLoaded(page);
-      const householdCallout = page.getByRole('button', { name: /Zoom to Lincoln household/i });
+      const householdCallout = page.getByRole('button', { name: /^Zoom to Lincoln household/i });
       if (await householdCallout.isVisible()) {
         await householdCallout.click();
         await page.waitForSelector('[data-testid="lightbox-callout-note"]', {

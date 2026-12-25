@@ -1,6 +1,7 @@
 import {
   type ActiveEntitiesByTypesResult,
   type ActiveEntityCountsResult,
+  type ActiveKinshipEdgesResult,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
   type AtomicMutationStore,
@@ -22,6 +23,7 @@ import {
   isChangeKind,
   type KinshipEdge,
   type LinkedNarrativeMetadataRow,
+  MAX_KINSHIP_OG_EDGES,
   type MediaItem,
   type NonKinshipEntityType,
   normalizeMediaReferencePath,
@@ -29,6 +31,7 @@ import {
   type PrivacyConfig,
   parseEntityPayload,
   type RawEvent,
+  type ReadingSourceLinkedEntitiesResult,
   type RevisionAuthor,
   type RevisionBatchDigestMetadataPatch,
   type RevisionBatchInput,
@@ -192,6 +195,58 @@ export class InMemoryEntityAndMutationStore
     }
     matches.sort((a, b) => fastLocaleCompare(a.entity_id, b.entity_id));
     return matches;
+  }
+
+  async loadReadingSourceLinkedEntities(
+    sourceId: string,
+    mappedEventIds?: readonly string[]
+  ): Promise<ReadingSourceLinkedEntitiesResult> {
+    const mappedSet = new Set(mappedEventIds ?? []);
+    const entities: StoredEntityRow[] = [];
+    let hasMalformedActiveEvent = false;
+
+    for (const row of this.entities.values()) {
+      if (row.deleted_at !== null) {
+        continue;
+      }
+      if (row.entity_type === 'event') {
+        const parsed = safeParseEntityPayload('event', row.data);
+        if (!parsed.success) {
+          hasMalformedActiveEvent = true;
+          continue;
+        }
+        if (
+          mappedSet.has(parsed.data.id) ||
+          parsed.data.sources.some((citation) => citation.source_id === sourceId)
+        ) {
+          entities.push(cloneJsonValue(row));
+        }
+        continue;
+      }
+      if (row.entity_type === 'media') {
+        const parsed = safeParseEntityPayload('media', row.data);
+        if (parsed.success && parsed.data.source_id === sourceId) {
+          entities.push(cloneJsonValue(row));
+        }
+        continue;
+      }
+      if (row.entity_type === 'narrative') {
+        const parsed = safeParseEntityPayload('narrative', row.data);
+        if (parsed.success && parsed.data.source_ids.includes(sourceId)) {
+          entities.push(cloneJsonValue(row));
+        }
+      }
+    }
+
+    entities.sort(
+      (a, b) => fastLocaleCompare(a.entity_type, b.entity_type) || fastLocaleCompare(a.entity_id, b.entity_id)
+    );
+
+    return {
+      head_revision_id: asRevisionId(this.revisions.length),
+      entities,
+      has_malformed_active_event: hasMalformedActiveEvent,
+    };
   }
 
   async getEntityBySlug(
@@ -470,6 +525,35 @@ export class InMemoryEntityAndMutationStore
       source,
       media,
       narrative,
+    };
+  }
+
+  async loadActiveKinshipEdges(): Promise<ActiveKinshipEdgesResult> {
+    const edges: KinshipEdge[] = [];
+    for (const row of this.kinship.values()) {
+      if (row.deleted_at === null) {
+        edges.push({
+          from: row.edge.from,
+          to: row.edge.to,
+          relation: row.edge.relation,
+        });
+      }
+    }
+    edges.sort((a, b) => {
+      const fromCmp = fastLocaleCompare(a.from, b.from);
+      if (fromCmp !== 0) {
+        return fromCmp;
+      }
+      const toCmp = fastLocaleCompare(a.to, b.to);
+      if (toCmp !== 0) {
+        return toCmp;
+      }
+      return fastLocaleCompare(a.relation, b.relation);
+    });
+
+    return {
+      head_revision_id: await this.getHeadRevisionId(),
+      edges: edges.length > MAX_KINSHIP_OG_EDGES + 1 ? edges.slice(0, MAX_KINSHIP_OG_EDGES + 1) : edges,
     };
   }
 

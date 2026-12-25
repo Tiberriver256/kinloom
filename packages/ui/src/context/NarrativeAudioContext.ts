@@ -39,9 +39,9 @@ export interface NarrativeAudioContextValue {
   readonly activeTrack: ActiveNarrativeAudioTrack | null;
   readonly isPlaying: boolean;
   readonly playbackError: string | null;
-  readonly currentTime: number;
   readonly duration: number;
   readonly playbackRate: number;
+  readonly getCurrentTime: () => number;
   readonly toggleTrack: (track: ActiveNarrativeAudioTrack) => void;
   readonly togglePlayPause: () => void;
   readonly seek: (seconds: number) => void;
@@ -53,10 +53,21 @@ export interface NarrativeAudioContextValue {
 
 /**
  * Shared React context seam between core UI routes (e.g. `/podcast`) and the narrative audio plugin.
+ * Carries stable playback state and controls without high-frequency `currentTime` ticks.
  * Living-person privacy filtering is enforced by callers before constructing `ActiveNarrativeAudioTrack`.
  */
 export const NarrativeAudioContext = createContext<NarrativeAudioContextValue | null>(null);
 
 export function useNarrativeAudio(): NarrativeAudioContextValue | null {
   return useContext(NarrativeAudioContext);
+}
+
+/**
+ * High-frequency playback time context (~4 Hz `timeupdate` ticks during playback).
+ * Subscribe only from focused scrub bar, time readout, and notes-mode sub-components.
+ */
+export const NarrativeAudioTimeContext = createContext<number>(0);
+
+export function useNarrativeAudioTime(): number {
+  return useContext(NarrativeAudioTimeContext);
 }

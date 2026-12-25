@@ -1,4 +1,5 @@
 import type React from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import styles from '../ArchivalWallPrintModal.module.css';
 import { CanvasPanControls, type CanvasPanDirection } from '../CanvasPanControls.js';
@@ -37,6 +38,7 @@ export const WallPrintStage: React.FC<WallPrintStageProps> = ({
 }) => {
   const previewTransform =
     zoom > 1 ? `translate(${pan.x.toFixed(1)}px, ${pan.y.toFixed(1)}px) scale(${zoom})` : undefined;
+  const zoomLabel = zoom === 1 ? 'Fit' : `${Math.round(zoom * 100)}%`;
   const { stats } = printResult;
 
   return (
@@ -80,11 +82,11 @@ export const WallPrintStage: React.FC<WallPrintStageProps> = ({
             <button
               type="button"
               className={cx(styles, 'wall-print-zoom-readout')}
-              aria-label="Reset preview zoom"
+              aria-label={buildAccessibleName(zoomLabel, 'Reset preview zoom')}
               disabled={zoomIndex === 0 && pan.x === 0 && pan.y === 0}
               onClick={onResetZoom}
             >
-              {zoom === 1 ? 'Fit' : `${Math.round(zoom * 100)}%`}
+              {zoomLabel}
             </button>
             <button
               type="button"

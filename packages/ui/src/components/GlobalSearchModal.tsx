@@ -14,7 +14,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { type RecentlyViewedItem, readRecentlyViewed } from '../browser/recentlyViewed.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useArchiveUiActions, useArchiveUiState } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { buildAccessibleName } from '../lib/accessibleName.js';
 import { cx, joinClasses } from '../lib/cx.js';
@@ -110,7 +110,8 @@ function useSearchKeyboardNavigation(params: {
 export const GlobalSearchModal: React.FC = () => {
   const { bundle, baseUrl, peopleById, placesById, eventsById, readings, readingsLoading, siteConfig } =
     useArchiveData();
-  const { searchOpen, closeSearch, openSourceReader, singleKeyShortcutsEnabled } = useArchiveUi();
+  const { searchOpen, singleKeyShortcutsEnabled } = useArchiveUiState();
+  const { closeSearch, openSourceReader } = useArchiveUiActions();
   const navigate = useNavigate();
   const listboxId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);

@@ -164,9 +164,9 @@ function makeAudioContext(overrides: Partial<NarrativeAudioContextValue> = {}): 
     activeTrack: null,
     isPlaying: false,
     playbackError: null,
-    currentTime: 0,
     duration: 0,
     playbackRate: 1,
+    getCurrentTime: () => 0,
     toggleTrack: vi.fn(),
     togglePlayPause: vi.fn(),
     seek: vi.fn(),
@@ -377,7 +377,7 @@ describe('PodcastPage uncovered branches', () => {
     const audioCtx = makeAudioContext({
       activeTrack,
       isPlaying: true,
-      currentTime: 42,
+      getCurrentTime: () => 42,
       toggleTrack,
     });
 
@@ -446,7 +446,7 @@ describe('PodcastPage uncovered branches', () => {
           isLivingSubject: false,
         },
         isPlaying: false,
-        currentTime: 67.8,
+        getCurrentTime: () => 67.8,
       });
 
       const container = renderPodcastPage(makeArchiveContext({ bundle }), audioCtx);

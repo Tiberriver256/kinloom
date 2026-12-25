@@ -3,7 +3,7 @@ import { getStringListOption, type ParsedCommandArgs } from '../../runtime/args.
 import type { RecordCommandContext } from '../../runtime/types.js';
 import { createBrowserTransport } from './browserTransport.js';
 import { validatePid } from './identifiers.js';
-import { createOAuthTransport } from './oauth.js';
+import { createOAuthTransport } from './oauthTransport.js';
 import { parseYearOrRange } from './searchQuery.js';
 import {
   INTERACTIVE_LOGIN_ACTION,
