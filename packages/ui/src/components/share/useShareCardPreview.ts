@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { scheduleObjectUrlRevocation } from '../../browser/download.js';
 import { canNativeSharePngFiles, triggerNativeShare, triggerObjectUrlDownload } from '../shareHelpers.js';
 
 export type ShareCardPreviewStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -81,7 +82,7 @@ export function useShareCardPreview(params: {
       cancelled = true;
       controller.abort();
       if (createdObjectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-        URL.revokeObjectURL(createdObjectUrl);
+        scheduleObjectUrlRevocation(createdObjectUrl);
       }
       setRecord(null);
     };

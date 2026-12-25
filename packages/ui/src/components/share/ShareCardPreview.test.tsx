@@ -896,10 +896,17 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
       'blob:https://archive.example.com/toggle-1'
     );
 
-    act(() => {
-      root.render(<ShareCardPreviewHookProbe open={false} observed={observed} />);
-    });
-    expect(revokeMock).toHaveBeenCalledWith('blob:https://archive.example.com/toggle-1');
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        root.render(<ShareCardPreviewHookProbe open={false} observed={observed} />);
+      });
+      expect(revokeMock).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(revokeMock).toHaveBeenCalledWith('blob:https://archive.example.com/toggle-1');
+    } finally {
+      vi.useRealTimers();
+    }
 
     observed.length = 0;
     act(() => {
