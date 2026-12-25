@@ -697,9 +697,17 @@ describe('SubscribeCalendarModal', () => {
     await act(async () => {
       archiveMenuBtn?.click();
     });
-    const topBarCalendarBtn = document.querySelector<HTMLButtonElement>(
+    let topBarCalendarBtn = document.querySelector<HTMLButtonElement>(
       '[data-testid="account-menu-subscribe-calendar"]'
     );
+    for (let attempt = 0; attempt < 20 && !topBarCalendarBtn; attempt += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      topBarCalendarBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="account-menu-subscribe-calendar"]'
+      );
+    }
     expect(topBarCalendarBtn).not.toBeNull();
     expect(topBarCalendarBtn?.textContent?.trim()).toBe('Export Calendar (.ics)');
 

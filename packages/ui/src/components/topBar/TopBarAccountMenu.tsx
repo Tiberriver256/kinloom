@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useEffect } from 'react';
 import type { ArchiveCapabilities, ArchiveSession } from '../../context/ArchiveDataContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
@@ -22,6 +23,7 @@ import {
   type TopBarThemePreference,
 } from './AccountMenuPreferences.js';
 import type { VisiblePluginNavRoute } from './TopBarPrimaryNav.js';
+import { getVisibleMenuControls } from './useTopBarBehavior.js';
 
 export type { TopBarThemePreference } from './AccountMenuPreferences.js';
 export { TopBarAccountTrigger, type TopBarAccountTriggerProps } from './TopBarAccountTrigger.js';
@@ -83,6 +85,14 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
     researchPreferencesLoading = false,
     calendarMenuLabel = 'Subscribe to Calendar',
   } = props;
+
+  useEffect(() => {
+    const panel = accountDropdownRef.current;
+    if (!panel || (document.activeElement && panel.contains(document.activeElement))) {
+      return;
+    }
+    getVisibleMenuControls(panel)[0]?.focus({ preventScroll: true });
+  }, [accountDropdownRef]);
 
   const menuClassName = joinClasses(
     cx(wikiChromeStyles, 'topbar-account-menu'),
