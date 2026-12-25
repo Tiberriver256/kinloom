@@ -1,9 +1,10 @@
 import type { ArchiveDataSource } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTransientFlag } from '../hooks/useTransientFlag.js';
 import { cx } from '../lib/cx.js';
 import { QrCodeDisclosure } from './QrCodeDisclosure.js';
+import { useStatusAnnouncement } from './StatusAnnouncer.js';
 import { copyToClipboard } from './shareHelpers.js';
 
 export interface FeedTokenMessages {
@@ -27,7 +28,9 @@ export interface FeedTokenState<T> {
   readonly rotating: boolean;
   readonly errorMessage: string | null;
   readonly statusMessage: string;
-  readonly setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
+  readonly statusAnnouncement: string;
+  readonly errorAnnouncement: string;
+  readonly setStatusMessage: (nextMessage: string) => void;
   readonly handleRotateToken: () => Promise<void>;
 }
 
@@ -43,10 +46,28 @@ export function useFeedToken<T>({
   const [loadingToken, setLoadingToken] = useState<boolean>(false);
   const [rotating, setRotating] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string>('');
+  const [statusMessage, setStatusMessageState] = useState<string>('');
+  const {
+    message: statusAnnouncement,
+    announce: announceStatus,
+    clear: clearStatus,
+  } = useStatusAnnouncement();
+  const { message: errorAnnouncement, announce: announceError, clear: clearError } = useStatusAnnouncement();
   const { loadError, rotateSuccess, rotateError } = messages;
   const mountedRef = useRef(true);
   const dataSourceRef = useRef(dataSource);
+
+  const setStatusMessage = useCallback(
+    (nextMessage: string): void => {
+      setStatusMessageState(nextMessage);
+      if (nextMessage) {
+        announceStatus(nextMessage);
+      } else {
+        clearStatus();
+      }
+    },
+    [announceStatus, clearStatus]
+  );
 
   useEffect(() => {
     dataSourceRef.current = dataSource;
@@ -66,6 +87,7 @@ export function useFeedToken<T>({
     let cancelled = false;
     setLoadingToken(true);
     setErrorMessage(null);
+    clearError();
     getToken
       .call(dataSource)
       .then((res) => {
@@ -75,7 +97,9 @@ export function useFeedToken<T>({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setErrorMessage(err instanceof Error ? err.message : loadError);
+          const msg = err instanceof Error ? err.message : loadError;
+          setErrorMessage(msg);
+          announceError(msg);
         }
       })
       .finally(() => {
@@ -86,7 +110,7 @@ export function useFeedToken<T>({
     return () => {
       cancelled = true;
     };
-  }, [open, canFetchPersonalToken, dataSource, getToken, loadError]);
+  }, [open, canFetchPersonalToken, dataSource, getToken, loadError, announceError, clearError]);
 
   const handleRotateToken = async (): Promise<void> => {
     if (!rotateToken || rotating) {
@@ -95,6 +119,7 @@ export function useFeedToken<T>({
     const activeDataSource = dataSource;
     setRotating(true);
     setErrorMessage(null);
+    clearError();
     try {
       const next = await rotateToken.call(activeDataSource);
       if (mountedRef.current && dataSourceRef.current === activeDataSource) {
@@ -103,7 +128,9 @@ export function useFeedToken<T>({
       }
     } catch (err: unknown) {
       if (mountedRef.current && dataSourceRef.current === activeDataSource) {
-        setErrorMessage(err instanceof Error ? err.message : rotateError);
+        const msg = err instanceof Error ? err.message : rotateError;
+        setErrorMessage(msg);
+        announceError(msg);
       }
     } finally {
       if (mountedRef.current && dataSourceRef.current === activeDataSource) {
@@ -118,6 +145,8 @@ export function useFeedToken<T>({
     rotating,
     errorMessage,
     statusMessage,
+    statusAnnouncement,
+    errorAnnouncement,
     setStatusMessage,
     handleRotateToken,
   };
@@ -133,7 +162,7 @@ export interface UseCopyFeedLinkResult {
 export function useCopyFeedLink(
   httpsUrl: string,
   copiedStatusMessage: string,
-  setStatusMessage: React.Dispatch<React.SetStateAction<string>>
+  setStatusMessage: (nextMessage: string) => void
 ): UseCopyFeedLinkResult {
   const { active: copied, trigger: triggerCopied } = useTransientFlag(COPY_LINK_FEEDBACK_DURATION_MS);
   const mountedRef = useRef(true);

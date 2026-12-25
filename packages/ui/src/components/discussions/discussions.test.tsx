@@ -2904,7 +2904,9 @@ describe('Discussion Mode UI on PersonPage', () => {
       );
       expect(writeTextMock.mock.calls[0]?.[0]).not.toContain('clara-alder');
       expect(lightboxCopyBtn?.textContent).toContain('Copied');
-      const liveRegion = container.querySelector<HTMLElement>('[aria-live="polite"][aria-atomic="true"]');
+      const liveRegion = Array.from(
+        container.querySelectorAll<HTMLElement>('[aria-live="polite"][aria-atomic="true"]')
+      ).find((el) => el.textContent?.includes('Discussion link copied to clipboard.'));
       expect(liveRegion?.textContent).toContain('Discussion link copied to clipboard.');
 
       // 3. Closing the lightbox keeps it closed while activeThreadId stays thr_photo_1

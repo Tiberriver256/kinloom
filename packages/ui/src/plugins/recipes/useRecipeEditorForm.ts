@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import type {
   UiCreateRecipePayload,
   UiRecipeVersionConflictDetails,
@@ -51,6 +52,12 @@ export function useRecipeEditorForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<UiRecipeVersionConflictDetails | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const {
+    message: statusAnnouncement,
+    announce: announceStatus,
+    clear: clearStatus,
+  } = useStatusAnnouncement();
+  const { message: errorAnnouncement, announce: announceError, clear: clearError } = useStatusAnnouncement();
 
   const [prevInitialRecipe, setPrevInitialRecipe] = useState<UiRecipeDetail | null>(initialRecipe);
   if (prevInitialRecipe !== initialRecipe) {
@@ -99,6 +106,11 @@ export function useRecipeEditorForm({
     const nextDirty = isRecipeDraftDirty(nextDraft, baseline);
     if (nextDirty !== prevDirty) {
       onDirtyChange?.(nextDirty);
+      if (nextDirty) {
+        announceStatus('Unsaved changes');
+      } else {
+        clearStatus();
+      }
     }
   };
 
@@ -150,6 +162,7 @@ export function useRecipeEditorForm({
     const err = check.fieldErrors[key];
     if (err) {
       setFieldErrors((prev) => ({ ...prev, [key]: err }));
+      announceError(err);
     } else {
       clearFieldError(key);
     }
@@ -209,6 +222,8 @@ export function useRecipeEditorForm({
     setConflict(null);
     setFormError(null);
     setFieldErrors({});
+    clearError();
+    clearStatus();
     if (isDirty) {
       onDirtyChange?.(false);
     }
@@ -221,6 +236,7 @@ export function useRecipeEditorForm({
     setExpectedVersion(conflict.server_version);
     setConflict(null);
     setFormError(null);
+    clearError();
   };
 
   const handleSubmit = async (event: React.FormEvent): Promise<void> => {
@@ -232,6 +248,7 @@ export function useRecipeEditorForm({
     if (!validation.ok) {
       setFieldErrors(validation.fieldErrors);
       setFormError(validation.summary);
+      announceError(validation.summary);
       focusInvalidEditorField(validation.fieldErrors, draft, refs);
       return;
     }
@@ -240,6 +257,7 @@ export function useRecipeEditorForm({
     setFormError(null);
     setFieldErrors({});
     setConflict(null);
+    clearError();
 
     try {
       const saved =
@@ -254,6 +272,7 @@ export function useRecipeEditorForm({
       setBaseline(savedDraft);
       setDraft(savedDraft);
       setExpectedVersion(saved.version);
+      clearStatus();
       if (isDirty) {
         onDirtyChange?.(false);
       }
@@ -263,15 +282,21 @@ export function useRecipeEditorForm({
       if (classified.kind === 'conflict') {
         setConflict(classified.conflict);
         setFormError(null);
+        announceError(
+          'This recipe was updated by another family member. Reload the latest version or keep your draft.'
+        );
       } else if (classified.kind === 'slug') {
         setFieldErrors({ slug: classified.message });
         setFormError(classified.message);
+        announceError(classified.message);
         slugInputRef.current?.focus();
       } else if (classified.kind === 'fields') {
         setFieldErrors(classified.fieldErrors);
         setFormError(classified.message);
+        announceError(classified.message);
       } else {
         setFormError(classified.message);
+        announceError(classified.message);
       }
     } finally {
       setSubmitting(false);
@@ -286,6 +311,10 @@ export function useRecipeEditorForm({
     conflict,
     submitting,
     isDirty,
+    statusAnnouncement,
+    errorAnnouncement,
+    announceError,
+    clearError,
     refs,
     setFormError,
     updateDraft,

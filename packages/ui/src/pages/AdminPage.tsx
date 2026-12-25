@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { OnboardingChecklistCard } from '../components/OnboardingChecklistCard.js';
+import { StatusAnnouncer } from '../components/StatusAnnouncer.js';
 import wikiPanelStyles from '../components/wiki/WikiPanels.module.css';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
@@ -77,13 +78,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
         />
 
         {access.error && (
-          <div className={cx(wikiPanelStyles, 'wiki-status-banner is-error')} role="alert">
-            {access.error}
-          </div>
+          <div className={cx(wikiPanelStyles, 'wiki-status-banner is-error')}>{access.error}</div>
         )}
         {access.loading && (
           <p className={cx(controlStyles, 'empty-ring-note')}>Loading administration records…</p>
         )}
+        <StatusAnnouncer message={access.statusAnnouncement} politeness="polite" />
+        <StatusAnnouncer message={access.errorAnnouncement} politeness="assertive" />
 
         <OnboardingChecklistCard surface="admin" />
 

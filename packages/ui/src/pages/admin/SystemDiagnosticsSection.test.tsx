@@ -315,7 +315,9 @@ describe('Admin Settings & SystemDiagnosticsSection behavioral flows', () => {
     expect(copiedPayloads[0]).toContain('kinloom-narrative-audio');
     expect(copiedPayloads[0]).not.toContain('steward@archive.example');
 
-    const statusLiveRegion = container.querySelector('[role="status"]');
+    const statusLiveRegion = Array.from(container.querySelectorAll('[role="status"]')).find(
+      (el) => el.textContent === 'Copied'
+    );
     expect(statusLiveRegion?.textContent).toBe('Copied');
 
     // Second click appends a no-break space so VoiceOver announces repeat copy confirmations.

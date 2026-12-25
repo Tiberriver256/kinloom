@@ -14,6 +14,7 @@ import {
   useCopyFeedLink,
   useFeedToken,
 } from './FeedSubscriptionParts.js';
+import { StatusAnnouncer } from './StatusAnnouncer.js';
 import styles from './SubscribePodcastModal.module.css';
 import { buildPodcastShowcaseUrl, shareOrCopyLink } from './shareHelpers.js';
 
@@ -156,11 +157,7 @@ const SubscribePodcastBody: React.FC<{
   }
   return (
     <>
-      {errorMessage && (
-        <div className={cx(styles, 'podcast-error')} role="alert">
-          {errorMessage}
-        </div>
-      )}
+      {errorMessage && <div className={cx(styles, 'podcast-error')}>{errorMessage}</div>}
 
       {showKindFilters && (
         <FeedCategorySection
@@ -324,6 +321,8 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     rotating,
     errorMessage,
     statusMessage,
+    statusAnnouncement,
+    errorAnnouncement,
     setStatusMessage,
     handleRotateToken,
   } = useFeedToken<PodcastTokenResponse>({
@@ -437,11 +436,9 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
           }}
         />
 
-        {statusMessage && (
-          <output aria-live="polite" className={cx(styles, 'podcast-status')}>
-            {statusMessage}
-          </output>
-        )}
+        {statusMessage && <output className={cx(styles, 'podcast-status')}>{statusMessage}</output>}
+        <StatusAnnouncer message={statusAnnouncement} politeness="polite" />
+        <StatusAnnouncer message={errorAnnouncement} politeness="assertive" />
       </div>
     </div>
   );

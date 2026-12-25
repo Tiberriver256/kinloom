@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArchivalMarkdown } from '../../components/ArchivalMarkdown.js';
 import { ArchivalTabPanel, ArchivalTabs, ArchivalTagPill } from '../../components/ArchivalPrimitives.js';
+import { FieldError } from '../../components/FormValidationPrimitives.js';
 import { Select } from '../../components/Select.js';
 import { focusTargetElement } from '../../hooks/keyboardNav.js';
 import { cx } from '../../lib/cx.js';
@@ -84,11 +85,11 @@ export const RecipeDetailsFieldset: React.FC<RecipeDetailsFieldsetProps> = ({
             onBlurValidate('title', next);
           }}
         />
-        {fieldErrors.title && (
-          <p id={`${titleInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-            Error: {fieldErrors.title}
-          </p>
-        )}
+        <FieldError
+          id={`${titleInputId}-error`}
+          message={fieldErrors.title ? `Error: ${fieldErrors.title}` : undefined}
+          className={cx(recipeStyles, 'recipe-field-error')}
+        />
       </div>
 
       <div className={cx(recipeStyles, 'recipe-editor-row-2')}>
@@ -154,11 +155,11 @@ export const RecipeDetailsFieldset: React.FC<RecipeDetailsFieldsetProps> = ({
               onBlurValidate('slug', next);
             }}
           />
-          {fieldErrors.slug && (
-            <p id={`${slugInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-              Error: {fieldErrors.slug}
-            </p>
-          )}
+          <FieldError
+            id={`${slugInputId}-error`}
+            message={fieldErrors.slug ? `Error: ${fieldErrors.slug}` : undefined}
+            className={cx(recipeStyles, 'recipe-field-error')}
+          />
         </div>
       </div>
 
@@ -182,11 +183,11 @@ export const RecipeDetailsFieldset: React.FC<RecipeDetailsFieldsetProps> = ({
           }}
           onBlur={() => onBlurValidate('summary')}
         />
-        {fieldErrors.summary && (
-          <p id={`${summaryInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-            Error: {fieldErrors.summary}
-          </p>
-        )}
+        <FieldError
+          id={`${summaryInputId}-error`}
+          message={fieldErrors.summary ? `Error: ${fieldErrors.summary}` : undefined}
+          className={cx(recipeStyles, 'recipe-field-error')}
+        />
       </div>
     </fieldset>
   );
@@ -291,11 +292,11 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
             }}
             onBlur={() => onBlurValidate('prep_minutes')}
           />
-          {fieldErrors.prep_minutes && (
-            <p id={`${prepInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-              Error: {fieldErrors.prep_minutes}
-            </p>
-          )}
+          <FieldError
+            id={`${prepInputId}-error`}
+            message={fieldErrors.prep_minutes ? `Error: ${fieldErrors.prep_minutes}` : undefined}
+            className={cx(recipeStyles, 'recipe-field-error')}
+          />
         </div>
 
         <div className={cx(recipeStyles, 'recipe-editor-field')}>
@@ -319,11 +320,11 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
             }}
             onBlur={() => onBlurValidate('cook_minutes')}
           />
-          {fieldErrors.cook_minutes && (
-            <p id={`${cookInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-              Error: {fieldErrors.cook_minutes}
-            </p>
-          )}
+          <FieldError
+            id={`${cookInputId}-error`}
+            message={fieldErrors.cook_minutes ? `Error: ${fieldErrors.cook_minutes}` : undefined}
+            className={cx(recipeStyles, 'recipe-field-error')}
+          />
         </div>
 
         <div className={cx(recipeStyles, 'recipe-editor-field')}>
@@ -471,6 +472,7 @@ interface RecipeTagsFieldsetProps {
   readonly tagsError?: string;
   readonly onUpdateDraft: DraftUpdater;
   readonly onClearTagsError: () => void;
+  readonly onTagError?: ((message: string) => void) | undefined;
 }
 
 export const RecipeTagsFieldset: React.FC<RecipeTagsFieldsetProps> = ({
@@ -478,6 +480,7 @@ export const RecipeTagsFieldset: React.FC<RecipeTagsFieldsetProps> = ({
   tagsError,
   onUpdateDraft,
   onClearTagsError,
+  onTagError,
 }) => {
   const tagInputId = useId();
   const [tagInput, setTagInput] = useState<string>('');
@@ -487,6 +490,7 @@ export const RecipeTagsFieldset: React.FC<RecipeTagsFieldsetProps> = ({
     const next = addDraftTag(tags, tagInput);
     if (next.error) {
       setTagError(next.error);
+      onTagError?.(next.error);
       return;
     }
     onUpdateDraft((prev) => ({ ...prev, tags: next.tags }));
@@ -530,11 +534,11 @@ export const RecipeTagsFieldset: React.FC<RecipeTagsFieldsetProps> = ({
           Add Tag
         </button>
       </div>
-      {activeError && (
-        <p id={`${tagInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-          Error: {activeError}
-        </p>
-      )}
+      <FieldError
+        id={`${tagInputId}-error`}
+        message={activeError ? `Error: ${activeError}` : undefined}
+        className={cx(recipeStyles, 'recipe-field-error')}
+      />
       {tags.length > 0 && (
         <div className={cx(recipeStyles, 'recipe-card-tags')}>
           {tags.map((tag) => (
@@ -613,11 +617,11 @@ export const RecipeStoryFieldset: React.FC<RecipeStoryFieldsetProps> = ({
             onClearStoryError();
           }}
         />
-        {storyError && (
-          <p id={`${storyTextareaId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-            Error: {storyError}
-          </p>
-        )}
+        <FieldError
+          id={`${storyTextareaId}-error`}
+          message={storyError ? `Error: ${storyError}` : undefined}
+          className={cx(recipeStyles, 'recipe-field-error')}
+        />
       </ArchivalTabPanel>
       <ArchivalTabPanel
         idPrefix={storyTabsId}

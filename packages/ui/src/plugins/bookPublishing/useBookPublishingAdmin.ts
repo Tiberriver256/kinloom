@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import {
   BOOK_PUBLISHING_SERVER_PLUGIN_ID,
@@ -71,8 +72,31 @@ export function useBookPublishingAdmin() {
   const [refreshingJobId, setRefreshingJobId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback>({ kind: 'idle' });
   const [fieldErrors, setFieldErrors] = useState<FieldErrorMap<BookPublishingFieldKey>>(EMPTY_FIELD_ERRORS);
+  const {
+    message: statusAnnouncement,
+    announce: announceStatus,
+    clear: clearStatus,
+  } = useStatusAnnouncement();
+  const { message: errorAnnouncement, announce: announceError, clear: clearError } = useStatusAnnouncement();
   const panelRef = useRef<HTMLElement | null>(null);
   const invalidFocusTimer = useManagedTimeout();
+
+  const reportFeedback = useCallback(
+    (next: ActionFeedback): void => {
+      setFeedback(next);
+      if (next.kind === 'success') {
+        clearError();
+        announceStatus(next.message);
+      } else if (next.kind === 'error') {
+        clearStatus();
+        announceError(next.message);
+      } else {
+        clearStatus();
+        clearError();
+      }
+    },
+    [announceError, announceStatus, clearError, clearStatus]
+  );
 
   const scheduleInvalidFocus = useCallback((): void => {
     invalidFocusTimer.schedule(() => {
@@ -101,6 +125,7 @@ export function useBookPublishingAdmin() {
     async (signal?: AbortSignal): Promise<void> => {
       setLoading(true);
       setLoadError(null);
+      clearError();
       try {
         const result = await client.getStatus(signal ? { signal } : {});
         if (signal?.aborted) {
@@ -109,6 +134,9 @@ export function useBookPublishingAdmin() {
         if (result === null) {
           setEndpointDisabled(true);
           setStatus(null);
+          announceStatus(
+            'Book publishing is not enabled on this server. Contact your site administrator or self-hosting operator to enable print-ready editions and automatic publishing.'
+          );
           return;
         }
         setEndpointDisabled(false);
@@ -121,13 +149,15 @@ export function useBookPublishingAdmin() {
         setJobs(result.jobs);
       } catch (err) {
         if (!signal?.aborted) {
-          setLoadError(formatErrorMessage(err));
+          const message = formatErrorMessage(err);
+          setLoadError(message);
+          announceError(`Could not load book publishing status: ${message}`);
         }
       } finally {
         setLoading((current) => (signal?.aborted ? current : false));
       }
     },
-    [client]
+    [announceError, announceStatus, clearError, client]
   );
 
   useEffect(() => {
@@ -174,25 +204,25 @@ export function useBookPublishingAdmin() {
     const check = validateCompilePreconditions(specForm);
     if (!check.ok) {
       setFieldErrors(check.fieldErrors);
-      setFeedback({ kind: 'error', message: check.error });
+      reportFeedback({ kind: 'error', message: check.error });
       scheduleInvalidFocus();
       return;
     }
     setFieldErrors(EMPTY_FIELD_ERRORS);
-    setFeedback({ kind: 'idle' });
+    reportFeedback({ kind: 'idle' });
     setCompiling(true);
     try {
       const result = await client.compileBook(buildCompilePayload(specForm));
       setCompiled(result);
       setStatus((prev) => applyCompileResultToStatus(prev, result, specForm));
-      setFeedback({
+      reportFeedback({
         kind: 'success',
         message: result.cached
           ? `Loaded cached ${result.report.counts.finalPageCount}-page ${result.report.edition} hardcover book PDFs (content unchanged).`
           : `Compiled ${result.report.counts.finalPageCount}-page ${result.report.edition} hardcover book PDFs.`,
       });
     } catch (err) {
-      setFeedback({ kind: 'error', message: formatErrorMessage(err) });
+      reportFeedback({ kind: 'error', message: formatErrorMessage(err) });
     } finally {
       setCompiling(false);
     }
@@ -205,12 +235,12 @@ export function useBookPublishingAdmin() {
     const check = validateEstimatePreconditions(shippingForm);
     if (!check.ok) {
       setFieldErrors(check.fieldErrors);
-      setFeedback({ kind: 'error', message: check.error });
+      reportFeedback({ kind: 'error', message: check.error });
       scheduleInvalidFocus();
       return;
     }
     setFieldErrors(EMPTY_FIELD_ERRORS);
-    setFeedback({ kind: 'idle' });
+    reportFeedback({ kind: 'idle' });
     setEstimating(true);
     try {
       const result = await client.estimateCost({
@@ -223,12 +253,12 @@ export function useBookPublishingAdmin() {
         shippingAddress: check.address,
       });
       setEstimate(result);
-      setFeedback({
+      reportFeedback({
         kind: 'success',
         message: `Estimated total: ${formatBookCurrencyCents(result.quote.totalCostCents, result.quote.currency)} (${result.quote.providerSku}).`,
       });
     } catch (err) {
-      setFeedback({ kind: 'error', message: formatErrorMessage(err) });
+      reportFeedback({ kind: 'error', message: formatErrorMessage(err) });
     } finally {
       setEstimating(false);
     }
@@ -241,12 +271,12 @@ export function useBookPublishingAdmin() {
     const check = validateSubmitJobPreconditions(specForm, shippingForm, isProductionMode);
     if (!check.ok) {
       setFieldErrors(check.fieldErrors);
-      setFeedback({ kind: 'error', message: check.error });
+      reportFeedback({ kind: 'error', message: check.error });
       scheduleInvalidFocus();
       return;
     }
     setFieldErrors(EMPTY_FIELD_ERRORS);
-    setFeedback({ kind: 'idle' });
+    reportFeedback({ kind: 'idle' });
     setSubmitting(true);
     try {
       const result = await client.submitPrintJob({
@@ -257,12 +287,12 @@ export function useBookPublishingAdmin() {
         confirmProduction: isProductionMode ? shippingForm.confirmProductionOrder : false,
       });
       setJobs((prev) => [result.job, ...prev.filter((j) => j.jobId !== result.job.jobId)]);
-      setFeedback({
+      reportFeedback({
         kind: 'success',
         message: `Submitted print job ${result.job.jobId} (${formatBookJobStatusLabel(result.job.status)}).`,
       });
     } catch (err) {
-      setFeedback({ kind: 'error', message: formatErrorMessage(err) });
+      reportFeedback({ kind: 'error', message: formatErrorMessage(err) });
     } finally {
       setSubmitting(false);
     }
@@ -274,7 +304,7 @@ export function useBookPublishingAdmin() {
       const updated = await client.getJobStatus(jobId);
       setJobs((prev) => prev.map((j) => (j.jobId === jobId ? updated : j)));
     } catch (err) {
-      setFeedback({ kind: 'error', message: formatErrorMessage(err) });
+      reportFeedback({ kind: 'error', message: formatErrorMessage(err) });
     } finally {
       setRefreshingJobId(null);
     }
@@ -295,6 +325,8 @@ export function useBookPublishingAdmin() {
     jobs,
     refreshingJobId,
     feedback,
+    statusAnnouncement,
+    errorAnnouncement,
     fieldErrors,
     panelRef,
     isProductionMode,

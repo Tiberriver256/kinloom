@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useId } from 'react';
+import { StatusAnnouncer } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
@@ -47,17 +48,13 @@ export const BookPublishingAdminPanel: React.FC = () => {
       </div>
 
       {admin.loadError && (
-        <div className={cx(wikiPanelStyles, 'wiki-status-banner is-error')} role="alert">
+        <div className={cx(wikiPanelStyles, 'wiki-status-banner is-error')}>
           <p>Could not load book publishing status: {admin.loadError}</p>
         </div>
       )}
 
       {admin.endpointDisabled && !admin.loadError && (
-        <div
-          className={cx(wikiPanelStyles, 'wiki-status-banner')}
-          role="status"
-          data-testid="bp-disabled-banner"
-        >
+        <div className={cx(wikiPanelStyles, 'wiki-status-banner')} data-testid="bp-disabled-banner">
           <p>
             Book publishing is not enabled on this server. Contact your site administrator or self-hosting
             operator to enable print-ready editions and automatic publishing.
@@ -118,8 +115,6 @@ export const BookPublishingAdminPanel: React.FC = () => {
 
           {admin.feedback.kind !== 'idle' && (
             <p
-              role={admin.feedback.kind === 'error' ? 'alert' : 'status'}
-              aria-live="polite"
               className={cx(
                 styles,
                 admin.feedback.kind === 'success' ? 'bp-feedback is-success' : 'bp-feedback is-error'
@@ -141,6 +136,9 @@ export const BookPublishingAdminPanel: React.FC = () => {
           )}
         </>
       )}
+
+      <StatusAnnouncer message={admin.statusAnnouncement} politeness="polite" />
+      <StatusAnnouncer message={admin.errorAnnouncement} politeness="assertive" />
     </section>
   );
 };

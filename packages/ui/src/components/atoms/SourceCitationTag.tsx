@@ -7,7 +7,7 @@ import type {
 } from '@kinloom/core';
 import { formatPublicCitation, summarizeEventCitations } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../../context/ArchiveUiContext.js';
 import { cx } from '../../lib/cx.js';
@@ -15,6 +15,8 @@ import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import citationStyles from '../../styles/Citations.module.css';
 import controlStyles from '../../styles/Controls.module.css';
 import atomStyles from '../Atoms.module.css';
+import { StatusAnnouncer } from '../StatusAnnouncer.js';
+import { useTransientCopyAnnouncement } from '../useTransientCopyAnnouncement.js';
 import { resolveAssetUrl } from './formatters.js';
 import {
   type ActiveScanPreview,
@@ -28,59 +30,6 @@ import { SourceDiscrepanciesList } from './sourceCitation/SourceDiscrepanciesLis
 const EMPTY_ALTERNATE_DATES: AlternateDate[] = [];
 const EMPTY_ALTERNATE_PLACES: AlternatePlace[] = [];
 const EMPTY_FACT_CONFLICTS: FactConflict[] = [];
-
-function useTransientCopyKey(): {
-  readonly copiedKey: string | null;
-  readonly copyCitation: (key: string, formatted: string) => void;
-} {
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
-  const mountedRef = useRef<boolean>(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (copyTimerRef.current !== null && typeof window !== 'undefined') {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const copyCitation = (key: string, formatted: string): void => {
-    if (!navigator.clipboard) {
-      return;
-    }
-    navigator.clipboard
-      .writeText(formatted)
-      .then(() => {
-        if (!mountedRef.current) {
-          return;
-        }
-        setCopiedKey(key);
-        if (typeof window === 'undefined') {
-          return;
-        }
-        if (copyTimerRef.current !== null) {
-          window.clearTimeout(copyTimerRef.current);
-        }
-        copyTimerRef.current = window.setTimeout(() => {
-          copyTimerRef.current = null;
-          if (mountedRef.current) {
-            setCopiedKey((prev) => (prev === key ? null : prev));
-          }
-        }, 1800);
-      })
-      .catch(() => {
-        if (mountedRef.current) {
-          setCopiedKey(null);
-        }
-      });
-  };
-
-  return { copiedKey, copyCitation };
-}
 
 function formatDiscrepancyCount(count: number, noun: string): string {
   return `${count} ${noun} Discrepanc${count > 1 ? 'ies' : 'y'}`;
@@ -104,7 +53,18 @@ export const SourceCitationTag: React.FC<{
   const { readableSourceIds, baseUrl } = useArchiveData();
   const [expanded, setExpanded] = useState(false);
   const [activeScan, setActiveScan] = useState<ActiveScanPreview | null>(null);
-  const { copiedKey, copyCitation } = useTransientCopyKey();
+  const {
+    copiedKey,
+    announcement: copyAnnouncement,
+    copy: copyWithAnnouncement,
+  } = useTransientCopyAnnouncement();
+  const copyCitation = (key: string, formatted: string): void => {
+    copyWithAnnouncement({
+      key,
+      text: formatted,
+      successMessage: 'Citation copied to clipboard.',
+    });
+  };
   const { openSourceReader, openSourceInspector } = useArchiveUi();
 
   const hasContent =
@@ -216,6 +176,7 @@ export const SourceCitationTag: React.FC<{
           setActiveScan(null);
         }}
       />
+      <StatusAnnouncer message={copyAnnouncement} politeness="polite" />
     </div>
   );
 };

@@ -12,6 +12,7 @@ import {
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { lazyImport } from '../../components/lazyImport.js';
+import { StatusAnnouncer } from '../../components/StatusAnnouncer.js';
 import { cx } from '../../lib/cx.js';
 import {
   CATALOG_PAGE_SIZE,
@@ -38,11 +39,7 @@ const RecipeCatalogBody: React.FC<{
   readonly onOpenSignIn: () => void;
 }> = ({ cat, onTagSelect, onOpenSignIn }) => {
   if (cat.loading) {
-    return (
-      <output aria-live="polite" className={cx(recipeStyles, 'recipe-banner-meta')}>
-        Loading family recipes…
-      </output>
-    );
+    return <p className={cx(recipeStyles, 'recipe-banner-meta')}>Loading family recipes…</p>;
   }
   if (cat.disabledOnServer) {
     return (
@@ -231,6 +228,8 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
             <LazySignInModal open={signInOpen} onClose={() => setSignInOpen(false)} />
           </Suspense>
         )}
+
+        <StatusAnnouncer message={cat.statusAnnouncement} politeness="polite" />
       </ArchivalPageShell>
       <KinloomFooter />
     </div>

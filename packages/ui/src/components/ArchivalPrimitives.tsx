@@ -254,6 +254,7 @@ export const ArchivalTagPill: React.FC<ArchivalTagPillProps> = ({
 export interface ArchivalToastProps {
   readonly message: string;
   readonly tone?: 'info' | 'success' | 'error';
+  readonly announce?: boolean | undefined;
   readonly onDismiss?: () => void;
   readonly className?: string;
 }
@@ -261,6 +262,7 @@ export interface ArchivalToastProps {
 export const ArchivalToast: React.FC<ArchivalToastProps> = ({
   message,
   tone = 'info',
+  announce = true,
   onDismiss,
   className,
 }) => {
@@ -272,8 +274,8 @@ export const ArchivalToast: React.FC<ArchivalToastProps> = ({
         : 'archival-toast-info';
   return (
     <div
-      role={tone === 'error' ? 'alert' : 'status'}
-      aria-live={tone === 'error' ? 'assertive' : 'polite'}
+      role={announce ? (tone === 'error' ? 'alert' : 'status') : undefined}
+      aria-live={announce ? (tone === 'error' ? 'assertive' : 'polite') : undefined}
       className={joinClasses(cx(primitiveStyles, `archival-toast ${toneClass}`), className)}
     >
       <span>{message}</span>

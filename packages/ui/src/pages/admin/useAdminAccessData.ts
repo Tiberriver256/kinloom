@@ -9,6 +9,7 @@ import type {
 } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { copyToClipboard } from '../../components/shareHelpers.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import type { AdminSectionTabId } from './AdminSettingsShell.js';
@@ -76,6 +77,12 @@ export function useAdminAccessData({
   const [tokenScope, setTokenScope] = useState<AgentTokenScope>('write_batch');
   const [revealedSecret, setRevealedSecret] = useState<CreatedAgentTokenResponse | null>(null);
   const [copiedSecret, setCopiedSecret] = useState(false);
+  const {
+    message: statusAnnouncement,
+    announce: announceStatus,
+    clear: clearStatus,
+  } = useStatusAnnouncement();
+  const { message: errorAnnouncement, announce: announceError, clear: clearError } = useStatusAnnouncement();
 
   const copyTimerRef = useRef<number | null>(null);
   const secretCopyTimerRef = useRef<number | null>(null);
@@ -101,8 +108,13 @@ export function useAdminAccessData({
             : emptyAccessSnapshot(client, canManageSite);
         return { ...base, error: nextError };
       });
+      if (nextError) {
+        announceError(nextError);
+      } else {
+        clearError();
+      }
     },
-    [client, canManageSite]
+    [announceError, canManageSite, clearError, client]
   );
 
   useEffect(() => {
@@ -129,9 +141,13 @@ export function useAdminAccessData({
     if (!client || !canManageSite) {
       loadedKeyRef.current = null;
       setSnapshot(emptyAccessSnapshot(client, canManageSite, false));
+      clearStatus();
+      clearError();
       return;
     }
     loadedKeyRef.current = { client, canManageSite };
+    announceStatus('Loading administration records…');
+    clearError();
     setSnapshot((prev) => {
       const base =
         prev.ownerClient === client && prev.ownerCanManage === canManageSite
@@ -157,6 +173,7 @@ export function useAdminAccessData({
         loading: false,
         error: null,
       });
+      clearStatus();
       if (inv.some((item) => !item.revoked_at)) {
         recordOnboardingSignal?.('admin_invite_created');
       }
@@ -166,6 +183,8 @@ export function useAdminAccessData({
       }
       loadedKeyRef.current = null;
       const message = err instanceof Error ? err.message : String(err);
+      clearStatus();
+      announceError(message);
       setSnapshot((prev) => {
         const base =
           prev.ownerClient === client && prev.ownerCanManage === canManageSite
@@ -174,7 +193,7 @@ export function useAdminAccessData({
         return { ...base, loading: false, error: message };
       });
     }
-  }, [client, canManageSite, recordOnboardingSignal]);
+  }, [announceError, announceStatus, canManageSite, clearError, clearStatus, client, recordOnboardingSignal]);
 
   useEffect(() => {
     if (prevContextRef.current.client !== client || prevContextRef.current.canManageSite !== canManageSite) {
@@ -418,6 +437,8 @@ export function useAdminAccessData({
     tokens: activeSnapshot.tokens,
     loading: activeSnapshot.loading,
     error: activeSnapshot.error,
+    statusAnnouncement,
+    errorAnnouncement,
     busyKey,
     pendingConfirm,
     setPendingConfirm,

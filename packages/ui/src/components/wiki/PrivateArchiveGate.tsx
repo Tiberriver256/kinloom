@@ -4,6 +4,7 @@ import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KinloomFooter, KinloomMark } from '../KinloomFooter.js';
+import { StatusAnnouncer } from '../StatusAnnouncer.js';
 import { AuthSignInFlow } from './AuthSignInFlow.js';
 import { type AuthUrlError, consumeAuthErrorFromWindow, getCleanNextPath } from './authErrorCopy.js';
 import {
@@ -56,9 +57,7 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
 }) => {
   if (inviteLoading) {
     return (
-      <p className={cx(wikiAuthStyles, 'private-archive-gate-note')} role="status" aria-live="polite">
-        Checking your family invite link…
-      </p>
+      <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>Checking your family invite link…</p>
     );
   }
 
@@ -200,6 +199,25 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     onStartGuestPreview(buildGuestPreviewUrl(dataSource, token, nextPath));
   };
 
+  const inviteNoticeText = display.inviteNotice
+    ? [
+        display.inviteNotice.feedback.title,
+        display.inviteNotice.feedback.detail,
+        display.inviteNotice.feedback.hint,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : '';
+  const politeStatusMessage = inviteLoading
+    ? 'Checking your family invite link…'
+    : display.inviteNotice?.feedback.tone === 'info'
+      ? inviteNoticeText
+      : '';
+  const assertiveErrorMessage =
+    !inviteLoading && display.inviteNotice && display.inviteNotice.feedback.tone !== 'info'
+      ? inviteNoticeText
+      : '';
+
   return (
     <div className={cx(wikiAuthStyles, 'private-archive-gate')}>
       <main id="main-content" className={cx(wikiAuthStyles, 'private-archive-gate-main')}>
@@ -237,8 +255,6 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
                 cx(wikiPanelStyles, `wiki-status-banner is-${display.inviteNotice.feedback.tone}`),
                 cx(wikiAuthStyles, 'wiki-auth-feedback')
               )}
-              role={display.inviteNotice.feedback.tone === 'info' ? 'status' : 'alert'}
-              aria-live={display.inviteNotice.feedback.tone === 'info' ? 'polite' : 'assertive'}
             >
               <p className={cx(wikiAuthStyles, 'wiki-auth-feedback-title')}>
                 <strong>{display.inviteNotice.feedback.title}</strong>
@@ -277,6 +293,8 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             onNavigateToInvite={onNavigateToInvite}
             onGuestPreview={handleGuestPreview}
           />
+          <StatusAnnouncer message={politeStatusMessage} politeness="polite" />
+          <StatusAnnouncer message={assertiveErrorMessage} politeness="assertive" />
         </section>
       </main>
       <KinloomFooter hideNav />

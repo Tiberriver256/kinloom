@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { computeOptimisticStarState } from '../../lib/recipes/apiParsers.js';
 import type { UiRecipeListResponse } from '../../lib/recipes/apiSchemas.js';
@@ -150,6 +151,13 @@ function useRecipeCatalogFilters(initialTab: 'all' | 'favorites', basePath: stri
   };
 }
 
+function formatRecipeCountAnnouncement(total: number): string {
+  if (total === 0) {
+    return 'No recipes found.';
+  }
+  return `${total} ${total === 1 ? 'recipe' : 'recipes'} found.`;
+}
+
 export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
   const { client, basePath, pageTitle, pageDescription } = useRecipesPlugin();
   const archiveData = useOptionalArchiveData();
@@ -167,6 +175,11 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
   const [starError, setStarError] = useState<string | null>(null);
   const [pendingStarIds, setPendingStarIds] = useState<ReadonlySet<string>>(() => new Set());
   const [disabledOnServer, setDisabledOnServer] = useState<boolean>(false);
+  const {
+    message: statusAnnouncement,
+    announce: announceStatus,
+    clear: clearStatus,
+  } = useStatusAnnouncement({ debounceMs: 250 });
 
   const deceasedPeople = useMemo(() => searchDeceasedPeople('', 100), [searchDeceasedPeople]);
   const hasEraFilter = filters.era.trim().length > 0;
@@ -180,12 +193,14 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
       setData(null);
       setError(null);
       setLoading(false);
+      clearStatus();
       return undefined;
     }
     const controller = new AbortController();
     let cancelled = false;
     setLoading(true);
     setError(null);
+    announceStatus('Loading family recipes…', { immediate: true });
 
     void client
       .listRecipes(
@@ -209,6 +224,15 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
         setData(res);
         if (res !== null) {
           setKnownEras((prev) => mergeKnownEras(prev, res.recipes));
+          const { total: nextTotal } = filterRecipesByEra(
+            res.recipes,
+            filters.era.trim().toLowerCase(),
+            res.total,
+            filters.offset
+          );
+          announceStatus(formatRecipeCountAnnouncement(nextTotal));
+        } else {
+          announceStatus('Family Recipe Box is currently unavailable.', { immediate: true });
         }
         setLoading(false);
       })
@@ -220,6 +244,7 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
               'Unable to load recipes right now. Please try again.'
             )
           );
+          announceStatus('Unable to load recipes.', { immediate: true });
           setLoading(false);
         }
       });
@@ -229,9 +254,12 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
       controller.abort();
     };
   }, [
+    announceStatus,
+    clearStatus,
     client,
     filters.query,
     filters.course,
+    filters.era,
     hasEraFilter,
     filters.tag,
     filters.ancestorId,
@@ -323,6 +351,7 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
     loading,
     error,
     starError,
+    statusAnnouncement,
     pendingStarIds,
     disabledOnServer,
     courseOptions,

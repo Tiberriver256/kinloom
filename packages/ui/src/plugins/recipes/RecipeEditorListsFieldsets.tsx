@@ -1,4 +1,5 @@
 import type React from 'react';
+import { FieldError } from '../../components/FormValidationPrimitives.js';
 import { cx } from '../../lib/cx.js';
 import {
   moveDraftListItem,
@@ -174,11 +175,11 @@ export const RecipeIngredientsFieldset: React.FC<RecipeIngredientsFieldsetProps>
                 </div>
               </div>
 
-              {rowError && (
-                <p id={`${ing.id}-item-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-                  Error: {rowError}
-                </p>
-              )}
+              <FieldError
+                id={`${ing.id}-item-error`}
+                message={rowError ? `Error: ${rowError}` : undefined}
+                className={cx(recipeStyles, 'recipe-field-error')}
+              />
             </div>
           );
         })}
@@ -292,11 +293,11 @@ export const RecipeStepsFieldset: React.FC<RecipeStepsFieldsetProps> = ({
                   }}
                   onBlur={() => onBlurValidate(errKey)}
                 />
-                {rowError && (
-                  <p id={`${step.id}-inst-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-                    Error: {rowError}
-                  </p>
-                )}
+                <FieldError
+                  id={`${step.id}-inst-error`}
+                  message={rowError ? `Error: ${rowError}` : undefined}
+                  className={cx(recipeStyles, 'recipe-field-error')}
+                />
               </div>
 
               <div className={cx(recipeStyles, 'recipe-editor-field')}>

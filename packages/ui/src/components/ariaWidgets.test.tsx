@@ -1,6 +1,8 @@
 /** @vitest-environment jsdom */
 import type {
+  AdminDataSource,
   ArchiveBundle,
+  ArchiveDataSource,
   KinloomSiteConfig,
   KinshipPathResult,
   LibrarianCitation,
@@ -8,6 +10,7 @@ import type {
   MigrationStop,
   Person,
   ReadingDocument,
+  SourceRecord,
 } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
@@ -16,6 +19,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BookPublishingClient } from '../adapters/bookPublishingClient.js';
+import type { RecipesClient } from '../adapters/recipesClient.js';
+import type { StoriesClient } from '../adapters/storiesClient.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { handleTablistKeyDown, type RovingOrientation, useRovingTabIndex } from '../hooks/keyboardNav.js';
@@ -26,6 +31,7 @@ import type {
   UiBookStatusResponse,
 } from '../lib/bookPublishingModel.js';
 import type { KinshipSummaryPresentation } from '../lib/kinshipPresentation.js';
+import { AdminPage } from '../pages/AdminPage.js';
 import { EvidencePage } from '../pages/EvidencePage.js';
 import { EvidenceMediaLightbox, EvidenceMediaTab } from '../pages/evidence/EvidenceMediaTab.js';
 import { KinshipResultSection } from '../pages/kinship/KinshipResultSection.js';
@@ -33,12 +39,23 @@ import { KinshipSelectorCard } from '../pages/kinship/KinshipSelectorCard.js';
 import { MapPlaybackBar } from '../pages/map/MapPlaybackBar.js';
 import { MapStopDrawerAndDock } from '../pages/map/MapStopDrawerAndDock.js';
 import { BookDownloadPage } from '../plugins/bookPublishing/BookDownloadPage.js';
+import { BookPublishingAdminPanel } from '../plugins/bookPublishing/BookPublishingAdminPanel.js';
 import { BookPublishingProvider } from '../plugins/bookPublishing/BookPublishingContext.js';
 import { BookPublishingOrderFieldset } from '../plugins/bookPublishing/BookPublishingOrderSection.js';
 import { BookPublishingSpecFieldset } from '../plugins/bookPublishing/BookPublishingReadinessSection.js';
 import { computeLivePrepressMetrics } from '../plugins/bookPublishing/prepressPreview.js';
+import { RecipeCatalogPage } from '../plugins/recipes/RecipeCatalogPage.js';
+import { RecipeEditorForm } from '../plugins/recipes/RecipeEditorForm.js';
+import { RecipesPluginProvider } from '../plugins/recipes/RecipesContext.js';
+import { StoriesPluginProvider } from '../plugins/stories/StoriesContext.js';
+import { StoriesIndexPage } from '../plugins/stories/StoriesIndexPage.js';
+import { SourceCitationTag } from './atoms/SourceCitationTag.js';
+import { LightboxFolioDrawer } from './lightbox/LightboxFolioDrawer.js';
+import { ShareInviteModal } from './ShareInviteModal.js';
 import { SourceReaderDrawer } from './SourceReaderDrawer.js';
 import { StatusAnnouncer, useStatusAnnouncement } from './StatusAnnouncer.js';
+import { SubscribeCalendarModal } from './SubscribeCalendarModal.js';
+import { SubscribePodcastModal } from './SubscribePodcastModal.js';
 import { SourceInspectorDetails } from './sourceInspector/SourceInspectorDetails.js';
 import { SourceReaderFooter } from './sourceReader/SourceReaderFooter.js';
 import { SourceReaderToolbar } from './sourceReader/SourceReaderToolbar.js';
@@ -46,6 +63,8 @@ import { TogglePillGroup } from './TogglePillGroup.js';
 import { TreeAnchorPickerPopover } from './tree/TreeAnchorPickerPopover.js';
 import { KinshipLoomHeaderBar } from './tree/TreeKinshipLoomParts.js';
 import { TreePersonSearchDesktop } from './tree/TreePersonSearchParts.js';
+import { useTransientCopyAnnouncement } from './useTransientCopyAnnouncement.js';
+import { PrivateArchiveGate } from './wiki/PrivateArchiveGate.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -2481,5 +2500,513 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
       'Private Family Edition Warning'
     );
     expect(specStatus?.textContent).toContain('Private Family Edition Warning');
+  });
+});
+
+function createLiveRegionTestArchive(): { siteConfig: KinloomSiteConfig; bundle: ArchiveBundle } {
+  const siteConfig: KinloomSiteConfig = parseKinloomConfig({
+    site: {
+      title: 'Alder Archive',
+      familyName: 'Alder Family',
+      gedcomSourceName: 'ALDER_ARCHIVE',
+    },
+  });
+  const { bundle } = compileArchive({
+    siteConfig,
+    mode: 'private',
+    people: [],
+    places: [],
+    events: [],
+    sources: [],
+    kinship: [],
+  });
+  return { siteConfig, bundle };
+}
+
+const TransientCopyHarness: React.FC = () => {
+  const { copiedKey, announcement, copy } = useTransientCopyAnnouncement();
+  return (
+    <div>
+      <button
+        type="button"
+        data-testid="copy-btn"
+        onClick={() =>
+          copy({
+            key: 'cite-1',
+            text: '1910 Census',
+            successMessage: 'Citation copied to clipboard.',
+          })
+        }
+      >
+        {copiedKey === 'cite-1' ? 'Copied' : 'Copy'}
+      </button>
+      <StatusAnnouncer politeness="polite" message={announcement} />
+    </div>
+  );
+};
+
+describe('Standardized StatusAnnouncer live regions (WCAG 2.2 SC 4.1.3)', () => {
+  it('useTransientCopyAnnouncement announces first and repeated clicks and clears timer on unmount', async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    try {
+      const { container } = await mount(<TransientCopyHarness />);
+      const region = container.querySelector<HTMLDivElement>('[role="status"][aria-live="polite"]');
+      expect(region).toBeTruthy();
+      expect(region?.textContent).toBe('');
+
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="copy-btn"]');
+      await act(async () => {
+        btn?.click();
+        await Promise.resolve();
+      });
+      expect(writeText).toHaveBeenCalledWith('1910 Census');
+      expect(btn?.textContent).toBe('Copied');
+      expect(region?.textContent).toBe('Citation copied to clipboard.');
+
+      // Repeat click while still active re-announces via rAF flush
+      await act(async () => {
+        btn?.click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(32);
+      });
+      expect(region?.textContent).toBe('Citation copied to clipboard.');
+
+      // Visual copied indicator resets after 1800ms
+      await act(async () => {
+        vi.advanceTimersByTime(1850);
+      });
+      expect(btn?.textContent).toBe('Copy');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('SourceCitationTag and LightboxFolioDrawer mount persistent polite StatusAnnouncer and announce copy clicks', async () => {
+    const { siteConfig, bundle } = createLiveRegionTestArchive();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const sourceRecord: SourceRecord = {
+      id: 'src-census-1910',
+      citation: '1910 U.S. Census, Springfield, Illinois, p. 4.',
+      source_type: 'census',
+      repository: 'National Archives',
+    };
+    const sourcesById = new Map<string, SourceRecord>([[sourceRecord.id, sourceRecord]]);
+
+    const tagMount = await mount(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <SourceCitationTag
+            sources={[{ source_id: sourceRecord.id, confidence: 'high', citation_detail: 'p. 4' }]}
+            sourcesById={sourcesById}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const tagRegion = tagMount.container.querySelector<HTMLDivElement>('[role="status"][aria-live="polite"]');
+    expect(tagRegion).toBeTruthy();
+    expect(tagRegion?.textContent).toBe('');
+
+    const toggleBtn = tagMount.container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    expect(toggleBtn).toBeTruthy();
+    await act(async () => {
+      toggleBtn?.click();
+    });
+
+    const copyBtn = Array.from(tagMount.container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Copy')
+    );
+    expect(copyBtn).toBeTruthy();
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(tagRegion?.textContent).toBe('Citation copied to clipboard.');
+
+    const drawerMount = await mount(
+      <LightboxFolioDrawer
+        item={{
+          id: 'photo-1',
+          url: '/media/photo.jpg',
+          alt: 'Family portrait',
+          caption: 'Family Portrait',
+          citation: 'Alder Family Collection, Box 2.',
+        }}
+        headerTitle="Family Portrait"
+        isOpen={true}
+        isZoomable={true}
+        zoom={1}
+        rotation={0}
+        opticalFilter="original"
+        rulerOn={false}
+        onToggleOpen={vi.fn()}
+        onRotate={vi.fn()}
+        onSetFilter={vi.fn()}
+        onToggleRuler={vi.fn()}
+        onSelectQuadrant={vi.fn()}
+        onResetView={vi.fn()}
+      />
+    );
+    const drawerRegion = drawerMount.container.querySelector<HTMLDivElement>(
+      '[role="status"][aria-live="polite"]'
+    );
+    expect(drawerRegion).toBeTruthy();
+    expect(drawerRegion?.textContent).toBe('');
+
+    const citeCopyBtn = Array.from(drawerMount.container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('Copy Citation')
+    );
+    expect(citeCopyBtn).toBeTruthy();
+    await act(async () => {
+      citeCopyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(drawerRegion?.textContent).toBe('Citation copied to clipboard.');
+  });
+
+  it('SubscribePodcastModal, SubscribeCalendarModal, and ShareInviteModal keep persistent StatusAnnouncers inside portals and omit aria-live on linkPreviewText', async () => {
+    const { siteConfig, bundle } = createLiveRegionTestArchive();
+
+    const modalMount = await mount(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <SubscribePodcastModal open={true} onClose={vi.fn()} />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const podcastDialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(podcastDialog).toBeTruthy();
+    expect(podcastDialog?.querySelector('[role="status"][aria-live="polite"]')).toBeTruthy();
+    expect(podcastDialog?.querySelector('[role="alert"][aria-live="assertive"]')).toBeTruthy();
+
+    await modalMount.rerender(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <SubscribeCalendarModal open={true} onClose={vi.fn()} />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const calendarDialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(calendarDialog).toBeTruthy();
+    expect(calendarDialog?.querySelector('[role="status"][aria-live="polite"]')).toBeTruthy();
+    expect(calendarDialog?.querySelector('[role="alert"][aria-live="assertive"]')).toBeTruthy();
+
+    await modalMount.rerender(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <ShareInviteModal
+            open={true}
+            onClose={vi.fn()}
+            mode="page"
+            targetPath="/person/sidney"
+            pageTitle="Sidney Jones"
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const shareDialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(shareDialog).toBeTruthy();
+    expect(shareDialog?.querySelector('[role="status"][aria-live="polite"]')).toBeTruthy();
+    expect(shareDialog?.querySelector('[role="alert"][aria-live="assertive"]')).toBeTruthy();
+    expect(shareDialog?.textContent).toContain('/person/sidney');
+    const liveRegionsInShare = Array.from(shareDialog?.querySelectorAll('[aria-live]') ?? []);
+    expect(liveRegionsInShare.every((el) => !el.textContent?.includes('/person/sidney'))).toBe(true);
+  });
+
+  it('BookPublishingAdminPanel, PrivateArchiveGate, and AdminPage separate polite and assertive channels without mismatched role="alert" + aria-live="polite"', async () => {
+    const { siteConfig, bundle } = createLiveRegionTestArchive();
+
+    const bookClient: BookPublishingClient = {
+      getStatus: vi.fn(async () => null),
+      compileBook: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      estimateCost: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      submitPrintJob: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getJobStatus: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getMemberStatus: vi.fn(async () => null),
+      compileMemberBook: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+    };
+
+    const bpMount = await mount(
+      <BookPublishingProvider client={bookClient}>
+        <BookPublishingAdminPanel />
+      </BookPublishingProvider>
+    );
+    expect(bpMount.container.querySelector('[role="status"][aria-live="polite"]')).toBeTruthy();
+    expect(bpMount.container.querySelector('[role="alert"][aria-live="assertive"]')).toBeTruthy();
+    expect(bpMount.container.querySelector('[role="alert"][aria-live="polite"]')).toBeNull();
+
+    const gateMount = await mount(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <PrivateArchiveGate />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(gateMount.container.querySelector('[role="status"][aria-live="polite"]')).toBeTruthy();
+    expect(gateMount.container.querySelector('[role="alert"][aria-live="assertive"]')).toBeTruthy();
+    expect(gateMount.container.querySelector('[role="alert"][aria-live="polite"]')).toBeNull();
+
+    const adminClient: AdminDataSource = {
+      listUsers: async () => [],
+      updateUserRole: async () => {
+        throw new Error('unused');
+      },
+      listInvites: async () => [],
+      createInvite: async () => {
+        throw new Error('unused');
+      },
+      revokeInvite: async () => {},
+      listAgentTokens: async () => [],
+      createAgentToken: async () => {
+        throw new Error('unused');
+      },
+      revokeAgentToken: async () => {},
+    };
+    const adminDataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle, etag: null, notModified: false }),
+      loadReadings: async () => ({ version: 1, documents: {}, event_page_map: {} }),
+      getSession: async () => ({
+        session: {
+          authenticated: true,
+          principal_kind: 'user',
+          email: 'steward@example.org',
+          display_name: 'Archive Steward',
+          role: 'admin',
+        },
+        capabilities: {
+          mode: 'wiki',
+          canReadArchive: true,
+          canViewLiving: true,
+          canEdit: true,
+          canUploadMedia: true,
+          canManageSite: true,
+          canComment: true,
+          canCreateInvites: true,
+          hasRevisionHistory: true,
+          hasTalk: true,
+        },
+      }),
+      admin: adminClient,
+    };
+
+    const adminMount = await mount(
+      <MemoryRouter initialEntries={['/admin']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle} dataSource={adminDataSource}>
+          <AdminPage adminClient={adminClient} />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(adminMount.container.querySelector('[role="status"][aria-live="polite"]')).toBeTruthy();
+    expect(adminMount.container.querySelector('[role="alert"][aria-live="assertive"]')).toBeTruthy();
+    expect(adminMount.container.querySelector('[role="alert"][aria-live="polite"]')).toBeNull();
+  });
+
+  it('StoriesIndexPage and RecipeCatalogPage announce loading and debounced filter/search counts via persistent polite StatusAnnouncer', async () => {
+    vi.useFakeTimers();
+    const { siteConfig, bundle } = createLiveRegionTestArchive();
+
+    const storiesClient: StoriesClient = {
+      listStories: vi.fn(async () => [
+        {
+          id: 'alder-voyage',
+          slug: 'alder-voyage',
+          personId: 'p1',
+          title: 'The Alder Voyage',
+          summary: 'Crossing the Atlantic',
+          format: 'documentary' as const,
+          beatCount: 4,
+          durationMs: 180_000,
+          citationCount: 2,
+          publishedAt: '2026-01-01T00:00:00Z',
+        },
+        {
+          id: 'springfield-harvest',
+          slug: 'springfield-harvest',
+          personId: 'p2',
+          title: 'Springfield Harvest',
+          summary: 'Autumn ledger notes',
+          format: 'scroll' as const,
+          beatCount: 3,
+          durationMs: 120_000,
+          citationCount: 1,
+          publishedAt: '2026-01-02T00:00:00Z',
+        },
+      ]),
+      getStory: vi.fn(async () => null),
+    };
+
+    const recipesClient: RecipesClient = {
+      listRecipes: vi.fn(async () => ({
+        recipes: [
+          {
+            id: 'rec-1',
+            slug: 'rye-loaf',
+            title: 'Rye Loaf',
+            summary: 'Heirloom rye sourdough loaf.',
+            prep_minutes: 20,
+            cook_minutes: 45,
+            servings: '1 loaf',
+            course: 'bread' as const,
+            tags: ['sourdough'],
+            provenance_note: '',
+            source_era: '1920s',
+            attributed_person_id: null,
+            attributed_person: null,
+            cover_photo_id: null,
+            cover_photo_url: null,
+            star_count: 0,
+            comment_count: 0,
+            viewer_has_starred: false,
+            version: 1,
+            created_by_name: 'Steward',
+            updated_by_name: 'Steward',
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+        total: 1,
+        limit: 24,
+        offset: 0,
+        facets: {
+          courses: ['bread' as const],
+          tags: ['sourdough'],
+          eras: ['1920s'],
+          places: [],
+        },
+      })),
+      getRecipe: vi.fn(async () => null),
+      listRecipesByPerson: vi.fn(async () => null),
+    };
+
+    try {
+      const storiesMount = await mount(
+        <MemoryRouter initialEntries={['/stories']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <StoriesPluginProvider
+              client={storiesClient}
+              basePath="/stories"
+              pageTitle="Family Stories"
+              pageDescription="Narrated stories"
+            >
+              <StoriesIndexPage />
+            </StoriesPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      const storiesStatus = storiesMount.container.querySelector<HTMLDivElement>(
+        '[role="status"][aria-live="polite"]'
+      );
+      expect(storiesStatus).toBeTruthy();
+
+      const searchInput = storiesMount.container.querySelector<HTMLInputElement>('input[type="search"]');
+      expect(searchInput).toBeTruthy();
+      const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      await act(async () => {
+        if (searchInput && setNativeValue) {
+          setNativeValue.call(searchInput, 'Harvest');
+          searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(storiesStatus?.textContent).toContain('1 family story');
+
+      const recipesMount = await mount(
+        <MemoryRouter initialEntries={['/recipes']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <RecipesPluginProvider
+              client={recipesClient}
+              basePath="/recipes"
+              showIndexWidget={true}
+              pageTitle="Family Recipe Box"
+              pageDescription="Heirloom recipes"
+            >
+              <RecipeCatalogPage />
+            </RecipesPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      const recipesStatus = recipesMount.container.querySelector<HTMLDivElement>(
+        '[role="status"][aria-live="polite"]'
+      );
+      expect(recipesStatus).toBeTruthy();
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(recipesStatus?.textContent).toContain('1 recipe');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('RecipeEditorForm renders FieldError without live roles and announces blur, tag, submit, and unsaved changes via persistent StatusAnnouncers', async () => {
+    const { siteConfig, bundle } = createLiveRegionTestArchive();
+    const { container } = await mount(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <RecipeEditorForm
+            mode="create"
+            headingId="recipe-editor-heading"
+            onSaved={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const politeRegion = container.querySelector<HTMLDivElement>('[role="status"][aria-live="polite"]');
+    const assertiveRegion = container.querySelector<HTMLDivElement>('[role="alert"][aria-live="assertive"]');
+    expect(politeRegion).toBeTruthy();
+    expect(assertiveRegion).toBeTruthy();
+    expect(politeRegion?.textContent).toBe('');
+    expect(assertiveRegion?.textContent).toBe('');
+
+    // Submit empty form -> FieldError renders inline without role="alert" or aria-live,
+    // while persistent assertive StatusAnnouncer announces the summary.
+    const form = container.querySelector<HTMLFormElement>('form');
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(assertiveRegion?.textContent).toContain('Enter a recipe title of at least 2 characters.');
+    const titleInput = container.querySelector<HTMLInputElement>('input[name="title"]');
+    const describedById = titleInput?.getAttribute('aria-describedby');
+    expect(describedById).toBeTruthy();
+    const fieldErrorEl = describedById ? document.getElementById(describedById) : null;
+    expect(fieldErrorEl?.textContent).toContain('Enter a recipe title of at least 2 characters.');
+    expect(fieldErrorEl?.getAttribute('role')).toBeNull();
+    expect(fieldErrorEl?.getAttribute('aria-live')).toBeNull();
+
+    // Entering a title marks the form dirty -> polite StatusAnnouncer announces "Unsaved changes."
+    const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      if (titleInput && setNativeValue) {
+        setNativeValue.call(titleInput, 'Sourdough Boule');
+        titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    expect(politeRegion?.textContent).toBe('Unsaved changes');
   });
 });

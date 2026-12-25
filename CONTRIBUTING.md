@@ -117,6 +117,7 @@ Fast local and CI checks intercept formatting, architecture, privacy, and docume
 | `npm test` | All test suites | Runs Vitest unit, contract, and property tests. |
 | `npm run check:contrast` | `packages/tokens` | Verifies WCAG 2.2 AA and AAA foreground-to-background contrast pairs. |
 | `npm run check:label-in-name` | `packages/ui` | Verifies WCAG 2.5.3 Label in Name parity between visible UI button/link labels and accessible names. |
+| `npm run check:live-regions` | `packages/ui` | Verifies WCAG 2.2 SC 4.1.3 Status Messages invariants by blocking newly introduced conditional live regions and mismatched `role="alert"` + `aria-live="polite"` attributes. |
 | `npm run check:leaks` | Entire repository | Blocks forbidden `.ged` exports, personal genealogy export filenames, and non-synthetic `@gmail.com` leaks. |
 | `npm run check:changelogs` | Package changelogs | Verifies package changelog synchronization. |
 | `npm run check:docs` | `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `ROADMAP.md`, `docs/` | Verifies relative Markdown links, `#heading-anchor` targets, synthetic email domains, docs hub coverage, and workspace/gate/Vitest documentation parity. |

@@ -5,6 +5,7 @@ import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import styles from './ShareInviteModal.module.css';
+import { StatusAnnouncer } from './StatusAnnouncer.js';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
 import { ShareActionsSection } from './share/ShareActionsSection.js';
 import {
@@ -99,14 +100,10 @@ const ShareInviteLinkDetails: React.FC<{
   manualInputRef,
 }) => (
   <>
-    {hasInviteError && (
-      <div className={cx(styles, 'share-error')} role="alert">
-        {inviteError}
-      </div>
-    )}
+    {hasInviteError && <div className={cx(styles, 'share-error')}>{inviteError}</div>}
 
     {!nativeShareAvailable && (
-      <div className={cx(styles, 'share-link-strip')} aria-live="polite">
+      <div className={cx(styles, 'share-link-strip')}>
         <span
           className={cx(styles, 'share-link-text')}
           translate={isPreparing ? undefined : 'no'}
@@ -346,17 +343,16 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           }}
         />
 
-        {state.statusMessage && (
-          <p className={cx(styles, 'share-status')} role="status" aria-live="polite">
-            {state.statusMessage}
-          </p>
-        )}
+        {state.statusMessage && <p className={cx(styles, 'share-status')}>{state.statusMessage}</p>}
 
         {vm.includeInvite && (
           <p className={cx(styles, 'share-meta-note')}>
             Link stays active for 30 days. Site administrators can revoke it anytime.
           </p>
         )}
+
+        <StatusAnnouncer message={state.statusAnnouncement} politeness="polite" />
+        <StatusAnnouncer message={vm.hasInviteError ? state.errorAnnouncement : ''} politeness="assertive" />
       </div>
     </div>
   );

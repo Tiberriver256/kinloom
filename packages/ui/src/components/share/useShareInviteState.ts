@@ -1,6 +1,7 @@
 import type { ArchiveDataSource } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useStatusAnnouncement } from '../StatusAnnouncer.js';
 import { copyToClipboard, triggerNativeShare } from '../shareHelpers.js';
 import { resolveClientAuthError } from '../wiki/authErrorCopy.js';
 
@@ -119,6 +120,8 @@ export interface UseShareInviteStateResult {
   readonly ogPreviewKey: string | null;
   readonly ogKeySettled: boolean;
   readonly statusMessage: string | null;
+  readonly statusAnnouncement: string;
+  readonly errorAnnouncement: string;
   readonly copiedTarget: 'link' | 'message' | null;
   readonly manualCopyUrl: string | null;
   readonly isSharing: boolean;
@@ -157,9 +160,27 @@ export function useShareInviteState({
   const [copiedTarget, setCopiedTarget] = useState<'link' | 'message' | null>(null);
   const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
   const [isSharing, setIsSharing] = useState(false);
+  const {
+    message: statusAnnouncement,
+    announce: announceStatus,
+    clear: clearStatus,
+  } = useStatusAnnouncement();
+  const { message: errorAnnouncement, announce: announceError, clear: clearError } = useStatusAnnouncement();
   const manualInputRef = useRef<HTMLInputElement | null>(null);
   const copyResetTimerRef = useRef<number | null>(null);
   const cleanTargetPath = stripOgQueryParamFromPath(targetPath);
+
+  const updateStatusMessage = useCallback(
+    (next: string | null): void => {
+      setStatusMessage(next);
+      if (next) {
+        announceStatus(next);
+      } else {
+        clearStatus();
+      }
+    },
+    [announceStatus, clearStatus]
+  );
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') {
@@ -188,17 +209,20 @@ export function useShareInviteState({
     }
     setLoadingInvite(true);
     setInviteError(null);
+    clearError();
     try {
       const res = await dataSource.getOrCreatePersonalShareInvite({
         next: mode === 'page' && cleanTargetPath ? cleanTargetPath : '/',
       });
       setInviteShareUrl(res.share_url);
     } catch (err) {
-      setInviteError(formatPersonalShareInviteError(err));
+      const formatted = formatPersonalShareInviteError(err);
+      setInviteError(formatted);
+      announceError(formatted);
     } finally {
       setLoadingInvite(false);
     }
-  }, [canMintInvite, cleanTargetPath, dataSource, mode]);
+  }, [announceError, canMintInvite, cleanTargetPath, clearError, dataSource, mode]);
 
   useEffect(() => {
     if (canMintInvite) {
@@ -242,11 +266,17 @@ export function useShareInviteState({
     };
   }, [clearCopiedTimer]);
 
-  const selectLinkAccess = useCallback((nextPlainOnly: boolean): void => {
-    setPlainLinkOnly(nextPlainOnly);
-    setCopiedTarget(null);
-    setStatusMessage(null);
-  }, []);
+  const selectLinkAccess = useCallback(
+    (nextPlainOnly: boolean): void => {
+      setPlainLinkOnly(nextPlainOnly);
+      setCopiedTarget(null);
+      updateStatusMessage(null);
+      if (nextPlainOnly) {
+        clearError();
+      }
+    },
+    [clearError, updateStatusMessage]
+  );
 
   const markCopied = useCallback(
     (target: 'link' | 'message'): void => {
@@ -278,7 +308,7 @@ export function useShareInviteState({
         return;
       }
       setIsSharing(true);
-      setStatusMessage(null);
+      updateStatusMessage(null);
       try {
         const outcome = await triggerNativeShare({
           title: nativeTitle,
@@ -286,22 +316,22 @@ export function useShareInviteState({
           url: effectiveUrl,
         });
         if (outcome === 'shared') {
-          setStatusMessage('Shared.');
+          updateStatusMessage('Shared.');
         } else if (outcome === 'unsupported') {
           const copied = await copyToClipboard(effectiveUrl);
           if (copied) {
             markCopied('link');
-            setStatusMessage('Link copied — ready to paste into a text or email.');
+            updateStatusMessage('Link copied — ready to paste into a text or email.');
           } else {
             setManualCopyUrl(effectiveUrl);
-            setStatusMessage('Tap and hold the link below to copy it.');
+            updateStatusMessage('Tap and hold the link below to copy it.');
           }
         }
       } finally {
         setIsSharing(false);
       }
     },
-    [isSharing, markCopied]
+    [isSharing, markCopied, updateStatusMessage]
   );
 
   const handleCopy = useCallback(
@@ -313,18 +343,18 @@ export function useShareInviteState({
       if (ok) {
         setManualCopyUrl(null);
         markCopied(target);
-        setStatusMessage(label);
+        updateStatusMessage(label);
       } else {
         setCopiedTarget(null);
         setManualCopyUrl(value);
-        setStatusMessage('We couldn’t copy automatically. Select and copy the link below.');
+        updateStatusMessage('We couldn’t copy automatically. Select and copy the link below.');
         setTimeout(() => {
           manualInputRef.current?.focus();
           manualInputRef.current?.select();
         }, 0);
       }
     },
-    [markCopied]
+    [markCopied, updateStatusMessage]
   );
 
   return {
@@ -335,6 +365,8 @@ export function useShareInviteState({
     ogPreviewKey,
     ogKeySettled,
     statusMessage,
+    statusAnnouncement,
+    errorAnnouncement,
     copiedTarget,
     manualCopyUrl,
     isSharing,

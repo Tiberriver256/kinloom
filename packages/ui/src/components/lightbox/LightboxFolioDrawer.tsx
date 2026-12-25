@@ -1,6 +1,5 @@
 import type { MediaCallout } from '@kinloom/core';
 import type React from 'react';
-import { useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import {
   LIGHTBOX_MIN_ZOOM,
@@ -10,6 +9,8 @@ import {
   type LightboxRotationDeg,
 } from '../../lib/lightboxModel.js';
 import styles from '../ArchivalLightbox.module.css';
+import { StatusAnnouncer } from '../StatusAnnouncer.js';
+import { useTransientCopyAnnouncement } from '../useTransientCopyAnnouncement.js';
 import { type ArchivalLightboxItem, hasHandwritingReading } from './LightboxParts.js';
 import { LightboxReadingSection } from './LightboxReadingSection.js';
 
@@ -194,18 +195,17 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
   onCalloutLinkCopied,
   extraContent,
 }) => {
-  const [copiedCite, setCopiedCite] = useState(false);
+  const { copiedKey, announcement: copyAnnouncement, copy } = useTransientCopyAnnouncement();
+  const copiedCite = copiedKey === 'citation';
   const citationText = item.citation || item.provenance || item.meta || headerTitle;
   const hasReading = hasHandwritingReading(item);
 
   const handleCopyCitation = (): void => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(citationText).catch(() => {});
-    }
-    setCopiedCite(true);
-    window.setTimeout(() => {
-      setCopiedCite(false);
-    }, 1800);
+    copy({
+      key: 'citation',
+      text: citationText,
+      successMessage: 'Citation copied to clipboard.',
+    });
   };
 
   const drawerClasses = isOpen
@@ -302,6 +302,7 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
           {extraContent}
         </div>
       )}
+      <StatusAnnouncer message={copyAnnouncement} politeness="polite" />
     </aside>
   );
 };

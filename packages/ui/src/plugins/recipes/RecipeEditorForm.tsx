@@ -2,6 +2,7 @@ import type React from 'react';
 import { useMemo, useState } from 'react';
 import { ArchivalLightbox } from '../../components/ArchivalLightbox.js';
 import { ArchivalToast } from '../../components/ArchivalPrimitives.js';
+import { StatusAnnouncer } from '../../components/StatusAnnouncer.js';
 import { cx } from '../../lib/cx.js';
 import type { UiCreateRecipePayload, UiUpdateRecipePayload } from '../../lib/recipes/apiSchemas.js';
 import type { UiRecipeDetail, UiRecipePhoto } from '../../lib/recipes/schemas.js';
@@ -117,7 +118,11 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
             <ArchivalToast
               tone="error"
               message={editor.formError}
-              onDismiss={() => editor.setFormError(null)}
+              announce={false}
+              onDismiss={() => {
+                editor.setFormError(null);
+                editor.clearError();
+              }}
             />
           )}
 
@@ -147,6 +152,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
             {...(editor.fieldErrors.tags ? { tagsError: editor.fieldErrors.tags } : {})}
             onUpdateDraft={editor.updateDraft}
             onClearTagsError={() => editor.clearFieldError('tags')}
+            onTagError={editor.announceError}
           />
 
           <RecipeIngredientsFieldset
@@ -195,11 +201,11 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
               Cancel
             </button>
             {editor.isDirty && (
-              <span className={cx(recipeStyles, 'recipe-dirty-indicator')} role="status" aria-live="polite">
-                Unsaved changes
-              </span>
+              <span className={cx(recipeStyles, 'recipe-dirty-indicator')}>Unsaved changes</span>
             )}
           </div>
+          <StatusAnnouncer message={editor.statusAnnouncement} politeness="polite" />
+          <StatusAnnouncer message={editor.errorAnnouncement} politeness="assertive" />
         </form>
       </div>
 

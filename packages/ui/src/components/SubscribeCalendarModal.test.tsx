@@ -467,7 +467,7 @@ describe('SubscribeCalendarModal', () => {
 
       expect(getCalendarToken).toHaveBeenCalledTimes(1);
       const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
-      expect(modal?.querySelector('[role="alert"]')).toBeNull();
+      expect(modal?.querySelector('[role="alert"]')?.textContent ?? '').toBe('');
       const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
       expect(input?.value).toContain('token=v2.viewer-v1');
 

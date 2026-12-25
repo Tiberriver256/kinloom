@@ -21,6 +21,7 @@ import {
   useCopyFeedLink,
   useFeedToken,
 } from './FeedSubscriptionParts.js';
+import { StatusAnnouncer } from './StatusAnnouncer.js';
 import styles from './SubscribeCalendarModal.module.css';
 
 export interface SubscribeCalendarModalProps {
@@ -385,11 +386,7 @@ const SubscribeCalendarBody: React.FC<{
   }
   return (
     <>
-      {errorMessage && (
-        <div className={cx(styles, 'calendar-error')} role="alert">
-          {errorMessage}
-        </div>
-      )}
+      {errorMessage && <div className={cx(styles, 'calendar-error')}>{errorMessage}</div>}
 
       <FeedCategorySection
         styles={styles}
@@ -500,6 +497,8 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
     rotating,
     errorMessage,
     statusMessage,
+    statusAnnouncement,
+    errorAnnouncement,
     setStatusMessage,
     handleRotateToken,
   } = useFeedToken<CalendarTokenResponse>({
@@ -641,11 +640,9 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
           }}
         />
 
-        {statusMessage && (
-          <output aria-live="polite" className={cx(styles, 'calendar-status')}>
-            {statusMessage}
-          </output>
-        )}
+        {statusMessage && <output className={cx(styles, 'calendar-status')}>{statusMessage}</output>}
+        <StatusAnnouncer message={statusAnnouncement} politeness="polite" />
+        <StatusAnnouncer message={errorAnnouncement} politeness="assertive" />
       </div>
     </div>
   );

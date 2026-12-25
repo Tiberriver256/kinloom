@@ -28,6 +28,7 @@ Individual gate commands:
 - `npm test`: Runs Vitest (`vitest run`).
 - `npm run check:contrast`: Verifies WCAG 2.2 AA and AAA contrast in `@kinloom/tokens`.
 - `npm run check:label-in-name`: Verifies WCAG 2.5.3 Label in Name parity in `@kinloom/ui`.
+- `npm run check:live-regions`: Verifies WCAG 2.2 SC 4.1.3 Status Messages live-region invariants in `@kinloom/ui`.
 - `npm run check:leaks`: Blocks forbidden `.ged` files, personal export names, and `@gmail.com` leaks.
 - `npm run check:changelogs`: Verifies package changelog synchronization.
 - `npm run check:docs`: Runs `node scripts/check-docs.mjs` (relative links, `#heading-anchor` targets, synthetic email domains, docs hub coverage, and workspace/gate/Vitest documentation parity).

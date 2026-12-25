@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArchivalEmptyState } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { cx } from '../../lib/cx.js';
 import {
   filterStorySummaries,
@@ -36,6 +37,17 @@ const CardPlayIcon: React.FC = () => (
   </span>
 );
 
+function formatStoryCountAnnouncement(count: number, format: StoryFormatFilter, query: string): string {
+  const trimmed = query.trim();
+  if (count === 0) {
+    return trimmed ? `No family stories match ${trimmed}.` : 'No family stories found.';
+  }
+  const noun = count === 1 ? 'family story' : 'family stories';
+  const formatSuffix = format === 'all' ? '' : ` in ${formatStoryFormatLabel(format)}`;
+  const querySuffix = trimmed ? ` matching ${trimmed}` : '';
+  return `${count} ${noun}${formatSuffix}${querySuffix}.`;
+}
+
 export const StoriesIndexPage: React.FC = () => {
   const { client, basePath, pageTitle, pageDescription } = useStoriesPlugin();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -43,55 +55,12 @@ export const StoriesIndexPage: React.FC = () => {
 
   const [stories, setStories] = useState<readonly StoryManifestEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const { message: statusAnnouncement, announce: announceStatus } = useStatusAnnouncement({
+    debounceMs: 250,
+  });
 
   const activeFormat = parseStoryFormatFilter(searchParams.get('format'));
   const query = searchParams.get('q') ?? '';
-
-  const updateUrlFilters = useCallback(
-    (updates: { readonly format?: StoryFormatFilter; readonly q?: string }) => {
-      const next = new URLSearchParams(searchParams);
-      if (updates.format !== undefined) {
-        if (updates.format === 'all') {
-          next.delete('format');
-        } else {
-          next.set('format', updates.format);
-        }
-      }
-      if (updates.q !== undefined) {
-        if (updates.q.trim().length > 0) {
-          next.set('q', updates.q);
-        } else {
-          next.delete('q');
-        }
-      }
-      setSearchParams(next, { replace: true });
-    },
-    [searchParams, setSearchParams]
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let cancelled = false;
-    setLoading(true);
-    void client
-      .listStories({ signal: controller.signal })
-      .then((items) => {
-        if (!cancelled) {
-          setStories(items);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setStories([]);
-          setLoading(false);
-        }
-      });
-    return (): void => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [client]);
 
   const storiesWithLocalDrafts = useMemo(
     () =>
@@ -108,6 +77,72 @@ export const StoriesIndexPage: React.FC = () => {
       }),
     [stories]
   );
+
+  const updateUrlFilters = useCallback(
+    (updates: { readonly format?: StoryFormatFilter; readonly q?: string }) => {
+      const next = new URLSearchParams(searchParams);
+      const nextFormat = updates.format !== undefined ? updates.format : activeFormat;
+      const nextQuery = updates.q !== undefined ? updates.q : query;
+      if (updates.format !== undefined) {
+        if (updates.format === 'all') {
+          next.delete('format');
+        } else {
+          next.set('format', updates.format);
+        }
+      }
+      if (updates.q !== undefined) {
+        if (updates.q.trim().length > 0) {
+          next.set('q', updates.q);
+        } else {
+          next.delete('q');
+        }
+      }
+      setSearchParams(next, { replace: true });
+      if (!loading) {
+        const nextFiltered = filterStorySummaries(storiesWithLocalDrafts, {
+          format: nextFormat,
+          query: nextQuery,
+        });
+        const isFormatClickOnly = updates.format !== undefined && updates.q === undefined;
+        announceStatus(formatStoryCountAnnouncement(nextFiltered.length, nextFormat, nextQuery), {
+          immediate: isFormatClickOnly,
+        });
+      }
+    },
+    [activeFormat, announceStatus, loading, query, searchParams, setSearchParams, storiesWithLocalDrafts]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    setLoading(true);
+    announceStatus('Loading family stories…', { immediate: true });
+    void client
+      .listStories({ signal: controller.signal })
+      .then((items) => {
+        if (!cancelled) {
+          setStories(items);
+          setLoading(false);
+          const count = items.length;
+          announceStatus(
+            count === 0
+              ? 'No family stories found.'
+              : `${count} ${count === 1 ? 'family story' : 'family stories'} loaded.`
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStories([]);
+          setLoading(false);
+          announceStatus('No family stories found.');
+        }
+      });
+    return (): void => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [announceStatus, client]);
 
   const filtered = useMemo(
     () => filterStorySummaries(storiesWithLocalDrafts, { format: activeFormat, query }),
@@ -227,6 +262,7 @@ export const StoriesIndexPage: React.FC = () => {
             })}
           </div>
         )}
+        <StatusAnnouncer message={statusAnnouncement} politeness="polite" />
       </main>
       <KinloomFooter />
     </div>
