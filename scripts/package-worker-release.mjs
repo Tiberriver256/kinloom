@@ -327,6 +327,7 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
         __APP_BUILD_ID__: JSON.stringify(`v${version}`),
       },
       build: {
+        target: ['es2020', 'safari14'],
         outDir: stagingDir,
         emptyOutDir: true,
         sourcemap: false,
@@ -335,7 +336,7 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
           treeshake: {
             moduleSideEffects(rawId) {
               const id = rawId.replaceAll('\\', '/');
-              if (/\.css(?:$|\?)/.test(id)) {
+              if (/\.css(?:$|\?)/.test(id) || /\/browserCompat\.(?:js|ts)(?:$|\?)/.test(id)) {
                 return true;
               }
               if (id.includes('/packages/core/dist/')) {

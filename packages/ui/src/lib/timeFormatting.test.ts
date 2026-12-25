@@ -49,4 +49,11 @@ describe('timeFormatting institutional editorial rules', () => {
       'Sgt. Rock led the U.K. survey in 1912.'
     );
   });
+
+  it('converts exact double hyphens to em-dashes while preserving single and triple-plus hyphens', () => {
+    expect(formatArchivalProse('--start--')).toBe('—start—');
+    expect(formatArchivalProse('one-two--three---four----five')).toBe('one-two—three---four----five');
+    expect(formatArchivalProse('---')).toBe('---');
+    expect(formatArchivalProse('--')).toBe('—');
+  });
 });

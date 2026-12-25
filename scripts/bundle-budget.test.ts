@@ -9,8 +9,8 @@ const DEMO_ASSETS_DIR = join(DEMO_DIST_DIR, 'assets');
 const DEMO_INDEX_HTML = join(DEMO_DIST_DIR, 'index.html');
 
 // Baseline before deferring non-essential root modules was 605.10 KiB (619,619 B).
-// Require at least ~137 KiB reduction (<= 468 KiB) after merging PR #434/#435 deep-link features.
-const MAX_INITIAL_JS_BYTES = 468 * 1024;
+// Require at least ~130 KiB reduction (<= 475 KiB) including the Safari < 16.4 ES2020 compat shim and safari14 target.
+const MAX_INITIAL_JS_BYTES = 475 * 1024;
 
 function extractInitialJsAssets(html: string): string[] {
   const assets = new Set<string>();

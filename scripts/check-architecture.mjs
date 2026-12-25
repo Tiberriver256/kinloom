@@ -930,6 +930,28 @@ export function runArchitectureCheck(rootDir = ROOT_DIR) {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Invariant 10: 0 regex lookbehinds (`(?<=` / `(?<!`) in browser-reachable
+  // packages/ui/src/** and packages/core/src/** (Safari < 16.4 parse-time SyntaxError)
+  // ---------------------------------------------------------------------------
+  const REGEX_LOOKBEHIND_RE = /\(\?<[=!]/g;
+  for (const file of packageFiles) {
+    if (!file.startsWith('packages/ui/src/') && !file.startsWith('packages/core/src/')) {
+      continue;
+    }
+    const codeWithStrings = maskSource(sourceCache.get(file), { blankStrings: false });
+    REGEX_LOOKBEHIND_RE.lastIndex = 0;
+    let m;
+    while ((m = REGEX_LOOKBEHIND_RE.exec(codeWithStrings)) !== null) {
+      addViolation(
+        'no-regex-lookbehind',
+        file,
+        lineNumberAt(codeWithStrings, m.index),
+        'Regex lookbehind (`(?<=` / `(?<!`) is forbidden in packages/ui/src and packages/core/src because Safari < 16.4 throws a parse-time SyntaxError; use a leading capture group or explicit boundary check instead.'
+      );
+    }
+  }
+
   return { violations, checkedFileCount: allCheckedFiles.length };
 }
 
@@ -947,6 +969,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     `Architecture check PASSED (0 violations across ${checkedFileCount} non-test TS/TSX files: ` +
       `0 runtime cycles, 0 type cycles, 0 dynamic-import cycles, 0 reverse-layer/plugin-boundary/adapter/cross-page-CSS/atom-drawer-CSS imports, ` +
-      `0 raw UI /api/ fetch or sendBeacon calls, 0 pure-UI leaks, 0 escape hatches, 0 eager record-client imports, 0 ambient Date in privacy, 0 untracked UI React.lazy calls, 0 cross-request Promise caches).`
+      `0 raw UI /api/ fetch or sendBeacon calls, 0 pure-UI leaks, 0 escape hatches, 0 eager record-client imports, 0 ambient Date in privacy, 0 untracked UI React.lazy calls, 0 cross-request Promise caches, 0 regex lookbehinds in ui/core).`
   );
 }

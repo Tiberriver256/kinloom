@@ -13,6 +13,7 @@ import {
   createInlineMarkdownTokenRegex,
   type InlineEntityRenderContext,
   isSafeLinkHref,
+  nextInlineMarkdownToken,
 } from './archivalMarkdownParser.js';
 
 export interface InlineCitationPayload {
@@ -194,17 +195,23 @@ function renderPlainProseWithEntities(
   let matchIdx = 0;
 
   while (match !== null) {
-    if (match.index > lastIndex) {
+    const leadingPrefix = match[1] ?? '';
+    const matchedText = match[2];
+    const entityStart = match.index + leadingPrefix.length;
+    if (entityStart > lastIndex) {
       out.push(
         ...renderTextChunkWithHighlights(
-          slice.slice(lastIndex, match.index),
+          slice.slice(lastIndex, entityStart),
           `${keyPrefix}-seg-${matchIdx}`,
           highlightCtx
         )
       );
     }
-    const matchedText = match[1];
-    if (!matchedText) continue;
+    if (!matchedText) {
+      lastIndex = match.index + match[0].length;
+      match = regex.exec(slice);
+      continue;
+    }
     const target = entityCtx.autoTargetsByText.get(matchedText);
     if (target && !seenAutoEntities?.has(target.key)) {
       seenAutoEntities?.add(target.key);
@@ -244,7 +251,7 @@ function renderPlainProseWithEntities(
         );
       }
     } else {
-      out.push(...renderTextChunkWithHighlights(match[0], `${keyPrefix}-raw-${matchIdx}`, highlightCtx));
+      out.push(...renderTextChunkWithHighlights(matchedText, `${keyPrefix}-raw-${matchIdx}`, highlightCtx));
       matchIdx += 1;
     }
 
@@ -271,7 +278,7 @@ export function renderInlineMarkdownNodes(
   const tokenRe = createInlineMarkdownTokenRegex();
 
   let lastIndex = 0;
-  let match: RegExpExecArray | null = tokenRe.exec(text);
+  let match: RegExpExecArray | null = nextInlineMarkdownToken(tokenRe, text);
   let tokenIdx = 0;
 
   while (match !== null) {
@@ -491,7 +498,7 @@ export function renderInlineMarkdownNodes(
     }
 
     lastIndex = match.index + match[0].length;
-    match = tokenRe.exec(text);
+    match = nextInlineMarkdownToken(tokenRe, text);
   }
 
   if (lastIndex < text.length) {

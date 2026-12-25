@@ -3,7 +3,8 @@
   "version": "0.186.0",
   "type": "module",
   "sideEffects": [
-    "**/*.css"
+    "**/*.css",
+    "./dist/browser/browserCompat.js"
   ],
   "license": "MIT",
   "description": "Config-driven React 19 archival explorer and wiki UI for Kinloom.",

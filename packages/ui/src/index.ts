@@ -1,3 +1,8 @@
+// Browser compatibility shim (must run before any component, hook, or helper executes)
+import { installBrowserCompat } from './browser/browserCompat.js';
+
+installBrowserCompat();
+
 // Root Application Shell
 
 export type {
@@ -86,6 +91,7 @@ export type {
   WeeklyDigestSuppressionReason,
 } from './adapters/weeklyDigestClient.js';
 export { createHttpWeeklyDigestClient } from './adapters/weeklyDigestClient.js';
+export * from './browser/browserCompat.js';
 export * from './browser/clientTelemetry.js';
 export * from './browser/ohmStyle.js';
 export * from './browser/registerServiceWorker.js';

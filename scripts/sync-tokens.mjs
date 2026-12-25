@@ -158,6 +158,125 @@ export function validateDtcgSources() {
   return { baseJson, darkJson, resolverJson, baseTokens, darkTokens };
 }
 
+const LIGHT_TRANSLUCENT_SPECS = [
+  ['--surface-topbar', 'surface-canvas', 95],
+  ['--surface-overlay-card', 'surface-card', 96],
+  ['--surface-overlay-soft', 'surface-card', 80],
+  ['--surface-tint-subtle', 'surface-linen', 34],
+  ['--surface-tint-hover', 'surface-linen', 50],
+  ['--surface-tint-active', 'surface-linen', 72],
+  ['--surface-canvas-fade', 'surface-canvas', 0],
+  ['--surface-survey-ring-fill', 'accent-secondary', 8],
+  ['--tree-minimap-viewport-fill', 'accent-primary', 12],
+  ['--backdrop-drawer', 'text-primary', 42],
+  ['--backdrop-modal', 'surface-header', 52],
+  ['--backdrop-lightbox', 'surface-header', 78],
+  ['--border-mat', 'border-control', 38],
+  ['--border-chrome-bar', 'text-chrome-bar', 28],
+  ['--surface-chrome-bar-hover', 'text-chrome-bar', 16],
+  ['--badge-photo-default', 'surface-header', 90],
+  ['--badge-photo-portrait', 'accent-secondary', 92],
+  ['--badge-photo-headstone', 'text-secondary', 90],
+  ['--badge-photo-scan', 'accent-primary', 92],
+];
+
+const DARK_TRANSLUCENT_SPECS = [
+  ['--surface-topbar', 'surface-canvas', 94],
+  ['--surface-overlay-card', 'surface-card', 96],
+  ['--surface-overlay-soft', 'surface-card', 84],
+  ['--surface-tint-subtle', 'surface-linen', 55],
+  ['--surface-tint-hover', 'surface-linen', 72],
+  ['--surface-tint-active', 'surface-linen', 92],
+  ['--surface-canvas-fade', 'surface-canvas', 0],
+  ['--surface-survey-ring-fill', 'accent-secondary', 12],
+  ['--tree-minimap-viewport-fill', 'accent-primary', 14],
+  ['--backdrop-drawer', 'surface-canvas', 64],
+  ['--backdrop-modal', 'surface-canvas', 72],
+  ['--backdrop-lightbox', 'surface-canvas', 88],
+  ['--border-mat', 'border-control', 35],
+  ['--border-chrome-bar', 'text-chrome-bar', 24],
+  ['--surface-chrome-bar-hover', 'text-chrome-bar', 14],
+  ['--badge-photo-default', 'surface-canvas', 88],
+  ['--badge-photo-portrait', 'surface-card', 92],
+  ['--badge-photo-headstone', 'surface-linen', 92],
+  ['--badge-photo-scan', 'surface-linen', 92],
+];
+
+const LIGHT_SHADOW_SPECS = [
+  [
+    '--shadow-print',
+    [
+      ['0 2px 10px', 'text-primary', 14],
+      ['0 1px 2px', 'text-primary', 8],
+    ],
+  ],
+  ['--shadow-card', [['0 1px 3px', 'text-primary', 7]]],
+  ['--shadow-active', [['0 6px 22px', 'text-primary', 13]]],
+  ['--shadow-modal', [['0 22px 54px', 'surface-header', 32]]],
+  ['--shadow-dock', [['0 -6px 20px', 'surface-header', 14]]],
+  ['--shadow-drawer', [['-8px 0 28px', 'text-primary', 18]]],
+];
+
+const DARK_SHADOW_SPECS = [
+  [
+    '--shadow-print',
+    [
+      ['0 2px 12px', 'black', 45],
+      ['0 1px 3px', 'black', 32],
+    ],
+  ],
+  ['--shadow-card', [['0 1px 4px', 'black', 35]]],
+  ['--shadow-active', [['0 8px 28px', 'black', 55]]],
+  ['--shadow-modal', [['0 24px 60px', 'black', 70]]],
+  ['--shadow-dock', [['0 -6px 24px', 'black', 52]]],
+  ['--shadow-drawer', [['-8px 0 32px', 'black', 60]]],
+];
+
+function hexToRgba(hexColor, percent) {
+  const clean = hexColor.replace('#', '');
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  const alpha = Number((percent / 100).toFixed(4));
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function buildTranslucentBlock(semanticEntries, tokenMap, { isDark, indent, mode }) {
+  const p = (str) => `${indent}${str}`;
+  const hex = (key) =>
+    key === 'black' ? '#000000' : resolveDtcgValue(semanticEntries[key].$value, tokenMap).toLowerCase();
+  const specs = isDark ? DARK_TRANSLUCENT_SPECS : LIGHT_TRANSLUCENT_SPECS;
+  return specs
+    .map(([tokenName, colorKey, pct]) => {
+      if (mode === 'rgba') {
+        return p(`${tokenName}: ${hexToRgba(hex(colorKey), pct)};`);
+      }
+      return p(`${tokenName}: color-mix(in srgb, var(--${colorKey}) ${pct}%, transparent);`);
+    })
+    .join('\n');
+}
+
+function buildShadowBlock(semanticEntries, tokenMap, { isDark, indent, mode }) {
+  const p = (str) => `${indent}${str}`;
+  const hex = (key) =>
+    key === 'black' ? '#000000' : resolveDtcgValue(semanticEntries[key].$value, tokenMap).toLowerCase();
+  const specs = isDark ? DARK_SHADOW_SPECS : LIGHT_SHADOW_SPECS;
+  return specs
+    .map(([tokenName, layers]) => {
+      const rendered = layers
+        .map(([offset, colorKey, pct]) => {
+          if (mode === 'rgba') {
+            return `${offset} ${hexToRgba(hex(colorKey), pct)}`;
+          }
+          const colorExpr = colorKey === 'black' ? 'black' : `var(--${colorKey})`;
+          return `${offset} color-mix(in srgb, ${colorExpr} ${pct}%, transparent)`;
+        })
+        .join(', ');
+      return p(`${tokenName}: ${rendered};`);
+    })
+    .join('\n');
+}
+
 function buildSemanticBlock(semanticEntries, tokenMap, { isDark, indent }) {
   const lines = [];
   const p = (str) => `${indent}${str}`;
@@ -216,81 +335,9 @@ function buildSemanticBlock(semanticEntries, tokenMap, { isDark, indent }) {
   lines.push(p(`--jump-active-fg: ${hex('jump-active-fg')};`));
   lines.push('');
 
-  if (!isDark) {
-    lines.push(p('--surface-topbar: color-mix(in srgb, var(--surface-canvas) 95%, transparent);'));
-    lines.push(p('--surface-overlay-card: color-mix(in srgb, var(--surface-card) 96%, transparent);'));
-    lines.push(p('--surface-overlay-soft: color-mix(in srgb, var(--surface-card) 80%, transparent);'));
-    lines.push(p('--surface-tint-subtle: color-mix(in srgb, var(--surface-linen) 34%, transparent);'));
-    lines.push(p('--surface-tint-hover: color-mix(in srgb, var(--surface-linen) 50%, transparent);'));
-    lines.push(p('--surface-tint-active: color-mix(in srgb, var(--surface-linen) 72%, transparent);'));
-    lines.push(p('--surface-canvas-fade: color-mix(in srgb, var(--surface-canvas) 0%, transparent);'));
-    lines.push(p('--surface-survey-ring-fill: color-mix(in srgb, var(--accent-secondary) 8%, transparent);'));
-    lines.push(
-      p('--tree-minimap-viewport-fill: color-mix(in srgb, var(--accent-primary) 12%, transparent);')
-    );
-    lines.push(p('--backdrop-drawer: color-mix(in srgb, var(--text-primary) 42%, transparent);'));
-    lines.push(p('--backdrop-modal: color-mix(in srgb, var(--surface-header) 52%, transparent);'));
-    lines.push(p('--backdrop-lightbox: color-mix(in srgb, var(--surface-header) 78%, transparent);'));
-    lines.push(p('--border-mat: color-mix(in srgb, var(--border-control) 38%, transparent);'));
-    lines.push(p('--border-chrome-bar: color-mix(in srgb, var(--text-chrome-bar) 28%, transparent);'));
-    lines.push(p('--surface-chrome-bar-hover: color-mix(in srgb, var(--text-chrome-bar) 16%, transparent);'));
-    lines.push(p('--badge-photo-default: color-mix(in srgb, var(--surface-header) 90%, transparent);'));
-    lines.push(p('--badge-photo-portrait: color-mix(in srgb, var(--accent-secondary) 92%, transparent);'));
-    lines.push(p('--badge-photo-headstone: color-mix(in srgb, var(--text-secondary) 90%, transparent);'));
-    lines.push(p('--badge-photo-scan: color-mix(in srgb, var(--accent-primary) 92%, transparent);'));
-  } else {
-    lines.push(p('--surface-topbar: color-mix(in srgb, var(--surface-canvas) 94%, transparent);'));
-    lines.push(p('--surface-overlay-card: color-mix(in srgb, var(--surface-card) 96%, transparent);'));
-    lines.push(p('--surface-overlay-soft: color-mix(in srgb, var(--surface-card) 84%, transparent);'));
-    lines.push(p('--surface-tint-subtle: color-mix(in srgb, var(--surface-linen) 55%, transparent);'));
-    lines.push(p('--surface-tint-hover: color-mix(in srgb, var(--surface-linen) 72%, transparent);'));
-    lines.push(p('--surface-tint-active: color-mix(in srgb, var(--surface-linen) 92%, transparent);'));
-    lines.push(p('--surface-canvas-fade: color-mix(in srgb, var(--surface-canvas) 0%, transparent);'));
-    lines.push(
-      p('--surface-survey-ring-fill: color-mix(in srgb, var(--accent-secondary) 12%, transparent);')
-    );
-    lines.push(
-      p('--tree-minimap-viewport-fill: color-mix(in srgb, var(--accent-primary) 14%, transparent);')
-    );
-    lines.push(p('--backdrop-drawer: color-mix(in srgb, var(--surface-canvas) 64%, transparent);'));
-    lines.push(p('--backdrop-modal: color-mix(in srgb, var(--surface-canvas) 72%, transparent);'));
-    lines.push(p('--backdrop-lightbox: color-mix(in srgb, var(--surface-canvas) 88%, transparent);'));
-    lines.push(p('--border-mat: color-mix(in srgb, var(--border-control) 35%, transparent);'));
-    lines.push(p('--border-chrome-bar: color-mix(in srgb, var(--text-chrome-bar) 24%, transparent);'));
-    lines.push(p('--surface-chrome-bar-hover: color-mix(in srgb, var(--text-chrome-bar) 14%, transparent);'));
-    lines.push(p('--badge-photo-default: color-mix(in srgb, var(--surface-canvas) 88%, transparent);'));
-    lines.push(p('--badge-photo-portrait: color-mix(in srgb, var(--surface-card) 92%, transparent);'));
-    lines.push(p('--badge-photo-headstone: color-mix(in srgb, var(--surface-linen) 92%, transparent);'));
-    lines.push(p('--badge-photo-scan: color-mix(in srgb, var(--surface-linen) 92%, transparent);'));
-  }
+  lines.push(buildTranslucentBlock(semanticEntries, tokenMap, { isDark, indent, mode: 'rgba' }));
 
   return lines.join('\n');
-}
-
-function buildShadowBlock(isDark, indent) {
-  const p = (str) => `${indent}${str}`;
-  if (!isDark) {
-    return [
-      p(
-        '--shadow-print: 0 2px 10px color-mix(in srgb, var(--text-primary) 14%, transparent), 0 1px 2px color-mix(in srgb, var(--text-primary) 8%, transparent);'
-      ),
-      p('--shadow-card: 0 1px 3px color-mix(in srgb, var(--text-primary) 7%, transparent);'),
-      p('--shadow-active: 0 6px 22px color-mix(in srgb, var(--text-primary) 13%, transparent);'),
-      p('--shadow-modal: 0 22px 54px color-mix(in srgb, var(--surface-header) 32%, transparent);'),
-      p('--shadow-dock: 0 -6px 20px color-mix(in srgb, var(--surface-header) 14%, transparent);'),
-      p('--shadow-drawer: -8px 0 28px color-mix(in srgb, var(--text-primary) 18%, transparent);'),
-    ].join('\n');
-  }
-  return [
-    p(
-      '--shadow-print: 0 2px 12px color-mix(in srgb, black 45%, transparent), 0 1px 3px color-mix(in srgb, black 32%, transparent);'
-    ),
-    p('--shadow-card: 0 1px 4px color-mix(in srgb, black 35%, transparent);'),
-    p('--shadow-active: 0 8px 28px color-mix(in srgb, black 55%, transparent);'),
-    p('--shadow-modal: 0 24px 60px color-mix(in srgb, black 70%, transparent);'),
-    p('--shadow-dock: 0 -6px 24px color-mix(in srgb, black 52%, transparent);'),
-    p('--shadow-drawer: -8px 0 32px color-mix(in srgb, black 60%, transparent);'),
-  ].join('\n');
 }
 
 export function generateKinloomCss({ baseJson, darkJson, baseTokens, darkTokens }) {
@@ -310,6 +357,53 @@ export function generateKinloomCss({ baseJson, darkJson, baseTokens, darkTokens 
   const darkAttrColors = buildSemanticBlock(darkJson.color.semantic, combinedForDark, {
     isDark: true,
     indent: '  ',
+  });
+
+  const lightRgbaShadows = buildShadowBlock(baseJson.color.semantic, baseTokens, {
+    isDark: false,
+    indent: '  ',
+    mode: 'rgba',
+  });
+  const darkMediaRgbaShadows = buildShadowBlock(darkJson.color.semantic, combinedForDark, {
+    isDark: true,
+    indent: '    ',
+    mode: 'rgba',
+  });
+  const darkAttrRgbaShadows = buildShadowBlock(darkJson.color.semantic, combinedForDark, {
+    isDark: true,
+    indent: '  ',
+    mode: 'rgba',
+  });
+
+  const lightMixTranslucent = buildTranslucentBlock(baseJson.color.semantic, baseTokens, {
+    isDark: false,
+    indent: '    ',
+    mode: 'color-mix',
+  });
+  const lightMixShadows = buildShadowBlock(baseJson.color.semantic, baseTokens, {
+    isDark: false,
+    indent: '    ',
+    mode: 'color-mix',
+  });
+  const darkMediaMixTranslucent = buildTranslucentBlock(darkJson.color.semantic, combinedForDark, {
+    isDark: true,
+    indent: '      ',
+    mode: 'color-mix',
+  });
+  const darkMediaMixShadows = buildShadowBlock(darkJson.color.semantic, combinedForDark, {
+    isDark: true,
+    indent: '      ',
+    mode: 'color-mix',
+  });
+  const darkAttrMixTranslucent = buildTranslucentBlock(darkJson.color.semantic, combinedForDark, {
+    isDark: true,
+    indent: '    ',
+    mode: 'color-mix',
+  });
+  const darkAttrMixShadows = buildShadowBlock(darkJson.color.semantic, combinedForDark, {
+    isDark: true,
+    indent: '    ',
+    mode: 'color-mix',
   });
 
   const sizeLines = Object.entries(sizes)
@@ -343,7 +437,7 @@ ${sizeLines}
   --control-height-touch: ${dim.controlHeight.touch.$value};
   --border-width-thin: ${dim.borderWidth.thin.$value};
   --border-width-emphasis: ${dim.borderWidth.emphasis.$value};
-${buildShadowBlock(false, '  ')}
+${lightRgbaShadows}
 }
 
 :root[data-theme='light'] {
@@ -356,7 +450,7 @@ ${buildShadowBlock(false, '  ')}
 
 ${darkMediaColors}
 
-${buildShadowBlock(true, '    ')}
+${darkMediaRgbaShadows}
   }
 }
 
@@ -365,7 +459,29 @@ ${buildShadowBlock(true, '    ')}
 
 ${darkAttrColors}
 
-${buildShadowBlock(true, '  ')}
+${darkAttrRgbaShadows}
+}
+
+@supports (color: color-mix(in srgb, red 50%, transparent)) {
+  :root {
+${lightMixTranslucent}
+
+${lightMixShadows}
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+${darkMediaMixTranslucent}
+
+${darkMediaMixShadows}
+    }
+  }
+
+  :root[data-theme='dark'] {
+${darkAttrMixTranslucent}
+
+${darkAttrMixShadows}
+  }
 }
 `;
 }

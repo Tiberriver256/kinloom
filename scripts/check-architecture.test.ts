@@ -174,4 +174,32 @@ describe('check-architecture plugin boundary guardrails', () => {
       { rule: 'no-cross-request-promise-cache', file: 'packages/worker/src/wrappedInFlight.ts', line: 10 },
     ]);
   });
+
+  it('flags regex lookbehinds (literals and dynamic RegExp strings/templates) in packages/ui/src and packages/core/src while allowing lookaheads, named groups, and comments', () => {
+    const repo = createTempRepo({
+      'packages/ui/src/badLiteral.ts': [
+        '// Comments mentioning (?<=foo) or (?<!bar) are allowed.',
+        'export const badNeg = /(?<!\\w)_([^_]+)_(?!\\w)/g;',
+        'export const badPos = /(?<=-)/;',
+      ].join('\n'),
+      'packages/core/src/badDynamic.ts': [
+        "export const badStr = new RegExp('(?<!\\\\w)foo', 'gu');",
+        `export const badTpl = (body: string) => new RegExp(\`(?<=\\\\s)(?:\${body})\`, "gu");`,
+      ].join('\n'),
+      'packages/ui/src/safeRegex.ts': [
+        '/* Block comment (?<!foo) */',
+        'export const lookahead = /foo(?=bar)(?!baz)/g;',
+        'export const namedGroup = /(?<year>\\d{4})/u;',
+        'export const boundary = new RegExp(`(^|[^\\\\p{L}])(foo)(?![\\\\p{L}])`, "gu");',
+      ].join('\n'),
+    });
+
+    const result = runArchitectureCheck(repo);
+    expect(result.violations.map((v) => ({ rule: v.rule, file: v.file, line: v.line }))).toEqual([
+      { rule: 'no-regex-lookbehind', file: 'packages/core/src/badDynamic.ts', line: 1 },
+      { rule: 'no-regex-lookbehind', file: 'packages/core/src/badDynamic.ts', line: 2 },
+      { rule: 'no-regex-lookbehind', file: 'packages/ui/src/badLiteral.ts', line: 2 },
+      { rule: 'no-regex-lookbehind', file: 'packages/ui/src/badLiteral.ts', line: 3 },
+    ]);
+  });
 });

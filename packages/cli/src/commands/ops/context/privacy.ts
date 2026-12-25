@@ -7,6 +7,7 @@ import {
   isPersonLivingPublic,
   type PrivacyConfig,
   resolveEffectiveLiving,
+  scrubLivingNames,
 } from '@kinloom/core';
 import { type LivingPrivacyState, type LooseYamlRecord, REDACTED_RELATIVE_LABEL } from './types.js';
 import { asNonEmptyString, extractNumericXref, extractYamlBlockId, isPlainRecord } from './yamlScanner.js';
@@ -15,7 +16,7 @@ export function scrubText(value: string, livingNamePattern: RegExp | null): stri
   if (!value || !livingNamePattern) {
     return value;
   }
-  return value.replaceAll(livingNamePattern, REDACTED_RELATIVE_LABEL);
+  return scrubLivingNames(value, livingNamePattern, REDACTED_RELATIVE_LABEL);
 }
 
 export function scrubDeep<T>(value: T, livingNamePattern: RegExp | null): T {
@@ -23,7 +24,7 @@ export function scrubDeep<T>(value: T, livingNamePattern: RegExp | null): T {
     return value;
   }
   if (typeof value === 'string') {
-    return value.replaceAll(livingNamePattern, REDACTED_RELATIVE_LABEL) as T;
+    return scrubLivingNames(value, livingNamePattern, REDACTED_RELATIVE_LABEL) as T;
   }
   if (Array.isArray(value)) {
     return value.map((item) => scrubDeep(item, livingNamePattern)) as T;

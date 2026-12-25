@@ -38,7 +38,7 @@ function hashAsciiWordSpan(text: string, start: number, end: number, caseInsensi
 
 /**
  * Attach a zero-false-negative first-word FNV-1a Bloom + hash-set prefilter to a compiled
- * word-bounded alternation RegExp `/(?<![\p{L}\p{N}_])(?:...)(?![\p{L}\p{N}_])/u`.
+ * word-bounded alternation RegExp `/(^|[^\p{L}\p{N}_])(...)(?![\p{L}\p{N}_])/u`.
  *
  * Every registered name must begin with >= 2 ASCII word characters (`[A-Za-z0-9_]`) followed by
  * either end-of-string or an ASCII non-word character (`< 128`). On pure-ASCII input texts, any

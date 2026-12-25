@@ -1,5 +1,5 @@
 import { edtfYearBounds } from '../edtf.js';
-import { escapeLivingNameRegExp } from './policy.js';
+import { escapeLivingNameRegExp, UNICODE_LIVING_BOUNDARY_PREFIX } from './policy.js';
 import { mayMatchPattern, registerPatternPrefilter } from './prefilter.js';
 
 export interface LivingNamePerson {
@@ -280,7 +280,10 @@ function buildUnicodeAlternationRegex(names: readonly string[]): RegExp | null {
   }
   const uniqueNames = [...new Set(names)].toSorted((a, b) => b.length - a.length);
   const escaped = uniqueNames.map((name) => escapeLivingNameRegExp(name));
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${escaped.join('|')})(?![\\p{L}\\p{N}_])`, 'giu');
+  const pattern = new RegExp(
+    `${UNICODE_LIVING_BOUNDARY_PREFIX}${escaped.join('|')})(?![\\p{L}\\p{N}_])`,
+    'giu'
+  );
   registerPatternPrefilter(pattern, uniqueNames, true);
   return pattern;
 }
@@ -414,6 +417,7 @@ export function collectLivingNameHits(
   if (!pattern) {
     return [];
   }
+  const hasLeadingBoundaryGroup = pattern.source.startsWith(UNICODE_LIVING_BOUNDARY_PREFIX);
   const hits: LivingNameHit[] = [];
   for (const target of targets) {
     if (!target.text || !mayMatchPattern(pattern, target.text)) {
@@ -425,7 +429,7 @@ export function collectLivingNameHits(
       if (hits.length >= MAX_LIVING_NAME_HITS) {
         return hits;
       }
-      const text = match[0];
+      const text = hasLeadingBoundaryGroup ? match[2] : match[0];
       if (text) {
         hits.push({ location: target.location, match: text });
       }
@@ -448,14 +452,17 @@ export function collectLivingNameHitsWithMatcher(
     if (!mayMatchPattern(pattern, target.text)) {
       return false;
     }
+    const hasLeadingBoundaryGroup = pattern.source.startsWith(UNICODE_LIVING_BOUNDARY_PREFIX);
     pattern.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = pattern.exec(target.text)) !== null) {
-      const text = match[0];
+      const prefix = hasLeadingBoundaryGroup ? (match[1] ?? '') : '';
+      const text = hasLeadingBoundaryGroup ? match[2] : match[0];
       if (!text) {
         continue;
       }
-      const key = `${target.location}\0${match.index}\0${text.toLowerCase()}`;
+      const matchStart = match.index + prefix.length;
+      const key = `${target.location}\0${matchStart}\0${text.toLowerCase()}`;
       if (seen.has(key)) {
         continue;
       }

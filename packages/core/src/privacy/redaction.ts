@@ -22,6 +22,7 @@ import {
   redactLivingEventSources,
   redactSingleRawPerson,
   scrubLivingNames,
+  UNICODE_LIVING_BOUNDARY_PREFIX,
 } from './policy.js';
 import { mayMatchPattern } from './prefilter.js';
 
@@ -215,11 +216,12 @@ function collectReviewFlagsForField(
     return;
   }
   const seen = new Set<string>();
+  const hasLeadingBoundaryGroup = pattern.source.startsWith(UNICODE_LIVING_BOUNDARY_PREFIX);
   pattern.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(fieldText)) !== null) {
-    const lname = match[0];
-    if (!seen.has(lname)) {
+    const lname = hasLeadingBoundaryGroup ? match[2] : match[0];
+    if (lname && !seen.has(lname)) {
       seen.add(lname);
       reviewFlags.push(`[${eventId}] '${title}' mentions living person '${lname}' in ${fieldLabel}.`);
     }

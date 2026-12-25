@@ -14,6 +14,8 @@ export interface ClientErrorReport {
 
 export type ClientTelemetryTransport = (payload: string) => void;
 
+import { installBrowserCompat } from './browserCompat.js';
+
 export interface ClientTelemetryOptions {
   /** Optional HTTP endpoint URL to receive JSON error reports via sendBeacon/fetch. */
   endpoint?: string;
@@ -309,6 +311,7 @@ function onVitePreloadError(event: Event): void {
 }
 
 export function installGlobalErrorHandlers(options?: ClientTelemetryOptions): () => void {
+  installBrowserCompat();
   if (globalHandlersInstalled || typeof window === 'undefined') {
     return () => {
       /* Not installed */

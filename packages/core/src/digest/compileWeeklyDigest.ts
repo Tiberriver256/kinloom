@@ -241,7 +241,7 @@ function buildTokenBoundaryRegex(tokens: readonly string[]): RegExp | null {
     return null;
   }
   const body = unique.map((token) => escapeLivingNameRegExp(token)).join('|');
-  return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])`, 'iu');
+  return new RegExp(`(^|[^\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])`, 'iu');
 }
 
 function isPlaceholderLivingName(normalized: string): boolean {
@@ -400,10 +400,10 @@ export function buildLivingTextGuard(input: BuildLivingTextGuardInput): LivingTe
               (a, b) => b.length - a.length || fastLocaleCompare(a, b)
             );
             const maskRegex = new RegExp(
-              `(?<![\\p{L}\\p{N}_])(?:${sortedNames.map((n) => escapeLivingNameRegExp(n)).join('|')})(?![\\p{L}\\p{N}_])`,
+              `(^|[^\\p{L}\\p{N}_])(?:${sortedNames.map((n) => escapeLivingNameRegExp(n)).join('|')})(?![\\p{L}\\p{N}_])`,
               'giu'
             );
-            candidateText = candidateText.replace(maskRegex, ' ');
+            candidateText = candidateText.replace(maskRegex, '$1 ');
           }
         }
         if (livingGivenNameRegex.test(candidateText)) {

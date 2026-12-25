@@ -564,6 +564,21 @@ interface WrappedTextResult {
   readonly truncated: boolean;
 }
 
+function splitAfterHyphens(token: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  for (let i = 0; i < token.length; i += 1) {
+    if (token.charCodeAt(i) === 45) {
+      parts.push(token.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  if (start < token.length) {
+    parts.push(token.slice(start));
+  }
+  return parts;
+}
+
 function wrapTextByWidth(
   text: string,
   maxWidthPx: number,
@@ -585,7 +600,7 @@ function wrapTextByWidth(
       token.includes('-') &&
       token.length > 2
     ) {
-      const parts = token.split(/(?<=-)/).filter(Boolean);
+      const parts = splitAfterHyphens(token);
       if (parts.length > 1) {
         words.push(...parts);
         continue;

@@ -23,7 +23,11 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router-dom';
+import { installBrowserCompat } from './browser/browserCompat.js';
 import { AppErrorBoundary } from './components/AppErrorBoundary.js';
+
+installBrowserCompat();
+
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
 import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
 import { lazyImport } from './components/lazyImport.js';

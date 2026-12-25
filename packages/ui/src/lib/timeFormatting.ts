@@ -140,7 +140,7 @@ function normalizeProtectedCoordinateToken(token: string): string {
 function smartenProseSegment(segment: string): string {
   return segment
     .replaceAll('...', '…')
-    .replaceAll(/(?<!-)--(?!-)/g, '—')
+    .replace(/-{2,}/g, (match) => (match.length === 2 ? '—' : match))
     .replaceAll(/\b(between)\s+(\d{4})\s*[-–]\s*(\d{2,4})\b/gi, '$1 $2 and $3')
     .replaceAll(/\b(from)\s+(\d{4})\s*[-–]\s*(\d{2,4})\b/gi, '$1 $2 to $3')
     .replaceAll(/\b(\d{4})-(\d{2,4})\b/g, '$1–$2')

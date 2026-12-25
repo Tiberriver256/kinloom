@@ -44,25 +44,25 @@
   --badge-cited-fg: #244a3c;
   --jump-active-fg: #562e07;
 
-  --surface-topbar: color-mix(in srgb, var(--surface-canvas) 95%, transparent);
-  --surface-overlay-card: color-mix(in srgb, var(--surface-card) 96%, transparent);
-  --surface-overlay-soft: color-mix(in srgb, var(--surface-card) 80%, transparent);
-  --surface-tint-subtle: color-mix(in srgb, var(--surface-linen) 34%, transparent);
-  --surface-tint-hover: color-mix(in srgb, var(--surface-linen) 50%, transparent);
-  --surface-tint-active: color-mix(in srgb, var(--surface-linen) 72%, transparent);
-  --surface-canvas-fade: color-mix(in srgb, var(--surface-canvas) 0%, transparent);
-  --surface-survey-ring-fill: color-mix(in srgb, var(--accent-secondary) 8%, transparent);
-  --tree-minimap-viewport-fill: color-mix(in srgb, var(--accent-primary) 12%, transparent);
-  --backdrop-drawer: color-mix(in srgb, var(--text-primary) 42%, transparent);
-  --backdrop-modal: color-mix(in srgb, var(--surface-header) 52%, transparent);
-  --backdrop-lightbox: color-mix(in srgb, var(--surface-header) 78%, transparent);
-  --border-mat: color-mix(in srgb, var(--border-control) 38%, transparent);
-  --border-chrome-bar: color-mix(in srgb, var(--text-chrome-bar) 28%, transparent);
-  --surface-chrome-bar-hover: color-mix(in srgb, var(--text-chrome-bar) 16%, transparent);
-  --badge-photo-default: color-mix(in srgb, var(--surface-header) 90%, transparent);
-  --badge-photo-portrait: color-mix(in srgb, var(--accent-secondary) 92%, transparent);
-  --badge-photo-headstone: color-mix(in srgb, var(--text-secondary) 90%, transparent);
-  --badge-photo-scan: color-mix(in srgb, var(--accent-primary) 92%, transparent);
+  --surface-topbar: rgba(245, 239, 226, 0.95);
+  --surface-overlay-card: rgba(252, 249, 242, 0.96);
+  --surface-overlay-soft: rgba(252, 249, 242, 0.8);
+  --surface-tint-subtle: rgba(234, 225, 206, 0.34);
+  --surface-tint-hover: rgba(234, 225, 206, 0.5);
+  --surface-tint-active: rgba(234, 225, 206, 0.72);
+  --surface-canvas-fade: rgba(245, 239, 226, 0);
+  --surface-survey-ring-fill: rgba(36, 74, 60, 0.08);
+  --tree-minimap-viewport-fill: rgba(86, 46, 7, 0.12);
+  --backdrop-drawer: rgba(35, 39, 46, 0.42);
+  --backdrop-modal: rgba(27, 42, 65, 0.52);
+  --backdrop-lightbox: rgba(27, 42, 65, 0.78);
+  --border-mat: rgba(130, 122, 106, 0.38);
+  --border-chrome-bar: rgba(252, 249, 242, 0.28);
+  --surface-chrome-bar-hover: rgba(252, 249, 242, 0.16);
+  --badge-photo-default: rgba(27, 42, 65, 0.9);
+  --badge-photo-portrait: rgba(36, 74, 60, 0.92);
+  --badge-photo-headstone: rgba(78, 74, 66, 0.9);
+  --badge-photo-scan: rgba(86, 46, 7, 0.92);
 
   --font-serif: 'Newsreader', 'Newsreader Fallback', Georgia, 'Times New Roman', serif;
   --font-ui: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Kinloom UI Fallback', sans-serif;
@@ -92,12 +92,12 @@
   --control-height-touch: 44px;
   --border-width-thin: 1px;
   --border-width-emphasis: 2px;
-  --shadow-print: 0 2px 10px color-mix(in srgb, var(--text-primary) 14%, transparent), 0 1px 2px color-mix(in srgb, var(--text-primary) 8%, transparent);
-  --shadow-card: 0 1px 3px color-mix(in srgb, var(--text-primary) 7%, transparent);
-  --shadow-active: 0 6px 22px color-mix(in srgb, var(--text-primary) 13%, transparent);
-  --shadow-modal: 0 22px 54px color-mix(in srgb, var(--surface-header) 32%, transparent);
-  --shadow-dock: 0 -6px 20px color-mix(in srgb, var(--surface-header) 14%, transparent);
-  --shadow-drawer: -8px 0 28px color-mix(in srgb, var(--text-primary) 18%, transparent);
+  --shadow-print: 0 2px 10px rgba(35, 39, 46, 0.14), 0 1px 2px rgba(35, 39, 46, 0.08);
+  --shadow-card: 0 1px 3px rgba(35, 39, 46, 0.07);
+  --shadow-active: 0 6px 22px rgba(35, 39, 46, 0.13);
+  --shadow-modal: 0 22px 54px rgba(27, 42, 65, 0.32);
+  --shadow-dock: 0 -6px 20px rgba(27, 42, 65, 0.14);
+  --shadow-drawer: -8px 0 28px rgba(35, 39, 46, 0.18);
 }
 
 :root[data-theme='light'] {
@@ -146,32 +146,32 @@
     --badge-cited-fg: #7cc2a6;
     --jump-active-fg: #f6d191;
 
-    --surface-topbar: color-mix(in srgb, var(--surface-canvas) 94%, transparent);
-    --surface-overlay-card: color-mix(in srgb, var(--surface-card) 96%, transparent);
-    --surface-overlay-soft: color-mix(in srgb, var(--surface-card) 84%, transparent);
-    --surface-tint-subtle: color-mix(in srgb, var(--surface-linen) 55%, transparent);
-    --surface-tint-hover: color-mix(in srgb, var(--surface-linen) 72%, transparent);
-    --surface-tint-active: color-mix(in srgb, var(--surface-linen) 92%, transparent);
-    --surface-canvas-fade: color-mix(in srgb, var(--surface-canvas) 0%, transparent);
-    --surface-survey-ring-fill: color-mix(in srgb, var(--accent-secondary) 12%, transparent);
-    --tree-minimap-viewport-fill: color-mix(in srgb, var(--accent-primary) 14%, transparent);
-    --backdrop-drawer: color-mix(in srgb, var(--surface-canvas) 64%, transparent);
-    --backdrop-modal: color-mix(in srgb, var(--surface-canvas) 72%, transparent);
-    --backdrop-lightbox: color-mix(in srgb, var(--surface-canvas) 88%, transparent);
-    --border-mat: color-mix(in srgb, var(--border-control) 35%, transparent);
-    --border-chrome-bar: color-mix(in srgb, var(--text-chrome-bar) 24%, transparent);
-    --surface-chrome-bar-hover: color-mix(in srgb, var(--text-chrome-bar) 14%, transparent);
-    --badge-photo-default: color-mix(in srgb, var(--surface-canvas) 88%, transparent);
-    --badge-photo-portrait: color-mix(in srgb, var(--surface-card) 92%, transparent);
-    --badge-photo-headstone: color-mix(in srgb, var(--surface-linen) 92%, transparent);
-    --badge-photo-scan: color-mix(in srgb, var(--surface-linen) 92%, transparent);
+    --surface-topbar: rgba(23, 22, 20, 0.94);
+    --surface-overlay-card: rgba(31, 29, 26, 0.96);
+    --surface-overlay-soft: rgba(31, 29, 26, 0.84);
+    --surface-tint-subtle: rgba(42, 39, 35, 0.55);
+    --surface-tint-hover: rgba(42, 39, 35, 0.72);
+    --surface-tint-active: rgba(42, 39, 35, 0.92);
+    --surface-canvas-fade: rgba(23, 22, 20, 0);
+    --surface-survey-ring-fill: rgba(124, 194, 166, 0.12);
+    --tree-minimap-viewport-fill: rgba(246, 209, 145, 0.14);
+    --backdrop-drawer: rgba(23, 22, 20, 0.64);
+    --backdrop-modal: rgba(23, 22, 20, 0.72);
+    --backdrop-lightbox: rgba(23, 22, 20, 0.88);
+    --border-mat: rgba(142, 133, 119, 0.35);
+    --border-chrome-bar: rgba(228, 221, 208, 0.24);
+    --surface-chrome-bar-hover: rgba(228, 221, 208, 0.14);
+    --badge-photo-default: rgba(23, 22, 20, 0.88);
+    --badge-photo-portrait: rgba(31, 29, 26, 0.92);
+    --badge-photo-headstone: rgba(42, 39, 35, 0.92);
+    --badge-photo-scan: rgba(42, 39, 35, 0.92);
 
-    --shadow-print: 0 2px 12px color-mix(in srgb, black 45%, transparent), 0 1px 3px color-mix(in srgb, black 32%, transparent);
-    --shadow-card: 0 1px 4px color-mix(in srgb, black 35%, transparent);
-    --shadow-active: 0 8px 28px color-mix(in srgb, black 55%, transparent);
-    --shadow-modal: 0 24px 60px color-mix(in srgb, black 70%, transparent);
-    --shadow-dock: 0 -6px 24px color-mix(in srgb, black 52%, transparent);
-    --shadow-drawer: -8px 0 32px color-mix(in srgb, black 60%, transparent);
+    --shadow-print: 0 2px 12px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.32);
+    --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.35);
+    --shadow-active: 0 8px 28px rgba(0, 0, 0, 0.55);
+    --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.7);
+    --shadow-dock: 0 -6px 24px rgba(0, 0, 0, 0.52);
+    --shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.6);
   }
 }
 
@@ -216,30 +216,121 @@
   --badge-cited-fg: #7cc2a6;
   --jump-active-fg: #f6d191;
 
-  --surface-topbar: color-mix(in srgb, var(--surface-canvas) 94%, transparent);
-  --surface-overlay-card: color-mix(in srgb, var(--surface-card) 96%, transparent);
-  --surface-overlay-soft: color-mix(in srgb, var(--surface-card) 84%, transparent);
-  --surface-tint-subtle: color-mix(in srgb, var(--surface-linen) 55%, transparent);
-  --surface-tint-hover: color-mix(in srgb, var(--surface-linen) 72%, transparent);
-  --surface-tint-active: color-mix(in srgb, var(--surface-linen) 92%, transparent);
-  --surface-canvas-fade: color-mix(in srgb, var(--surface-canvas) 0%, transparent);
-  --surface-survey-ring-fill: color-mix(in srgb, var(--accent-secondary) 12%, transparent);
-  --tree-minimap-viewport-fill: color-mix(in srgb, var(--accent-primary) 14%, transparent);
-  --backdrop-drawer: color-mix(in srgb, var(--surface-canvas) 64%, transparent);
-  --backdrop-modal: color-mix(in srgb, var(--surface-canvas) 72%, transparent);
-  --backdrop-lightbox: color-mix(in srgb, var(--surface-canvas) 88%, transparent);
-  --border-mat: color-mix(in srgb, var(--border-control) 35%, transparent);
-  --border-chrome-bar: color-mix(in srgb, var(--text-chrome-bar) 24%, transparent);
-  --surface-chrome-bar-hover: color-mix(in srgb, var(--text-chrome-bar) 14%, transparent);
-  --badge-photo-default: color-mix(in srgb, var(--surface-canvas) 88%, transparent);
-  --badge-photo-portrait: color-mix(in srgb, var(--surface-card) 92%, transparent);
-  --badge-photo-headstone: color-mix(in srgb, var(--surface-linen) 92%, transparent);
-  --badge-photo-scan: color-mix(in srgb, var(--surface-linen) 92%, transparent);
+  --surface-topbar: rgba(23, 22, 20, 0.94);
+  --surface-overlay-card: rgba(31, 29, 26, 0.96);
+  --surface-overlay-soft: rgba(31, 29, 26, 0.84);
+  --surface-tint-subtle: rgba(42, 39, 35, 0.55);
+  --surface-tint-hover: rgba(42, 39, 35, 0.72);
+  --surface-tint-active: rgba(42, 39, 35, 0.92);
+  --surface-canvas-fade: rgba(23, 22, 20, 0);
+  --surface-survey-ring-fill: rgba(124, 194, 166, 0.12);
+  --tree-minimap-viewport-fill: rgba(246, 209, 145, 0.14);
+  --backdrop-drawer: rgba(23, 22, 20, 0.64);
+  --backdrop-modal: rgba(23, 22, 20, 0.72);
+  --backdrop-lightbox: rgba(23, 22, 20, 0.88);
+  --border-mat: rgba(142, 133, 119, 0.35);
+  --border-chrome-bar: rgba(228, 221, 208, 0.24);
+  --surface-chrome-bar-hover: rgba(228, 221, 208, 0.14);
+  --badge-photo-default: rgba(23, 22, 20, 0.88);
+  --badge-photo-portrait: rgba(31, 29, 26, 0.92);
+  --badge-photo-headstone: rgba(42, 39, 35, 0.92);
+  --badge-photo-scan: rgba(42, 39, 35, 0.92);
 
-  --shadow-print: 0 2px 12px color-mix(in srgb, black 45%, transparent), 0 1px 3px color-mix(in srgb, black 32%, transparent);
-  --shadow-card: 0 1px 4px color-mix(in srgb, black 35%, transparent);
-  --shadow-active: 0 8px 28px color-mix(in srgb, black 55%, transparent);
-  --shadow-modal: 0 24px 60px color-mix(in srgb, black 70%, transparent);
-  --shadow-dock: 0 -6px 24px color-mix(in srgb, black 52%, transparent);
-  --shadow-drawer: -8px 0 32px color-mix(in srgb, black 60%, transparent);
+  --shadow-print: 0 2px 12px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.32);
+  --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.35);
+  --shadow-active: 0 8px 28px rgba(0, 0, 0, 0.55);
+  --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.7);
+  --shadow-dock: 0 -6px 24px rgba(0, 0, 0, 0.52);
+  --shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.6);
+}
+
+@supports (color: color-mix(in srgb, red 50%, transparent)) {
+  :root {
+    --surface-topbar: color-mix(in srgb, var(--surface-canvas) 95%, transparent);
+    --surface-overlay-card: color-mix(in srgb, var(--surface-card) 96%, transparent);
+    --surface-overlay-soft: color-mix(in srgb, var(--surface-card) 80%, transparent);
+    --surface-tint-subtle: color-mix(in srgb, var(--surface-linen) 34%, transparent);
+    --surface-tint-hover: color-mix(in srgb, var(--surface-linen) 50%, transparent);
+    --surface-tint-active: color-mix(in srgb, var(--surface-linen) 72%, transparent);
+    --surface-canvas-fade: color-mix(in srgb, var(--surface-canvas) 0%, transparent);
+    --surface-survey-ring-fill: color-mix(in srgb, var(--accent-secondary) 8%, transparent);
+    --tree-minimap-viewport-fill: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+    --backdrop-drawer: color-mix(in srgb, var(--text-primary) 42%, transparent);
+    --backdrop-modal: color-mix(in srgb, var(--surface-header) 52%, transparent);
+    --backdrop-lightbox: color-mix(in srgb, var(--surface-header) 78%, transparent);
+    --border-mat: color-mix(in srgb, var(--border-control) 38%, transparent);
+    --border-chrome-bar: color-mix(in srgb, var(--text-chrome-bar) 28%, transparent);
+    --surface-chrome-bar-hover: color-mix(in srgb, var(--text-chrome-bar) 16%, transparent);
+    --badge-photo-default: color-mix(in srgb, var(--surface-header) 90%, transparent);
+    --badge-photo-portrait: color-mix(in srgb, var(--accent-secondary) 92%, transparent);
+    --badge-photo-headstone: color-mix(in srgb, var(--text-secondary) 90%, transparent);
+    --badge-photo-scan: color-mix(in srgb, var(--accent-primary) 92%, transparent);
+
+    --shadow-print: 0 2px 10px color-mix(in srgb, var(--text-primary) 14%, transparent), 0 1px 2px color-mix(in srgb, var(--text-primary) 8%, transparent);
+    --shadow-card: 0 1px 3px color-mix(in srgb, var(--text-primary) 7%, transparent);
+    --shadow-active: 0 6px 22px color-mix(in srgb, var(--text-primary) 13%, transparent);
+    --shadow-modal: 0 22px 54px color-mix(in srgb, var(--surface-header) 32%, transparent);
+    --shadow-dock: 0 -6px 20px color-mix(in srgb, var(--surface-header) 14%, transparent);
+    --shadow-drawer: -8px 0 28px color-mix(in srgb, var(--text-primary) 18%, transparent);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      --surface-topbar: color-mix(in srgb, var(--surface-canvas) 94%, transparent);
+      --surface-overlay-card: color-mix(in srgb, var(--surface-card) 96%, transparent);
+      --surface-overlay-soft: color-mix(in srgb, var(--surface-card) 84%, transparent);
+      --surface-tint-subtle: color-mix(in srgb, var(--surface-linen) 55%, transparent);
+      --surface-tint-hover: color-mix(in srgb, var(--surface-linen) 72%, transparent);
+      --surface-tint-active: color-mix(in srgb, var(--surface-linen) 92%, transparent);
+      --surface-canvas-fade: color-mix(in srgb, var(--surface-canvas) 0%, transparent);
+      --surface-survey-ring-fill: color-mix(in srgb, var(--accent-secondary) 12%, transparent);
+      --tree-minimap-viewport-fill: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+      --backdrop-drawer: color-mix(in srgb, var(--surface-canvas) 64%, transparent);
+      --backdrop-modal: color-mix(in srgb, var(--surface-canvas) 72%, transparent);
+      --backdrop-lightbox: color-mix(in srgb, var(--surface-canvas) 88%, transparent);
+      --border-mat: color-mix(in srgb, var(--border-control) 35%, transparent);
+      --border-chrome-bar: color-mix(in srgb, var(--text-chrome-bar) 24%, transparent);
+      --surface-chrome-bar-hover: color-mix(in srgb, var(--text-chrome-bar) 14%, transparent);
+      --badge-photo-default: color-mix(in srgb, var(--surface-canvas) 88%, transparent);
+      --badge-photo-portrait: color-mix(in srgb, var(--surface-card) 92%, transparent);
+      --badge-photo-headstone: color-mix(in srgb, var(--surface-linen) 92%, transparent);
+      --badge-photo-scan: color-mix(in srgb, var(--surface-linen) 92%, transparent);
+
+      --shadow-print: 0 2px 12px color-mix(in srgb, black 45%, transparent), 0 1px 3px color-mix(in srgb, black 32%, transparent);
+      --shadow-card: 0 1px 4px color-mix(in srgb, black 35%, transparent);
+      --shadow-active: 0 8px 28px color-mix(in srgb, black 55%, transparent);
+      --shadow-modal: 0 24px 60px color-mix(in srgb, black 70%, transparent);
+      --shadow-dock: 0 -6px 24px color-mix(in srgb, black 52%, transparent);
+      --shadow-drawer: -8px 0 32px color-mix(in srgb, black 60%, transparent);
+    }
+  }
+
+  :root[data-theme='dark'] {
+    --surface-topbar: color-mix(in srgb, var(--surface-canvas) 94%, transparent);
+    --surface-overlay-card: color-mix(in srgb, var(--surface-card) 96%, transparent);
+    --surface-overlay-soft: color-mix(in srgb, var(--surface-card) 84%, transparent);
+    --surface-tint-subtle: color-mix(in srgb, var(--surface-linen) 55%, transparent);
+    --surface-tint-hover: color-mix(in srgb, var(--surface-linen) 72%, transparent);
+    --surface-tint-active: color-mix(in srgb, var(--surface-linen) 92%, transparent);
+    --surface-canvas-fade: color-mix(in srgb, var(--surface-canvas) 0%, transparent);
+    --surface-survey-ring-fill: color-mix(in srgb, var(--accent-secondary) 12%, transparent);
+    --tree-minimap-viewport-fill: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+    --backdrop-drawer: color-mix(in srgb, var(--surface-canvas) 64%, transparent);
+    --backdrop-modal: color-mix(in srgb, var(--surface-canvas) 72%, transparent);
+    --backdrop-lightbox: color-mix(in srgb, var(--surface-canvas) 88%, transparent);
+    --border-mat: color-mix(in srgb, var(--border-control) 35%, transparent);
+    --border-chrome-bar: color-mix(in srgb, var(--text-chrome-bar) 24%, transparent);
+    --surface-chrome-bar-hover: color-mix(in srgb, var(--text-chrome-bar) 14%, transparent);
+    --badge-photo-default: color-mix(in srgb, var(--surface-canvas) 88%, transparent);
+    --badge-photo-portrait: color-mix(in srgb, var(--surface-card) 92%, transparent);
+    --badge-photo-headstone: color-mix(in srgb, var(--surface-linen) 92%, transparent);
+    --badge-photo-scan: color-mix(in srgb, var(--surface-linen) 92%, transparent);
+
+    --shadow-print: 0 2px 12px color-mix(in srgb, black 45%, transparent), 0 1px 3px color-mix(in srgb, black 32%, transparent);
+    --shadow-card: 0 1px 4px color-mix(in srgb, black 35%, transparent);
+    --shadow-active: 0 8px 28px color-mix(in srgb, black 55%, transparent);
+    --shadow-modal: 0 24px 60px color-mix(in srgb, black 70%, transparent);
+    --shadow-dock: 0 -6px 24px color-mix(in srgb, black 52%, transparent);
+    --shadow-drawer: -8px 0 32px color-mix(in srgb, black 60%, transparent);
+  }
 }

@@ -182,4 +182,112 @@ describe('Unicode year-aware living-name matcher', () => {
     ]);
     expect(derivedMatcherCap).toHaveLength(50);
   });
+
+  it('preserves exact Unicode word boundaries without regex lookbehind across start, end, punctuation, consecutive matches, and accented letters', async () => {
+    const { compileLivingNamePattern, scrubLivingNames } = await import('../privacy.js');
+    const { buildLivingTextGuard } = await import('../digest/compileWeeklyDigest.js');
+    const { renderOgCardSvg } = await import('../brandkitSvg.js');
+
+    const pattern = compileLivingNamePattern(['Émile van der Meer', 'Böhm', 'Jan']);
+    expect(pattern).not.toBeNull();
+    expect(pattern?.source).not.toMatch(/\(\?<[=!]/);
+
+    expect(scrubLivingNames('Jan visited today.', pattern)).toBe('Living visited today.');
+    expect(scrubLivingNames('Visited today: Jan', pattern)).toBe('Visited today: Living');
+    expect(scrubLivingNames('Jan Jan and Jan,Jan (Jan) Jan-Jan', pattern)).toBe(
+      'Living Living and Living,Living (Living) Living-Living'
+    );
+    expect(scrubLivingNames("Jan's letter to Émile van der Meer and Böhm.", pattern)).toBe(
+      "Living's letter to Living and Living."
+    );
+    expect(scrubLivingNames('Trojan Jan_Smith Smith_Jan ÉJan Jané Böhmen', pattern)).toBe(
+      'Trojan Jan_Smith Smith_Jan ÉJan Jané Böhmen'
+    );
+    expect(scrubLivingNames('Note for Jan and Böhm', pattern, '[REDACTED]')).toBe(
+      'Note for [REDACTED] and [REDACTED]'
+    );
+
+    const caseInsensitive = pattern ? new RegExp(pattern.source, 'giu') : null;
+    expect(caseInsensitive?.test('trojan')).toBe(false);
+    expect(caseInsensitive?.test('jan-smith')).toBe(true);
+    expect(scrubLivingNames('hello jan and BÖHM', caseInsensitive)).toBe('hello Living and Living');
+
+    const matcher = compileLivingNameMatcher(
+      [
+        {
+          full_name: 'Émile van der Meer',
+          given_name: 'Émile',
+          surname: 'van der Meer',
+          birth_edtf: '1992',
+        },
+        {
+          full_name: 'Böhm Family',
+          given_name: 'Böhm',
+          surname: 'Family',
+          birth_edtf: '1995',
+        },
+      ],
+      [],
+      { referenceYear: 2026 }
+    );
+    expect(matcher.exactPattern?.source).not.toMatch(/\(\?<[=!]/);
+    const hits = collectLivingNameHitsWithMatcher(matcher, [
+      {
+        location: 'unicode',
+        text: 'Émile van der Meer met Émile van der Meer and Böhm Family (not Böhm Familyx).',
+        maxYear: 2025,
+      },
+    ]);
+    expect(hits).toEqual([
+      { location: 'unicode', match: 'Émile van der Meer' },
+      { location: 'unicode', match: 'Émile van der Meer' },
+      { location: 'unicode', match: 'Böhm Family' },
+    ]);
+
+    const guard = buildLivingTextGuard({
+      rawPeople: [
+        {
+          id: 'p_living_jan',
+          slug: 'jan-bohm',
+          full_name: 'Jan Böhm',
+          given_name: 'Jan',
+          surname: 'Böhm',
+          alt_names: [],
+          sex: 'M',
+          lineage_group: 'paternal',
+          portrait_url: null,
+          birth_edtf: '1990',
+          death_edtf: '',
+          is_living: true,
+        },
+        {
+          id: 'p_dec_jan',
+          slug: 'jan-elder',
+          full_name: 'Jan Elder',
+          given_name: 'Jan',
+          surname: 'Elder',
+          alt_names: [],
+          sex: 'M',
+          lineage_group: 'paternal',
+          portrait_url: null,
+          birth_edtf: '1850',
+          death_edtf: '1920',
+          is_living: false,
+        },
+      ],
+      referenceYear: 2026,
+    });
+    expect(
+      guard.matches('Jan Elder and Jan Elder visited', { touchedDeceasedPersonIds: new Set(['p_dec_jan']) })
+    ).toBe(false);
+    expect(guard.matches('Jan Elder met Jan', { touchedDeceasedPersonIds: new Set(['p_dec_jan']) })).toBe(
+      true
+    );
+
+    const svg = renderOgCardSvg({
+      title: 'Supercalifragilistic-expialidocious-hyphenated-archive-title',
+      subtitle: 'Archive',
+    });
+    expect(svg).toContain('Supercalifragilistic-');
+  });
 });

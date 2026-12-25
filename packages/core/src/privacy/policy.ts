@@ -209,8 +209,12 @@ export function escapeLivingNameRegExp(value: string): string {
   return value.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+export const UNICODE_LIVING_BOUNDARY_PREFIX = '(^|[^\\p{L}\\p{N}_])(';
+
 /**
  * Compiles a Unicode word-boundary regular expression matching any collected living-person name.
+ *
+ * Uses a leading boundary capture group instead of lookbehind so Safari < 16.4 can parse and execute it.
  *
  * @param livingNames - Deduplicated names from {@link collectLivingNames}.
  * @returns Compiled global Unicode `RegExp`, or `null` when `livingNames` is empty.
@@ -220,23 +224,27 @@ export function compileLivingNamePattern(livingNames: readonly string[]): RegExp
     return null;
   }
   const body = livingNames.map((name) => escapeLivingNameRegExp(name)).join('|');
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])`, 'gu');
+  const pattern = new RegExp(`${UNICODE_LIVING_BOUNDARY_PREFIX}${body})(?![\\p{L}\\p{N}_])`, 'gu');
   registerPatternPrefilter(pattern, livingNames, false);
   return pattern;
 }
 
 /**
- * Replaces occurrences of living-person names in prose with `'Living'`.
+ * Replaces occurrences of living-person names in prose with `'Living'` (or a custom replacement).
  *
  * @param text - Input text (title, summary, or narrative body).
  * @param pattern - Pattern returned by {@link compileLivingNamePattern}, or `null`.
- * @returns Scrubbed string with living names replaced by `'Living'`.
+ * @param replacement - Replacement string (defaults to `'Living'`).
+ * @returns Scrubbed string with living names replaced.
  */
-export function scrubLivingNames(text: string, pattern: RegExp | null): string {
+export function scrubLivingNames(text: string, pattern: RegExp | null, replacement = 'Living'): string {
   if (!text || !pattern || !mayMatchPattern(pattern, text)) {
     return text;
   }
-  return text.replaceAll(pattern, 'Living');
+  if (pattern.source.startsWith(UNICODE_LIVING_BOUNDARY_PREFIX)) {
+    return text.replace(pattern, (_full, prefix: string) => `${prefix}${replacement}`);
+  }
+  return text.replace(pattern, replacement);
 }
 
 function clonePersonFast<T extends RawPerson>(p: T): T {

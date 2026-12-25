@@ -30,7 +30,7 @@ const EAGER_VENDOR_CHUNKS = new Set([
 
 function hasModuleSideEffects(rawId: string): boolean | undefined {
   const id = rawId.replaceAll('\\', '/');
-  if (/\.css(?:$|\?)/.test(id)) {
+  if (/\.css(?:$|\?)/.test(id) || /\/browserCompat\.(?:js|ts)(?:$|\?)/.test(id)) {
     return true;
   }
   if (id.includes('/packages/core/dist/') || id.includes('/packages/ui/dist/')) {
@@ -180,6 +180,7 @@ export default defineConfig({
   },
   base: process.env.VITE_BASE_PATH || '/',
   build: {
+    target: ['es2020', 'safari14'],
     chunkSizeWarningLimit: 1150,
     rolldownOptions: {
       treeshake: {

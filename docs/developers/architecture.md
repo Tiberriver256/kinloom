@@ -181,6 +181,7 @@ Living-person privacy is enforced across three layers so private details never d
 | Lazy CLI record registry | `lazy-record-registry` | Requires `packages/cli/src/commands/records/registry.ts` to lazy-load `.js` record clients via dynamic `import()`. |
 | Deterministic privacy clock | `no-ambient-date-in-privacy` | Forbids ambient `new Date()` calls inside `packages/core/src/privacy.ts` and `packages/core/src/privacy/**`. |
 | Request-isolated Worker and server Promises | `no-cross-request-promise-cache` | Forbids storing or sharing I/O Promises across requests (`WeakMap`/`Map`/`Set` of Promises or nullable `Promise` caches) inside `packages/worker/src/**` and `packages/server/src/**`. |
+| Safari-safe regular expressions | `no-regex-lookbehind` | Forbids regex lookbehind (`(?<=` or `(?<!`) in literals and dynamic `RegExp` patterns inside `packages/ui/src/**` and `packages/core/src/**` so Safari `< 16.4` does not fail with a parse-time `SyntaxError`. |
 
 ## Local development, quality gates, and coverage norms
 

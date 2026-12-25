@@ -23,7 +23,9 @@ export interface InlineEntityRenderContext {
 const SAFE_LINK_PATTERN = /^(https?:\/\/|\/(?!\/))/i;
 
 const INLINE_MARKDOWN_TOKEN_TEMPLATE =
-  /(\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\[\^([A-Za-z0-9._:-]+)(?:\|([A-Za-z0-9._:-]+))?\]|\[\[(person|place):([A-Za-z0-9._:-]+)(?:\|([^\]]+))?\]\]|\[([^\]]+)\]\(([^)\s]+)\)|\*([^*]+)\*|(?<!\w)_([^_]+)_(?!\w))/g;
+  /(\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\[\^([A-Za-z0-9._:-]+)(?:\|([A-Za-z0-9._:-]+))?\]|\[\[(person|place):([A-Za-z0-9._:-]+)(?:\|([^\]]+))?\]\]|\[([^\]]+)\]\(([^)\s]+)\)|\*([^*]+)\*|_([^_]+)_(?!\w))/g;
+
+const ASCII_WORD_CHAR_RE = /\w/;
 
 const SHORT_MONTH_NAMES = [
   'Jan',
@@ -42,6 +44,20 @@ const SHORT_MONTH_NAMES = [
 
 export function createInlineMarkdownTokenRegex(): RegExp {
   return new RegExp(INLINE_MARKDOWN_TOKEN_TEMPLATE.source, 'g');
+}
+
+export function nextInlineMarkdownToken(tokenRe: RegExp, text: string): RegExpExecArray | null {
+  let match = tokenRe.exec(text);
+  while (match !== null) {
+    // Reject underscore-italics immediately preceded by an ASCII word character (Safari < 16.4 lacks lookbehind).
+    if (match[13] !== undefined && match.index > 0 && ASCII_WORD_CHAR_RE.test(text.charAt(match.index - 1))) {
+      tokenRe.lastIndex = match.index + 1;
+      match = tokenRe.exec(text);
+      continue;
+    }
+    return match;
+  }
+  return null;
 }
 
 export function isSafeLinkHref(href: string): boolean {
@@ -133,7 +149,7 @@ export function buildEntityRenderContext(params: {
   const autoRegex =
     candidates.length > 0
       ? new RegExp(
-          `(?<![\\p{L}\\p{N}_])(${candidates.map((c) => escapeRegExp(c.text)).join('|')})(?![\\p{L}\\p{N}_])`,
+          `(^|[^\\p{L}\\p{N}_])(${candidates.map((c) => escapeRegExp(c.text)).join('|')})(?![\\p{L}\\p{N}_])`,
           'gu'
         )
       : null;
@@ -170,7 +186,7 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
     }
 
     const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
-    if (headingMatch && headingMatch[1] && headingMatch[2]) {
+    if (headingMatch?.[1] && headingMatch[2]) {
       const level = headingMatch[1].length <= 2 ? 3 : 4;
       blocks.push({ kind: 'heading', level, text: headingMatch[2].trim() });
       i += 1;
@@ -192,7 +208,7 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       const items: string[] = [];
       while (i < lines.length) {
         const itemMatch = /^[-*]\s+(.+)$/.exec((lines[i] ?? '').trim());
-        if (!itemMatch || !itemMatch[1]) {
+        if (!itemMatch?.[1]) {
           break;
         }
         items.push(itemMatch[1].trim());
@@ -207,7 +223,7 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       const items: string[] = [];
       while (i < lines.length) {
         const itemMatch = /^\d+\.\s+(.+)$/.exec((lines[i] ?? '').trim());
-        if (!itemMatch || !itemMatch[1]) {
+        if (!itemMatch?.[1]) {
           break;
         }
         items.push(itemMatch[1].trim());
@@ -251,7 +267,7 @@ function formatSingleEdtfDate(raw: string): string {
   const prefix = approx ? 'c. ' : '';
 
   const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
-  if (ymd && ymd[1] && ymd[2] && ymd[3]) {
+  if (ymd?.[1] && ymd[2] && ymd[3]) {
     const year = ymd[1];
     const monthIdx = Number.parseInt(ymd[2], 10) - 1;
     const day = Number.parseInt(ymd[3], 10);
@@ -262,7 +278,7 @@ function formatSingleEdtfDate(raw: string): string {
   }
 
   const ym = /^(\d{4})-(\d{2})$/.exec(cleaned);
-  if (ym && ym[1] && ym[2]) {
+  if (ym?.[1] && ym[2]) {
     const year = ym[1];
     const monthIdx = Number.parseInt(ym[2], 10) - 1;
     const monthName = SHORT_MONTH_NAMES[monthIdx];
@@ -302,7 +318,7 @@ function extractInlinePlainText(
   const tokenRe = createInlineMarkdownTokenRegex();
   let out = '';
   let lastIndex = 0;
-  let match: RegExpExecArray | null = tokenRe.exec(text);
+  let match: RegExpExecArray | null = nextInlineMarkdownToken(tokenRe, text);
 
   while (match !== null) {
     if (match.index > lastIndex) {
@@ -342,7 +358,7 @@ function extractInlinePlainText(
     }
 
     lastIndex = match.index + match[0].length;
-    match = tokenRe.exec(text);
+    match = nextInlineMarkdownToken(tokenRe, text);
   }
 
   if (lastIndex < text.length) {
