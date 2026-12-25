@@ -36,7 +36,8 @@ kinloom screenshots \
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--url <baseUrl>` | Required | Target Kinloom server URL (`http://` or `https://`). Embedded URL credentials are rejected. |
+| `--url <baseUrl>` | Required unless `--with-temp-auth` is set | Target Kinloom server URL (`http://` or `https://`). Derived from Wrangler config when `--with-temp-auth` is set and `--url` is omitted. Embedded URL credentials are rejected. |
+| `--repo <dir>` | Current working directory | Archive repository root for `--with-temp-auth` Wrangler config lookup. |
 | `--out-dir <dir>` | `./kinloom-screenshots` | Output directory for PNGs, `manifest.json`, and `index.html`. |
 | `--viewports <list>` | `mobile:390x844,tablet:768x1024,desktop:1440x900` | Comma-separated presets (`mobile`, `tablet`, `desktop`) or `<name>:<width>x<height>` values. |
 | `--themes <list>` | `light,dark` | Comma-separated color schemes (`light`, `dark`). |
@@ -47,6 +48,7 @@ kinloom screenshots \
 | `--sample-places <N>` | `1` | Representative Place Profiles selected from `/api/bundle` or `/data/bundle.json`. |
 | `--auth-cookie <cookie>` | None | Optional `Cookie` header for authenticated preview sessions. Never saved to disk. |
 | `--auth-header <name: value>` | None | Optional HTTP header for authenticated previews (repeatable). Never saved to disk. |
+| `--with-temp-auth` | `false` | Mint and auto-revoke a temporary D1 viewer invite via Wrangler (cannot be combined with `--auth-cookie`). |
 | `--full-page` / `--no-full-page` | `--full-page` | Capture full scrollable height or viewport-only height for page screenshots. |
 | `--wait-ms <ms>` | `350` | Settle delay after page load and font readiness. |
 | `--timeout-ms <ms>` | `20000` | Per-capture timeout in milliseconds. |
