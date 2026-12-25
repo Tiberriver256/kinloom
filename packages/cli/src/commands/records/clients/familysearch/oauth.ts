@@ -10,6 +10,7 @@ import {
 } from '../../runtime/http.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
+import { buildCatalogItemRequestUrl, buildCatalogRequestUrl } from './catalogUrls.js';
 import { type DasFrameIdentity, parseFilmTarget, resolveFamilySearchFilm } from './dasFilm.js';
 import { runFamilySearchDownloadWorkflow } from './downloadWorkflow.js';
 import { normalizeMemoriesResponse } from './gedcomx/memories.js';
@@ -30,7 +31,7 @@ import {
 } from './marcCatalog.js';
 import { performFamilySearchNodeHttp } from './nodeHttp.js';
 import { detectFamilySearchChallenge } from './rateLimitAndBinary.js';
-import { buildCatalogSearchQuery, buildSearchQueryParams, resolveCatalogFilmNumbers } from './searchQuery.js';
+import { buildSearchQueryParams } from './searchQuery.js';
 import { assertInteractiveHuman, saveSession } from './session.js';
 import {
   FAMILYSEARCH_ENDPOINTS,
@@ -515,49 +516,7 @@ async function fetchFamilySearchJson(options: {
   }
 }
 
-export function buildCatalogRequestUrl(params: FsCatalogParams, env: FamilySearchEnv): string {
-  const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
-  if (params.wiki) {
-    const films = resolveCatalogFilmNumbers(params);
-    const srsearch = [
-      params.query,
-      params.title,
-      params.subject,
-      params.place,
-      params.surname,
-      params.author,
-      ...films,
-    ]
-      .filter((v): v is string => Boolean(v?.trim()))
-      .join(' ')
-      .trim();
-    const qs = new URLSearchParams({
-      action: 'query',
-      list: 'search',
-      srsearch,
-      srlimit: String(params.limit),
-      format: 'json',
-    });
-    if (params.offset !== undefined && params.offset > 0) {
-      qs.set('sroffset', String(params.offset));
-    }
-    return `${webOrigin}/en/wiki/api.php?${qs.toString()}`;
-  }
-  const qs = new URLSearchParams({ count: String(params.limit) });
-  if (params.offset !== undefined && params.offset > 0) {
-    qs.set('offset', String(params.offset));
-  }
-  const queryExpr = buildCatalogSearchQuery(params);
-  if (queryExpr) {
-    qs.set('query', queryExpr);
-  }
-  return `${webOrigin}/service/search/catalog/v2/search?${qs.toString()}`;
-}
-
-export function buildCatalogItemRequestUrl(catalogId: string, env: FamilySearchEnv): string {
-  const safeId = parseCatalogIdTarget(catalogId);
-  return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/service/search/catalog/item/${encodeURIComponent(safeId)}`;
-}
+export { buildCatalogItemRequestUrl, buildCatalogRequestUrl };
 
 export async function runPublicCatalogFetch(
   params: FsCatalogParams,
