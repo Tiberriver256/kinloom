@@ -316,4 +316,19 @@ describe('createHttpWeeklyDigestClient', () => {
       code: 'INVALID_API_RESPONSE',
     });
   });
+
+  it('rejects top-level JSON array responses with INVALID_API_RESPONSE instead of parsing as objects', async () => {
+    const arrayFetch: typeof fetch = vi.fn(async () => jsonResponse([{ ok: true, enabled: true }]));
+    const client = createHttpWeeklyDigestClient({ fetchImpl: arrayFetch });
+
+    await expect(client.getPreview()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(client.getDiagnostics()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(client.getRuns()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(client.sendTest()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(client.sendNow()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(client.getSubscription()).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE' });
+    await expect(client.setSubscription({ subscribed: true })).rejects.toMatchObject({
+      code: 'INVALID_API_RESPONSE',
+    });
+  });
 });

@@ -933,6 +933,120 @@ describe('shared/bundlePrivacy.ts', () => {
     });
     expect(audited.livingLeaks).toBe(0);
     expect(audited.publicResult.bundle.people.find((p) => p.id === 'per_sam_doe')?.full_name).toBe('Living');
+
+    // Privacy-config aware private audit vs strictly fail-closed public audit
+    const privateConfiguredBundle: ArchiveBundle = {
+      ...leakyPublic,
+      people: [
+        {
+          ...leakyPublic.people[0]!,
+          primary_place_id: null,
+        },
+      ],
+      events: [
+        {
+          ...leakyPublic.events[0]!,
+          edtf_date: '2010',
+          place_id: null,
+        },
+      ],
+      residence_spans: [],
+      narratives: [],
+    };
+    const relaxedPrivateConfig = {
+      privateModeShowsBirthDate: true,
+      stripLivingPortraits: false,
+      stripLivingResidenceSpans: true,
+    };
+
+    // (a) Private bundle with privateModeShowsBirthDate: true and stripLivingPortraits: false passes with 0 leaks
+    expect(auditBundlePrivacy(privateConfiguredBundle, 'private', relaxedPrivateConfig)).toEqual([]);
+
+    // Still fails on living residence spans when stripLivingResidenceSpans remains true (default)
+    const privateWithLivingSpan: ArchiveBundle = {
+      ...privateConfiguredBundle,
+      residence_spans: leakyPublic.residence_spans,
+    };
+    expect(auditBundlePrivacy(privateWithLivingSpan, 'private', relaxedPrivateConfig)).toEqual([
+      'private:residence_span:res_living',
+    ]);
+    expect(
+      auditBundlePrivacy(privateWithLivingSpan, 'private', {
+        ...relaxedPrivateConfig,
+        stripLivingResidenceSpans: false,
+      })
+    ).toEqual([]);
+
+    // (b) Private bundle with default fail-closed config still flags exact birthdate, portraits, media, and residence spans
+    expect(auditBundlePrivacy(privateWithLivingSpan, 'private')).toEqual([
+      'private:person:per_sam_doe:birth_edtf=1992-05-14',
+      'private:person:per_sam_doe:portrait',
+      'private:person:per_sam_doe:media_count=2',
+      'private:event:evt_living:photo_url',
+      'private:residence_span:res_living',
+      'private:media:med_living_direct',
+      'private:media:med_living_event',
+    ]);
+
+    // (c) Public bundle ALWAYS fails on exact birthdates, portraits, media, and residences regardless of private config
+    const allRelaxedConfig = {
+      privateModeShowsBirthDate: true,
+      stripLivingPortraits: false,
+      stripLivingResidenceSpans: false,
+    };
+    expect(auditBundlePrivacy(privateWithLivingSpan, 'public', allRelaxedConfig)).toEqual([
+      'public:person:per_sam_doe:full_name',
+      'public:person:per_sam_doe:birth_edtf',
+      'public:person:per_sam_doe:alt_names',
+      'public:person:per_sam_doe:portrait',
+      'public:person:per_sam_doe:media_count=2',
+      'public:event:evt_living:photo_url',
+      'public:residence_span:res_living',
+      'public:media:med_living_direct',
+      'public:media:med_living_event',
+    ]);
+
+    // Full dual compile + audit passes when siteConfig explicitly enables private living birthdate & portrait
+    const baseCfg = makeSiteConfig();
+    const relaxedSiteConfig = {
+      ...baseCfg,
+      privacy: {
+        ...baseCfg.privacy,
+        privateModeShowsBirthDate: true,
+        stripLivingPortraits: false,
+      },
+    };
+    const livingWithPortrait = makeLivingPerson({
+      birth_edtf: '1992-05-14',
+      portrait_url: '/media/sam.jpg',
+    });
+    const livingPortraitMedia = makeMedia({
+      id: 'med_sam_portrait',
+      kind: 'portrait',
+      person_id: livingWithPortrait.id,
+      file: '/media/sam.jpg',
+      caption: 'Sam portrait',
+    });
+    const relaxedAudit = compileAndAuditMergedArchive({
+      siteConfig: relaxedSiteConfig,
+      people: [makeDeceasedPerson(), livingWithPortrait],
+      places: [makePlace()],
+      events: [makeEvent()],
+      sources: [makeSource()],
+      kinship: [],
+      media: [makeMedia(), livingPortraitMedia],
+      narratives: [makeNarrative()],
+    });
+    expect(relaxedAudit.livingLeaks).toBe(0);
+    expect(
+      relaxedAudit.privateResult.bundle.people.find((p) => p.id === livingWithPortrait.id)?.birth_edtf
+    ).toBe('1992-05-14');
+    expect(
+      relaxedAudit.publicResult.bundle.people.find((p) => p.id === livingWithPortrait.id)?.birth_edtf
+    ).toBe('');
+    expect(
+      relaxedAudit.publicResult.bundle.people.find((p) => p.id === livingWithPortrait.id)?.portrait_url
+    ).toBeNull();
   });
 });
 

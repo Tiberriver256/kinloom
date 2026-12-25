@@ -972,4 +972,111 @@ plugins:
     expect(result.readingRoutesWritten).toBe(0);
     expect(await exists(path.join(distDir, 'evidence', 'src_living_media', 'index.html'))).toBe(false);
   });
+
+  it('skips reading documents linked to living media items in YAML mode using raw media', async () => {
+    const dir = await makeTempDir('kinloom-prerender-yaml-media-reading-');
+    const { dataDir, distDir, configPath } = await writeEmptyDataDir(dir);
+    await writeFile(
+      path.join(dataDir, 'people.yaml'),
+      serializePeopleYaml([
+        {
+          id: 'p_sidney_living',
+          slug: 'sidney-living',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          birth_edtf: '1991',
+          death_edtf: '',
+          is_living: true,
+          portrait_url: null,
+          sex: 'U',
+          lineage_group: 'descendant',
+          alt_names: [],
+        },
+        {
+          id: 'p_alex_deceased',
+          slug: 'alex-garcia',
+          full_name: 'Alex Garcia',
+          given_name: 'Alex',
+          surname: 'Garcia',
+          birth_edtf: '1880',
+          death_edtf: '1950',
+          is_living: false,
+          portrait_url: null,
+          sex: 'M',
+          lineage_group: 'ancestor',
+          alt_names: [],
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(
+      path.join(dataDir, 'sources.yaml'),
+      serializeSourcesYaml([
+        { id: 'src_living_yaml_media', source_type: 'other', citation: 'Private record' },
+        { id: 'src_deceased_yaml', source_type: 'other', citation: 'Historical ledger' },
+      ]),
+      'utf8'
+    );
+    await writeFile(
+      path.join(dataDir, 'media.yaml'),
+      serializeMediaYaml([
+        {
+          id: 'med_living_yaml_src',
+          kind: 'document_scan',
+          person_id: 'p_sidney_living',
+          source_id: 'src_living_yaml_media',
+          file: '/media/private-yaml-scan.jpg',
+          caption: 'Private YAML scan',
+        },
+        {
+          id: 'med_deceased_yaml_src',
+          kind: 'document_scan',
+          person_id: 'p_alex_deceased',
+          source_id: 'src_deceased_yaml',
+          file: '/media/historical-ledger.jpg',
+          caption: 'Historical ledger scan',
+        },
+      ]),
+      'utf8'
+    );
+    await mkdir(path.join(distDir, 'data'), { recursive: true });
+    await writeFile(
+      path.join(distDir, 'data', 'readings.json'),
+      JSON.stringify({
+        version: 1,
+        documents: {
+          src_living_yaml_media: {
+            source_id: 'src_living_yaml_media',
+            title: 'Benign Record Title',
+            author: 'Clerk',
+            provenance: 'Archive',
+            pages: [{ page: 1, label: 'Page 1', file: 'p1.txt', text: 'Neutral text.' }],
+          },
+          src_deceased_yaml: {
+            source_id: 'src_deceased_yaml',
+            title: 'Historical Ledger',
+            author: 'Archivist',
+            provenance: 'County Archive',
+            pages: [{ page: 1, label: 'Page 1', file: 'p2.txt', text: 'Historical entry.' }],
+          },
+        },
+        event_page_map: {},
+      }),
+      'utf8'
+    );
+
+    const result = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      referenceYear: 2026,
+      rasterizeSvg: async () => TINY_PNG,
+    });
+    expect(result.source).toBe('yaml');
+    expect(result.readingRoutesWritten).toBe(1);
+    expect(await exists(path.join(distDir, 'evidence', 'src_living_yaml_media', 'index.html'))).toBe(false);
+    expect(await exists(path.join(distDir, 'evidence', 'src_deceased_yaml', 'index.html'))).toBe(true);
+  });
 });

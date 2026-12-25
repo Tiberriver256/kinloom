@@ -7,7 +7,6 @@ import type {
 } from '@kinloom/core';
 import { computeStopsBounds, parseTimeYearParam } from '@kinloom/core';
 import type { Feature, FeatureCollection } from 'geojson';
-import { KINLOOM_COLOR_TOKENS } from '../../lib/tokens.js';
 
 export const SOURCE_ID = 'kinloom-migration';
 export const STOP_LAYER_ID = 'migration-stops';
@@ -242,12 +241,13 @@ export function buildFamilyOverlay(input: {
       Number.isFinite(minStopLng) && Number.isFinite(maxStopLng)
         ? resolveStopLabelAnchor(normalizeLongitude(stop.place.lng), minStopLng, maxStopLng)
         : 'left';
+    const stageColor = input.stageColors.get(stop.lineageStage);
     features.push({
       type: 'Feature',
       properties: {
         kind: 'stop',
         id: stop.id,
-        color: input.stageColors.get(stop.lineageStage) ?? KINLOOM_COLOR_TOKENS.archivalIndigo,
+        ...(stageColor !== undefined ? { color: stageColor } : {}),
         label: `${stop.year} · ${stop.place.name}`,
         labelAnchor,
         selected: stop.id === input.selectedStopId,

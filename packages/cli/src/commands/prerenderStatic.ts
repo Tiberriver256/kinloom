@@ -496,6 +496,8 @@ interface LoadedPublicEntities {
   readonly events: readonly RawEvent[];
   readonly narratives: readonly Narrative[];
   readonly media: readonly MediaItem[];
+  /** Raw media list in YAML mode (and compiled bundle media in bundle mode) for fail-closed living-link redaction. */
+  readonly privacyMedia: readonly MediaItem[];
 }
 
 async function loadPublicArchiveEntities(params: {
@@ -531,6 +533,7 @@ async function loadPublicArchiveEntities(params: {
       events: bundle.events,
       narratives: bundle.narratives ?? [],
       media: bundle.media ?? [],
+      privacyMedia: bundle.media ?? [],
     };
   }
 
@@ -572,6 +575,7 @@ async function loadPublicArchiveEntities(params: {
     events: rawArchive.events,
     narratives: rawArchive.narratives,
     media: compiled.bundle.media ?? [],
+    privacyMedia: rawArchive.media,
   };
 }
 
@@ -1046,7 +1050,7 @@ export async function runPrerenderStaticCommand(
   const referenceYear =
     options.referenceYear ?? siteConfig.privacy.referenceYear ?? new Date().getUTCFullYear();
 
-  const { source, people, privacyPeople, places, events, narratives, media } =
+  const { source, people, privacyPeople, places, events, narratives, media, privacyMedia } =
     await loadPublicArchiveEntities({
       cwd,
       distDir,
@@ -1387,15 +1391,17 @@ export async function runPrerenderStaticCommand(
       addLivingMediaVariants(url);
     }
   }
-  for (const item of media) {
+  for (const item of privacyMedia) {
     const personIds = getMediaPersonIds(item);
     if (personIds.some((pid) => livingPersonIds.has(pid))) {
       addLivingMediaVariants(item.file);
       addLivingMediaVariants(item.thumb_file);
       addLivingMediaVariants(item.poster_url);
-      continue;
     }
-    if (item.kind !== 'portrait') {
+  }
+  for (const item of media) {
+    const personIds = getMediaPersonIds(item);
+    if (personIds.some((pid) => livingPersonIds.has(pid)) || item.kind !== 'portrait') {
       continue;
     }
     for (const pid of personIds) {
@@ -2040,7 +2046,7 @@ export async function runPrerenderStaticCommand(
 
       const mappedEventIds = new Set<string>();
       for (const [eventId, sourcePages] of Object.entries(readingsBundle.event_page_map)) {
-        if (sourcePages && Object.prototype.hasOwnProperty.call(sourcePages, doc.source_id)) {
+        if (sourcePages && Object.hasOwn(sourcePages, doc.source_id)) {
           mappedEventIds.add(eventId);
         }
       }
@@ -2052,7 +2058,7 @@ export async function runPrerenderStaticCommand(
           citesSource && ev.participants.some((participant) => livingPersonIds.has(participant.person_id))
         );
       });
-      const linkedToLivingMedia = media.some((item) => {
+      const linkedToLivingMedia = privacyMedia.some((item) => {
         if (item.source_id !== doc.source_id) {
           return false;
         }

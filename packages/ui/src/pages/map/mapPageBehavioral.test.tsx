@@ -3,7 +3,7 @@ import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig, MigrationStop
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type React from 'react';
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -166,9 +166,11 @@ vi.mock('@openhistoricalmap/maplibre-gl-dates', () => ({
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import { OFFLINE_BASEMAP_LAYER_IDS } from '../../lib/mapOfflineBasemap.js';
+import { KINLOOM_COLOR_TOKENS, KINLOOM_DARK_COLOR_TOKENS } from '../../lib/tokens.js';
 import { MapPage } from '../MapPage.js';
 import { MapEmptyCanvasOverlay, MapErrorShell, MapLoadingShell } from './MapStatusShells.js';
 import { OPTICAL_PLAY_ICON_PATH } from './MapStopDrawerAndDock.js';
+import { MapStopPopoverCard } from './MapStopPopoverCard.js';
 import { MapToolbar } from './MapToolbar.js';
 import { applyMapThemeToLayers, computeSafeFitPadding, syncFamilyOverlay } from './mapLibreLayers.js';
 import {
@@ -176,6 +178,7 @@ import {
   buildMapSearchParams,
   parseMapSearchParams,
   routeArc,
+  STOP_LAYER_ID,
 } from './mapOverlayData.js';
 
 declare global {
@@ -1357,5 +1360,250 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
     await flushUi();
 
     expect(mapInst?.fitBoundsCalls).toBe(initialFitCount);
+  });
+
+  it('hit-tests map stops with a padded WCAG bbox, picks the nearest projected stop, and clears on miss', () => {
+    const origInnerWidth = window.innerWidth;
+    const origMatchMedia = window.matchMedia;
+    const setPointerEnv = (width: number, coarse: boolean): void => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: vi.fn((query: string) => ({
+          matches: query === '(pointer: coarse)' ? coarse : false,
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })),
+      });
+    };
+
+    try {
+      const createStubMap = (options: {
+        readonly hits: Array<{
+          readonly properties?: Record<string, unknown>;
+          readonly geometry?: { readonly type: string; readonly coordinates?: readonly number[] };
+        }>;
+        readonly project?: ((lngLat: [number, number]) => { x: number; y: number }) | undefined;
+      }) => {
+        const addedLayers: Array<{ id?: string; paint?: Record<string, unknown> }> = [];
+        const queries: Array<unknown> = [];
+        let clickHandler: ((ev: { point: { x: number; y: number } }) => void) | undefined;
+        let currentHits = options.hits;
+        const stub = {
+          getSource: () => undefined,
+          addSource: () => {},
+          addLayer: (spec: { id?: string; paint?: Record<string, unknown> }) => {
+            addedLayers.push(spec);
+          },
+          getLayer: (id: string) => (id === STOP_LAYER_ID ? { id } : undefined),
+          getCanvas: () => ({ style: { cursor: '' } }),
+          on: (event: string, arg2: unknown) => {
+            if (event === 'click' && typeof arg2 === 'function') {
+              clickHandler = arg2 as (ev: { point: { x: number; y: number } }) => void;
+            }
+          },
+          queryRenderedFeatures: (geometry: unknown) => {
+            queries.push(geometry);
+            return currentHits;
+          },
+          ...(options.project ? { project: options.project } : {}),
+        } as unknown as MapLibreMap;
+        return {
+          stub,
+          addedLayers,
+          queries,
+          setHits: (next: typeof options.hits) => {
+            currentHits = next;
+          },
+          click: (x: number, y: number) => clickHandler?.({ point: { x, y } }),
+        };
+      };
+
+      const emptyCollection = { type: 'FeatureCollection' as const, features: [] };
+
+      // 1. Desktop fine pointer: hitRadius = 12 (24x24px) + nearest-stop tie-breaking
+      setPointerEnv(1280, false);
+      const desktopSelected: Array<string | null> = [];
+      const desktopMap = createStubMap({
+        hits: [
+          { properties: { id: 99 }, geometry: { type: 'Point', coordinates: [-100, 40] } },
+          { properties: { id: 'stop-far' }, geometry: { type: 'Point', coordinates: [-80, 40] } },
+          { properties: { id: 'stop-near' }, geometry: { type: 'Point', coordinates: [-82, 41] } },
+        ],
+        project: ([lng]) => (lng === -80 ? { x: 110, y: 200 } : { x: 102, y: 201 }),
+      });
+      syncFamilyOverlay(desktopMap.stub, emptyCollection, (id) => desktopSelected.push(id), false);
+      const desktopStopLayer = desktopMap.addedLayers.find((l) => l.id === STOP_LAYER_ID);
+      expect(desktopStopLayer?.paint?.['circle-radius']).toEqual([
+        'case',
+        ['==', ['get', 'selected'], true],
+        9,
+        5,
+      ]);
+      expect(desktopStopLayer?.paint?.['circle-stroke-width']).toBe(1.5);
+
+      desktopMap.click(100, 200);
+      expect(desktopMap.queries[0]).toEqual([
+        [88, 188],
+        [112, 212],
+      ]);
+      expect(desktopSelected).toEqual(['stop-near']);
+
+      // Click miss clears selection to null
+      desktopMap.setHits([]);
+      desktopMap.click(300, 300);
+      expect(desktopSelected).toEqual(['stop-near', null]);
+
+      // Non-Point geometries fall back to first feature
+      desktopMap.setHits([
+        { properties: { id: 'stop-fallback' }, geometry: { type: 'LineString', coordinates: [] } },
+        { properties: { id: 'stop-second' }, geometry: { type: 'LineString', coordinates: [] } },
+      ]);
+      desktopMap.click(100, 200);
+      expect(desktopSelected.at(-1)).toBe('stop-fallback');
+
+      // 2. Coarse pointer / mobile viewport: hitRadius = 22 (44x44px) and 6/10px stop radius
+      setPointerEnv(390, true);
+      const mobileSelected: Array<string | null> = [];
+      const mobileMap = createStubMap({
+        hits: [
+          { properties: { id: 'stop-first' }, geometry: { type: 'Point', coordinates: [-157.8, 21.3] } },
+          { properties: { id: 'stop-second' }, geometry: { type: 'Point', coordinates: [-122.4, 37.7] } },
+        ],
+        // Intentionally omit map.project to verify fallback to first feature in minimal mocks
+      });
+      syncFamilyOverlay(mobileMap.stub, emptyCollection, (id) => mobileSelected.push(id), true);
+      const mobileStopLayer = mobileMap.addedLayers.find((l) => l.id === STOP_LAYER_ID);
+      expect(mobileStopLayer?.paint?.['circle-radius']).toEqual([
+        'case',
+        ['==', ['get', 'selected'], true],
+        10,
+        6,
+      ]);
+      expect(mobileStopLayer?.paint?.['circle-stroke-width']).toBe(1.75);
+
+      mobileMap.click(100, 200);
+      expect(mobileMap.queries[0]).toEqual([
+        [78, 178],
+        [122, 222],
+      ]);
+      expect(mobileSelected).toEqual(['stop-first']);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
+      Object.defineProperty(window, 'matchMedia', { configurable: true, value: origMatchMedia });
+    }
+  });
+
+  it('never falls back to light archivalIndigo for unmapped lineageStage in dark mode overlay or popover card', () => {
+    const unmappedStop: MigrationStop = {
+      id: 'stop-pacific',
+      eventId: 'evt-pacific',
+      year: 1888,
+      displayDate: '1888',
+      title: 'Arrived in Pacific harbor',
+      lineageStage: 'unmapped-pacific',
+      place: {
+        id: 'pl-pacific',
+        slug: 'pacific-harbor',
+        name: 'Pacific Harbor',
+        full_name: 'Pacific Harbor, Territory',
+        place_type: 'town',
+        parent_id: null,
+        lat: 21.31,
+        lng: -157.86,
+      },
+      personNames: ['Sidney Jones'],
+      personSlugs: ['sidney-jones'],
+    };
+    const mappedStop: MigrationStop = {
+      ...unmappedStop,
+      id: 'stop-seaboard',
+      eventId: 'evt-seaboard',
+      year: 1860,
+      displayDate: '1860',
+      lineageStage: 'seaboard',
+    };
+    const darkStageColors = new Map([['seaboard', KINLOOM_DARK_COLOR_TOKENS.verdigrisSage]]);
+    const overlay = buildFamilyOverlay({
+      stops: [mappedStop, unmappedStop],
+      visibleStops: [mappedStop, unmappedStop],
+      segments: [],
+      allSegments: [],
+      stepIndex: -1,
+      selectedStopId: unmappedStop.id,
+      personFilter: 'all',
+      stageColors: darkStageColors,
+    });
+
+    const unmappedFeature = overlay.features.find(
+      (f) => (f.properties as { id?: string } | null)?.id === 'stop-pacific'
+    );
+    const mappedFeature = overlay.features.find(
+      (f) => (f.properties as { id?: string } | null)?.id === 'stop-seaboard'
+    );
+    expect(unmappedFeature?.properties).not.toHaveProperty('color');
+    expect((mappedFeature?.properties as { color?: string } | null)?.color).toBe(
+      KINLOOM_DARK_COLOR_TOKENS.verdigrisSage
+    );
+
+    // Dark-mode MapLibre layers coalesce missing color property to dark stopDefault (parchmentHeading)
+    const painted: Array<[string, string, unknown]> = [];
+    const addedLayers: Array<{ id?: string; paint?: Record<string, unknown> }> = [];
+    const darkMapStub = {
+      getSource: () => undefined,
+      addSource: () => {},
+      addLayer: (spec: { id?: string; paint?: Record<string, unknown> }) => {
+        addedLayers.push(spec);
+      },
+      getLayer: (id: string) => (id === STOP_LAYER_ID ? { id } : undefined),
+      getStyle: () => ({ layers: [] }),
+      getCanvas: () => ({ style: { cursor: '' } }),
+      on: () => {},
+      setPaintProperty: (id: string, prop: string, val: unknown) => {
+        painted.push([id, prop, val]);
+      },
+    } as unknown as MapLibreMap;
+
+    syncFamilyOverlay(darkMapStub, overlay, () => {}, true);
+    const stopLayer = addedLayers.find((l) => l.id === STOP_LAYER_ID);
+    expect(stopLayer?.paint?.['circle-color']).toEqual([
+      'coalesce',
+      ['get', 'color'],
+      KINLOOM_DARK_COLOR_TOKENS.parchmentHeading,
+    ]);
+
+    applyMapThemeToLayers(darkMapStub, true);
+    expect(painted).toContainEqual([
+      STOP_LAYER_ID,
+      'circle-color',
+      ['coalesce', ['get', 'color'], KINLOOM_DARK_COLOR_TOKENS.parchmentHeading],
+    ]);
+
+    // MapStopPopoverCard uses theme-reactive var(--surface-header) instead of archivalIndigo
+    const cardContainer = mountEl(
+      <MemoryRouter>
+        <MapStopPopoverCard
+          cardRef={createRef<HTMLDivElement>()}
+          selectedStop={unmappedStop}
+          cardSide="right"
+          drawerExpanded={false}
+          stageColorMap={darkStageColors}
+          stageLabelMap={new Map()}
+          onToggleDrawer={() => {}}
+          onCloseStop={() => {}}
+        />
+      </MemoryRouter>
+    );
+    const eyebrow = cardContainer.querySelector<HTMLElement>('.map-stop-eyebrow');
+    expect(eyebrow).not.toBeNull();
+    expect(eyebrow?.style.color).toBe('var(--surface-header)');
+    expect(eyebrow?.style.color.toLowerCase()).not.toContain(
+      KINLOOM_COLOR_TOKENS.archivalIndigo.toLowerCase()
+    );
   });
 });

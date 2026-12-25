@@ -111,8 +111,8 @@ export function verifyDeduplicatedArchive(input: {
     );
   }
   const privacyLeaks = [
-    ...auditBundlePrivacy(privateResult.bundle, 'private'),
-    ...auditBundlePrivacy(publicResult.bundle, 'public'),
+    ...auditBundlePrivacy(privateResult.bundle, 'private', input.config.privacy),
+    ...auditBundlePrivacy(publicResult.bundle, 'public', input.config.privacy),
   ];
   if (privacyLeaks.length > 0) {
     throw new Error(`Post-dedupe privacy verification failed: ${privacyLeaks[0]}`);

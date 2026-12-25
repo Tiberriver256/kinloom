@@ -231,6 +231,64 @@ export function getFitOptions(
   };
 }
 
+function isCoarseOrMobilePointer(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return Boolean(window.matchMedia?.('(pointer: coarse)').matches) || window.innerWidth <= 767;
+}
+
+function resolveClickCoords(
+  point: { readonly x: number; readonly y: number } | readonly [number, number]
+): readonly [number, number] {
+  if ('x' in point) {
+    return [point.x, point.y];
+  }
+  return [point[0], point[1]];
+}
+
+function readStopFeatureId(feature: { readonly properties?: unknown } | undefined): string | null {
+  const props = feature?.properties as { readonly id?: unknown } | null | undefined;
+  return typeof props?.id === 'string' ? props.id : null;
+}
+
+function selectNearestStopId(
+  map: MapLibreMap,
+  hits: ReturnType<MapLibreMap['queryRenderedFeatures']>,
+  clickX: number,
+  clickY: number
+): string | null {
+  if (hits.length === 0) {
+    return null;
+  }
+  if (hits.length === 1 || typeof map.project !== 'function') {
+    return readStopFeatureId(hits[0]);
+  }
+  let bestId: string | null = null;
+  let bestDistSq = Infinity;
+  for (const feature of hits) {
+    const id = readStopFeatureId(feature);
+    if (id === null) {
+      continue;
+    }
+    const geom = feature.geometry;
+    if (geom?.type === 'Point') {
+      const [lng, lat] = geom.coordinates;
+      if (lng !== undefined && lat !== undefined) {
+        const projected = map.project([lng, lat]);
+        const dx = projected.x - clickX;
+        const dy = projected.y - clickY;
+        const distSq = dx * dx + dy * dy;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          bestId = id;
+        }
+      }
+    }
+  }
+  return bestId ?? readStopFeatureId(hits[0]);
+}
+
 function bindStopClicks(map: MapLibreMap, onSelect: (id: string | null) => void): void {
   if (pointerBound.has(map)) {
     return;
@@ -248,10 +306,16 @@ function bindStopClicks(map: MapLibreMap, onSelect: (id: string | null) => void)
       onSelect(null);
       return;
     }
-    const hits = map.queryRenderedFeatures(event.point, { layers: [STOP_LAYER_ID] });
-    const props = hits[0]?.properties as { readonly id?: unknown } | null | undefined;
-    const raw: unknown = props?.id;
-    onSelect(typeof raw === 'string' ? raw : null);
+    const [x, y] = resolveClickCoords(event.point);
+    const hitRadius = isCoarseOrMobilePointer() ? 22 : 12;
+    const hits = map.queryRenderedFeatures(
+      [
+        [x - hitRadius, y - hitRadius],
+        [x + hitRadius, y + hitRadius],
+      ],
+      { layers: [STOP_LAYER_ID] }
+    );
+    onSelect(selectNearestStopId(map, hits, x, y));
   });
 }
 
@@ -379,15 +443,16 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
     },
   });
 
+  const isCoarse = isCoarseOrMobilePointer();
   map.addLayer({
     id: STOP_LAYER_ID,
     type: 'circle',
     source: SOURCE_ID,
     filter: ['==', ['get', 'kind'], 'stop'],
     paint: {
-      'circle-radius': ['case', ['==', ['get', 'selected'], true], 9, 5],
+      'circle-radius': ['case', ['==', ['get', 'selected'], true], isCoarse ? 10 : 9, isCoarse ? 6 : 5],
       'circle-color': ['coalesce', ['get', 'color'], palette.stopDefault],
-      'circle-stroke-width': 1.5,
+      'circle-stroke-width': isCoarse ? 1.75 : 1.5,
       'circle-stroke-color': palette.stopStroke,
     },
   });

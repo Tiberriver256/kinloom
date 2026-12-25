@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom';
 import canvasSurfaceStyles from '../../components/CanvasSurfacePrimitives.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { formatArchivalProse, formatGeographicCoordinates } from '../../lib/timeFormatting.js';
-import { KINLOOM_COLOR_TOKENS } from '../../lib/tokens.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import mapStyles from '../MapPage.module.css';
@@ -46,7 +45,7 @@ export const MapStopPopoverCard: React.FC<MapStopPopoverCardProps> = ({
         <span
           className={cx(mapStyles, 'map-stop-eyebrow')}
           style={{
-            color: stageColorMap.get(selectedStop.lineageStage) ?? KINLOOM_COLOR_TOKENS.archivalIndigo,
+            color: stageColorMap.get(selectedStop.lineageStage) ?? 'var(--surface-header)',
           }}
         >
           <span>{selectedStop.displayDate}</span>

@@ -73,7 +73,7 @@ const VALID_SUPPRESSION_REASONS = new Set<WeeklyDigestSuppressionReason>([
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function readString(obj: Record<string, unknown>, key: string, fallback = ''): string {

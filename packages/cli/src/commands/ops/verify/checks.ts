@@ -428,8 +428,8 @@ export function runDualCompileCheckWithArtifacts(
     }
   }
 
-  const privateLivingLeaks = auditBundlePrivacy(privateResult.bundle, 'private');
-  const publicLivingLeaks = auditBundlePrivacy(publicResult.bundle, 'public');
+  const privateLivingLeaks = auditBundlePrivacy(privateResult.bundle, 'private', archive.siteConfig.privacy);
+  const publicLivingLeaks = auditBundlePrivacy(publicResult.bundle, 'public', archive.siteConfig.privacy);
   const duplicateResidenceSpans = [
     ...findDuplicateResidenceSpans(privateResult.bundle, 'private'),
     ...findDuplicateResidenceSpans(publicResult.bundle, 'public'),
