@@ -65,6 +65,7 @@ afterEach(() => {
     cleanups.pop()?.();
   }
   document.documentElement.style.scrollPaddingTop = '';
+  document.documentElement.style.removeProperty('--sticky-subbar-height');
 });
 
 describe('TimePage mobile scrubber non-occlusion, density ridgeline, blurbs, and year/count spacing (#63)', () => {
@@ -211,8 +212,12 @@ describe('TimePage mobile scrubber non-occlusion, density ridgeline, blurbs, and
     expect(container.textContent).toContain('Washington, D.C.');
     expect(container.textContent).not.toContain('D.C..');
 
-    // Focus Not Obscured scroll padding set on root element
-    expect(document.documentElement.style.scrollPaddingTop).toBe('calc(var(--topbar-height) + 64px)');
+    // Focus Not Obscured scroll padding is driven by base.css + --sticky-subbar-height (no inline override)
+    const baseCss = readFileSync(resolve(UI_SRC, 'styles/base.css'), 'utf8');
+    expect(baseCss).toContain(
+      'scroll-padding-top: calc(var(--topbar-height, 58px) + var(--sticky-subbar-height, 0px) + 12px);'
+    );
+    expect(document.documentElement.style.scrollPaddingTop).toBe('');
 
     // Concise H1 avoids repeating the archive family name already shown in the topbar
     const h1 = container.querySelector('h1');
