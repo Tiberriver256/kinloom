@@ -4,32 +4,12 @@ import { cx } from '../lib/cx.js';
 import controlStyles from '../styles/Controls.module.css';
 import { ArchivalImage, resolveAssetUrl } from './Atoms.js';
 import mediaGalleryStyles from './MediaGallery.module.css';
+import { MediaDownloadIcon } from './MediaTransportIcons.js';
 import { buildMediaDownloadHref, sanitizeAudioFilenameStem } from './mediaDownload.js';
-import audioPluginStyles from './mediaDownload.module.css';
 
 export function supportsInlinePdfViewer(): boolean {
   return !(typeof navigator !== 'undefined' && navigator.pdfViewerEnabled === false);
 }
-
-const PdfDownloadIcon: React.FC = () => (
-  <svg
-    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
-    width="14"
-    height="14"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.75"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-    focusable="false"
-  >
-    <path d="M8 2.5v7.5" />
-    <path d="M4.75 7.25 8 10.5l3.25-3.25" />
-    <path d="M2.75 13h10.5" />
-  </svg>
-);
 
 export interface ArchivalPdfViewerProps {
   readonly media: MediaItem;
@@ -63,7 +43,7 @@ const PdfActionLinks: React.FC<{
         className={cx(controlStyles, 'cta-btn-secondary')}
         data-testid="media-player-pdf-download-link"
       >
-        <PdfDownloadIcon />
+        <MediaDownloadIcon />
         <span>Download PDF</span>
       </a>
     )}

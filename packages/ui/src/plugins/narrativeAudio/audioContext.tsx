@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useInRouterContext, useLocation } from 'react-router-dom';
+import mediaTransportStyles from '../../components/mediaDownload.module.css';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import {
   type ActiveNarrativeAudioTrack,
@@ -15,7 +16,6 @@ import {
 } from '../../context/NarrativeAudioContext.js';
 import { buildSafeMediaSessionArtwork, useMediaSession } from '../../hooks/useMediaSession.js';
 import { cx } from '../../lib/cx.js';
-import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import { parseNarrativeAudioDeepLink, resolveNarrativeAudioTrackFromBundle } from './narrativeAudioShare.js';
 
 export type {
@@ -367,7 +367,7 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
           ref={audioRef}
           src={activeTrack?.src}
           preload="metadata"
-          className={cx(audioPluginStyles, 'narrative-audio-hidden-el')}
+          className={cx(mediaTransportStyles, 'narrative-audio-hidden-el')}
           aria-hidden="true"
           onTimeUpdate={(event) => {
             updateCurrentTime(event.currentTarget.currentTime);
