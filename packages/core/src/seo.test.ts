@@ -364,7 +364,7 @@ describe('buildSitemapXml', () => {
       includePodcastRoute: true,
     });
     expect(withDefaultRoutes).toContain('<url><loc>https://archive.example.com/podcast</loc></url>');
-    expect(withDefaultRoutes.match(/https:\/\/archive\.example\.com\/podcast/g)).toHaveLength(1);
+    expect(withDefaultRoutes.split('https://archive.example.com/podcast').length - 1).toBe(1);
 
     const withCustomRoutes = buildSitemapXml({
       canonicalOrigin: 'https://archive.example.com',
@@ -372,14 +372,14 @@ describe('buildSitemapXml', () => {
       includePodcastRoute: true,
     });
     expect(withCustomRoutes).toContain('<url><loc>https://archive.example.com/podcast</loc></url>');
-    expect(withCustomRoutes.match(/https:\/\/archive\.example\.com\/podcast/g)).toHaveLength(1);
+    expect(withCustomRoutes.split('https://archive.example.com/podcast').length - 1).toBe(1);
 
     const withDuplicateRoute = buildSitemapXml({
       canonicalOrigin: 'https://archive.example.com',
       publicRoutes: ['/', '/podcast', '/stories'],
       includePodcastRoute: true,
     });
-    expect(withDuplicateRoute.match(/https:\/\/archive\.example\.com\/podcast/g)).toHaveLength(1);
+    expect(withDuplicateRoute.split('https://archive.example.com/podcast').length - 1).toBe(1);
 
     const withDisabledFlag = buildSitemapXml({
       canonicalOrigin: 'https://archive.example.com',
