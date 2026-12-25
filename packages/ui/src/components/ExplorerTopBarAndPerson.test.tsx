@@ -1488,7 +1488,6 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       resolveSharePageContext('page', '/person/sidney-jones', '?tab=timeline', peopleBySlug, placesBySlug)
     ).toEqual({
       targetPath: '/person/sidney-jones?tab=timeline',
-      pageTitle: 'Sidney Jones',
       shareKind: 'person',
       isLiving: true,
     });
@@ -1524,11 +1523,13 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     });
     expect(resolveSharePageContext('page', '/tree', '', peopleBySlug, placesBySlug)).toEqual({
       targetPath: '/tree',
+      pageTitle: 'Family Tree',
       shareKind: 'tree',
       isLiving: false,
     });
     expect(resolveSharePageContext('page', '/map', '', peopleBySlug, placesBySlug)).toEqual({
       targetPath: '/map',
+      pageTitle: 'Migration Map',
       shareKind: 'map',
       isLiving: false,
     });

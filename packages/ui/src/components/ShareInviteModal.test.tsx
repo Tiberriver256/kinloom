@@ -2154,6 +2154,18 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         allowReadingVerb: false,
       },
       {
+        kind: 'time',
+        expectedTitle: 'Share historical snapshot',
+        expectedPublicAction: 'explore this historical snapshot',
+        allowReadingVerb: false,
+      },
+      {
+        kind: 'evidence',
+        expectedTitle: 'Share evidence & sources',
+        expectedPublicAction: 'inspect this evidence registry',
+        allowReadingVerb: false,
+      },
+      {
         kind: 'book',
         expectedTitle: 'Share family book',
         expectedPublicAction: 'read this family book',
