@@ -1578,8 +1578,15 @@ describe('scripts/check-docs.mjs', () => {
       ].join('\n'),
       'docs/developers/core-sdk-reference.md':
         'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`, `resolveSeoCanonicalOrigin`.',
-      'docs/admin/operations.md':
-        'JSON fields: `htmlFilesWritten`, `storyRoutesWritten`, `recipeRoutesWritten`, `sitemapWritten`, `robotsWritten`.',
+      'docs/admin/operations.md': [
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `htmlFilesWritten` | `number` | Total HTML shells. |',
+        '| `storyRoutesWritten` | `number` | Story routes. |',
+        '| `recipeRoutesWritten` | `number` | Recipe routes. |',
+        '| `sitemapWritten` | `boolean` | Sitemap written. |',
+        '| `robotsWritten` | `boolean` | Robots written. |',
+      ].join('\n'),
     });
 
     expect(collectSeoRuntimeExports(repoDir)).toEqual([
@@ -1597,7 +1604,7 @@ describe('scripts/check-docs.mjs', () => {
     expect(checkDocInventoryParity(repoDir)).toEqual([]);
   });
 
-  it('flags missing SEO runtime exports and omitted prerender-static --json counters', () => {
+  it('flags missing SEO runtime exports and omitted prerender-static --json table rows (even if mentioned in prose)', () => {
     const repoDir = createTempRepo({
       'packages/core/src/seo.ts': [
         'export const DEFAULT_PUBLIC_SITEMAP_ROUTES = ["/"];',
@@ -1613,7 +1620,14 @@ describe('scripts/check-docs.mjs', () => {
         '}',
       ].join('\n'),
       'docs/developers/core-sdk-reference.md': 'SEO: `DEFAULT_PUBLIC_SITEMAP_ROUTES`, `buildSitemapXml`.',
-      'docs/admin/operations.md': 'JSON fields: `storyRoutesWritten`, `sitemapWritten`.',
+      'docs/admin/operations.md': [
+        'Prose mentions `recipeRoutesWritten` and `robotsWritten`, but the table omits them.',
+        '',
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `storyRoutesWritten` | `number` | Story routes. |',
+        '| `sitemapWritten` | `boolean` | Sitemap written. |',
+      ].join('\n'),
     });
 
     const violations = checkDocInventoryParity(repoDir);
@@ -1630,14 +1644,14 @@ describe('scripts/check-docs.mjs', () => {
         file: 'docs/admin/operations.md',
         line: 1,
         message:
-          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'recipeRoutesWritten' in its result table (packages/cli/src/commands/prerenderStatic.ts).",
       },
       {
         rule: 'missing-prerender-json-key-doc',
         file: 'docs/admin/operations.md',
         line: 1,
         message:
-          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' (packages/cli/src/commands/prerenderStatic.ts).",
+          "Core doc 'docs/admin/operations.md' does not document kinloom prerender-static --json field 'robotsWritten' in its result table (packages/cli/src/commands/prerenderStatic.ts).",
       },
     ]);
 
@@ -1659,11 +1673,14 @@ describe('scripts/check-docs.mjs', () => {
     expect(seoExports).toContain('DEFAULT_PUBLIC_SITEMAP_ROUTES');
     expect(seoExports).toContain('buildRouteJsonLd');
     expect(seoExports).toContain('buildArticleJsonLd');
-    expect(prerenderKeys.length).toBeGreaterThanOrEqual(15);
+    expect(prerenderKeys.length).toBeGreaterThanOrEqual(17);
     expect(prerenderKeys).toContain('storyRoutesWritten');
     expect(prerenderKeys).toContain('recipeRoutesWritten');
+    expect(prerenderKeys).toContain('readingRoutesWritten');
     expect(prerenderKeys).toContain('sitemapWritten');
     expect(prerenderKeys).toContain('robotsWritten');
+    expect(prerenderKeys).toContain('calendarFeedWritten');
+    expect(prerenderKeys).toContain('podcastFeedWritten');
     expect(checkDocInventoryParity(repoRoot)).toEqual([]);
   });
 

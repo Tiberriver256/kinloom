@@ -1068,6 +1068,32 @@ export function collectPrerenderStaticJsonKeys(rootDir = DEFAULT_ROOT) {
   return [...keys].toSorted();
 }
 
+function extractMarkdownTableFirstColumnKeys(content) {
+  const keys = new Set();
+  let fence = null;
+  for (const line of content.split(/\r?\n/)) {
+    if (fence) {
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fence = open;
+      continue;
+    }
+    const cells = splitMarkdownTableCells(line);
+    if (!cells || cells.length < 2 || isMarkdownTableSeparator(cells)) {
+      continue;
+    }
+    for (const token of extractInlineBacktickTokens(cells[0])) {
+      keys.add(token);
+    }
+  }
+  return keys;
+}
+
 export function checkDocInventoryParity(
   rootDir = DEFAULT_ROOT,
   {
@@ -1237,13 +1263,14 @@ export function checkDocInventoryParity(
         });
         continue;
       }
+      const tableKeys = extractMarkdownTableFirstColumnKeys(content);
       for (const fieldName of prerenderJsonKeys) {
-        if (!mentionsToken(content, fieldName)) {
+        if (!tableKeys.has(fieldName)) {
           violations.push({
             rule: 'missing-prerender-json-key-doc',
             file: relFile,
             line: 1,
-            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' (packages/cli/src/commands/prerenderStatic.ts).`,
+            message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' in its result table (packages/cli/src/commands/prerenderStatic.ts).`,
           });
         }
       }
