@@ -16,6 +16,7 @@ import {
   lookupOgPlaceEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafePlaceForOg,
   resolveSafeStoryForOg,
   sanitizeOgBranchValue,
   sanitizeOgEraValue,
@@ -276,6 +277,256 @@ describe('ogContentResolvers sanitizers and entity lookups', () => {
     };
     expect((await lookupOgPersonEntity(fallbackStore, 'per-shared'))?.id).toBe('per-shared');
     expect(fallbackGetEntityCalls).toBe(1);
+  });
+
+  it('resolveSafePlaceForOg enforces fail-closed living-place privacy, scrubs living names, and caches per head revision', async () => {
+    const repo = createInMemoryServerPorts(SITE_CONFIG).repository;
+    const livingPerson = makePersonData('per-living', 'Canary Living', {
+      is_living: true,
+      birth_edtf: '1995',
+      death_edtf: '',
+    });
+    const deceasedPerson = makePersonData('per-deceased', 'Eleanor Alder', {
+      is_living: false,
+      birth_edtf: '1850',
+      death_edtf: '1920',
+    });
+    const livingOnlyPlace = {
+      ...makePlaceData('pl-living-only', '123 Canary Lane'),
+      slug: 'canary-home',
+      summary: 'Home of Canary Living',
+    };
+    const sharedPlace = {
+      ...makePlaceData('pl-shared', 'Harbor Town'),
+      slug: 'harbor-town',
+      summary: 'Founded by Eleanor Alder; later visited by Canary Living',
+    };
+    const standalonePlace = {
+      ...makePlaceData('pl-standalone', 'Old Mill'),
+      slug: 'old-mill',
+      summary: 'Historic grist mill',
+    };
+
+    await repo.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'usr_1', author_name: 'Tester', author_type: 'human' },
+      nowIso: '2026-06-15T12:00:00Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per-living',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: livingPerson,
+          summary: 'Seed living',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per-deceased',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: deceasedPerson,
+          summary: 'Seed deceased',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-living-only',
+          slug: livingOnlyPlace.slug,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: livingOnlyPlace,
+          summary: 'Seed living-only place',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-shared',
+          slug: sharedPlace.slug,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: sharedPlace,
+          summary: 'Seed shared place',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-standalone',
+          slug: standalonePlace.slug,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: standalonePlace,
+          summary: 'Seed standalone place',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev-living',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'ev-living',
+            title: 'Residence of Canary Living',
+            scope: 'personal',
+            event_kind: 'residence_anchor',
+            edtf_date: '2024',
+            place_id: 'pl-living-only',
+            participants: [{ person_id: 'per-living', role: 'subject' }],
+            sources: [],
+          },
+          summary: 'Living event',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev-shared-dec',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'ev-shared-dec',
+            title: 'Birth of Eleanor Alder',
+            scope: 'personal',
+            event_kind: 'point_event',
+            edtf_date: '1850',
+            place_id: 'pl-shared',
+            participants: [{ person_id: 'per-deceased', role: 'subject' }],
+            sources: [],
+          },
+          summary: 'Deceased event at shared place',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'ev-shared-liv',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'ev-shared-liv',
+            title: 'Residence at Harbor Town',
+            scope: 'personal',
+            event_kind: 'residence_anchor',
+            edtf_date: '2024',
+            place_id: 'pl-shared',
+            participants: [{ person_id: 'per-living', role: 'subject' }],
+            sources: [],
+          },
+          summary: 'Living event at shared place',
+        },
+      ],
+    });
+
+    // Missing place -> missing
+    expect(
+      await resolveSafePlaceForOg({
+        idOrSlug: 'nonexistent',
+        entityStore: repo,
+        siteConfig: SITE_CONFIG,
+        referenceYear: 2026,
+      })
+    ).toEqual({ status: 'missing' });
+
+    // Living-only place -> redacted
+    expect(
+      await resolveSafePlaceForOg({
+        idOrSlug: 'canary-home',
+        entityStore: repo,
+        siteConfig: SITE_CONFIG,
+        referenceYear: 2026,
+      })
+    ).toEqual({ status: 'redacted' });
+
+    // Shared historical place -> ok with living name scrubbed from summary
+    const sharedRes = await resolveSafePlaceForOg({
+      idOrSlug: 'harbor-town',
+      entityStore: repo,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(sharedRes.status).toBe('ok');
+    if (sharedRes.status === 'ok') {
+      expect(sharedRes.place.full_name).toBe('Harbor Town');
+      expect(sharedRes.place.summary).toContain('Eleanor Alder');
+      expect(sharedRes.place.summary).not.toContain('Canary Living');
+    }
+
+    // Standalone historical place -> ok
+    const standaloneRes = await resolveSafePlaceForOg({
+      idOrSlug: 'old-mill',
+      entityStore: repo,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(standaloneRes.status).toBe('ok');
+
+    // Fail closed when getLivingPersonIds or snapshot loading is missing
+    const storeWithoutLiving: OgEntityStore = {
+      getEntity: (type, id) => repo.getEntity(type, id),
+      getEntityBySlug: (type, slug) => repo.getEntityBySlug!(type, slug),
+    };
+    expect(
+      await resolveSafePlaceForOg({
+        idOrSlug: 'old-mill',
+        entityStore: storeWithoutLiving,
+        siteConfig: SITE_CONFIG,
+        referenceYear: 2026,
+      })
+    ).toEqual({ status: 'redacted' });
+
+    const storeWithoutSnapshot: OgEntityStore = {
+      getEntity: (type, id) => repo.getEntity(type, id),
+      getEntityBySlug: (type, slug) => repo.getEntityBySlug!(type, slug),
+      getLivingPersonIds: () => repo.getLivingPersonIds(),
+    };
+    expect(
+      await resolveSafePlaceForOg({
+        idOrSlug: 'old-mill',
+        entityStore: storeWithoutSnapshot,
+        siteConfig: SITE_CONFIG,
+        referenceYear: 2026,
+      })
+    ).toEqual({ status: 'redacted' });
+
+    // Head-revision cache avoids repeated archive scans at the same head revision
+    let loadCalls = 0;
+    const cachedStore: OgEntityStore = {
+      getEntity: (type, id) => repo.getEntity(type, id),
+      getEntityBySlug: (type, slug) => repo.getEntityBySlug!(type, slug),
+      getEntitiesBatch: (keys) => repo.getEntitiesBatch!(keys),
+      getHeadRevisionId: () => repo.getHeadRevisionId(),
+      getLivingPersonIds: () => repo.getLivingPersonIds(),
+      loadActiveEntitiesByTypes: async (types) => {
+        loadCalls += 1;
+        return repo.loadActiveEntitiesByTypes!(types);
+      },
+    };
+    await resolveSafePlaceForOg({
+      idOrSlug: 'old-mill',
+      entityStore: cachedStore,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    await resolveSafePlaceForOg({
+      idOrSlug: 'harbor-town',
+      entityStore: cachedStore,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(loadCalls).toBe(1);
   });
 });
 

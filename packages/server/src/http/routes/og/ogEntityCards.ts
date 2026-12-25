@@ -23,9 +23,9 @@ import {
 } from '../../../services/ogImageHelpers.js';
 import {
   lookupOgPersonEntity,
-  lookupOgPlaceEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafePlaceForOg,
   resolveSafeStoryForOg,
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
@@ -185,7 +185,12 @@ export async function renderRecipeOgCardSvg(params: {
     : safeAttribution
       ? `Heirloom recipe from ${safeAttribution}`
       : 'Heirloom family recipe';
-  const vignetteDataUri = await resolveVignetteDataUri(resolvedRecipe.coverMediaKey, mediaStore);
+  const vignetteDataUri = await resolveVignetteDataUri(
+    resolvedRecipe.coverMediaKey,
+    mediaStore,
+    MAX_OG_VIGNETTE_BYTES,
+    repository
+  );
   const recipeMeta =
     [
       summary && safeAttribution ? `From ${safeAttribution}` : null,
@@ -219,9 +224,21 @@ export async function renderPlaceOgCardSvg(params: {
   siteConfig: KinloomSiteConfig;
   repository: OgEntityStore;
   mediaStore?: MediaStore | undefined;
+  refYear?: number | undefined;
 }): Promise<ResolvedOgCardSvg> {
-  const { id, prefetchedPlace, siteConfig, repository, mediaStore } = params;
-  const place = prefetchedPlace !== undefined ? prefetchedPlace : await lookupOgPlaceEntity(repository, id);
+  const { id, prefetchedPlace, siteConfig, repository, mediaStore, refYear } = params;
+  const place =
+    prefetchedPlace !== undefined
+      ? prefetchedPlace
+      : await (async () => {
+          const resolvedPlace = await resolveSafePlaceForOg({
+            idOrSlug: id,
+            entityStore: repository,
+            siteConfig,
+            referenceYear: refYear,
+          });
+          return resolvedPlace.status === 'ok' ? resolvedPlace.place : null;
+        })();
   if (!place) {
     return { svg: renderSiteCardSvg(siteConfig), renderSvgWithoutVignette: null };
   }
@@ -229,7 +246,12 @@ export async function renderPlaceOgCardSvg(params: {
   const placeName = place.full_name.trim() || place.name.trim() || 'Historical Place';
   const hasSummary = Boolean(place.summary?.trim());
   const subtitle = place.summary?.trim() || `${place.place_type} in ${spec.title}`;
-  const vignetteDataUri = await resolveVignetteDataUri(place.photo_url, mediaStore);
+  const vignetteDataUri = await resolveVignetteDataUri(
+    place.photo_url,
+    mediaStore,
+    MAX_OG_VIGNETTE_BYTES,
+    repository
+  );
   const baseCardOptions = {
     kicker: spec.title,
     title: placeName,
@@ -669,6 +691,7 @@ export async function resolveDynamicOgCardSvg(params: {
         siteConfig,
         repository,
         mediaStore,
+        refYear,
       });
     case 'person':
       return renderPersonOgCardSvg({

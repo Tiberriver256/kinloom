@@ -35,9 +35,9 @@ import {
 import { sanitizeNextPath } from '../services/authService.js';
 import {
   lookupOgPersonEntity,
-  lookupOgPlaceEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafePlaceForOg,
   resolveSafeReadingDocumentForOg,
   resolveSafeStoryForOg,
   sanitizeOgBookFormat,
@@ -961,7 +961,34 @@ export async function resolveRouteHeadTagsBlock(params: {
   if (route.kind === 'person' && route.id) {
     person = await lookupOgPersonEntity(entityStore, route.id);
   } else if (route.kind === 'place' && route.id) {
-    place = await lookupOgPlaceEntity(entityStore, route.id);
+    const resolvedPlace = await resolveSafePlaceForOg({
+      idOrSlug: route.id,
+      entityStore,
+      siteConfig,
+      referenceYear: refYear,
+    });
+    if (resolvedPlace.status === 'redacted') {
+      const genericMeta = resolveRouteOgMetadata({
+        siteConfig,
+        route: { kind: 'site' },
+      });
+      const redactedCanonicalUrl = buildCanonicalRouteUrl(canonicalOrigin, url.pathname);
+      const redactedImageUrl = toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath);
+      return renderRouteOgHeadTags({
+        metadata: { ...genericMeta, redacted: true },
+        siteName: spec.siteName,
+        canonicalUrl: redactedCanonicalUrl,
+        absoluteImageUrl: redactedImageUrl,
+        jsonLd: buildWebSiteJsonLd({
+          siteConfig,
+          canonicalUrl: redactedCanonicalUrl,
+          imageUrl: redactedImageUrl,
+        }),
+      });
+    }
+    if (resolvedPlace.status === 'ok') {
+      place = resolvedPlace.place;
+    }
   } else if (route.kind === 'tree' && route.focus) {
     focusPerson = await lookupOgPersonEntity(entityStore, route.focus);
   } else if (route.kind === 'kinship') {
@@ -984,10 +1011,38 @@ export async function resolveRouteHeadTagsBlock(params: {
       });
     }
   } else if (route.kind === 'map') {
-    [person, place] = await Promise.all([
+    const [resolvedPerson, resolvedMapPlace] = await Promise.all([
       route.person ? lookupOgPersonEntity(entityStore, route.person) : Promise.resolve(null),
-      route.place ? lookupOgPlaceEntity(entityStore, route.place) : Promise.resolve(null),
+      route.place
+        ? resolveSafePlaceForOg({
+            idOrSlug: route.place,
+            entityStore,
+            siteConfig,
+            referenceYear: refYear,
+          })
+        : Promise.resolve(null),
     ]);
+    if (resolvedMapPlace?.status === 'redacted') {
+      const genericMapMeta = resolveRouteOgMetadata({
+        siteConfig,
+        route: { kind: 'map' },
+      });
+      const redactedCanonicalUrl = buildCanonicalRouteUrl(canonicalOrigin, url.pathname);
+      const redactedImageUrl = toAbsoluteOriginUrl(canonicalOrigin, genericMapMeta.imagePath);
+      return renderRouteOgHeadTags({
+        metadata: { ...genericMapMeta, redacted: true },
+        siteName: spec.siteName,
+        canonicalUrl: redactedCanonicalUrl,
+        absoluteImageUrl: redactedImageUrl,
+        jsonLd: buildWebSiteJsonLd({
+          siteConfig,
+          canonicalUrl: redactedCanonicalUrl,
+          imageUrl: redactedImageUrl,
+        }),
+      });
+    }
+    person = resolvedPerson;
+    place = resolvedMapPlace?.status === 'ok' ? resolvedMapPlace.place : null;
   } else if (route.kind === 'evidence' && route.read) {
     const resolvedReading = await resolveSafeReadingDocumentForOg({
       sourceId: route.read,

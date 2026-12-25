@@ -125,6 +125,17 @@ export function isSafeRelativeMediaKey(key: string): boolean {
   return true;
 }
 
+export type MediaLivingCheckStore = Partial<
+  Pick<
+    EntityReadStore,
+    | 'getLivingPersonIds'
+    | 'isMediaUrlLinkedToLiving'
+    | 'isMediaUrlLinkedToLivingPerson'
+    | 'loadActiveEntitiesByTypes'
+    | 'loadActiveSnapshot'
+  >
+>;
+
 /**
  * Checks whether a canonical `/media/...` or `/sources/...` URL is linked to any effective
  * living person (via person portraits/thumbnails or media entities/events).
@@ -133,17 +144,20 @@ export function isSafeRelativeMediaKey(key: string): boolean {
  * implementations.
  */
 export async function isMediaBlobLinkedToLiving(
-  repository: EntityReadStore,
+  repository: MediaLivingCheckStore,
   mediaUrl: string
 ): Promise<boolean> {
-  if (repository.isMediaUrlLinkedToLiving) {
+  if (typeof repository.isMediaUrlLinkedToLiving === 'function') {
     return repository.isMediaUrlLinkedToLiving(mediaUrl);
+  }
+  if (typeof repository.getLivingPersonIds !== 'function') {
+    return true;
   }
   const livingPersonIds = await repository.getLivingPersonIds();
   if (livingPersonIds.size === 0) {
     return false;
   }
-  if (repository.isMediaUrlLinkedToLivingPerson) {
+  if (typeof repository.isMediaUrlLinkedToLivingPerson === 'function') {
     return repository.isMediaUrlLinkedToLivingPerson(mediaUrl, livingPersonIds);
   }
 
@@ -153,9 +167,20 @@ export async function isMediaBlobLinkedToLiving(
   }
 
   // Fallback for minimal EntityReadStore implementations without indexed media-URL lookup.
-  const snapshot = await repository.loadActiveSnapshot();
+  const snapshot =
+    typeof repository.loadActiveEntitiesByTypes === 'function'
+      ? await repository.loadActiveEntitiesByTypes(['person', 'media', 'event'])
+      : typeof repository.loadActiveSnapshot === 'function'
+        ? await repository.loadActiveSnapshot()
+        : null;
+  if (!snapshot) {
+    return true;
+  }
   const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
   for (const row of snapshot.entities) {
+    if (row.deleted_at !== null) {
+      continue;
+    }
     if (row.entity_type === 'event') {
       const parsedEv = safeParseEntityPayload('event', row.data);
       if (parsedEv.success) {
@@ -168,6 +193,9 @@ export async function isMediaBlobLinkedToLiving(
   }
 
   for (const row of snapshot.entities) {
+    if (row.deleted_at !== null) {
+      continue;
+    }
     if (row.entity_type === 'person' && livingPersonIds.has(row.entity_id)) {
       if (
         normalizeMediaReferencePath(row.data['portrait_url']) === canonicalUrl ||

@@ -841,6 +841,36 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
         }
         return null;
       },
+      async getLivingPersonIds() {
+        return new Set<string>();
+      },
+      async loadActiveEntitiesByTypes() {
+        return {
+          head_revision_id: asRevisionId(1),
+          entities: [
+            {
+              entity_type: 'person' as const,
+              entity_id: slugPerson.id,
+              slug: slugPerson.slug,
+              current_revision_id: asRevisionId(1),
+              has_primary_source: true,
+              updated_at: '2026-06-15T12:00:00Z',
+              data: slugPerson as unknown as Record<string, unknown>,
+              deleted_at: null,
+            },
+            {
+              entity_type: 'place' as const,
+              entity_id: slugPlace.id,
+              slug: slugPlace.slug,
+              current_revision_id: asRevisionId(1),
+              has_primary_source: true,
+              updated_at: '2026-06-15T12:00:00Z',
+              data: slugPlace as unknown as Record<string, unknown>,
+              deleted_at: null,
+            },
+          ],
+        };
+      },
     };
     const svgsRendered: string[] = [];
     const capturingRasterizer: OgImageRasterizer = {
@@ -5818,5 +5848,449 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       '<title>Samuel Alder is the Grandparent of Clara Alder | Alder Family Archive</title>'
     );
     expect(signedHtml).toContain('Connected via Thomas Alder');
+  });
+
+  it('redacts living-only places, scrubs living names on shared places, omits living-linked vignettes, and rejects living-only place preview keys with 403', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder Family',
+        gedcomSourceName: 'ALDER_LIVING_PLACE_TEST',
+      },
+      privacy: { referenceYear: 2026, livingCutoffYears: 101 },
+      brand: { dynamicOg: true },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    const origin = 'https://archive.example.test';
+    const validPng = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+      0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00,
+      0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+      0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ]);
+    const pngBase64 = Buffer.from(validPng).toString('base64');
+    const pngSha = await sha256Hex(validPng);
+
+    const livingCanary: RawPerson = {
+      id: 'per_canary_living',
+      slug: 'canary-living',
+      full_name: 'Canary Living',
+      given_name: 'Canary',
+      surname: 'Living',
+      alt_names: [],
+      sex: 'U',
+      birth_edtf: '1995',
+      death_edtf: '',
+      is_living: true,
+      lineage_group: 'descendant',
+      portrait_url: null,
+    };
+    const deceasedAncestor: RawPerson = {
+      id: 'per_deceased_ancestor',
+      slug: 'deceased-ancestor',
+      full_name: 'Eleanor Alder',
+      given_name: 'Eleanor',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      is_living: false,
+      lineage_group: 'ancestor',
+      portrait_url: '/media/group-with-living.png',
+      thumb_url: '/media/group-with-living-thumb.png',
+    };
+    const canaryHomePlace: Place = {
+      id: 'plc_canary_home',
+      slug: 'canary-home',
+      name: 'Canary Lane',
+      full_name: '123 Canary Lane',
+      place_type: 'homestead',
+      parent_id: null,
+      lat: 40.7128,
+      lng: -74.006,
+      summary: 'Home of Canary Living',
+      photo_url: '/media/living-home.png',
+    };
+    const namedAfterLivingPlace: Place = {
+      id: 'plc_named_living',
+      slug: 'canary-living-farm',
+      name: 'Canary Living Farm',
+      full_name: 'Canary Living Farm, Vermont',
+      place_type: 'homestead',
+      parent_id: null,
+      lat: 44.2601,
+      lng: -72.5754,
+      summary: 'Family farmstead',
+    };
+    const sharedHistoricalPlace: Place = {
+      id: 'plc_shared_harbor',
+      slug: 'shared-harbor',
+      name: 'Shared Harbor',
+      full_name: 'Shared Harbor, Maine',
+      place_type: 'town',
+      parent_id: null,
+      lat: 43.6591,
+      lng: -70.2568,
+      summary: 'Historic harbor founded by Eleanor Alder and visited by Canary Living',
+      photo_url: '/media/living-home.png',
+    };
+
+    for (const key of [
+      'media/living-home.png',
+      'media/group-with-living.png',
+      'media/group-with-living-thumb.png',
+    ]) {
+      await ports.mediaStore.put({
+        key,
+        body: new Uint8Array(validPng).buffer,
+        contentType: 'image/png',
+        sha256: pngSha,
+      });
+    }
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward', author_name: 'Steward', author_type: 'human' },
+      nowIso: '2026-06-15T12:00:00Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: livingCanary.id,
+          slug: livingCanary.slug,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(livingCanary),
+          summary: 'Seed living person',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: deceasedAncestor.id,
+          slug: deceasedAncestor.slug,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(deceasedAncestor),
+          summary: 'Seed deceased ancestor with living-linked group portrait',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: canaryHomePlace.id,
+          slug: canaryHomePlace.slug,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(canaryHomePlace),
+          summary: 'Seed living-only place',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: namedAfterLivingPlace.id,
+          slug: namedAfterLivingPlace.slug,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(namedAfterLivingPlace),
+          summary: 'Seed place containing living name',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: sharedHistoricalPlace.id,
+          slug: sharedHistoricalPlace.slug,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(sharedHistoricalPlace),
+          summary: 'Seed shared historical place',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_living_residence',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'evt_living_residence',
+            title: 'Residence of Canary Living',
+            scope: 'personal',
+            event_kind: 'residence_anchor',
+            edtf_date: '2024',
+            place_id: canaryHomePlace.id,
+            participants: [{ person_id: livingCanary.id, role: 'subject' }],
+            sources: [],
+          }),
+          summary: 'Seed living residence event',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_shared_deceased',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'evt_shared_deceased',
+            title: 'Birth of Eleanor Alder',
+            scope: 'personal',
+            event_kind: 'point_event',
+            edtf_date: '1850',
+            place_id: sharedHistoricalPlace.id,
+            participants: [{ person_id: deceasedAncestor.id, role: 'subject' }],
+            sources: [],
+          }),
+          summary: 'Seed deceased event at shared harbor',
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_shared_living',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'evt_shared_living',
+            title: 'Residence at Shared Harbor',
+            scope: 'personal',
+            event_kind: 'residence_anchor',
+            edtf_date: '2024',
+            place_id: sharedHistoricalPlace.id,
+            participants: [{ person_id: livingCanary.id, role: 'subject' }],
+            sources: [],
+          }),
+          summary: 'Seed living event at shared harbor',
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_living_home',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'med_living_home',
+            kind: 'family_photo',
+            file: '/media/living-home.png',
+            caption: 'Home exterior',
+            person_id: livingCanary.id,
+            person_ids: [livingCanary.id],
+          }),
+          summary: 'Seed living-linked place photo media',
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_group_living_portrait',
+          slug: null,
+          expected_parent_revision_id: null,
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'med_group_living_portrait',
+            kind: 'portrait',
+            file: '/media/group-with-living.png',
+            thumb_file: '/media/group-with-living-thumb.png',
+            caption: 'Group portrait',
+            person_id: deceasedAncestor.id,
+            person_ids: [deceasedAncestor.id, livingCanary.id],
+          }),
+          summary: 'Seed living-linked group portrait media',
+        },
+      ],
+    });
+
+    const capturedSvgs: string[] = [];
+    const capturingRasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg) {
+        capturedSvgs.push(svg);
+        return new Uint8Array(validPng);
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      mode: 'public',
+      siteConfig,
+      sessionSecret: 'test-session-secret-living-place-public-012345',
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: capturingRasterizer,
+      },
+    });
+
+    // 1. Local proof probes: living-only place must redact all 4 HTML and OG PNG routes
+    const placeHtml = await (await publicServer.fetch(new Request(`${origin}/place/canary-home`))).text();
+    const mapHtml = await (await publicServer.fetch(new Request(`${origin}/map?place=canary-home`))).text();
+
+    capturedSvgs.length = 0;
+    const placeOgRes = await publicServer.fetch(new Request(`${origin}/og/place/canary-home.png`));
+    const mapOgRes = await publicServer.fetch(new Request(`${origin}/og/map.png?place=canary-home`));
+    expect(placeOgRes.status).toBe(200);
+    expect(mapOgRes.status).toBe(200);
+    expect(capturedSvgs).toHaveLength(2);
+    const [placeOgSvg, mapOgSvg] = capturedSvgs;
+
+    for (const payload of [placeHtml, mapHtml, placeOgSvg, mapOgSvg]) {
+      expect(payload).not.toContain('123 Canary Lane');
+      expect(payload).not.toContain('Canary Living');
+      expect(payload).not.toContain('40.7128');
+      expect(payload).not.toContain('-74.006');
+      expect(payload).not.toContain(`data:image/png;base64,${pngBase64}`);
+    }
+    expect(placeHtml).toContain('<title>Alder Family Archive</title>');
+    expect(placeHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(placeHtml).toContain('"@type":"WebSite"');
+    expect(placeHtml).not.toContain('GeoCoordinates');
+    expect(placeHtml).not.toContain('"@type":"Place"');
+
+    expect(mapHtml).toContain('<title>Migration Map | Alder Family Archive</title>');
+    expect(mapHtml).toContain(`property="og:image" content="${origin}/og/map.png"`);
+    expect(mapHtml).not.toContain('place=canary-home');
+    expect(mapHtml).toContain('"@type":"WebSite"');
+    expect(mapHtml).not.toContain('GeoCoordinates');
+
+    expect(placeOgSvg).toContain('Alder Family Archive');
+    expect(mapOgSvg).toContain('Migration Map');
+
+    // 2. Place whose name contains a living person's name is also redacted to generic site metadata
+    const namedLivingHtml = await (
+      await publicServer.fetch(new Request(`${origin}/place/canary-living-farm`))
+    ).text();
+    expect(namedLivingHtml).toContain('<title>Alder Family Archive</title>');
+    expect(namedLivingHtml).not.toContain('Canary Living');
+    expect(namedLivingHtml).not.toContain('44.2601');
+    expect(namedLivingHtml).not.toContain('GeoCoordinates');
+
+    // 3. Shared historical place stays visible, scrubs living name from summary, and omits living-linked photo vignette
+    const sharedPlaceHtml = await (
+      await publicServer.fetch(new Request(`${origin}/place/shared-harbor`))
+    ).text();
+    expect(sharedPlaceHtml).toContain('<title>Shared Harbor, Maine | Alder Family Archive</title>');
+    expect(sharedPlaceHtml).not.toContain('Canary Living');
+    expect(sharedPlaceHtml).toContain('Eleanor Alder');
+
+    capturedSvgs.length = 0;
+    const sharedPlaceOgRes = await publicServer.fetch(new Request(`${origin}/og/place/shared-harbor.png`));
+    expect(sharedPlaceOgRes.status).toBe(200);
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).toContain('Shared Harbor, Maine');
+    expect(capturedSvgs[0]).not.toContain('Canary Living');
+    expect(capturedSvgs[0]).not.toContain('<image ');
+    expect(capturedSvgs[0]).not.toContain(`data:image/png;base64,${pngBase64}`);
+
+    // 4. Deceased person whose portrait_url / thumb_url is a living-linked group photo omits the vignette
+    capturedSvgs.length = 0;
+    const deceasedOgRes = await publicServer.fetch(
+      new Request(`${origin}/og/person/${deceasedAncestor.slug}.png`)
+    );
+    expect(deceasedOgRes.status).toBe(200);
+    expect(capturedSvgs).toHaveLength(1);
+    expect(capturedSvgs[0]).toContain('Eleanor Alder');
+    expect(capturedSvgs[0]).not.toContain('<image ');
+    expect(capturedSvgs[0]).not.toContain(`data:image/png;base64,${pngBase64}`);
+
+    // 5. resolveVignetteDataUri returns undefined without reading mediaStore when repository links blob to living person
+    let mediaStoreReads = 0;
+    const trackedMediaStore: MediaStore = {
+      adapterKind: ports.mediaStore.adapterKind,
+      head: (key) => ports.mediaStore.head(key),
+      put: (params) => ports.mediaStore.put(params),
+      async get(key) {
+        mediaStoreReads += 1;
+        return ports.mediaStore.get(key);
+      },
+    };
+    expect(
+      await resolveVignetteDataUri(
+        '/media/living-home.png',
+        trackedMediaStore,
+        MAX_OG_VIGNETTE_BYTES,
+        ports.repository
+      )
+    ).toBeUndefined();
+    expect(mediaStoreReads).toBe(0);
+
+    // 6. Private mode: POST /api/og/preview-key returns HTTP 403 for living-only places and ?og= fails closed
+    const secret = 'test-session-secret-living-place-og-0123456789';
+    await ports.repository.upsertUser({
+      email: 'viewer@archive.example.test',
+      display_name: 'Archive Viewer',
+      role: 'viewer',
+      added_by: 'bootstrap',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const viewerToken = await signSessionToken({
+      secret,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'viewer@archive.example.test',
+        display_name: 'Archive Viewer',
+        role: 'viewer',
+      },
+    });
+    const viewerCookie = `${PROD_SESSION_COOKIE_NAME}=${viewerToken}`;
+    const privateServer = createKinloomServer({
+      mode: 'private',
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: capturingRasterizer,
+      },
+      sessionSecret: secret,
+    });
+
+    const placePreviewKeyRes = await privateServer.fetch(
+      new Request(`${origin}/api/og/preview-key`, {
+        method: 'POST',
+        headers: {
+          cookie: viewerCookie,
+          origin,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ path: '/place/canary-home' }),
+      })
+    );
+    expect(placePreviewKeyRes.status).toBe(403);
+
+    const mapPreviewKeyRes = await privateServer.fetch(
+      new Request(`${origin}/api/og/preview-key`, {
+        method: 'POST',
+        headers: {
+          cookie: viewerCookie,
+          origin,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ path: '/map?place=canary-home' }),
+      })
+    );
+    expect(mapPreviewKeyRes.status).toBe(403);
+
+    // Even if a preview key was minted before the place became living-only, ?og= verification fails closed
+    const preMintedPlaceKey = await signOgPreviewKey({ kind: 'place', id: canaryHomePlace.id }, secret);
+    const privatePlaceHtml = await (
+      await privateServer.fetch(new Request(`${origin}/place/canary-home?og=${preMintedPlaceKey}`))
+    ).text();
+    expect(privatePlaceHtml).toContain('<title>Alder Family Archive</title>');
+    expect(privatePlaceHtml).not.toContain('123 Canary Lane');
+    expect(privatePlaceHtml).not.toContain('Canary Living');
+
+    const privatePlaceOgRes = await privateServer.fetch(
+      new Request(`${origin}/og/place/canary-home.png?og=${preMintedPlaceKey}`)
+    );
+    expect(privatePlaceOgRes.status).toBe(403);
   });
 });

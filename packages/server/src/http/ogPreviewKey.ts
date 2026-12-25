@@ -22,6 +22,7 @@ import { hmacSignBase64Url, hmacVerifyBase64Url } from '../crypto.js';
 import {
   type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafePlaceForOg,
   resolveSafeReadingDocumentForOg,
   resolveSafeStoryForOg,
   sanitizeOgBookFormat,
@@ -415,13 +416,25 @@ export async function resolveOgPreviewTargetForPath(params: {
     const placeParam = sanitizeOgQueryValue(searchParams?.get('place'));
     const era = sanitizeOgEraValue(searchParams?.get('era'), siteConfig);
     const year = sanitizeOgYearValue(searchParams?.get('year'));
-    const [mapPerson, mapPlace] = await Promise.all([
+    const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+    const [mapPerson, resolvedMapPlace] = await Promise.all([
       personParam ? lookupActivePersonForOg(entityStore, personParam) : Promise.resolve(null),
-      placeParam ? lookupActivePlaceForOg(entityStore, placeParam) : Promise.resolve(null),
+      placeParam
+        ? resolveSafePlaceForOg({
+            idOrSlug: placeParam,
+            entityStore,
+            siteConfig,
+            referenceYear: refYear,
+          })
+        : Promise.resolve(null),
     ]);
-    if (mapPerson && isPersonLivingForOg(mapPerson, siteConfig, clock)) {
+    if (
+      (mapPerson && isPersonLivingForOg(mapPerson, siteConfig, clock)) ||
+      resolvedMapPlace?.status === 'redacted'
+    ) {
       return { status: 'living' };
     }
+    const mapPlace = resolvedMapPlace?.status === 'ok' ? resolvedMapPlace.place : null;
     return {
       status: 'eligible',
       target: {
@@ -712,14 +725,23 @@ export async function resolveOgPreviewTargetForPath(params: {
     if (!idOrSlug) {
       return { status: 'ineligible' };
     }
-    const place = await lookupActivePlaceForOg(entityStore, idOrSlug);
-    if (!place) {
+    const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+    const resolvedPlace = await resolveSafePlaceForOg({
+      idOrSlug,
+      entityStore,
+      siteConfig,
+      referenceYear: refYear,
+    });
+    if (resolvedPlace.status === 'redacted') {
+      return { status: 'living' };
+    }
+    if (resolvedPlace.status !== 'ok') {
       return { status: 'ineligible' };
     }
     return {
       status: 'eligible',
-      target: { kind: 'place', id: place.id },
-      place,
+      target: { kind: 'place', id: resolvedPlace.place.id },
+      place: resolvedPlace.place,
     };
   }
 

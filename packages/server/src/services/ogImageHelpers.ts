@@ -1,5 +1,10 @@
 import type { AssetHandler, KinloomSiteConfig, MediaStore, StoredMediaObject } from '@kinloom/core';
-import { isSafeRelativeMediaKey, matchesMagicBytesForMime } from './mediaService.js';
+import {
+  isMediaBlobLinkedToLiving,
+  isSafeRelativeMediaKey,
+  type MediaLivingCheckStore,
+  matchesMagicBytesForMime,
+} from './mediaService.js';
 
 export const MAX_OG_VIGNETTE_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_OG_RASTERIZE_TIMEOUT_MS = 5_000;
@@ -241,21 +246,30 @@ export async function resolveFirstValidVignetteFromCandidates(
 }
 
 /**
- * Resolves a local `mediaStore` portrait or place photo as a base64 data URI.
+ * Resolves a local `mediaStore` portrait, recipe cover, or place photo as a base64 data URI.
  * Strictly blocks external URLs (SSRF prevention), validates relative keys, verifies
- * image magic bytes, restricts to resvg-decodable raster formats (JPEG/PNG), and
+ * living-person media linkage via `isMediaBlobLinkedToLiving` when `repository` is supplied,
+ * verifies image magic bytes, restricts to resvg-decodable raster formats (JPEG/PNG), and
  * enforces a 2 MiB size cap by default.
+ *
+ * Living-person privacy filter: when `repository` is supplied, evaluates raw repository state
+ * fail-closed via `isMediaBlobLinkedToLiving` before reading any bytes from `mediaStore`,
+ * returning `undefined` if the blob is linked to any living person.
  */
 export async function resolveVignetteDataUri(
   candidateUrl: string | null | undefined,
   mediaStore?: MediaStore,
-  maxBytes: number = MAX_OG_VIGNETTE_BYTES
+  maxBytes: number = MAX_OG_VIGNETTE_BYTES,
+  repository?: MediaLivingCheckStore
 ): Promise<string | undefined> {
-  if (!mediaStore) {
+  if (!mediaStore || !candidateUrl) {
     return undefined;
   }
   const candidateKeys = normalizeVignetteCandidateKeys(candidateUrl);
   if (!candidateKeys) {
+    return undefined;
+  }
+  if (repository && (await isMediaBlobLinkedToLiving(repository, candidateUrl))) {
     return undefined;
   }
   return resolveFirstValidVignetteFromCandidates([candidateKeys], mediaStore, maxBytes);

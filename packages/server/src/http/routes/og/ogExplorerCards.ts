@@ -15,8 +15,8 @@ import {
 } from '@kinloom/core';
 import {
   lookupOgPersonEntity,
-  lookupOgPlaceEntity,
   type OgEntityStore,
+  resolveSafePlaceForOg,
   resolveSafeReadingDocumentForOg,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
@@ -141,12 +141,21 @@ export async function renderMapOgCardSvg(params: {
   const placeParam = sanitizeOgQueryValue(effectiveSearchParams?.get('place'));
   const allowedEra = resolveAllowedOgEra(effectiveSearchParams?.get('era'), siteConfig);
   const yearParam = sanitizeOgYearValue(effectiveSearchParams?.get('year'));
-  const [mapPerson, mapPlace] = await Promise.all([
+  const [mapPerson, resolvedMapPlace] = await Promise.all([
     personParam ? lookupOgPersonEntity(repository, personParam) : Promise.resolve(null),
-    placeParam ? lookupOgPlaceEntity(repository, placeParam) : Promise.resolve(null),
+    placeParam
+      ? resolveSafePlaceForOg({
+          idOrSlug: placeParam,
+          entityStore: repository,
+          siteConfig,
+          referenceYear: refYear,
+        })
+      : Promise.resolve(null),
   ]);
   const personRedacted = Boolean(mapPerson && isOgPersonRedacted(mapPerson, siteConfig.privacy, refYear));
-  if (personRedacted) {
+  const placeRedacted = resolvedMapPlace?.status === 'redacted';
+  const mapPlace = resolvedMapPlace?.status === 'ok' ? resolvedMapPlace.place : null;
+  if (personRedacted || placeRedacted) {
     return renderOgCardSvg({
       kicker: spec.title,
       title: 'Migration Map',

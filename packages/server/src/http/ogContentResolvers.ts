@@ -3,12 +3,16 @@ import {
   type BookOgFormat,
   type Clock,
   type EntityReadStore,
+  extractCollectionsFromEntityRows,
   extractReadingExcerpt,
+  filterPublicIndexablePlaces,
   formatEvidenceTabLabel,
   isLivingOnlyNarrative,
   isOgPersonRedacted,
+  isPersonPubliclyIndexable,
   isSafeSameOriginRelativePath,
   type KinloomSiteConfig,
+  type NonKinshipEntityType,
   type OgReadingDocumentMetadataInput,
   type OgStoryMetadataInput,
   type Place,
@@ -165,6 +169,185 @@ export async function lookupOgPlaceEntity(
     return parseEntityPayload('place', storedRecordToEntityPayload(byId));
   }
   return null;
+}
+
+export type ResolvedSafePlaceOg =
+  | { readonly status: 'missing' }
+  | { readonly status: 'redacted' }
+  | { readonly status: 'ok'; readonly place: Place };
+
+const PLACE_PRIVACY_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'place', 'event', 'narrative'];
+const MAX_SAFE_PLACE_INDEX_ENTRIES_PER_STORE = 16;
+
+interface SafePlaceIndexEntry {
+  readonly publicPlaceIds: ReadonlySet<string>;
+  readonly effectiveLivingIds: ReadonlySet<string>;
+}
+
+interface SafePlaceIndexStoreCache {
+  headRevisionId: number;
+  entries: Map<string, SafePlaceIndexEntry>;
+}
+
+const safePlaceIndexCaches = new WeakMap<object, SafePlaceIndexStoreCache>();
+
+async function loadPublicPlaceIndexEntry(params: {
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly effectiveRefYear: number;
+}): Promise<SafePlaceIndexEntry | null> {
+  const { entityStore, siteConfig, effectiveRefYear } = params;
+  if (typeof entityStore.getLivingPersonIds !== 'function') {
+    return null;
+  }
+  if (
+    typeof entityStore.loadActiveEntitiesByTypes !== 'function' &&
+    typeof entityStore.loadActiveSnapshot !== 'function'
+  ) {
+    return null;
+  }
+
+  const rawHeadRev =
+    typeof entityStore.getHeadRevisionId === 'function' ? await entityStore.getHeadRevisionId() : 0;
+  const headRevisionId = Number(rawHeadRev);
+  const canUseCache = Number.isFinite(headRevisionId) && headRevisionId > 0;
+  let cacheKey: string | null = null;
+  if (canUseCache) {
+    const privacyKey = JSON.stringify(siteConfig.privacy ?? null);
+    cacheKey = `${headRevisionId}\0${effectiveRefYear}\0${privacyKey}`;
+    const storeCache = safePlaceIndexCaches.get(entityStore);
+    if (storeCache && storeCache.headRevisionId === headRevisionId) {
+      const cached = storeCache.entries.get(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
+  }
+
+  const [livingIdsFromStore, loaded] = await Promise.all([
+    entityStore.getLivingPersonIds(),
+    typeof entityStore.loadActiveEntitiesByTypes === 'function'
+      ? entityStore.loadActiveEntitiesByTypes(PLACE_PRIVACY_ENTITY_TYPES)
+      : (entityStore.loadActiveSnapshot as NonNullable<OgEntityStore['loadActiveSnapshot']>)(),
+  ]);
+
+  let collections: ReturnType<typeof extractCollectionsFromEntityRows>;
+  try {
+    collections = extractCollectionsFromEntityRows(loaded.entities, PLACE_PRIVACY_ENTITY_TYPES);
+  } catch {
+    return null;
+  }
+
+  const effectiveLivingIds = new Set<string>(livingIdsFromStore);
+  const effectivePeople: RawPerson[] = collections.people.map((person) => {
+    const isLiving =
+      livingIdsFromStore.has(person.id) ||
+      !isPersonPubliclyIndexable(person, siteConfig.privacy, effectiveRefYear);
+    if (isLiving) {
+      effectiveLivingIds.add(person.id);
+      return person.is_living ? person : { ...person, is_living: true };
+    }
+    return person;
+  });
+
+  const safePlaces = filterPublicIndexablePlaces({
+    places: collections.places,
+    people: effectivePeople,
+    events: collections.events,
+    narratives: collections.narratives,
+    privacyConfig: siteConfig.privacy,
+    referenceYear: effectiveRefYear,
+  });
+
+  const entry: SafePlaceIndexEntry = {
+    publicPlaceIds: new Set(safePlaces.map((candidate) => candidate.id)),
+    effectiveLivingIds,
+  };
+
+  if (canUseCache && cacheKey !== null) {
+    let storeCache = safePlaceIndexCaches.get(entityStore);
+    if (!storeCache || storeCache.headRevisionId !== headRevisionId) {
+      storeCache = { headRevisionId, entries: new Map() };
+      safePlaceIndexCaches.set(entityStore, storeCache);
+    }
+    if (
+      !storeCache.entries.has(cacheKey) &&
+      storeCache.entries.size >= MAX_SAFE_PLACE_INDEX_ENTRIES_PER_STORE
+    ) {
+      const oldestKey = storeCache.entries.keys().next().value;
+      if (oldestKey !== undefined) {
+        storeCache.entries.delete(oldestKey);
+      }
+    }
+    storeCache.entries.set(cacheKey, entry);
+  }
+
+  return entry;
+}
+
+/**
+ * Resolves a `Place` for Open Graph metadata, JSON-LD, dynamic OG cards, and preview-key
+ * eligibility with fail-closed living-person privacy enforcement.
+ *
+ * Living-person privacy filter (pre-filtered output): reuses `filterPublicIndexablePlaces`
+ * from `@kinloom/core` and `compileLivingNamePatternFromStore` to redact living-only places
+ * and places containing living names, failing closed when living-person data or reference
+ * year is unavailable, and scrubbing any living names from `name`, `full_name`, and `summary`.
+ */
+export async function resolveSafePlaceForOg(params: {
+  readonly idOrSlug: string;
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear?: number | undefined;
+}): Promise<ResolvedSafePlaceOg> {
+  const { idOrSlug, entityStore, siteConfig, referenceYear } = params;
+  const place = await lookupOgPlaceEntity(entityStore, idOrSlug);
+  if (!place) {
+    return { status: 'missing' };
+  }
+
+  const effectiveRefYear = referenceYear ?? siteConfig.privacy.referenceYear ?? 0;
+  const indexEntry = await loadPublicPlaceIndexEntry({
+    entityStore,
+    siteConfig,
+    effectiveRefYear,
+  });
+  if (!indexEntry?.publicPlaceIds.has(place.id)) {
+    return { status: 'redacted' };
+  }
+
+  if (indexEntry.effectiveLivingIds.size === 0) {
+    return { status: 'ok', place };
+  }
+
+  const livingPattern = await compileLivingNamePatternFromStore(
+    entityStore,
+    siteConfig,
+    effectiveRefYear,
+    indexEntry.effectiveLivingIds
+  );
+  if (!livingPattern) {
+    return { status: 'ok', place };
+  }
+
+  const scrubbedName = scrubLivingNames(place.name, livingPattern).trim();
+  const scrubbedFullName = scrubLivingNames(place.full_name, livingPattern).trim();
+  if (scrubbedName !== place.name.trim() || scrubbedFullName !== place.full_name.trim()) {
+    return { status: 'redacted' };
+  }
+
+  const scrubbedSummary =
+    typeof place.summary === 'string' ? scrubLivingNames(place.summary, livingPattern).trim() : place.summary;
+
+  return {
+    status: 'ok',
+    place: {
+      ...place,
+      name: scrubbedName,
+      full_name: scrubbedFullName,
+      ...(scrubbedSummary !== undefined ? { summary: scrubbedSummary } : {}),
+    },
+  };
 }
 
 /**

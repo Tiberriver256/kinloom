@@ -11,6 +11,7 @@ import {
   type RawPerson,
   safeParseEntityPayload,
 } from '@kinloom/core';
+import { isMediaBlobLinkedToLiving } from '../../../services/mediaService.js';
 import {
   MAX_OG_VIGNETTE_BYTES,
   normalizeVignetteCandidateKeys,
@@ -74,31 +75,16 @@ export async function listSafePortraitMediaForDeceasedPerson(
 
 async function isMediaCandidateLinkedToLiving(
   candidate: string,
-  candidateKeys: readonly string[],
-  repository: OgEntityStore,
-  livingIds: ReadonlySet<string>,
-  lazyBlockedKeys: { value: ReadonlySet<string> | null }
+  repository: OgEntityStore
 ): Promise<boolean> {
-  if (typeof repository.isMediaUrlLinkedToLiving === 'function') {
-    return repository.isMediaUrlLinkedToLiving(candidate);
-  }
-  if (livingIds.size === 0) {
-    return false;
-  }
-  if (typeof repository.isMediaUrlLinkedToLivingPerson === 'function') {
-    return repository.isMediaUrlLinkedToLivingPerson(candidate, livingIds);
-  }
-  if (lazyBlockedKeys.value === null) {
-    lazyBlockedKeys.value = await loadLivingLinkedMediaKeySet(repository, livingIds);
-  }
-  return candidateKeys.some((key) => lazyBlockedKeys.value?.has(key) === true);
+  return isMediaBlobLinkedToLiving(repository, candidate);
 }
 
 /**
  * Resolves the first resvg-decodable portrait vignette for a confirmed-deceased person across
  * `[person.thumb_url, person.portrait_url, ...linkedPortraitMediaUrls]` (deduplicated).
- * Fails closed when `repository.getLivingPersonIds` is missing or any candidate URL is linked
- * to a living person directly or through an event.
+ * Fails closed via `isMediaBlobLinkedToLiving` when `repository.getLivingPersonIds` is missing
+ * or any candidate URL is linked to a living person directly or through a media entity/event.
  */
 export async function resolvePersonPortraitVignetteDataUri(
   person: RawPerson,
@@ -109,8 +95,6 @@ export async function resolvePersonPortraitVignetteDataUri(
   if (!mediaStore || typeof repository.getLivingPersonIds !== 'function') {
     return undefined;
   }
-  const livingIds = await repository.getLivingPersonIds();
-  const lazyBlockedKeys: { value: ReadonlySet<string> | null } = { value: null };
 
   const tried = new Set<string>();
   const collectSafeCandidateKeySets = async (
@@ -127,7 +111,7 @@ export async function resolvePersonPortraitVignetteDataUri(
       if (!keys) {
         continue;
       }
-      if (await isMediaCandidateLinkedToLiving(trimmed, keys, repository, livingIds, lazyBlockedKeys)) {
+      if (await isMediaCandidateLinkedToLiving(trimmed, repository)) {
         continue;
       }
       keySets.push(keys);
@@ -377,12 +361,8 @@ export async function resolveBookCoverVignetteDataUri(params: {
   if (!candidateKeys) {
     return undefined;
   }
-  if (repository && typeof repository.getLivingPersonIds === 'function') {
-    const livingIds = await repository.getLivingPersonIds();
-    const lazyBlockedKeys: { value: ReadonlySet<string> | null } = { value: null };
-    if (
-      await isMediaCandidateLinkedToLiving(trimmed, candidateKeys, repository, livingIds, lazyBlockedKeys)
-    ) {
+  if (repository) {
+    if (await isMediaCandidateLinkedToLiving(trimmed, repository)) {
       return undefined;
     }
   }
