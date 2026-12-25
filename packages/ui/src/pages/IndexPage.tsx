@@ -28,8 +28,6 @@ import { ArchiveFrontispiece } from './index/ArchiveFrontispiece.js';
 import { IndexDirectoryContent } from './index/IndexDirectoryContent.js';
 import { IndexFilterBar } from './index/IndexFilterBar.js';
 
-const VIRTUALIZE_PEOPLE_THRESHOLD = 150;
-
 const lazyNamed = <K extends string, P>(
   load: () => Promise<Record<K, React.ComponentType<P>>>,
   key: K
@@ -236,7 +234,6 @@ export const IndexPage: React.FC = () => {
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [expandedSectionIds, setExpandedSectionIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [livingExpanded, setLivingExpanded] = useState<boolean>(false);
 
   const personThumbMap = useMemo(
     () => (bundle ? buildPersonThumbMap(bundle) : new Map<string, string>()),
@@ -269,7 +266,6 @@ export const IndexPage: React.FC = () => {
 
   const resetExpanded = (): void => {
     setExpandedSectionIds(new Set());
-    setLivingExpanded(false);
   };
 
   const updateDirectoryParams = (
@@ -415,9 +411,7 @@ export const IndexPage: React.FC = () => {
               onlyWithPhotos={onlyWithPhotos}
               hasActiveQuery={queryInput.trim().length > 0}
               hasActiveFilters={model.activeFilterCount > 0}
-              shouldVirtualizeSections={model.filteredPeople.length > VIRTUALIZE_PEOPLE_THRESHOLD}
               expandedSectionIds={expandedSectionIds}
-              livingExpanded={livingExpanded}
               placesById={placesById}
               personThumbMap={personThumbMap}
               baseUrl={baseUrl}
@@ -429,7 +423,6 @@ export const IndexPage: React.FC = () => {
               onExpandSection={(sectionId) => {
                 setExpandedSectionIds((prev) => new Set([...prev, sectionId]));
               }}
-              onSetLivingExpanded={setLivingExpanded}
             />
 
             <PluginSlot name="indexWidgets" />

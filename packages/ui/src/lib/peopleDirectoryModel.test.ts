@@ -261,33 +261,33 @@ describe('peopleDirectoryModel', () => {
     expect(model.withPhotosCount).toBe(2);
 
     expect(model.sections.map((s) => s.heading)).toEqual([
-      'Generation I',
-      'Generation II',
-      'Generation III',
-      'Generation IV',
-      'Generation V',
       'Generation VI',
+      'Generation V',
+      'Generation IV',
+      'Generation III',
+      'Generation II',
+      'Generation I',
     ]);
     // Within each generation group, people sort alphabetically by surname then given name
     const gen4 = model.sections.find((s) => s.id === 'gen-4');
     expect(gen4?.people.map((p) => p.full_name)).toEqual(['Henry Alder', 'Mabel Birch']);
 
-    // Jump strip matches generation order with Living last
+    // Jump strip places Living first, then generations newest-to-oldest
     expect(model.jumpItems.map((j) => j.id)).toEqual([
-      'dir-sec-gen-1',
-      'dir-sec-gen-2',
-      'dir-sec-gen-3',
-      'dir-sec-gen-4',
-      'dir-sec-gen-5',
-      'dir-sec-gen-6',
       'dir-sec-living',
+      'dir-sec-gen-6',
+      'dir-sec-gen-5',
+      'dir-sec-gen-4',
+      'dir-sec-gen-3',
+      'dir-sec-gen-2',
+      'dir-sec-gen-1',
     ]);
 
     // Living relatives separated and sorted by surname -> given name
     expect(model.livingPeople.map((p) => p.full_name)).toEqual(['Sam Alder', 'Nora Birch']);
     expect(model.autoCollapseLiving).toBe(false);
     expect(model.showJumpStrip).toBe(false);
-    expect(model.jumpItems.at(-1)).toEqual({
+    expect(model.jumpItems[0]).toEqual({
       id: 'dir-sec-living',
       label: 'Living',
       count: 2,

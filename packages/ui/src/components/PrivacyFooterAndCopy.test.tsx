@@ -493,9 +493,7 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
           onlyWithPhotos={false}
           hasActiveQuery={false}
           hasActiveFilters={false}
-          shouldVirtualizeSections={false}
           expandedSectionIds={new Set()}
-          livingExpanded={false}
           placesById={new Map()}
           personThumbMap={new Map()}
           baseUrl="/"
@@ -505,7 +503,6 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
           onAddPerson={() => {}}
           onClearFilters={() => {}}
           onExpandSection={() => {}}
-          onSetLivingExpanded={() => {}}
         />
       </MemoryRouter>
     );
@@ -524,9 +521,7 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
           onlyWithPhotos={false}
           hasActiveQuery={false}
           hasActiveFilters={false}
-          shouldVirtualizeSections={false}
           expandedSectionIds={new Set()}
-          livingExpanded={false}
           placesById={new Map()}
           personThumbMap={new Map()}
           baseUrl="/"
@@ -536,7 +531,6 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
           onAddPerson={() => {}}
           onClearFilters={() => {}}
           onExpandSection={() => {}}
-          onSetLivingExpanded={() => {}}
         />
       </MemoryRouter>
     );

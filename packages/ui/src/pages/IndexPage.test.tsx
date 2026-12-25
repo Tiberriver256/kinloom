@@ -227,22 +227,45 @@ describe('IndexPage People Directory (#65)', () => {
     expect(utilityBar?.textContent).toContain('Showing 4 of 4 people');
     expect(utilityBar?.textContent).toContain('Export GEDCOM (4)');
 
-    // Generation headings with inline counts and standalone snapshot links
-    const headings = [...container.querySelectorAll('h2')].map((h) => h.textContent ?? '');
-    expect(headings[0]).toContain('Generation I');
-    expect(headings[0]).toContain('(1)');
-    expect(headings[1]).toContain('Generation II');
-    expect(headings[1]).toContain('(1)');
-    expect(headings[2]).toContain('Generation III');
-    expect(headings[2]).toContain('(1)');
-    expect(headings[3]).toContain('Living relatives');
-    expect(headings[3]).toContain('(1)');
+    // Accordion toolbar and newest-first collapsed <details> groups (Living first, Generation I last)
+    expect(container.querySelector('#directory-groups-heading')?.textContent).toBe('Browse by generation');
+    const toggleAllBtn = container.querySelector<HTMLButtonElement>('.index-directory-toggle-all');
+    expect(toggleAllBtn?.textContent).toBe('Expand all');
+    expect(toggleAllBtn?.getAttribute('aria-expanded')).toBe('false');
+
+    const groups = [...container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')];
+    expect(groups.map((g) => g.id)).toEqual([
+      'dir-sec-living',
+      'dir-sec-gen-3',
+      'dir-sec-gen-2',
+      'dir-sec-gen-1',
+    ]);
+    expect(groups.every((g) => !g.open)).toBe(true);
+    expect(groups.map((g) => g.querySelector('.index-group-title')?.textContent)).toEqual([
+      'Living relatives',
+      'Generation III',
+      'Generation II',
+      'Generation I',
+    ]);
+    expect(groups.map((g) => g.querySelector('.index-group-count')?.textContent)).toEqual([
+      '1\u00A0person',
+      '1\u00A0person',
+      '1\u00A0person',
+      '1\u00A0person',
+    ]);
     expect(container.querySelector('a[href="/time?year=1640"]')?.textContent).toBe('1640 snapshot →');
     expect(container.querySelector('a[href="/time?year=1821"]')?.textContent).toBe('1821 snapshot →');
     expect(container.querySelector('.index-section-meta-sep')).toBeNull();
 
+    // No headings or interactive controls nested inside <summary>
+    for (const g of groups) {
+      const summary = g.querySelector('summary');
+      expect(summary?.querySelector('h1,h2,h3,h4,h5,h6')).toBeNull();
+      expect(summary?.querySelector('a,button,input,select,textarea')).toBeNull();
+    }
+
     // Compact living section renders named living relative with b. YYYY · Living and suppresses boilerplate
-    const livingSection = container.querySelector('section[aria-label="Living relatives"]');
+    const livingSection = container.querySelector<HTMLDetailsElement>('#dir-sec-living');
     expect(livingSection?.textContent).toContain('Sam Rowan');
     expect(livingSection?.textContent).toContain('b. 1991 · Living');
     expect(livingSection?.textContent).not.toContain('Location unrecorded');
@@ -275,8 +298,10 @@ describe('IndexPage People Directory (#65)', () => {
     expect(container.querySelector('[data-testid="location-echo"]')?.textContent).toBe(
       '/?branch=birch&view=az'
     );
-    expect(container.querySelector('section[aria-label="Living relatives"]')).toBeNull();
-    const rSection = container.querySelector('section[aria-label="R"]');
+    expect(container.querySelector('#directory-groups-heading')?.textContent).toBe('Browse alphabetically');
+    expect(container.querySelector('#dir-sec-living')).toBeNull();
+    const rSection = container.querySelector<HTMLDetailsElement>('#dir-sec-az-r');
+    expect(rSection?.open).toBe(false);
     expect(rSection?.textContent).toContain('Sam Rowan');
     expect(rSection?.textContent).toContain('b. 1991 · Living');
     expect(rSection?.textContent).not.toContain('Location unrecorded');
@@ -370,8 +395,9 @@ describe('IndexPage People Directory (#65)', () => {
       </MemoryRouter>
     );
 
-    // LivingRelativeRow shows place, milestones, and media badge when present
-    const livingSection = container.querySelector('section[aria-label="Living relatives"]');
+    // LivingRelativeRow shows place, milestones, and media badge when present, and auto-opens under active ?q=
+    const livingSection = container.querySelector<HTMLDetailsElement>('#dir-sec-living');
+    expect(livingSection?.open).toBe(true);
     expect(livingSection?.textContent).toContain('Sam Rowan');
     expect(livingSection?.textContent).toContain('Hudsonville, Michigan');
 
@@ -454,13 +480,15 @@ describe('IndexPage People Directory (#65)', () => {
       (b) => b.textContent?.trim() === 'A-Z'
     );
     expect(azBtn?.getAttribute('aria-pressed')).toBe('true');
-    const sectionLabels = [...container.querySelectorAll('section[id^="dir-sec-"]')].map((s) =>
-      s.getAttribute('aria-label')
-    );
+    const sectionLabels = [
+      ...container.querySelectorAll('details[data-directory-group] .index-group-title'),
+    ].map((s) => s.textContent);
     expect(sectionLabels).toEqual(['C', 'R']);
+    const groups = [...container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')];
+    expect(groups.every((g) => !g.open)).toBe(true);
   });
 
-  it('auto-collapses Living relatives (> 12), renders Sticky Jump Strip (> 25), and enforces 18-card section growth guard (> 24)', () => {
+  it('starts Living and Generation groups collapsed, renders Sticky Jump Strip (> 25) with Living first, opens targets on jump click, and enforces 18-card section growth guard (> 24)', async () => {
     const historical25: Person[] = Array.from({ length: 25 }, (_, idx) =>
       makePerson({
         id: `hist_${idx}`,
@@ -493,12 +521,24 @@ describe('IndexPage People Directory (#65)', () => {
 
     const jumpNav = container.querySelector('nav[aria-label="Jump to generation"]');
     expect(jumpNav).toBeTruthy();
-    expect(jumpNav?.querySelector('a[href="#dir-sec-gen-1"]')).toBeTruthy();
+    const jumpLinks = [...(jumpNav?.querySelectorAll<HTMLAnchorElement>('a') ?? [])];
+    expect(jumpLinks[0]?.getAttribute('href')).toBe('#dir-sec-living');
+    expect(jumpLinks[1]?.getAttribute('href')).toBe('#dir-sec-gen-1');
     const livingJumpLink = jumpNav?.querySelector<HTMLAnchorElement>('a[href="#dir-sec-living"]');
-    expect(livingJumpLink).toBeTruthy();
+    const gen1JumpLink = jumpNav?.querySelector<HTMLAnchorElement>('a[href="#dir-sec-gen-1"]');
 
-    const eraSection = container.querySelector('#dir-sec-gen-1');
+    const eraSection = container.querySelector<HTMLDetailsElement>('#dir-sec-gen-1');
+    const livingSection = container.querySelector<HTMLDetailsElement>('#dir-sec-living');
+    expect(livingSection?.open).toBe(false);
+    expect(eraSection?.open).toBe(false);
     expect(eraSection?.querySelectorAll('.person-card').length).toBe(18);
+    expect(livingSection?.querySelectorAll('li').length).toBe(14);
+
+    act(() => {
+      gen1JumpLink?.click();
+    });
+    expect(eraSection?.open).toBe(true);
+
     const showAllBtn = [...(eraSection?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
       (b) => b.textContent?.trim() === 'Show all 25'
     );
@@ -508,26 +548,22 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(eraSection?.querySelectorAll('.person-card').length).toBe(25);
 
-    const livingSection = container.querySelector('#dir-sec-living');
-    expect(livingSection?.querySelector('ul')).toBeNull();
-    const showLivingBtn = livingSection?.querySelector<HTMLButtonElement>('button');
-    expect(showLivingBtn?.textContent?.trim()).toBe('Show 14 living relatives');
-    expect(showLivingBtn?.getAttribute('aria-expanded')).toBe('false');
-
     act(() => {
       livingJumpLink?.click();
     });
-    expect(livingSection?.querySelectorAll('li').length).toBe(14);
-    expect(livingSection?.querySelector('button')?.textContent?.trim()).toBe('Hide living relatives');
+    expect(livingSection?.open).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.textContent).toBe(
+      'Collapse all'
+    );
 
-    act(() => {
-      livingSection?.querySelector<HTMLButtonElement>('button')?.click();
+    await act(async () => {
+      livingSection?.querySelector<HTMLElement>('summary')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(livingSection?.querySelector('ul')).toBeNull();
-    act(() => {
-      livingSection?.querySelector<HTMLButtonElement>('button')?.click();
-    });
-    expect(livingSection?.querySelectorAll('li').length).toBe(14);
+    expect(livingSection?.open).toBe(false);
+    expect(container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.textContent).toBe(
+      'Expand all'
+    );
 
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent?.trim() === 'A-Z'
@@ -548,8 +584,16 @@ describe('IndexPage People Directory (#65)', () => {
     if (searchInput) {
       setInputValue(searchInput, 'Cousin 03');
     }
-    expect(container.querySelector('#dir-sec-living')?.textContent).toContain('Cousin 03 Rowan');
-    expect(container.querySelector('#dir-sec-living')?.textContent).toContain('b. 1982 · Living');
+    const livingAfterSearch = container.querySelector<HTMLDetailsElement>('#dir-sec-living');
+    expect(livingAfterSearch?.open).toBe(true);
+    expect(livingAfterSearch?.textContent).toContain('Cousin 03 Rowan');
+    expect(livingAfterSearch?.textContent).toContain('b. 1982 · Living');
+
+    if (searchInput) {
+      setInputValue(searchInput, '');
+    }
+    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-living')?.open).toBe(false);
+    expect(container.querySelector<HTMLDetailsElement>('#dir-sec-gen-1')?.open).toBe(false);
   });
 
   it('renders optional Archive Frontispiece with kicker, editorial intro, high-priority ArchivalImage, caption, and featured links', () => {
@@ -771,14 +815,19 @@ describe('IndexPage People Directory (#65)', () => {
     const jumpLinks = [
       ...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Jump to generation"] a'),
     ];
-    expect(jumpLinks[0]?.textContent).toBe('Gen I (9)');
+    expect(jumpLinks[0]?.textContent).toBe('Living (1)');
     expect(jumpLinks[1]?.textContent).toBe('Gen II (20)');
+    expect(jumpLinks[2]?.textContent).toBe('Gen I (9)');
 
-    const gen1Heading = container.querySelector('#dir-sec-gen-1 .index-section-heading');
-    expect(gen1Heading?.querySelector('.index-section-heading-title')?.textContent).toBe('Generation I(9)');
-    expect(gen1Heading?.querySelector('.index-era-snapshot-link')?.textContent).toBe('1644 snapshot →');
-    expect(gen1Heading?.querySelector('.index-section-meta-sep')).toBeNull();
-    expect(container.querySelector('#dir-sec-gen-1 .index-section-subtitle')?.textContent).toBe('1640-1647');
+    const gen1Card = container.querySelector<HTMLDetailsElement>('#dir-sec-gen-1');
+    const gen1Summary = gen1Card?.querySelector('summary');
+    expect(gen1Summary?.querySelector('.index-group-title')?.textContent).toBe('Generation I');
+    expect(gen1Summary?.querySelector('.index-group-count')?.textContent).toBe('9\u00A0people');
+    expect(gen1Summary?.querySelector('.index-group-subtitle')?.textContent).toBe('1640-1647');
+    expect(gen1Summary?.querySelector('.index-era-snapshot-link')).toBeNull();
+    expect(gen1Card?.querySelector('.index-group-body .index-era-snapshot-link')?.textContent).toBe(
+      '1644 snapshot →'
+    );
 
     const hooks = [...container.querySelectorAll('#dir-sec-gen-1 .person-card-hook')].map(
       (el) => el.textContent
@@ -808,7 +857,7 @@ describe('IndexPage People Directory (#65)', () => {
     expect(jumpCss).toContain('animation-timeline: scroll(self inline);');
   });
 
-  it('disables content-visibility virtualization for archives <= 150 people, enables it with sized intrinsic hints above 150, and closes mobile filters via backdrop scrim', () => {
+  it('omits content-visibility virtualization on collapsible <details> groups, animates ::details-content cleanly, and closes mobile filters via backdrop scrim', () => {
     const config = parseKinloomConfig({
       site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'ALDER' },
     });
@@ -846,7 +895,7 @@ describe('IndexPage People Directory (#65)', () => {
     expect(filtersToggle?.getAttribute('aria-expanded')).toBe('false');
     expect(smallContainer.querySelector('.index-filters-backdrop')).toBeNull();
 
-    // Large archive (> 150 people) enables is-virtualized with per-section containIntrinsicSize.
+    // Large archive (> 150 people) keeps collapsible <details> groups free of content-visibility: auto
     const largePeople: Person[] = Array.from({ length: 155 }, (_, i) =>
       makePerson({
         id: `lg_${i}`,
@@ -871,13 +920,15 @@ describe('IndexPage People Directory (#65)', () => {
     );
     const largeSections = [...largeContainer.querySelectorAll<HTMLElement>('.index-directory-section')];
     expect(largeSections.length).toBeGreaterThanOrEqual(2);
-    expect(largeSections[1]?.classList.contains('is-virtualized')).toBe(true);
-    expect(largeSections[1]?.style.containIntrinsicSize).toMatch(/^auto \d+px$/);
+    expect(largeSections.every((sec) => !sec.classList.contains('is-virtualized'))).toBe(true);
 
     const here = dirname(fileURLToPath(import.meta.url));
     const css = readFileSync(resolve(here, 'IndexPage.module.css'), 'utf8');
     expect(css).toContain(':global(html[data-theme="dark"]) .index-view-btn:global(.is-active)');
-    expect(css).toContain('.index-directory-section:global(.is-virtualized):not(:first-of-type)');
+    expect(css).toContain('.index-group-card::details-content');
+    expect(css).toContain('interpolate-size: allow-keywords;');
+    expect(css).toContain('transition-behavior: allow-discrete;');
+    expect(css).not.toContain('content-visibility: auto;');
     expect(css).toContain(':global(html[data-topbar-hidden="true"]) .index-directory-section');
     expect(css).toContain('scroll-margin-top: 64px;');
     expect(css).toContain('.index-filters-backdrop');
@@ -888,6 +939,73 @@ describe('IndexPage People Directory (#65)', () => {
     expect(css).toContain('z-index: 50;');
     expect(css).toContain('border-inline: none;');
     expect(css).toContain('border-bottom: none;');
+  });
+
+  it('toggles all collapsible groups via Expand all / Collapse all and restores state across beforeprint / afterprint', async () => {
+    const config = parseKinloomConfig({
+      site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'ALDER' },
+    });
+    const people: Person[] = [
+      makePerson({ id: 'g1', full_name: 'Alice Alder', birth_year: 1750, death_year: 1810 }),
+      makePerson({ id: 'g2', full_name: 'Bram Alder', birth_year: 1820, death_year: 1890 }),
+      makePerson({ id: 'liv', full_name: 'Sam Alder', birth_year: 1990, is_living: true, event_count: 0 }),
+    ];
+    const kinship: ArchiveBundle['kinship'] = [{ from: 'g1', to: 'g2', relation: 'parent' }];
+
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={config} initialBundle={makeBundle(people, [], kinship)}>
+          <IndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const groups = [...container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')];
+    const toggleAllBtn = container.querySelector<HTMLButtonElement>('.index-directory-toggle-all');
+    expect(groups.map((g) => g.id)).toEqual(['dir-sec-living', 'dir-sec-gen-2', 'dir-sec-gen-1']);
+    expect(groups.every((g) => !g.open)).toBe(true);
+    expect(toggleAllBtn?.textContent).toBe('Expand all');
+    expect(toggleAllBtn?.getAttribute('aria-expanded')).toBe('false');
+
+    // Expand all opens every group and updates aria-expanded
+    act(() => {
+      toggleAllBtn?.click();
+    });
+    expect(groups.every((g) => g.open)).toBe(true);
+    expect(toggleAllBtn?.textContent).toBe('Collapse all');
+    expect(toggleAllBtn?.getAttribute('aria-expanded')).toBe('true');
+
+    // Collapse all closes every group and updates aria-expanded
+    act(() => {
+      toggleAllBtn?.click();
+    });
+    expect(groups.every((g) => !g.open)).toBe(true);
+    expect(toggleAllBtn?.textContent).toBe('Expand all');
+    expect(toggleAllBtn?.getAttribute('aria-expanded')).toBe('false');
+
+    // Open one group manually before printing; beforeprint opens the rest and afterprint restores only previously closed groups
+    await act(async () => {
+      groups[1]?.querySelector<HTMLElement>('summary')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(groups[0]?.open).toBe(false);
+    expect(groups[1]?.open).toBe(true);
+    expect(groups[2]?.open).toBe(false);
+    expect(toggleAllBtn?.textContent).toBe('Expand all');
+    expect(toggleAllBtn?.getAttribute('aria-expanded')).toBe('false');
+
+    act(() => {
+      window.dispatchEvent(new Event('beforeprint'));
+    });
+    expect(groups.every((g) => g.open)).toBe(true);
+
+    act(() => {
+      window.dispatchEvent(new Event('afterprint'));
+    });
+    expect(groups[0]?.open).toBe(false);
+    expect(groups[1]?.open).toBe(true);
+    expect(groups[2]?.open).toBe(false);
+    expect(toggleAllBtn?.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('locks html and body scroll while the mobile Filters bottom sheet is open (<= 768px) and restores on close', () => {

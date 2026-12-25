@@ -792,7 +792,7 @@ export function buildPeopleDirectoryModel(params: {
     }
   }
 
-  const sortedGenIndices = [...buckets.keys()].toSorted((a, b) => a - b);
+  const sortedGenIndices = [...buckets.keys()].toSorted((a, b) => b - a);
   const sections: GenerationDirectorySection[] = [];
   for (const genIndex of sortedGenIndices) {
     const matched = buckets.get(genIndex);
@@ -817,18 +817,20 @@ export function buildPeopleDirectoryModel(params: {
   const autoCollapseLiving =
     livingPeople.length > LIVING_AUTO_COLLAPSE_THRESHOLD && normalizedQuery.length === 0;
 
-  const jumpItems: DirectoryJumpItem[] = sections.map((sec) => ({
-    id: buildDirectoryJumpTargetId(sec.id),
-    label: sec.shortLabel,
-    count: sec.people.length,
-  }));
-
+  const jumpItems: DirectoryJumpItem[] = [];
   if (livingPeople.length > 0) {
     jumpItems.push({
       id: buildDirectoryJumpTargetId('living'),
       label: 'Living',
       count: livingPeople.length,
       isLiving: true,
+    });
+  }
+  for (const sec of sections) {
+    jumpItems.push({
+      id: buildDirectoryJumpTargetId(sec.id),
+      label: sec.shortLabel,
+      count: sec.people.length,
     });
   }
 

@@ -710,7 +710,7 @@ describe('Issue #75: named living relatives on private archives vs redacted publ
     );
     await flushUi();
 
-    const livingSection = indexEl.querySelector('section[aria-label="Living relatives"]');
+    const livingSection = indexEl.querySelector('#dir-sec-living');
     expect(livingSection).not.toBeNull();
     expect(livingSection?.textContent).toContain('Nora Alder');
     expect(livingSection?.textContent).toContain('b. 1954 · Living');
@@ -747,7 +747,7 @@ describe('Issue #75: named living relatives on private archives vs redacted publ
     );
     await flushUi();
 
-    expect(indexEl.querySelector('section[aria-label="Living relatives"]')).toBeNull();
+    expect(indexEl.querySelector('#dir-sec-living')).toBeNull();
     expect(indexEl.textContent).not.toContain('SecretParent');
     expect(indexEl.textContent).not.toContain('SecretSpouse');
     expect(indexEl.textContent).not.toContain('SecretChild');
