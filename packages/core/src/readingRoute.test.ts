@@ -59,13 +59,17 @@ describe('readingRoute contract', () => {
   it('parses path-based reading routes including encoded IDs and rejects invalid segments', () => {
     expect(parseReadingDocumentPathSegment('/evidence/src_census_1850')).toBe('src_census_1850');
     expect(parseReadingDocumentPathSegment('/evidence/src_census_1850/')).toBe('src_census_1850');
+    expect(parseReadingDocumentPathSegment('/evidence/src_census_1850///')).toBe('src_census_1850');
     expect(parseReadingDocumentPathSegment('/evidence/src%3Acensus%3A1850')).toBe('src:census:1850');
+    expect(parseReadingDocumentPathSegment('/')).toBeNull();
+    expect(parseReadingDocumentPathSegment('///')).toBeNull();
     expect(parseReadingDocumentPathSegment('/evidence')).toBeNull();
     expect(parseReadingDocumentPathSegment('/evidence/')).toBeNull();
     expect(parseReadingDocumentPathSegment('/evidence/%E0%A4%A')).toBeNull();
     expect(parseReadingDocumentPathSegment('/evidence/has%20space')).toBeNull();
     expect(parseReadingDocumentPathSegment('/evidence/a/b')).toBeNull();
     expect(parseReadingDocumentPathSegment('/person/alex-garcia')).toBeNull();
+    expect(parseReadingDocumentPathSegment(`${'/'.repeat(50_000)}a`)).toBeNull();
   });
 
   it('parses both path-based and legacy/overlay ?read= URLs while ignoring ?source=', () => {
