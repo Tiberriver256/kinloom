@@ -14,6 +14,7 @@ import {
   checkSecurityAndAccessDocsParity,
   checkServerPluginHookParity,
   checkSyntheticEmailDomains,
+  checkUiPluginSlotParity,
   collectArchitectureRuleIds,
   collectCheckedDocFiles,
   collectCheckGates,
@@ -29,6 +30,7 @@ import {
   collectSeoRuntimeExports,
   collectServerPluginContractMembers,
   collectSiteConfigSchemaInventory,
+  collectUiPluginSlotNames,
   collectUserRoles,
   collectVerifyHelpSpec,
   collectVitestProjects,
@@ -1661,5 +1663,128 @@ describe('scripts/check-docs.mjs', () => {
     expect(prerenderKeys).toContain('sitemapWritten');
     expect(prerenderKeys).toContain('robotsWritten');
     expect(checkDocInventoryParity(repoRoot)).toEqual([]);
+  });
+
+  it('collects KinloomUiPluginSlots members and passes when docs and slot counts match', () => {
+    const repoDir = createTempRepo({
+      'packages/ui/src/plugins/types.ts': [
+        'export interface KinloomUiPluginSlots {',
+        '  readonly indexHero?: KinloomUiPluginSlotRenderer;',
+        '  readonly topBarAccountPreferences?: KinloomUiPluginSlotRenderer;',
+        '  readonly adminSettings?: KinloomUiPluginSlotRenderer;',
+        '}',
+      ].join('\n'),
+      'docs/README.md':
+        '| [API](developers/plugin-api-reference.md) | Reference | Covers all 3 UI slots. |\n',
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Maps each of the 3 slot names:',
+        '### All 3 named UI slots',
+        '`indexHero`, `topBarAccountPreferences`, `adminSettings`.',
+      ].join('\n'),
+      'docs/developers/plugin-authoring.md': [
+        '# Plugin authoring',
+        'All 3 slots in `KinloomUiPluginSlots`: `indexHero`, `topBarAccountPreferences`, `adminSettings`.',
+      ].join('\n'),
+    });
+
+    expect(collectUiPluginSlotNames(repoDir)).toEqual([
+      'indexHero',
+      'topBarAccountPreferences',
+      'adminSettings',
+    ]);
+    expect(checkUiPluginSlotParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags missing KinloomUiPluginSlots members and stale UI slot counts across developer docs', () => {
+    const repoDir = createTempRepo({
+      'packages/ui/src/plugins/types.ts': [
+        'export interface KinloomUiPluginSlots {',
+        '  readonly indexHero?: KinloomUiPluginSlotRenderer;',
+        '  readonly topBarAccountPreferences?: KinloomUiPluginSlotRenderer;',
+        '  readonly adminSettings?: KinloomUiPluginSlotRenderer;',
+        '}',
+      ].join('\n'),
+      'docs/README.md':
+        '| [API](developers/plugin-api-reference.md) | Reference | Covers all 2 UI slots. |\n',
+      'docs/developers/plugin-api-reference.md': [
+        '# Plugin API reference',
+        'Maps each of the 2 slot names:',
+        '### All 2 named UI slots',
+        '`indexHero`, `adminSettings`.',
+      ].join('\n'),
+      'docs/developers/plugin-authoring.md': [
+        '# Plugin authoring',
+        'All 2 slots in `KinloomUiPluginSlots`: `indexHero`, `adminSettings`.',
+      ].join('\n'),
+    });
+
+    const violations = checkUiPluginSlotParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-ui-plugin-slot-member',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 1,
+        message:
+          "Canonical plugin doc 'docs/developers/plugin-api-reference.md' does not document 'KinloomUiPluginSlots.topBarAccountPreferences' (defined in packages/ui/src/plugins/types.ts).",
+      },
+      {
+        rule: 'missing-ui-plugin-slot-member',
+        file: 'docs/developers/plugin-authoring.md',
+        line: 1,
+        message:
+          "Canonical plugin doc 'docs/developers/plugin-authoring.md' does not document 'KinloomUiPluginSlots.topBarAccountPreferences' (defined in packages/ui/src/plugins/types.ts).",
+      },
+      {
+        rule: 'stale-ui-plugin-slot-count',
+        file: 'docs/README.md',
+        line: 1,
+        message:
+          "Stated UI plugin slot count in 'docs/README.md' is 2, but 'packages/ui/src/plugins/types.ts' defines 3 slots in KinloomUiPluginSlots.",
+      },
+      {
+        rule: 'stale-ui-plugin-slot-count',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 2,
+        message:
+          "Stated UI plugin slot count in 'docs/developers/plugin-api-reference.md' is 2, but 'packages/ui/src/plugins/types.ts' defines 3 slots in KinloomUiPluginSlots.",
+      },
+      {
+        rule: 'stale-ui-plugin-slot-count',
+        file: 'docs/developers/plugin-api-reference.md',
+        line: 3,
+        message:
+          "Stated UI plugin slot count in 'docs/developers/plugin-api-reference.md' is 2, but 'packages/ui/src/plugins/types.ts' defines 3 slots in KinloomUiPluginSlots.",
+      },
+      {
+        rule: 'stale-ui-plugin-slot-count',
+        file: 'docs/developers/plugin-authoring.md',
+        line: 2,
+        message:
+          "Stated UI plugin slot count in 'docs/developers/plugin-authoring.md' is 2, but 'packages/ui/src/plugins/types.ts' defines 3 slots in KinloomUiPluginSlots.",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ rule: 'missing-ui-plugin-slot-member' }),
+        expect.objectContaining({ rule: 'stale-ui-plugin-slot-count' }),
+      ])
+    );
+  });
+
+  it('extracts live KinloomUiPluginSlots members from the repository and passes parity', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const slotNames = collectUiPluginSlotNames(repoRoot);
+    expect(slotNames).toHaveLength(14);
+    expect(slotNames).toContain('topBarAccountPreferences');
+    expect(slotNames).toContain('adminSettings');
+    expect(slotNames).toContain('indexWidgets');
+    expect(checkUiPluginSlotParity(repoRoot)).toEqual([]);
   });
 });

@@ -2937,6 +2937,101 @@ export function checkServerPluginHookParity(
   return violations;
 }
 
+const UI_PLUGIN_SLOTS_SOURCE = 'packages/ui/src/plugins/types.ts';
+const UI_PLUGIN_SLOTS_INTERFACE = 'KinloomUiPluginSlots';
+const UI_PLUGIN_SLOTS_PARITY_DOCS = [
+  'docs/developers/plugin-api-reference.md',
+  'docs/developers/plugin-authoring.md',
+];
+const UI_PLUGIN_SLOTS_COUNT_DOCS = [
+  'docs/README.md',
+  'docs/developers/plugin-api-reference.md',
+  'docs/developers/plugin-authoring.md',
+];
+const UI_PLUGIN_SLOT_COUNT_RE =
+  /\b(?:all\s+|each\s+of\s+the\s+|the\s+)?(\d+)\s+(?:named\s+)?(?:UI\s+)?(?:plugin\s+)?slots?(?:\s+names?)?\b/gi;
+
+export function collectUiPluginSlotNames(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, UI_PLUGIN_SLOTS_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const source = fs.readFileSync(absPath, 'utf8');
+  return extractExportedInterfaceMembers(source, UI_PLUGIN_SLOTS_INTERFACE);
+}
+
+export function checkUiPluginSlotParity(
+  rootDir = DEFAULT_ROOT,
+  { slotDocs = UI_PLUGIN_SLOTS_PARITY_DOCS, countDocs = UI_PLUGIN_SLOTS_COUNT_DOCS } = {}
+) {
+  const slotNames = collectUiPluginSlotNames(rootDir);
+  if (slotNames.length === 0) {
+    return [];
+  }
+
+  const violations = [];
+
+  for (const docPath of slotDocs) {
+    const absDocPath = path.join(rootDir, docPath);
+    if (!fs.existsSync(absDocPath)) {
+      violations.push({
+        rule: 'missing-ui-plugin-slot-doc',
+        file: docPath,
+        line: 1,
+        message: `Canonical plugin doc '${docPath}' is missing for UI plugin slot parity verification.`,
+      });
+      continue;
+    }
+
+    const docContent = fs.readFileSync(absDocPath, 'utf8');
+    for (const slotName of slotNames) {
+      if (!mentionsIdentifier(docContent, slotName)) {
+        violations.push({
+          rule: 'missing-ui-plugin-slot-member',
+          file: docPath,
+          line: 1,
+          message: `Canonical plugin doc '${docPath}' does not document '${UI_PLUGIN_SLOTS_INTERFACE}.${slotName}' (defined in ${UI_PLUGIN_SLOTS_SOURCE}).`,
+        });
+      }
+    }
+  }
+
+  for (const docPath of countDocs) {
+    const absDocPath = path.join(rootDir, docPath);
+    if (!fs.existsSync(absDocPath)) {
+      continue;
+    }
+
+    const lines = fs.readFileSync(absDocPath, 'utf8').split(/\r?\n/);
+    let inCodeFence = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (/^\s*(?:```|~~~)/.test(line)) {
+        inCodeFence = !inCodeFence;
+        continue;
+      }
+      if (inCodeFence) {
+        continue;
+      }
+
+      UI_PLUGIN_SLOT_COUNT_RE.lastIndex = 0;
+      for (const match of line.matchAll(UI_PLUGIN_SLOT_COUNT_RE)) {
+        const statedCount = Number.parseInt(match[1], 10);
+        if (statedCount !== slotNames.length) {
+          violations.push({
+            rule: 'stale-ui-plugin-slot-count',
+            file: docPath,
+            line: i + 1,
+            message: `Stated UI plugin slot count in '${docPath}' is ${statedCount}, but '${UI_PLUGIN_SLOTS_SOURCE}' defines ${slotNames.length} slots in ${UI_PLUGIN_SLOTS_INTERFACE}.`,
+          });
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
 const USER_ROLE_SCHEMA_SOURCE = 'packages/core/src/schemas/revisions.ts';
 const SECURITY_HEADERS_SOURCE = 'packages/server/src/http/securityHeaders.ts';
 const USER_ROLE_PARITY_DOCS = ['docs/admin/access-and-privacy.md', 'SECURITY.md'];
@@ -3487,6 +3582,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const inventoryViolations = checkDocInventoryParity(rootDir);
   const pluginRegistryViolations = checkPluginRegistryParity(rootDir);
   const serverPluginHookViolations = checkServerPluginHookParity(rootDir);
+  const uiPluginSlotViolations = checkUiPluginSlotParity(rootDir);
   const cliInventoryViolations = checkCliInventoryParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
@@ -3503,6 +3599,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...inventoryViolations,
     ...pluginRegistryViolations,
     ...serverPluginHookViolations,
+    ...uiPluginSlotViolations,
     ...cliInventoryViolations,
     ...hubCoverageViolations,
     ...companionGuideViolations,
