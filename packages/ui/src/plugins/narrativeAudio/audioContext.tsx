@@ -84,6 +84,8 @@ export interface NarrativeAudioPluginOptions {
   readonly defaultNotesVoice?: string;
 }
 
+export const DEFAULT_LISTEN_STEP_ID = 'kinloom-narrative-audio:listen-biography';
+
 export const NARRATIVE_PLAYBACK_SPEEDS = [1, 1.25, 1.5] as const;
 
 const AUDIO_LOAD_ERROR_MESSAGE =
