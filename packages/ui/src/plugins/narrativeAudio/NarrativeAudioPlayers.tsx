@@ -377,6 +377,7 @@ export const NarrativeAudioMarginBar: React.FC<{
           open={true}
           onClose={closeShareModal}
           mode="page"
+          shareKind="episode"
           targetPath={shareRequest.targetPath}
           pageTitle={shareRequest.pageTitle}
           isLiving={shareRequest.isLiving}
@@ -603,6 +604,7 @@ export const NarrativeAudioDock: React.FC<{
           open={true}
           onClose={closeShareModal}
           mode="page"
+          shareKind="episode"
           targetPath={shareRequest.targetPath}
           pageTitle={shareRequest.pageTitle}
           isLiving={shareRequest.isLiving}
