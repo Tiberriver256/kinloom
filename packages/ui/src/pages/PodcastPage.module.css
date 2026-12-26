@@ -243,13 +243,6 @@
   margin-top: 8px;
 }
 
-.podcast-status-live {
-  margin: 0 0 14px;
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
 .podcast-error-row {
   display: flex;
   flex-wrap: wrap;
