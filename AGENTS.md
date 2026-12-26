@@ -21,7 +21,7 @@ npm run check
 
 Individual gate commands:
 
-- `npm run check:arch`: Enforces unidirectional layering, zero circular imports, and zero `any` escape hatches.
+- `npm run check:arch`: Enforces unidirectional layering, zero circular imports, zero `any` escape hatches, and zero regex lookbehinds (`no-regex-lookbehind`) in `packages/ui/src` and `packages/core/src`.
 - `npm run lint`: Runs `biome check` and `npm run check:counts`.
 - `npm run format`: Formats modified files with `biome format --write`.
 - `npm run build` and `npm run typecheck`: Builds and typechecks all workspaces and `e2e/`.

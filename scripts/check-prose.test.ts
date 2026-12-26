@@ -13,6 +13,7 @@ import {
   maskInlineCode,
   runProseCheck,
 } from './check-prose.mjs';
+import { splitSentences } from './prose-rules.mjs';
 import { checkValeSync, syncValeStyles } from './sync-vale.mjs';
 
 const tempDirs: string[] = [];
@@ -611,6 +612,7 @@ describe('scripts/sync-vale.mjs and .vale.ini parity', () => {
 
     const inputNeutralPath = path.join(repoDir, '.vale/styles/Kinloom/InputNeutralUI.yml');
     const originalYaml = fs.readFileSync(inputNeutralPath, 'utf8');
+    expect(originalYaml).toContain('exceptions:\n  - double-tap\n  - double-click\n');
     expect(originalYaml).toContain('click to: select');
     expect(originalYaml).toContain('tap to: select');
     fs.writeFileSync(inputNeutralPath, `${originalYaml}\n# stale\n`, 'utf8');
@@ -646,5 +648,47 @@ describe('scripts/sync-vale.mjs and .vale.ini parity', () => {
     const cliCheck = spawnSync(process.execPath, [scriptPath, '--check'], { encoding: 'utf8' });
     expect(cliCheck.status).toBe(0);
     expect(cliCheck.stdout).toContain('PASS [vale-sync]');
+  });
+
+  it('flags bare static archive and static archives in UI copy', () => {
+    const violations = lintUiSourceProse(
+      `export const copy = {
+        a: 'This static archive works offline.',
+        b: 'Public static archives hide private feeds.',
+      };`,
+      'packages/ui/src/SampleCopy.ts'
+    );
+    const uiViolations = violations.filter((v) => v.rule === 'kinloom/ui-ubiquitous-language');
+    expect(uiViolations.map((v) => v.match.toLowerCase())).toEqual(['static archive', 'static archives']);
+  });
+
+  it('honors MDX {/* vale off */} and {/* check-prose-disable */} comment regions', () => {
+    const mdx = [
+      '# Sample guide',
+      '',
+      '{/* vale off */}',
+      'Simply click on the primary source.',
+      '{/* vale on */}',
+      '',
+      '{/* check-prose-disable */}',
+      'You can easily tap on this button.',
+      '{/* check-prose-enable */}',
+      '',
+      'Just click on the link outside the region.',
+    ].join('\n');
+    const violations = lintMarkdownProse(mdx, 'apps/docs/content/docs/exploring/sample.mdx');
+    expect(violations.map((v) => v.line)).toEqual([11, 11]);
+  });
+
+  it('splits sentences without breaking on Est., U.S., decimals, or numbered labels', () => {
+    expect(
+      splitSentences(
+        'Born Est. 1842 in the U.S. Census. Export GEDCOM 7.0 or v2.1.3 files. Use 1. First and 2. Second labels.'
+      )
+    ).toEqual([
+      'Born Est 1842 in the US Census.',
+      'Export GEDCOM num or version files.',
+      'Use 1 First and 2 Second labels.',
+    ]);
   });
 });

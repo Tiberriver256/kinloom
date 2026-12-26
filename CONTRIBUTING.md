@@ -110,7 +110,7 @@ Fast local and CI checks intercept formatting, architecture, privacy, and docume
 
 | Script | Scope | Description |
 | --- | --- | --- |
-| `npm run check:arch` | `packages/*`, `examples/demo` | Enforces zero circular imports, unidirectional package layering, pure UI view models, zero `any` escape hatches, and explicit reference years in privacy logic. |
+| `npm run check:arch` | `packages/*`, `examples/demo` | Enforces zero circular imports, unidirectional package layering, pure UI view models, zero `any` escape hatches, explicit reference years in privacy logic, and zero regex lookbehinds (`no-regex-lookbehind`) in browser-reachable `packages/ui/src` and `packages/core/src`. |
 | `npm run lint` | Entire repository | Runs Biome lint and format checks (`biome check`) plus `npm run check:counts` (`scripts/check-archive-counts.mjs`). |
 | `npm run build` | All eleven workspaces | Compiles TypeScript and bundle outputs across all nine packages, `examples/demo`, and `apps/docs`. Do not delete `packages/*/dist` wholesale if you symlink `kinloom` locally. |
 | `npm run typecheck` | Workspaces and `e2e/` | Runs `tsc --noEmit` across every workspace and the Playwright test suite. |

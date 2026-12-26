@@ -5,6 +5,9 @@ ignorecase: true
 level: warning
 action:
   name: replace
+exceptions:
+  - double-tap
+  - double-click
 swap:
   click on: select
   click to: select
