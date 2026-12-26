@@ -5,9 +5,8 @@ import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { buildNarrativeAudioDownload } from '../../lib/narrativeAudioDownload.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
-import { resolveNarrativeAudioLabels, useNarrativeAudio } from './audioContext.js';
+import { DEFAULT_LISTEN_STEP_ID, resolveNarrativeAudioLabels, useNarrativeAudio } from './audioContext.js';
 import localStyles from './NarrativeAudio.module.css';
-import { DEFAULT_LISTEN_STEP_ID } from './NarrativeAudioMarginBar.js';
 import { NarrativeAudioModals, usePodcastFeedSupport } from './NarrativeAudioModals.js';
 import {
   DockLiveProgressScrubBar,

@@ -7,6 +7,7 @@ import { cx, joinClasses } from '../../lib/cx.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import {
   type ActiveNarrativeAudioTrack,
+  DEFAULT_LISTEN_STEP_ID,
   NarrativeAudioTimeContext,
   useNarrativeAudio,
 } from './audioContext.js';
@@ -19,8 +20,6 @@ import {
   TransportPlayPauseIcon,
 } from './narrativeAudioPlayerHelpers.js';
 import { useAudioShareModal } from './useAudioShareModal.js';
-
-export const DEFAULT_LISTEN_STEP_ID = 'kinloom-narrative-audio:listen-biography';
 
 export const NarrativeAudioMarginBar: React.FC<{
   readonly track: ActiveNarrativeAudioTrack;

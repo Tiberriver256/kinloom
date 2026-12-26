@@ -20,7 +20,7 @@ export interface AudioShareModalRequest {
   readonly audioPreview: ShareAudioPreview | undefined;
 }
 
-export function stripBaseUrlPrefix(pathname: string, baseUrl: string | undefined): string {
+function stripBaseUrlPrefix(pathname: string, baseUrl: string | undefined): string {
   const trimmed = baseUrl?.trim();
   if (!trimmed || trimmed === '/') {
     return pathname || '/';
@@ -38,7 +38,7 @@ export function stripBaseUrlPrefix(pathname: string, baseUrl: string | undefined
  * Living-person privacy state: strictly gates all person/episode titles and artwork on
  * `track.isLivingSubject === false` so living or indeterminate subjects fail closed.
  */
-export function buildAudioShareRequest(params: {
+function buildAudioShareRequest(params: {
   readonly track: ActiveNarrativeAudioTrack;
   readonly currentSec: number;
   readonly baseUrl: string | undefined;
