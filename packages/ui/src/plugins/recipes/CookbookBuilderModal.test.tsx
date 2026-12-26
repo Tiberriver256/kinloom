@@ -157,22 +157,32 @@ describe('CookbookBuilderModal', () => {
       b.textContent?.includes('Generate Cookbook EPUB')
     ) as HTMLButtonElement | undefined;
     expect(generateBtn).toBeDefined();
-    await act(async () => {
-      generateBtn?.click();
-      await Promise.resolve();
-    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        generateBtn?.click();
+        await Promise.resolve();
+      });
 
-    expect(exportSpy).toHaveBeenCalledTimes(1);
-    expect(exportSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        scope: 'all',
-        format: 'epub',
-        title: 'Alder Heirloom Kitchen',
-        group_by: 'ancestor',
-        include_photos: true,
-        include_stories: true,
-      })
-    );
+      expect(exportSpy).toHaveBeenCalledTimes(1);
+      expect(exportSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scope: 'all',
+          format: 'epub',
+          title: 'Alder Heirloom Kitchen',
+          group_by: 'ancestor',
+          include_photos: true,
+          include_stories: true,
+        })
+      );
+      expect(activeContainer.textContent).not.toContain('Include as “Family Kitchen” chapter in Family Book');
+      // Safari/WebKit requires deferred revocation instead of synchronous URL.revokeObjectURL
+      expect(revokeObjectUrlSpy).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-cookbook');
+    } finally {
+      vi.useRealTimers();
+    }
 
     createObjectUrlSpy.mockRestore();
     revokeObjectUrlSpy.mockRestore();

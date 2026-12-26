@@ -4067,6 +4067,8 @@ function scrubBookRecipeText(value: string, pattern: RegExp | null): string {
 export function prepareBookRecipeChapter(params: {
   readonly recipes: readonly BookRecipeChapterItemInput[];
   readonly bundle: ArchiveBundle;
+  /** Optional full unredacted people list (e.g. rawBundle.people on multi-volume EPUBs) used for living-person privacy checks and ancestor resolution. */
+  readonly privacyPeople?: readonly Person[] | undefined;
   readonly siteConfig: KinloomSiteConfig;
   readonly referenceYear: number;
   readonly groupBy?: 'course' | 'ancestor' | undefined;
@@ -4079,7 +4081,8 @@ export function prepareBookRecipeChapter(params: {
   const livingIds = new Set<string>();
   const livingPeople: Person[] = [];
   const personById = new Map<string, Person>();
-  for (const person of params.bundle.people) {
+  const sourcePeople = params.privacyPeople ?? params.bundle.people;
+  for (const person of sourcePeople) {
     personById.set(person.id, person);
     const isLiving = resolveEffectiveLiving(person, params.siteConfig.privacy, params.referenceYear);
     if (isLiving) {
@@ -4093,11 +4096,12 @@ export function prepareBookRecipeChapter(params: {
   const scrub = (text: string): string => scrubBookRecipeText(text, ciLivingPattern);
 
   const items: BookIrRecipeItem[] = active.map((recipe) => {
-    const safePersonId =
+    const candidatePersonId =
       recipe.attributed_person_id && !livingIds.has(recipe.attributed_person_id)
         ? recipe.attributed_person_id
         : null;
-    const ancestor = safePersonId ? personById.get(safePersonId) : undefined;
+    const ancestor = candidatePersonId ? personById.get(candidatePersonId) : undefined;
+    const safePersonId = ancestor ? ancestor.id : null;
     const attributedAncestorName = ancestor ? cleanPersonDisplayName(ancestor.full_name) : undefined;
     const attributedAncestorLifespan = ancestor ? formatDeceasedLifespan(ancestor) : '';
     const displayAncestor =

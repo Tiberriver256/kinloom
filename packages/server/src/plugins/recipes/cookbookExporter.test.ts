@@ -1,6 +1,7 @@
 import { parseKinloomConfig } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import { sha256Hex } from '../../crypto.js';
 import { createKinloomServer } from '../../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import {
@@ -323,5 +324,299 @@ describe('cookbookExporter', () => {
     );
     expect(customPdf.engine).toBe('typst');
     expect(new TextDecoder().decode(customPdf.bytes)).toBe('%PDF-1.7-TYPST');
+  });
+
+  it('anonymizes comment author_name even when commenter is not in livingIds/livingPattern', () => {
+    const recipe = makeSyntheticRecipe();
+    const comments: RecipeCommentRecord[] = [
+      {
+        id: 'cmt_member_1',
+        recipe_id: recipe.id,
+        parent_comment_id: null,
+        depth: 0,
+        author_id: 'usr_99',
+        author_key: 'user:usr_99',
+        author_name: 'Jordan UnlinkedMember',
+        body_md: 'Use salted butter for best crust.',
+        created_at: '2026-04-02T12:00:00Z',
+        edited_at: null,
+        deleted_at: null,
+        deleted_by_role: null,
+      },
+    ];
+
+    const redacted = redactRecipeForCookbookExport({
+      recipe,
+      livingIds: new Set(),
+      livingPattern: null,
+      ancestorRef: null,
+      includeStories: true,
+      comments,
+    });
+
+    expect(redacted.comments).toHaveLength(1);
+    expect(redacted.comments[0]?.authorName).toBe('Family Contributor');
+
+    const doc = buildCookbookDocument({
+      title: 'Alder Cookbook',
+      familyName: 'Alder',
+      groupBy: 'course',
+      includePhotos: false,
+      includeStories: true,
+      generatedAt: '2026-04-10T00:00:00Z',
+      livingPattern: null,
+      recipes: [redacted],
+    });
+
+    for (const out of [
+      JSON.stringify(serializeCookbookJson(doc)),
+      emitCookbookTypstSource(doc),
+      new TextDecoder('latin1').decode(emitCookbookEpubBytes(doc)),
+    ]) {
+      expect(out).not.toContain('Jordan UnlinkedMember');
+      expect(out).toContain('Family Contributor');
+    }
+  });
+
+  it('escapes Typst comment delimiters, tilde, equals, and image path quotes', () => {
+    const recipe = redactRecipeForCookbookExport({
+      recipe: makeSyntheticRecipe({
+        title: 'Pie // not a comment /* block */ ~1 = 2',
+        summary: 'Mix 1/2 cup // carefully',
+      }),
+      livingIds: new Set(),
+      livingPattern: null,
+      ancestorRef: null,
+      includeStories: false,
+      photos: [
+        {
+          id: 'pho_1',
+          filename: 'card"evil\\path.jpg',
+          mimeType: 'image/jpeg',
+          bytes: new Uint8Array([0xff, 0xd8, 0xff]),
+          width: 400,
+          height: 300,
+          caption: 'Card // caption',
+        },
+      ],
+    });
+
+    const doc = buildCookbookDocument({
+      title: 'Alder // Kitchen',
+      dedication: 'For /* all */ ~family = love',
+      familyName: 'Alder',
+      groupBy: 'course',
+      includePhotos: true,
+      includeStories: false,
+      generatedAt: '2026-04-10T00:00:00Z',
+      livingPattern: null,
+      recipes: [recipe],
+    });
+
+    const typst = emitCookbookTypstSource(doc);
+    expect(typst).toContain('Alder \\/\\/ Kitchen');
+    expect(typst).toContain('\\/\\* all \\*\\/ \\~family \\= love');
+    expect(typst).toContain('Pie \\/\\/ not a comment \\/\\* block \\*\\/ \\~1 \\= 2');
+    expect(typst).toContain('#image("card\\"evil/path.jpg", width: 70%)');
+  });
+
+  it('enforces readMinRole: viewer on POST /export/cookbook even in public mode', async () => {
+    const repo = new InMemoryRecipesRepository();
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Public Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'SYNTH_TEST',
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    const sessionSecret = 'test-session-secret-0123456789';
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret,
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ enabled: true, repository: repo, readMinRole: 'viewer' })],
+      },
+    });
+
+    const anonGet = await server.fetch(
+      new Request('https://archive.example.org/api/plugins/recipes/export/cookbook?format=json')
+    );
+    expect(anonGet.status).toBe(401);
+
+    const anonPost = await server.fetch(
+      new Request('https://archive.example.org/api/plugins/recipes/export/cookbook', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://archive.example.org',
+        },
+        body: JSON.stringify({ scope: 'all', format: 'json' }),
+      })
+    );
+    expect(anonPost.status).toBe(401);
+
+    await ports.repository.upsertUser({
+      email: 'viewer@alder.example.test',
+      display_name: 'Archive Viewer',
+      role: 'viewer',
+      added_by: 'bootstrap',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const token = await signSessionToken({
+      secret: sessionSecret,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'viewer@alder.example.test',
+        display_name: 'Archive Viewer',
+        role: 'viewer',
+      },
+    });
+    const authPost = await server.fetch(
+      new Request('https://archive.example.org/api/plugins/recipes/export/cookbook', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://archive.example.org',
+          cookie: `${getSessionCookieName(true)}=${token}`,
+        },
+        body: JSON.stringify({ scope: 'all', format: 'json' }),
+      })
+    );
+    expect(authPost.status).toBe(200);
+  });
+
+  it('batches photo/comment queries and avoids unused R2 mediaStore.get calls across formats', async () => {
+    const repo = new InMemoryRecipesRepository();
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'SYNTH_TEST',
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    for (const idx of [1, 2]) {
+      const recId = `rec_batch_${idx}`;
+      await repo.createRecipe({
+        id: recId,
+        data: {
+          title: `Batch Recipe ${idx}`,
+          summary: 'Summary',
+          story_md: 'Story',
+          prep_minutes: 10,
+          cook_minutes: 20,
+          servings: '4',
+          course: 'bread',
+          source_era: '1940s',
+          provenance_note: 'Card',
+          attributed_person_id: null,
+          tags: [],
+          ingredients: [{ id: `ing_${idx}`, quantity: '1', unit: 'cup', item: 'flour', note: '', group: '' }],
+          steps: [{ id: `stp_${idx}`, instruction: 'Bake.', note: '' }],
+        },
+        actor: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:00:00Z',
+      });
+      for (const pIdx of [1, 2]) {
+        const key = `plugins/recipes/photos/${recId}_${pIdx}.jpg`;
+        const jpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+        const photoSha = await sha256Hex(jpgBytes);
+        await ports.mediaStore.put({
+          key,
+          body: jpgBytes.buffer,
+          contentType: 'image/jpeg',
+          sha256: photoSha,
+        });
+        await repo.addPhoto({
+          id: `pho_${recId}_${pIdx}`,
+          recipe_id: recId,
+          r2_key: key,
+          mime_type: 'image/jpeg',
+          size_bytes: jpgBytes.byteLength,
+          sha256: photoSha,
+          width: 400,
+          height: 300,
+          orientation: 1,
+          caption: `Photo ${pIdx}`,
+          card_side: 'front',
+          uploaded_by: { id: 'usr_1', name: 'Steward' },
+          nowIso: '2026-04-01T12:00:00Z',
+        });
+      }
+      await repo.addComment({
+        id: `cmt_${recId}`,
+        recipe_id: recId,
+        parent_comment_id: null,
+        author_id: 'usr_1',
+        author_key: 'user:usr_1',
+        author_name: 'Steward',
+        body_md: 'Good tip.',
+        nowIso: '2026-04-02T12:00:00Z',
+      });
+    }
+
+    const mediaGetSpy = vi.spyOn(ports.mediaStore, 'get');
+    const batchPhotosSpy = vi.spyOn(repo, 'listPhotosForRecipes');
+    const batchCommentsSpy = vi.spyOn(repo, 'listCommentsForRecipes');
+    const singlePhotoSpy = vi.spyOn(repo, 'listPhotosForRecipe');
+    const singleCommentSpy = vi.spyOn(repo, 'listCommentsForRecipe');
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: 'test-session-secret-0123456789',
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ enabled: true, repository: repo })],
+      },
+    });
+
+    // 1. JSON export: batched queries, 0 mediaStore.get calls
+    const jsonRes = await server.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?format=json&include_photos=true&include_stories=true'
+      )
+    );
+    expect(jsonRes.status).toBe(200);
+    expect(mediaGetSpy).toHaveBeenCalledTimes(0);
+    expect(batchPhotosSpy).toHaveBeenCalledTimes(1);
+    expect(batchCommentsSpy).toHaveBeenCalledTimes(1);
+    expect(singleCommentSpy).toHaveBeenCalledTimes(0);
+
+    mediaGetSpy.mockClear();
+    batchPhotosSpy.mockClear();
+    batchCommentsSpy.mockClear();
+    singlePhotoSpy.mockClear();
+
+    // 2. Pure-TS PDF export (no compileTypstPdf): 0 mediaStore.get calls and 0 photo queries
+    const pdfRes = await server.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?format=pdf&include_photos=true&include_stories=false'
+      )
+    );
+    expect(pdfRes.status).toBe(200);
+    expect(mediaGetSpy).toHaveBeenCalledTimes(0);
+    expect(batchPhotosSpy).toHaveBeenCalledTimes(0);
+    expect(singlePhotoSpy).toHaveBeenCalledTimes(0);
+
+    mediaGetSpy.mockClear();
+    batchPhotosSpy.mockClear();
+
+    // 3. EPUB export: fetches at most 1 primary photo per recipe (2 total, not 4)
+    const epubRes = await server.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?format=epub&include_photos=true&include_stories=false'
+      )
+    );
+    expect(epubRes.status).toBe(200);
+    expect(batchPhotosSpy).toHaveBeenCalledTimes(1);
+    expect(mediaGetSpy).toHaveBeenCalledTimes(2);
   });
 });

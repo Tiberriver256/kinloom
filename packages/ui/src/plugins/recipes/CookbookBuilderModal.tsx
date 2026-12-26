@@ -115,7 +115,6 @@ interface CookbookBuilderFormProps {
   readonly groupBy: UiCookbookGroupBy;
   readonly includePhotos: boolean;
   readonly includeStories: boolean;
-  readonly includeInFamilyBook: boolean;
   readonly format: UiCookbookExportFormat;
   readonly onScopeChange: (next: UiCookbookExportScope) => void;
   readonly onTitleChange: (next: string) => void;
@@ -123,7 +122,6 @@ interface CookbookBuilderFormProps {
   readonly onGroupByChange: (next: UiCookbookGroupBy) => void;
   readonly onIncludePhotosChange: (next: boolean) => void;
   readonly onIncludeStoriesChange: (next: boolean) => void;
-  readonly onIncludeInFamilyBookChange: (next: boolean) => void;
   readonly onFormatChange: (next: UiCookbookExportFormat) => void;
 }
 
@@ -139,7 +137,6 @@ const CookbookBuilderForm: React.FC<CookbookBuilderFormProps> = ({
   groupBy,
   includePhotos,
   includeStories,
-  includeInFamilyBook,
   format,
   onScopeChange,
   onTitleChange,
@@ -147,7 +144,6 @@ const CookbookBuilderForm: React.FC<CookbookBuilderFormProps> = ({
   onGroupByChange,
   onIncludePhotosChange,
   onIncludeStoriesChange,
-  onIncludeInFamilyBookChange,
   onFormatChange,
 }) => (
   <div className={cx(recipeStyles, 'cookbook-config-col')}>
@@ -243,7 +239,7 @@ const CookbookBuilderForm: React.FC<CookbookBuilderFormProps> = ({
     </fieldset>
 
     <fieldset className={cx(recipeStyles, 'cookbook-fieldset')}>
-      <legend className={cx(recipeStyles, 'cookbook-legend')}>4. Content &amp; Book Chapter Options</legend>
+      <legend className={cx(recipeStyles, 'cookbook-legend')}>4. Content Options</legend>
       <label className={cx(recipeStyles, 'cookbook-checkbox-row')}>
         <input
           type="checkbox"
@@ -260,20 +256,6 @@ const CookbookBuilderForm: React.FC<CookbookBuilderFormProps> = ({
         />
         <span>Include Family Story &amp; Notes</span>
       </label>
-      <label className={cx(recipeStyles, 'cookbook-checkbox-row')}>
-        <input
-          type="checkbox"
-          checked={includeInFamilyBook}
-          onChange={(e) => onIncludeInFamilyBookChange(e.target.checked)}
-        />
-        <span>Include as &ldquo;Family Kitchen&rdquo; chapter in Family Book</span>
-      </label>
-      {includeInFamilyBook && (
-        <p className={cx(recipeStyles, 'cookbook-helper-note')}>
-          Archive stewards can enable the &ldquo;Include Family Kitchen Recipe Chapter&rdquo; setting under
-          Book Publishing to append these recipes to compiled Family Books.
-        </p>
-      )}
     </fieldset>
 
     <fieldset className={cx(recipeStyles, 'cookbook-fieldset')}>
@@ -395,7 +377,6 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
   const [groupBy, setGroupBy] = useState<UiCookbookGroupBy>('course');
   const [includePhotos, setIncludePhotos] = useState<boolean>(true);
   const [includeStories, setIncludeStories] = useState<boolean>(true);
-  const [includeInFamilyBook, setIncludeInFamilyBook] = useState<boolean>(false);
   const [format, setFormat] = useState<UiCookbookExportFormat>('pdf');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -533,7 +514,6 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
             groupBy={groupBy}
             includePhotos={includePhotos}
             includeStories={includeStories}
-            includeInFamilyBook={includeInFamilyBook}
             format={format}
             onScopeChange={setScope}
             onTitleChange={setTitle}
@@ -541,7 +521,6 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
             onGroupByChange={setGroupBy}
             onIncludePhotosChange={setIncludePhotos}
             onIncludeStoriesChange={setIncludeStories}
-            onIncludeInFamilyBookChange={setIncludeInFamilyBook}
             onFormatChange={setFormat}
           />
 

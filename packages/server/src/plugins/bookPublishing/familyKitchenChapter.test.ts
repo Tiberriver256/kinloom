@@ -25,10 +25,12 @@ function extractZipEntryText(zipBytes: Uint8Array, entryName: string): string | 
 }
 
 import { describe, expect, it } from 'vitest';
+import { computeBookContentHash, EPUB_IR_RENDERER_KIND } from './artifactCache.js';
 import type { BookRecipeChapterItemInput } from './bookDataModel.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { emitEpubFromBookIrAsync } from './epubFromIr.js';
 import { emitTypstVolumeFromIr } from './typstEmitter.js';
+import { filterBundleForBookVolume } from './volumePlanner.js';
 
 function buildSyntheticBundle(): {
   readonly bundle: ArchiveBundle;
@@ -180,5 +182,102 @@ describe('Family Book Family Kitchen recipe chapter integration', () => {
 
     expect(ir.recipeChapter).toBeUndefined();
     expect(ir.stats.includedRecipes).toBeUndefined();
+  });
+
+  it('scrubs living names and fails closed on attribution when compiling a volume-filtered bundle with recipePrivacyPeople', async () => {
+    const { bundle, siteConfig } = buildSyntheticBundle();
+    // Simulate a multi-volume EPUB bundle that only contains deceased person IDs (zero living people)
+    const volumeBundle = filterBundleForBookVolume(bundle, ['per_clara']);
+    expect(volumeBundle.people.some((p) => p.id === 'per_riley')).toBe(false);
+
+    const recipesWithUnknownAttribution: readonly BookRecipeChapterItemInput[] = [
+      ...sampleRecipes,
+      {
+        id: 'rec_3',
+        slug: 'unknown-ancestor-cake',
+        title: "Riley Alder's Mystery Cake",
+        summary: 'Baked with Riley Alder.',
+        story_md: 'Riley Alder shared the glaze tip.',
+        course: 'dessert',
+        source_era: '1990s',
+        servings: '8',
+        prep_minutes: 20,
+        cook_minutes: 40,
+        provenance_note: 'Notebook of Riley Alder.',
+        attributed_person_id: 'per_unknown_999',
+        ingredients: [
+          { quantity: '2', unit: 'cups', item: 'flour', note: 'Riley Alder sifts twice', group: '' },
+        ],
+        steps: [{ instruction: 'Bake until Riley Alder says done.', note: '' }],
+      },
+    ];
+
+    const ir = await compileBookIr({
+      bundle: volumeBundle,
+      siteConfig,
+      options: {
+        edition: 'public',
+        includeLiving: false,
+        recipes: recipesWithUnknownAttribution,
+        includeRecipesChapter: true,
+        recipePrivacyPeople: bundle.people,
+        referenceYear: 2026,
+        generatedAtIso: '2026-04-10T00:00:00Z',
+      },
+    });
+
+    const flatRecipes = ir.recipeChapter?.groups.flatMap((g) => g.recipes) ?? [];
+    const livingAttributed = flatRecipes.find((r) => r.id === 'rec_2');
+    const unknownAttributed = flatRecipes.find((r) => r.id === 'rec_3');
+    const deceasedAttributed = flatRecipes.find((r) => r.id === 'rec_1');
+
+    expect(livingAttributed?.attributedAncestorId).toBeUndefined();
+    expect(unknownAttributed?.attributedAncestorId).toBeUndefined();
+    expect(deceasedAttributed?.attributedAncestorId).toBe('per_clara');
+
+    const serialized = JSON.stringify(ir.recipeChapter);
+    expect(serialized).not.toContain('Riley Alder');
+  });
+
+  it('invalidates computeBookContentHash when recipesDigest is toggled or updated', async () => {
+    const { bundle, siteConfig } = buildSyntheticBundle();
+    const spec = {
+      title: 'Alder Family Book',
+      subtitle: '',
+      dedication: '',
+      trimPreset: 'trade-6x9' as const,
+      binding: 'hardcover-casewrap-matte' as const,
+      paperStock: '60lb-uncoated-white-color' as const,
+      edition: 'public' as const,
+      includeLiving: false,
+      allowLivingPortraits: false,
+      branchId: '',
+      rootPersonId: '',
+      proofMarks: false,
+    };
+
+    const hashDisabled = await computeBookContentHash({
+      bundle,
+      siteConfig,
+      spec,
+      rendererKind: EPUB_IR_RENDERER_KIND,
+    });
+    const hashEnabledV1 = await computeBookContentHash({
+      bundle,
+      siteConfig,
+      spec,
+      rendererKind: EPUB_IR_RENDERER_KIND,
+      recipesDigest: 'digest-v1',
+    });
+    const hashEnabledV2 = await computeBookContentHash({
+      bundle,
+      siteConfig,
+      spec,
+      rendererKind: EPUB_IR_RENDERER_KIND,
+      recipesDigest: 'digest-v2',
+    });
+
+    expect(hashEnabledV1).not.toBe(hashDisabled);
+    expect(hashEnabledV2).not.toBe(hashEnabledV1);
   });
 });

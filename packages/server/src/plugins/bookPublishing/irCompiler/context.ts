@@ -86,6 +86,8 @@ export interface CompileBookIrOptions {
   readonly includeRecipesChapter?: boolean | undefined;
   /** Grouping mode for the Family Kitchen chapter ('course' or 'ancestor'). Default: 'course'. */
   readonly recipeGrouping?: 'course' | 'ancestor' | undefined;
+  /** Optional full unredacted people list for living-person scrubbing in the Family Kitchen chapter when compiling a volume-filtered bundle. */
+  readonly recipePrivacyPeople?: readonly Person[] | undefined;
 }
 
 export interface MutableIndexAccum {

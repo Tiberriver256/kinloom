@@ -259,7 +259,7 @@ export function redactRecipeForCookbookExport(params: {
         .filter((comment) => comment.deleted_at === null && comment.body_md.trim().length > 0)
         .map((comment) => ({
           id: comment.id,
-          authorName: scrub(comment.author_name),
+          authorName: 'Family Contributor',
           body: scrub(comment.body_md),
           createdAt: comment.created_at,
         }))
@@ -402,6 +402,7 @@ export function buildCookbookDocument(params: {
 function escapeTypst(text: string): string {
   return text
     .replaceAll('\\', '\\\\')
+    .replaceAll('/', '\\/')
     .replaceAll('#', '\\#')
     .replaceAll('$', '\\$')
     .replaceAll('@', '\\@')
@@ -411,7 +412,13 @@ function escapeTypst(text: string): string {
     .replaceAll('_', '\\_')
     .replaceAll('`', '\\`')
     .replaceAll('[', '\\[')
-    .replaceAll(']', '\\]');
+    .replaceAll(']', '\\]')
+    .replaceAll('~', '\\~')
+    .replaceAll('=', '\\=');
+}
+
+function escapeTypstPathLiteral(raw: string): string {
+  return raw.replaceAll('\\', '/').replaceAll('"', '\\"');
 }
 
 function formatRecipeTimingLine(recipe: CookbookExportRecipe): string {
@@ -528,7 +535,7 @@ export function emitCookbookTypstSource(doc: CompiledCookbookDocument): string {
   for (const group of doc.groups) {
     lines.push(
       '',
-      `// Chapter ${group.romanNumeral}: ${group.title}`,
+      `// Chapter ${group.romanNumeral}: ${group.title.replaceAll(/[\r\n]+/g, ' ')}`,
       '#pagebreak()',
       '#align(center)[',
       `  #text(size: 8.5pt, tracking: 0.14em, fill: gold)[CHAPTER ${escapeTypst(group.romanNumeral)}]`,
@@ -566,7 +573,7 @@ export function emitCookbookTypstSource(doc: CompiledCookbookDocument): string {
         if (firstPhoto) {
           lines.push(
             '  #v(6pt)',
-            `  #align(center)[#image("${firstPhoto.filename}", width: 70%)]`,
+            `  #align(center)[#image("${escapeTypstPathLiteral(firstPhoto.filename)}", width: 70%)]`,
             ...(firstPhoto.caption
               ? [`  #align(center)[#text(size: 8pt, fill: muted)[${escapeTypst(firstPhoto.caption)}]]`]
               : [])

@@ -605,6 +605,46 @@ export class SqlRecipesRepository implements RecipesRepository {
     );
   }
 
+  async listPhotosForRecipes(
+    recipeIds: readonly string[]
+  ): Promise<ReadonlyMap<string, readonly RecipePhotoRecord[]>> {
+    const chunks = chunkUniqueIds(recipeIds);
+    const byRecipeId = new Map<string, RecipePhotoRecord[]>();
+    if (chunks.length === 0) {
+      return byRecipeId;
+    }
+    const pColumns = PHOTO_COLUMNS.split(',')
+      .map((col) => `p.${col.trim()}`)
+      .join(', ');
+    const chunkResults = await Promise.all(
+      chunks.map((chunk) => {
+        const placeholders = chunk.map(() => '?').join(', ');
+        return this.db.query(
+          `SELECT ${pColumns}
+           FROM plugin_recipes_photos p
+           INNER JOIN plugin_recipes_items r ON r.id = p.recipe_id
+           WHERE p.recipe_id IN (${placeholders})
+             AND p.deleted_at IS NULL
+             AND r.deleted_at IS NULL
+           ORDER BY p.sort_order ASC, p.created_at ASC, p.id ASC`,
+          chunk,
+          parseRecipePhotoDbRow
+        );
+      })
+    );
+    for (const rows of chunkResults) {
+      for (const photo of rows) {
+        const list = byRecipeId.get(photo.recipe_id);
+        if (list) {
+          list.push(photo);
+        } else {
+          byRecipeId.set(photo.recipe_id, [photo]);
+        }
+      }
+    }
+    return byRecipeId;
+  }
+
   async updatePhoto(
     input: UpdateRecipePhotoRepoInput
   ): Promise<{ readonly photo: RecipePhotoRecord; readonly cover_photo_id: string | null } | null> {
@@ -835,6 +875,46 @@ export class SqlRecipesRepository implements RecipesRepository {
       [recipeId],
       parseRecipeCommentDbRow
     );
+  }
+
+  async listCommentsForRecipes(
+    recipeIds: readonly string[]
+  ): Promise<ReadonlyMap<string, readonly RecipeCommentRecord[]>> {
+    const chunks = chunkUniqueIds(recipeIds);
+    const byRecipeId = new Map<string, RecipeCommentRecord[]>();
+    if (chunks.length === 0) {
+      return byRecipeId;
+    }
+    const cColumns = COMMENT_COLUMNS.split(',')
+      .map((col) => `c.${col.trim()}`)
+      .join(', ');
+    const chunkResults = await Promise.all(
+      chunks.map((chunk) => {
+        const placeholders = chunk.map(() => '?').join(', ');
+        return this.db.query(
+          `SELECT ${cColumns}
+           FROM plugin_recipes_comments c
+           INNER JOIN plugin_recipes_items r ON r.id = c.recipe_id
+           WHERE c.recipe_id IN (${placeholders})
+             AND r.deleted_at IS NULL
+             AND c.deleted_at IS NULL
+           ORDER BY c.created_at ASC, c.depth ASC, c.id ASC`,
+          chunk,
+          parseRecipeCommentDbRow
+        );
+      })
+    );
+    for (const rows of chunkResults) {
+      for (const comment of rows) {
+        const list = byRecipeId.get(comment.recipe_id);
+        if (list) {
+          list.push(comment);
+        } else {
+          byRecipeId.set(comment.recipe_id, [comment]);
+        }
+      }
+    }
+    return byRecipeId;
   }
 
   async getCommentById(recipeId: string, commentId: string): Promise<RecipeCommentRecord | null> {

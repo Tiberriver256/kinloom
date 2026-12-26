@@ -2138,15 +2138,6 @@
   cursor: pointer;
 }
 
-.cookbook-helper-note {
-  margin: 0;
-  padding: 8px 10px;
-  border-left: 2px solid var(--accent-primary);
-  background: var(--surface-linen);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
 .cookbook-format-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

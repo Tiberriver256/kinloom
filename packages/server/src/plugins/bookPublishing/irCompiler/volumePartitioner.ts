@@ -313,6 +313,7 @@ export function assembleBookIrVolumesAndResult(
       ? prepareBookRecipeChapter({
           recipes: opts.recipes,
           bundle: ctx.bundle,
+          privacyPeople: opts.recipePrivacyPeople ?? ctx.rawFullPeople,
           siteConfig,
           referenceYear: ctx.referenceYear,
           groupBy: opts.recipeGrouping,

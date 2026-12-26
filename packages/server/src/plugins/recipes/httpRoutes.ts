@@ -58,8 +58,10 @@ import {
   deriveRecipeActorKey,
   type RecipeCardSide,
   RecipeCardSideSchema,
+  type RecipeCommentRecord,
   type RecipeCourse,
   RecipeCourseSchema,
+  type RecipePhotoRecord,
   type RecipeRecord,
   type RecipeSortMode,
   RecipeSortModeSchema,
@@ -188,18 +190,24 @@ function buildCookbookDownloadFilename(title: string, ext: 'pdf' | 'epub' | 'jso
 }
 
 export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonly KinloomServerPluginRoute[] {
+  function assertCookbookExportReadAccess(ctx: KinloomServerPluginContext): void {
+    const requiresAuth =
+      runtime.readMinRole === 'viewer' || (runtime.readMinRole === 'archive_read' && ctx.mode === 'private');
+    if (requiresAuth && ctx.principal.kind === 'anonymous') {
+      throw new KinloomHttpError(
+        401,
+        'UNAUTHORIZED',
+        'Sign in to export a cookbook from this family archive.'
+      );
+    }
+  }
+
   async function handleCookbookExportRequest(
     ctx: KinloomServerPluginContext,
     repo: RecipesRepository,
     requestInput: CookbookExportRequest
   ): Promise<Response> {
-    if (ctx.mode === 'private' && ctx.principal.kind === 'anonymous') {
-      throw new KinloomHttpError(
-        401,
-        'UNAUTHORIZED',
-        'Sign in to export a cookbook from this private family archive.'
-      );
-    }
+    assertCookbookExportReadAccess(ctx);
 
     const [livingIds, viewerActorKey] = await Promise.all([
       ctx.ports.repository.getLivingPersonIds(),
@@ -261,19 +269,49 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
     }
     const ancestorRefs = await resolveDeceasedAncestorRefs(ancestorIds, ctx.ports.repository, livingIds);
 
+    const collectedIds = collected.map((r) => r.id);
+    const willEmbedPhotoBytes =
+      requestInput.include_photos &&
+      (requestInput.format === 'epub' || (requestInput.format === 'pdf' && Boolean(runtime.compileTypstPdf)));
+    const willIncludePhotoMetadata =
+      requestInput.include_photos && (willEmbedPhotoBytes || requestInput.format === 'json');
+
+    const [commentsByRecipeId, photosByRecipeId] = await Promise.all([
+      requestInput.include_stories && collectedIds.length > 0
+        ? repo.listCommentsForRecipes(collectedIds)
+        : Promise.resolve(new Map<string, readonly RecipeCommentRecord[]>()),
+      willIncludePhotoMetadata && collectedIds.length > 0
+        ? repo.listPhotosForRecipes(collectedIds)
+        : Promise.resolve(new Map<string, readonly RecipePhotoRecord[]>()),
+    ]);
+
     let totalPhotoBytes = 0;
     let skippedPhotosCount = 0;
     const redactedRecipes: CookbookExportRecipe[] = [];
 
     for (const recipe of collected) {
-      const comments = requestInput.include_stories ? await repo.listCommentsForRecipe(recipe.id) : [];
+      const comments = requestInput.include_stories ? (commentsByRecipeId.get(recipe.id) ?? []) : [];
       const photos: CookbookExportPhotoAsset[] = [];
 
-      if (requestInput.include_photos) {
-        const photoRecords = await repo.listPhotosForRecipe(recipe.id);
+      if (willIncludePhotoMetadata) {
+        const photoRecords = photosByRecipeId.get(recipe.id) ?? [];
         for (const photo of photoRecords) {
           if (!isPhotoEligibleForCookbook(photo, totalPhotoBytes)) {
             skippedPhotosCount += 1;
+            continue;
+          }
+          const mimeType = photo.mime_type === 'image/png' ? 'image/png' : 'image/jpeg';
+          const ext = mimeType === 'image/png' ? 'png' : 'jpg';
+          if (!willEmbedPhotoBytes) {
+            photos.push({
+              id: photo.id,
+              filename: `${photo.id}.${ext}`,
+              mimeType,
+              bytes: new Uint8Array(0),
+              width: photo.width,
+              height: photo.height,
+              caption: photo.caption,
+            });
             continue;
           }
           const mediaObj = await ctx.ports.mediaStore.get(photo.r2_key);
@@ -287,8 +325,6 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
             continue;
           }
           totalPhotoBytes += bytes.byteLength;
-          const mimeType = photo.mime_type === 'image/png' ? 'image/png' : 'image/jpeg';
-          const ext = mimeType === 'image/png' ? 'png' : 'jpg';
           photos.push({
             id: photo.id,
             filename: `${photo.id}.${ext}`,
@@ -298,6 +334,8 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
             height: photo.height,
             caption: photo.caption,
           });
+          // EPUB and Typst cookbook emitters only embed the primary (first eligible) photo per recipe.
+          break;
         }
       }
 
@@ -736,6 +774,7 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
 
     // POST /api/plugins/recipes/export/cookbook (batch standalone cookbook export; read-access scoped)
     if (segments.length === 2 && segments[0] === 'export' && segments[1] === 'cookbook') {
+      assertCookbookExportReadAccess(ctx);
       const body = await readJsonBody(ctx.request);
       const parsed = CookbookExportRequestSchema.safeParse(body);
       if (!parsed.success) {

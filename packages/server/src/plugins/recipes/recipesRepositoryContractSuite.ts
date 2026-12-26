@@ -821,5 +821,100 @@ export function runRecipesRepositoryContractSuite(
         await dispose?.();
       }
     });
+
+    it('batches active photos and comments across multiple recipes via listPhotosForRecipes and listCommentsForRecipes', async () => {
+      const { repo, dispose } = await createRepo();
+      const actor = { id: 'usr_batch', name: 'Batch Tester' };
+      try {
+        expect((await repo.listPhotosForRecipes([])).size).toBe(0);
+        expect((await repo.listCommentsForRecipes([])).size).toBe(0);
+
+        await repo.createRecipe({
+          id: 'rec_b1',
+          data: CreateRecipeInputSchema.parse({ title: 'Batch One' }),
+          actor,
+          nowIso: '2026-11-27T10:00:00.000Z',
+        });
+        await repo.createRecipe({
+          id: 'rec_b2',
+          data: CreateRecipeInputSchema.parse({ title: 'Batch Two' }),
+          actor,
+          nowIso: '2026-11-27T10:01:00.000Z',
+        });
+
+        await repo.addPhoto({
+          id: 'pho_b1_1',
+          recipe_id: 'rec_b1',
+          r2_key: 'plugins/recipes/rec_b1/1.jpg',
+          mime_type: 'image/jpeg',
+          size_bytes: 1200,
+          sha256: 'a'.repeat(64),
+          width: 400,
+          height: 300,
+          orientation: 1,
+          caption: 'First',
+          card_side: 'front',
+          sort_order: 0,
+          uploaded_by: actor,
+          nowIso: '2026-11-27T10:02:00.000Z',
+        });
+        await repo.addPhoto({
+          id: 'pho_b2_1',
+          recipe_id: 'rec_b2',
+          r2_key: 'plugins/recipes/rec_b2/1.jpg',
+          mime_type: 'image/jpeg',
+          size_bytes: 1200,
+          sha256: 'b'.repeat(64),
+          width: 400,
+          height: 300,
+          orientation: 1,
+          caption: 'Second',
+          card_side: 'front',
+          sort_order: 0,
+          uploaded_by: actor,
+          nowIso: '2026-11-27T10:03:00.000Z',
+        });
+        await repo.addComment({
+          id: 'cmt_b1_1',
+          recipe_id: 'rec_b1',
+          parent_comment_id: null,
+          author_id: actor.id,
+          author_key: `user:${actor.id}`,
+          author_name: actor.name,
+          body_md: 'Note 1',
+          nowIso: '2026-11-27T10:04:00.000Z',
+        });
+        await repo.addComment({
+          id: 'cmt_b2_1',
+          recipe_id: 'rec_b2',
+          parent_comment_id: null,
+          author_id: actor.id,
+          author_key: `user:${actor.id}`,
+          author_name: actor.name,
+          body_md: 'Note 2',
+          nowIso: '2026-11-27T10:05:00.000Z',
+        });
+
+        // Soft-delete rec_b2's comment and verify it is excluded from batched results
+        await repo.softDeleteComment({
+          recipe_id: 'rec_b2',
+          comment_id: 'cmt_b2_1',
+          deleted_at: '2026-11-27T10:06:00.000Z',
+          deleted_by_role: 'author',
+        });
+
+        const photosMap = await repo.listPhotosForRecipes(['rec_b1', 'rec_b2', 'rec_missing']);
+        expect(photosMap.get('rec_b1')?.map((p) => p.id)).toEqual(['pho_b1_1']);
+        expect(photosMap.get('rec_b2')?.map((p) => p.id)).toEqual(['pho_b2_1']);
+        expect(photosMap.has('rec_missing')).toBe(false);
+
+        const commentsMap = await repo.listCommentsForRecipes(['rec_b1', 'rec_b2', 'rec_missing']);
+        expect(commentsMap.get('rec_b1')?.map((c) => c.id)).toEqual(['cmt_b1_1']);
+        expect(commentsMap.has('rec_b2')).toBe(false);
+        expect(commentsMap.has('rec_missing')).toBe(false);
+      } finally {
+        await dispose?.();
+      }
+    });
   });
 }
