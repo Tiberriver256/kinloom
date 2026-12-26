@@ -10,7 +10,6 @@ import {
   type OgKinshipPortraitSlot,
   type OgReadingDocumentMetadataInput,
   type RawPerson,
-  renderOgCardSvg,
   resolveAllowedOgBranch,
   resolveAllowedOgEra,
   resolveBrandSpec,
@@ -28,6 +27,7 @@ import {
   sanitizeOgYearValue,
 } from '../../ogContentResolvers.js';
 import { resolveKinshipOgSummary } from '../../ogKinshipResolver.js';
+import { renderBrandedOgCardSvg, renderBrandedOgCardWithVignette } from './ogCardRenderHelpers.js';
 import type { ResolvedOgCardSvg } from './ogPathAndCache.js';
 import {
   resolvePersonPortraitVignetteDataUri,
@@ -36,26 +36,18 @@ import {
 
 export function renderSiteCardSvg(siteConfig: KinloomSiteConfig): string {
   const spec = resolveBrandSpec(siteConfig);
-  return renderOgCardSvg({
+  return renderBrandedOgCardSvg(spec, {
     title: spec.title,
     subtitle: spec.subtitle,
-    metadataLine: spec.metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
   });
 }
 
 export function renderGenericRecipesCardSvg(siteConfig: KinloomSiteConfig): string {
   const spec = resolveBrandSpec(siteConfig);
-  return renderOgCardSvg({
+  return renderBrandedOgCardSvg(spec, {
     kicker: spec.title,
     title: 'Family Recipes',
     subtitle: 'Heirloom family recipes and kitchen stories',
-    metadataLine: spec.metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
   });
 }
 
@@ -65,14 +57,10 @@ export function renderStaticSectionCardSvg(
   subtitle: string
 ): string {
   const spec = resolveBrandSpec(siteConfig);
-  return renderOgCardSvg({
+  return renderBrandedOgCardSvg(spec, {
     kicker: spec.title,
     title,
     subtitle,
-    metadataLine: spec.metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
   });
 }
 
@@ -99,7 +87,6 @@ export async function renderTreeOgCardSvg(params: {
     refYear,
   } = params;
   const spec = resolveBrandSpec(siteConfig);
-  const defaultMetaLine = spec.metadataLine;
   const surface = sanitizeOgTreeSurface(
     effectiveSearchParams?.get('surface'),
     effectiveSearchParams?.get('view')
@@ -139,13 +126,9 @@ export async function renderTreeOgCardSvg(params: {
         kicker: `${spec.title} · Ancestor Fan Chart`,
         title: displayName,
         subtitle,
-        metadataLine: defaultMetaLine,
-        footerCredit: spec.footerCredit,
-        surface: spec.surface,
-        accent: spec.accent,
       };
       return {
-        svg: renderOgCardSvg({
+        svg: renderBrandedOgCardSvg(spec, {
           ...baseCardOptions,
           fanChart: {
             initials,
@@ -154,7 +137,7 @@ export async function renderTreeOgCardSvg(params: {
         }),
         renderSvgWithoutVignette: portraitDataUri
           ? () =>
-              renderOgCardSvg({
+              renderBrandedOgCardSvg(spec, {
                 ...baseCardOptions,
                 fanChart: { initials },
               })
@@ -164,14 +147,10 @@ export async function renderTreeOgCardSvg(params: {
 
     if (allowedBranch && !anyRedacted) {
       return {
-        svg: renderOgCardSvg({
+        svg: renderBrandedOgCardSvg(spec, {
           kicker: `${spec.title} · Ancestor Fan Chart`,
           title: formatOgBranchCardTitle(allowedBranch.label),
           subtitle: 'Concentric ancestral lineage and family pedigree',
-          metadataLine: defaultMetaLine,
-          footerCredit: spec.footerCredit,
-          surface: spec.surface,
-          accent: spec.accent,
           fanChart: {},
         }),
         renderSvgWithoutVignette: null,
@@ -179,14 +158,10 @@ export async function renderTreeOgCardSvg(params: {
     }
 
     return {
-      svg: renderOgCardSvg({
+      svg: renderBrandedOgCardSvg(spec, {
         kicker: spec.title,
         title: 'Ancestor Fan Chart',
         subtitle: 'Concentric ancestral lineage and family pedigree',
-        metadataLine: defaultMetaLine,
-        footerCredit: spec.footerCredit,
-        surface: spec.surface,
-        accent: spec.accent,
         fanChart: {},
       }),
       renderSvgWithoutVignette: null,
@@ -200,41 +175,29 @@ export async function renderTreeOgCardSvg(params: {
       ? `${lifespan} · ${allowedBranch.label} branch`
       : `${lifespan} · Interactive family pedigree`;
     return {
-      svg: renderOgCardSvg({
+      svg: renderBrandedOgCardSvg(spec, {
         kicker: `${spec.title} · Family Tree`,
         title: displayName,
         subtitle,
-        metadataLine: defaultMetaLine,
-        footerCredit: spec.footerCredit,
-        surface: spec.surface,
-        accent: spec.accent,
       }),
       renderSvgWithoutVignette: null,
     };
   }
   if (allowedBranch && !anyRedacted) {
     return {
-      svg: renderOgCardSvg({
+      svg: renderBrandedOgCardSvg(spec, {
         kicker: spec.title,
         title: formatOgBranchCardTitle(allowedBranch.label),
         subtitle: 'Interactive pedigree and lineage explorer',
-        metadataLine: defaultMetaLine,
-        footerCredit: spec.footerCredit,
-        surface: spec.surface,
-        accent: spec.accent,
       }),
       renderSvgWithoutVignette: null,
     };
   }
   return {
-    svg: renderOgCardSvg({
+    svg: renderBrandedOgCardSvg(spec, {
       kicker: spec.title,
       title: 'Family Tree',
       subtitle: 'Interactive pedigree and lineage explorer',
-      metadataLine: defaultMetaLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
     }),
     renderSvgWithoutVignette: null,
   };
@@ -248,7 +211,6 @@ export async function renderMapOgCardSvg(params: {
 }): Promise<string> {
   const { siteConfig, repository, effectiveSearchParams, refYear } = params;
   const spec = resolveBrandSpec(siteConfig);
-  const defaultMetaLine = spec.metadataLine;
   const personParam = sanitizeOgQueryValue(effectiveSearchParams?.get('person'));
   const placeParam = sanitizeOgQueryValue(effectiveSearchParams?.get('place'));
   const allowedEra = resolveAllowedOgEra(effectiveSearchParams?.get('era'), siteConfig);
@@ -259,63 +221,43 @@ export async function renderMapOgCardSvg(params: {
   ]);
   const personRedacted = Boolean(mapPerson && isOgPersonRedacted(mapPerson, siteConfig.privacy, refYear));
   if (personRedacted) {
-    return renderOgCardSvg({
+    return renderBrandedOgCardSvg(spec, {
       kicker: spec.title,
       title: 'Migration Map',
       subtitle: 'Geographic places and family journeys',
-      metadataLine: defaultMetaLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
     });
   }
   if (mapPerson) {
     const displayName = mapPerson.full_name.trim() || 'Historical Person';
     const detailParts = [yearParam, allowedEra?.label].filter(Boolean).join(' · ');
-    return renderOgCardSvg({
+    return renderBrandedOgCardSvg(spec, {
       kicker: `${spec.title} · Migration Map`,
       title: displayName,
       subtitle: detailParts
         ? `Geographic journey · ${detailParts}`
         : 'Geographic places and recorded journeys',
-      metadataLine: defaultMetaLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
     });
   }
   if (mapPlace) {
     const placeName = mapPlace.full_name.trim() || mapPlace.name.trim() || 'Historical Place';
-    return renderOgCardSvg({
+    return renderBrandedOgCardSvg(spec, {
       kicker: `${spec.title} · Migration Map`,
       title: placeName,
       subtitle: mapPlace.summary?.trim() || 'Geographic places and surrounding settlements',
-      metadataLine: defaultMetaLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
     });
   }
   if (yearParam || allowedEra) {
     const filterLabel = [yearParam, allowedEra?.label].filter(Boolean).join(' · ');
-    return renderOgCardSvg({
+    return renderBrandedOgCardSvg(spec, {
       kicker: spec.title,
       title: `Migration Map · ${filterLabel}`,
       subtitle: 'Geographic places and family journeys',
-      metadataLine: defaultMetaLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
     });
   }
-  return renderOgCardSvg({
+  return renderBrandedOgCardSvg(spec, {
     kicker: spec.title,
     title: 'Migration Map',
     subtitle: 'Geographic places and family journeys',
-    metadataLine: defaultMetaLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
   });
 }
 
@@ -340,7 +282,6 @@ export async function renderKinshipOgCardSvg(params: {
     refYear,
   } = params;
   const spec = resolveBrandSpec(siteConfig);
-  const defaultMetaLine = spec.metadataLine;
   const fromParam = sanitizeOgQueryValue(effectiveSearchParams?.get('from'));
   const toParam = sanitizeOgQueryValue(effectiveSearchParams?.get('to'));
   const [fromPerson, toPerson] = await Promise.all([
@@ -394,7 +335,7 @@ export async function renderKinshipOgCardSvg(params: {
       subtitle = 'No documented kinship path in this archive';
     }
 
-    let metadataLine = defaultMetaLine;
+    let metadataLine = spec.metadataLine;
     if (kinship?.overlapYears) {
       const { start, end, durationYears } = kinship.overlapYears;
       metadataLine = `${durationYears} yr${durationYears === 1 ? '' : 's'} overlap · ${start}–${end}`;
@@ -424,20 +365,17 @@ export async function renderKinshipOgCardSvg(params: {
       title,
       subtitle,
       metadataLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
     };
 
     const hasAnyPortrait = Boolean(fromPortraitUri || toPortraitUri);
     return {
-      svg: renderOgCardSvg({
+      svg: renderBrandedOgCardSvg(spec, {
         ...baseCardOptions,
         kinshipPortraits: portraitSlots,
       }),
       renderSvgWithoutVignette: hasAnyPortrait
         ? () =>
-            renderOgCardSvg({
+            renderBrandedOgCardSvg(spec, {
               ...baseCardOptions,
               kinshipPortraits: monogramSlots,
             })
@@ -445,14 +383,10 @@ export async function renderKinshipOgCardSvg(params: {
     };
   }
   return {
-    svg: renderOgCardSvg({
+    svg: renderBrandedOgCardSvg(spec, {
       kicker: spec.title,
       title: 'Kinship Finder',
       subtitle: 'Explore family relationships and shared ancestry',
-      metadataLine: defaultMetaLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
     }),
     renderSvgWithoutVignette: null,
   };
@@ -475,14 +409,10 @@ export function renderTimeOgCardSvg(
     : allowedEra
       ? `Family archive snapshot for ${allowedEra.label}`
       : 'Explore family history across time';
-  return renderOgCardSvg({
+  return renderBrandedOgCardSvg(spec, {
     kicker: spec.title,
     title,
     subtitle,
-    metadataLine: spec.metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
   });
 }
 
@@ -547,38 +477,24 @@ export async function renderEvidenceOgCardSvg(params: {
       assetHandler,
       origin,
     });
-    const baseCardOptions = {
+    return renderBrandedOgCardWithVignette(spec, {
       kicker: spec.title,
       title: docTitle,
       subtitle,
       metadataLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
-      vignetteAlign: 'center' as const,
-    };
-    return {
-      svg: renderOgCardSvg({
-        ...baseCardOptions,
-        ...(vignetteDataUri ? { vignetteDataUri } : {}),
-      }),
-      renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
-    };
+      vignetteDataUri,
+    });
   }
 
   const tabParam = sanitizeOgEvidenceTab(effectiveSearchParams?.get('tab'));
   const tabLabel = formatEvidenceTabLabel(tabParam);
   return {
-    svg: renderOgCardSvg({
+    svg: renderBrandedOgCardSvg(spec, {
       kicker: spec.title,
       title: tabLabel ? `Evidence Registry · ${tabLabel}` : 'Evidence Registry',
       subtitle: tabLabel
         ? `${tabLabel} in the archival evidence registry`
         : 'Original sources, preserved discrepancies, and archival scans',
-      metadataLine: spec.metadataLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
     }),
     renderSvgWithoutVignette: null,
   };

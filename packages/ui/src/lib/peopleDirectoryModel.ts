@@ -11,90 +11,10 @@ import type {
 import { fastLocaleCompare, resolveDefaultBranchId } from '@kinloom/core';
 import { formatGenerationNumeral } from './generationNumeral.js';
 import { isRedactedLivingPlaceholder } from './redactedLiving.js';
-import { addUnique, inferGenerations } from './tree/generationInference.js';
+import { buildKinshipAdjacencyMaps, inferGenerations } from './tree/generationInference.js';
 import { isGenericFamilyName } from './vocabulary.js';
 
 export type PeopleDirectoryView = 'generation' | 'az';
-
-export type EraBandId =
-  'before-1700' | '1700s' | '1800-1849' | '1850-1899' | '1900-1949' | '1950-plus' | 'undated';
-
-export interface EraBandDefinition {
-  readonly id: EraBandId;
-  readonly heading: string;
-  readonly shortLabel: string;
-  readonly subtitle: string;
-  readonly minYear: number | null;
-  readonly maxYear: number | null;
-  /** Canonical snapshot year inside [1600, 1995] for /time?year=... scent link. */
-  readonly snapshotYear: number | null;
-}
-
-export const PEOPLE_DIRECTORY_ERA_BANDS: readonly EraBandDefinition[] = [
-  {
-    id: '1950-plus',
-    heading: '1950 & Later',
-    shortLabel: '1950+',
-    subtitle: '',
-    minYear: 1950,
-    maxYear: null,
-    snapshotYear: 1970,
-  },
-  {
-    id: '1900-1949',
-    heading: '1900–1949',
-    shortLabel: '1900–49',
-    subtitle: '',
-    minYear: 1900,
-    maxYear: 1949,
-    snapshotYear: 1925,
-  },
-  {
-    id: '1850-1899',
-    heading: '1850–1899',
-    shortLabel: '1850–99',
-    subtitle: '',
-    minYear: 1850,
-    maxYear: 1899,
-    snapshotYear: 1880,
-  },
-  {
-    id: '1800-1849',
-    heading: '1800–1849',
-    shortLabel: '1800–49',
-    subtitle: '',
-    minYear: 1800,
-    maxYear: 1849,
-    snapshotYear: 1850,
-  },
-  {
-    id: '1700s',
-    heading: '1700s',
-    shortLabel: '1700s',
-    subtitle: '',
-    minYear: 1700,
-    maxYear: 1799,
-    snapshotYear: 1750,
-  },
-  {
-    id: 'before-1700',
-    heading: 'Before 1700',
-    shortLabel: 'Before 1700',
-    subtitle: '',
-    minYear: null,
-    maxYear: 1699,
-    snapshotYear: 1665,
-  },
-  {
-    id: 'undated',
-    heading: 'Undated',
-    shortLabel: 'Undated',
-    subtitle: 'Birth year not yet documented',
-    minYear: null,
-    maxYear: null,
-    snapshotYear: null,
-  },
-] as const;
 
 export const DIRECTORY_JUMP_STRIP_THRESHOLD = 25;
 export const DIRECTORY_SECTION_CAP_TRIGGER = 24;
@@ -113,8 +33,6 @@ export interface GenerationDirectorySection {
   readonly snapshotYear: number | null;
   readonly people: readonly Person[];
 }
-
-export type HistoricalDirectorySection = GenerationDirectorySection;
 
 export interface AlphabeticalDirectorySection {
   readonly kind: 'az';
@@ -451,52 +369,8 @@ export function buildPersonStoryHookMap(
   return hooks;
 }
 
-export function resolvePersonStoryHook(params: {
-  readonly person: Person;
-  readonly bundle: ArchiveBundle | null;
-  readonly placesById: ReadonlyMap<string, Place>;
-}): string | null {
-  const { person, bundle, placesById } = params;
-  if (!bundle || person.is_living || isRedactedLivingPerson(person)) {
-    return null;
-  }
-  const narratives = (bundle.narratives ?? []).filter(
-    (n) => n.subject_person_id === person.id && Boolean(n.summary?.trim())
-  );
-  const events = bundle.events.filter(
-    (e) =>
-      (e.scope === 'personal' || e.scope === 'family') &&
-      Boolean(e.title.trim()) &&
-      e.participants.some((pt) => pt.person_id === person.id && STORY_PARTICIPANT_ROLES.has(pt.role))
-  );
-  const residenceSpans = bundle.residence_spans.filter((s) => s.person_id === person.id);
-  return selectPersonStoryHookFromSlices({ person, narratives, events, residenceSpans, placesById });
-}
-
 export function buildDirectoryJumpTargetId(sectionId: string): string {
   return `dir-sec-${sectionId}`;
-}
-
-export function resolveEraBandId(birthYear: number | null): EraBandId {
-  if (birthYear === null) {
-    return 'undated';
-  }
-  if (birthYear < 1700) {
-    return 'before-1700';
-  }
-  if (birthYear <= 1799) {
-    return '1700s';
-  }
-  if (birthYear <= 1849) {
-    return '1800-1849';
-  }
-  if (birthYear <= 1899) {
-    return '1850-1899';
-  }
-  if (birthYear <= 1949) {
-    return '1900-1949';
-  }
-  return '1950-plus';
 }
 
 export function compareByBirthThenName(a: Person, b: Person): number {
@@ -510,30 +384,6 @@ export function compareByBirthThenName(a: Person, b: Person): number {
     return -1;
   }
   return a.birth_year - b.birth_year || fastLocaleCompare(a.full_name, b.full_name);
-}
-
-export function compareByDeathDescThenBirthDescThenName(a: Person, b: Person): number {
-  if (a.death_year !== null && b.death_year !== null) {
-    if (a.death_year !== b.death_year) {
-      return b.death_year - a.death_year;
-    }
-  } else if (a.death_year !== null) {
-    return -1;
-  } else if (b.death_year !== null) {
-    return 1;
-  }
-
-  if (a.birth_year !== null && b.birth_year !== null) {
-    if (a.birth_year !== b.birth_year) {
-      return b.birth_year - a.birth_year;
-    }
-  } else if (a.birth_year !== null) {
-    return -1;
-  } else if (b.birth_year !== null) {
-    return 1;
-  }
-
-  return fastLocaleCompare(a.full_name, b.full_name);
 }
 
 export function extractSurnameSortKey(person: Person): string {
@@ -613,21 +463,7 @@ function computeDirectoryGenerations(bundle: ArchiveBundle | null): ReadonlyMap<
   if (!bundle || bundle.people.length === 0) {
     return new Map<string, number>();
   }
-  const parentMap = new Map<string, string[]>();
-  const childMap = new Map<string, string[]>();
-  const spouseMap = new Map<string, string[]>();
-  for (const edge of bundle.kinship) {
-    if (edge.relation === 'parent') {
-      addUnique(parentMap, edge.to, edge.from);
-      addUnique(childMap, edge.from, edge.to);
-    } else if (edge.relation === 'child') {
-      addUnique(parentMap, edge.from, edge.to);
-      addUnique(childMap, edge.to, edge.from);
-    } else if (edge.relation === 'spouse') {
-      addUnique(spouseMap, edge.from, edge.to);
-      addUnique(spouseMap, edge.to, edge.from);
-    }
-  }
+  const { parentMap, childMap, spouseMap } = buildKinshipAdjacencyMaps(bundle.kinship);
   return inferGenerations(bundle.people, bundle.kinship, parentMap, childMap, spouseMap);
 }
 

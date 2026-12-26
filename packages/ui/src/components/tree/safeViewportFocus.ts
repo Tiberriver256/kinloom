@@ -129,10 +129,7 @@ export function measureSafeViewportInsets(params: MeasureSafeViewportInsetsParam
   }
 
   let right = params.defaultRight ?? (isNarrow ? MOBILE_ZOOM_CONTROLS_COLUMN_PX : 138);
-  const ctrlEl =
-    params.controlsEl ??
-    queryFirst(container, '.tree-controls, .kinship-loom-zoom-controls') ??
-    queryFirst(container?.parentElement, '.kinship-loom-zoom-controls');
+  const ctrlEl = params.controlsEl ?? queryFirst(container, '.tree-controls');
   if (ctrlEl) {
     const ctrlRect = ctrlEl.getBoundingClientRect();
     const measuredCtrlW = ctrlRect.width > 0 ? ctrlRect.width : ctrlEl.offsetWidth;

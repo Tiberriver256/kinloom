@@ -853,10 +853,6 @@ describe('TreePage', () => {
                 branchCounts={{ all: 2, hale_line: 1, vance_line: 1 }}
                 branchFilter="hale_line"
                 onBranchFilterChange={() => {}}
-                showDirectToggle={true}
-                mode="spine"
-                activeCount={2}
-                onModeChange={() => {}}
                 surface="fan"
                 onSurfaceChange={() => {}}
                 searchQuery="Thomas"

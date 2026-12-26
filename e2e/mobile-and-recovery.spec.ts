@@ -223,6 +223,7 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
 }) => {
   for (const vp of [
     { name: '360x800', width: 360, height: 800 },
+    { name: '375x667', width: 375, height: 667 },
     { name: '390x844', width: 390, height: 844 },
   ]) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
@@ -276,6 +277,54 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
       expect(item.radius, `${item.label} radius at ${vp.name}`).toBe('4px');
       expect(item.width, `${item.label} width at ${vp.name}`).toBeGreaterThanOrEqual(44);
       expect(item.height, `${item.label} height at ${vp.name}`).toBeGreaterThanOrEqual(44);
+    }
+
+    // 2b. Primary mobile nav tabs fit without horizontal overflow or right-edge clipping on Map
+    const primaryNav = page.locator('nav[aria-label="Primary"]');
+    await expect(primaryNav).toHaveAttribute('data-overflowing', 'false');
+    const navMetrics = await primaryNav.evaluate((nav) => {
+      const navRect = nav.getBoundingClientRect();
+      const visibleTabs = Array.from(nav.querySelectorAll('a'))
+        .filter((a) => {
+          const style = window.getComputedStyle(a);
+          const rect = a.getBoundingClientRect();
+          return (
+            style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
+          );
+        })
+        .map((a) => {
+          const rect = a.getBoundingClientRect();
+          return {
+            label: a.textContent?.trim() || '',
+            width: rect.width,
+            height: rect.height,
+            right: rect.right,
+          };
+        });
+      return {
+        scrollWidth: nav.scrollWidth,
+        clientWidth: nav.clientWidth,
+        navRight: navRect.right,
+        visibleTabs,
+      };
+    });
+    expect(navMetrics.scrollWidth, `Primary nav overflow at ${vp.name}`).toBeLessThanOrEqual(
+      navMetrics.clientWidth
+    );
+    expect(
+      navMetrics.visibleTabs.map((tab) => tab.label),
+      `Visible mobile nav tabs at ${vp.name}`
+    ).toEqual(['People', 'Places', 'Time', 'Tree', 'Map']);
+    for (const tab of navMetrics.visibleTabs) {
+      expect(tab.width, `${tab.label} width at ${vp.name}`).toBeGreaterThanOrEqual(44);
+      expect(tab.height, `${tab.label} height at ${vp.name}`).toBeGreaterThanOrEqual(44);
+    }
+    const mapTab = navMetrics.visibleTabs.find((tab) => tab.label === 'Map');
+    expect(mapTab, `Map tab visible at ${vp.name}`).toBeDefined();
+    if (mapTab) {
+      expect(mapTab.right, `Map tab right-edge clipping at ${vp.name}`).toBeLessThanOrEqual(
+        navMetrics.navRight + 0.5
+      );
     }
 
     // Appearance controls remain accessible inside Archive menu at <= 420px

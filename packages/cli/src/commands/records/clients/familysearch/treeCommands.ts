@@ -24,10 +24,10 @@ import {
   SOURCES_SPEC,
 } from './commandArgs.js';
 import {
-  isFatalBatchError,
   isFatalDossierError,
   resolveAuthenticatedTransport,
   resolvePidTargets,
+  runFamilySearchBatch,
   withTransportSession,
 } from './commandRuntime.js';
 import { computeDossierPrivacyWarning, computeDossierSourceMemoryIds } from './gedcomx/records.js';
@@ -44,14 +44,8 @@ import {
   type FsDossierResult,
   type FsDossierSection,
   type FsDossierWarning,
-  type FsMemoriesBatchItem,
-  type FsMemoriesBatchResult,
   type FsMemoriesResult,
-  type FsPersonBatchItem,
-  type FsPersonBatchResult,
   type FsPersonResult,
-  type FsSourcesBatchItem,
-  type FsSourcesBatchResult,
   type FsSourcesResult,
   type FsSpouseSummary,
 } from './types.js';
@@ -314,58 +308,25 @@ export async function runPersonSubcommand(
     return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatPersonLines(result).join('\n')) };
   }
 
-  const batchItems: FsPersonBatchItem[] = [];
-  let succeeded = 0;
-  let failed = 0;
-
-  await withTransportSession(transport, async () => {
-    for (const pid of pids) {
-      try {
-        const result = await transport.getPerson(pid);
-        batchItems.push({ target: pid, pid, ok: true, result });
-        succeeded += 1;
-      } catch (err: unknown) {
-        if (!continueOnError || isFatalBatchError(err)) {
-          throw err;
-        }
-        const rawMessage = err instanceof Error ? err.message : String(err);
-        batchItems.push({
-          target: pid,
-          pid,
-          ok: false,
-          error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
-          message: redactFamilySearchSecrets(rawMessage),
-        });
-        failed += 1;
-      }
-    }
+  return runFamilySearchBatch({
+    transport,
+    ctx,
+    targets: pids,
+    continueOnError,
+    asJson,
+    batchLabel: 'Person batch',
+    fetchItem: (pid) => transport.getPerson(pid),
+    buildSuccessItem: (pid, result) => ({ target: pid, pid, ok: true, result }),
+    buildFailureItem: (pid, failure) => ({
+      target: pid,
+      pid,
+      ok: false,
+      error_code: failure.errorCode,
+      message: failure.message,
+    }),
+    formatSuccessLines: formatPersonLines,
+    formatFailureLine: (item) => `Person ${item.pid}: ERROR [${item.error_code}] ${item.message}`,
   });
-
-  const batchResult: FsPersonBatchResult = {
-    ok: succeeded > 0,
-    batch: true,
-    requested: pids.length,
-    succeeded,
-    failed,
-    results: batchItems,
-  };
-  const exitCode = batchResult.ok ? 0 : 1;
-
-  if (asJson) {
-    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
-  }
-
-  const lines: string[] = [
-    `Person batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
-  ];
-  for (const item of batchItems) {
-    if (item.ok) {
-      lines.push('', ...formatPersonLines(item.result));
-    } else {
-      lines.push('', `Person ${item.pid}: ERROR [${item.error_code}] ${item.message}`);
-    }
-  }
-  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 function formatSourcesLines(result: FsSourcesResult): string[] {
@@ -432,58 +393,25 @@ export async function runSourcesSubcommand(
     return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatSourcesLines(result).join('\n')) };
   }
 
-  const batchItems: FsSourcesBatchItem[] = [];
-  let succeeded = 0;
-  let failed = 0;
-
-  await withTransportSession(transport, async () => {
-    for (const pid of pids) {
-      try {
-        const result = await transport.getSources(pid, limit);
-        batchItems.push({ target: pid, pid, ok: true, result });
-        succeeded += 1;
-      } catch (err: unknown) {
-        if (!continueOnError || isFatalBatchError(err)) {
-          throw err;
-        }
-        const rawMessage = err instanceof Error ? err.message : String(err);
-        batchItems.push({
-          target: pid,
-          pid,
-          ok: false,
-          error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
-          message: redactFamilySearchSecrets(rawMessage),
-        });
-        failed += 1;
-      }
-    }
+  return runFamilySearchBatch({
+    transport,
+    ctx,
+    targets: pids,
+    continueOnError,
+    asJson,
+    batchLabel: 'Sources batch',
+    fetchItem: (pid) => transport.getSources(pid, limit),
+    buildSuccessItem: (pid, result) => ({ target: pid, pid, ok: true, result }),
+    buildFailureItem: (pid, failure) => ({
+      target: pid,
+      pid,
+      ok: false,
+      error_code: failure.errorCode,
+      message: failure.message,
+    }),
+    formatSuccessLines: formatSourcesLines,
+    formatFailureLine: (item) => `Sources for ${item.pid}: ERROR [${item.error_code}] ${item.message}`,
   });
-
-  const batchResult: FsSourcesBatchResult = {
-    ok: succeeded > 0,
-    batch: true,
-    requested: pids.length,
-    succeeded,
-    failed,
-    results: batchItems,
-  };
-  const exitCode = batchResult.ok ? 0 : 1;
-
-  if (asJson) {
-    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
-  }
-
-  const lines: string[] = [
-    `Sources batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
-  ];
-  for (const item of batchItems) {
-    if (item.ok) {
-      lines.push('', ...formatSourcesLines(item.result));
-    } else {
-      lines.push('', `Sources for ${item.pid}: ERROR [${item.error_code}] ${item.message}`);
-    }
-  }
-  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 export async function runAncestrySubcommand(
@@ -602,56 +530,23 @@ export async function runMemoriesSubcommand(
     return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatMemoriesLines(result).join('\n')) };
   }
 
-  const batchItems: FsMemoriesBatchItem[] = [];
-  let succeeded = 0;
-  let failed = 0;
-
-  await withTransportSession(transport, async () => {
-    for (const pid of pids) {
-      try {
-        const result = await transport.getMemories(pid, filterType, limit);
-        batchItems.push({ target: pid, pid, ok: true, result });
-        succeeded += 1;
-      } catch (err: unknown) {
-        if (!continueOnError || isFatalBatchError(err)) {
-          throw err;
-        }
-        const rawMessage = err instanceof Error ? err.message : String(err);
-        batchItems.push({
-          target: pid,
-          pid,
-          ok: false,
-          error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
-          message: redactFamilySearchSecrets(rawMessage),
-        });
-        failed += 1;
-      }
-    }
+  return runFamilySearchBatch({
+    transport,
+    ctx,
+    targets: pids,
+    continueOnError,
+    asJson,
+    batchLabel: 'Memories batch',
+    fetchItem: (pid) => transport.getMemories(pid, filterType, limit),
+    buildSuccessItem: (pid, result) => ({ target: pid, pid, ok: true, result }),
+    buildFailureItem: (pid, failure) => ({
+      target: pid,
+      pid,
+      ok: false,
+      error_code: failure.errorCode,
+      message: failure.message,
+    }),
+    formatSuccessLines: formatMemoriesLines,
+    formatFailureLine: (item) => `Memories for ${item.pid}: ERROR [${item.error_code}] ${item.message}`,
   });
-
-  const batchResult: FsMemoriesBatchResult = {
-    ok: succeeded > 0,
-    batch: true,
-    requested: pids.length,
-    succeeded,
-    failed,
-    results: batchItems,
-  };
-  const exitCode = batchResult.ok ? 0 : 1;
-
-  if (asJson) {
-    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
-  }
-
-  const lines: string[] = [
-    `Memories batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
-  ];
-  for (const item of batchItems) {
-    if (item.ok) {
-      lines.push('', ...formatMemoriesLines(item.result));
-    } else {
-      lines.push('', `Memories for ${item.pid}: ERROR [${item.error_code}] ${item.message}`);
-    }
-  }
-  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
