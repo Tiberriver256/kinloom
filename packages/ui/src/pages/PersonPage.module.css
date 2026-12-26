@@ -1136,23 +1136,6 @@
   text-decoration-style: dashed;
 }
 
-.person-living-pill {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 0 5px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
-  background: var(--surface-linen);
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  font-feature-settings: "case" 1;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  vertical-align: baseline;
-}
-
 .person-family-add-btn {
   display: inline-flex;
   align-items: center;
