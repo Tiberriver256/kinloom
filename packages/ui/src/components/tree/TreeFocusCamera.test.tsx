@@ -7,9 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
-import { buildArchivalTreeModel } from '../../lib/archivalTreeModel.js';
 import { TreePage } from '../../pages/TreePage.js';
-import { TreeKinshipLoom } from './TreeKinshipLoom.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -318,67 +316,5 @@ describe('Tree focus camera, two-color SVG focus rings, and Kinship Loom keyboar
     } finally {
       window.matchMedia = origMatchMedia;
     }
-  });
-
-  it('resets pointerInteractionRef on global Tab in TreeKinshipLoom so sibling label pill and dot receive two-color focus rings', () => {
-    const people: Person[] = [
-      makePerson({
-        id: 'p_a',
-        slug: 'william-alder',
-        full_name: 'William Alder',
-        branch: 'alder',
-        birth_year: 1790,
-        birth_edtf: '1790',
-      }),
-      makePerson({
-        id: 'p_b',
-        slug: 'thomas-alder',
-        full_name: 'Thomas Alder',
-        branch: 'alder',
-        birth_year: 1825,
-        birth_edtf: '1825',
-      }),
-    ];
-    const model = buildArchivalTreeModel({
-      people,
-      kinship: [{ from: 'p_a', to: 'p_b', relation: 'parent' }],
-      mode: 'full',
-    });
-
-    const container = mountEl(
-      <TreeKinshipLoom model={model} selectedPersonId={null} familyLabel="Alder" onSelectPerson={vi.fn()} />
-    );
-
-    const svg = container.querySelector<SVGSVGElement>('svg');
-    const firstNode = container.querySelector<SVGGElement>('[data-person-id="p_a"]');
-    expect(svg).not.toBeNull();
-    expect(firstNode).not.toBeNull();
-
-    // Simulate a prior mouse pointerdown on the SVG (sets pointerInteractionRef = true)
-    act(() => {
-      svg?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-    });
-
-    // Without keyboard navigation, pointer focus does not activate keyboard focus preview
-    act(() => {
-      firstNode?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-    });
-    expect(firstNode?.getAttribute('data-keyboard-focus')).toBeNull();
-
-    // Global Tab keydown outside SVG resets pointerInteractionRef
-    act(() => {
-      firstNode?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-      firstNode?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-    });
-
-    // Both the SVG dot and sibling label pill in KinshipLoomLabelsLayer receive keyboard focus state & SvgFocusRing
-    expect(firstNode?.getAttribute('data-keyboard-focus')).toBe('true');
-    expect(firstNode?.querySelector('.tree-focus-ring-stroke')).not.toBeNull();
-
-    const siblingLabel = container.querySelector<SVGGElement>('[data-label-person-id="p_a"]');
-    expect(siblingLabel?.getAttribute('data-keyboard-focus')).toBe('true');
-    expect(siblingLabel?.querySelector('.kinship-loom-label-bg.is-keyboard-focus')).not.toBeNull();
-    expect(siblingLabel?.querySelector('.tree-focus-ring-stroke')).not.toBeNull();
   });
 });

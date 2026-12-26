@@ -12,7 +12,6 @@ import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { isRedactedLivingPlaceholder, type TreeViewSurface } from '../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
-import { KINSHIP_LOOM_ZOOM_THRESHOLD } from '../lib/tree/kinshipLoomModel.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import treePageStyles from './TreePage.module.css';
 import { TreeLoadingSkeleton } from './tree/TreeLoadingSkeleton.js';
@@ -106,6 +105,8 @@ function TreePageOverlays({
   );
 }
 
+const DIAGRAM_ZOOM_RESET_THRESHOLD = 45;
+
 function computeTreeSurfaceChangePatch(params: {
   readonly nextSurface: ReturnType<typeof useTreeDerivedModel>['surface'];
   readonly zoomPercent: number;
@@ -113,7 +114,7 @@ function computeTreeSurfaceChangePatch(params: {
   readonly selectedPerson: Person | null;
   readonly activeAnchorPerson: Person | null;
 }) {
-  if (params.nextSurface === 'diagram' && params.zoomPercent < KINSHIP_LOOM_ZOOM_THRESHOLD) {
+  if (params.nextSurface === 'diagram' && params.zoomPercent < DIAGRAM_ZOOM_RESET_THRESHOLD) {
     params.resetDiagramZoom();
   }
   const anchorSlug =
