@@ -167,7 +167,7 @@ describe('scripts/check-prose.mjs', () => {
   it('allows double-tap on gestures while still flagging standalone tap on', () => {
     const md = [
       '# Zoom a Scan',
-      'On single images, double-click (double-tap on phones) for 225%.',
+      'On single images, select twice (double-tap on phones) for 225%.',
       'Do not tap on a button when select works everywhere.',
     ].join('\n');
 
@@ -612,7 +612,8 @@ describe('scripts/sync-vale.mjs and .vale.ini parity', () => {
 
     const inputNeutralPath = path.join(repoDir, '.vale/styles/Kinloom/InputNeutralUI.yml');
     const originalYaml = fs.readFileSync(inputNeutralPath, 'utf8');
-    expect(originalYaml).toContain('exceptions:\n  - double-tap\n  - double-click\n');
+    expect(originalYaml).toContain('exceptions:\n  - double-tap\n');
+    expect(originalYaml).not.toContain('double-click');
     expect(originalYaml).toContain('click to: select');
     expect(originalYaml).toContain('tap to: select');
     fs.writeFileSync(inputNeutralPath, `${originalYaml}\n# stale\n`, 'utf8');

@@ -127,7 +127,7 @@ export const PROSE_RULE_MANIFEST = {
     severity: 'warning',
     ignorecase: true,
     action: { name: 'replace' },
-    exceptions: ['double-tap', 'double-click'],
+    exceptions: ['double-tap'],
     valeMessage: "Use input-neutral UI phrasing ('%s') instead of '%s'.",
     swaps: [
       {
