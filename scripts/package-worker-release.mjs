@@ -25,8 +25,10 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { encodeIcoFromPngs, KINLOOM_ICON_SIZES, renderIconSvg } from '@kinloom/core';
 import react from '@vitejs/plugin-react';
 import { build as esbuildBuild } from 'esbuild';
+import sharp from 'sharp';
 import { parseSync, build as viteBuild } from 'vite';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -298,13 +300,99 @@ export function assertSelfContainedWorkerBundle(bundleSource, options = {}) {
   }
 }
 
+async function rasterizeIconSvgToPng(svgMarkup, size) {
+  return sharp(Buffer.from(svgMarkup, 'utf8'), { density: 144 })
+    .resize(size, size, { fit: 'fill' })
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+}
+
+async function buildDefaultReleaseRasterIcons() {
+  const icoFrames = await Promise.all(
+    KINLOOM_ICON_SIZES.ico.map(async (size) => {
+      const svg = renderIconSvg({
+        size,
+        variant: 'any',
+        surface: 'parchment',
+        transparentBackground: false,
+      });
+      const png = await rasterizeIconSvgToPng(svg, size);
+      return { size, png };
+    })
+  );
+  const icoBytes = encodeIcoFromPngs(icoFrames);
+  const faviconIco = Buffer.from(icoBytes.buffer, icoBytes.byteOffset, icoBytes.byteLength);
+
+  const [icon192Png, icon512Png, iconMaskable512Png, appleTouchPng] = await Promise.all([
+    rasterizeIconSvgToPng(
+      renderIconSvg({
+        size: KINLOOM_ICON_SIZES.pwaSmall,
+        variant: 'any',
+        surface: 'parchment',
+      }),
+      KINLOOM_ICON_SIZES.pwaSmall
+    ),
+    rasterizeIconSvgToPng(
+      renderIconSvg({
+        size: KINLOOM_ICON_SIZES.pwaLarge,
+        variant: 'any',
+        surface: 'parchment',
+      }),
+      KINLOOM_ICON_SIZES.pwaLarge
+    ),
+    rasterizeIconSvgToPng(
+      renderIconSvg({
+        size: KINLOOM_ICON_SIZES.maskable,
+        variant: 'maskable',
+        surface: 'parchment',
+      }),
+      KINLOOM_ICON_SIZES.maskable
+    ),
+    rasterizeIconSvgToPng(
+      renderIconSvg({
+        size: KINLOOM_ICON_SIZES.appleTouch,
+        variant: 'apple',
+        surface: 'parchment',
+      }),
+      KINLOOM_ICON_SIZES.appleTouch
+    ),
+  ]);
+
+  return [
+    { assetPath: '/icon-192.png', buffer: icon192Png },
+    { assetPath: '/icon-512.png', buffer: icon512Png },
+    { assetPath: '/icon-maskable-512.png', buffer: iconMaskable512Png },
+    { assetPath: '/apple-touch-icon.png', buffer: appleTouchPng },
+    { assetPath: '/favicon.ico', buffer: faviconIco },
+  ];
+}
+
+function buildSpaFileEntry(assetPath, buf) {
+  return {
+    path: assetPath,
+    hash: computeCloudflareSpaAssetHash(buf, assetPath),
+    size: buf.byteLength,
+    content_type: contentTypeForAsset(assetPath),
+    sha256: sha256Hex(buf),
+    content_base64: buf.toString('base64'),
+  };
+}
+
 async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
+  const defaultIcons = await buildDefaultReleaseRasterIcons();
   if (spaDistDir) {
     const resolvedDir = resolve(spaDistDir);
     if (!existsSync(join(resolvedDir, 'index.html'))) {
       throw new Error(`Provided spaDistDir is missing index.html at ${resolvedDir}`);
     }
-    return collectSpaFiles(resolvedDir);
+    const collected = collectSpaFiles(resolvedDir);
+    const existingPaths = new Set(collected.map((item) => item.path));
+    for (const icon of defaultIcons) {
+      if (!existingPaths.has(icon.assetPath)) {
+        collected.push(buildSpaFileEntry(icon.assetPath, icon.buffer));
+      }
+    }
+    return collected.sort((a, b) => a.path.localeCompare(b.path));
   }
 
   const spaSourceRoot = join(repoRoot, 'scripts', 'worker-spa');
@@ -353,6 +441,12 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
         },
       },
     });
+    for (const icon of defaultIcons) {
+      const targetPath = join(stagingDir, icon.assetPath.slice(1));
+      if (!existsSync(targetPath)) {
+        writeFileSync(targetPath, icon.buffer);
+      }
+    }
     return collectSpaFiles(stagingDir);
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });

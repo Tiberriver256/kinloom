@@ -4,6 +4,8 @@ import {
   type BrandOverrides,
   type BrandSurface,
   buildWebManifest,
+  type IcoPngFrame as CoreIcoPngFrame,
+  encodeIcoFromPngs as encodeIcoBytesFromPngs,
   KINLOOM_ICON_SIZES,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
@@ -19,52 +21,15 @@ import {
 import sharp from 'sharp';
 import { CliValidationError } from '../errors.js';
 
-export interface IcoPngFrame {
-  readonly size: number;
-  readonly png: Buffer;
-}
+export type IcoPngFrame = CoreIcoPngFrame;
 
 /**
  * Encodes one or more square PNG buffers (e.g. 16x16, 32x32, 48x48) into a
  * standards-compliant multi-size Windows/browser `.ico` container.
  */
 export function encodeIcoFromPngs(frames: readonly IcoPngFrame[]): Buffer {
-  if (frames.length === 0) {
-    throw new RangeError('At least one PNG frame is required to encode an ICO file.');
-  }
-
-  const headerSize = 6;
-  const entrySize = 16;
-  const directorySize = headerSize + frames.length * entrySize;
-  const totalDataSize = frames.reduce((sum, frame) => sum + frame.png.length, 0);
-  const out = Buffer.alloc(directorySize + totalDataSize);
-
-  // ICONDIR header: reserved(0), type(1 = ICO), count
-  out.writeUInt16LE(0, 0);
-  out.writeUInt16LE(1, 2);
-  out.writeUInt16LE(frames.length, 4);
-
-  let dataOffset = directorySize;
-  for (let i = 0; i < frames.length; i += 1) {
-    const frame = frames[i];
-    if (frame === undefined) continue;
-    const entryOffset = headerSize + i * entrySize;
-    const dimByte = frame.size >= 256 ? 0 : frame.size;
-
-    out.writeUInt8(dimByte, entryOffset + 0); // width
-    out.writeUInt8(dimByte, entryOffset + 1); // height
-    out.writeUInt8(0, entryOffset + 2); // color palette count
-    out.writeUInt8(0, entryOffset + 3); // reserved
-    out.writeUInt16LE(1, entryOffset + 4); // color planes
-    out.writeUInt16LE(32, entryOffset + 6); // bits per pixel
-    out.writeUInt32LE(frame.png.length, entryOffset + 8); // image data size
-    out.writeUInt32LE(dataOffset, entryOffset + 12); // image data offset
-
-    frame.png.copy(out, dataOffset);
-    dataOffset += frame.png.length;
-  }
-
-  return out;
+  const bytes = encodeIcoBytesFromPngs(frames);
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 export interface BrandkitFileArtifact {

@@ -1,7 +1,9 @@
 import {
+  type BrandIconVariant,
   deriveDarkModeFaviconAccent,
   escapeXml,
   KINLOOM_BRAND_PALETTE,
+  KINLOOM_ICON_SIZES,
   normalizeHex,
 } from './brandkitSvg.js';
 
@@ -18,14 +20,69 @@ export type PublicPwaAssetPath =
   | '/favicon-light.svg'
   | '/favicon-dark.svg';
 
+export type PublicPwaRasterIconFallbackKind =
+  'icon_192' | 'icon_512' | 'icon_maskable_512' | 'apple_touch_icon' | 'favicon_ico';
+
 export type PublicPwaAssetFallbackKind =
   | 'manifest'
   | 'service_worker'
   | 'theme_init'
+  | PublicPwaRasterIconFallbackKind
   | 'favicon_adaptive'
   | 'favicon_light'
   | 'favicon_dark'
   | 'none';
+
+export type PublicPwaRasterIconSpec =
+  | {
+      readonly format: 'png';
+      readonly size: number;
+      readonly variant: BrandIconVariant;
+    }
+  | {
+      readonly format: 'ico';
+      readonly sizes: readonly number[];
+      readonly variant: BrandIconVariant;
+    };
+
+export const PUBLIC_PWA_RASTER_ICON_SPECS: Readonly<
+  Record<PublicPwaRasterIconFallbackKind, PublicPwaRasterIconSpec>
+> = {
+  icon_192: {
+    format: 'png',
+    size: KINLOOM_ICON_SIZES.pwaSmall,
+    variant: 'any',
+  },
+  icon_512: {
+    format: 'png',
+    size: KINLOOM_ICON_SIZES.pwaLarge,
+    variant: 'any',
+  },
+  icon_maskable_512: {
+    format: 'png',
+    size: KINLOOM_ICON_SIZES.maskable,
+    variant: 'maskable',
+  },
+  apple_touch_icon: {
+    format: 'png',
+    size: KINLOOM_ICON_SIZES.appleTouch,
+    variant: 'apple',
+  },
+  favicon_ico: {
+    format: 'ico',
+    sizes: KINLOOM_ICON_SIZES.ico,
+    variant: 'any',
+  },
+};
+
+export function getPublicPwaRasterIconSpec(
+  fallbackKind: PublicPwaAssetFallbackKind
+): PublicPwaRasterIconSpec | null {
+  if (!Object.hasOwn(PUBLIC_PWA_RASTER_ICON_SPECS, fallbackKind)) {
+    return null;
+  }
+  return PUBLIC_PWA_RASTER_ICON_SPECS[fallbackKind as PublicPwaRasterIconFallbackKind];
+}
 
 export interface PublicPwaAssetSpec {
   readonly path: PublicPwaAssetPath;
@@ -59,31 +116,31 @@ export const PUBLIC_PWA_STATIC_ASSET_SPECS: Readonly<Record<PublicPwaAssetPath, 
     path: '/icon-192.png',
     contentType: 'image/png',
     cacheControl: 'public, max-age=86400',
-    fallbackKind: 'none',
+    fallbackKind: 'icon_192',
   },
   '/icon-512.png': {
     path: '/icon-512.png',
     contentType: 'image/png',
     cacheControl: 'public, max-age=86400',
-    fallbackKind: 'none',
+    fallbackKind: 'icon_512',
   },
   '/icon-maskable-512.png': {
     path: '/icon-maskable-512.png',
     contentType: 'image/png',
     cacheControl: 'public, max-age=86400',
-    fallbackKind: 'none',
+    fallbackKind: 'icon_maskable_512',
   },
   '/apple-touch-icon.png': {
     path: '/apple-touch-icon.png',
     contentType: 'image/png',
     cacheControl: 'public, max-age=86400',
-    fallbackKind: 'none',
+    fallbackKind: 'apple_touch_icon',
   },
   '/favicon.ico': {
     path: '/favicon.ico',
     contentType: 'image/x-icon',
     cacheControl: 'public, max-age=86400',
-    fallbackKind: 'none',
+    fallbackKind: 'favicon_ico',
   },
   '/favicon.svg': {
     path: '/favicon.svg',
