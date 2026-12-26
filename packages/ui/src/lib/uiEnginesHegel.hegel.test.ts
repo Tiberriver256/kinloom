@@ -85,11 +85,6 @@ import {
   truncateAtWordBoundary,
 } from './timeFormatting.js';
 import {
-  computeKinshipLoomLabelPlacements,
-  computeKinshipLoomLayout,
-  computeKinshipLoomSpotlight,
-} from './tree/kinshipLoomModel.js';
-import {
   estimateTreeLabelWidthPx,
   fitTreeCardNameToWidth,
   formatLineageGroupLabel,
@@ -620,80 +615,6 @@ describe('Archival Tree, Diagram Layout & Kinship Loom Hegel properties', () => 
     }, HEGEL_SETTINGS);
   });
 
-  it('computeKinshipLoomLayout, label placements, and spotlight stay finite with unique IDs across 320px-1920px viewports', () => {
-    hegel.test((tc) => {
-      const spec = tc.draw(graphGen);
-      const { people, kinship } = buildSyntheticGraph(spec);
-      const model = buildArchivalTreeModel({ people, kinship, mode: spec.mode });
-
-      const loom = computeKinshipLoomLayout({
-        model,
-        width: spec.viewportWidth,
-        height: spec.viewportHeight,
-      });
-
-      expect(loom.width).toBe(spec.viewportWidth);
-      expect(loom.height).toBe(spec.viewportHeight);
-      expect(Number.isFinite(loom.minYear)).toBe(true);
-      expect(Number.isFinite(loom.maxYear)).toBe(true);
-      expect(loom.maxYear).toBeGreaterThanOrEqual(loom.minYear);
-
-      const nodeIds = new Set<string>();
-      for (const node of loom.nodes) {
-        expect(nodeIds.has(node.person.id)).toBe(false);
-        nodeIds.add(node.person.id);
-        expect(Number.isFinite(node.x)).toBe(true);
-        expect(Number.isFinite(node.y)).toBe(true);
-        expect(node.x).toBeGreaterThanOrEqual(0);
-        expect(node.y).toBeGreaterThanOrEqual(0);
-        expect(Number.isFinite(node.effectiveYear)).toBe(true);
-      }
-
-      const threadIds = new Set<string>();
-      for (const th of loom.threads) {
-        expect(threadIds.has(th.id)).toBe(false);
-        threadIds.add(th.id);
-        expect(containsLeakToken(th.path)).toBe(false);
-      }
-
-      for (const tick of loom.decadeTicks) {
-        expect(Number.isFinite(tick.year)).toBe(true);
-        expect(Number.isFinite(tick.y)).toBe(true);
-      }
-
-      const visibleSet = new Set(loom.nodes.map((n) => n.person.id));
-      const priorityId = loom.nodes[0]?.person.id ?? null;
-      const placements = computeKinshipLoomLabelPlacements({
-        nodes: loom.nodes,
-        visiblePersonIds: visibleSet,
-        width: spec.viewportWidth,
-        height: spec.viewportHeight,
-        priorityPersonId: priorityId,
-      });
-      expect(placements.size).toBe(loom.nodes.length);
-      for (const placement of placements.values()) {
-        expect(Number.isFinite(placement.x)).toBe(true);
-        expect(Number.isFinite(placement.y)).toBe(true);
-        expect(Number.isFinite(placement.width)).toBe(true);
-        expect(Number.isFinite(placement.height)).toBe(true);
-        expect(Number.isFinite(placement.boxX)).toBe(true);
-        expect(Number.isFinite(placement.boxY)).toBe(true);
-        expect(placement.width).toBeGreaterThan(0);
-        expect(placement.height).toBeGreaterThan(0);
-      }
-
-      const spotlight = computeKinshipLoomSpotlight(model, priorityId);
-      if (priorityId) {
-        expect(spotlight).not.toBeNull();
-        expect(spotlight?.highlightedPersonIds.has(priorityId)).toBe(true);
-        expect(spotlight?.ancestorCount).toBeGreaterThanOrEqual(0);
-        expect(spotlight?.descendantCount).toBeGreaterThanOrEqual(0);
-      } else {
-        expect(spotlight).toBeNull();
-      }
-    }, HEGEL_SETTINGS);
-  });
-
   it('handles larger graphs (35-55 people) cleanly with finite bounds and unique nodes', () => {
     hegel.test(
       (tc) => {
@@ -707,12 +628,10 @@ describe('Archival Tree, Diagram Layout & Kinship Loom Hegel properties', () => 
         }
         const model = buildArchivalTreeModel({ people, kinship, mode });
         const layout = computeArchivalDiagramLayout(model);
-        const loom = computeKinshipLoomLayout({ model, width: 1280, height: 720 });
 
         expect(layout.nodes.length).toBe(layout.byId.size);
         expect(Number.isFinite(layout.bounds.maxX - layout.bounds.minX)).toBe(true);
         expect(Number.isFinite(layout.bounds.maxY - layout.bounds.minY)).toBe(true);
-        expect(loom.nodes.length).toBe(model.visiblePeople.length);
       },
       { ...HEGEL_SETTINGS, testCases: 15 }
     );
@@ -733,7 +652,7 @@ describe('Archival Tree, Diagram Layout & Kinship Loom Hegel properties', () => 
       const isLiving = tc.draw(gs.booleans());
 
       const prefs = resolveInitialTreePreferences(vw);
-      expect(['roll', 'diagram', 'loom']).toContain(prefs.surface);
+      expect(['roll', 'diagram']).toContain(prefs.surface);
       expect(['spine', 'full']).toContain(prefs.mode);
       expect(['overview', 'compact', 'detail']).toContain(resolveSemanticZoomLevel(zoom));
 
