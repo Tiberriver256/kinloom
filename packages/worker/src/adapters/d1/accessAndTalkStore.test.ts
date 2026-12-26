@@ -481,4 +481,50 @@ describe('D1AccessAndTalkStore', () => {
     changes = 0;
     expect(await store.revokeAgentToken('tok-1', '2026-12-25T05:00:00Z')).toBe(false);
   });
+
+  it('persists and counts personal share email rate-limit events and lazily creates table on pre-0023 DBs', async () => {
+    let tableCreated = false;
+    const rows: { sender_email: string; sent_at: string }[] = [];
+    const { db } = makeMockD1({
+      run: (sql, params) => {
+        if (sql.includes('CREATE TABLE IF NOT EXISTS personal_share_email_log')) {
+          tableCreated = true;
+          return { meta: { changes: 0 } };
+        }
+        if (sql.includes('CREATE INDEX IF NOT EXISTS idx_personal_share_email_log_sender_sent_at')) {
+          return { meta: { changes: 0 } };
+        }
+        if (sql.includes('INSERT INTO personal_share_email_log')) {
+          if (!tableCreated) {
+            throw new Error('D1_ERROR: no such table: personal_share_email_log');
+          }
+          rows.push({ sender_email: String(params[0]), sent_at: String(params[1]) });
+          return { meta: { changes: 1 } };
+        }
+        return { meta: { changes: 0 } };
+      },
+      first: (sql, params) => {
+        if (sql.includes('FROM personal_share_email_log')) {
+          if (!tableCreated) {
+            throw new Error('D1_ERROR: no such table: personal_share_email_log');
+          }
+          const sender = String(params[0]);
+          const since = String(params[1]);
+          const count = rows.filter((r) => r.sender_email === sender && r.sent_at > since).length;
+          return { count };
+        }
+        return null;
+      },
+    });
+
+    const store = new D1AccessAndTalkStore(db);
+    // Lazily creates table on first count query
+    expect(await store.countRecentPersonalShareEmails('  Alex@Example.COM ', '2026-12-25T00:00:00Z')).toBe(0);
+    expect(tableCreated).toBe(true);
+
+    await store.recordPersonalShareEmailSend('Alex@Example.COM', '2026-12-25T01:00:00Z');
+    await store.recordPersonalShareEmailSend('alex@example.com', '2026-12-25T02:00:00Z');
+    expect(await store.countRecentPersonalShareEmails('alex@example.com', '2026-12-25T00:30:00Z')).toBe(2);
+    expect(await store.countRecentPersonalShareEmails('alex@example.com', '2026-12-25T01:30:00Z')).toBe(1);
+  });
 });

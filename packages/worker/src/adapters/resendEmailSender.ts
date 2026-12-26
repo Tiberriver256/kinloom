@@ -58,6 +58,7 @@ function redactResendErrorDetail(raw: string, secrets: readonly string[]): strin
     }
   }
   redacted = redacted.replace(/\bre_[A-Za-z0-9_]{8,}\b/g, '[redacted]');
+  redacted = redacted.replace(/\binv_[A-Za-z0-9_-]{6,}\b/g, '[redacted]');
   redacted = sanitizeHeaderValue(redacted);
   if (redacted.length > MAX_LOGGED_ERROR_CHARS) {
     return `${redacted.slice(0, MAX_LOGGED_ERROR_CHARS)}...`;

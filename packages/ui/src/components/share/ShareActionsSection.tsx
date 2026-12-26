@@ -114,6 +114,7 @@ const NativeShareActions: React.FC<
     | 'canSaveCardImage'
     | 'canShareCardImage'
     | 'isSharingCardImage'
+    | 'emailComposer'
     | 'onNativeShare'
     | 'onCopyLink'
     | 'onSaveCardImage'
@@ -129,6 +130,7 @@ const NativeShareActions: React.FC<
   canSaveCardImage = false,
   canShareCardImage = false,
   isSharingCardImage = false,
+  emailComposer,
   onNativeShare,
   onCopyLink,
   onSaveCardImage,
@@ -154,6 +156,7 @@ const NativeShareActions: React.FC<
     >
       <CopyButtonContent isCopied={copiedTarget === 'link'} copiedLabel="Link Copied" idleLabel="Copy Link" />
     </button>
+    {emailComposer && <ShareEmailComposer {...emailComposer} />}
     {canSaveCardImage && onSaveCardImage && (
       <div className={cx(styles, 'share-btn-row')}>
         <button
@@ -321,6 +324,7 @@ export const ShareActionsSection: React.FC<ShareActionsSectionProps> = (props) =
         canSaveCardImage={props.canSaveCardImage}
         canShareCardImage={props.canShareCardImage}
         isSharingCardImage={props.isSharingCardImage}
+        emailComposer={props.emailComposer}
         onNativeShare={props.onNativeShare}
         onCopyLink={props.onCopyLink}
         onSaveCardImage={props.onSaveCardImage}

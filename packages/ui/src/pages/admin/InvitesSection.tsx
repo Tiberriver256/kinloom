@@ -94,6 +94,7 @@ const InviteRowEmailForm: React.FC<{
       <span className={cx(wikiFormStyles, 'wiki-field-label')}>Personal note (optional)</span>
       <input
         type="text"
+        maxLength={1000}
         className={cx(wikiFormStyles, 'wiki-input')}
         placeholder="Add a short greeting…"
         value={personalNote}

@@ -26,7 +26,11 @@ async function makeUserCookie(
   return `${getSessionCookieName(true)}=${token}`;
 }
 
-function createFixture(options?: { readonly emailConfigured?: boolean; readonly failSendEmail?: boolean }) {
+function createFixture(options?: {
+  readonly emailConfigured?: boolean;
+  readonly failSendEmail?: boolean;
+  readonly mode?: 'private' | 'public';
+}) {
   const siteConfig = parseKinloomConfig({
     site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_EMAIL' },
   });
@@ -43,17 +47,20 @@ function createFixture(options?: { readonly emailConfigured?: boolean; readonly 
       : ports.emailSender.sendEmail.bind(ports.emailSender),
   };
 
-  const server = createKinloomServer({
-    siteConfig,
-    mode: 'private',
-    ports: {
-      ...ports,
-      emailSender,
-    },
-    sessionSecret: SESSION_SECRET,
-  });
+  const makeServer = () =>
+    createKinloomServer({
+      siteConfig,
+      mode: options?.mode ?? 'private',
+      ports: {
+        ...ports,
+        emailSender,
+      },
+      sessionSecret: SESSION_SECRET,
+    });
 
-  return { siteConfig, ports, emailSender, server };
+  const server = makeServer();
+
+  return { siteConfig, ports, emailSender, server, makeServer };
 }
 
 describe('Direct server-side welcome & invite email delivery', () => {
@@ -329,8 +336,8 @@ describe('Direct server-side welcome & invite email delivery', () => {
     expect(await failing.ports.repository.getInvite(failInviteJson.invite.token)).not.toBeNull();
   });
 
-  it('sends editor personal share emails via POST /api/invites/personal/send-email and enforces validation and rate limits', async () => {
-    const { server, ports } = createFixture({ emailConfigured: true });
+  it('sends editor personal share emails via POST /api/invites/personal/send-email and enforces validation, living-person privacy, and persistent rate limits', async () => {
+    const { server, makeServer, ports } = createFixture({ emailConfigured: true });
     await ports.repository.upsertUser({
       email: 'editor@alder.example.com',
       display_name: 'Zhang Wei',
@@ -346,6 +353,62 @@ describe('Direct server-side welcome & invite email delivery', () => {
       added_by: 'system',
       added_at: '2026-01-01T00:00:00.000Z',
       last_login_at: null,
+    });
+    // Seed a deceased person and a living person to verify server-side title derivation & privacy redaction
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'editor@alder.example.com', author_name: 'Zhang Wei', author_type: 'human' },
+      nowIso: '2026-01-01T00:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p_arthur_alder',
+          slug: 'arthur-alder',
+          expected_parent_revision_id: null,
+          summary: 'Seed Arthur Alder',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p_arthur_alder',
+            slug: 'arthur-alder',
+            full_name: 'Arthur Alder',
+            given_name: 'Arthur',
+            surname: 'Alder',
+            is_living: false,
+            birth_edtf: '1882-05-10',
+            death_edtf: '1954-09-22',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'M',
+            portrait_url: null,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p_living_alder',
+          slug: 'living-alder',
+          expected_parent_revision_id: null,
+          summary: 'Seed Living Alder',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p_living_alder',
+            slug: 'living-alder',
+            full_name: 'Alex Alder',
+            given_name: 'Alex',
+            surname: 'Alder',
+            is_living: true,
+            birth_edtf: '1995-03-14',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+        },
+      ],
     });
 
     const editorCookie = await makeUserCookie('editor@alder.example.com', 'editor', 'Zhang Wei');
@@ -371,7 +434,7 @@ describe('Direct server-side welcome & invite email delivery', () => {
     );
     expect(badEmailRes.status).toBe(400);
 
-    // 3. Valid editor send -> 200, sends branded email with share URL and page title
+    // 3. Valid editor send for deceased person -> 200, derives title server-side (ignoring forged client title)
     const okRes = await server.fetch(
       new Request(`${ORIGIN}/api/invites/personal/send-email`, {
         method: 'POST',
@@ -380,7 +443,7 @@ describe('Direct server-side welcome & invite email delivery', () => {
           recipient_email: 'aunt.clara@alder.example.com',
           personal_note: 'Look at this biography!',
           next: '/person/arthur-alder',
-          page_title: 'Arthur Alder',
+          page_title: 'Forged Title\r\nBcc: victim@example.com',
         }),
       })
     );
@@ -398,12 +461,34 @@ describe('Direct server-side welcome & invite email delivery', () => {
     const sent = ports.emailSender.sentEmails[0]!;
     expect(sent.to).toBe('aunt.clara@alder.example.com');
     expect(sent.subject).toBe('Arthur Alder — Alder Family Archive');
+    expect(sent.subject).not.toContain('Forged');
+    expect(sent.subject).not.toMatch(/[\r\n]/);
     expect(sent.html).toContain('Look at this biography!');
     expect(sent.html).toContain(okJson.share_url);
 
-    // 4. Rate limit enforcement: 9 more succeed (total 10), 11th returns 429
-    for (let i = 0; i < 9; i += 1) {
-      const res = await server.fetch(
+    // 4. Living-person target redacts title server-side even if client sends page_title
+    const livingRes = await server.fetch(
+      new Request(`${ORIGIN}/api/invites/personal/send-email`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          recipient_email: 'cousin.living@alder.example.com',
+          next: '/person/living-alder',
+          page_title: 'Alex Alder',
+        }),
+      })
+    );
+    expect(livingRes.status).toBe(200);
+    const livingMail = ports.emailSender.sentEmails[1]!;
+    expect(livingMail.subject).toBe('You are invited to Alder Family Archive');
+    expect(livingMail.html).not.toContain('Alex Alder');
+    expect(livingMail.text).not.toContain('Alex Alder');
+
+    // 5. Rate limit enforcement persists across fresh createKinloomServer instances (Cloudflare Workers parity):
+    // 2 already sent above, 8 more succeed (total 10), 11th returns 429 on a fresh server instance
+    for (let i = 0; i < 8; i += 1) {
+      const freshServer = makeServer();
+      const res = await freshServer.fetch(
         new Request(`${ORIGIN}/api/invites/personal/send-email`, {
           method: 'POST',
           headers: { cookie: editorCookie, origin: ORIGIN, 'content-type': 'application/json' },
@@ -413,7 +498,7 @@ describe('Direct server-side welcome & invite email delivery', () => {
       expect(res.status).toBe(200);
     }
 
-    const rateLimitedRes = await server.fetch(
+    const rateLimitedRes = await makeServer().fetch(
       new Request(`${ORIGIN}/api/invites/personal/send-email`, {
         method: 'POST',
         headers: { cookie: editorCookie, origin: ORIGIN, 'content-type': 'application/json' },
@@ -422,7 +507,7 @@ describe('Direct server-side welcome & invite email delivery', () => {
     );
     expect(rateLimitedRes.status).toBe(429);
 
-    // 5. Unconfigured email sender returns 503
+    // 6. Unconfigured email sender returns 503 without consuming quota
     const unconfigured = createFixture({ emailConfigured: false });
     await unconfigured.ports.repository.upsertUser({
       email: 'editor@alder.example.com',
@@ -440,5 +525,43 @@ describe('Direct server-side welcome & invite email delivery', () => {
       })
     );
     expect(unconfiguredRes.status).toBe(503);
+    expect(
+      await unconfigured.ports.repository.countRecentPersonalShareEmails?.(
+        'editor@alder.example.com',
+        '2020-01-01T00:00:00.000Z'
+      )
+    ).toBe(0);
+  });
+
+  it('emits accurate public-archive copy on POST /api/invites/personal/send-email when mode is public', async () => {
+    const { server, ports } = createFixture({ emailConfigured: true, mode: 'public' });
+    await ports.repository.upsertUser({
+      email: 'editor@alder.example.com',
+      display_name: 'Zhang Wei',
+      role: 'editor',
+      added_by: 'system',
+      added_at: '2026-01-01T00:00:00.000Z',
+      last_login_at: null,
+    });
+    const editorCookie = await makeUserCookie('editor@alder.example.com', 'editor', 'Zhang Wei');
+
+    const res = await server.fetch(
+      new Request(`${ORIGIN}/api/invites/personal/send-email`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          recipient_email: 'friend@alder.example.com',
+          next: '/',
+          include_invite: false,
+        }),
+      })
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { share_url: string };
+    expect(json.share_url).toBe(`${ORIGIN}/`);
+    const mail = ports.emailSender.sentEmails[0]!;
+    expect(mail.html).toContain('publicly accessible');
+    expect(mail.html).not.toContain('private family archive');
+    expect(mail.html).not.toContain('enrolled family account');
   });
 });

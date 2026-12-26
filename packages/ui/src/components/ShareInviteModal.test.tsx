@@ -2345,4 +2345,92 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     );
     expect(document.body.textContent).not.toContain('Living Relative Name');
   });
+
+  it('renders Send by Email composer in NativeShareActions when navigator.share is available (mobile and macOS Safari)', async () => {
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined });
+
+    const sendPersonalShareInviteEmail = vi.fn().mockResolvedValue({
+      email_sent: true,
+      recipient_email: 'relative@alder.example.com',
+      share_url: 'https://alder.example.com/invite/inv_native_1',
+    });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getSession: async () => ({
+                session: {
+                  authenticated: true,
+                  principal_kind: 'user',
+                  email: 'editor@alder.example.com',
+                  display_name: 'Zhang Wei',
+                  role: 'editor',
+                },
+                capabilities: {
+                  canEdit: true,
+                  canUploadMedia: true,
+                  hasRevisionHistory: true,
+                  hasTalk: true,
+                  canManageSite: false,
+                  canCreateInvites: true,
+                  canSendEmail: true,
+                },
+                authProviders: { magicLink: true, google: false },
+              }),
+              getOrCreatePersonalShareInvite: async () => ({
+                invite: {
+                  token: 'inv_native_1',
+                  label: 'Shared by Zhang Wei',
+                  created_by: 'editor@alder.example.com',
+                  created_at: '2026-11-29T00:00:00Z',
+                  expires_at: '2026-12-29T00:00:00Z',
+                  revoked_at: null,
+                  uses: 0,
+                  last_used_at: null,
+                },
+                invite_url: 'https://alder.example.com/invite/inv_native_1',
+                share_url: 'https://alder.example.com/invite/inv_native_1?next=%2Fperson%2Farthur-alder',
+                reused: false,
+              }),
+              sendPersonalShareInviteEmail,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              shareKind="person"
+              targetPath="/person/arthur-alder"
+              pageTitle="Arthur Alder"
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Native share button AND Send by Email toggle are both present
+    expect(document.body.querySelector('[data-testid="share-native-cta"]')).not.toBeNull();
+    const toggleBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="share-send-email-toggle"]'
+    );
+    expect(toggleBtn).not.toBeNull();
+  });
 });

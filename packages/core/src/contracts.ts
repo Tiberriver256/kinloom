@@ -334,6 +334,9 @@ export interface AccessControlStore {
   countRecentMagicLinks(email: string, sinceIso: string): Promise<number>;
   consumeMagicLink(tokenHash: Sha256Hex, nowIso: string): Promise<MagicLinkRecord | null>;
 
+  countRecentPersonalShareEmails?(senderEmail: string, sinceIso: string): Promise<number>;
+  recordPersonalShareEmailSend?(senderEmail: string, sentAtIso: string): Promise<void>;
+
   findActiveAgentTokenByHash(tokenHash: Sha256Hex): Promise<AgentTokenRecord | null>;
   listAgentTokens(): Promise<readonly AgentTokenRecord[]>;
   createAgentToken(record: AgentTokenRecord): Promise<AgentTokenRecord>;

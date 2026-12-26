@@ -16,24 +16,30 @@ import {
 import { z } from 'zod';
 import { randomBase64Url, sha256Hex } from '../crypto.js';
 import { isValidBareEmailAddress } from '../email/archivalEmailPrimitives.js';
-import { renderInviteEmail, renderWelcomeEmail } from '../email/onboardingEmails.js';
+import {
+  renderInviteEmail,
+  renderWelcomeEmail,
+  sanitizeOnboardingHeaderText,
+} from '../email/onboardingEmails.js';
 import { KinloomHttpError } from '../errors.js';
 import { type KinloomServerPlugin, runPluginUserDeletedHooks } from '../http/pluginLifecycle.js';
 import { sanitizeNextPath } from './authService.js';
 
+const SingleLineTextSchema = z.string().transform(sanitizeOnboardingHeaderText);
+
 const CreateUserSchema = z.object({
   email: z.string().trim().pipe(z.email()),
-  display_name: z.string().trim().min(1).max(200),
+  display_name: SingleLineTextSchema.pipe(z.string().min(1).max(200)),
   role: UserRoleSchema,
 });
 
 const UpdateUserSchema = z.object({
   role: UserRoleSchema,
-  display_name: z.string().trim().min(1).max(200).optional(),
+  display_name: SingleLineTextSchema.pipe(z.string().min(1).max(200)).optional(),
 });
 
 const CreateInviteSchema = z.object({
-  label: z.string().trim().min(1).max(200),
+  label: SingleLineTextSchema.pipe(z.string().min(1).max(200)),
   expires_in_days: z.number().int().min(1).max(3650).optional(),
   personal_note: z.string().trim().max(1000).optional(),
 });
@@ -46,7 +52,7 @@ const SendInviteEmailSchema = z.object({
 const SendPersonalShareEmailSchema = z.object({
   recipient_email: z.string().trim(),
   personal_note: z.string().trim().max(1000).optional(),
-  page_title: z.string().trim().max(200).optional(),
+  page_title: SingleLineTextSchema.pipe(z.string().max(200)).optional(),
   next: z.string().max(500).optional(),
   include_invite: z.boolean().optional(),
 });
@@ -66,6 +72,10 @@ export interface AdminServiceDeps {
   clock: Clock;
   emailSender?: EmailSender | undefined;
   siteConfig?: KinloomSiteConfig | undefined;
+  mode?: 'private' | 'public' | undefined;
+  resolveInviteDestination?:
+    | ((nextPath: string, origin: string) => Promise<{ readonly title: string } | null>)
+    | undefined;
   personalEmailMaxPerWindow?: number | undefined;
   personalEmailWindowMs?: number | undefined;
   plugins?: readonly KinloomServerPlugin[] | undefined;
@@ -78,9 +88,13 @@ export class AdminService {
   private readonly clock: Clock;
   private readonly emailSender?: EmailSender | undefined;
   private readonly siteConfig?: KinloomSiteConfig | undefined;
+  private readonly mode: 'private' | 'public';
+  private readonly resolveInviteDestination?:
+    | ((nextPath: string, origin: string) => Promise<{ readonly title: string } | null>)
+    | undefined;
   private readonly personalEmailMaxPerWindow: number;
   private readonly personalEmailWindowMs: number;
-  private readonly personalEmailSendLog = new Map<string, number[]>();
+  private readonly fallbackPersonalEmailSendLog = new Map<string, number[]>();
   private readonly plugins: readonly KinloomServerPlugin[];
   private readonly pluginDatabaseFactory?: PluginDatabaseFactory | undefined;
   private readonly onPluginError?: ((pluginId: string, error: unknown) => void) | undefined;
@@ -90,6 +104,8 @@ export class AdminService {
     this.clock = deps.clock;
     this.emailSender = deps.emailSender;
     this.siteConfig = deps.siteConfig;
+    this.mode = deps.mode ?? 'private';
+    this.resolveInviteDestination = deps.resolveInviteDestination;
     this.personalEmailMaxPerWindow = deps.personalEmailMaxPerWindow ?? DEFAULT_PERSONAL_EMAIL_MAX_PER_WINDOW;
     this.personalEmailWindowMs = deps.personalEmailWindowMs ?? DEFAULT_PERSONAL_EMAIL_WINDOW_MS;
     this.plugins = deps.plugins ?? [];
@@ -98,7 +114,7 @@ export class AdminService {
   }
 
   private getSiteTitle(): string {
-    return this.siteConfig?.site.title?.trim() || 'Family Archive';
+    return sanitizeOnboardingHeaderText(this.siteConfig?.site.title ?? '') || 'Family Archive';
   }
 
   private isTransactionalEmailConfigured(): boolean {
@@ -117,13 +133,28 @@ export class AdminService {
     return trimmed.toLowerCase();
   }
 
-  private enforcePersonalEmailRateLimit(senderEmail: string): void {
+  private async enforceAndRecordPersonalEmailRateLimit(senderEmail: string): Promise<void> {
     const key = senderEmail.trim().toLowerCase();
     const nowMs = this.clock.now().getTime();
+    const sinceIso = new Date(nowMs - this.personalEmailWindowMs).toISOString();
+
+    if (this.repository.countRecentPersonalShareEmails && this.repository.recordPersonalShareEmailSend) {
+      const recentCount = await this.repository.countRecentPersonalShareEmails(key, sinceIso);
+      if (recentCount >= this.personalEmailMaxPerWindow) {
+        throw new KinloomHttpError(
+          429,
+          'RATE_LIMITED',
+          'Hourly invite email limit reached. Copy the link directly or try again later.'
+        );
+      }
+      await this.repository.recordPersonalShareEmailSend(key, this.clock.nowIso());
+      return;
+    }
+
     const cutoff = nowMs - this.personalEmailWindowMs;
-    const recent = (this.personalEmailSendLog.get(key) ?? []).filter((ts) => ts > cutoff);
+    const recent = (this.fallbackPersonalEmailSendLog.get(key) ?? []).filter((ts) => ts > cutoff);
     if (recent.length >= this.personalEmailMaxPerWindow) {
-      this.personalEmailSendLog.set(key, recent);
+      this.fallbackPersonalEmailSendLog.set(key, recent);
       throw new KinloomHttpError(
         429,
         'RATE_LIMITED',
@@ -131,7 +162,7 @@ export class AdminService {
       );
     }
     recent.push(nowMs);
-    this.personalEmailSendLog.set(key, recent);
+    this.fallbackPersonalEmailSendLog.set(key, recent);
   }
 
   async listUsers(): Promise<readonly UserRecord[]> {
@@ -474,7 +505,6 @@ export class AdminService {
       include_invite: params.includeInvite,
     });
     const recipientEmail = this.validateBareRecipientEmail(parsed.recipient_email);
-    this.enforcePersonalEmailRateLimit(params.senderEmail);
 
     if (!this.isTransactionalEmailConfigured() || !this.emailSender?.sendEmail) {
       throw new KinloomHttpError(
@@ -484,7 +514,9 @@ export class AdminService {
       );
     }
 
-    const includeInvite = parsed.include_invite !== false;
+    await this.enforceAndRecordPersonalEmailRateLimit(params.senderEmail);
+
+    const includeInvite = this.mode === 'private' && parsed.include_invite !== false;
     const cleanOrigin = params.origin.replace(/\/$/, '');
     const safeNext = sanitizeNextPath(parsed.next);
     let shareUrl: string;
@@ -504,14 +536,24 @@ export class AdminService {
       shareUrl = `${cleanOrigin}${safeNext}`;
     }
 
+    // Living-person privacy invariant: never trust client-supplied page_title.
+    // Derive pre-filtered destination titles server-side and fail closed to undefined
+    // for living people, living-linked records, or unknown paths.
+    let resolvedPageTitle: string | undefined;
+    if (safeNext !== '/' && this.resolveInviteDestination) {
+      const destination = await this.resolveInviteDestination(safeNext, cleanOrigin);
+      resolvedPageTitle = destination?.title;
+    }
+
     const rendered = renderInviteEmail({
       siteTitle: this.getSiteTitle(),
       inviteUrl: shareUrl,
       senderName: params.senderDisplayName.trim() || params.senderEmail,
-      pageTitle: parsed.page_title,
+      pageTitle: resolvedPageTitle,
       personalNote: parsed.personal_note,
       expiresAt,
       isGuestInvite: includeInvite,
+      archiveMode: this.mode,
     });
 
     try {

@@ -29,6 +29,43 @@ export interface RenderInviteEmailInput {
   readonly personalNote?: string | undefined;
   readonly expiresAt?: string | null | undefined;
   readonly isGuestInvite?: boolean | undefined;
+  readonly archiveMode?: 'private' | 'public' | undefined;
+}
+
+/**
+ * Strips and collapses ASCII control characters (`0x00–0x1F`, `0x7F`, including CR/LF/NUL)
+ * from single-line email header and subject inputs to prevent SMTP header injection across
+ * all EmailSender adapters.
+ */
+export function sanitizeOnboardingHeaderText(value: string): string {
+  let out = '';
+  let pendingSpace = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      pendingSpace = out.length > 0;
+      continue;
+    }
+    if (pendingSpace) {
+      out += ' ';
+      pendingSpace = false;
+    }
+    out += value[i];
+  }
+  return out.trim();
+}
+
+function sanitizeMultilineBodyText(value: string): string {
+  const normalized = value.replace(/\r\n?/g, '\n');
+  let out = '';
+  for (let i = 0; i < normalized.length; i += 1) {
+    const code = normalized.charCodeAt(i);
+    if ((code <= 0x1f && code !== 0x0a && code !== 0x09) || code === 0x7f) {
+      continue;
+    }
+    out += normalized[i];
+  }
+  return out.trim();
 }
 
 function describeMemberRole(role: UserRole): { readonly label: string; readonly summary: string } {
@@ -85,13 +122,15 @@ function formatExpiryDateUtc(iso: string): string | null {
  * Renders a branded archival HTML and plain-text welcome email for a newly enrolled family member.
  */
 export function renderWelcomeEmail(input: RenderWelcomeEmailInput): RenderedOnboardingEmail {
-  const siteTitle = input.siteTitle.trim() || 'Family Archive';
-  const recipientName = input.recipientName.trim() || 'Family Member';
-  const addedByName = input.addedByName?.trim() || null;
+  const siteTitle = sanitizeOnboardingHeaderText(input.siteTitle) || 'Family Archive';
+  const recipientName = sanitizeOnboardingHeaderText(input.recipientName) || 'Family Member';
+  const addedByName = input.addedByName ? sanitizeOnboardingHeaderText(input.addedByName) || null : null;
   const roleInfo = describeMemberRole(input.role);
 
-  const subject = `Welcome to ${siteTitle}`;
-  const preheader = `You have been enrolled as a ${roleInfo.label} in ${siteTitle}.`;
+  const subject = sanitizeOnboardingHeaderText(`Welcome to ${siteTitle}`);
+  const preheader = sanitizeOnboardingHeaderText(
+    `You have been enrolled as a ${roleInfo.label} in ${siteTitle}.`
+  );
 
   const introCopy = addedByName
     ? `${addedByName} has enrolled you in ${siteTitle} as an archive ${roleInfo.label}.`
@@ -152,22 +191,27 @@ export function renderWelcomeEmail(input: RenderWelcomeEmailInput): RenderedOnbo
  * Renders a branded archival HTML and plain-text invitation email for an admin or personal share link.
  */
 export function renderInviteEmail(input: RenderInviteEmailInput): RenderedOnboardingEmail {
-  const siteTitle = input.siteTitle.trim() || 'Family Archive';
-  const senderName = input.senderName?.trim() || null;
-  const pageTitle = input.pageTitle?.trim() || null;
-  const inviteLabel = input.inviteLabel?.trim() || null;
-  const personalNote = input.personalNote?.trim() || null;
+  const siteTitle = sanitizeOnboardingHeaderText(input.siteTitle) || 'Family Archive';
+  const senderName = input.senderName ? sanitizeOnboardingHeaderText(input.senderName) || null : null;
+  const pageTitle = input.pageTitle ? sanitizeOnboardingHeaderText(input.pageTitle) || null : null;
+  const inviteLabel = input.inviteLabel ? sanitizeOnboardingHeaderText(input.inviteLabel) || null : null;
+  const personalNote = input.personalNote ? sanitizeMultilineBodyText(input.personalNote) || null : null;
   const isGuestInvite = input.isGuestInvite !== false;
+  const archiveMode = input.archiveMode ?? 'private';
 
-  const subject = pageTitle ? `${pageTitle} — ${siteTitle}` : `You are invited to ${siteTitle}`;
+  const subject = sanitizeOnboardingHeaderText(
+    pageTitle ? `${pageTitle} — ${siteTitle}` : `You are invited to ${siteTitle}`
+  );
 
-  const preheader = pageTitle
-    ? senderName
-      ? `${senderName} shared "${pageTitle}" from ${siteTitle}.`
-      : `Explore "${pageTitle}" in ${siteTitle}.`
-    : senderName
-      ? `${senderName} invited you to explore ${siteTitle}.`
-      : `Explore ${siteTitle} with your family invitation link.`;
+  const preheader = sanitizeOnboardingHeaderText(
+    pageTitle
+      ? senderName
+        ? `${senderName} shared "${pageTitle}" from ${siteTitle}.`
+        : `Explore "${pageTitle}" in ${siteTitle}.`
+      : senderName
+        ? `${senderName} invited you to explore ${siteTitle}.`
+        : `Explore ${siteTitle} with your family invitation link.`
+  );
 
   const subtitleText = pageTitle
     ? `Shared Archival Page · ${pageTitle}`
@@ -189,7 +233,9 @@ export function renderInviteEmail(input: RenderInviteEmailInput): RenderedOnboar
 
   const formattedExpiry = input.expiresAt ? formatExpiryDateUtc(input.expiresAt) : null;
   const expiryNotice = !isGuestInvite
-    ? 'Because this is a private family archive, you will need to sign in with an enrolled family account to view this page.'
+    ? archiveMode === 'public'
+      ? 'This archive is publicly accessible — open the link above to view this page without signing in.'
+      : 'Because this is a private family archive, you will need to sign in with an enrolled family account to view this page.'
     : formattedExpiry
       ? `This private family invitation link stays active until ${formattedExpiry} and can be revoked at any time by an archive administrator.`
       : 'This private family invitation link can be used to browse the archive as a guest or enroll your email, and can be revoked at any time by an archive administrator.';
