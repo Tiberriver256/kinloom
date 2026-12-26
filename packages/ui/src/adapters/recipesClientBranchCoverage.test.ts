@@ -165,5 +165,35 @@ describe('recipesClient behavioral branch coverage', () => {
     expect((await client.listRecipesByPerson('p1'))?.total).toBe(1);
     expect(await client.listRecipeComments?.('missing')).toBeNull();
     expect((await client.listRecipeComments?.('r1'))?.comment_count).toBe(0);
+
+    const trimmed = await client.exportCookbook?.({
+      scope: 'all',
+      format: 'json',
+      group_by: 'course',
+      include_photos: true,
+      include_stories: true,
+      title: '---Alder Family Cookbook---',
+    });
+    expect(trimmed?.filename).toBe('alder-family-cookbook.json');
+
+    const fallback = await client.exportCookbook?.({
+      scope: 'all',
+      format: 'json',
+      group_by: 'course',
+      include_photos: true,
+      include_stories: true,
+      title: '---!!!---',
+    });
+    expect(fallback?.filename).toBe('family-cookbook.json');
+
+    const repeatedDashes = await client.exportCookbook?.({
+      scope: 'all',
+      format: 'json',
+      group_by: 'course',
+      include_photos: true,
+      include_stories: true,
+      title: `a${'-'.repeat(20_000)}b`,
+    });
+    expect(repeatedDashes?.filename).toBe('a-b.json');
   });
 });

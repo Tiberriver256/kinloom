@@ -170,12 +170,20 @@ function parseCookbookExportFromQuery(sp: URLSearchParams): CookbookExportReques
   return parsed.data;
 }
 
+function trimDashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 45) {
+    start += 1;
+  }
+  while (end > start && value.charCodeAt(end - 1) === 45) {
+    end -= 1;
+  }
+  return value.slice(start, end);
+}
+
 function buildCookbookDownloadFilename(title: string, ext: 'pdf' | 'epub' | 'json'): string {
-  const slug = title
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, '-')
-    .replaceAll(/^-+|-+$/g, '')
-    .slice(0, 64);
+  const slug = trimDashes(trimDashes(title.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')).slice(0, 64));
   return `${slug || 'family-cookbook'}.${ext}`;
 }
 

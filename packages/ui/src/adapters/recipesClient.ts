@@ -495,11 +495,7 @@ export function createHttpRecipesClient(options: HttpRecipesClientOptions = {}):
         body: JSON.stringify(request),
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
       });
-      const fallbackSlug =
-        (request.title ?? 'family-cookbook')
-          .toLowerCase()
-          .replaceAll(/[^a-z0-9]+/g, '-')
-          .replaceAll(/^-+|-+$/g, '') || 'family-cookbook';
+      const fallbackSlug = slugifyCookbookFilename(request.title ?? 'family-cookbook');
       const rawCount = res.headers.get('x-kinloom-cookbook-recipe-count');
       const parsedCount = rawCount !== null ? Number.parseInt(rawCount, 10) : Number.NaN;
       return {
@@ -511,6 +507,22 @@ export function createHttpRecipesClient(options: HttpRecipesClientOptions = {}):
       };
     },
   };
+}
+
+function trimDashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 45) {
+    start += 1;
+  }
+  while (end > start && value.charCodeAt(end - 1) === 45) {
+    end -= 1;
+  }
+  return value.slice(start, end);
+}
+
+function slugifyCookbookFilename(raw: string): string {
+  return trimDashes(raw.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')) || 'family-cookbook';
 }
 
 export interface StaticRecipesClientOptions {
@@ -617,11 +629,7 @@ export function createStaticRecipesClient(options: StaticRecipesClientOptions): 
         total_recipes: filtered.recipes.length,
         recipes: filtered.recipes,
       };
-      const slug =
-        title
-          .toLowerCase()
-          .replaceAll(/[^a-z0-9]+/g, '-')
-          .replaceAll(/^-+|-+$/g, '') || 'family-cookbook';
+      const slug = slugifyCookbookFilename(title);
       const blob = new Blob([JSON.stringify(payload, null, 2)], {
         type: 'application/json; charset=utf-8',
       });
