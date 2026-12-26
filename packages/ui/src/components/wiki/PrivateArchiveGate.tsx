@@ -30,6 +30,7 @@ interface PrivateArchiveGateBodyProps {
   inviteLoading: boolean;
   baseUrl?: string | undefined;
   leadCopy: string;
+  secondarySignInCopy: string | null;
   destinationPreview: GateDestinationPreviewDisplay | null;
   urlError: AuthUrlError | null;
   isActiveInvite: boolean;
@@ -94,6 +95,7 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   inviteLoading,
   baseUrl,
   leadCopy,
+  secondarySignInCopy,
   destinationPreview,
   urlError,
   isActiveInvite,
@@ -150,9 +152,11 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
               <h2 className={cx(wikiAuthStyles, 'private-archive-gate-signin-heading')}>
                 Create or sign in to your family account
               </h2>
-              <p className={cx(wikiAuthStyles, 'private-archive-gate-signin-subcopy')}>
-                Use Google or any email address — no password to remember.
-              </p>
+              {secondarySignInCopy && (
+                <p className={cx(wikiAuthStyles, 'private-archive-gate-signin-subcopy')}>
+                  {secondarySignInCopy}
+                </p>
+              )}
               <AuthSignInFlow
                 initialUrlError={urlError}
                 inviteToken={resolvedInviteToken}
@@ -274,7 +278,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             </div>
           )}
 
-          {siteConfig.site.description && (
+          {siteConfig.site.description && !(display.isActiveInvite && display.destinationPreview) && (
             <p className={cx(wikiAuthStyles, 'private-archive-gate-desc')}>{siteConfig.site.description}</p>
           )}
 
@@ -314,6 +318,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             inviteLoading={inviteLoading}
             baseUrl={baseUrl}
             leadCopy={display.leadCopy}
+            secondarySignInCopy={display.secondarySignInCopy}
             destinationPreview={display.destinationPreview}
             urlError={urlError}
             isActiveInvite={display.isActiveInvite}

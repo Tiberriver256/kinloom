@@ -1,5 +1,10 @@
 /** @vitest-environment jsdom */
-import { type ArchiveAuthProviders, type ArchiveDataSource, parseKinloomConfig } from '@kinloom/core';
+import {
+  type ArchiveAuthProviders,
+  type ArchiveDataSource,
+  type InvitePreviewResponse,
+  parseKinloomConfig,
+} from '@kinloom/core';
 import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -26,7 +31,7 @@ const SITE_CONFIG = parseKinloomConfig({
 
 function createSelfHostedDataSource(
   authProviders: ArchiveAuthProviders,
-  invitePreview?: { status: 'active' | 'expired'; label: string | null; expires_at: string | null }
+  invitePreview?: InvitePreviewResponse
 ): ArchiveDataSource {
   return {
     loadArchive: vi.fn(async () => {
@@ -167,6 +172,88 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
       expect(container.textContent).toContain('Open family archive');
       expect(container.textContent).not.toContain('Want lasting access?');
       expect(container.querySelector('input[type="email"]')).toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
+
+  it('renders Google-only secondary sign-in copy on an active invite when magicLink is disabled', async () => {
+    const providers: ArchiveAuthProviders = { google: true, magicLink: false };
+    const { container, unmount } = await renderWithProvider(
+      <PrivateArchiveGate inviteToken="invite-tok-google" inviteNextPath="/stories/harvest-summer" />,
+      createSelfHostedDataSource(providers, {
+        status: 'active',
+        label: 'Shared by Clara Alder',
+        expires_at: '2026-12-31T00:00:00.000Z',
+        destination: null,
+      }),
+      providers
+    );
+
+    try {
+      expect(container.textContent).toContain('Open shared page');
+      expect(container.textContent).toContain('Want lasting access?');
+      expect(container.textContent).toContain('Sign in with your Google account — no password to remember.');
+      expect(container.textContent).not.toContain('any email address');
+      expect(container.textContent).toContain('Sign in with Google');
+      expect(container.querySelector('input[type="email"]')).toBeNull();
+      // Without a destination preview, the archive description still renders.
+      expect(container.textContent).toContain(SITE_CONFIG.site.description);
+    } finally {
+      await unmount();
+    }
+  });
+
+  it('renders email-only secondary sign-in copy on an active invite when Google is disabled', async () => {
+    const providers: ArchiveAuthProviders = { google: false, magicLink: true };
+    const { container, unmount } = await renderWithProvider(
+      <PrivateArchiveGate inviteToken="invite-tok-email" inviteNextPath="/stories/harvest-summer" />,
+      createSelfHostedDataSource(providers, {
+        status: 'active',
+        label: 'Shared by Clara Alder',
+        expires_at: '2026-12-31T00:00:00.000Z',
+        destination: null,
+      }),
+      providers
+    );
+
+    try {
+      expect(container.textContent).toContain('Open shared page');
+      expect(container.textContent).toContain('Want lasting access?');
+      expect(container.textContent).toContain('Use any email address — no password to remember.');
+      expect(container.textContent).not.toContain('Google');
+      expect(container.querySelector('input[type="email"]')).not.toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
+
+  it('omits redundant archive description when an active invite renders a rich destination preview card', async () => {
+    const providers: ArchiveAuthProviders = { google: true, magicLink: false };
+    const { container, unmount } = await renderWithProvider(
+      <PrivateArchiveGate inviteToken="invite-tok-preview" inviteNextPath="/stories/harvest-summer" />,
+      createSelfHostedDataSource(providers, {
+        status: 'active',
+        label: 'Shared by Clara Alder',
+        expires_at: '2026-12-31T00:00:00.000Z',
+        destination: {
+          kind: 'story',
+          title: 'Harvest Summer at Miller Creek, 1924',
+          description:
+            'Fourteen relatives gathered at the stone farmhouse after the July wheat harvest, documented in Arthur Alder’s field journal.',
+          imageUrl: '/og/story/harvest-summer.png?og=v1.sig123',
+        },
+      }),
+      providers
+    );
+
+    try {
+      expect(container.querySelector('[class*="private-archive-gate-desc"]')).toBeNull();
+      expect(container.textContent).not.toContain(SITE_CONFIG.site.description);
+      expect(container.textContent).toContain('Harvest Summer at Miller Creek, 1924');
+      expect(container.textContent).toContain('Fourteen relatives gathered at the stone farmhouse');
+      expect(container.textContent).toContain('Open shared page');
+      expect(container.textContent).toContain('Sign in with your Google account — no password to remember.');
     } finally {
       await unmount();
     }
