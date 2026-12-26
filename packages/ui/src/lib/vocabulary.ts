@@ -154,6 +154,7 @@ export const KINLOOM_VOCABULARY = {
     allEras: 'All Stages',
     byPersonMode: 'By person',
     chronologicalMode: 'Chronological',
+    historicalBorders: 'Historical borders',
     placeProfileCta: 'Place Profile →',
     playRoute: '▶ Play Route',
     pauseRoute: '❚❚ Pause',

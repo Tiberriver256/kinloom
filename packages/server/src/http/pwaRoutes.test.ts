@@ -162,6 +162,10 @@ describe('unauthenticated private-mode PWA asset serving on createKinloomServer'
     expect(DEFAULT_CONTENT_SECURITY_POLICY).toContain("script-src 'self'");
     expect(DEFAULT_CONTENT_SECURITY_POLICY).toContain('https://fonts.googleapis.com');
     expect(DEFAULT_CONTENT_SECURITY_POLICY).toContain('https://fonts.gstatic.com');
+    expect(DEFAULT_CONTENT_SECURITY_POLICY).toContain(
+      "font-src 'self' data: https://fonts.gstatic.com https://tiles.openfreemap.org"
+    );
+    expect(DEFAULT_CONTENT_SECURITY_POLICY).toContain("connect-src 'self' https://tiles.openfreemap.org");
     const themeInitText = await themeInitRes.text();
     expect(themeInitText).toContain("localStorage.getItem('kinloom-theme')");
 

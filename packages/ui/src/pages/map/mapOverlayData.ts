@@ -11,8 +11,10 @@ import type { Feature, FeatureCollection } from 'geojson';
 export const SOURCE_ID = 'kinloom-migration';
 export const STOP_LAYER_ID = 'migration-stops';
 
+export type MapBasemapStyle = 'modern' | 'historical';
+
 export type HistoricalMapStatus =
-  { kind: 'pending' } | { kind: 'retrying' } | { kind: 'ready' } | { kind: 'failed' };
+  { kind: 'modern' } | { kind: 'pending' } | { kind: 'retrying' } | { kind: 'ready' } | { kind: 'failed' };
 
 export interface MapSearchQueryState {
   readonly person: string | null;

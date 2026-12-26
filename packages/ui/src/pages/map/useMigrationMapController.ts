@@ -2,20 +2,28 @@ import type { ArchiveBundle, KinloomSiteConfig, MapJourneyState, MigrationStop, 
 import { journeyNext, journeyPrev, journeyReset, journeyTick } from '@kinloom/core';
 import { filterByDate } from '@openhistoricalmap/maplibre-gl-dates';
 import type { FeatureCollection } from 'geojson';
-import type { ErrorEvent, StyleSpecification } from 'maplibre-gl';
+import type { ErrorEvent, MapSourceDataEvent, StyleSpecification } from 'maplibre-gl';
 import { AttributionControl, Map as MapLibreMap } from 'maplibre-gl';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  activateOpenFreeMapVectorBackdrop,
+  buildFastArchivalStyle,
+  OPENFREEMAP_SOURCE_ID,
+} from '../../browser/archivalBasemapStyle.js';
 import { loadArchivalOhmStyle, OHM_STYLE_URL, OVERVIEW_REFERENCE_YEAR } from '../../browser/ohmStyle.js';
 import { readResolvedDarkMode, subscribeResolvedDarkMode } from '../../hooks/useThemePreference.js';
 import {
   applyMapThemeToLayers,
-  buildPaperStyle,
   ensureMapLibreConfigured,
   getFitOptions,
   setPeriodBasemap,
   syncFamilyOverlay,
 } from './mapLibreLayers.js';
-import { computeAntimeridianSafeBounds, type HistoricalMapStatus } from './mapOverlayData.js';
+import {
+  computeAntimeridianSafeBounds,
+  type HistoricalMapStatus,
+  type MapBasemapStyle,
+} from './mapOverlayData.js';
 
 export interface UseMigrationMapControllerParams {
   readonly loading: boolean;
@@ -51,8 +59,10 @@ export interface MigrationMapController {
   readonly toolbarRef: React.RefObject<HTMLDivElement | null>;
   readonly cardRef: React.RefObject<HTMLDivElement | null>;
   readonly dockRef: React.RefObject<HTMLDivElement | null>;
+  readonly basemapStyle: MapBasemapStyle;
   readonly historicalMap: HistoricalMapStatus;
   readonly cardSide: 'left' | 'right';
+  readonly setBasemapStyle: (next: MapBasemapStyle) => void;
   readonly handlePan: (direction: 'up' | 'down' | 'left' | 'right') => void;
   readonly handleZoomIn: () => void;
   readonly handleZoomOut: () => void;
@@ -139,15 +149,18 @@ function scheduleDeferredTimeout(
 function attachMapListeners(
   map: MapLibreMap,
   onStyle: () => void,
+  onSourceData: (event: MapSourceDataEvent) => void,
   onError: (event: ErrorEvent) => void,
   onUserCanvasInteract: (ev: { originalEvent?: unknown }) => void
 ): () => void {
   map.on('style.load', onStyle);
+  map.on('sourcedata', onSourceData);
   map.on('error', onError);
   map.on('dragstart', onUserCanvasInteract);
   map.on('zoomstart', onUserCanvasInteract);
   return (): void => {
     map.off('style.load', onStyle);
+    map.off('sourcedata', onSourceData);
     map.off('error', onError);
     map.off('dragstart', onUserCanvasInteract);
     map.off('zoomstart', onUserCanvasInteract);
@@ -187,6 +200,8 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
   const styleLoadedRef = useRef(false);
   const usingOhmStyleRef = useRef(false);
   const historicalFailedRef = useRef(false);
+  const hasLoadedOpenFreeMapTileRef = useRef(false);
+  const openFreeMapBackdropActivatedRef = useRef(false);
   const pendingBoundsRef = useRef<[[number, number], [number, number]] | null>(null);
   const programmaticMoveRef = useRef(false);
   const lastHandledPersonParamRef = useRef<string | null>(null);
@@ -195,8 +210,11 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
   const cardRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const retryTriggerRef = useRef<(() => void) | null>(null);
+  const switchBasemapTriggerRef = useRef<((next: MapBasemapStyle) => void) | null>(null);
+  const basemapStyleRef = useRef<MapBasemapStyle>('modern');
 
-  const [historicalMap, setHistoricalMap] = useState<HistoricalMapStatus>({ kind: 'pending' });
+  const [basemapStyle, setBasemapStyleState] = useState<MapBasemapStyle>('modern');
+  const [historicalMap, setHistoricalMap] = useState<HistoricalMapStatus>({ kind: 'modern' });
   const [cardSide, setCardSide] = useState<'left' | 'right'>('right');
 
   const journey: MapJourneyState = { stepIndex, playing, selectedStopId };
@@ -366,6 +384,8 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     styleLoadedRef.current = false;
     usingOhmStyleRef.current = false;
     historicalFailedRef.current = false;
+    hasLoadedOpenFreeMapTileRef.current = false;
+    openFreeMapBackdropActivatedRef.current = false;
     lastAppliedDateRef.current = null;
     let activeAttribution: AttributionControl | null = null;
     let errorFallbackTimer: number | undefined;
@@ -378,25 +398,23 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
 
     const boundFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
-    const buildAttributionControl = (offline: boolean): AttributionControl =>
+    const buildAttributionControl = (mode: MapBasemapStyle): AttributionControl =>
       new AttributionControl({
         compact: true,
-        customAttribution: offline
-          ? [
-              'Archival basemap',
-              '<a href="https://maplibre.org/" target="_blank" rel="noopener noreferrer">MapLibre</a>',
-            ]
-          : [
-              '<a href="https://www.openhistoricalmap.org/" target="_blank" rel="noopener noreferrer">OpenHistoricalMap</a>',
-              '<a href="https://maplibre.org/" target="_blank" rel="noopener noreferrer">MapLibre</a>',
-            ],
+        customAttribution:
+          mode === 'historical'
+            ? [
+                '<a href="https://www.openhistoricalmap.org/" target="_blank" rel="noopener noreferrer">OpenHistoricalMap</a>',
+                '<a href="https://maplibre.org/" target="_blank" rel="noopener noreferrer">MapLibre</a>',
+              ]
+            : ['<a href="https://maplibre.org/" target="_blank" rel="noopener noreferrer">MapLibre</a>'],
       });
 
-    const replaceAttribution = (map: MapLibreMap, offline: boolean): void => {
+    const replaceAttribution = (map: MapLibreMap, mode: MapBasemapStyle): void => {
       if (activeAttribution && typeof map.removeControl === 'function') {
         map.removeControl(activeAttribution);
       }
-      activeAttribution = buildAttributionControl(offline);
+      activeAttribution = buildAttributionControl(mode);
       map.addControl(activeAttribution, 'bottom-left');
     };
 
@@ -409,13 +427,23 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     });
 
     const startOhmLoad = (mapInstance: MapLibreMap, retryIndex: number, generation: number): void => {
-      if (cancelled || mapRef.current !== mapInstance || generation !== loadGeneration) {
+      if (
+        cancelled ||
+        mapRef.current !== mapInstance ||
+        generation !== loadGeneration ||
+        basemapStyleRef.current !== 'historical'
+      ) {
         return;
       }
       const darkAtStart = readResolvedDarkMode();
       void loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, boundFetch, darkAtStart)
         .then(async (archivalStyle) => {
-          if (cancelled || mapRef.current !== mapInstance || generation !== loadGeneration) {
+          if (
+            cancelled ||
+            mapRef.current !== mapInstance ||
+            generation !== loadGeneration ||
+            basemapStyleRef.current !== 'historical'
+          ) {
             return;
           }
           const darkNow = readResolvedDarkMode();
@@ -423,17 +451,27 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
             darkNow === darkAtStart
               ? archivalStyle
               : await loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, boundFetch, darkNow);
-          if (cancelled || mapRef.current !== mapInstance || generation !== loadGeneration) {
+          if (
+            cancelled ||
+            mapRef.current !== mapInstance ||
+            generation !== loadGeneration ||
+            basemapStyleRef.current !== 'historical'
+          ) {
             return;
           }
           usingOhmStyleRef.current = true;
           historicalFailedRef.current = false;
           styleLoadedRef.current = false;
-          replaceAttribution(mapInstance, false);
+          replaceAttribution(mapInstance, 'historical');
           mapInstance.setStyle(resolvedStyle);
         })
         .catch(() => {
-          if (cancelled || mapRef.current !== mapInstance || generation !== loadGeneration) {
+          if (
+            cancelled ||
+            mapRef.current !== mapInstance ||
+            generation !== loadGeneration ||
+            basemapStyleRef.current !== 'historical'
+          ) {
             return;
           }
           usingOhmStyleRef.current = false;
@@ -462,20 +500,65 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       }
       window.clearTimeout(retryTimer);
       retryTimer = undefined;
+      window.clearTimeout(errorFallbackTimer);
+      errorFallbackTimer = undefined;
       loadGeneration += 1;
       historicalFailedRef.current = false;
       setHistoricalMap({ kind: 'pending' });
       startOhmLoad(mapInstance, 0, loadGeneration);
     };
 
+    const switchToModernStyle = (mapInstance: MapLibreMap): void => {
+      if (cancelled || mapRef.current !== mapInstance) {
+        return;
+      }
+      window.clearTimeout(retryTimer);
+      retryTimer = undefined;
+      window.clearTimeout(errorFallbackTimer);
+      errorFallbackTimer = undefined;
+      loadGeneration += 1;
+      historicalFailedRef.current = false;
+      lastAppliedDateRef.current = null;
+      setHistoricalMap({ kind: 'modern' });
+      if (!usingOhmStyleRef.current) {
+        return;
+      }
+      usingOhmStyleRef.current = false;
+      hasLoadedOpenFreeMapTileRef.current = false;
+      openFreeMapBackdropActivatedRef.current = false;
+      styleLoadedRef.current = false;
+      replaceAttribution(mapInstance, 'modern');
+      mapInstance.setStyle(buildFastArchivalStyle(readResolvedDarkMode()));
+    };
+
     retryTriggerRef.current = () => {
-      if (mountedMap) {
+      if (mountedMap && basemapStyleRef.current === 'historical') {
         triggerFreshOhmLoad(mountedMap);
       }
     };
 
+    switchBasemapTriggerRef.current = (next: MapBasemapStyle) => {
+      if (!mountedMap) {
+        if (next === 'modern') {
+          setHistoricalMap({ kind: 'modern' });
+        } else {
+          setHistoricalMap({ kind: 'pending' });
+        }
+        return;
+      }
+      if (next === 'historical') {
+        if (usingOhmStyleRef.current && styleLoadedRef.current && !historicalFailedRef.current) {
+          setHistoricalMap({ kind: 'ready' });
+          return;
+        }
+        triggerFreshOhmLoad(mountedMap);
+      } else {
+        switchToModernStyle(mountedMap);
+      }
+    };
+
     const onOnline = (): void => {
-      if (cancelled || !mountedMap || usingOhmStyleRef.current) {
+      if (cancelled || !mountedMap || usingOhmStyleRef.current || basemapStyleRef.current !== 'historical') {
         return;
       }
       if (historicalFailedRef.current || retryTimer !== undefined) {
@@ -489,7 +572,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         return;
       }
 
-      const initialStyle: StyleSpecification = buildPaperStyle(initialIsDark);
+      const initialStyle: StyleSpecification = buildFastArchivalStyle(initialIsDark);
       let mapInstance: MapLibreMap;
       try {
         mapInstance = new MapLibreMap({
@@ -515,7 +598,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       }
 
       mountedMap = mapInstance;
-      replaceAttribution(mapInstance, true);
+      replaceAttribution(mapInstance, 'modern');
       mapRef.current = mapInstance;
       host.kinloomMigrationMap = mapInstance;
       mapInstance
@@ -534,10 +617,16 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         if (typeof mapInstance.resize === 'function') {
           mapInstance.resize();
         }
-        setPeriodBasemap(mapInstance, darkNow);
-        if (usingOhmStyleRef.current && !historicalFailedRef.current) {
-          lastAppliedDateRef.current = OVERVIEW_REFERENCE_YEAR;
-          setHistoricalMap({ kind: 'ready' });
+        if (usingOhmStyleRef.current) {
+          setPeriodBasemap(mapInstance, darkNow);
+          if (!historicalFailedRef.current) {
+            lastAppliedDateRef.current = OVERVIEW_REFERENCE_YEAR;
+            setHistoricalMap({ kind: 'ready' });
+          } else {
+            setHistoricalMap({ kind: 'failed' });
+          }
+        } else if (basemapStyleRef.current === 'modern') {
+          setHistoricalMap({ kind: 'modern' });
         } else if (historicalFailedRef.current) {
           setHistoricalMap({ kind: 'failed' });
         }
@@ -554,6 +643,25 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         applyMapThemeToLayers(mapInstance, darkNow);
       };
 
+      const onSourceData = (event: MapSourceDataEvent): void => {
+        if (
+          cancelled ||
+          usingOhmStyleRef.current ||
+          openFreeMapBackdropActivatedRef.current ||
+          event.sourceId !== OPENFREEMAP_SOURCE_ID
+        ) {
+          return;
+        }
+        const tileState = (event.tile as { readonly state?: unknown } | undefined)?.state;
+        if (event.tile && (tileState === 'loaded' || tileState === undefined)) {
+          hasLoadedOpenFreeMapTileRef.current = true;
+        }
+        if (hasLoadedOpenFreeMapTileRef.current && event.isSourceLoaded) {
+          openFreeMapBackdropActivatedRef.current = true;
+          activateOpenFreeMapVectorBackdrop(mapInstance, readResolvedDarkMode());
+        }
+      };
+
       const onError = (event: ErrorEvent): void => {
         if (cancelled || historicalFailedRef.current || !usingOhmStyleRef.current) {
           return;
@@ -563,8 +671,10 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         }
         historicalFailedRef.current = true;
         usingOhmStyleRef.current = false;
+        hasLoadedOpenFreeMapTileRef.current = false;
+        openFreeMapBackdropActivatedRef.current = false;
         setHistoricalMap({ kind: 'failed' });
-        replaceAttribution(mapInstance, true);
+        replaceAttribution(mapInstance, 'modern');
         errorFallbackTimer = scheduleDeferredTimeout(
           errorFallbackTimer,
           () => {
@@ -573,7 +683,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
               return;
             }
             styleLoadedRef.current = false;
-            mapInstance.setStyle(buildPaperStyle(readResolvedDarkMode()));
+            mapInstance.setStyle(buildFastArchivalStyle(readResolvedDarkMode()));
           },
           0
         );
@@ -585,7 +695,13 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         }
       };
 
-      detachMapListeners = attachMapListeners(mapInstance, onStyle, onError, onUserCanvasInteract);
+      detachMapListeners = attachMapListeners(
+        mapInstance,
+        onStyle,
+        onSourceData,
+        onError,
+        onUserCanvasInteract
+      );
 
       if (pendingBoundsRef.current) {
         const bounds = pendingBoundsRef.current;
@@ -602,7 +718,9 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         );
       }
 
-      startOhmLoad(mapInstance, 0, loadGeneration);
+      if (basemapStyleRef.current === 'historical') {
+        triggerFreshOhmLoad(mapInstance);
+      }
     };
 
     if (typeof window.requestAnimationFrame === 'function') {
@@ -617,6 +735,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     return (): void => {
       cancelled = true;
       retryTriggerRef.current = null;
+      switchBasemapTriggerRef.current = null;
       window.removeEventListener('online', onOnline);
       if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(rafId);
@@ -629,6 +748,8 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       styleLoadedRef.current = false;
       usingOhmStyleRef.current = false;
       historicalFailedRef.current = false;
+      hasLoadedOpenFreeMapTileRef.current = false;
+      openFreeMapBackdropActivatedRef.current = false;
       lastAppliedDateRef.current = null;
       delete host.kinloomMigrationMap;
       mountedMap?.remove();
@@ -920,6 +1041,12 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     fitCameraBounds(bounds, selectedStopId !== null);
   }, [stops, siteConfig.mapDefaults, defaultBounds, fitCameraBounds, selectedStopId]);
 
+  const setBasemapStyle = useCallback((next: MapBasemapStyle) => {
+    basemapStyleRef.current = next;
+    setBasemapStyleState(next);
+    switchBasemapTriggerRef.current?.(next);
+  }, []);
+
   const retryHistoricalMap = useCallback(() => {
     retryTriggerRef.current?.();
   }, []);
@@ -929,8 +1056,10 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     toolbarRef,
     cardRef,
     dockRef,
+    basemapStyle,
     historicalMap,
     cardSide,
+    setBasemapStyle,
     handlePan,
     handleZoomIn,
     handleZoomOut,

@@ -14,7 +14,12 @@ import mapStyles from './MapPage.module.css';
 import { MapEmptyCanvasOverlay, MapErrorShell, MapLoadingShell } from './map/MapStatusShells.js';
 import { MapStopDrawerAndDock, MapZoomControls } from './map/MapStopDrawerAndDock.js';
 import { MapToolbar } from './map/MapToolbar.js';
-import { buildFamilyOverlay, computeDefaultMapBounds } from './map/mapOverlayData.js';
+import {
+  buildFamilyOverlay,
+  computeDefaultMapBounds,
+  type HistoricalMapStatus,
+  type MapBasemapStyle,
+} from './map/mapOverlayData.js';
 import { useMapJourneyState } from './map/useMapJourneyState.js';
 import { useMigrationMapController } from './map/useMigrationMapController.js';
 
@@ -47,6 +52,7 @@ function useMapStatusAnnouncement(params: {
   readonly ready: boolean;
   readonly playing: boolean;
   readonly routeMode: LineageRouteMode;
+  readonly basemapStyle: MapBasemapStyle;
   readonly selectedPersonId: string;
   readonly selectedEraId: string;
   readonly stopsCount: number;
@@ -57,6 +63,7 @@ function useMapStatusAnnouncement(params: {
     ready,
     playing,
     routeMode,
+    basemapStyle,
     selectedPersonId,
     selectedEraId,
     stopsCount,
@@ -66,6 +73,7 @@ function useMapStatusAnnouncement(params: {
   const { message: mapAnnouncement, announce } = useStatusAnnouncement();
   const prevStateRef = useRef<{
     readonly routeMode: LineageRouteMode;
+    readonly basemapStyle: MapBasemapStyle;
     readonly selectedPersonId: string;
     readonly selectedEraId: string;
   } | null>(null);
@@ -75,8 +83,16 @@ function useMapStatusAnnouncement(params: {
       return;
     }
     const prev = prevStateRef.current;
-    prevStateRef.current = { routeMode, selectedPersonId, selectedEraId };
+    prevStateRef.current = { routeMode, basemapStyle, selectedPersonId, selectedEraId };
     if (!prev || playing) {
+      return;
+    }
+    if (prev.basemapStyle !== basemapStyle) {
+      announce(
+        basemapStyle === 'historical'
+          ? 'Historical borders enabled (OpenHistoricalMap).'
+          : 'Modern archival basemap enabled.'
+      );
       return;
     }
     if (prev.routeMode !== routeMode) {
@@ -102,6 +118,7 @@ function useMapStatusAnnouncement(params: {
     ready,
     playing,
     routeMode,
+    basemapStyle,
     selectedPersonId,
     selectedEraId,
     stopsCount,
@@ -117,6 +134,17 @@ function useMapStatusAnnouncement(params: {
   }, [playing, stopsCount, announce]);
 
   return { mapAnnouncement, announceResetAllStops };
+}
+
+function resolveCanvasBasemapMode(status: HistoricalMapStatus): 'modern' | 'pending' | 'ready' | 'offline' {
+  return status.kind === 'failed' || status.kind === 'retrying' ? 'offline' : status.kind;
+}
+
+function shouldShowRetryHistoricalButton(
+  basemapStyle: MapBasemapStyle,
+  status: HistoricalMapStatus
+): boolean {
+  return basemapStyle === 'historical' && status.kind === 'failed';
 }
 
 export const MapPage: React.FC = () => {
@@ -194,11 +222,19 @@ export const MapPage: React.FC = () => {
   const pageHeading = familyPrefix
     ? `${familyPrefix} ${KINLOOM_VOCABULARY.map.title}`
     : KINLOOM_VOCABULARY.map.title;
+  const basemapMode = resolveCanvasBasemapMode(controller.historicalMap);
+  const showRetryHistorical = shouldShowRetryHistoricalButton(
+    controller.basemapStyle,
+    controller.historicalMap
+  );
+  const isEmptyAllPeople = state.allStopsForPerson.length === 0 && state.selectedPersonId === 'all';
+  const drawerExpandedAttr = state.drawerExpanded && state.selectedStop ? 'true' : undefined;
 
   const { mapAnnouncement, announceResetAllStops } = useMapStatusAnnouncement({
     ready: !loading && Boolean(bundle),
     playing: state.playing,
     routeMode: state.routeMode,
+    basemapStyle: controller.basemapStyle,
     selectedPersonId: state.selectedPersonId,
     selectedEraId: state.selectedEraId,
     stopsCount: state.stops.length,
@@ -219,22 +255,18 @@ export const MapPage: React.FC = () => {
       <main
         id="main-content"
         className={joinClasses(cx(canvasSurfaceStyles, 'tree-page'), cx(mapStyles, 'map-page'))}
-        data-drawer-expanded={state.drawerExpanded && state.selectedStop ? 'true' : undefined}
+        data-drawer-expanded={drawerExpandedAttr}
       >
         <h1 className={cx(canvasSurfaceStyles, 'canvas-sr-heading')}>{pageHeading}</h1>
         <StatusAnnouncer message={mapAnnouncement} />
         <div
           ref={controller.mapHostRef}
           className={'map-canvas'}
-          data-basemap-mode={
-            controller.historicalMap.kind === 'failed' || controller.historicalMap.kind === 'retrying'
-              ? 'offline'
-              : controller.historicalMap.kind
-          }
+          data-basemap-mode={basemapMode}
           style={{ position: 'absolute', inset: 0 }}
         />
 
-        {controller.historicalMap.kind === 'failed' && (
+        {showRetryHistorical && (
           <button
             type="button"
             className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-retry-basemap-btn'))}
@@ -244,9 +276,7 @@ export const MapPage: React.FC = () => {
           </button>
         )}
 
-        {state.allStopsForPerson.length === 0 && state.selectedPersonId === 'all' && (
-          <MapEmptyCanvasOverlay canEdit={capabilities.canEdit} onboarding={onboarding} />
-        )}
+        {isEmptyAllPeople && <MapEmptyCanvasOverlay canEdit={capabilities.canEdit} onboarding={onboarding} />}
 
         <MapToolbar
           toolbarRef={controller.toolbarRef}
@@ -255,6 +285,8 @@ export const MapPage: React.FC = () => {
           selectedPersonId={state.selectedPersonId}
           selectedEraId={state.selectedEraId}
           routeMode={state.routeMode}
+          basemapStyle={controller.basemapStyle}
+          historicalMapStatus={controller.historicalMap}
           allStopsCount={state.allStopsForPerson.length}
           migrationEras={state.migrationEras}
           eraStopCounts={state.eraStopCounts}
@@ -262,6 +294,7 @@ export const MapPage: React.FC = () => {
           onSelectPersonId={state.handleSelectPersonId}
           onSelectEraId={state.handleSelectEraId}
           onSetRouteMode={state.handleSetRouteMode}
+          onSetBasemapStyle={controller.setBasemapStyle}
           onClearFilters={state.handleClearFilters}
         />
 

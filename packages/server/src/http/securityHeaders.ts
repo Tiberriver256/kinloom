@@ -12,9 +12,12 @@ const BASE_CSP_DIRECTIVES = [
   ['img-src', "'self' data: blob: https:"],
   [
     'font-src',
-    "'self' data: https://fonts.gstatic.com https://www.openhistoricalmap.org https://*.openhistoricalmap.org",
+    "'self' data: https://fonts.gstatic.com https://tiles.openfreemap.org https://www.openhistoricalmap.org https://*.openhistoricalmap.org",
   ],
-  ['connect-src', "'self' https://www.openhistoricalmap.org https://*.openhistoricalmap.org"],
+  [
+    'connect-src',
+    "'self' https://tiles.openfreemap.org https://www.openhistoricalmap.org https://*.openhistoricalmap.org",
+  ],
   ['media-src', "'self' blob:"],
   ['worker-src', "'self' blob:"],
   // Same-origin object-src allows built-in browser PDF viewers via <object data="/media/*.pdf" type="application/pdf">;

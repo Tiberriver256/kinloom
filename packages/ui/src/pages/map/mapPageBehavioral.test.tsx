@@ -1618,7 +1618,7 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
     );
   });
 
-  it('recovers OHM basemap automatically on retry 2 after transient failures without flashing retry UI', async () => {
+  it('defaults to modern archival OpenFreeMap basemap without fetching OHM, and recovers opt-in OHM on retry 2', async () => {
     resetCachedOhmStyle();
     vi.useFakeTimers();
     try {
@@ -1656,10 +1656,25 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
         </MemoryRouter>
       );
 
-      // Mount rAF + initial attempt (fails -> enters retrying state)
+      // Mount rAF completes immediately in modern mode with ZERO OHM fetches
       await act(async () => {
         await vi.advanceTimersByTimeAsync(50);
       });
+      expect(ohmAttempts).toBe(0);
+      expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('modern');
+      expect(container.textContent).not.toContain('Retry historical map');
+
+      // Opt into Historical borders (triggers attempt 1 -> fails -> enters retrying state)
+      const historicalToggle = container.querySelector<HTMLButtonElement>('[data-map-basemap-toggle="true"]');
+      expect(historicalToggle).not.toBeNull();
+      expect(historicalToggle?.getAttribute('aria-pressed')).toBe('false');
+      act(() => {
+        historicalToggle?.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(historicalToggle?.getAttribute('aria-pressed')).toBe('true');
       expect(ohmAttempts).toBe(1);
       expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('offline');
       expect(container.textContent).not.toContain('Retry historical map');
@@ -1679,13 +1694,23 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
       expect(ohmAttempts).toBe(3);
       expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('ready');
       expect(container.textContent).not.toContain('Retry historical map');
+
+      // Toggle back to modern mode swaps back cleanly
+      act(() => {
+        historicalToggle?.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(historicalToggle?.getAttribute('aria-pressed')).toBe('false');
+      expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('modern');
     } finally {
       vi.useRealTimers();
       resetCachedOhmStyle();
     }
   });
 
-  it('shows Retry historical map button after retries exhaust and recovers via manual click and online event', async () => {
+  it('shows Retry historical map button after opt-in OHM retries exhaust and recovers via manual click and online event', async () => {
     resetCachedOhmStyle();
     vi.useFakeTimers();
     try {
@@ -1724,6 +1749,14 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
         </MemoryRouter>
       );
 
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      const toggleBtn = container.querySelector<HTMLButtonElement>('[data-map-basemap-toggle="true"]');
+      act(() => {
+        toggleBtn?.click();
+      });
+
       // Exhaust initial attempt + 2 backoff retries (1500ms + 4000ms)
       await act(async () => {
         await vi.advanceTimersByTimeAsync(6000);
@@ -1748,7 +1781,7 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
       expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('ready');
       expect(container.textContent).not.toContain('Retry historical map');
 
-      // Also verify window 'online' event recovers a failed map instance
+      // Also verify window 'online' event recovers a failed historical map instance
       resetCachedOhmStyle();
       shouldFail = true;
       const onlineContainer = mountEl(
@@ -1758,6 +1791,15 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
           </ArchiveProvider>
         </MemoryRouter>
       );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      const onlineToggle = onlineContainer.querySelector<HTMLButtonElement>(
+        '[data-map-basemap-toggle="true"]'
+      );
+      act(() => {
+        onlineToggle?.click();
+      });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(6000);
       });

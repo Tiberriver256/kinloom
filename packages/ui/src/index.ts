@@ -91,6 +91,7 @@ export type {
   WeeklyDigestSuppressionReason,
 } from './adapters/weeklyDigestClient.js';
 export { createHttpWeeklyDigestClient } from './adapters/weeklyDigestClient.js';
+export * from './browser/archivalBasemapStyle.js';
 export * from './browser/browserCompat.js';
 export * from './browser/clientTelemetry.js';
 export * from './browser/ohmStyle.js';

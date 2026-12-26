@@ -1012,7 +1012,7 @@ describe('useMigrationMapController branch coverage', () => {
     await flushUi();
     expect(mapState.instances).toHaveLength(0);
 
-    // 2. Attached host with failed OHM fetch mounts PAPER_STYLE fallback + pendingBoundsRef
+    // 2. Attached host starts immediately in modern archival OpenFreeMap mode, then opting into historical triggers OHM retry
     mounted.rerender(
       <MapControllerHarness
         baseParams={baseMapParams}
@@ -1023,8 +1023,32 @@ describe('useMigrationMapController branch coverage', () => {
     );
     await flushUi();
     expect(mapState.instances).toHaveLength(1);
-    expect(ctrlHolder.current?.historicalMap.kind).toBe('retrying');
+    expect(ctrlHolder.current?.basemapStyle).toBe('modern');
+    expect(ctrlHolder.current?.historicalMap.kind).toBe('modern');
     expect(setSelectedStopId).toHaveBeenCalledWith('stop-1');
+
+    // OpenFreeMap sourcedata event transitions backdrop cleanly once vector tiles load
+    const modernMap = mapState.instances[0];
+    if (modernMap) {
+      act(() => {
+        modernMap.emit('sourcedata', {
+          sourceId: 'openmaptiles',
+          tile: { state: 'loaded' },
+          isSourceLoaded: true,
+        });
+      });
+    }
+
+    act(() => {
+      ctrlHolder.current?.setBasemapStyle('historical');
+    });
+    await flushUi();
+    expect(ctrlHolder.current?.historicalMap.kind).toBe('retrying');
+    act(() => {
+      ctrlHolder.current?.setBasemapStyle('modern');
+    });
+    await flushUi();
+    expect(ctrlHolder.current?.historicalMap.kind).toBe('modern');
 
     // 3. Constructor throwing sets failed status cleanly
     mapState.throwOnConstruct = true;
@@ -1074,6 +1098,11 @@ describe('useMigrationMapController branch coverage', () => {
     const liveMap = mapState.instances.at(-1);
     expect(liveMap).toBeDefined();
     if (liveMap) {
+      // Opt into Historical borders so OHM loads
+      act(() => {
+        ctrlHolder.current?.setBasemapStyle('historical');
+      });
+      await flushUi();
       // Non-OHM error is ignored
       act(() => {
         liveMap.emit('error', { error: new Error('unrelated tile error') });
@@ -1253,7 +1282,7 @@ describe('useMigrationMapController branch coverage', () => {
       vi.useRealTimers();
     }
 
-    // 5. OHM style error event triggers PAPER_STYLE fallback
+    // 5. OHM style error event triggers fast archival fallback
     resetCachedOhmStyle();
     mapState.autoEmitStyleLoad = false;
     mounted.rerender(
@@ -1267,6 +1296,10 @@ describe('useMigrationMapController branch coverage', () => {
     await flushUi();
     const errMap = mapState.instances.at(-1);
     if (errMap) {
+      act(() => {
+        ctrlHolder.current?.setBasemapStyle('historical');
+      });
+      await flushUi();
       vi.useFakeTimers();
       act(() => {
         errMap.emit('error', { error: new Error(`Failed loading ${OHM_STYLE_URL}`) });

@@ -370,7 +370,17 @@ describe('Deep behavioral interactions across MapPage, TimePage, PersonPage, Pla
     });
     await flushUi();
 
-    // Emit map error to hit fallback paper style path
+    expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('modern');
+
+    // Opt into Historical borders while offline to verify OHM fallback path
+    const basemapToggle = container.querySelector<HTMLButtonElement>('[data-map-basemap-toggle="true"]');
+    act(() => {
+      basemapToggle?.click();
+    });
+    await flushUi();
+    await flushUi();
+
+    // Emit map error to hit fallback archival style path
     const map = mapInstances.at(-1);
     if (map) {
       act(() => {

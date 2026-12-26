@@ -9,6 +9,7 @@ import { formatYearSpan } from '../../lib/timeFormatting.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import mapStyles from '../MapPage.module.css';
+import type { HistoricalMapStatus, MapBasemapStyle } from './mapOverlayData.js';
 
 function attachToolbarDismissListeners(
   toolbarRef: React.RefObject<HTMLDivElement | null>,
@@ -169,6 +170,8 @@ interface MapToolbarFiltersPanelProps {
   readonly selectablePeople: readonly Person[];
   readonly selectedPersonId: string;
   readonly selectedEraId: string;
+  readonly basemapStyle: MapBasemapStyle;
+  readonly historicalMapStatus: HistoricalMapStatus;
   readonly allStopsCount: number;
   readonly populatedEras: readonly MigrationEraConfig[];
   readonly eraStopCounts: ReadonlyMap<string, number>;
@@ -176,6 +179,7 @@ interface MapToolbarFiltersPanelProps {
   readonly onClosePanel: () => void;
   readonly onSelectPersonId: (personId: string) => void;
   readonly onSelectEraId: (eraId: string) => void;
+  readonly onSetBasemapStyle?: ((mode: MapBasemapStyle) => void) | undefined;
   readonly onClearAll: () => void;
 }
 
@@ -185,6 +189,8 @@ const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
   selectablePeople,
   selectedPersonId,
   selectedEraId,
+  basemapStyle,
+  historicalMapStatus,
   allStopsCount,
   populatedEras,
   eraStopCounts,
@@ -192,67 +198,97 @@ const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
   onClosePanel,
   onSelectPersonId,
   onSelectEraId,
+  onSetBasemapStyle,
   onClearAll,
-}) => (
-  <div
-    id={filtersPanelId}
-    className={cx(mapStyles, `map-toolbar-filters-panel${mobileFiltersOpen ? ' is-open' : ''}`)}
-    data-filters-open={mobileFiltersOpen ? 'true' : 'false'}
-  >
-    <div className={cx(mapStyles, 'map-filters-sheet-header')}>
-      <span className={cx(mapStyles, 'map-filters-sheet-title')}>Filters &amp; Stages</span>
-      <button type="button" className={cx(mapStyles, 'map-filters-sheet-close')} onClick={onClosePanel}>
-        Done
-      </button>
+}) => {
+  const isHistorical = basemapStyle === 'historical';
+  const isHistoricalLoading =
+    isHistorical && (historicalMapStatus.kind === 'pending' || historicalMapStatus.kind === 'retrying');
+  return (
+    <div
+      id={filtersPanelId}
+      className={cx(mapStyles, `map-toolbar-filters-panel${mobileFiltersOpen ? ' is-open' : ''}`)}
+      data-filters-open={mobileFiltersOpen ? 'true' : 'false'}
+    >
+      <div className={cx(mapStyles, 'map-filters-sheet-header')}>
+        <span className={cx(mapStyles, 'map-filters-sheet-title')}>Filters &amp; Stages</span>
+        <button type="button" className={cx(mapStyles, 'map-filters-sheet-close')} onClick={onClosePanel}>
+          Done
+        </button>
+      </div>
+
+      <label data-map-trace-label="true" className={cx(mapStyles, 'map-trace-label')}>
+        <span className={cx(mapStyles, 'map-trace-label-text')}>Trace:</span>
+        <Select
+          variant="compact"
+          className={cx(mapStyles, 'map-trace-select')}
+          value={selectedPersonId}
+          onChange={(event) => {
+            onSelectPersonId(event.target.value);
+          }}
+        >
+          <option value="all">All People ({selectablePeople.length})</option>
+          {selectablePeople.map((person) => (
+            <option key={person.id} value={person.id}>
+              {person.full_name} ({formatYearSpan(person.birth_year || '?', person.death_year || '?')})
+            </option>
+          ))}
+        </Select>
+      </label>
+
+      <label data-map-stage-label="true" className={cx(mapStyles, 'map-stage-label')}>
+        <span className={cx(mapStyles, 'map-trace-label-text')}>Stage:</span>
+        <Select
+          variant="compact"
+          className={cx(mapStyles, 'map-stage-select')}
+          value={selectedEraId}
+          onChange={(event) => {
+            onSelectEraId(event.target.value);
+          }}
+        >
+          <option value="all">
+            {KINLOOM_VOCABULARY.map.allEras} ({allStopsCount})
+          </option>
+          {populatedEras.map((era) => (
+            <option key={era.id} value={era.id}>
+              {era.label} ({eraStopCounts.get(era.id) ?? 0})
+            </option>
+          ))}
+        </Select>
+      </label>
+
+      {onSetBasemapStyle && (
+        <button
+          type="button"
+          className={joinClasses(
+            cx(controlStyles, 'pill-btn'),
+            cx(mapStyles, 'map-basemap-toggle-btn'),
+            isHistorical ? 'active' : ''
+          )}
+          data-map-basemap-toggle="true"
+          aria-pressed={isHistorical}
+          aria-busy={isHistoricalLoading || undefined}
+          title={
+            isHistoricalLoading
+              ? 'Loading OpenHistoricalMap 1700s–1900s historical borders'
+              : 'Toggle OpenHistoricalMap 1700s–1900s historical borders'
+          }
+          onClick={() => {
+            onSetBasemapStyle(isHistorical ? 'modern' : 'historical');
+          }}
+        >
+          <span>{KINLOOM_VOCABULARY.map.historicalBorders}</span>
+        </button>
+      )}
+
+      {activeFilterCount > 0 && (
+        <button type="button" className={cx(mapStyles, 'map-filters-clear-btn')} onClick={onClearAll}>
+          Clear filters
+        </button>
+      )}
     </div>
-
-    <label data-map-trace-label="true" className={cx(mapStyles, 'map-trace-label')}>
-      <span className={cx(mapStyles, 'map-trace-label-text')}>Trace:</span>
-      <Select
-        variant="compact"
-        className={cx(mapStyles, 'map-trace-select')}
-        value={selectedPersonId}
-        onChange={(event) => {
-          onSelectPersonId(event.target.value);
-        }}
-      >
-        <option value="all">All People ({selectablePeople.length})</option>
-        {selectablePeople.map((person) => (
-          <option key={person.id} value={person.id}>
-            {person.full_name} ({formatYearSpan(person.birth_year || '?', person.death_year || '?')})
-          </option>
-        ))}
-      </Select>
-    </label>
-
-    <label data-map-stage-label="true" className={cx(mapStyles, 'map-stage-label')}>
-      <span className={cx(mapStyles, 'map-trace-label-text')}>Stage:</span>
-      <Select
-        variant="compact"
-        className={cx(mapStyles, 'map-stage-select')}
-        value={selectedEraId}
-        onChange={(event) => {
-          onSelectEraId(event.target.value);
-        }}
-      >
-        <option value="all">
-          {KINLOOM_VOCABULARY.map.allEras} ({allStopsCount})
-        </option>
-        {populatedEras.map((era) => (
-          <option key={era.id} value={era.id}>
-            {era.label} ({eraStopCounts.get(era.id) ?? 0})
-          </option>
-        ))}
-      </Select>
-    </label>
-
-    {activeFilterCount > 0 && (
-      <button type="button" className={cx(mapStyles, 'map-filters-clear-btn')} onClick={onClearAll}>
-        Clear filters
-      </button>
-    )}
-  </div>
-);
+  );
+};
 
 export interface MapToolbarProps {
   readonly toolbarRef?: React.RefObject<HTMLDivElement | null>;
@@ -261,6 +297,8 @@ export interface MapToolbarProps {
   readonly selectedPersonId: string;
   readonly selectedEraId: string;
   readonly routeMode: LineageRouteMode;
+  readonly basemapStyle?: MapBasemapStyle | undefined;
+  readonly historicalMapStatus?: HistoricalMapStatus | undefined;
   readonly allStopsCount: number;
   readonly migrationEras: readonly MigrationEraConfig[];
   readonly eraStopCounts: ReadonlyMap<string, number>;
@@ -268,8 +306,11 @@ export interface MapToolbarProps {
   readonly onSelectPersonId: (personId: string) => void;
   readonly onSelectEraId: (eraId: string) => void;
   readonly onSetRouteMode: (mode: LineageRouteMode) => void;
+  readonly onSetBasemapStyle?: ((mode: MapBasemapStyle) => void) | undefined;
   readonly onClearFilters?: () => void;
 }
+
+const DEFAULT_HISTORICAL_MAP_STATUS: HistoricalMapStatus = { kind: 'modern' };
 
 export const MapToolbar: React.FC<MapToolbarProps> = memo(
   ({
@@ -279,12 +320,15 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
     selectedPersonId,
     selectedEraId,
     routeMode,
+    basemapStyle = 'modern',
+    historicalMapStatus = DEFAULT_HISTORICAL_MAP_STATUS,
     allStopsCount,
     migrationEras,
     eraStopCounts,
     onSelectPersonId,
     onSelectEraId,
     onSetRouteMode,
+    onSetBasemapStyle,
     onClearFilters,
   }) => {
     const filtersPanelId = useId();
@@ -364,6 +408,8 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
           selectablePeople={selectablePeople}
           selectedPersonId={selectedPersonId}
           selectedEraId={selectedEraId}
+          basemapStyle={basemapStyle}
+          historicalMapStatus={historicalMapStatus}
           allStopsCount={allStopsCount}
           populatedEras={populatedEras}
           eraStopCounts={eraStopCounts}
@@ -374,6 +420,7 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
           }}
           onSelectPersonId={onSelectPersonId}
           onSelectEraId={onSelectEraId}
+          onSetBasemapStyle={onSetBasemapStyle}
           onClearAll={() => {
             if (onClearFilters) {
               onClearFilters();

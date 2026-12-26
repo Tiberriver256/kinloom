@@ -2,6 +2,14 @@ import type { FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, Source, StyleSpecification } from 'maplibre-gl';
 import { setMaxParallelImageRequests, setWorkerCount, setWorkerUrl } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import {
+  ARCHIVAL_BASEMAP_FONTS,
+  applyArchivalBasemapTheme,
+  ensureOpenFreeMapPreconnect,
+  getArchivalBasemapPalette,
+  isArchivalFastStyleActive,
+  OPENFREEMAP_GLYPHS_URL,
+} from '../../browser/archivalBasemapStyle.js';
 import { PAPER_LAND_LAYER_ID } from '../../browser/ohmStyle.js';
 import {
   getOfflineBasemapPalette,
@@ -18,13 +26,20 @@ let maplibreConfigured = false;
 const MODERN_BASEMAP_LAYERS = ['land', 'ohm_landcover_hillshade'];
 const pointerBound = new WeakSet<MapLibreMap>();
 
+ensureOpenFreeMapPreconnect();
+
 export function ensureMapLibreConfigured(): void {
+  ensureOpenFreeMapPreconnect();
   if (maplibreConfigured || typeof window === 'undefined') {
     return;
   }
   maplibreConfigured = true;
   setWorkerUrl(maplibreWorkerUrl);
-  setWorkerCount(1);
+  const workerCount = Math.min(
+    2,
+    typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2
+  );
+  setWorkerCount(workerCount);
   setMaxParallelImageRequests(16);
 }
 
@@ -33,7 +48,7 @@ export function buildPaperStyle(isDark = false): StyleSpecification {
   return {
     version: 8,
     name: 'paper',
-    glyphs: 'https://www.openhistoricalmap.org/map-styles/fonts/{fontstack}/{range}.pbf',
+    glyphs: OPENFREEMAP_GLYPHS_URL,
     sources: {
       [OFFLINE_BASEMAP_SOURCE_IDS.graticule]: {
         type: 'geojson',
@@ -319,13 +334,34 @@ function bindStopClicks(map: MapLibreMap, onSelect: (id: string | null) => void)
   });
 }
 
+function resolveStopLabelFonts(map: MapLibreMap): {
+  readonly regular: string[];
+  readonly bold: string[];
+} {
+  const glyphs = typeof map.getStyle === 'function' ? map.getStyle()?.glyphs : undefined;
+  if (typeof glyphs === 'string' && glyphs.includes('openhistoricalmap.org')) {
+    return { regular: ['OpenHistorical'], bold: ['OpenHistorical Bold'] };
+  }
+  return {
+    regular: [...ARCHIVAL_BASEMAP_FONTS.regular],
+    bold: [...ARCHIVAL_BASEMAP_FONTS.bold],
+  };
+}
+
 function addFamilyLayers(map: MapLibreMap, isDark = false): void {
   const palette = getResolvedThemeColorTokens(isDark);
   const offlinePalette = getOfflineBasemapPalette(isDark);
+  const archivalPalette = getArchivalBasemapPalette(isDark);
+  const hasArchivalFastBasemap = isArchivalFastStyleActive(map);
   const hasOfflineBasemap = Boolean(map.getLayer(OFFLINE_BASEMAP_LAYER_IDS.landFill));
-  const labelHaloColor = hasOfflineBasemap ? offlinePalette.land : palette.labelHalo;
+  const labelHaloColor = hasArchivalFastBasemap
+    ? archivalPalette.labelHalo
+    : hasOfflineBasemap
+      ? offlinePalette.land
+      : palette.labelHalo;
   const labelHaloWidth = hasOfflineBasemap ? (isDark ? 2.2 : 2.0) : isDark ? 1.6 : 1.4;
   const selectedHaloWidth = hasOfflineBasemap ? 2.2 : 1.8;
+  const labelFonts = resolveStopLabelFonts(map);
 
   map.addLayer({
     id: 'migration-guide',
@@ -469,7 +505,7 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
     ],
     layout: {
       'text-field': ['coalesce', ['get', 'label'], ''],
-      'text-font': ['OpenHistorical'],
+      'text-font': labelFonts.regular,
       'text-size': 12,
       'text-anchor': ['get', 'labelAnchor'],
       'text-justify': 'auto',
@@ -494,7 +530,7 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
     filter: ['all', ['==', ['get', 'kind'], 'stop'], ['==', ['get', 'selected'], true]],
     layout: {
       'text-field': ['coalesce', ['get', 'label'], ''],
-      'text-font': ['OpenHistorical Bold'],
+      'text-font': labelFonts.bold,
       'text-size': 12.5,
       'text-anchor': ['get', 'labelAnchor'],
       'text-justify': 'auto',
@@ -529,8 +565,11 @@ export function applyMapThemeToLayers(map: MapLibreMap, isDark: boolean): void {
     }
   };
 
+  const hasArchivalFastBasemap = isArchivalFastStyleActive(map);
   const hasOfflineBasemap = Boolean(map.getLayer(OFFLINE_BASEMAP_LAYER_IDS.landFill));
-  if (hasOfflineBasemap) {
+  if (hasArchivalFastBasemap) {
+    applyArchivalBasemapTheme(map, isDark);
+  } else if (hasOfflineBasemap) {
     paintIfPresent(OFFLINE_BASEMAP_LAYER_IDS.background, 'background-color', offlinePalette.water);
     paintIfPresent(OFFLINE_BASEMAP_LAYER_IDS.graticule, 'line-color', offlinePalette.graticule);
     paintIfPresent(OFFLINE_BASEMAP_LAYER_IDS.graticule, 'line-opacity', offlinePalette.graticuleOpacity);
@@ -549,30 +588,45 @@ export function applyMapThemeToLayers(map: MapLibreMap, isDark: boolean): void {
   }
   paintIfPresent(PAPER_LAND_LAYER_ID, 'fill-color', palette.land);
 
-  const styleLayers = typeof map.getStyle === 'function' ? (map.getStyle()?.layers ?? []) : [];
-  for (const layer of styleLayers) {
-    if (layer.type === 'background') {
-      if (hasOfflineBasemap && layer.id === OFFLINE_BASEMAP_LAYER_IDS.background) {
-        continue;
+  if (!hasArchivalFastBasemap) {
+    const styleLayers = typeof map.getStyle === 'function' ? (map.getStyle()?.layers ?? []) : [];
+    for (const layer of styleLayers) {
+      if (layer.type === 'background') {
+        if (hasOfflineBasemap && layer.id === OFFLINE_BASEMAP_LAYER_IDS.background) {
+          continue;
+        }
+        paintIfPresent(layer.id, 'background-color', palette.land);
+      } else if (
+        layer.type === 'fill' &&
+        'source-layer' in layer &&
+        layer['source-layer'] === 'water_areas'
+      ) {
+        paintIfPresent(layer.id, 'fill-color', palette.water);
+      } else if (
+        layer.type === 'line' &&
+        'source-layer' in layer &&
+        layer['source-layer'] === 'water_lines'
+      ) {
+        paintIfPresent(layer.id, 'line-color', palette.water);
+      } else if (
+        layer.type === 'line' &&
+        'source-layer' in layer &&
+        layer['source-layer'] === 'land_ohm_lines'
+      ) {
+        paintIfPresent(layer.id, 'line-color', palette.futureStopStroke);
+      } else if (!hasOfflineBasemap && layer.type === 'symbol' && 'source-layer' in layer) {
+        paintIfPresent(layer.id, 'text-color', palette.labelColor);
+        paintIfPresent(layer.id, 'text-halo-color', palette.labelHalo);
       }
-      paintIfPresent(layer.id, 'background-color', palette.land);
-    } else if (layer.type === 'fill' && 'source-layer' in layer && layer['source-layer'] === 'water_areas') {
-      paintIfPresent(layer.id, 'fill-color', palette.water);
-    } else if (layer.type === 'line' && 'source-layer' in layer && layer['source-layer'] === 'water_lines') {
-      paintIfPresent(layer.id, 'line-color', palette.water);
-    } else if (
-      layer.type === 'line' &&
-      'source-layer' in layer &&
-      layer['source-layer'] === 'land_ohm_lines'
-    ) {
-      paintIfPresent(layer.id, 'line-color', palette.futureStopStroke);
-    } else if (!hasOfflineBasemap && layer.type === 'symbol' && 'source-layer' in layer) {
-      paintIfPresent(layer.id, 'text-color', palette.labelColor);
-      paintIfPresent(layer.id, 'text-halo-color', palette.labelHalo);
     }
   }
 
-  const labelHaloColor = hasOfflineBasemap ? offlinePalette.land : palette.labelHalo;
+  const archivalPalette = getArchivalBasemapPalette(isDark);
+  const labelHaloColor = hasArchivalFastBasemap
+    ? archivalPalette.labelHalo
+    : hasOfflineBasemap
+      ? offlinePalette.land
+      : palette.labelHalo;
   const labelHaloWidth = hasOfflineBasemap ? (isDark ? 2.2 : 2.0) : isDark ? 1.6 : 1.4;
   const selectedHaloWidth = hasOfflineBasemap ? 2.2 : 1.8;
 
