@@ -8,6 +8,7 @@ import {
   runRegisteredCheck,
 } from '../../plugins.js';
 import { createPronunciationVerifyCheck } from './pronunciation-checks.js';
+import { analyzePortraitMediaHygiene } from './shared/portraitMediaAudit.js';
 import {
   analyzeTreeHygiene,
   diffTreeHygieneWarnings,
@@ -72,6 +73,7 @@ export type {
   VerifyMediaResult,
   VerifyMissingMediaFile,
   VerifyPlacesResult,
+  VerifyPortraitMediaResult,
   VerifySsnHit,
   VerifySsnResult,
   VerifyTrackedBinaryExtension,
@@ -147,6 +149,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
   let trackedMedia: Awaited<typeof trackedMediaPromise>;
   let brandkitManifest: ReturnType<typeof checkBrandkitManifest>;
   let extensionThemeTokens: ReturnType<typeof checkExtensionThemeTokens>;
+  let portraitMedia: ReturnType<typeof analyzePortraitMediaHygiene>;
   let pluginDiscoveryWarnings: string[] = [];
   let pluginChecks: ExecutedPluginCheckResult[];
 
@@ -156,6 +159,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
   const strictTrackedMedia = Boolean(options.strictTrackedMedia);
   const strictBrandkit = Boolean(options.strictBrandkit);
   const strictExtensionCss = Boolean(options.strictExtensionCss);
+  const strictPortraitMedia = Boolean(options.strictPortraitMedia);
 
   try {
     // 0. Reject duplicate entity IDs and unknown top-level YAML keys across all 6 entity collections.
@@ -224,6 +228,18 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     // 12. Extension stylesheet theme-token check (warnings by default; fail with --strict-extension-css or --strict).
     extensionThemeTokens = checkExtensionThemeTokens(repoDir);
 
+    // 15. Deterministic portrait & media hygiene check (errors fail always; warnings fail with --strict-portrait-media or --strict).
+    portraitMedia = analyzePortraitMediaHygiene({
+      people,
+      media,
+      kinship,
+      sources,
+      events,
+      narratives,
+      privacy: siteConfig.privacy,
+      precomputedLivingIds: publicLivingIds,
+    });
+
     // 8. Built-in pronunciation check + site plugin verifyChecks.
     const verifyCheckCtx: KinloomVerifyCheckContext = {
       repoDir,
@@ -285,6 +301,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     trackedMedia,
     brandkitManifest,
     extensionThemeTokens,
+    portraitMedia,
     pluginDiscoveryWarnings,
     pluginChecks,
     strictHygiene,
@@ -293,6 +310,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     strictTrackedMedia,
     strictBrandkit,
     strictExtensionCss,
+    strictPortraitMedia,
   });
 
   const durationMs = Math.round(performance.now() - t0);
@@ -306,6 +324,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     strictTrackedMedia,
     strictBrandkit,
     strictExtensionCss,
+    strictPortraitMedia,
     checks: {
       duplicateIds: duplicateIdsCheck,
       unknownKeys: unknownKeysCheck,
@@ -320,6 +339,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
       trackedMedia,
       brandkitManifest,
       extensionThemeTokens,
+      portraitMedia,
     },
     pluginChecks,
     hygiene,

@@ -1087,7 +1087,7 @@ describe('scripts/check-docs.mjs', () => {
 
     const verifySpec = collectVerifyHelpSpec(repoRoot);
     expect(verifySpec).not.toBeNull();
-    expect(verifySpec?.invariantCount).toBe(15);
+    expect(verifySpec?.invariantCount).toBe(16);
     expect(verifySpec?.strictFlags).toEqual([
       '--strict-hygiene',
       '--strict-pronunciation',
@@ -1095,6 +1095,7 @@ describe('scripts/check-docs.mjs', () => {
       '--strict-tracked-media',
       '--strict-brandkit',
       '--strict-extension-css',
+      '--strict-portrait-media',
     ]);
     expect(checkAdminRunbookParity(repoRoot)).toEqual([]);
   });

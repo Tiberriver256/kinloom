@@ -271,7 +271,7 @@ Options:
   {
     name: 'media',
     category: 'ops',
-    summary: 'Deduplicate archive media records and optimize archival scan images',
+    summary: 'Audit portrait/media hygiene, deduplicate records, and optimize scan images',
     help: MEDIA_HELP,
   },
   {

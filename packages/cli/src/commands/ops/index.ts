@@ -170,6 +170,12 @@ export {
   type StagedPackageStatus,
 } from './integrate-batch.js';
 export {
+  formatMediaAuditTextReport,
+  type MediaAuditCommandOptions,
+  type MediaAuditCommandResult,
+  runMediaAuditCommand,
+} from './media-audit.js';
+export {
   formatMediaDedupeTextReport,
   MEDIA_HELP,
   type MediaDedupeCitationRewrite,
@@ -452,6 +458,21 @@ export {
   withEphemeralD1Auth,
 } from './shared/ephemeralAuth.js';
 export {
+  analyzePortraitMediaHygiene,
+  classifyNonPersonMediaSubject,
+  isObituarySourceRecord,
+  type NonPersonSubjectKind,
+  type NonPersonSubjectMatch,
+  OBITUARY_AUDIT_MIN_DEATH_YEAR,
+  obituaryCitationOmitsLiving,
+  PORTRAIT_MEDIA_FINDING_CATEGORIES,
+  type PortraitMediaAuditInput,
+  type PortraitMediaAuditSummary,
+  type PortraitMediaFinding,
+  type PortraitMediaFindingCategory,
+  type PortraitMediaFindingSeverity,
+} from './shared/portraitMediaAudit.js';
+export {
   type BiographyCoverageSummary,
   type BiographyQueueStatus,
   buildDeceasedQueue,
@@ -556,6 +577,7 @@ export {
   type VerifyMediaResult,
   type VerifyMissingMediaFile,
   type VerifyPlacesResult,
+  type VerifyPortraitMediaResult,
   type VerifySsnHit,
   type VerifySsnResult,
   type VerifyTrackedBinaryExtension,

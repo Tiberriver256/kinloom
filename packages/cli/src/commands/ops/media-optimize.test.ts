@@ -280,7 +280,7 @@ describe('kinloom media optimize', () => {
 
     const badSub = createCaptureIo();
     expect(await runCli(['media', 'unknown'], { io: badSub.io })).toBe(EXIT_USAGE);
-    expect(badSub.stderr.join('\n')).toContain('Expected `dedupe` or `optimize`');
+    expect(badSub.stderr.join('\n')).toContain('Expected `audit`, `dedupe`, or `optimize`');
 
     const noSub = createCaptureIo();
     expect(await runCli(['media'], { io: noSub.io })).toBe(EXIT_USAGE);

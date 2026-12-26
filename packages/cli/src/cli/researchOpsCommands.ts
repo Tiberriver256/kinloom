@@ -319,6 +319,40 @@ function parseOptionalStrictIntFlag(
 
 export async function runMedia(rest: readonly string[], ctx: CliDispatchContext): Promise<CliExitCode> {
   const sub = rest[0];
+  if (sub === 'audit') {
+    const subArgs = rest.slice(1);
+    const { values } = safeParseArgs({
+      args: subArgs,
+      allowPositionals: false,
+      options: {
+        repo: { type: 'string' },
+        strict: { type: 'boolean', default: false },
+        json: { type: 'boolean', default: false },
+      },
+    });
+    const [{ runMediaAuditCommand }, { measureCommand }] = await Promise.all([
+      import('../commands/ops/media-audit.js'),
+      import('../commands/ops/telemetry.js'),
+    ]);
+    const result = await measureCommand(
+      {
+        subcmd: values.strict ? 'media audit --strict' : 'media audit',
+        extractResultMeta: (res) => ({
+          exitCode: (values.strict ? res.strictOk : res.ok) ? EXIT_OK : EXIT_ERROR,
+          bytesOut: Buffer.byteLength(res.rendered, 'utf8'),
+        }),
+      },
+      () =>
+        runMediaAuditCommand({
+          repoDir: values.repo ?? ctx.cwd,
+          strict: values.strict,
+          json: values.json,
+        })
+    );
+    writeRenderedOutput(ctx.io, result.rendered);
+    return (values.strict ? result.strictOk : result.ok) ? EXIT_OK : EXIT_ERROR;
+  }
+
   if (sub === 'dedupe') {
     const subArgs = rest.slice(1);
     const { values } = safeParseArgs({
@@ -404,8 +438,8 @@ export async function runMedia(rest: readonly string[], ctx: CliDispatchContext)
 
   throw new CliValidationError(
     sub
-      ? `Unknown media subcommand '${sub}'. Expected \`dedupe\` or \`optimize\`.`
-      : 'Missing media subcommand. Expected `dedupe` or `optimize` (usage: `kinloom media dedupe ...` or `kinloom media optimize <input...> --out-dir <dir>`).'
+      ? `Unknown media subcommand '${sub}'. Expected \`audit\`, \`dedupe\`, or \`optimize\`.`
+      : 'Missing media subcommand. Expected `audit`, `dedupe`, or `optimize` (usage: `kinloom media audit ...`, `kinloom media dedupe ...`, or `kinloom media optimize <input...> --out-dir <dir>`).'
   );
 }
 
@@ -442,6 +476,7 @@ export async function runVerify(rest: readonly string[], ctx: CliDispatchContext
         'strict-tracked-media': { type: 'boolean', default: false },
         'strict-brandkit': { type: 'boolean', default: false },
         'strict-extension-css': { type: 'boolean', default: false },
+        'strict-portrait-media': { type: 'boolean', default: false },
         strict: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
       },
@@ -468,6 +503,7 @@ export async function runVerify(rest: readonly string[], ctx: CliDispatchContext
           strictTrackedMedia: values['strict-tracked-media'] || values.strict,
           strictBrandkit: values['strict-brandkit'] || values.strict,
           strictExtensionCss: values['strict-extension-css'] || values.strict,
+          strictPortraitMedia: values['strict-portrait-media'] || values.strict,
           json: values.json,
           ...(ctx.plugins ? { plugins: ctx.plugins } : {}),
         })

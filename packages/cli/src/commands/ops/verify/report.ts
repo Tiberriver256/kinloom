@@ -18,6 +18,7 @@ import type {
   VerifyLivingNamesResult,
   VerifyMediaResult,
   VerifyPlacesResult,
+  VerifyPortraitMediaResult,
   VerifySsnResult,
   VerifyTrackedMediaResult,
   VerifyUnknownKeysResult,
@@ -38,6 +39,7 @@ export function collectVerifyDiagnostics(input: {
   trackedMedia: VerifyTrackedMediaResult;
   brandkitManifest: VerifyBrandkitManifestResult;
   extensionThemeTokens: VerifyExtensionThemeTokensResult;
+  portraitMedia: VerifyPortraitMediaResult;
   pluginDiscoveryWarnings: readonly string[];
   pluginChecks: readonly ExecutedPluginCheckResult[];
   strictHygiene: boolean;
@@ -46,6 +48,7 @@ export function collectVerifyDiagnostics(input: {
   strictTrackedMedia: boolean;
   strictBrandkit: boolean;
   strictExtensionCss: boolean;
+  strictPortraitMedia: boolean;
 }): { warnings: string[]; errors: string[] } {
   const warnings = [
     ...input.hygiene.warnings.map((warning) => `[${warning.category}] ${warning.message}`),
@@ -67,6 +70,7 @@ export function collectVerifyDiagnostics(input: {
       (hit) =>
         `[extension-theme-tokens] ${hit.file}:${hit.line} uses hardcoded color '${hit.literal}'; use @kinloom/tokens CSS variables (e.g. var(--bg-primary), var(--text-primary)) or add /* kinloom-allow-color */ for intentional media backdrops.`
     ),
+    ...input.portraitMedia.warnings.map((w) => `[portrait-media:${w.category}] ${w.message}`),
     ...input.pluginDiscoveryWarnings.map((w) => `[plugin] ${w}`),
     ...input.pluginChecks.flatMap((pc) => pc.warnings.map((w) => `[plugin:${pc.id}] ${w}`)),
   ];
@@ -92,6 +96,7 @@ export function collectVerifyDiagnostics(input: {
         `media: '${mismatch.id}' (${mismatch.file}) contains ${mismatch.detectedFormat.toUpperCase()} bytes; rename to '${mismatch.expectedExtension}' or re-encode to match extension so Typst PDF compilation does not fail`
     ),
     ...input.livingNames.hits.map((hit) => `living-name: ${hit.location} matched '${hit.match}'`),
+    ...input.portraitMedia.errors.map((e) => `portrait-media(${e.category}): ${e.message}`),
     ...input.pronunciation.errors.map((e) => `pronunciation: ${e}`),
     ...input.pluginChecks.flatMap((pc) => pc.errors.map((e) => `plugin(${pc.id}): ${e}`)),
     ...(input.strictHygiene
@@ -117,6 +122,9 @@ export function collectVerifyDiagnostics(input: {
           (hit) =>
             `extension-theme-tokens: ${hit.file}:${hit.line} uses hardcoded color '${hit.literal}'; use @kinloom/tokens CSS variables or add /* kinloom-allow-color */.`
         )
+      : []),
+    ...(input.strictPortraitMedia
+      ? input.portraitMedia.warnings.map((w) => `portrait-media(${w.category}): ${w.message}`)
       : []),
     ...(input.strictHygiene || input.strictPronunciation
       ? input.pluginChecks.flatMap((pc) => pc.strictFailures.map((f) => `plugin(${pc.id}): ${f}`))
@@ -148,6 +156,13 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
     : report.strictExtensionCss
       ? 'FAIL'
       : 'WARN';
+  const portraitMediaStatus = !report.checks.portraitMedia.ok
+    ? 'FAIL'
+    : report.checks.portraitMedia.warnings.length > 0
+      ? report.strictPortraitMedia
+        ? 'FAIL'
+        : 'WARN'
+      : 'PASS';
 
   const lines: string[] = [
     `Verify [${status}] ${report.repo} (${report.duration_ms} ms)`,
@@ -173,6 +188,7 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
     `  12. Extension theme tokens: ${extensionThemeTokensStatus} | files=${report.checks.extensionThemeTokens.filesScanned} hits=${report.checks.extensionThemeTokens.hits.length}`,
     `  13. Duplicate entity IDs: ${report.checks.duplicateIds.ok ? 'PASS' : 'FAIL'} | duplicates=${report.checks.duplicateIds.duplicates.length}`,
     `  14. Unknown YAML keys: ${report.checks.unknownKeys.ok ? 'PASS' : 'FAIL'} | files=${report.checks.unknownKeys.filesChecked} entries=${report.checks.unknownKeys.entriesChecked} hits=${report.checks.unknownKeys.hits.length}`,
+    `  15. Portrait & media hygiene: ${portraitMediaStatus} | errors=${report.checks.portraitMedia.errors.length} warnings=${report.checks.portraitMedia.warnings.length} advisories=${report.checks.portraitMedia.advisories.length}`,
     ...report.pluginChecks.map((pc) => {
       const pcStatus = !pc.ok ? 'FAIL' : pc.warnings.length > 0 || !pc.strictOk ? 'WARN' : 'PASS';
       return `  Plugin [${pc.pluginId}/${pc.id}] ${pc.name}: ${pcStatus} (${pc.durationMs} ms) | errors=${pc.errors.length} warnings=${pc.warnings.length}`;

@@ -442,6 +442,28 @@ describe('verifyMediaFilesOnDisk raster magic-byte extension check', () => {
         warnings: [],
       },
       extensionThemeTokens: { ok: true, filesScanned: 0, hits: [] },
+      portraitMedia: {
+        ok: true,
+        strictOk: true,
+        privacyFilter: 'raw' as const,
+        stripLivingPortraits: true,
+        peopleChecked: 0,
+        mediaChecked: 0,
+        sourcesChecked: 0,
+        counts: {
+          non_person_portrait_url: 0,
+          portrait_url_person_mismatch: 0,
+          headstone_portrait_has_real_photo: 0,
+          non_person_family_photo: 0,
+          multi_person_solo_portrait: 0,
+          living_portrait_assigned: 0,
+          obituary_descendant_gap: 0,
+        },
+        findings: [],
+        advisories: [],
+        errors: [],
+        warnings: [],
+      },
       pluginDiscoveryWarnings: [],
       pluginChecks: [],
       strictHygiene: false,
@@ -450,6 +472,7 @@ describe('verifyMediaFilesOnDisk raster magic-byte extension check', () => {
       strictTrackedMedia: false,
       strictBrandkit: false,
       strictExtensionCss: false,
+      strictPortraitMedia: false,
     };
     const { errors } = collectVerifyDiagnostics(diagInput);
     expect(errors).toContain(
@@ -466,6 +489,7 @@ describe('verifyMediaFilesOnDisk raster magic-byte extension check', () => {
       strictTrackedMedia: false,
       strictBrandkit: false,
       strictExtensionCss: false,
+      strictPortraitMedia: false,
       checks: {
         duplicateIds: diagInput.duplicateIds,
         unknownKeys: diagInput.unknownKeys,
@@ -480,6 +504,7 @@ describe('verifyMediaFilesOnDisk raster magic-byte extension check', () => {
         trackedMedia: diagInput.trackedMedia,
         brandkitManifest: diagInput.brandkitManifest,
         extensionThemeTokens: diagInput.extensionThemeTokens,
+        portraitMedia: diagInput.portraitMedia,
       },
       pluginChecks: [],
       hygiene: diagInput.hygiene,

@@ -102,7 +102,7 @@ Run local verification before every sync and run bundle reconciliation periodica
 
 ### Full-archive verification (`kinloom verify`)
 
-Run `kinloom verify` to check all 15 archive invariants locally:
+Run `kinloom verify` to check all 16 archive invariants locally:
 
 ```bash
 npx kinloom verify
@@ -124,9 +124,10 @@ npx kinloom verify
 12. Extension stylesheet theme-token check (flags hardcoded non-token colors in `extensions/**/*.css` outside `var(...)` fallbacks and `/* kinloom-allow-color */` lines; warns unless `--strict-extension-css` or `--strict` is set).
 13. Duplicate entity ID rejection across `data/people.yaml`, `data/places.yaml`, `data/sources.yaml`, `data/events.yaml`, `data/media.yaml`, and `data/narratives.yaml`.
 14. Unknown top-level YAML key rejection across all six `data/*.yaml` entity collections against `@kinloom/core` schemas.
-15. Any registered site CLI plugin `verifyChecks`.
+15. Portrait and media hygiene audit (fails on non-person `portrait_url`, wrong-person `portrait_url`, or disallowed living `portrait_url`; warns on headstone portraits with real photos available, non-person `family_photo` or `portrait` entries, and multi-person solo portraits unless `--strict-portrait-media` or `--strict` is set; allows a person's own headstone as fallback portrait).
+16. Any registered site CLI plugin `verifyChecks`.
 
-To fail CI or pre-sync checks with exit code `1` on warnings, pass `--strict` (which enables all six individual strict flags plus plugin `strictFailures`), or pass individual strict flags: `--strict-hygiene`, `--strict-pronunciation`, `--strict-external-media`, `--strict-tracked-media`, `--strict-brandkit`, and `--strict-extension-css`.
+To fail CI or pre-sync checks with exit code `1` on warnings, pass `--strict` (which enables all seven individual strict flags plus plugin `strictFailures`), or pass individual strict flags: `--strict-hygiene`, `--strict-pronunciation`, `--strict-external-media`, `--strict-tracked-media`, `--strict-brandkit`, `--strict-extension-css`, and `--strict-portrait-media`.
 
 ### Staged research package audit (`kinloom audit`)
 

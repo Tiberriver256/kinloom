@@ -1,11 +1,17 @@
-export const MEDIA_HELP = `Usage: kinloom media dedupe [options]
+export const MEDIA_HELP = `Usage: kinloom media audit [options]
+       kinloom media dedupe [options]
        kinloom media optimize <input...> --out-dir <dir> [options]
 
-Inspect, deduplicate, and optimize archival media files for a local Kinloom archive.
+Audit portrait/media hygiene, deduplicate archive media records, and optimize archival scan images for a local Kinloom archive.
 
 Subcommands:
+  audit                  Audit portrait_url assignments, mislabeled non-person family_photo/portrait items, multi-person solo portraits, headstone fallback upgrade opportunities, living portrait policy, and modern obituary descendant coverage
   dedupe                 Detect duplicate file paths in data/media.yaml, select a deterministic canonical record per group, merge metadata, and rewire narrative citations and extension refs (dry-run by default; pass --apply to write atomically)
   optimize               Auto-orient from EXIF, strip EXIF metadata, cap longest edge, encode clean sRGB JPEG, compute SHA-256 before/after, and optionally skip duplicates already in --dedup-dir
+
+Options (audit):
+  --repo <dir>           Archive repository root (default: current working directory)
+  --strict               Exit non-zero on portrait/media hygiene warnings in addition to errors (advisory obituary leads stay non-blocking)
 
 Options (dedupe):
   --repo <dir>           Archive repository root (default: current working directory)
@@ -185,7 +191,8 @@ Run full-archive invariants across local data/*.yaml files:
   12. Extension stylesheet theme-token check (scans extensions/**/*.css excluding vendor/, node_modules/, and dist/ for hardcoded hex/rgb/hsl/oklch/lab colors outside var(...) fallbacks and /* kinloom-allow-color */ lines; warns unless --strict-extension-css or --strict is set)
   13. Duplicate entity ID rejection across data/people.yaml, data/places.yaml, data/sources.yaml, data/events.yaml, data/media.yaml, and data/narratives.yaml before Map or Set deduplication
   14. Unknown top-level YAML key rejection across data/people.yaml, data/places.yaml, data/sources.yaml, data/events.yaml, data/media.yaml, and data/narratives.yaml against @kinloom/core entity schemas (flags common typos such as markdown -> body_md)
-  15. Site plugin verifyChecks (auto-discovered from extensions/*/cli.{mjs,js} and kinloom.config.yaml plugins)
+  15. Portrait & media hygiene audit (fails on non-person portrait_url, wrong-person portrait_url, or disallowed living portrait_url; warns on headstone portraits with real photos available, non-person family_photo/portrait items, and multi-person solo portraits unless --strict-portrait-media or --strict is set; allows a person's own headstone as fallback portrait)
+  16. Site plugin verifyChecks (auto-discovered from extensions/*/cli.{mjs,js} and kinloom.config.yaml plugins)
 
 Options:
   --repo <dir>              Archive repository root (default: current working directory)
@@ -195,8 +202,9 @@ Options:
   --strict-tracked-media    Fail verification (exit 1) when any .mp3, .wav, or .mp4 binary is tracked in Git
   --strict-brandkit         Fail verification (exit 1) when public/site.webmanifest, public/favicon-light.svg, or public/sw.js drifts from kinloom.config.yaml
   --strict-extension-css    Fail verification (exit 1) when any extension stylesheet uses hardcoded non-token colors
-  --strict                  Enable --strict-hygiene, --strict-pronunciation, --strict-external-media, --strict-tracked-media, --strict-brandkit, --strict-extension-css, and plugin strictFailures
-  --json                    Emit structured JSON scorecard (includes hygiene.warnings, externalMedia.hits, trackedMedia.files, brandkitManifest.warnings, extensionThemeTokens.hits)
+  --strict-portrait-media   Fail verification (exit 1) when any portrait/media hygiene warning is found
+  --strict                  Enable --strict-hygiene, --strict-pronunciation, --strict-external-media, --strict-tracked-media, --strict-brandkit, --strict-extension-css, --strict-portrait-media, and plugin strictFailures
+  --json                    Emit structured JSON scorecard (includes hygiene.warnings, externalMedia.hits, trackedMedia.files, brandkitManifest.warnings, extensionThemeTokens.hits, portraitMedia.findings)
   -h, --help                Show this help message`;
 
 export const SYNC_HELP = `Usage: kinloom sync [options]

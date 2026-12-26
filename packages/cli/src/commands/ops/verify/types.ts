@@ -16,6 +16,7 @@ import type {
 import type { ExecutedPluginCheckResult, KinloomCliPlugin } from '../../../plugins.js';
 import type { ArchiveLoadIssue } from '../../dataFiles.js';
 import type { KnownRasterFormat } from '../shared/imageHeader.js';
+import type { PortraitMediaAuditSummary } from '../shared/portraitMediaAudit.js';
 import type { TreeHygieneSummary } from '../tree-hygiene.js';
 
 export type VerifyErrorCode =
@@ -45,6 +46,7 @@ export interface VerifyCommandOptions {
   strictTrackedMedia?: boolean;
   strictBrandkit?: boolean;
   strictExtensionCss?: boolean;
+  strictPortraitMedia?: boolean;
   plugins?: readonly KinloomCliPlugin[];
 }
 
@@ -204,6 +206,8 @@ export interface VerifyExtensionThemeTokensResult {
   hits: VerifyExtensionColorHit[];
 }
 
+export type VerifyPortraitMediaResult = PortraitMediaAuditSummary;
+
 export interface VerifyCommandResult {
   ok: boolean;
   repo: string;
@@ -214,6 +218,7 @@ export interface VerifyCommandResult {
   strictTrackedMedia: boolean;
   strictBrandkit: boolean;
   strictExtensionCss: boolean;
+  strictPortraitMedia: boolean;
   checks: {
     duplicateIds: VerifyDuplicateIdsResult;
     unknownKeys: VerifyUnknownKeysResult;
@@ -228,6 +233,7 @@ export interface VerifyCommandResult {
     trackedMedia: VerifyTrackedMediaResult;
     brandkitManifest: VerifyBrandkitManifestResult;
     extensionThemeTokens: VerifyExtensionThemeTokensResult;
+    portraitMedia: VerifyPortraitMediaResult;
   };
   pluginChecks: ExecutedPluginCheckResult[];
   hygiene: TreeHygieneSummary;
