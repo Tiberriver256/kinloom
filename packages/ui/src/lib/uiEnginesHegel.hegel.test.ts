@@ -39,7 +39,6 @@ import {
   formatLivingLifespan,
   formatPersonDirectoryLifespan,
   parseDirectoryFilterUrlParams,
-  resolveEraBandId,
 } from './peopleDirectoryModel.js';
 import {
   buildPlacesDirectorySearchParams,
@@ -1261,7 +1260,6 @@ describe('Directory models (peopleDirectoryModel & placesDirectoryModel) Hegel p
           expect(containsLeakToken(formatPersonDirectoryLifespan(p))).toBe(false);
           expect(typeof extractSurnameSortKey(p)).toBe('string');
           expect(extractAlphabetBucket(p).length).toBeGreaterThan(0);
-          expect(typeof resolveEraBandId(p.birth_year)).toBe('string');
         }
       }
       for (const p of model.livingPeople) {
