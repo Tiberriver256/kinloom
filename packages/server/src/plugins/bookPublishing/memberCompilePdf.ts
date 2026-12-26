@@ -1,22 +1,17 @@
 import type { ArchiveBundle, KinloomServerPluginContext } from '@kinloom/core';
-import { sha256Hex } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
 import { buildPublicRedactedArchiveForReadiness, wrapBookRenderError } from './archiveReadiness.js';
 import {
   artifactMediaKey,
   type CachedBookRenderManifest,
-  cachedArtifactIdsForHash,
   cacheManifestKey,
   computeBookContentHash,
   loadCachedRenderManifest,
   memberFormatCacheKey,
   memberVolumeCacheKey,
   type NormalizedBookRenderSpec,
-  type SignedArtifactResult,
-  saveCachedRenderManifest,
-  signExistingArtifactToken,
-  storeSignedArtifact,
+  signCachedPdfArtifacts,
 } from './artifactCache.js';
 import { compileArchivalBook } from './compiler.js';
 import type { MemberCompileProgressEvent } from './httpRouteSchemas.js';
@@ -26,13 +21,14 @@ import {
   probeArchiveMediaBytes,
   readCachedArchiveMediaBytes,
 } from './mediaHydration.js';
+import { renderStoreAndCacheBookPdfs } from './pdfRenderPipeline.js';
 import {
   type BookPublishingRuntimeConfig,
   type BookPublishingRuntimeContext,
   type BookPublishingSecrets,
   parseReferenceYear,
 } from './runtimeContext.js';
-import { BOOK_PUBLISHING_ARTIFACTS_ROUTE, type BookDownloadFormat } from './types.js';
+import type { BookDownloadFormat } from './types.js';
 import { type BookVolumePlan, filterBundleForBookVolume, planArchivalBookVolumes } from './volumePlanner.js';
 
 export interface MemberCompilePdfParams {
@@ -135,24 +131,17 @@ export async function runMemberPdfCompile(params: MemberCompilePdfParams): Promi
     if (!intHead.exists || !covHead.exists) {
       return null;
     }
-    const [interiorArtifact, coverArtifact] = await Promise.all([
-      signExistingArtifactToken(runtime, {
-        ctx,
-        artifactId: cached.interiorArtifactId,
-        fileName: selected
-          ? `kinloom-book-${effectiveFormat}-vol-${selected.volumeNumber}-interior.pdf`
-          : 'kinloom-book-interior.pdf',
-        nowMs,
-      }),
-      signExistingArtifactToken(runtime, {
-        ctx,
-        artifactId: cached.coverArtifactId,
-        fileName: selected
-          ? `kinloom-book-${effectiveFormat}-vol-${selected.volumeNumber}-cover.pdf`
-          : 'kinloom-book-cover.pdf',
-        nowMs,
-      }),
-    ]);
+    const artifacts = await signCachedPdfArtifacts(runtime, {
+      ctx,
+      manifest: cached,
+      nowMs,
+      interiorFileName: selected
+        ? `kinloom-book-${effectiveFormat}-vol-${selected.volumeNumber}-interior.pdf`
+        : 'kinloom-book-interior.pdf',
+      coverFileName: selected
+        ? `kinloom-book-${effectiveFormat}-vol-${selected.volumeNumber}-cover.pdf`
+        : 'kinloom-book-cover.pdf',
+    });
     return {
       cached: true,
       format: effectiveFormat,
@@ -164,13 +153,7 @@ export async function runMemberPdfCompile(params: MemberCompilePdfParams): Promi
       spec: cached.spec,
       report: cached.report,
       renderer: cached.renderer,
-      artifacts: {
-        interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${interiorArtifact.token}`,
-        cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${coverArtifact.token}`,
-        interior_bytes: cached.interiorBytes,
-        cover_bytes: cached.coverBytes,
-        expires_at: interiorArtifact.expiresAtIso,
-      },
+      artifacts,
     };
   };
 
@@ -347,114 +330,61 @@ export async function runMemberPdfCompile(params: MemberCompilePdfParams): Promi
     message: `${volumePrefix}Rendering ${pageCount}-page ${editionLabel} interior…`,
   });
 
-  const { interiorArtifactId, coverArtifactId } = cachedArtifactIdsForHash(contentHash);
-  let interiorBytesLen = 0;
-  let interiorArtifact: SignedArtifactResult;
-
   // Keepalive progress heartbeat every 4s during Browser Rendering so the connection stays warm
   // and the user sees steady reassurance on large books.
   let heartbeatPct = 54;
-  const heartbeatTimer = emitProgress
-    ? setInterval(() => {
-        heartbeatPct = Math.min(78, heartbeatPct + 3);
-        emitProgress({
-          type: 'progress',
-          stage: 'rendering_interior',
-          percent: heartbeatPct,
-          message: `${volumePrefix}Rendering ${pageCount}-page ${editionLabel} interior…`,
-        });
-      }, 4000)
-    : null;
-
-  try {
-    const interiorPdf = await activePdfRenderer.renderInterior(compiled);
-    interiorBytesLen = interiorPdf.byteLength;
-    interiorArtifact = await storeSignedArtifact(runtime, {
-      ctx,
-      ports: serverPorts,
-      bytes: interiorPdf,
-      fileName: 'kinloom-book-interior.pdf',
-      nowMs,
-      artifactId: interiorArtifactId,
-    });
-  } catch (err) {
-    throw wrapBookRenderError(
-      `rendering the ${pageCount}-page interior PDF`,
-      err,
-      pageCount,
-      selectedVolume?.title
-    );
-  } finally {
-    if (heartbeatTimer !== null) {
-      clearInterval(heartbeatTimer);
-    }
-  }
-
-  emitProgress?.({
-    type: 'progress',
-    stage: 'rendering_cover',
-    percent: 84,
-    message: `${volumePrefix}Rendering wrap-around ${editionLabel} cover…`,
-  });
-
-  let coverBytesLen = 0;
-  let coverArtifact: SignedArtifactResult;
-  try {
-    const coverPdf = await activePdfRenderer.renderCover(compiled, compiled.report.coverDimensions);
-    coverBytesLen = coverPdf.byteLength;
-    coverArtifact = await storeSignedArtifact(runtime, {
-      ctx,
-      ports: serverPorts,
-      bytes: coverPdf,
-      fileName: 'kinloom-book-cover.pdf',
-      nowMs,
-      artifactId: coverArtifactId,
-    });
-  } catch (err) {
-    throw wrapBookRenderError('rendering the wrap-around cover PDF', err, pageCount, selectedVolume?.title);
-  }
-
-  emitProgress?.({
-    type: 'progress',
-    stage: 'saving',
-    percent: 94,
-    message: `${volumePrefix}Caching edition & preparing download links…`,
-  });
-
-  const memberFmtManifest: CachedBookRenderManifest = {
-    version: 1,
+  const rendered = await renderStoreAndCacheBookPdfs({
+    runtime,
+    ctx,
+    ports: serverPorts,
+    pdfRenderer: activePdfRenderer,
+    compiled,
     contentHash,
-    contentHashVersion: 2,
-    compiledAt: nowIso,
-    renderer: activePdfRenderer.adapterKind,
+    nowIso,
+    nowMs,
     format: effectiveFormat,
     spec: effectiveSpec,
-    report: compiled.report,
-    interiorArtifactId,
-    coverArtifactId,
-    interiorBytes: interiorBytesLen,
-    coverBytes: coverBytesLen,
-  };
-  await saveCachedRenderManifest(serverPorts, memberFmtManifest, {
     updateLatestPointer: !selectedVolume && !effectiveSpec.branchId,
+    extraManifestKeys: selectedVolume
+      ? [memberVolumeCacheKey(effectiveFormat, effectiveSpec.branchId, selectedVolume.volumeNumber)]
+      : !effectiveSpec.branchId
+        ? [memberFormatCacheKey(effectiveFormat)]
+        : [],
+    interiorErrorAction: `rendering the ${pageCount}-page interior PDF`,
+    coverErrorAction: 'rendering the wrap-around cover PDF',
+    volumeTitle: selectedVolume?.title,
+    onInteriorHeartbeat: emitProgress
+      ? () => {
+          heartbeatPct = Math.min(78, heartbeatPct + 3);
+          emitProgress({
+            type: 'progress',
+            stage: 'rendering_interior',
+            percent: heartbeatPct,
+            message: `${volumePrefix}Rendering ${pageCount}-page ${editionLabel} interior…`,
+          });
+        }
+      : undefined,
+    onBeforeRenderCover: emitProgress
+      ? () => {
+          emitProgress({
+            type: 'progress',
+            stage: 'rendering_cover',
+            percent: 84,
+            message: `${volumePrefix}Rendering wrap-around ${editionLabel} cover…`,
+          });
+        }
+      : undefined,
+    onBeforeSaveManifest: emitProgress
+      ? () => {
+          emitProgress({
+            type: 'progress',
+            stage: 'saving',
+            percent: 94,
+            message: `${volumePrefix}Caching edition & preparing download links…`,
+          });
+        }
+      : undefined,
   });
-  const fmtBody = new TextEncoder().encode(JSON.stringify(memberFmtManifest));
-  const fmtSha = await sha256Hex(fmtBody);
-  if (selectedVolume) {
-    await serverPorts.mediaStore.put({
-      key: memberVolumeCacheKey(effectiveFormat, effectiveSpec.branchId, selectedVolume.volumeNumber),
-      body: fmtBody.buffer.slice(0),
-      contentType: 'application/json',
-      sha256: fmtSha,
-    });
-  } else if (!effectiveSpec.branchId) {
-    await serverPorts.mediaStore.put({
-      key: memberFormatCacheKey(effectiveFormat),
-      body: fmtBody.buffer.slice(0),
-      contentType: 'application/json',
-      sha256: fmtSha,
-    });
-  }
 
   return {
     cached: false,
@@ -467,12 +397,6 @@ export async function runMemberPdfCompile(params: MemberCompilePdfParams): Promi
     spec: effectiveSpec,
     report: compiled.report,
     renderer: activePdfRenderer.adapterKind,
-    artifacts: {
-      interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${interiorArtifact.token}`,
-      cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${coverArtifact.token}`,
-      interior_bytes: interiorBytesLen,
-      cover_bytes: coverBytesLen,
-      expires_at: interiorArtifact.expiresAtIso,
-    },
+    artifacts: rendered.artifacts,
   };
 }

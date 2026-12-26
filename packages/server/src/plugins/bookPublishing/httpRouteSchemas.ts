@@ -1,4 +1,6 @@
+import type { KinloomServerPluginContext } from '@kinloom/core';
 import { z } from 'zod';
+import { KinloomHttpError } from '../../errors.js';
 import {
   BookBindingStyleSchema,
   BookDownloadFormatSchema,
@@ -8,6 +10,49 @@ import {
   BookShippingLevelSchema,
   BookTrimPresetIdSchema,
 } from './types.js';
+
+export function assertExactRoutePath(
+  ctx: Pick<KinloomServerPluginContext, 'url'>,
+  method: string,
+  expectedPath: string
+): void {
+  if (ctx.url.pathname.replace(/\/+$/, '') !== expectedPath) {
+    throw new KinloomHttpError(404, 'NOT_FOUND', `Route ${method} ${ctx.url.pathname} was not found.`);
+  }
+}
+
+export async function parseJsonRouteRequest<TSchema extends z.ZodType>(
+  ctx: Pick<KinloomServerPluginContext, 'url' | 'request'>,
+  options: {
+    readonly method?: string | undefined;
+    readonly expectedPath: string;
+    readonly schema: TSchema;
+    readonly invalidMessage: string;
+    readonly allowEmptyBody?: boolean | undefined;
+  }
+): Promise<z.infer<TSchema>> {
+  assertExactRoutePath(ctx, options.method ?? 'POST', options.expectedPath);
+  let rawBody: unknown;
+  try {
+    if (options.allowEmptyBody) {
+      const text = await ctx.request.text();
+      rawBody = text.trim() ? JSON.parse(text) : {};
+    } else {
+      rawBody = await ctx.request.json();
+    }
+  } catch {
+    throw new KinloomHttpError(400, 'INVALID_JSON', 'Request body must be valid JSON.');
+  }
+  const parsed = options.schema.safeParse(rawBody);
+  if (!parsed.success) {
+    throw new KinloomHttpError(
+      422,
+      'VALIDATION_ERROR',
+      parsed.error.issues[0]?.message ?? options.invalidMessage
+    );
+  }
+  return parsed.data;
+}
 
 export const CompileBookRequestSchema = z.object({
   title: z.string().trim().max(160).optional(),

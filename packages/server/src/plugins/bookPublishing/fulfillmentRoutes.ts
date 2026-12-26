@@ -3,13 +3,16 @@ import { randomBase64Url } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import { jsonResponse } from '../../http/httpPrimitives.js';
 import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
-import { loadArchiveBundleForBook, mapPrivacyError } from './archiveReadiness.js';
+import { loadArchiveBundleForBook } from './archiveReadiness.js';
 import { deleteArtifactObjects, storeSignedArtifact } from './artifactCache.js';
-import { compileArchivalBook } from './compiler.js';
-import { CreatePrintJobRequestSchema, EstimateBookRequestSchema } from './httpRouteSchemas.js';
-import { prepareBookMediaForServerRender } from './mediaHydration.js';
+import {
+  CreatePrintJobRequestSchema,
+  EstimateBookRequestSchema,
+  parseJsonRouteRequest,
+} from './httpRouteSchemas.js';
+import { prepareAndCompileAdminBook } from './pdfRenderPipeline.js';
 import { loadEffectiveConfigAndSecrets } from './pluginSettings.js';
-import { type BookPublishingRuntimeContext, parseReferenceYear } from './runtimeContext.js';
+import type { BookPublishingRuntimeContext } from './runtimeContext.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_ROUTE,
   BOOK_PUBLISHING_ESTIMATE_ROUTE,
@@ -25,44 +28,32 @@ export function createFulfillmentRoutes(runtime: BookPublishingRuntimeContext): 
       pathPrefix: BOOK_PUBLISHING_ESTIMATE_ROUTE,
       minRole: 'admin',
       async handle(ctx): Promise<Response> {
-        if (ctx.url.pathname.replace(/\/+$/, '') !== BOOK_PUBLISHING_ESTIMATE_ROUTE) {
-          throw new KinloomHttpError(404, 'NOT_FOUND', `Route POST ${ctx.url.pathname} was not found.`);
-        }
-        let rawBody: unknown;
-        try {
-          rawBody = await ctx.request.json();
-        } catch {
-          throw new KinloomHttpError(400, 'INVALID_JSON', 'Request body must be valid JSON.');
-        }
-        const parsed = EstimateBookRequestSchema.safeParse(rawBody);
-        if (!parsed.success) {
-          throw new KinloomHttpError(
-            422,
-            'VALIDATION_ERROR',
-            parsed.error.issues[0]?.message ?? 'Invalid cost estimate request.'
-          );
-        }
+        const requestData = await parseJsonRouteRequest(ctx, {
+          expectedPath: BOOK_PUBLISHING_ESTIMATE_ROUTE,
+          schema: EstimateBookRequestSchema,
+          invalidMessage: 'Invalid cost estimate request.',
+        });
 
         const serverPorts = ctx.ports as KinloomServerPorts;
         const state = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
         const provider = runtime.resolvePublisherProvider(state);
         const spec: BookPhysicalSpec = {
-          trimPreset: parsed.data.trimPreset ?? state.config.defaultTrimPreset,
-          binding: parsed.data.binding ?? state.config.defaultBinding,
-          paperStock: parsed.data.paperStock ?? state.config.defaultPaperStock,
+          trimPreset: requestData.trimPreset ?? state.config.defaultTrimPreset,
+          binding: requestData.binding ?? state.config.defaultBinding,
+          paperStock: requestData.paperStock ?? state.config.defaultPaperStock,
           interiorPageCount:
-            parsed.data.interiorPageCount % 2 === 0
-              ? parsed.data.interiorPageCount
-              : parsed.data.interiorPageCount + 1,
+            requestData.interiorPageCount % 2 === 0
+              ? requestData.interiorPageCount
+              : requestData.interiorPageCount + 1,
         };
 
         const [coverDimensions, quote] = await Promise.all([
           provider.getCoverDimensions(spec),
           provider.estimateCost({
             spec,
-            quantity: parsed.data.quantity,
-            shippingAddress: parsed.data.shippingAddress,
-            shippingLevel: parsed.data.shippingLevel ?? state.config.defaultShippingLevel,
+            quantity: requestData.quantity,
+            shippingAddress: requestData.shippingAddress,
+            shippingLevel: requestData.shippingLevel ?? state.config.defaultShippingLevel,
           }),
         ]);
 
@@ -76,29 +67,17 @@ export function createFulfillmentRoutes(runtime: BookPublishingRuntimeContext): 
       pathPrefix: BOOK_PUBLISHING_JOBS_ROUTE,
       minRole: 'admin',
       async handle(ctx): Promise<Response> {
-        if (ctx.url.pathname.replace(/\/+$/, '') !== BOOK_PUBLISHING_JOBS_ROUTE) {
-          throw new KinloomHttpError(404, 'NOT_FOUND', `Route POST ${ctx.url.pathname} was not found.`);
-        }
-        let rawBody: unknown;
-        try {
-          rawBody = await ctx.request.json();
-        } catch {
-          throw new KinloomHttpError(400, 'INVALID_JSON', 'Request body must be valid JSON.');
-        }
-        const parsed = CreatePrintJobRequestSchema.safeParse(rawBody);
-        if (!parsed.success) {
-          throw new KinloomHttpError(
-            422,
-            'VALIDATION_ERROR',
-            parsed.error.issues[0]?.message ?? 'Invalid print job request.'
-          );
-        }
+        const requestData = await parseJsonRouteRequest(ctx, {
+          expectedPath: BOOK_PUBLISHING_JOBS_ROUTE,
+          schema: CreatePrintJobRequestSchema,
+          invalidMessage: 'Invalid print job request.',
+        });
 
         const serverPorts = ctx.ports as KinloomServerPorts;
         const state = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
         const provider = runtime.resolvePublisherProvider(state);
 
-        if (!provider.sandbox && parsed.data.confirmProduction !== true) {
+        if (!provider.sandbox && requestData.confirmProduction !== true) {
           throw new KinloomHttpError(
             422,
             'PRODUCTION_CONFIRMATION_REQUIRED',
@@ -107,7 +86,7 @@ export function createFulfillmentRoutes(runtime: BookPublishingRuntimeContext): 
         }
 
         const contactEmail =
-          parsed.data.contactEmail ??
+          requestData.contactEmail ??
           state.config.contactEmail ??
           (ctx.principal.kind === 'user' ? ctx.principal.email : '');
         if (!contactEmail) {
@@ -121,44 +100,29 @@ export function createFulfillmentRoutes(runtime: BookPublishingRuntimeContext): 
         const rawBundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
         const nowIso = serverPorts.clock.nowIso();
         const nowMs = Date.parse(nowIso) || Date.now();
-        const { bundle, imageDimensionsByFile } = await prepareBookMediaForServerRender(runtime, {
-          bundle: rawBundle,
+        const compiled = await prepareAndCompileAdminBook({
+          runtime,
           ctx,
           ports: serverPorts,
+          rawBundle,
+          nowIso,
           nowMs,
-          includeLiving: parsed.data.includeLiving,
-          allowLivingPortraits: parsed.data.allowLivingPortraits,
-          branchId: parsed.data.branchId,
+          options: {
+            title: requestData.title,
+            subtitle: requestData.subtitle,
+            dedication: requestData.dedication,
+            trimPreset: requestData.trimPreset ?? state.config.defaultTrimPreset,
+            binding: requestData.binding ?? state.config.defaultBinding,
+            paperStock: requestData.paperStock ?? state.config.defaultPaperStock,
+            edition: requestData.edition ?? 'public',
+            includeLiving: requestData.includeLiving,
+            allowLivingPortraits: requestData.allowLivingPortraits,
+            acknowledgeReviewFlags: requestData.acknowledgeReviewFlags,
+            branchId: requestData.branchId,
+            rootPersonId: requestData.rootPersonId,
+            proofMarks: false,
+          },
         });
-
-        let compiled: ReturnType<typeof compileArchivalBook>;
-        try {
-          compiled = compileArchivalBook({
-            bundle,
-            siteConfig: ctx.siteConfig,
-            options: {
-              title: parsed.data.title,
-              subtitle: parsed.data.subtitle,
-              dedication: parsed.data.dedication,
-              trimPreset: parsed.data.trimPreset ?? state.config.defaultTrimPreset,
-              binding: parsed.data.binding ?? state.config.defaultBinding,
-              paperStock: parsed.data.paperStock ?? state.config.defaultPaperStock,
-              edition: parsed.data.edition ?? 'public',
-              includeLiving: parsed.data.includeLiving,
-              allowLivingPortraits: parsed.data.allowLivingPortraits,
-              acknowledgeReviewFlags: parsed.data.acknowledgeReviewFlags,
-              branchId: parsed.data.branchId,
-              rootPersonId: parsed.data.rootPersonId,
-              proofMarks: false,
-              mediaBaseUrl: ctx.url.origin,
-              imageDimensionsByFile,
-              generatedAtIso: nowIso,
-              referenceYear: parseReferenceYear(nowIso),
-            },
-          });
-        } catch (err) {
-          mapPrivacyError(err);
-        }
 
         const authoritativeCover = await provider.getCoverDimensions(compiled.report.spec);
         const activePdfRenderer = runtime.requirePdfRenderer({
@@ -210,11 +174,11 @@ export function createFulfillmentRoutes(runtime: BookPublishingRuntimeContext): 
           title: compiled.report.title,
           contactEmail,
           spec: compiled.report.spec,
-          quantity: parsed.data.quantity,
+          quantity: requestData.quantity,
           interiorPdfUrl,
           coverPdfUrl,
-          shippingAddress: parsed.data.shippingAddress,
-          shippingLevel: parsed.data.shippingLevel ?? state.config.defaultShippingLevel,
+          shippingAddress: requestData.shippingAddress,
+          shippingLevel: requestData.shippingLevel ?? state.config.defaultShippingLevel,
         });
 
         const jobsStore = runtime.resolveJobsStore(ctx);
