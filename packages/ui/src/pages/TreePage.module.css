@@ -68,7 +68,6 @@ html:global(.tree-viewport-lock) body {
   height: auto;
 }
 
-.tree-page-roll,
 .tree-page-fan {
   min-height: calc(100dvh - var(--shell-chrome-offset, var(--topbar-height)));
   display: flex;
@@ -488,11 +487,6 @@ html:global(.tree-viewport-lock) body {
     display: flex;
     flex-direction: column;
     overflow: hidden;
-  }
-
-  .tree-page-roll[data-has-selection="true"] {
-    padding-bottom: calc(260px + env(safe-area-inset-bottom, 0px));
-    scroll-padding-bottom: calc(300px + env(safe-area-inset-bottom, 0px));
   }
 
   .tree-page-diagram :global(.tree-controls) {

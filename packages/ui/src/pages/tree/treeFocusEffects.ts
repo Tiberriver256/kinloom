@@ -143,7 +143,6 @@ export interface ReconcileTreeViewportParams {
   readonly setExpandedUnionIds: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
   readonly handleFocusAndCenterPerson: (person: Person) => void;
   readonly centerDiagramOnPerson: (personId: string, animate: boolean) => boolean;
-  readonly scrollRollToPerson: (personId: string) => boolean;
   readonly applyInitialViewport: (opts: {
     pivotPersonId: string | null;
     totalVisibleCount: number;
@@ -208,12 +207,7 @@ export function reconcileTreeViewportLayout(p: ReconcileTreeViewportParams): voi
       return;
     }
     const shouldAnimate = p.pendingAnimateRef.current || p.lastFitKeyRef.current === fitKey;
-    const centered =
-      p.surface === 'diagram'
-        ? p.centerDiagramOnPerson(pendingId, shouldAnimate)
-        : p.surface === 'roll'
-          ? p.scrollRollToPerson(pendingId)
-          : true;
+    const centered = p.surface === 'diagram' ? p.centerDiagramOnPerson(pendingId, shouldAnimate) : true;
     if (centered) {
       p.pendingFocusPersonIdRef.current = null;
       p.pendingAnimateRef.current = false;
@@ -229,7 +223,7 @@ export function reconcileTreeViewportLayout(p: ReconcileTreeViewportParams): voi
       totalVisibleCount: p.model.totalVisibleCount,
       generationCount: p.model.generations.length,
     });
-  } else if (p.surface === 'fan' || p.surface === 'roll' || p.surface === 'loom') {
+  } else if (p.surface === 'fan' || p.surface === 'loom') {
     p.lastFitKeyRef.current = fitKey;
   }
 }

@@ -241,21 +241,6 @@ describe('Issue #108: full-viewport invite banner offset, Tree minimap/padding, 
     }
   });
 
-  it('stacks mobile /tree List couple cards below 420px so multi-word names do not cramp', () => {
-    const rollCss = readFileSync(
-      join(REPO_ROOT, 'packages/ui/src/components/tree/TreePedigreeRoll.module.css'),
-      'utf8'
-    );
-    const mobile420Idx = rollCss.indexOf('@media (max-width: 420px)');
-    expect(mobile420Idx).toBeGreaterThan(-1);
-    const mobile420Block = rollCss.slice(mobile420Idx, mobile420Idx + 700);
-    expect(mobile420Block).toContain('.tree-roll-couple-row');
-    expect(mobile420Block).toContain('flex-direction: column;');
-    expect(mobile420Block).toContain('.tree-roll-partner-pair');
-    expect(mobile420Block).toContain('width: 100%;');
-    expect(mobile420Block).toContain('max-width: none;');
-  });
-
   it('renders non-clipping accessible h1 landmarks on /tree and /map and replaces the /tree loading spinner with a layout-matched skeleton', () => {
     const canvasPrimitivesCss = readFileSync(
       join(REPO_ROOT, 'packages/ui/src/components/CanvasSurfacePrimitives.module.css'),

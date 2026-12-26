@@ -9,10 +9,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { GlobalSearchModal } from '../components/GlobalSearchModal.js';
 import { TreeFocusDrawer } from '../components/tree/TreeFocusDrawer.js';
-import { TreePedigreeRoll } from '../components/tree/TreePedigreeRoll.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
-import { buildArchivalTreeModel, computeLineageSpotlight } from '../lib/archivalTreeModel.js';
+import { buildArchivalTreeModel } from '../lib/archivalTreeModel.js';
 import { AdminPage } from './AdminPage.js';
 import { NotFoundPage } from './NotFoundPage.js';
 import { RecentChangesPage } from './RecentChangesPage.js';
@@ -239,55 +238,6 @@ describe('Issue #67: A11y hardening, keycaps, pedigree roll focus, and sticky fo
     const marks = container.querySelectorAll('mark');
     expect(marks.length).toBeGreaterThan(0);
     expect(marks[0]?.textContent?.toLowerCase()).toBe('bramwell');
-  });
-
-  it('uses semantic h2 generation headings, moves focus on jump activation, and omits silencing aria-label on TreePedigreeRoll', async () => {
-    const model = buildArchivalTreeModel({
-      people: TEST_BUNDLE.people,
-      kinship: TEST_BUNDLE.kinship,
-      mode: 'full',
-      expandedUnionIds: new Set(),
-    });
-    const spotlight = computeLineageSpotlight({
-      selectedPersonId: 'per_g2',
-      model,
-      bundle: TEST_BUNDLE,
-      placesById: new Map(TEST_BUNDLE.places.map((p) => [p.id, p])),
-    });
-    const onSelect = vi.fn();
-
-    const container = mountEl(
-      <MemoryRouter>
-        <TreePedigreeRoll
-          model={model}
-          spotlight={spotlight}
-          selectedPersonId="per_g2"
-          personThumbMap={new Map()}
-          baseUrl=""
-          familyLabel="Bramwell"
-          onSelectPerson={onSelect}
-          onToggleUnionSiblings={vi.fn()}
-        />
-      </MemoryRouter>
-    );
-    await flushUi();
-
-    const headings = container.querySelectorAll('h2[id^="tree-roll-gen-heading-"]');
-    expect(headings.length).toBeGreaterThanOrEqual(4);
-
-    // RollPersonCard does not override accessible name with "Inspect ..."
-    const personBtn = container.querySelector('button[data-person-id="per_g1"]');
-    expect(personBtn?.getAttribute('aria-label')).toBeNull();
-    expect(personBtn?.textContent).toContain('Thomas Bramwell');
-
-    // Activating a generation jump chip moves focus to the target <h2>
-    const jumpChips = container.querySelectorAll('nav[aria-label="Jump to generation"] button');
-    expect(jumpChips.length).toBeGreaterThanOrEqual(4);
-    act(() => {
-      (jumpChips[2] as HTMLButtonElement).click();
-    });
-    expect(document.activeElement?.tagName).toBe('H2');
-    expect(document.activeElement?.id).toContain('tree-roll-gen-heading-');
   });
 
   it('renders real kbd keycaps in ExplorerTopBar and TreeFocusDrawer and polishes AdminPage/RecentChangesPage/NotFoundPage shells', async () => {

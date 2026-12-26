@@ -217,14 +217,6 @@
       position: static;
     }
 
-    .tree-roll-unit {
-      break-inside: avoid;
-      page-break-inside: avoid;
-      box-shadow: none;
-      background: #ffffff;
-      border-color: var(--border-control);
-    }
-
     .explorer-split {
       display: block;
       grid-template-columns: 1fr;

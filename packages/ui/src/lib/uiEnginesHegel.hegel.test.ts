@@ -733,7 +733,7 @@ describe('Archival Tree, Diagram Layout & Kinship Loom Hegel properties', () => 
       const isLiving = tc.draw(gs.booleans());
 
       const prefs = resolveInitialTreePreferences(vw);
-      expect(['roll', 'diagram', 'loom']).toContain(prefs.surface);
+      expect(['diagram', 'loom']).toContain(prefs.surface);
       expect(['spine', 'full']).toContain(prefs.mode);
       expect(['overview', 'compact', 'detail']).toContain(resolveSemanticZoomLevel(zoom));
 

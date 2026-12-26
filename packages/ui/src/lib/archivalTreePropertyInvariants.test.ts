@@ -282,7 +282,7 @@ describe('UI archival tree model & diagram layout property invariants', () => {
           const [lo, hi] = z1 <= z2 ? [z1, z2] : [z2, z1];
           expect(rank[resolveSemanticZoomLevel(lo)]).toBeLessThanOrEqual(rank[resolveSemanticZoomLevel(hi)]);
           const prefs = resolveInitialTreePreferences(viewportW);
-          expect(['roll', 'diagram']).toContain(prefs.surface);
+          expect(['diagram', 'fan']).toContain(prefs.surface);
           expect(['spine', 'full']).toContain(prefs.mode);
         }
       ),
