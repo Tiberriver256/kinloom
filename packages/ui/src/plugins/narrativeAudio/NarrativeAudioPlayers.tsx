@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { lazyImport } from '../../components/lazyImport.js';
+import { buildNarrativeAudioDownload } from '../../components/mediaDownload.js';
 import mediaTransportStyles from '../../components/mediaDownload.module.css';
 import { type ShareAudioPreview, ShareInviteModal } from '../../components/ShareInviteModal.js';
 import { buildPlainUrl } from '../../components/share/useShareInviteState.js';
@@ -26,7 +27,6 @@ import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { resolvePodcastFeedSupport } from '../../lib/feedSupport.js';
 import { formatDurationSeconds } from '../../lib/formatDuration.js';
-import { buildNarrativeAudioDownload } from '../../lib/narrativeAudioDownload.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import {
   type ActiveNarrativeAudioTrack,

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { StyleAuditProfile, StyleAuditResult } from '../commands/ops/style-audit.js';
+import type { StyleAuditProfile, StyleAuditResult } from '../commands/ops/shared/styleAuditCore.js';
 import { type CliExitCode, CliValidationError, EXIT_ERROR, EXIT_OK } from '../errors.js';
 import { type CliDispatchContext, safeParseArgs, writeRenderedOutput } from './types.js';
 
@@ -64,7 +64,7 @@ export async function runStyleAudit(rest: readonly string[], ctx: CliDispatchCon
   }
 
   const [mod, { measureCommand }] = await Promise.all([
-    import('../commands/ops/style-audit.js'),
+    import('../commands/ops/shared/styleAuditCore.js'),
     import('../commands/ops/telemetry.js'),
   ]);
 
