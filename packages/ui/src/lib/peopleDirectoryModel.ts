@@ -11,7 +11,7 @@ import type {
 import { fastLocaleCompare, resolveDefaultBranchId } from '@kinloom/core';
 import { formatGenerationNumeral } from './generationNumeral.js';
 import { isRedactedLivingPlaceholder } from './redactedLiving.js';
-import { addUnique, inferGenerations } from './tree/generationInference.js';
+import { buildKinshipAdjacencyMaps, inferGenerations } from './tree/generationInference.js';
 import { isGenericFamilyName } from './vocabulary.js';
 
 export type PeopleDirectoryView = 'generation' | 'az';
@@ -463,21 +463,7 @@ function computeDirectoryGenerations(bundle: ArchiveBundle | null): ReadonlyMap<
   if (!bundle || bundle.people.length === 0) {
     return new Map<string, number>();
   }
-  const parentMap = new Map<string, string[]>();
-  const childMap = new Map<string, string[]>();
-  const spouseMap = new Map<string, string[]>();
-  for (const edge of bundle.kinship) {
-    if (edge.relation === 'parent') {
-      addUnique(parentMap, edge.to, edge.from);
-      addUnique(childMap, edge.from, edge.to);
-    } else if (edge.relation === 'child') {
-      addUnique(parentMap, edge.from, edge.to);
-      addUnique(childMap, edge.to, edge.from);
-    } else if (edge.relation === 'spouse') {
-      addUnique(spouseMap, edge.from, edge.to);
-      addUnique(spouseMap, edge.to, edge.from);
-    }
-  }
+  const { parentMap, childMap, spouseMap } = buildKinshipAdjacencyMaps(bundle.kinship);
   return inferGenerations(bundle.people, bundle.kinship, parentMap, childMap, spouseMap);
 }
 

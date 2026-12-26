@@ -93,7 +93,7 @@ import {
   resolveMatchingPlaceIds,
 } from '../pages/place/placeViewModel.js';
 import { computeArchivalDiagramLayout } from './tree/diagramLayout.js';
-import { addUnique, inferGenerations } from './tree/generationInference.js';
+import { addUnique, buildKinshipAdjacencyMaps, inferGenerations } from './tree/generationInference.js';
 import {
   computeLineageSpotlight,
   findCollapsedUnionForPerson,
@@ -972,6 +972,51 @@ describe('treeProjections branch coverage', () => {
 });
 
 describe('generationInference branch coverage', () => {
+  it('builds deduplicated kinship adjacency maps preserving insertion order and optional allowedIds filtering', () => {
+    const edges: KinshipEdge[] = [
+      { from: 'p2', to: 'ch1', relation: 'parent' },
+      { from: 'ch1', to: 'p1', relation: 'child' },
+      { from: 'p2', to: 'ch1', relation: 'parent' },
+      { from: 'ch1', to: 'p2', relation: 'child' },
+      { from: 'p1', to: 'ch2', relation: 'parent' },
+      { from: 'p1', to: 'p2', relation: 'spouse' },
+      { from: 'p2', to: 'p1', relation: 'spouse' },
+      { from: 'p1', to: 'p3', relation: 'spouse' },
+      { from: 'outsider', to: 'ch1', relation: 'parent' },
+      { from: 'ch1', to: 'outsider', relation: 'spouse' },
+    ];
+
+    const unfiltered = buildKinshipAdjacencyMaps(edges);
+    expect(unfiltered.parentMap.get('ch1')).toEqual(['p2', 'p1', 'outsider']);
+    expect(unfiltered.childMap.get('p2')).toEqual(['ch1']);
+    expect(unfiltered.childMap.get('p1')).toEqual(['ch1', 'ch2']);
+    expect(unfiltered.childMap.get('outsider')).toEqual(['ch1']);
+    expect(unfiltered.spouseMap.get('p1')).toEqual(['p2', 'p3']);
+    expect(unfiltered.spouseMap.get('p2')).toEqual(['p1']);
+    expect(unfiltered.spouseMap.get('p3')).toEqual(['p1']);
+    expect(unfiltered.spouseMap.get('ch1')).toEqual(['outsider']);
+    expect(unfiltered.spouseMap.get('outsider')).toEqual(['ch1']);
+
+    const allowedSet = new Set(['p1', 'p2', 'ch1', 'ch2']);
+    const filteredBySet = buildKinshipAdjacencyMaps(edges, allowedSet);
+    expect(filteredBySet.parentMap.get('ch1')).toEqual(['p2', 'p1']);
+    expect(filteredBySet.childMap.get('p1')).toEqual(['ch1', 'ch2']);
+    expect(filteredBySet.childMap.has('outsider')).toBe(false);
+    expect(filteredBySet.spouseMap.get('p1')).toEqual(['p2']);
+    expect(filteredBySet.spouseMap.has('p3')).toBe(false);
+    expect(filteredBySet.spouseMap.has('ch1')).toBe(false);
+
+    const allowedMap = new Map<string, boolean>([
+      ['p1', true],
+      ['p2', true],
+      ['ch1', true],
+    ]);
+    const filteredByMap = buildKinshipAdjacencyMaps(edges, allowedMap);
+    expect(filteredByMap.parentMap.get('ch1')).toEqual(['p2', 'p1']);
+    expect(filteredByMap.childMap.get('p1')).toEqual(['ch1']);
+    expect(filteredByMap.spouseMap.get('p1')).toEqual(['p2']);
+  });
+
   it('infers generations across root pushdown, spouse sync, hidden-spouse parents, and birth-year median', () => {
     const map = new Map<string, string[]>();
     addUnique(map, 'k', 'v1');
