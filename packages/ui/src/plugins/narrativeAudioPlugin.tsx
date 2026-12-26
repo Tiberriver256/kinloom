@@ -7,7 +7,7 @@ import {
   type NarrativeAudioDownloadDescriptor,
   type NarrativeAudioDownloadInput,
   sanitizeAudioFilenameStem,
-} from '../lib/narrativeAudioDownload.js';
+} from '../components/mediaDownload.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
 import {
   type ActiveNarrativeAudioTrack,

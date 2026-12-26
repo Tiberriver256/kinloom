@@ -1,9 +1,9 @@
 import type React from 'react';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { buildNarrativeAudioDownload } from '../../components/mediaDownload.js';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
-import { buildNarrativeAudioDownload } from '../../lib/narrativeAudioDownload.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import { DEFAULT_LISTEN_STEP_ID, resolveNarrativeAudioLabels, useNarrativeAudio } from './audioContext.js';
 import localStyles from './NarrativeAudio.module.css';

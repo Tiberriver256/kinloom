@@ -22,7 +22,7 @@ import {
   maskVerbatimQuotesInLines,
   runStyleAuditEngine,
   slugifyHeading,
-} from './style-audit.js';
+} from './shared/styleAuditCore.js';
 
 const tempDirs: string[] = [];
 
