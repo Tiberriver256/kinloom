@@ -360,6 +360,34 @@ describe('classifyNonPersonMediaSubject false-positive resistance and detection'
         file: '/media/portrait-child-white-house.jpg',
         caption: 'Portrait of young Taylor Brooks taken shortly before his death at the White House',
       },
+      {
+        file: '/media/example-obituary-portrait.jpg',
+        caption: 'Sidney Jones, ca. 1990',
+      },
+      {
+        file: '/media/example-obit-portrait.jpg',
+        caption: 'Obituary portrait of Alex Garcia',
+      },
+      {
+        file: '/media/portrait-obituary.jpg',
+        caption: 'Portrait from obituary of Zhang Wei',
+      },
+      {
+        file: '/media/portrait-from-obituary.jpg',
+        caption: '',
+      },
+      {
+        file: '/media/example-obituary_photo.jpg',
+        caption: 'Morgan Lee',
+      },
+      {
+        file: '/media/example-obit-headshot.jpg',
+        caption: 'Headshot from obituary of Taylor Brooks',
+      },
+      {
+        file: '/media/example-obituary.jpg',
+        caption: 'Obituary portrait of Sidney Jones',
+      },
     ];
 
     for (const sample of genuineCaptions) {
@@ -369,8 +397,58 @@ describe('classifyNonPersonMediaSubject false-positive resistance and detection'
           caption: sample.caption,
           includeHeadstones: true,
         }),
-        `Unexpected false positive for: ${sample.caption}`
+        `Unexpected false positive for: ${sample.file} (${sample.caption})`
       ).toBeNull();
+    }
+  });
+
+  it('still flags obituary clippings, scans, notices, text files, and plain obituary filenames without portrait cues', () => {
+    const nonPortraitObituaries = [
+      {
+        file: '/media/example-obituary.jpg',
+        caption: 'Obituary of Sidney Jones, 1994',
+        expectedToken: 'obituary',
+      },
+      {
+        file: '/media/example-obituary-clipping.jpg',
+        caption: 'Newspaper obituary clipping for Alex Garcia',
+        expectedToken: 'clipping',
+      },
+      {
+        file: '/media/example-obit-scan.jpg',
+        caption: 'Scan of obituary notice',
+        expectedToken: 'scan',
+      },
+      {
+        file: '/media/example-obit-notice.jpg',
+        caption: 'Death notice for Zhang Wei',
+        expectedToken: 'obit',
+      },
+      {
+        file: '/media/example-obit-notice-photo.jpg',
+        caption: 'Photo of obituary notice for Zhang Wei',
+        expectedToken: 'obit',
+      },
+      {
+        file: '/media/example-obituary-text.jpg',
+        caption: 'Obituary text for Morgan Lee',
+        expectedToken: 'obituary',
+      },
+    ];
+
+    for (const sample of nonPortraitObituaries) {
+      expect(
+        classifyNonPersonMediaSubject({
+          file: sample.file,
+          caption: sample.caption,
+          includeHeadstones: false,
+        }),
+        `Expected document_or_record for: ${sample.file}`
+      ).toEqual({
+        subjectKind: 'document_or_record',
+        matchedIn: 'file',
+        token: sample.expectedToken,
+      });
     }
   });
 });
@@ -598,6 +676,76 @@ describe('analyzePortraitMediaHygiene behavioral checks', () => {
     });
     expect(privateAllowed.ok).toBe(true);
     expect(privateAllowed.counts.living_portrait_assigned).toBe(0);
+  });
+
+  it('allows obituary-portrait media with zero errors or warnings while still flagging obituary-clipping and plain obituary portrait_url', () => {
+    const cleanObituaryPortrait = analyzePortraitMediaHygiene({
+      people: [
+        makePerson({
+          id: 'per_sidney',
+          full_name: 'Sidney Jones',
+          portrait_url: '/media/example-obituary-portrait.jpg',
+        }),
+      ],
+      media: [
+        makeMedia({
+          id: 'med_sidney_obit_portrait',
+          kind: 'portrait',
+          person_id: 'per_sidney',
+          file: '/media/example-obituary-portrait.jpg',
+          caption: 'Obituary portrait of Sidney Jones, 1974',
+        }),
+      ],
+      kinship: [],
+      sources: [],
+      referenceYear: 2026,
+    });
+
+    expect(cleanObituaryPortrait.ok).toBe(true);
+    expect(cleanObituaryPortrait.strictOk).toBe(true);
+    expect(cleanObituaryPortrait.errors).toEqual([]);
+    expect(cleanObituaryPortrait.warnings).toEqual([]);
+
+    const flaggedObituaryDocs = analyzePortraitMediaHygiene({
+      people: [
+        makePerson({
+          id: 'per_alex',
+          full_name: 'Alex Garcia',
+          portrait_url: '/media/example-obituary-clipping.jpg',
+        }),
+        makePerson({
+          id: 'per_zhang',
+          full_name: 'Zhang Wei',
+          portrait_url: '/media/example-obituary.jpg',
+        }),
+      ],
+      media: [
+        makeMedia({
+          id: 'med_alex_obit_clipping',
+          kind: 'portrait',
+          person_id: 'per_alex',
+          file: '/media/example-obituary-clipping.jpg',
+          caption: 'Newspaper obituary clipping for Alex Garcia',
+        }),
+        makeMedia({
+          id: 'med_zhang_obit_plain',
+          kind: 'portrait',
+          person_id: 'per_zhang',
+          file: '/media/example-obituary.jpg',
+          caption: 'Obituary of Zhang Wei',
+        }),
+      ],
+      kinship: [],
+      sources: [],
+      referenceYear: 2026,
+    });
+
+    expect(flaggedObituaryDocs.ok).toBe(false);
+    expect(flaggedObituaryDocs.counts.non_person_portrait_url).toBe(2);
+    expect(flaggedObituaryDocs.errors.map((e) => ({ entityId: e.entityId, category: e.category }))).toEqual([
+      { entityId: 'per_alex', category: 'non_person_portrait_url' },
+      { entityId: 'per_zhang', category: 'non_person_portrait_url' },
+    ]);
   });
 
   it('flags modern obituary descendant gaps (>= 1980) while skipping pre-1980 decedents and covered families', () => {

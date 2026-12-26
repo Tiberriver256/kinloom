@@ -93,7 +93,13 @@ const NON_PERSON_PORTRAIT_MEDIA_KINDS: ReadonlySet<MediaItem['kind']> = new Set(
 ]);
 
 const DOCUMENT_OR_RECORD_FILE_RE =
-  /(?:^|[/_-])(?:scan|document|record|census|clipping|newspaper|obituary|obit|certificate|manifest|deed|probate|will|draft[-_]?card|passenger[-_]?list|register|ledger|transcript|diploma|license|licence)(?:$|[/_.-])/i;
+  /(?:^|[/_-])(?:scan|document|record|census|clipping|newspaper|certificate|manifest|deed|probate|will|draft[-_]?card|passenger[-_]?list|register|ledger|transcript|diploma|license|licence)(?:$|[/_.-])/i;
+
+const OBITUARY_FILE_RE = /(?:^|[/_-])(?:obituary|obit)(?:$|[/_.-])/i;
+
+const OBITUARY_PORTRAIT_FILE_CUE_RE = /(?:^|[/_-])(?:portrait|headshot|photo(?:graph)?)(?:$|[/_.-])/i;
+
+const OBITUARY_DOCUMENT_FILE_CUE_RE = /(?:^|[/_-])(?:notice|text|article)(?:$|[/_.-])/i;
 
 const DOCUMENT_OR_RECORD_CAPTION_RE =
   /\b(?:newspaper\s+clipping|press\s+clipping|obituary\s+clipping|census\s+(?:schedule|sheet|page|record|enumeration|return)|death\s+certificate|birth\s+certificate|marriage\s+(?:certificate|license|bond|return|register)|baptism(?:al)?\s+(?:record|register|certificate)|draft\s+(?:registration\s+)?card|passenger\s+(?:manifest|list)|land\s+(?:deed|patent|grant)|probate\s+(?:record|packet|file)|will\s+book|document\s+scan|record\s+scan|front\s+page\s+of)\b/i;
@@ -120,7 +126,7 @@ const INANIMATE_SUBJECT_CUE_RE =
   /\b(?:(?:exterior|interior|front|facade|aerial|street|panoramic|historic)\s+view\s+of|exterior\s+of|interior\s+of|facade\s+of|lobby\s+of|close[- ]up\s+of|photograph\s+of\s+(?:the\s+|a\s+|an\s+)?(?:historic\s+|old\s+|bronze\s+|brass\s+|stone\s+|brick\s+|wooden\s+)?(?:church|meeting\s*house|meetinghouse|courthouse|depot|station|hotel|river|dike|dyke|building|homestead|medallion|watch\s+fob|fob|star|bible|cemetery|headstone|gravestone|monument)|(?:built|erected|constructed)\s+(?:in\s+)?\d{4})\b/i;
 
 const PERSON_PORTRAIT_CUE_RE =
-  /\b(?:(?:studio|outdoor|formal|candid|family|group|wedding|graduation|military|daguerreotype|tintype|ambrotype|cabinet[- ]card|school|childhood|youth|senior|bridal)\s+(?:portrait|photo(?:graph)?|snapshot|picture)|portrait\s+of|headshot(?:\s+of)?|likeness\s+of|family\s+gathering)\b/i;
+  /\b(?:(?:studio|outdoor|formal|candid|family|group|wedding|graduation|military|daguerreotype|tintype|ambrotype|cabinet[- ]card|school|childhood|youth|senior|bridal|obituary|obit)\s+(?:portrait|photo(?:graph)?|snapshot|picture)|portrait\s+(?:of|from)|headshot(?:\s+(?:of|from))?|likeness\s+of|family\s+gathering)\b/i;
 
 const PERSON_POSE_OR_ATTIRE_CUE_RE =
   /\b(?:seated|standing\s+(?:in\s+front|outside|beside|by|next|with|on|near|at|holding|wearing)|posing|posed|smiling|wearing|dressed\s+in|holding\s+(?:a|an|her|his|their))\b/i;
@@ -197,6 +203,21 @@ export function classifyNonPersonMediaSubject(input: {
       matchedIn: 'caption',
       token: docCaption[0],
     };
+  }
+  const obitFile = OBITUARY_FILE_RE.exec(basename);
+  if (obitFile) {
+    const hasObitDocCue = OBITUARY_DOCUMENT_FILE_CUE_RE.test(basename);
+    const hasObitPortraitCue =
+      !hasObitDocCue &&
+      (OBITUARY_PORTRAIT_FILE_CUE_RE.test(basename) ||
+        (caption.length > 0 && PERSON_PORTRAIT_CUE_RE.test(caption)));
+    if (!hasObitPortraitCue) {
+      return {
+        subjectKind: 'document_or_record',
+        matchedIn: 'file',
+        token: obitFile[0].replace(/^[/_-]+|[/_.-]+$/g, ''),
+      };
+    }
   }
 
   // 2. Headstones / gravestones are flagged when auditing portrait/family_photo media kinds,
