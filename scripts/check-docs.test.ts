@@ -18,6 +18,7 @@ import {
   checkSyntheticEmailDomains,
   checkUiPluginSlotParity,
   collectArchitectureRuleIds,
+  collectBuildSitemapXmlOptionKeys,
   collectCheckedDocFiles,
   collectCheckGates,
   collectCliBookSubcommands,
@@ -2178,5 +2179,134 @@ describe('scripts/check-docs.mjs', () => {
         expect.objectContaining({ rule: 'missing-podcast-doc-feature' }),
       ])
     );
+  });
+
+  it('passes parity for includePodcastRoute, prerendered DigitalDocument/PodcastSeries JSON-LD, and static podcast outputs', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/seo.ts': [
+        'export interface BuildSitemapXmlOptions {',
+        '  readonly canonicalOrigin: string;',
+        '  readonly includePodcastRoute?: boolean;',
+        '}',
+        'export function buildSitemapXml() { return ""; }',
+        'export function buildPodcastSeriesJsonLd() { return null; }',
+      ].join('\n'),
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        'export interface PrerenderStaticCommandResult {',
+        '  readonly secondaryRoutesWritten: number;',
+        '}',
+        "const htmlPath = path.join(distDir, 'podcast', 'index.html');",
+        "const ogPath = path.join(distDir, 'og', 'podcast.png');",
+        'const jsonLd = buildRouteJsonLd({ readingDocument: doc, podcastEpisodes });',
+      ].join('\n'),
+      'docs/README.md': '[Podcast feeds](./podcast-feeds.md)\n',
+      'docs/developers/core-sdk-reference.md':
+        '`buildSitemapXml` (`includePodcastRoute`) and `buildPodcastSeriesJsonLd`.',
+      'docs/admin/operations.md': [
+        'Emits `DigitalDocument` and `PodcastSeries` on static `dist/podcast/index.html`.',
+        '',
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `secondaryRoutesWritten` | `number` | Includes conditional `/podcast`. |',
+      ].join('\n'),
+      'docs/admin/installation.md': 'Emits conditional `dist/podcast/index.html` and `dist/og/podcast.png`.',
+      'docs/podcast-feeds.md':
+        'Uses `ShareInviteModal`, `buildNarrativeAudioTargetPath`, `buildPlainUrl`, `buildPodcastSeriesJsonLd`, `dist/podcast/index.html`, and `dist/og/podcast.png`.',
+      'docs/plans/historical-podcast-plan.md':
+        'Historical plan mentioning `buildNarrativeAudioShareUrl` and `buildPodcastShowcaseUrl`.',
+    });
+
+    expect(collectBuildSitemapXmlOptionKeys(repoDir)).toEqual(['canonicalOrigin', 'includePodcastRoute']);
+    expect(checkDocInventoryParity(repoDir)).toEqual([]);
+    expect(checkFeedDocsParity(repoDir)).toEqual([]);
+    expect(runDocsCheck({ rootDir: repoDir }).ok).toBe(true);
+  });
+
+  it('flags drift for missing includePodcastRoute, DigitalDocument/PodcastSeries JSON-LD, static podcast outputs, and removed sharing helpers', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/seo.ts': [
+        'export interface BuildSitemapXmlOptions {',
+        '  readonly canonicalOrigin: string;',
+        '  readonly includePodcastRoute?: boolean;',
+        '}',
+        'export function buildSitemapXml() { return ""; }',
+      ].join('\n'),
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        'export interface PrerenderStaticCommandResult {',
+        '  readonly secondaryRoutesWritten: number;',
+        '}',
+        "const htmlPath = path.join(distDir, 'podcast', 'index.html');",
+        "const ogPath = path.join(distDir, 'og', 'podcast.png');",
+        'const jsonLd = buildRouteJsonLd({ readingDocument: doc, podcastEpisodes });',
+      ].join('\n'),
+      'docs/developers/core-sdk-reference.md': '`buildSitemapXml` builds an XML urlset.',
+      'docs/admin/operations.md': [
+        'Emits `WebSite` JSON-LD.',
+        '',
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `secondaryRoutesWritten` | `number` | Top-level view shells. |',
+      ].join('\n'),
+      'docs/admin/installation.md': 'Emits `dist/index.html` and `dist/og/site.png`.',
+      'docs/podcast-feeds.md': 'Uses `buildNarrativeAudioShareUrl` and `buildPodcastShowcaseUrl`.',
+    });
+
+    const inventoryViolations = checkDocInventoryParity(repoDir);
+    expect(inventoryViolations).toEqual([
+      expect.objectContaining({
+        rule: 'missing-seo-option-doc',
+        file: 'docs/developers/core-sdk-reference.md',
+        message: expect.stringContaining('includePodcastRoute'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-prerender-jsonld-doc',
+        file: 'docs/admin/operations.md',
+        message: expect.stringContaining('DigitalDocument'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-prerender-jsonld-doc',
+        file: 'docs/admin/operations.md',
+        message: expect.stringContaining('PodcastSeries'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-prerender-jsonld-doc',
+        file: 'docs/admin/operations.md',
+        message: expect.stringContaining('dist/podcast/index.html'),
+      }),
+    ]);
+
+    const feedViolations = checkFeedDocsParity(repoDir);
+    expect(feedViolations).toEqual([
+      expect.objectContaining({
+        rule: 'missing-prerender-doc-artifact',
+        file: 'docs/admin/installation.md',
+        message: expect.stringContaining('dist/og/podcast.png'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-prerender-doc-artifact',
+        file: 'docs/admin/installation.md',
+        message: expect.stringContaining('dist/podcast/index.html'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-podcast-doc-feature',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('dist/og/podcast.png'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-podcast-doc-feature',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('dist/podcast/index.html'),
+      }),
+      expect.objectContaining({
+        rule: 'stale-podcast-doc-helper',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('buildNarrativeAudioShareUrl'),
+      }),
+      expect.objectContaining({
+        rule: 'stale-podcast-doc-helper',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('buildPodcastShowcaseUrl'),
+      }),
+    ]);
   });
 });

@@ -529,7 +529,7 @@ The SEO module (`packages/core/src/seo.ts`, re-exported from `@kinloom/core`) pr
 | `buildCanonicalRouteUrl` | Function | Joins a validated `http(s)://` canonical base URL with a route path, rejecting path traversal (`..`, `%2e%2e`, backslashes, and null bytes). |
 | `isPersonPubliclyIndexable` | Function | Fail-closed check delegating to `isPersonLivingPublic()` (`referenceYear ?? 0`); returns `true` only for confirmed-deceased people. |
 | `filterPublicIndexablePlaces` | Function | Excludes places referenced exclusively by living-person events or narratives or whose names contain a living person's name. |
-| `buildSitemapXml` | Function | Builds a deterministic UTF-8 XML `urlset` for public routes, deceased `/person/:slug` entries, and indexable `/place/:slug` entries. |
+| `buildSitemapXml` | Function | Builds a deterministic UTF-8 XML `urlset` for public routes (including optional `includeBooksRoute` and `includePodcastRoute` flags), deceased `/person/:slug` entries, and indexable `/place/:slug` entries. |
 | `serializeJsonLd` | Function | Serializes JSON-LD while escaping `<`, `>`, `&`, `U+2028`, and `U+2029` so user text containing `</script>` or `<!--` cannot break out of `<script>`. |
 | `renderJsonLdScriptTag` | Function | Wraps `serializeJsonLd()` output in `<script type="application/ld+json">...</script>`. |
 | `renderCanonicalLinkTag` | Function | Validates an `http(s)://` canonical URL and renders an XML-escaped `<link rel="canonical" href="..." />` tag. |

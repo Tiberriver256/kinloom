@@ -170,7 +170,7 @@ Verify these operational invariants before publishing `dist/`:
 
 1. Confirm `skippedLivingPeople` matches your expected living count and zero living-person slugs or IDs appear in `dist/person/`, `dist/og/person/`, `dist/stories/`, `dist/og/story/`, or `dist/sitemap.xml`.
 2. Confirm every generated HTML file contains absolute `<link rel="canonical">`, `og:url`, and `og:image` values matching your configured `canonicalOrigin` and `baseUrl` without duplicate slashes.
-3. Confirm every generated HTML file contains an XSS-safe `<script type="application/ld+json">` tag from `buildRouteJsonLd` (`WebSite`, `Person`, `Place`, `Article`, `Recipe`, `Book`, or `PodcastSeries` on public server `/podcast` routes) with zero living-person names or attributions.
+3. Confirm every generated HTML file contains an XSS-safe `<script type="application/ld+json">` tag from `buildRouteJsonLd` (`WebSite`, `Person`, `Place`, `Article`, `Recipe`, `Book`, `DigitalDocument`, or `PodcastSeries` on static `dist/podcast/index.html` and public server `/podcast` routes) with zero living-person names or attributions.
 4. Confirm `dist/sitemap.xml` and `dist/robots.txt` exist when `canonicalOrigin` is set (`sitemapWritten: true`, `robotsWritten: true`), `dist/robots.txt` points `Sitemap:` to your canonical `sitemap.xml` URL, `calendarFeedWritten` and `podcastFeedWritten` reflect whether `dist/calendar.ics` and `dist/podcast.xml` were emitted, and `storyRoutesWritten` plus `recipeRoutesWritten` match your public story and recipe counts.
 5. Confirm every PNG under `dist/og/` is `1200x630` and under `300 KB` (cards with oversized photos fall back to vignette-free SVG automatically and report the count in `vignetteFallbacks`).
 
@@ -184,10 +184,10 @@ Verify these operational invariants before publishing `dist/`:
 | `source` | `'bundle' \| 'yaml'` | Input source used (`dist/data/archive.json` bundle or raw YAML files). |
 | `htmlFilesWritten` | `number` | Total HTML shells written (root, `404.html`, top-level views, entities, stories, recipes, and evidence reader shells). |
 | `ogImagesWritten` | `number` | Total `1200x630` Open Graph PNG cards written under `dist/og/`. |
-| `secondaryRoutesWritten` | `number` | Top-level view shells written (`/tree`, `/map`, `/kinship`, `/places`, `/time`, `/evidence`, `/stories`, and conditional `/books`, `/recipes`). |
+| `secondaryRoutesWritten` | `number` | Top-level view shells written (`/tree`, `/map`, `/kinship`, `/places`, `/time`, `/evidence`, `/stories`, and conditional `/books`, `/recipes`, `/podcast`). |
 | `storyRoutesWritten` | `number` | Public `/stories/<slug>/index.html` shells written with `Article` JSON-LD. |
 | `recipeRoutesWritten` | `number` | Public `/recipes/<slug>/index.html` shells written with `Recipe` JSON-LD. |
-| `readingRoutesWritten` | `number` | Public `dist/evidence/<source_id>/index.html` document reader shells (and `dist/og/evidence-<source_id>.png` cards) written for source reader deep links. |
+| `readingRoutesWritten` | `number` | Public `dist/evidence/<source_id>/index.html` document reader shells with `DigitalDocument` JSON-LD (and `dist/og/evidence-<source_id>.png` cards) written for source reader deep links. |
 | `personRoutesWritten` | `number` | Confirmed-deceased `/person/<slug>/index.html` shells written with `Person` JSON-LD. |
 | `placeRoutesWritten` | `number` | Non-living-only `/place/<slug>/index.html` shells written with `Place` JSON-LD. |
 | `skippedLivingPeople` | `number` | Living or undated people excluded fail-closed from HTML, OG cards, JSON-LD, and sitemaps. |
