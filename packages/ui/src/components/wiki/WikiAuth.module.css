@@ -529,6 +529,25 @@
   .private-archive-gate-desc {
     margin: 0 0 0.75rem;
     line-height: 1.48;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .private-archive-gate-inviter-row {
+    margin: 0 0 0.7rem;
+  }
+
+  .private-archive-gate-preview {
+    margin: 0 0 0.9rem;
+    padding: 0.85rem 0.9rem;
+  }
+
+  .private-archive-gate-preview-media {
+    margin: 0 0 0.65rem;
   }
 
   .private-archive-gate-note {

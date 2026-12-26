@@ -14,7 +14,6 @@ import {
   type Place,
   type PodcastEpisodeKind,
   type RawPerson,
-  renderOgCardSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
 } from '@kinloom/core';
@@ -41,6 +40,7 @@ import type {
   KinloomServerPorts,
   ResolvedPluginOgContent,
 } from '../../pluginLifecycle.js';
+import { renderBrandedOgCardWithVignette } from './ogCardRenderHelpers.js';
 import {
   renderEvidenceOgCardSvg,
   renderGenericRecipesCardSvg,
@@ -60,6 +60,7 @@ import type {
 import {
   resolveBookCoverVignetteDataUri,
   resolvePersonPortraitVignetteDataUri,
+  resolvePodcastArtworkVignetteDataUri,
   resolveStoryVignetteDataUri,
 } from './ogVignettePrivacy.js';
 
@@ -118,23 +119,13 @@ export async function renderStoryOgCardSvg(params: {
     origin,
     refYear,
   });
-  const baseCardOptions = {
+  return renderBrandedOgCardWithVignette(spec, {
     kicker: `${spec.title} · Story`,
     title: storyTitle,
     subtitle,
-    metadataLine: spec.metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-    vignetteAlign: vignette?.align ?? ('center' as const),
-  };
-  return {
-    svg: renderOgCardSvg({
-      ...baseCardOptions,
-      ...(vignette ? { vignetteDataUri: vignette.dataUri } : {}),
-    }),
-    renderSvgWithoutVignette: vignette ? () => renderOgCardSvg(baseCardOptions) : null,
-  };
+    vignetteAlign: vignette?.align ?? 'center',
+    vignetteDataUri: vignette?.dataUri,
+  });
 }
 
 export async function renderRecipeOgCardSvg(params: {
@@ -199,23 +190,13 @@ export async function renderRecipeOgCardSvg(params: {
     ]
       .filter(Boolean)
       .join(' · ') || spec.metadataLine;
-  const baseCardOptions = {
+  return renderBrandedOgCardWithVignette(spec, {
     kicker: `${spec.title} · Family Recipe`,
     title: recipeTitle,
     subtitle,
     metadataLine: recipeMeta,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-    vignetteAlign: 'center' as const,
-  };
-  return {
-    svg: renderOgCardSvg({
-      ...baseCardOptions,
-      ...(vignetteDataUri ? { vignetteDataUri } : {}),
-    }),
-    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
-  };
+    vignetteDataUri,
+  });
 }
 
 export async function renderPlaceOgCardSvg(params: {
@@ -235,23 +216,13 @@ export async function renderPlaceOgCardSvg(params: {
   const hasSummary = Boolean(place.summary?.trim());
   const subtitle = place.summary?.trim() || `${place.place_type} in ${spec.title}`;
   const vignetteDataUri = await resolveVignetteDataUri(place.photo_url, mediaStore);
-  const baseCardOptions = {
+  return renderBrandedOgCardWithVignette(spec, {
     kicker: spec.title,
     title: placeName,
     subtitle,
     metadataLine: hasSummary ? formatPlaceTypeBadge(place.place_type) : spec.metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-    vignetteAlign: 'center' as const,
-  };
-  return {
-    svg: renderOgCardSvg({
-      ...baseCardOptions,
-      ...(vignetteDataUri ? { vignetteDataUri } : {}),
-    }),
-    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
-  };
+    vignetteDataUri,
+  });
 }
 
 export async function renderPersonOgCardSvg(params: {
@@ -280,23 +251,13 @@ export async function renderPersonOgCardSvg(params: {
   const spec = resolveBrandSpec(siteConfig);
   const lifespan = formatDeceasedLifespan(person);
   const vignetteDataUri = await resolvePersonPortraitVignetteDataUri(person, repository, mediaStore);
-  const baseCardOptions = {
+  return renderBrandedOgCardWithVignette(spec, {
     kicker: spec.title,
     title: person.full_name.trim() || 'Historical Person',
     subtitle: lifespan,
-    metadataLine: spec.metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-    vignetteAlign: 'top' as const,
-  };
-  return {
-    svg: renderOgCardSvg({
-      ...baseCardOptions,
-      ...(vignetteDataUri ? { vignetteDataUri } : {}),
-    }),
-    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
-  };
+    vignetteAlign: 'top',
+    vignetteDataUri,
+  });
 }
 
 function formatMediaOgKickerLabel(kind: OgMediaMetadataInput['kind']): string {
@@ -410,23 +371,14 @@ export async function renderMediaOgCardSvg(params: {
     }
   }
 
-  const baseCardOptions = {
+  return renderBrandedOgCardWithVignette(spec, {
     kicker: `${spec.title} · ${kindLabel}`,
     title,
     subtitle,
     metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-    vignetteAlign: media.kind === 'portrait' ? ('top' as const) : ('center' as const),
-  };
-  return {
-    svg: renderOgCardSvg({
-      ...baseCardOptions,
-      ...(vignetteDataUri ? { vignetteDataUri } : {}),
-    }),
-    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
-  };
+    vignetteAlign: media.kind === 'portrait' ? 'top' : 'center',
+    vignetteDataUri,
+  });
 }
 
 async function renderBooksOgCardSvg(params: {
@@ -535,24 +487,13 @@ async function renderBooksOgCardSvg(params: {
     });
   }
 
-  const baseCardOptions = {
+  return renderBrandedOgCardWithVignette(spec, {
     kicker: spec.title,
     title,
     subtitle,
     metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-    vignetteAlign: 'center' as const,
-  };
-
-  return {
-    svg: renderOgCardSvg({
-      ...baseCardOptions,
-      ...(vignetteDataUri ? { vignetteDataUri } : {}),
-    }),
-    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
-  };
+    vignetteDataUri,
+  });
 }
 
 const PODCAST_OG_KIND_LABELS: Readonly<Record<PodcastEpisodeKind, string>> = {
@@ -613,59 +554,19 @@ async function renderPodcastOgCardSvg(params: {
   const metadataLine = metaParts.length > 0 ? metaParts.join(' · ') : spec.metadataLine;
   const subtitle = episode.description?.trim() || `Narrated ${kindLabel.toLowerCase()} from ${spec.title}`;
 
-  let vignetteDataUri: string | undefined;
-  if (episode.artworkMediaKey && mediaStore) {
-    const candidatePath = `/media/${episode.artworkMediaKey}`;
-    const normalizedKeys = normalizeVignetteCandidateKeys(episode.artworkMediaKey);
-    if (normalizedKeys && normalizedKeys.length > 0) {
-      let isLinkedToLiving = false;
-      if (typeof repository.isMediaUrlLinkedToLiving === 'function') {
-        isLinkedToLiving = await repository.isMediaUrlLinkedToLiving(candidatePath);
-      } else if (typeof repository.getLivingPersonIds === 'function') {
-        const livingIds = await repository.getLivingPersonIds();
-        if (livingIds.size > 0) {
-          if (typeof repository.isMediaUrlLinkedToLivingPerson === 'function') {
-            isLinkedToLiving = await repository.isMediaUrlLinkedToLivingPerson(candidatePath, livingIds);
-          } else {
-            // Fail closed when living people exist and we cannot verify media safety
-            isLinkedToLiving = true;
-          }
-        }
-      } else {
-        // Fail closed when living-person registry is unavailable
-        isLinkedToLiving = true;
-      }
-      if (!isLinkedToLiving) {
-        const resolvedVignette = await resolveFirstValidVignetteFromCandidates(
-          [normalizedKeys],
-          mediaStore,
-          MAX_OG_VIGNETTE_BYTES
-        );
-        if (resolvedVignette) {
-          vignetteDataUri = resolvedVignette;
-        }
-      }
-    }
-  }
+  const vignetteDataUri = await resolvePodcastArtworkVignetteDataUri({
+    artworkMediaKey: episode.artworkMediaKey,
+    repository,
+    mediaStore,
+  });
 
-  const baseCardOptions = {
+  return renderBrandedOgCardWithVignette(spec, {
     kicker: `${spec.title} · Family Podcast`,
     title: episode.title.trim() || 'Family Podcast Episode',
     subtitle,
     metadataLine,
-    footerCredit: spec.footerCredit,
-    surface: spec.surface,
-    accent: spec.accent,
-    vignetteAlign: 'center' as const,
-  };
-
-  return {
-    svg: renderOgCardSvg({
-      ...baseCardOptions,
-      ...(vignetteDataUri ? { vignetteDataUri } : {}),
-    }),
-    renderSvgWithoutVignette: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
-  };
+    vignetteDataUri,
+  });
 }
 
 export async function resolveDynamicOgCardSvg(params: {

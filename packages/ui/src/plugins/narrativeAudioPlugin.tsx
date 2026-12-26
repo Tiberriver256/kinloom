@@ -19,7 +19,8 @@ import {
   NarrativeAudioUrlHydrator,
   resolveNarrativeAudioLabels,
 } from './narrativeAudio/audioContext.js';
-import { NarrativeAudioDock, NarrativeAudioMarginBar } from './narrativeAudio/NarrativeAudioPlayers.js';
+import { NarrativeAudioDock } from './narrativeAudio/NarrativeAudioDock.js';
+import { NarrativeAudioMarginBar } from './narrativeAudio/NarrativeAudioMarginBar.js';
 import {
   isNarrativePersonLiving,
   readNarrativeAudioMeta,
