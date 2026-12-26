@@ -856,6 +856,9 @@ describe('TreeFanChart uncovered branches', () => {
     expect(container.textContent).toContain('3 documented ancestors across 2 generations');
     expect(container.textContent).toContain('Spouses');
     expect(container.textContent).toContain('Children (1)');
+    const hintText = container.querySelector('.fan-chart-hint')?.textContent?.trim() ?? '';
+    expect(hintText.startsWith('Select any ancestor to inspect details')).toBe(true);
+    expect(hintText).not.toMatch(/click|double-click/i);
 
     // Ring toggle switches depth buttons
     const depthButtons = [...container.querySelectorAll<HTMLButtonElement>('button.fan-chart-depth-btn')];

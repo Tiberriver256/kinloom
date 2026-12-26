@@ -233,12 +233,23 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
 type ResolvedRouteTitle =
   { readonly matched: true; readonly pageTitle: string | null } | { readonly matched: false };
 
+function isFanTreeSearch(search: string): boolean {
+  const params = new URLSearchParams(search);
+  const surface = params.get('surface')?.trim().toLowerCase();
+  const view = params.get('view')?.trim().toLowerCase();
+  return surface === 'fan' || view === 'fan';
+}
+
 function resolveRoutePageTitle(
   pathname: string,
+  search: string,
   pluginRoutes: readonly KinloomUiPluginRoute[]
 ): ResolvedRouteTitle {
   for (const entry of BUILT_IN_ROUTE_TITLES) {
     if (matchPath({ path: entry.path, end: true }, pathname)) {
+      if (entry.path === '/tree' && isFanTreeSearch(search)) {
+        return { matched: true, pageTitle: KINLOOM_VOCABULARY.tree.fanPageTitleSuffix };
+      }
       return { matched: true, pageTitle: entry.pageTitle };
     }
   }
@@ -251,12 +262,13 @@ function resolveRoutePageTitle(
   return { matched: false };
 }
 
-const RouteDocumentTitle: React.FC<{ readonly pathname: string; readonly siteTitle: string }> = ({
-  pathname,
-  siteTitle,
-}) => {
+const RouteDocumentTitle: React.FC<{
+  readonly pathname: string;
+  readonly search: string;
+  readonly siteTitle: string;
+}> = ({ pathname, search, siteTitle }) => {
   const { routes: pluginRoutes } = useKinloomPlugins();
-  const resolved = resolveRoutePageTitle(pathname, pluginRoutes);
+  const resolved = resolveRoutePageTitle(pathname, search, pluginRoutes);
   useDocumentTitle(resolved.matched ? resolved.pageTitle : undefined, {
     siteTitle,
     enabled: resolved.matched,
@@ -584,7 +596,7 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
           </Suspense>
         )}
         <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
-          <RouteDocumentTitle pathname={location.pathname} siteTitle={siteTitle} />
+          <RouteDocumentTitle pathname={location.pathname} search={location.search} siteTitle={siteTitle} />
           <ScrollMemory />
           <Suspense fallback={<RouteLoading />}>
             <ArchiveRoutes />

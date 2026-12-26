@@ -49,14 +49,14 @@ export function resolveTreeShareMetadata(params: {
     const isLiving = isPersonLivingOrRedacted(fanPerson) || isPersonLivingOrRedacted(selectedPerson);
     const pageTitle =
       fanPerson && !isLiving
-        ? `${fanPerson.full_name} - ${KINLOOM_VOCABULARY.tree.fanPageTitleSuffix}`
+        ? `${fanPerson.full_name} — ${KINLOOM_VOCABULARY.tree.fanPageTitleSuffix}`
         : formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.fanPageTitleSuffix);
     return { isLiving, pageTitle };
   }
   const isLiving = isPersonLivingOrRedacted(selectedPerson) || isPersonLivingOrRedacted(activeAnchorPerson);
   const pageTitle =
     selectedPerson && !isLiving
-      ? `${selectedPerson.full_name} - ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`
+      ? `${selectedPerson.full_name} — ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`
       : formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.pageTitleSuffix);
   return { isLiving, pageTitle };
 }
@@ -200,7 +200,10 @@ function TreeMainContent({
       onPointerDown={interactions.handlePointerDown}
     >
       <h1 className={cx(canvasSurfaceStyles, 'canvas-sr-heading')}>
-        {formatTreeLabelWithSuffix(state.activeBranchLabel, KINLOOM_VOCABULARY.tree.pageTitleSuffix)}
+        {formatTreeLabelWithSuffix(
+          state.activeBranchLabel,
+          isFanSurface ? KINLOOM_VOCABULARY.tree.fanPageTitleSuffix : KINLOOM_VOCABULARY.tree.pageTitleSuffix
+        )}
       </h1>
 
       <TreeToolbar

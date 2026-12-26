@@ -3,6 +3,7 @@ import { findKinshipPath } from '@kinloom/core';
 import type React from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
+import { resolveDefaultFanFocalPerson } from '../../lib/tree/fanChartLayout.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { ShareInviteModal } from '../ShareInviteModal.js';
 import { formatKinshipShareSubject, type ShareContentKind } from '../shareHelpers.js';
@@ -100,24 +101,30 @@ export function resolveSharePageContext(
       key ? (peopleBySlug.get(key) ?? peopleById?.get(key)) : undefined;
     const anchorPerson = resolvePerson(anchorParam);
     const focusPerson = resolvePerson(focusParam);
+    const defaultFanPerson =
+      isFan && !anchorPerson && !focusPerson && bundle
+        ? resolveDefaultFanFocalPerson({ people: bundle.people, kinship: bundle.kinship })
+        : null;
+    const fanPerson = anchorPerson ?? focusPerson ?? defaultFanPerson;
     const isLiving = Boolean(
       anchorPerson?.is_living ||
         focusPerson?.is_living ||
+        (isFan && fanPerson?.is_living) ||
         (anchorPerson && isRedactedLivingPlaceholder(anchorPerson)) ||
-        (focusPerson && isRedactedLivingPlaceholder(focusPerson))
+        (focusPerson && isRedactedLivingPlaceholder(focusPerson)) ||
+        (isFan && fanPerson && isRedactedLivingPlaceholder(fanPerson))
     );
     if (isFan) {
-      const fanPerson = anchorPerson ?? focusPerson;
       const pageTitle =
         !isLiving && fanPerson
-          ? `${fanPerson.full_name} - ${KINLOOM_VOCABULARY.tree.fanPageTitleSuffix}`
+          ? `${fanPerson.full_name} — ${KINLOOM_VOCABULARY.tree.fanPageTitleSuffix}`
           : KINLOOM_VOCABULARY.tree.fanPageTitleSuffix;
-      return { targetPath, pageTitle, shareKind: 'tree', isLiving };
+      return { targetPath, pageTitle, shareKind: 'fan', isLiving };
     }
     if (!isLiving && focusPerson) {
       return {
         targetPath,
-        pageTitle: `${focusPerson.full_name} - ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`,
+        pageTitle: `${focusPerson.full_name} — ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`,
         shareKind: 'tree',
         isLiving: false,
       };

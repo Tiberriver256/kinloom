@@ -155,6 +155,7 @@ export type ShareContentKind =
   | 'kinship'
   | 'map'
   | 'tree'
+  | 'fan'
   | 'book'
   | 'person'
   | 'place'
@@ -198,6 +199,11 @@ const SHARE_KIND_COPY: Readonly<Record<ShareContentKind, ShareKindCopySpec>> = {
     modalTitle: 'Share family tree',
     objectPhrase: 'this family tree',
     actionPhrase: 'explore this family tree',
+  },
+  fan: {
+    modalTitle: 'Share ancestor fan chart',
+    objectPhrase: 'this ancestor fan chart',
+    actionPhrase: 'explore this ancestor fan chart',
   },
   book: {
     modalTitle: 'Share family book',

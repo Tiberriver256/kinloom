@@ -11,6 +11,7 @@ import treeFocusStyles from '../components/tree/TreeFocusDrawer.module.css';
 import { DiagramNodeCard, SiblingToggleItem } from '../components/tree/TreeNodesLayer.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { KinloomApp } from '../KinloomApp.js';
 import * as accessibleNameMod from '../lib/accessibleName.js';
 import { buildArchivalTreeModel, EMPTY_DIAGRAM_LAYOUT } from '../lib/archivalTreeModel.js';
 import * as personPortraitMod from '../lib/personPortrait.js';
@@ -20,6 +21,7 @@ import * as vocabularyMod from '../lib/vocabulary.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { resolveTreeShareMetadata, TreePage } from './TreePage.js';
 import treePageStyles from './TreePage.module.css';
+import { TreeLoadingSkeleton } from './tree/TreeLoadingSkeleton.js';
 import { TreeZoomControls } from './tree/TreeZoomControls.js';
 import {
   buildNextTreeSearchParams,
@@ -1955,7 +1957,7 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
       })
     ).toEqual({
       isLiving: false,
-      pageTitle: 'Thomas Hale - Ancestor Fan Chart',
+      pageTitle: 'Thomas Hale — Ancestor Fan Chart',
     });
 
     const livingAnchorMeta = resolveTreeShareMetadata({
@@ -1991,7 +1993,7 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
       })
     ).toEqual({
       isLiving: false,
-      pageTitle: 'Thomas Hale - Family Tree',
+      pageTitle: 'Thomas Hale — Family Tree',
     });
 
     // Empty branch label does not produce a leading space
@@ -2020,5 +2022,101 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
       isLiving: false,
       pageTitle: 'Family Tree',
     });
+  });
+
+  it('uses Ancestor Fan Chart in document.title, h1, loading skeleton, and toolbar share dialog on fan routes while keeping Family Tree on diagram routes', async () => {
+    const bundle = buildTestBundle();
+
+    const mountRoute = async (route: string) => {
+      const container = document.createElement('div');
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <KinloomApp siteConfig={TEST_SITE_CONFIG} initialBundle={bundle} initialEntries={[route]} />
+        );
+      });
+      await vi.waitFor(() => {
+        expect(container.querySelector('main#main-content h1')).not.toBeNull();
+      });
+      return {
+        container,
+        unmount: () => {
+          act(() => {
+            root.unmount();
+          });
+          container.remove();
+        },
+      };
+    };
+
+    const fanSurface = await mountRoute('/tree?surface=fan&anchor=henry-hale');
+    try {
+      expect(document.title).toBe('Ancestor Fan Chart — Hale Historical Archive');
+      expect(fanSurface.container.querySelector('h1')?.textContent).toBe('Hale Ancestor Fan Chart');
+      const toolbarShareBtn = fanSurface.container.querySelector<HTMLButtonElement>('button.tree-share-btn');
+      expect(toolbarShareBtn).not.toBeNull();
+      await act(async () => {
+        toolbarShareBtn?.click();
+      });
+      await vi.waitFor(() => {
+        expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+      });
+      const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? '';
+      expect(dialogText).toContain('Share ancestor fan chart');
+      expect(dialogText).toContain('explore this ancestor fan chart');
+      expect(dialogText).toContain('Henry Hale — Ancestor Fan Chart');
+    } finally {
+      fanSurface.unmount();
+    }
+
+    const legacyFan = await mountRoute('/tree?view=fan');
+    try {
+      expect(document.title).toBe('Ancestor Fan Chart — Hale Historical Archive');
+      expect(legacyFan.container.querySelector('h1')?.textContent).toBe('Hale Ancestor Fan Chart');
+    } finally {
+      legacyFan.unmount();
+    }
+
+    const diagram = await mountRoute('/tree');
+    try {
+      expect(document.title).toBe('Family Tree — Hale Historical Archive');
+      expect(diagram.container.querySelector('h1')?.textContent).toBe('Hale Family Tree');
+    } finally {
+      diagram.unmount();
+    }
+
+    // Loading skeleton mirrors fan vs diagram h1
+    const skeletonContainer = document.createElement('div');
+    document.body.append(skeletonContainer);
+    const skeletonRoot = createRoot(skeletonContainer);
+    try {
+      act(() => {
+        skeletonRoot.render(
+          <MemoryRouter initialEntries={['/tree?surface=fan']}>
+            <ArchiveProvider siteConfig={TEST_SITE_CONFIG} initialBundle={bundle}>
+              <TreeLoadingSkeleton surface="fan" activeBranchLabel="Hale" />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      expect(skeletonContainer.querySelector('h1')?.textContent).toBe('Hale Ancestor Fan Chart');
+
+      act(() => {
+        skeletonRoot.render(
+          <MemoryRouter initialEntries={['/tree']}>
+            <ArchiveProvider siteConfig={TEST_SITE_CONFIG} initialBundle={bundle}>
+              <TreeLoadingSkeleton surface="diagram" activeBranchLabel="Hale" />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      expect(skeletonContainer.querySelector('h1')?.textContent).toBe('Hale Family Tree');
+    } finally {
+      act(() => {
+        skeletonRoot.unmount();
+      });
+      skeletonContainer.remove();
+    }
   });
 });
