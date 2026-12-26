@@ -253,6 +253,9 @@ export function resolveFallbackNextPath(locationPath?: string): string {
   }
   try {
     const parsed = new URL(locationPath, 'https://kinloom.local');
+    if (parsed.origin !== 'https://kinloom.local') {
+      return '/';
+    }
     return stripAuthErrorParams(parsed.pathname, parsed.search);
   } catch {
     return '/';

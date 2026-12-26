@@ -359,5 +359,7 @@ describe('privateArchiveGateHelpers', () => {
     expect(resolveFallbackNextPath('/person/arthur-alder?og=v1.sig123&auth_error=expired')).toBe(
       '/person/arthur-alder?og=v1.sig123'
     );
+    expect(resolveFallbackNextPath('https://evil.example/person/arthur-alder')).toBe('/');
+    expect(resolveFallbackNextPath('//evil.example/person/arthur-alder')).toBe('/');
   });
 });

@@ -294,7 +294,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             </div>
           )}
 
-          {siteConfig.site.description && (
+          {siteConfig.site.description && !display.destinationPreview && (
             <p className={cx(wikiAuthStyles, 'private-archive-gate-desc')}>{siteConfig.site.description}</p>
           )}
 

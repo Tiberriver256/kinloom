@@ -5,6 +5,9 @@ import {
   type InvitePreviewDestination,
   type InvitePreviewDestinationKind,
   type KinloomSiteConfig,
+  LIGHTBOX_CALLOUT_QUERY_PARAM,
+  LIGHTBOX_ITEM_QUERY_PARAM,
+  parseReadingDocumentPathSegment,
   resolveBrandSpec,
   resolveRouteOgMetadata,
   scrubLivingNames,
@@ -312,6 +315,129 @@ function stripOgSiteTitleSuffix(ogTitle: string, siteTitle: string): string {
   return trimmedTitle;
 }
 
+function decodeSafeMediaSegment(raw: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  const trimmed = decoded.trim();
+  if (
+    !trimmed ||
+    trimmed.length > 128 ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#')
+  ) {
+    return null;
+  }
+  const sanitized = sanitizeOgQueryValue(trimmed);
+  return sanitized === trimmed ? sanitized : null;
+}
+
+/**
+ * Pre-verifies the `?og=` HMAC for expensive canonical-ID routes (`/media/:id`,
+ * `/evidence?item=`, `/evidence?read=`, and `/evidence/:sourceId`) before calling
+ * `resolveOgPreviewTargetForPath` so unauthenticated callers with a syntactically valid
+ * junk key cannot trigger full D1 scans, living-name compilation, or asset fetches.
+ */
+async function preVerifyExpensiveOgPreviewRoute(params: {
+  readonly pathname: string;
+  readonly searchParams: URLSearchParams;
+  readonly key: string;
+  readonly sessionSecret: string;
+  readonly previousSessionSecret?: string | undefined;
+}): Promise<boolean> {
+  const { pathname, searchParams, key, sessionSecret, previousSessionSecret } = params;
+  const normalizedPathname = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  const segments = normalizedPathname.startsWith('/')
+    ? normalizedPathname.slice(1).split('/')
+    : normalizedPathname.split('/');
+
+  if (segments.length === 2 && segments[0] === 'media' && segments[1]) {
+    const mediaId = decodeSafeMediaSegment(segments[1]);
+    if (!mediaId) {
+      return false;
+    }
+    const callout = sanitizeOgQueryValue(searchParams.get(LIGHTBOX_CALLOUT_QUERY_PARAM));
+    return verifyOgPreviewKey({
+      key,
+      target: {
+        kind: 'media',
+        id: mediaId,
+        ...(callout ? { callout } : {}),
+      },
+      sessionSecret,
+      previousSessionSecret,
+    });
+  }
+
+  if (normalizedPathname === '/evidence') {
+    const itemParam = sanitizeOgQueryValue(searchParams.get(LIGHTBOX_ITEM_QUERY_PARAM));
+    if (itemParam) {
+      const callout = sanitizeOgQueryValue(searchParams.get(LIGHTBOX_CALLOUT_QUERY_PARAM));
+      return verifyOgPreviewKey({
+        key,
+        target: {
+          kind: 'media',
+          id: itemParam,
+          ...(callout ? { callout } : {}),
+        },
+        sessionSecret,
+        previousSessionSecret,
+      });
+    }
+
+    const rawRead = searchParams.get('read');
+    if (rawRead !== null && rawRead.trim().length > 0) {
+      const readId = sanitizeOgReadingSourceId(rawRead);
+      const rawPage = searchParams.get('page');
+      const hasRawPage = rawPage !== null && rawPage.trim().length > 0;
+      const requestedPage = hasRawPage ? sanitizeOgReadingPage(rawPage) : undefined;
+      if (!readId || (hasRawPage && requestedPage === undefined)) {
+        return false;
+      }
+      return verifyOgPreviewKey({
+        key,
+        target: {
+          kind: 'evidence',
+          read: readId,
+          ...(requestedPage !== undefined ? { page: requestedPage } : {}),
+        },
+        sessionSecret,
+        previousSessionSecret,
+      });
+    }
+  }
+
+  if (segments.length === 2 && segments[0] === 'evidence' && segments[1]) {
+    const sourceId = parseReadingDocumentPathSegment(normalizedPathname);
+    const readId = sourceId ? sanitizeOgReadingSourceId(sourceId) : undefined;
+    const rawPage = searchParams.get('page');
+    const hasRawPage = rawPage !== null && rawPage.trim().length > 0;
+    const requestedPage = hasRawPage ? sanitizeOgReadingPage(rawPage) : undefined;
+    if (!readId || (hasRawPage && requestedPage === undefined)) {
+      return false;
+    }
+    return verifyOgPreviewKey({
+      key,
+      target: {
+        kind: 'evidence',
+        read: readId,
+        ...(requestedPage !== undefined ? { page: requestedPage } : {}),
+      },
+      sessionSecret,
+      previousSessionSecret,
+    });
+  }
+
+  return true;
+}
+
 /**
  * Read-only, zero-oracle `GET /api/og/preview` endpoint for signed-out `PrivateArchiveGate`
  * direct private links carrying a verified `?og=` preview key.
@@ -365,6 +491,17 @@ export function createOgPreviewRouteHandler(deps: OgPreviewRouteHandlerDeps): Ht
       const ogPathname = rawPathname.startsWith('/story/')
         ? `/stories/${rawPathname.slice('/story/'.length)}`
         : rawPathname;
+
+      const preVerified = await preVerifyExpensiveOgPreviewRoute({
+        pathname: ogPathname,
+        searchParams: targetUrl.searchParams,
+        key: rawKey,
+        sessionSecret,
+        previousSessionSecret,
+      });
+      if (!preVerified) {
+        return emptyResponse();
+      }
 
       const resolved = await resolveOgPreviewTargetForPath({
         pathname: ogPathname,
@@ -438,16 +575,11 @@ export function createOgPreviewRouteHandler(deps: OgPreviewRouteHandlerDeps): Ht
 
       const description = metadata.description.trim() || undefined;
 
-      if (resolved.place && entityStore.getEntitiesBatch && entityStore.getLivingPersonIds) {
-        const livingPattern = await compileLivingNamePatternFromStore(
-          {
-            getEntity: entityStore.getEntity.bind(entityStore),
-            getEntitiesBatch: entityStore.getEntitiesBatch.bind(entityStore),
-            getLivingPersonIds: entityStore.getLivingPersonIds.bind(entityStore),
-          },
-          siteConfig,
-          referenceYear
-        );
+      if (resolved.place) {
+        if (typeof entityStore.getLivingPersonIds !== 'function') {
+          return emptyResponse();
+        }
+        const livingPattern = await compileLivingNamePatternFromStore(entityStore, siteConfig, referenceYear);
         if (
           livingPattern &&
           (scrubLivingNames(title, livingPattern) !== title ||

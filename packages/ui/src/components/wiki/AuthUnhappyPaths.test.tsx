@@ -1881,6 +1881,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(previewBox?.textContent).toContain('Arthur Alder (1898–1974)');
     expect(previewBox?.textContent).toContain('Shipwright in Portland, Oregon.');
     expect(rendered.container.textContent).toContain("Sign in to view this family member's page");
+    expect(rendered.container.querySelector('[class*="private-archive-gate-desc"]')).toBeNull();
     expect(rendered.container.querySelector('form')).not.toBeNull();
 
     // SPA navigation to a living/invalid ?og= link clears the preview card with no error banner
@@ -1893,6 +1894,9 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     );
     expect(rendered.container.querySelector('[role="alert"]')).toBeNull();
     expect(rendered.container.textContent).toContain("Sign in to view this family member's page");
+    if (siteConfig.site.description) {
+      expect(rendered.container.querySelector('[class*="private-archive-gate-desc"]')).not.toBeNull();
+    }
     rendered.unmount();
 
     // Network failure from previewOgDestination fails closed with no preview card and no error banner
