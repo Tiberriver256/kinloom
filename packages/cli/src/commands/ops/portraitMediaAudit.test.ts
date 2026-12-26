@@ -299,6 +299,15 @@ describe('classifyNonPersonMediaSubject false-positive resistance and detection'
       token: 'cemetery-lawn',
     });
 
+    // Studio cabinet-card portrait whose photographer imprint mentions Main Street is a real portrait.
+    expect(
+      classifyNonPersonMediaSubject({
+        file: '/media/photos/eliza-smith-portrait-c1891.jpg',
+        caption: 'Eliza Smith at about age three, cropped from a studio cabinet card made at 120 Main Street',
+        includeHeadstones: true,
+      })
+    ).toBeNull();
+
     // Explicit inanimate subject cue overrides generic words.
     expect(
       classifyNonPersonMediaSubject({

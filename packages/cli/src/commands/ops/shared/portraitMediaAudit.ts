@@ -126,7 +126,7 @@ const INANIMATE_SUBJECT_CUE_RE =
   /\b(?:(?:exterior|interior|front|facade|aerial|street|panoramic|historic)\s+view\s+of|exterior\s+of|interior\s+of|facade\s+of|lobby\s+of|close[- ]up\s+of|photograph\s+of\s+(?:the\s+|a\s+|an\s+)?(?:historic\s+|old\s+|bronze\s+|brass\s+|stone\s+|brick\s+|wooden\s+)?(?:church|meeting\s*house|meetinghouse|courthouse|depot|station|hotel|river|dike|dyke|building|homestead|medallion|watch\s+fob|fob|star|bible|cemetery|headstone|gravestone|monument)|(?:built|erected|constructed)\s+(?:in\s+)?\d{4})\b/i;
 
 const PERSON_PORTRAIT_CUE_RE =
-  /\b(?:(?:studio|outdoor|formal|candid|family|group|wedding|graduation|military|daguerreotype|tintype|ambrotype|cabinet[- ]card|school|childhood|youth|senior|bridal|obituary|obit)\s+(?:portrait|photo(?:graph)?|snapshot|picture)|portrait\s+(?:of|from)|headshot(?:\s+(?:of|from))?|likeness\s+of|family\s+gathering)\b/i;
+  /\b(?:(?:studio|outdoor|formal|candid|family|group|wedding|graduation|military|daguerreotype|tintype|ambrotype|cabinet[- ]card|school|childhood|youth|senior|bridal|obituary|obit)\s+(?:portrait|photo(?:graph)?|snapshot|picture)|(?:studio\s+)?cabinet[- ]card|carte\s+de\s+visite|daguerreotype|tintype|ambrotype|portrait\s+(?:of|from)|headshot(?:\s+(?:of|from))?|likeness\s+of|family\s+gathering)\b/i;
 
 const PERSON_POSE_OR_ATTIRE_CUE_RE =
   /\b(?:seated|standing\s+(?:in\s+front|outside|beside|by|next|with|on|near|at|holding|wearing)|posing|posed|smiling|wearing|dressed\s+in|holding\s+(?:a|an|her|his|their))\b/i;
