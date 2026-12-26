@@ -228,8 +228,8 @@
 
 @media (max-width: 768px) {
   .jump-strip-wrap {
-    margin: 0 -16px 0;
-    margin-inline: -16px;
+    margin: 0 calc(-1 * var(--directory-inline-bleed, 16px)) 0;
+    margin-inline: calc(-1 * var(--directory-inline-bleed, 16px));
     padding: 0;
     padding-inline: 0;
   }
