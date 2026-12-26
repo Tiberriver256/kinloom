@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   buildGuestPreviewUrl,
   deriveGateDisplayState,
+  extractOgPreviewRequest,
   formatGuestPassCaption,
   resolveDestinationPreviewDisplay,
+  resolveFallbackNextPath,
   resolveGateLeadCopy,
   resolveGuestEntryButtonLabel,
   resolveInviteRouteContext,
@@ -323,5 +325,39 @@ describe('privateArchiveGateHelpers', () => {
         },
       })
     ).toBeNull();
+
+    // Direct ?og= preview displays when !isActiveInvite and ogDestination is supplied
+    expect(
+      resolveDestinationPreviewDisplay(false, null, {
+        kind: 'person',
+        title: 'Arthur Alder (1898–1974)',
+        description: 'Shipwright in Portland, Oregon.',
+        imageUrl: '/og/person/per_arthur.png?og=v1.sig123',
+      })
+    ).toEqual({
+      kindLabel: 'Family Member',
+      title: 'Arthur Alder (1898–1974)',
+      description: 'Shipwright in Portland, Oregon.',
+      imageUrl: '/og/person/per_arthur.png?og=v1.sig123',
+    });
+  });
+
+  it('extracts clean target path and ?og= key in extractOgPreviewRequest and strips auth errors in resolveFallbackNextPath', () => {
+    expect(extractOgPreviewRequest('/person/arthur-alder?og=v1.sig123')).toEqual({
+      path: '/person/arthur-alder',
+      og: 'v1.sig123',
+    });
+    expect(extractOgPreviewRequest('/tree?focus=arthur-alder&og=v1.sig123&auth_error=expired')).toEqual({
+      path: '/tree?focus=arthur-alder',
+      og: 'v1.sig123',
+    });
+    expect(extractOgPreviewRequest('/person/arthur-alder')).toBeNull();
+    expect(extractOgPreviewRequest('/?og=v1.sig123')).toBeNull();
+    expect(extractOgPreviewRequest('https://evil.example/person/arthur-alder?og=v1.sig123')).toBeNull();
+    expect(extractOgPreviewRequest('/invite/tok_123?og=v1.sig123')).toBeNull();
+
+    expect(resolveFallbackNextPath('/person/arthur-alder?og=v1.sig123&auth_error=expired')).toBe(
+      '/person/arthur-alder?og=v1.sig123'
+    );
   });
 });

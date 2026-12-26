@@ -1,13 +1,20 @@
-import type { ArchiveDataSource, InvitePreviewDestinationKind, InvitePreviewResponse } from '@kinloom/core';
+import type {
+  ArchiveDataSource,
+  InvitePreviewDestination,
+  InvitePreviewDestinationKind,
+  InvitePreviewResponse,
+} from '@kinloom/core';
 import { useCallback, useEffect, useState } from 'react';
 import {
   type AuthFeedback,
   formatInviteExpiryDate,
+  getCleanNextPath,
   parseInviteRoutePath,
   readSafeNextQueryParam,
   resolveAuthFeedback,
   resolveClientAuthError,
   sanitizeUiNextPath,
+  stripAuthErrorParams,
 } from './authErrorCopy.js';
 
 export function defaultStartGuestPreview(url: string): void {
@@ -240,22 +247,67 @@ function isSafeRelativeOgImageUrl(url: string): boolean {
   return !segments.some((segment) => segment === '.' || segment === '..');
 }
 
-export function resolveDestinationPreviewDisplay(
-  isActiveInvite: boolean,
-  invitePreview: InvitePreviewResponse | null
-): GateDestinationPreviewDisplay | null {
-  if (!isActiveInvite || !invitePreview?.destination) {
+export function resolveFallbackNextPath(locationPath?: string): string {
+  if (locationPath === undefined) {
+    return getCleanNextPath();
+  }
+  try {
+    const parsed = new URL(locationPath, 'https://kinloom.local');
+    return stripAuthErrorParams(parsed.pathname, parsed.search);
+  } catch {
+    return '/';
+  }
+}
+
+export function extractOgPreviewRequest(
+  rawPath: string | null | undefined
+): { readonly path: string; readonly og: string } | null {
+  if (!rawPath) {
     return null;
   }
-  const title = invitePreview.destination.title.trim();
+  const trimmed = rawPath.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed, 'https://kinloom.local');
+  } catch {
+    return null;
+  }
+  if (parsed.origin !== 'https://kinloom.local') {
+    return null;
+  }
+  const og = parsed.searchParams.get('og')?.trim() ?? '';
+  if (!og) {
+    return null;
+  }
+  parsed.searchParams.delete('og');
+  const cleanPath = sanitizeUiNextPath(`${parsed.pathname}${parsed.search}`);
+  if (cleanPath === '/') {
+    return null;
+  }
+  return { path: cleanPath, og };
+}
+
+export function resolveDestinationPreviewDisplay(
+  isActiveInvite: boolean,
+  invitePreview: InvitePreviewResponse | null,
+  ogDestination?: InvitePreviewDestination | null
+): GateDestinationPreviewDisplay | null {
+  const destination = isActiveInvite ? invitePreview?.destination : ogDestination;
+  if (!destination) {
+    return null;
+  }
+  const title = destination.title.trim();
   if (!title) {
     return null;
   }
-  const description = invitePreview.destination.description?.trim() || undefined;
-  const rawImageUrl = invitePreview.destination.imageUrl?.trim();
+  const description = destination.description?.trim() || undefined;
+  const rawImageUrl = destination.imageUrl?.trim();
   const imageUrl = rawImageUrl && isSafeRelativeOgImageUrl(rawImageUrl) ? rawImageUrl : undefined;
   return {
-    kindLabel: DESTINATION_KIND_LABELS[invitePreview.destination.kind],
+    kindLabel: DESTINATION_KIND_LABELS[destination.kind],
     title,
     ...(description ? { description } : {}),
     ...(imageUrl ? { imageUrl } : {}),
@@ -304,6 +356,7 @@ export function deriveGateDisplayState(params: {
   readonly inviteLoading: boolean;
   readonly invitePreview: InvitePreviewResponse | null;
   readonly invitePreviewError?: unknown;
+  readonly ogDestination?: InvitePreviewDestination | null | undefined;
   readonly siteTitle: string;
   readonly resolvedNextPath: string | undefined;
   readonly fallbackNextPath: string | undefined;
@@ -315,6 +368,7 @@ export function deriveGateDisplayState(params: {
     inviteLoading,
     invitePreview,
     invitePreviewError,
+    ogDestination,
     siteTitle,
     resolvedNextPath,
     fallbackNextPath,
@@ -346,7 +400,7 @@ export function deriveGateDisplayState(params: {
     inviteNotice,
     leadCopy,
     inviterBadgeText: formatInviterBadgeText(isActiveInvite, invitePreview?.label),
-    destinationPreview: resolveDestinationPreviewDisplay(isActiveInvite, invitePreview),
+    destinationPreview: resolveDestinationPreviewDisplay(isActiveInvite, invitePreview, ogDestination),
     guestButtonLabel: resolveGuestEntryButtonLabel(resolvedNextPath),
     guestCaption: formatGuestPassCaption(isActiveInvite, invitePreview?.expires_at),
     cardAriaLabel: isActiveInvite ? `Invitation to ${siteTitle}` : `Sign in to ${siteTitle}`,
@@ -432,4 +486,44 @@ export function useInvitePreview(
   }, [resolvedInviteToken, resolvedNextPath, dataSource, retryCount]);
 
   return { invitePreview, invitePreviewError, inviteLoading, retryInvitePreview };
+}
+
+export function useOgDestinationPreview(
+  resolvedInviteToken: string | null,
+  rawTargetPath: string | null | undefined,
+  dataSource: ArchiveDataSource
+): InvitePreviewDestination | null {
+  const [ogDestination, setOgDestination] = useState<InvitePreviewDestination | null>(null);
+  const ogRequest = resolvedInviteToken ? null : extractOgPreviewRequest(rawTargetPath);
+  const targetPath = ogRequest?.path ?? null;
+  const ogKey = ogRequest?.og ?? null;
+
+  useEffect(() => {
+    if (!targetPath || !ogKey || !dataSource.previewOgDestination) {
+      setOgDestination(null);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setOgDestination(null);
+
+    dataSource
+      .previewOgDestination({ path: targetPath, og: ogKey }, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setOgDestination(res.destination ?? null);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setOgDestination(null);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [targetPath, ogKey, dataSource]);
+
+  return ogDestination;
 }

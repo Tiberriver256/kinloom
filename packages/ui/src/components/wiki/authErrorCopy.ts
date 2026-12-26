@@ -152,10 +152,13 @@ export function parseInviteInput(raw: string): ParsedInviteInput {
       };
     }
 
+    const safeNext = readSafeNextQueryParam(parsed.search) ?? '/';
+    const basePath = `/invite/${encodeURIComponent(decoded)}`;
+
     return {
       ok: true,
       token: decoded,
-      path: `/invite/${encodeURIComponent(decoded)}`,
+      path: safeNext !== '/' ? `${basePath}?next=${encodeURIComponent(safeNext)}` : basePath,
     };
   }
 

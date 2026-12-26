@@ -44,6 +44,7 @@ import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
 import {
   createDynamicOgRouteHandler,
   createOgPreviewKeyRouteHandler,
+  createOgPreviewRouteHandler,
   createPublicSiteOgRouteHandler,
 } from './routes/ogRoutes.js';
 import { createPodcastRouteHandler } from './routes/podcastRoutes.js';
@@ -296,6 +297,13 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     createOgPreviewKeyRouteHandler({
       ...ogBaseDeps,
       sessionSecret: config.sessionSecret,
+      plugins,
+      ports: config.ports,
+    }),
+    createOgPreviewRouteHandler({
+      ...ogBaseDeps,
+      sessionSecret: config.sessionSecret,
+      previousSessionSecret: config.previousSessionSecret,
       plugins,
       ports: config.ports,
     }),

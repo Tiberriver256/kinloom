@@ -6,14 +6,16 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KinloomFooter, KinloomMark } from '../KinloomFooter.js';
 import { AuthSignInFlow } from './AuthSignInFlow.js';
-import { type AuthUrlError, consumeAuthErrorFromWindow, getCleanNextPath } from './authErrorCopy.js';
+import { type AuthUrlError, consumeAuthErrorFromWindow } from './authErrorCopy.js';
 import {
   buildGuestPreviewUrl,
   defaultStartGuestPreview,
   deriveGateDisplayState,
   type GateDestinationPreviewDisplay,
+  resolveFallbackNextPath,
   resolveInviteRouteContext,
   useInvitePreview,
+  useOgDestinationPreview,
 } from './privateArchiveGateHelpers.js';
 import wikiAuthStyles from './WikiAuth.module.css';
 import wikiChromeStyles from './WikiChrome.module.css';
@@ -23,6 +25,7 @@ export interface PrivateArchiveGateProps {
   onNavigateToInvite?: (invitePath: string) => void;
   inviteToken?: string | undefined;
   inviteNextPath?: string | undefined;
+  locationPath?: string | undefined;
   onStartGuestPreview?: ((guestPreviewUrl: string) => void) | undefined;
 }
 
@@ -183,7 +186,16 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
 
   return (
     <>
-      <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>{leadCopy}</p>
+      {destinationPreview && (
+        <GateDestinationPreviewCard
+          destinationPreview={destinationPreview}
+          leadCopy={leadCopy}
+          baseUrl={baseUrl}
+        />
+      )}
+      {(!destinationPreview || Boolean(destinationPreview.description)) && (
+        <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>{leadCopy}</p>
+      )}
 
       <AuthSignInFlow
         initialUrlError={urlError}
@@ -205,15 +217,22 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   onNavigateToInvite,
   inviteToken,
   inviteNextPath,
+  locationPath,
   onStartGuestPreview = defaultStartGuestPreview,
 }) => {
   const { siteConfig, baseUrl, authProviders, dataSource } = useArchiveData();
   const [urlError, setUrlError] = useState<AuthUrlError | null>(null);
   const { resolvedInviteToken, resolvedNextPath } = resolveInviteRouteContext(inviteToken, inviteNextPath);
+  const fallbackNextPath = resolveFallbackNextPath(locationPath);
   const { invitePreview, invitePreviewError, inviteLoading, retryInvitePreview } = useInvitePreview(
     resolvedInviteToken,
     dataSource,
     resolvedNextPath
+  );
+  const ogDestination = useOgDestinationPreview(
+    resolvedInviteToken,
+    resolvedNextPath ?? fallbackNextPath,
+    dataSource
   );
 
   useEffect(() => {
@@ -231,9 +250,10 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     inviteLoading,
     invitePreview,
     invitePreviewError,
+    ogDestination,
     siteTitle: siteConfig.site.title,
     resolvedNextPath,
-    fallbackNextPath: getCleanNextPath(),
+    fallbackNextPath,
     canSignInWithGoogle,
     hasMagicLink: authProviders.magicLink,
   });
