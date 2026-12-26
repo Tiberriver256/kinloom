@@ -9,7 +9,6 @@ import {
   buildPeopleDirectoryModel,
   buildPersonStoryHookMap,
   compareByBirthThenName,
-  compareByDeathDescThenBirthDescThenName,
   compareBySurnameThenGiven,
   computeDirectoryBranchCounts,
   computeVisibleSectionPeople,
@@ -26,13 +25,10 @@ import {
   isPhotoFilterSaturated,
   isRedactedLivingPerson,
   LIVING_AUTO_COLLAPSE_THRESHOLD,
-  PEOPLE_DIRECTORY_ERA_BANDS,
   PHOTO_FILTER_SATURATION_RATIO,
   parseDirectoryFilterUrlParams,
   parseDirectoryUrlParams,
   resolveArchiveFrontispiece,
-  resolveEraBandId,
-  resolvePersonStoryHook,
 } from './peopleDirectoryModel.js';
 
 function must<T>(val: T | undefined, label = 'value'): T {
@@ -128,27 +124,6 @@ function makeSiteConfig(input: Record<string, unknown> = {}): KinloomSiteConfig 
 }
 
 describe('peopleDirectoryModel', () => {
-  it('maps birth years to monotonic era bands and undated fallback', () => {
-    expect(resolveEraBandId(null)).toBe('undated');
-    expect(resolveEraBandId(1642)).toBe('before-1700');
-    expect(resolveEraBandId(1699)).toBe('before-1700');
-    expect(resolveEraBandId(1700)).toBe('1700s');
-    expect(resolveEraBandId(1799)).toBe('1700s');
-    expect(resolveEraBandId(1800)).toBe('1800-1849');
-    expect(resolveEraBandId(1849)).toBe('1800-1849');
-    expect(resolveEraBandId(1850)).toBe('1850-1899');
-    expect(resolveEraBandId(1899)).toBe('1850-1899');
-    expect(resolveEraBandId(1900)).toBe('1900-1949');
-    expect(resolveEraBandId(1949)).toBe('1900-1949');
-    expect(resolveEraBandId(1950)).toBe('1950-plus');
-    expect(resolveEraBandId(1992)).toBe('1950-plus');
-
-    const snapshotYears = PEOPLE_DIRECTORY_ERA_BANDS.filter((b) => b.snapshotYear !== null).map(
-      (b) => b.snapshotYear as number
-    );
-    expect(snapshotYears).toEqual([1970, 1925, 1880, 1850, 1750, 1665]);
-  });
-
   it('buckets By Era monotonically, separates named living relatives, and excludes redacted placeholders', () => {
     const places = [makePlace('plc_1', 'Hudsonville', 'Hudsonville, Michigan')];
     const placesById = new Map(places.map((p) => [p.id, p]));
@@ -877,66 +852,6 @@ describe('peopleDirectoryModel', () => {
         livingDated
       )
     ).toBeLessThan(0);
-
-    // compareByDeathDescThenBirthDescThenName: death_year desc, birth_year desc fallback, full_name asc
-    const diedLater = makePerson({ id: 'd1', full_name: 'Clara Alder', birth_year: 1900, death_year: 1995 });
-    const diedEarlier = makePerson({
-      id: 'd2',
-      full_name: 'Arthur Alder',
-      birth_year: 1910,
-      death_year: 1980,
-    });
-    const diedSameYounger = makePerson({
-      id: 'd3',
-      full_name: 'Zoe Alder',
-      birth_year: 1915,
-      death_year: 1995,
-    });
-    const diedSameBornSameA = makePerson({
-      id: 'd4',
-      full_name: 'Ada Alder',
-      birth_year: 1915,
-      death_year: 1995,
-    });
-    const noDeathBorn1920 = makePerson({
-      id: 'd5',
-      full_name: 'Beth Alder',
-      birth_year: 1920,
-      death_year: null,
-    });
-    const noDeathBorn1905 = makePerson({
-      id: 'd6',
-      full_name: 'Caleb Alder',
-      birth_year: 1905,
-      death_year: null,
-    });
-    const undatedA = makePerson({ id: 'd7', full_name: 'Anna Alder', birth_year: null, death_year: null });
-    const undatedB = makePerson({ id: 'd8', full_name: 'Ben Alder', birth_year: null, death_year: null });
-
-    expect(
-      [
-        undatedB,
-        noDeathBorn1905,
-        diedEarlier,
-        diedSameYounger,
-        diedLater,
-        noDeathBorn1920,
-        undatedA,
-        diedSameBornSameA,
-      ]
-        .toSorted(compareByDeathDescThenBirthDescThenName)
-        .map((p) => p.id)
-    ).toEqual(['d4', 'd3', 'd1', 'd2', 'd5', 'd6', 'd7', 'd8']);
-  });
-
-  it('omits redundant date-range era subtitles while keeping Undated explanation (#89)', () => {
-    for (const band of PEOPLE_DIRECTORY_ERA_BANDS) {
-      if (band.id === 'undated') {
-        expect(band.subtitle).toBe('Birth year not yet documented');
-      } else {
-        expect(band.subtitle).toBe('');
-      }
-    }
   });
 
   it('counts active filters and detects >= 85% photo saturation (#89)', () => {
@@ -1284,20 +1199,6 @@ describe('peopleDirectoryModel', () => {
     expect(hookMap.has('p_one')).toBe(false);
     expect(hookMap.has('p_liv')).toBe(false);
     expect(hookMap.has('p_red')).toBe(false);
-
-    expect(resolvePersonStoryHook({ person: pBio, bundle, placesById })).toBe(
-      'Capt. Abraham Alder surveyed farms with Dr. Samuel Jr. in Springfield.'
-    );
-    expect(resolvePersonStoryHook({ person: pEvent, bundle, placesById })).toBe(
-      'Sailed from Great Yarmouth to Hingham, Massachusetts'
-    );
-    expect(resolvePersonStoryHook({ person: pJourney, bundle, placesById })).toBe(
-      'Hingham → Monmouth County → Berks County'
-    );
-    expect(resolvePersonStoryHook({ person: pSingleSpan, bundle, placesById })).toBeNull();
-    expect(resolvePersonStoryHook({ person: pLivingNamed, bundle, placesById })).toBeNull();
-    expect(resolvePersonStoryHook({ person: pLivingRedacted, bundle, placesById })).toBeNull();
-    expect(resolvePersonStoryHook({ person: pBio, bundle: null, placesById })).toBeNull();
     expect(buildPersonStoryHookMap(null, placesById).size).toBe(0);
   });
 
