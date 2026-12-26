@@ -15,6 +15,7 @@ import {
   loadLivingLinkedMediaKeySet as reexportedLoadLivingLinkedMediaKeySet,
   resolveBookCoverVignetteDataUri,
   resolvePersonPortraitVignetteDataUri,
+  resolvePodcastArtworkVignetteDataUri,
   resolveReadingScanVignetteDataUri,
   resolveStoryVignetteDataUri,
 } from './routes/og/ogVignettePrivacy.js';
@@ -486,6 +487,149 @@ describe('ogLivingMediaPrivacy', () => {
       });
       expect(bookCoverCheck).toHaveBeenCalledWith('/books/cover.png');
       expect(bookCoverResult).toBeUndefined();
+    });
+  });
+
+  describe('resolvePodcastArtworkVignetteDataUri', () => {
+    it('returns undefined when artworkMediaKey is missing, invalid, or mediaStore is absent', async () => {
+      const mediaStore = makeMediaStore({ '/media/podcast-art.png': TINY_PNG });
+      const repo: OgEntityStore = {
+        getEntity: async () => null,
+        isMediaUrlLinkedToLiving: async () => false,
+      };
+
+      expect(
+        await resolvePodcastArtworkVignetteDataUri({
+          artworkMediaKey: null,
+          repository: repo,
+          mediaStore,
+        })
+      ).toBeUndefined();
+      expect(
+        await resolvePodcastArtworkVignetteDataUri({
+          artworkMediaKey: 'podcast-art.png',
+          repository: repo,
+        })
+      ).toBeUndefined();
+      expect(
+        await resolvePodcastArtworkVignetteDataUri({
+          artworkMediaKey: 'https://external.example.com/art.png',
+          repository: repo,
+          mediaStore,
+        })
+      ).toBeUndefined();
+    });
+
+    it('uses tier 1 isMediaUrlLinkedToLiving without calling getLivingPersonIds', async () => {
+      const mediaStore = makeMediaStore({
+        '/media/podcast-safe.png': TINY_PNG,
+        '/media/podcast-blocked.png': TINY_PNG,
+      });
+      const getLivingPersonIds = vi.fn(async () => new Set(['per_liv']));
+      const isMediaUrlLinkedToLiving = vi.fn(async (url: string) => url.includes('blocked'));
+      const repo: OgEntityStore = {
+        getEntity: async () => null,
+        getLivingPersonIds,
+        isMediaUrlLinkedToLiving,
+      };
+
+      const safe = await resolvePodcastArtworkVignetteDataUri({
+        artworkMediaKey: 'podcast-safe.png',
+        repository: repo,
+        mediaStore,
+      });
+      expect(safe).toContain('data:image/png;base64,');
+      expect(isMediaUrlLinkedToLiving).toHaveBeenCalledWith('/media/podcast-safe.png');
+
+      const blocked = await resolvePodcastArtworkVignetteDataUri({
+        artworkMediaKey: 'podcast-blocked.png',
+        repository: repo,
+        mediaStore,
+      });
+      expect(blocked).toBeUndefined();
+      expect(isMediaUrlLinkedToLiving).toHaveBeenCalledWith('/media/podcast-blocked.png');
+      expect(getLivingPersonIds).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when isMediaUrlLinkedToLiving and getLivingPersonIds are both absent', async () => {
+      const mediaStore = makeMediaStore({ '/media/podcast-art.png': TINY_PNG });
+      const result = await resolvePodcastArtworkVignetteDataUri({
+        artworkMediaKey: 'podcast-art.png',
+        repository: { getEntity: async () => null },
+        mediaStore,
+      });
+      expect(result).toBeUndefined();
+    });
+
+    it('resolves safe artwork when getLivingPersonIds returns an empty set', async () => {
+      const mediaStore = makeMediaStore({ '/media/podcast-art.png': TINY_PNG });
+      const result = await resolvePodcastArtworkVignetteDataUri({
+        artworkMediaKey: 'podcast-art.png',
+        repository: {
+          getEntity: async () => null,
+          getLivingPersonIds: async () => new Set(),
+        },
+        mediaStore,
+      });
+      expect(result).toContain('data:image/png;base64,');
+    });
+
+    it('fails closed without scanning snapshot when livingIds is non-empty and isMediaUrlLinkedToLivingPerson is absent', async () => {
+      const mediaStore = makeMediaStore({ '/media/podcast-art.png': TINY_PNG });
+      const loadActiveSnapshot = vi.fn(async () => ({
+        head_revision_id: asRevisionId(1),
+        entities: [],
+        kinship: [],
+      }));
+      const loadActiveEntitiesByTypes = vi.fn(async () => ({
+        head_revision_id: asRevisionId(1),
+        entities: [],
+      }));
+
+      const result = await resolvePodcastArtworkVignetteDataUri({
+        artworkMediaKey: 'podcast-art.png',
+        repository: {
+          getEntity: async () => null,
+          getLivingPersonIds: async () => new Set(['per_liv']),
+          loadActiveSnapshot,
+          loadActiveEntitiesByTypes,
+        },
+        mediaStore,
+      });
+
+      expect(result).toBeUndefined();
+      expect(loadActiveSnapshot).not.toHaveBeenCalled();
+      expect(loadActiveEntitiesByTypes).not.toHaveBeenCalled();
+    });
+
+    it('uses tier 2 isMediaUrlLinkedToLivingPerson when livingIds is non-empty', async () => {
+      const mediaStore = makeMediaStore({
+        '/media/podcast-safe.png': TINY_PNG,
+        '/media/podcast-living.png': TINY_PNG,
+      });
+      const livingIds = new Set(['per_liv']);
+      const isMediaUrlLinkedToLivingPerson = vi.fn(async (url: string) => url.includes('living'));
+      const repo: OgEntityStore = {
+        getEntity: async () => null,
+        getLivingPersonIds: async () => livingIds,
+        isMediaUrlLinkedToLivingPerson,
+      };
+
+      const safe = await resolvePodcastArtworkVignetteDataUri({
+        artworkMediaKey: 'podcast-safe.png',
+        repository: repo,
+        mediaStore,
+      });
+      expect(safe).toContain('data:image/png;base64,');
+      expect(isMediaUrlLinkedToLivingPerson).toHaveBeenCalledWith('/media/podcast-safe.png', livingIds);
+
+      const blocked = await resolvePodcastArtworkVignetteDataUri({
+        artworkMediaKey: 'podcast-living.png',
+        repository: repo,
+        mediaStore,
+      });
+      expect(blocked).toBeUndefined();
+      expect(isMediaUrlLinkedToLivingPerson).toHaveBeenCalledWith('/media/podcast-living.png', livingIds);
     });
   });
 });

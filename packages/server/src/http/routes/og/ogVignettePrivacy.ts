@@ -291,3 +291,46 @@ export async function resolveBookCoverVignetteDataUri(params: {
   }
   return undefined;
 }
+
+/**
+ * Resolves a resvg-decodable podcast episode artwork vignette from `mediaStore`.
+ *
+ * Living-person privacy state (pre-filtered): fails closed when `repository.isMediaUrlLinkedToLiving`
+ * is absent and either `repository.getLivingPersonIds` is unavailable or `livingIds` is non-empty
+ * without `repository.isMediaUrlLinkedToLivingPerson` (never falling through to a snapshot scan).
+ */
+export async function resolvePodcastArtworkVignetteDataUri(params: {
+  artworkMediaKey: string | null | undefined;
+  repository: OgEntityStore;
+  mediaStore?: MediaStore | undefined;
+}): Promise<string | undefined> {
+  const { artworkMediaKey, repository, mediaStore } = params;
+  if (!artworkMediaKey || !mediaStore) {
+    return undefined;
+  }
+  const normalizedKeys = normalizeVignetteCandidateKeys(artworkMediaKey);
+  if (!normalizedKeys || normalizedKeys.length === 0) {
+    return undefined;
+  }
+
+  let livingIds: ReadonlySet<string> | null = null;
+  if (typeof repository.isMediaUrlLinkedToLiving !== 'function') {
+    if (typeof repository.getLivingPersonIds !== 'function') {
+      // Fail closed when living-person registry is unavailable
+      return undefined;
+    }
+    livingIds = await repository.getLivingPersonIds();
+    if (livingIds.size > 0 && typeof repository.isMediaUrlLinkedToLivingPerson !== 'function') {
+      // Fail closed when living people exist and we cannot verify media safety
+      return undefined;
+    }
+  }
+
+  const candidatePath = `/media/${artworkMediaKey}`;
+  const isLinkedToLiving = createLivingMediaUrlChecker(repository, livingIds);
+  if (await isLinkedToLiving(candidatePath, normalizedKeys)) {
+    return undefined;
+  }
+
+  return resolveFirstValidVignetteFromCandidates([normalizedKeys], mediaStore, MAX_OG_VIGNETTE_BYTES);
+}
