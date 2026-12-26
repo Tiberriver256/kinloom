@@ -229,8 +229,9 @@ async function buildPublicPwaRasterFallbackResponse(params: {
       }
     } else {
       const frames = await withBoundedTimeout(
-        Promise.all(
-          rasterSpec.sizes.map(async (size) => {
+        (async () => {
+          const rendered: Array<{ size: number; png: Uint8Array }> = [];
+          for (const size of rasterSpec.sizes) {
             const svg = renderIconSvg({
               size,
               variant: rasterSpec.variant,
@@ -242,13 +243,17 @@ async function buildPublicPwaRasterFallbackResponse(params: {
               width: size,
               height: size,
             });
-            return { size, png };
-          })
-        ),
+            if (!isValidPngBytes(png)) {
+              return null;
+            }
+            rendered.push({ size, png });
+          }
+          return rendered;
+        })(),
         timeoutMs,
         `PWA raster icon ${spec.path} rasterization`
       );
-      if (frames.some((frame) => !isValidPngBytes(frame.png))) {
+      if (!frames) {
         return null;
       }
       bytes = encodeIcoFromPngs(frames);

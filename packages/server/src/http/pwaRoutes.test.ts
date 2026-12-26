@@ -263,7 +263,15 @@ describe('unauthenticated private-mode PWA asset serving on createKinloomServer'
     };
 
     const pngHeader = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const requestedWidths: number[] = [];
     const rasterizeSvgToPng = vi.fn(async (_svg: string, opts?: { width?: number; height?: number }) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      requestedWidths.push(opts?.width ?? 0);
+      await Promise.resolve();
+      inFlight -= 1;
       const sizeMarker = (opts?.width ?? 0) & 0xff;
       return new Uint8Array([...pngHeader, sizeMarker]);
     });
@@ -315,11 +323,15 @@ describe('unauthenticated private-mode PWA asset serving on createKinloomServer'
     expect(rasterizeSvgToPng.mock.calls[0]?.[0]).toContain('#2F5245');
     expect(rasterizeSvgToPng.mock.calls[0]?.[0]).toContain('#1B2A41');
 
-    // /favicon.ico rasterizes 16, 32, and 48 frames and packs a valid multi-size ICO.
+    // /favicon.ico rasterizes 16, 32, and 48 frames sequentially and packs a valid multi-size ICO.
+    requestedWidths.length = 0;
+    maxInFlight = 0;
     const icoRes = await server.fetch(new Request(`${origin}/favicon.ico`));
     expect(icoRes.status).toBe(200);
     expect(icoRes.headers.get('content-type')).toBe('image/x-icon');
     expect(icoRes.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(maxInFlight).toBe(1);
+    expect(requestedWidths).toEqual([16, 32, 48]);
     const icoBytes = new Uint8Array(await icoRes.arrayBuffer());
     const icoView = new DataView(icoBytes.buffer, icoBytes.byteOffset, icoBytes.byteLength);
     expect(icoView.getUint16(0, true)).toBe(0);

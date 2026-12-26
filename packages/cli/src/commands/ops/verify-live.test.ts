@@ -1025,6 +1025,107 @@ theme:
     );
   });
 
+  it('preserves subpath baseUrl for default icons and validates SVG manifest icon entries', async () => {
+    const repoDir = await makeTempDir('kinloom-verify-live-subpath-svg-');
+    const requestedPaths: string[] = [];
+    const baseFetch = makeLiveArchiveFetch({
+      pwaOverrides: {
+        '/site.webmanifest': {
+          status: 200,
+          body: JSON.stringify({
+            name: 'Alder Demo Archive',
+            icons: [
+              { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+              { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' },
+            ],
+          }),
+          contentType: 'application/manifest+json',
+        },
+      },
+    });
+
+    const subpathFetch: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const parsed = new URL(rawUrl);
+      requestedPaths.push(parsed.pathname);
+      if (parsed.pathname === '/demo/icon.svg') {
+        return new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"></svg>', {
+          status: 200,
+          headers: { 'content-type': 'image/svg+xml; charset=utf-8' },
+        });
+      }
+      if (parsed.pathname.startsWith('/demo/')) {
+        const strippedUrl = new URL(parsed.pathname.slice('/demo'.length) || '/', parsed.origin);
+        return baseFetch(strippedUrl.toString(), init);
+      }
+      if (parsed.pathname === '/demo') {
+        return baseFetch(`${parsed.origin}/`, init);
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const okRes = await runVerifyLiveCommand({
+      repoDir,
+      url: 'https://alder.example.org/demo',
+      token: 'tok_subpath_ok',
+      checkPwa: true,
+      fetchImpl: subpathFetch,
+      clock: deterministicClock,
+    });
+
+    expect(okRes.ok).toBe(true);
+    expect(okRes.pwa.status).toBe('pass');
+    expect(okRes.pwa.assets.map((a) => a.path)).toEqual([
+      '/site.webmanifest',
+      '/sw.js',
+      '/favicon-light.svg',
+      '/favicon-dark.svg',
+      '/demo/icon-192.png',
+      '/demo/icon.svg',
+      '/demo/apple-touch-icon.png',
+      '/demo/favicon.ico',
+    ]);
+    expect(requestedPaths).toContain('/demo/apple-touch-icon.png');
+    expect(requestedPaths).toContain('/demo/favicon.ico');
+    expect(requestedPaths).not.toContain('/apple-touch-icon.png');
+    expect(requestedPaths).not.toContain('/favicon.ico');
+
+    // Invalid SVG manifest icon (wrong content-type or missing <svg) fails cleanly.
+    const badSvgRes = await runVerifyLiveCommand({
+      repoDir,
+      url: 'https://alder.example.org',
+      token: 'tok_bad_svg',
+      checkPwa: true,
+      fetchImpl: makeLiveArchiveFetch({
+        pwaOverrides: {
+          '/site.webmanifest': {
+            status: 200,
+            body: JSON.stringify({
+              name: 'Alder Archive',
+              icons: [
+                { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+                { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' },
+              ],
+            }),
+            contentType: 'application/manifest+json',
+          },
+          '/icon.svg': {
+            status: 200,
+            body: 'not an svg document',
+            contentType: 'image/svg+xml',
+          },
+        },
+      }),
+      clock: deterministicClock,
+    });
+
+    expect(badSvgRes.ok).toBe(false);
+    expect(badSvgRes.pwa.status).toBe('fail');
+    expect(badSvgRes.pwa.assets.find((a) => a.path === '/icon.svg')?.detail).toContain(
+      'does not contain an SVG document'
+    );
+  });
+
   it('verifies book manifest edition integrity and rejects private manifests on public sites', async () => {
     const url = 'https://public.example.org/api/plugins/book-publishing/prebuilt';
 

@@ -938,7 +938,7 @@ async function runPwaChecks(input: {
 
   const assets: VerifyLivePwaAssetStatus[] = [];
   const violations: string[] = [];
-  const manifestIconSources: string[] = [];
+  const manifestIconSources: Array<{ readonly src: string; readonly declaredType?: string | undefined }> = [];
 
   const fetchAsset = async (
     assetPath: string,
@@ -974,7 +974,11 @@ async function runPwaChecks(input: {
     }
   };
 
-  const fetchBinaryIconAsset = async (rawIconSrc: string): Promise<void> => {
+  const fetchBinaryIconAsset = async (iconEntry: {
+    readonly src: string;
+    readonly declaredType?: string | undefined;
+  }): Promise<void> => {
+    const { src: rawIconSrc, declaredType } = iconEntry;
     const baseOrigin = new URL(input.baseUrl).origin;
     let resolvedUrl: URL;
     try {
@@ -1011,6 +1015,7 @@ async function runPwaChecks(input: {
 
       const contentType = response.headers.get('content-type') ?? '';
       const normalizedMime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+      const declaredMime = declaredType?.split(';')[0]?.trim().toLowerCase() ?? '';
       const bytes = new Uint8Array(await response.arrayBuffer());
 
       if (normalizedMime.includes('text/html')) {
@@ -1020,8 +1025,29 @@ async function runPwaChecks(input: {
         return;
       }
 
-      const isIcoPath = assetPath.toLowerCase().endsWith('.ico');
-      if (isIcoPath) {
+      const lowerPath = assetPath.toLowerCase();
+      const isIcoPath =
+        lowerPath.endsWith('.ico') ||
+        declaredMime === 'image/x-icon' ||
+        declaredMime === 'image/vnd.microsoft.icon' ||
+        declaredMime === 'image/ico';
+      const isSvgIcon = lowerPath.endsWith('.svg') || declaredMime === 'image/svg+xml';
+
+      if (isSvgIcon) {
+        if (normalizedMime !== 'image/svg+xml') {
+          const detail = `unexpected Content-Type "${contentType || '(missing)'}" (expected image/svg+xml)`;
+          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
+          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+          return;
+        }
+        const svgText = new TextDecoder().decode(bytes);
+        if (!svgText.toLowerCase().includes('<svg')) {
+          const detail = 'response body does not contain an SVG document';
+          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
+          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+          return;
+        }
+      } else if (isIcoPath) {
         const validIcoMime =
           normalizedMime === 'image/x-icon' ||
           normalizedMime === 'image/vnd.microsoft.icon' ||
@@ -1090,8 +1116,14 @@ async function runPwaChecks(input: {
         for (const entry of parsed.icons) {
           if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
             const rawSrc = (entry as { src?: unknown }).src;
+            const rawType = (entry as { type?: unknown }).type;
             if (typeof rawSrc === 'string' && rawSrc.trim().length > 0) {
-              manifestIconSources.push(rawSrc.trim());
+              manifestIconSources.push({
+                src: rawSrc.trim(),
+                ...(typeof rawType === 'string' && rawType.trim().length > 0
+                  ? { declaredType: rawType.trim() }
+                  : {}),
+              });
             }
           }
         }
@@ -1142,11 +1174,11 @@ async function runPwaChecks(input: {
   }
 
   const seenIconTargets = new Set<string>();
-  const rasterIconTargets: string[] = [];
-  for (const candidate of [...manifestIconSources, '/apple-touch-icon.png', '/favicon.ico']) {
-    let dedupeKey = candidate;
+  const rasterIconTargets: Array<{ readonly src: string; readonly declaredType?: string | undefined }> = [];
+  for (const candidate of [...manifestIconSources, { src: 'apple-touch-icon.png' }, { src: 'favicon.ico' }]) {
+    let dedupeKey = candidate.src;
     try {
-      dedupeKey = new URL(candidate, `${input.baseUrl}/`).pathname;
+      dedupeKey = new URL(candidate.src, `${input.baseUrl}/`).href;
     } catch {
       // Keep raw string so fetchBinaryIconAsset reports the invalid URL.
     }
