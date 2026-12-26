@@ -56,6 +56,9 @@ const cases = [
   { query: 'Poster', expectedUrl: '/exploring/wall-print' },
   { query: '/podcast', expectedUrl: '/optional-features/podcast-subscription' },
   { query: 'Podcast', expectedUrl: '/optional-features/podcast-subscription' },
+  { query: 'Save Card Image', expectedUrl: '/exploring/share-and-invite' },
+  { query: 'Ancestor Fan Chart', expectedUrl: '/exploring/family-tree' },
+  { query: 'Family Guest Pass', expectedUrl: '/exploring/share-and-invite' },
 ];
 
 const indexedDocs = raw.internalDocumentIDStore?.internalIdToId?.length ?? 0;
