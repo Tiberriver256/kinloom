@@ -378,6 +378,17 @@ function buildSpaFileEntry(assetPath, buf) {
   };
 }
 
+function mergeDefaultReleaseRasterIcons(collected, defaultIcons) {
+  const merged = [...collected];
+  const existingPaths = new Set(merged.map((item) => item.path));
+  for (const icon of defaultIcons) {
+    if (!existingPaths.has(icon.assetPath)) {
+      merged.push(buildSpaFileEntry(icon.assetPath, icon.buffer));
+    }
+  }
+  return merged.sort((a, b) => a.path.localeCompare(b.path));
+}
+
 async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
   const defaultIcons = await buildDefaultReleaseRasterIcons();
   if (spaDistDir) {
@@ -385,14 +396,7 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
     if (!existsSync(join(resolvedDir, 'index.html'))) {
       throw new Error(`Provided spaDistDir is missing index.html at ${resolvedDir}`);
     }
-    const collected = collectSpaFiles(resolvedDir);
-    const existingPaths = new Set(collected.map((item) => item.path));
-    for (const icon of defaultIcons) {
-      if (!existingPaths.has(icon.assetPath)) {
-        collected.push(buildSpaFileEntry(icon.assetPath, icon.buffer));
-      }
-    }
-    return collected.sort((a, b) => a.path.localeCompare(b.path));
+    return mergeDefaultReleaseRasterIcons(collectSpaFiles(resolvedDir), defaultIcons);
   }
 
   const spaSourceRoot = join(repoRoot, 'scripts', 'worker-spa');
@@ -441,13 +445,7 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
         },
       },
     });
-    for (const icon of defaultIcons) {
-      const targetPath = join(stagingDir, icon.assetPath.slice(1));
-      if (!existsSync(targetPath)) {
-        writeFileSync(targetPath, icon.buffer);
-      }
-    }
-    return collectSpaFiles(stagingDir);
+    return mergeDefaultReleaseRasterIcons(collectSpaFiles(stagingDir), defaultIcons);
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });
   }
