@@ -195,7 +195,7 @@ Test migrations locally first, then apply them to your remote D1 database right 
 
 > **Warning:** Passing `--remote` modifies your live production D1 database permanently. Always run `--local` and `--remote --dry-run` before applying remote migrations.
 
-1. Test all 22 core migrations (`0001_initial.sql` through `0022_reading_source_links.sql`) against your local Wrangler SQLite state:
+1. Test all 23 core migrations (`0001_initial.sql` through `0023_personal_share_email_log.sql`) against your local Wrangler SQLite state:
 
 ```bash
 npx kinloom migrate --local
@@ -211,7 +211,7 @@ The output is similar to the following:
 
 ```text
 Target: remote (alder-archive-db)
-Pending core migrations: 22 (0001_initial.sql .. 0022_reading_source_links.sql)
+Pending core migrations: 23 (0001_initial.sql .. 0023_personal_share_email_log.sql)
 Dry run complete. No changes were written.
 ```
 
