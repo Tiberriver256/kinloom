@@ -3,7 +3,10 @@ import {
   type AgentTokenScope,
   AgentTokenScopeSchema,
   type Clock,
+  type EmailSender,
   type InviteRecord,
+  isInviteActive,
+  type KinloomSiteConfig,
   type PluginDatabaseFactory,
   type PublicAgentTokenRecord,
   type UserRecord,
@@ -12,6 +15,8 @@ import {
 } from '@kinloom/core';
 import { z } from 'zod';
 import { randomBase64Url, sha256Hex } from '../crypto.js';
+import { isValidBareEmailAddress } from '../email/archivalEmailPrimitives.js';
+import { renderInviteEmail, renderWelcomeEmail } from '../email/onboardingEmails.js';
 import { KinloomHttpError } from '../errors.js';
 import { type KinloomServerPlugin, runPluginUserDeletedHooks } from '../http/pluginLifecycle.js';
 import { sanitizeNextPath } from './authService.js';
@@ -30,7 +35,24 @@ const UpdateUserSchema = z.object({
 const CreateInviteSchema = z.object({
   label: z.string().trim().min(1).max(200),
   expires_in_days: z.number().int().min(1).max(3650).optional(),
+  personal_note: z.string().trim().max(1000).optional(),
 });
+
+const SendInviteEmailSchema = z.object({
+  recipient_email: z.string().trim(),
+  personal_note: z.string().trim().max(1000).optional(),
+});
+
+const SendPersonalShareEmailSchema = z.object({
+  recipient_email: z.string().trim(),
+  personal_note: z.string().trim().max(1000).optional(),
+  page_title: z.string().trim().max(200).optional(),
+  next: z.string().max(500).optional(),
+  include_invite: z.boolean().optional(),
+});
+
+const DEFAULT_PERSONAL_EMAIL_MAX_PER_WINDOW = 10;
+const DEFAULT_PERSONAL_EMAIL_WINDOW_MS = 60 * 60 * 1000;
 
 const CreateAgentTokenSchema = z.object({
   label: z.string().trim().min(1).max(200),
@@ -42,6 +64,10 @@ export type { PublicAgentTokenRecord } from '@kinloom/core';
 export interface AdminServiceDeps {
   repository: AccessControlStore;
   clock: Clock;
+  emailSender?: EmailSender | undefined;
+  siteConfig?: KinloomSiteConfig | undefined;
+  personalEmailMaxPerWindow?: number | undefined;
+  personalEmailWindowMs?: number | undefined;
   plugins?: readonly KinloomServerPlugin[] | undefined;
   pluginDatabaseFactory?: PluginDatabaseFactory | undefined;
   onPluginError?: ((pluginId: string, error: unknown) => void) | undefined;
@@ -50,6 +76,11 @@ export interface AdminServiceDeps {
 export class AdminService {
   private readonly repository: AccessControlStore;
   private readonly clock: Clock;
+  private readonly emailSender?: EmailSender | undefined;
+  private readonly siteConfig?: KinloomSiteConfig | undefined;
+  private readonly personalEmailMaxPerWindow: number;
+  private readonly personalEmailWindowMs: number;
+  private readonly personalEmailSendLog = new Map<string, number[]>();
   private readonly plugins: readonly KinloomServerPlugin[];
   private readonly pluginDatabaseFactory?: PluginDatabaseFactory | undefined;
   private readonly onPluginError?: ((pluginId: string, error: unknown) => void) | undefined;
@@ -57,9 +88,50 @@ export class AdminService {
   constructor(deps: AdminServiceDeps) {
     this.repository = deps.repository;
     this.clock = deps.clock;
+    this.emailSender = deps.emailSender;
+    this.siteConfig = deps.siteConfig;
+    this.personalEmailMaxPerWindow = deps.personalEmailMaxPerWindow ?? DEFAULT_PERSONAL_EMAIL_MAX_PER_WINDOW;
+    this.personalEmailWindowMs = deps.personalEmailWindowMs ?? DEFAULT_PERSONAL_EMAIL_WINDOW_MS;
     this.plugins = deps.plugins ?? [];
     this.pluginDatabaseFactory = deps.pluginDatabaseFactory;
     this.onPluginError = deps.onPluginError;
+  }
+
+  private getSiteTitle(): string {
+    return this.siteConfig?.site.title?.trim() || 'Family Archive';
+  }
+
+  private isTransactionalEmailConfigured(): boolean {
+    return Boolean(
+      this.emailSender &&
+        this.emailSender.configured !== false &&
+        typeof this.emailSender.sendEmail === 'function'
+    );
+  }
+
+  private validateBareRecipientEmail(raw: string): string {
+    const trimmed = raw.trim();
+    if (!isValidBareEmailAddress(trimmed)) {
+      throw new KinloomHttpError(400, 'INVALID_EMAIL', 'Please enter a valid recipient email address.');
+    }
+    return trimmed.toLowerCase();
+  }
+
+  private enforcePersonalEmailRateLimit(senderEmail: string): void {
+    const key = senderEmail.trim().toLowerCase();
+    const nowMs = this.clock.now().getTime();
+    const cutoff = nowMs - this.personalEmailWindowMs;
+    const recent = (this.personalEmailSendLog.get(key) ?? []).filter((ts) => ts > cutoff);
+    if (recent.length >= this.personalEmailMaxPerWindow) {
+      this.personalEmailSendLog.set(key, recent);
+      throw new KinloomHttpError(
+        429,
+        'RATE_LIMITED',
+        'Hourly invite email limit reached. Copy the link directly or try again later.'
+      );
+    }
+    recent.push(nowMs);
+    this.personalEmailSendLog.set(key, recent);
   }
 
   async listUsers(): Promise<readonly UserRecord[]> {
@@ -91,6 +163,72 @@ export class AdminService {
       added_at: this.clock.nowIso(),
       last_login_at: null,
     });
+  }
+
+  async createUserWithDelivery(params: {
+    email: string;
+    display_name: string;
+    role: UserRole;
+    addedBy: string;
+    addedByName?: string | undefined;
+    origin?: string | undefined;
+    send_welcome_email?: boolean | undefined;
+  }): Promise<{ user: UserRecord; email_sent: boolean; email_error?: string }> {
+    const user = await this.createUser({
+      email: params.email,
+      display_name: params.display_name,
+      role: params.role,
+      addedBy: params.addedBy,
+    });
+
+    if (!params.send_welcome_email) {
+      return { user, email_sent: false };
+    }
+
+    if (!isValidBareEmailAddress(user.email)) {
+      return {
+        user,
+        email_sent: false,
+        email_error: 'Member was added, but the email address could not be used for delivery.',
+      };
+    }
+
+    if (!this.isTransactionalEmailConfigured() || !this.emailSender?.sendEmail) {
+      return {
+        user,
+        email_sent: false,
+        email_error: 'Member was added, but transactional email delivery is not configured.',
+      };
+    }
+
+    const cleanOrigin = (params.origin ?? '').replace(/\/$/, '');
+    const signInUrl = cleanOrigin ? `${cleanOrigin}/` : '/';
+    const rendered = renderWelcomeEmail({
+      siteTitle: this.getSiteTitle(),
+      recipientName: user.display_name,
+      role: user.role,
+      signInUrl,
+      addedByName: params.addedByName,
+    });
+
+    try {
+      await this.emailSender.sendEmail({
+        to: user.email,
+        from: '',
+        fromName: this.getSiteTitle(),
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+      });
+      return { user, email_sent: true };
+    } catch {
+      return {
+        user,
+        email_sent: false,
+        email_error:
+          'Member was added, but the welcome email could not be delivered. Share the archive sign-in link directly.',
+      };
+    }
   }
 
   async updateUser(params: {
@@ -166,12 +304,19 @@ export class AdminService {
     label: string;
     expires_in_days?: number | undefined;
     createdBy: string;
+    senderName?: string | undefined;
     origin: string;
-  }): Promise<{ invite: InviteRecord; invite_url: string }> {
+    recipient_email?: string | undefined;
+    personal_note?: string | undefined;
+  }): Promise<{ invite: InviteRecord; invite_url: string; email_sent?: boolean; email_error?: string }> {
     const parsed = CreateInviteSchema.parse({
       label: params.label,
       expires_in_days: params.expires_in_days,
+      personal_note: params.personal_note,
     });
+    const trimmedRecipient = params.recipient_email?.trim() ?? '';
+    const recipientEmail = trimmedRecipient ? this.validateBareRecipientEmail(trimmedRecipient) : null;
+
     const nowMs = this.clock.now().getTime();
     const token = `inv_${randomBase64Url(18)}`;
     const expiresAt =
@@ -190,9 +335,206 @@ export class AdminService {
       last_used_at: null,
     });
 
+    const cleanOrigin = params.origin.replace(/\/$/, '');
+    const inviteUrl = `${cleanOrigin}/api/auth/invite/${encodeURIComponent(token)}`;
+    const landingUrl = `${cleanOrigin}/invite/${encodeURIComponent(token)}`;
+
+    if (!recipientEmail) {
+      return {
+        invite,
+        invite_url: inviteUrl,
+      };
+    }
+
+    if (!this.isTransactionalEmailConfigured() || !this.emailSender?.sendEmail) {
+      return {
+        invite,
+        invite_url: inviteUrl,
+        email_sent: false,
+        email_error:
+          'Invite link was created, but transactional email delivery is not configured. Copy the link below to share it.',
+      };
+    }
+
+    const rendered = renderInviteEmail({
+      siteTitle: this.getSiteTitle(),
+      inviteUrl: landingUrl,
+      senderName: params.senderName,
+      inviteLabel: invite.label,
+      personalNote: parsed.personal_note,
+      expiresAt: invite.expires_at,
+    });
+
+    try {
+      await this.emailSender.sendEmail({
+        to: recipientEmail,
+        from: '',
+        fromName: this.getSiteTitle(),
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+      });
+      return {
+        invite,
+        invite_url: inviteUrl,
+        email_sent: true,
+      };
+    } catch {
+      return {
+        invite,
+        invite_url: inviteUrl,
+        email_sent: false,
+        email_error:
+          'Invite link was created, but the invite email could not be delivered. Copy the link below or retry sending.',
+      };
+    }
+  }
+
+  async sendInviteEmail(params: {
+    token: string;
+    recipient_email: string;
+    personal_note?: string | undefined;
+    senderName?: string | undefined;
+    origin: string;
+  }): Promise<{ email_sent: boolean; recipient_email: string }> {
+    const parsed = SendInviteEmailSchema.parse({
+      recipient_email: params.recipient_email,
+      personal_note: params.personal_note,
+    });
+    const recipientEmail = this.validateBareRecipientEmail(parsed.recipient_email);
+    const invite = await this.repository.getInvite(params.token);
+    if (!invite) {
+      throw new KinloomHttpError(404, 'NOT_FOUND', `Invite '${params.token}' was not found.`);
+    }
+    if (!isInviteActive(invite, this.clock.nowIso())) {
+      throw new KinloomHttpError(
+        400,
+        'INVITE_INACTIVE',
+        'This invite link is expired or has been revoked and cannot be emailed.'
+      );
+    }
+    if (!this.isTransactionalEmailConfigured() || !this.emailSender?.sendEmail) {
+      throw new KinloomHttpError(
+        503,
+        'EMAIL_NOT_CONFIGURED',
+        'Transactional email delivery is not configured for this archive.'
+      );
+    }
+
+    const cleanOrigin = params.origin.replace(/\/$/, '');
+    const landingUrl = `${cleanOrigin}/invite/${encodeURIComponent(invite.token)}`;
+    const rendered = renderInviteEmail({
+      siteTitle: this.getSiteTitle(),
+      inviteUrl: landingUrl,
+      senderName: params.senderName,
+      inviteLabel: invite.label,
+      personalNote: parsed.personal_note,
+      expiresAt: invite.expires_at,
+    });
+
+    try {
+      await this.emailSender.sendEmail({
+        to: recipientEmail,
+        from: '',
+        fromName: this.getSiteTitle(),
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+      });
+    } catch {
+      throw new KinloomHttpError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'We could not deliver the invite email right now. Copy the invite link or try again.'
+      );
+    }
+
     return {
-      invite,
-      invite_url: `${params.origin.replace(/\/$/, '')}/api/auth/invite/${encodeURIComponent(token)}`,
+      email_sent: true,
+      recipient_email: recipientEmail,
+    };
+  }
+
+  async sendPersonalShareInviteEmail(params: {
+    senderEmail: string;
+    senderDisplayName: string;
+    isAdmin?: boolean | undefined;
+    origin: string;
+    recipient_email: string;
+    personal_note?: string | undefined;
+    nextPath?: string | undefined;
+    pageTitle?: string | undefined;
+    includeInvite?: boolean | undefined;
+  }): Promise<{ email_sent: boolean; recipient_email: string; share_url: string }> {
+    const parsed = SendPersonalShareEmailSchema.parse({
+      recipient_email: params.recipient_email,
+      personal_note: params.personal_note,
+      page_title: params.pageTitle,
+      next: params.nextPath,
+      include_invite: params.includeInvite,
+    });
+    const recipientEmail = this.validateBareRecipientEmail(parsed.recipient_email);
+    this.enforcePersonalEmailRateLimit(params.senderEmail);
+
+    if (!this.isTransactionalEmailConfigured() || !this.emailSender?.sendEmail) {
+      throw new KinloomHttpError(
+        503,
+        'EMAIL_NOT_CONFIGURED',
+        'Transactional email delivery is not configured for this archive.'
+      );
+    }
+
+    const includeInvite = parsed.include_invite !== false;
+    const cleanOrigin = params.origin.replace(/\/$/, '');
+    const safeNext = sanitizeNextPath(parsed.next);
+    let shareUrl: string;
+    let expiresAt: string | null = null;
+
+    if (includeInvite) {
+      const personalInvite = await this.getOrCreatePersonalShareInvite({
+        createdBy: params.senderEmail,
+        displayName: params.senderDisplayName,
+        origin: params.origin,
+        nextPath: safeNext,
+        isAdmin: params.isAdmin,
+      });
+      shareUrl = personalInvite.share_url;
+      expiresAt = personalInvite.invite.expires_at;
+    } else {
+      shareUrl = `${cleanOrigin}${safeNext}`;
+    }
+
+    const rendered = renderInviteEmail({
+      siteTitle: this.getSiteTitle(),
+      inviteUrl: shareUrl,
+      senderName: params.senderDisplayName.trim() || params.senderEmail,
+      pageTitle: parsed.page_title,
+      personalNote: parsed.personal_note,
+      expiresAt,
+      isGuestInvite: includeInvite,
+    });
+
+    try {
+      await this.emailSender.sendEmail({
+        to: recipientEmail,
+        from: '',
+        fromName: this.getSiteTitle(),
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+      });
+    } catch {
+      throw new KinloomHttpError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'We could not deliver the invite email right now. Copy the link or use your email app instead.'
+      );
+    }
+
+    return {
+      email_sent: true,
+      recipient_email: recipientEmail,
+      share_url: shareUrl,
     };
   }
 

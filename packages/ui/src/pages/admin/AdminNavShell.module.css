@@ -587,3 +587,52 @@
     transition: none;
   }
 }
+
+.admin-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-height-touch);
+  padding: 0 4px;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.admin-checkbox-input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--surface-action-primary);
+  cursor: pointer;
+}
+
+.admin-checkbox-input:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.admin-inline-email-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 240px;
+  max-width: 340px;
+  margin-left: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--border-control);
+  background: var(--surface-linen);
+  text-align: left;
+}
+
+.admin-inline-email-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}

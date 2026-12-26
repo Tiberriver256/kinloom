@@ -444,6 +444,9 @@ export function normalizeServerRouteTemplate(
       if (segments[2] === 'invites' && segments.length === 4) {
         return '/api/admin/invites/:token';
       }
+      if (segments[2] === 'invites' && segments.length === 5 && segments[4] === 'send') {
+        return '/api/admin/invites/:token/send';
+      }
       if (segments[2] === 'agent-tokens' && segments.length === 4) {
         return '/api/admin/agent-tokens/:id';
       }

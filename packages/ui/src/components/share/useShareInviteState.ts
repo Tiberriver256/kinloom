@@ -3,6 +3,7 @@ import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard, triggerNativeShare } from '../shareHelpers.js';
 import { resolveClientAuthError } from '../wiki/authErrorCopy.js';
+import type { ShareEmailNotice } from './ShareEmailComposer.js';
 
 const SHARE_INVITE_FALLBACK_ERROR = 'We couldn’t prepare a private family link right now. Please try again.';
 
@@ -123,9 +124,22 @@ export interface UseShareInviteStateResult {
   readonly copiedTarget: 'link' | 'message' | null;
   readonly manualCopyUrl: string | null;
   readonly isSharing: boolean;
+  readonly emailComposerOpen: boolean;
+  readonly emailRecipient: string;
+  readonly emailPersonalNote: string;
+  readonly isSendingEmail: boolean;
+  readonly emailNotice: ShareEmailNotice | null;
   readonly manualInputRef: React.RefObject<HTMLInputElement | null>;
   readonly loadPersonalInvite: () => Promise<void>;
   readonly selectLinkAccess: (nextPlainOnly: boolean) => void;
+  readonly toggleEmailComposer: () => void;
+  readonly setEmailRecipient: (value: string) => void;
+  readonly setEmailPersonalNote: (value: string) => void;
+  readonly handleSendShareEmail: (params: {
+    readonly includeInvite: boolean;
+    readonly pageTitle?: string | undefined;
+    readonly isLiving: boolean;
+  }) => Promise<void>;
   readonly handleNativeShare: (params: {
     readonly linkReady: boolean;
     readonly nativeTitle: string;
@@ -159,6 +173,11 @@ export function useShareInviteState({
   const [copiedTarget, setCopiedTarget] = useState<'link' | 'message' | null>(null);
   const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
   const [isSharing, setIsSharing] = useState(false);
+  const [emailComposerOpen, setEmailComposerOpen] = useState(false);
+  const [emailRecipient, setEmailRecipient] = useState('');
+  const [emailPersonalNote, setEmailPersonalNote] = useState('');
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [emailNotice, setEmailNotice] = useState<ShareEmailNotice | null>(null);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
   const copyResetTimerRef = useRef<number | null>(null);
   const cleanTargetPath = stripOgQueryParamFromPath(targetPath);
@@ -250,6 +269,68 @@ export function useShareInviteState({
     setStatusMessage(null);
   }, []);
 
+  const toggleEmailComposer = useCallback((): void => {
+    setEmailComposerOpen((prev) => !prev);
+    setEmailNotice(null);
+  }, []);
+
+  const handleSendShareEmail = useCallback(
+    async ({
+      includeInvite,
+      pageTitle,
+      isLiving,
+    }: {
+      readonly includeInvite: boolean;
+      readonly pageTitle?: string | undefined;
+      readonly isLiving: boolean;
+    }) => {
+      if (!dataSource.sendPersonalShareInviteEmail || isSendingEmail) {
+        return;
+      }
+      const trimmedRecipient = emailRecipient.trim();
+      if (!trimmedRecipient) {
+        return;
+      }
+      setIsSendingEmail(true);
+      setEmailNotice(null);
+      try {
+        const trimmedNote = emailPersonalNote.trim();
+        const safePageTitle = isLiving ? undefined : pageTitle?.trim();
+        const res = await dataSource.sendPersonalShareInviteEmail({
+          recipient_email: trimmedRecipient,
+          ...(trimmedNote ? { personal_note: trimmedNote } : {}),
+          next: mode === 'page' && cleanTargetPath ? cleanTargetPath : '/',
+          ...(safePageTitle ? { page_title: safePageTitle } : {}),
+          include_invite: includeInvite,
+        });
+        if (res.email_sent) {
+          setEmailRecipient('');
+          setEmailPersonalNote('');
+          setEmailNotice({
+            tone: 'success',
+            message: `Invite email sent to ${res.recipient_email}.`,
+          });
+        } else {
+          setEmailNotice({
+            tone: 'warning',
+            message: 'We could not send that email right now. Use Copy Link or Open Email App instead.',
+          });
+        }
+      } catch (err) {
+        setEmailNotice({
+          tone: 'warning',
+          message:
+            err instanceof Error && err.message.trim().length > 0
+              ? `${err.message} You can still use Copy Link or Open Email App.`
+              : 'We could not send that email right now. Use Copy Link or Open Email App instead.',
+        });
+      } finally {
+        setIsSendingEmail(false);
+      }
+    },
+    [cleanTargetPath, dataSource, emailPersonalNote, emailRecipient, isSendingEmail, mode]
+  );
+
   const markCopied = useCallback(
     (target: 'link' | 'message'): void => {
       clearCopiedTimer();
@@ -340,9 +421,18 @@ export function useShareInviteState({
     copiedTarget,
     manualCopyUrl,
     isSharing,
+    emailComposerOpen,
+    emailRecipient,
+    emailPersonalNote,
+    isSendingEmail,
+    emailNotice,
     manualInputRef,
     loadPersonalInvite,
     selectLinkAccess,
+    toggleEmailComposer,
+    setEmailRecipient,
+    setEmailPersonalNote,
+    handleSendShareEmail,
     handleNativeShare,
     handleCopy,
     announceStatus: setStatusMessage,

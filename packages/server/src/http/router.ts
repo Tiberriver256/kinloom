@@ -198,6 +198,8 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   const adminService = new AdminService({
     repository: config.ports.repository,
     clock: config.ports.clock,
+    emailSender: config.ports.emailSender,
+    siteConfig: config.siteConfig,
     plugins,
     pluginDatabaseFactory: config.ports.pluginDatabaseFactory,
     onPluginError: config.onPluginError,

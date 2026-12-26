@@ -110,6 +110,7 @@ export {
   type CalendarTokenResponse,
   type CreatedAgentTokenResponse,
   type CreatedInviteResponse,
+  type CreatedUserWithDeliveryResponse,
   type EntityWriteInput,
   type GeneratedPronunciationAudioResult,
   type GeneratePronunciationAudioInput,
@@ -123,6 +124,7 @@ export {
   type PodcastTokenResponse,
   type PronunciationLexicon,
   type PublicAgentTokenRecord,
+  type SendInviteEmailResponse,
   type StaticFeedConfig,
   type UpsertPronunciationTermResult,
 } from './contractsUi.js';

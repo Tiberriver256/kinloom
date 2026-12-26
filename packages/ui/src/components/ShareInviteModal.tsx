@@ -159,17 +159,20 @@ function deriveShareInviteCapabilities(params: {
   readonly isLiving: boolean;
   readonly buildMode?: string | undefined;
   readonly session?:
-    | { readonly authenticated?: boolean; readonly principal_kind?: string }
+    | { readonly authenticated?: boolean; readonly principal_kind?: string; readonly role?: string }
     | null
     | undefined;
   readonly canCreateInvites?: boolean | undefined;
+  readonly emailConfigured: boolean;
   readonly hasGetOrCreatePersonalShareInvite: boolean;
   readonly hasMintOgPreviewKey: boolean;
+  readonly hasSendPersonalShareInviteEmail: boolean;
 }): {
   readonly isPrivate: boolean;
   readonly effectiveTargetPath: string | undefined;
   readonly canMintInvite: boolean;
   readonly canMintOgPreviewKey: boolean;
+  readonly canSendShareEmail: boolean;
 } {
   const isPrivate = params.buildMode === 'private';
   const effectiveTargetPath =
@@ -189,7 +192,14 @@ function deriveShareInviteCapabilities(params: {
       params.hasMintOgPreviewKey &&
       isOgPreviewablePath(effectiveTargetPath)
   );
-  return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey };
+  const canSendShareEmail = Boolean(
+    params.emailConfigured &&
+      params.session?.authenticated &&
+      params.session.principal_kind === 'user' &&
+      (params.session.role === 'admin' || params.session.role === 'editor') &&
+      params.hasSendPersonalShareInviteEmail
+  );
+  return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey, canSendShareEmail };
 }
 
 function resolvePreviewCardMode(params: {
@@ -344,7 +354,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   portalToBody = true,
   audioPreview,
 }) => {
-  const { siteConfig, baseUrl, bundle, session, capabilities, dataSource } = useArchiveData();
+  const { siteConfig, baseUrl, bundle, session, capabilities, authProviders, dataSource } = useArchiveData();
   const titleId = useId();
   const [includeTimestamp, setIncludeTimestamp] = useState(true);
   const { showTimestampToggle, timestampSeconds, toggledTargetPath } = resolveAudioTimestampTarget(
@@ -353,7 +363,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     includeTimestamp
   );
 
-  const { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey } =
+  const { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey, canSendShareEmail } =
     deriveShareInviteCapabilities({
       mode,
       targetPath: toggledTargetPath,
@@ -361,8 +371,10 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
       buildMode: bundle?.meta.build_mode,
       session,
       canCreateInvites: capabilities.canCreateInvites,
+      emailConfigured: capabilities.canSendEmail ?? authProviders.magicLink,
       hasGetOrCreatePersonalShareInvite: Boolean(dataSource.getOrCreatePersonalShareInvite),
       hasMintOgPreviewKey: Boolean(dataSource.mintOgPreviewKey),
+      hasSendPersonalShareInviteEmail: Boolean(dataSource.sendPersonalShareInviteEmail),
     });
 
   const sheetRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
@@ -558,6 +570,28 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           canSaveCardImage={cardActions.canSaveCardImage}
           canShareCardImage={cardActions.canShareCardImage}
           isSharingCardImage={cardActions.isSharingCardImage}
+          emailComposer={
+            canSendShareEmail
+              ? {
+                  open: state.emailComposerOpen,
+                  recipientEmail: state.emailRecipient,
+                  personalNote: state.emailPersonalNote,
+                  isSending: state.isSendingEmail,
+                  disabled: !vm.linkReady || vm.isPreparing,
+                  notice: state.emailNotice,
+                  onToggle: state.toggleEmailComposer,
+                  onRecipientEmailChange: state.setEmailRecipient,
+                  onPersonalNoteChange: state.setEmailPersonalNote,
+                  onSubmit: () => {
+                    void state.handleSendShareEmail({
+                      includeInvite: vm.includeInvite,
+                      pageTitle,
+                      isLiving,
+                    });
+                  },
+                }
+              : undefined
+          }
           onRetry={() => {
             void state.loadPersonalInvite();
           }}

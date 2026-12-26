@@ -167,6 +167,10 @@ export class AuthService {
     return this.emailSender.configured !== false;
   }
 
+  private isTransactionalEmailConfigured(): boolean {
+    return this.emailSender.configured !== false && typeof this.emailSender.sendEmail === 'function';
+  }
+
   getSessionInfo(principal: CallerPrincipal): {
     session: ArchiveSessionState;
     capabilities: ArchiveCapabilities;
@@ -212,6 +216,7 @@ export class AuthService {
       ...baseCapabilities,
       canReadArchive:
         this.mode === 'public' || principal.kind === 'user' || principal.kind === 'invite_viewer',
+      canSendEmail: this.isTransactionalEmailConfigured(),
       hasReadings: this.hasReadingsOverride ?? Boolean(this.siteConfig.featuredDocumentId),
       hasMediaChecklist: this.hasMediaChecklistOverride ?? false,
       ...(this.hasMcpOverride !== undefined ? { hasMcp: this.hasMcpOverride } : {}),

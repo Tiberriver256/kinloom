@@ -111,6 +111,7 @@ export interface ArchiveCapabilities {
   canManageSite: boolean;
   canCreateInvites?: boolean;
   canReadArchive?: boolean;
+  canSendEmail?: boolean;
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
   /** True when the archive backend exposes an active remote MCP endpoint for AI assistants. */
@@ -144,9 +145,23 @@ export interface EntityWriteInput {
 
 export type PublicAgentTokenRecord = Omit<AgentTokenRecord, 'token_hash'>;
 
+export interface CreatedUserWithDeliveryResponse {
+  readonly user: UserRecord;
+  readonly email_sent: boolean;
+  readonly email_error?: string;
+}
+
 export interface CreatedInviteResponse {
   invite: InviteRecord;
   invite_url: string;
+  email_sent?: boolean;
+  email_error?: string;
+}
+
+export interface SendInviteEmailResponse {
+  readonly email_sent: boolean;
+  readonly recipient_email: string;
+  readonly share_url?: string;
 }
 
 export interface CreatedAgentTokenResponse {
@@ -158,11 +173,31 @@ export interface CreatedAgentTokenResponse {
 
 export interface AdminDataSource {
   listUsers(): Promise<readonly UserRecord[]>;
-  createUser?(input: { email: string; display_name: string; role: UserRole }): Promise<UserRecord>;
+  createUser?(input: {
+    email: string;
+    display_name: string;
+    role: UserRole;
+    send_welcome_email?: boolean;
+  }): Promise<UserRecord>;
+  createUserWithDelivery?(input: {
+    email: string;
+    display_name: string;
+    role: UserRole;
+    send_welcome_email?: boolean;
+  }): Promise<CreatedUserWithDeliveryResponse>;
   updateUserRole(email: string, input: { role: UserRole; display_name?: string }): Promise<UserRecord>;
   deleteUser?(email: string): Promise<void>;
   listInvites(): Promise<readonly InviteRecord[]>;
-  createInvite(input: { label: string; expires_in_days?: number }): Promise<CreatedInviteResponse>;
+  createInvite(input: {
+    label: string;
+    expires_in_days?: number;
+    recipient_email?: string;
+    personal_note?: string;
+  }): Promise<CreatedInviteResponse>;
+  sendInviteEmail?(
+    token: string,
+    input: { recipient_email: string; personal_note?: string }
+  ): Promise<SendInviteEmailResponse>;
   revokeInvite(token: string): Promise<void>;
   listAgentTokens(): Promise<readonly PublicAgentTokenRecord[]>;
   createAgentToken(input: { label: string; scope: AgentTokenScope }): Promise<CreatedAgentTokenResponse>;
@@ -365,6 +400,13 @@ export interface ArchiveDataSource {
     next?: string;
     label?: string;
   }): Promise<PersonalShareInviteResponse>;
+  sendPersonalShareInviteEmail?(input: {
+    recipient_email: string;
+    personal_note?: string;
+    next?: string;
+    page_title?: string;
+    include_invite?: boolean;
+  }): Promise<SendInviteEmailResponse>;
   mintOgPreviewKey?(
     input: { readonly path: string },
     options?: { readonly signal?: AbortSignal }
