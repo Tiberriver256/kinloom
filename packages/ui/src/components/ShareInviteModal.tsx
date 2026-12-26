@@ -158,6 +158,7 @@ const ShareInviteLinkDetails: React.FC<{
 function deriveShareInviteCapabilities(params: {
   readonly mode: 'archive' | 'page';
   readonly targetPath?: string | undefined;
+  readonly baseUrl?: string | undefined;
   readonly isLiving: boolean;
   readonly buildMode?: string | undefined;
   readonly session?:
@@ -189,7 +190,7 @@ function deriveShareInviteCapabilities(params: {
       params.mode === 'page' &&
       params.session?.authenticated &&
       params.hasMintOgPreviewKey &&
-      isOgPreviewablePath(effectiveTargetPath)
+      isOgPreviewablePath(effectiveTargetPath, params.baseUrl)
   );
   return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey };
 }
@@ -359,6 +360,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     deriveShareInviteCapabilities({
       mode,
       targetPath: toggledTargetPath,
+      baseUrl,
       isLiving,
       buildMode: bundle?.meta.build_mode,
       session,
@@ -398,7 +400,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   const showEpisodePreviewCardHint = Boolean(
     !isLiving &&
       (canMintOgPreviewKey ||
-        (ogImagePath !== null && isAudioEpisodeOgRoutePath(effectiveTargetPath, baseUrl)))
+        (Boolean(siteConfig.brand?.dynamicOg) &&
+          ogImagePath !== null &&
+          isAudioEpisodeOgRoutePath(effectiveTargetPath, baseUrl)))
   );
   const cardPreview = useShareCardPreview({ open, ogImagePath });
 

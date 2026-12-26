@@ -966,6 +966,31 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
       '/og/podcast.png?audio=clara-alder-biography',
       expect.anything()
     );
+
+    // Prerendered static build falls back to parent person card and hides the episode preview card hint
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+    fetchMock.mockClear();
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'kinloom-prerendered-og');
+    meta.setAttribute('content', 'static');
+    document.head.append(meta);
+    try {
+      mountShareModal({
+        siteConfig: staticSiteConfig,
+        bundle: publicBundle,
+        mode: 'page',
+        targetPath: '/person/clara-alder?audio=clara-alder-biography&t=134',
+        pageTitle: 'Life of Clara Alder',
+        isLiving: false,
+      });
+      await flushMicrotasks();
+      expect(fetchMock).toHaveBeenLastCalledWith('/og/person/clara-alder.png', expect.anything());
+      expect(document.body.textContent).not.toContain('Includes episode preview card');
+    } finally {
+      meta.remove();
+    }
   });
 
   it('previews Source Reader /evidence/:sourceId cards in dynamic mode and via prerendered static meta signal', async () => {

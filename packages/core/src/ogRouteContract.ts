@@ -73,8 +73,9 @@ function hasAsciiControlChar(value: string): boolean {
 }
 
 /**
- * Strictly validates an OG path segment. Rejects empty values, encoded slashes/backslashes/nulls,
- * malformed percent-encoding, path traversal segments, path separators, and ASCII control characters.
+ * Strictly validates an OG path segment. Rejects empty or whitespace-padded values, encoded
+ * slashes/backslashes/nulls, malformed percent-encoding, path traversal segments, path separators,
+ * decoded `?` / `#` characters, and ASCII control characters.
  */
 export function sanitizeOgPathSegment(raw: string): string | null {
   if (!raw || raw.length > MAX_RAW_OG_SEGMENT_LENGTH || /%2f|%5c|%00/i.test(raw)) {
@@ -86,19 +87,23 @@ export function sanitizeOgPathSegment(raw: string): string | null {
   } catch {
     return null;
   }
+  const trimmed = decoded.trim();
   if (
-    !decoded ||
-    decoded.length > MAX_OG_SEGMENT_LENGTH ||
-    decoded === '.' ||
-    decoded === '..' ||
-    decoded.includes('..') ||
-    decoded.includes('/') ||
-    decoded.includes('\\') ||
-    hasAsciiControlChar(decoded)
+    !trimmed ||
+    trimmed !== decoded ||
+    trimmed.length > MAX_OG_SEGMENT_LENGTH ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed.includes('..') ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#') ||
+    hasAsciiControlChar(trimmed)
   ) {
     return null;
   }
-  return decoded;
+  return trimmed;
 }
 
 /**
@@ -181,7 +186,12 @@ function normalizeLenientPathname(pathname: string): string {
 }
 
 function normalizeStrictPathname(rawPath: string): string | null {
-  if (!rawPath.startsWith('/') || rawPath.startsWith('//') || rawPath.includes('\\')) {
+  if (
+    !rawPath.startsWith('/') ||
+    rawPath.startsWith('//') ||
+    rawPath.includes('\\') ||
+    hasAsciiControlChar(rawPath)
+  ) {
     return null;
   }
   if (rawPath.includes('//')) {
@@ -219,6 +229,12 @@ export interface ParseOgRouteOptions {
    * When true (default), accepts legacy `/story/:slug` alias alongside `/stories/:slug`.
    */
   readonly allowLegacyStoryPrefix?: boolean | undefined;
+  /**
+   * When true (default), accepts standalone `/media/:id` entity routes.
+   * Set to false for HTML head rewrite route matching (`parseOgHtmlRoute`) so standalone
+   * `/media/:id` falls back to generic site OG tags with a clean canonical URL.
+   */
+  readonly allowMediaPrefix?: boolean | undefined;
 }
 
 export interface ParsedOgRouteTarget {
@@ -242,6 +258,7 @@ export function parseOgRouteTarget(
 ): ParsedOgRouteTarget | null {
   const strict = options?.strict ?? true;
   const allowLegacyStoryPrefix = options?.allowLegacyStoryPrefix ?? true;
+  const allowMediaPrefix = options?.allowMediaPrefix ?? true;
 
   let pathnameInput: string;
   let searchParams: URLSearchParams | undefined = explicitSearchParams ?? undefined;
@@ -303,6 +320,9 @@ export function parseOgRouteTarget(
   }
   const prefix = rawPrefix as OgEntityRoutePrefix;
   if (prefix === 'story' && !allowLegacyStoryPrefix) {
+    return null;
+  }
+  if (prefix === 'media' && !allowMediaPrefix) {
     return null;
   }
 
@@ -594,7 +614,7 @@ export function buildOgCardImagePathForDescriptor(
       break;
     }
     case 'podcast': {
-      if (descriptor.audio) {
+      if (delivery === 'dynamic' && descriptor.audio) {
         ogPath = buildAudioPodcastOgImagePath(descriptor.audio, descriptor.t);
       } else {
         ogPath = '/og/podcast.png';
@@ -602,7 +622,7 @@ export function buildOgCardImagePathForDescriptor(
       break;
     }
     case 'evidence': {
-      if (descriptor.item) {
+      if (delivery === 'dynamic' && descriptor.item) {
         ogPath = buildMediaOgImagePath(descriptor.item, descriptor.callout);
         break;
       }
@@ -634,11 +654,11 @@ export function buildOgCardImagePathForDescriptor(
       break;
     }
     case 'person': {
-      if (descriptor.item) {
+      if (delivery === 'dynamic' && descriptor.item) {
         ogPath = buildMediaOgImagePath(descriptor.item, descriptor.callout);
         break;
       }
-      if (descriptor.audio) {
+      if (delivery === 'dynamic' && descriptor.audio) {
         ogPath = buildAudioPodcastOgImagePath(descriptor.audio, descriptor.t);
         break;
       }
@@ -656,7 +676,7 @@ export function buildOgCardImagePathForDescriptor(
       break;
     }
     case 'story': {
-      if (descriptor.audio) {
+      if (delivery === 'dynamic' && descriptor.audio) {
         ogPath = buildAudioPodcastOgImagePath(descriptor.audio, descriptor.t);
         break;
       }
@@ -667,7 +687,7 @@ export function buildOgCardImagePathForDescriptor(
       break;
     }
     case 'recipe': {
-      if (descriptor.item) {
+      if (delivery === 'dynamic' && descriptor.item) {
         ogPath = buildMediaOgImagePath(descriptor.item, descriptor.callout);
         break;
       }
@@ -678,7 +698,7 @@ export function buildOgCardImagePathForDescriptor(
       break;
     }
     case 'media': {
-      if (!descriptor.id) {
+      if (delivery === 'static' || !descriptor.id) {
         return null;
       }
       ogPath = buildMediaOgImagePath(descriptor.id, descriptor.callout);
@@ -778,6 +798,6 @@ export function resolveOgCardImagePathFromRoute(params: {
     return null;
   }
 
-  const delivery: OgCardDeliveryMode = params.prerenderedStaticOg ? 'static' : 'dynamic';
+  const delivery: OgCardDeliveryMode = params.dynamicOg ? 'dynamic' : 'static';
   return buildOgCardImagePathForDescriptor(parsed.descriptor, { delivery, baseUrl });
 }

@@ -96,6 +96,11 @@ describe('ogRouteContract', () => {
       '/person/bad%5cseg',
       '/person/bad%00seg',
       '/person/%E0%A4%A',
+      '/person/%20',
+      '/person/%20arthur',
+      '/person/arthur%20',
+      '/person/arthur%3Ffoo=1',
+      '/person/arthur%23frag',
       '/evidence/..',
       '/evidence/has%20space',
       'https://evil.example/person/arthur-alder',
@@ -109,6 +114,14 @@ describe('ogRouteContract', () => {
       kind: 'podcast',
       audio: 'ep1',
     });
+    expect(parseOgRouteTarget('/media/med_123?callout=c1')?.descriptor).toEqual({
+      kind: 'media',
+      id: 'med_123',
+      callout: 'c1',
+    });
+    expect(
+      parseOgRouteTarget('/media/med_123?callout=c1', undefined, { allowMediaPrefix: false })
+    ).toBeNull();
   });
 
   it('maps audio shares and canonical evidence reading routes across dynamic and static delivery modes', () => {
@@ -170,6 +183,85 @@ describe('ogRouteContract', () => {
     ).toBe('/og/evidence-src_census_1850.png');
   });
 
+  it('falls back to prerendered parent cards in static delivery and prefers dynamic delivery when both flags are set', () => {
+    // Static delivery never emits /og/media/*.png or ?audio=&t= query params
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/person/arthur-alder?item=med_123&callout=c1',
+        prerenderedStaticOg: true,
+      })
+    ).toBe('/og/person/arthur-alder.png');
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/recipes/cardamom-rolls?item=med_123',
+        prerenderedStaticOg: true,
+      })
+    ).toBe('/og/recipe/cardamom-rolls.png');
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/evidence?item=med_123&callout=c1',
+        prerenderedStaticOg: true,
+      })
+    ).toBe('/og/evidence.png');
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/media/med_123?callout=c1',
+        prerenderedStaticOg: true,
+      })
+    ).toBeNull();
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/podcast?audio=clara-alder-biography&t=134',
+        prerenderedStaticOg: true,
+      })
+    ).toBe('/og/podcast.png');
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/person/clara-alder?audio=clara-alder-biography&t=134',
+        prerenderedStaticOg: true,
+      })
+    ).toBe('/og/person/clara-alder.png');
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/stories/harbor-crossing?audio=harbor-crossing-ep&t=42',
+        prerenderedStaticOg: true,
+      })
+    ).toBe('/og/story/harbor-crossing.png');
+
+    // Dynamic delivery takes precedence when both dynamicOg and prerenderedStaticOg are true
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/tree?surface=fan&anchor=arthur-alder',
+        dynamicOg: true,
+        prerenderedStaticOg: true,
+      })
+    ).toBe('/og/tree.png?surface=fan&anchor=arthur-alder');
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/podcast?audio=clara-alder-biography&t=134',
+        dynamicOg: true,
+        prerenderedStaticOg: true,
+      })
+    ).toBe('/og/podcast.png?audio=clara-alder-biography&t=134');
+    expect(
+      resolveOgCardImagePathFromRoute({
+        mode: 'page',
+        targetPath: '/evidence/src_census_1850?page=2',
+        dynamicOg: true,
+        prerenderedStaticOg: true,
+      })
+    ).toBe('/og/evidence.png?read=src_census_1850&page=2');
+  });
+
   it('enforces fail-closed living redaction and returns null when neither dynamicOg nor prerenderedStaticOg is active', () => {
     expect(
       resolveOgCardImagePathFromRoute({
@@ -201,6 +293,7 @@ describe('ogRouteContract', () => {
 
   it('classifies previewable routes and audio episode routes consistently', () => {
     expect(isOgPreviewableRoutePath('/evidence/src_census_1850?page=2')).toBe(true);
+    expect(isOgPreviewableRoutePath('/kinloom/person/arthur-alder', '/kinloom/')).toBe(true);
     expect(isOgPreviewableRoutePath('/person/clara-alder?audio=ep1&t=12')).toBe(true);
     expect(isOgPreviewableRoutePath('/podcast?audio=ep1&t=12')).toBe(true);
     expect(isOgPreviewableRoutePath('/')).toBe(false);

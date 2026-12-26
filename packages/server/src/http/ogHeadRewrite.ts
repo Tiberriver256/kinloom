@@ -377,6 +377,7 @@ export function parseOgHtmlRoute(
     siteConfig,
     strict: false,
     allowLegacyStoryPrefix: false,
+    allowMediaPrefix: false,
   });
   return parsed ? parsed.descriptor : null;
 }

@@ -691,6 +691,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
 
     expect(parseOgHtmlRoute('/tree///')).toEqual({ kind: 'tree' });
     expect(parseOgHtmlRoute('/person/%E0%A4%A')).toEqual({ kind: 'person', id: '%E0%A4%A' });
+    expect(parseOgHtmlRoute('/media/med_123', new URLSearchParams('callout=c1'))).toBeNull();
     expect(parseOgHtmlRoute('/unmapped/sub/path')).toBeNull();
     expect(toAbsoluteOriginUrl('https://archive.example', 'https://cdn.example/og.png')).toBe(
       'https://cdn.example/og.png'

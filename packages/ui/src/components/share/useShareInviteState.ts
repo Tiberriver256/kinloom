@@ -36,8 +36,8 @@ export function stripOgQueryParamFromPath(targetPath?: string): string | undefin
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
-export function isOgPreviewablePath(targetPath?: string): boolean {
-  return isOgPreviewableRoutePath(targetPath);
+export function isOgPreviewablePath(targetPath?: string, baseUrl?: string): boolean {
+  return isOgPreviewableRoutePath(targetPath, baseUrl);
 }
 
 export function appendOgPreviewKey(url: string, ogKey: string | null): string {
