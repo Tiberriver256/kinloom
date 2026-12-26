@@ -3,6 +3,7 @@ import {
   DIGEST_SECTION_KINDS,
   type DigestBullet,
   type DigestLinkedRecord,
+  type DigestRecipeEntry,
   type DigestSection,
   type DigestSectionKind,
   MAX_BULLETS_PER_SECTION,
@@ -27,6 +28,9 @@ export const DISPLAY_NAME_PLACEHOLDER = '{{DISPLAY_NAME}}';
 
 /** Default cap on visible upcoming milestones before folding remainder into an overflow summary. */
 export const MAX_VISIBLE_UPCOMING_MILESTONES = 10;
+
+/** Default cap on visible Recipe Box entries before folding remainder into an overflow link. */
+export const MAX_VISIBLE_RECIPE_BOX_ITEMS = 6;
 
 export interface WeeklyDigestEmailRenderOptions {
   /** Canonical HTTPS archive origin (e.g. `https://archive.example.org`). */
@@ -423,6 +427,91 @@ interface MutableMilestonesBlock {
   overflowCount: number;
 }
 
+interface MutableRecipeBoxBlock {
+  items: DigestRecipeEntry[];
+  overflowCount: number;
+}
+
+function normalizeRecipeBox(recipes: readonly DigestRecipeEntry[] | undefined): MutableRecipeBoxBlock {
+  if (!recipes || recipes.length === 0) {
+    return { items: [], overflowCount: 0 };
+  }
+  const visible = recipes.slice(0, MAX_VISIBLE_RECIPE_BOX_ITEMS);
+  return {
+    items: [...visible],
+    overflowCount: Math.max(0, recipes.length - visible.length),
+  };
+}
+
+const DIGEST_RECIPE_COURSE_LABELS: Readonly<Record<string, string>> = {
+  breakfast: 'Breakfast',
+  appetizer: 'Appetizer',
+  soup_salad: 'Soup & Salad',
+  main: 'Main Course',
+  side: 'Side Dish',
+  bread: 'Bread & Baking',
+  dessert: 'Dessert',
+  beverage: 'Beverage',
+  preserve: 'Preserve',
+  other: 'Family Specialty',
+};
+
+function formatDigestRecipeCourseLabel(course: string): string {
+  return DIGEST_RECIPE_COURSE_LABELS[course] ?? course;
+}
+
+function renderRecipeBoxHtml(block: MutableRecipeBoxBlock, canonicalOrigin: string): string {
+  if (block.items.length === 0 && block.overflowCount === 0) {
+    return '';
+  }
+
+  const rowsHtml = block.items
+    .map((recipe) => {
+      const href = escapeHtml(resolveCanonicalPathUrl(canonicalOrigin, recipe.path));
+      const metaParts: string[] = [formatDigestRecipeCourseLabel(recipe.course)];
+      if (recipe.attributedAncestorName) {
+        metaParts.push(`From ${recipe.attributedAncestorName}`);
+      }
+      if (recipe.sourceEra) {
+        metaParts.push(recipe.sourceEra);
+      }
+      const summaryHtml = recipe.summary
+        ? `<p class="kl-ink" style="margin:4px 0 0 0;font-size:15px;line-height:1.55;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(recipe.summary)}</p>`
+        : '';
+      return [
+        `<tr data-digest-recipe="${escapeHtml(recipe.id)}">`,
+        '<td style="padding:0 0 14px 0;font-size:16px;line-height:1.6;mso-line-height-rule:exactly;color:#23272E;">',
+        `<a class="kl-link" href="${href}" style="color:#1D4E89;text-decoration:underline;font-weight:600;font-size:17px;">${escapeHtml(recipe.title)}</a>`,
+        `<p class="kl-muted" style="margin:2px 0 0 0;font-size:14px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">${escapeHtml(metaParts.join(' · '))}</p>`,
+        summaryHtml,
+        '</td>',
+        '</tr>',
+      ].join('');
+    })
+    .join('');
+
+  const overflowHtml =
+    block.overflowCount > 0
+      ? `<tr><td style="padding:2px 0 6px 0;font-size:15px;line-height:1.6;mso-line-height-rule:exactly;"><a class="kl-link" href="${escapeHtml(resolveCanonicalPathUrl(canonicalOrigin, '/recipes'))}" style="color:#1D4E89;text-decoration:underline;">+${block.overflowCount} more ${block.overflowCount === 1 ? 'recipe' : 'recipes'} in the Family Recipe Box</a></td></tr>`
+      : '';
+
+  return [
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" data-digest-section="recipe_box" style="width:100%;border-collapse:collapse;margin:0 0 24px 0;">',
+    '<tr>',
+    '<td class="kl-divider" style="padding:0 0 10px 0;border-bottom:1px solid #EAE1CE;">',
+    '<h2 class="kl-heading" style="margin:0;font-family:Georgia,\'Times New Roman\',serif;font-size:21px;line-height:1.35;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">Recipe Box</h2>',
+    '</td>',
+    '</tr>',
+    '<tr><td style="padding:14px 0 0 0;">',
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">',
+    rowsHtml,
+    overflowHtml,
+    '</table>',
+    '</td></tr>',
+    '</table>',
+  ].join('');
+}
+
 function normalizeUpcomingMilestones(
   milestones: readonly UpcomingDigestMilestone[] | undefined
 ): MutableMilestonesBlock {
@@ -483,6 +572,7 @@ function renderUpcomingMilestonesHtml(block: MutableMilestonesBlock, canonicalOr
 function renderEmailHtml(params: {
   readonly digest: CompiledWeeklyDigest;
   readonly sections: readonly MutableSection[];
+  readonly recipeBox: MutableRecipeBoxBlock;
   readonly upcomingMilestones: MutableMilestonesBlock;
   readonly canonicalOrigin: string;
   readonly siteTitle: string;
@@ -493,6 +583,7 @@ function renderEmailHtml(params: {
   const {
     digest,
     sections,
+    recipeBox,
     upcomingMilestones,
     canonicalOrigin,
     siteTitle,
@@ -514,6 +605,7 @@ function renderEmailHtml(params: {
     : '';
 
   const sectionsHtml = sections.map((section) => renderSectionHtml(section, canonicalOrigin)).join('');
+  const recipeBoxHtml = renderRecipeBoxHtml(recipeBox, canonicalOrigin);
   const milestonesHtml = renderUpcomingMilestonesHtml(upcomingMilestones, canonicalOrigin);
 
   const privateNoteHtml =
@@ -534,6 +626,7 @@ function renderEmailHtml(params: {
     `<p class="kl-muted" style="margin:0 0 22px 0;font-size:15px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">Weekly Family Updates &middot; ${escapeHtml(digest.dateRange)}</p>`,
     salutationHtml,
     sectionsHtml,
+    recipeBoxHtml,
     milestonesHtml,
     privateNoteHtml,
     renderArchivalCtaButtonHtml({
@@ -560,6 +653,7 @@ function renderEmailHtml(params: {
 function renderEmailText(params: {
   readonly digest: CompiledWeeklyDigest;
   readonly sections: readonly MutableSection[];
+  readonly recipeBox: MutableRecipeBoxBlock;
   readonly upcomingMilestones: MutableMilestonesBlock;
   readonly canonicalOrigin: string;
   readonly siteTitle: string;
@@ -570,6 +664,7 @@ function renderEmailText(params: {
   const {
     digest,
     sections,
+    recipeBox,
     upcomingMilestones,
     canonicalOrigin,
     siteTitle,
@@ -615,6 +710,32 @@ function renderEmailText(params: {
       lines.push(resolveCanonicalPathUrl(canonicalOrigin, section.overflowPath));
       lines.push('');
     }
+  }
+
+  if (recipeBox.items.length > 0 || recipeBox.overflowCount > 0) {
+    lines.push('RECIPE BOX');
+    lines.push('----------');
+    for (const recipe of recipeBox.items) {
+      const metaParts: string[] = [formatDigestRecipeCourseLabel(recipe.course)];
+      if (recipe.attributedAncestorName) {
+        metaParts.push(`From ${recipe.attributedAncestorName}`);
+      }
+      if (recipe.sourceEra) {
+        metaParts.push(recipe.sourceEra);
+      }
+      lines.push(`* ${recipe.title} (${metaParts.join(' · ')})`);
+      if (recipe.summary) {
+        lines.push(`  ${recipe.summary}`);
+      }
+      lines.push(`  ${resolveCanonicalPathUrl(canonicalOrigin, recipe.path)}`);
+    }
+    if (recipeBox.overflowCount > 0) {
+      lines.push(
+        `+${recipeBox.overflowCount} more ${recipeBox.overflowCount === 1 ? 'recipe' : 'recipes'} in the Family Recipe Box`
+      );
+      lines.push(resolveCanonicalPathUrl(canonicalOrigin, '/recipes'));
+    }
+    lines.push('');
   }
 
   if (upcomingMilestones.items.length > 0 || upcomingMilestones.overflowCount > 0) {
@@ -666,12 +787,14 @@ export function renderWeeklyDigestEmail(
   const maxHtmlBytes = options.maxHtmlBytes ?? WEEKLY_DIGEST_HTML_MAX_BYTES;
 
   const { sections, initialTrimmedCount } = normalizeSections(digest);
+  const recipeBox = normalizeRecipeBox(digest.recipeBox);
   const upcomingMilestones = normalizeUpcomingMilestones(digest.upcomingMilestones);
-  let trimmedCount = initialTrimmedCount + upcomingMilestones.overflowCount;
+  let trimmedCount = initialTrimmedCount + recipeBox.overflowCount + upcomingMilestones.overflowCount;
 
   let html = renderEmailHtml({
     digest,
     sections,
+    recipeBox,
     upcomingMilestones,
     canonicalOrigin,
     siteTitle,
@@ -690,6 +813,13 @@ export function renderWeeklyDigestEmail(
     } else if (upcomingMilestones.overflowCount > 0) {
       upcomingMilestones.overflowCount = 0;
       trimmed = true;
+    } else if (recipeBox.items.length > 0) {
+      recipeBox.items.pop();
+      recipeBox.overflowCount += 1;
+      trimmed = true;
+    } else if (recipeBox.overflowCount > 0) {
+      recipeBox.overflowCount = 0;
+      trimmed = true;
     } else {
       trimmed = trimLowestRankedBullet(sections, digest.windowStart, digest.windowEnd);
     }
@@ -700,6 +830,7 @@ export function renderWeeklyDigestEmail(
     html = renderEmailHtml({
       digest,
       sections,
+      recipeBox,
       upcomingMilestones,
       canonicalOrigin,
       siteTitle,
@@ -713,6 +844,7 @@ export function renderWeeklyDigestEmail(
   const text = renderEmailText({
     digest,
     sections,
+    recipeBox,
     upcomingMilestones,
     canonicalOrigin,
     siteTitle,

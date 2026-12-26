@@ -6,6 +6,10 @@ import type {
 import { sha256Hex } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
+import { MAX_COOKBOOK_RECIPES } from '../recipes/cookbookExporter.js';
+import { isMissingRecipesTableError } from '../recipes/runtimeContext.js';
+import { RECIPES_DATABASE_NAMESPACE, RECIPES_PLUGIN_ID, type RecipeRecord } from '../recipes/schemas.js';
+import { SqlRecipesRepository } from '../recipes/sqlRecipesRepository.js';
 import {
   buildEpubBuildReportFromIr,
   buildPublicRedactedArchiveForReadiness,
@@ -42,6 +46,7 @@ import {
   rasterizeEpubCoverWithTimeout,
   readCachedArchiveMediaBytes,
 } from './mediaHydration.js';
+import { loadEffectiveConfigAndSecrets } from './pluginSettings.js';
 import { type BookPublishingRuntimeContext, parseReferenceYear } from './runtimeContext.js';
 import { BOOK_PUBLISHING_ARTIFACTS_ROUTE } from './types.js';
 import { type BookVolumePlan, filterBundleForBookVolume, planArchivalBookVolumes } from './volumePlanner.js';
@@ -311,6 +316,41 @@ export async function runMemberEpubCompile(
   let ir: BookIntermediateRepresentation;
   let epubResult: Awaited<ReturnType<typeof emitEpubFromBookIrAsync>>;
   try {
+    const { config: effectiveBookConfig } = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
+    let heirloomRecipes: readonly RecipeRecord[] | undefined;
+    if (effectiveBookConfig.includeHeirloomRecipes && serverPorts.pluginDatabaseFactory) {
+      try {
+        const recipesRepo = new SqlRecipesRepository(
+          serverPorts.pluginDatabaseFactory.forPlugin(RECIPES_PLUGIN_ID, RECIPES_DATABASE_NAMESPACE)
+        );
+        const collected: RecipeRecord[] = [];
+        let offset = 0;
+        while (collected.length < MAX_COOKBOOK_RECIPES) {
+          const limit = Math.min(100, MAX_COOKBOOK_RECIPES - collected.length);
+          const page = await recipesRepo.listRecipes({
+            sort: 'alpha',
+            limit,
+            offset,
+            include_facets: false,
+          });
+          for (const item of page.items) {
+            collected.push(item.recipe);
+          }
+          offset += page.items.length;
+          if (page.items.length < limit || offset >= page.total) {
+            break;
+          }
+        }
+        if (collected.length > 0) {
+          heirloomRecipes = collected;
+        }
+      } catch (err) {
+        if (!isMissingRecipesTableError(err)) {
+          throw err;
+        }
+      }
+    }
+
     ir = await compileBookIr({
       bundle: targetEpubBundle,
       siteConfig: ctx.siteConfig,
@@ -325,6 +365,9 @@ export async function runMemberEpubCompile(
         generatedAtIso: nowIso,
         referenceYear: epubReferenceYear,
         imageDimensionsByFile: hydratedMedia.imageDimensionsByFile,
+        ...(heirloomRecipes
+          ? { recipes: heirloomRecipes, includeRecipesChapter: true }
+          : { includeRecipesChapter: false }),
       },
     });
     const personVolumeMap: Record<string, number> | undefined = selectedEpubVolume

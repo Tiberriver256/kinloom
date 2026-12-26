@@ -54,6 +54,38 @@ export interface UpdateRecipePhotoPatch {
   readonly set_cover?: boolean;
 }
 
+export type { RecipesListQueryParams };
+export type UiCookbookExportScope = 'all' | 'favorites' | 'filtered';
+export type UiCookbookExportFormat = 'pdf' | 'epub' | 'json';
+export type UiCookbookGroupBy = 'course' | 'ancestor';
+
+export interface UiCookbookExportFilters {
+  readonly q?: string | undefined;
+  readonly course?: string | undefined;
+  readonly era?: string | undefined;
+  readonly tag?: string | undefined;
+  readonly attributed_person_id?: string | undefined;
+}
+
+export interface UiCookbookExportRequest {
+  readonly scope: UiCookbookExportScope;
+  readonly format: UiCookbookExportFormat;
+  readonly title?: string | undefined;
+  readonly dedication?: string | undefined;
+  readonly group_by: UiCookbookGroupBy;
+  readonly include_photos: boolean;
+  readonly include_stories: boolean;
+  readonly filters?: UiCookbookExportFilters | undefined;
+}
+
+export interface UiCookbookExportResult {
+  readonly blob: Blob;
+  readonly filename: string;
+  readonly contentType: string;
+  readonly recipeCount: number | null;
+  readonly truncated: boolean;
+}
+
 export interface RecipesClient {
   listRecipes(
     params?: RecipesListQueryParams,
@@ -120,6 +152,10 @@ export interface RecipesClient {
     commentId: string,
     options?: { readonly signal?: AbortSignal }
   ): Promise<void>;
+  exportCookbook?(
+    request: UiCookbookExportRequest,
+    options?: { readonly signal?: AbortSignal }
+  ): Promise<UiCookbookExportResult>;
 }
 
 export interface HttpRecipesClientOptions {
@@ -445,6 +481,35 @@ export function createHttpRecipesClient(options: HttpRecipesClientOptions = {}):
         reqOptions
       );
     },
+
+    async exportCookbook(
+      request: UiCookbookExportRequest,
+      reqOptions?: { readonly signal?: AbortSignal }
+    ): Promise<UiCookbookExportResult> {
+      if (!api.requestBlob) {
+        throw new ApiClientError(501, 'NOT_SUPPORTED', 'Cookbook download is not supported by this client.');
+      }
+      const res = await api.requestBlob('/api/plugins/recipes/export/cookbook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(request),
+        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+      });
+      const fallbackSlug =
+        (request.title ?? 'family-cookbook')
+          .toLowerCase()
+          .replaceAll(/[^a-z0-9]+/g, '-')
+          .replaceAll(/^-+|-+$/g, '') || 'family-cookbook';
+      const rawCount = res.headers.get('x-kinloom-cookbook-recipe-count');
+      const parsedCount = rawCount !== null ? Number.parseInt(rawCount, 10) : Number.NaN;
+      return {
+        blob: res.blob,
+        filename: res.filename ?? `${fallbackSlug}.${request.format}`,
+        contentType: res.contentType,
+        recipeCount: Number.isFinite(parsedCount) ? parsedCount : null,
+        truncated: res.headers.get('x-kinloom-cookbook-truncated') === 'true',
+      };
+    },
   };
 }
 
@@ -518,6 +583,54 @@ export function createStaticRecipesClient(options: StaticRecipesClientOptions): 
         comments,
         comment_count: countActiveRecipeComments(comments),
         permissions: { can_comment: false },
+      };
+    },
+
+    async exportCookbook(request: UiCookbookExportRequest): Promise<UiCookbookExportResult> {
+      const listParams: RecipesListQueryParams = {
+        limit: 150,
+        offset: 0,
+        ...(request.scope === 'favorites' ? { favorites: true } : {}),
+        ...(request.scope === 'filtered' && request.filters
+          ? {
+              ...(request.filters.q ? { q: request.filters.q } : {}),
+              ...(request.filters.course
+                ? { course: request.filters.course as RecipesListQueryParams['course'] }
+                : {}),
+              ...(request.filters.era ? { era: request.filters.era } : {}),
+              ...(request.filters.tag ? { tag: request.filters.tag } : {}),
+              ...(request.filters.attributed_person_id
+                ? { attributed_person_id: request.filters.attributed_person_id }
+                : {}),
+            }
+          : {}),
+      };
+      const filtered = filterStaticRecipes(options.recipes, listParams, showHomeWidget);
+      const title = request.title?.trim() || 'Family Cookbook';
+      const payload = {
+        schema_version: '1.0.0',
+        title,
+        dedication: request.dedication?.trim() ?? '',
+        group_by: request.group_by,
+        include_photos: request.include_photos,
+        include_stories: request.include_stories,
+        total_recipes: filtered.recipes.length,
+        recipes: filtered.recipes,
+      };
+      const slug =
+        title
+          .toLowerCase()
+          .replaceAll(/[^a-z0-9]+/g, '-')
+          .replaceAll(/^-+|-+$/g, '') || 'family-cookbook';
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json; charset=utf-8',
+      });
+      return {
+        blob,
+        filename: `${slug}.json`,
+        contentType: 'application/json; charset=utf-8',
+        recipeCount: filtered.recipes.length,
+        truncated: false,
       };
     },
   };

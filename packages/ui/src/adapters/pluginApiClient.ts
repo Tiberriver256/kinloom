@@ -1,11 +1,19 @@
 import { ApiClientError, parseErrorEnvelope, stripTrailingSlash } from './httpWiki/apiError.js';
 
+export interface PluginBlobResponse {
+  readonly blob: Blob;
+  readonly filename: string | null;
+  readonly contentType: string;
+  readonly headers: Headers;
+}
+
 export interface PluginApiClient {
   requestJson<T>(
     path: string,
     parse: (raw: unknown) => T,
     init?: Omit<RequestInit, 'credentials'>
   ): Promise<T>;
+  requestBlob?(path: string, init?: Omit<RequestInit, 'credentials'>): Promise<PluginBlobResponse>;
   uploadMultipart<T>(
     path: string,
     formData: FormData,
@@ -110,6 +118,29 @@ export function createHttpPluginApiClient(options: HttpPluginApiClientOptions = 
           `Response validation failed for ${path}: ${err instanceof Error ? err.message : String(err)}`
         );
       }
+    },
+
+    async requestBlob(path: string, init?: Omit<RequestInit, 'credentials'>): Promise<PluginBlobResponse> {
+      const headers = new Headers(init?.headers);
+      const res = await fetchImpl(resolveUrl(path), {
+        ...init,
+        credentials,
+        headers,
+      });
+      if (!res.ok) {
+        throw await parseErrorEnvelope(res);
+      }
+      const disposition = res.headers.get('content-disposition') ?? '';
+      const filenameMatch = /filename="?([^";]+)"?/i.exec(disposition);
+      const filename = filenameMatch?.[1]?.trim() || null;
+      const contentType = res.headers.get('content-type') ?? 'application/octet-stream';
+      const blob = await res.blob();
+      return {
+        blob,
+        filename,
+        contentType,
+        headers: res.headers,
+      };
     },
 
     async uploadMultipart<T>(

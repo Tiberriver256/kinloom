@@ -1,9 +1,24 @@
 import type { KinloomServerPluginContext, KinloomServerPluginRoute } from '@kinloom/core';
-import { randomBytes, toHex } from '../../crypto.js';
+import { randomBytes, readStreamToBytes, toHex } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import { decodeSegment, jsonResponse, readJsonBody } from '../../http/httpPrimitives.js';
 import { hasSecurityEventEmitter, sanitizeMediaContentType } from '../../http/pluginLifecycle.js';
+import { compileLivingNamePatternFromStore } from '../../services/livingPrivacy.js';
 import type { MediaUploadRejectionInfo } from '../../services/mediaService.js';
+import {
+  buildCookbookDocument,
+  type CookbookExportFilters,
+  type CookbookExportPhotoAsset,
+  type CookbookExportRecipe,
+  type CookbookExportRequest,
+  CookbookExportRequestSchema,
+  emitCookbookEpubBytes,
+  isPhotoEligibleForCookbook,
+  MAX_COOKBOOK_RECIPES,
+  redactRecipeForCookbookExport,
+  renderCookbookPdfBytes,
+  serializeCookbookJson,
+} from './cookbookExporter.js';
 import {
   assertCanDeleteRecipe,
   assertCanEditRecipeComment,
@@ -83,7 +98,281 @@ async function buildPublicRecipeDetail(
   return toPublicRecipeDetail(safeRecipe, viewerHasStarred, ancestorRef);
 }
 
+function parseBooleanQueryParam(raw: string | null, defaultValue: boolean): boolean {
+  if (raw === null || raw.trim() === '') {
+    return defaultValue;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === '1' || normalized === 'true' || normalized === 'yes') {
+    return true;
+  }
+  if (normalized === '0' || normalized === 'false' || normalized === 'no') {
+    return false;
+  }
+  return defaultValue;
+}
+
+function parseCookbookExportFromQuery(sp: URLSearchParams): CookbookExportRequest {
+  const filters: CookbookExportFilters = {};
+  const q = sp.get('q')?.trim();
+  const course = (sp.get('course') ?? sp.get('category'))?.trim();
+  const era = sp.get('era')?.trim();
+  const tag = sp.get('tag')?.trim().toLowerCase();
+  const attributedPersonId = sp.get('attributed_person_id')?.trim();
+
+  if (q) {
+    filters.q = q;
+  }
+  if (course) {
+    const parsedCourse = RecipeCourseSchema.safeParse(course);
+    if (!parsedCourse.success) {
+      throw new KinloomHttpError(400, 'VALIDATION_ERROR', `Invalid recipe course '${course}'.`);
+    }
+    filters.course = parsedCourse.data;
+  }
+  if (era) {
+    filters.era = era;
+  }
+  if (tag) {
+    filters.tag = tag;
+  }
+  if (attributedPersonId) {
+    filters.attributed_person_id = attributedPersonId;
+  }
+
+  const rawRequest: Record<string, unknown> = {
+    scope: sp.get('scope')?.trim() || 'all',
+    format: sp.get('format')?.trim().toLowerCase() || 'pdf',
+    group_by: sp.get('group_by')?.trim().toLowerCase() || 'course',
+    include_photos: parseBooleanQueryParam(sp.get('include_photos'), true),
+    include_stories: parseBooleanQueryParam(sp.get('include_stories'), true),
+  };
+  const title = sp.get('title')?.trim();
+  if (title) {
+    rawRequest['title'] = title;
+  }
+  const dedication = sp.get('dedication')?.trim();
+  if (dedication) {
+    rawRequest['dedication'] = dedication;
+  }
+  if (Object.keys(filters).length > 0) {
+    rawRequest['filters'] = filters;
+  }
+
+  const parsed = CookbookExportRequestSchema.safeParse(rawRequest);
+  if (!parsed.success) {
+    throw new KinloomHttpError(
+      400,
+      'VALIDATION_ERROR',
+      parsed.error.issues[0]?.message ?? 'Invalid cookbook export parameters.'
+    );
+  }
+  return parsed.data;
+}
+
+function buildCookbookDownloadFilename(title: string, ext: 'pdf' | 'epub' | 'json'): string {
+  const slug = title
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, '-')
+    .replaceAll(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return `${slug || 'family-cookbook'}.${ext}`;
+}
+
 export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonly KinloomServerPluginRoute[] {
+  async function handleCookbookExportRequest(
+    ctx: KinloomServerPluginContext,
+    repo: RecipesRepository,
+    requestInput: CookbookExportRequest
+  ): Promise<Response> {
+    if (ctx.mode === 'private' && ctx.principal.kind === 'anonymous') {
+      throw new KinloomHttpError(
+        401,
+        'UNAUTHORIZED',
+        'Sign in to export a cookbook from this private family archive.'
+      );
+    }
+
+    const [livingIds, viewerActorKey] = await Promise.all([
+      ctx.ports.repository.getLivingPersonIds(),
+      deriveRecipeActorKey(ctx.principal),
+    ]);
+
+    const refYear = ctx.siteConfig.privacy.referenceYear ?? ctx.ports.clock.currentYear();
+    const livingPattern =
+      livingIds.size > 0
+        ? await compileLivingNamePatternFromStore(ctx.ports.repository, ctx.siteConfig, refYear, livingIds)
+        : null;
+
+    const collected: RecipeRecord[] = [];
+    let truncated = false;
+    const favoritesMode = requestInput.scope === 'favorites';
+
+    if (!favoritesMode || viewerActorKey !== null) {
+      const filters = requestInput.scope === 'filtered' ? requestInput.filters : undefined;
+      const pageSize = 100;
+      let offset = 0;
+
+      while (collected.length < MAX_COOKBOOK_RECIPES + 1) {
+        const remaining = MAX_COOKBOOK_RECIPES + 1 - collected.length;
+        const limit = Math.min(pageSize, remaining);
+        const page = await repo.listRecipes({
+          q: filters?.q,
+          course: filters?.course,
+          era: filters?.era,
+          tag: filters?.tag,
+          attributed_person_id: filters?.attributed_person_id,
+          favorites_for_actor_key: favoritesMode ? (viewerActorKey ?? undefined) : undefined,
+          viewer_actor_key: viewerActorKey ?? undefined,
+          sort: 'alpha',
+          limit,
+          offset,
+          exclude_living_person_ids: livingIds,
+          include_facets: false,
+        });
+        for (const item of page.items) {
+          collected.push(item.recipe);
+        }
+        offset += page.items.length;
+        if (page.items.length < limit || offset >= page.total) {
+          break;
+        }
+      }
+
+      if (collected.length > MAX_COOKBOOK_RECIPES) {
+        truncated = true;
+        collected.length = MAX_COOKBOOK_RECIPES;
+      }
+    }
+
+    const ancestorIds: string[] = [];
+    for (const recipe of collected) {
+      if (recipe.attributed_person_id !== null && !livingIds.has(recipe.attributed_person_id)) {
+        ancestorIds.push(recipe.attributed_person_id);
+      }
+    }
+    const ancestorRefs = await resolveDeceasedAncestorRefs(ancestorIds, ctx.ports.repository, livingIds);
+
+    let totalPhotoBytes = 0;
+    let skippedPhotosCount = 0;
+    const redactedRecipes: CookbookExportRecipe[] = [];
+
+    for (const recipe of collected) {
+      const comments = requestInput.include_stories ? await repo.listCommentsForRecipe(recipe.id) : [];
+      const photos: CookbookExportPhotoAsset[] = [];
+
+      if (requestInput.include_photos) {
+        const photoRecords = await repo.listPhotosForRecipe(recipe.id);
+        for (const photo of photoRecords) {
+          if (!isPhotoEligibleForCookbook(photo, totalPhotoBytes)) {
+            skippedPhotosCount += 1;
+            continue;
+          }
+          const mediaObj = await ctx.ports.mediaStore.get(photo.r2_key);
+          if (!mediaObj) {
+            skippedPhotosCount += 1;
+            continue;
+          }
+          const bytes = await readStreamToBytes(mediaObj.body);
+          if (!isPhotoEligibleForCookbook({ ...photo, size_bytes: bytes.byteLength }, totalPhotoBytes)) {
+            skippedPhotosCount += 1;
+            continue;
+          }
+          totalPhotoBytes += bytes.byteLength;
+          const mimeType = photo.mime_type === 'image/png' ? 'image/png' : 'image/jpeg';
+          const ext = mimeType === 'image/png' ? 'png' : 'jpg';
+          photos.push({
+            id: photo.id,
+            filename: `${photo.id}.${ext}`,
+            mimeType,
+            bytes,
+            width: photo.width,
+            height: photo.height,
+            caption: photo.caption,
+          });
+        }
+      }
+
+      const ancestorRef =
+        recipe.attributed_person_id !== null ? (ancestorRefs.get(recipe.attributed_person_id) ?? null) : null;
+
+      redactedRecipes.push(
+        redactRecipeForCookbookExport({
+          recipe,
+          livingIds,
+          livingPattern,
+          ancestorRef,
+          includeStories: requestInput.include_stories,
+          photos,
+          comments,
+        })
+      );
+    }
+
+    const familyName =
+      ctx.siteConfig.site.familyName?.trim() || ctx.siteConfig.site.title?.trim() || 'Family Archive';
+    const title = requestInput.title?.trim() || `${familyName} Cookbook`;
+
+    const doc = buildCookbookDocument({
+      title,
+      dedication: requestInput.dedication,
+      familyName,
+      groupBy: requestInput.group_by,
+      includePhotos: requestInput.include_photos,
+      includeStories: requestInput.include_stories,
+      generatedAt: ctx.ports.clock.nowIso(),
+      livingPattern,
+      recipes: redactedRecipes,
+      truncated,
+      skippedPhotosCount,
+    });
+
+    const baseHeaders: Record<string, string> = {
+      'cache-control': 'no-store',
+      'x-kinloom-cookbook-recipe-count': String(doc.totalRecipes),
+      'x-kinloom-cookbook-truncated': doc.truncated ? 'true' : 'false',
+    };
+
+    if (requestInput.format === 'json') {
+      const payload = serializeCookbookJson(doc);
+      const filename = buildCookbookDownloadFilename(doc.title, 'json');
+      return new Response(JSON.stringify(payload, null, 2), {
+        status: 200,
+        headers: {
+          ...baseHeaders,
+          'content-type': 'application/json; charset=utf-8',
+          'content-disposition': `attachment; filename="${filename}"`,
+        },
+      });
+    }
+
+    if (requestInput.format === 'epub') {
+      const bytes = emitCookbookEpubBytes(doc);
+      const filename = buildCookbookDownloadFilename(doc.title, 'epub');
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          ...baseHeaders,
+          'content-type': 'application/epub+zip',
+          'content-disposition': `attachment; filename="${filename}"`,
+        },
+      });
+    }
+
+    const pdfResult = await renderCookbookPdfBytes(
+      doc,
+      runtime.compileTypstPdf ? { compileTypstPdf: runtime.compileTypstPdf } : undefined
+    );
+    const filename = buildCookbookDownloadFilename(doc.title, 'pdf');
+    return new Response(new Uint8Array(pdfResult.bytes), {
+      status: 200,
+      headers: {
+        ...baseHeaders,
+        'content-type': 'application/pdf',
+        'content-disposition': `attachment; filename="${filename}"`,
+      },
+    });
+  }
   async function handleGetRequest(ctx: KinloomServerPluginContext): Promise<Response> {
     const repo = runtime.resolveRepository(ctx);
     const segments = splitRecipesRouteSegments(ctx.url.pathname);
@@ -188,6 +477,12 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
         display: { show_home_widget: settings.show_home_widget },
         permissions: catalogPermissions,
       });
+    }
+
+    // 1b. GET /api/plugins/recipes/export/cookbook (batch standalone cookbook export)
+    if (segments.length === 2 && segments[0] === 'export' && segments[1] === 'cookbook') {
+      const parsed = parseCookbookExportFromQuery(ctx.url.searchParams);
+      return handleCookbookExportRequest(ctx, repo, parsed);
     }
 
     // 2. GET /api/plugins/recipes/photos/:photoId
@@ -428,9 +723,24 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
   }
 
   async function handlePostRequest(ctx: KinloomServerPluginContext): Promise<Response> {
-    requireAuthenticatedMutationPrincipal(ctx);
     const repo = runtime.resolveRepository(ctx);
     const segments = splitRecipesRouteSegments(ctx.url.pathname);
+
+    // POST /api/plugins/recipes/export/cookbook (batch standalone cookbook export; read-access scoped)
+    if (segments.length === 2 && segments[0] === 'export' && segments[1] === 'cookbook') {
+      const body = await readJsonBody(ctx.request);
+      const parsed = CookbookExportRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        throw new KinloomHttpError(
+          400,
+          'VALIDATION_ERROR',
+          parsed.error.issues[0]?.message ?? 'Invalid cookbook export request.'
+        );
+      }
+      return handleCookbookExportRequest(ctx, repo, parsed.data);
+    }
+
+    requireAuthenticatedMutationPrincipal(ctx);
 
     // POST /api/plugins/recipes/:slugOrId/comments (create top-level comment or depth-1 reply)
     if (segments.length === 2 && segments[1] === 'comments') {

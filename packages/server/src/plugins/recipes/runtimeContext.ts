@@ -6,6 +6,7 @@ import type {
 import { KinloomHttpError } from '../../errors.js';
 import type { PluginOgResolveContext } from '../../http/pluginLifecycle.js';
 import { extensionForImageMime, PluginMediaService } from '../../services/pluginMediaService.js';
+import type { CookbookTypstPdfCompiler } from './cookbookExporter.js';
 import { InMemoryRecipesRepository } from './inMemoryRecipesRepository.js';
 import {
   DEFAULT_RECIPES_RUNTIME_SETTINGS,
@@ -34,6 +35,8 @@ export interface RecipesServerPluginOptions {
   readonly readMinRole?: Extract<PluginRouteMinRole, 'public' | 'archive_read' | 'viewer'>;
   /** Optional initial runtime settings overriding defaults before admin saves settings. */
   readonly initialSettings?: Partial<RecipesRuntimeSettings>;
+  /** Optional Typst-to-PDF compiler hook for standalone cookbook PDF exports. */
+  readonly compileTypstPdf?: CookbookTypstPdfCompiler | undefined;
 }
 
 export function createRecipesMediaService(ctx: KinloomServerPluginContext): PluginMediaService {
@@ -83,6 +86,7 @@ export interface RecipesRuntimeContext extends RecipesStatusProbeRuntime {
   readonly initialSettings: RecipesRuntimeSettings;
   cachedSettings: RecipesRuntimeSettings;
   readonly fallbackRepo: RecipesRepository;
+  readonly compileTypstPdf?: CookbookTypstPdfCompiler | undefined;
   resolveRepository(ctx: Pick<KinloomServerPluginContext, 'pluginDb'>): RecipesRepository;
   resolveOgRepository(ctx: Pick<PluginOgResolveContext, 'pluginDb' | 'ports'>): RecipesRepository;
   resolveRuntimeSettings(ports: KinloomServerPluginContext['ports']): Promise<RecipesRuntimeSettings>;
@@ -106,6 +110,7 @@ export function createRecipesRuntimeContext(options: RecipesServerPluginOptions 
     initialSettings,
     cachedSettings: { ...initialSettings },
     fallbackRepo,
+    ...(options.compileTypstPdf !== undefined ? { compileTypstPdf: options.compileTypstPdf } : {}),
     isMissingTableError: isMissingRecipesTableError,
     resolveRepository(ctx: Pick<KinloomServerPluginContext, 'pluginDb'>): RecipesRepository {
       if (ctx.pluginDb) {

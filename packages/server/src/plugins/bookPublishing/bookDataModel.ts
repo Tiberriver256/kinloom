@@ -1,6 +1,11 @@
 import {
   type ArchiveBundle,
   type ArchiveEvent,
+  type BookIrRecipeChapter,
+  type BookIrRecipeGroup,
+  type BookIrRecipeItem,
+  collectLivingNames,
+  compileLivingNamePattern,
   formatDeceasedLifespan,
   type KinloomSiteConfig,
   type KinshipEdge,
@@ -10,6 +15,7 @@ import {
   type Place,
   resolveEffectiveLiving,
   type SourceRecord,
+  scrubLivingNames,
 } from '@kinloom/core';
 import { cleanPersonDisplayName, restoreNordicPlaceDiacritics } from './bookArchivalText.js';
 import { formatInlineProofCaption, type RenderedNarrativeBlock } from './bookMarkdownProofs.js';
@@ -3980,4 +3986,208 @@ export function filterExhibitionPhotoPlates(params: {
       m.kind !== 'document_scan' &&
       m.kind !== 'headstone'
   );
+}
+
+/**
+ * Decoupled structural recipe input for compiling the optional "Family Kitchen" chapter
+ * in the Family Book without creating a hard runtime dependency on the recipes plugin.
+ */
+export interface BookRecipeChapterItemInput {
+  readonly id: string;
+  readonly slug: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly story_md: string;
+  readonly course: string;
+  readonly source_era: string;
+  readonly servings: string;
+  readonly prep_minutes: number | null;
+  readonly cook_minutes: number | null;
+  readonly provenance_note: string;
+  readonly attributed_person_id: string | null;
+  readonly ingredients: readonly {
+    readonly quantity: string;
+    readonly unit: string;
+    readonly item: string;
+    readonly note: string;
+    readonly group: string;
+  }[];
+  readonly steps: readonly {
+    readonly instruction: string;
+    readonly note?: string | undefined;
+  }[];
+  readonly deleted_at?: string | null | undefined;
+}
+
+const BOOK_RECIPE_COURSE_LABELS: Readonly<Record<string, string>> = {
+  breakfast: 'Breakfast & Morning Fare',
+  appetizer: 'Appetizers & Small Plates',
+  soup_salad: 'Soups & Salads',
+  main: 'Main Courses',
+  side: 'Side Dishes',
+  bread: 'Breads & Baking',
+  dessert: 'Desserts & Sweets',
+  beverage: 'Beverages',
+  preserve: 'Preserves & Pantry',
+  other: 'Family Specialties',
+};
+
+const BOOK_RECIPE_COURSE_ORDER = [
+  'breakfast',
+  'appetizer',
+  'soup_salad',
+  'main',
+  'side',
+  'bread',
+  'dessert',
+  'beverage',
+  'preserve',
+  'other',
+] as const;
+
+const MAX_BOOK_CHAPTER_RECIPES = 150;
+
+function scrubBookRecipeText(value: string, pattern: RegExp | null): string {
+  if (!value) {
+    return '';
+  }
+  const cleaned = value.trim();
+  if (!cleaned || !pattern) {
+    return cleaned;
+  }
+  pattern.lastIndex = 0;
+  return scrubLivingNames(cleaned, pattern);
+}
+
+/**
+ * Compiles optional heirloom recipes into a privacy-gated `BookIrRecipeChapter` ("Family Kitchen").
+ * Redacts living-person attributions and scrubs living-person names from all exported prose,
+ * ingredients, steps, and provenance notes.
+ */
+export function prepareBookRecipeChapter(params: {
+  readonly recipes: readonly BookRecipeChapterItemInput[];
+  readonly bundle: ArchiveBundle;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear: number;
+  readonly groupBy?: 'course' | 'ancestor' | undefined;
+}): BookIrRecipeChapter | undefined {
+  const active = params.recipes.filter((r) => !r.deleted_at).slice(0, MAX_BOOK_CHAPTER_RECIPES);
+  if (active.length === 0) {
+    return undefined;
+  }
+
+  const livingIds = new Set<string>();
+  const livingPeople: Person[] = [];
+  const personById = new Map<string, Person>();
+  for (const person of params.bundle.people) {
+    personById.set(person.id, person);
+    const isLiving = resolveEffectiveLiving(person, params.siteConfig.privacy, params.referenceYear);
+    if (isLiving) {
+      livingIds.add(person.id);
+      livingPeople.push(person);
+    }
+  }
+
+  const rawLivingPattern = compileLivingNamePattern(collectLivingNames(livingPeople));
+  const ciLivingPattern = rawLivingPattern ? new RegExp(rawLivingPattern.source, 'giu') : null;
+  const scrub = (text: string): string => scrubBookRecipeText(text, ciLivingPattern);
+
+  const items: BookIrRecipeItem[] = active.map((recipe) => {
+    const safePersonId =
+      recipe.attributed_person_id && !livingIds.has(recipe.attributed_person_id)
+        ? recipe.attributed_person_id
+        : null;
+    const ancestor = safePersonId ? personById.get(safePersonId) : undefined;
+    const attributedAncestorName = ancestor ? cleanPersonDisplayName(ancestor.full_name) : undefined;
+    const attributedAncestorLifespan = ancestor ? formatDeceasedLifespan(ancestor) : '';
+    const displayAncestor =
+      attributedAncestorName && attributedAncestorLifespan
+        ? `${attributedAncestorName} (${attributedAncestorLifespan})`
+        : attributedAncestorName;
+
+    const storyParagraphs = scrub(recipe.story_md)
+      .split(/\n{2,}/)
+      .map((p) => p.replaceAll(/\s+/g, ' ').trim())
+      .filter((p) => p.length > 0);
+
+    return {
+      id: recipe.id,
+      slug: recipe.slug,
+      title: scrub(recipe.title),
+      ...(recipe.summary.trim() ? { summary: scrub(recipe.summary) } : {}),
+      ...(storyParagraphs.length > 0 ? { storyParagraphs } : {}),
+      course: recipe.course,
+      courseLabel: BOOK_RECIPE_COURSE_LABELS[recipe.course] ?? 'Family Specialties',
+      ...(recipe.source_era.trim() ? { sourceEra: scrub(recipe.source_era) } : {}),
+      ...(recipe.servings.trim() ? { servings: scrub(recipe.servings) } : {}),
+      prepMinutes: recipe.prep_minutes,
+      cookMinutes: recipe.cook_minutes,
+      ...(recipe.provenance_note.trim() ? { provenanceNote: scrub(recipe.provenance_note) } : {}),
+      ...(safePersonId ? { attributedAncestorId: safePersonId } : {}),
+      ...(displayAncestor ? { attributedAncestorName: displayAncestor } : {}),
+      ingredients: recipe.ingredients.map((ing) => ({
+        quantity: scrub(ing.quantity),
+        unit: scrub(ing.unit),
+        item: scrub(ing.item),
+        ...(ing.note.trim() ? { note: scrub(ing.note) } : {}),
+        ...(ing.group.trim() ? { group: scrub(ing.group) } : {}),
+      })),
+      steps: recipe.steps.map((step, idx) => ({
+        number: idx + 1,
+        instruction: scrub(step.instruction),
+        ...(step.note && step.note.trim() ? { note: scrub(step.note) } : {}),
+      })),
+    };
+  });
+
+  const grouping = params.groupBy ?? 'course';
+  const grouped = new Map<
+    string,
+    { readonly title: string; readonly sortKey: string; recipes: BookIrRecipeItem[] }
+  >();
+
+  for (const item of items) {
+    if (grouping === 'ancestor') {
+      const groupTitle = item.attributedAncestorName ?? 'Shared Family Kitchen';
+      const key = `ancestor:${groupTitle.toLowerCase()}`;
+      const sortKey = item.attributedAncestorName
+        ? `0:${groupTitle.toLowerCase()}`
+        : `1:${groupTitle.toLowerCase()}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.recipes.push(item);
+      } else {
+        grouped.set(key, { title: groupTitle, sortKey, recipes: [item] });
+      }
+    } else {
+      const idx = BOOK_RECIPE_COURSE_ORDER.indexOf(item.course as (typeof BOOK_RECIPE_COURSE_ORDER)[number]);
+      const key = `course:${item.course}`;
+      const sortKey = `${String(idx >= 0 ? idx : 99).padStart(2, '0')}:${item.courseLabel}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.recipes.push(item);
+      } else {
+        grouped.set(key, { title: item.courseLabel, sortKey, recipes: [item] });
+      }
+    }
+  }
+
+  const romanNumerals = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+  const groups: BookIrRecipeGroup[] = [...grouped.values()]
+    .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+    .map((entry, idx) => ({
+      id: `family-kitchen-grp-${idx + 1}`,
+      romanNumeral: romanNumerals[idx] ?? String(idx + 1),
+      title: entry.title,
+      recipes: entry.recipes.sort((a, b) => a.title.localeCompare(b.title)),
+    }));
+
+  const recipeLabel = items.length === 1 ? '1 heirloom recipe' : `${items.length} heirloom recipes`;
+  return {
+    title: 'Family Kitchen',
+    subtitle: `${recipeLabel} · Culinary traditions & archival provenance`,
+    grouping,
+    totalRecipes: items.length,
+    groups,
+  };
 }

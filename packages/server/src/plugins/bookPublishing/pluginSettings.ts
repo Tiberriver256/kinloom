@@ -216,6 +216,14 @@ export function buildBookPublishingSettingsSchema(
               return null;
             },
           },
+          {
+            key: 'include_heirloom_recipes',
+            label: 'Include Family Kitchen Recipe Chapter',
+            type: 'boolean',
+            defaultValue: initial.includeHeirloomRecipes,
+            helpText:
+              'When enabled and Family Recipe Sharing is active, appends a privacy-checked "Family Kitchen" heirloom recipe chapter to compiled Family Books.',
+          },
         ],
       },
       {
@@ -375,6 +383,10 @@ export function applySettingsValuesToConfig(
       typeof values['cloudflare_account_id'] === 'string'
         ? values['cloudflare_account_id'].trim()
         : fallback.cloudflareAccountId,
+    includeHeirloomRecipes:
+      typeof values['include_heirloom_recipes'] === 'boolean'
+        ? values['include_heirloom_recipes']
+        : fallback.includeHeirloomRecipes,
   };
 }
 
