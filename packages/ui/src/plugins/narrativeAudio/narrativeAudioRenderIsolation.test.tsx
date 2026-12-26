@@ -19,7 +19,8 @@ import * as cxModule from '../../lib/cx.js';
 import { PodcastPage } from '../../pages/PodcastPage.js';
 import { createNarrativeAudioPlugin } from '../narrativeAudioPlugin.js';
 import { type ActiveNarrativeAudioTrack, NarrativeAudioProvider, useNarrativeAudio } from './audioContext.js';
-import { NarrativeAudioDock, NarrativeAudioMarginBar } from './NarrativeAudioPlayers.js';
+import { NarrativeAudioDock } from './NarrativeAudioDock.js';
+import { NarrativeAudioMarginBar } from './NarrativeAudioMarginBar.js';
 import * as narrativeAudioShare from './narrativeAudioShare.js';
 
 declare global {

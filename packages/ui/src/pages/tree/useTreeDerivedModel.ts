@@ -127,7 +127,6 @@ export function useTreeDerivedModel({
 
   const activeBranchLabel =
     branchFilter === 'all' ? siteConfig.site.familyName : (activeBranchConfig?.label ?? branchFilter);
-  const showDirectToggle = false;
 
   const model = useMemo(
     () =>
@@ -243,7 +242,6 @@ export function useTreeDerivedModel({
     populatedBranches,
     branchLabelsById,
     activeBranchLabel,
-    showDirectToggle,
     model,
     diagramLayout,
     selectedPerson,

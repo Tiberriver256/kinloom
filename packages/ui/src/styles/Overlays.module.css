@@ -160,35 +160,6 @@ dialog:global(.global-search-backdrop) {
   }
 }
 
-.scan-lightbox-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  color-scheme: dark;
-  background-color: var(--surface-chrome-bar);
-  color: var(--text-chrome-bar);
-}
-
-.scan-lightbox-header :global(.pill-btn) {
-  color: var(--text-chrome-bar);
-  border-bottom-color: var(--border-chrome-bar);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .scan-lightbox-header :global(.pill-btn):hover {
-    background-color: var(--surface-chrome-bar-hover);
-    color: var(--text-chrome-bar);
-    border-bottom-color: var(--text-chrome-bar);
-  }
-}
-
-.scan-lightbox-header :is(button, a, [tabindex]):focus-visible {
-  outline: 2px solid var(--text-chrome-bar);
-  outline-offset: 2px;
-}
-
 .scan-lightbox-scroll {
   overflow: auto;
   overscroll-behavior: contain;

@@ -851,6 +851,8 @@ describe('IndexPage People Directory (#65)', () => {
     expect(css).toContain('.index-toolbar-primary');
     expect(css).toContain('.index-filters-panel:global(.is-open)');
     expect(css).toContain('.person-card-hook');
+    expect(css).toContain('--directory-inline-bleed: 12px;');
+    expect(jumpCss).toContain('calc(-1 * var(--directory-inline-bleed, 16px))');
     expect(jumpCss).toContain('scrollbar-width: none;');
     expect(jumpCss).toContain('.jump-strip::-webkit-scrollbar');
     expect(jumpCss).toContain('@property --jump-fade-end');

@@ -11,6 +11,12 @@ import type {
 } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
+  buildNarrativeAudioDownload,
+  extractAudioExtension,
+  type NarrativeAudioDownloadKind,
+  sanitizeAudioFilenameStem,
+} from '../components/mediaDownload.js';
+import {
   doesBookSpecMatchForm,
   formatBookByteSize,
   formatBookCurrencyCents,
@@ -34,12 +40,6 @@ import {
   type UiBookTrimPresetId,
   validateUiShippingAddress,
 } from '../lib/bookPublishingModel.js';
-import {
-  buildNarrativeAudioDownload,
-  extractAudioExtension,
-  type NarrativeAudioDownloadKind,
-  sanitizeAudioFilenameStem,
-} from '../lib/narrativeAudioDownload.js';
 import {
   clampBeatIndex,
   filterStorySummaries,

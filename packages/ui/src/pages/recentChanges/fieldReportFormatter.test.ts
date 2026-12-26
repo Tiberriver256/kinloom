@@ -1,12 +1,14 @@
 import type { ArchiveBundle, RevisionRecord } from '@kinloom/core';
-import { asRevisionId, compileArchive, parseKinloomConfig } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
-import { formatFieldLabel, formatRevisionDiffValue } from '../../lib/revisionFieldFormat.js';
 import {
+  asRevisionId,
+  compileArchive,
   detectDuplicateEventWarnings,
   formatBatchReportSummary,
   formatRevisionHeadline,
-} from './fieldReportFormatter.js';
+  parseKinloomConfig,
+} from '@kinloom/core';
+import { describe, expect, it } from 'vitest';
+import { formatFieldLabel, formatRevisionDiffValue } from '../../lib/revisionFieldFormat.js';
 import {
   buildEntityLinkMap,
   getEmptyRevisionFeedMessage,

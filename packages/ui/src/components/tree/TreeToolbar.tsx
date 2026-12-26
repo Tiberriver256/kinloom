@@ -2,7 +2,7 @@ import type { BranchConfig, Person } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { TreeLineageMode, TreeSearchCandidate, TreeViewSurface } from '../../lib/archivalTreeModel.js';
+import type { TreeSearchCandidate, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
@@ -18,10 +18,6 @@ export interface TreeToolbarProps {
   readonly branchCounts: Readonly<Record<string, number>>;
   readonly branchFilter: string;
   readonly onBranchFilterChange: (nextBranch: string) => void;
-  readonly showDirectToggle?: boolean;
-  readonly mode?: TreeLineageMode;
-  readonly activeCount?: number;
-  readonly onModeChange?: (nextMode: TreeLineageMode) => void;
   readonly surface: TreeViewSurface;
   readonly onSurfaceChange: (nextSurface: TreeViewSurface) => void;
   readonly searchQuery: string;
@@ -39,8 +35,6 @@ export interface TreeToolbarProps {
   readonly anchorCandidates?: readonly TreeSearchCandidate[];
   readonly onSelectAnchor?: (person: Person) => void;
   readonly onResetAnchor?: () => void;
-  readonly maxGenerations?: number | null;
-  readonly onMaxGenerationsChange?: (nextDepth: number | null) => void;
   readonly sharePageTitle?: string | undefined;
   readonly shareIsLiving?: boolean | undefined;
 }
@@ -99,7 +93,6 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
     branchFilter: isFanSurface ? 'all' : branchFilter,
     showAnchorPicker: showFocalPicker,
     activeAnchor,
-    maxGenerations: null,
     searchQuery: isFanSurface ? '' : searchQuery,
   });
 

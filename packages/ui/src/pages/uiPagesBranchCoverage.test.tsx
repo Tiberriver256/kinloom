@@ -214,10 +214,8 @@ import {
   type ActiveNarrativeAudioTrack,
   NarrativeAudioProvider,
 } from '../plugins/narrativeAudio/audioContext.js';
-import {
-  NarrativeAudioDock,
-  NarrativeAudioMarginBar,
-} from '../plugins/narrativeAudio/NarrativeAudioPlayers.js';
+import { NarrativeAudioDock } from '../plugins/narrativeAudio/NarrativeAudioDock.js';
+import { NarrativeAudioMarginBar } from '../plugins/narrativeAudio/NarrativeAudioMarginBar.js';
 import { createNarrativeAudioPlugin, readNarrativeAudioMeta } from '../plugins/narrativeAudioPlugin.js';
 import { KinloomPluginProvider } from '../plugins/PluginContext.js';
 import { AdminPage } from './AdminPage.js';

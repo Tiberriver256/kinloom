@@ -207,18 +207,6 @@ export function useTreePageActions({
     setLiveAnnouncement('Reset direct line anchor to archive default.');
   }, [state.commitTreeSearchParams, state.setExpandedUnionIds]);
 
-  const handleMaxGenerationsChange = useCallback(
-    (nextDepth: number | null): void => {
-      state.setMaxGenerations(nextDepth);
-      state.setExpandedUnionIds(new Set());
-      state.commitTreeSearchParams({ maxGenerations: nextDepth });
-      setLiveAnnouncement(
-        nextDepth === null ? 'Showing all generations.' : `Filtered tree depth to ${nextDepth} generations.`
-      );
-    },
-    [state.setMaxGenerations, state.setExpandedUnionIds, state.commitTreeSearchParams]
-  );
-
   const handleBranchFilterChange = useCallback(
     (nextBranch: string): void => {
       let clearedAnchor = false;
@@ -322,7 +310,6 @@ export function useTreePageActions({
     handleFocusAndCenterPerson,
     handleSelectAnchorPerson,
     handleResetAnchor,
-    handleMaxGenerationsChange,
     handleBranchFilterChange,
   };
 }

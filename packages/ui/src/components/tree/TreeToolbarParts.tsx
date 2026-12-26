@@ -14,13 +14,11 @@ export function countActiveToolbarFilters(params: {
   readonly branchFilter: string;
   readonly showAnchorPicker: boolean;
   readonly activeAnchor: Person | null;
-  readonly maxGenerations: number | null;
   readonly searchQuery: string;
 }): number {
   return (
     (params.branchFilter !== 'all' ? 1 : 0) +
     (params.showAnchorPicker && params.activeAnchor !== null ? 1 : 0) +
-    (params.maxGenerations !== null ? 1 : 0) +
     (params.searchQuery.trim().length > 0 ? 1 : 0)
   );
 }

@@ -4,7 +4,6 @@ import { useEffect, useRef } from 'react';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { formatTreeCardName } from '../../lib/treeNodeDisplay.js';
-import { TREE_GENERATION_DEPTH_OPTIONS } from '../../pages/tree/treePageHelpers.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../StatusAnnouncer.js';
 import { formatTreeSearchStatusMessage } from './TreePersonSearchParts.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
@@ -17,28 +16,13 @@ export interface AnchorDisplayLabels {
   readonly triggerAriaLabel: string;
 }
 
-export function buildAnchorDisplayLabels(
-  activeAnchor: Person | null,
-  maxGenerations: number | null
-): AnchorDisplayLabels {
-  const hasCustomState = activeAnchor !== null || maxGenerations !== null;
-  const baseAnchorLabel = activeAnchor ? formatTreeCardName(activeAnchor.full_name, 26) : 'Default';
-  const displayAnchorLabel =
-    maxGenerations !== null ? `${baseAnchorLabel} · ${maxGenerations}\u00A0gen` : baseAnchorLabel;
-  const depthSuffix = maxGenerations !== null ? ` (${maxGenerations} generations)` : '';
+export function buildAnchorDisplayLabels(activeAnchor: Person | null): AnchorDisplayLabels {
+  const hasCustomState = activeAnchor !== null;
+  const displayAnchorLabel = activeAnchor ? formatTreeCardName(activeAnchor.full_name, 26) : 'Default';
   const triggerAriaLabel = activeAnchor
-    ? `Center on: ${activeAnchor.full_name}${depthSuffix}. Choose focal person for fan chart`
-    : `Center on: Default${depthSuffix}. Choose focal person for fan chart`;
+    ? `Center on: ${activeAnchor.full_name}. Choose focal person for fan chart`
+    : 'Center on: Default. Choose focal person for fan chart';
   return { hasCustomState, displayAnchorLabel, triggerAriaLabel };
-}
-
-export function buildDepthOptions(maxGenerations: number | null): readonly number[] {
-  const base: number[] = [...TREE_GENERATION_DEPTH_OPTIONS];
-  if (maxGenerations !== null && !base.includes(maxGenerations)) {
-    base.push(maxGenerations);
-    base.sort((a, b) => a - b);
-  }
-  return base;
 }
 
 export function buildAnchorCandidateMeta(candidate: TreeSearchCandidate, isCurrentAnchor: boolean): string {
@@ -62,51 +46,6 @@ function isFinePointerHover(): boolean {
     window.matchMedia('(hover: hover) and (pointer: fine)').matches
   );
 }
-
-interface TreeAnchorDepthRowProps {
-  readonly maxGenerations: number | null;
-  readonly depthOptions: readonly number[];
-  readonly onMaxGenerationsChange: (nextDepth: number | null) => void;
-}
-
-const TreeAnchorDepthRow: React.FC<TreeAnchorDepthRowProps> = ({
-  maxGenerations,
-  depthOptions,
-  onMaxGenerationsChange,
-}) => (
-  <div className={cx(treeToolbarStyles, 'tree-depth-row')}>
-    <span className={cx(treeToolbarStyles, 'tree-depth-label')}>Depth</span>
-    <div
-      className={cx(treeToolbarStyles, 'tree-segmented tree-depth-segmented')}
-      role="group"
-      aria-label="Generation depth"
-    >
-      <button
-        type="button"
-        className={cx(treeToolbarStyles, `tree-depth-btn${maxGenerations === null ? ' active' : ''}`)}
-        aria-pressed={maxGenerations === null}
-        onClick={() => {
-          onMaxGenerationsChange(null);
-        }}
-      >
-        All
-      </button>
-      {depthOptions.map((depth) => (
-        <button
-          key={depth}
-          type="button"
-          className={cx(treeToolbarStyles, `tree-depth-btn${maxGenerations === depth ? ' active' : ''}`)}
-          aria-pressed={maxGenerations === depth}
-          onClick={() => {
-            onMaxGenerationsChange(depth);
-          }}
-        >
-          {depth} gen
-        </button>
-      ))}
-    </div>
-  </div>
-);
 
 interface TreeAnchorCandidateOptionProps {
   readonly candidate: TreeSearchCandidate;
@@ -167,9 +106,6 @@ export interface TreeAnchorPickerPopoverProps {
   readonly onQueryChange: (nextQuery: string) => void;
   readonly onInputKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   readonly activeOptionId: string | undefined;
-  readonly maxGenerations: number | null;
-  readonly depthOptions: readonly number[];
-  readonly onMaxGenerationsChange?: ((nextDepth: number | null) => void) | undefined;
   readonly candidates: readonly TreeSearchCandidate[];
   readonly clampedActiveIdx: number;
   readonly onSetActiveIdx: (idx: number) => void;
@@ -187,9 +123,6 @@ export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = (
   onQueryChange,
   onInputKeyDown,
   activeOptionId,
-  maxGenerations,
-  depthOptions,
-  onMaxGenerationsChange,
   candidates,
   clampedActiveIdx,
   onSetActiveIdx,
@@ -253,14 +186,6 @@ export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = (
           }}
           onKeyDown={onInputKeyDown}
         />
-
-        {onMaxGenerationsChange && (
-          <TreeAnchorDepthRow
-            maxGenerations={maxGenerations}
-            depthOptions={depthOptions}
-            onMaxGenerationsChange={onMaxGenerationsChange}
-          />
-        )}
 
         {activeAnchor && (
           <button
