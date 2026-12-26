@@ -16,6 +16,7 @@ import {
   type BookIrVolume,
   formatVolumeRoman,
   renderKinloomMarkPaths,
+  renderQrCodeSvg,
 } from '@kinloom/core';
 import { sanitizeNarrativeProseJargon, stripRawArchivalJargon } from './bookArchivalText.js';
 import { formatDisplayRegisterNumber } from './bookPersonFormatting.js';
@@ -33,7 +34,6 @@ import {
   INTERIOR_BLEED_IN,
   roundToThousandth,
 } from './geometry.js';
-import { renderQrCodeSvg } from './qrCodeSvg.js';
 import type { BookBindingStyle, BookPaperStock, BookTrimPresetId } from './types.js';
 
 export interface TypstEmitOptions {

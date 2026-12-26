@@ -5,11 +5,10 @@ import type {
   RevisionId,
   RevisionRecord,
 } from '@kinloom/core';
-import { asBatchId, asRevisionId } from '@kinloom/core';
+import { asBatchId, asRevisionId, detectDuplicateEventWarnings } from '@kinloom/core';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { middleTruncateId } from '../../lib/formatTimestamp.js';
-import { detectDuplicateEventWarnings } from './fieldReportFormatter.js';
 import {
   type AuthorFilter,
   buildEntityLinkMap,

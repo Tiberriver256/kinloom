@@ -10,6 +10,7 @@ import {
   resolveGateLeadCopy,
   resolveGuestEntryButtonLabel,
   resolveInviteRouteContext,
+  resolveInviteSecondarySignInCopy,
   resolvePrivateGateDestinationCopy,
 } from './privateArchiveGateHelpers.js';
 
@@ -119,6 +120,19 @@ describe('privateArchiveGateHelpers', () => {
     expect(resolveGateLeadCopy(false, false, false)).toContain('does not have email or Google sign-in');
   });
 
+  it('resolves secondary invite sign-in copy for all four provider combinations', () => {
+    expect(resolveInviteSecondarySignInCopy(true, true)).toBe(
+      'Use Google or any email address — no password to remember.'
+    );
+    expect(resolveInviteSecondarySignInCopy(true, false)).toBe(
+      'Sign in with your Google account — no password to remember.'
+    );
+    expect(resolveInviteSecondarySignInCopy(false, true)).toBe(
+      'Use any email address — no password to remember.'
+    );
+    expect(resolveInviteSecondarySignInCopy(false, false)).toBeNull();
+  });
+
   it('formats guest pass captions and builds guest preview URLs with fallback paths', () => {
     expect(formatGuestPassCaption(false, '2026-12-31T00:00:00.000Z')).toBe('Temporary guest pass');
     expect(formatGuestPassCaption(true, null)).toBe('Temporary guest pass');
@@ -167,6 +181,9 @@ describe('privateArchiveGateHelpers', () => {
     expect(activeDisplay.headingAriaLabel).toBe('You’ve been invited to Example Archive');
     expect(activeDisplay.guestButtonLabel).toBe('Open shared page');
     expect(activeDisplay.leadCopy).toBe('A relative shared family places with you.');
+    expect(activeDisplay.secondarySignInCopy).toBe(
+      'Use Google or any email address — no password to remember.'
+    );
 
     const expiredDisplay = deriveGateDisplayState({
       resolvedInviteToken: 'tok-123',
@@ -187,6 +204,7 @@ describe('privateArchiveGateHelpers', () => {
     expect(expiredDisplay.leadCopy).toBe('Sign in to explore family places');
     expect(expiredDisplay.inviterBadgeText).toBeNull();
     expect(expiredDisplay.destinationPreview).toBeNull();
+    expect(expiredDisplay.secondarySignInCopy).toBeNull();
 
     const revokedDisplay = deriveGateDisplayState({
       resolvedInviteToken: 'tok-123',

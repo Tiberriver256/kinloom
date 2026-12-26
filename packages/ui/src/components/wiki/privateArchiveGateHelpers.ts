@@ -183,6 +183,22 @@ export function resolveGateLeadCopy(
   return 'This private family archive does not have email or Google sign-in configured yet.';
 }
 
+export function resolveInviteSecondarySignInCopy(
+  canSignInWithGoogle: boolean,
+  hasMagicLink: boolean
+): string | null {
+  if (canSignInWithGoogle && hasMagicLink) {
+    return 'Use Google or any email address — no password to remember.';
+  }
+  if (canSignInWithGoogle) {
+    return 'Sign in with your Google account — no password to remember.';
+  }
+  if (hasMagicLink) {
+    return 'Use any email address — no password to remember.';
+  }
+  return null;
+}
+
 const DESTINATION_KIND_LABELS: Readonly<Record<InvitePreviewDestinationKind, string>> = {
   person: 'Family Member',
   place: 'Family Place',
@@ -217,6 +233,7 @@ export interface GateDisplayState {
   readonly isActiveInvite: boolean;
   readonly inviteNotice: GateInviteNotice | null;
   readonly leadCopy: string;
+  readonly secondarySignInCopy: string | null;
   readonly inviterBadgeText: string | null;
   readonly destinationPreview: GateDestinationPreviewDisplay | null;
   readonly guestButtonLabel: string;
@@ -402,6 +419,9 @@ export function deriveGateDisplayState(params: {
     isActiveInvite,
     inviteNotice,
     leadCopy,
+    secondarySignInCopy: isActiveInvite
+      ? resolveInviteSecondarySignInCopy(canSignInWithGoogle, hasMagicLink)
+      : null,
     inviterBadgeText: formatInviterBadgeText(isActiveInvite, invitePreview?.label),
     destinationPreview: resolveDestinationPreviewDisplay(isActiveInvite, invitePreview, ogDestination),
     guestButtonLabel: resolveGuestEntryButtonLabel(resolvedNextPath),

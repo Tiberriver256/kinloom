@@ -1,11 +1,16 @@
-import type { Person, RevisionRecord, SourceRecord } from '@kinloom/core';
+import {
+  type DuplicateEventWarning,
+  formatRevisionHeadline,
+  type Person,
+  type RevisionRecord,
+  type SourceRecord,
+} from '@kinloom/core';
 import type React from 'react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import layoutStyles from '../../styles/Layout.module.css';
-import { type DuplicateEventWarning, formatRevisionHeadline } from './fieldReportFormatter.js';
 import {
   RevisionConfirmRevertBanner,
   RevisionDiffDrawer,

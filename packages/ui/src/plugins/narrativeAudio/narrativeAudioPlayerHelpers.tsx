@@ -3,13 +3,13 @@ import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { AudioScrubBar } from '../../components/AudioScrubBar.js';
 import { MediaDownloadIcon, MediaPlayPauseIcon } from '../../components/MediaTransportIcons.js';
-import mediaTransportStyles from '../../components/mediaDownload.module.css';
-import { cx, joinClasses } from '../../lib/cx.js';
-import { formatDurationSeconds } from '../../lib/formatDuration.js';
 import {
   buildNarrativeAudioDownload,
   type NarrativeAudioDownloadDescriptor,
-} from '../../lib/narrativeAudioDownload.js';
+} from '../../components/mediaDownload.js';
+import mediaTransportStyles from '../../components/mediaDownload.module.css';
+import { cx, joinClasses } from '../../lib/cx.js';
+import { formatDurationSeconds } from '../../lib/formatDuration.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import {
   type ActiveNarrativeAudioTrack,

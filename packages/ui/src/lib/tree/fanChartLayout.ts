@@ -1,4 +1,5 @@
 import type { KinshipEdge, Person } from '@kinloom/core';
+import { buildKinshipAdjacencyMaps } from './generationInference.js';
 import { formatCardLifespan, isRedactedLivingPlaceholder, sortPeopleChronologically } from './types.js';
 
 export type FanQuadrant =
@@ -217,36 +218,7 @@ function buildKinshipLookups(
     }
   }
 
-  const parentMap = new Map<string, string[]>();
-  const childMap = new Map<string, string[]>();
-  const spouseMap = new Map<string, string[]>();
-
-  const pushUnique = (map: Map<string, string[]>, key: string, val: string): void => {
-    const arr = map.get(key);
-    if (arr) {
-      if (!arr.includes(val)) {
-        arr.push(val);
-      }
-    } else {
-      map.set(key, [val]);
-    }
-  };
-
-  for (const edge of kinship) {
-    if (!peopleById.has(edge.from) || !peopleById.has(edge.to)) {
-      continue;
-    }
-    if (edge.relation === 'parent') {
-      pushUnique(childMap, edge.from, edge.to);
-      pushUnique(parentMap, edge.to, edge.from);
-    } else if (edge.relation === 'child') {
-      pushUnique(childMap, edge.to, edge.from);
-      pushUnique(parentMap, edge.from, edge.to);
-    } else if (edge.relation === 'spouse') {
-      pushUnique(spouseMap, edge.from, edge.to);
-      pushUnique(spouseMap, edge.to, edge.from);
-    }
-  }
+  const { parentMap, childMap, spouseMap } = buildKinshipAdjacencyMaps(kinship, peopleById);
 
   return { peopleById, parentMap, childMap, spouseMap };
 }
