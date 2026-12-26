@@ -2992,4 +2992,46 @@ describe('kinloom prerender-static command', () => {
     const livingOnlySitemap = await readFile(path.join(distDir, 'sitemap.xml'), 'utf8');
     expect(livingOnlySitemap).not.toContain('/podcast</loc>');
   });
+
+  it('emits a single kinloom-prerendered-og static meta signal across HTML shells and stays idempotent on re-runs', async () => {
+    const { resolveOgCardImagePathFromRoute } = await import('@kinloom/core');
+    const dir = await makeTempDir('kinloom-prerender-meta-');
+    const distDir = path.join(dir, 'dist');
+    await mkdir(distDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+
+    const runOnce = () =>
+      runPrerenderStaticCommand({
+        cwd: dir,
+        distDir: 'dist',
+        dataDir,
+        configPath,
+        referenceYear: 2026,
+        rasterizeSvg: async () => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 8, 9]),
+      });
+
+    await runOnce();
+    const firstIndexHtml = await readFile(path.join(distDir, 'index.html'), 'utf8');
+    expect(firstIndexHtml).toContain('<meta name="kinloom-prerendered-og" content="static" />');
+    expect(firstIndexHtml.split('name="kinloom-prerendered-og"').length - 1).toBe(1);
+
+    const treeHtml = await readFile(path.join(distDir, 'tree', 'index.html'), 'utf8');
+    expect(treeHtml).toContain('<meta name="kinloom-prerendered-og" content="static" />');
+
+    // Re-running prerender-static on already-prerendered dist/index.html must not duplicate the meta tag
+    await runOnce();
+    const secondIndexHtml = await readFile(path.join(distDir, 'index.html'), 'utf8');
+    expect(secondIndexHtml.split('name="kinloom-prerendered-og"').length - 1).toBe(1);
+
+    // Core static route contract matches emitted person OG asset path
+    const expectedPersonOg = resolveOgCardImagePathFromRoute({
+      mode: 'page',
+      targetPath: '/person/arthur-alder-1850',
+      dynamicOg: false,
+      prerenderedStaticOg: true,
+    });
+    expect(expectedPersonOg).toBe('/og/person/arthur-alder-1850.png');
+    expect(await exists(path.join(distDir, 'og', 'person', 'arthur-alder-1850.png'))).toBe(true);
+  });
 });

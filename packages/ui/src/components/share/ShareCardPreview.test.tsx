@@ -772,7 +772,7 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenLastCalledWith('/og/person/arthur-alder.png', expect.anything());
     expect(document.body.querySelector('[data-testid="share-card-caption"]')?.textContent).toBe(
-      'Private invite links keep chat previews generic. Save or share this image to attach the card directly.'
+      'Shown when this active invite link is shared in messages. Living family pages still keep previews generic.'
     );
   });
 
@@ -924,5 +924,117 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
     expect(container.firstElementChild?.getAttribute('data-url')).toBe(
       'blob:https://archive.example.com/toggle-2'
     );
+  });
+
+  it('previews and updates audio episode cards on timestamp toggle and shows episode hint on public archives', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const fetchMock = vi.fn(async () => makePngResponse());
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    let urlIdx = 0;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn(() => `blob:https://archive.example.com/audio-${++urlIdx}`),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+
+    mountShareModal({
+      siteConfig: dynamicOgSiteConfig,
+      bundle: publicBundle,
+      mode: 'page',
+      targetPath: '/person/clara-alder?audio=clara-alder-biography&t=134',
+      pageTitle: 'Life of Clara Alder',
+      isLiving: false,
+    });
+    await flushMicrotasks();
+
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/og/podcast.png?audio=clara-alder-biography&t=134',
+      expect.anything()
+    );
+    expect(document.body.textContent).toContain('Includes episode preview card');
+
+    const toggle = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="share-audio-timestamp-toggle"]'
+    );
+    expect(toggle?.checked).toBe(true);
+    act(() => {
+      toggle?.click();
+    });
+    await flushMicrotasks();
+
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/og/podcast.png?audio=clara-alder-biography',
+      expect.anything()
+    );
+  });
+
+  it('previews Source Reader /evidence/:sourceId cards in dynamic mode and via prerendered static meta signal', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const fetchMock = vi.fn(async () => makePngResponse());
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn(() => 'blob:https://archive.example.com/evidence-card'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+
+    // 1. Dynamic server mode resolves /evidence/:sourceId?page=2 -> /og/evidence.png?read=...&page=2
+    mountShareModal({
+      siteConfig: dynamicOgSiteConfig,
+      bundle: publicBundle,
+      mode: 'page',
+      targetPath: '/evidence/src_census_1850?page=2',
+      pageTitle: '1850 Census Record',
+      isLiving: false,
+    });
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/og/evidence.png?read=src_census_1850&page=2',
+      expect.anything()
+    );
+    expect(document.body.querySelector('[data-testid="share-save-card-btn"]')).not.toBeNull();
+
+    // 2. Default static build (dynamicOg: false) WITH prerendered static OG head meta tag
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+    fetchMock.mockClear();
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'kinloom-prerendered-og');
+    meta.setAttribute('content', 'static');
+    document.head.append(meta);
+    try {
+      mountShareModal({
+        siteConfig: staticSiteConfig,
+        bundle: publicBundle,
+        mode: 'page',
+        targetPath: '/evidence/src_census_1850?page=2',
+        pageTitle: '1850 Census Record',
+        isLiving: false,
+      });
+      await flushMicrotasks();
+      expect(fetchMock).toHaveBeenLastCalledWith('/og/evidence-src_census_1850.png', expect.anything());
+      expect(document.body.querySelector('[data-testid="share-card-image"]')).not.toBeNull();
+      expect(document.body.querySelector('[data-testid="share-save-card-btn"]')).not.toBeNull();
+    } finally {
+      meta.remove();
+    }
+
+    // 3. Non-prerendered static build (dynamicOg: false, no meta tag) keeps preview hidden with 0 fetches
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+    fetchMock.mockClear();
+    mountShareModal({
+      siteConfig: staticSiteConfig,
+      bundle: publicBundle,
+      mode: 'page',
+      targetPath: '/evidence/src_census_1850?page=2',
+      pageTitle: '1850 Census Record',
+      isLiving: false,
+    });
+    await flushMicrotasks();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-testid="share-card-preview"]')).toBeNull();
   });
 });

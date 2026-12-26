@@ -12,6 +12,8 @@ import {
   extractPodcastEpisodes,
   isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
+  KINLOOM_PRERENDERED_OG_META_CONTENT_STATIC,
+  KINLOOM_PRERENDERED_OG_META_NAME,
   type KinloomSiteConfig,
   LIGHTBOX_CALLOUT_QUERY_PARAM,
   LIGHTBOX_ITEM_QUERY_PARAM,
@@ -25,7 +27,7 @@ import {
   type OgStoryMetadataInput,
   type Place,
   type PodcastEpisode,
-  parseReadingDocumentRoute,
+  parseOgRouteTarget,
   type RawPerson,
   READING_ROUTE_PREFIX,
   type RevisionId,
@@ -49,17 +51,8 @@ import {
   resolveSafeAudioEpisodeForOg,
   resolveSafeReadingDocumentForOg,
   resolveSafeStoryForOg,
-  sanitizeOgAudioTimestamp,
-  sanitizeOgBookFormat,
   sanitizeOgBookVolume,
-  sanitizeOgBranchValue,
-  sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
-  sanitizeOgQueryValue,
-  sanitizeOgReadingPage,
-  sanitizeOgReadingSourceId,
-  sanitizeOgTreeSurface,
-  sanitizeOgYearValue,
 } from './ogContentResolvers.js';
 import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
 import { resolveSafeMediaForOg } from './ogMediaResolver.js';
@@ -203,7 +196,11 @@ function isOgOrTwitterOrDescMetaTag(tagLower: string): boolean {
     return true;
   }
   const name = attrs.get('name');
-  return name === 'description' || Boolean(name?.startsWith('twitter:'));
+  return (
+    name === 'description' ||
+    name === KINLOOM_PRERENDERED_OG_META_NAME ||
+    Boolean(name?.startsWith('twitter:'))
+  );
 }
 
 function isCanonicalLinkTag(tagLower: string): boolean {
@@ -376,155 +373,12 @@ export function parseOgHtmlRoute(
   searchParams?: URLSearchParams,
   siteConfig?: Pick<KinloomSiteConfig, 'branches' | 'migrationEras'>
 ): OgRouteDescriptor | null {
-  const clean = normalizeCleanPathname(pathname);
-
-  if (clean === '/' || clean === '') {
-    return { kind: 'site' };
-  }
-  if (clean === '/tree') {
-    const surface = sanitizeOgTreeSurface(searchParams?.get('surface'), searchParams?.get('view'));
-    const anchor = sanitizeOgQueryValue(searchParams?.get('anchor'));
-    const focus = sanitizeOgQueryValue(searchParams?.get('focus'));
-    const branch = siteConfig
-      ? sanitizeOgBranchValue(searchParams?.get('branch'), siteConfig)
-      : sanitizeOgQueryValue(searchParams?.get('branch'));
-    return {
-      kind: 'tree',
-      ...(surface ? { surface } : {}),
-      ...(anchor ? { anchor } : {}),
-      ...(focus ? { focus } : {}),
-      ...(branch ? { branch } : {}),
-    };
-  }
-  if (clean === '/map') {
-    const person = sanitizeOgQueryValue(searchParams?.get('person'));
-    const place = sanitizeOgQueryValue(searchParams?.get('place'));
-    const era = siteConfig
-      ? sanitizeOgEraValue(searchParams?.get('era'), siteConfig)
-      : sanitizeOgQueryValue(searchParams?.get('era'));
-    const year = sanitizeOgYearValue(searchParams?.get('year'));
-    return {
-      kind: 'map',
-      ...(person ? { person } : {}),
-      ...(place ? { place } : {}),
-      ...(era ? { era } : {}),
-      ...(year ? { year } : {}),
-    };
-  }
-  if (clean === '/kinship') {
-    const from = sanitizeOgQueryValue(searchParams?.get('from'));
-    const to = sanitizeOgQueryValue(searchParams?.get('to'));
-    return {
-      kind: 'kinship',
-      ...(from ? { from } : {}),
-      ...(to ? { to } : {}),
-    };
-  }
-  if (clean === '/time') {
-    const year = sanitizeOgYearValue(searchParams?.get('year'));
-    const era = siteConfig
-      ? sanitizeOgEraValue(searchParams?.get('era'), siteConfig)
-      : sanitizeOgQueryValue(searchParams?.get('era'));
-    return {
-      kind: 'time',
-      ...(year ? { year } : {}),
-      ...(era ? { era } : {}),
-    };
-  }
-  if (clean === '/evidence') {
-    const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
-    const item = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
-    const callout = item ? sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM)) : undefined;
-    const read = sanitizeOgReadingSourceId(searchParams?.get('read'));
-    const page = read ? sanitizeOgReadingPage(searchParams?.get('page')) : undefined;
-    return {
-      kind: 'evidence',
-      ...(tab ? { tab } : {}),
-      ...(item ? { item } : {}),
-      ...(callout ? { callout } : {}),
-      ...(read ? { read } : {}),
-      ...(page !== undefined ? { page } : {}),
-    };
-  }
-  if (clean === '/places') {
-    return { kind: 'places' };
-  }
-  if (clean === '/stories') {
-    return { kind: 'stories' };
-  }
-  if (clean === '/recipes') {
-    return { kind: 'recipes' };
-  }
-  if (clean === '/books') {
-    const format = sanitizeOgBookFormat(searchParams?.get('format'));
-    const volume = sanitizeOgBookVolume(searchParams?.get('volume'));
-    return {
-      kind: 'books',
-      ...(format ? { format } : {}),
-      ...(volume !== undefined ? { volume } : {}),
-    };
-  }
-  if (clean === '/podcast') {
-    const audio = sanitizeOgQueryValue(searchParams?.get('audio'));
-    const t = audio ? sanitizeOgAudioTimestamp(searchParams?.get('t')) : undefined;
-    return {
-      kind: 'podcast',
-      ...(audio ? { audio } : {}),
-      ...(t !== undefined ? { t } : {}),
-    };
-  }
-
-  const segments = clean.split('/').filter(Boolean);
-  if (segments.length === 2 && segments[0] === 'evidence' && segments[1]) {
-    const parsedReading = parseReadingDocumentRoute(clean, searchParams);
-    if (!parsedReading || parsedReading.source !== 'path') {
-      return null;
-    }
-    return {
-      kind: 'evidence',
-      read: parsedReading.sourceId,
-      ...(parsedReading.page !== undefined ? { page: parsedReading.page } : {}),
-    };
-  }
-  if (segments.length === 2 && segments[0] === 'person' && segments[1]) {
-    const item = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
-    const callout = item ? sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM)) : undefined;
-    const audio = sanitizeOgQueryValue(searchParams?.get('audio'));
-    const t = audio ? sanitizeOgAudioTimestamp(searchParams?.get('t')) : undefined;
-    return {
-      kind: 'person',
-      id: safeDecodeSegment(segments[1]),
-      ...(item ? { item } : {}),
-      ...(callout ? { callout } : {}),
-      ...(audio ? { audio } : {}),
-      ...(t !== undefined ? { t } : {}),
-    };
-  }
-  if (segments.length === 2 && segments[0] === 'place' && segments[1]) {
-    return { kind: 'place', id: safeDecodeSegment(segments[1]) };
-  }
-  if (segments.length === 2 && segments[0] === 'stories' && segments[1]) {
-    const audio = sanitizeOgQueryValue(searchParams?.get('audio'));
-    const t = audio ? sanitizeOgAudioTimestamp(searchParams?.get('t')) : undefined;
-    return {
-      kind: 'story',
-      slug: safeDecodeSegment(segments[1]),
-      ...(audio ? { audio } : {}),
-      ...(t !== undefined ? { t } : {}),
-    };
-  }
-  if (segments.length === 2 && segments[0] === 'recipes' && segments[1]) {
-    const item = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
-    const callout = item ? sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM)) : undefined;
-    return {
-      kind: 'recipe',
-      slug: safeDecodeSegment(segments[1]),
-      ...(item ? { item } : {}),
-      ...(callout ? { callout } : {}),
-    };
-  }
-
-  return null;
+  const parsed = parseOgRouteTarget(pathname, searchParams ?? new URLSearchParams(), {
+    siteConfig,
+    strict: false,
+    allowLegacyStoryPrefix: false,
+  });
+  return parsed ? parsed.descriptor : null;
 }
 
 export function buildCanonicalQueryString(
@@ -678,8 +532,9 @@ export function renderRouteOgHeadTags(params: {
   readonly absoluteImageUrl: string;
   readonly jsonLd?: Record<string, unknown> | null | undefined;
   readonly rssFeed?: RssFeedDiscoveryLink | null | undefined;
+  readonly prerenderedStaticOg?: boolean | undefined;
 }): string {
-  const { metadata, siteName, canonicalUrl, absoluteImageUrl, jsonLd, rssFeed } = params;
+  const { metadata, siteName, canonicalUrl, absoluteImageUrl, jsonLd, rssFeed, prerenderedStaticOg } = params;
   const title = escapeXml(metadata.title);
   const description = escapeXml(metadata.description);
   const escapedSiteName = escapeXml(siteName);
@@ -713,6 +568,11 @@ export function renderRouteOgHeadTags(params: {
     `    <meta name="twitter:description" content="${description}" />`,
     `    <meta name="twitter:image" content="${escapedImage}" />`,
     `    <meta name="twitter:image:alt" content="${escapedAlt}" />`,
+    ...(prerenderedStaticOg
+      ? [
+          `    <meta name="${KINLOOM_PRERENDERED_OG_META_NAME}" content="${KINLOOM_PRERENDERED_OG_META_CONTENT_STATIC}" />`,
+        ]
+      : []),
   ];
 
   if (jsonLd) {

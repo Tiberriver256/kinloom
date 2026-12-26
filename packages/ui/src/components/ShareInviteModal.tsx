@@ -1,3 +1,4 @@
+import { isAudioEpisodeOgRoutePath } from '@kinloom/core';
 import type React from 'react';
 import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -9,6 +10,7 @@ import styles from './ShareInviteModal.module.css';
 import {
   buildOgCardAltText,
   buildOgCardDownloadFilename,
+  hasPrerenderedStaticOgSignal,
   resolveOgCardImagePath,
 } from './share/ogCardHelpers.js';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
@@ -384,13 +386,20 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     ogKeySettled: state.ogKeySettled,
     ogPreviewKey: state.ogPreviewKey,
   });
+  const prerenderedStaticOg = hasPrerenderedStaticOgSignal();
   const ogImagePath = resolveOgCardImagePath({
     mode: previewCardMode,
     targetPath: effectiveTargetPath,
     baseUrl,
     dynamicOg: siteConfig.brand?.dynamicOg,
+    prerenderedStaticOg,
     isLiving,
   });
+  const showEpisodePreviewCardHint = Boolean(
+    !isLiving &&
+      (canMintOgPreviewKey ||
+        (ogImagePath !== null && isAudioEpisodeOgRoutePath(effectiveTargetPath, baseUrl)))
+  );
   const cardPreview = useShareCardPreview({ open, ogImagePath });
 
   const vm = deriveShareModalFlags({
@@ -496,7 +505,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           <ShareTimestampToggleRow
             timestampSeconds={timestampSeconds}
             includeTimestamp={includeTimestamp}
-            showPreviewCardHint={!isLiving && canMintOgPreviewKey}
+            showPreviewCardHint={showEpisodePreviewCardHint}
             onToggle={setIncludeTimestamp}
           />
         )}

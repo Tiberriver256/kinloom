@@ -1,4 +1,4 @@
-import type { ArchiveDataSource } from '@kinloom/core';
+import { type ArchiveDataSource, isOgPreviewableRoutePath } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard, triggerNativeShare } from '../shareHelpers.js';
@@ -36,47 +36,8 @@ export function stripOgQueryParamFromPath(targetPath?: string): string | undefin
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
-const PREVIEWABLE_STATIC_OG_PATHS = new Set([
-  '/tree',
-  '/map',
-  '/kinship',
-  '/stories',
-  '/recipes',
-  '/books',
-  '/podcast',
-  '/time',
-  '/evidence',
-  '/places',
-]);
-
-const PREVIEWABLE_SEGMENT_OG_PREFIXES = new Set(['person', 'place', 'stories', 'recipes', 'evidence']);
-
 export function isOgPreviewablePath(targetPath?: string): boolean {
-  if (!targetPath?.startsWith('/') || targetPath.startsWith('//') || targetPath.includes('\\')) {
-    return false;
-  }
-  const rawPathOnly = targetPath.split(/[?#]/, 1)[0] ?? '';
-  if (rawPathOnly.includes('//')) {
-    return false;
-  }
-  const rawSegments = rawPathOnly.slice(1).split('/');
-  if (rawSegments.some((segment) => segment === '.' || segment === '..')) {
-    return false;
-  }
-  const pathname = new URL(targetPath, 'https://kinloom.local').pathname;
-  let clean = pathname;
-  if (clean.length > 1 && clean.endsWith('/')) {
-    clean = clean.slice(0, -1);
-  }
-  if (PREVIEWABLE_STATIC_OG_PATHS.has(clean)) {
-    return true;
-  }
-  const segments = clean.slice(1).split('/');
-  return (
-    segments.length === 2 &&
-    Boolean(segments[0] && PREVIEWABLE_SEGMENT_OG_PREFIXES.has(segments[0])) &&
-    Boolean(segments[1] && segments[1] !== '.' && segments[1] !== '..')
-  );
+  return isOgPreviewableRoutePath(targetPath);
 }
 
 export function appendOgPreviewKey(url: string, ogKey: string | null): string {
