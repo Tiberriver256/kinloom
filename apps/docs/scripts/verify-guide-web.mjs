@@ -305,8 +305,13 @@ function resolveArticleRoutes(distDir, canonicalParts) {
     return true;
   };
 
+  const partsByFolder = new Map(canonicalParts.map((part) => [part.folder, part]));
+  const pagesByFolderAndSlug = new Map(
+    canonicalParts.map((part) => [part.folder, new Map(part.pages.map((entry) => [entry.slug, entry]))])
+  );
+
   const adminCandidates = ['admin/members-and-roles/'];
-  const adminPart = canonicalParts.find((part) => part.folder === 'admin');
+  const adminPart = partsByFolder.get('admin');
   if (adminPart && adminPart.pages.length > 0) {
     adminCandidates.push(withTrailingSlash(adminPart.pages[0].route));
   }
@@ -316,12 +321,13 @@ function resolveArticleRoutes(distDir, canonicalParts) {
   routes.push({ key: 'admin', rel: adminRel });
 
   // Part 4 optional-features/* routes (exercises OptionalFeature callout layout)
-  const optionalPart = canonicalParts.find((part) => part.folder === 'optional-features');
+  const optionalPart = partsByFolder.get('optional-features');
+  const optionalPagesBySlug = pagesByFolderAndSlug.get('optional-features');
   const preferredOptionalSlugs = ['family-recipe-box', 'ai-assistants', 'podcast-subscription'];
   let addedOptionalCount = 0;
   if (optionalPart) {
     for (const slug of preferredOptionalSlugs) {
-      const page = optionalPart.pages.find((entry) => entry.slug === slug);
+      const page = optionalPagesBySlug?.get(slug);
       if (page && addIfPresent(`optional-${slug}`, page.route)) {
         addedOptionalCount += 1;
       }
@@ -340,8 +346,7 @@ function resolveArticleRoutes(distDir, canonicalParts) {
     { folder: 'admin', slug: 'page-visit-stats', key: 'page-visit-stats' },
   ];
   for (const target of recentGuideTargets) {
-    const part = canonicalParts.find((entry) => entry.folder === target.folder);
-    const page = part?.pages.find((entry) => entry.slug === target.slug);
+    const page = pagesByFolderAndSlug.get(target.folder)?.get(target.slug);
     if (page) {
       addIfPresent(target.key, page.route);
     }
