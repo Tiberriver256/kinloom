@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import {
   atomicCopyFileSync,
   encodeUrlPathPreservingSlashes,
@@ -58,10 +63,11 @@ export async function runCatalog(
   ctx: RecordCommandContext,
   globalRefresh: boolean
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, CATALOG_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCatalogHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, CATALOG_SPEC, renderCatalogHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = parsed.positionals[0];
   const field = getStringOption(parsed, 'field') ?? 'any';
@@ -123,10 +129,11 @@ export async function runCatalog(
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URL_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const chanceryCase = getStringOption(parsed, 'chanceryCase');
   const catalogQuery = getStringOption(parsed, 'catalogQuery');
@@ -178,10 +185,11 @@ export async function runGrantTif(
   globalRefresh: boolean,
   commandName: 'grant-tif' | 'lva-tif'
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GRANT_TIF_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderGrantTifHelp(commandName)) };
+  const argResult = parseCommandArgsOrHelp(argv, GRANT_TIF_SPEC, () => renderGrantTifHelp(commandName), ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   let url: string;
   try {
@@ -233,10 +241,11 @@ export async function runDunmore(
   ctx: RecordCommandContext,
   globalRefresh: boolean
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DUNMORE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDunmoreHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DUNMORE_SPEC, renderDunmoreHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const [drawer = '', card = ''] = parsed.positionals;
   if (!/^\d{1,5}\/W\d{1,6}$/.test(drawer)) {
@@ -317,10 +326,11 @@ export async function runDownloadRosetta(
   ctx: RecordCommandContext,
   globalRefresh: boolean
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ROSETTA_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderRosettaHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, ROSETTA_SPEC, renderRosettaHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const ie = validateIeId(parsed.positionals[0] ?? '');
   const rawFl = getStringOption(parsed, 'flId');

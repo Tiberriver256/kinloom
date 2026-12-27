@@ -1,11 +1,10 @@
 import { CliValidationError } from '../../../../errors.js';
 import {
   type CommandParseSpec,
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import {
@@ -82,20 +81,20 @@ export async function runPeopleCommand(
 ): Promise<RecordCommandOutcome> {
   const options = peopleSearchOptions(includeMother, fixedRecordType === null);
   const spec: CommandParseSpec = { options, allowPositionals: false };
-  const parsed = parseCommandArgs(rest, spec);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: `kinloom mn-archives ${subcmdName} [options]`,
-          summary,
-          options,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    rest,
+    spec,
+    {
+      usage: `kinloom mn-archives ${subcmdName} [options]`,
+      summary,
+      options,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const recordType =
     fixedRecordType ?? resolveRecordType(getStringOption(parsed, 'recordType') ?? 'death-records');
@@ -162,20 +161,20 @@ export async function runRecordCommand(
     maxPositionals: 1,
     positionalLabel: 'uuid',
   };
-  const parsed = parseCommandArgs(rest, spec);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom mn-archives record <UUID> --type <TYPE> [options]',
-          summary: 'Fetch a single MNHS People Record by UUID and --type.',
-          options: RECORD_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    rest,
+    spec,
+    {
+      usage: 'kinloom mn-archives record <UUID> --type <TYPE> [options]',
+      summary: 'Fetch a single MNHS People Record by UUID and --type.',
+      options: RECORD_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rawUuid = parsed.positionals[0] ?? '';
   const recordType = resolveRecordType(getStringOption(parsed, 'recordType') ?? '');
@@ -229,26 +228,26 @@ async function runNewspapersSearch(
   ctx: RecordCommandContext,
   subRest: readonly string[]
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(subRest, {
-    options: NEWSPAPERS_SEARCH_OPTIONS,
-    allowPositionals: true,
-    minPositionals: 1,
-    maxPositionals: 1,
-    positionalLabel: 'query',
-  });
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom mn-archives newspapers search <QUERY> [options]',
-          summary: 'Search digitized Minnesota newspapers.',
-          options: NEWSPAPERS_SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    subRest,
+    {
+      options: NEWSPAPERS_SEARCH_OPTIONS,
+      allowPositionals: true,
+      minPositionals: 1,
+      maxPositionals: 1,
+      positionalLabel: 'query',
+    },
+    {
+      usage: 'kinloom mn-archives newspapers search <QUERY> [options]',
+      summary: 'Search digitized Minnesota newspapers.',
+      options: NEWSPAPERS_SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = parsed.positionals[0] ?? '';
   const field = getStringOption(parsed, 'field') ?? 'content';
   const beginYear = getStringOption(parsed, 'beginYear') ?? '';
@@ -329,26 +328,26 @@ async function runNewspapersMetadata(
   ctx: RecordCommandContext,
   subRest: readonly string[]
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(subRest, {
-    options: CACHE_AND_JSON_OPTIONS,
-    allowPositionals: true,
-    minPositionals: 1,
-    maxPositionals: 1,
-    positionalLabel: 'doc_id',
-  });
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom mn-archives newspapers metadata <DOC_ID> [options]',
-          summary: 'Fetch structured metadata for a newspaper issue doc_id.',
-          options: CACHE_AND_JSON_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    subRest,
+    {
+      options: CACHE_AND_JSON_OPTIONS,
+      allowPositionals: true,
+      minPositionals: 1,
+      maxPositionals: 1,
+      positionalLabel: 'doc_id',
+    },
+    {
+      usage: 'kinloom mn-archives newspapers metadata <DOC_ID> [options]',
+      summary: 'Fetch structured metadata for a newspaper issue doc_id.',
+      options: CACHE_AND_JSON_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const cleanId = validateNewspaperDocId(parsed.positionals[0] ?? '');
   const ttlHours = resolveTtl(getNumberOption(parsed, 'cacheTtlHours'), ctx);
   const refresh = getBooleanOption(parsed, 'refresh');
@@ -387,26 +386,26 @@ async function runNewspapersDownload(
   ctx: RecordCommandContext,
   subRest: readonly string[]
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(subRest, {
-    options: NEWSPAPERS_DOWNLOAD_OPTIONS,
-    allowPositionals: true,
-    minPositionals: 1,
-    maxPositionals: 1,
-    positionalLabel: 'target',
-  });
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom mn-archives newspapers download <TARGET> --out <PATH> [options]',
-          summary: 'Download a verified newspaper issue thumbnail image.',
-          options: NEWSPAPERS_DOWNLOAD_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    subRest,
+    {
+      options: NEWSPAPERS_DOWNLOAD_OPTIONS,
+      allowPositionals: true,
+      minPositionals: 1,
+      maxPositionals: 1,
+      positionalLabel: 'target',
+    },
+    {
+      usage: 'kinloom mn-archives newspapers download <TARGET> --out <PATH> [options]',
+      summary: 'Download a verified newspaper issue thumbnail image.',
+      options: NEWSPAPERS_DOWNLOAD_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const target = parsed.positionals[0] ?? '';
   const out = getStringOption(parsed, 'out') ?? '';
   const overwrite = getBooleanOption(parsed, 'overwrite');
@@ -449,23 +448,23 @@ export async function runNewspapersCommand(
 }
 
 export function runMdlCommand(ctx: RecordCommandContext, rest: readonly string[]): RecordCommandOutcome {
-  const parsed = parseCommandArgs(rest, {
-    options: MDL_OPTIONS,
-    allowPositionals: false,
-  });
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom mn-archives mdl [options]',
-          summary: 'Show browser-only URLs for Minnesota Digital Library.',
-          options: MDL_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    rest,
+    {
+      options: MDL_OPTIONS,
+      allowPositionals: false,
+    },
+    {
+      usage: 'kinloom mn-archives mdl [options]',
+      summary: 'Show browser-only URLs for Minnesota Digital Library.',
+      options: MDL_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const payload = {
     name: 'Minnesota Digital Library',
     status: 'browser-only',

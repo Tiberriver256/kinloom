@@ -1,4 +1,11 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+} from '../../runtime/args.js';
 
 export const SEARCH_OPTIONS: readonly OptionSpec[] = [
   {
@@ -116,23 +123,16 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     default: true,
     help: 'Also match married women under maiden names.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['-n', '--limit', '--rows', '--size'],
-    default: 10,
-    min: 1,
-    metavar: 'N',
+    max: undefined,
     help: 'Rows per call (max 50).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
+  }),
+  pageOptionSpec({
+    default: undefined,
     metavar: 'PAGE',
     help: '1-based result page (alternative to --offset).',
-  },
+  }),
   {
     key: 'offset',
     kind: 'integer',
@@ -155,12 +155,7 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'HOURS',
     help: 'Override cache TTL in hours (default: 168 or $KINLOOM_FINDAGRAVE_CACHE_TTL_HOURS).',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Full JSON output.',
-  },
+  jsonOptionSpec({ help: 'Full JSON output.' }),
 ];
 
 export const SEARCH_PARSE_SPEC: CommandParseSpec = {
@@ -183,12 +178,7 @@ export const GET_OPTIONS: readonly OptionSpec[] = [
     metavar: 'HOURS',
     help: 'Override cache TTL in hours (default: 168 or $KINLOOM_FINDAGRAVE_CACHE_TTL_HOURS).',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Full JSON output.',
-  },
+  jsonOptionSpec({ help: 'Full JSON output.' }),
   {
     key: 'full',
     kind: 'boolean',
@@ -232,15 +222,11 @@ export const CEMETERY_OPTIONS: readonly OptionSpec[] = [
     metavar: 'PLACE',
     help: "Containing place name, e.g. 'Sangamon County, Illinois'.",
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['-n', '--limit'],
-    default: 10,
-    min: 1,
-    metavar: 'N',
+    max: undefined,
     help: 'Rows per call (default: 10, max: 100).',
-  },
+  }),
   {
     key: 'offset',
     kind: 'integer',
@@ -264,12 +250,7 @@ export const CEMETERY_OPTIONS: readonly OptionSpec[] = [
     metavar: 'HOURS',
     help: 'Override cache TTL in hours (default: 168 or $KINLOOM_FINDAGRAVE_CACHE_TTL_HOURS).',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Full JSON output.',
-  },
+  jsonOptionSpec({ help: 'Full JSON output.' }),
 ];
 
 export const CEMETERY_PARSE_SPEC: CommandParseSpec = {
@@ -286,15 +267,11 @@ export const PLACE_OPTIONS: readonly OptionSpec[] = [
     metavar: 'NAME',
     help: 'Place name, e.g. Springfield.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['-n', '--limit'],
-    default: 10,
-    min: 1,
-    metavar: 'N',
+    max: undefined,
     help: 'Rows per call (default: 10, max: 50).',
-  },
+  }),
   {
     key: 'refresh',
     kind: 'boolean',
@@ -309,12 +286,7 @@ export const PLACE_OPTIONS: readonly OptionSpec[] = [
     metavar: 'HOURS',
     help: 'Override cache TTL in hours (default: 168 or $KINLOOM_FINDAGRAVE_CACHE_TTL_HOURS).',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Full JSON output.',
-  },
+  jsonOptionSpec({ help: 'Full JSON output.' }),
 ];
 
 export const PLACE_PARSE_SPEC: CommandParseSpec = {
@@ -371,12 +343,7 @@ export const PHOTO_OPTIONS: readonly OptionSpec[] = [
     metavar: 'HOURS',
     help: 'Override cache TTL in hours for memorial JSON and photo files (default: 168 or $KINLOOM_FINDAGRAVE_CACHE_TTL_HOURS).',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Print memorial_id, files, and cache_hit instead of text lines.',
-  },
+  jsonOptionSpec({ help: 'Print memorial_id, files, and cache_hit instead of text lines.' }),
 ];
 
 export const PHOTO_PARSE_SPEC: CommandParseSpec = {

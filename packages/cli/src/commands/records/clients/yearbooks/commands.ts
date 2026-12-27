@@ -1,5 +1,10 @@
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { CacheHitTracker } from '../../runtime/cache.js';
 import {
   emitJsonStdout,
@@ -63,10 +68,11 @@ export async function runDirectory(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DIRECTORY_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDirectoryHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DIRECTORY_PARSE_SPEC, renderDirectoryHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rawState = getStringOption(parsed, 'state');
   const city = getStringOption(parsed, 'city');
@@ -169,10 +175,11 @@ export async function runSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SEARCH_PARSE_SPEC, renderSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const queryText = parsed.positionals.join(' ').trim();
   const school = getStringOption(parsed, 'school')?.trim() || undefined;
@@ -330,10 +337,11 @@ export async function runFulltext(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, FULLTEXT_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderFulltextHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, FULLTEXT_PARSE_SPEC, renderFulltextHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const userQuery = parsed.positionals.join(' ').trim();
   if (!userQuery) {
@@ -445,10 +453,11 @@ export async function runFulltext(
 }
 
 export function runCheck(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, CHECK_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCheckHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, CHECK_PARSE_SPEC, renderCheckHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const birthYear = getNumberOption(parsed, 'birthYear') ?? 0;
   const year = getNumberOption(parsed, 'year') ?? 0;
@@ -507,10 +516,11 @@ function formatUrlGroup(heading: string, items: readonly YearbookUrlResource[]):
 }
 
 export function runUrls(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URLS_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlsHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URLS_PARSE_SPEC, renderUrlsHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const asJson = getBooleanOption(parsed, 'asJson');
   const result = buildYearbookUrls({

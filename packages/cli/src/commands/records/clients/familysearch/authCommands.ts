@@ -1,10 +1,5 @@
 import { CliValidationError } from '../../../../errors.js';
-import {
-  formatCommandUsage,
-  getBooleanOption,
-  getNumberOption,
-  getStringOption,
-} from '../../runtime/args.js';
+import { getBooleanOption, getNumberOption, getStringOption } from '../../runtime/args.js';
 import {
   emitJsonStdout,
   emitStdout,
@@ -29,7 +24,7 @@ import {
   LOGIN_SPEC,
   LOGOUT_OPTIONS,
   LOGOUT_SPEC,
-  parseFamilySearchArgs,
+  parseFamilySearchArgsOrHelp,
   STATUS_OPTIONS,
   STATUS_SPEC,
 } from './commandArgs.js';
@@ -57,21 +52,21 @@ export async function runLoginSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, LOGIN_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom familysearch login [--mode oauth|browser] [--env production|beta|integration] [--client-id ID] [--redirect-uri URL] [--port N] [--cdp-url URL|auto] [--timeout-ms N] [--json]',
-          summary: 'Sign in interactively with a live human in a visible browser.',
-          options: LOGIN_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseFamilySearchArgsOrHelp(
+    argv,
+    LOGIN_SPEC,
+    {
+      usage:
+        'kinloom familysearch login [--mode oauth|browser] [--env production|beta|integration] [--client-id ID] [--redirect-uri URL] [--port N] [--cdp-url URL|auto] [--timeout-ms N] [--json]',
+      summary: 'Sign in interactively with a live human in a visible browser.',
+      options: LOGIN_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const explicitMode = getStringOption(parsed, 'mode') as FamilySearchAuthMode | undefined;
   const clientId = getStringOption(parsed, 'clientId');
@@ -161,21 +156,21 @@ export async function runStatusSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, STATUS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom familysearch status [--mode auto|oauth|browser] [--cdp-url URL|auto] [--verify] [--json]',
-          summary: 'Inspect saved FamilySearch session metadata without printing tokens or secrets.',
-          options: STATUS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseFamilySearchArgsOrHelp(
+    argv,
+    STATUS_SPEC,
+    {
+      usage:
+        'kinloom familysearch status [--mode auto|oauth|browser] [--cdp-url URL|auto] [--verify] [--json]',
+      summary: 'Inspect saved FamilySearch session metadata without printing tokens or secrets.',
+      options: STATUS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
@@ -413,20 +408,20 @@ export async function runLogoutSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, LOGOUT_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom familysearch logout [--all] [--json]',
-          summary: 'Clear stored FamilySearch session data.',
-          options: LOGOUT_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseFamilySearchArgsOrHelp(
+    argv,
+    LOGOUT_SPEC,
+    {
+      usage: 'kinloom familysearch logout [--all] [--json]',
+      summary: 'Clear stored FamilySearch session data.',
+      options: LOGOUT_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const removeProfile = getBooleanOption(parsed, 'all');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -457,20 +452,20 @@ export async function runDisconnectSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, DISCONNECT_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom familysearch disconnect [--json]',
-          summary: 'Stop the local FamilySearch CDP bridge daemon without removing session.json.',
-          options: DISCONNECT_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseFamilySearchArgsOrHelp(
+    argv,
+    DISCONNECT_SPEC,
+    {
+      usage: 'kinloom familysearch disconnect [--json]',
+      summary: 'Stop the local FamilySearch CDP bridge daemon without removing session.json.',
+      options: DISCONNECT_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const asJson = getBooleanOption(parsed, 'asJson');
   const result = await stopRunningBridge(ctx.env);
@@ -513,20 +508,20 @@ export async function runBridgeSubcommand(
   ctx: RecordCommandContext,
   overrides: FamilySearchOverrides | undefined
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, BRIDGE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom familysearch _bridge --cdp-url URL|auto [--env ENV] [--idle-ms MS]',
-          summary: 'Internal foreground CDP bridge daemon for FamilySearch CLI calls.',
-          options: BRIDGE_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseFamilySearchArgsOrHelp(
+    argv,
+    BRIDGE_SPEC,
+    {
+      usage: 'kinloom familysearch _bridge --cdp-url URL|auto [--env ENV] [--idle-ms MS]',
+      summary: 'Internal foreground CDP bridge daemon for FamilySearch CLI calls.',
+      options: BRIDGE_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const env = resolveFamilySearchEnv(getStringOption(parsed, 'env'), ctx.env);
   const rawCdpUrl =

@@ -1,6 +1,11 @@
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { atomicWriteFileSync } from '../../runtime/cache.js';
 import {
   emitJsonStdout,
@@ -44,10 +49,11 @@ export async function runSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SEARCH_SPEC, renderSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const parts = parsed.positionals.map((p) => p.trim()).filter(Boolean);
   const queryOpt = getStringOption(parsed, 'queryOpt')?.trim();
   if (queryOpt) {
@@ -97,10 +103,11 @@ export async function runGet(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GET_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderGetHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, GET_SPEC, renderGetHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const [itemId, itemUrl] = resolveItemRef(parsed.positionals[0] ?? '');
   const budget = validateTimeout(getNumberOption(parsed, 'timeout') ?? DEFAULT_TEXT_TIMEOUT_SEC);
   const ttlHours = resolveMichiganologyTtl(getNumberOption(parsed, 'cacheTtlHours'), ctx);
@@ -143,10 +150,11 @@ export async function runDownload(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DOWNLOAD_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDownloadHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DOWNLOAD_SPEC, renderDownloadHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const [itemId] = resolveItemRef(parsed.positionals[0] ?? '');
   if (!itemId.startsWith('IO_')) {
     throw new RecordRuntimeError(
@@ -197,10 +205,11 @@ export async function runDownload(
 }
 
 export function runCollections(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, COLLECTIONS_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCollectionsHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, COLLECTIONS_SPEC, renderCollectionsHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   if (getBooleanOption(parsed, 'asJson')) {
     return {
       exitCode: 0,
@@ -215,10 +224,11 @@ export function runCollections(argv: readonly string[], ctx: RecordCommandContex
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URL_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = parsed.positionals
     .map((p) => p.trim())
     .filter(Boolean)

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { serializeNarrativesYaml } from '@kinloom/core';
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import { getBooleanOption, getStringOption, parseCommandArgsOrHelp } from '../../runtime/args.js';
 import { atomicWriteFileSync } from '../../runtime/cache.js';
 import { resolveUserPathFromContext } from '../../runtime/primitives.js';
 import {
@@ -45,10 +45,11 @@ export async function runBatch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, BATCH_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderBatchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, BATCH_PARSE_SPEC, renderBatchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const repoDir = resolveUserPathFromContext(getStringOption(parsed, 'repo') ?? '.', ctx);
   const archive = loadArchiveForNarrativeAudio(repoDir);

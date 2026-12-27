@@ -1,4 +1,10 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+} from '../../runtime/args.js';
 import { LAND_BY_CHOICES, LAND_LIMIT_CHOICES } from './domain.js';
 
 const CACHE_OPTIONS: readonly OptionSpec[] = [
@@ -35,20 +41,19 @@ const CDM_OPTIONS: readonly OptionSpec[] = [
     metavar: 'FIELD',
     help: 'Search field: all, title, descri, date, subjec, publis, source (default: all).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
     min: 0,
-    default: 10,
+    max: undefined,
+    metavar: undefined,
     help: 'Maximum records to return.',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Print raw trimmed JSON.' },
+  }),
+  jsonOptionSpec({ help: 'Print raw trimmed JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
 const JSON_CACHE_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Print raw JSON.' },
+  jsonOptionSpec({ help: 'Print raw JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -69,7 +74,7 @@ const LAND_OPTIONS: readonly OptionSpec[] = [
     default: '10',
     help: 'Results per page.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Print JSON.' },
+  jsonOptionSpec({ help: 'Print JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -88,20 +93,19 @@ const LAND_PATENT_OPTIONS: readonly OptionSpec[] = [
     metavar: 'PAGE',
     help: 'Grant book page (quick search).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Print JSON.' },
+  jsonOptionSpec({ help: 'Print JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
 const PRESERVICA_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
     min: 0,
-    default: 10,
+    max: undefined,
+    metavar: undefined,
     help: 'Maximum items to return.',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Print JSON.' },
+  }),
+  jsonOptionSpec({ help: 'Print JSON.' }),
   ...CACHE_OPTIONS,
 ];
 

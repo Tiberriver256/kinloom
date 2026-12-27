@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { atomicWriteFileSync } from '../../runtime/cache.js';
 import { atomicCopyFileSync, resolveUserPathFromContext } from '../../runtime/primitives.js';
 import {
@@ -40,10 +45,11 @@ export async function runChancerySearch(
   ctx: RecordCommandContext,
   globalRefresh: boolean
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, CHANCERY_SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderChancerySearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, CHANCERY_SEARCH_SPEC, renderChancerySearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rawMatch = (getStringOption(parsed, 'match') ?? 'Starts').trim().toLowerCase();
   const matchMap: Readonly<Record<string, string>> = {
@@ -169,10 +175,11 @@ export async function runChanceryCase(
   ctx: RecordCommandContext,
   globalRefresh: boolean
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, CHANCERY_CASE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderChanceryCaseHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, CHANCERY_CASE_SPEC, renderChanceryCaseHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const cfn = parsed.positionals[0];
   const includeImages = getBooleanOption(parsed, 'images');
@@ -233,10 +240,11 @@ export async function runChanceryDownload(
   ctx: RecordCommandContext,
   globalRefresh: boolean
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, CHANCERY_DOWNLOAD_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderChanceryDownloadHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, CHANCERY_DOWNLOAD_SPEC, renderChanceryDownloadHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const cfn = parsed.positionals[0] ?? '';
   if (!/^[0-9]+(?:-[0-9]+)*$/.test(cfn)) {
@@ -332,10 +340,11 @@ export async function runChanceryLocalities(
   ctx: RecordCommandContext,
   globalRefresh: boolean
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, CHANCERY_LOCALITIES_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderChanceryLocalitiesHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, CHANCERY_LOCALITIES_SPEC, renderChanceryLocalitiesHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const statusFilter = getStringOption(parsed, 'status');
   const asJson = getBooleanOption(parsed, 'asJson');

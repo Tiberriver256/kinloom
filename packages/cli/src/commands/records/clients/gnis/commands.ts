@@ -1,11 +1,10 @@
 import fs from 'node:fs';
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import {
   emitJsonStdout,
@@ -41,20 +40,20 @@ export async function runDownload(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DOWNLOAD_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom gnis download <STATE> [options]',
-          summary: 'Download and cache the GNIS text file for a state (e.g. MI, CA, MO).',
-          options: DOWNLOAD_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    DOWNLOAD_SPEC,
+    {
+      usage: 'kinloom gnis download <STATE> [options]',
+      summary: 'Download and cache the GNIS text file for a state (e.g. MI, CA, MO).',
+      options: DOWNLOAD_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const state = (parsed.positionals[0] ?? '').toUpperCase();
   const force = getBooleanOption(parsed, 'force');
   if (!GNIS_STATE_CODES.has(state)) {
@@ -86,20 +85,20 @@ export async function runSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom gnis search <NAME> [options]',
-          summary: 'Search feature names (substring unless --exact).',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage: 'kinloom gnis search <NAME> [options]',
+      summary: 'Search feature names (substring unless --exact).',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const name = parsed.positionals[0];
   const stateArg = getStringOption(parsed, 'state');
@@ -161,20 +160,20 @@ export async function runGet(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GET_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom gnis get <FEATURE_ID> [options]',
-          summary: 'Show one feature by its GNIS feature_id.',
-          options: GET_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    GET_SPEC,
+    {
+      usage: 'kinloom gnis get <FEATURE_ID> [options]',
+      summary: 'Show one feature by its GNIS feature_id.',
+      options: GET_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const featureId = parsed.positionals[0];
   const stateArg = getStringOption(parsed, 'state');
@@ -225,19 +224,19 @@ export async function runGet(
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom gnis url [NAME]',
-          summary: 'Print the GNIS Domestic Names Search web app URL (open in a browser).',
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    URL_SPEC,
+    {
+      usage: 'kinloom gnis url [NAME]',
+      summary: 'Print the GNIS Domestic Names Search web app URL (open in a browser).',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const name = parsed.positionals[0];
   const lines = [SEARCH_APP];
   if (name) {
