@@ -63,18 +63,20 @@ Verify lockdown by opening `https://archive.example.com/api/bundle` in a private
 
 Manage invites, member accounts, and agent tokens in `/admin` (backed by `/api/admin/invites`, `/api/admin/users`, and `/api/admin/agent-tokens`).
 
-### Create and revoke family invite links
+### Create, email, and revoke family invite links
 
 1. In the Admin Panel (`/admin`), go to **Family Invite Links**.
-2. Enter a clear label (for example `Alder Reunion Spring 2026`) and an expiration window in days (`1` to `3650`, default `30`).
-3. Select **Create invite** and share the generated `https://archive.example.com/invite/INVITE_TOKEN` link with relatives.
+2. Enter a clear label (for example `Alder Reunion Spring 2026`), an expiration window in days (`1` to `3650`, default `30`), and an optional **Recipient email (optional)** when email delivery is configured.
+3. Select **Generate Invite Link** and share the generated `https://archive.example.com/invite/INVITE_TOKEN` link with relatives, or email an active invite later via **Send Email** (`POST /api/admin/invites/:token/send`).
 4. Opening the link sets a read-only `invite_viewer` session cookie. Because Kinloom checks the invite record in D1 on every request, revoking an invite removes read access immediately without waiting for cookie expiration.
+
+Editors and administrators can also send direct invite emails from the Share dialog via `POST /api/invites/personal/send-email` (enforcing a minimum `editor` role and CSRF origin check). To protect living-person privacy, the server ignores any client-supplied `page_title`, resolves pre-filtered destination titles server-side, and fails closed to no page title for living people, living-linked records, or unknown paths. Personal share emails are rate-limited to 10 emails per hour per sender in the D1 `personal_share_email_log` table (`packages/worker/migrations/0023_personal_share_email_log.sql`), returning HTTP `429 RATE_LIMITED` when exceeded.
 
 ### Enroll editors and promote admins
 
 You can enroll family members in two ways:
 
-- **Direct enrollment in `/admin`:** Go to **Members**, enter the person's email address (for example `alex@example.com`), display name (`Alex Garcia`), and role (`viewer`, `editor`, or `admin`; `/admin` defaults new members to `viewer`), and select **Add member**. They can then sign in via Google OAuth or magic link.
+- **Direct enrollment in `/admin`:** Go to **Members**, enter the person's email address (for example `alex@example.com`), display name (`Alex Garcia`), and role (`viewer`, `editor`, or `admin`; `/admin` defaults new members to `viewer`), keep **Send welcome email** checked if email delivery is configured (`send_welcome_email` on `POST /api/admin/users`), and select **Add Member**. They can then sign in via Google OAuth or magic link.
 - **Self-enrollment via an active family invite:** A relative who opens an active invite link and signs in with Google OAuth or a magic link enrolls automatically as an `editor`. Invited sign-ins never auto-enroll as `admin`.
 
 ### Rotate and revoke agent tokens
