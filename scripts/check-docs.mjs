@@ -3119,18 +3119,107 @@ function extractExportedStringConstant(source, constName) {
   return match[1] ?? match[2] ?? null;
 }
 
+function readQuotedStringLiteral(source, startIndex) {
+  const quote = source[startIndex];
+  if (quote !== "'" && quote !== '"') {
+    return null;
+  }
+  let value = '';
+  let i = startIndex + 1;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '\\' && i + 1 < source.length) {
+      value += source[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return { value, endIndex: i + 1 };
+    }
+    value += ch;
+    i += 1;
+  }
+  return null;
+}
+
+function extractBaseCspDirectives(source) {
+  const declMatch = /\bconst\s+BASE_CSP_DIRECTIVES\s*=\s*\[/.exec(source);
+  if (!declMatch) {
+    return [];
+  }
+  const directives = [];
+  let i = declMatch.index + declMatch[0].length;
+  let arrayDepth = 1;
+  let currentTuple = null;
+
+  while (i < source.length && arrayDepth > 0) {
+    const ch = source[i];
+    if (ch === '/' && source[i + 1] === '/') {
+      const nl = source.indexOf('\n', i + 2);
+      i = nl === -1 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const close = source.indexOf('*/', i + 2);
+      i = close === -1 ? source.length : close + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const literal = readQuotedStringLiteral(source, i);
+      if (!literal) {
+        break;
+      }
+      if (arrayDepth === 2 && currentTuple !== null) {
+        currentTuple.push(literal.value);
+      }
+      i = literal.endIndex;
+      continue;
+    }
+    if (ch === '[') {
+      arrayDepth += 1;
+      if (arrayDepth === 2) {
+        currentTuple = [];
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === ']') {
+      if (arrayDepth === 2 && currentTuple && currentTuple.length >= 2) {
+        directives.push([currentTuple[0], currentTuple[1]]);
+      }
+      if (arrayDepth === 2) {
+        currentTuple = null;
+      }
+      arrayDepth -= 1;
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+
+  return directives;
+}
+
 export function collectSecurityHeaderPolicies(rootDir = DEFAULT_ROOT) {
   const absPath = path.join(rootDir, SECURITY_HEADERS_SOURCE);
   if (!fs.existsSync(absPath)) {
     return null;
   }
   const source = fs.readFileSync(absPath, 'utf8');
+  const baseCspDirectives = extractBaseCspDirectives(source);
+  const applicationCsp =
+    baseCspDirectives.length > 0
+      ? baseCspDirectives.map(([directive, value]) => `${directive} ${value}`).join('; ')
+      : null;
+  const objectSrcFromBase = baseCspDirectives.find(([directive]) => directive === 'object-src')?.[1] ?? null;
   const objectSrcMatch = /\[\s*['"]object-src['"]\s*,\s*(?:"([^"]+)"|'([^']+)')\s*\]/.exec(source);
-  const objectSrc = objectSrcMatch ? (objectSrcMatch[1] ?? objectSrcMatch[2] ?? null) : null;
+  const objectSrc =
+    objectSrcFromBase ?? (objectSrcMatch ? (objectSrcMatch[1] ?? objectSrcMatch[2] ?? null) : null);
   const mediaCsp = extractExportedStringConstant(source, 'MEDIA_CONTENT_SECURITY_POLICY');
   const pdfMediaCsp = extractExportedStringConstant(source, 'PDF_MEDIA_CONTENT_SECURITY_POLICY');
   const pdfFrameOptions = /['"]SAMEORIGIN['"]/.test(source) ? 'SAMEORIGIN' : null;
   return {
+    applicationCsp,
     objectSrc,
     mediaCsp,
     pdfMediaCsp,
@@ -3178,6 +3267,64 @@ export function checkSecurityAndAccessDocsParity(rootDir = DEFAULT_ROOT) {
   }
 
   if (policies !== null) {
+    if (policies.applicationCsp) {
+      const accessPrivacyDoc = 'docs/admin/access-and-privacy.md';
+      const accessPrivacyContent = readDoc(accessPrivacyDoc);
+      if (accessPrivacyContent === null) {
+        if (roles.length === 0) {
+          violations.push({
+            rule: 'missing-security-doc',
+            file: accessPrivacyDoc,
+            line: 1,
+            message: `Required security doc '${accessPrivacyDoc}' is missing for Application CSP parity verification.`,
+          });
+        }
+      } else {
+        const lines = accessPrivacyContent.split(/\r?\n/);
+        let activeFence = null;
+        let applicationCspLine = null;
+        let documentedApplicationCsp = null;
+        for (let idx = 0; idx < lines.length; idx += 1) {
+          const line = lines[idx];
+          if (activeFence) {
+            if (isFenceClose(line, activeFence)) {
+              activeFence = null;
+            }
+            continue;
+          }
+          const open = parseFenceOpen(line);
+          if (open) {
+            activeFence = open;
+            continue;
+          }
+          const appCspMatch = /\*\*Application CSP:\*\*\s*`([^`]+)`/.exec(line);
+          if (appCspMatch) {
+            applicationCspLine = idx + 1;
+            documentedApplicationCsp = appCspMatch[1];
+            break;
+          }
+        }
+
+        if (documentedApplicationCsp !== null) {
+          if (documentedApplicationCsp !== policies.applicationCsp) {
+            violations.push({
+              rule: 'stale-security-header-doc',
+              file: accessPrivacyDoc,
+              line: applicationCspLine,
+              message: `${accessPrivacyDoc} Application CSP does not match BASE_CSP_DIRECTIVES in ${SECURITY_HEADERS_SOURCE}. Expected '${policies.applicationCsp}'.`,
+            });
+          }
+        } else if (!accessPrivacyContent.includes(policies.applicationCsp)) {
+          violations.push({
+            rule: 'stale-security-header-doc',
+            file: accessPrivacyDoc,
+            line: 1,
+            message: `${accessPrivacyDoc} must document Application CSP '${policies.applicationCsp}' from ${SECURITY_HEADERS_SOURCE}.`,
+          });
+        }
+      }
+    }
+
     const securityContent = readDoc('SECURITY.md');
     if (securityContent === null) {
       violations.push({
